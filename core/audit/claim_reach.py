@@ -163,6 +163,8 @@ _PLAIN_USE = re.compile(
     rf"|\bonly {_FEW} (?:days?|weeks?) (?:later|after|before|earlier|apart)\b"
     rf"|\bonly (?:moments|minutes|seconds|hours) (?:later|after|before|earlier|apart)\b"
     rf"|\bat most {_FEW}[ -]{_LENGTH_OF}\b"
+    # "a total of nine minutes": a sum of lengths
+    rf"|\b(?:a|the) (?:combined )?total of {_FEW}[ -]{_LENGTH_OF}\b"
     r"|\b(?:first|last) (?:names?|initials?|(?:\w+ )?digits|night|week|month|year)\b"
     r"|\bnew year(?:'s)?(?: eve| day)?\b|\bnew (?-i:[A-Z])\w+"
     # a call that somebody began: one record, like "placed"
@@ -514,7 +516,8 @@ class Reach:
             return (m for m in rx.finditer(text) if t.start <= m.start() < t.end)
 
         for m in here(_HABIT):
-            yield m, "habit"
+            if m[0].casefold() != "each time" or not self._all_cited(p, t, m, rows):
+                yield m, "habit"
         for m in here(_NEGATIVE):
             if re.match(r"\s+(?:\w+ )?(?:but|except|besides|other than)\b", text[m.end() :], re.I):
                 yield m, "all"  # "nobody but QUILL": only him
@@ -860,6 +863,15 @@ class Reach:
                 told |= {r.id: r for r in self._rows(c.id for c in q.records)}
         apart = len(ca._CLOCK.findall(t.all[a:b])) >= nth or len(told) > len(rows)
         return apart and len(self._events(told.values())) >= nth
+
+    def _all_cited(self, p: Part, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
+        """Whether "each time" speaks of the calls the claim has just counted, all of them cited:
+        "called four times, each time for less than a minute"."""
+        mine = self._events(rows)
+        return any(
+            n == len(mine) and any(self._events(held) == mine for held in sets)
+            for n, sets in self._sets(p, t, m.start())
+        )
 
     def _all_mentioned(self, p: Part, rows: list[Any]) -> bool:
         """Whether a part cites two or more records, and every one of their kind that the parts

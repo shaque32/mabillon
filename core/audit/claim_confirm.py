@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from core.audit import claim_answer as ca
 from core.audit import claim_terms
-from core.audit.claim_who import _AN_ID, _BY_DOCUMENT
+from core.audit.claim_who import _BY_DOCUMENT, AN_ID
 from core.audit.record_search import SearchError
 from core.identity.aliases import person_names
 
@@ -57,7 +57,7 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
     wanted -= _NO_NAME
 
     cited = [r.id for r in p.records]
-    ids = dict.fromkeys([*cited, *(i.rstrip(".") for i in _AN_ID.findall(why))])
+    ids = dict.fromkeys([*cited, *(i.rstrip(".") for i in AN_ID.findall(why))])
     texts = [line for i in ids if (line := _line(check, i))]
     texts += [
         search.run(s.search, s.filters).text for s in p.searches

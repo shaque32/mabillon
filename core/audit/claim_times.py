@@ -190,6 +190,14 @@ _NONE = re.compile(
 )
 
 
+_ROUGHLY = re.compile(
+    r"\b(?:about|around|approximately|approx\.?|roughly|nearly|almost|some|close to|circa)"
+    r"(?: (?:the|a|an|only|just))? $",
+    re.I,
+)
+_OR_SO = re.compile(r" or so\b| or more\b|,? (?:approximately|roughly)\b", re.I)
+
+
 def _slack(seconds: float, before: str, after: str, finest: float) -> float:
     """How far a record may be from an amount that a claim writes out. A plain number of minutes is
     off by rounding alone: a minute up to ten, a tenth above that. Only "about" and its like allow
@@ -217,6 +225,7 @@ class Amount:
     none: bool = False  # "no call lasted longer": what is said is that none did
     apart: bool = False  # "four minutes later": it stands between two records and nothing else
     longest: str = ""  # "longest" or "shortest": what is said is said of that one
+    rough: bool = False  # "some ten minutes", "about an hour"
     beyond: bool = False  # "an hour after the theft": it counts from what no record is
 
 
@@ -231,6 +240,7 @@ def amounts(words: str) -> list[Amount]:
         before, after = words[: m.start()], words[m.end() :]
         if _NO_AMOUNT.match(after) and not (_WITHIN.search(before) and _OF_THAT.match(after)):
             continue
+        rough = _ROUGHLY.search(before) or _OR_SO.match(after)
         if m["h"]:
             part = m["h"].casefold()
             n = (
@@ -270,7 +280,20 @@ def amounts(words: str) -> list[Amount]:
         x = _FROM_WHAT.match(after)
         beyond = bool(x and (x[1][:1] == " " or not _AN_EVENT.search(x[1])))
         out.append(
-            Amount(_said(m), m.start(), m.end(), n, slack, use, side, none, apart, longest, beyond)
+            Amount(
+                _said(m),
+                m.start(),
+                m.end(),
+                n,
+                slack,
+                use,
+                side,
+                none,
+                apart,
+                longest,
+                bool(rough),
+                beyond,
+            )
         )
     return out
 
@@ -287,13 +310,37 @@ def fits_length(x: Amount, held: Sequence[float]) -> bool:
     return any(abs(h - x.seconds) <= x.slack for h in held)
 
 
+_SUM = re.compile(
+    r"\b(?:total\w*|combined|altogether|together|cumulative(?:ly)?|aggregate[sd]?|in all"
+    r"|(?:sum|add\w*) (?:of|up|to))\b",
+    re.I,
+)
+
+
+def is_sum(words: str, x: Amount) -> bool:
+    """Whether an amount is what several calls ran together, "a combined nine minutes"."""
+    ends = [m.end() for m in _CLAUSE.finditer(words, 0, x.at)]
+    end = next((m.start() for m in _CLAUSE.finditer(words, x.end)), len(words))
+    return x.use != "gap" and bool(_SUM.search(words, ends[-1] if ends else 0, end))
+
+
+def fits_sum(x: Amount, held: float) -> bool:
+    """Whether several lengths add up to an amount, which nobody rounds by more than a minute, or
+    by a tenth of the whole."""
+    if x.side:
+        return held <= x.seconds if x.side == "most" else held >= x.seconds
+    whole = x.seconds % 60 == 0
+    return abs(held - x.seconds) <= (max(59, x.seconds / 20) if whole else 5)
+
+
 def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
     """Whether one of these times between two records is the one a claim gives."""
     slack = max(x.slack, 10 if x.seconds < 60 else 60)
+    edge = min(60, x.seconds / 4)
     if x.side == "most":
-        return any(0 <= g <= x.seconds + 60 for g in gaps)
+        return any(0 <= g <= x.seconds + edge for g in gaps)
     if x.side == "least":
-        return any(g >= x.seconds - 60 for g in gaps)
+        return any(g >= x.seconds - edge for g in gaps)
     return any(abs(g - x.seconds) <= slack for g in gaps)
 
 

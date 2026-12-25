@@ -18,7 +18,7 @@ from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from itertools import groupby
 from typing import Any, NamedTuple
@@ -1015,8 +1015,10 @@ class RecordSearch:
     def phones(self) -> set[str]:
         """The names of the phones alone."""
         logged = device_names.logged_names(self.conn)
+        called = {self.names.phone(d) for d, *_ in self._devices}
         return _called(
-            {self.names.phone(d) for d, *_ in self._devices}
+            called
+            | {re.sub(r"(?<=[a-z])(?=\d)", " ", n) for n in called}  # "item3" is also "Item 3"
             | {n for x in logged.values() for n in x}
         )
 
@@ -1292,6 +1294,15 @@ class RecordSearch:
         and nobody else wrote or got a message there."""
         return self._is_group(r) or not r.sides[0] or not r.sides[1]
 
+    def members_of(self, r: _Row) -> set[str]:
+        """The accounts seen on either side of a message's chat."""
+        return self._chat_sides(r.group)
+
+    def contacts_on(self, did: str | None) -> list[str]:
+        """The ids of the contacts a phone saves."""
+        rows = self.conn.execute("SELECT id FROM contacts WHERE device_id = ?", (did,))
+        return [i for (i,) in rows]
+
     def files_of(self, r: _Row) -> list[str]:
         return self._names_in(r)
 
@@ -1321,6 +1332,21 @@ class RecordSearch:
         """The records between the same two sides as any of these, looked up once for each pair."""
         pairs = {(r.device_id, bool(r.group), frozenset(self._keys(r))): r for r in rows}
         return (o for r in pairs.values() for o in self.between_same(r))
+
+    def during(
+        self, messages: bool, first: date | None, last: date | None, filters: Mapping[str, Any]
+    ) -> list[_Row]:
+        """Every message, or every call, that may stand in some days, and within the times that
+        filters named 'after' and 'before' give; a zone moves a day by less than two."""
+        rows = self._messages if messages else self._calls
+        times = (self._message_places if messages else self._call_places)[0]
+        day = timedelta(days=2)
+        a = bisect_left(times, _midnight(first) - day) if first else 0
+        b = bisect_left(times, _midnight(last) + day) if last else len(rows)
+        if when := {k: filters[k] for k in ("after", "before") if filters.get(k)}:
+            here = {r.id for r in rows[a:b]} if first or last else None
+            return [r for r in self._filter(rows, when) if here is None or r.id in here]
+        return rows[a:b]
 
     @cached_property
     def _between(self) -> dict[tuple[str | None, bool, frozenset[Any]], list[_Row]]:
@@ -1795,6 +1821,12 @@ def _called(names: set[str]) -> set[str]:
 # Sources whose report names a text's kind as its app.
 _TEXT_KINDS = frozenset({"imessage", "sms", "mms", "rcs"})
 _WAYS = {"in": "incoming", "received": "incoming", "out": "outgoing", "sent": "outgoing"}
+
+
+def _midnight(d: date) -> datetime:
+    """The start of a day in UTC, kept two days from the ends of what a date can hold."""
+    near = min(max(d, date(3, 1, 1)), date(9990, 1, 1))
+    return datetime(near.year, near.month, near.day, tzinfo=UTC)
 
 
 def _app(app: str, what: str) -> str:

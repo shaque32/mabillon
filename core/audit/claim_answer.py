@@ -15,6 +15,7 @@ import sqlite3
 import unicodedata
 from collections.abc import Callable, Iterable
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, available_timezones
@@ -31,7 +32,8 @@ from core.audit import (
     claim_times,
     claim_who,
 )
-from core.audit.claim_calls import CallWords
+from core.audit.claim_calls import CallWords, of_each
+from core.audit.claim_content import Content, figure_not_held, no_message_shows
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_phones import other_phone
@@ -95,6 +97,14 @@ _DAY = re.compile(
     r"|\b(\d{1,2})(?:st|nd|rd|th)?(?:(?: day)? of|(?= [a-z]+\.?,? \d{4}\b)|(?= (?-i:[A-Z])))"
     rf" {_MON}\b\.?"
     r"(?:,? (\d{4})\b)?",
+    re.I,
+)
+_DAY_LIST = re.compile(
+    rf"\b{_MON}\.? \d{{1,2}}(?:st|nd|rd|th)?(?:(?:,? (?:and|or|to|through|&)|,|-|–) ?"
+    r"\d{1,2}(?:st|nd|rd|th)?(?![\d:/]| ?[ap]\.?m))+"
+    # "13 to 19 October"
+    rf"|\b\d{{1,2}}(?:st|nd|rd|th)?(?: (?:and|or|to|through|&) |-|–)"
+    rf"(?=\d{{1,2}}(?:st|nd|rd|th)? {_MON}\b)",
     re.I,
 )
 _CLOCK = re.compile(
@@ -199,6 +209,7 @@ _APP_NAMED = re.compile(
 _ANSWERED = re.compile(r"\b(?:answer|repl[iy]|respon[ds]|exchang)\w*", re.I)
 _TEN_DIGITS = re.compile(r"(?:\+?1[ .-]?)?\(?\b(\d{3})\)?[ .-]*(\d{3})[ .-]*(\d{4})\b")
 _NOT_SAID = re.compile(r"\((?:iMessage|voice), [^()]* not said\)")
+_NO_TEXT = "a text message is the phone's own, and every message it cites is an app's"
 _BY_TEXT = re.compile(r"\btext messages?\b", re.I)
 _FILE = re.compile(
     r"\b(?:attach\w*|photos?|photographs?|pictures?|pics?|images?|screenshots?)\b", re.I
@@ -225,10 +236,24 @@ _NIGHT = re.compile(r"\b(?:night|overnight)\b[^.;]{0,30}$", re.I)
 _STOP = re.compile(
     r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bMrs)(?<! [ap])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
 )
+# an order of events that no check reads: "after those messages", "first"; not "after 12:28 a.m."
+_IN_ORDER = re.compile(
+    r"\b(?:after|before|following|followed|then|next|first|last|earlier|later|prior|again)\b"
+    r"(?!  | ?(?:noon|midnight)\b)",
+    re.I,
+)
 _NEXT_CLAUSE = re.compile(r"[,;:]\s|\b(?:and|but|then|while|when|after|before)\b", re.I)
-_ONE_ON = re.compile(r"\b(?:first|second|third|last|latter|former|longest|other)\b[^,;.]*$", re.I)
+_ONE_ON = re.compile(r"\b(?:first|second|third|last|latter|former|longest|other)\b"
+                     r"(?:[^,;.]|(?<=\b[ap])\.|(?<=\.m)\.)*$", re.I)  # fmt: skip
 _DAYTIME = re.compile(r"\b(morning|afternoon|evening)\b", re.I)
 _HOURS = {"morning": (0, 12.25), "afternoon": (11.75, 18.5), "evening": (16, 24)}
+# an hour that the words name and no clock time does: a search may keep to it
+_HOUR_WORD = re.compile(
+    r"\b(?:night|overnight|midnight|noon|midday|dawn|dusk|early|late|later|earlier|hours?|minutes?"
+    r"|seconds?|moments?|shortly|soon|after|before|following|until|till|then|since|within|that"
+    r"|same|while|during)\b",
+    re.I,
+)
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _FILLERS = frozenset(
     "a an and approximately about around at by call in it lasted lasting of on or read reading said"
@@ -560,6 +585,8 @@ class AnswerCheck:
         self._left_open: list[tuple[int, int]] = []  # and that are called open
         self.counter = claim_counts.Counter(self.search)
         self.calls = CallWords(self.counter)
+        self.content = Content(self.search)
+        self._periods: dict[tuple[str, int, int], claim_counts.Period] = {}
 
     def problems(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """Why an answer is refused; empty when every check passed."""
@@ -591,6 +618,8 @@ class AnswerCheck:
             if p.finding != "open":
                 with suppress(SearchError, TypeError, ValueError):  # _part names such a search
                     why = [*why, *reach.problems(p)]
+                    if not why and p.finding == "differs":
+                        why = self._as_claimed(claim, p, beside, reach)
             if not why and p.finding == "shown":
                 cut = claim_quotes.cut_short(claim, p.words, self._rows(p))
                 cut = cut or claim_confirm.saved_as(self, p)
@@ -766,7 +795,7 @@ class AnswerCheck:
                 " be a part of its own"
             )
         others = [r for i in {*beside, *(c.id for c in p.records)} if (r := self.search.row(i))]
-        why = self.calls.unlike(said, near, others)
+        why = self.calls.unlike(said, near, others, rows)
         return why and f"{why}; else that part is open"
 
     def _near(self, claim: str, p: Part, rows: list[Any]) -> Callable[[int], list[Any]]:
@@ -1037,6 +1066,76 @@ class AnswerCheck:
                 )
         return ""
 
+    def _as_claimed(
+        self, claim: str, p: Part, beside: set[str], reach: claim_reach.Reach
+    ) -> list[str]:
+        """Why a part does not differ: each of its words is one that a record can answer, it names
+        a detail of its own (a time, a length, a gap, how a call went, who called whom), and the
+        records it cites pass every check that the same part would have to pass as shown."""
+        rows = [self.search.row(c.id) for c in p.records]
+        if not rows or not all(rows):
+            return []
+        texts = any(r.group for r in rows)
+        said = _flat(p.words)
+        text = bool(texts and _BY_TEXT.search(said))
+        long = [x for x in claim_times.amounts(said) if x.use]
+        apart = any(x.use == "gap" for x in long)
+        timed = long or _CLOCK.search(_blank(p.words)) or re.search(r"\b(?:noon|midnight)\b", said)
+        if not (
+            text
+            or timed
+            or not texts
+            and self.calls.tells(said)
+            or self.counter.went_so(claim, self._span(claim, p), rows)
+        ) or (_IN_ORDER.search(said) and not apart):
+            return []
+        read = self.calls.unread if texts else self.calls.not_held
+        if read(_LENGTH.sub(" ", said), rows):
+            return []
+        each = (
+            [[c] for c in p.records]
+            if len(p.records) > 1 and not apart and not _COUNTED.search(p.words)
+            else []
+        )
+        opened, span = self._opened, self._span(claim, p)
+        self._opened = [x for x in opened if x != span]
+        why = []
+        for some in (p.records, *each):  # one that is cited to compare with does not fit it
+            shown = p.model_copy(update={"finding": "shown", "records": some})
+            went = self._how_it_went(claim, shown, beside)
+            why += [went] if went else self._grounds(claim, shown) + reach.problems(shown)
+            why += self._details(claim, shown, {c.id for c in some}, beside)
+        self._opened = opened
+        if not why and self._close(claim, p, rows, beside):
+            return ["the records it cites fit this part as the claim states it: it does not differ"]
+        if text and all(x.startswith(_NO_TEXT) for x in why):
+            return [f"{_NO_TEXT}, so whether it is one is open and never differs"]
+        return []
+
+    def _close(self, claim: str, p: Part, rows: list[Any], beside: Iterable[str]) -> bool:
+        """Whether every length, gap and time of day of a part is so near that of the records that
+        nobody would call it another: closer than what a part called shown may be off."""
+        said, blank = _flat(p.words), _blank(p.words)
+        others = [r for i in beside if (r := self.search.row(i))]
+        held = [float(r.duration_s) for r in rows if r.duration_s is not None]
+        held += _gaps(rows, others)
+        for x in claim_times.amounts(said):
+            near = 60 if _HEDGED.search(said) or _LOOSELY.search(said) else 30
+            if x.use == "gap":  # nobody times a pause to the second
+                near = max(60, x.seconds / 12)
+            if not x.side and not any(abs(h - x.seconds) <= near for h in held):
+                return False
+        times = [_minute_of(t) for t, _ in self._moments([r.id for r in rows], None, claim)]
+        if _clock_ranges(blank):
+            return True
+        near = 10 if _HEDGED.search(said) or _LOOSELY.search(said) else 3
+        clocks = [m for m in _CLOCK.finditer(_undated(blank)) if not _RAN.match(blank, m.start())]
+        return all(
+            claim_times.bound(blank[: m.start()])
+            or any(abs(t - w) <= near for t in times for w in _minutes(m))
+            for m in clocks
+        )
+
     def _read_as_utc(self, claim: str, p: Part) -> str:
         """Why a detail other than the time stays open: the claimed clock time, read as UTC, is
         that of another record between the same two sides, so the claim may mean that one."""
@@ -1226,7 +1325,7 @@ class AnswerCheck:
         out: list[str] = []
         if p.finding == "shown":
             out += self._miscounted(claim, p)
-            out += self._unlike(claim, p) + self._none_longer(claim, p)
+            out += self._unlike(claim, p) + self._none_longer(claim, p) + self._content(claim, p)
             cited = [self.search.row(c.id) for c in p.records]
             if cited and all(cited) and (why := other_phone(self.counter, _flat(p.words), cited)):
                 out.append(why)
@@ -1361,8 +1460,12 @@ class AnswerCheck:
         ).casefold()
         out = []
         apps = [m[1] for m in _APP_NAMED.finditer(said)]
-        if apps and not (any if re.search(r" or |\bMMS", said) else all)(
-            x.casefold() in held for x in apps
+        every = [held]
+        if apps and len(rows) > 1 and of_each(said, said.find(apps[0])):  # "both over WhatsApp"
+            every = [self.search.line(r.id).casefold() for r in rows]
+        if apps and not all(
+            (any if re.search(r" or |\bMMS", said) else all)(x.casefold() in line for x in apps)
+            for line in every
         ):
             out.append(f"no record it cites is said to be of {', '.join(dict.fromkeys(apps))}")
         if (
@@ -1371,10 +1474,7 @@ class AnswerCheck:
             and texts
             and not any(map(self.search.by_text, texts))
         ):
-            out.append(
-                "a text message is the phone's own, and every message it cites is an app's, so"
-                " whether it is a text message is open"
-            )
+            out.append(f"{_NO_TEXT}, so whether it is a text message is open")
         ways = {r.direction.replace("missed", "incoming") for r in rows}
         for way in ("incoming", "outgoing"):
             # the other phone's "outgoing" call is one its receiver "received an incoming call" by
@@ -1393,6 +1493,46 @@ class AnswerCheck:
             if not any(self.search.files_of(r) for r in texts):
                 out.append("no message it cites holds a file")
         return out
+
+    def _content(self, claim: str, p: Part) -> list[str]:
+        """What core/audit/claim_content.py says of the figures, files, saved names and lists of a
+        part."""
+        rows = [r for c in p.records if (r := self.search.row(c.id))]
+        texts = [r for r in rows if r.group]
+        contacts = [c.id for c in p.records if c.id.startswith("contact:")]
+        for s in (s for s in p.searches if s.search == "contacts" and not contacts):
+            contacts += self.search.run(s.search, s.filters).ids
+        at, end = self._span(claim, p)
+        flat = self.search.without_names(_flat(claim))
+        said = self._own_words(claim, p, " ")
+        for title in {t for r in texts if len(t := self.search.title(r)) > 3}:
+            said, flat = (re.sub(re.escape(title), lambda m: " " * len(m[0]), x, flags=re.I)
+                          for x in (said, flat))  # fmt: skip
+        why = (
+            self.content.file_unlike(said, texts)
+            or self.content.saved_unlike(p.words, contacts, rows)
+            or self.content.number_unlike(flat[at:end], texts, True)
+        )
+        for m in _DAY_LIST.finditer(claim):  # "September 28 and 29"
+            flat = flat[: m.start()] + " " * len(m[0]) + flat[m.end() :]
+        if not why and rows:
+            figure = figure_not_held(
+                claim_counts.without_counts(claim, flat)[at:end],
+                [f"{r.text} {' '.join(self.search.files_of(r))} {self.search.title(r)}"
+                 for r in texts],
+                [self.search.line(r.id) for r in rows],
+                not texts,
+            )  # fmt: skip
+            why = figure and f"the figure {figure!r} stands in no message it cites"
+        if not why and texts:
+            on = self.counter.names_on(rows)
+            told = no_message_shows(
+                self.counter.marked(self._own_words(claim, p, " ", True), on),
+                self.counter.marked(said, on),
+                [r.text for r in texts],
+            )
+            why = told and f"no message it cites says {told!r}, and no record shows it: open"
+        return [why] if why else []
 
     def _none_longer(self, claim: str, p: Part) -> list[str]:
         """ "No call lasted longer than four minutes" rests on a search that would hold one."""
@@ -1415,8 +1555,10 @@ class AnswerCheck:
             p.finding,
             [r for c in p.records if (r := self.search.row(c.id))],
             [r for i in ids if (r := self.search.row(i))] if used else None,
-            lambda r, a, b: self._in_period(claim, r, a, b),
+            lambda a, b: self._period(claim, a, b),
             bool(_LOG_SAYS.search(_QUOTED.sub(" ", claim))),
+            [(s.search == "messages", s.filters) for s in used],
+            self.calls.plain,
         )
         return [why] if why else []
 
@@ -1424,20 +1566,39 @@ class AnswerCheck:
         """Whether a record falls in the days and hours that the words from a to b count over,
         or, where they name none, those that the sentence or the claim names; None when no day is
         named."""
+        return self._period(claim, a, b).holds(r)
+
+    def _period(self, claim: str, a: int, b: int) -> claim_counts.Period:
+        """The days and hours that the words from a to b of a claim count over."""
+        if (claim, a, b) not in self._periods:
+            if len(self._periods) > 64:
+                self._periods.clear()
+            self._periods[claim, a, b] = self._read_period(claim, a, b)
+        return self._periods[claim, a, b]
+
+    def _read_period(self, claim: str, a: int, b: int) -> claim_counts.Period:
         plain = _blank(claim)
         lo = max((m.end() for m in _STOP.finditer(plain, 0, a)), default=0)
         hi = next((m.start() for m in _STOP.finditer(plain, a + 1)), len(plain))
+        said = plain[lo:hi]
+        spans = [c for c in _clock_ranges(plain) if lo <= c[0] < hi]
+        # "twice before 9 a.m.", next to the count alone: another time is another record's
+        clocks = [m for m in _CLOCK.finditer(_undated(plain)) if lo <= m.start() < hi]
+        hours = [m for m in clocks if a <= m.start() < b]
+        edge = claim_times.bound(plain[: hours[0].start()]) if len(hours) == 1 else None
+        part = {x.lower() for x in _DAYTIME.findall(said)}
+        read = len(clocks) == (len(spans) or bool(edge)) and len(part) < 2
+        loose = not read or bool(_HOUR_WORD.search(_undated(said)))
         for x, y in ((a, b), (lo, hi), (0, len(plain))):
             days = [d for d in _DAY.finditer(plain) if x <= d.start() < y]
             # "three messages, the last on March 7"
             if days := [d for d in days if not _ONE_ON.search(plain[b : d.start()])]:
                 break
         else:
-            return None
-        said = plain[lo:hi]
+            return claim_counts.Period(lambda r: None, loose=loose)
+        anywhen = claim_counts.Period(lambda r: None if r.ts is None else True, loose=loose)
         if (
-            r.ts is None
-            or _NEXT.search(plain)
+            _NEXT.search(plain)
             or _SPAN.search(said)
             or any(
                 _EXAMINED.search(plain[max(0, d.start() - 60) : d.start()])
@@ -1445,7 +1606,7 @@ class AnswerCheck:
                 for d in days
             )
         ):
-            return None if r.ts is None else True
+            return anywhen
         every = list(_DAY.finditer(plain))
         named = [n for d in days if (n := _date(d, _year_near(every, d)))]
         first, last = min(named), max(named)
@@ -1454,39 +1615,38 @@ class AnswerCheck:
             first, last = ((0, 0, 0), last) if early else (first, (9999, 12, 31))
         if not first[0] and first != (0, 0, 0) or not last[0]:  # a day with no year bounds nothing
             if first[1:] != last[1:] or len(named) > 1:
-                return True
+                return anywhen
         night = timedelta(hours=7 if re.search(r"\b(?:over)?night\b", said, re.I) else 0)
-        spans = [c for c in _clock_ranges(plain) if lo <= c[0] < hi]
-        # "twice before 9 a.m.", next to the count alone: another time is another record's
-        hours = [m for m in _CLOCK.finditer(_undated(plain)) if a <= m.start() < b]
-        edge = claim_times.bound(plain[: hours[0].start()]) if len(hours) == 1 else None
-        zones = [z for z in (self.search.zone(r.device_id), *_named_zones(plain)) if z]
-        if not zones:
-            return True
-        for z in zones:
-            t = r.ts.astimezone(z)
-            if not any(
-                first[bool(not first[0]) :] <= ((u.year, u.month, u.day)[bool(not first[0]) :])
-                <= last[bool(not first[0]) :]
-                for u in (t, t - night)
-            ):  # fmt: skip
-                continue
-            if (
-                edge
-                and not spans
-                and not claim_times.within(edge, _minute_of(t), _minutes(hours[0]))
-            ):
-                continue
-            if spans and len({c[2:] for c in spans}) == 1:
-                if not _inside(int(_minute_of(t)), spans[0][2] - 2, spans[0][3] + 2):
+        own_zones, no_year = _named_zones(plain), not first[0]
+
+        def holds(r: Any) -> bool | None:
+            if r.ts is None:
+                return None
+            zones = [z for z in (self.search.zone(r.device_id), *own_zones) if z]
+            for z in zones:
+                t = r.ts.astimezone(z)
+                if not any(
+                    first[no_year:] <= (u.year, u.month, u.day)[no_year:] <= last[no_year:]
+                    for u in (t, t - night)
+                ):
                     continue
-            elif (
-                not spans and (part := _DAYTIME.findall(said)) and len({*map(str.lower, part)}) == 1
-            ):
-                if not _inside(t.hour + t.minute / 60, *_HOURS[part[0].lower()]):
+                if (
+                    edge
+                    and not spans
+                    and not claim_times.within(edge, _minute_of(t), _minutes(hours[0]))
+                ):
                     continue
-            return True
-        return False
+                if spans and len({c[2:] for c in spans}) == 1:
+                    if not _inside(int(_minute_of(t)), spans[0][2] - 2, spans[0][3] + 2):
+                        continue
+                elif not spans and len(part) == 1:
+                    if not _inside(t.hour + t.minute / 60, *_HOURS[min(part)]):
+                        continue
+                return True
+            return not zones
+
+        ends = [_real_day(*d) for d in (first, last)]
+        return claim_counts.Period(holds, True, ends[0], ends[1], loose)
 
     def _moments(
         self, ids: Iterable[str], zone: ZoneInfo | None, claim: str
@@ -1690,6 +1850,11 @@ class AnswerCheck:
                     out.append(r)
         return out
 
+    def _sum(self, rows: Iterable[Any]) -> int:
+        """The seconds that some calls ran together, a copy on another phone counted once."""
+        calls = self.search.joined(r for r in rows if not r.group)
+        return sum(max(r.duration_s or 0 for r in g) for g in calls)
+
     def _spans(self, claim: str, p: Part, beside: Iterable[str]) -> list[str]:
         """The minutes a part names: a call's length against the lengths of the calls it cites, the
         time between two records against the times between those cited."""
@@ -1721,15 +1886,24 @@ class AnswerCheck:
                 more |= {o.id: o for o in self._left_out(claim, p, rows)} if x.none else {}
                 rows = [o for o in more.values() if self._in_period(claim, o, at, at) is not False]
             held = [float(r.duration_s) for r in rows if r.duration_s is not None]
-            if re.search(r"\btotal(?:l?ing|l?ed)|\bcombined\b", blank, re.I):
-                every = {r.id: r.duration_s or 0 for r in (*cited, *found)}
-                held += [sum(r.duration_s or 0 for r in cited), sum(every.values())]
+            if claim_times.is_sum(blank, x) and any(not r.group for r in (*cited, *found)):
+                sums = [self._sum(cited), self._sum(found)]
+                if not any(claim_times.fits_sum(x, h) for h in sums if h):
+                    out.append(f"the calls it rests on do not add up to {x.said}")
+                continue
+            if x.use != "gap" and of_each(blank, x.at):
+                held = [float(r.duration_s or 0) for r in cited if not r.group]
+                if len(held) > 1 and not all(claim_times.fits_length(x, [h]) for h in held):
+                    out.append(f"not every call it cites lasted {x.said}")
+                    continue
             calls = any(not r.group for r in (*cited, *found))
             if x.use == "difference":
                 long = [r.duration_s for r in (*cited, *others) if r.duration_s is not None]
                 if not any(abs(abs(a - b) - x.seconds) <= x.slack for a in long for b in long):
                     out.append(f"no two calls it cites differ by {x.said}")
                 continue
+            if whole and x.use == "gap" and not x.apart and not x.side:
+                x = replace(x, side="most")  # "three calls over a 20-minute period"
             spans = whole_gap if whole and x.side == "most" and not x.apart else gaps
             if x.use == "gap" or not calls:
                 if not (x.apart or x.side == "most" or calls):

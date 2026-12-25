@@ -25,9 +25,17 @@ _LOGGED = (
 )
 _BOTH_FILES = re.compile(
     r"\b(?:both|the two|each of the(?: two)?|each)(?: of the)? (?:\w+ )?"
-    rf"(?:phones?|devices?|handsets?|(?:call )?logs?|extractions?|reports?)'? (?:\w+ )?{_LOGGED}\b"
-    r"|\bon both (?:\w+ )?(?:phones|devices|handsets|logs)\b"
+    r"(?:(?:tele|cell)?phones?|devices?|handsets?|(?:call )?logs?|extractions?|reports?)'?"
+    rf" (?:\w+ )?{_LOGGED}\b"
+    r"|\b(?:on|in) both (?:\w+ )?(?:(?:tele|cell)?phones|devices|handsets|logs)\b"
     r"|\b(?:logs|records|extractions|reports|histories) (?:of|from|on|for) both\b",
+    re.I,
+)
+# "found on the TARGET PHONE and on QUILL's phone"
+_A_PHONE = r"(?:(?:tele|cell)?phone|device|handset|item \d+)\b"
+_AND_ON = re.compile(
+    r"\b(?:found|present|appears?|appeared|located|stands?|stored|held) (?:both )?(?:on|in)"
+    rf" [^.,;]{{0,40}}?{_A_PHONE},? and (?:also )?(?:on|in) [^.,;]{{0,40}}?{_A_PHONE}",
     re.I,
 )
 # "from his second number", "from two different phones"
@@ -62,7 +70,8 @@ def other_phone(counter: Counter, said: str, rows: Sequence[Any]) -> str:
         if not any(_ends_in(counter, r, d, 0 if came else 1 if went else 2) for r in rows):
             side = " on that side" if came or went else ""
             return f"no record it cites has a number ending in {d}{side}"
-    if (m := _BOTH_FILES.search(said)) and len({r.device_id for r in rows}) < 2:
+    m = _BOTH_FILES.search(said) or _AND_ON.search(named)
+    if m and len({r.device_id for r in rows}) < 2:
         return f"{m[0]!r}: every record it cites stands in the file of one phone"
     if m := _MORE_NUMBERS.search(said):
         far = {

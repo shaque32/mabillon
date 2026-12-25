@@ -13,7 +13,11 @@ from tests.test_claim_search_checks import CHOSEN, NOOR, OTTO, Phone, part, used
 
 BUYER, CARRIER = "+16465550144", "+16465550155"
 NO_ONE = "each message or call is judged by one record of its own"
-ORDER = "do not stand as"
+ORDER = ("do not stand as", "came after it", "in that order")  # whichever check says it first
+
+
+def _says(got: str, why: str | tuple[str, ...]) -> bool:
+    return any(w in got for w in ((why,) if isinstance(why, str) else why))
 
 
 def _phone(**kw: str) -> Phone:
@@ -73,10 +77,10 @@ def _lamp(p: Phone) -> tuple[str, str]:
          ORDER),
     ],
 )  # fmt: skip
-def test_the_words_the_time_and_who_come_from_one_message(claim: str, why: str):
+def test_the_words_the_time_and_who_come_from_one_message(claim: str, why: str | tuple[str, ...]):
     p = _phone()
     got = _shown(p, claim, *_lamp(p))
-    assert why in got if why else got == ""
+    assert _says(got, why) if why else got == ""
 
 
 @pytest.mark.parametrize(
@@ -99,11 +103,13 @@ def test_the_words_the_time_and_who_come_from_one_message(claim: str, why: str):
          " QUILL.", NO_ONE),
     ],
 )  # fmt: skip
-def test_the_side_the_hour_and_the_length_come_from_one_call(claim: str, why: str):
+def test_the_side_the_hour_and_the_length_come_from_one_call(
+    claim: str, why: str | tuple[str, ...]
+):
     p = _phone()
     ids = p.call("03-04 19:40", 60), p.call("03-04 19:45", 600, way="incoming")
     got = _shown(p, claim, *ids)
-    assert why in got if why else got == ""
+    assert _says(got, why) if why else got == ""
 
 
 def test_two_people_one_verb_names_need_a_record_each():
@@ -141,7 +147,7 @@ def test_an_answer_stands_next_after_what_it_answers():
     p.message("03-04 10:02", "no")
     p.message("03-04 10:03", "want to see it", out=True)
     b = p.message("03-04 10:05", "ya come by")
-    assert ORDER in _shown(p, claim, a, b)
+    assert _says(_shown(p, claim, a, b), ORDER)
 
 
 def test_exchanged_needs_one_each_way():
@@ -335,8 +341,11 @@ def test_a_saved_name_is_the_one_the_contact_has():
     said = "The number (646) 555-0122 was saved in the phone as "
     for claim, why in (
         (f'{said}"Noor."', ""),
-        (f'{said}"Otto Lind."', "as the name saved there"),  # somebody the case knows
-        (f"{said}Uncle Bo.", "as the name saved there"),
+        (
+            f'{said}"Otto Lind."',
+            "is not the name the records it cites give",
+        ),  # somebody the case knows
+        (f"{said}Uncle Bo.", "is not the name the records it cites give"),
     ):
         got = p.refused(claim, part(claim, "shown", "contact:p1:0"))
         assert why in got if why else got == ""

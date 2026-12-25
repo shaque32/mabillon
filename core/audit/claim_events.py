@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from core.audit import claim_answer as ca
-from core.audit import claim_times
+from core.audit import claim_days, claim_times
 from core.audit.claim_reach import _COUNTS, _SENTENCE_END, _level
 from core.audit.claim_who import _JOINT, _SAME_ONE, EITHER, GOT, SENT, Someone, fits
 
@@ -46,7 +46,9 @@ _ITEM = (
 # "after her call at 7:45", "in response to X's text": another message or call than the act's own
 _BESIDE = re.compile(
     r"\b(?P<prep>(?:after|before|following|prior to)(?= an? )|after|before|following|prior to|to"
-    r"|about) (?:the|his|her|their|that|this|(?<!to )(?<!about )an?"
+    r"|about|(?:(?<=second )|(?<=minute )|(?<=hour )|(?<=day )"
+    r"|(?<=seconds )|(?<=minutes )|(?<=hours )|(?<=days ))of) (?:the|his|her|their|that|this"
+    r"|(?<!to )(?<!about )an?"
     r"|(?:(?:the )?[\w.-]+ )?[\w.-]+'s?)"
     rf"(?: (?!(?:and|but|that|who|which|in|on|at|by|to)\b)[\w-]+){{0,3}}?"
     rf" (?:{_ITEM}\b|,? ?(?=\0))"
@@ -321,7 +323,8 @@ class Events:
                     if not moments:
                         return False
                     if kind == "day":
-                        why = self.check._days(alone, moments, "", 0, [], set(), blank)
+                        none = claim_days.Told(set(), set(), set())  # a told day is no detail here
+                        why = self.check._days(alone, moments, "", 0, [], none, blank, [])
                     else:
                         long = [r.duration_s] if r.duration_s is not None else []
                         why = self.check._clocks(
