@@ -1046,6 +1046,8 @@ class AnswerCheck:
         held += _gaps(rows, others)
         for x in claim_times.amounts(said):
             near = 60 if _HEDGED.search(said) or _LOOSELY.search(said) else 30
+            if x.use == "gap":  # nobody times a pause to the second
+                near = max(60, x.seconds / 12)
             if not x.side and not any(abs(h - x.seconds) <= near for h in held):
                 return False
         times = [_minute_of(t) for t, _ in self._moments([r.id for r in rows], None, claim)]
