@@ -16,6 +16,7 @@ SKIPPED: dict[str, str] = _WORDS["skipped"]
 TIMES: dict[str, str] = _WORDS["times"]
 FLAGGED: dict[str, str] = _WORDS["flagged"]
 COUNTED: dict[str, str] = _WORDS["counted"]
+SECOND: dict = _WORDS["second_column"]  # its line, and the fields whose loss the report lists
 INFO_ONLY = frozenset(_WORDS["info_only"])  # on the screen's own list, not in the report
 
 TOOLS = {"ufdr": ("Cellebrite Reader", "package"), "axiom": ("AXIOM Examine", "report")}
@@ -140,11 +141,13 @@ def _table(t: dict, xml: bool, tool: str, container: str) -> list[str]:
     for k, n in sorted((t.get("time_problems") or {}).items()):
         said = f"{many(n, 'time value')} {TIMES[k]}." if k in TIMES else NO_LINE.format(k)
         out.append(where + fill(said, n) + see((t.get("time_problem_locators") or {}).get(k) or []))
-    out += [
-        where + NO_LINE.format("a second column")
-        for d in t.get("duplicate_columns") or []
-        if d.get("read_for") != "compare"  # no item to review: the records that differ are listed
-    ]
+    for d in t.get("duplicate_columns") or []:
+        # one compared record by record is no item to review (the records that differ are listed),
+        # nor is one of a field the report does not rest on: the screen lists both
+        if d.get("field") in SECOND["fields"] and d.get("read_for") != "compare":
+            known = "read_for" not in d  # a reason that is not here has no line to compare
+            said = SECOND["said"] if known else NO_LINE.format("a second column")
+            out.append(where + said.format(column=d.get("column"), used=d.get("used")))
     if t.get("merged_columns_not_filled"):
         out.append(where + NO_LINE.format("merged cells"))
     for k, places in sorted((t.get("flagged_locators") or {}).items()):

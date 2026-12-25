@@ -204,6 +204,8 @@ class Row:
     # the direction the row's own structure states where no cell names one: a UFDR message's
     # parties (the phone's owner as its sender or as a recipient)
     stated: str | None = None
+    # the texts that differ in a UFDR record's own fields (not in a message quoted inside it)
+    own: frozenset[str] = frozenset()
 
     def texts(self) -> list[str]:
         return [v for v in self.cells.values() if v]
@@ -218,6 +220,10 @@ class Row:
             and (value[len(v + sep) :] in held or self.twice(value[len(v + sep) :], fields, sep))
             for v in held
         )
+
+    def whole(self, body: str) -> bool:
+        """Whether a stored text holds each of the texts the record itself writes, and no other."""
+        return {x.strip() for x in body.split("\n|\n")} == self.own
 
     def times(self) -> list[tuple[str, datetime]]:
         out = []
@@ -384,13 +390,26 @@ class Ufdr:
             if _tag(c) == "model"
         ]
 
+    @staticmethod
+    def _own(model: ET.Element) -> frozenset[str]:
+        """The texts a record writes in its own fields, spaces at the ends aside."""
+        said = {
+            (v.text or "").strip()
+            for f in model
+            if _tag(f) == "field" and (f.get("name") or "").casefold() in _TEXT_FIELDS
+            for v in f
+            if _tag(v) == "value"
+        }
+        return frozenset(said - {""})
+
     def _message_row(self, locator: str, chat: ET.Element, message: ET.Element) -> Row:
         """A chat message's own fields, with its chat's participants (whom it went to)."""
         cells = self._cells(message)
         for k, v in self._cells(chat, NESTED_ROWS).items():
             if k.split("#", 1)[0] in ("Identifier", "Name"):
                 cells[f"chat {k}"] = v
-        return Row(locator, cells, self._owner_side(message) or self._sender_side(message, chat))
+        side = self._owner_side(message) or self._sender_side(message, chat)
+        return Row(locator, cells, side, self._own(message))
 
     def _sender_side(self, message: ET.Element, chat: ET.Element) -> str | None:
         """The direction a message with no owner mark of its own takes from its chat, when the
@@ -455,7 +474,7 @@ class Ufdr:
             parent, model = model, inner[k]
         if parent is not model and parts[-1].startswith("Messages["):
             return [self._message_row(locator, parent, model)]
-        return [Row(locator, self._cells(model, NESTED_ROWS))]
+        return [Row(locator, self._cells(model, NESTED_ROWS), own=self._own(model))]
 
     def all_rows(self, type_name: str) -> list[Row]:
         """Each model of a type as a row; a chat's messages each a row of their own, so a
@@ -2864,6 +2883,15 @@ class Tracer:
                 )
             ):
                 rep.counts["attachments named by their file"] += 1
+            elif rid.startswith("msg:") and any(
+                len(row.own) > 1 and not row.whole(rec.body or "") for row in rows
+            ):
+                rep.add(
+                    WRONG_VALUE,
+                    "records",
+                    f"{rid} body {(rec.body or '')[:60]!r}",
+                    "its record writes two texts that differ, and not all of them are kept",
+                )
             elif rec.body and any(row.twice(rec.body, _TEXT_FIELDS, "\n|\n") for row in rows):
                 rep.counts["texts a record writes twice"] += 1
             elif rec.body and rec.body not in texts and self._joined(rec):
