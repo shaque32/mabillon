@@ -202,6 +202,32 @@ def _testability_repair(p: dict) -> str:
     return f"The testability step ran{_for(p)}" + (f": {q(outcome)}." if outcome else ".")
 
 
+def _claim_search_round(p: dict) -> str:
+    asked = p.get("asked") if isinstance(p.get("asked"), list) else []
+    did = {
+        "searches": f"asked for {len(asked)} search{'' if len(asked) == 1 else 'es'}",
+        "answer": "answered",
+        "refused": "gave an answer that code's checks refused",
+        "unusable": "gave a reply code could not use",
+    }.get(_s(p, "reply"), "replied")
+    return f"Claim search{_for(p)}: the model {did}."
+
+
+def _claim_search_answer(p: dict) -> str:
+    parts = p.get("parts") if isinstance(p.get("parts"), list) else []
+    if _s(p, "outcome") != "answered":
+        return f"The claim search{_for(p)} ended with no answer."
+    return (
+        f"The claim search{_for(p)} proposed what the records show for "
+        f"{_plural(len(parts), 'part')}. It changes no verdict."
+    )
+
+
+def _claim_part(p: dict) -> str:
+    n = _n(p, "part")
+    return f"part {n if n is not None else ''} of the claim search{_for(p)}".replace("  ", " ")
+
+
 def _exhibit_match(p: dict) -> str:
     found, missing = _n(p, "excerpts_found"), _n(p, "excerpts_not_found")
     # the files that were searched, so "not found" is read against them
@@ -289,6 +315,10 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "testability.repair": _testability_repair,
     "testability.accept": lambda p: f"Accepted the proposed check{_for(p)}{_reason(p)}",
     "testability.reject": lambda p: f"Rejected the proposed check{_for(p)}{_reason(p)}",
+    "claim_search.round": _claim_search_round,
+    "claim_search.answer": _claim_search_answer,
+    "claim_search.accept": lambda p: f"Accepted {_claim_part(p)}{_reason(p)}",
+    "claim_search.reject": lambda p: f"Rejected {_claim_part(p)}{_reason(p)}",
     "evidence.decide": _evidence_decide,
     "verdict.confirm": lambda p: f"Confirmed the verdict{_on(p)}{_reason(p, 'note')}",
     "verdict.override": _verdict_override,

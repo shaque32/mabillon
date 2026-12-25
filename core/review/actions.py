@@ -189,6 +189,53 @@ def decide_repair(
         )
 
 
+def decide_claim_part(
+    conn: sqlite3.Connection,
+    claim_id: str,
+    part_sha256: str,
+    accept: bool,
+    actor: str,
+    reason: str = "",
+    clock: Clock | None = None,
+) -> None:
+    """Accept or reject one part of what the claim search (core/audit/claim_search.py) proposed
+    for a claim, from the claim page's card. The decision is on that part as shown: its words,
+    finding, quotes, searches and the records it cites (`part_sha256`), so a changed answer or
+    record needs a new one, and a page left open across either decides nothing. It is logged and
+    does not change the verdict: nothing in core/audit/rules.py reads it."""
+    from core import pipeline
+    from core.audit import claim_search
+
+    _expert(actor)
+    shown = claim_search.shown(conn, pipeline.view_run(conn), claim_id)
+    part = next((p for p in shown.parts if p.sha256 == part_sha256), None) if shown else None
+    if shown is None or part is None:
+        raise ReviewError(f"no such part in the claim search on screen for {claim_id}")
+    if not part.current:
+        raise ReviewError(
+            f"{claim_id} or a record this part cites changed after the claim search; the next "
+            "claim search proposes again"
+        )
+    with conn:
+        audit_log.append(
+            conn,
+            _now(clock),
+            actor,
+            claim_search.ACCEPT_ACTION if accept else claim_search.REJECT_ACTION,
+            {
+                "claim_id": claim_id,
+                "run_id": shown.run_id,
+                "part": part.n,
+                "part_sha256": part_sha256,
+                "finding": part.part.finding,
+                "record_ids": [r.id for r in part.part.records],
+                "reason": reason.strip(),
+                "changes_verdict": False,
+                "via": "claim page",
+            },
+        )
+
+
 def confirm_agent_fail(
     conn: sqlite3.Connection,
     claim_id: str,

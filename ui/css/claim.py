@@ -507,6 +507,32 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 .pg-claim section.agent h2 { display: flex; flex-wrap: wrap; align-items: baseline;
   gap: var(--s1) var(--s3); margin: 0 0 var(--s2); font: 600 var(--t2)/var(--l2) var(--sans); }
 .pg-claim section.agent ul.proposed li { margin: 0 0 var(--s3); }
+/* the claim search's parts: one under the other, a line between them. Its column is narrower
+   than the records table at every width, so each record stacks: date and time, sender, words,
+   then the place in the file and the tier. The header row stays for screen readers. */
+.pg-claim ol.cs-parts { list-style: none; margin: var(--s3) 0; padding: 0; }
+.pg-claim ol.cs-parts > li { margin: 0; max-width: none; padding: var(--s4) 0;
+  border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.pg-claim ol.cs-parts h3 { margin: 0 0 var(--s2); }
+.pg-claim ol.cs-parts table.recs, .pg-claim ol.cs-parts table.recs tbody { display: block;
+  overflow: visible; }
+.pg-claim ol.cs-parts table.recs thead { position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip-path: inset(50%); }
+.pg-claim ol.cs-parts table.recs tr { display: grid; gap: 0 var(--s3);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "d t t" "from from from" "what what what" "src src tier";
+  padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
+.pg-claim ol.cs-parts table.recs tr:last-child { border-bottom: 0; }
+.pg-claim ol.cs-parts table.recs td { display: block; padding: 0; border: 0; border-radius: 0;
+  min-width: 0; }
+.pg-claim ol.cs-parts table.recs td.d { grid-area: d; }
+.pg-claim ol.cs-parts table.recs td.d:empty { display: none; }
+.pg-claim ol.cs-parts table.recs td.t { grid-area: t; }
+.pg-claim ol.cs-parts table.recs td.d:empty + td.t { grid-column: 1 / -1; }
+.pg-claim ol.cs-parts table.recs td.from { grid-area: from; color: var(--muted); }
+.pg-claim ol.cs-parts table.recs td.what { grid-area: what; }
+.pg-claim ol.cs-parts table.recs td.src { grid-area: src; text-align: left; white-space: normal; }
+.pg-claim ol.cs-parts table.recs td.tier { grid-area: tier; }
 
 /* the claim's wording: accept or remove on one line, then a new wording */
 .pg-claim form.wording-acts { margin: 0 0 var(--s3); }
