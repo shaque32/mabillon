@@ -76,7 +76,6 @@ from core.llm import cloud as cloud_llm
 from core.report.fmt import value
 from core.report.html import Header as ReportHeader
 from core.report.html import render_report
-from core.report.letter import request_letter
 from core.report.record_names import Labels, RecordNames
 from core.restore.store import ExhibitError, add_exhibit, match_exhibits, remove_exhibit
 from core.review import actions, activity, audit_log, flags, withheld
@@ -97,6 +96,7 @@ from ui import (
     gaps_page,
     help_pages,
     identity_pages,
+    letter_file,
     letter_page,
     log_page,
     overview_page,
@@ -985,8 +985,8 @@ class App:
             return self._html(timeline_pages.timeline_page(conn, page, self._timeline()))
         if p == "/gaps":
             return self._html(gaps_page.gaps_page(conn, page, self._timeline()))
-        if p == "/request-letter.txt":
-            return self._letter_text(conn, page)
+        if p in letter_file.FILES:
+            return self._letter_file(conn, page, p)
         if p == "/flags/summary.json":
             body = flags.summary_json(conn, req.query.get("pilot", ""))
             return Response(
@@ -2529,24 +2529,25 @@ class App:
         n = match_exhibits(conn, [f["id"]] if f.get("id") else None)
         return exhibits_page.searched_again(conn, n, f.get("id", ""))
 
-    def _letter_text(self, conn: sqlite3.Connection, page: pages.Page) -> Response:
-        text = request_letter(conn)
-        if text is None:
+    def _letter_file(self, conn: sqlite3.Connection, page: pages.Page, path: str) -> Response:
+        """The request letter as a file, text or Word, from the one text the page draws."""
+        letter = letter_file.drafted(conn)
+        if letter is None:
             return self._not_found(page, "no request is drafted for this case")
-        text, names = Labels(RecordNames(conn)).text(text)
+        text, names = letter
         try:
             check_report_text(html.escape(text))
         except InvariantViolation as err:
             back = "/request-letter", "Go back to Request letter"
             return self._withheld("the letter", err, back)
-        if names:
-            text += f"\n\n{names}"
+        kind, write = letter_file.FILES[path]
+        name = letter_file.NAME + path[path.rindex(".") :]
         return Response(
             200,
-            text.encode("utf-8"),
+            write(text, names),
             [
-                ("Content-Type", "text/plain; charset=utf-8"),
-                ("Content-Disposition", 'attachment; filename="mabillon-request-draft.txt"'),
+                ("Content-Type", kind),
+                ("Content-Disposition", f'attachment; filename="{name}"'),
                 *self._security_headers(),
             ],
         )

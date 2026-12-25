@@ -271,7 +271,7 @@ def test_an_encrypted_local_case_leaves_nothing_outside_its_folder_and_sends_not
             "/", "/claims", "/claim?id=C05", "/claim/new", "/identities", "/exhibits",
             "/selection", "/timeline", "/gaps", "/log", "/activity", "/activity.csv",
             "/report", "/report/read", "/report.html", "/setup", "/run", "/request-letter",
-            "/request-letter.txt", "/flags/summary.json", "/help",
+            "/request-letter.txt", "/request-letter.docx", "/flags/summary.json", "/help",
         ]  # fmt: skip
         for path in pages:
             status, _ = b.get(path)

@@ -232,8 +232,8 @@ def test_a_case_with_no_phone_file_is_not_called_a_full_extraction(tmp_path) -> 
     assert request_letter(c) is None and "full extraction" not in letter_body(c)
     c.close()
     page = _get(_app(db), "/request-letter")
-    assert "No phone file is in this case yet" in page.text
-    assert "recorded as a full extraction" not in page.text
+    assert "No phone files yet" in page.text
+    assert "No request letter needed" not in page.text and "as a full extraction" not in page.text
 
 
 # ---------------------------------------------------------------- 3. related threads

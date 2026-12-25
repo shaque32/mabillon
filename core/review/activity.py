@@ -79,6 +79,7 @@ PAGES = {
     "/selection": "Selection audit",
     "/selection/context": "Message in its exchange",
     "/request-letter": "Full-extraction request",
+    "/request-letter.docx": "Full-extraction request (Word document)",
     "/request-letter.txt": "Full-extraction request (download)",
     "/timeline": "Timeline check",
     "/gaps": "Gaps",

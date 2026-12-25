@@ -1,6 +1,5 @@
 """Exhibits (/exhibits): the list and the form that adds one, under .pg-exhibits with the prefix
-exb-. Then the rules of one exhibit (/exhibit), one of its messages (/exhibit/match) and the
-request letter.
+exb-. Then the rules of one exhibit (/exhibit) and one of its messages (/exhibit/match).
 
 Every value comes from the tokens in ui/theme.py; the shared parts are in ui/css/parts.py. The
 exhibit and match pages show fragments of the report (core/report/restore.py); the app styles them
@@ -12,7 +11,7 @@ CSS = """
 .piece { font: 400 var(--t1)/var(--l1) var(--mono); background: var(--sunk);
   padding: 0 var(--s1); border-radius: var(--radius-s); white-space: pre-wrap; }
 .nf { font-weight: 600; }
-pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
+pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
   font: 400 var(--t1)/var(--l1) var(--mono); margin: var(--s3) 0 0; padding: var(--s4);
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 
@@ -129,19 +128,6 @@ pre.letter, pre.exhibit-text { white-space: pre-wrap; overflow-wrap: anywhere;
 .pg-match p.tiers, .pg-context p.tiers { margin: 0 0 var(--s5); font-size: var(--t1);
   line-height: var(--l1); }
 .pg-match > p:not([class]) { color: var(--muted); }
-
-/* The request letter: one sheet at a letter's measure, the download beside the heading */
-.pg-letter .letter-head { display: flex; flex-wrap: wrap; align-items: flex-end;
-  justify-content: space-between; gap: var(--s3) var(--s6); max-width: 840px; }
-.pg-letter .letter-head > div { flex: 1 1 420px; }
-.pg-letter .letter-head p { margin: 0; }
-.pg-letter a.button { flex: none; }
-main:has(> .pg-letter) > .banner { max-width: 840px; }
-.pg-letter pre.letter { max-width: 840px; margin: var(--s5) 0 0; padding: var(--s6);
-  color: var(--ink); }
-@media (max-width: 600px) {
-  .pg-letter pre.letter { padding: var(--s4); }
-}
 
 /* The conversation table (core/report/restore.py context_table), wherever a page shows it:
    the exhibit match, a message in context and the Selection folds. Columns: UTC, phone's local
