@@ -1074,7 +1074,7 @@ class Reading:
     def _end_of_clause(self, start: int, v: Verb) -> int:
         t = self.text
         for m in re.compile(
-            r"[;:]|(?<!\.m)\.(?=\W|$)|,(?! (?:and |or |but |nor )?"
+            r";|:(?!\d)|(?<!\.m)\.(?=\W|$)|,(?! (?:and |or |but |nor )?"
             rf"(?:that|to|whether|if|not|only|just|because|since|(?!(?:using"
             rf"|{_ACTED})\b)[a-z]+ing)\b)"
             r"| (?:and|but|while|then|when|as) (?=\S)" + (r"| by " if v.passive else "")
@@ -1250,7 +1250,7 @@ _QUOTED_IN = re.compile(
 _PASTED = re.compile(r"^\s*([^\W\d_][\w .'-]{0,24}): .*$", re.M)
 _ASIDE = re.compile(r"\b(?:no|not|never|nor|neither|cannot|without|whether|if|nobody|may|might"
                     r"|claims?|claimed|who|open)\b|n't\b")  # fmt: skip
-_AN_ID = re.compile(r"\b(?:msg|call|contact):[^\s,;)]+(?: ?Log![^\s,;)]+)?")
+AN_ID = re.compile(r"\b(?:msg|call|contact):[^\s,;)]+(?: ?Log![^\s,;)]+)?")
 
 
 def passed_on(text: str, quote: str) -> bool:
@@ -1647,7 +1647,7 @@ class WhoCheck:
         cuts = [0, *(m.end() for m in re.finditer(r"[.;](?=\s|$)", read.text)), len(why)]
         for a, b in zip(cuts, cuts[1:], strict=False):
             said = why[a:b]
-            if _ASIDE.search(_even(said)) or any(i not in cited for i in _AN_ID.findall(said)):
+            if _ASIDE.search(_even(said)) or any(i not in cited for i in AN_ID.findall(said)):
                 continue
             for x in self._people(why, (a, b), on, ()):
                 plain = x.has("name") and x.side in (SENT, GOT) and x.verb

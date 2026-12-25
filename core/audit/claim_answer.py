@@ -226,6 +226,18 @@ _FILLERS = frozenset(
     " saying stating that the which within for was number utc est edt et eastern"
     f" {' '.join(_WEEKDAYS)}".split()
 )
+# what else may stand in words that say only when, or how long
+_OF_TIME = frozenset(
+    "after afterwards again ago and before day days during earlier exactly first following for from"
+    " hour hours just later less longer minute minutes month more moments next night one over same"
+    " second seconds shorter shortly some soon than that then there this through time to under"
+    " until was were week weeks with within year a an call message text".split()
+)
+_WHEN = re.compile(
+    r"\b(?:UTC|GMT|zone|midnight|noon|(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+    r"|morning|afternoon|evening|night|a\.?m|p\.?m)\b",
+    re.I,
+)
 # a weekday that dates a record, not one end of a period
 _WEEKDAY = re.compile(
     rf"\b(?<!before )(?<!after )(?<!until )(?<!through )(?<!to )(?<!and )({'|'.join(_WEEKDAYS)})\b"
@@ -246,6 +258,7 @@ _LABEL = re.compile(
     r"|Eastern|Central|Mountain|Pacific)"
 )
 _HAD = re.compile(r"\b(?:had|has|have|was|were|did|last|since)\b[^.;]*$", re.I)
+_TO_DO = re.compile(r"\bto (?!the\b)[a-z]+\b[^.;]*$")  # "to push their meeting to ..."
 _TO_DO_ON = re.compile(
     r"\bto (?!the\b)[a-z]+(?: (?:him|her|them|up|it))? (?:on|for|by)(?: \w+day,)? $"
 )
@@ -287,6 +300,13 @@ def _blank(s: str) -> str:
 def _undated(s: str) -> str:
     """The text with its days blanked: the year in "March 7, 2026 to 1930 hours" is no time."""
     return _DAY.sub(lambda m: " " * len(m[0]), s)
+
+
+def _timeless(s: str) -> str:
+    """The text in small letters without its days, times of day and lengths."""
+    for rx in (_DAY, _MONTH_ONLY, _CLOCK, _LENGTH, _WEEKDAY):
+        s = rx.sub(" ", s)
+    return s.casefold()
 
 
 def _countable(s: str) -> str:
@@ -831,6 +851,7 @@ class AnswerCheck:
             or self._another_length(claim, p, rows)
             or self._another_fits(claim, p)
             or self._same(claim, p)
+            or self._in_another_zone(claim, p)
         ):
             return [said]
         quoted = [_words(q) for q in _QUOTED.findall(p.words) or _QUOTED.findall(claim)]
@@ -933,6 +954,14 @@ class AnswerCheck:
     def _same(self, claim: str, p: Part) -> str:
         """Why a part does not differ: it holds nothing but days, times, lengths, numbers and
         quoted words, and the records it cites hold them as the claim gives them."""
+        so, rest = self.days.all_so(p)
+        if so is False:
+            return ""
+        timed = so or _LENGTH.search(_blank(p.words))
+        if timed and not set(re.findall(r"[^\W_]+", _timeless(rest))) - _FILLERS - _OF_TIME:
+            shown = p.model_copy(update={"finding": "shown", "searches": []})
+            if not self._details(claim, shown, {c.id for c in p.records}):
+                return "the records it cites stand in time as this part says, so it does not differ"
         rest = _QUOTED.sub(" \0 ", p.words)
         rest = _TEN_DIGITS.sub(" \0 ", rest)
         for detail in (_DAY, _CLOCK, _LENGTH):
@@ -958,6 +987,31 @@ class AnswerCheck:
             if any(not any(abs(t - w) <= 2 for t in held for w in ws) for ws in wanted):
                 return ""
         return "the records it cites hold this part as the claim states it, so it does not differ"
+
+    def _in_another_zone(self, claim: str, p: Part) -> str:
+        """Why a day or a time does not differ on a phone whose zone nobody knows: in one zone of
+        the United States the records stand just when the claim says."""
+        rows = [r for c in p.records if (r := self.search.row(c.id))]
+        said = _blank(p.words)
+        if (
+            not rows
+            or any(self.search.zone(r.device_id) for r in rows)
+            or _named_zones(_blank(claim))
+            or not (_DAY.search(said) or _CLOCK.search(said) or self.days.all_so(p)[0] is not None)
+            or not (_DAY.search(p.why) or _CLOCK.search(p.why) or _WHEN.search(p.why))
+        ):
+            return ""
+        for zone in claim_days.US_ZONES:
+            asks = ToConfirm(phone=rows[0].source_id, zone=zone.key, because="")
+            there = p.model_copy(update={"finding": "shown", "confirm": asks})
+            days = claim_days.Days(self, claim, [there], zone)
+            if not days.problems(there) and not self._details(claim, there, {r.id for r in rows}):
+                return (
+                    f"the zone of {rows[0].source_id} is not known, and in {zone.key} the record"
+                    " stands when the claim says: confirm the zone if the records point to it,"
+                    " else it is open"
+                )
+        return ""
 
     def _read_as_utc(self, claim: str, p: Part) -> str:
         """Why a detail other than the time stays open: the claimed clock time, read as UTC, is
@@ -1075,11 +1129,37 @@ class AnswerCheck:
             return []
         if c.zone not in available_timezones():
             return [f"{c.zone!r} is not a time zone name such as America/New_York"]
+        for r in filter(None, (self.search.row(x.id) for x in p.records)):
+            if known := self.search.zone(r.device_id):
+                return [
+                    f"the zone of {r.source_id} is known, {known.key}: compare the time with that,"
+                    " and leave 'confirm' out"
+                ]
+        if not self._points_to_a_zone(c.because):
+            return [
+                "'because' names nothing in the records that points to that zone: give the message"
+                " or the contact that does, with its id or its words, or it is open"
+            ]
         if c.zone in ("UTC", "GMT", "Etc/UTC", "Etc/GMT") and not re.search(
             r"\b(UTC|GMT)\b", claim
         ):
             return ["the claim does not say its time is in UTC, so fitting only UTC is not a match"]
         return []
+
+    def _points_to_a_zone(self, because: str) -> bool:
+        """Whether a reason names a message or a contact of the case, by its id or its words, or a
+        place that a message names. A call says nothing of where the phone was."""
+        ids = [i.rstrip(".") for i in claim_who.AN_ID.findall(because)]
+        if any(not i.startswith("call:") and get_record(self.conn, i) for i in ids):
+            return True
+        places = re.findall(r"(?<![.!?] )(?<!^)\b[A-Z][a-z]{3,}(?: [A-Z][a-z]+)*", _blank(because))
+        said = [q.strip(" .,") for q in _QUOTED.findall(because)] + [
+            x for x in places if _lower(x[:3]) not in _MONTH and not _WEEKDAY.search(x)
+        ]
+        return any(
+            len(q) > 3 and self.search.run("messages", {"text": q.replace("|", " ")}).total
+            for q in said
+        )
 
     def _tied_to_another(self, account: str, person: str, p: Part) -> str:
         """Whose an account already is in this case, when that is not the person to confirm."""
@@ -1431,13 +1511,19 @@ class AnswerCheck:
         # a day within what somebody told is one the message names, any other is its record's
         places = [m.start() for rx in (_DAY, _WEEKDAY) for m in rx.finditer(claim)]
 
+        own_at = [x for x in places if not claim_times.is_told(claim, x, x, places)]
+
         def may_be(m: re.Match[str]) -> list[tuple[int, int, int]]:
             a, b = at + m.start(), at + m.end()
             if not claim_times.is_told(claim, a, b, places, _times_in(claim)):
                 return own
             named = told.near(bool(_HAD.search(claim[max(0, a - 80) : a])))
             # "asked to meet on March 7": the day the message names, never that of its sending
-            sure = told.days and (_TO_DO_ON.search(claim[:a]) or any(x <= a < y for x, y in said))
+            sure = told.days and (
+                _TO_DO_ON.search(claim[:a])
+                or any(x < a for x in own_at)
+                and (_TO_DO.search(claim[:a]) or any(x <= a < y for x, y in said))
+            )
             return [*named] if sure else [*named, *own]
 
         for m in _WEEKDAY.finditer(words):

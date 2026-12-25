@@ -202,8 +202,8 @@ def _zone(m: re.Match[str]) -> tzinfo:
 
 def zone_of(claim: str, at: int, clocks: Sequence[int]) -> tzinfo | None:
     """The zone that its sentence, or "all times are in ..." elsewhere, gives the clock time that
-    ends at a place and has none written right after it. None when it names none, two, or the phone's own as well.
-    `claim` has its quotes blanked; `clocks` are the ends of its clock times."""
+    ends at a place and has none written right after it. None when it names none, two, or the
+    phone's own as well. `claim` has its quotes blanked; `clocks` are the ends of its clock times."""
     a, b = sentence(claim, at)
     said: list[re.Match[str]] = [
         m for m in _ZONE_SAID.finditer(claim, a, b)
@@ -224,11 +224,14 @@ def zone_of(claim: str, at: int, clocks: Sequence[int]) -> tzinfo | None:
 _CUE = r"(?:at|by|around|about|until|till|til|before|after|make it|@|from|say|closer to)"
 _SAID_CLOCK = re.compile(
     rf"(?P<cue>\b{_CUE} |@ ?|~)?(?<![\d:.$#/-])(?P<h>\d{{1,2}})(?:[:.](?P<m>\d\d))?"
-    r"(?! ?(?:%|x\b))(?: ?(?P<ap>[ap])\.?m?\b\.?)?(?![\d:/-]|\.\d)(?P<ish> ?(?:ish|o'?clock|sharp))?",
+    r"(?! ?(?:%|x\b))(?: ?(?P<ap>[ap])\.?m?\b\.?)?(?![\d:/-]|\.\d)"
+    r"(?P<ish> ?(?:ish|o'?clock|sharp))?",
     re.I,
 )
 _SAID_DIGITS = re.compile(
-    rf"\b{_CUE} (?P<h>\d{{1,2}})(?P<m>[0-5]\d)(?: ?(?P<ap>[ap])\.?m?\b)?(?![\d:/-]|\.\d)", re.I
+    r"\b(?:at|by|around|until|till|til|make it|@) (?P<h>\d{1,2})(?P<m>[0-5]\d)"
+    r"(?: ?(?P<ap>[ap])\.?m?\b)?(?![\d:/-]|\.\d)",
+    re.I,
 )
 _DAY_BESIDE = (
     r"(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?|tomorrow|tmrw|tmr|tomo"
@@ -240,7 +243,9 @@ _HOUR_ALONE = re.compile(  # "yes 8 works", "8?", "sunday 9": a small number tha
     re.I,
 )
 _HOUR_GOES_ON = re.compile(
-    rf"\W*(?:$|[.!?,;\n]|(?:works?|is|good|fine|ok|okay|then|instead|sharp|{_DAY_BESIDE})\b)", re.I
+    rf"\W*(?:$|[.!?,;\n]|(?:works?|is|good|fine|ok|okay|then|instead|sharp|on|at|and|or|but|for|if|so"
+    rf"|by|near|in|the|with|to|pls|please|i|ill|u|you|we|be|its|his|her|my|{_DAY_BESIDE})\b)",
+    re.I,
 )
 _SAID_DAY = re.compile(
     r"\b(?:(?P<which>last|next|this) )?(?:(?P<wd>mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?"
@@ -286,10 +291,9 @@ def told(messages: Iterable[tuple[str, datetime | None]]) -> Told:
         for rx in (_SAID_CLOCK, _SAID_DIGITS):
             for m in rx.finditer(low):
                 hours = _halves(m)
-                if rx is _SAID_CLOCK and not (m["cue"] or m["m"] or m["ap"] or m["ish"]):
-                    if not _HOUR_ALONE.search(low[: m.start()]) or not _HOUR_GOES_ON.match(
-                        low, m.end()
-                    ):
+                if rx is _SAID_CLOCK and not (m["m"] or m["ap"] or m["ish"]):  # a bare number
+                    cued = m["cue"] or _HOUR_ALONE.search(low[: m.start()])
+                    if not cued or not _HOUR_GOES_ON.match(low, m.end()):
                         continue
                 if len(hours) == 2 and sent and not named:
                     now = sent.hour * 60 + sent.minute
@@ -305,6 +309,9 @@ def told(messages: Iterable[tuple[str, datetime | None]]) -> Told:
             d = day + timedelta(days=n)
             (out.past if past else out.days).add((d.year, d.month, d.day))
 
+        for m in ca._DAY.finditer(text):  # "lands march 12"
+            if d := ca._date(m, day.year):
+                out.days.add(d)
         for m in _SAID_DAY.finditer(low):
             if m["wd"]:
                 want = next(n for n, w in enumerate(_WEEKDAYS) if w[:3] == m["wd"][:3])
@@ -354,7 +361,7 @@ _WORDY = tuple(
 _WAY = re.compile(r" (?P<w>later|after(?:wards?)?|thereafter|earlier|before(?:hand)?|prior)\b")
 _ADVERBS = re.compile(
     r"\b(?P<w>promptly|immediately|at once|right away|straight away|without delay|within the hour"
-    r"|within minutes|within seconds|within a few minutes|moments after)\b(?! (?:after|before|of)\b)"
+    r"|within minutes|within seconds|within a few minutes)\b(?! (?:after|before|of)\b)"
 )
 _CLOSE = re.compile(
     r"\b(?:in|within) (?:quick|rapid|close|short) succession\b|\bback[- ]to[- ]back\b"
@@ -489,11 +496,15 @@ _ITEM = (
     r"(?:calls?|texts?|messages?|voicemails?|chats?|exchanges?|conversations?|posts?|reply|replies)"
 )
 _UNDER = re.compile(r"\b(?P<w>after|before|following|prior to|upon|once|in response to)\b(?= \S)")
-_IT = re.compile(r"\W*(?:that|this|which|it)\b(?! \w+ (?:call|text|message)|(?: \w+)? \w+ed\b)")
+_AN_ITEM = r"(?:call|text|message|voicemail|exchange|conversation)"
+_IT = re.compile(  # "after that", "after that call ended": the clause before
+    rf"\W*(?:(?:which|it)\b|(?:that|this)\b(?! (?:\w+ )?{_AN_ITEM}\b)|(?:that|this)(?: \w+)?"
+    rf" {_AN_ITEM}\b(?! (?:to|from|with|of|between|in|at|that)\b))"
+)
 _THEN = re.compile(
     r"\b(?:then|later|subsequently|afterwards?|thereafter|next|in response|in turn|after which"
-    r"|after that|following (?:that|this|which))\b(?! than\b| (?:of|day|morning|afternoon|evening"
-    r"|night|week|month|year)\b)"
+    r"|(?:after|following) (?:that|this|which)(?: (?:call|text|message)(?: ended)?)?)\b"
+    r"(?! than\b| (?:of|day|morning|afternoon|evening|night|week|month|year)\b)"
 )
 _NO_THEN = re.compile(  # "the next call", "since then", "two minutes later": read elsewhere
     r"\b(?:until|a|the|no|or|not|by|since|much|even|its|her|his|their|days?|weeks?|hours?|minutes?"
@@ -526,7 +537,8 @@ class Clause:
     spans: list[tuple[int, int]]
     under: bool = False  # it stands after an "after" or a "before"
     rows: list[Any] = field(default_factory=list)  # the records it speaks of
-    wide: list[Any] = field(default_factory=list)  # and all that its parts cite
+    wide: list[Any] = field(default_factory=list)  # and those its days and times do not leave out
+    dated: list[Any] = field(default_factory=list)  # and those its clock times do not leave out
 
     def has(self, at: int) -> bool:
         return any(a <= at < b for a, b in self.spans)
@@ -555,7 +567,10 @@ class Days:
     """What the parts of one answer say of when, against the records they cite. `check` is the
     AnswerCheck that reads the claim."""
 
-    def __init__(self, check: Any, claim: str, parts: Sequence[Any]) -> None:
+    def __init__(
+        self, check: Any, claim: str, parts: Sequence[Any], zone: ZoneInfo | None = None
+    ) -> None:
+        self.zone = zone  # the one to read an unknown zone as
         self.check, self.search, self.who = check, check.search, check.who
         self.claim, self.plain = claim, ca._blank(claim)
         self.read = check.who.reading(claim)
@@ -568,6 +583,8 @@ class Days:
         ]
         self.every = list({r.id: r for _, rows in self.parts for r in rows}.values())
         self.clauses = self._clauses()
+        for c in self.clauses:
+            self._find_rows(c)
 
     def _told(self, a: int, b: int) -> bool:
         """Whether a place in the claim stands in what a message is said to say."""
@@ -614,6 +631,8 @@ class Days:
             b = self._under_end(m)
             if self._acts(m.end(), b) and not re.match(rf" (?:the )?(?:{_MON}|\d)", t[m.end() : b]):
                 under.append((m.start(), b))
+        if not self._acts(0, len(t)):
+            return [Clause([(0, len(t))])]
         cuts = {0, len(t)} | {a for a, _ in self.read.events} | {x for s in under for x in s}
         out: list[Clause] = []
         lead: list[tuple[int, int]] = []
@@ -629,20 +648,20 @@ class Days:
                 lead.append((a, b))
         if lead and out:
             out[-1].spans += lead
-        for c in out:
-            c.rows, c.wide = self._rows_of(c)
         return out
 
     def _local(self, r: Any) -> list[datetime]:
         """A record's time where the phone was: in its own zone and those the claim names, or, when
         none is known, in every zone of the United States."""
         named = ca._named_zones(self.plain)
-        zones = [z for z in (self.search.zone(r.device_id), *named) if z] or US_ZONES
+        zones = [z for z in (self.search.zone(r.device_id), *named) if z]
+        zones = zones or ([self.zone] if self.zone else [*US_ZONES])
         return [r.ts.astimezone(z) for z in zones]
 
-    def _rows_of(self, c: Clause) -> tuple[list[Any], list[Any]]:
-        """The cited records that a clause speaks of: those of the parts that hold its words, as far
-        as its people, its kind, its quotes, its day and its clock times single them out."""
+    def _find_rows(self, c: Clause) -> None:
+        """Finds the cited records that a clause speaks of: those of the parts that hold its
+        words, as far as its people, its kind, its quotes, its day and its clock times single them
+        out."""
         t = self.text
         rows = {
             r.id: r
@@ -652,7 +671,7 @@ class Days:
             for r in cited
         }
         # "after the call" may speak of what another part cites
-        out = wide = self.every if c.under else list(rows.values())
+        out = self.every if c.under else list(rows.values())
 
         def keep(test: Callable[[Any], bool]) -> None:
             nonlocal out
@@ -667,8 +686,10 @@ class Days:
         quotes = [f" {ca._words(q[1])} " for q in ca._QUOTED.finditer(self.claim)
                   if c.has(q.start())]  # fmt: skip
         keep(lambda r: any(q in f" {ca._words(r.text)} " for q in quotes))
+        c.wide = out
         days = {d for a, _, d in self.dates if c.has(a)}
         keep(lambda r: any(x.date() in days for x in self._local(r)))
+        c.dated = out
         minutes = [
             w for m in ca._CLOCK.finditer(ca._undated(self.plain))
             if c.has(m.start()) and not self._told(*m.span())
@@ -680,7 +701,7 @@ class Days:
                 abs(x.hour * 60 + x.minute - w) <= 3 for x in self._local(r) for w in minutes
             )
         )
-        return out, wide
+        c.rows = out
 
     def _people(self, c: Clause) -> list[Someone]:
         """Those a clause itself puts on a side, by name or as whose act its verb is."""
@@ -709,12 +730,12 @@ class Days:
         """The records that the part a word stands in cites."""
         return [r for (a, b), rows in self.parts if a <= at < b for r in rows]
 
-    def _rows_at(self, at: int, c: Clause) -> list[Any]:
+    def _rows_at(self, at: int, c: Clause, timed: bool = False) -> list[Any]:
         """The records that a word of a clause speaks of: of those its own part cites, the ones
-        the clause singles out, when any is."""
-        own = self._own(at)
+        the clause singles out, when any is; with `timed`, whatever its clock times."""
+        own, rows = self._own(at), c.dated if timed else c.rows
         ids = {r.id for r in own}
-        return [r for r in c.rows if r.id in ids] or own or c.rows
+        return [r for r in rows if r.id in ids] or own or rows
 
     def _clause(self, at: int) -> Clause | None:
         return next((c for c in self.clauses if c.has(at)), None)
@@ -726,7 +747,7 @@ class Days:
 
     def _main(self, c: Clause) -> Clause | None:
         """The clause that an "after ..." or "before ..." belongs to."""
-        n, (a, b) = self.clauses.index(c), c.spans[0]
+        n, a = self.clauses.index(c), c.spans[0][0]
         head = self.text[self._sentence(a)[0] : a]
         opens = not self._acts(self._sentence(a)[0], a) or re.search(
             r"\b(?:and|but|that),? $", head
@@ -913,6 +934,8 @@ class Days:
         n = self.clauses.index(c)
         prior = [r for x in self.clauses[:n] for r in x.rows]
         days = [d for r in prior for d in self._day_of(r)]
+        ids = {r.id for r in prior}
+        here = [r for r in here if r.id not in ids] or here
         days += [d for a, _, d in self.dates if a < at and not (c.has(a) and c.has(at) and n)]
         rows = here if prior else self._own(at) or c.wide
         if not prior and len(rows) > 1 and not days:
@@ -1075,7 +1098,7 @@ class Days:
             if c is None or not c.rows or self._told(x.at, x.end) or self._ranged(x.at, x.end):
                 continue
             ok = any(x.fits(m.hour * 60 + m.minute + m.second / 60)
-                     for r in self._rows_at(x.at, c) for m in self._ends(r))  # fmt: skip
+                     for r in self._rows_at(x.at, c, True) for m in self._ends(r))  # fmt: skip
             out.append(
                 Reading(
                     x.at,
@@ -1098,7 +1121,7 @@ class Days:
             hours = next(h for n, (_, h) in enumerate(_HOURS) if m[f"h{n}"])
             ok = any(
                 in_part(hours, x.hour * 60 + x.minute)
-                for r in self._rows_at(m.start(), c) for x in self._ends(r)
+                for r in self._rows_at(m.start(), c, True) for x in self._ends(r)
             )  # fmt: skip
             why = "" if ok else f"no record it rests on is of the {m[0]}, in the phone's time"
             out.append(Reading(m.start(), m.end(), why))
@@ -1196,11 +1219,11 @@ class Days:
                 caller = Someone(whose[0].start, whose[0].end, whose[0].pieces, SENT)
                 rows = [r for r in rows if fits(caller, self.who.on([r])[0])]
             else:
-                same = {o.id for o in self.search.between_same(b)}
+                same = self.search._keys(b)
                 people = [Someone(x.start, x.end, x.pieces, EITHER) for x in self._people(c)]
                 rows = [
                     r for r in rows
-                    if r.id in same
+                    if self.search._keys(r) & same
                     or people and len({x.start for x in people}) > 1
                     and all(fits(x, self.who.on([r])[0]) for x in people)
                 ]  # fmt: skip
@@ -1226,16 +1249,16 @@ class Days:
             return []
         return list(dict.fromkeys(r.why for r in self.readings if r.why and a <= r.at < b))
 
-    def all_so(self, p: Any) -> tuple[bool, str]:
-        """Whether everything read here in a part is as the records have it, and what words of the
-        part are left once that is taken out."""
+    def all_so(self, p: Any) -> tuple[bool | None, str]:
+        """Whether everything read here in a part is as the records have it, None when nothing is
+        read, and what is left of the part's words without it."""
         a, b = self.check._span(self.claim, p)
         here = [r for r in self.readings if a <= r.at < b]
         rest = self.plain[a:b]
         for r in here:
-            x, y = max(r.at - a, 0), r.end - a
-            rest = rest[:x] + " " * (min(y, len(rest)) - x) + rest[y:]
-        return bool(here) and not any(r.why for r in here), rest
+            x, y = r.at - a, min(r.end - a, len(rest))
+            rest = rest[:x] + " " * (y - x) + rest[y:]
+        return (not any(r.why for r in here) if here else None), rest
 
 
 _ORDINALS = (

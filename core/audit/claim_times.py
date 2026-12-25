@@ -171,9 +171,27 @@ _AT_LEAST = re.compile(
     r"(?: (?:about|around|just|some|approximately|roughly))*\s+$",
     re.I,
 )
+_HEDGE = re.compile(
+    r"\b(?:about|approximately|around|roughly|near(?:ly)?|almost|some|circa|just|a little"
+    r"|or so)(?: (?:over|under|shy of|past|short of|a|an))*\s+$",
+    re.I,
+)
+_EXACTLY = re.compile(r"\b(?:exactly|precisely)(?: (?:a|an))?\s+$", re.I)
 _NONE = re.compile(
     r"\b(?:no|none|neither|not one|never)\b(?! (?:more|less|longer|shorter)\b)", re.I
 )
+
+
+def _slack(seconds: float, before: str, after: str, finest: float) -> float:
+    """How far a record may be from an amount that a claim writes out. A plain number of minutes is
+    off by rounding alone: a minute up to ten, a tenth above that. Only "about" and its like allow
+    a quarter, and "exactly" next to nothing. `finest` is what one more of its unit makes."""
+    loose = max(20, seconds // 5) if seconds % 60 else max(45, seconds // 4)
+    if _EXACTLY.search(before):
+        return min(15, loose)
+    if _HEDGE.search(before) or re.match(r" or so\b", after):
+        return loose
+    return min(loose, max(finest, seconds / 10))
 
 
 @dataclass(frozen=True)
@@ -209,15 +227,13 @@ def amounts(words: str) -> list[Amount]:
             half = m["h"].casefold().startswith("half")
             n = 1800.0 if half else number(m["h"]) * 3600 + (1800 if m["hh"] else 0)
             n += number(m["hm"]) * 60 if m["hm"] else 0
-            slack = 60 if m["hm"] else n / 4
+            slack = 60 if m["hm"] else _slack(n, before, after, 900)
         elif m["m"]:
             exact = "." in m["m"]
             whole = m["m"].casefold()
             n = float(whole) if exact else 0.5 if whole == "half a" else number(whole)
             n = n * 60 + (30 if m["mh1"] or m["mh2"] else 0) + (number(m["ms"]) if m["ms"] else 0)
-            slack = max(20, n // 5) if n % 60 else max(45, n // 4)
-            slack = 2 if m["ms"] else 10 if exact else slack
-
+            slack = 2 if m["ms"] else 10 if exact else _slack(n, before, after, 60)
         else:
             n = number(m["s"])
             slack = 10
@@ -260,7 +276,7 @@ def fits_length(x: Amount, held: Sequence[float]) -> bool:
 
 def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
     """Whether one of these times between two records is the one a claim gives."""
-    slack = max(10 if x.seconds < 60 else 90, x.seconds / 4)
+    slack = max(x.slack, 10 if x.seconds < 60 else 60)
     if x.side == "most":
         return any(0 <= g <= x.seconds + 60 for g in gaps)
     if x.side == "least":
