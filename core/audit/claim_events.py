@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 _CALLED = re.compile(r"(?:tele)?phon(?:ed|ing)|dial\w+|call(?:ed|ing)|rang|ringing|facetim\w+")
 _CALLING = re.compile(rf"\b(?:calls?|voicemails?|{_CALLED.pattern})\b(?! (?:logs?|records?)\b)")
+_TO_CALL = re.compile(r" to (?:call|phone|ring|dial|facetime|reach)\b")
 _NO_ACT = frozenset("tried trying agreed".split())
 _BY_TURNS = re.compile(  # "after texting her": an act of its own, "a text telling her" is none
     r"\b(?:after|before|then|and|while|when|since|following) (?:\w+ )?$"
@@ -86,7 +87,8 @@ _NO_CLAUSE = re.compile(  # "after March 6", "before 9:20 a.m.", "shortly after,
     r"(?:\d|\W*$|(?:which|that|this|it|them|noon|midnight)\b)|,"
 )
 _LATER = re.compile(
-    r"\b(?:then|later|afterwards?|subsequently|thereafter|after(?: which| that| this| it|(?=,))"
+    r"\b(?:then|(?<!the )later|afterwards?|subsequently|thereafter"
+    r"|after(?: which| that| this| it|(?=,))"
     r"|in turn|followed(?: up)?(?: by| with)?)\b"
 )
 _EARLIER = re.compile(r"\bbefore(?: that| this| it|(?=,))\b")
@@ -300,6 +302,7 @@ class Events:
 
     def _others(self) -> Iterable[Detail]:
         """A call's length, an app, and that it was a call at all."""
+        text = self.read.text
         for x in claim_times.amounts(ca._flat(self.claim)):
             if x.use != "length" or x.none or x.longest or x.beyond or not self._part_at(x.at):
                 continue
@@ -323,6 +326,15 @@ class Events:
             if v.kind == "call" and _CALLED.fullmatch(v.word) and self._part_at(v.start):
                 if not self.read._inside(v.start):
                     yield Detail("call", v.start, v.end, lambda r: not r.group)
+        for act in self._acts:  # "after a call between the two"
+            if act.placed and self._part_at(act.start) and (m := _BESIDE.match(text, act.start)):
+                what = re.search(r"(voicemail|call)|(text|message|note|post|picture|photo)", m[0])
+                if what:
+
+                    def of_kind(r: Any, a_call: bool = bool(what[1])) -> bool:
+                        return bool(r.group) != a_call
+
+                    yield Detail("call", m.start(), m.end(), of_kind)
 
     # ------------------------------------------------------------------ the statements
 
@@ -365,7 +377,9 @@ class Events:
         nouns += [Act(m.start(), m.end(), "record", None) for m in _A_RECORD.finditer(text)]
         out: list[Act] = []
         for v in self.read.verbs:
-            if v.kind not in ("tell", "write", "send", "call", "take", "both") or v.word in _NO_ACT:
+            if v.kind not in ("tell", "write", "send", "call", "take", "both"):
+                continue
+            if v.word in _NO_ACT and not _TO_CALL.match(text, v.end):
                 continue
             if inside(v.start) or any(n.start < v.end and v.start < n.end for n in nouns):
                 continue
@@ -401,7 +415,11 @@ class Events:
                 and not any(m.end() <= p < end for p in named)
             ]  # fmt: skip
             opens = max([0, *(c for c in cuts if c <= x.start)])
-            if joints and any(rx.match(self.read.text, opens) for rx in (_AFTER, _BEFORE)):
+            if joints and any(
+                rx.match(self.read.text, i)
+                for rx in (_AFTER, _BEFORE)
+                for i in (opens, self._dated(opens))
+            ):
                 cuts.add(joints[0].start())  # "after the call, at 9:12 a.m., she texted"
             elif joints:
                 cuts.add(clear[-1] if clear else joints[-1].start())
@@ -573,10 +591,15 @@ class Events:
 
     def _opens(self, rx: re.Pattern[str], s: Statement) -> str:
         """The "after" or "before" that a statement opens with, when an act follows it."""
-        m = rx.match(self.read.text, s.start)
+        m = rx.match(self.read.text, s.start) or rx.match(self.read.text, self._dated(s.start))
         if not m or not self._part_at(m.end() - 1) or _NO_CLAUSE.match(self.read.text, m.end()):
             return ""
         return m[0].strip(" ,.")
+
+    def _dated(self, at: int) -> int:
+        """Where a statement goes on behind the day or the hour it opens with."""
+        m = re.compile(r"\W*(?:on|at|in|by)\b[^,]{3,40}(?:, 20\d\d)?,", re.I).match(self._text, at)
+        return m.end() if m and re.search(r"\d", m[0]) else at
 
     @staticmethod
     def _another(a: Any, b: Any) -> bool:

@@ -1,0 +1,124 @@
+"""What a document says its own names stand for: "CW-1 used (646) 555-0104".
+
+A claim may name somebody only by a word of its document. That word reaches a record through the
+number, the account or the name that the document gives it, in one sentence, next to it. Near is
+not enough: a paragraph that defines three names holds three numbers.
+
+Which of a sentence's values is a label's: the one it is set to from behind ("(646) 555-0104, used
+by CW-1", "Ada QUILL (the "BUYER")"), else the first that follows it before another label does.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Collection
+
+_SENTENCE = re.compile(
+    r"(?<!\b[A-Z])(?<!\bNo)(?<!\bMr)(?<!\bMs)(?<!\bMrs)(?<!\bDr)[.;](?=\s|$)|\n|\):\s"
+)
+_NUMBER = re.compile(
+    r"(?<![\w-])\+?\(?\d(?:[() .-]{0,2}\d){6,14}(?![\w-])|(?<=ending in )\d{3,7}\b"
+    r"|(?<=ending with )\d{3,7}\b"
+)
+_ISO_DAY = re.compile(r"\d{4}-\d\d-\d\d")
+_A_LABEL = re.compile(  # another name of the document's own
+    r"\b[A-Z]{2,}-\d+\b|\b[Tt]he [\"“]?[A-Z]{3,}\b(?! (?:PHONE|TELEPHONE|DEVICE|ACCOUNT|NUMBER))"
+)
+_FROM_BEHIND = re.compile(  # what stands between a value and the label it is given to
+    r"[\s,)]*(?:(?:is|was|were|has been|which|that|and|then|also|herein(?:after)?|later) )*"
+    r"(?:[\s,)]*[(\"“]+\s*(?:hereinafter )?|(?:(?:known|identified|referred to|described|saved"
+    r"|listed) (?:\w+ )?as|(?:used|operated|held|owned|carried|controlled) by"
+    r"|(?:belong(?:s|ed|ing)|assigned|subscribed|registered) to) )(?:the )?[\"“]?"
+)
+_REACHED = re.compile(  # "CW-1 called (646) 555-0104": the number of the other one
+    r"\b(?:call|text|messag|contact|phon|dial|rang|wrote|sent|spoke|met|told)\w*\b"
+    r"(?!.*\b(?:from|using|number (?:was|is)))",
+    re.S,
+)
+_USED = re.compile(r"^\W*(?:\w+ ){0,2}us(?:ed|es|ing) $")
+_ONE_MORE = re.compile(r"\W*(?:(?:and|or|also|the|later|then|numbers?|telephone|phone)\b\W*)*")
+_PERSON = r"(?:[A-Z][\w'’-]*\.? ){1,3}[A-Z][\w'’-]+"
+
+
+def digits(s: str) -> str:
+    return re.sub(r"\D", "", s)[-10:]
+
+
+def same(a: str, b: str) -> bool:
+    """Whether two values are one: a number however it is written, or its last digits."""
+    if re.search(r"[^\W\d_]", a + b):
+        return a.casefold() == b.casefold()
+    x, y = digits(a), digits(b)
+    return bool(x and y) and (x.endswith(y) or y.endswith(x))
+
+
+def _found(label: str, text: str) -> list[re.Match[str]]:
+    return [*re.finditer(rf"(?<![\w-]){re.escape(label)}(?![\w-])", text, re.I)]
+
+
+def given(text: str, label: str, names: Collection[str]) -> list[str]:
+    """The number, the account or the name that a text gives a label, sentence by sentence. `names`
+    are those the case knows."""
+    out: list[str] = []
+    for said in _SENTENCE.split(text):
+        if _found(label, said):
+            out += _in_sentence(said, label, names)
+    return list(dict.fromkeys(out))
+
+
+def _in_sentence(said: str, label: str, names: Collection[str]) -> list[str]:
+    mine = [m.span() for m in _found(label, said)]
+    known = [n for n in names if not n.isdigit() and n.casefold() != label.casefold()]
+    spans = [m.span() for m in _NUMBER.finditer(said) if not _ISO_DAY.fullmatch(m[0])]
+    words = [m.span() for n in known if n in said.casefold() for m in _found(n, said)]
+    spans += [
+        (a, b) for a, b in words
+        if not any(x < b and a < y for x, y in mine)
+        and not any((x, y) != (a, b) and x <= a and b <= y for x, y in words)
+    ]  # fmt: skip
+    spans = sorted(set(spans))
+    others = [
+        m.span() for m in _A_LABEL.finditer(said)
+        if not any(x < m.end() and m.start() < y for x, y in (*mine, *spans))
+    ]  # fmt: skip
+    behind = {}  # each value that a label takes from behind, and that label
+    for a, b in (*mine, *others):
+        near = [v for v in spans if v[1] <= a]
+        if near and _FROM_BEHIND.fullmatch(said[near[-1][1] : a]):
+            behind[near[-1]] = (a, b)
+    out: list[str] = []
+    for a, b in mine:
+        if back := next((v for v, at in behind.items() if at == (a, b)), None):
+            out.append(said[slice(*back)])
+            continue
+        # "HALLORAN also used the PREPAID, (312) 555-0199": what he used is no other person
+        away = (x for x, _ in others if x >= b and not _USED.search(said[b:x]))
+        end = min(away, default=len(said))
+        after = [v for v in spans if b <= v[0] < end and v not in behind]
+        if not after or _REACHED.search(said[b : after[0][0]]):
+            continue
+        out.append(said[slice(*after[0])])
+        for v, w in zip(after, after[1:], strict=False):  # "used ... and later ..."
+            if not _ONE_MORE.fullmatch(said[v[1] : w[0]]):
+                break
+            out.append(said[slice(*w)])
+    return out
+
+
+def names_a_person(text: str, label: str) -> bool:
+    """Whether the document says by name whom a label stands for ("SUBJECT-3 is Rosa HALE"), or the
+    label is itself somebody's name. A term ("CW-1", "the BUYER") that names nobody is only what
+    the document calls a number."""
+    at = re.escape(label)
+    if re.search(
+        rf"(?<![\w-]){at}[\"”)]* ?(?:,|\(|is|was|has been|refers to)\s?(?:(?:later |believed to be"
+        rf" |identified as |named |known as |an? (?:man|woman|person) named ))*{_PERSON}",
+        text,
+    ) or re.search(
+        rf"\b{_PERSON}[, ]*(?:\(|(?:also |hereinafter )?(?:known|identified|referred to) as )"
+        rf"(?:the )?[\"“]?{at}(?![\w-])",
+        text,
+    ):  # fmt: skip
+        return True
+    term = re.search(r"\d", label) or re.search(rf"(?:\b[Tt]he |[\"“]|\bas ){at}(?![\w-])", text)
+    return not term

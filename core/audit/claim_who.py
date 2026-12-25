@@ -21,6 +21,7 @@ from functools import cached_property
 from itertools import pairwise
 from typing import Any, NamedTuple
 
+from core.audit import claim_terms
 from core.audit.record_search import RecordSearch
 
 SENT, GOT, EITHER, BOTH, HOLDS, NO_SIDE = "sent", "got", "either", "both", "holds", ""
@@ -457,6 +458,20 @@ class Someone:
 
     def has(self, kind: str) -> bool:
         return any(p.kind == kind for p in self.pieces)
+
+
+class Meant(NamedTuple):
+    """An account on a record's side that a document's own name stands for."""
+
+    value: str  # as the case holds it
+    said: str  # as the document writes it
+    account: Account
+
+    @property
+    def forms(self) -> list[str]:
+        """Every way a reason may name it: its names, its number and the end of that."""
+        ends = [d[-n:] for d in self.account.digits for n in (10, 4) if len(d) > 6]
+        return [*(x for x in self.account.called if len(x) > 2 and not x.isdigit()), *ends]
 
 
 class Verb(NamedTuple):
@@ -1285,6 +1300,9 @@ _BY_DOCUMENT = re.compile(
 )
 
 
+_NOWHERE = 10**9
+
+
 def _stands(text: str, said: str) -> list[int]:
     """Where a name or a number stands in a text, a number however it is written."""
     if said.isdigit() and len(said) > 6:
@@ -1292,6 +1310,14 @@ def _stands(text: str, said: str) -> list[int]:
     else:
         rx = rf"(?<!\w){re.escape(said)}(?!\w)"
     return [m.start() for m in re.finditer(rx, text, re.I)]
+
+
+def _apart(text: str, label: str, said: str) -> int:
+    """How far a name or a number stands from a label in a text."""
+    at = [(m.start(), m.end()) for m in re.finditer(re.escape(label), text, re.I)]
+    return min(
+        (min(abs(i - a), abs(i - b)) for i in _stands(text, said) for a, b in at), default=_NOWHERE
+    )
 
 
 def _held(x: Someone, o: Sides) -> bool:
@@ -1441,7 +1467,7 @@ class WhoCheck:
         people = [
             self._named_by(x, claim, why, on, True) if labels and x.has("name")
             else x if any(p.kind == "name" or p.text.casefold() in known for p in x.pieces)
-            else self._named_by(x, claim, why, on)
+            else self._named_by(x, claim, why, on, shown=not labels)
             for x in self._people(claim, span, on, opened)
         ]  # fmt: skip
         if any(o.row.direction == "missed" for o in on):  # "nobody answered" is the mark it has
@@ -1514,6 +1540,8 @@ class WhoCheck:
     def _why(self, claim: str, who: Someone, o: Sides) -> str:
         said = " ".join(claim[p.start : p.end] for p in who.pieces).strip('"“” ')
         r = o.row
+        if told := self._in_document(claim, who, o):
+            return told
         keep = (
             "give the words that say who a part of their own, open; its words, time and app can"
             " stay shown"
@@ -1622,39 +1650,91 @@ class WhoCheck:
         rows = self.search.conn.execute("SELECT id FROM devices")
         return {re.sub(r"^.*:|[ _]", "", str(x).casefold()) for (x,) in rows}
 
-    def _named_by(
-        self, x: Someone, claim: str, why: str, on: Sequence[Sides], known: bool = False
-    ) -> Someone:
-        """Somebody the case does not know by the claim's name for them ("CS-1"), as the account
-        the claim's own document gives that name to: the reason names the two together, and so
-        must the document, when it is at hand."""
-        if not x.pieces or any(fits(x, o) for o in on):
-            return x
+    def _label(self, x: Someone, claim: str) -> str:
+        """The word of its document by which a claim names somebody, or ""."""
+        if not x.pieces:
+            return ""
         p = x.pieces[-1]
         label = re.sub(r"^(?:the|an?) ", "", claim[p.start : p.end], flags=re.I)
-        if self.document is None and not label[:1].isupper():
+        return label if label[:1].isupper() or label.upper() in (self.document or "") else ""
+
+    def _by_name(self, label: str, text: str | None, o: Sides, known: bool = False) -> list[Meant]:
+        """The numbers and names of a record's sides that a text gives a label, every one of them
+        with no text. With `known`, only numbers."""
+        held = [
+            (n, a) for a in o.of(EITHER) for n in sorted({*a.digits, *a.called})
+            if len(n) > 3 and n.casefold() != label.casefold() and (n.isdigit() or not known)
+        ]  # fmt: skip
+        if text is None:
+            return [Meant(n, n, a) for n, a in held]
+        said = claim_terms.given(text, label, self.search.known | {n for n, _ in held})
+        return [Meant(n, v, a) for v in said for n, a in held if claim_terms.same(n, v)]
+
+    def _named_by(
+        self, x: Someone, claim: str, why: str, on: Sequence[Sides], known: bool = False,
+        shown: bool = False,
+    ) -> Someone:  # fmt: skip
+        """Somebody the case does not know by the claim's name for them ("CS-1"), as the account
+        the claim's own document gives that name to: the reason names the two together, and the
+        document, when it is at hand, sets the one to the other. A number it gives to somebody it
+        names is what the government says of them, and does not show that it was they."""
+        label = self._label(x, claim)
+        if not label or label.casefold() not in why.casefold() or any(fits(x, o) for o in on):
             return x
-        label = label.casefold()
-        for said in re.split(r"[.;](?=\s|$)", why.casefold()):
-            if known and not _BY_DOCUMENT.search(said):
-                continue
-            near = []
-            for m in re.finditer(rf"(?<!\w){re.escape(label)}(?!\w)", said):
-                for o in on:
-                    for a in o.of(EITHER):
-                        for n in (*a.digits, *a.called):
-                            if n.casefold() == label or len(n) < 4 or known and not n.isdigit():
-                                continue
-                            for at in _stands(said, n):
-                                near.append((abs(at - m.start()), n))
-            for _, n in sorted(near)[:1]:
-                if self.document is None or any(
-                    abs(i - j) < 300 for i in _stands(self.document, label)
-                    for j in _stands(self.document, n)
-                ):  # fmt: skip
-                    kind = "number" if n.isdigit() else "name"
-                    return replace(x, pieces=(Piece(p.start, p.end, kind, n),))
+        told = [
+            s for s in re.split(r"[.;](?=\s|$)", why)
+            if label.casefold() in s.casefold() and (not known or _BY_DOCUMENT.search(s.casefold()))
+        ]  # fmt: skip
+        near: list[tuple[int, str]] = []
+        for o in on if told else ():
+            for m in self._by_name(label, self.document, o, known):
+                if self.document is None:  # only the reason is at hand: what stands nearest in it
+                    near += [(_apart(s, label, m.value), m.value) for s in told]
+                elif not (shown and self._only_said(label, m.value)) and any(
+                    _stands(s, n) for s in told for n in m.forms
+                ):
+                    near.append((0, m.value))
+        for far, n in sorted(near)[:1]:
+            if far < _NOWHERE:
+                p = x.pieces[-1]
+                kind = "number" if n.isdigit() else "name"
+                return replace(x, pieces=(Piece(p.start, p.end, kind, n),))
         return x
+
+    def _only_said(self, label: str, value: str) -> bool:
+        """Whether a number is one that the document says a person it names has used."""
+        return value.isdigit() and claim_terms.names_a_person(self.document or "", label)
+
+    def _in_document(self, claim: str, who: Someone, o: Sides) -> str:
+        """What a reason or a part must say of the names that only the document explains."""
+        label = self._label(who, claim)
+        if not self.document or not label:
+            return ""
+        given = claim_terms.given(self.document, label, self.search.known)
+        if given and not self._by_name(label, self.document, o):
+            return (
+                f"the document says {label} is or used {given[0]}, and no side of {o.row.id} is"
+                " that: if it is the record the claim means, this differs; else it is open, a part"
+                " of its own"
+            )
+        say = []
+        for x in self.reading(claim).people:
+            name = self._label(x, claim)
+            found = self._by_name(name, self.document, o) if name else []
+            if not found or fits(x, o):
+                continue
+            value, said, _ = found[0]
+            if self._only_said(name, value):
+                if name == label:
+                    return (
+                        f"that {label} used {said} is only what the document says, and no"
+                        " expert tied it to them: the words that name them are 'confirm', a part"
+                        " of their own, with what the document says as 'because'"
+                    )
+                continue
+            say.append(f"{name} {'used' if value.isdigit() else 'is'} {said}")
+        say = list(dict.fromkeys(say))
+        return f"say in the reason that the document says {' and '.join(say)}" if say else ""
 
     def _unsaid(self, word: str, o: Sides) -> bool:
         if word == "forwarded":
