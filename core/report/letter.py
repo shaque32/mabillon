@@ -14,6 +14,7 @@ import html
 import sqlite3
 from dataclasses import dataclass
 
+from core.report.fmt import q
 from core.restore.store import load_exhibits, stale_reason, tally
 
 # 1.1.0: the draft names the product Mabillon (formerly Baker). Nothing else changed.
@@ -226,7 +227,7 @@ def letter_body(conn: sqlite3.Connection) -> str:
             else "<p class='muted'>No evidence source is imported.</p>"
         )
         return "".join(out)
-    names = ", ".join(html.escape(s.file_name) for s in srcs)
+    names = ", ".join(q(s.file_name) for s in srcs)
     out.append(
         f"<p>Not recorded as a full extraction: {names}. Records an examiner "
         "left out of a curated report were not available to Mabillon, so a finding here can change "
