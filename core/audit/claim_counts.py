@@ -146,7 +146,7 @@ _ONE_OF = re.compile(
     r"|\bincluding\b|\bamong (?:them|which)\b|\bafter which\b|\bbefore (?:which|that)\b",
     re.I,
 )
-_LOOSE = re.compile(
+LOOSE = re.compile(
     r"\b(?:(?P<min>more than|at least|over|no (?:fewer|less) than|not (?:fewer|less) than"
     r"|(?:excess|upwards|minimum) of|exceed(?:s|ed|ing)?)"
     r"|(?P<max>fewer than|less than|under|up to|(?:no|not) more than|at most|(?:a )?maximum of)"
@@ -185,6 +185,8 @@ def counts(claim: str, flat: str) -> list[Count]:
     for m in _COUNT.finditer(flat):
         if _COMPARES.match(flat[m.end("n") :]):
             continue
+        if re.search(r"\b(?:contact|saved|stored|phone ?book|address)\b", m[0], re.I):
+            continue  # core/audit/claim_content.py counts what a phone saves
         if (_value(m["n"]) == 1) == bool(_PLURAL.search(m["noun"])):
             continue  # "both phones logged a call"
         noun = next(k for k, rx in _NOUNS.items() if re.fullmatch(rx, m["noun"], re.I))
@@ -220,6 +222,21 @@ def counts(claim: str, flat: str) -> list[Count]:
     for m in _MORE.finditer(flat):
         found.setdefault(m.start(), Count(-2 - _value(m[1]), m.start(), m[0], short=True))
     return _placed(claim, flat, [found[k] for k in sorted(found)])
+
+
+_SHARE = re.compile(
+    r"\b(?:half|an? (?:third|quarter|fifth)|(?:two|three|four)[- ](?:thirds|quarters|fifths)"
+    r"|[\w.]+(?: percent|%)) of (?:the|his|her|their|all|those|these|\S+'s?) (?:[\w'-]+ ){0,3}?"
+    rf"(?:{_NOUN})\b",
+    re.I,
+)
+
+
+def without_counts(claim: str, flat: str) -> str:
+    """The claim with the numbers of its counts blanked, every other character in its place."""
+    for c in counts(claim, flat):
+        flat = flat[: c.at] + " " * len(c.said) + flat[c.at + len(c.said) :]
+    return flat
 
 
 def _count(m: re.Match[str], said: str, noun: str) -> Count:
@@ -267,7 +284,7 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
         elif not noun:
             near = flat[lo:hi]
             noun = _verb(flat[a:b]) or _verb(near)
-        loose = _LOOSE.search(flat[lo : c.at])
+        loose = LOOSE.search(flat[lo : c.at])
         bound = next((x for x in ("min", "max", "about") if loose and loose[x]), c.bound)
         if re.search(r"\b(?:first|last|next|final|other|initial) $", flat[lo : c.at], re.I):
             bound = "min"  # "the first two messages": some of however many there are
@@ -523,10 +540,15 @@ class Counter:
         if _DIFFERENT.search(said) and len(set(far_sides)) < len(far_sides):
             out.low = out.high = len(set(far_sides))
         ways = {r.direction.replace("missed", "incoming") for g in out.groups for r in g[:1]}
+        if c.days:
+            out.low = out.high = len({self._day(g[0]) for g in out.groups})
         if len({n[2] for n in far} | set(ending)) and {"incoming", "outgoing"} <= ways:
             pair = "\x03 and \x02" in self.marked(whole, on)  # "ORLOV and DIAZ had three"
             out.unread = not pair and not _NO_WAY.search(whole) and not c.each_way
         return out
+
+    def _day(self, r: Any) -> date | None:
+        return r.ts.astimezone(self.search.zone(r.device_id)).date() if r.ts else None
 
     def _is_so(self, r: Any, said: str, whole: str, on: set[str]) -> bool:
         """Whether a record is of the way, the kind, the app, the length and the phone counted."""
@@ -744,6 +766,8 @@ def miscounted(
     here = [c for c in counts(claim, flat) if span[0] <= c.at < span[1]]
     said: list[str] = []
     differ = False
+    if m := _SHARE.search(flat, *span):
+        return f"{m[0]!r} is a share of records that nobody has counted here: open"
     for c in here:
         if c.member and finding == "differs":
             continue

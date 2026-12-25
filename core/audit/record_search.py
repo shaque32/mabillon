@@ -1279,6 +1279,15 @@ class RecordSearch:
         and nobody else wrote or got a message there."""
         return self._is_group(r) or not r.sides[0] or not r.sides[1]
 
+    def members_of(self, r: _Row) -> set[str]:
+        """The accounts seen on either side of a message's chat."""
+        return self._chat_sides(r.group)
+
+    def contacts_on(self, did: str | None) -> list[str]:
+        """The ids of the contacts a phone saves."""
+        rows = self.conn.execute("SELECT id FROM contacts WHERE device_id = ?", (did,))
+        return [i for (i,) in rows]
+
     def files_of(self, r: _Row) -> list[str]:
         return self._names_in(r)
 

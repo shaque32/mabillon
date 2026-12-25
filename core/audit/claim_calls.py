@@ -158,6 +158,7 @@ _WHO_ENDED = re.compile(
     r"(?= (?:the|that|this|his|her|their|it)\b)",
     re.I,
 )
+_IN_A_ROW = re.compile(r"\b(?:consecutive|successive|back[- ]to[- ]back|in a row)\b", re.I)
 _PLACE = re.compile(r"\b(?:from|in|at|near|outside|inside)$", re.I)
 _ORDER = re.compile(r"\b(?:before|after|earlier|later|first|last|preced\w+|follow\w+)\b", re.I)
 _AFTER = re.compile(r"\b(?:before|after|following|of|since|during|until)\b[^.;,]{0,40}$", re.I)
@@ -169,6 +170,32 @@ _WENT = re.compile(
     r"|outgoing|inbound|outbound|(?:came|coming|went) (?:in|out|from|to))\b",
     re.I,
 )
+
+
+# what is said of each of several calls: "missed both calls", "each lasted", "the calls connected"
+_OF_EACH = re.compile(
+    r"(?<!\bin )(?<!\bat )(?<!\bafter )\b(?:each|both|all|every|neither|none)\b"
+    r"(?! (?:of the )?(?:\w+ )?(?:(?:tele|cell)?phones?|(?:call )?logs?|devices?|handsets?|sides"
+    r"|men|women|parties|numbers?|other|way|direction|reports?|extractions?|accounts?|days?)\b)"
+    r"|\b(?:the|these|those|his|her|their|both|\w+'s?) (?:[\w-]+ ){0,3}?"
+    r"(?:calls|attempts|voicemails)"
+    r"(?= (?:\w+ ){0,2}?(?:were|connected|lasted|ran|went|rang|had)\b)",
+    re.I,
+)
+_OF_ONE = re.compile(
+    r"\b(?:one|two|three|some|most|many|the (?:first|second|third|last|latter|former|other|longest"
+    r"|shortest)) of\b|\b(?:first|second|third|last|latter|former|other|longest|shortest)\b"
+    r"|\b(?:except|but one|not (?:both|all|each|every))\b",
+    re.I,
+)
+_BREAK = re.compile(r"[.;:]\s|,\s(?!and (?:each|both|all|neither|none)\b)")
+
+
+def of_each(said: str, at: int) -> bool:
+    """Whether the words at a place speak of each of the calls just named, and not of one."""
+    lo = max((m.end() for m in _BREAK.finditer(said, 0, at)), default=0)
+    hi = next((m.start() for m in _BREAK.finditer(said, at)), len(said))
+    return bool(_OF_EACH.search(said, lo, hi)) and not _OF_ONE.search(said, lo, hi)
 
 
 def without_untaken(said: str) -> str:
@@ -252,23 +279,29 @@ class CallWords:
         sent, got, own, _ = self.counter.sides(r)
         return (sent or own, got) if r.direction == "outgoing" else (sent, got or own)
 
-    def unlike(self, said: str, near: Near, beside: Sequence[Any]) -> str:
+    def unlike(self, said: str, near: Near, beside: Sequence[Any], cited: Sequence[Any]) -> str:
         """Why the words on how a call went are not shown by the calls a part cites, or "". `near`
         gives the calls that the words at a place speak of, `beside` every record the answer
-        cites."""
+        cites, `cited` those of the part: what is said of each of them must be so of each."""
+
+        def so(at: int, fits: Callable[[Any], bool]) -> bool:
+            if len(cited) > 1 and of_each(said, at):
+                return all(map(fits, cited))
+            return any(map(fits, near(at)))
+
         for m in _WENT.finditer(said):
             if all(r.direction == "unknown" and not all(r.sides) for r in near(m.start())):
                 return f"{m[0]!r}: the call it cites does not say which way it went"
         rest = said
         for m in _UNTAKEN.finditer(said):
             rest = rest[: m.start()] + " " * len(m[0]) + rest[m.end() :]
-            if not any(r.direction == "missed" for r in near(m.start())):
+            if not so(m.start(), lambda r: r.direction == "missed"):
                 return (
-                    f"{m[0]!r}: no call it cites is marked as missed, and a length of zero or none"
-                    " does not say that nobody took it"
+                    f"{m[0]!r}: no call it cites is marked as missed, or not each of them,"
+                    " and a length of zero or none does not say that nobody took it"
                 )
         for m in _TAKEN.finditer(rest):
-            if not any(self._taken(r) for r in near(m.start())):
+            if not so(m.start(), self._taken):
                 return (
                     f"{m[0]!r}: only an incoming call with a length, not marked missed and no"
                     " voicemail, was taken; an outgoing one does not say who or what took it"
@@ -276,22 +309,42 @@ class CallWords:
         for m in _CONNECTED.finditer(rest):
             if _TRYING.search(rest[: m.start()]):
                 continue
-            if not any(self._connected(r) for r in near(m.start())):
-                return f"{m[0]!r}: no call it cites has a length that says so"
+            if not so(m.start(), self._connected):
+                return f"{m[0]!r}: no call it cites has a length that says so, or not each"
         for m in _LEFT.finditer(said):
-            if not any(self.search.kind_of(r) == "voicemail" for r in near(m.start())):
-                return f"{m[0]!r}: no call it cites is said to be a voicemail"
+            if not so(m.start(), lambda r: self.search.kind_of(r) == "voicemail"):
+                return f"{m[0]!r}: no call it cites is said to be a voicemail, or not each"
         for m in _KIND.finditer(said):
             kind = "video" if m[1] else "voice"
-            if not any(self.search.kind_of(r) == kind for r in near(m.start())):
-                return f"no call it cites is said to be a {kind} one"
+            if not so(m.start(), lambda r, kind=kind: self.search.kind_of(r) == kind):  # type: ignore[misc]
+                return f"no call it cites is said to be a {kind} one, or not each"
         for m in _AGAIN.finditer(said):
             if not any(self._earlier(r, beside, bool(m["back"])) for r in near(m.start())):
                 return f"{m[0]!r} speaks of an earlier call between the same two: cite that one too"
+        if (m := _IN_A_ROW.search(said)) and (o := self._between(cited)):
+            return f"{m[0]!r}: {o.id} stands between the calls it cites"
         for m in _WHO_ENDED.finditer(said):
             if m["who"].casefold() not in _ITSELF:
                 return f"{m[0]!r}: a call record does not say who ended the call"
         return ""
+
+    def _between(self, cited: Sequence[Any]) -> Any:
+        """A call of the same phone that stands between those cited and is none of them."""
+        times, ids = [r.ts for r in cited if r.ts], {r.id for r in cited}
+        if len(times) < 2:
+            return None
+        first, last = min(times), max(times)
+        there = self.search.during(False, first.date(), last.date(), {})
+        phones = {r.device_id for r in cited}
+        return next(
+            (
+                o
+                for o in there
+                if o.ts and first < o.ts < last and o.id not in ids and o.device_id in phones
+                if not any(self.search.same_event(o, r) for r in cited)
+            ),
+            None,
+        )
 
     def open_either_way(self, said: str, near: Near) -> str:
         """The word a part cannot differ on, because the calls it cites say neither that it is so

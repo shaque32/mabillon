@@ -258,6 +258,29 @@ def fits_length(x: Amount, held: Sequence[float]) -> bool:
     return any(abs(h - x.seconds) <= x.slack for h in held)
 
 
+_SUM = re.compile(
+    r"\b(?:total\w*|combined|altogether|together|cumulative(?:ly)?|aggregate[sd]?|in all"
+    r"|(?:sum|add\w*) (?:of|up|to))\b",
+    re.I,
+)
+
+
+def is_sum(words: str, x: Amount) -> bool:
+    """Whether an amount is what several calls ran together, "a combined nine minutes"."""
+    ends = [m.end() for m in _CLAUSE.finditer(words, 0, x.at)]
+    end = next((m.start() for m in _CLAUSE.finditer(words, x.end)), len(words))
+    return x.use != "gap" and bool(_SUM.search(words, ends[-1] if ends else 0, end))
+
+
+def fits_sum(x: Amount, held: float) -> bool:
+    """Whether several lengths add up to an amount, which nobody rounds by more than a minute, or
+    by a tenth of the whole."""
+    if x.side:
+        return held <= x.seconds if x.side == "most" else held >= x.seconds
+    whole = x.seconds % 60 == 0
+    return abs(held - x.seconds) <= (max(59, x.seconds / 20) if whole else 5)
+
+
 def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
     """Whether one of these times between two records is the one a claim gives."""
     slack = max(10 if x.seconds < 60 else 90, x.seconds / 4)
