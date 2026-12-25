@@ -34,8 +34,8 @@ _ITS_OWN = re.compile(
     re.I,
 )
 _CALL_AT = re.compile(
-    r"[ -]*(?:(?:phone|telephone|voice|video|incoming|outgoing) )?call(?: (?:to|from|with))?\s+(?:on"
-    r"\s+)?(?:at|about|around|approximately)?(?: (?:about|around|approximately))?\s+",
+    r"[ -]*(?:(?:phone|telephone|voice|video|incoming|outgoing) )?call(?: (?:to|from|with))?\s+"
+    r"(?:on\s+)?(?:at|about|around|approximately)?(?: (?:about|around|approximately))?\s+",
     re.I,
 )
 
@@ -49,6 +49,7 @@ def of_two_calls(check: AnswerCheck, claim: str, p: Part) -> str:
     long = [
         x for x in claim_times.amounts(ca._flat(claim))  # noqa: SLF001
         if lo <= x.at < hi and x.use == "length" and not x.none and not x.longest
+        and not claim_times.in_turn(ca._flat(claim), x)  # noqa: SLF001
     ]  # fmt: skip
     if not long:
         return ""

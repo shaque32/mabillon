@@ -112,7 +112,9 @@ _BOUND = re.compile(
     re.I,
 )
 _NOT_UNTIL = re.compile(r"\b(?:not|never|n['’]t|no|waited)\b[^.;]*$", re.I)
-_CLOSE = re.compile(r"\b(?:shortly|slightly|just|soon|moments|immediately|right|a little)(?: \w+)? $", re.I)
+_CLOSE = re.compile(
+    r"\b(?:shortly|slightly|just|soon|moments|immediately|right|a little)(?: \w+)? $", re.I
+)
 
 
 def bound(before: str) -> tuple[str, bool, bool] | None:
@@ -180,7 +182,8 @@ _CALL_OF = re.compile(  # "a call of two minutes to QUILL"
 )
 _LENGTH_OF = re.compile(
     r"\b(?:last\w*|for|duration|length|ran|runs|running|calls? of|connected|on the (?:line|phone)"
-    r"|voicemail of|totall?\w*)(?: a (?:little|bit)| well)?(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
+    r"|voicemail of|totall?\w*)(?: a (?:little|bit)| well)?"
+    r"(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
     re.I,
 )
 _GAP_BEFORE = re.compile(
@@ -189,7 +192,8 @@ _GAP_BEFORE = re.compile(
     re.I,
 )
 _GAP_AFTER = re.compile(
-    r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|hence|thereafter|on(?=[,.;])|gap|interval|pause|span|period"
+    r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|hence|thereafter"
+    r"|on(?=[,.;])|gap|interval|pause|span|period"
     r"|window|pass\w*|elapsed|went by|between|separat\w+|to (?!the\b)[a-z]+)\b",
     re.I,
 )
@@ -432,7 +436,7 @@ def unequal(words: str, rows: Sequence[Any]) -> str:
 
 
 _IN_TURN = re.compile(
-    rf"(?P<a>{NUMBER})(?: (?:minutes?|seconds?|hours?))? and (?:about |around )?(?P<b>{NUMBER})"
+    rf"(?P<a>{NUMBER})(?: (?P<v>minute|second|hour)s?)? and (?:about |around )?(?P<b>{NUMBER})"
     r" (?P<u>minute|second|hour)s?,? respectively\b",
     re.I,
 )
@@ -445,12 +449,13 @@ def out_of_turn(words: str, rows: Sequence[Any]) -> str:
     held = [r for r in rows if not r.group and r.ts and r.duration_s is not None]
     if not m or len(held) != 2:
         return ""
-    unit = {"s": 1, "m": 60, "h": 3600}[m["u"][0].casefold()]
-    for r, n in zip(sorted(held, key=lambda r: r.ts), (m["a"], m["b"]), strict=True):
+    pair = (m["a"], m["v"] or m["u"]), (m["b"], m["u"])
+    for r, (n, of) in zip(sorted(held, key=lambda r: r.ts), pair, strict=True):
+        unit = {"s": 1, "m": 60, "h": 3600}[of[0].casefold()]
         want = float(number(n) * unit)
         slack = 2.0 if unit == 1 else _slack(want, words[: m.start()], "", unit)
         if abs(r.duration_s - want) > slack:
-            return f"{m[0]!r}: {r.id} ran {r.duration_s} seconds, not {n} {m['u']}s"
+            return f"{m[0]!r}: {r.id} ran {r.duration_s} seconds, not {n} {of}s"
     return ""
 
 

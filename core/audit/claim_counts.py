@@ -109,7 +109,8 @@ _NUMBERED = re.compile(
     rf"|amounted to|add(?:ed|ing) up to) (?:(?!{NUMBER}\b)[a-z]+ ){{0,3}}?(?P<n>{NUMBER})"
     rf"(?=\s*(?:$|[,.;:)]|(?:and|in all|in total|calls|messages|texts|times)\b))"
     rf"|\bnumber of (?:[\w'-]+ )?(?P<noun2>{_NOUN})\b[^.;:]*?\b(?:was|were|is|came to|reached"
-    rf"|totall?ed|stood at) (?:(?!{NUMBER}\b)[a-z]+ ){{0,3}}?(?P<n2>{NUMBER})(?=\s*(?:$|[,.;:)]|and\b))"
+    rf"|totall?ed|stood at) (?:(?!{NUMBER}\b)[a-z]+ ){{0,3}}?(?P<n2>{NUMBER})"
+    r"(?=\s*(?:$|[,.;:)]|and\b))"
     rf"|\b(?P<noun3>{_NOUN})\b[^.;:]*?,? (?P<n3>{NUMBER}) (?:in (?:number|all|total)|altogether)\b",
     re.I,
 )
@@ -129,7 +130,9 @@ _OFTEN = re.compile(  # what stands before "a day": how many times
 )
 # "QUILL's third call to NOOR": there are three at least
 _NTH = "third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split()
-_AN_NTH = re.compile(rf"\b(?P<n>{'|'.join(_NTH)}) (?:\w+ )?(?P<noun>calls?|messages?|texts?)\b", re.I)
+_AN_NTH = re.compile(
+    rf"\b(?P<n>{'|'.join(_NTH)}) (?:\w+ )?(?P<noun>calls?|messages?|texts?)\b", re.I
+)
 # "on four separate days": the days on which the records stand
 _DAYS = re.compile(
     r"\b(?:on|spread (?:over|across|out over)) (?:at least |more than |about |some )?"
@@ -530,7 +533,8 @@ _NO_WAY = re.compile(
     rf"\b(?:{_TWO}|traded|passed|passing|with|in contact|conversation|had|shared|or)\b", re.I
 )
 _MARK = "\x02[^\x03]*\x03"  # a name, as Counter.marked writes it
-_A_LIST = re.compile(  # "with DIAZ and LIND", "DIAZ and LIND placed": and no pair who "had five calls"
+# "with DIAZ and LIND", "DIAZ and LIND placed": and no pair who "had five calls"
+_A_LIST = re.compile(
     rf"\b(?:with|to|from|for|by|{_SENT}) (?:both |the |either )*{_MARK}(?:'s)?,? (?:and|or) \x02"
     rf"|\x03, \x02|{_MARK}(?:'s)?,? (?:and|or) {_MARK} {_ADVERB}(?:{_SENT}|{_GOT})\b",
     re.I,
@@ -690,8 +694,13 @@ class Counter:
         at = r.ts.astimezone(zone)
         a, b = {"morning": (4, 12), "afternoon": (12, 18), "evening": (17, 24)}.get(unit, (0, 24))
         if unit == "night":
-            return at.date() if at.hour >= 18 else (at - timedelta(days=1)).date() \
-                if at.hour < 5 else None
+            return (
+                at.date()
+                if at.hour >= 18
+                else (at - timedelta(days=1)).date()
+                if at.hour < 5
+                else None
+            )
         return at.date() if a <= at.hour < b else None
 
     # ------------------------------------------------------------ one record's sides
@@ -710,7 +719,9 @@ class Counter:
                 got, blank = got | self.search.called(peer) | self.search.shown_as(peer), False
             own, out = self.search.held_by(r.id), r.direction == "outgoing"
             mine = {t for t in self.terms if self._termed(t, own | self.search.own_numbers([k[3]]))}
-            sent = sent | {t for t in self.terms if self._termed(t, sent)} | (mine if out else set())
+            sent = (
+                sent | {t for t in self.terms if self._termed(t, sent)} | (mine if out else set())
+            )
             got = got | {t for t in self.terms if self._termed(t, got)} | (set() if out else mine)
             self._names[k] = sent, got, own | mine, blank
         return self._names[k]

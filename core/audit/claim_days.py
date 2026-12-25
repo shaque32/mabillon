@@ -17,8 +17,8 @@ from itertools import pairwise
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from core.audit import claim_answer as ca
 from core.audit import claim_agrees, claim_times
+from core.audit import claim_answer as ca
 from core.audit.claim_counts import NUMBER, number
 from core.audit.claim_who import EITHER, GOT, SENT, Someone, fits
 
