@@ -2076,6 +2076,9 @@ class AnswerCheck:
         # "about an hour ago" in a message's own words
         told = {x.seconds for r in cited if r.group for x in claim_times.amounts(r.text)}
         used = {y.at: y.use for y in claim_times.amounts(_blank(claim))}
+        of_call = ""  # "texted her, and called her for 20 seconds": the length is the call's
+        if len({bool(r.group) for r in cited}) > 1:
+            of_call = of_calls_alone(self._told_blank(claim, p, cited))
         for x in claim_times.amounts(blank):
             if not x.use or used.get(at + x.at) == "length":
                 # "a call | of two minutes", cut in two: the claim says what it is
@@ -2083,7 +2086,7 @@ class AnswerCheck:
             if (
                 x.beyond
                 or x.seconds in told
-                or not _CALL_RAN.search(blank[: x.at])
+                or not (_CALL_RAN.search(blank[: x.at]) or of_call[x.at : x.end].strip())
                 and claim_times.is_told(_blank(claim), at + x.at, at + x.end, ())
             ):
                 continue  # "an hour after the theft", "that he would be ten minutes late"

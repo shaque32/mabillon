@@ -70,7 +70,7 @@ _MOVES_THE_DAY = re.compile(
 def other_service(search: RecordSearch, named: Collection[str], texts: Sequence[Any]) -> str:
     """Why messages are not by the service a claim names, "by SMS", when their source says which
     one each went by, "SMS (imessage)": the first name is the store's, for all of the phone's own
-    messages. Each service named must be that of one of them, and each of them one of those named."""
+    messages. Each service named must be one of theirs, and each of theirs one of those named."""
     said = {n.casefold() for n in named} & _SERVICES
     held = {search.kind_of(r) for r in texts} & _SERVICES
     if not said or len(held) == 0 or said & held:

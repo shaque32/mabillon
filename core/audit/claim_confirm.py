@@ -58,8 +58,9 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
         if tied & {ca._words(n) for n in names}:
             return ""
         return (
-            f"an expert tied the number of {c.account!r} to somebody else, so nothing here points"
-            f" to {c.person!r}: what they wrote from it once does not make it theirs, and it is open"
+            f"an expert tied the number of {c.account!r} to somebody else, so nothing here"
+            f" points to {c.person!r}: what they wrote from it once does not make it theirs, and it"
+            " is open"
         )
     if document and len(asked) > 6 and asked in numbers:
         if any(claim_terms.same(asked, n) for n in claim_terms.given(document, c.person, ())):
