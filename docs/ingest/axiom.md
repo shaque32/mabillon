@@ -72,8 +72,8 @@ first name present wins; a second field for the same thing is listed in coverage
 
 | Kind | Fields read |
 |---|---|
-| chats, SMS | `Sender` + `Sender Name`; `Recipient(s)`/`Receiver` + their name fields; `Partner` + `Partner Name` (chat participants, or the SMS counterpart); `Chat ID`/`Conversation ID`/`Thread ID` (thread key); `Conversation Name` (title); `Message`/`Message Body`/`Text`; the time (below); `Direction`/`Message Direction` (SMS also `Type`); `Message Status`; `Deleted`; `Tags` (examiner tag); `Attachment(s)` (file names, one per line) |
-| calls | `Partner` + `Partner Name`; `Direction`/`Call Type`; `Call Date/Time`; `Call Duration` (`hh:mm:ss`, `d.hh:mm:ss`, `mm:ss` or seconds) |
+| chats, SMS | `Sender` + `Sender Name`; `Recipient(s)`/`Receiver` + their name fields; `Partner` + `Partner Name` (chat participants, or the SMS counterpart); `Chat ID`/`Conversation ID`/`Thread ID` (thread key); `Conversation Name` (title); `Message`/`Message Body`/`Text`; the time (below); `Direction`/`Message Direction` (SMS also `Type`); SMS only: the message service from `Service`/`Message Service` or `Type`; `Message Status`; `Deleted`; `Tags` (examiner tag); `Attachment(s)` (file names, one per line) |
+| calls | `Partner` + `Partner Name`; `Direction`/`Call Type`; the call's kind from `Call Type`/`Type`, `Call Status` and `Video Call`; `Call Date/Time`; `Call Duration` (`hh:mm:ss`, `d.hh:mm:ss`, `mm:ss` or seconds) |
 | contacts | `Display Name` (else `First Name` + `Last Name`); `Phone Number(s)`, `Email`, `User Name` (one identifier per line; a `Label:` prefix is dropped) |
 | accounts | `Phone Number`/`User Name`/`Account ID`/`Email`; `WhatsApp Name`/`Display Name`/`Name` |
 | device | `Device Name`/`Model`; `Manufacturer`; `OS Version`; `Time Zone` |
@@ -82,6 +82,17 @@ Every artifact may carry `Source` (the file inside the image the hit came from, 
 `Location`, `Evidence number`, `Item ID` and `Comments`; they are known and not read into the
 record. `Recovery method` is read for flags (below). Any other field is listed in coverage as a
 field Mabillon does not read.
+
+**Message service and call kind** (importer 0.4.0). A chat app's artifact stores no service: its
+`Type` and `Service` are listed as not read. Else read from `Service`, `Message Service`, `Type` and
+`Message Type` for a message, and `Direction`, `Call Direction`, `Call Type`, `Type`, `Call Status`,
+`Status` and `Video Call` for a call, by the Cellebrite importers' rules
+(docs/ingest/cellebrite_report.md), with the same codes for what is listed. Every one a hit fills is
+read, a field written twice with both its values, each hit on its own. The artifact's name (`iOS
+iMessage/SMS/MMS`) is never read for it. The field names `Service`, `Message Service` and `Video
+Call` are assumed: no public AXIOM export or column list naming them was found (2026-12-22), so on a
+real export they may be called something else, and then no service or kind is stored and the field
+is listed as one Mabillon does not read.
 
 A message's time comes from `Message Date/Time`, `Message Sent Date/Time`, `Sent Date/Time`,
 `Message Received Date/Time`, `Received Date/Time`, `Created Date/Time` or `Date/Time`, in that

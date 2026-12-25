@@ -31,7 +31,9 @@ from core.contracts import (
 from core.identity import aliases
 from core.restore.fold import fold
 from core.restore.match import (
+    DAY_RE,
     LABEL_END_RE,
+    LABEL_SCAN,
     MATCHER_VERSION,
     WORD_RE,
     Found,
@@ -471,6 +473,9 @@ class Tally:
     quoted: int  # the excerpts counted as quoted messages
     aside: frozenset[str]  # excerpt ids not counted: what an exhibit prints beside a message
     searched: bool  # False when no message was in the case to search
+    # found excerpts where the exhibit prints, beside the words matched, more than a time and a
+    # name the case holds in front of them: the rest may belong to the message quoted
+    unsure: frozenset[str] = frozenset()
 
     @property
     def missing(self) -> int:
@@ -482,7 +487,8 @@ class _Names:
     and the other names the expert gave them."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
-        self.by_word: dict[str, list[frozenset[str]]] = {}
+        # a word -> each name holding it: its words, and those of them written with a capital
+        self.by_word: dict[str, list[tuple[frozenset[str], frozenset[str]]]] = {}
         for sql in (
             "SELECT identifier FROM accounts UNION SELECT display_name FROM accounts",
             "SELECT identifier FROM contacts UNION SELECT name FROM contacts",
@@ -495,32 +501,63 @@ class _Names:
         for name in names:
             words = _words(name)
             for w in words:
-                self.by_word.setdefault(w, []).append(words)
+                self.by_word.setdefault(w, []).append((words, _capitals(name)))
 
-    def holds(self, text: str) -> bool:
-        """The text is a name, or words of one ("Petrov" for "Daniel Petrov")."""
+    def holds(self, text: str, sure: bool = False) -> bool:
+        """The text is a name, or words of one ("Petrov" for "Daniel Petrov"). With sure, words of
+        one count only where both write them with a capital: "gym" of "Jake gym" may be a word."""
         words = _words(text)
-        return bool(words) and any(words <= n for n in self.by_word.get(min(words), ()))
+        return bool(words) and any(
+            words == n or (words <= n and (not sure or words <= caps & _capitals(text)))
+            for n, caps in self.by_word.get(min(words), ())
+        )
 
 
 def _words(text: str) -> frozenset[str]:
-    """A name's words; a telephone number is one word, however it is spaced."""
-    digits = re.sub(r"[\s().+-]", "", text.split("@", 1)[0] or text)
+    """A name's words; a telephone number is one word, however it is spaced or marked and with or
+    without its country code (only to read what an exhibit prints, never to link accounts)."""
+    digits = re.sub(r"[\W_]", "", text.split("@", 1)[0] or text)
     if digits.isdigit():
-        return frozenset({digits})
+        return frozenset({digits[-10:]})
     return frozenset(WORD_RE.findall(fold(text).text))
+
+
+def _capitals(text: str) -> frozenset[str]:
+    """Its words that start with a capital, or are in a script that has none, folded."""
+    return frozenset(w for x in WORD_RE.findall(text) if not x[0].islower() for w in _words(x))
 
 
 def _beside_a_message(text: str, names: _Names) -> bool:
     """The text is only a name, a time, or one word printed beside them ("Petrov", "8:03 PM",
     "Petrov: ok"), so the search cannot say whether a quoted message is in the records."""
+    if names.holds(without_times(text, days=True)) or not WORD_RE.search(DAY_RE.sub(" ", text)):
+        return True
     rest = without_times(text)
     label = rest != text
-    for m in (*LABEL_END_RE.finditer(rest), *re.finditer(r"\n", rest)):
+    stop = min(len(rest), LABEL_SCAN)
+    for m in (*LABEL_END_RE.finditer(rest, 0, stop), *re.finditer(r"\n", rest[:stop])):
         if names.holds(rest[: m.end()]):
             rest, label = rest[m.end() :], True
             break
-    return (label and len(WORD_RE.findall(rest)) <= 1) or names.holds(rest)
+    return label and len(WORD_RE.findall(rest)) <= 1
+
+
+def _more_beside(text: str, m: ExhibitMatch, names: _Names) -> bool:
+    """The exhibit prints more beside the words matched than a time and a known name in front of
+    them. A time after them may be the message's own last word ("meet me at 8:03 PM")."""
+    return bool(WORD_RE.search(text, m.excerpt_spans[-1][1])) or not _known_label(
+        text[: m.excerpt_spans[0][0]], names
+    )
+
+
+def _known_label(before: str, names: _Names) -> bool:
+    rest = without_times(before, days=True)
+    return not WORD_RE.search(rest) or names.holds(rest, sure=True)
+
+
+def known_label(conn: sqlite3.Connection, before: str) -> bool:
+    """What an exhibit prints in front of a message is only a time and a name the case holds."""
+    return _known_label(before, _Names(conn))
 
 
 def tally(conn: sqlite3.Connection, ex_id: str) -> Tally:
@@ -528,7 +565,7 @@ def tally(conn: sqlite3.Connection, ex_id: str) -> Tally:
     one word beside them is no quoted message, unless it is the whole text of a message found."""
     excerpts = load_excerpts(conn, ex_id)
     names = _Names(conn) if excerpts else None
-    found, aside = 0, set()
+    found, aside, unsure = 0, set(), set()
     for x in excerpts:
         matches = load_matches(conn, x.id)
         if names is not None and _beside_a_message(x.text, names):
@@ -536,8 +573,14 @@ def tally(conn: sqlite3.Connection, ex_id: str) -> Tally:
                 aside.add(x.id)
                 continue
         found += bool(matches)
+        if names is not None and any(_more_beside(x.text, m, names) for m in matches):
+            unsure.add(x.id)
     return Tally(
-        found, len(excerpts) - len(aside), frozenset(aside), any(x.source_ids for x in excerpts)
+        found,
+        len(excerpts) - len(aside),
+        frozenset(aside),
+        any(x.source_ids for x in excerpts),
+        frozenset(unsure),
     )
 
 

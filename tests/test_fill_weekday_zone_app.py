@@ -50,8 +50,6 @@ HELD_CALLS = {
     "WEEKDAY_NIGHT": f"ORLOV and DIAZ spoke by phone on a Sunday night, {_AT}.",
     # the right weekday, but no row reads it
     "WEEKDAY_AFTER": f"ORLOV and DIAZ spoke by phone {_AT}, a Monday.",
-    "ZONE_NAME_AFTER_DATE": f"ORLOV and DIAZ spoke by phone {_AT} Pacific time.",
-    "ZONE_SAME_UNREAD": f"ORLOV and DIAZ spoke by phone {_AT} Eastern time.",
     "MESSAGING_APP": f"ORLOV and DIAZ had a messaging app call {_AT}.",
     "APP_CALL": f"ORLOV and DIAZ had an app call {_AT}.",
     # a lone zone word `written_zone` does not read, whatever follows it (overseer probe run 9)
@@ -64,11 +62,20 @@ HELD_CALLS = {
 }
 HELD_TEXTS = {
     "TEXT_WEEKDAY_WRONG": f'On March 7, 2026, a Friday, ORLOV texted DIAZ "{Q}".',
-    "TEXT_ZONE_UNREAD": f'On March 7, 2026 Pacific time, ORLOV texted DIAZ "{Q}".',
+}
+# A zone's name after the date is read as "(UTC)" is, with or without a comma or "in", and the
+# phone keeps another clock: no row tests the claim, never one in the phone's own zone.
+ANOTHER_ZONE = {
+    "CALL_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT} Pacific time.",
+    "CALL_PACIFIC_COMMA": f"ORLOV and DIAZ spoke by phone {_AT}, Pacific time.",
+    "CALL_IN_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT}, in Pacific time.",
+    "TEXT_PACIFIC": f'On March 7, 2026 Pacific time, ORLOV texted DIAZ "{Q}".',
+    "TEXT_PACIFIC_COMMA": f'On March 7, 2026, Pacific time, ORLOV texted DIAZ "{Q}".',
 }
 KEPT = {
     # "(UTC)" right after the date is read: the range is in UTC, and Call Log!8 is there
     "ZONE_READ": (f"ORLOV and DIAZ spoke by phone {_AT} (UTC).", BOTH),
+    "ZONE_SAME": (f"ORLOV and DIAZ spoke by phone {_AT} Eastern time.", BOTH),
     "PLAIN_CALL": (f"ORLOV and DIAZ spoke by phone {_AT}.", BOTH),
     # a lone region word naming the zone the window was read in (Eastern, as a13 D122 writes
     # "8:41 a.m. Eastern") says nothing the rows do not read
@@ -176,6 +183,7 @@ def case03(tmp_path_factory):
     texts = {
         **HELD_CALLS,
         **HELD_TEXTS,
+        **ANOTHER_ZONE,
         **{k: v for k, (v, _) in KEPT.items()},
         **{k: v for k, (v, _) in WEEKDAY_ROW.items()},
         **{k: v for k, (v, _) in UNREAD_GAPS.items()},
@@ -205,6 +213,14 @@ def test_a_weekday_zone_or_app_word_no_row_reads_keeps_the_event(case03, claim_i
     answer = TEXTED if claim_id in HELD_TEXTS else BOTH
     made, _, decision = _audit(case03, claim_id, answer)
     assert [a for a in made if a.template_id == "event" and a.is_core], [a.text for a in made]
+    assert decision.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("claim_id", sorted(ANOTHER_ZONE))
+def test_a_date_in_another_zone_is_never_read_in_the_phones(case03, claim_id):
+    answer = TEXTED if claim_id.startswith("TEXT") else BOTH
+    made, _, decision = _audit(case03, claim_id, answer)
+    assert not [a for a in made if a.params.window is not None], [a.text for a in made]
     assert decision.verdict is Verdict.UNPROVEN
 
 

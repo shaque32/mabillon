@@ -349,6 +349,8 @@ blockquote.claimtext { font: 600 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .pg-claim .v-blocks table.recs th, .pg-claim .v-blocks table.recs td {
   padding-left: var(--s3); padding-right: var(--s3); }
 .pg-claim .v-blocks section.agent { margin: var(--s4) 0 0; }
+.pg-claim .v-blocks > section.agent:first-child { margin-top: 0; }
+.pg-claim .v-blocks > section.agent + * { margin-top: var(--s4); }
 .pg-claim h2.v-h { margin: var(--s5) 0 var(--s2); }
 .pg-claim h2.v-h span { font-weight: 400; color: var(--muted); }
 .pg-claim .viewer:not(.fill) .v-thread { flex: none; overflow: visible; }

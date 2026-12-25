@@ -48,8 +48,11 @@ def test_the_timeline_head_is_one_line_of_counts_and_folds_the_summary(app, view
     head = page.split("<h1>Timeline</h1>", 1)[1].split("<div class='tl-folds'>", 1)[0]
     shown, folded = _plain(visible(head)), _plain(" ".join(folds(head)))
     line = counts_line(views.rows)
-    assert line == ("19 dates or times: Differs 1, Order differs 1, Matches 6, No record tied 11.")
-    assert line in shown
+    assert line == (
+        "19 dates or times: Not at the stated time 1, Order differs 1, At the stated time 6, "
+        "No record tied 11."
+    )
+    assert line in shown and report.DATES_AS_WRITTEN in shown
     # the 48-word summary, every word, in the fold and no longer in view
     summary = report.timeline_summary(views.rows, app._timeline())
     assert summary in folded and summary not in shown
@@ -67,8 +70,8 @@ def test_a_counts_line_reads_the_same_for_one_row_and_for_many(views) -> None:
     for status in {r.status for r in views.rows}:
         assert STATUS_TEXT[status] in line
     differs = [r for r in views.rows if r.status == "differs"]
-    assert counts_line(differs * 2) == "2 dates or times: Differs 2."  # no "2 differs"
-    assert counts_line(differs) == "1 date or time: Differs 1."
+    assert counts_line(differs * 2) == "2 dates or times: Not at the stated time 2."
+    assert counts_line(differs) == "1 date or time: Not at the stated time 1."
 
 
 def test_a_row_keeps_its_explanation_and_notes_in_view(app, views) -> None:  # noqa: F811

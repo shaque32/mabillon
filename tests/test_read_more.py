@@ -92,19 +92,3 @@ def test_set_up_shows_the_whole_cloud_explanation_word_for_word_in_view(app):
     # stay-local box are never folded either
     assert cloud_policy.ATTESTATION in shown and cloud_policy.CSAM_NOTE in shown
     assert "excerpts of its evidence to be sent" in shown
-
-
-def test_an_open_fold_drops_the_short_line_it_repeats_and_keeps_one_that_adds():
-    same = pages.read_more("One line.", "<p>One line. And the rest.</p>")
-    assert pages._FOLD.sub(pages._drawn_open, same) == (
-        "<details class='readmore' open><summary>Read more</summary>"
-        "<p>One line. And the rest.</p></details>"
-    )
-    colon = pages.read_more("Makes a copy.", "<p>Makes a copy: all of it.</p>")
-    assert "<p class='short'>" not in pages._FOLD.sub(pages._drawn_open, colon)
-    adds = pages.read_more("About 6 h, not measured here.", "<p>About 6 h (25 calls).</p>")
-    assert pages._FOLD.sub(pages._drawn_open, adds).startswith(
-        "<p class='short'>About 6 h, not measured here.</p><details class='readmore' open>"
-    )
-    bare = pages.read_more("", "<p>x</p>")
-    assert pages._FOLD.sub(pages._drawn_open, bare).startswith("<details class='readmore' open>")

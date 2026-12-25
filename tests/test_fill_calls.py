@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from core.audit.assumption_filler import (
+    _LENGTH_LEADS,
     ANSWERED_S,
     CallForm,
     LocalAssumptionFiller,
@@ -497,7 +498,7 @@ def test_a_length_no_row_tests_keeps_the_event(conn, text, kind):
             ["a thirty second"],
         ),  # fmt: skip
         # a comma after a unit never leads into a bare "a second" (CodeRabbit on #279)
-        ("after one minute, a second call", (60, 119), ["one minute"], []),
+        ("ended after one minute, a second call", (60, 119), ["one minute"], []),
         ("placed a second, telephone call", (1, 1), [], []),
         ("for a second time", (1, 1), [], []),
         ("over a second line", (1, 1), [], []),
@@ -543,6 +544,65 @@ def test_a_length_written_a_second_is_still_read_as_one(conn, length):
                    duration={"as_written": length},
                    window=W("June 8", "2026-06-08T20:52", "2026-06-08T21:09"))  # fmt: skip
     assert "caller" in made and "event" not in made, [d.reason for d in f.drops]
+
+
+def one_length(conn, text: str, seconds: int, words: str):
+    """The verdict when every call the check could take for the claim's lasted `seconds` (a
+    fitting call on another day would keep a failed length open)."""
+    before = conn.execute("SELECT duration_s, id FROM calls WHERE id LIKE 'c:%'").fetchall()
+    conn.execute("UPDATE calls SET duration_s = ? WHERE id LIKE 'c:%'", (seconds,))
+    try:
+        return verdict(conn, text, 1, duration={"as_written": words})
+    finally:
+        conn.executemany("UPDATE calls SET duration_s = ? WHERE id = ?", before)
+
+
+SPOKE = ("placed a call to (212) 555-0199 that lasted {}", "called (212) 555-0199 for {}")
+# Every word near a length, and the seconds a call of "two minutes" may last beside it.
+NEAR_LEADS = {
+    **{lead: (90, 126) for lead in ("nearly", "almost", "not quite", "shy of", "short of",
+                                  "just shy of",
+                                  "just short of", "a little shy of", "a little short of")},
+    **{f"{w} {b}": span
+       for w in ("just", "only just", "a little", "little", "a bit", "slightly", "barely",
+                 "marginally", "a touch", "a hair")
+       for bs, span in ((("over", "more than", "longer than", "above", "upwards of", "upward of",
+                         "in excess of", "exceeding"), (114, 179)),
+                        (("under", "less than", "shorter than", "below"), (90, 126)))
+       for b in bs},
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("lead", NEAR_LEADS)
+def test_a_length_near_a_number_is_contradicted_only_past_its_ends(conn, lead):
+    # One second inside each end the claim waits for the examiner, since code cannot judge
+    # "just" or "nearly": never Supported, and never on the checks alone. One second outside
+    # each end it is contradicted ("just over" passed a call of 30 minutes before).
+    assert set(NEAR_LEADS) == {k for k, v in _LENGTH_LEADS.items() if v.startswith("just")}
+    lo, hi = NEAR_LEADS[lead]
+    for form, words in zip(SPOKE, (f"{lead} two minutes", "two minutes"), strict=True):
+        text = f"{AT} Item 1 {form.format(f'{lead} two minutes')}."
+        for seconds in (lo, lo + 1, 120, hi - 1, hi):
+            v = one_length(conn, text, seconds, words)
+            assert v.verdict is Verdict.UNPROVEN and not checks_carry(v), (seconds, v.reasons)
+            assert any("The event the claim states" in r for r in v.reasons), v.reasons
+        for seconds in (1, lo - 1, hi + 1, 1800):
+            v = one_length(conn, text, seconds, words)
+            assert v.verdict is Verdict.CONTRADICTED, (seconds, v.reasons)
+
+
+@pytest.mark.parametrize(
+    ("lead", "past", "other_side"),
+    [("well over", 125, 60), ("far more than", 125, 60), ("well under", 115, 300),
+     ("much less than", 115, 300)],
+)  # fmt: skip
+def test_a_length_far_from_a_number_waits_past_the_bound(conn, lead, past, other_side):
+    # a call just past the bound is not plainly "well over": the examiner judges it
+    text = f"{AT} Item 1 {SPOKE[0].format(f'{lead} two minutes')}."
+    for words in (f"{lead} two minutes", "two minutes"):
+        v = one_length(conn, text, past, words)
+        assert v.verdict is Verdict.UNPROVEN and not checks_carry(v), v.reasons
+        assert one_length(conn, text, other_side, words).verdict is Verdict.CONTRADICTED
 
 
 def test_missed_adds_an_event_only_an_expert_carries(conn):

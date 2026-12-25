@@ -39,6 +39,7 @@ class Assumption:
     core: bool
     tier: str
     params: dict
+    template: str = ""
 
 
 @dataclass(eq=False)
@@ -223,11 +224,11 @@ class CaseWords:
             if d.get("run_id", self.run[0]) == self.run[0] and "claim_id" in d:
                 cited[d["claim_id"]] = d
         of: dict[str, Claim] = {}
-        for i, cid, kind, text, core, tier, params in c.execute(
-            "SELECT id, claim_id, kind, text, is_core, tier, params_json FROM assumptions"
-            " ORDER BY rowid"
+        for i, cid, kind, text, core, tier, params, form in c.execute(
+            "SELECT id, claim_id, kind, text, is_core, tier, params_json, template_id"
+            " FROM assumptions ORDER BY rowid"
         ):
-            a = Assumption(i, kind, text, bool(core), tier, json.loads(params))
+            a = Assumption(i, kind, text, bool(core), tier, json.loads(params), form)
             self.assumptions[i] = a
             self.claims[cid].assumptions.append(a)
             of[i] = self.claims[cid]

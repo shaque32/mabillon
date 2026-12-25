@@ -65,7 +65,7 @@ CSS = """
 .tl .recs details.exported li, .pg-gaps .gap details.exported li { border-left: 0;
   padding-left: 0; overflow-wrap: anywhere; }
 .tl .st { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s1); }
-/* the status: its drawing before its words, ink (Matches takes the support green,
+/* the status: its drawing before its words, ink (At the stated time takes the support green,
    ui/theme.py). A difference is this page's finding, so it alone is a pill, in the signal. */
 .tl .st .chip { gap: var(--s1); }
 .tl .st .chip:not(.ok) { color: var(--ink); }

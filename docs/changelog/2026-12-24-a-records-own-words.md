@@ -17,7 +17,8 @@
     "Leader") is replaced only next to the words Mabillon prints beside a name: an app or a number,
     or one fixed line. The examiner's name after "Accepted by", "Confirmed by" and the like is
     marked as a name where the line is written, and prints as typed. A name that could not be
-    ordinary words ("Team Leader", "Deleted Account") is replaced wherever it stands.
+    ordinary words ("Team Leader", "Deleted Account") is replaced wherever it stands. Double quotes
+    inside a name do not count for that: 'the "leader"' is ordinary words.
   - A test reads every string in `core`, `ui`, `cli` and `account`: none that Mabillon prints in a
     sentence holds one of the words, so a sentence can hold one only through a name or a quote.
   - A quote in a check's line ("the whole message reads '...'") becomes a cited span when a message,
@@ -30,17 +31,21 @@
     there was no report at all. The command line says so and ends with an error, also for a bundle
     it exported; `make eval` and the validation run still stop on it.
   - A bundle that leaves records out carries, in `withheld.jsonl`, the names of left-out records its
-    report has to list, so it renders the same report on its own (`docs/bundle.md`). Report 0.48.0.
-- Where: PR #380
+    report has to list, so it renders the same report on its own (`docs/bundle.md`). A
+    left-out name and left-out quoted words that say the same are two items in it. The check takes
+    only the kinds of name an export writes, and the report prints a kind as text, never as markup.
+    Report 0.48.0.
+- Where: main (#380 via #388, merged 2026-12-25)
 - Verified: `tests/test_record_words.py`, on synthetic case01. The four words in 36 text fields, and
   six names in every name field and as the examiner's: no page and no bundle refused, no claim left
-  out, and none of the words outside a cited or typed span. The 23 lines that five reviews of the PR
-  got printed or named: each is refused, or says the label. A name of every field can be listed
+  out, and none of the words outside a cited or typed span. The 26 lines that the reviews of the PR
+  and of #388 got printed or named: each is refused, or says the label. A name of every field can be listed
   with its records, and every page that prints an event's name opens. One of the words planted between two of
   Mabillon's own in every stored check line, search line and link note, while every one of those
   fields holds it too: all refused. Outside the suite: 145 runs with a name in one field at a time
   (case01 and case05) and 80 cases of random awkward names (case01, case03, case05, case06; the
-  overseer's probe), none refused after the last fix. For case01 and case05, whose names hold none of
+  overseer's probe), none refused after the last fix then. Both were run before a3956219 (#388), which
+  can refuse more lines that hold an ordinary name with double quotes in it. For case01 and case05, whose names hold none of
   the words, the report, both bundles and every page crawled are the same bytes as main's but for
   the version, times and hashes.
 - Open: names and quotes are found by the words around them, not marked where a line is written. So
@@ -52,7 +57,4 @@
   each line is written is planned for later, with labels a stored text cannot imitate. A name listed for a record the bundle leaves out cannot be compared with that record.
 - Affects: capabilities (the report, the pages and the bundles open for cases they refused) and the
   bundle's `withheld.jsonl`. No verdict, check, quote or time changes.
-- Status doc: pending: in the report's description, add "a name that holds a word Mabillon never
-  prints is listed under the claim as a record's value and never stands in one of Mabillon's
-  sentences; if one of Mabillon's own lines ever held such a word, that claim is named as not shown
-  and the rest is written (report 0.48.0)."
+- Status doc: applied 2026-12-25

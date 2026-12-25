@@ -52,7 +52,8 @@ the document or the case data. It fails closed at every step:
   calls only. A call on no named app (a native phone call) or on two is left as it was.
 - A call's stated length ("about two minutes", "a minute and a half", "more than two
   minutes") is turned into seconds by code, with any bound the claim writes right before it
-  (`duration_range`).
+  (`duration_range`). "Just over" and "nearly" stay near the number, and only an
+  examiner can judge them.
 - A count's number must appear in the claim, in figures or words ("thirteen"), and its
   comparison ("at least", "at most", exactly) is read from the claim's words by code, not
   taken from the model. The count check
@@ -102,7 +103,7 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -111,7 +112,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
-from core.audit import case_events
+from core.audit import (
+    about_a_day,
+    call_tally,
+    case_events,
+    no_contact,
+    own_date,
+    own_length,
+    saved_contact,
+    touching_words,
+)
 from core.audit._llm_json import (
     PROMPTS_DIR,
     BadModelOutput,
@@ -144,7 +154,9 @@ from core.audit.checks._common import (
     key,
     namespace,
     person_party,
+    resolve_handle,
 )
+from core.audit.checks.claim_date import written_date, wrong_weekday
 from core.contracts import AssumptionKind, Claim, ClaimType, ModelRun, TimeWindow
 from core.identity.aliases import answers as alias_answers
 from core.identity.aliases import (
@@ -288,7 +300,47 @@ MAX_PROPOSALS = 8
 #      second (`ANSWERED_S`), which the time check reads (policy P1, Arsh, 2026-12-09).
 #      "answered" alone counts as read only beside a caller row, since it also says who took
 #      the call (Claude review 2 on #304).
-FILLER_VERSION = "26"
+#  27: a claim that writes a date with the wrong weekday ("Tuesday, April 24, 2023", a Monday)
+#      gets a core `claim_date` row naming those words, which the calendar check reads (rule 1c,
+#      rules 0.9.0, Arsh, 2026-12-24). A range on that date is still refused.
+#  28: a word near a stated call length has a far end on its own side (`duration_range`).
+#      "Just over a minute" was 61 seconds to a day, so a call of 30 minutes passed, and "just
+#      under ten minutes" passed a call of one second. "Nearly" and "almost" are below the
+#      number, no longer 25% either side of it, and each such word, "well over" and the like
+#      included, keeps a core event for the examiner (validation overseer, 2026-12-24).
+#  29: a count of calls by who placed them or by kind ("three calls with X: two outgoing and
+#      one incoming", "two FaceTime video calls with X"), or an absence of calls one side
+#      placed ("logged no calls from X"), is read when the whole sentence is one of a closed
+#      list of plain forms (`call_tally.py`), as called_by and call_kinds of contracts 0.10.0.
+#  30: a claim that places its act after another and gives its own clock time ("about six
+#      minutes later, at 9:14 p.m., X called Y") keeps that time when the words are one of a
+#      closed list right before it (`_LATER`); how long after what stays an expert's part.
+#  31: who placed a call the claim puts on no app is read when its other side is a person the
+#      expert named or a display name that is one account ("the TARGET PHONE received a call
+#      from SUBJECT-4"); the row reads every app's calls (`_caller_on_no_app`).
+#  32: "no contact of any kind" between a phone or its one owner and one other party is read
+#      when the whole sentence is one of a closed list of plain forms (`no_contact.py`), also
+#      over a whole month or year. A core event stands beside the absence, so a record between
+#      the two contradicts the claim and finding none waits for an examiner.
+#  33: a number or an e-mail address a phone's contact list saves under a quoted name, held by
+#      no account in the case, is read when the whole sentence is one of a closed list of
+#      plain forms (`saved_contact.py`): one contact row for each. Identity claims only, so no
+#      check supports one alone.
+#  34: a display name on one Skype id written with and without Skype's own "8:" before it is
+#      one account (`checks/_common.norm_identifier`), so a caller row is made for it.
+#  35: two days are one range only where the claim writes one ("between March 17 and March 24"),
+#      and a date, a month or a call length is read only when the words beside it are on a short
+#      list (`touching_words.py`): never "every day but", "the week of", "a maximum of".
+#  36: "on or about March 13" (also "around", "approximately", and at an end of a range) is set
+#      aside before the claim is read and put back in the words of each time range on that date:
+#      the checks pass on the date as written and stay open on every other day
+#      (`about_a_day.py`). An absence and "a message about March 13" are not read so.
+#  37: a date is read as the act's only when it is the claim's own (`own_date.py`: never "after the
+#      date of June 2", "on the phone seized on June 2"), and a length only when it is the call's
+#      (`own_length.py`: never "which rang for two minutes"). A zone's name after a comma or "in"
+#      is read ("June 2, 2026, Pacific time"). "Just over ten seconds" reaches 20 seconds. "On and
+#      before June 2" takes in June 2.
+FILLER_VERSION = "37"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -322,6 +374,7 @@ TEMPLATE_HELP: dict[str, str] = {
     "event": "an event the claim states happened (a seizure, a meeting, a delivery).",
     # code-only (CODE_ONLY_TEMPLATES): never in a prompt
     "caller": "who placed one call, read by code from the claim's plain words.",
+    "claim_date": "the weekday the claim writes is its date's, by the calendar alone.",
 }
 
 # A party written right after a verb of telling ("PETROV instructed REYES by Telegram"): the
@@ -855,7 +908,9 @@ _ZONE = (
     r"|(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time)\b"
 )
 _CLOCK_END = r"(?:\b[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
-_TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}\s*\(?(?P<z>{_ZONE})", re.IGNORECASE)
+# "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time"
+_BEFORE_A_ZONE = r"\s*,?\s*(?:in\s+)?\(?"
+_TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}{_BEFORE_A_ZONE}(?P<z>{_ZONE})", re.IGNORECASE)
 # A zone that code does not read, so the range is never put in the phone's zone instead: an
 # abbreviation not in capitals ("pdt", or "pt" all in lowercase, since "Pt." after a time may
 # be a place), an offset ("UTC+3"), a zone outside the US and UTC
@@ -932,7 +987,7 @@ _ENDS_DATE_RE = re.compile(r"\b(?:19|20)\d\d\s*$")
 
 def _zone_opt(name: str) -> str:
     """An optional zone right after a time: "11:11 a.m. EDT", "11:11 a.m. (EDT)"."""
-    return rf"(?:\s*\(?(?P<{name}>{_ZONE})\)?)?"
+    return rf"(?:{_BEFORE_A_ZONE}(?P<{name}>{_ZONE})\)?)?"
 
 
 def _hm(off: timedelta | None) -> str:
@@ -1009,7 +1064,7 @@ def written_zone(as_written: str, claim: str = "") -> str | None:
         zm = None
         if reads_on:
             zm = (
-                re.match(rf"\s*\(?(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE})", rest, re.IGNORECASE)
                 if timed
                 else _DATE_ZONE_RE.match(rest)
             )
@@ -1044,7 +1099,7 @@ def _written_zone_spans(as_written: str, claim: str) -> list[tuple[int, int]]:
         if reads_on:
             rest = text[i + len(words) :]
             zm = (
-                re.match(rf"\s*\(?(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE})", rest, re.IGNORECASE)
                 if timed
                 else _DATE_ZONE_RE.match(rest)
             )
@@ -1367,6 +1422,47 @@ def weekday_mismatch(text: str, years: set[int]) -> bool:
     return any(wrong for _, wrong in _weekday_judgements(text, years))
 
 
+# What may stand right before a weekday that is its date's own: the start of a sentence, a word
+# that places the claim's act on that day, or a clock time. A closed list, so a weekday listed
+# with another ("Monday and Tuesday, April 24, 2023") is never read as that date's alone.
+_DATE_LEAD_RE = re.compile(
+    r"(?:^|[.!?;:]|[ap]\.?m\.?,?|\b(?:on|of|about|around|since|by|from|until|before|after|dated|"
+    r"the|that))\s*$",
+    re.IGNORECASE,
+)
+
+
+def wrong_dates(claim: str) -> list[tuple[str, date]]:
+    """The dates a claim writes with the wrong weekday ("Tuesday, April 24, 2023", a Monday), in
+    its own words (rule 1c, rules 0.9.0). Only a weekday right before one full date with its own
+    year, outside quoted words, whose lead is on `_DATE_LEAD_RE`; and none when the claim also
+    names the day of the week that date was, which may be the claim correcting it."""
+    text = _unquoted(_flat(_nfc(claim)))
+    out: dict[str, date] = {}
+    for m in _DATE_RE.finditer(text):
+        wd = _WD_BEFORE_RE.search(text[: m.start()])
+        if wd is None or m.group(3) is None or m.group(5) is not None:
+            continue
+        raw = text[wd.start() : m.end()]
+        got = written_date(raw)
+        if (
+            got is not None
+            and wrong_weekday(raw)
+            and _DATE_LEAD_RE.search(text[: wd.start()])
+            and not re.search(rf"\b{got[1]:%A}s?\b", text, re.IGNORECASE)
+        ):
+            out[raw] = got[1]
+    return list(out.items())
+
+
+def _date_row(raw: str, written: date) -> Proposal:
+    """The row the calendar check reads. Its window is the day in UTC: no record is compared
+    with it, so no phone's zone is read into it."""
+    day = datetime.combine(written, time(0))
+    window = local_window(day, day + _DAY, "UTC", raw)
+    return Proposal("claim_date", {"window": window}, code_made=True)
+
+
 def _near(t: datetime, times: list[time]) -> bool:
     for x in times:
         cand = t.replace(hour=x.hour, minute=x.minute, second=0, microsecond=0)
@@ -1534,7 +1630,6 @@ def check_window(
         template_id == "no_contact" and _has_word(low, "first")
     )
     open_end = any(_has_word(low, w) for w in OPEN_END)
-    last = end - timedelta(microseconds=1)
 
     for rm in _RANGE_TIME_RE.finditer(as_written):
         # "between 9 and 11 p.m.": the start is near 9 p.m. and the end near 11 p.m., not
@@ -1569,14 +1664,42 @@ def check_window(
         plain_claim = _unquoted(flat_claim)
         at = flat_claim.find(words) if words else -1
         while at >= 0:
+            begin, stop = at, at + len(words)
             for run in _MONTH_RUN_RE.finditer(plain_claim):
                 if run.start() < at + len(words) and at < run.end():
                     if months_stated(run.group(0)) != months:
                         raise Reject(
                             "the words are cut from a longer run of months the claim states"
                         )
+                    stop = max(stop, run.end())
+                    begin = min(begin, run.start())
+            month = _MONTH_WORD_RE.search(plain_claim, begin)
+            if _tested(template_id) and month is not None:
+                other = touching_words.before_a_month(plain_claim, month.start())
+                other = other or touching_words.after_a_date(plain_claim, stop)
+                other = other or own_date.another_acts_date(plain_claim, month.start(), stop)
+                if other is not None:
+                    raise Reject(f"code does not read {other!r} beside the month")
             at = flat_claim.find(words, at + 1)
         return
+    _check_ends(start, end, as_written, template_id, years, times, mentions, open_start, open_end)
+    if _tested(template_id):
+        _check_days(start, end, raw_written, claim, years, template_id, open_start, open_end)
+
+
+def _check_ends(
+    start: datetime,
+    end: datetime,
+    as_written: str,
+    template_id: str,
+    years: set[int],
+    times: list[time],
+    mentions: list[_DateMention],
+    open_start: bool,
+    open_end: bool,
+) -> None:
+    """check_window's rules on a range of dates and times: each end is one the claim states."""
+    last = end - timedelta(microseconds=1)
     after = []
     for m in _DATE_RE.finditer(as_written):
         head = as_written[: m.start()]
@@ -1587,7 +1710,7 @@ def check_window(
             continue
         if _OFFSET_AFTER_RE.search(head):
             raise Reject("a range offset from a date ('two days after') is not read")
-        if re.search(r"\bon\s+or\s+after\s+$", head, re.IGNORECASE):
+        if re.search(r"\bon\s+(?:or|and)\s+after\s+$", head, re.IGNORECASE):
             continue
         y = int(m.group(3) or m.group(6) or 0) or None
         after.append(_DateMention(_MONTHS[m.group(1).lower()], int(m.group(2)), y))
@@ -1656,6 +1779,193 @@ def check_window(
     raise Reject(f"window end {last.date()} is not a date the claim states")
 
 
+# after the second number of "March 18, 2026 and 2 a.m.": an hour or a count, not a day
+_NOT_THAT_DAY_RE = re.compile(
+    rf"\s*(?:[ap]\.?m\b|o'clock\b|(?:{_ZONE}))|\s+(?:[\w-]+\s+)?"
+    r"(?:calls?|i?messages?|texts?|times|minutes?|seconds?|hours?|people|photos?|e-?mails?)\b",
+    re.IGNORECASE,
+)
+
+
+def _days_written(plain: str, years: set[int]) -> list[touching_words.Day]:
+    """Every day a text writes with its month, in order; a range's two ends are two days."""
+    out: list[touching_words.Day] = []
+    for m in _DATE_RE.finditer(plain):
+        month = _MONTHS[m.group(1).lower()]
+        y_end = int(m.group(6)) if m.group(6) else None
+        y = int(m.group(3)) if m.group(3) else y_end
+        first_end = m.end(3) if m.group(3) else m.end(2)
+        if m.group(5) is None or _NOT_THAT_DAY_RE.match(plain, m.end()):
+            out.append(touching_words.Day(m.start(), first_end, month, int(m.group(2)), y))
+            continue
+        month_2 = _MONTHS[m.group(4).lower()] if m.group(4) else month
+        at = m.start(4) if m.group(4) else m.start(5)
+        out.append(touching_words.Day(m.start(), first_end, month, int(m.group(2)), y))
+        out.append(touching_words.Day(at, m.end(), month_2, int(m.group(5)), y_end or y))
+    for m in _NUM_DATE_RE.finditer(plain):
+        month, day, year = (int(x) for x in m.groups())
+        out.append(touching_words.Day(m.start(), m.end(), month, day, year))
+    return sorted(out, key=lambda d: d.start)
+
+
+def _more_days_after(plain: str, day: touching_words.Day) -> bool:
+    """Whether day numbers with no month follow a day: "March 18 & 22", "March 18, 2026 or the
+    22nd". Never a number of something ("March 18, 2026, 14 messages", "the SECOND PHONE")."""
+    m = _MORE_DAYS_RE.match(plain, day.end)
+    if m is None or re.match(rf"\s+(?:{_NOT_A_DAY_NOUNS})\b", plain[m.end() :], re.IGNORECASE):
+        return False
+    # after a written year a comma alone starts the sentence: "March 18, 2026, 14 WhatsApp calls"
+    return day.year is None or not re.match(r"\s*,(?!\s*(?:and|or|&|/))", plain[day.end :])
+
+
+def _set_aside(p: _ProposalOut, near: Iterable[about_a_day.Near]) -> _ProposalOut:
+    """The model's item with its range's words as the claim is read (`about_a_day.plain`)."""
+    if p.window is None:
+        return p
+    said = p.window.as_written
+    for n in near:
+        said = n.set_aside(said)
+    return p.model_copy(update={"window": p.window.model_copy(update={"as_written": said})})
+
+
+def _put_back(p: Proposal, near: Iterable[about_a_day.Near]) -> Proposal:
+    """The row with "on or about" back in its time range's words."""
+    window = p.params.get("window") if isinstance(p.params, Mapping) else None
+    if window is None:
+        return p
+    return replace(p, params={**p.params, "window": about_a_day.marked(window, near)})
+
+
+def _is_near(p: Proposal) -> bool:
+    window = p.params.get("window") if isinstance(p.params, Mapping) else None
+    return window is not None and about_a_day.words(window.raw) is not None
+
+
+def _check_days(
+    start: datetime,
+    end: datetime,
+    as_written: str,
+    claim: str,
+    years: set[int],
+    template_id: str,
+    open_start: bool,
+    open_end: bool,
+) -> None:
+    """Hold a range a check tests to the days the claim writes and the words that touch them.
+
+    - Two days are one range only where the claim writes one: "from March 17 to March 24",
+      "between March 17 and March 24", never "on March 17 and March 24", whose days between are
+      no part of the claim. Days in a row ("on March 18 and 19") are one range for a count or
+      an absence.
+    - A day joined to another ("March 18 or 22", "March 18 & 22") is never read alone where the
+      other would then be left out: for a count or an absence always, for a record when the
+      claim leaves the day open.
+    - The words touching a day are on a short list that leaves it that day
+      (`touching_words.before_a_date`): not "every day but", "the week of", "around".
+    """
+    flat, words = _flat(_nfc(claim)), _flat(_nfc(as_written.strip()))
+    plain = _unquoted(flat)
+    days = _days_written(plain, years)
+
+    def on(d: date) -> list[int]:
+        return [
+            i
+            for i, w in enumerate(days)
+            if (w.month, w.day) == (d.month, d.day)
+            and (w.year == d.year if w.year is not None else d.year in years)
+        ]
+
+    spans = []
+    at = flat.find(words) if words else -1
+    while at >= 0:
+        spans.append((at, at + len(words)))
+        at = flat.find(words, at + 1)
+    inside = [i for i, w in enumerate(days) if any(a < w.end and w.start < b for a, b in spans)]
+    two_sided = template_id in TWO_SIDED_TEMPLATES
+    if two_sided and any(touching_words.turned_round(plain, w.start) for w in days):
+        # "between March 1 and March 31, 2026, except on March 21"
+        raise Reject("the claim takes a day out of its range, or names one of several")
+    first_day, last_day = start.date(), (end - timedelta(microseconds=1)).date()
+    pair: tuple[int, int] | None = None
+    if open_start or open_end:
+        singles = inside
+        if end - start == _DAY and start.time() == time(0, 0) and on(first_day):
+            # "on or before March 18" is not March 18 alone
+            raise Reject("the claim leaves the range open; one day of it is not the range")
+        if len(inside) == 2 and touching_words.one_range(plain, *(days[i] for i in inside)):
+            pair = (inside[0], inside[1])  # "from March 10, 2026 until March 12, 2026"
+            singles = [pair[0]]
+    else:
+        whole = start.time() == time(0, 0) and end.time() == time(0, 0)
+        near = [timedelta(0)] if whole else [timedelta(0), _DAY, -_DAY]
+        firsts = sorted({i for n in near for i in on(first_day + n)})
+        lasts = sorted({i for n in near for i in on(last_day + n)})
+        singles = [i for i in inside if i in firsts or i in lasts] or firsts or lasts
+        if len({(days[i].month, days[i].day) for i in singles}) > 1 or (
+            whole and first_day != last_day
+        ):
+            pairs = [
+                (i, j)
+                for i in firsts
+                for j in lasts
+                if i < j
+                and (
+                    (j == i + 1 and touching_words.one_range(plain, days[i], days[j]))
+                    or (
+                        two_sided
+                        and whole
+                        and j - i == (last_day - first_day).days
+                        and all(k in on(first_day + (k - i) * _DAY) for k in range(i, j + 1))
+                        and touching_words.day_list(plain, days[i : j + 1])
+                    )
+                )
+            ]
+            if pairs:
+                pair = pairs[0]
+                singles = [pair[0]]
+            elif first_day != last_day:
+                raise Reject("the claim writes separate days, not one range")
+    for i in singles:
+        if (
+            before := touching_words.before_a_date(
+                plain,
+                days[i].start,
+                open_end=open_start or open_end,
+                spoken_of=template_id == "weekday_date",
+            )
+        ) is not None:
+            raise Reject(f"code does not read {before!r} before the date")
+        if (
+            template_id != "weekday_date"
+            and (
+                other := own_date.another_acts_date(
+                    plain,
+                    days[i].start,
+                    days[pair[1]].end if pair else days[i].end,
+                    open_end=open_start or open_end,
+                    ranged=pair is not None,
+                )
+            )
+            is not None
+        ):
+            raise Reject(f"code does not read {other!r} beside the date: it may be another act's")
+    for i in [pair[1]] if pair else singles:
+        if (after := touching_words.after_a_date(plain, days[i].end)) is not None:
+            raise Reject(f"code does not read {after!r} after the date")
+        if _more_days_after(plain, days[i]):
+            raise Reject("the claim writes another day beside the one read")
+    ends = (pair[0], pair[1]) if pair else None
+    for i in singles if ends is None else ends:
+        for j in (i - 1, i + 1):
+            if not 0 <= j < len(days) or (ends is not None and j in ends):
+                continue
+            if (days[i].month, days[i].day) == (days[j].month, days[j].day):
+                continue
+            joined = touching_words.joined_day(plain, days[i], days[j])
+            if joined is not None and (two_sided or joined in ("or", "nor", "/")):
+                raise Reject("the claim writes another day beside the one read")
+
+
 ABOUT_MINUTES = 8  # "at about 7:58 p.m." is 7:50 to 8:05 (the signed case01 sheet, C09)
 # the time is tied to the date right after it: "9 p.m. on March 3", "9 p.m. on Monday, March 3"
 _TIED = rf"\s*,?\s*(?:on\s+)?(?:(?P<wd>{_WD_RE}),?\s+)?$"
@@ -1667,10 +1977,33 @@ _AT_TIME_RE = re.compile(
 # "approximately between 9 and 11 p.m.": both ends approximate (`_range_approx`)
 _PRE_ABOUT = rf"(?P<pre>\b{_ABOUT_W}\s+)?"
 _AT_RANGE_RE = re.compile(_PRE_ABOUT + _RANGE_TIME + _zone_opt("z") + _TIED, re.IGNORECASE)
-# the date first, then its time: "On April 30, 2023, at approximately 11:11 a.m. EDT"
+# How long after the act before it a claim's own act came, right before that act's clock time:
+# "about six minutes later, at 9:14 p.m.", "Shortly thereafter, at about 9:14 p.m.", "Later that
+# evening, at 9:14 p.m.". A closed list; nothing but a comma may stand before "at".
+_LATER_N = (
+    r"(?:\d{1,3}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|"
+    r"twenty|thirty|forty|forty-five|fifty)"
+)
+_LATER = (
+    r"(?:(?:(?:just|only)\s+)?(?:(?:about|approximately|around|roughly|some|less\s+than|"
+    r"under|within)\s+)?"
+    rf"(?:(?P<later_n>{_LATER_N})|a\s+few|several|a\s+couple(?:\s+of)?)\s+"
+    r"(?P<later_unit>seconds?|minutes?|hours?)\s+later"
+    r"|(?:moments|seconds|minutes)\s+later"
+    r"|(?:shortly|soon)\s+(?:thereafter|afterwards?)"
+    r"|later\s+(?:that|the\s+same)\s+(?P<later_part>day|morning|afternoon|evening|night))"
+)
+_LATER_AT_RE = re.compile(
+    rf"\b{_LATER}\s*,?\s+at\s+(?:(?:about|approximately|around)\s+)?{_clock_re('t')}",
+    re.IGNORECASE,
+)
+# the date first, then its time: "On April 30, 2023, at approximately 11:11 a.m. EDT", also
+# with how long after another act it was between them (`_LATER`)
 _THEN = r"^\s*,?\s*"
+_THEN_LATER = re.sub(r"\?P<\w+>", "?:", _LATER)
 _THEN_TIME_RE = re.compile(
-    rf"{_THEN}(?P<at>at\s+)?(?P<about>(?:about|approximately|around)\s+)?{_clock_re('t')}"
+    rf"{_THEN}(?:{_THEN_LATER}\s*,?\s+(?=at\s))?(?P<at>at\s+)?"
+    rf"(?P<about>(?:about|approximately|around)\s+)?{_clock_re('t')}"
     rf"{_zone_opt('z')}",
     re.IGNORECASE,
 )
@@ -1710,7 +2043,8 @@ _LEAD_RE = re.compile(rf"\b(?:on|between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
 # after a plain date, a zone in brackets, or an abbreviation that is never initials ("ET" or
 # "PT" after a date may be a person)
 _DATE_ZONE_RE = re.compile(
-    rf"\s*(?:\((?P<z>{_ZONE})\)|,?\s*(?P<z2>(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST))\b)",
+    rf"\s*,?\s*(?:in\s+)?(?:\((?P<z>{_ZONE})\)|(?P<z2>(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST)\b|"
+    r"(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time\b))",
     re.IGNORECASE,
 )
 _FROM_RE = re.compile(rf"\b(?:between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
@@ -2159,6 +2493,69 @@ _RELATIVE_TIME_RE = re.compile(
     r"\bwithin\s+(?:an?|one|\w+)\s+(?:seconds?|minutes?|hours?|days?)\s+(?:of|after|before)\b",
     re.IGNORECASE,
 )
+# a word that may start another act before "six minutes later, at": the act the later one is
+# counted from ("PETROV texted REYES and six minutes later, at 9:14 p.m., called")
+_JOINS_AN_ACT_RE = re.compile(
+    r"[;:.](?=\s)|\b(?:and|but|or|then|while|when|as|after|before|until|since|once|who|which|"
+    r"that|whom|whose|having|where)\b",
+    re.IGNORECASE,
+)
+
+# a second act that no such word starts ("PETROV called REYES for five minutes, calling again
+# about 30 minutes later, at 11:00 a.m."): the clock time is that act's
+_ANOTHER_ACT_RE = re.compile(
+    r"\b(?:again|another|second|next|follow\w*|(?!during\b|morning\b|evening\b|lasting\b)\w{3,}ing)\b",
+    re.IGNORECASE,
+)
+
+
+def _times_one_act_from_another(text: str) -> bool:
+    """Whether the claim's one stated time may be another act's: it times an act from another
+    (`_RELATIVE_TIME_RE`), unless the words are one of a closed list set right before the
+    claim's only clock time ("About six minutes later, at 9:14 p.m., PETROV called REYES").
+    There "at" gives the later act its own time. It is read only when the words open the claim,
+    alone or beside its date, or follow one plain act ("PETROV called REYES about six minutes
+    later, at 9:14 p.m."), and only with the claim's own date: a date the paragraph gives is
+    the earlier act's. A clock time so early that the earlier act may lie on the day before
+    keeps the refusal, since the date may be that act's ("On March 12, 2026, 20 minutes later,
+    at 12:05 a.m."). How long after what stays a part no check reads (`unread_words`)."""
+    bare = _unquoted(_flat(_nfc(text)))
+    said = list(_RELATIVE_TIME_RE.finditer(bare))
+    if not said:
+        return False
+    m = _LATER_AT_RE.search(bare)
+    if m is None or len(said) != 1 or not m.start() <= said[0].start() < m.end():
+        return True
+    if len(list(_ANY_TIME_RE.finditer(bare))) != 1 or len(date_mentions(bare)) != 1:
+        return True
+    if all(d.year is None for d in date_mentions(bare)) or _SEQUENCE_RE.search(bare):
+        return True
+    lead = _LEAD_DATE_RE.sub(" ", bare[: m.start()])
+    if not _LEAD_REST_RE.fullmatch(lead) and (
+        any(_JOINS_AN_ACT_RE.search(x) for x in (lead, bare[m.end() :]))
+        or "," in lead.strip(" ,")
+        or _ANOTHER_ACT_RE.search(lead)
+    ):
+        return True
+    t = _clock(m.group("th"), m.group("tm"), m.group("tap"), m.group("tw"))
+    if t is None:
+        return True
+    part = (m.group("later_part") or "").lower()
+    if part:
+        # "later that night, at 12:05 a.m." is the next day's
+        return t.hour < 6 or (t.hour < 12 and part not in ("morning", "day"))
+    unit = (m.group("later_unit") or "").lower()
+    n = (m.group("later_n") or "").lower()
+    hours = unit.startswith("hour")
+    amount = _number(n) if n else None
+    if amount is None:
+        amount = 12 if hours else 60
+    if unit.startswith("second"):
+        amount = 5
+    gap = timedelta(hours=amount) if hours else timedelta(minutes=amount)
+    return timedelta(hours=t.hour, minutes=t.minute) < gap * 1.5 + timedelta(minutes=15)
+
+
 # Two acts joined in order, one clock time (filler 16, v5 fidelity audit V150): "at
 # approximately 3:38 p.m., SUBJECT-3 sent a picture, after which SUBJECT-2 wrote "Got it."".
 # The clock time is the first act's; the second has only "after it". A day ("On March 12,
@@ -4259,18 +4656,49 @@ _NUMBER_WORDS = {
     )
 } | {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 _UNITS = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
-_ABOUT = ("about", "approximately", "around", "roughly", "nearly", "almost", "some")
+_ABOUT = ("about", "approximately", "around", "roughly", "some", "close to", "near")
+_ABOVE = ("over", "more than", "longer than", "above", "upwards of", "upward of", "in excess of",
+          "exceeding")  # fmt: skip
+_BELOW = ("under", "less than", "shorter than", "below")
+# Words before a bound that put the length near the number ("just over", "a bit less than") or
+# far from it ("well over"). A near one has a far end; a far one is read as the plain bound.
+# Neither passes a claim on its own: code cannot judge the word, so it stays for the examiner
+# (`_judged_leads`).
+_NEAR_WORDS = ("just", "only just", "a little", "little", "a bit", "slightly", "barely",
+               "marginally", "a touch", "a hair")  # fmt: skip
+_FAR_WORDS = ("well", "far", "much", "way", "considerably", "significantly", "substantially")
 # What a word before a stated call length makes of it. A bound reads as an open range, up to
 # LONGEST_CALL_S above or from 1 second below (a call that lasted 0 seconds never connected).
 _LENGTH_LEADS = {
     **dict.fromkeys(_ABOUT, "about"),
-    **dict.fromkeys(("more than", "over", "longer than", "just over", "a little over",
-                     "a little more than", "slightly more than", "well over"), "over"),
+    **dict.fromkeys((*_ABOVE, *(f"{w} {b}" for w in _FAR_WORDS for b in _ABOVE)), "over"),
+    **dict.fromkeys((*_BELOW, *(f"{w} {b}" for w in _FAR_WORDS for b in _BELOW)), "under"),
+    **dict.fromkeys((f"{w} {b}" for w in _NEAR_WORDS for b in _ABOVE), "just over"),
+    **dict.fromkeys((f"{w} {b}" for w in _NEAR_WORDS for b in _BELOW), "just under"),
+    **dict.fromkeys(
+        (
+            "nearly",
+            "almost",
+            "not quite",
+            "shy of",
+            "short of",
+            "just shy of",
+            "just short of",
+            "a little shy of",
+            "a little short of",
+        ),
+        "just under",
+    ),
     **dict.fromkeys(("at least", "no less than", "no shorter than"), "at least"),
-    **dict.fromkeys(("less than", "under", "shorter than", "just under", "a little under",
-                     "a little less than", "slightly less than", "well under"), "under"),
     **dict.fromkeys(("at most", "no more than", "no longer than", "up to"), "at most"),
-}  # fmt: skip
+}
+_JUDGED_LEADS = (
+    frozenset(_LENGTH_LEADS)
+    - {*_ABOUT, *_ABOVE, *_BELOW}
+    - {w for w, kind in _LENGTH_LEADS.items() if kind in ("at least", "at most")}
+)
+# "just over ten seconds" reaches at least this far past the number: a 13 s call does not contradict
+NEAR_FAR_S = 10
 LONGEST_CALL_S = 86_400  # the open end of "more than" and "at least": one day
 _LEAD_ALT = "|".join(w.replace(" ", r"\s+") for w in sorted(_LENGTH_LEADS, key=len, reverse=True))
 _LENGTH_LEAD_RE = re.compile(rf"^(?P<lead>{_LEAD_ALT})\s+(?P<rest>.+)$", re.IGNORECASE)
@@ -4301,6 +4729,18 @@ _CALL_NOUN_BEFORE_RE = re.compile(
 _LENGTH_GOES_ON_RE = re.compile(
     rf"^\s*,?\s*(?:and\s+)?(?:a\s+half\b|(?:\d+|(?:{_NUMBER_WORD})(?:[-\s](?:{_NUMBER_WORD}))?)"
     rf"\s+{_UNIT}(?!\w))",
+    re.IGNORECASE,
+)
+# "between one and two minutes", "two to three minutes", "one or two minutes": one end of a range
+_RANGE_BEFORE_RE = re.compile(
+    rf"(?<![\w-])(?:\d+|an?|{_NUMBER_WORD})\s*(?:to|or|and|through|[-\u2013\u2014])\s*$|"
+    r"\bbetween\s+$",
+    re.IGNORECASE,
+)
+# a word no closed list reads as a bound: read without it, the length would be exact
+_HEDGE_BEFORE_RE = re.compile(
+    rf"\b(?:barely|hardly|scarcely|virtually|practically|maybe|perhaps|possibly|probably|beyond|"
+    rf"past|within|inside|(?:{_LEAD_ALT})\s+(?:exactly|precisely|a\s+full))\s+$",
     re.IGNORECASE,
 )
 _LENGTH_GOES_BEFORE_RE = re.compile(rf"(?<!\w){_UNIT}\s*,?\s*(?:and\s+)?$", re.IGNORECASE)
@@ -4374,6 +4814,18 @@ def _length(words: str) -> tuple[int, int]:
     raise Reject(f"cannot read the duration {words!r}")
 
 
+def _judged_leads(text: str, spans: Iterable[tuple[int, int]]) -> list[str]:
+    """The words right before a tested length that only an examiner can judge: "just over",
+    "nearly", "well under"."""
+    out = []
+    for start, _ in spans:
+        m = _LEAD_BEFORE_RE.search(text[:start])
+        lead = " ".join(m.group("lead").lower().split()) if m else ""
+        if lead in _JUDGED_LEADS and lead not in out:
+            out.append(lead)
+    return out
+
+
 def _plain_apostrophes(words: str) -> str:
     return words.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
 
@@ -4384,9 +4836,18 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
     - "two minutes" is 120 to 179, to the precision the words state; "a minute and a half" is
       90 to 119; "two minutes and 30 seconds" is 150.
     - "about two minutes" (or "approximately", "around", ...) is 90 to 150 (25% either side).
+    - A word near the number has a far end on its own side (25%, at least 10 seconds) and a small
+      allowance on the number's other side (5%, at least 5 seconds), since a call outside the
+      range contradicts the claim: "just over ten minutes" (or "a little more than", "slightly
+      over", ...) is 570 to 750 seconds, "just under ten minutes" (or "nearly", "almost", ...)
+      450 to 630. Above a length in minutes the far end is never before the end of the minute
+      stated: "just over a minute" is 55 to 119, since "a minute" is 60 to 119. Whether a call
+      that fits is "just"
+      over is for the examiner: the word keeps a core event (`_judged_leads`).
     - A bound is an open range: "more than a minute and a half" is 91 seconds to a day,
       "at least two minutes" 120 to a day, "under two minutes" 1 to 119, "at most two minutes"
-      1 to 120.
+      1 to 120. "Well over" and "well under" read as the plain bound: a call on the wrong side
+      of it is not the claim's, and one just past it is for the examiner.
     - The claim's own words before the length count, whole: in "lasting more than two
       minutes", the words "two minutes" are read as "more than two minutes", and in "no more
       than two minutes" the words "more than two minutes" are read as "no more than".
@@ -4400,6 +4861,7 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
     lead, rest = (m.group("lead"), m.group("rest")) if m else (None, words)
     if claim:
         text, leads = " ".join(_plain_apostrophes(claim).split()), set()
+        unread: str | None = None
         # Found case-insensitively in the text itself: a lower-cased copy can be longer
         # ("İ" is two characters lower-cased), and its index would point elsewhere.
         at = re.compile(re.escape(words), re.I)
@@ -4415,12 +4877,27 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
             before = _LEAD_BEFORE_RE.search(head)
             if before is not None:
                 head = head[: before.start()]
+                if _LEAD_BEFORE_RE.search(head):  # "at least just over", "almost exactly"
+                    raise Reject(f"the claim writes two bounds before the duration {as_written!r}")
+            elif _HEDGE_BEFORE_RE.search(head):
+                raise Reject(f"code does not read the word before the duration {as_written!r}")
+            if _RANGE_BEFORE_RE.search(head):
+                raise Reject(f"the duration {as_written!r} is one end of a range in the claim")
             if _NEGATED_RE.search(head):
                 raise Reject(
                     f"the claim writes 'not' or 'never' before the duration {as_written!r}"
                 )
             if _BOUND_AFTER_RE.match(text[i + len(words) :]):
                 raise Reject(f"the claim writes a bound after the duration {as_written!r}")
+            unread = (
+                unread
+                or touching_words.before_a_length(head)
+                or touching_words.after_a_length(text[i + len(words) :])
+                or own_length.another_length(
+                    re.sub(r"\b(?:exactly|a\s+full)\s*$", "", head, flags=re.IGNORECASE),
+                    text[i + len(words) :],
+                )
+            )
             leads.add(" ".join(before.group("lead").lower().split()) if before else None)
             found = at.search(text, i + 1)
             i = found.start() if found else -1
@@ -4428,21 +4905,33 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
             raise Reject(
                 f"the claim writes {as_written!r} more than once, with other words before it"
             )
+        # the short lists last: any other word beside the length is one code does not read
+        if unread is not None:
+            raise Reject(f"code does not read {unread!r} beside the duration {as_written!r}")
         if leads:
             lead = leads.pop()
     v, step = _length(rest)
     kind = _LENGTH_LEADS[" ".join(lead.lower().split())] if lead else None
+    none = Reject(f"the duration {as_written!r} is not a call length")
     if v < 1 or v > LONGEST_CALL_S:
-        raise Reject(f"the duration {as_written!r} is not a call length")
+        raise none
+    if kind in ("over", "just over") and v == LONGEST_CALL_S:
+        raise none
+    if kind in ("under", "just under") and v < 2:
+        raise none
     if kind == "about":
         return round(v * 0.75), round(v * 1.25)
+    slack = max(5, round(v * 0.05))
+    if kind == "just over":
+        far = max(v + NEAR_FAR_S, round(v * 1.25), v + min(step, 60) - 1)
+        return max(1, v - slack), min(far, LONGEST_CALL_S)
+    if kind == "just under":
+        return max(1, min(round(v * 0.75), v - NEAR_FAR_S)), min(v + slack, LONGEST_CALL_S)
     if kind == "over":
         return v + 1, LONGEST_CALL_S
     if kind == "at least":
         return v, LONGEST_CALL_S
     if kind == "under":
-        if v < 2:
-            raise Reject(f"the duration {as_written!r} is not a call length")
         return 1, v - 1
     if kind == "at most":
         return 1, v
@@ -6139,6 +6628,15 @@ class LocalAssumptionFiller:
     # -- Filler
 
     def __call__(self, claim: Claim, allowed: list[Template]) -> list[Proposal]:
+        """The model's fills as code kept them, then a row for each date the claim writes with
+        the wrong weekday (filler 28). Such a date is read by no other row: its ranges are
+        still refused, and the claim stays not tested when nothing else is left."""
+        got = self._fill(claim, allowed)
+        if "claim_date" not in {t.id for t in allowed}:
+            return got
+        return [*got, *(_date_row(raw, day) for raw, day in wrong_dates(claim.text))]
+
+    def _fill(self, claim: Claim, allowed: list[Template]) -> list[Proposal]:
         allowed_ids = {t.id for t in allowed}
         offered = [t for t in allowed if t.id not in CODE_ONLY_TEMPLATES]  # the model's to fill
         run_id = model_run_id(self.model)
@@ -6168,6 +6666,11 @@ class LocalAssumptionFiller:
             self._drop(claim, None, e.reason, e.call.id if e.call else None)
             return []
 
+        # "on or about March 13" is set aside here, once, for every reader below (`about_a_day`)
+        text, near = about_a_day.plain(claim.text, _unquoted(claim.text))
+        if near:
+            claim = claim.model_copy(update={"text": text})
+            para, _ = about_a_day.plain(para, _unquoted(para))
         out: list[Proposal] = []
         events: list[_ProposalOut] = []  # the model's event items, as it gave them
         for i, item in enumerate(items):
@@ -6175,6 +6678,7 @@ class LocalAssumptionFiller:
                 p = _ProposalOut.model_validate(item)
                 if p.template_id not in allowed_ids:
                     raise Reject(f"template {p.template_id!r} is not allowed for this claim")
+                p = _set_aside(p, near)
                 p, note = unquoted_time_quote(claim.text, p)
                 if note:
                     self._drop(claim, i, note, call.id)
@@ -6192,6 +6696,13 @@ class LocalAssumptionFiller:
         if gap:
             self._drop(claim, None, f"{gap}; the claim stays unproven", call.id)
             return []
+        if near:
+            out = [_put_back(p, near) for p in out]
+            if any(_is_near(p) and p.template_id not in about_a_day.TEMPLATES for p in out):
+                # no contact "on or about March 13" would fall to a record on the next day
+                reason = "the claim's date is approximate, and no check reads this from one"
+                self._drop(claim, None, f"{reason}; the claim stays unproven", call.id)
+                return []
         return out
 
     def gap(self, claim: Claim, proposals: list[Proposal]) -> str | None:
@@ -6728,6 +7239,7 @@ class LocalAssumptionFiller:
                 for st, _ in spans
                 if (m := _FOR_BEFORE_LENGTH_RE.search(bare[:st])) is not None
             ]
+            untested += _judged_leads(bare, spans)
             extra += [w for w in untested if w not in extra]
         elif "length" in tests:
             # no tested length given (direct callers only; the filler always gives them): every
@@ -7151,6 +7663,8 @@ class LocalAssumptionFiller:
         if channels:
             params["channels"] = channels
 
+        # a contact's number as a handle is code's own (`_saved_contact`), never a model's
+        takes_handles = "handles" in tpl.allowed and tpl.id != "contact_entry"
         account_ids: set[str] = set()
         handles = [h.strip() for h in p.handles]
         named: set[str] = set()  # people the model wrote as accounts
@@ -7209,7 +7723,7 @@ class LocalAssumptionFiller:
                     named.add(person)
                     named_on.add(on)
                     continue
-                if "handles" in tpl.allowed and (written.startswith("@") or written in handles):
+                if takes_handles and (written.startswith("@") or written in handles):
                     if written not in handles:
                         handles.append(written)
                     continue
@@ -7241,7 +7755,7 @@ class LocalAssumptionFiller:
             # another app has a sender on that app, which would read as someone else.
             params["channels"] = sorted(text_apps, key=str.lower)
         if handles:
-            if "handles" not in tpl.allowed:
+            if not takes_handles:
                 raise Reject(f"template {tpl.id!r} does not take handles")
             params["handles"] = handles  # the checks resolve them from the data
         if account_ids:
@@ -7793,7 +8307,7 @@ class LocalAssumptionFiller:
         ):
             # "first made contact on March 12" means none before it, not none that day.
             raise Reject("the claim's range for no contact is not a plain stated range")
-        if _RELATIVE_TIME_RE.search(_unquoted(_flat(_nfc(claim.text)))):
+        if _times_one_act_from_another(claim.text):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
@@ -7828,6 +8342,11 @@ class LocalAssumptionFiller:
                 raise Reject(
                     "the claim states a time to the second, which a range in minutes does not test"
                 )
+            text = _unquoted(_flat(_nfc(claim.text)))
+            at = text.find(_flat(_nfc(w.raw)))
+            if _tested(template_id) and (at < 0 or touching_words.turned_round(text, at)):
+                # "on any day but the day after the RAID"
+                raise Reject("the claim takes the event's day out, or names one of several")
             # A day code reads from the expert's event, not from words the claim writes, so it
             # is not a date check_window can find in the claim (case_events, schema 0.7.0).
             return self._zoned_window(None, w.start, w.end, device_ids, w.raw)
@@ -8049,6 +8568,13 @@ class LocalAssumptionFiller:
         phone the expert named "the SAMSUNG": the words may be the phone or any Samsung), it
         keeps nothing for the claim and records why: the claim stays unproven, and the audit
         goes on (Codex on #211)."""
+        if (tally := self._call_tally(claim, para, out, allowed_ids, call_id)) is not None:
+            return tally
+        if (
+            none := self._no_contact_of_any_kind(claim, para, out, allowed_ids, call_id)
+        ) is not None:
+            return none
+        out = self._saved_contact(claim, out, allowed_ids, call_id)
         try:
             out = self._shaped(claim, self._add_sender(claim, out, allowed_ids), call_id)
             out = self._shaped(claim, self._add_record_time(claim, para, out, allowed_ids), call_id)
@@ -8273,6 +8799,320 @@ class LocalAssumptionFiller:
         except Reject:
             return out  # the call's time stays tested; its count does not
         return [*out, Proposal("message_count", params, is_core=True, code_made=True)]
+
+    def _call_tally(
+        self,
+        claim: Claim,
+        para: str,
+        out: list[Proposal],
+        allowed_ids: set[str],
+        call_id: str | None,
+    ) -> list[Proposal] | None:
+        """The rows for a count or absence claim that counts calls by who placed them or by
+        kind, or says one side placed none, when the model's answer left no count or absence and
+        the whole sentence is one plain form (`core/audit/call_tally.py`); None otherwise, and
+        the claim is read as before. A count gives one row for all the calls and one for each
+        part the words count ("two outgoing and one incoming"), with the side as called_by and
+        the kind as call_kinds (contracts 0.10.0).
+
+        The form is the whole claim, so the model's other rows are dropped but for a person's
+        identity: they came with an answer that missed what the claim counts."""
+        done = {"message_count", "no_contact"}
+        if claim.claim_type not in (ClaimType.COUNT, ClaimType.ABSENCE):
+            return None
+        if any(p.template_id in done for p in out):
+            return None
+        try:
+            rows = self._tally_rows(claim, para)
+        except Reject as e:
+            self._drop(claim, None, f"calls by side or kind: {e}", call_id)
+            return None
+        if not rows or not {p.template_id for p in rows} <= allowed_ids:
+            return None
+        made = self._shaped(claim, rows, call_id)
+        if len(made) != len(rows):
+            return None  # a part no row tests: the claim is not judged on the others
+        return [*(p for p in out if p.template_id == "person_identity"), *made]
+
+    def _no_contact_of_any_kind(
+        self,
+        claim: Claim,
+        para: str,
+        out: list[Proposal],
+        allowed_ids: set[str],
+        call_id: str | None,
+    ) -> list[Proposal] | None:
+        """The rows for an absence claim of any contact between a phone, or its one owner, and
+        one other party, when the model's answer left no absence and the whole sentence is one
+        plain form (`core/audit/no_contact.py`); None otherwise, and the claim is read as
+        before. A core event no check reads stands beside the absence, so a record between the
+        two sides contradicts the claim and finding none never supports it (overseer,
+        2026-12-22: the pass side waits for policy P3)."""
+        if claim.claim_type is not ClaimType.ABSENCE or not {"no_contact", "event"} <= allowed_ids:
+            return None
+        if any(p.template_id in {"message_count", "no_contact"} for p in out):
+            return None
+        try:
+            row = self._no_contact_row(claim, para)
+        except Reject as e:
+            self._drop(claim, None, f"no contact of any kind: {e}", call_id)
+            return None
+        if row is None:
+            return None
+        made = self._shaped(claim, [row, self._unread_event([row])], call_id)
+        if len(made) != 2:
+            return None  # never the absence without the event that keeps it from a pass
+        return [*(p for p in out if p.template_id == "person_identity"), *made]
+
+    def _saved_contact(
+        self, claim: Claim, out: list[Proposal], allowed_ids: set[str], call_id: str | None
+    ) -> list[Proposal]:
+        """An identity claim with nothing left of the model's answer that is wholly one plain
+        sentence of `core/audit/saved_contact.py` gets one core contact_entry row for each number
+        or address it writes, on the one phone it writes, with a core event no check reads
+        where it says one entry holds several. Such claims are lost otherwise: a number that
+        is only in the contact list is no account of the case. A contact found is for an
+        examiner to accept; none found settles nothing."""
+        if claim.claim_type is not ClaimType.IDENTITY or out:
+            return out
+        if not {"contact_entry", "event"} <= allowed_ids:
+            return out
+        text = _flat(_nfc(claim.text))
+        bare = _unquoted(text)
+        try:
+            phones = self._phone_spans(bare)
+        except Reject:
+            return out
+        quotes = [m for m in _QUOTE_SPAN_RE.finditer(text) if m.group(0)[1:-1].strip()]
+        if len(phones) != 1 or len(quotes) != 1:
+            return out
+        idents: list[tuple[int, int]] = [m.span() for m in _MAIL_ADDRESS_RE.finditer(bare)]
+        for m in _PHONE_RE.finditer(bare):
+            words = m.group(0).strip(" .,-")
+            if phone_digits(words) is not None:
+                st = m.start() + m.group(0).index(words)
+                idents.append((st, st + len(words)))
+        held = {a.key for a in self.data.accounts.values()}
+        if any(key("Phone", text[st:en]) in held for st, en in idents):
+            return out  # an account of the case: the account's own row reads it
+        marks = [
+            (*phones[0][1:], saved_contact.PHONE),
+            (*quotes[0].span(), saved_contact.NAME),
+            *((st, en, saved_contact.IDENT) for st, en in idents),
+        ]
+        skeleton, at = "", 0
+        for st, en, mark in sorted(marks):
+            if st < at:
+                return out  # two readings of the same words
+            skeleton += text[at:st] + mark
+            at = en
+        form = saved_contact.read(skeleton + text[at:])
+        if form is None:
+            return out
+        device = phones[0][0]
+        name = quotes[0].group(0)[1:-1].strip()
+        if (
+            name.endswith((".", ","))
+            and not self.conn.execute(
+                "SELECT 1 FROM contacts WHERE trim(name) = ?", (name,)
+            ).fetchone()
+        ):
+            name = name[:-1].rstrip()  # the claim's own punctuation, inside its closing mark
+        made = [
+            Proposal(
+                "contact_entry",
+                {"device_ids": [device], "quoted_text": name, "handles": [text[st:en]]},
+                is_core=True,
+                code_made=True,
+            )
+            for st, en in sorted(idents)
+        ]
+        if form.one_entry:
+            made.append(self._unread_event(made))
+        kept = self._shaped(claim, made, call_id)
+        return kept if len(kept) == len(made) else out
+
+    def _no_contact_row(self, claim: Claim, para: str) -> Proposal | None:
+        """The absence row of `_no_contact_of_any_kind`; None when the sentence is not one of
+        the forms. Raises Reject where it is one but a side, the app or the time is not plain."""
+        text = _flat(_nfc(claim.text))
+        try:
+            named = self._named_apps(claim.text)
+            app = named[0] if len(named) == 1 else NATIVE_CALL_APP
+            skeleton, tokens = self._party_tokens(claim.text, app)
+        except Reject:
+            return None
+        form = no_contact.read(skeleton)
+        if form is None:
+            return None
+        if tokens[form.b][0] == "phone":
+            raise Reject("the two sides are not a phone or its owner and one other")
+        if form.app is not None and not (len(named) == 1 and self._is_app_name(form.app, app)):
+            raise Reject("the word before the contact is not one app the case holds")
+        phone, owner = self._tally_phone(tokens[form.a], None)
+        party = text[form.b : skeleton.index("\x02", form.b) + 1]
+        if _unquoted(party) != party:
+            # 'no Skype communication between SUBJECT-1 and "Kay R"': a display name, which
+            # must be one account on the one app the claim names
+            if form.app is None or self._person_named(party.strip('"\u201c\u201d ,')) is not None:
+                raise Reject("a display name is read only on the app the claim names")
+            keys = self._tally_keys(party, app, phone, claim.text)
+            if len(keys) != 1:
+                raise Reject(f"{party} is not one account on {app}")
+            accounts = sorted(self.data.account_ids(keys))
+            params: dict[str, Any] = {
+                "person_ids": [owner],
+                "account_ids": accounts,
+                "channels": [app],
+            }
+            devices = [phone]
+        else:
+            # The same sentence in the one wording the absence's sides are read from.
+            on = f"by {form.app} " if form.app is not None else ""
+            plain = claim.model_copy(
+                update={"text": f"There was no contact {on}between {phone} and {party}."}
+            )
+            params = {}
+            devices = self._absence_parties(plain, params, [phone], para)
+        lead, tail = (text[a:b] for a, b in form.plain)
+        said = [x for x in (lead, tail) if x.strip(" ,")]
+        whole = no_contact.whole_period(said[0]) if len(said) == 1 else None
+        if whole is not None:
+            start, end, raw = whole
+            window = self._zoned_window(None, start, end, devices, raw)
+        else:
+            for w in _words(f"{lead} {tail}").split():
+                if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
+                    raise Reject(f"{_as_written(claim.text, w)!r} is no part of a date")
+            if not one_absence_period(f"{lead} ; {tail}"):  # not a phone's "SECOND PHONE"
+                raise Reject("the claim writes more than one day or period")  # "March 7 and 14"
+            window = self._stated(claim, para, devices, "no_contact", None)
+        params |= {"device_ids": devices, "window": window}
+        return Proposal("no_contact", params, is_core=True, code_made=True)
+
+    def _tally_rows(self, claim: Claim, para: str) -> list[Proposal]:
+        """The rows of `_call_tally`; none when the sentence is not one of the forms. Raises
+        Reject where it is one but a side, the app or the time is not plainly one."""
+        text = _flat(_nfc(claim.text))
+        try:
+            # the party tokens do not hang on the app, but for an account's bare identifier,
+            # which is a party only on the app the claim names
+            named = self._named_apps(claim.text)
+            app = named[0] if len(named) == 1 else NATIVE_CALL_APP
+            skeleton, tokens = self._party_tokens(claim.text, app)
+        except Reject:
+            return []
+        form = call_tally.read(skeleton, _number)
+        if form is None or not form.placed_by and not form.parts and not form.kind:
+            return []
+        for start, end in form.plain:
+            for w in _words(text[start:end]).split():
+                if not (w in _PREFIX_WORDS or w in _MONTHS or w in _WEEKDAYS or w.isdigit()):
+                    raise Reject(f"{_as_written(claim.text, w)!r} is no part of a date")
+
+        if not one_absence_period(" ; ".join(text[start:end] for start, end in form.plain)):
+            # "June 1 and June 4" is no range: June 2 and 3 are not the claim's days
+            raise Reject("the claim writes more than one day or period")
+
+        def words(start: int) -> str:
+            return text[start : skeleton.index("\x02", start) + 1]
+
+        a, b = tokens[form.a], tokens[form.b]
+        if b[0] == "phone" or (form.same_as_a is not None and tokens[form.same_as_a] != a):
+            raise Reject("the two sides of the calls are not a phone or person and one other")
+        phone, owner = self._tally_phone(a, None if form.via is None else tokens[form.via])
+        # The same sentence with nothing said of side or kind, which code reads as it reads any
+        # count of calls or absence of them: one party each side, on the one app it names.
+        lead = text[: form.a]
+        who, party = words(form.a), words(form.b)
+        if form.n is None:
+            if form.b_id is not None or form.apps:
+                raise Reject("an absence by side is read on calls of every app only")
+            on = who if a[0] == "phone" else words(form.via) if form.via is not None else phone
+            plain = claim.model_copy(update={"text": f"{lead}{on} had no calls with {party}."})
+            params: dict[str, Any] = {}
+            devices = self._absence_parties(plain, params, [phone], para)
+            template_id = "no_contact"
+        else:
+            said = f"{form.apps[0]} " if form.apps else ""
+            plain = claim.model_copy(
+                update={"text": f"{lead}{who} had {form.n} {said}calls with {party}."}
+            )
+            params, devices = {"device_ids": [phone]}, [phone]
+            self._count_calls(plain, params)
+            (app,) = [c for c in params["channels"] if c != CALL_CHANNEL]
+            if not all(self._is_app_name(x, app) for x in form.apps):
+                raise Reject("the words before the calls are not the one app they were on")
+            if form.b_id is not None:
+                name, ident = (
+                    self._tally_keys(words(x), app, phone, plain.text) for x in (form.b, form.b_id)
+                )
+                if name != ident:
+                    raise Reject("the name and the id beside it are not one account")
+            template_id = "message_count"
+        people, accounts = params.get("person_ids", []), params.get("account_ids", [])
+        if owner not in people or len(people) + bool(accounts) != 2:
+            raise Reject("the two sides of the calls are not both plain")
+        other = [p for p in people if p != owner] or accounts
+        sides = {"a": [owner], "b": other}
+        params |= {
+            "device_ids": devices,
+            "window": self._stated(claim, para, devices, template_id, None),
+        }
+        if form.kind:
+            params["call_kinds"] = [form.kind]
+        if form.placed_by:
+            params["called_by"] = sides[form.placed_by]
+        if form.n is not None:
+            params |= {"count_op": "eq", "expected_count": form.n}
+        rows = [params]
+        for part in form.parts:
+            side = part.placed_by
+            if isinstance(side, int):
+                side = {a: "a", b: "b"}.get(tokens[side])
+                if side is None:
+                    raise Reject("the claim says a third party placed some of the calls")
+            elif side is not None and a[0] != "phone":
+                raise Reject("incoming and outgoing are read from a phone, and none is written")
+            row = params | {"expected_count": part.n}
+            if side is not None:
+                row["called_by"] = sides[side]
+            if part.kind is not None:
+                row["call_kinds"] = [part.kind]
+                if part.app is not None and not self._is_app_name(part.app, app):
+                    raise Reject("the claim counts calls on two apps together")
+            rows.append(row)
+        return [Proposal(template_id, r, is_core=True, code_made=True) for r in rows]
+
+    def _tally_phone(self, first: tuple[str, str], via: tuple[str, str] | None) -> tuple[str, str]:
+        """(the phone whose records are read, its exact owner by confirmed stipulation): the
+        phone the sentence writes as its first side, or, for a person, the phone it writes the
+        calls were made from, else the case's only phone. Raises Reject when the sentence's
+        first side is not that phone or its owner."""
+        if via is not None and (via[0] != "phone" or first[0] == "phone"):
+            raise Reject("the claim writes the calls were made from something but one phone")
+        if first[0] == "phone":
+            phone = first[1]
+        elif via is not None:
+            phone = via[1]
+        else:
+            phones = [d for (d,) in self.conn.execute("SELECT id FROM devices")]
+            if len(phones) != 1:
+                raise Reject("the claim writes no phone, and the case holds more than one")
+            (phone,) = phones
+        owner = self._phone_owner(phone)
+        if owner is None or first[0] == "person" and first[1] != owner or first[0] == "acct":
+            raise Reject("the first side of the calls is not the phone or its one owner")
+        return phone, owner
+
+    def _tally_keys(self, written: str, app: str, phone: str, claim_text: str) -> set[Key]:
+        """The account keys a name or an id written for one side is on the calls' app."""
+        acc = _Account(as_written=written.strip().strip('"\u201c\u201d').strip(" ,"), app=app)
+        try:
+            found = self._accounts(acc, [phone], claim_text)
+        except Reject:
+            found = self._accounts_named(acc, [phone], claim_text)
+        return {self.data.accounts[a].key for a in found}
 
     def claim_apps(self, claim_text: str) -> frozenset[str]:
         """The apps, casefolded, that `_bind_named_app` gives a message row the model left on no
@@ -10223,6 +11063,11 @@ class LocalAssumptionFiller:
         params, missed, unread = made
         if unread and "event" not in allowed_ids:
             return out  # "a second call": no caller row without the event an expert carries
+        if params.get("device_ids") and not rt.get("device_ids"):
+            # the claim's call is on the phone it writes as a side, so its time range searches
+            # that phone too (`_caller_on_no_app`)
+            rt["device_ids"] = list(params["device_ids"])
+            out = [replace(p, params=dict(rt)) if p is times[0] else p for p in out]
         out = [*out, Proposal("caller", params, is_core=True, code_made=True)]
         if missed and "event" in allowed_ids:
             allowed = TEMPLATES["event"].allowed
@@ -10263,6 +11108,8 @@ class LocalAssumptionFiller:
         Reject where the form's sides are not the time range's parties."""
         handles = list(rt.get("handles", []))
         channels = [c for c in rt.get("channels", []) if c != CALL_CHANNEL]
+        if (got := self._caller_on_no_app(claim, rt, channels)) is not None:
+            return got
         app = self._call_app(claim.text, channels)
         form = self.call_form(claim, app)
         if form is None or form.caller is None:
@@ -10321,12 +11168,7 @@ class LocalAssumptionFiller:
             # sent_by names persons or accounts only; a handle side is resolved by the checks,
             # so code names a caller only when the caller is the other side, a person.
             return None
-        tested = rt.get("duration_s")
-        if tested and tuple(tested) == ANSWERED_S and not form.length and answered_call(claim.text):
-            tested = None  # "answered" is no length the clause states (filler 26)
-        if bool(form.length) != bool(tested):
-            return None  # a length the time range does not test, or one the claim does not state
-        if form.length and duration_range(form.length, claim.text) != tuple(rt["duration_s"]):
+        if not self._same_length(claim, form, rt):
             return None
         params: dict[str, Any] = {
             "person_ids": persons,
@@ -10342,6 +11184,104 @@ class LocalAssumptionFiller:
             params["handles"] = handles
         if device_ids:
             params["device_ids"] = device_ids
+        if rt.get("duration_s"):
+            params["duration_s"] = rt["duration_s"]
+        return params, form.missed, form.unread
+
+    @staticmethod
+    def _same_length(claim: Claim, form: CallForm, rt: dict[str, Any]) -> bool:
+        """Whether the time range tests the very length the call's clause states, or neither has
+        one."""
+        tested = rt.get("duration_s")
+        if tested and tuple(tested) == ANSWERED_S and not form.length and answered_call(claim.text):
+            tested = None  # "answered" is no length the clause states (filler 26)
+        if bool(form.length) != bool(tested):
+            return False  # a length the time range does not test, or one the claim does not state
+        return not form.length or duration_range(form.length, claim.text) == tuple(tested or ())
+
+    def _may_hold_another_account(self, person: str) -> bool:
+        """Whether an account no confirmed link ties to the person shows their name or ends in
+        the ten digits of an account that is theirs: a call on no named app may be that
+        account's, and no one has said it is theirs. It holds, never ties, so it reads any
+        ten digits."""
+
+        def ending(identifier: str) -> str:
+            digits = re.sub(r"\D", "", identifier)
+            return digits[-10:] if len(digits) >= 10 else ""
+
+        keys = person_party(self.data, person).keys
+        ours = {ending(a.identifier) for a in self.data.accounts.values() if a.key in keys} - {""}
+        others = [a for a in self.data.accounts.values() if a.key not in keys]
+        shown = {_nfc(a.display_name.strip()) for a in others if a.display_name}
+        return any(ending(a.identifier) in ours for a in others) or any(
+            self._person_named(name) == person for name in sorted(shown)
+        )
+
+    def _caller_on_no_app(
+        self, claim: Claim, rt: dict[str, Any], channels: list[str]
+    ) -> tuple[dict[str, Any], bool, bool] | None:
+        """`_caller_params` for a call the claim puts on no app whose other side is a person the
+        expert named or a display name ("the TARGET PHONE received a call from SUBJECT-4"), or
+        None when it is not one. Such a call may be on any app, so the caller row reads every
+        app's calls, as its time range does. The one phone the claim writes or the range searches
+        is its exact owner's (`_phone_owner`), who must be a side; the other side is a person, or
+        a display name that the checks resolve to one account (`resolve_handle`), which the row
+        then names by its accounts. A person who may hold another account too
+        (`_may_hold_another_account`) is not read. A phone number keeps its own
+        reading (`_call_app`: the phone's call log)."""
+        bare = _unquoted(_nfc(claim.text))
+        if channels or self._named_apps(claim.text) or _names_an_app_off_the_case(bare):
+            return None
+        form = self.call_form(claim, "")
+        written = sorted(self._written_phones(bare))
+        device_ids = list(rt.get("device_ids", [])) or written
+        if form is None or form.caller is None or form.one_account or len(device_ids) > 1:
+            return None
+        if written and device_ids != written:
+            return None  # the time range searches another phone than the one the claim names
+        owner = self._phone_owner(device_ids[0]) if device_ids else None
+        handles = list(rt.get("handles", []))
+        sides: list[str] = []
+        accounts: list[str] = []
+        for kind, value in (form.a, form.b):
+            if kind == "phone":
+                if [value] != device_ids or owner is None:
+                    return None
+                sides.append(owner)
+            elif kind == "person":
+                if value != owner and self._may_hold_another_account(value):
+                    return None
+                sides.append(value)
+            else:
+                if len(handles) != 1 or _words(handles[0]).split() != _words(value).split():
+                    return None  # not the display name the time range names
+                if self._person_named(handles[0]) is not None:
+                    return None
+                keys = resolve_handle(self.data, handles[0], None).keys
+                if len(keys) != 1:
+                    return None
+                accounts = sorted(self.data.account_ids(keys))
+                sides.append("accounts")
+        persons = sorted(set(sides) - {"accounts"})
+        if len(set(sides)) != 2 or bool(accounts) != bool(handles):
+            return None
+        if device_ids and owner not in persons:
+            return None
+        if set(persons) - {owner} != set(rt.get("person_ids", [])) - {owner}:
+            return None  # the time range tests other parties than the clause names
+        if rt.get("account_ids") or not self._same_length(claim, form, rt):
+            return None
+        caller = sides[0] if form.caller == "a" else sides[1]
+        params: dict[str, Any] = {
+            "person_ids": persons,
+            "sent_by": accounts if caller == "accounts" else [caller],
+            "window": rt["window"],
+            "channels": [CALL_CHANNEL],
+        }
+        if device_ids:
+            params["device_ids"] = device_ids
+        if accounts:
+            params["account_ids"] = accounts
         if rt.get("duration_s"):
             params["duration_s"] = rt["duration_s"]
         return params, form.missed, form.unread
@@ -10752,12 +11692,12 @@ class LocalAssumptionFiller:
             raise Reject("the open range's date is not a date") from None
         head = text[max(0, m.start() - 16) : m.start()]
         said = text[m.start() : m.end()].strip(" ,")
-        if re.search(r"\bon\s+or\s+before\s+$", head, re.IGNORECASE):
+        if re.search(r"\bon\s+(?:or|and)\s+before\s+$", head, re.IGNORECASE):
             # "on or before March 12" takes in all of March 12 (Codex on #169)
             return window(None, day + timedelta(days=1), f"on or before {said}: from {span}")
         if re.search(r"\b(?:before|prior\s+to|until)\s+$", head, re.IGNORECASE):
             return window(None, day, f"before {said}: from {span}")
-        if re.search(r"\bon\s+or\s+after\s+$|\bsince\s+$", head, re.IGNORECASE):
+        if re.search(r"\bon\s+(?:or|and)\s+after\s+$|\bsince\s+$", head, re.IGNORECASE):
             return window(day, None, f"since {said}: to {end_span}")
         if re.search(r"\bafter\s+$", head, re.IGNORECASE):
             return window(day + timedelta(days=1), None, f"after {said}: to {end_span}")
@@ -10840,7 +11780,7 @@ class LocalAssumptionFiller:
     ) -> Any:
         if not _verbatim(w.as_written, claim_text):
             raise Reject("the window's words are not written in the claim")
-        if _RELATIVE_TIME_RE.search(_unquoted(_flat(_nfc(claim_text)))):
+        if _times_one_act_from_another(claim_text):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
@@ -11092,6 +12032,7 @@ class LocalAssumptionFiller:
 
 
 _PHONE_RE = re.compile(r"\+?[\d\s().\-]{7,24}")
+_MAIL_ADDRESS_RE = re.compile(r"(?<![\w.+@-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w@-])")
 # the North American form: "(919) 888-7386", "919-888-7386", "1-919-888-7386"
 _NANP_RE = re.compile(r"(1[\s.\-]?)?(?:\((\d{3})\)\s?|(\d{3})[\s.\-])(\d{3})[\s.\-](\d{4})")
 

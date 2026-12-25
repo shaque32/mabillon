@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 from core.contracts import ExcerptSplit, Exhibit, ExhibitExcerpt, ExhibitMatch, MatchMethod
 from core.ingest import forwarded
-from core.report.fmt import e, q
+from core.report.fmt import e, q, value
 from core.restore.fold import differences
 from core.restore.match import MAX_MATCHES, omitted
 from core.restore.store import (
@@ -35,7 +35,10 @@ from core.restore.store import (
     tally,
 )
 from core.restore.view import ContextView, Line, match_view
+from core.selection.audit import label_unsure, reworded
+from core.selection.picks import Lookup
 
+REWORDED_SHOWN = 3  # messages printed for a line whose words they hold with other punctuation
 REPORT_CONTEXT_MAX_MATCHES = 3  # excerpts with more matches list them without full context
 
 # related_threads (core/restore/view.py) lists none: what that rules out, and what it does not.
@@ -92,8 +95,11 @@ def body_of(conn: sqlite3.Connection, record_id: str) -> str:
     return r[0] if r else ""
 
 
-def match_notes(excerpt: ExhibitExcerpt, m: ExhibitMatch, body: str) -> list[str]:
-    """Plain statements about how the exhibit's words relate to the message, all from code."""
+def match_notes(
+    excerpt: ExhibitExcerpt, m: ExhibitMatch, body: str, unsure: bool = False
+) -> list[str]:
+    """Plain statements about how the exhibit's words relate to the message, all from code.
+    unsure: what the exhibit prints beside them may be part of the message (Tally.unsure)."""
     notes = [METHOD_WORDS[m.method] + "."]
     if m.method is not MatchMethod.EXACT:
         diffs: list[str] = []
@@ -110,9 +116,22 @@ def match_notes(excerpt: ExhibitExcerpt, m: ExhibitMatch, body: str) -> list[str
             [f"after them {shown(after)}"] if after else []
         )
         notes.append(
-            "Exhibit text set aside, not compared (a label, time or punctuation the exhibit "
-            "prints around the message): " + "; ".join(parts) + "."
+            "Exhibit text set aside, not compared"
+            + (
+                ""
+                if unsure
+                else " (a label, time or punctuation the exhibit prints around the message)"
+            )
+            + ": "
+            + "; ".join(parts)
+            + "."
         )
+        if unsure:
+            notes.append(
+                "<strong>The match does not cover that text.</strong> Mabillon cannot tell whether "
+                "it is a name or time printed beside the message or part of what the exhibit "
+                "quotes."
+            )
     gaps = [g for g in omitted(body, m.spans) if g.strip()]
     if gaps:
         notes.append(
@@ -139,12 +158,39 @@ def not_found_text(conn: sqlite3.Connection, excerpt: ExhibitExcerpt) -> str:
     )
     if curated:
         out += (
-            e("; ".join(curated))
+            "; ".join(value(name) for name in curated)
             + (" is" if len(curated) == 1 else " are")
             + " not a full extraction: messages left out of a curated report were not available "
             "to search. See the draft request for the full extraction (Selection audit). "
         )
     return out + f"</p><p class='muted'>{e(excerpt.searched)}</p>"
+
+
+def reworded_text(conn: sqlite3.Connection, lk: Lookup) -> str:
+    """A line not found word for word, whose words are in a message with other punctuation."""
+    n = len(lk.hits)
+    out = [
+        "<p><span class='nf'>Not found word for word.</span> The same words with different "
+        f"punctuation are in {n:,} message{'' if n == 1 else 's'}, so this line is not counted as "
+        "found."
+        + (
+            f" In at least one, {shown(lk.before)} in front of the words was not compared: "
+            "Mabillon cannot tell whether it is part of what the exhibit quotes."
+            if label_unsure(conn, lk)
+            else ""
+        )
+        + "</p><ul class='notes'>"
+    ]
+    for rid in lk.hits[:REWORDED_SHOWN]:
+        source, locator, body = conn.execute(
+            "SELECT source_id, locator, body FROM messages WHERE id = ?", (rid,)
+        ).fetchone()
+        out.append(
+            f"<li><span class='mono'>{e(source)} {e(locator)}</span> (observed): {shown(body)}</li>"
+        )
+    if n > REWORDED_SHOWN:
+        out.append(f"<li>{n - REWORDED_SHOWN:,} more.</li>")
+    return "".join(out) + "</ul>"
 
 
 def context_table(lines: tuple[Line, ...] | list[Line]) -> str:
@@ -214,9 +260,9 @@ def view_block(view: ContextView) -> str:
     return "".join(out)
 
 
-def found_sentence(t: Tally, split: ExcerptSplit) -> str:
-    """How many of an exhibit's quoted messages were found, and how many parts of it are not
-    counted as quoted messages."""
+def found_sentence(t: Tally, split: ExcerptSplit, other_marks: int = 0) -> str:
+    """How many of an exhibit's quoted messages were found, how many are in a message only with
+    other punctuation, and how many parts of it are not counted as quoted messages."""
     if not t.searched:
         return "Not searched yet: no message was in the case when this exhibit was last searched."
     said = (
@@ -225,6 +271,11 @@ def found_sentence(t: Tally, split: ExcerptSplit) -> str:
         if t.quoted
         else "No quoted message to look for."
     )
+    if other_marks:
+        said += (
+            f" For {other_marks} more, a message holds the same words with different punctuation; "
+            f"{'it is' if other_marks == 1 else 'they are'} not counted as found."
+        )
     if n := len(t.aside):
         part = "line" if split is ExcerptSplit.LINE else "paragraph"
         said += (
@@ -233,6 +284,11 @@ def found_sentence(t: Tally, split: ExcerptSplit) -> str:
             if n == 1
             else f" {n} {part}s are not counted: each is only a name, a time, or one word printed "
             "beside them."
+        )
+    if n := len(t.unsure):
+        said += (
+            f" In {n} of those found, the exhibit prints words or a time beside the message that "
+            "the match does not cover."
         )
     return said
 
@@ -256,9 +312,11 @@ def exhibit_section(
         f"{'line' if ex.split.value == 'line' else 'paragraph'}.</p>"
     )
     counted = tally(conn, ex.id)
-    out.append(f"<p>{found_sentence(counted, ex.split)}</p>")
     stale = stale_reason(conn, ex.id)
-    if stale:
+    other = reworded(conn, ex.id)
+    if not stale:  # an old count would read as the result of the search that is due
+        out.append(f"<p>{found_sentence(counted, ex.split, len(other))}</p>")
+    else:
         out.append(f"<div class='banner'><strong>Search again.</strong> {e(stale)}</div>")
     for x in load_excerpts(conn, ex.id):
         matches = load_matches(conn, x.id)
@@ -272,15 +330,20 @@ def exhibit_section(
             )
             continue
         if not matches:
-            out.append(not_found_text(conn, x))
+            lk = other.get(x.id)
+            out.append(reworded_text(conn, lk) if lk else not_found_text(conn, x))
             continue
         if len(matches) > 1:
-            out.append(
-                f"<p>Found in {len(matches)} messages. Each is shown; check which one the "
-                "exhibit means.</p>"
-            )
-            if len(matches) >= MAX_MATCHES:
-                out.append(f"<p class='muted'>{e(x.searched)}</p>")
+            if len(matches) >= MAX_MATCHES:  # x.searched says when more were found
+                out.append(
+                    f"<p>{len(matches)} messages holding it are shown; check which one the exhibit "
+                    f"means.</p><p class='muted'>{e(x.searched)}</p>"
+                )
+            else:
+                out.append(
+                    f"<p>Found in {len(matches)} messages. Each is shown; check which one the "
+                    "exhibit means.</p>"
+                )
         for m in matches:
             body = body_of(conn, m.record_id)
             src = conn.execute(
@@ -293,7 +356,7 @@ def exhibit_section(
                 f"{e(m.record_id)}</span> · tier derived (found and verified by code, matcher "
                 f"{e(m.matcher_version)}){link}</p>"
                 f"<blockquote>{highlighted(body, m.spans)}</blockquote><ul>"
-                + "".join(f"<li>{n}</li>" for n in match_notes(x, m, body))
+                + "".join(f"<li>{n}</li>" for n in match_notes(x, m, body, x.id in counted.unsure))
                 + "</ul>"
             )
             if full_context and match_link is None and len(matches) <= REPORT_CONTEXT_MAX_MATCHES:

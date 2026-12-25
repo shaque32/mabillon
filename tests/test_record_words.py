@@ -11,12 +11,14 @@ from __future__ import annotations
 import ast
 import html
 import io
+import json
 import re
 import sqlite3
 import zipfile
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -27,18 +29,19 @@ from core import pipeline
 from core.audit.checks.base import CaseData
 from core.audit.checks.identity import ContactCheck
 from core.audit.invariants import FORBIDDEN_WORDS, WORDS, InvariantViolation, check_report_text
-from core.bundle import export
+from core.bundle import export, verify
 from core.bundle.verify import FAIL, PASS, verify_bundle
 from core.contracts import (
     AssumptionParams,
     CheckOutcome,
+    CheckResult,
     EvidenceStatus,
     ExcerptSplit,
     IdentityLinkStatus,
 )
 from core.report.fmt import e, q, said
 from core.report.html import write_report
-from core.report.record_names import NAME_FIELDS, Labels, RecordNames
+from core.report.record_names import NAME_FIELDS, QUOTE, Labels, RecordNames, telling
 from core.restore.store import add_exhibit
 from core.review import actions, activity, flags
 from core.review.redecide import redecide
@@ -57,7 +60,7 @@ GROUPS = {
     ),
     "names": (
         "persons.name person_aliases.alias contacts.name accounts.display_name threads.title "
-        "devices.label case_events.name govdocs.title"
+        "devices.label case_events.name govdocs.title exhibits.label"
     ),
     "numbers and files": (
         "accounts.identifier contacts.identifier messages.sender_raw message_recipients.raw "
@@ -75,11 +78,12 @@ HOW = {"end": "{0} || ' {1}'", "start": "'{2} ' || {0}", "whole": "'{2}'"}
 
 
 def _case(folder: Path) -> sqlite3.Connection:
-    """case01, with an event an expert defined, so that every name field holds a name."""
+    """case01, with an event and an exhibit an expert added, so every name field holds a name."""
     conn = rp.build_case("case01", folder / "case01.db")
     paragraph = conn.execute("SELECT min(id) FROM govdoc_paragraphs").fetchone()[0]
     row = ("the meeting", "2026-03-14", "2026-03-14", paragraph, "x", EXPERT, "2026-12-24")
     conn.execute("INSERT INTO case_events VALUES (?, ?, ?, ?, ?, ?, ?)", row)
+    add_exhibit(conn, "Exhibit 4", "we never spoke of this", ExcerptSplit.LINE, EXPERT)
     conn.commit()
     return conn
 
@@ -440,8 +444,14 @@ REPROS = (
     ("attachments.file_name", "deleted messages", "It shows deleted messages."),
     ("sources.file_name", "was deleted", "The chat was deleted."),
     ("govdoc_paragraphs.label", "the leader", "He is the leader of it."),
+    ("exhibits.label", "Leader", "PETROV is Leader of the cell"),
+    ("exhibits.label", "the leader", "REYES sent it to Exhibit 4 and is the leader."),
+    ("exhibits.label", "Deleted messages", "The phone holds Deleted messages."),
     ("persons.name", "Leader 2", "PETROV is Leader 2 of three"),
     ("messages.body", "he was the leader ok", "PETROV was the leader ok"),
+    ("contacts.name", 'the "leader"', "PETROV is the leader of it."),
+    ("accounts.display_name", "\u201cthe leader\u201d", "PETROV is the leader of it."),
+    ("examiner", 'the "Leader"', "PETROV is the leader of it."),
 )
 
 
@@ -474,6 +484,8 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
         conn.backup(copy)
     r = get(App(tmp_path / "case01.db", by, 8765, model_check=None), "/claim", id=claim)
     assert (r.status == 500) is bool(left_out)
+    if '"' in name or "\u201c" in name:  # ordinary words but for their quotes: always refused
+        assert left_out
     if left_out:
         assert list(left_out) == [claim_state(conn, claim).name]
         assert b"Mabillon held this page back" in r.body
@@ -482,6 +494,84 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
         assert any(re.search(r"(PETROV|REYES).*\[[a-z ]+ 1\]|\[[a-z ]+ 1\]", p) for p in pages)
     for page in pages:
         assert not FORBIDDEN_WORDS.search(_own(page))
+
+
+QUOTED = ('the "leader"', "\u201cthe leader\u201d", 'not "guilty"', '"Leader"')
+
+
+def test_double_quotes_in_a_name_are_no_mark(conn):
+    """A line is compared without them, so a name that is ordinary words but for its quotes was
+    replaced in any sentence (Claude duet on PR 388)."""
+    assert not any(telling(name) for name in QUOTED)
+    assert all(
+        telling(name) for name in ("Deleted Account", "deleted.zip", "leader 2", 'a "leader" 2')
+    )
+    for name in QUOTED:
+        words = re.sub('["\u201c\u201d]', "", name)
+        own = f"<p>{e(f'PETROV is {words} of it.')}</p>"
+        for field in ("contacts.name", "accounts.display_name", "examiner"):
+            with sqlite3.connect(":memory:") as one:
+                conn.backup(one)
+                typed = [(name, "examiner")] if field == "examiner" else []
+                if not typed:
+                    _name(one, field, name)
+                labels = Labels(RecordNames(one, typed=typed))
+                assert labels.write(own)[0] == own  # no name stands in it, so it is refused
+                with pytest.raises(InvariantViolation):
+                    check_report_text(own)
+                line, label = {
+                    "contacts.name": (f"Contacts named {name} on", "contact name"),
+                    "accounts.display_name": ("", ""),
+                    "examiner": (f"Verdict confirmed by {name}", "examiner"),
+                }[field]
+                if line:  # where Mabillon prints the name, it is still the record's
+                    new, names = labels.write(f"<p>{e(line)}</p>")
+                    assert f"[{label} 1]" in new
+                    check_report_text(new + labels.listing(names))
+
+
+BLANK = ("", " ", "   ", "\u00a0", "-", ",", "\u2014", "--", ".", "_")
+
+
+@pytest.mark.parametrize("name", ["the leader", "Leader", "not guilty"])
+def test_a_blank_field_beside_a_name_is_no_place_for_it(conn, name):
+    """An account with a blank app put its name after a space, so any sentence that said the words
+    was read as that name (Claude duet after PR 388). The same for a number, a tool or a version."""
+    said = f"PETROV - {name} - is {name}, he said ({name}), {name}. -- {name} \u2014 {name}"
+    own = f"<p>{e(said)}</p>"
+    with pytest.raises(InvariantViolation):
+        check_report_text(own)
+    for blank in BLANK:
+        for table, blanks, field in (
+            ("accounts", ("app",), "display_name"),
+            ("accounts", ("app",), "identifier"),
+            ("accounts", ("app", "identifier"), "display_name"),
+            ("accounts", ("identifier",), "app"),
+            ("accounts", ("identifier", "display_name"), "app"),
+            ("sources", ("tool_version",), "tool_name"),
+            ("sources", ("tool_name",), "tool_version"),
+        ):
+            with sqlite3.connect(":memory:") as one:
+                conn.backup(one)
+                for column in blanks:
+                    _name(one, f"{table}.{column}", blank)
+                _name(one, f"{table}.{field}", name)
+                got = Labels(RecordNames(one)).write(own)[0]
+                assert got == own, (table, blanks, field, blank)
+    # and from a bundle that says so
+    left = {"of": "contact name", "before": " ", "name": name, "after": ""}
+    assert Labels(RecordNames(None, left_out=[left])).write(own)[0] == own
+
+
+def test_an_account_with_a_blank_app_never_shows_a_claims_own_word(conn, tmp_path):
+    _name(conn, "accounts.app", "")
+    _name(conn, "accounts.display_name", "the leader")
+    claim, aid = conn.execute("SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1").fetchone()
+    _one(conn, f"UPDATE assumptions SET text = 'PETROV is the leader of it.' WHERE id = '{aid}'")  # noqa: S608
+    left_out: dict[str, str] = {}
+    page = write_report(conn, tmp_path / "r.html", left_out=left_out).read_text("utf-8")
+    assert list(left_out) == [claim_state(conn, claim).name]
+    assert not FORBIDDEN_WORDS.search(_own(page))
 
 
 # What may stand in a string of the code, by file. None of them is a sentence Mabillon prints.
@@ -741,6 +831,24 @@ def test_the_line_about_another_tab_names_two_cases_by_label(name):
     assert "[case name" in labels.write(line.format("Leader 2", name))[0].split(", but ")[1]
 
 
+@pytest.mark.parametrize(
+    ("field", "name", "line"),
+    [
+        ("messages.ts_raw", "Deleted", "Time as stored: {} (2026-03-05 07:31:00 UTC)"),
+        ("calls.ts_raw", "Deleted", "Time as stored: {} (2026-03-05 07:31:00 UTC)"),
+        ("threads.app", "not guilty", "It is on {}, and the claim says SMS"),
+        ("threads.app", "not guilty", "It is on {}, stored as"),
+    ],
+)
+def test_a_near_miss_names_a_stored_time_or_app_by_its_label(conn, field, name, line):
+    page = f"<p>{line.format(name)}</p>"
+    assert _written(page, conn) == page
+    _name(conn, field, name)
+    new = _written(page, conn)
+    check_report_text(new)
+    assert name not in new and " 1]" in new
+
+
 def test_a_word_in_a_tag_is_read_the_same_way(conn):
     _name(conn, "accounts.display_name", "Deleted Account")
     _name(conn, "contacts.name", "the leader")
@@ -821,9 +929,15 @@ def test_the_command_line_names_a_claim_it_could_not_show(
     monkeypatch.setattr(export, "changed_rows", lambda conn, run: ([], 0))
     bundle = ["export-bundle", "--db", str(path), "--out", str(tmp_path / "b.zip")]
     bundle += ["--by", EXPERT, "--include", "all", "--confirm-counsel-reviewed"]
-    assert cli_main(bundle) == 1
-    assert "1 claim not shown in full: C" in capsys.readouterr().err
+    # its own code: 1 says that nothing was written, and this bundle was, and is logged
+    assert cli_main(bundle) == 3
+    err = capsys.readouterr().err
+    assert "1 claim not shown in full: C" in err and "The bundle was written" in err
     assert (tmp_path / "b.zip").exists()
+    # the same command again: the file is there, so nothing is written
+    with pytest.raises(SystemExit, match="already exists") as none:
+        cli_main(bundle)
+    assert none.value.code not in (0, 3)
 
 
 def test_a_bundle_whose_report_mabillon_would_not_print_fails_verification(
@@ -880,7 +994,7 @@ def _decide_everything(conn: sqlite3.Connection, who: str) -> None:
     actions.add_person(conn, "Quentin Vale", who)
     device = conn.execute("SELECT id FROM devices ORDER BY id").fetchone()[0]
     actions.name_device(conn, device, ["ITEM 9"], who)
-    add_exhibit(conn, "Exhibit 4", "see you there", ExcerptSplit.LINE, who)
+    add_exhibit(conn, "Exhibit 5", "see you there", ExcerptSplit.LINE, who)
     redecide(conn, who)
     claims = [r[0] for r in conn.execute("SELECT DISTINCT claim_id FROM verdicts")]
     for claim in claims:
@@ -980,3 +1094,102 @@ def test_a_file_that_was_not_imported_is_named_and_a_passphrase_is_never_kept(tm
     assert '\u201c<span class="q">Leader.pdf</span>\u201d' in text
     # and at the field it was chosen in, as the file's own name
     assert 'Mabillon cannot open <span class="q">Leader.pdf</span>. Nothing was added' in text
+
+
+# What the left-out account is called, and what the left-out messages say.
+SAME_WORDS = {
+    "the same words": ("Deleted Account", ["Deleted Account"]),
+    "the name inside the quote": ("Deleted Account", ["ask Deleted Account about it"]),
+    "the quote inside the name": ("Deleted Account Two", ["Deleted Account"]),
+    "each said again": ("Deleted Account", ["Deleted Account", "Deleted Account", "deleted it"]),
+}
+
+
+@pytest.mark.parametrize("how", SAME_WORDS)
+def test_a_left_out_name_and_a_left_out_quote_may_say_the_same(
+    tmp_path, only_word_refusals, monkeypatch, how
+):
+    """A scoped bundle lists both, as two items: its own check read them as one listed twice and
+    refused the export (Claude review on PR 364)."""
+    name, bodies = SAME_WORDS[how]
+    conn = _case(tmp_path)
+    _audit(conn)
+    export.export_bundle(conn, tmp_path / "first.zip", EXPERT, counsel_confirmed=True)
+    with zipfile.ZipFile(tmp_path / "first.zip") as z:
+        kept = {
+            t: {
+                json.loads(x)["id"]
+                for x in export.jsonl_lines(z.read(f"tables/{t}.jsonl").decode())
+            }
+            for t in ("accounts", "messages")
+        }
+    accounts = [i for (i,) in conn.execute("SELECT id FROM accounts ORDER BY id")]
+    account = next(i for i in accounts if i not in kept["accounts"])
+    left = [i for (i,) in conn.execute("SELECT id FROM messages ORDER BY id")]
+    left = [i for i in left if i not in kept["messages"]][: len(bodies)]
+    assert len(left) == len(bodies)
+    conn.execute("UPDATE accounts SET display_name = ? WHERE id = ?", (name, account))
+    for i, body in zip(left, bodies, strict=True):
+        conn.execute("UPDATE messages SET body = ? WHERE id = ?", (body, i))
+    said = "; ".join(f"the whole message reads '{b}'" for b in bodies)
+    line = f" {name} sent it, and {name} again: {said}; {said}."
+    run = ContactCheck.run
+
+    def names_them(self: ContactCheck, *args: Any) -> CheckResult:
+        r = run(self, *args)
+        return r.model_copy(update={"detail": r.detail + line})
+
+    monkeypatch.setattr(ContactCheck, "run", names_them)
+    _audit(conn)
+    # counsel confirms the export from this text, so it holds every name and quote that goes out
+    log = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()
+    text = export.preview(conn, ())
+    assert f'account name "{name}"' in text
+    assert all(f'quoted words "{b}"' in text for b in bodies)
+    assert "records left out" not in export.preview(conn, export.PARTS)
+    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone() == log
+    scoped = _exports(conn, tmp_path)[2]
+    conn.close()
+    found = {f.check: f for f in verify_bundle(tmp_path / "scoped.zip") if f.level == FAIL}
+    assert "scope" not in found, found["scope"].detail
+    with zipfile.ZipFile(tmp_path / "scoped.zip") as z:
+        lines = [json.loads(x) for x in export.jsonl_lines(z.read(export.WITHHELD).decode())]
+    listed = [(w["of"], w["name"]) for w in lines if w["kind"] == "name"]
+    want = {("account name", name), *(("quoted words", b) for b in bodies)}
+    assert sorted(listed) == sorted(want)  # each once
+    assert "[account name of a record this bundle leaves out 1] sent it" in scoped
+    assert not FORBIDDEN_WORDS.search(_own(scoped))
+
+
+def test_a_line_this_mabillon_does_not_know_names_the_commit_of_another_format():
+    """A bundle of a later format may list what this one does not know, as 1.4.0's names are to a
+    check from before it (CodeRabbit on PR 380)."""
+    line = json.dumps({"kind": "from a later format"}) + "\n"
+    said = []
+    for version in ("9.9.9", export.BUNDLE_VERSION):
+        held, out = io.BytesIO(), verify._Out()
+        with zipfile.ZipFile(held, "w") as z:
+            z.writestr(export.WITHHELD, line)
+        manifest = {"bundle_version": version, "exported_with": {"build": {"commit": "abc123"}}}
+        with sqlite3.connect(":memory:") as none, zipfile.ZipFile(held) as z:
+            assert verify._withheld(none, z, manifest, out) is None
+        (f,) = out.items
+        assert (f.level, f.check) == (FAIL, "scope")
+        said.append(f.detail)
+    assert "format 9.9.9" in said[0] and "commit abc123" in said[0]
+    assert said[1] == "withheld.jsonl line 1 is not a withheld item or entry"
+
+
+def test_a_left_out_names_kind_is_one_an_export_writes_and_is_never_markup(conn):
+    """A crafted bundle could name a kind of its own, and the report printed it as it stood
+    (CodeRabbit on PR 388)."""
+    markup = "<img src=x onerror=alert(1)>"
+    name = {"kind": "name", "before": "", "name": "Deleted Account", "after": ""}
+    for of in (*(kind for *_, kind in NAME_FIELDS), "examiner", "name", QUOTE):
+        assert verify._withheld_line({**name, "of": of})
+    for of in (markup, "person <b>", "", "Person", ["person"], None):
+        assert not verify._withheld_line({**name, "of": of})
+    # and where it is printed, whatever reached it
+    left_out = [{**name, "of": markup}]
+    page = Labels(RecordNames(conn, left_out=left_out)).page("<p>Sent by Deleted Account.</p>")
+    assert "&lt;img" in page and "<img" not in page

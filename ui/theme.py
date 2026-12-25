@@ -589,7 +589,7 @@ details.readmore > :last-child { margin-bottom: 0; }
 .badge + .badge { margin-left: var(--s3); }
 .b-against, .chip.flag, .tag.left { color: var(--signal); font-weight: 600; }
 .b-conf, .chip.ok, .tag.pick { color: var(--ink); font-weight: 600; }
-/* the Timeline's "Matches": the records agree with the time the document states, by code */
+/* the Timeline's "At the stated time": code found the record at that time */
 .tl .chip.ok { color: var(--support); font-weight: 600; }
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); }
 /* a tag's icon; a tag that waits on you (ink, behind the accent ring) */

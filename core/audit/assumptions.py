@@ -260,9 +260,18 @@ def _same_account_rule(p: AssumptionParams) -> str | None:
 
 
 def _contact_rule(p: AssumptionParams) -> str | None:
-    if len(p.device_ids) != 1 or len(p.account_ids) != 1:
-        return "name one device and the one account that holds the number"
+    if len(p.device_ids) != 1 or len(p.account_ids) + len(p.handles) != 1:
+        return (
+            "name one device and either the one account that holds the number or, as a handle,"
+            " the one number or e-mail address the claim writes"
+        )
     return None
+
+
+def _saved_as(p: AssumptionParams, n: Names) -> str:
+    if p.handles:
+        return f"with the {'e-mail address' if '@' in p.handles[0] else 'number'} {p.handles[0]}"
+    return f"with the number of {n.accounts(p.account_ids[:1])[0]}"
 
 
 def _none(_: AssumptionParams) -> str | None:
@@ -383,13 +392,10 @@ TEMPLATES: dict[str, Template] = {
             AssumptionKind.IDENTITY,
             _ALL,
             ("contact",),
-            frozenset({"device_ids", "quoted_text", "account_ids"}),
-            frozenset({"device_ids", "quoted_text", "account_ids"}),
+            frozenset({"device_ids", "quoted_text"}),
+            frozenset({"device_ids", "quoted_text", "account_ids", "handles"}),
             _contact_rule,
-            lambda p, n: (
-                f'{_phones(p, n)} has a contact "{p.quoted_text}" with the number of '
-                f"{n.accounts(p.account_ids[:1])[0]}"
-            ),
+            lambda p, n: f'{_phones(p, n)} has a contact "{p.quoted_text}" {_saved_as(p, n)}',
         ),
         Template(
             "weekday_date",
@@ -456,6 +462,16 @@ TEMPLATES: dict[str, Template] = {
             _none,
             lambda p, n: f"The event the claim states happened, involving {_who(p, n)} {_when(p)}",
         ),
+        Template(
+            "claim_date",
+            AssumptionKind.TIME,
+            _ALL,
+            ("claim_weekday",),
+            frozenset({"window"}),
+            frozenset({"window"}),
+            _none,
+            lambda p, n: f'The date "{p.window.raw if p.window else ""}" is right as written',
+        ),
     ]
 }
 
@@ -463,7 +479,16 @@ TEMPLATES: dict[str, Template] = {
 # Templates only code fills, from the claim's own words: no model is offered them (the filler's
 # and the testability step's prompts and answer schemas leave them out), and a model's answer
 # naming one is refused.
-CODE_ONLY_TEMPLATES = frozenset({"caller"})
+CODE_ONLY_TEMPLATES = frozenset({"caller", "claim_date"})
+# Templates about the claim's own words alone: no record can bear on them, so none is retrieved
+# for them or sent to a model.
+CLAIM_ONLY_TEMPLATES = frozenset({"claim_date"})
+
+
+def asks_the_records(assumptions: Iterable[Assumption]) -> bool:
+    """True when some core assumption asks something of the records. A claim with none is not
+    tested, whatever the calendar says of the date it writes."""
+    return any(a.is_core and a.template_id not in CLAIM_ONLY_TEMPLATES for a in assumptions)
 
 
 # ---------------------------------------------------------------- building assumptions

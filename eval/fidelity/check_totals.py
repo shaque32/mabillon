@@ -23,6 +23,7 @@ from itertools import combinations
 from zoneinfo import ZoneInfo
 
 from eval.fidelity.check_counts import Counts, Rec, number, plain, when, words
+from eval.fidelity.near_misses import CLAIM_DATE, is_date, near
 
 N = r"(\d[\d,]*)"
 ABOUT_MINUTES = 8  # how a time the document calls approximate is read (case01's signed sheet)
@@ -99,7 +100,8 @@ READ = re.compile(
             rf"; and {N} more\.",
             rf"[A-Z][a-z]+ the failed check cites \({N}\)",
             rf"and {N} more, listed under Rules' working",
-            rf"\bholds (?:exactly|at least|at most|eq|ge|le) {N} (?:messages?|calls?) between",
+            rf"\bholds (?:exactly|at least|at most|eq|ge|le) {N} (?:[a-z ]*?)(?:messages?|calls?)"
+            r" between",
             # other explanations: Totals.others
             rf"{N} record\(s\) (?:point to someone|give (?:the|an) account's)",
             rf"Each is listed once, {N} record\(s\) in all",
@@ -112,6 +114,7 @@ READ = re.compile(
             rf"^\W*{N} claims\W*$",
             rf"{N} claim\(s\): (?:support|Contradiction) found",
             rf"{N} (?:rationales? withheld|items? not reviewed|to confirm)",
+            rf"{N} near miss(?:es)? to answer",
             rf"{N} accepted by the AI reviewer|{N} dismissed by the AI",
             rf"{N} code checks, not confirmed|Show {N} claims?",
             rf"{N} model rationales? withheld|{N} acknowledged by the expert, {N} not yet",
@@ -129,7 +132,8 @@ READ = re.compile(
             rf"Selection audit: .*? quotes {N} messages? from {N} exchanges?;"
             rf"(?: {N} other messages?[^,.]*(?:, {N} of them between)?)?",
             rf"Found in {N} messages?|were found, in {N} messages?",
-            rf"different punctuation (?:are )?in {N} (?:more )?messages?",
+            r"(?:different punctuation|other symbols or numbers)"
+            rf" (?:are )?in {N} (?:more )?messages?",
             rf"{N} messages? (?:is|are) just",
             rf"{N} not quoted",
             rf"{N} of the {N} not quoted|All {N} not quoted",
@@ -156,6 +160,8 @@ READ = re.compile(
             rf"holds {N} records? of any app",
             rf"The document states {N} dates or times; {N} could be compared",
             rf"{N} differs? from the records the sentence names by more than {N} min",
+            rf"{N} speaks? of records that are absent",
+            rf"{N} names? a record (?:that is not at|within) the stated time",
             rf"{N} names? a weekday the calendar|{N} match(?:es)?, and {N} names? no record",
             rf"{N} puts? a record on the other side",
             rf"^\W*{N} dates or times: .*",
@@ -183,6 +189,7 @@ _IMPORT_NOTES = {
     "attachments_without_file_reference": "Attachments the package names without pointing",
     "messages_owner_marks_disagree": "Messages whose sender the package marks both",
     "messages_not_owner_mark_without_known_owner": "Messages whose sender is marked not the",
+    "messages_app_notice_without_direction": "Notices an app put in a chat itself",
     "messages_direction_columns_disagree": "Messages whose direction columns disagree",
     "messages_direction_disagrees_with_owner_marks": "Messages whose stated direction disagrees",
     "calls_owner_marks_disagree": "Calls that mark the phone's owner on both sides",
@@ -203,6 +210,19 @@ _SUPPORTED = {
 }
 
 
+@dataclass(frozen=True)
+class Named:
+    """A stored check, as near_misses.py reads one."""
+
+    id: str
+    assumption: str
+    name: str
+    outcome: str
+    records: list[str]
+    detail: str
+    searched: str = ""
+
+
 @dataclass
 class Tally:
     """One claim's evidence, by what a reviewer has decided on it."""
@@ -220,6 +240,8 @@ class Tally:
     shown: int = 0
     withheld: int = 0
     untested: bool = True
+    near: int = 0  # near misses that wait for an answer (rule 1c)
+    near_records: int = 0  # the records those name
     owner_only: bool = False  # only the rule on phone owners holds it unproven
     by_part: Counter[str] = field(default_factory=Counter)
 
@@ -239,6 +261,7 @@ class Tally:
             or self.withheld
             or self.open_against
             or self.to_confirm
+            or self.near
             or self.ai_dismissed
             or (self.verdict != "supported" and (waiting or self.owner_only))
         )
@@ -307,13 +330,17 @@ class Totals:
                 t.verdict, t.basis, t.override = verdict, basis, note is not None
                 rules = {r.split(":", 1)[0] for r in json.loads(why)}
                 t.owner_only = {"Rule 3c''"} <= rules <= {"Rule 3c''", "Rule 3c"}
-        for aid, cid, is_core, kind in c.execute(
-            "SELECT id, claim_id, is_core, kind FROM assumptions"
+        asked: dict[str, dict[str, tuple[str, dict | None]]] = defaultdict(dict)
+        for aid, cid, is_core, kind, form, params in c.execute(
+            "SELECT id, claim_id, is_core, kind, template_id, params_json FROM assumptions"
         ):
             core[aid] = bool(is_core)
             self.parts[cid][aid] = kind
             if is_core and cid in self.claims:
-                self.claims[cid].untested = False
+                asked[cid][aid] = (form, json.loads(params).get("window"))
+                # the calendar, about the date the claim writes, tests no record
+                self.claims[cid].untested &= form == CLAIM_DATE
+        self._near(asked)
         acked = {
             json.loads(p or "{}").get("evidence_id")
             for (p,) in c.execute(
@@ -359,6 +386,22 @@ class Totals:
         self.log = [
             (when(t), a) for t, a in c.execute("SELECT at_utc, action FROM audit_log ORDER BY seq")
         ]
+
+    def _near(self, asked: dict[str, dict[str, tuple[str, dict | None]]]) -> None:
+        """What each claim's checks almost matched and nobody has answered."""
+        checks = [
+            Named(*r[:4], json.loads(r[4]), r[5])
+            for r in self.k.c.execute(
+                "SELECT id, assumption_id, check_name, outcome, record_ids_json, detail"
+                " FROM check_results"
+            )
+        ]
+        for cid, core in asked.items():
+            t = self.claims[cid]
+            if t.held:
+                groups = near([k for k in checks if k.assumption in core], core)
+                t.near = len(groups)
+                t.near_records = len({tuple(g[0].records) for g in groups if not is_date(g)})
 
     # ---- a page
 
@@ -415,20 +458,22 @@ class Totals:
         )
         flat = _FLAT.sub(lambda m: " " * len(m[0]), text)
         for m in re.finditer(
-            rf"\bholds (exactly|at least|at most|eq|ge|le) {N} (message|call)s? between", flat
+            rf"\bholds (exactly|at least|at most|eq|ge|le) {N} ([a-z ]*?)(message|call)s? between",
+            flat,
         ):
             cid = next((c for k, c in reversed(at) if k < m.start()), "")
             true = {
                 (
                     p["count_op"],
                     p["expected_count"],
+                    " or ".join(p.get("call_kinds") or ()),
                     "call" if "call" in self._apps(p) else "message",
                 )
                 for _, p in self._statements(cid)
                 if p.get("expected_count") is not None
             }
             op = {"exactly": "eq", "at least": "ge", "at most": "le"}.get(m[1], m[1])
-            says = (op, number(m[2]), m[3])
+            says = (op, number(m[2]), m[3].strip(), m[4])
             self.k.same(page, "a claim's own count", says in true, True, f"{cid} {m[0]} {true}")
         for m in re.finditer(rf"\blasting {N} to {N} s\b", flat):
             cid = next((c for k, c in reversed(at) if k < m.start()), "")
@@ -477,7 +522,7 @@ class Totals:
             "items to review",
             rf"aria-label='Item {N} of {N}'",
             text,
-            lambda m: (number(m[1]) if number(m[1]) <= t.undecided else 0, sum(t.by_part.values())),
+            lambda m: (min(number(m[1]), sum(t.by_part.values())), sum(t.by_part.values())),
         )
         if order:
             true = list(range(1, sum(t.by_part.values()) + 1))
@@ -528,6 +573,7 @@ class Totals:
             (t.ai_accepted, t.open_support),
         )
         say("rationales withheld", rf"{N} model rationale\(s\) withheld", t.withheld)
+        say("near misses", rf"Mabillon found {N} records? close to what the claim", t.near_records)
         waits = r"Contradiction found, confirm to finalize \((\d+)\):"
         self.each(page, "contradictions to confirm", waits, x, lambda _: t.to_confirm)
 
@@ -973,6 +1019,7 @@ class Totals:
             true = {
                 "rationale withheld": t.withheld,
                 "to confirm": confirm,
+                "near miss to answer" if t.near == 1 else "near misses to answer": t.near,
                 "item not reviewed": t.undecided - confirm,
                 "accepted by the AI reviewer, not by you": t.ai_accepted,
                 "dismissed by the AI reviewer, not by you": t.ai_dismissed,
@@ -1070,14 +1117,16 @@ class Totals:
             page, "files with a notice", rf"Format notices for {N} files?", x, lambda _: len(cov)
         )
         flat = plain(text)
+        known = "|".join(re.escape(plain(f)) for f in sorted(self.coverage, key=len, reverse=True))
+        named = rf"Mabillon did not read all of ({known or '(?!)'}|\S+) ?: "
         for m in re.finditer(
-            rf"Mabillon did not read all of (\S+) ?: (?:Unverified format\. )?Imported (?:all )?{N}"
+            named + rf"(?:Unverified format\. )?Imported (?:all )?{N}"
             rf" (?:record|row)s?(?: of {N} (?:record|row)s?)? read from {N}"
             r" (?:record types?|tables?)"
             rf"(?:; {N} parts? of the report not imported)?(?:\. {N} items? to review)?",
             flat,
         ):
-            c = self.coverage.get(m[1])
+            c = next((c for f, c in self.coverage.items() if plain(f) == m[1]), None)
             if c is None:
                 self.k.unread(page, m[0], "an import of a file the case does not hold")
                 continue
@@ -1087,8 +1136,8 @@ class Totals:
             true = (got, read, len(tables), len(c.get("not_imported") or []))
             self.k.same(page, "records imported", says, true, m[0])
         for part in re.split(r"(?=Mabillon did not read all of)", text)[1:]:
-            name = plain(part[:200]).split("Mabillon did not read all of ", 1)[1].split(" ")[0]
-            c = self.coverage.get(name.rstrip(":")) or {}
+            m = re.match(named, plain(part[:900]))
+            c = next((c for f, c in self.coverage.items() if m and plain(f) == m[1]), {})
             self.issues(page, c, part)
             lines = [plain(x) for x in re.split(r"<li>", part.split("</ul>", 1)[0])[1:]]
             if m := re.search(rf"\. {N} items? to review\.", plain(part[:900])):
@@ -1190,7 +1239,10 @@ class Totals:
             ok = json.loads(html.unescape(cell)) in stored
             self.k.same(page, "a model's settings", ok, True, html.unescape(cell))
         letter = re.search(r"<pre class='letter'>(.*?)</pre>", text, re.S)
-        for part in letter[1].split("Reports produced so far:") if letter else ():
+        lists = re.split(
+            "(?:Reports produced so far|Files this request covers):", letter[1] if letter else ""
+        )
+        for part in lists if letter else ():
             says = [int(n) for n in re.findall(r"^ *(\d+)\. ", part, re.M)]
             self.k.same(page, "a letter's list", says, list(range(1, len(says) + 1)), "the letter")
 

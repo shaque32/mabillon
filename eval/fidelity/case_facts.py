@@ -56,6 +56,16 @@ class Fact:
     carrier: str | None = None  # an attachment's message
     phone: str | None = None  # the device whose clock its time is read on
 
+    @property
+    def seconds_note(self) -> str:
+        """What stands beside a printed time that is a bare count of seconds giving this time."""
+        if self.raw is None or self.utc is None:
+            return ""
+        if not re.fullmatch(r"\s*-?\d{1,12}(\.\d+)?\s*", self.raw):
+            return ""
+        near = abs(float(self.raw) - self.utc.timestamp()) < 1
+        return " (UTC epoch seconds)" if near else ""
+
 
 @dataclass
 class Phone:
@@ -362,7 +372,8 @@ class Facts:
         else:
             return f"«{fold(f.words)}»"
         return fold(
-            f"{head}; UTC {f.ts_utc or 'not given'}, as printed «{f.raw or 'not given'}»{side}"
+            f"{head}; UTC {f.ts_utc or 'not given'}, as printed «{f.raw or 'not given'}»"
+            f"{f.seconds_note}{side}"
         )
 
     def place(self, f: Fact) -> str:

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from eval.fidelity.case_facts import Fact, Facts, spoken
 from eval.fidelity.case_words import Assumption, CaseWords, Check, Claim, Item, by_name, shown
+from eval.fidelity.near_misses import CLAIM_DATE, DATE, near, steps
 
 R0, R1 = "\ufdd4", "\ufdd5"  # around a record's id that a link stands for
 FORBIDDEN = re.compile(r"\b(guilty|innocent|leader|deleted)\b", re.I)
@@ -130,7 +131,34 @@ class ClaimStates:
 
     @staticmethod
     def untested(c: Claim) -> bool:
-        return not any(a.core for a in c.assumptions)
+        """No part that has to be true asks the records anything: the calendar, about the date
+        the claim writes, does not."""
+        return not any(a.core and a.template != CLAIM_DATE for a in c.assumptions)
+
+    @staticmethod
+    def near(c: Claim) -> list[list[Check]]:
+        """What the checks almost matched, in the order the page asks about it."""
+        core = {a.id: (a.template, a.params.get("window")) for a in c.assumptions if a.core}
+        return near(c.checks, core)
+
+    def near_waiting(self, c: Claim) -> list[list[Check]]:
+        """Those that wait for the expert's answer: beside a verdict that is not settled."""
+        v = c.verdict
+        return self.near(c) if v and v.verdict == "unproven" and v.note is None else []
+
+    def failed_checks(self, c: Claim) -> list[Check]:
+        """The failed checks whose records the claim's page lists: those that kept the evidence
+        from the model, or else (rules 0.11.0) a count the verdict cites, when the items do not
+        show every record it counted."""
+        fails = [k for k in c.checks if k.outcome == "fail" and k.records]
+        v = c.verdict
+        if self.words.logged.get(c.id, {}).get("unlabeled") or v is None:
+            return fails
+        if v.verdict != "contradicted" or v.note is not None:
+            return []
+        have = {x.record for x in c.items if x.stance != "irrelevant"}
+        counts = [k for k in fails if k.name == "count" and k.id in v.cited.get("checks", ())]
+        return counts if any(not have.issuperset(k.records) for k in counts) else []
 
     def to_confirm(self, c: Claim) -> int:
         """Labels against a part that has to be true, which the expert has to confirm."""
@@ -169,7 +197,7 @@ class ClaimStates:
         v = c.verdict
         if v is None or v.verdict != "unproven" or v.note is not None or self.untested(c):
             return []
-        if self.to_confirm(c) or self.support(c):
+        if self.to_confirm(c) or self.support(c) or self.near_waiting(c):
             return []
         return [OWNER_ONLY if self.owner_only(c) else OTHER_RULE]
 
@@ -206,6 +234,7 @@ class ClaimStates:
                     " finalize the verdict as contradicted; dismiss the rest.",
                 )
             )
+        out += [(1, step) for step in steps(self.near_waiting(c))]
         if yes := self.support(c):
             out.append(
                 (
@@ -271,9 +300,18 @@ class ClaimStates:
                     None,
                 )
                 line = self.failed(k, a) if k is not None else line
+            elif no == "1c":
+                line = self.near_line(c, reason) or line
+                if line in out:  # one record named on two parts is one line
+                    continue
             elif no == "2" and a is not None and a.id in v.coverage:
                 covered, tier = v.coverage[a.id]
-                if covered:
+                if a.template == CLAIM_DATE and not covered:
+                    line = (
+                        f"Still open: {said}. No record can settle it, because it is about the"
+                        " claim's own words. An expert says whether the date is wrong."
+                    )
+                elif covered:
                     line = f"Shown by {BACKED.get(tier or '', tier or '?')}: {said}."
                 elif "is proposed, but no expert has confirmed it" in reason:
                     line = (
@@ -300,6 +338,22 @@ class ClaimStates:
             self.group(tuple(x.split("\0")), groups[tuple(x.split("\0"))]) if "\0" in x else x
             for x in out
         ]
+
+    def near_line(self, c: Claim, reason: str) -> str | None:
+        """A near miss that no expert has answered: what the check found, and what it is worth."""
+        k = next((k for k in c.checks if k.detail and k.detail in reason), None)
+        if k is None or "only once an expert confirms" not in reason:
+            return None
+        if k.name == DATE:
+            return (
+                f"{shown(k.detail)} It contradicts the claim only once an expert confirms that the"
+                " date is wrong as written; until then the claim cannot be supported."
+            )
+        return (
+            "Nearest record, which decides nothing until an expert says the claim is about it:"
+            f" {shown(k.detail)}"
+            + (f" Record: {links(self.facts, k.records, 3)}." if k.records else "")
+        )
 
     def group(self, key: tuple[str, ...], ids: list[str]) -> str:
         """The records a label sets against one part, as one line."""
@@ -381,7 +435,7 @@ class ClaimStates:
                 continue
             out += (
                 f" {self.facts.called(f.source)} prints it in {offset_said(off)} as"
-                f" \u201c{f.raw}\u201d, not in {name}."
+                f" \u201c{f.raw}\u201d{f.seconds_note}, not in {name}."
             )
         return out
 

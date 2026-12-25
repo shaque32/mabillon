@@ -11,7 +11,22 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
 from eval.fidelity.case_facts import CALLS, Fact
-from eval.fidelity.case_timeline import FLAGGED, STATUSES, Beside, Row, Tied, far
+from eval.fidelity.case_timeline import (
+    ABSENT,
+    APART,
+    AT,
+    FLAGGED,
+    NEGATION,
+    NOT_READ,
+    OFF,
+    STATUSES,
+    TIMES,
+    UNREAD,
+    Beside,
+    Row,
+    Tied,
+    far,
+)
 from eval.fidelity.check_counts import Stretch
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, rule
@@ -61,27 +76,58 @@ def _reading(r: PageReader, n: Node) -> object:
     return r.same(n, f"{TIERS} {r.phones_note(seen)}")
 
 
+# under the summary, on the screen and in the report: the label says where the record is, no more
+AS_WRITTEN = (
+    "Mabillon compares the date as written with the record. If the date belongs to another event"
+    " in the sentence, read the row yourself."
+)
+
+
 def summary(r: PageReader) -> str:
     """The sentence that counts the stated times by how each compares."""
     rows = r.timeline.rows
     of = Counter(x.status for x in rows)
     k = len(rows)
     s = "" if k == 1 else "s"
-    out = [
-        f"The document states {k} date{s} or time{s}; {k - of['Not compared']} could be compared."
-    ]
+    compared = k - of["Not compared"] - sum(of[x] for x in NOT_READ)
+    out = [f"The document states {k} date{s} or time{s}; {compared} could be compared."]
 
     def verb(status: str, one: str, many: str) -> str:
         return f"{of[status]} {one if of[status] == 1 else many}"
 
-    if of["Differs"]:
+    if of[OFF]:
         out.append(
-            f"{verb('Differs', 'differs', 'differ')} from the records the sentence names by more"
-            f" than {r.timeline.minutes} min."
+            f"{verb(OFF, 'is', 'are')} not at the stated time: the record the sentence names is"
+            f" more than {r.timeline.minutes} min from it."
         )
     if of["Order differs"]:
         out.append(
             f"{verb('Order differs', 'puts', 'put')} a record on the other side of the stated time."
+        )
+    if of[APART]:
+        out.append(
+            f"{verb(APART, 'names', 'name')} a record that is not at the stated time, in an order"
+            " the sentence gives or with a distance it gives."
+        )
+    if of[UNREAD]:
+        out.append(
+            f"{verb(UNREAD, 'names', 'name')} a record within the stated time, in a sentence that"
+            " gives a distance or an order Mabillon does not read."
+        )
+    if of[ABSENT]:
+        out.append(
+            f"{verb(ABSENT, 'speaks', 'speak')} of records that are absent; Mabillon lists the"
+            " records named and does not check an absence."
+        )
+    if of[NEGATION]:
+        out.append(
+            f"{verb(NEGATION, 'names', 'name')} a record beside a negation Mabillon does not read;"
+            " it says how far the record is from the stated time, and no more."
+        )
+    if of[TIMES]:
+        out.append(
+            f"{verb(TIMES, 'names', 'name')} a record beside other words about time Mabillon does"
+            " not read; it says how far the record is from the stated time, and no more."
         )
     if of["Weekday differs"]:
         out.append(
@@ -89,8 +135,8 @@ def summary(r: PageReader) -> str:
             f" with."
         )
     out.append(
-        f"{verb('Matches', 'matches', 'match')}, and {verb('No record tied', 'names', 'name')} no"
-        " record Mabillon can tie to it."
+        f"{verb(AT, 'is', 'are')} at the stated time, and"
+        f" {verb('No record tied', 'names', 'name')} no record Mabillon can tie to it."
     )
     return " ".join(out)
 
@@ -227,6 +273,8 @@ def _tied(r: PageReader, row: Row, t: Tied) -> tuple[str, list[Fact]]:
         "after": " (the document says this came after the stated time)",
         "before": " (the document says this came before the stated time)",
         "sequence": " (the sentence orders events; not compared for closeness)",
+        "unclear": " (the sentence uses an order word with the stated time; not compared for"
+        " order)",
     }[t.order]
     head = (f"Quoted words “{t.words}”" if t.quote else f"Calls with {t.words}") + order
     if not t.total:
@@ -236,7 +284,7 @@ def _tied(r: PageReader, row: Row, t: Tied) -> tuple[str, list[Fact]]:
         return f"{head}: {none}.", []
     head += f": {t.total} found"
     away, folded = t.total - len(t.shown), []
-    if screen(r) and row.status == "Matches" and t.order == "at" and t.ok:
+    if screen(r) and row.status == AT and t.order == "at" and t.ok:
         folded = [
             x
             for x in t.shown
@@ -276,7 +324,7 @@ def _line(r: PageReader, row: Row, x: Beside) -> str:
         how = f"{far(x.off)} {'before' if x.off < 0 else 'after'} the stated time"
     if x.clash:
         how += " (the document puts it on the other side)"
-    raw = f"printed {f.raw}" if f.raw else ""
+    raw = f"printed {f.raw}{f.seconds_note}" if f.raw else ""
     if not screen(r):
         kind = "Message" if f.kind == "message" else "Call"
         return (
@@ -315,7 +363,7 @@ def exported(r: PageReader, facts: list[Fact], lead: str = "") -> str:
         stored = ""
         if f.utc is not None and r.facts.zone(f) is not None:
             stored = f" (stored as {f.utc.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC)"
-        raw = f", printed {f.raw}" if f.raw else ""
+        raw = f", printed {f.raw}{f.seconds_note}" if f.raw else ""
         out.append(f"{when(r, f)}{stored}{raw} {r.facts.file(f.source)} {f.locator} · {f.id}")
     of = "this record" if len(facts) == 1 else f"these {len(facts)} records"
     return f"Exported values for {of} {lead} {''.join(out)}"
@@ -362,7 +410,8 @@ def _gaps(r: PageReader, n: Node) -> object:
         part = [x for x in n.kids[a:b] if isinstance(x, Node)]
         wide, threads = _due(r, s)
         strips = [x for x in part if x.is_a("div", "strips")]
-        if not strips and r.quotes.counts.series().get((s, "phone", None, None)):
+        held = r.quotes.counts.series().get((s, "phone", None, None), [])
+        if not strips and any(x.at for x in held):
             r.fault("missing text", n, "", f"the bars of {r.facts.file(s)}")
         for x in strips:
             _strip(r, x, s)

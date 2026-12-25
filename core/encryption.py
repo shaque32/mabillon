@@ -338,6 +338,7 @@ def _sync_dir(folder: Path) -> None:
 
 
 _keys: dict[str, bytes] = {}
+_key_of: dict[Path, str] = {}  # a case's database -> its key id, to lock it once its folder is gone
 _keys_lock = threading.Lock()
 
 
@@ -351,9 +352,15 @@ def forget(key_id: str) -> None:
         _keys.pop(key_id, None)
 
 
+def _note(db: Path, key_id: str) -> None:
+    with _keys_lock:
+        _key_of[Path(db).absolute()] = key_id
+
+
 def forget_all() -> None:
     with _keys_lock:
         _keys.clear()
+        _key_of.clear()
     _locked()
 
 
@@ -468,10 +475,16 @@ def unlock(db: Path, secret: str) -> bytes:
     kf = read_key_file(kp)
     dek = open_key_file(kf, secret)
     remember(kf.key_id, dek)
+    _note(db, kf.key_id)
     return dek
 
 
 def lock(db: Path) -> None:
+    """Forget the case's key, also when its key file is no longer there to name it."""
+    with _keys_lock:
+        noted = _key_of.pop(Path(db).absolute(), None)
+    if noted is not None:
+        forget(noted)
     kp = key_path(db)
     if kp.is_file():
         forget(read_key_file(kp).key_id)
@@ -490,6 +503,7 @@ def case_key(db: Path) -> tuple[str, bytes]:
     dek = unlocked_key(kf.key_id)
     if dek is None:
         raise CaseLocked("this case is locked: open it with its passphrase or recovery key")
+    _note(db, kf.key_id)
     return kf.key_id, dek
 
 
@@ -500,6 +514,7 @@ def create_key(
     kf, dek, recovery = new_key_file(passphrase, kdf, now)
     write_key_file(key_path(db), kf, replace=False)
     remember(kf.key_id, dek)
+    _note(db, kf.key_id)
     return recovery
 
 

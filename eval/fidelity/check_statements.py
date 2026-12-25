@@ -18,6 +18,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from eval.fidelity.check_near import NearMiss, weekday
+from eval.fidelity.near_misses import DATE, RECORD
+
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
 _IDS = rf"(?:{ID}(?:, {ID})*)"
 # a long list ends "and 17 more"
@@ -113,11 +116,22 @@ class Statements:
     # ---- the sentences
 
     def run(self) -> None:
-        for claim, name, searched, ids, detail in self.c.execute(
-            "SELECT a.claim_id, r.check_name, r.searched, r.record_ids_json, r.detail"
-            " FROM check_results r JOIN assumptions a ON a.id = r.assumption_id ORDER BY r.id"
+        for claim, name, searched, ids, detail, params in self.c.execute(
+            "SELECT a.claim_id, r.check_name, r.searched, r.record_ids_json, r.detail,"
+            " a.params_json FROM check_results r JOIN assumptions a ON a.id = r.assumption_id"
+            " ORDER BY r.id"
         ).fetchall():
+            if name in (RECORD, DATE):
+                self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
+                continue
             self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
+
+    def near(self, where: str, params: dict, searched: str, detail: str, ids: list[str]) -> None:
+        """A near miss, whole: every sentence of it is known and true."""
+        date = where.endswith(DATE)
+        said = NearMiss(self.c, params, searched, detail, ids).run() if ids else ["no record"]
+        self.read["the date a claim writes" if date else "near misses"] += 1
+        self.bad += [(where, x) for x in (weekday(params, detail) if date else said)]
 
     def check(self, where: str, detail: str, searched: str, cited: list[str]) -> None:
         spans: list[tuple[int, int]] = []
@@ -292,13 +306,12 @@ class Statements:
         )
         each(
             "records with both sides missing",
-            rf"(?P<n>\d+) (?P<what>messages|calls)[^:]*? name neither side[^:]*: (?P<ids>{_IDS})"
-            + _MORE,
+            rf"{_WHAT} name neither side[^:]*: (?P<ids>{_IDS})" + _MORE,
             filled(0),
         )
         each(
             "records with one side only",
-            rf"(?P<n>\d+) (?P<what>messages|calls)[^:]*? name only the phone's own side[^:]*:"
+            rf"{_WHAT} name only the phone's own side[^:]*:"
             rf" (?P<ids>{_IDS})",
             filled(1),
         )
@@ -425,6 +438,15 @@ class Statements:
             "counts",
             r"Counted (?P<n>\d+)(?: calls)?; the claim says",
             lambda m: [] if int(m["n"]) == len(counted) else [f"the check cites {len(counted)}"],
+        )
+        each(
+            "counts of calls with no length",
+            r"(?P<n>\d+) counted calls have no length or a zero length",
+            lambda m: (
+                []
+                if int(m["n"]) == (k := sum(not self._one("duration_s", i) for i in counted))
+                else [f"{k} do"]
+            ),
         )
         each(
             "counts of deleted records",

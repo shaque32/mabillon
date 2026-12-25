@@ -86,6 +86,7 @@ NAME_FIELDS = (
     ("sources", "tool_version", "tool version"),
     ("govdocs", "title", "document title"),
     ("govdoc_paragraphs", "label", "paragraph label"),
+    ("exhibits", "label", "exhibit name"),
 )
 # How the list says which record a name stands in; the record's id for every other table.
 _RECORD = {
@@ -97,6 +98,8 @@ _RECORD = {
     "call_kinds": "call_id",
 }
 QUOTE = "quoted words"
+# Every kind `RecordNames.missing` writes, and so the only ones a bundle may list.
+MISSING_KINDS = frozenset({*(kind for *_, kind in NAME_FIELDS), "examiner", "name", QUOTE})
 ELSEWHERE = " of a record this bundle leaves out"
 _NAMED = 3  # how many records of one name the list gives
 # A record's id, and the place it was read from.
@@ -110,9 +113,10 @@ ID_FIELDS = (
 _BESIDE = (
     ("accounts", "identifier", ("for the number {}", "tel {}")),
     ("calls", "app", ("(call on {})", "A call on {}")),
-    ("calls", "ts_raw", ("(printed {})", "as printed {}")),
-    ("messages", "ts_raw", ("(printed {})", "as printed {}")),
+    ("calls", "ts_raw", ("(printed {})", "as printed {}", "Time as stored: {}")),
+    ("messages", "ts_raw", ("(printed {})", "as printed {}", "Time as stored: {}")),
     ("threads", "app", ("{} message from", "(message on {})")),
+    ("threads", "app", ("It is on {}, and the claim says", "It is on {}, stored as")),
     ("devices", "label", ("Device: {}", "by stipulation ({})")),
     ("sources", "file_name", ("{} (curated_report)", "{} (full_extraction)", "{} (unknown)")),
     ("sources", "file_name", ("{} (examiner-curated report)", "{} (full extraction)")),
@@ -121,6 +125,9 @@ _BESIDE = (
     ("persons", "name", ("would also match {} (",)),
     ("threads", "title", ("titled {}", "titled '{}'")),
     ("messages", "sender_raw", ("sender shown as {}", "sender shown as '{}'")),
+    ("exhibits", "label", ("{} · Mabillon", "{}, message", "Back to {}", "Added {} and searched")),
+    ("exhibits", "label", ("- {}: ", "not located ({}: ", "; {}: ")),  # the draft request
+    ("exhibits", "label", ("quoted message ({}: ", "quoted messages ({}: ")),
     ("govdoc_paragraphs", "label", ("paragraph {}", "para {}", "\u00b6{}", "\u00b6 {}")),
 )
 # The same for a name a person typed: the examiner "Leader", or a case of that name.
@@ -163,6 +170,7 @@ _LEFT_OUT = (QUOTED_SPAN, EXPERT_SPAN, WITHHELD_WORD)  # what the word check doe
 _PAIRS = {"'": "'", '"': '"', "\u201c": "\u201d", "\u2018": "\u2019"}
 _LONGEST_QUOTE = 20_000  # how far a quotation mark is looked for
 _SPACES = re.compile(r"\s+")
+_LETTER = re.compile(r"[^\W_]")
 _ENDS = " .,;:!?'\"\u2019\u201d"
 _CURLY = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 
@@ -192,10 +200,25 @@ def _plain(text: str) -> tuple[str, list[int]]:
     return "".join(out), [*places, len(text)]
 
 
+# Mabillon's own places for a name: some hold no letter ("- {}: ", "\u00b6{}").
+_FIXED = frozenset(
+    tuple(_plain(side)[0].strip() for side in place.split("{}"))
+    for place in (*(p for *_, places in _BESIDE for p in places), *_TYPED)
+)
+
+
+def _is_place(before: str, after: str) -> bool:
+    """Whether what stands around a name, as compared, tells it from the words of a sentence."""
+    return bool(_LETTER.search(before + after)) or (before.strip(), after.strip()) in _FIXED
+
+
 def telling(value: str) -> bool:
     """Whether a value could not be words of a sentence of Mabillon's: it says more than one of the
     four words, and it holds a digit, a mark or a capital that is not its first letter. "Deleted
-    Account", "deleted.zip" and "leader 2", never "not guilty", "the leader's" or "Leader"."""
+    Account", "deleted.zip" and "leader 2", never "not guilty", "the leader's" or "Leader". Read as
+    names are compared (`_plain`): a line never shows the double quotes of 'the "leader"', so they
+    are no mark (Claude duet on PR 388)."""
+    value = _plain(value)[0]
     words = re.split(r"[\s,'\u2019-]+", value.strip(_ENDS))
     plain = all(w.isalpha() for w in words) and value.strip()[1:] == value.strip()[1:].lower()
     return not plain and bool(re.search(r"\w", FORBIDDEN_WORDS.sub("", value)))
@@ -230,7 +253,7 @@ class RecordNames:
             self._person(value, kind)
         self._given = {value.strip() for value in given}
         for value in self._given:
-            self._put("", value, "")
+            self._put("", value, "", anywhere=True)
         for w in left_out:
             if w["of"] == QUOTE:
                 self._texts.append(_fold(w["name"]))
@@ -274,21 +297,26 @@ class RecordNames:
             self._put(f"{role}:", name, "", "examiner")
             self._person(name, "examiner")
 
-    def _put(self, before: str, value: str, after: str, kind: str = "") -> None:
-        """A name in one place: what stands right before it and right after it."""
+    def _put(
+        self, before: str, value: str, after: str, kind: str = "", anywhere: bool = False
+    ) -> None:
+        """A name in one place: what stands right before it and right after it. A name of ordinary
+        words is not kept for a place with no letter or digit in it, as an account whose app or
+        number is blank or "-" gives: it would match in any sentence (Claude duet after PR 388).
+        Mabillon's own places (`_FIXED`) are kept as they are."""
         if before:  # a value may be stored with spaces around it
             before += value[: len(value) - len(value.lstrip())]
         if after:
             after = value[len(value.rstrip()) :] + after
         value = value.strip()
-        lead, name = _plain(before)[0], _plain(value)[0]
+        lead, name, then = _plain(before)[0], _plain(value)[0], _plain(after)[0]
         word = FORBIDDEN_WORDS.search(name)
         if word is None:
             return
+        if not (anywhere or _is_place(lead, then) or telling(value)):
+            return
         left = lead + name[: word.start()]
-        self._forms.setdefault(left, set()).add(
-            (name[word.start() :], _plain(after)[0], len(lead), value)
-        )
+        self._forms.setdefault(left, set()).add((name[word.start() :], then, len(lead), value))
         self._longest = max(self._longest, len(left))
         if kind:
             self._kinds.setdefault(value, {}).setdefault(kind, [])
@@ -345,6 +373,10 @@ class RecordNames:
             for n, name in enumerate(listed):
                 self._put(before, name, "." if n == len(listed) - 1 else ", ")
                 before += f"{name}, "
+
+    def any(self) -> bool:
+        """Whether the case holds any name, id or text with one of the words."""
+        return bool(self._forms or self._texts)
 
     def missing(self, have: RecordNames) -> list[dict[str, str]]:
         """The names and quotes of this case that a report held and `have` does not know: for a
@@ -467,8 +499,8 @@ class RecordNames:
                 rows += [r for (r,) in self._conn.execute(sql, (value,))]
             rows = sorted(set(rows))
             more = f" and {len(rows) - _NAMED} more" if len(rows) > _NAMED else ""
-            out.append(", ".join([kind, *(q(r) for r in rows[:_NAMED])]) + more)
-        return out or [self.kind(name)]
+            out.append(", ".join([html.escape(kind), *(q(r) for r in rows[:_NAMED])]) + more)
+        return out or [html.escape(self.kind(name))]
 
 
 class Labels:
@@ -541,7 +573,9 @@ class Labels:
         for name in dict.fromkeys(names):
             label, records = self._labels[name]
             of = "; ".join(records.records(name))
-            rows.append(f"<li>{label}: \u201c{q(name)}\u201d{f' ({of})' if of else ''}</li>")
+            rows.append(
+                f"<li>{html.escape(label)}: \u201c{q(name)}\u201d{f' ({of})' if of else ''}</li>"
+            )
         return (
             "<div class='names-here'><p>Names that hold a word Mabillon never prints in a sentence "
             f"of its own:</p><ul>{''.join(rows)}</ul></div>"

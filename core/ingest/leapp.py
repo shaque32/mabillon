@@ -144,7 +144,9 @@ IMPORTER_NAME = "leapp"
 # Device.TimeZone, Device Health Services, bug reports, logd zone changes), checks powerlog's
 # stated offset, keeps zone_runs, and records the zone spans of a phone with no one zone
 # (core.zones.zone_spans).
-IMPORTER_VERSION = "0.4.4"
+# 0.4.5 (v6 amendment 8, signed 2026-12-25): a blank cell of Samsung's Digital Wellbeing zone
+# change log is not another zone; a log whose non-blank cells all hold one zone names it.
+IMPORTER_VERSION = "0.4.5"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -2501,7 +2503,10 @@ def _zone_rows(
                 if src.raw_prop is not None and prop == src.raw_prop[0]:
                     if _text(r.get(src.origin[0] if src.origin else "")) == src.raw_prop[1]:
                         value = _text(r.get(src.prop[1]))
-                        if value is not None:
+                        # a row of no named report belongs to no report: unrelated reports
+                        # with an empty Source File never share their values (CodeRabbit on
+                        # #388)
+                        if value is not None and (g is not None or not src.group):
                             raw_values[g].append(value)
                     continue
                 if src.origin and _text(r.get(src.origin[0])) != src.origin[1]:
@@ -2519,7 +2524,7 @@ def _zone_rows(
             g = _text(r.get(src.group)) if src.group else None
             at = times.get(g, set()) if g is not None else set()
             when = next(iter(at)) if len(at) == 1 else None
-            if raw in src.no_zone and raw_values.get(g):
+            if raw in src.no_zone and (g is not None or not src.group) and raw_values.get(g):
                 # the report recorded a zone the parser could not name: read the value as
                 # recorded (a name this reader knows, or a value it cannot read)
                 for value in raw_values[g]:
@@ -2607,6 +2612,11 @@ def _zone_runs(found: list[tuple[str, str | None, datetime | None]]) -> list[dic
     return sorted(runs, key=lambda r: (r["first"] or "", r["table"], r["zone"] or ""))
 
 
+# A blank cell of a zone change log (ALEAPP's samsung_wellbeing_timezone splits Samsung's
+# "prevTimezone( ), newTimezone( X)" into an empty Previous Timezone): it names no zone.
+BLANK_CELL = ""
+
+
 def _zone_from_change_log(
     log_rows: list[tuple[str, datetime | None, str | None, str | None]],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -2620,7 +2630,8 @@ def _zone_from_change_log(
     was; it never sets a zone."""
     if not log_rows:
         return None, None
-    names = {n for _t, _w, *pair in log_rows for n in pair if n is not None}
+    # a blank cell is no zone and no value not read: the log's non-blank cells decide
+    names = {n for _t, _w, *pair in log_rows for n in pair if n is not None and n != BLANK_CELL}
     not_read = sum(1 for _t, _w, *pair in log_rows for n in pair if n is None)
     tables = list(dict.fromkeys(t for t, *_rest in log_rows))
     dated = [_iso(w) for _t, w, *_pair in log_rows if w is not None]
@@ -2638,14 +2649,25 @@ def _change_log_rows(
     lava: Lava, art: Artifact, src: tuple[str, str, str]
 ) -> Iterator[tuple[str, datetime | None, str | None, str | None]]:
     """(table, UTC time or None, zone changed from, zone changed to) for every row of one zone
-    change log (ZONE_CHANGE_LOGS); a value `_zone` cannot read, or a missing one, is None."""
-    for _rowid, r in lava.rows(art):
-        yield (
-            art.table,
-            _time(r.get(src[0])).utc,
-            _zone(_text(r.get(src[1]))),
-            _zone(_text(r.get(src[2]))),
+    change log (ZONE_CHANGE_LOGS); a value `_zone` cannot read is None, and a blank cell is
+    BLANK_CELL: a blank cell names no zone, so it is not another zone (v6 amendment 8, signed
+    2026-12-25)."""
+
+    # a missing column reads as empty on every row, which would now read as blank cells: a table
+    # with rows that lacks a column is refused, as _zone_rows refuses one, and listed as not read
+    # (review of #394)
+    missing = sorted(set(src) - lava.headers(art))
+    if missing and next(lava.rows(art), None) is not None:
+        raise ValueError(
+            f"its table has no column {', '.join(missing)}, a shape Mabillon has not checked"
         )
+
+    def cell(v: object) -> str | None:
+        text = _text(v)
+        return BLANK_CELL if text is None else _zone(text)
+
+    for _rowid, r in lava.rows(art):
+        yield (art.table, _time(r.get(src[0])).utc, cell(r.get(src[1])), cell(r.get(src[2])))
 
 
 # How far either side of a zone change log's dated rows two names must keep one clock to be
@@ -2672,11 +2694,11 @@ def _log_one_clock(
     seen: dict[frozenset[str | None], bool] = {}
 
     def one(names: set[str | None]) -> bool:
-        key = frozenset(names)
+        key = frozenset(n for n in names if n != BLANK_CELL)  # a blank cell names no zone
         if key not in seen:
             if None in key:
                 seen[key] = False
-            elif len(key) == 1:
+            elif len(key) <= 1:  # one zone, or none named: no other zone
                 seen[key] = True
             elif window is None:
                 seen[key] = False
@@ -2830,6 +2852,11 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             # bug report beside it is no longer the zone's only source: Claude review on #336)
             z = zones[logged["zone"]]
             z["tables"] += [t for t in logged["tables"] if t not in z["tables"]]
+            # and its rows and dates, so the coverage line counts what the zone rests on
+            # (CodeRabbit on #388)
+            z["rows"] += logged["rows"]
+            z["first"] = min(filter(None, (z["first"], logged["first"])), default=None)
+            z["last"] = max(filter(None, (z["last"], logged["last"])), default=None)
     if log_changed and (zones or invalid):
         for table, when, *_names in change_rows:
             if when is not None:
@@ -2902,28 +2929,15 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     return device
 
 
-def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:
-    """Set the zone of a phone that recorded several zone names when they are one clock over
-    its records: every name keeps the same UTC offset at every instant from the phone's earliest
-    dated record to its latest (messages, calls, locations and the zone rows themselves, a day
-    wider at each end), checked by core.zones.same_clock on offsets, not on which names this
-    tzdata build lists as links. Names that differ at any instant in that span, a zone value
-    this reader cannot read, or a phone with no dated record keep the zone unset, as before.
-
-    The name stored is the one the phone recorded last (its latest dated zone row; a tie, or
-    a name with no dated row, sends it to the name first in alphabetical order). Every name stays in
-    zones_seen, and device["same_clock"] says the zone was set this way, for the coverage page.
-    True when the zone was set."""
+def names_one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:
+    """True when a phone recorded two or more zone names, logged no change of zone, and the
+    names keep the same UTC offset at every instant from its earliest dated record to its latest
+    (messages, calls, locations and the zone rows, a day wider at each end; core.zones.same_clock).
+    Such a phone did not change zone, whatever else it recorded: a value this reader cannot read
+    stays in zones_not_read, set aside and listed, and the phone's one zone is set only by
+    _one_clock. Sets device["one_clock_span"]."""
     names = [z["zone"] for z in device["zones_seen"]]
-    if (
-        device["timezone"] is not None
-        or len(names) < 2
-        or device["zones_not_read"]
-        or device.get("zone_offset_clashes")
-        or device.get("zone_tables_not_read")
-        or device.get("zone_changes_logged")
-        or device.get("zone_only_from_report")
-    ):
+    if len(names) < 2 or device.get("zone_changes_logged"):
         return False
     ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]
     for table in _DATED_TABLES:
@@ -2943,6 +2957,33 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
     # unset, as before, and the check never walks centuries (Claude review on #297)
     if last - first > _LONGEST_SPAN or not same_clock(names, first, last):
         return False
+    device["one_clock_span"] = (first, last)
+    return True
+
+
+def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:
+    """Set the zone of a phone that recorded several zone names when they are one clock over
+    its records: every name keeps the same UTC offset at every instant from the phone's earliest
+    dated record to its latest (messages, calls, locations and the zone rows themselves, a day
+    wider at each end), checked by core.zones.same_clock on offsets, not on which names this
+    tzdata build lists as links. Names that differ at any instant in that span, a zone value
+    this reader cannot read, or a phone with no dated record keep the zone unset, as before.
+
+    The name stored is the one the phone recorded last (its latest dated zone row; a tie, or
+    a name with no dated row, sends it to the name first in alphabetical order). Every name stays in
+    zones_seen, and device["same_clock"] says the zone was set this way, for the coverage page.
+    True when the zone was set."""
+    if (
+        device["timezone"] is not None
+        or device["zones_not_read"]
+        or device.get("zone_offset_clashes")
+        or device.get("zone_tables_not_read")
+        or device.get("zone_only_from_report")
+        or not names_one_clock(conn, source_id, device)
+    ):
+        return False
+    names = [z["zone"] for z in device["zones_seen"]]
+    first, last = device["one_clock_span"]
     # The name on the latest dated zone row, when every name has a dated row and one is
     # latest; else the first name in alphabetical order. A name seen only undated (iOS's Last
     # Bootstrap Timezone) may be the latest, so no name is called the last then (Claude review
@@ -3351,7 +3392,12 @@ class LeappImporter:
                 conn.execute(
                     "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
                 )
-                # one clock under several names: one zone at every instant, no spans
+            elif device["timezone"] is None and "one_clock_span" not in device:
+                names_one_clock(conn, src, device)
+            if device.pop("one_clock_span", None) is not None:
+                # one clock under several names, no change logged: no change of zone, so no
+                # spans, even when a value could not be read and no one zone is set (#364
+                # review on #336); the unread value stays in zones_not_read
                 device.pop("zone_spans", None)
                 device.pop("zone_spans_none_because", None)
             payload = coverage_payload(

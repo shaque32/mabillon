@@ -9,6 +9,7 @@ clean page gives no fault at all is held on the pages of three public phones (do
 from __future__ import annotations
 
 import html
+import json
 import random
 import re
 import shutil
@@ -26,12 +27,19 @@ from core.db import connect
 from eval import run_pipeline
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
-from eval.fidelity.case_facts import Facts
+from eval.fidelity.case_facts import Fact, Facts
+from eval.fidelity.case_quotes import CaseQuotes, holds
+from eval.fidelity.case_timeline import CaseTimeline
+from eval.fidelity.check_counts import Counts
 from eval.fidelity.claim_state import R0, R1, links
+from eval.fidelity.import_lines import lines
+from eval.fidelity.listed_names import ListedNames
+from eval.fidelity.page_floor import _place
 from eval.fidelity.page_tree import fold, parse, pattern, text_of
-from eval.fidelity.read_leads import _dated
-from eval.fidelity.read_report import _made
+from eval.fidelity.read_leads import _NOTES, _dated, _name_words, _note_holds
+from eval.fidelity.read_report import _limits, _made, _produced
 from eval.fidelity.read_words import PageReader
+from eval.fidelity.time_words import time_said
 from eval.pipeline_fakes import fake_components
 from ui.app import App, Request
 
@@ -128,6 +136,7 @@ def test_a_record_a_lead_gives_twice_is_a_fault(reader, name):
         ("08:00:00", "08:14:00.8", ("08:13", "08:14"), ("08:12", "08:05", "08:00")),
         ("08:00:00", "08:14:30", ("08:14",), ("08:13", "08:00")),
         ("08:14:00.1", "08:14:00.8", ("08:14",), ("08:13",)),
+        ("08:14:00.2", "08:13:59.9", ("08:13",), ("08:14",)),  # two writers' clocks crossed
     ],
 )
 def test_a_reports_time_is_its_log_entrys_or_seconds_before(reader, before, logged, right, wrong):
@@ -251,6 +260,29 @@ def test_a_check_that_stops_fails_the_page_and_the_others_still_run(case, monkey
     assert rep.counts["tool-stored times shown"] or rep.counts["pages read word for word"]
 
 
+def test_a_marked_drop_down_choice_is_held_to_the_account_it_names(case):
+    """An account's app and number stand in no input as one phrase, so the choice is compared
+    with the account its value names and not looked up as a quote."""
+    db, pages = case
+    choice = ">Phone +12125550105 · Bay Ridge Tire</option>"
+    marked = re.sub(
+        r">(.*) · (.*)</", r'><span class="q">\1</span> · <span class="q">\2</span></', choice
+    )
+    page = pages["identities.html"]
+    assert page.count(choice) == 1
+
+    def found(text: str) -> set[tuple[str, str]]:
+        rep = tc.Report()
+        with tc.Tracer(db, {}, ZONES, None, None, None) as t:
+            t.check_page("identities.html", text, rep)
+        return {(f.kind, f.shown) for f in rep.findings if f.kind in tc.MISMATCH}
+
+    as_drawn = found(page)
+    assert found(page.replace(choice, marked)) == as_drawn
+    for wrong in ("Bay Ridge Tyre", "Dan P"):
+        assert found(page.replace(choice, marked.replace("Bay Ridge Tire", wrong))) - as_drawn
+
+
 def test_a_page_of_no_known_kind_fails(case):
     with tc.Tracer(case[0], {}, ZONES, None, None, None) as t:
         rep = tc.Report()
@@ -317,3 +349,613 @@ def test_a_record_that_reads_as_another_does_carries_its_time():
     facts.zone = lambda f: None
     said = links(facts, list(facts.recs), 5).replace(R0, "").replace(R1, "")
     assert said == ("msg:item1:1@; msg:item1:2@; msg:item1:3(1); msg:item1:4(2); and call:item1:1")
+
+
+Q = '<span class="q">{}</span>'.format
+ROWS = {
+    "A": f"<li>[account name 1]: “{Q('Deleted Account')}” (account name, {Q('Telegram 1')},"
+    f" {Q('Telegram 2')}, {Q('Telegram 3')} and 1 more)</li>",
+    "B": f"<li>[name 1]: “{Q('O&#x27;Brien, leader')}” (account name, {Q('Telegram 5')}; contact"
+    f" name, {Q('contact:1')})</li>",
+}
+
+
+def _listed(*rows: str) -> str:
+    return (
+        "<div class='names-here'><p>Names that hold a word Mabillon never prints in a sentence of"
+        f" its own:</p><ul>{''.join(rows)}</ul></div>"
+    )
+
+
+@pytest.fixture
+def names(tmp_path) -> ListedNames:
+    db = tmp_path / "case.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE accounts (app TEXT, identifier TEXT, display_name TEXT)")
+    c.execute("CREATE TABLE contacts (id TEXT, name TEXT, identifier TEXT)")
+    c.execute("CREATE TABLE audit_log (actor TEXT)")
+    held = [(str(n), "Deleted Account") for n in (3, 1, 4, 2)] + [("5", "O'Brien, leader")]
+    c.executemany("INSERT INTO accounts VALUES ('Telegram', ?, ?)", [*held, ("6", "Dan P")])
+    c.execute("INSERT INTO contacts VALUES ('contact:1', 'O''Brien, leader', '555')")
+    c.execute("INSERT INTO contacts VALUES ('contact:Deleted 7', 'Bo', '556')")
+    c.commit()
+    c.close()
+    return ListedNames(db)
+
+
+SAID = "<p>From telegram 1 ([account name 1]) to [name 1]</p>"
+
+
+def test_a_name_is_read_where_its_label_stands(names):
+    """#380: a sentence says "[account name 1]", and the list under it gives the name."""
+    a, b = ROWS["A"], ROWS["B"]
+    whole = "<p>From telegram 1 (Deleted Account) to O&#x27;Brien, leader</p>"
+    assert names.read(f"<div>{SAID}{_listed(a, b)}</div>") == f"<div>{whole}</div>"
+    assert names.count == 2
+    # one list for each part, the same labels in both, a tooltip, and a message that says a label
+    cited = Q("[account name 1]")
+    page = f"<div><p title='[account name 1]'>{cited}</p>{_listed(a)}</div><div>{SAID}{{}}</div>"
+    assert names.read(page.format(_listed(a, b))) == (
+        f"<div><p title='Deleted Account'>{cited}</p></div><div>{whole}</div>"
+    )
+    # a record's id is cited in a sentence only for its words; another span stays
+    ids = "<p>From {} by {}</p>".format
+    assert names.read(ids(Q("contact:Deleted 7"), Q("Deleted 7"))) == ids(
+        "contact:Deleted 7", Q("Deleted 7")
+    )
+    # a label holds only in the part its list ends
+    left = names.read(f"<div>{SAID}{_listed(a, b)}</div><p>[account name 1]</p>")
+    assert left.endswith("<p>[account name 1]</p>")
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        ("Deleted Account", "Deleted Accounts"),
+        ("[account name 1]", "[contact name 1]"),
+        ("[account name 1]", "[account name 2]"),
+        ("Telegram 2", "Telegram 6"),
+        ("and 1 more", "and 2 more"),
+        ("(account name, ", "("),
+        (ROWS["A"], ""),
+        (ROWS["A"], ROWS["A"] * 2),
+        ("never prints", "prints"),
+    ],
+)
+def test_a_list_that_is_wrong_in_anything_stays_to_be_read(names, right, wrong):
+    lists = _listed(*ROWS.values())
+    assert right in lists
+    read = names.read(f"<div>{SAID}{lists.replace(right, wrong)}</div>")
+    assert "names-here" in read or "[account name 1]" in read
+    # and so does one with a name that nothing above it gives
+    assert "names-here" in names.read(f"<div><p>[name 1]</p>{lists}</div>")
+
+
+def test_one_element_may_hold_several_lists(names):
+    """The report has a list below its opening part and one at its end, both in the body."""
+    first, last = _listed(ROWS["A"]), _listed(*ROWS.values())
+    said = SAID.replace("to [name 1]", "")
+    read = names.read(f"<body>{said}{first}<h2>More</h2>{SAID}{last}</body>")
+    assert "names-here" not in read
+    assert "[" not in read
+    # a name below its list is not one the list explains
+    assert "[account name 1]" in names.read(f"<body>{said}{first}{said}</body>")
+
+
+def test_the_records_of_two_fields_of_one_kind_count_together(tmp_path):
+    """An app's name stands on its conversations and on its calls."""
+    db = tmp_path / "case.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE threads (id TEXT, title TEXT, app TEXT)")
+    c.execute("CREATE TABLE calls (id TEXT, app TEXT)")
+    c.execute("CREATE TABLE audit_log (actor TEXT)")
+    c.executemany("INSERT INTO threads VALUES (?, 'Bo', 'Deleted')", [("thr:1",), ("thr:2",)])
+    c.executemany("INSERT INTO calls VALUES (?, 'Deleted')", [("call:1",), ("call:2",)])
+    c.commit()
+    c.close()
+    said = "app name, call:1, call:2, thr:1 and 1 more"
+    assert ListedNames(db).names == {"Deleted": ("app name", said)}
+
+
+def test_a_given_zone_is_told_as_set_aside_for_a_phone_that_changed_zone(case, tmp_path):
+    """#336: the expert's zone is not read, and the report says whose it was and when."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    given = {"device_id": "dev:item1", "zone": "America/New_York"}
+    c.execute(
+        "INSERT INTO audit_log SELECT max(seq) + 1, '2026-12-01T00:00:00Z', 'expert:jane',"
+        " 'device.timezone', ?, 'x', 'y' FROM audit_log",
+        (json.dumps(given),),
+    )
+    c.commit()
+    said = {}
+    for spans in (None, []):
+        payload = json.dumps({"leapp": {"device": {"zone_spans": spans}}})
+        c.execute(
+            "UPDATE source_coverage SET payload_json = ? WHERE source_id = 'item1'", (payload,)
+        )
+        c.commit()
+        r = tc.page_reader(db, ZONES)
+        assert r is not None
+        r.log_length = len(r.words.log)
+        said[spans is None] = " ".join(x for part in _limits(r) for x in part)
+    c.close()
+    aside = " kept time in America/New_York; Mabillon did not read it"
+    assert "The phone's time zone is an expert statement" in said[True]
+    assert aside not in said[True]
+    assert "The phone's time zone is an expert statement" not in said[False]
+    assert aside in said[False]
+    assert "expert:jane said on 2026-12-01T00:00:00Z that" in said[False]
+
+
+def test_the_timeline_names_the_phones_it_cannot_place(case, tmp_path):
+    """One with no zone, and one whose import found a change of zone (#336)."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    payload = json.dumps({"leapp": {"device": {"zone_spans": []}}})
+    c.execute("UPDATE source_coverage SET payload_json = ? WHERE source_id = 'item1'", (payload,))
+    c.commit()
+    c.close()
+
+    def notes(zones: dict[str, str]) -> set[str]:
+        r = tc.page_reader(db, zones)
+        assert r is not None
+        rows = CaseTimeline(r.facts, r.words, r.quotes.counts, 5).rows
+        return {n for row in rows for n in row.notes if n.endswith("not compared here.")}
+
+    assert notes(ZONES) == set()
+    one, two = notes({}), notes({"item2": "America/New_York"})
+    assert len(one) == 2 and len(two) == 1
+    (moved,) = two
+    assert moved in one
+    assert " recorded more than one time zone or a change of zone, so its times are" in moved
+    assert any(" does not state its time zone, so its records" in n for n in one)
+
+
+@pytest.mark.parametrize(
+    ("raw", "note"),
+    [
+        ("1705345982", " (UTC epoch seconds)"),
+        ("1705345982.6", " (UTC epoch seconds)"),
+        ("1705345983.5", ""),  # a count that gives another time
+        ("1705345982 (LEAPP UTC epoch)", ""),
+        ("1/15/2024 7:13:02 PM", ""),
+        (None, ""),
+    ],
+)
+def test_a_bare_count_of_seconds_is_named_only_when_it_gives_the_time(raw, note):
+    utc = datetime(2024, 1, 15, 19, 13, 2, tzinfo=UTC)
+    f = Fact("msg:p:t/1", "message", "p", "t/1", utc, "2024-01-15T19:13:02Z", raw, "hello")
+    assert f.seconds_note == note
+
+
+# the draft request 1.2.0 in its own words, as #389 changes it from 1.1.0
+LETTER = (
+    (
+        " consists of the examiner-generated report(s) listed below. A report",
+        " includes the files listed below. Each is an examiner-generated report. A report",
+    ),
+    ("for each device listed:", "for each device listed, except what has already been produced:"),
+    ("Reports produced so far:", "Files this request covers:"),
+    ("request draft 1.1.0)", "request draft 1.2.0)"),
+)
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.2.0"])
+def test_the_draft_request_is_read_in_either_version(case, reader, version):
+    page = case[1]["report.html"]
+    letter = html.unescape(re.search(r"<pre class='letter'>(.*?)</pre>", page, re.S)[1])
+    for old, new in LETTER:
+        now, other = (new, old) if version == "1.2.0" else (old, new)
+        assert (now in letter) != (other in letter), old
+        letter = letter.replace(other, now)
+
+    def faults(text: str) -> int:
+        said = _faults(reader, "report.html", f"<pre class='letter'>{html.escape(text)}</pre>")
+        return sum(n for (kind, shown, _), n in said.items() if "DRAFT FOR COUNSEL" in shown)
+
+    assert not faults(letter)
+    assert faults(letter.replace("item1.xlsx", "item9.xlsx"))
+    for old, new in LETTER[:3]:  # one version's words in the other's letter
+        now, other = (new, old) if version == "1.2.0" else (old, new)
+        assert faults(letter.replace(now, other))
+
+
+@pytest.mark.parametrize(
+    ("curated", "said"),
+    [
+        ([True], "file listed below. It is an examiner-generated report. A report"),
+        ([False], "file listed below. It does not state whether"),
+        ([True, True], "files listed below. Each is an examiner-generated report. A report"),
+        ([False, False], "files listed below. Each does not state whether"),
+        ([True, False], "Item 1 is an examiner-generated report. A report"),
+        ([True, False], "from. Item 2 does not state whether"),
+        ([True, False, True, False], "Items 1, 3 are examiner-generated reports. A report"),
+        ([True, False, True, False], "from. Items 2, 4 do not state whether"),
+    ],
+)
+def test_the_request_says_of_each_file_only_what_it_states(curated, said):
+    assert said in _produced(curated)
+
+
+@pytest.mark.parametrize(
+    ("key", "said"),
+    [
+        ("app_notice_without_direction", "is a notice the app put in the chat itself"),
+        ("service_columns_disagree", "has two columns stating different message services"),
+        ("call_kind_not_read", "about whether it is a voice or a video call"),
+        ("call_kind_columns_disagree", "a voice call, a video call or a voicemail"),
+    ],
+)
+def test_an_import_line_on_a_service_or_a_call_kind_is_known(key, said):
+    table = {"name": "Messages", "flagged_locators": {key: ["Messages row 4"]}}
+    (line,) = lines({"importer": "ufdr", "tables": [table]})
+    assert line.startswith("In Messages, 1 record ") and said in line
+    assert "cannot read" not in line and "(see Messages row 4)" in line
+
+
+SERVICE_NOTES = {
+    False: "Its records do not say which kind a message is, so a record from Native Messages may be"
+    " either, whatever word the claim uses.",
+    True: "Unless a record's own line says which service it was stored as, it may be either,"
+    " whatever word the claim uses.",
+}
+
+
+@pytest.mark.parametrize("new", [False, True])
+def test_the_note_on_messages_held_together_is_read_in_either_wording(reader, new):
+    def faults(note: str) -> int:
+        page = f"<p class='warn'>Native Messages holds iMessages and SMS together. {note}</p>"
+        return sum(
+            "Native Messages holds" in x for _, x, _ in _faults(reader, "claim_C01.html", page)
+        )
+
+    assert not faults(SERVICE_NOTES[new])
+    assert faults(SERVICE_NOTES[new].replace("either", "an SMS"))
+    page = f"<p>Native Messages holds iMessages and SMS together. {SERVICE_NOTES[new]}</p>"
+    _faults(reader, "claim_C01.html", page)
+    assert reader.heard[_place("claim", "Native Messages holds iMessages and SMS together")] == 1
+
+
+def test_a_report_words_what_it_reads_of_a_service_one_way(reader):
+    """The services an import reads, named as the report's own note on them is worded."""
+    table = {"name": "Messages", "flagged_locators": {"service_not_read": ["Messages row 4"]}}
+    p = {"importer": "ufdr", "tables": [table]}
+    for new, note in SERVICE_NOTES.items():
+        _faults(reader, "report.html", f"<p>{note}</p>")
+        assert reader.services_told is new
+        assert ("SMS, MMS or RCS)" in lines(p, new)[0]) is new
+
+
+# ---------------------------------------------------------------- what CodeRabbit found on #388
+
+
+@pytest.mark.parametrize(
+    ("quote", "held"),
+    [
+        ("meet me ... at noon", True),
+        ("Meet me… noon.", True),
+        ("at noon ... meet me", False),
+        ("meet me, at noon", False),
+    ],
+)
+def test_a_quote_with_words_left_out_is_held_part_by_part(quote, held):
+    assert holds("Meet me tomorrow at noon", quote) is held
+
+
+def test_a_link_to_a_claim_whose_id_only_starts_alike_is_a_fault(case, reader):
+    page = case[1]["claim_C05.html"]
+    before = _faults(reader, "claim_C05.html", page)
+    link = "href='/claim?id=C06'"
+    assert page.count(link) >= 3  # the pager's, and the next claim's at the top and the foot
+    for k in range(page.count(link)):
+        parts = page.split(link)
+        new = link.join(parts[: k + 1]) + link.replace("C06", "C060") + link.join(parts[k + 1 :])
+        assert _faults(reader, "claim_C05.html", new) - before, k
+
+
+def test_an_items_label_opens_that_item(case, reader):
+    page = case[1]["claim_C05.html"]
+    before = _faults(reader, "claim_C05.html", page)
+    for old, new in (
+        ("for='pick-1'>Item 1", "for='pick-2'>Item 1"),
+        ("id='pick-1'", "id='pick-3'"),
+    ):
+        assert old in page
+        assert _faults(reader, "claim_C05.html", page.replace(old, new, 1)) - before
+
+
+def test_each_person_has_one_section(case, reader):
+    page = case[1]["identities.html"]
+    a, b = (m.start() for m in re.finditer("<section class='person'", page))
+    end = page.index("</section>", b) + len("</section>")
+    twice = page[:a] + page[b:end] + page[b:]
+    said = _faults(reader, "identities.html", twice)
+    assert any("each person once" in should for _, _, should in said)
+    assert not any("each person once" in x for *_, x in _faults(reader, "identities.html", page))
+
+
+def test_an_appendix_with_no_claim_left_is_missing(case, reader):
+    page = case[1]["report.html"]
+    assert "claim-ids" in page
+    said = _faults(reader, "report.html", page.replace("claim-ids", "x-ids"))
+    assert any("the rule _ids reads (0 of" in should for *_, should in said)
+    assert not any("_ids reads" in x for *_, x in _faults(reader, "report.html", page))
+
+
+def test_a_list_of_names_cut_short_or_with_a_hover_text_stays(names):
+    whole = f"<div>{SAID}{_listed(*ROWS.values())}</div>"
+    assert "names-here" not in names.read(whole)
+    cut = whole[: whole.index("</ul>")]
+    assert names.read(cut) == cut
+    hover = whole.replace("Telegram 1", "<span title='wrong'>Telegram 1</span>")
+    assert hover != whole and "names-here" in names.read(hover)
+
+
+def test_a_phone_with_no_zone_has_its_bars_read_in_utc(case):
+    counts = Counts(case[0], {})
+    seen: list[str] = []
+    counts.unread = lambda page, line, why: seen.append(why)  # type: ignore[method-assign]
+    counts.strips("gaps.html", case[1]["gaps.html"])
+    assert not any("strip of counts" in why for why in seen)
+
+
+def test_the_quiet_stretches_beside_a_quote_follow_the_cases_own_setting(reader):
+    asked: list[int] = []
+    counts = SimpleNamespace(stretches=lambda hours=72: asked.append(hours) or [])
+    quotes = SimpleNamespace(counts=counts, said=SimpleNamespace(settings={"gap_hours": 24}))
+    row = [SimpleNamespace(utc=None)]
+    assert CaseQuotes._quiet(quotes, SimpleNamespace(row=row), "", 0, 0) == []  # type: ignore[arg-type]
+    assert asked == [24]
+
+
+def test_a_case_with_one_record_has_no_other_to_link(reader):
+    page = "<a href='/evidence?id=msg%3A1'>x</a>"
+    words = SimpleNamespace(records=["msg:1"])
+    assert pw.other_link(page, "", words, random.Random(1)) is None  # type: ignore[arg-type]  # noqa: S311
+
+
+def _lead(reader: PageReader, params: dict, note: str, rid: str) -> bool:
+    claim = SimpleNamespace(assumptions=[SimpleNamespace(params=params)])
+    kind, m = next((k, x) for k, p in _NOTES.items() if (x := p.match(note)))
+    return _note_holds(reader, claim, rid, "record", kind, m)  # type: ignore[arg-type]
+
+
+def test_a_record_on_a_named_app_is_not_elsewhere(reader):
+    f = next(f for f in reader.facts.recs.values() if f.kind == "message" and f.utc)
+    day = {"raw": "that day", "tz": "UTC"}
+    day |= {
+        "start_utc": f"{f.utc - timedelta(hours=1)}",
+        "end_utc": f"{f.utc + timedelta(hours=1)}",
+    }
+    for apps, right in ((["Signalgram"], True), ([f.app], False), ([f.app.upper()], False)):
+        note = f"A {f.app} message between the same people inside that day, outside {apps[0]}."
+        assert _lead(reader, {"channels": apps, "window": day}, note, f.id) is right
+
+
+def test_the_same_words_are_in_the_quotes_own_conversation(reader):
+    counts = reader.quotes.counts
+    long = [r for r in counts.messages if len(r.text.split()) > 5]
+    quote = next(r for r in long if len(counts.holding(r.text)) == 1)
+    words = {w.strip(".,?!").casefold() for w in quote.text.split() if len(w) > 2}
+    other = next(
+        (r, w)
+        for r in counts.messages
+        for w in words
+        if r.thread != quote.thread and re.search(rf"\b{re.escape(w)}\b", r.text)
+    )
+    note = "Uses “{}” in the same conversation.".format
+    params = {"quoted_text": quote.text}
+    assert not _lead(reader, params, note(other[1]), other[0].id)
+    own = quote.text.split()[0].strip(".,?!")
+    assert not _lead(reader, params, note(own), quote.id)  # the quoted message itself
+
+
+def test_a_name_that_shares_a_word_is_not_said_to_share_none(reader, monkeypatch):
+    a = next(a for a, x in reader.facts.accounts.items() if x[2])
+    _app, _ident, name = reader.facts.accounts[a][:3]
+    who = reader.facts.account(a)
+    monkeypatch.setattr("eval.fidelity.read_leads._who", lambda *_: True)
+    monkeypatch.setattr("eval.fidelity.read_leads._account_like", lambda *_: [a])
+    source = a.split(":")[1]
+    for person, right in (("Zed Quill", True), (f"Zed {name.split()[0].upper()}", False)):
+        m = _NOTES["no part"].fullmatch(
+            f"{source} account name for {who} shares no part of {person}."
+        )
+        assert m is not None
+        claim = SimpleNamespace(assumptions=[])
+        assert _note_holds(reader, claim, a, "account name", "no part", m) is right  # type: ignore[arg-type]
+
+
+def test_a_number_is_no_part_of_a_name():
+    assert not _name_words("DFIR Part 2") & _name_words("SUBJECT-2")
+    assert _name_words("Alice O'Neil") & _name_words("O\u2019NEIL, Pat")
+
+
+@pytest.mark.parametrize(
+    ("sentence", "status", "said"),
+    [
+        (
+            "On March 1, 2026, PETROV then told REYES {q}.",
+            "Not at the stated time",
+            "is 16 days 16 h after it",
+        ),
+        (
+            "On March 1, 2026, before he drove home, PETROV told REYES {q}.",
+            "Order or distance stated",
+            'uses the word "before" with the date, so Mabillon cannot tell whether the date is the'
+            " message's own. The record is 16 days 16 h after it",
+        ),
+        (
+            "On March 1, 2026, two weeks later PETROV told REYES {q}.",
+            "Order or distance stated",
+            "after the stated time by a distance Mabillon does not read; the record is 16 days",
+        ),
+        (
+            "Two days after March 16, 2026, PETROV told REYES {q}.",
+            "Distance not read",
+            "gives a distance from the stated time that Mabillon does not read; the record is"
+            " within the stated time",
+        ),
+        (
+            "At 2:40 p.m. on March 18, 2026, PETROV left; after that PETROV told REYES {q}.",
+            "Order or distance stated",
+            "after the stated time, and the record is 2 h 59 min after it",
+        ),
+        (
+            "At 2:40 p.m. on March 18, 2026, then, before he left, PETROV told REYES {q}.",
+            "Order or distance stated",
+            "both before and after the stated time, so Mabillon reads no order; the record is 2 h",
+        ),
+        (
+            "On March 18, 2026, two days later, before he left, PETROV told REYES {q}.",
+            "Distance not read",
+            "is within the stated time (\ufdd6msg:item1:Chats!1028\ufdd7). The sentence also gives"
+            " a distance Mabillon does not read.",
+        ),
+        (
+            "At 2:40 p.m. on March 18, 2026, before he drove home, PETROV told REYES {q}.",
+            "Order or distance stated",
+            'uses the word "before" with the time, so Mabillon cannot tell whether the time is',
+        ),
+        (
+            'PETROV wrote "see you after work" on March 1, 2026 and told REYES {q}.',
+            "Not at the stated time",
+            "is 16 days 16 h after it",
+        ),
+        (
+            "On March 18, 2026, the man who had met PETROV two weeks earlier told REYES {q}.",
+            "Time words not read",
+            'also says "two weeks"',
+        ),
+        (
+            "The phone holds no message {q} before March 18, 2026.",
+            "Absence not checked",
+            "speaks of records that are absent",
+        ),
+        (
+            "No message was sent to REYES saying {q} on March 18, 2026.",
+            "Absence not checked",
+            "speaks of records that are absent",
+        ),
+        (
+            "PETROV had no answer to his calls and told REYES {q} on March 1, 2026.",
+            "Negation not read",
+            'the word "no"',
+        ),
+        (
+            "On March 18, 2026, PETROV told REYES {q}, and no other message was sent.",
+            "At the stated time",
+            "Records the sentence names are at the stated time (within 5 min).",
+        ),
+        (
+            "On March 1, 2026, PETROV met the man who two weeks later sent {q}.",
+            "Time words not read",
+            'also says "two weeks"',
+        ),
+        (
+            "On March 18, 2026 at 5:40 p.m., after that call PETROV told REYES {q}.",
+            "At the stated time",
+            "Records the sentence names are at the stated time (within 5 min).",
+        ),
+        (
+            "PETROV wrote {q} and then, on March 1, 2026, met REYES.",
+            "Order differs",
+            "before the stated time; the record is 16 days 16 h after it",
+        ),
+        (
+            "On March 1, 2026, PETROV did not say who the money was for when he texted REYES {q}.",
+            "Negation not read",
+            'uses the word "not", and Mabillon does not read what it denies, so the message',
+        ),
+        (
+            "On March 18, 2026, no message was sent after lunch saying {q}.",
+            "Negation not read",
+            "The record is within the stated time",
+        ),
+        (
+            "On March 1, 2026, the message {q} was never sent.",
+            "Negation not read",
+            'the word "never"',
+        ),
+        (
+            "On March 1, 2026, there is no record that PETROV texted {q}.",
+            "Absence not checked",
+            "speaks of records that are absent",
+        ),
+        (
+            "PETROV was arrested on March 1, 2026, and the same month he told REYES {q}.",
+            "Order or distance stated",
+            "gives a distance from the stated time that Mabillon does not read; the record is 16",
+        ),
+        (
+            "On March 1, 2026, PETROV was away, and later that month he told REYES {q}.",
+            "Order or distance stated",
+            "after the stated time by a distance Mabillon does not read; the record is 16 days",
+        ),
+        (
+            "On March 1, 2026, PETROV was away, and later that day he told REYES {q}.",
+            "Not at the stated time",
+            "is 16 days 16 h after it",
+        ),
+        (
+            "Following March 20, 2026, PETROV told REYES {q}.",
+            "Order differs",
+            "after the stated time; the record is 1 day 6 h before it",
+        ),
+        (
+            "REYES was arrested on March 18, 2026, and the next day PETROV told him {q}.",
+            "Time words not read",
+            'also says "next day", and Mabillon does not read what time that gives, so the message',
+        ),
+        (
+            "On March 18, 2026, PETROV told REYES {q} two days later.",
+            "Time words not read",
+            "The record is within the stated time",
+        ),
+        (
+            "In the evening hours of March 18, 2026, PETROV told REYES {q} (in English: tomorrow).",
+            "At the stated time",
+            "are at the stated time",
+        ),
+        (
+            "On March 18, 2026, the phone holds no messages except {q}.",
+            "Negation not read",
+            'the word "no"',
+        ),
+        (
+            "On March 1, 2026, PETROV wrote {q}, but the phone does not hold it.",
+            "Negation not read",
+            'the word "not"',
+        ),
+        (
+            "After a meeting at 3:40 p.m. on March 18, 2026, PETROV wrote {q}.",
+            "Order or distance stated",
+            'uses the word "After" with the time',
+        ),
+    ],
+)
+def test_an_order_word_is_read_as_the_timeline_reads_it(case, tmp_path, sentence, status, said):
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    (paragraph,) = c.execute(
+        "SELECT id FROM govdoc_paragraphs WHERE text LIKE '%Instagram%'"
+    ).fetchone()
+    text = sentence.format(q='"got the money, come get it"')
+    c.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = ?", (text, paragraph))
+    c.commit()
+    c.close()
+    r = tc.page_reader(db, ZONES)
+    assert r is not None
+    (row,) = [x for x in r.timeline.rows if x.said.paragraph == paragraph]
+    assert (row.status, said in row.summary) == (status, True), row.summary
+
+
+def test_words_about_time_are_shown_as_the_document_has_them():
+    """Never two words with the record or a stated time taken out from between them."""
+    assert time_said("On |||, PETROV called ", " days later") == "days"
+    assert time_said("The ||| weekend he called ", "") == "weekend"
+    assert time_said("He was held 17 nights, and ", "") == "17 nights"

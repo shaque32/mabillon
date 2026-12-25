@@ -195,6 +195,7 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/evidence/confirm": ("audit",),
     "/testability/decide": ("audit",),
     "/testability/confirm": ("audit",),
+    "/near-miss/answer": ("audit",),
     "/claims/propose": ("audit", "propose", "model_check"),
     "/model/check": ("audit", "propose", "model_check"),
     "/audit/start": ("audit", "propose", "model_check"),
@@ -468,14 +469,18 @@ class App:
 
     def _close_missing(self) -> bool:
         """Close the open case if its database is no longer where it was: the folder was moved, or
-        a drive was unplugged (_look_again answers from then on). True when this closed it."""
+        a drive was unplugged (_look_again answers from then on). An encrypted case is locked. True
+        when this closed it."""
         if self.case is None or not _lost(self.case.db):
             return False
-        job = self.jobs.current
-        on_it = job is not None and job.running and job.db == self.case.db
-        self._gone = _Gone(self.case, self._case_name, job.kind if on_it else "")
+        case, recovery, job = self.case, self.recovery, self.jobs.current
+        on_it = job is not None and job.running and job.db == case.db
+        self._gone = _Gone(case, self._case_name, job.kind if on_it else "")
         with contextlib.suppress(OSError):  # a drive that does not answer: closed all the same
-            self._close_broken(self.case)
+            self._close_broken(case)
+        with contextlib.suppress(OSError):
+            protect.lock(case)  # its key file may be gone too, so its state can read as plain
+        self.recovery = recovery  # not yet written down, it is the only copy: shown again there
         return True
 
     def _look_again(
@@ -1173,6 +1178,7 @@ class App:
             "/identity/look": lambda: self._look_for_links(conn),  # type: ignore[arg-type]
             "/redecide": lambda: self._redecide(conn),  # type: ignore[arg-type]
             "/testability/decide": lambda: self._decide_repair(conn, f),  # type: ignore[arg-type]
+            "/near-miss/answer": lambda: self._answer_near_miss(conn, f),  # type: ignore[arg-type]
             "/testability/confirm": lambda: self._confirm_agent_fail(conn, f),  # type: ignore[arg-type]
             "/model/check": lambda: self._check_model(),
             "/audit/start": lambda: self._start_audit(conn, f),  # type: ignore[arg-type]
@@ -1429,6 +1435,32 @@ class App:
             raise  # _post closes the case
         except Exception as err:  # noqa: BLE001 - the confirm is recorded either way
             return f"{done} and recorded. The verdicts were not re-run: {err}."
+
+    def _answer_near_miss(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Rule 1c's step (rules 0.9.0): the expert says whether the claim is about a near miss
+        and wrong about it, with the reason in the audit log, then the verdicts re-run so the
+        claim shows the result."""
+        answer = f.get("answer", "")
+        if answer not in ("yes", "no"):
+            raise ReviewError("answer yes or no")
+        if pipeline.view_run(conn) != pipeline.last_run(conn):
+            raise ReviewError("the latest audit has not finished; resume it before answering")
+        actions.answer_near_miss(
+            conn,
+            f.get("claim", ""),
+            f.get("check", ""),
+            answer == "yes",
+            self.actor,
+            f.get("reason", ""),
+            seen=f.get("seen", ""),
+        )
+        done = "Answer recorded"
+        try:
+            return f"{done}. {self._redecide(conn)}"
+        except audit_log.ChainBroken:
+            raise  # _post closes the case
+        except Exception as err:  # noqa: BLE001 - the answer is recorded either way
+            return f"{done}. The verdicts were not re-run: {err}."
 
     def _confirm(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Rule 1b's one-click step: decide a contradiction waiting for the expert, with the
@@ -2814,13 +2846,16 @@ class App:
 
     def _keep_typed(self, form: dict[str, str]) -> None:
         """What this form typed that holds one of the four words, until the next form: whole, and
-        each name of a list. A field of several phones says which after a dot ("names.dev:1")."""
+        each name of a list. A field of several phones says which after a dot ("names.dev:1"). A
+        backup's folder also as the answer prints it, with its full path."""
         held = [
             said
             for field in TYPED
             for k, said in form.items()
             if k.partition(".")[0] == field and FORBIDDEN_WORDS.search(said)
         ]
+        if FORBIDDEN_WORDS.search(to := form.get("to", "").strip()):
+            held.append(os.path.realpath(os.path.expanduser(to.replace("\0", ""))))
         self._typed = [n for text in held for n in dict.fromkeys((text, *text.split(",")))]
 
     def _named(self) -> list[tuple[str, str]]:
@@ -2828,7 +2863,11 @@ class App:
         it is: the examiner's, and each case's with its place on this computer."""
         names = [(self.expert or "", "examiner"), (str(self.home or ""), "folder")]
         listed = cases.list_cases(self.home) if self.home is not None else []
-        for c in (*listed, *(x for x in (self.case, self.single) if x is not None)):
+        held = [self.case, self.single]
+        if self._gone is not None:  # no list holds it, and its own name can no longer be read
+            names.append((self._gone.name, "case name"))
+            held.append(self._gone.case)
+        for c in (*listed, *(x for x in held if x is not None)):
             names += [(c.name, "case name"), (c.folder.name, "folder")]
             names += [(str(c.folder), "folder"), (str(c.db), "file name")]
         return names

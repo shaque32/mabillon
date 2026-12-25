@@ -10,6 +10,7 @@ from collections import Counter
 
 from eval.fidelity.case_words import Check, shown
 from eval.fidelity.claim_state import CONFIRM, TOPIC
+from eval.fidelity.near_misses import TITLE, asked
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, fits, rule, steps
 
@@ -41,6 +42,7 @@ def _card(r: PageReader, n: Node) -> object:
     text = r.exported_fold(it, f)
     finalizes = r.verb(it) != "Accept"
     state = "Contradiction found, confirm to finalize" if finalizes else "Not reviewed"
+    counts = r.words.assumptions[it.assumption].params.get("count_op") is not None
     parts: list[tuple[str, str | None]] = [
         ("div.v-title", f"{head}{r.file_of(f.source)}"),
         (
@@ -52,6 +54,7 @@ def _card(r: PageReader, n: Node) -> object:
         ("blockquote.v-quote", None if drawn else it.quote),
         ("div.v-facts>span.badge", it.tier),
         ("span.v-src", f"{r.file_of(f.source)}at {f.locator}"),
+        ("div.v-facts>strong", r.day_note(it) or None),
         (
             "div.v-facts>details.more",
             f"Exported values and model note {text}"
@@ -60,7 +63,10 @@ def _card(r: PageReader, n: Node) -> object:
         ("div.v-review>p.for", f"Judged for {r.assumption_text(it.assumption)}"),
         (
             "div.v-review>p.hint",
-            f"{r.verb(it)} if this record {it.stance} the part above; Dismiss if it does not.",
+            f"{r.verb(it)} if this record is one of those the part above counts; Dismiss if it is"
+            " not."
+            if it.stance == "supports" and counts
+            else f"{r.verb(it)} if this record {it.stance} the part above; Dismiss if it does not.",
         ),
         ("div.v-held", held),
     ]
@@ -138,6 +144,14 @@ def _pick(r: PageReader, n: Node) -> object:
         r.fault("wrong text", n, r.said(n), "an item of this claim")
         return None
     it = r.words.items.get(cards[int(m[1]) - 1].attrs.get("id", ""))
+    # each card's own control stands right before it
+    picks = [x.attrs.get("id", "") for x in r.root.find("input", "vpick")]
+    if (
+        n.attrs.get("for") != f"pick-{m[1]}"
+        or picks.count(f"pick-{m[1]}") != 1
+        or (picks.index(f"pick-{m[1]}") != int(m[1]) - 1)
+    ):
+        r.fault("wrong text", n, f"opens {n.attrs.get('for')}", r.said(n))
     if a is None or it is None or it.assumption != a.id:
         r.fault("wrong text", n, r.said(n), "an item judged for this line")
     return None
@@ -296,7 +310,7 @@ def failed_check(r: PageReader, n: Node) -> Check | None:
         return None
     kids = [k for k in box.parent.kids if isinstance(k, Node)]
     at = sum(1 for k in kids[: kids.index(box) + 1] if k.is_a("h3", "ev-group")) - 1
-    fails = [k for k in r.claim.checks if k.outcome == "fail" and k.records]
+    fails = r.states.failed_checks(r.claim)
     line = box.up("ul", "checklist")
     if line is not None:
         a = r.assumption_of(box.up("li"))
@@ -370,7 +384,7 @@ def _crumbs(r: PageReader, n: Node) -> object:
         out += f"Next needing you: {waits[0]}"
         links.append((waits[0], waits[0]))
     for a, (text, cid) in zip(n.find("a"), links, strict=False):
-        if cid is not None and f"id={cid}" not in a.attrs.get("href", ""):
+        if cid is not None and r.opens(a) != [cid]:
             r.fault("wrong text", a, a.attrs.get("href", ""), f"the page of {text}")
     return r.same(n, out)
 
@@ -382,7 +396,7 @@ def _next_up(r: PageReader, n: Node) -> object:
     waits = r.states.waiting
     k = waits.index(r.claim.id) + 1 if r.claim.id in waits else 0
     first = (waits[k:] + waits[:k])[0] if waits else ""
-    if f"id={first}" not in n.attrs.get("href", ""):
+    if r.opens(n) != ([first] if first else []):
         r.fault("wrong text", n, n.attrs.get("href", ""), f"the page of {first}")
     return r.same(n, f"Next needing you: {first}")
 
@@ -403,6 +417,21 @@ def _verdict_card(r: PageReader, n: Node) -> object:
     r.listed(n, [r.said(x) for x in gaps], want, "what is not established")
     for x in (*steps_, *gaps):
         r.whole(x)
+    return GO
+
+
+@rule("claim", "section#near-miss")
+def _near(r: PageReader, n: Node) -> object:
+    """What the checks almost matched, each once, with the question the expert answers."""
+    assert r.claim is not None  # noqa: S101
+    groups = r.states.near(r.claim)
+    found = n.find("li")
+    r.hold(n, [("h2", TITLE)])
+    r.each(n, found, [asked(g, shown(g[0].detail)) for g in groups])
+    for li, g in zip(found, groups, strict=False):
+        opens = [i for a in li.find("a") if r.said(a) == "Open it" for i in r.opens(a)]
+        if opens != [i for i in g[0].records if i.startswith("msg:")]:
+            r.fault("wrong text", li, " ".join(opens), " ".join(g[0].records))
     return GO
 
 

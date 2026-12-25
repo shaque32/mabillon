@@ -68,6 +68,10 @@ DAY_RE = re.compile(
     r"\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|today|yesterday)\b",
     re.IGNORECASE,
 )
+# Beside a time or date (each written as NUL): a day at the start of the text, or at its end.
+_GAP = r"[\s,.()\[\]|·•–—-]*"
+_DAY_BEFORE_RE = re.compile(rf"^[\0\s,.()\[\]|·•–—-]*{DAY_RE.pattern}(?={_GAP}\0)", re.IGNORECASE)
+_DAY_AFTER_RE = re.compile(rf"(?<=\0){_GAP}{DAY_RE.pattern}(?={_GAP}$)", re.IGNORECASE)
 LABEL_WORDS = 4  # a name printed with the time is at most this many words
 
 
@@ -144,11 +148,13 @@ def segments(text: str, a: int, b: int) -> list[tuple[int, int]]:
     return [(x, y) for x, y in out if any(ch.isalnum() for ch in text[x:y])]
 
 
-def without_times(text: str) -> str:
-    """The text without the times, dates and days in it."""
-    for pattern in (CLOCK_RE, DATE_RE, DAY_RE):
-        text = pattern.sub(" ", text)
-    return text
+def without_times(text: str, days: bool = False) -> str:
+    """The text without the times and dates in it. A day goes with a time or date it is printed
+    beside, at the start or the end of the text: anywhere else it may be a word of the message
+    ("Friday confirmed", "paid today 8:03 PM"). With days, every day goes."""
+    text = DATE_RE.sub("\0", CLOCK_RE.sub("\0", text))
+    text = DAY_RE.sub(" ", text) if days else _DAY_AFTER_RE.sub("", _DAY_BEFORE_RE.sub("", text))
+    return text.replace("\0", " ")
 
 
 def _time_only(text: str) -> bool:
@@ -157,10 +163,12 @@ def _time_only(text: str) -> bool:
 
 def _printed_above(text: str) -> bool:
     """The text above a message is only what a phone's screen prints there: a time or date and,
-    at most, a name. A word in lower case is a sentence's, not a name's (a handle has its @)."""
+    at most, a name. A word in lower case is a sentence's, not a name's (a handle has its @).
+    A short sentence in capitals still passes, so a match says when what was set aside is no name
+    the case holds (core/restore/store.py, Tally.unsure)."""
     if not (CLOCK_RE.search(text) or DATE_RE.search(text)):
         return False
-    rest = [w for w in without_times(text).split() if WORD_RE.search(w)]
+    rest = [w for w in without_times(text, days=True).split() if WORD_RE.search(w)]
     first = (w.lstrip("([{<\"'“‘«*•·-–—") for w in rest)
     return len(rest) <= LABEL_WORDS and not any(w[:1].islower() for w in first)
 
@@ -176,18 +184,21 @@ def _label_ends(excerpt: str) -> list[int]:
 
 
 def _time_starts(excerpt: str) -> list[int]:
-    """Where a time printed after the message starts, then the date in front of it if any."""
-    clock = next(
-        (m for m in CLOCK_RE.finditer(excerpt) if not WORD_RE.search(excerpt, m.end())), None
-    )
-    if clock is None:
-        return []
-    dates = [
-        m.start()
-        for m in DATE_RE.finditer(excerpt, 0, clock.start())
-        if not WORD_RE.search(excerpt, m.end(), clock.start())
-    ]
-    return [clock.start(), *dates]
+    """Where the times and dates printed after the message may start, the last first. A date with
+    no time is not one: it is more often the message's own word."""
+    clocks = [m.span() for m in CLOCK_RE.finditer(excerpt)]
+    blanked = CLOCK_RE.sub(lambda m: "\0" * len(m.group()), excerpt)
+    dates = [m.span() for m in DATE_RE.finditer(blanked)]
+    starts: list[int] = []
+    end, timed = len(excerpt), False
+    for a, b in sorted((*clocks, *dates), reverse=True):
+        if WORD_RE.search(excerpt, b, end):
+            break
+        timed = timed or (a, b) in clocks
+        if timed:
+            starts.append(a)
+        end = a
+    return starts
 
 
 def core_groups(excerpt: str, times: bool = False) -> list[list[tuple[int, int]]]:
@@ -244,8 +255,11 @@ def _find_aligned(needle: str, hay: str, start: int) -> int:
     return -1
 
 
-def _find_in_order(needles: Sequence[str], hay: str) -> list[tuple[int, int]] | None:
-    """Leftmost word-aligned placement of each needle, in order, not overlapping."""
+def _find_in_order(
+    needles: Sequence[str], hay: str, last: bool = False
+) -> list[tuple[int, int]] | None:
+    """Leftmost word-aligned placement of each needle, in order, not overlapping. With last, the
+    final needle is placed where it occurs last."""
     spans: list[tuple[int, int]] = []
     pos = 0
     for n in needles:
@@ -254,6 +268,13 @@ def _find_in_order(needles: Sequence[str], hay: str) -> list[tuple[int, int]] | 
             return None
         spans.append((i, i + len(n)))
         pos = i + len(n)
+    if last:
+        n, (at, _) = needles[-1], spans[-1]
+        i = hay.rfind(n)
+        while i > at and not _aligned(hay, i, i + len(n)):
+            i = hay.rfind(n, 0, i + len(n) - 1)
+        if i > at:
+            spans[-1] = (i, i + len(n))
     return spans
 
 
@@ -303,12 +324,14 @@ class Index:
 
     def search(self, excerpt: str, method: MatchMethod, segs: list[tuple[int, int]]) -> list[Found]:
         out: list[Found] = []
+        # a time was set aside after these words, so they count only at a message's end (verify)
+        last = WORD_RE.search(excerpt, segs[-1][1]) is not None
         if method is MatchMethod.EXACT:
             needles = [excerpt[a:b] for a, b in segs]
             for body in self.bodies:
                 if needles[0] not in body.text:
                     continue
-                spans = _find_in_order(needles, body.text)
+                spans = _find_in_order(needles, body.text, last)
                 if spans:
                     out.append(Found(body.record_id, body.ref, method, tuple(spans), tuple(segs)))
             return out
@@ -327,7 +350,7 @@ class Index:
             ):
                 continue  # same script on both sides: not a transliteration
             f = fold(body.text, level)  # type: ignore[arg-type]
-            spans = _find_in_order(needles, f.text)
+            spans = _find_in_order(needles, f.text, last)
             if spans:
                 mapped = tuple(f.span(i, j) for i, j in spans)
                 out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))

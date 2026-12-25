@@ -30,9 +30,25 @@ message, and **Open in context** for the conversation around a match.
 **The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
 used by the Exhibits page, the exhibit's page, the report and the request letter. A line or
 paragraph that is only a name in the case, a time, or one word printed beside them is not counted
-as a quoted message, unless it is the whole text of a message found. Each is still listed, as "not
+as a quoted message, unless it is the whole text of a message found. A short real
+message can read like that ("Meet 7:30?"), so the draft request tells counsel how many parts are not
+counted. Each is still listed, as "not
 counted". A name the case does not hold, alone on its line, still counts as a quoted message not
 found.
+
+Text beside a match that is more than a time and a known name in front of it (a time after the
+words, or a name or words the case does not hold) may be part of what the exhibit quotes: "meet me
+at 8:03 PM" matches a message "meet me at". The match counts as found, and the count and the match
+both say that the match does not cover that text and that Mabillon cannot tell which it is. An
+exhibit whose search is out of date shows no count until it is searched again.
+
+A line not found word for word, whose words are in a message with other punctuation (or that has
+one stray quotation mark), is not counted as found. Its emoji, currency signs, percent signs and
+numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says so and names the
+message, and the request letter does not list the line as not located. A bracketed note in the
+letter counts such lines for counsel, and names each exhibit that prints words or a time beside a
+quote that were not compared, so counsel can ask for those too. `reworded` in
+`core/selection/audit.py` decides this for both, with the lookup the Selection audit uses.
 
 Every match shows how it was found, what the tolerant step set aside, the exhibit text that was
 not compared (a printed time or sender), the words the exhibit left out, and whether the message
@@ -47,8 +63,9 @@ is too common to place on its own.
   direction and the tier. The match itself is tier derived.
 - Related threads between the same participants, on any phone: identifiers compared as the
   sources show them (phone numbers by their digits), plus identity links an expert confirmed. A
-  thread on another phone needs two shared identifiers (the page says so when it lists none), so the other phone's owner alone does not
-  make every thread there related. Their messages from the same period are shown.
+  thread on another phone needs two shared identifiers (the page says so when it lists none), so
+  the other phone's owner alone does not make every thread there related, and an account and the
+  person confirmed behind it count as one. Their messages from the same period are shown.
 
 ## Not found
 
