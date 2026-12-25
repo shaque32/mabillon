@@ -14,9 +14,10 @@ Three kinds of pick:
   keeps.
 - tag: messages a report marks with an examiner tag (messages.bookmarked = 1).
 
-Placing a quote fails closed. Its words are looked for with every method of the matcher, not
-only the first that finds something, and also as the same words with any punctuation between
-them (Lookup.loose). It is placed only when every message they are found in is one message: a
+Placing a quote fails closed. Its words are looked for with every method of the matcher, not only
+the first that finds something, and also as the same words with any punctuation between them
+(Lookup.loose), or with other symbols or numbers ("$500" and "€500", Lookup.near), which is never
+called other punctuation. It is placed only when every message they are found in is one message: a
 single message, or copies of it on different sources (the same text, within COPY_WINDOW of each
 other), at most MAX_PLACES of them. Otherwise Mabillon does not decide which message the document
 means and says how often the words were found. Every message the words were found in is kept
@@ -27,10 +28,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import combinations
+from typing import NamedTuple
 from weakref import WeakKeyDictionary
 
 from core.contracts import MatchMethod
@@ -46,6 +49,16 @@ MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
 SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most this many words
 MAX_PLACES = 4  # one message seen on more sources than this is not plausible; too common
 COPY_WINDOW = timedelta(minutes=2)  # copies of one message on two phones, sent and received
+
+# A text's words, numbers and symbols, for telling other punctuation from another meaning. A number
+# is read whole, with its sign, its currency or percent sign and the marks inside it: "-$2.50".
+_CUR = "[" + "".join(c for c in map(chr, range(0x3000)) if unicodedata.category(c) == "Sc") + "]"
+_NUMBER = (
+    rf"(?:(?<![\w-])[-+])?(?:{_CUR}[-+]?)?(?:(?<![\w.])[.,])?\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*"
+    rf"(?:\s?(?:{_CUR}|[%\u2030])(?!\d))?"
+)
+_FACE = r"(?<!\w)[:;=][-']?[()]"  # ":)" and ":("
+_PART_RE = re.compile(rf"{_NUMBER}|[^\W_]+(?:[.,:/]\d[^\W_]*)*|{_FACE}|[^\w\s]")
 
 QUOTE_RE = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 
@@ -70,6 +83,7 @@ class Lookup:
     places: tuple[Place, ...] = ()  # one message, or its copies on other sources
     found: int = 0  # messages the matcher found the words in, in the whole case
     loose: int = 0  # more messages holding the same words with different punctuation
+    near: int = 0  # more messages holding the same words, but other symbols or numbers
     before: str = ""  # text in front of those words that some of these messages do not hold
     skipped: str | None = None  # why the words were not looked up
     beside: bool = False  # what an exhibit prints beside a message, not counted as quoted
@@ -145,6 +159,14 @@ def _marks(folded: str) -> str:
     )
 
 
+class _Net(NamedTuple):
+    """Where the words from one place in a quote are held."""
+
+    start: int
+    same: frozenset[str]  # with the same symbols and numbers, so only the punctuation differs
+    every: frozenset[str]
+
+
 @dataclass
 class _Words:
     """Every message of an index by its words (tolerant fold, letter case and marks aside)."""
@@ -154,9 +176,7 @@ class _Words:
     marks: dict[str, list[str]]  # messages with no letter or digit, by their marks
     # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
     # page that shows the same quotes again does not read every message for them again
-    looked: dict[tuple[str, bool], tuple[Outcome, tuple[tuple[int, frozenset[str]], ...]]] = field(
-        default_factory=dict
-    )
+    looked: dict[tuple[str, bool], tuple[Outcome, tuple[_Net, ...]]] = field(default_factory=dict)
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -194,30 +214,51 @@ def whole_messages(words: str, index: Index) -> tuple[str, ...]:
     return tuple(sorted(w.short.get(key, ())))
 
 
-def same_words(text: str, index: Index) -> tuple[str, ...]:
+def _parts(folded: str) -> str:
+    """A folded text's words, numbers and symbols (emoji, currency, "+", "%", "&", ":)") in
+    order, ' p1 p2 p3 '. Every other mark is punctuation and is left out."""
+    out = []
+    for m in _PART_RE.finditer(folded):
+        part = "".join(m.group().split()).replace("\u2044", "/")
+        mark = len(part) == 1 and not part.isalnum()
+        if mark and part not in "%\u2030&" and unicodedata.category(part) not in ("So", "Sm", "Sc"):
+            continue
+        out.append(part)
+    return " " + " ".join(out) + " "
+
+
+def _in_order(pieces: list[str], seq: str) -> bool:
+    pos = 0
+    for piece in pieces:
+        i = seq.find(piece, pos)
+        if i < 0:
+            return False
+        pos = i + len(piece) - 1  # its closing space opens the next piece
+    return True
+
+
+def _net(text: str, start: int, end: int, index: Index) -> _Net:
     """Messages holding the text's words in a run, letter case and every mark between the words
-    aside, so the same words with different punctuation count. The pieces around an ellipsis
-    must come in order in one message, as in the matcher."""
-    pieces = []
-    for a, b in segments(text, 0, len(text)):
-        words = WORD_RE.findall(fold(text[a:b]).text)
+    aside; and those of them that hold its symbols and numbers too, so that only the punctuation
+    differs. The pieces around an ellipsis must come in order in one message, as in the matcher."""
+    pieces, parts = [], []
+    for a, b in segments(text[start:end], 0, end - start):
+        folded = fold(text[start:end][a:b]).text
+        words = WORD_RE.findall(folded)
         if words:
             pieces.append(" " + " ".join(words) + " ")
+        if (part := _parts(folded)).strip():
+            parts.append(part)
     if not pieces:
-        return ()
-    out = []
-    for b, seq in zip(index.bodies, _words_of(index).seq, strict=True):
-        if pieces[0] not in seq:
-            continue
-        pos = 0
-        for piece in pieces:
-            i = seq.find(piece, pos)
-            if i < 0:
-                break
-            pos = i + len(piece) - 1  # its closing space opens the next piece
-        else:
-            out.append(b.record_id)
-    return tuple(sorted(out))
+        return _Net(start, frozenset(), frozenset())
+    same, every = [], []
+    bodies = zip(index.bodies, _words_of(index).seq, index.folded("tolerant"), strict=True)
+    for body, seq, folded in bodies:
+        if pieces[0] in seq and _in_order(pieces, seq):
+            every.append(body.record_id)
+            if _in_order(parts, _parts(folded)):
+                same.append(body.record_id)
+    return _Net(start, frozenset(same), frozenset(every))
 
 
 def facts(conn: sqlite3.Connection, record_ids: list[str]) -> dict[str, Facts]:
@@ -265,7 +306,8 @@ def look_up(
     conn: sqlite3.Connection, words: str, seq: int, index: Index, whole: bool = False
 ) -> Lookup:
     """One quote looked up in every message, with every method and as the same words with other
-    punctuation. With whole (a document's quote), only the whole quote is looked for that way,
+    punctuation, or other symbols or numbers. With whole (a document's quote), only the whole
+    quote is looked for that way,
     and a match on only the words after a colon or dash (the matcher reads what comes before as
     a printed label) is not placed. Without it (an exhibit's quoted message), the words after
     each printed label are looked for too."""
@@ -278,21 +320,31 @@ def look_up(
             nets = [*nets, outcome.core]  # found without the time the exhibit prints after it
         looked[words, whole] = (
             outcome,
-            tuple((a, frozenset(same_words(words[a:b], index))) for a, b in nets),
+            tuple(_net(words, a, b, index) for a, b in nets),
         )
     outcome, nets_found = looked[words, whole]
-    same = frozenset().union(*(ids for _start, ids in nets_found))
     matched = {f.record_id for f in outcome.found}
-    loose = same - matched
-    hits = tuple(sorted(matched | loose))
-    rest = loose - nets_found[0][1] if nets_found else loose  # held only from after a label
-    before = next((words[:a].strip() for a, ids in nets_found if ids & rest), "")
+    loose = frozenset().union(*(n.same for n in nets_found)) - matched
+    near = frozenset().union(*(n.every for n in nets_found)) - matched - loose
+    hits = tuple(sorted(matched | loose | near))
+    rest = loose - nets_found[0].same if nets_found else loose  # held only from after a label
+    before = next((words[: n.start].strip() for n in nets_found if n.same & rest), "")
     text = " ".join(words.split())
     part = (
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])
     )
-    places = () if part or loose else place(conn, outcome.found)
-    return Lookup(text, seq, places, len(matched), len(loose), part=part, hits=hits, before=before)
+    places = () if part or loose or near else place(conn, outcome.found)
+    return Lookup(
+        text,
+        seq,
+        places,
+        len(matched),
+        len(loose),
+        len(near),
+        part=part,
+        hits=hits,
+        before=before,
+    )
 
 
 # ---------------------------------------------------------------- the three kinds of pick

@@ -487,7 +487,8 @@ class _Names:
     and the other names the expert gave them."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
-        self.by_word: dict[str, list[frozenset[str]]] = {}
+        # a word -> each name holding it: its words, and those of them written with a capital
+        self.by_word: dict[str, list[tuple[frozenset[str], frozenset[str]]]] = {}
         for sql in (
             "SELECT identifier FROM accounts UNION SELECT display_name FROM accounts",
             "SELECT identifier FROM contacts UNION SELECT name FROM contacts",
@@ -500,12 +501,16 @@ class _Names:
         for name in names:
             words = _words(name)
             for w in words:
-                self.by_word.setdefault(w, []).append(words)
+                self.by_word.setdefault(w, []).append((words, _capitals(name)))
 
-    def holds(self, text: str) -> bool:
-        """The text is a name, or words of one ("Petrov" for "Daniel Petrov")."""
+    def holds(self, text: str, sure: bool = False) -> bool:
+        """The text is a name, or words of one ("Petrov" for "Daniel Petrov"). With sure, words of
+        one count only where both write them with a capital: "gym" of "Jake gym" may be a word."""
         words = _words(text)
-        return bool(words) and any(words <= n for n in self.by_word.get(min(words), ()))
+        return bool(words) and any(
+            words == n or (words <= n and (not sure or words <= caps & _capitals(text)))
+            for n, caps in self.by_word.get(min(words), ())
+        )
 
 
 def _words(text: str) -> frozenset[str]:
@@ -515,6 +520,11 @@ def _words(text: str) -> frozenset[str]:
     if digits.isdigit():
         return frozenset({digits[-10:]})
     return frozenset(WORD_RE.findall(fold(text).text))
+
+
+def _capitals(text: str) -> frozenset[str]:
+    """Its words that start with a capital, or are in a script that has none, folded."""
+    return frozenset(w for x in WORD_RE.findall(text) if not x[0].islower() for w in _words(x))
 
 
 def _beside_a_message(text: str, names: _Names) -> bool:
@@ -542,7 +552,7 @@ def _more_beside(text: str, m: ExhibitMatch, names: _Names) -> bool:
 
 def _known_label(before: str, names: _Names) -> bool:
     rest = without_times(before, days=True)
-    return not WORD_RE.search(rest) or names.holds(rest)
+    return not WORD_RE.search(rest) or names.holds(rest, sure=True)
 
 
 def known_label(conn: sqlite3.Connection, before: str) -> bool:

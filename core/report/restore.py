@@ -334,12 +334,16 @@ def exhibit_section(
             out.append(reworded_text(conn, lk) if lk else not_found_text(conn, x))
             continue
         if len(matches) > 1:
-            out.append(
-                f"<p>Found in {len(matches)} messages. Each is shown; check which one the "
-                "exhibit means.</p>"
-            )
-            if len(matches) >= MAX_MATCHES:
-                out.append(f"<p class='muted'>{e(x.searched)}</p>")
+            if len(matches) >= MAX_MATCHES:  # x.searched says when more were found
+                out.append(
+                    f"<p>{len(matches)} messages holding it are shown; check which one the exhibit "
+                    f"means.</p><p class='muted'>{e(x.searched)}</p>"
+                )
+            else:
+                out.append(
+                    f"<p>Found in {len(matches)} messages. Each is shown; check which one the "
+                    "exhibit means.</p>"
+                )
         for m in matches:
             body = body_of(conn, m.record_id)
             src = conn.execute(

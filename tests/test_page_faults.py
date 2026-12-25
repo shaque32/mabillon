@@ -27,6 +27,7 @@ from core.report.restore import NO_RELATED
 from core.restore.fold import fold
 from core.restore.match import WORD_RE, Index, find, find_every, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
+from core.restore.view import related_threads
 from core.review import audit_log
 from core.selection.audit import label_unsure, lookup_note, reworded
 from core.selection.picks import exhibit_lookups, look_up
@@ -386,6 +387,115 @@ def test_words_not_compared_are_never_silent_in_the_letter(conn, words, before, 
     assert ("(Exhibit 4: 1), but the exhibit prints words or a time" in letter) is warned
 
 
+def _say(conn: sqlite3.Connection, *bodies: str) -> None:
+    ids = [
+        r[0] for r in conn.execute("SELECT id FROM messages ORDER BY id LIMIT ?", (len(bodies),))
+    ]
+    with conn:
+        conn.executemany("UPDATE messages SET body = ? WHERE id = ?", zip(bodies, ids, strict=True))
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("bring $500 to the lot", "bring €500 to the lot"),
+        ("bring $500, to the lot", "bring 500 to the lot"),
+        ("sure thing, boss 👎", "sure thing boss 👍"),
+        ("sure thing, boss 🔫🔪", "sure thing boss"),
+        ("got 2.5 kilos for him", "got 2, 5 kilos for him"),
+        ("move it by -5, then stop", "move it by 5 then stop"),
+        ("ok see you there :)", "ok see you there :("),
+        ("take 50%, not more", "take 50 not more"),
+        ("half, so 1/2 kilo", "half so 1 2 kilo"),
+    ],
+)
+def test_another_symbol_or_number_is_never_called_other_punctuation(conn, quoted, held) -> None:
+    _say(conn, held)
+    ex = _add(conn, quoted)
+    (lk,) = exhibit_lookups(conn, ex.id, Index.from_db(conn))
+    assert (lk.found, lk.loose, lk.near) == (0, 0, 1) and not lk.places and lk.hits
+    assert not reworded(conn, ex.id)
+    assert "Exhibit 4: 1 of 1 quoted message not located" in request_letter(conn)
+    assert lookup_note(lk) == (
+        "Not found as printed. The same words with other symbols or numbers are in 1 message, so "
+        "it is not placed and it is marked as may be quoted."
+    )
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("bring $500, to the lot", "Bring $500 to the lot"),
+        ("sure thing, boss 👍🏽", "sure thing boss 👍"),
+        ("call 555-1234, now", "call 555 1234 now"),
+        ("be there 5 - 6 pm, ok", "be there 5–6 pm ok"),
+        ("got 2.5 kilos, for him", "got 2.5 kilos for him"),
+        ("half, so ½ kilo", "half so 1/2 kilo"),
+        ("he paid 500 €, all of it", "he paid 500€ all of it"),
+    ],
+)
+def test_the_same_symbols_and_numbers_leave_only_punctuation(conn, quoted, held) -> None:
+    _say(conn, held)
+    ex = _add(conn, quoted)
+    (lk,) = exhibit_lookups(conn, ex.id, Index.from_db(conn))
+    assert (lk.found, lk.loose, lk.near) == (0, 1, 0)
+    assert len(reworded(conn, ex.id)) == 1
+
+
+def test_both_kinds_are_counted_apart(conn) -> None:
+    _say(conn, "bring $500 to the lot", "bring €500 to the lot", "bring $500, to the lot")
+    index = Index.from_db(conn)
+    notes = [
+        lookup_note(look_up(conn, words, 1, index))
+        for words in ("bring $500; to the lot", "bring $500 to the lot")
+    ]
+    assert notes == [
+        "Not found as printed. The same words with different punctuation are in 2 messages, and "
+        "with other symbols or numbers in 1 more message, so it is not placed and they are marked "
+        "as may be quoted.",
+        "Found in 1 message, and the same words with different punctuation in 1 more message and "
+        "with other symbols or numbers in 1 more message. Code does not decide which one is "
+        "meant. Not placed.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("contact", "before", "warned"),
+    [
+        ("Jake gym", "gym: ", True),
+        ("Jake gym", "Gym: ", True),
+        ("Jake Gym", "gym: ", True),
+        ("Jake gym", "Jake: ", False),
+        ("Jake gym", "jake gym: ", False),
+        ("mom", "mom: ", False),
+        ("Иван Петров", "Петров: ", False),
+    ],
+)
+def test_a_common_word_of_a_contacts_name_is_not_taken_for_a_sender(
+    conn, contact, before, warned
+) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE contacts SET name = ? WHERE id = (SELECT min(id) FROM contacts)", (contact,)
+        )
+    ex = _add(conn, before + "need 2 more by friday")
+    assert bool(tally(conn, ex.id).unsure) is warned
+
+
+def test_more_messages_than_are_shown_are_never_called_all_of_them(conn) -> None:
+    ids = [r[0] for r in conn.execute("SELECT id FROM messages ORDER BY id LIMIT 30")]
+    with conn:
+        conn.executemany(
+            "UPDATE messages SET body = 'see you at the usual lot' WHERE id = ?",
+            [(i,) for i in ids],
+        )
+    _add(conn, "see you at the usual lot")
+    page = render_report(conn)
+    assert "Each is shown" not in page
+    assert "25 messages holding it are shown; check which one the exhibit means." in page
+    assert "Found in 30 messages; the first 25 are shown" in page
+
+
 def test_a_time_not_compared_is_said_beside_a_name_mabillon_never_prints(conn) -> None:
     _add(conn, "need 2 more by friday 8:03 PM", label="Deleted messages")
     check_report_text(render_report(conn))
@@ -531,9 +641,12 @@ def test_no_related_thread_says_what_that_leaves_out(conn, db) -> None:
     assert "A thread elsewhere that shares only one is not listed." in NO_RELATED
 
 
-def test_a_shared_person_is_named_and_never_by_an_id(conn, db) -> None:
+def _link(conn: sqlite3.Connection, *identifiers: str) -> None:
+    """An expert confirms these accounts, on both phones, as Dana Reyes."""
+    marks = ",".join("?" * len(identifiers))
     accounts = conn.execute(
-        "SELECT id FROM accounts WHERE identifier = '5551234' ORDER BY id"
+        f"SELECT id FROM accounts WHERE identifier IN ({marks}) ORDER BY id",  # noqa: S608
+        identifiers,
     ).fetchall()
     with conn:
         conn.execute("INSERT INTO persons VALUES ('person:subject-2', 'Dana Reyes', ?)", (EXPERT,))
@@ -545,6 +658,36 @@ def test_a_shared_person_is_named_and_never_by_an_id(conn, db) -> None:
                 " 'test', ?)",
                 (f"link:{account}", account, EXPERT),
             )
+
+
+THREAD = "thr:item1:Telegram:7"  # the phone's owner (7001001) and 5551234
+
+
+def _related(conn: sqlite3.Connection) -> dict[str, tuple[str, ...]]:
+    return {r.thread.id: r.shared for r in related_threads(conn, THREAD, None, None)}
+
+
+def test_a_confirmed_owner_does_not_relate_every_thread_on_the_phone(conn) -> None:
+    assert _related(conn) == {}
+    own = [
+        r[0] for r in conn.execute("SELECT identifier FROM accounts WHERE device_id='dev:item1'")
+    ]
+    _link(conn, *own)
+    assert _related(conn) == {}
+
+
+def test_one_account_and_the_person_behind_it_are_one_identifier(conn) -> None:
+    _link(conn, "5551234")
+    assert _related(conn) == {}  # the thread on the other phone shares only that account
+
+
+def test_a_person_named_by_two_accounts_relates_two_threads(conn) -> None:
+    _link(conn, "7001001", "7001002")
+    assert _related(conn) == {"thr:item2:Telegram:7": ("person:Dana Reyes", "tel:5551234")}
+
+
+def test_a_shared_person_is_named_and_never_by_an_id(conn, db) -> None:
+    _link(conn, "7001001", "7001002")
     ex = _add(conn, "need 2 more by friday")
     (m,) = load_matches(conn, load_excerpts(conn, ex.id)[0].id)
     for page in (render_report(conn), _get(_app(db), "/exhibit/match", id=m.id).text):

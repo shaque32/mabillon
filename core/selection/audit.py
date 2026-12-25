@@ -1047,26 +1047,33 @@ def lookup_note(lk: Lookup) -> str:
             f"Not looked up: {lk.skipped}. {_n(n, 'message')} {'is' if n == 1 else 'are'} just "
             f"these {what}, so {'it is' if n == 1 else 'they are'} marked as may be quoted."
         )
-    loose = (
-        f" The same words with different punctuation are in {_n(lk.loose, 'more message')}."
-        if lk.loose
-        else ""
+    kinds = [
+        (how, n)
+        for how, n in (
+            ("different punctuation", lk.loose),
+            ("other symbols or numbers", lk.near),
+        )
+        if n
+    ]
+    loose = "".join(
+        f" The same words with {how} are in {_n(n, 'more message')}." for how, n in kinds
     )
     if lk.part:
         return (
             "The whole quote was not found. Only the words after a colon or dash were found, in "
             f"{_n(lk.found, 'message')}, so it is not placed." + loose
         )
-    if not lk.found and not lk.loose:
+    if not lk.found and not kinds:
         return (
             "Not found in the messages searched. This does not show that the message was never "
             "sent or received."
         )
     if not lk.found:
-        n = lk.loose
+        (how, n), *more = kinds
+        and_more = "".join(f", and with {x} in {_n(k, 'more message')}" for x, k in more)
         return (
-            "Not found as printed. The same words with different punctuation are in "
-            f"{_n(n, 'message')}, so it is not placed and {'it is' if n == 1 else 'they are'} "
+            f"Not found as printed. The same words with {how} are in {_n(n, 'message')}{and_more}, "
+            f"so it is not placed and {'it is' if lk.loose + lk.near == 1 else 'they are'} "
             "marked as may be quoted."
         )
     if lk.found > MAX_PLACES:
@@ -1075,11 +1082,11 @@ def lookup_note(lk: Lookup) -> str:
             + loose
         )
     if not lk.places:
-        if lk.loose:
+        if kinds:
+            others = " and with ".join(f"{how} in {_n(n, 'more message')}" for how, n in kinds)
             return (
-                f"Found in {_n(lk.found, 'message')}, and the same words with different "
-                f"punctuation in {_n(lk.loose, 'more message')}. Code does not decide which one "
-                "is meant. Not placed."
+                f"Found in {_n(lk.found, 'message')}, and the same words with {others}. Code does "
+                "not decide which one is meant. Not placed."
             )
         return (
             f"Found in {lk.found} messages. Code cannot confirm they are one message seen on "

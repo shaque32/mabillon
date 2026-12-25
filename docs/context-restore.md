@@ -43,7 +43,8 @@ both say that the match does not cover that text and that Mabillon cannot tell w
 exhibit whose search is out of date shows no count until it is searched again.
 
 A line not found word for word, whose words are in a message with other punctuation (or that has
-one stray quotation mark), is not counted as found. The exhibit's section says so and names the
+one stray quotation mark), is not counted as found. Its emoji, currency signs, percent signs and
+numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says so and names the
 message, and the request letter does not list the line as not located. A bracketed note in the
 letter counts such lines for counsel, and names each exhibit that prints words or a time beside a
 quote that were not compared, so counsel can ask for those too. `reworded` in
@@ -62,8 +63,9 @@ is too common to place on its own.
   direction and the tier. The match itself is tier derived.
 - Related threads between the same participants, on any phone: identifiers compared as the
   sources show them (phone numbers by their digits), plus identity links an expert confirmed. A
-  thread on another phone needs two shared identifiers (the page says so when it lists none), so the other phone's owner alone does not
-  make every thread there related. Their messages from the same period are shown.
+  thread on another phone needs two shared identifiers (the page says so when it lists none), so
+  the other phone's owner alone does not make every thread there related, and an account and the
+  person confirmed behind it count as one. Their messages from the same period are shown.
 
 ## Not found
 
