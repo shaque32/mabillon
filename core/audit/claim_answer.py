@@ -622,7 +622,7 @@ class AnswerCheck:
                     if not why and p.finding == "differs":
                         why = self._as_claimed(claim, p, beside, reach)
                         why = why or claim_named.copy_fits(self, claim, p, beside, reach)
-            if not why and p.finding == "shown":
+            if not why and p.finding in ("shown", "confirm"):
                 cut = claim_quotes.cut_short(claim, p.words, self._rows(p))
                 cut = cut or claim_confirm.saved_as(self, p)
                 why = [cut] if cut else []
@@ -773,7 +773,7 @@ class AnswerCheck:
     def _how_it_went(self, claim: str, p: Part, beside: Iterable[str]) -> str:
         """What core/audit/claim_calls.py says of a part that rests on call records alone."""
         rows = [self.search.row(c.id) for c in p.records]
-        if p.finding not in ("shown", "differs") or not rows or any(not r or r.group for r in rows):
+        if p.finding == "open" or not rows or any(not r or r.group for r in rows):
             return ""
         said, near = _flat(p.words), self._near(claim, p, rows)
         if p.finding == "differs":

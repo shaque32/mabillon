@@ -225,6 +225,19 @@ def test_a_part_to_confirm_gets_every_check_but_the_one_it_asks() -> None:
         assert (why == "") is passes, why
 
 
+def test_how_a_call_went_is_checked_in_a_part_to_confirm() -> None:
+    p = Pair()
+    m = p.message("03-04 09:00", "its otto, new phone", far=OTTO)
+    c = p.call("03-04 10:00", 0, way="missed", far=OTTO)
+    asks = _lind(f"Phone {OTTO}", f'in {m} it writes "its otto, new phone"')
+    for claim, passes in (
+        ("QUILL missed a call from LIND on March 4, 2026.", True),
+        ("QUILL answered a call from LIND on March 4, 2026.", False),
+    ):
+        why = p.asked(claim, part(claim, "confirm", c, confirm=asks))
+        assert (why == "") is passes, why
+
+
 def test_a_first_name_that_the_document_gives_points_to_a_person() -> None:
     p = Pair()
     m = (p.message("03-04 10:00", "its remy, new phone", far=IDA), "its remy")
