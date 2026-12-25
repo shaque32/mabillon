@@ -209,6 +209,7 @@ def case03(tmp_path_factory):
 
 
 @pytest.mark.parametrize("claim_id", sorted(HELD_CALLS) + sorted(HELD_TEXTS))
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_weekday_zone_or_app_word_no_row_reads_keeps_the_event(case03, claim_id):
     answer = TEXTED if claim_id in HELD_TEXTS else BOTH
     made, _, decision = _audit(case03, claim_id, answer)
@@ -406,6 +407,7 @@ def test_a_weekday_built_from_parts_is_let_go_only_where_judged_right(case03, wd
 
 
 @pytest.mark.parametrize("claim_id", sorted(BLANKED_WORDS))
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_weekday_the_time_check_never_compares_keeps_the_event(case03, claim_id):
     # a weekday is let go only where `weekday_mismatch`, on the claim as written, compared it
     # with its date (Claude duet on 5557d06, Arsh's whole-class rewrite on #332)

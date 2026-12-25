@@ -590,7 +590,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # case; 1.4.0: a received message is to the phone's owner (#307); 1.5.0: a stated call
     # length no call in the window has fails (policy P1); 1.6.0: a copy or call on another
     # spelling of a party's number keeps it from failing (#323).
-    assert CHECKS["time"].version == "1.6.5"
+    assert CHECKS["time"].version == "1.6.6"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
     # a call naming only the other side through the phone's owner (1.4.0), holds rows with no
@@ -1451,6 +1451,12 @@ def test_a_call_length_no_call_in_the_window_has_fails_the_time_check() -> None:
     assert r.outcome is CheckOutcome.FAIL, r.detail
     assert r.record_ids == ("call:p1:0",)
     assert "0 s" in r.detail and "A call the log does not hold is not seen" in r.detail
+    # "Called for less than a minute", "for no more than two minutes": it may be that call.
+    for most in (59, 120):
+        r = check(conn, "record_time", duration_s=(1, most), **common)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE, r.detail
+    r = check(conn, "record_time", duration_s=(60, 120), **common)
+    assert r.outcome is CheckOutcome.FAIL, r.detail
     # A length the call has passes as before.
     r = check(conn, "record_time", duration_s=(0, 30), **common)
     assert r.outcome is CheckOutcome.PASS, r.detail

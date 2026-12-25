@@ -341,6 +341,7 @@ def test_a_side_s_own_call_says_who_placed_it(case03):
 
 
 @pytest.mark.parametrize("claim_id", sorted(GROK_1) + sorted(PROBE))
+@pytest.mark.usefixtures("any_date_or_length")
 def test_who_placed_the_call_said_anywhere_in_the_claim_holds_it(case03, claim_id):
     # Grok review on 3f4f197: each of these names who placed the call; the time row passes on
     # DIAZ's incoming call, so the claim must keep its event and stay unproven
@@ -365,6 +366,7 @@ def test_a_call_between_both_sides_still_passes_on_its_time_row(case03):
 
 
 @pytest.mark.parametrize("claim_id", sorted(FREE))
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_direction_free_form_stands_beside_its_time_row(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH)
     assert not [a for a in made if a.template_id == "event"], [a.text for a in made]
@@ -736,6 +738,7 @@ def test_a_sides_own_call_built_from_parts_is_held(
 
 @pytest.mark.parametrize("claim_id", sorted(LEAD_QUOTES))
 @pytest.mark.parametrize("answer", [BOTH, BOTH_AND_SENDER], ids=["time", "time_and_sender"])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_quote_after_a_blanked_lead_holds_the_claim(case03, claim_id, answer):
     # SUPPORTED on 5db49b6 and on main 30970e5 for the glued form: `_unquoted` paired the
     # quote once its lead was blanked, and the per-span read looked only at the claim's text
