@@ -311,7 +311,7 @@ def told(messages: Iterable[tuple[str, datetime | None]]) -> Told:
             (out.past if past else out.days).add((d.year, d.month, d.day))
 
         for m in ca._DAY.finditer(text):  # "lands march 12"
-            if d := ca._date(m, day.year):
+            if (d := ca._date(m, day.year)) and ca._real_day(*d):  # no "open 24/7"
                 out.days.add(d)
         for m in _SAID_DAY.finditer(low):
             if m["wd"]:

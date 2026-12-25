@@ -3,8 +3,11 @@ in every process. Every name is made up."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
+from core.audit import claim_days
 from core.audit import claim_search as cs
 from core.audit.claim_answer import AnswerCheck, ClaimAnswer
 from tests.test_claim_search_grounds import HI, _phone, _shown
@@ -63,3 +66,10 @@ def test_a_check_that_breaks_refuses_the_answer(monkeypatch: pytest.MonkeyPatch)
     long = answer.model_copy(deep=True)
     long.parts[0].why = "x" * (cs.MAX_CHECKED + 1)
     assert "characters" in cs._refusals(check, words, long, ())[0]
+
+
+def test_figures_that_are_no_day_name_no_day() -> None:
+    sent = datetime(2026, 3, 4, 12, tzinfo=UTC)
+    for text in ("the shop is open 24/7", "code 0/0/00", "since february 30"):
+        assert claim_days.told([(text, sent)]).days == set()
+    assert claim_days.told([("it lands march 12", sent)]).days == {(2026, 3, 12)}
