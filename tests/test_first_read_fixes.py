@@ -12,6 +12,7 @@ import pytest
 from core.casework import cases
 from core.db import connect
 from core.review.status import claim_states
+from core.selection.audit import selection_audit
 from eval import demo
 from ui import pages
 from ui.app import App, Request
@@ -158,11 +159,23 @@ def test_the_folded_stand_in_banner_is_built_from_the_run(app):
     assert note.startswith("<div class='banner'><details>") and "not made by a person" in note
 
 
-def test_selection_says_where_each_quote_not_placed_is_listed(app):
-    body = _get(app, "/selection")
-    assert "Each quote not placed is listed with its paragraph below." in body
-    # demo: four paragraphs place no quote, and one more quote not placed sits with ¶15
-    assert "1 more quote not placed is listed above" in body
+def test_selection_lists_each_quote_tied_to_no_message_with_the_reason(app):
+    conn = connect(app.case_db)  # type: ignore[attr-defined]
+    rest = [
+        (unit.label.removeprefix("¶"), lookup)
+        for unit in selection_audit(conn).of("document")
+        for lookup in unit.lookups
+        if not lookup.places
+    ]
+    conn.close()
+    assert len(rest) == 5  # demo: four paragraphs place no quote, and one more is in ¶15
+    fold = _get(app, "/selection").split(
+        "<details id='sel-skipped'><summary>5 quotes not looked up</summary>", 1
+    )[1]
+    rows = fold.split("</table>", 1)[0].split("<tbody>", 1)[1].split("<tr>")[1:]
+    for (number, lookup), row in zip(rest, rows, strict=True):
+        assert f">Paragraph {number}<" in row and f">{lookup.text}<" in row
+        assert "A name in the case." in row
 
 
 def test_the_gaps_strip_gives_each_app_the_cards_pace(app):

@@ -60,10 +60,14 @@ def test_read_more_is_a_native_fold_with_the_whole_text_inside():
 def test_a_fold_says_what_it_holds_to_a_screen_reader(app):
     out = pages.read_more("One line.", "<p>x</p>", "about the backup")
     assert "<summary>Read more<span class='vh'>: about the backup</span></summary>" in out
-    for path in ("/selection", "/log"):  # no two folds of a page read the same
+    for path in ("/log",):  # no two folds of a page read the same
         heads = [head for head, _ in FOLD.findall(get(app, path))]
         assert heads and all("<span class='vh'>" in h for h in heads), path
         assert len(set(heads)) == len(heads), path
+    # Quoted messages folds no explanation: its folds are lists, each named for what it holds
+    page = get(app, "/selection").split("<div class='pl pg-selection'>", 1)[1]
+    heads = re.findall(r"<summary>(.*?)</summary>", page)
+    assert heads == ["5 quotes not looked up", "For the record"]
 
 
 def test_set_up_shows_the_whole_cloud_explanation_word_for_word_in_view(app):

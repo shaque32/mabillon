@@ -213,7 +213,7 @@ def test_no_page_scrolls_sideways_because_of_the_settings_or_the_day_strip():
 
 def test_plain_word_tags_keep_their_meaning_without_their_boxes():
     """Tags lost their boxes, so what the box did must still be done (review of #373)."""
-    from ui.css import claim, selection, timeline
+    from ui.css import claim, timeline
 
     # a Timeline row that Matches keeps the support green on its word and drawing: the page's
     # ink rule for a status stops short of it, so the theme's green rule is the one that shows
@@ -222,11 +222,7 @@ def test_plain_word_tags_keep_their_meaning_without_their_boxes():
     assert _rule(timeline.CSS, ".tl .st .chip:not(.ok)") == " color: var(--ink); "
     # tags in a row stand a full step apart, so a stance, a tier and a review state read as
     # three tags and not as one phrase
-    for css, selector in (
-        (claim.CSS, ".ev-tags"),
-        (selection.CSS, ".bub .t"),
-    ):
-        assert "gap: var(--s1) var(--s4);" in _rule(css, selector), selector
+    assert "gap: var(--s1) var(--s4);" in _rule(claim.CSS, ".ev-tags")
     # the claim's verdict block has no box, so on a phone it is not inset from the claim's words
     assert "padding" not in _rule(claim.CSS, ".pg-claim .vcard")
     phone = claim.CSS.split("@media (max-width: 600px)", 1)[1]

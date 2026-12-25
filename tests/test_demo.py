@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 from collections import Counter
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -304,9 +305,11 @@ def test_screen_writes_sources_in_words_and_draws_a_shared_record_once(root):
     assert claim.count("<span class='badge b-open'>supports</span>") == 2
     assert claim.count("<span class='badge b-todo'>Not reviewed</span>") == 2
     assert claim.count("<span class='badge b-open'>observed</span>") == 2  # each keeps its tier
-    selection = app.handle(Request("GET", "/selection", {}, dict(HOST))).body.decode()
-    assert "item1 · Chats, row 948" in selection and "Tier: derived" in selection
-    assert "item1 Chats!948</span>" not in selection
+    asked = {"id": "msg:item1:Chats!948"}
+    convo = app.handle(Request("GET", "/selection/context", asked, dict(HOST))).body.decode()
+    assert "<tr><td>948</td><td>Mar 12, 8:03:27 PM EDT</td>" in convo
+    assert '<span class="q">item1.xlsx</span>, <span class="q">Chats</span> sheet, from' in convo
+    assert "(observed)" in convo and "(derived)" in convo and "Chats!948<" not in convo
     overview = app.handle(Request("GET", "/", {}, dict(HOST))).body.decode()
     assert "(dev:item1)" not in overview and "<dd><span class='mono'>item1</span></dd>" in overview
     assert 'Stipulated: <span class="q">Daniel Petrov used Apple iPhone 13 (A2482).' in overview
@@ -324,24 +327,27 @@ def test_plain_locator_reads_a_sheet_row_and_leaves_other_shapes():
     assert plain_locator("item3", "chat[2]/message[5]") == "item3 · chat[2]/message[5]"
 
 
-def test_screen_names_a_sender_once_per_side(root):
-    """On the Selection screen a conversation names a sender again only when the account on
-    that side changes, without the app the header already gives, and the header carries the
-    messages' tier. In the claim page's evidence viewer every message carries its sender, its
-    direction in words and its time, and the record under review is marked. The exported
-    report keeps every line."""
+def test_screen_names_a_sender_without_the_app_and_its_side_in_words(root):
+    """Around a paragraph's quotes each message names its sender without the app, which the
+    conversation's heading gives once, and the messages' tier is said once. In the claim page's
+    evidence viewer every message carries its sender, its direction in words and its time, and
+    the record under review is marked. The exported report keeps every line."""
     case = _case(root)
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     selection = app.handle(Request("GET", "/selection", {}, dict(HOST))).body.decode()
-    assert "Tier: derived; each message observed" in selection
-    assert " · observed</div>" not in selection
-    convo = selection.split("<div class='sel-convo'>", 1)[1].split("</div></div></div>", 1)[0]
-    # the first conversation: two messages from 5551234, then this phone's reply
-    named = re.findall(r"<div class='who2' title='([a-z]+) · observed'>(.*?)</div>", convo)
-    assert named[0] == ("incoming", '<span class="q">5551234</span>')
-    assert named[1] == ("outgoing", '<span class="q">7001001</span> (this phone)')
-    assert "<div class='bub dim cont'>" in convo  # "new handle. same me", same sender
+    # the way to the page of paragraph 6, from its first quote
+    link = r"/selection/context\?id=msg%3Aitem1%3AChats%21948&amp;from=([^']+)'"
+    query = {"id": "msg:item1:Chats!948", "from": unquote(re.search(link, selection)[1])}
+    around = app.handle(Request("GET", "/selection/context", query, dict(HOST))).body.decode()
+    convo = around.split("<section class='pl-card'", 1)[1].split("</section>", 1)[0]
+    here = convo.split('<span class="q">Telegram</span> with <span class="q">@northstar</span>')[1]
+    named = re.findall(r"<td class='f'>(.*?)</td>", here.split("</table>", 1)[0])
+    # this phone, two messages from 5551234 around its reply
+    them = '<span class="q">5551234</span>'
+    assert named == ["This phone", them, "This phone", them]
+    assert "Telegram" not in "".join(re.findall(r"<td class='f'>(.*?)</td>", convo))
+    assert around.count("Read straight from the file (observed).") == 1
     claim = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
     thread = claim.split("<ol class='msgs'>", 1)[1].split("</ol>", 1)[0]
     assert '<b><span class="q">Telegram</span> thread ' in claim  # the header names the app
@@ -491,7 +497,7 @@ def test_paired_demo_shows_what_the_curated_report_left_out_and_keeps_the_verdic
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     page = app.handle(Request("GET", "/selection", {}, dict(HOST))).body.decode()
-    assert "Curated report against a larger source of the same phone" in page
+    assert "item1-full.ufdr</span> is a larger file of the same phone. It holds" in page
     assert "or sunday works too" in page  # planted in the UFDR, left out of the curated report
     claim = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
     assert "within an hour of this claim" in claim
@@ -650,7 +656,7 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     green only through classes this markup sets (tests/test_design_system.py holds the CSS to
     them). A verdict gets v-earned when an expert, counsel or the code checks stand behind it
     and nothing changed after the run; the group's class follows its weakest claim; and the
-    Selection page's pills, which are the report's own fragment, never carry it."""
+    Selection page, which is about the document's quotes, shows no verdict at all."""
     import dataclasses
     from datetime import UTC, datetime
 
@@ -698,8 +704,8 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     assert "<div class='pg-claims sup-confirmed'>" in get("/claims")
     assert "<li class='t-sup sup-confirmed'>" in get("/")
     assert "<span class='verdict v-sup v-earned'>" in get("/claim", id="C01")
-    selection = get("/selection")
-    assert "class='verdict v-sup'" in selection and "v-earned'" not in selection
+    selection = get("/selection").split("<div class='pl pg-selection'>", 1)[1]
+    assert "verdict v-" not in selection and "v-earned" not in selection
     # the Timeline's green hangs on a row's Matches chip (ui/css/timeline.py). The records
     # around a moment no record is tied to carry the same d-ok words, and never sit in such a
     # row; each row's records come before its status chip

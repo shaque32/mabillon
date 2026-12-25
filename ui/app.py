@@ -91,6 +91,7 @@ from ui import (
     activity_page,
     cases_page,
     claim_new_page,
+    context_pages,
     error_pages,
     exhibits_page,
     gaps_page,
@@ -828,6 +829,15 @@ class App:
             return
         self._last_view = (key, now)
 
+    def _linked_from(self, req: Request) -> str:
+        """The page of this screen the examiner followed a link on, as a path and its query; ""
+        when the browser named none, or one that is not of this screen."""
+        try:
+            at = urlsplit(req.headers.get("referer", ""))
+        except ValueError:  # not an address
+            return ""
+        return f"{at.path}?{at.query}" if at.netloc in self.allowed_hosts() else ""
+
     def _opened_here(self, req: Request) -> bool:
         """A page the examiner opened in this screen: a document load from this server, or one
         typed or bookmarked. Browsers send Sec-Fetch headers; one that sends none is taken at
@@ -973,10 +983,15 @@ class App:
             body = restore_pages.match_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such match")
         if p == "/selection":
-            return self._html(selection_pages.selection_page(conn, page, self._timeline()))
+            return self._html(selection_pages.selection_page(conn, page))
         if p == "/selection/context":
-            body = selection_pages.context_page(
-                conn, page, req.query.get("id", ""), req.query.get("from", "")
+            body = context_pages.context_page(
+                conn,
+                page,
+                req.query.get("id", ""),
+                req.query.get("from", ""),
+                self._timeline(),
+                self._linked_from(req),
             )
             return self._html(body) if body else self._not_found(page, "no such message")
         if p == "/request-letter":

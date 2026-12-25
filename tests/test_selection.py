@@ -760,17 +760,21 @@ def _app(db: Path) -> App:
     return App(db, expert="Test Expert", port=8765)
 
 
-def test_screen_selection_tab_and_conversation_page(db) -> None:
+def test_screen_selection_tab_and_conversation_page(db, conn) -> None:
     app = _app(db)
     page = app.handle(Request("GET", "/selection", {}, dict(HOST)))
     assert page.status == 200
     assert "<a href='/selection' class=on aria-current=page>Selection</a>" in page.text
-    assert "Not quoted anywhere in the document" in page.text
+    assert "9 messages sent around the government's quotes are not quoted" in page.text
     assert "/selection/context?id=msg%3Aitem1%3AChats%21948" in page.text
-    assert "<a href='/gaps'>See it on the Gaps tab</a>" in page.text
     ctx = app.handle(Request("GET", "/selection/context", {"id": M(948)}, dict(HOST)))
-    assert ctx.status == 200 and "Quoted in ¶6" in ctx.text
+    assert ctx.status == 200 and "Paragraph 6</a> quotes this message" in ctx.text
     assert "<a href='/selection' class=on aria-current=page>Selection</a>" in ctx.text
+    # the page of a paragraph names a gap the Gaps page lists beside its quotes, and leads there
+    asked = {"id": M(670), "from": "sel-" + _unit(selection_audit(conn), "¶15").id}
+    ctx = app.handle(Request("GET", "/selection/context", asked, dict(HOST)))
+    assert ctx.status == 200 and "<h1>Paragraph 15</h1>" in ctx.text
+    assert "In the pause after these, <a href='/gaps'>Gaps</a> lists no " in ctx.text
     missing = app.handle(Request("GET", "/selection/context", {"id": "msg:nope"}, dict(HOST)))
     assert missing.status == 404
 

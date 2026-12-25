@@ -17,8 +17,7 @@ from core.contracts import ProvenanceTier
 from core.db import connect
 from core.report.fmt import q
 from core.report.html import record_line
-from core.report.restore import context_table
-from core.restore.view import Line, context_view
+from core.restore.view import Line, context_view, related_threads
 from core.review.status import ClaimState, claim_state
 from eval import demo
 from ui import records
@@ -59,6 +58,18 @@ def _text(markup: str) -> str:
 def _folds(body: str, cls: str) -> list[str]:
     """The inside of every <details class=cls> on a page (none of them nests another)."""
     return re.findall(rf"<details class='{cls}'>(.*?)</details>", body, re.S)
+
+
+def _stored(body: str) -> dict[str, list[str]]:
+    """The table of stored values in the last fold of a page that shows a conversation: each
+    row's cells as the reader sees them, by its row in the file."""
+    record = body.split("<summary>For the record</summary>", 1)[1]
+    table = record.split("<div class='pl-recs'>", 1)[1].split("</table>", 1)[0]
+    rows = [
+        [_text(cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        for row in table.split("<tr>")[2:]
+    ]
+    return {row[0]: row for row in rows}
 
 
 def _line(sender: str, direction: str, **kw: object) -> Line:
@@ -376,9 +387,11 @@ def test_a_table_row_says_only_what_the_messages_own_row_gives(app, conn) -> Non
     table = records.table(records.record_rows(conn, [M948, "msg:item1:Chats!949"]),
                           records.Sources(conn))  # fmt: skip
     assert "alex92" not in table and "Dan P" not in table and "account name" not in table
-    for page in (_get(app, "/claim", id="C04"), _get(app, "/selection/context", id=M948)):
-        rows = page.split("<table class='recs'>", 1)[1].split("</table>", 1)[0]
-        assert "alex92" not in rows and "Dan P" not in rows
+    rows = _get(app, "/claim", id="C04").split("<table class='recs'>", 1)[1].split("</table>", 1)[0]
+    assert "alex92" not in rows and "Dan P" not in rows
+    # nor does a conversation, in its rows or in the table of what the file holds for them
+    body = _get(app, "/selection/context", id=M948).split("<div class='pl pg-context'>", 1)[1]
+    assert "alex92" not in body and "Dan P" not in body
     # the one-line record names it as the account's name
     line = records.line(conn, "msg:item1:Chats!949", records.Sources(conn))
     assert 'account name <span class="q">@alex92</span>' in line
@@ -962,39 +975,60 @@ def test_bubble_times_use_the_same_reading_format(app) -> None:
 # ---------------------------------------------------------------- the conversation table
 
 
-def test_the_conversation_is_five_columns_and_the_reports_table_folds_under_it(app, conn) -> None:
+def test_the_conversation_is_plain_rows_and_every_stored_value_is_in_the_last_fold(
+    app, conn
+) -> None:
     body = _get(app, "/selection/context", id=M948)
     view = context_view(conn, M948)
-    table = body.split("<table class='recs'>", 1)[1].split("</table>", 1)[0]
-    head = re.findall(r"<th>(.*?)</th>", table)
-    assert head == ["Date", "Phone's local time", "From", "Message", "Excel row"]
-    assert table.count("<tr") == len(view.lines) + 1
-    assert "<tr class='target'>" in table and "need 2 more by friday" in table
-    note = body.split("<table class='recs'>", 1)[0]
-    assert "Tier: observed, for every message" in note
-    head = note.split("<p class='conv-head'>", 1)[1].split("</p>", 1)[0]
-    assert "(UTC)" not in head  # the span is on the phone's calendar, as the date cells are
-    assert "derived from UTC and the phone's time zone" in html.unescape(note)
-    assert records.EXCEL_ROW_NOTE in html.unescape(note)  # in view, and still in the fold
-    fold = _folds(body, "exported")[0]
-    assert context_table(view.lines) in fold  # the report's own table, every column
-    t = view.thread  # and the thread's first and last message in UTC, as the report's header
-    assert f"{t.first_utc} to {t.last_utc} UTC" in fold
-    assert "not the report's # column" in html.unescape(fold)
+    card = body.split("<section class='pl-card'", 1)[1].split("</section>", 1)[0]
+    # when, by whom, what it says and a note: the messages of the whole conversation, once each
+    heads = "<tr><th>Time</th><th>From</th><th>Message</th><th>Note</th></tr>"
+    assert card.count(heads) == card.count("<table class='pl-talk'>")
+    assert card.count("<td class='w'>") == len(view.lines)
+    assert "<tr class='here' id='here'><td class='t'>8:03 PM</td>" in card
+    assert "need 2 more by friday" in card
+    # the values behind them: the row, the time on the phone's clock, in UTC and as printed, the
+    # account, the direction and the words
+    stored = _stored(body)
+    assert len(stored) == len(view.lines)
     for ln in view.lines:
-        assert ln.utc in fold and ln.direction in fold
+        row = stored[ln.locator.rsplit("!", 1)[1]]
+        assert row[2] == ln.utc.removesuffix(" UTC") and row[3] == ln.raw + ln.raw_note
+        account = ln.sender.removeprefix("Telegram ").removesuffix(" (this phone)")
+        way = {"outgoing": "Sent", "incoming": "Received"}[ln.direction]
+        assert row[4:7] == [account, way, ln.body]
+    assert stored["948"][1] == "Mar 12, 8:03:27 PM EDT"
+    record = html.unescape(body.split("<summary>For the record</summary>", 1)[1])
+    assert "Read straight from the file (observed)." in record
+    assert "The phone's time is worked out from UTC and its time zone" in record
+    assert "A row number is the spreadsheet's own." in record
 
 
-def test_related_threads_get_the_same_table_and_fold(app, conn) -> None:
+def test_related_threads_get_the_same_rows_and_their_stored_values(app, conn) -> None:
     rid = "msg:item1:Chats!1011"
-    view = context_view(conn, rid)
-    assert view.related
     body = _get(app, "/selection/context", id=rid)
-    related = body.split("<details class='related'>", 1)[1]
-    with_lines = [r for r in view.related if r.lines]
-    assert related.count("<table class='recs'>") == len(with_lines)
-    for r in with_lines:
-        assert context_table(r.lines) in related
+    # what was sent there at the time of the two messages in view, 1011 and the one after it
+    thread = context_view(conn, rid).thread
+    ends = ("2026-03-05T02:31:00Z", "2026-03-05T02:33:12Z")
+    related = related_threads(conn, thread.id, *ends)
+    title = "<summary>3 other conversations between the same two numbers</summary>"
+    assert len(related) == 3 and title in body
+    fold = body.split(title, 1)[1].split("<summary>For the record</summary>", 1)[0]
+    stored = _stored(body)
+    (here,) = [r for r in related if r.thread.source_id == thread.source_id]
+    assert here.nearest and len(here.lines) == 2 == fold.count("<td class='w'>")
+    assert "none from the same days. The nearest before and after:" in fold
+    for ln in here.lines:
+        assert ln.body in html.unescape(fold)
+        row = stored[ln.locator.rsplit("!", 1)[1]]
+        assert row[2] == ln.utc.removesuffix(" UTC") and row[7] == ln.body
+    # the other phone's own copies of this conversation are named and counted, not drawn again
+    there = [r for r in related if r is not here]
+    assert [r.thread.app for r in there] == ["SMS", "WhatsApp"]
+    for r, name in zip(there, ("15 {}", "10 {} messages"), strict=True):
+        app_name = f'<span class="q">{r.thread.app}</span>'
+        assert r.thread.messages == int(name.split()[0])
+        assert f">the same {name.format(app_name)}</a>" in fold
 
 
 # ---- claim page layout (2026-12-09): each line of "What has to be true" carries its evidence
