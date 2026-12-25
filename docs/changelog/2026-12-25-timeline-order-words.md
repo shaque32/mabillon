@@ -62,7 +62,7 @@
   was moved, ..." reads as that date. The negation words are a list too: a denial with none of them ("ceased
   to text", "it is false that ...") reads as if nothing were denied. A passive absence ("No calls were received from ...") is read rightly that way. A distance is recognised only as a
   number or count word with a unit ("two weeks later") or in the wordings above. No verdict reads the timeline check. The
-  citation tracer's part for the new chips and sentences (0.7.0) is in the same pull request.
+  citation tracer's part for the new chips and sentences (0.7.0, and 0.8.0 for "Negation not read") is in the same pull request.
 - Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (a
   "Matches" on the timeline now always means the record is at the stated time)
 - Status doc: pending: in "Report version", change the report version to 0.53.0
