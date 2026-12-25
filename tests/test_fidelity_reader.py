@@ -924,6 +924,11 @@ def test_a_number_is_no_part_of_a_name():
             "Negation not read",
             'the word "no"',
         ),
+        (  # the stops of "p.m." end no sentence
+            "PETROV told REYES {q} at 3:40 p.m. on March 18, 2026, so that they would not see it.",
+            "Negation not read",
+            'the word "not"',
+        ),
         (
             "On March 1, 2026, PETROV wrote {q}, but the phone does not hold it.",
             "Negation not read",

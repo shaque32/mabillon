@@ -277,14 +277,13 @@ class Counts:
             if m is None and not none:
                 self.unread(page, line, "a quote's note in a form no check reads")
                 continue
-            got = self.quoted(quote, after_label=bool(m and m[2]))
-            self.same(
-                page, "messages holding a quote", number(m and (m[1] or m[2])), len(got[0]), line
-            )
-            for how, held in zip(OTHERWISE, got[1:], strict=True):
-                n = re.search(rf"{how} (?:are )?in ([\d,]+) (?:more )?messages?", note)
-                self.same(page, f"messages with {how}", number(n and n[1]), len(held), line)
-            got = set().union(*got)
+            whole, loose, near = self.quoted(quote, after_label=bool(m and m[2]))
+            n = number(m and (m[1] or m[2]))
+            self.same(page, "messages holding a quote", n, len(whole), line)
+            for how, held in zip(OTHERWISE, (loose, near), strict=True):
+                there = re.search(rf"{how} (?:are )?in ([\d,]+) (?:more )?messages?", note)
+                self.same(page, f"messages with {how}", number(there and there[1]), len(held), line)
+            got = whole | loose | near
             if apart := re.search(r"on ([\d,]+) sources and at most ([\d,]+) minutes", note):
                 says = (number(apart[1]), number(apart[2]))
                 on = {self.recs[i].source for i in got}
@@ -294,7 +293,7 @@ class Counts:
                 tally["placed"] += 1
             else:
                 maybe |= got
-                tally["missing" if not got else "unplaced"] += 1
+                tally["unplaced" if whole or loose else "missing"] += 1
                 tally["above"] += k < above
         self._tally = tally
         return sure, maybe - sure

@@ -361,7 +361,7 @@ class CaseTimeline:
         lead = re.sub(r"(\bbetween\b[^.;:]*?)\band\b", r"\1", lead, flags=re.I)
         lead = re.sub(r",(\s*(?:(?:saying|reading|stating|that\s+said)\s+)?\(?\s*)$", r"\1", lead)
         clause = _CLAUSE_END.split(lead)[-1]
-        negation = _denial(text[a : i - quote], text[end:b])
+        negation = _denial(text[a : i - quote], marked[end:b])
         out[s.id].append(
             Tied(words, quote, order, near[:NEAREST], len(found), distance, word,
                  _denies(clause), negation, times)

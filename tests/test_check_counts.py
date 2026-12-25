@@ -260,6 +260,20 @@ def test_what_two_phones_each_hold_is_counted_by_text_and_time(pages):
         assert len(c.bad) == wrong
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "6 are not at the stated time: the record the sentence names is more than 5 min from it.",
+        "1 names a record beside a negation Mabillon does not read; it says how far it is.",
+        "2 name a record beside other words about time Mabillon does not read.",
+        "2 name a weekday the calendar does not agree with.",
+        "35 are at the stated time, and 57 name no record Mabillon can tie to it.",
+    ],
+)
+def test_the_counts_of_the_timelines_summary_have_a_reader(pages, said):
+    assert not _kinds(pages, "report.html", f"<p>{said}</p>")
+
+
 def _say(pages, i: int, body: str) -> None:
     counts, key = pages.counts, f"msg:p:{i}"
     counts.recs[key] = replace(counts.recs[key], text=body)
