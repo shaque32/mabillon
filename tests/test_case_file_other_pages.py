@@ -100,7 +100,7 @@ def test_the_log_says_the_chain_is_verified_in_one_card_and_never_in_green(app):
     assert "--support" not in "".join(re.findall(r"\.pg-log[^{]*\{[^}]*\}", PAGE_CSS))
 
 
-def test_forms_on_cards_post_what_they_posted(app):  # noqa: F811
+def test_forms_on_cards_post_what_they_posted(app, monkeypatch):  # noqa: F811
     from urllib.parse import unquote
 
     opened = unquote(re.search(r"/claim/new\?paragraph=([^'&]+)", get(app, "/claim/new"))[1])
@@ -112,10 +112,14 @@ def test_forms_on_cards_post_what_they_posted(app):  # noqa: F811
     assert '<form method="post" action="/exhibit/add" class="box sheet">' in exhibits
     for field in ("name='label'", "name='paragraph'", "name='text'", "name='split'"):
         assert field in exhibits
-    ids = get(app, "/identities")
-    assert '<form method="post" action="/identity/link" class="box sheet linkself">' in ids
-    for field in ("name='account'", "name='person'", "name='note'"):
-        assert field in ids
+    # linking an account by hand opens its question first, and the form that answers it posts
+    # what the old one posted, with the answer
+    monkeypatch.setattr(app, "expert", "Test Examiner")
+    pair = {"account": "acct:item1:Telegram:5551234", "person": "person:dev:item2:owner"}
+    ids = get(app, "/identities", **pair)
+    form = ids.split('<form method="post" action="/identity/link" class="k-ask">', 1)[1]
+    for field in ("name='account'", "name='person'", "name='note'", "name='use'"):
+        assert field in form.split("</form>", 1)[0]
 
 
 def test_a_page_one_level_down_links_back_behind_an_arrow(app):  # noqa: F811
@@ -208,7 +212,7 @@ def test_no_page_scrolls_sideways_because_of_the_settings_or_the_day_strip():
 
 def test_plain_word_tags_keep_their_meaning_without_their_boxes():
     """Tags lost their boxes, so what the box did must still be done (review of #373)."""
-    from ui.css import claim, identities, selection, timeline
+    from ui.css import claim, selection, timeline
 
     # a Timeline row that Matches keeps the support green on its word and drawing: the page's
     # ink rule for a status stops short of it, so the theme's green rule is the one that shows
@@ -220,7 +224,6 @@ def test_plain_word_tags_keep_their_meaning_without_their_boxes():
     for css, selector in (
         (claim.CSS, ".ev-tags"),
         (selection.CSS, ".bub .t"),
-        (identities.CSS, ".pg-ids .idtags"),
     ):
         assert "gap: var(--s1) var(--s4);" in _rule(css, selector), selector
     # the claim's verdict block has no box, so on a phone it is not inset from the claim's words

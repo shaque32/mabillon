@@ -57,10 +57,18 @@ def test_activity_is_one_line_and_the_warning_sits_at_the_switch(app, monkeypatc
     assert "In the report: included.</strong> Anyone who reads the report sees it." in on
 
 
-def test_identities_keeps_its_one_fold_and_the_limits_in_view(app):  # noqa: F811
+def test_identities_keeps_its_one_fold_and_the_limits_in_view(app, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(app, "expert", "Test Examiner")
     page = get(app, "/identities")
-    assert "<details class='readmore'>" not in page  # How links work is already the fold
-    assert "a link counts in the audit's checks only after you confirm it.</p><p>" in page
+    assert "<details class='readmore'>" not in page  # how accounts are found is already the fold
     shown = visible(page)
-    assert "Phone owner, by stipulation" in shown
-    assert "Confirmed at once, and listed in the report as a limitation." in shown
+    assert "A phone's own accounts count as its user's, by stipulation. Any other account" in shown
+    assert "counts as a person's only after you confirm it." in shown
+    # what was searched for a name, and that finding nothing does not mean there is nothing
+    assert "What was searched for these names:" in shown and "curated reports:" in shown
+    assert "Not found does not mean there is no such account." in shown
+    # what a confirmed account counts for, and that the report lists it, stands at the answer
+    pair = {"account": "acct:item1:Telegram:5551234", "person": "person:dev:item2:owner"}
+    shown = visible(get(app, "/identities", **pair))
+    assert "Every report lists it as a limitation: your decision, not a finding." in shown
+    assert "Nothing ties them until you confirm it." in shown

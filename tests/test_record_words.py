@@ -716,7 +716,7 @@ def test_the_answer_to_a_form_lists_the_name_it_was_given(audited, tmp_path, nam
         device = conn.execute("SELECT id FROM devices ORDER BY id LIMIT 1").fetchone()[0]
     app = App(path, "Dana Reyes", 8765, model_check=None)
     for url, form, answer, typed in (
-        ("/person/add", {"name": name}, "Added [", name),
+        ("/person/add", {"name": name, "who": "new"}, "Added [", name),
         ("/device/names", {"device": device, "names": f"HAL, {name}"}, "Saved [", f"HAL, {name}"),
     ):
         form["token"] = app.token

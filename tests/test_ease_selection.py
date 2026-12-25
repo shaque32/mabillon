@@ -219,53 +219,62 @@ def test_a_stale_exhibit_brings_the_status_column_back(app, monkeypatch):  # noq
     assert "<th>Status</th>" in table and ">Searched before X<" in table
 
 
-def test_identities_with_no_link_says_what_to_do_in_one_line(app):  # noqa: F811
+def test_identities_with_no_link_says_what_to_do_in_one_line(app, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(app, "expert", "Test Examiner")
     page = get(app, "/identities")
-    bar = page.split("<div class='idbar'>", 1)[1].split("</form>", 1)[0]
-    assert "None yet" in bar and "<b>0</b>" not in bar  # not four pills that each say 0
-    line = page.split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    assert line.startswith("Add the names the claims use as people below, then confirm or reject")
-    # when code proposes a link is said once, in the fold above the line, not in it too
-    assert "Code proposes a link only where" not in line
-    assert "Code proposes a link only where the extraction itself puts" in page
-    assert "href='#link-yourself'" in line and "id='link-yourself'" in page
-    # the line sits above the names and the add-a-person form it points to
-    assert page.index("<p class='idnext'>") < page.index("Names the claims use with no person yet")
+    line = page.split("<div class='k-state'>", 1)[1].split("</div>", 1)[0]
+    assert "1 name to place" in line and "0 " not in line  # never a count that says 0
+    # the name the claims use is the question open under that line, with its answers
+    assert page.index("k-state") < page.index('Who is <span class="q">ALEXANDER SOKOLOV</span>?')
+    assert "A person not listed here yet" in page and ">Save my answer</button>" in page
+    # when code proposes an account is said once, in the fold, not beside the question too
+    once = "It proposes an account only where the records themselves put a form of the person's"
+    assert page.count(once) == 1 and once not in visible(page)
+    # the way to tie an account by hand is on the page, under the people
+    assert page.index("id='people'") < page.index("id='others'") < page.index("name='account'")
+    assert ">Show the records</button>" in visible(page)
 
 
-def test_the_also_called_field_does_not_look_already_filled_in(app):  # noqa: F811
+def test_the_also_called_field_does_not_look_already_filled_in(app, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(app, "expert", "Test Examiner")
     page = get(app, "/identities")
     # an empty field whose grey sample read like names already saved for this person
     assert "placeholder='SUBJECT-1, HAL'" not in page
-    assert "placeholder='For example SUBJECT-1, HAL'" in page
+    assert "placeholder='For example SUBJECT-1, HAL' value=''" in page
 
 
 def test_identities_says_no_link_was_proposed_when_every_name_has_a_person(app, monkeypatch):  # noqa: F811
-    """With every claim name already a person, the line does not ask for names to be added
+    """With every claim name already a person, the page does not ask for names to be added
     (adding one again is refused)."""
     from ui import identity_pages
 
-    monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [])
+    monkeypatch.setattr(app, "expert", "Test Examiner")
+
+    def state() -> str:
+        page = get(app, "/identities")
+        return page.split("<div class='k-state'>", 1)[1].split("</header>", 1)[0]
+
+    links = identity_pages.L
+    monkeypatch.setattr(links, "unplaced_names", lambda conn, persons: [])
+    line = state()
+    # what is true of the accounts now, not "code found none": the page checks as it is drawn
+    assert "Nothing to decide here" in line and "to place" not in line
+    assert "No account beyond each phone's own carries the name of a person here." in line
     page = get(app, "/identities")
-    line = page.split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    # "none is proposed", not "code found none": it has not looked since the last import
-    assert "No link is proposed for the people below." in line and "proposed none" not in line
-    assert "Look for links again checks the records as they are now." in line
-    assert "add the names" not in line
-    # a name two people share cannot be added either (no Add button, the form refuses it)
-    shared = identity_pages.L.UnplacedName("SMITH", ("C01",), 2)
-    monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [shared])
-    line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    assert "No link is proposed for the people below." in line and "dd the names" not in line
-    # one name with no person at all brings the add guidance back
-    new = identity_pages.L.UnplacedName("JONES", ("C01",), 0)
-    monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [shared, new])
-    line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    # beside the shared name, the line says which names can be added, in the list's own words
-    assert "Add the names marked no person yet below as people" in line
-    monkeypatch.setattr(identity_pages.L, "unplaced_names", lambda conn, persons: [new])
-    line = get(app, "/identities").split("<p class='idnext'>", 1)[1].split("</p>", 1)[0]
-    assert "Add the names the claims use as people below" in line
+    assert "Who is <span" not in page and "Look for accounts again" in page
+    # a name two people share cannot be added either (nothing asks for it, the form refuses it)
+    shared = links.UnplacedName("PETROV", ("C01",), 2)
+    monkeypatch.setattr(links, "unplaced_names", lambda conn, persons: [shared])
+    assert "Nothing to decide here" in state() and "to place" not in state()
+    page = get(app, "/identities")
+    assert "The audit cannot tell which one this claim means" in page and "Who is" not in page
+    # one name with no person at all brings the question back, and only that name is counted
+    new = links.UnplacedName("JONES", ("C01",), 0)
+    monkeypatch.setattr(links, "unplaced_names", lambda conn, persons: [shared, new])
+    assert "1 name to place" in state()
+    assert 'Who is <span class="q">JONES</span>?' in get(app, "/identities")
+    monkeypatch.setattr(links, "unplaced_names", lambda conn, persons: [new])
+    assert "1 name to place" in state()
 
 
 def test_a_selection_of_only_examiner_tags_still_gets_the_list_and_the_key():

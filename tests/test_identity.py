@@ -109,10 +109,12 @@ def test_each_link_shows_what_speaks_against_it(conn):
     against = {s.record_id: s for s in tele.against}
     assert "contact:item2:Contacts!4#2" in against  # Item 2 saves 5551234 as "Sasha N"
     assert "msg:item1:Chats!938" in against  # "hey its sasha"
-    assert "msg:item2:Chats!836" in {s.record_id for s in tele.mentions}  # "ok sasha"
+    # "ok sasha" uses a name on the account: context on the page, and for neither side
+    assert "sasha" in L.name_words(tele.person, tele.group)
+    assert "msg:item2:Chats!836" not in {s.record_id for s in [*tele.support, *tele.against]}
     alex = _candidate(conn, pid, ALEX_0182)
     turner = next(s for s in alex.against if s.record_id == "msg:item1:Chats!666")
-    assert "different surname" in L.plain(turner.note)
+    assert (turner.kind, turner.given) == (L.INTRO, "alex turner")  # a different surname
     # C18 states the Telegram link itself; confirming it must not read as deciding C18
     assert L.claims_stating(L.load(conn), tele) == ["C18"]
     assert L.claims_stating(L.load(conn), alex) == []
@@ -131,8 +133,14 @@ def test_a_person_with_no_named_account_says_what_was_searched(conn):
     case = L.load(conn)
     person = next(p for p in case.persons if p.name == "VIKTOR ORLOV")
     assert L.candidates(case, person) == []
-    note = L.plain(L.searched_note(case))
-    assert "item1" in note and "curated report" in note
+    db = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    page = _get(App(db, expert="Test Expert", port=8765), "/identities").text
+    theirs = page.split(f"id='{person.id}'", 1)[1].split("</tbody>", 1)[0]
+    assert "No account found with this name or a part of it." in theirs
+    searched = page.split("What was searched for these names:", 1)[1].split("</p>", 1)[0]
+    for name in ("item1", "item2", "curated reports", "left out of them were not searched"):
+        assert name in searched
+    assert "Not found does not mean there is no such account." in searched
 
 
 def test_proposing_again_never_touches_an_expert_decision(conn):
@@ -257,21 +265,30 @@ def test_the_identities_page_flow(conn):
     db = Path(conn.execute("PRAGMA database_list").fetchone()[2])
     app = App(db, expert="Test Expert", port=8765)
     page = _get(app, "/identities")
-    assert page.status == 200 and SOKOLOV in page.text and "Add as a person" in page.text
-    assert _post(app, "/person/add", name=SOKOLOV, next="/identities").status == 303
-    assert app.flash and not app.flash[1] and "2 link(s)" in app.flash[0]
+    assert page.status == 200 and f'Who is <span class="q">{SOKOLOV}</span>?' in page.text
+    assert "A person not listed here yet" in page.text
+    assert _post(app, "/person/add", name=SOKOLOV, who="new", next="/identities").status == 303
+    assert app.flash and not app.flash[1] and "2 accounts carry" in app.flash[0]
     page = _get(app, "/identities").text
-    assert page.count("<article class='card idlink") == 2
-    assert "The document states this link itself" in page
-    assert "class='badge b-conf'" not in page  # nothing confirmed by code
+    assert "Account 1 of 2" in page and page.count("Proposed, not confirmed.") == 2
+    # the document states this link itself, which a yes here must not read as deciding
+    assert "claims this in <a href='/claim?id=C18'>C18</a>" in page
+    assert "Confirming it here does not decide C18: that claim still needs records" in page
+    row = page.split("msg:item2:Chats!836", 1)[0].rsplit("<li class='cv-m", 1)[1]  # "ok sasha"
+    assert 'Uses the name "<span class="q">sasha</span>"' in row
+    assert "<b>confirmed</b>" not in page  # nothing confirmed by code
     lid = L.link_id(TELEGRAM, "person:alexander-sokolov")
     _post(app, "/identity/decide", id=lid, status="confirmed", note="", next="/identities")
     assert app.flash and app.flash[1]  # refused: no reason
     _post(app, "/identity/decide", id=lid, status="rejected", note="Saved as Sasha N.")
     assert app.flash and not app.flash[1]
     page = _get(app, "/identities").text
-    assert "Rejected by Test Expert" in page  # an expert by name; the log keeps the role
-    assert "identity change(s) since the last audit" not in page  # no audit has run here
+    assert "Rejected. Test Expert, " in page  # an expert by name; the log keeps the role
+    assert '"<span class="said">Saved as Sasha N.</span>"' in page  # and why
+    # the next account's records say what speaks against it: its user is another Alex
+    turner = 'gives the name "<span class="q">alex turner</span>": the same first name, a different'
+    assert f"{turner} surname." in page
+    assert "not in the verdicts yet" not in page  # no audit has run here
     check_report_text(page)
     # Set up says what waits there, on the step about who used each phone
     owners = _get(app, "/setup", open="owners").text

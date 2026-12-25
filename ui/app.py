@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from core import db, encryption, pipeline
 from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
@@ -70,6 +70,7 @@ from core.contracts import (
 )
 from core.db import CaseFileMissing, CaseLocked, connect_existing
 from core.encryption import EncryptionError
+from core.identity import set_aside
 from core.identity.links import propose_links
 from core.llm import cloud as cloud_llm
 from core.report.fmt import value
@@ -113,6 +114,9 @@ from ui import (
     timeline_pages,
     upload,
 )
+from ui.identity_facts import account_label, linked_label
+from ui.identity_records import ANSWERED
+from ui.parts import count
 
 if TYPE_CHECKING:
     from account.session import SignIn
@@ -174,7 +178,6 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/person/add": ("audit",),
     "/person/remove": ("audit",),
     "/person/aliases": ("audit",),
-    "/person/alias/add": ("audit",),
     "/event/add": ("audit",),
     "/event/remove": ("audit",),
     "/identity/decide": ("audit",),
@@ -364,6 +367,8 @@ class App:
         self._not_made: cases_page.NotMade | None = None
         # each case as the list last read it, by what `_stamp` said then
         self._listed: dict[Path, tuple[tuple[object, ...] | None, cases_page.Row]] = {}
+        # a refused answer on People and accounts, to refill (ui/identity_pages.py KEPT)
+        self._people_draft: dict[str, str] | None = None
         self.components_for = components_for or _real_components
         self.extractor_for = extractor_for or self._case_extractor
         self.model_check = model_check
@@ -944,7 +949,14 @@ class App:
             body = record_page.evidence_page(conn, page, req.query.get("id", ""), draft)
             return self._html(body) if body else self._not_found(page, "no such evidence item")
         if p == "/identities":
-            return self._html(identity_pages.identities_page(conn, page))
+            # a refused answer opens its question again, once, with what was typed; while nothing
+            # can be recorded (no name yet, an audit running) it is kept for when it can
+            draft = self._people_draft
+            if draft is not None and draft.get("case") != str(self.case.db):
+                draft = self._people_draft = None  # typed in another case: never shown here
+            if self._takes_answers():
+                self._people_draft = None
+            return self._html(identity_pages.identities_page(conn, page, req.query, draft))
         if p == "/exhibits":
             return self._html(exhibits_page.exhibits_page(conn, page))
         if p == "/exhibit":
@@ -1112,7 +1124,6 @@ class App:
             "/person/add": lambda: self._add_person(conn, f),  # type: ignore[arg-type]
             "/person/remove": lambda: self._remove_person(conn, f),  # type: ignore[arg-type]
             "/person/aliases": lambda: self._set_aliases(conn, f),  # type: ignore[arg-type]
-            "/person/alias/add": lambda: self._add_alias(conn, f),  # type: ignore[arg-type]
             "/event/add": lambda: self._add_event(conn, f),  # type: ignore[arg-type]
             "/event/remove": lambda: self._remove_event(conn, f),  # type: ignore[arg-type]
             "/identity/decide": lambda: self._decide_link(conn, f),  # type: ignore[arg-type]
@@ -1148,11 +1159,16 @@ class App:
             self._record_form = self._onward = self.flash_link = None
             if "asks" in f and self.case is not None:
                 self._record_form = record_page.Draft(str(self.case.db), f)
+            if req.path in identity_pages.KEPT and self.case is not None:
+                kept = {k: v for k, v in f.items() if k not in ("token", "for_case", "next")}
+                self._people_draft = {**kept, "path": req.path, "case": str(self.case.db)}
             self._guard(req.path)
             msg = handler()
             self.flash = (msg, False)
             if "asks" in f:
                 self._record_form = None
+            if req.path in identity_pages.KEPT:
+                self._people_draft = None
             if self._onward:  # a decision there leads on, and its message leads back to it
                 self.flash_link = ("Change", back)
                 back = self._onward
@@ -1178,10 +1194,15 @@ class App:
             ValueError,
             *db.IntegrityError,
         ) as err:
-            said = str(err)
+            people = req.path.startswith(("/person/", "/identity/"))
+            said = identity_pages.plainly(str(err)) if people else str(err)
             if req.path == "/case/new":
                 self._not_made, said = cases_page.not_made(f, err)
             self.flash = (f"{verb}: {said}", True)
+            if req.path in identity_pages.KEPT and self._people_draft and self._takes_answers():
+                self._people_draft["error"] = said
+                if req.path != "/person/aliases":  # that one goes back to its person
+                    back = "/identities#answer"  # what was typed, and why it was refused
             if (
                 isinstance(err, audit_log.ChainBroken)
                 and self.case is not None
@@ -1197,6 +1218,11 @@ class App:
         except db.OperationalError as err:  # the audit held the database too long
             self.flash = (f"{verb}, the case database was busy ({err}). Try again.", True)
         return self._redirect(back)
+
+    def _takes_answers(self) -> bool:
+        """Whether an answer about a person or an account can be recorded now."""
+        job = self._job("audit")
+        return bool(self.expert) and not (job is not None and job.running)
 
     def _guard(self, path: str) -> None:
         job = self.jobs.current
@@ -1563,36 +1589,50 @@ class App:
         propose_links(conn)  # a renamed owner may carry other names now
         return said
 
-    # -- identities
+    # -- people and accounts
 
     def _add_person(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        pid = actions.add_person(conn, f.get("name", ""), self.actor)
-        found = propose_links(conn)
-        mine = [lid for lid in found.added if lid.endswith(f"|{pid}")]
-        return (
-            f"Added {f.get('name', '').strip()}. Mabillon proposed {len(mine)} link(s) to decide. "
-            "It applies on the next audit run."
+        """The answer to "Who is NAME?" (ui/identity_pages.py): a new person, another name for
+        somebody here, or a name to set aside or to take back. A form with none is refused."""
+        name, who = " ".join(f.get("name", "").split()), f.get("who", "")
+        if who == "other":
+            return self._same_person(conn, name, f.get("same_as", ""))
+        if who in ("none", "alike"):
+            why = set_aside.NOBODY if who == "none" else set_aside.ALIKE
+            name = set_aside.set_aside(conn, name, why, self.actor)
+            self.flash_link = ("Change", pages.link("/identities", name=name))
+            return f"Set aside: {name} is {why}."
+        if who == "back":
+            return f"{set_aside.take_back(conn, name, self.actor)} is a name to place again."
+        if who != "new":
+            raise ReviewError("choose an answer")
+        pid = actions.add_person(conn, name, self.actor)
+        n = sum(lid.endswith(f"|{pid}") for lid in propose_links(conn).added)
+        carry = f"{n:,} accounts carry" if n > 1 else f"{'1' if n else 'No'} account carries"
+        return f"Added {name}. {carry} a part of the name."
+
+    def _same_person(self, conn: sqlite3.Connection, name: str, person: str) -> str:
+        from core.identity import aliases
+
+        if not person:
+            raise ReviewError("choose who it is")
+        have = [a.alias for a in aliases.stored(conn) if a.person_id == person]
+        actions.set_aliases(conn, person, [*have, name], self.actor)
+        row = conn.execute("SELECT name FROM persons WHERE id = ?", (person,)).fetchone()
+        self.flash_link = ("Change", f"/identities#{quote(person, safe='')}")
+        return f"{name} is another name for {row[0]}." + _applies(
+            conn, " It counts from the next full audit."
         )
 
     def _remove_person(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         actions.remove_person(conn, f.get("id", ""), self.actor)
-        return "Person removed. It applies on the next audit run."
+        return "Person removed." + _applies(conn, " It counts from the next full audit.")
 
     def _set_aliases(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         names = [n for n in f.get("aliases", "").split(",") if n.strip()]
         kept = actions.set_aliases(conn, f.get("id", ""), names, self.actor)
         if not kept:
             return "Other names cleared." + _applies(conn, " It applies on the next audit run.")
-        return f"Saved {', '.join(kept)}." + _applies(
-            conn, " Run the audit again so claims that use them are tested."
-        )
-
-    def _add_alias(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        from core.identity import aliases
-
-        pid = f.get("id", "")
-        have = [a.alias for a in aliases.stored(conn) if a.person_id == pid]
-        kept = actions.set_aliases(conn, pid, [*have, f.get("alias", "")], self.actor)
         return f"Saved {', '.join(kept)}." + _applies(
             conn, " Run the audit again so claims that use them are tested."
         )
@@ -1617,25 +1657,39 @@ class App:
         return "Event removed. It applies on the next audit run."
 
     def _decide_link(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        status = IdentityLinkStatus(f.get("status", ""))
-        actions.decide_identity_link(conn, f.get("id", ""), status, self.actor, f.get("note", ""))
-        return (
-            f"Link {status.value}. It reaches the checks on the next audit run; re-running the "
-            "verdicts alone does not apply it."
+        """The answer to "Did NAME use ACCOUNT?" for a link the case holds. Only the answer the
+        expert chose is recorded: a form with none is refused."""
+        answer, lid = f.get("status", ""), f.get("id", "")
+        if answer not in ANSWERED:
+            raise ReviewError("choose an answer")
+        actions.decide_identity_link(
+            conn, lid, IdentityLinkStatus(answer), self.actor, f.get("note", "")
         )
+        self.flash_link = ("Change", pages.link("/identities", link=lid))
+        return f"Recorded for {linked_label(conn, lid)}: {ANSWERED[answer]}."
 
     def _link_account(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        actions.link_account(
-            conn, f.get("account", ""), f.get("person", ""), self.actor, f.get("note", "")
+        """The same answer for an account and a person the expert picked: a yes ties them, and
+        anything else records nothing."""
+        account, answer = f.get("account", ""), f.get("use", "")
+        if answer == "no":
+            return f"Nothing recorded for {account_label(conn, account)}."
+        if answer != "yes":
+            raise ReviewError("choose an answer")
+        lid = actions.link_account(
+            conn, account, f.get("person", ""), self.actor, f.get("note", "")
         )
-        return "Link recorded and confirmed. It reaches the checks on the next audit run."
+        self.flash_link = ("Change", pages.link("/identities", link=lid))
+        return f"Recorded for {account_label(conn, account)}: confirmed."
 
     def _look_for_links(self, conn: sqlite3.Connection) -> str:
         found = propose_links(conn)
-        return (
-            f"Looked again: {len(found.added)} new proposal(s), {len(found.removed)} withdrawn "
-            "because the names no longer match."
-        )
+        said = []
+        if n := len(found.added):
+            said.append(f"{count(n, 'new account')} to decide")
+        if n := len(found.removed):
+            said.append(f"{count(n, 'account')} no longer proposed: the names no longer match")
+        return f"Looked again: {'; '.join(said) or 'nothing new'}."
 
     def _add_flag(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         if "asks" in f:  # One record: a flag for each part that carries the label

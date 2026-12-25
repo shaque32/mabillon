@@ -461,16 +461,17 @@ def test_a_name_an_account_gives_is_quoted_as_the_message_writes_it(
     group = loaded.ids.groups[loaded.data.accounts[LINKED].key]
     found = links._intros(loaded.ids, group)
     assert [x[0] for x in found] == ["m:1"]
-    side = links._intro_side(p, *found[0][4:])
-    notes += [side[1]] if side else []
     if unicodedata.is_normalized("NFC", body):
         assert notes  # `explain` reads no name past a mark of its own (as before)
+    given = [found[0][-1]]  # the name People and accounts prints (Signal.given)
     for n in notes:
         said = quoted.search(n)
         assert said, n
-        assert said[1] in body, n
+        given.append(said[1])
+    for text in given:
+        assert text in body
         # the first name alone where the case does not know the second word as a name
-        assert unicodedata.normalize("NFC", said[1]) in (name, name.split()[0]), n
+        assert unicodedata.normalize("NFC", text) in (name, name.split()[0])
 
 
 def test_the_weekday_is_quoted_as_the_words_write_it() -> None:

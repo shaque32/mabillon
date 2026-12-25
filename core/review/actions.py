@@ -604,41 +604,16 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
     it ("ALEXANDER SOKOLOV"). A person is only a name: nothing ties them to an account until an
     expert confirms a link. Refused when the name would make another person's name ambiguous
     for the assumption filler (same whole name or same surname). Returns the person id."""
-    from core.identity.aliases import forms, name_keys, person_names
     from core.identity.links import person_id_for, tokens
 
     _expert(actor)
     name = " ".join(name.split())
-    words = tokens(name)
-    if not words or len(name) > 120:
+    if not tokens(name) or len(name) > 120:
         raise ReviewError("enter the name as the document writes it (up to 120 characters)")
-    rows = list(conn.execute("SELECT id, name FROM persons ORDER BY id"))
-    for pid, other in rows:
-        theirs = tokens(other)
-        if not theirs:
-            continue
-        mine = {" ".join(words), words[-1]}
-        if mine & {" ".join(theirs), theirs[-1]}:
-            raise ReviewError(
-                f"{name} would also match {other} ({pid}); the audit could not tell them apart"
-            )
-    taken = name_keys(name)
-    for pid, (other, aliases) in person_names(conn).items():
-        for a in aliases:
-            if forms(a) & taken:
-                raise ReviewError(
-                    f"{name} would also match {other} ({pid}), whom the document also calls "
-                    f"{a}; the audit could not tell them apart"
-                )
-    from core.review import account_names
-
-    for f, what in account_names.forms(conn).items():
-        if f in taken:  # a number named first (Codex on #209)
-            raise ReviewError(
-                f"{name} would also match {what}, as the expert named it; the audit could not "
-                "tell them apart"
-            )
-    pid = person_id_for(name, (r[0] for r in rows))
+    clash = person_clash(conn, name)
+    if clash is not None:
+        raise ReviewError(clash[1])
+    pid = person_id_for(name, (r[0] for r in conn.execute("SELECT id FROM persons")))
     now = _now(clock)
     with conn:
         conn.execute(
@@ -646,6 +621,38 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
         )
         audit_log.append(conn, now, actor, "person.add", {"person_id": pid, "name": name})
     return pid
+
+
+def person_clash(conn: sqlite3.Connection, name: str) -> tuple[str, str] | None:
+    """What a new person of this name would also match, so that the audit could not tell the two
+    apart: what it is ("Daniel Petrov"), and the sentence that refuses the name. None when the
+    name can be added."""
+    from core.identity.aliases import forms, name_keys, person_names
+    from core.identity.links import tokens
+    from core.review import account_names
+
+    words = tokens(name)
+    for pid, other in conn.execute("SELECT id, name FROM persons ORDER BY id"):
+        theirs = tokens(other)
+        if words and theirs and {" ".join(words), words[-1]} & {" ".join(theirs), theirs[-1]}:
+            return other, (
+                f"{name} would also match {other} ({pid}); the audit could not tell them apart"
+            )
+    taken = name_keys(name)
+    for pid, (other, aliases) in person_names(conn).items():
+        for a in aliases:
+            if forms(a) & taken:
+                return other, (
+                    f"{name} would also match {other} ({pid}), whom the document also calls "
+                    f"{a}; the audit could not tell them apart"
+                )
+    for f, what in account_names.forms(conn).items():
+        if f in taken:  # a number named first (Codex on #209)
+            return what, (
+                f"{name} would also match {what}, as the expert named it; the audit could not "
+                "tell them apart"
+            )
+    return None
 
 
 def remove_person(

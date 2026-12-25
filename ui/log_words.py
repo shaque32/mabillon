@@ -297,6 +297,8 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "identity.decide": _identity_decide,
     "person.add": lambda p: f"Added the person {q(_s(p, 'name'))}.",
     "person.remove": lambda p: f"Removed the person {q(_s(p, 'name'))}.",
+    "name.set_aside": lambda p: f"Set aside the name {q(_s(p, 'name'))}: {e(_s(p, 'why'))}.",
+    "name.take_back": lambda p: f"Put the name {q(_s(p, 'name'))} back among those to place.",
     "flag.add": _flag_add,
     "flag.withdraw": lambda p: "Withdrew a flag.",
     "view": _view,
