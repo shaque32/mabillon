@@ -1672,6 +1672,10 @@ def run_audit(
                 {"run_id": result.run_id, "error": str(e), "stopped": stopped},
             )
         raise
+    finally:
+        release = getattr(components.retriever, "release", None)
+        if release is not None:  # no case text is kept in memory once the audit is over
+            release()
     return result
 
 
