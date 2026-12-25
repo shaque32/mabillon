@@ -648,6 +648,14 @@ IF = 'On March 3, 2026, ROSS wrote VANN: "If you pay I will bring the car."'
         (SENT, "ROSS wrote VANN on March 3, 2026 that he never sent the money.", ["reworded"]),
         (SENT, 'ROSS wrote VANN on March 3, 2026: "I did not send the money."', []),
         (SENT, "ROSS wrote VANN on March 3, 2026.", []),
+        (SENT, "ROSS sent VANN a message on March 3, 2026.", []),
+        (SENT, "ROSS replied to VANN on March 3, 2026.", []),
+        (SENT, "ROSS paid VANN on March 3, 2026.", ["reworded", "lost"]),
+        (
+            SENT,
+            "ROSS wrote VANN that he did not send it and did not meet DIAZ.",
+            ["reworded", "added"],
+        ),
         (IF, "ROSS told VANN on March 3, 2026 that he would bring the car.", ["reworded", "lost"]),
         (
             'On March 3, 2026, ROSS wrote VANN: "I sent the money."',
@@ -682,3 +690,11 @@ def test_a_lost_plan_or_condition_is_marked(said, lost):
 def test_the_page_names_a_message_told_in_other_words(tmp_path):
     why = _proposed(tmp_path, SENT, "ROSS wrote VANN on March 3, 2026 that he did not send it.")
     assert "in its own words. Check that it says the same." in pages._claim_marks(why)
+
+
+def test_a_word_that_only_looks_like_a_condition_does_not_hide_a_lost_one():
+    claim = "ROSS in any case sent money to VANN on March 3, 2026."
+    found = limits.lost_limits(
+        claim, "On March 3, 2026, ROSS sent money to VANN if DIAZ paid.", "event"
+    )
+    assert [x.words for x in found] == ["if"]
