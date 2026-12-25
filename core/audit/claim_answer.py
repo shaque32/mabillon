@@ -1444,8 +1444,10 @@ class AnswerCheck:
         found = [self.search.run(s.search, s.filters) for s in p.searches]
         if any((r := self.search.row(c.id)) and not r.group for c in p.records):
             said = without_untaken(said)
-        longest = any(x.none for x in claim_times.amounts(said))  # "no call lasted longer than"
-        if not longest and (m := _NO_RECORD.search(said)) and all(f.total for f in found):
+        lasted = next((x for x in claim_times.amounts(said) if x.none), None)
+        if lasted and not found:  # "no call lasted longer than four minutes"
+            return [f"that none lasted {lasted.said} rests on no search that would hold another"]
+        if not lasted and (m := _NO_RECORD.search(said)) and all(f.total for f in found):
             return [f"{m[0]!r} rests on no search that finds nothing, so it is not shown"]
         if not (m := _EDGE.search(said)):
             return []
@@ -1698,7 +1700,8 @@ class AnswerCheck:
             if by_kind and (k := claim_times.of_calls(_undated(words), *m.span())) is not None:
                 moments = by_kind[k]
             wanted = _minutes(m)
-            if held and (ran := _RAN.match(words, m.start())):  # "2:03" may be a call's length
+            # "2:03" may be a call's length, and "1:00 p.m." is none
+            if held and not m[3] and (ran := _RAN.match(words, m.start())):
                 a, b, c = (int(x) if x else None for x in ran.groups())
                 length = a * 60 + b if c is None else a * 3600 + b * 60 + c
                 if any(abs(h - length) <= 2 for h in held):
@@ -1747,6 +1750,21 @@ class AnswerCheck:
                 out.append(f"no record it rests on is within {slack} minutes of {m[0]}")
         return out
 
+    def _left_out(self, claim: str, p: Part, rows: list[Any]) -> list[Any]:
+        """The calls that a part's searches leave out by their length, or by a person the claim
+        does not name: "no call on the phone" speaks of those too."""
+        named = {n for _, _, n in self.search.named_in(_flat(claim))}
+        sides = [set().union(*self.calls.counter.sides(r)[:3]) & named for r in rows]
+        with_ = set.intersection(*sides) if sides else set()
+        out = []
+        for s in (s for s in p.searches if s.search == "calls"):
+            hides = ("with", "from", "to", "min_seconds", "max_seconds")
+            wide = {k: v for k, v in s.filters.items() if k not in hides}
+            for r in filter(None, map(self.search.row, self.search.run("calls", wide).ids)):
+                if with_ <= set().union(*self.calls.counter.sides(r)[:3]):
+                    out.append(r)
+        return out
+
     def _spans(self, claim: str, p: Part, beside: Iterable[str]) -> list[str]:
         """The minutes a part names: a call's length against the lengths of the calls it cites, the
         time between two records against the times between those cited."""
@@ -1773,8 +1791,9 @@ class AnswerCheck:
             ):
                 continue  # "an hour after the theft", "that he would be ten minutes late"
             rows = (found or cited) if x.none or x.longest else near(x.at) or found
-            if x.longest and not found:  # the longest of those of its days, not of those cited
-                more = {o.id: o for r in cited for o in (r, *self.search.between_same(r))}
+            if x.none or (x.longest and not found):  # of all those of its days, not those cited
+                more = {o.id: o for r in rows for o in (r, *self.search.between_same(r))}
+                more |= {o.id: o for o in self._left_out(claim, p, rows)} if x.none else {}
                 rows = [o for o in more.values() if self._in_period(claim, o, at, at) is not False]
             held = [float(r.duration_s) for r in rows if r.duration_s is not None]
             if re.search(r"\btotal(?:l?ing|l?ed)|\bcombined\b", blank, re.I):
