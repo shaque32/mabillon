@@ -24,6 +24,7 @@ from urllib.parse import quote as urlquote
 from core import pipeline
 from core.audit import challenge, claim_search, testability
 from core.audit.context import ContextLine, build_context
+from core.audit.record_search import RecordSearch
 from core.claims import guard as claim_guard
 from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
 from core.contracts import (
@@ -3468,6 +3469,17 @@ def _claim_search_card(
     )
 
 
+def _kept_under(conn: sqlite3.Connection, ids: list[str]) -> list[tuple[str, str]]:
+    """The cited messages whose recipient is known by the id of their chat alone, each with that
+    account."""
+    sql = (
+        "SELECT 1 FROM messages m WHERE id = ? AND direction = 'outgoing' AND NOT EXISTS"
+        " (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id)"
+    )
+    blank = any(conn.execute(sql, (i,)).fetchone() for i in ids)
+    return RecordSearch(conn).kept_under(ids) if blank else []
+
+
 def _claim_part(
     page: Page,
     conn: sqlite3.Connection,
@@ -3486,6 +3498,7 @@ def _claim_part(
     if part.confirm is not None:
         out.append(f"<p>What points to it: {_model_words(part.confirm.because)}</p>")
     ids = [r.id for r in part.records]
+    kept = _kept_under(conn, ids) if part.finding != "open" else []
     if ids and prev is not None and ids == [r.id for r in prev.part.records]:
         same_as = "record is" if len(ids) == 1 else "records are"
         out.append(f"<p class='muted'>The {same_as} the same as for the part above.</p>")
@@ -3494,6 +3507,12 @@ def _claim_part(
         rows = screen_records.record_rows(conn, ids, sources=sources)
         same = screen_records.Shared(None, None, None)
         out.append(screen_records.table(rows, sources, same=same))
+    for rid, account in kept if ids else ():
+        out.append(
+            f"<p class='muted'>{q(rid)} names no recipient. It stands in the chat stored under "
+            f"this account: {q(account)}. That shows it was sent to that account, not that anyone "
+            "received or read it.</p>"
+        )
     if part.searches:
         used = "; ".join(
             claim_search.search_words(

@@ -969,8 +969,10 @@ class RecordSearch:
         return [n for n in dict.fromkeys(out) if n]
 
     def holds_number(self, aid: str, number: str) -> bool:
-        """Whether an account is written with this number."""
+        """Whether an account is written with this number. A WhatsApp "@lid" is an id, no number."""
         acc = self.names.account_names.get(aid)
+        if acc and acc.identifier.endswith("@lid"):
+            return False
         return bool(acc and _digits(_CHAT_DOMAIN.sub("", acc.identifier)).endswith(number))
 
     def own_numbers(self, dids: Iterable[str | None]) -> set[str]:
@@ -1115,19 +1117,39 @@ class RecordSearch:
         return groups, len(self._twins(groups)), notes
 
     def chat_account(self, r: _Row) -> str | None:
-        """The other side's account where the record itself stores it as the id of its chat. Only
-        apps that keep a chat of two under the account it is with do (`_PEER_KEYED`), never a
-        group, and never a chat where a third account wrote."""
-        key = r.group.partition(":chat:")[2]
-        if not key or namespace(r.app) not in _PEER_KEYED or _GROUP_ID.search(key):
+        """The account a sent message went to, where the row names no recipient and the source keeps
+        its chat under the id of that account. Never a sender. Only where the source is one whose
+        importer reads the direction from the row itself, the app keeps a chat of two so
+        (`_PEER_KEYED`), and the id is one person's: a WhatsApp user id, or elsewhere an id that is
+        also stored as a side of another message of that chat. Never a group, a channel, a bot, a
+        chat with oneself, or a chat where a third account stands."""
+        app, key = namespace(r.app), r.group.partition(":chat:")[2]
+        if r.direction != "outgoing" or r.sides[1] or not key or r.source_id not in self._read_ways:
             return None
-        aid = self._chat_accounts.get((r.source_id, namespace(r.app), key))
+        if app not in _PEER_KEYED or _GROUP_ID.search(key):
+            return None
+        aid = self._chat_accounts.get((r.source_id, app, key))
         if aid is None or self._own(aid, r.device_id):
             return None
-        if _fold(self._titles.get(r.group) or "") == "saved messages":  # a chat with oneself
+        sides = self._chat_sides(r.group)
+        if not _WHATSAPP_USER.fullmatch(key) if app == "whatsapp" else aid not in sides:
             return None
-        others = {x for x in self._chat_sides(r.group) if not self._own(x, r.device_id)}
-        return aid if others <= {aid} else None
+        shown = (self._titles.get(r.group) or "", self._shown.get(aid) or "", key.split("@")[0])
+        if any(_NOT_A_PERSON.search(x) for x in shown) or self.a_notice(aid):
+            return None
+        return aid if {x for x in sides if not self._own(x, r.device_id)} <= {aid} else None
+
+    @cached_property
+    def _read_ways(self) -> set[str]:
+        """The sources whose importer takes a message's direction from the row, and never works it
+        out from who the owner is."""
+        return {i for (i,) in self.conn.execute("SELECT id FROM sources WHERE kind = 'leapp'")}
+
+    def kept_under(self, record_ids: Iterable[str]) -> list[tuple[str, str]]:
+        """The messages among these that name no recipient, each with the account their chat is
+        stored under."""
+        rows = [r for i in record_ids if (r := self.row(i)) and r.group]
+        return [(r.id, self._side(a, r.device_id)) for r in rows if (a := self.chat_account(r))]
 
     @cached_property
     def _chat_accounts(self) -> dict[tuple[str, str, str], str]:
@@ -1457,12 +1479,8 @@ class RecordSearch:
             to = [self._owner_side(others[0] if others else None, r.device_id)]
         sender = (self._owner_side if sent else self._side)(first, r.device_id)
         shown = ", ".join(to) if len(to) < 3 else f"{len(to)} members of the chat"
-        if (not others if sent else first is None) and r.direction != "unknown":
-            if peer := self.chat_account(r):  # the record's own chat id is the other side's account
-                kept = (
-                    f"(not in the record; its chat is kept under {self._side(peer, r.device_id)})"
-                )
-                sender, shown = (sender, kept) if sent else (kept, shown)
+        if peer := self.chat_account(r):  # the record's own chat id is the other side's account
+            shown = f"(not in the record; its chat is kept under {self._side(peer, r.device_id)})"
         title = " ".join((self._titles.get(r.group) or "").split())
         title = title if len(title) <= 80 else title[:80] + "..."
         body = r.text if whole or len(r.text) <= MAX_BODY else r.text[:MAX_BODY] + " [cut here]"
@@ -1847,6 +1865,13 @@ def _either(text: str) -> list[str]:
 # WhatsApp or Kik JID, a Telegram or Messenger user id. Every other app's chat id is a row number,
 # a title or an id of the chat itself.
 _PEER_KEYED = frozenset({"whatsapp", "telegram", "kik", "kik messenger", "facebook messenger"})
+_WHATSAPP_USER = re.compile(r"\d+@(?:s\.whatsapp\.net|lid)")
+# What a chat's title or an account's name says of one that is no single person's.
+_NOT_A_PERSON = re.compile(
+    r"^saved messages$|^telegram$|^777000$|bot$|\b(?:bot|channel|group|broadcast|community"
+    r"|newsletter|announcements?|service|support|official|news|system)\b",
+    re.I,
+)
 _NUMBER_ONLY = re.compile(r"\+?[\d ().-]{7,20}")
 _NOTICE = re.compile(r"(?:\w+ )?system(?: message)?")
 _GROUP_ID = re.compile(r"^-\d|@g\.us$|_g@|@groups\.")

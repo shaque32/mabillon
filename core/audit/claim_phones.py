@@ -95,11 +95,7 @@ def _ends_in(counter: Counter, r: Any, digits: str, side: int) -> bool:
     first, others = r.sides
     if side < 2 and r.direction == "unknown":
         side = 2
-    peer = search.chat_account(r)  # the record keeps its chat under the other side's account
-    if r.direction == "outgoing":
-        others = (*others, peer)
-    else:
-        first = first or peer
+    others = (*others, search.chat_account(r))  # whom a sent message's chat is kept under
     accounts = [first] if side == 0 else [*others] if side == 1 else [first, *others]
     if any(a and search.holds_number(a, digits) for a in accounts):
         return True

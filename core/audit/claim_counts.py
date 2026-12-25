@@ -466,10 +466,8 @@ class Counter:
             sent = sent | (self.search.shown_as(first) if first else set())
             got = got.union(*(self.search.shown_as(x) for x in others))
             blank = not others if r.direction == "outgoing" else first is None
-            if blank and r.direction != "unknown" and (peer := self.search.chat_account(r)):
-                called = self.search.called(peer) | self.search.shown_as(peer)
-                sent, got = (sent, got | called) if r.direction == "outgoing" else (called, got)
-                blank = False
+            if peer := self.search.chat_account(r):
+                got, blank = got | self.search.called(peer) | self.search.shown_as(peer), False
             self._names[k] = sent, got, self.search.held_by(r.id), blank
         return self._names[k]
 

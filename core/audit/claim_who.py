@@ -358,7 +358,8 @@ class Account:
 
     @cached_property
     def digits(self) -> tuple[str, ...]:
-        ids = (re.sub(r"@.*", "", p) for p in (*self.printed, *self.called))
+        written = (*self.printed, *self.called)
+        ids = (re.sub(r"@.*", "", p) for p in written if not p.endswith("@lid"))  # no number
         return tuple(re.sub(r"\D", "", p) for p in ids if not re.search(r"[^\W\d_]", p))
 
 
@@ -414,7 +415,7 @@ def sides_of(search: RecordSearch, r: Any) -> Sides:
     if r.direction == "unknown":
         sent, got = ((a,), tuple(to) or None) if a else (None, None)
         return Sides(r, sent, got, group, held)
-    far = account(peer) if (peer := search.chat_account(r)) else None
+    far = account(peer) if (peer := search.chat_account(r)) else None  # a sent message's, blank
     if not group and (title := search.title(r)):  # what the phone calls the other of two
         far = far and replace(far, printed=(*far.printed, title))
         a = a and (a if a.own else replace(a, printed=(*a.printed, title)))
@@ -422,7 +423,6 @@ def sides_of(search: RecordSearch, r: Any) -> Sides:
     if r.direction == "outgoing":
         alone = search.title(r).strip().casefold() == "saved messages"
         return Sides(r, (mine(a),), tuple(to) or ((far,) if far else None), group, held, alone)
-    a = a or far
     me = mine(next((x for x in to if x.own), None))
     # with no sender, an importer files everybody else in the chat among the receivers
     rest = [x for x in to if not x.own] if a else []
@@ -1243,6 +1243,7 @@ _BETWEEN = re.compile(r"\b(?:between|exchanged|each other|one another)\b")
 _BETWEEN_TIMES = re.compile(
     r"\bbetween (?:the |about |approximately |noon |midnight )*(?=\W*[,\d])"
 )
+_ARRIVED = re.compile(r"(?:receiv|got|get|read|saw|see|view|open)", re.I)  # what "sent" never says
 _IN_PERSON = re.compile(r"\b(?:himself|herself|themselves|personally|in person)\b")
 _SEVERAL = re.compile(
     r"\b(?:calls|messages|texts|imessages|replies|images|pictures|photos|links|files|posts|codes"
@@ -1513,6 +1514,13 @@ class WhoCheck:
         if on and (m := _IN_PERSON.search(text)):
             return f"no record shows who held a phone, so {m[0]!r} is open, a part of its own"
         for o in on:
+            if self.search.chat_account(o.row) and (
+                x := next((x for x in people if x.side == GOT and _ARRIVED.match(x.verb)), None)
+            ):
+                return (
+                    f"{o.row.id} names no recipient: its chat is stored under the account it was"
+                    f" sent to, which shows 'sent to' and never {x.verb!r}: open, a part of its own"
+                )
             if o.row.direction == "unknown" and not o.sent and (m := _ANY_WAY.search(text)):
                 return f"{o.row.id} does not say which way it went, so {m[0]!r} is not shown by it"
             undated = _BETWEEN_TIMES.sub(
