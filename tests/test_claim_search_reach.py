@@ -1,0 +1,239 @@
+"""What a part may say beyond the records it cites (core/audit/claim_reach.py): a first, an only, a
+never or an "all" stands on a search that would have found the others, over a period the claim
+names itself. Every name, number and text is made up."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_claim_search_checks import CHOSEN, FULL, NOOR, NOW, OTTO, VERA, Phone, part, used
+
+LAMP = "bring the lamp to the shed"
+WEEK = {"after": "2026-03-02", "before": "2026-03-06"}
+QUIET = {"after": "2026-03-13", "before": "2026-03-19"}
+IN = " between March 2 and March 6, 2026"
+OFF = " between March 13 and March 19, 2026"
+
+
+class World:
+    """QUILL's phone: calls and texts with two people in one week, and a few on either side."""
+
+    def __init__(self, fidelity: str = FULL) -> None:
+        p = self.phone = Phone(fidelity)
+        p.person("noor", "Noor Adeyemi")
+        p.person("otto", "Otto Lind")
+        for app in ("SMS", "Phone", "Line"):
+            p.account(NOOR, app, tie="noor")
+            p.account(OTTO, app, tie="otto")
+        self.ids = {
+            "before": p.call("02-20 09:00", 30, way="incoming"),
+            "call": p.call("03-04 10:00", 60, way="incoming"),
+            "text": p.message("03-04 10:05", LAMP),
+            "reply": p.message("03-04 10:07", "ok will do", out=True),
+            "to otto": p.call("03-04 11:00", 300, way="outgoing", far=OTTO),
+            "noon": p.call("03-06 12:00", 45, way="incoming"),
+            "missed": p.call("03-06 18:00", 0, way="missed"),
+            "back": p.call("03-12 08:00", 20, way="outgoing"),
+            "april": p.call("04-02 08:00", 15, way="incoming", far=OTTO),
+            "late": p.message("03-20 08:00", "a new lamp came"),
+        }
+
+    def check(self, claim: str, cited: str = "", *searches: tuple[str, dict], **kw: str) -> str:
+        """Refusals of an answer that calls the whole claim shown (or what `finding` says)."""
+        p = self.phone
+        ids = [self.ids[k.strip()] for k in cited.split(",") if k]
+        quotes = [
+            p.conn.execute("SELECT body FROM messages WHERE id = ?", (i,)).fetchone() for i in ids
+        ]
+        cites = [(i, q[0] if q else "") for i, q in zip(ids, quotes, strict=True)]
+        finding = kw.pop("finding", "shown")
+        looked = [used(p, what, **f) for what, f in searches]
+        return p.refused(claim, part(claim, finding, *cites, searches=looked, **kw))
+
+
+def calls(**f: str) -> tuple[str, dict]:
+    return "calls", {"app": "Phone", **WEEK, **f}
+
+
+def texts(**f: str) -> tuple[str, dict]:
+    return "messages", {"app": "SMS", **WEEK, **f}
+
+
+FROM_HER = {"with": "ADEYEMI"}
+REACH = "speaks for more than the records it cites"
+
+
+# ---------------------------------------------------------------- a search must be able to carry it
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited", "searches"),
+    [
+        # every one it finds is cited, or fits
+        (f"The only calls ADEYEMI made to QUILL{IN} were on March 4 and March 6.",
+         "call,noon,missed", [calls(**FROM_HER)]),
+        (f"QUILL's only outgoing call{IN} was to LIND.", "to otto", [calls(direction="outgoing")]),
+        # the cited one is at that end
+        (f"The first call from ADEYEMI{IN} came on March 4.", "call", [calls(**FROM_HER)]),
+        (f"The last call on QUILL's phone{IN} was from ADEYEMI.", "missed", [calls()]),
+        (f"The longest call on QUILL's phone{IN} was with LIND.", "to otto", [calls()]),
+        # nothing found, over all the denial covers
+        (f"ADEYEMI did not text QUILL{OFF}.", "", [texts(**FROM_HER, **QUIET)]),
+        (f"ADEYEMI and QUILL had no contact{OFF}.", "",
+         [("messages", {**FROM_HER, **QUIET}), ("calls", {**FROM_HER, **QUIET})]),
+        (f"No text from ADEYEMI reached QUILL{OFF}.", "", [texts(**FROM_HER, **QUIET)]),
+        (f"There were no calls at all{OFF}.", "", [calls(**QUIET)]),
+    ],
+)  # fmt: skip
+def test_a_full_search_of_the_claims_own_period_carries_it(claim: str, cited: str, searches: list):
+    got = World().check(claim, cited, *searches)
+    # an app the files do not hold could hold others: "contact" is by any app
+    assert got == "" or ("no contact" in claim and "no app was named" in got)
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited", "searches", "why"),
+    [
+        # the search found more than it cites
+        (f"The only call from ADEYEMI{IN} came on March 4.", "call", [calls(**FROM_HER)],
+         "also finds"),
+        (f"The first call from ADEYEMI{IN} came on March 6.", "noon", [calls(**FROM_HER)],
+         "also holds earlier ones"),
+        # a filter hides the ones that break it
+        (f"The only call on QUILL's phone{IN} was with LIND.", "to otto",
+         [calls(**{"with": "LIND"})], "also finds"),
+        (f"Every call on QUILL's phone{IN} was incoming.", "call,noon,missed",
+         [calls(direction="incoming")], REACH),
+        (f"QUILL sent no texts{IN}.", "", [texts(text="ladder")], REACH),
+        # calls alone do not carry "contact", nor one way a denial of both
+        (f"ADEYEMI and QUILL had no contact{OFF}.", "", [calls(**FROM_HER, **QUIET)],
+         "needs a search of the messages too"),
+        # no period, and one that belongs to something else
+        ("ADEYEMI never wrote to QUILL about a ladder.", "", [texts(text="ladder")], REACH),
+        ("QUILL called LIND on March 4, 2026. LIND never called QUILL.", "",
+         [calls(**{"with": "LIND", "direction": "incoming"})], REACH),
+        ("On March 4, 2026, QUILL received his first call from ADEYEMI.", "call",
+         [calls(after="2026-03-04", before="2026-03-04")], REACH),
+    ],
+)  # fmt: skip
+def test_what_a_search_cannot_carry_is_open(claim: str, cited: str, searches: list, why: str):
+    assert why in World().check(claim, cited, *searches)
+
+
+def test_a_chosen_report_carries_no_first_and_no_none():
+    report = World(CHOSEN)
+    claim = f"The first call from ADEYEMI{IN} came on March 4."
+    assert "not a full extraction" in report.check(claim, "call", calls(**FROM_HER))
+    assert report.check(f"There were no calls{OFF}.", "", calls(**QUIET))
+
+
+def test_a_second_phone_of_the_same_person_counts():
+    w = World()
+    c = w.phone.conn
+    c.execute(
+        "INSERT INTO devices (id, source_id, locator, label, timezone)"
+        " VALUES ('dev:p2', 'p1', 'd2', 'Tablet', 'America/New_York')"
+    )
+    c.execute(
+        "INSERT INTO stipulations VALUES ('stip:p2', 'device_owner', 'dev:p2', 'person:vera', 's',"
+        " 'confirmed', 'expert:T', ?)",
+        (NOW,),
+    )
+    c.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id, to_account_id,"
+        " direction, ts_utc, duration_s) VALUES ('call:p1:x', 'p1', 'x', 'dev:p2', 'Phone', ?, ?,"
+        " 'incoming', '2026-03-16T15:00:00Z', 60)",
+        (f"acc:Phone:{NOOR}", f"acc:Phone:{VERA}"),
+    )
+    claim = f"ADEYEMI did not call QUILL{OFF}."
+    assert REACH in w.check(claim, "", calls(phone="Phone", **FROM_HER, **QUIET))
+
+
+# ---------------------------------------------------------------- a word that is no reach
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited"),
+    [
+        ("The call on March 4, 2026 lasted only one minute.", "call"),
+        ("QUILL did not answer ADEYEMI's call at 6:00 p.m. on March 6, 2026.", "missed"),
+        ("ADEYEMI's message made no mention of a price.", "text"),
+        ('The entire message read "bring the lamp to the shed".', "text"),
+        ("QUILL began a call to LIND at 11:00 a.m. on March 4, 2026, which ended at 11:05 a.m.",
+         "to otto"),
+        ("ADEYEMI told QUILL on March 20, 2026 that a new lamp had come.", "late"),
+        ("QUILL's call to LIND on March 4, 2026 was longer than ADEYEMI's call an hour before.",
+         "call,to otto"),
+        ("ADEYEMI tried QUILL at 6:00 p.m. on March 6, 2026 without success.", "missed"),
+        ("ADEYEMI first called and then texted QUILL on March 4, 2026.", "call,text"),
+        ("Five minutes after that call ended, ADEYEMI texted QUILL about a lamp.", "call,text"),
+        ("ADEYEMI called QUILL twice on March 6, 2026, the first at noon and the last at 6:00 p.m.",
+         "noon,missed"),
+    ],
+)  # fmt: skip
+def test_what_the_cited_records_hold_themselves_passes(claim: str, cited: str):
+    assert World().check(claim, cited) == ""
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited"),
+    [
+        ("ADEYEMI called QUILL at 10:00 a.m. on March 4, 2026, the first of many calls.", "call"),
+        ("ADEYEMI called QUILL twice on March 6, 2026; the last was the end of their contact.",
+         "noon,missed"),
+        ("With a call on March 4, 2026, ADEYEMI opened the exchange with QUILL.", "call"),
+        ("ADEYEMI's calls to QUILL dried up after March 12, 2026.", "call,noon,missed"),
+        ("The calls between ADEYEMI and QUILL were all incoming.", "call,noon,missed"),
+        ("QUILL answered each of ADEYEMI's texts.", "text,reply,late"),
+        ("The only one-minute call ADEYEMI placed to QUILL was on March 4, 2026.", "call"),
+        ("ADEYEMI, a new contact, called QUILL on March 4, 2026.", "call"),
+        ("ADEYEMI called QUILL more often than LIND did.", "call,noon,missed"),
+        ("QUILL never replied to ADEYEMI's text of March 20, 2026.", "late"),
+        ("After March 6, 2026, ADEYEMI stopped calling QUILL.", "missed"),
+    ],
+)  # fmt: skip
+def test_what_no_record_holds_is_open(claim: str, cited: str):
+    assert World().check(claim, cited)
+
+
+def test_a_reason_reaches_no_further_than_the_part():
+    w, claim = World(), "ADEYEMI called QUILL at 10:00 a.m. on March 4, 2026."
+    assert w.check(claim, "call", why="An incoming call of one minute.") == ""
+    assert REACH in w.check(claim, "call", why="No earlier call from her is in the files.")
+
+
+# ---------------------------------------------------------------- what breaks a "never"
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited", "breaks"),
+    [
+        (f"QUILL never called LIND{IN}.", "to otto", True),
+        (f"LIND never called QUILL{IN}.", "to otto", False),  # that call went the other way
+        (f"ADEYEMI never texted QUILL{IN}.", "call", False),  # a call is no text
+        (f"ADEYEMI never called QUILL{IN}.", "before", False),  # outside the period
+        (f"Every call QUILL received{IN} was from ADEYEMI.", "to otto", False),
+        (f"Every call on QUILL's phone{IN} was from ADEYEMI.", "to otto", True),
+        (f"The first call from ADEYEMI{IN} was on March 6.", "call", True),
+        (f"The first call from ADEYEMI{IN} was on March 4.", "noon", False),
+    ],
+)
+def test_only_one_of_the_things_denied_breaks_a_never(claim: str, cited: str, breaks: bool):
+    got = World().check(claim, cited, calls(), finding="differs", why="The record says otherwise.")
+    assert (got == "") is breaks
+
+
+# ---------------------------------------------------------------- days and times
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited", "why"),
+    [
+        ("ADEYEMI called QUILL before March 4, 2026.", "call", "before March 4"),
+        ("ADEYEMI called QUILL before March 5, 2026.", "call", ""),
+        ("ADEYEMI called QUILL on March 4, 2026, after 11:00 a.m.", "call", "after 11:00"),
+    ],
+)
+def test_a_bound_is_held_against_the_record_on_its_own_side(claim: str, cited: str, why: str):
+    got = World().check(claim, cited)
+    assert why in got if why else got == ""
