@@ -66,6 +66,10 @@ _CLOCK = re.compile(
 )
 _BARE_FIRST = re.compile(rf"(?<![\d:./-])\d{{1,2}}\s+{_JOIN}\s+(?=\d{{1,2}}(?::\d{{2}})?\s*[ap]\.?\s?m\b)", re.I)  # fmt: skip  # noqa: E501
 
+_HALF_SAID = re.compile(  # "1:30 in the afternoon"
+    r"\s+(?:in\s+the|that|the\s+same)\s+(?:(?P<a>morning)|afternoon|evening)\b", re.IGNORECASE
+)
+
 
 @dataclass(frozen=True)
 class _Clock:
@@ -94,6 +98,9 @@ def _clocks(text: str) -> list[_Clock] | None:
             if half is None and after and after.group("ap"):  # "between 9:36 and 9:52 p.m."
                 if re.fullmatch(rf"\s+{_JOIN}\s+", plain[m.end() : after.start()]):
                     half = after.group("ap")
+            if half is None and m.group("h") and int(m.group("h")) <= 12:
+                said = _HALF_SAID.match(plain, m.end())
+                half = said and ("a" if said.group("a") else "p")
             if half is not None:
                 if not 1 <= h <= 12:
                     return None
