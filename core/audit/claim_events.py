@@ -218,16 +218,16 @@ class Events:
         """Why the call that fits a statement is not the one it means: another one between the same
         two sides stands at the very minute the claim gives, and this one a minute or two away."""
         clocks = [d for d in s.details if d.kind == "clock"]
-        if len(clocks) != 1 or any(r.group for r in here) or any(d.kind == "quote" for d in s.details):
+        quoted = any(d.kind == "quote" for d in s.details)
+        if len(clocks) != 1 or quoted or any(r.group for r in here):
             return ""
         d, said = clocks[0], self.blank[s.start : s.end]
         if s.sub or len(ca._CLOCK.findall(said)) > 1 or _MORE_THAN_ONE.search(said):
             return ""
         near = self.blank[max(0, d.start - 30) : d.end + 6]
-        wanted = [w for m in ca._CLOCK.finditer(self.claim[d.start : d.end]) for w in ca._minutes(m)]
-        if ca._HEDGED.search(near) or ca._LOOSELY.search(near) or ":" not in self.claim[
-            d.start : d.end
-        ]:  # fmt: skip
+        clock = self.claim[d.start : d.end]
+        wanted = [w for m in ca._CLOCK.finditer(clock) for w in ca._minutes(m)]
+        if ca._HEDGED.search(near) or ca._LOOSELY.search(near) or ":" not in clock:
             return ""
 
         def there(r: Any) -> bool:

@@ -32,7 +32,7 @@ _AS_LABEL = re.compile(
     r"(?:[^.;,]{0,50} (?:as|under))?|\b(?:goes|went|going) by)\W*$",
     re.I,
 )
-_LABEL_AFTER = re.compile(rf"[\"”]? (?:{_AN_ACCOUNT}|chat|thread|entry)\b(?! (?:me|him|her)\b)", re.I)
+_LABEL_AFTER = re.compile(rf"[\"”]? (?:{_AN_ACCOUNT}|chat|thread|entry)\b", re.I)
 _A_HANDLE = re.compile(r"[\d_@]|\w\.\w|^(?!(?:Mc|Mac|Fitz|De|Di|La|Le|Van|O)[A-Z])\w*[a-z][A-Z]")
 _NO_PERSON = re.compile(  # a shop, a service, or what somebody is to the phone's owner
     r"\b(?:team|support|service|shop|store|garage|tires?|autos?|motors?|repairs?|plumbing|roofing"
@@ -43,6 +43,12 @@ _NO_PERSON = re.compile(  # a shop, a service, or what somebody is to the phone'
     r"|mom|mum|mama|ma|dad|papa|pop|pops|sis|bro|home|work)\b",
     re.I,
 )
+
+
+def problems(check: AnswerCheck, claim: str, p: Part) -> list[str]:
+    """What a part takes from a saved name or a contact entry that neither holds."""
+    why = only_saved(check, claim, p) or of_contacts(check, claim, p)
+    return [why] if why else []
 
 
 def only_saved(check: AnswerCheck, claim: str, p: Part) -> str:
@@ -71,12 +77,9 @@ def only_saved(check: AnswerCheck, claim: str, p: Part) -> str:
             f'"confirm": {{"account": "{account}", "person": "{said}", "because":'
             f' "{_pointer(check, o.row, a.printed[0])}"}}'
         )
-        how = (
-            f"'confirm' with {asks}"
-            if p.finding == "shown"
-            else f"give {said!r} a part of its own, 'confirm' with {asks}, and leave the name out of"
-            " this part"
-        )
+        how = f"'confirm' with {asks}"
+        if p.finding != "shown":
+            how = f"give {said!r} a part of its own, {how}, and leave the name out of this part"
         return (
             f"no expert tied {account} to anyone, and a saved name, a display name or a handle does"
             f" not show that it was {said!r}: {how}"
@@ -115,9 +118,7 @@ def _no_person(name: str, printed: tuple[str, ...]) -> bool:
     return bool(_NO_PERSON.search(name))
 
 
-def _of_document(
-    check: AnswerCheck, claim: str, name: cw.Piece, a: cw.Account, why: str
-) -> bool:
+def _of_document(check: AnswerCheck, claim: str, name: cw.Piece, a: cw.Account, why: str) -> bool:
     """Whether the document sets the name as the word for this very account or number, not as the
     name of a person it says used it, and the reason says so."""
     label, document = claim[name.start : name.end].strip('"“” ,.'), check.who.document or ""

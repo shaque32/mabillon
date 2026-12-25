@@ -27,7 +27,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from core.audit import claim_answer as ca
-from core.audit import claim_gaps, claim_other
+from core.audit import claim_gaps, claim_named, claim_other
 from core.audit.claim_calls import without_untaken
 
 if TYPE_CHECKING:
@@ -1063,7 +1063,13 @@ class Reach:
         gaps: list[str] = []
         if not app:
             gaps.append("no app was named, and an app these files do not hold could hold others")
-        for did in self.search.phones_of(sentence) or self.search.phones_of(t.all):
+        # "the TARGET PHONE holds no calls": of its own file, by the document's word for it
+        filed = {
+            d for n in claim_named.phones(self.check, self.claim[a:b]) if n.filed for d in n.phones
+        }
+        for did in (
+            sorted(filed) or self.search.phones_of(sentence) or self.search.phones_of(t.all)
+        ):  # fmt: skip
             here = {**base, "phone": did}
             rows += self._rows(self.search.run(s.search, here).ids)
             gaps += [g for g in self.search.gaps(s.search, here) if not g.startswith("no app was")]

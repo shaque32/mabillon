@@ -43,9 +43,12 @@ def _sentence(claim: str, at: int) -> tuple[int, int]:
     return ends[n], ends[n + 1]
 
 
+_Found = Sequence[re.Match[str]]
+
+
 def of_sentence(
-    claim: str, span: tuple[int, int], clocks: Sequence[re.Match[str]], days: Sequence[re.Match[str]]
-) -> tuple[list[re.Match[str]], list[re.Match[str]]]:
+    claim: str, span: tuple[int, int], clocks: _Found, days: _Found
+) -> tuple[_Found, _Found]:
     """The clock times and the days of the one sentence that a part stands in. One with no day of
     its own is of the last day named before it, unless its words move it to another."""
     a, b = _sentence(claim, span[0])
@@ -72,9 +75,8 @@ def other_service(search: RecordSearch, named: Collection[str], texts: Sequence[
     held = {search.kind_of(r) for r in texts} & _SERVICES
     if not said or len(held) == 0 or said & held:
         return ""
-    return (
-        f"the source says {', '.join(sorted(held))} of what it cites, not {', '.join(sorted(said))}"
-    )
+    kind, other = ", ".join(sorted(held)), ", ".join(sorted(said))
+    return f"the source says {kind} of what it cites, not {other}"
 
 
 def service_unsaid(search: RecordSearch, words: str, texts: Sequence[Any]) -> str:
@@ -84,7 +86,14 @@ def service_unsaid(search: RecordSearch, words: str, texts: Sequence[Any]) -> st
     if not said or not texts:
         return ""
     held = {search.service_of(r) for r in texts}
-    if "" in held and said != {"sms"} or "mms" in said and "sms" in held or "sms" in said and "mms" in held:
+    if (
+        "" in held
+        and said != {"sms"}
+        or "mms" in said
+        and "sms" in held
+        or "sms" in said
+        and "mms" in held
+    ):
         return (
             f"the source of {texts[0].id} does not say for sure which service it went by, so it"
             f" cannot differ from {' or '.join(sorted(said))!r}: open"

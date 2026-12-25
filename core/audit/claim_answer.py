@@ -649,8 +649,7 @@ class AnswerCheck:
                 cut = cut or claim_quotes.marked(claim, p.words, self._rows(p))
                 cut = cut or claim_confirm.saved_as(self, p)
                 why = [cut] if cut else []
-            saved = claim_saved.only_saved(self, claim, p) or claim_saved.of_contacts(self, claim, p)
-            why = [*why, saved] if saved else why
+            why = [*why, *claim_saved.problems(self, claim, p)]
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
         out = out or self._one_event(claim, answer)
         if not out and (why := claim_events.Events(self, claim, answer.parts).problem()):

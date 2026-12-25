@@ -216,6 +216,9 @@ def copy_fits(check: AnswerCheck, claim: str, p: Part, beside: set[str], reach: 
             continue
         if filed and not any(o.device_id in on for o in some for on in filed):
             continue
+        dated = ca._DAY.search(p.words) or ca._CLOCK.search(p.words) or ca._WEEKDAY.search(p.words)
+        if dated and not all(check.search.zone(o.device_id) for o in some):
+            continue  # its times print in UTC, which is no day of that phone's
         cited = [ca.CitedRecord(id=o.id, quote=o.text if o.group else "") for o in some]
         there = p.model_copy(update={"records": cited, "searches": []})
         if check._same(claim, there) or check._as_claimed(
@@ -394,9 +397,21 @@ def slow_answer(
 
 _NOW_IT_IS = re.compile(
     r"\b(?:it'?s|its|it is|now)(?: (?:about|almost|like|only|already|past|just))? "
-    r"(?P<h>1[0-2]|[1-9])(?::(?P<m>[0-5]\d))? ?(?P<ap>[ap])\.?m?\b",
+    r"(?:(?P<h>1[0-2]|[1-9])(?::(?P<m>[0-5]\d))? ?(?P<ap>[ap])\.?m?|(?P<w>noon|midnight)"
+    # "its 5:30 here" may be of either half of the day; "its 1120" is an hour only where one fits
+    r"|(?P<h2>1[0-2]|[1-9]):(?P<m2>[0-5]\d)|(?P<h3>1[0-2]|[1-9])(?P<m3>[0-5]\d))(?![\d:])\b",
     re.I,
 )
+
+
+def _said_hour(m: re.Match[str]) -> tuple[int, int]:
+    """The minute of the day that a message says it is, and the round it is told on."""
+    if m["w"]:
+        return 720 * (m["w"].casefold() == "noon"), 1440
+    if m["ap"]:
+        half = 720 * (m["ap"].casefold() == "p")
+        return int(m["h"]) % 12 * 60 + int(m["m"] or 0) + half, 1440
+    return int(m["h2"] or m["h3"]) % 12 * 60 + int(m["m2"] or m["m3"]), 720
 
 
 def points_to_zone(check: AnswerCheck, because: str, ids: Iterable[str], zone: str) -> bool:
@@ -413,11 +428,12 @@ def points_to_zone(check: AnswerCheck, because: str, ids: Iterable[str], zone: s
             continue
         if r.ts and (m := _NOW_IT_IS.search(r.text)):
             local = r.ts.astimezone(ZoneInfo(zone))
-            said = int(m["h"]) % 12 * 60 + int(m["m"] or 0) + 720 * (m["ap"].casefold() == "p")
-            off = abs(local.hour * 60 + local.minute - said)
-            if min(off, 1440 - off) > 35:
+            said, round_ = _said_hour(m)
+            off = abs(local.hour * 60 + local.minute - said) % round_
+            near = min(off, round_ - off) <= 35
+            if not near and not m["h3"]:
                 return False
-            fits = True
+            fits = fits or near
         words = set(ca._words(r.text).split())
         named = re.findall(r"\b[A-Z][a-z]{2,}\b", ca._blank(because))
         quoted = [ca._words(q) for q in ca._QUOTED.findall(because)]

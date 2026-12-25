@@ -53,6 +53,14 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
             names = {*names, full, *aliases}
     numbers = {d for n in names if len(d := claim_terms.digits(n)) > 6 and not _LETTER.search(n)}
     asked = claim_terms.digits(c.account)
+    if tied := _of_the_number(check, asked):
+        # the very number is one that an expert tied, in another app or for its calls
+        if tied & {ca._words(n) for n in names}:
+            return ""
+        return (
+            f"an expert tied the number of {c.account!r} to somebody else, so nothing here points"
+            f" to {c.person!r}: what they wrote from it once does not make it theirs, and it is open"
+        )
     if document and len(asked) > 6 and asked in numbers:
         if any(claim_terms.same(asked, n) for n in claim_terms.given(document, c.person, ())):
             return ""
@@ -92,6 +100,15 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
         " name or a saved name that fits, or what the document says; a saved name of somebody"
         " else, or that a call or a message was made, points to nobody, and then it is open"
     )
+
+
+def _of_the_number(check: AnswerCheck, number: str) -> set[str]:
+    """The names of those whom an expert tied to a full number, in whatever app."""
+    if len(number) < 10:
+        return set()
+    accounts = check.search.names.account_names
+    held = [a for a in accounts if check.search.holds_number(a, number)]
+    return {ca._words(n) for a in held for n in check.search.names_of(a)}
 
 
 def _is_of(check: AnswerCheck, i: str, account: str) -> bool:

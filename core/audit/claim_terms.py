@@ -51,6 +51,10 @@ _BY_MEANS = re.compile(
     r"(?:(?!\b(?:to|that|who|which|and)\b)[^.;()])*\b(?:using|from) (?:[a-z]+ ){0,4}"
 )
 _USED = re.compile(r"^\W*(?:\w+ ){0,2}us(?:ed|es|ing) $")
+_USED_ONE = re.compile(
+    r"[\"”)\s,]*(?:(?:also|then|later|primarily) )?us(?:ed|es) "
+    r"(?:(?!(?:to|by|from|and|with whom|who|that)\b)[\w-]+ ){0,10}"
+)
 _ONE_MORE = re.compile(r"\W*(?:(?:and|or|also|the|later|then|numbers?|telephone|phone)\b\W*)*")
 _PERSON = r"(?:[A-Z][\w'’-]*\.? ){1,3}[A-Z][\w'’-]+"
 
@@ -111,6 +115,11 @@ def _in_sentence(said: str, label: str, names: Collection[str]) -> list[str]:
         # "HALLORAN also used the PREPAID, (312) 555-0199": what he used is no other person
         away = (x for x, _ in others if x >= b and not _USED.search(said[b:x]))
         end = min(away, default=len(said))
+        # "Dana SABLE ("SABLE") used (646) 555-0104 (the "BURNER")": the number is of both
+        if both := next((v for v in behind if v[0] >= b and v[1] <= end + 1
+                         and _USED_ONE.fullmatch(said[b : v[0]])), None):  # fmt: skip
+            out.append(said[slice(*both)])
+            continue
         after = [v for v in spans if b <= v[0] < end and v not in behind]
         while len(after) > 1 and _REACHED.search(said[b : after[0][0]]) and (
             _BY_MEANS.fullmatch(said[after[0][1] : after[1][0]])

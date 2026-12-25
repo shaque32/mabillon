@@ -71,8 +71,8 @@ class Phone:
         )
         if tie:
             self.conn.execute(
-                "INSERT OR REPLACE INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed', 'b',"
-                " 'expert:T', ?)",
+                "INSERT OR REPLACE INTO identity_links VALUES (?, ?, ?, 'confirmed', 'confirmed',"
+                " 'b', 'expert:T', ?)",
                 (f"link:{aid}", aid, f"person:{tie}", NOW),
             )
         return aid
