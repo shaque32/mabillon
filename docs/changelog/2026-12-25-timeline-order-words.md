@@ -21,18 +21,19 @@
   a song two weeks earlier tried to call") are not read for order, and "prior" alone ("the
   phone's prior user") is no order word. Beside a clock time, "after" or "before" with an event
   of its own ("before he drove home") reads both ways too; "after that call" still orders.
-  A distance also counts when it is worded "later that month", "earlier in March", "weeks later" or
-  "some time later"; "later that day" is still that day (Claude review of #394).
+  A distance also counts when it is worded "later that month", "earlier in March", "weeks later",
+  "some time later", "at a later date", "two weeks on" or "the same month"; "later that day" is still that day (Claude review of #394).
   "Matches" no longer says "in the order it states": within the tolerance a record may stand on
   either side. A record within the stated time in a sentence whose distance or order is not
   read gets the chip "Distance not read". A sentence whose negation governs the named record,
   before it in its own clause ("logged no calls from (919) 916-3476 on July 26, 2024", "No
   message ... was sent", "did not send ...", "is missing a message ..."), gets the chip
   "Absence not checked": the records it names stay listed, and none matches or contradicts it.
-  A negation of another verb, with a clause of its own after it in which somebody sends the record
-  ("did not say who the money was for when he texted REYES ...", "never called REYES again after
-  he texted ...", "did not say who sent ..."), denies no record: the row is checked (Claude review
-  of #394). A "no" after the record, in another clause, or in "no other" changes nothing; the "and" of "between A and B"
+  Any other sentence with a negation word before the record ("did not say who the money was for
+  when he texted REYES ...", "no one told ...", "denied that ...", "failed to tell ..."), or a verb
+  that denies it just after ("... was never sent"), gets the chip "Negation not read": the row
+  says how far the record is from the stated time and never "Matches" or "Differs" (Claude review
+  and overseer on #394; word lists read 13 of the overseer's 18 denials as "Matches"). A "no" after the record in another clause changes nothing; the "and" of "between A and B"
   and a comma just before the record end no clause. A row whose sentence names two records,
   one at the stated time, now names the one that is off ("Of the records the sentence names,
   the call with ... is not within 5 min of the stated time") where it said no record was. A wrong weekday stays flagged beside it. A relative
@@ -54,16 +55,12 @@
   report, screen, govdoc, zone, fidelity and demo tests pass (1,140, Python 3.12). The fidelity
   tracer read the version before this one with 0 faults on 895 made sentences and the timeline
   and report of v5, A13 and iOS 15 (372 rows); the changes after
-  it (absence words, and distances like "later that month") are traced again on the group's final head.
+  it (absence words, the new chip, and distances like "later that month") are traced again on the group's final head.
 - Open: which order words take an object is a word list (after, before, following, prior), not a
   parse; any of them anywhere before a date reads both ways, also where the sentence plainly
   dates the message. "once" and "when" are not in the list, so "On March 1, 2026, once the car
-  was moved, ..." reads as that date. Absence is a word list too: a negation it does not hold
-  ("none of the messages", "denied sending", "did not, as alleged, send") reads as if no
-  absence were said. A "no" phrase of the sentence's own before the record, with no comma or
-  "and" between ("On March 1, 2026, PETROV with no messages left told REYES ..."), reads as an
-  absence: the row lists the record and does not check it, and a wrong date there is not
-  flagged. A passive absence ("No calls were received from ...") is read rightly that way. A distance is recognised only as a
+  was moved, ..." reads as that date. The negation words are a list too: a denial with none of them ("ceased
+  to text", "it is false that ...") reads as if nothing were denied. A passive absence ("No calls were received from ...") is read rightly that way. A distance is recognised only as a
   number or count word with a unit ("two weeks later") or in the wordings above. No verdict reads the timeline check. The
   citation tracer's part for the new chips and sentences (0.7.0) is in the same pull request.
 - Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (a

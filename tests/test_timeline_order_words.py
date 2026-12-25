@@ -276,7 +276,9 @@ def test_a_sentence_about_absent_records_is_not_compared(conn) -> None:
     ],
 )
 def test_a_sentence_that_names_a_present_record_is_no_absence(conn, sentence) -> None:
-    assert _row(conn, sentence).status == "matches"
+    """Its negation is not read: the row says where the record is, and no more."""
+    r = _row(conn, sentence)
+    assert r.status == "denial" and "The record is within the stated time" in r.summary
 
 
 @pytest.mark.parametrize(
@@ -328,16 +330,11 @@ def test_a_negation_before_the_record_makes_an_absence(conn, sentence) -> None:
     [
         (f"12. On March 18, 2026, PETROV told REYES {QUOTE} and had no other contact.", "matches"),
         (f"12. On March 1, 2026, PETROV told REYES {QUOTE} and had no other contact.", "differs"),
-        (f"12. On March 1, 2026, PETROV, who had no job, told REYES {QUOTE}.", "differs"),
-        (f"12. PETROV had no answer to his calls and told REYES {QUOTE} on March 1, 2026.",
-         "differs"),
-        (f"12. There was no reply to PETROV's text messages, so on March 1, 2026 he told REYES"
-         f" {QUOTE}.", "differs"),
         (f"12. On March 1, 2026, PETROV told REYES {QUOTE}, not knowing he was watched.",
          "differs"),
     ],
 )  # fmt: skip
-def test_a_negation_after_the_record_or_elsewhere_changes_nothing(conn, sentence, status) -> None:
+def test_a_negation_after_the_record_changes_nothing(conn, sentence, status) -> None:
     assert _row(conn, sentence).status == status
 
 
@@ -378,45 +375,82 @@ def test_a_row_names_the_one_record_that_is_off(conn) -> None:
     assert "No record the sentence names" not in r.summary
 
 
-# Claude review of #394 (2026-12-25): a negation that governs another verb, and "later that month".
+# Claude review and overseer on #394 (2026-12-25): a sentence with a negation Mabillon does not
+# read neither matches nor differs, whether it says the record was sent or not.
 
 
 @pytest.mark.parametrize(
-    "said",
+    ("said", "word"),
     [
-        f"PETROV did not say who the money was for when he texted REYES {QUOTE}",
-        f"PETROV never called REYES again after he texted him {QUOTE}",
-        f"PETROV did not call REYES again after texting him {QUOTE}",
-        f"PETROV did not call until he had sent REYES {QUOTE}",
-        f"PETROV did not say who sent {QUOTE}",
-        f"there were no calls before PETROV told REYES {QUOTE}",
+        # sent
+        (f"PETROV did not say who the money was for when he texted REYES {QUOTE}", "not"),
+        (f"PETROV never called REYES again after he texted him {QUOTE}", "never"),
+        (f"PETROV did not call until he had sent REYES {QUOTE}", "not"),
+        (f"PETROV did not say who sent {QUOTE}", "not"),
+        (f"PETROV had no answer to his calls and told REYES {QUOTE}", "no"),
+        (f"PETROV, who had no job, told REYES {QUOTE}", "no"),
+        (f"PETROV with no messages left told REYES {QUOTE}", "no"),
+        (f"PETROV couldn't talk, so he told REYES {QUOTE}", "couldn't"),
+        # not sent, or not known
+        (f"PETROV not once told REYES {QUOTE}", "not"),
+        (f"no one after dinner told REYES {QUOTE}", "no"),
+        (f"there is no evidence that when he was home PETROV texted REYES {QUOTE}", "no"),
+        (f"nobody who knew REYES texted him {QUOTE}", "nobody"),
+        (f"the phone does not show that anyone who messaged REYES sent him {QUOTE}", "not"),
+        (f"PETROV denied that after lunch he texted REYES {QUOTE}", "denied"),
+        (f"PETROV failed to tell REYES {QUOTE}", "failed"),
+        (f"without telling REYES {QUOTE} PETROV left", "without"),
+        (f"no message was sent after lunch saying {QUOTE}", "no"),
+        (f"the message {QUOTE} was never sent", "never"),
+        (f"the message {QUOTE} wasn't sent to REYES", "wasn't"),
     ],
 )
-def test_a_negation_of_another_verb_is_no_absence(conn, said) -> None:
-    for day, status in (("March 1", {"differs", "apart"}), ("March 18", {"matches"})):
+def test_a_negation_not_read_neither_matches_nor_differs(conn, said, word) -> None:
+    for day, where in (
+        ("March 18", "within the stated time"),
+        ("March 1", "16 days 16 h after it"),
+    ):
         r = _row(conn, f"12. On {day}, 2026, {said}.")
-        assert r.status in status and not r.links[0].negated, r.summary
+        assert r.status == "denial" and STATUS_TEXT[r.status] == "Negation not read"
+        assert r.summary.startswith(f'The sentence uses the word "{word}", and Mabillon does not')
+        assert f"The record is {where}" in r.summary and r.links[0].total == 2
+        assert "1 names a record beside a negation" in timeline_summary([r], Settings())
 
 
 @pytest.mark.parametrize(
     "said",
     [
         f"PETROV did not text REYES when he got home and never sent {QUOTE}",
-        f"the phone holds no message sent after PETROV called REYES saying {QUOTE}",
-        f"no message was sent after lunch saying {QUOTE}",
         f"PETROV did not send REYES {QUOTE}",
+        f"PETROV had never before told REYES {QUOTE}",
         f"there is no record that PETROV texted {QUOTE}",
-        f"there is no message from anyone who called REYES and no text {QUOTE}",
-        f"PETROV did not tell REYES before lunch {QUOTE}",
     ],
 )
-def test_a_negation_of_the_record_is_still_an_absence(conn, said) -> None:
+def test_a_plain_denial_of_the_record_is_still_an_absence(conn, said) -> None:
     assert _row(conn, f"12. On March 18, 2026, {said}.").status == "absent"
+
+
+def test_an_exhibit_number_is_no_negation(conn) -> None:
+    r = _row(conn, f"12. As Exhibit No. 4 shows, on March 1, 2026, PETROV told REYES {QUOTE}.")
+    assert r.status == "differs"
+
+
+def test_a_wrong_weekday_stays_flagged_beside_a_negation_not_read(conn) -> None:
+    r = _row(conn, f"12. On Tuesday, March 18, 2026, PETROV failed to tell REYES {QUOTE}.")
+    assert r.status == "weekday" and any('uses the word "failed"' in n for n in r.notes)
+
+
+@pytest.mark.parametrize("when", ["the same month", "two weeks on", "in the days that followed"])
+def test_a_distance_with_no_order_word_is_not_flagged(conn, when) -> None:
+    r = _row(conn, f"12. REYES was arrested on March 1, 2026, and {when} PETROV told him {QUOTE}.")
+    assert r.status == "apart" and "a distance from the stated time" in r.summary
 
 
 @pytest.mark.parametrize(
     "when",
     [
+        "a fortnight later",
+        "at a later date",
         "later that month",
         "later in the month",
         "later that same month",
