@@ -17,7 +17,8 @@ import json
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 from urllib.parse import quote as urlquote
 
 from core import pipeline
@@ -3402,6 +3403,20 @@ def _finding_words(part: claim_search.claim_answer.Part) -> str:
     }.get(part.finding, "Not settled by these files")
 
 
+def _second_reading(said: Mapping[str, Any] | None) -> str:
+    """What the second reading said of a part it turned to open (core/audit/second_reading.py):
+    the first finding, whose reason stands above, and why it does not stand."""
+    if not said or said.get("says") == "holds":
+        return ""
+    first = {"shown": "that the records show this", "differs": "that the records say otherwise"}
+    found = first.get(str(said.get("first")), "something else")
+    if said.get("says") == "unread":
+        why = "The model's second reading of it gave nothing code could use"
+    else:
+        why = f"The model's second reading doubts it: {_model_words(str(said.get('why', '')))}"
+    return f"<p>The model first found {found}. {why.rstrip('.')}. So the part is left open.</p>"
+
+
 # Why a claim that was searched has no parts to show (core/audit/claim_search.py Outcome).
 NO_ANSWER = {
     "refused": "The model gave no answer that passes code's checks, so there is nothing to read.",
@@ -3467,6 +3482,7 @@ def _claim_part(
         f"<li id='{anchor}'><h3>{q(part.words)}</h3>",
         f"<p><strong>{_finding_words(part)}.</strong> {_model_words(part.why)}</p>",
     ]
+    out.append(_second_reading(p.second))
     if part.confirm is not None:
         out.append(f"<p>What points to it: {_model_words(part.confirm.because)}</p>")
     ids = [r.id for r in part.records]

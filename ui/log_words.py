@@ -213,6 +213,17 @@ def _claim_search_round(p: dict) -> str:
     return f"Claim search{_for(p)}: the model {did}."
 
 
+def _claim_second_reading(p: dict) -> str:
+    read = p.get("read") if isinstance(p.get("read"), list) else []
+    if _s(p, "reply") != "read":
+        return f"Claim search{_for(p)}: the second reading gave a reply code could not use."
+    doubted = sum(1 for x in read if isinstance(x, dict) and x.get("says") == "doubt")
+    return (
+        f"Claim search{_for(p)}: the model read {_plural(len(read), 'part')} of the answer again "
+        f"and doubted {doubted}."
+    )
+
+
 def _claim_search_answer(p: dict) -> str:
     parts = p.get("parts") if isinstance(p.get("parts"), list) else []
     if _s(p, "outcome") != "answered":
@@ -316,6 +327,7 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "testability.accept": lambda p: f"Accepted the proposed check{_for(p)}{_reason(p)}",
     "testability.reject": lambda p: f"Rejected the proposed check{_for(p)}{_reason(p)}",
     "claim_search.round": _claim_search_round,
+    "claim_search.second_reading": _claim_second_reading,
     "claim_search.answer": _claim_search_answer,
     "claim_search.accept": lambda p: f"Accepted {_claim_part(p)}{_reason(p)}",
     "claim_search.reject": lambda p: f"Rejected {_claim_part(p)}{_reason(p)}",
