@@ -295,7 +295,7 @@ def step_claims(w: Walk) -> None:
     if w.claims is not None:
         need(total == w.claims, f"{total} claims proposed, wanted {w.claims}")
     one_by_one = total
-    if proposed.locator("[type=submit]").count():
+    if proposed.locator("[type=submit]:not([formmethod='dialog'])").count():
         m = re.search(r"Accept all (\d+) proposed claims?", w.text())
         need(m, "the Accept all button does not say how many claims it accepts")
         w.submit(proposed)
