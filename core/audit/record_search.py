@@ -1026,14 +1026,19 @@ class RecordSearch:
         return self._account_called(aid)
 
     def chat_account(self, r: _Row) -> str | None:
-        """The other side's account where the record itself stores it as the id of its chat: an
-        app that keeps a chat of two under the account it is with. Never read from who else wrote
-        there, nor from a title."""
-        app, _, key = r.group.partition(":chat:")
-        if not key:
+        """The other side's account where the record itself stores it as the id of its chat. Only
+        apps that keep a chat of two under the account it is with do (`_PEER_KEYED`), never a
+        group, and never a chat where a third account wrote."""
+        key = r.group.partition(":chat:")[2]
+        if not key or namespace(r.app) not in _PEER_KEYED or _GROUP_ID.search(key):
             return None
         aid = self._chat_accounts.get((r.source_id, namespace(r.app), key))
-        return None if aid is None or self._own(aid, r.device_id) else aid
+        if aid is None or self._own(aid, r.device_id):
+            return None
+        if _fold(self._titles.get(r.group) or "") == "saved messages":  # a chat with oneself
+            return None
+        others = {x for x in self._chat_sides(r.group) if not self._own(x, r.device_id)}
+        return aid if others <= {aid} else None
 
     @cached_property
     def _chat_accounts(self) -> dict[tuple[str, str, str], str]:
@@ -1063,6 +1068,93 @@ class RecordSearch:
         elif r.direction in ("incoming", "missed"):
             got = got | own
         return sent, got
+
+    def printed(self, aid: str, did: str | None) -> tuple[str, ...]:
+        """How the files write an account: its id, the name it shows, and the names a phone saves
+        it under."""
+        acc = self.names.account_names[aid]
+        key, shown = _ident_key(acc.identifier), self._shown.get(aid)
+        saved = (n for d, n in self._saved.get(key, []) if d == did)
+        return (acc.identifier, *([shown] if shown else []), *saved, *self._handles.get(key, ()))
+
+    @cached_property
+    def _handles(self) -> dict[str, set[str]]:
+        """An account's id -> the usernames that stand beside it in one saved contact."""
+        entries: dict[str, set[str]] = {}
+        for cid, ident in self.conn.execute("SELECT id, identifier FROM contacts"):
+            entries.setdefault(cid.partition("#")[0], set()).add(ident)
+        out: dict[str, set[str]] = {}
+        for idents in entries.values():
+            names = {x for x in idents if re.search(r"[^\W\d_]", x)}
+            for x in idents if names else ():
+                out.setdefault(_ident_key(x), set()).update(names)
+        return out
+
+    @cached_property
+    def printed_names(self) -> set[str]:
+        """Every name the files or the case print for somebody, its letters and digits alone."""
+        saved = (n for rows in self._saved.values() for _, n in rows)
+        names = (*self._shown.values(), *saved, *self.known)
+        return {"".join(re.findall(r"[^\W_]+", _fold(n))) for n in names if n} - {""}
+
+    def title(self, r: _Row) -> str:
+        """What the phone calls the chat a message stands in."""
+        return self._titles.get(r.group) or ""
+
+    def is_own(self, aid: str, did: str | None) -> bool:
+        """Whether an account is the phone's own."""
+        return self._own(aid, did)
+
+    def is_group(self, r: _Row) -> bool:
+        """Whether a message's chat holds more than one side beside the phone's own. A number
+        written in two ways is one side, and so are two accounts tied to one person; the app's
+        own notices are none."""
+        if not r.group:
+            return False
+        if _GROUP_ID.search(r.group.partition(":chat:")[2]):
+            return True
+        own, others = False, set()
+        for aid in self._chat_sides(r.group):
+            who = self.tied(aid)[0]
+            if self._own(aid, r.device_id) or any(
+                r.device_id in self.names.users.get(x, ()) for x in who
+            ):
+                own = True
+            elif not self.a_notice(aid):
+                ident = self.names.account_names[aid].identifier
+                line = re.sub(r"\D", "", ident)[-10:] if _NUMBER_ONLY.fullmatch(ident) else ident
+                others.add(who or line)
+        return len(others) > (1 if own or r.direction != "unknown" else 2)
+
+    def a_notice(self, aid: str) -> bool:
+        """Whether an account is not anybody's but the app's own, which writes its notices."""
+        said = _CHAT_DOMAIN.sub("", self.names.account_names[aid].identifier).strip().casefold()
+        return bool(_NOTICE.fullmatch(said))
+
+    @cached_property
+    def _forwarded(self) -> dict[str, str]:
+        has = {r[1] for r in self.conn.execute("PRAGMA table_info(messages)")}
+        if "forwarded" not in has:  # a case made before the column
+            return {}
+        rows = self.conn.execute("SELECT id, forwarded_from_raw FROM messages WHERE forwarded = 1")
+        return {i: raw or "" for i, raw in rows}
+
+    def forwarded(self, record_id: str) -> bool:
+        """Whether the source marks a message as forwarded: its words are then another's."""
+        return record_id in self._forwarded
+
+    def same_event(self, a: _Row, b: _Row) -> bool:
+        """Whether two rows may be one message or call: the same row, another phone's copy of it,
+        or a second entry of it on one phone."""
+        if a.id == b.id:
+            return True
+        if a.ts is None or b.ts is None or bool(a.group) != bool(b.group):
+            return False
+        x, y = (a, b) if a.ts <= b.ts else (b, a)
+        if x.device_id == y.device_id:
+            return _same(x, y, self._keys)
+        near = (y.ts - x.ts).total_seconds() <= 5  # type: ignore[operator]
+        return near and x.app == y.app and x.text == y.text
 
     def by_text(self, r: _Row) -> bool:
         """Whether a message is one of the phone's own (SMS, MMS, iMessage, RCS), not an app's."""
@@ -1179,6 +1271,9 @@ class RecordSearch:
         elif _fold(r.app) in ("native messages", "messages"):
             kind += " (iMessage, SMS or MMS not said)"
         mark = " | the source marks this record as removed" if r.id in self._removed else ""
+        if r.id in self._forwarded:
+            by = self._forwarded[r.id]
+            mark += " | the source marks this message as forwarded" + (f" from {by}" if by else "")
         if not r.group:
             length = "length not in the record" if r.duration_s is None else f"{r.duration_s} s"
             near = self._owner_side if r.direction in ("incoming", "missed") else self._side
@@ -1558,6 +1653,13 @@ def _either(text: str) -> list[str]:
     return out
 
 
+# Apps whose importer keeps a chat of two under the other side's account (core/ingest/leapp.py): a
+# WhatsApp or Kik JID, a Telegram or Messenger user id. Every other app's chat id is a row number,
+# a title or an id of the chat itself.
+_PEER_KEYED = frozenset({"whatsapp", "telegram", "kik", "kik messenger", "facebook messenger"})
+_NUMBER_ONLY = re.compile(r"\+?[\d ().-]{7,20}")
+_NOTICE = re.compile(r"(?:\w+ )?system(?: message)?")
+_GROUP_ID = re.compile(r"^-\d|@g\.us$|_g@|@groups\.")
 # The names importers give a phone's own calls and texts ("unknown" is its call log).
 _LINE_APPS = frozenset({"tel", "unknown", "native messages", "messages", "text messages", "phone"})
 
