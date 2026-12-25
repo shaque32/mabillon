@@ -4,7 +4,7 @@ come through the claim checks without being dropped or marked (planting test of 
 import pytest
 
 from core.claims.extract import anchors_not_in, digit_runs, names_not_in, quotes_in
-from core.claims.written import only_a_title, without_row_numbers, without_worded_numbers
+from core.claims.written import without_row_numbers, without_worded_numbers
 
 PARA = (
     "7. On March 5, 2026, at 9:05 p.m., PETROV called REYES from Item 1, and between 8 and 9 p.m."
@@ -243,15 +243,6 @@ def test_a_claim_may_count_the_row_it_tells_of():
         assert without_row_numbers(wrong, table) == wrong
 
 
-def test_a_claim_that_only_gives_a_tables_title_is_no_claim():
-    assert only_a_title("Table 1 lists selected Telegram messages from Target Phone 1.")
-    assert only_a_title("The table lists the calls and texts of Phone A with (555) 555-0118.")
-    assert not only_a_title("Table 1 lists every call between TN1 and TN2 on July 7, 2026.")
-    assert not only_a_title("The table lists an outgoing call at 1304 on April 11, 2026.")
-    assert not only_a_title('The table lists an incoming text with the words "how heavy".')
-    assert not only_a_title("Table 1 shows that TN1 and TN2 were in contact eight times.")
-
-
 HALF = "REYES called DIAZ {} on March 3, 2026."
 
 
@@ -296,36 +287,6 @@ def test_the_first_time_of_a_range_takes_its_half_of_the_day_from_the_second(whe
 )
 def test_a_half_of_the_day_the_paragraph_does_not_settle_is_marked(para, claim, marked):
     assert names_not_in(HALF.format(claim), HALF.format(para)) == marked
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Table 1 lists 14 calls between VOSS and ROSS on March 5, 2026.",
-        "Table 1 lists fourteen calls from (555) 555-0118.",
-        "Table 2 lists 1,204 WhatsApp messages from Target Phone 1.",
-        "The table lists a dozen outgoing text messages.",
-        "The table sets out twenty-three of the calls.",
-        "Table 1 lists calls from two phones.",
-        "Table 1 lists a total of 9 contacts between TN1 and TN2.",
-        "Table 1 lists a missed call from VOSS to ROSS.",
-    ],
-)
-def test_a_count_in_a_table_is_a_claim(text):
-    assert not only_a_title(text)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Table 14 lists selected calls between VOSS and ROSS.",
-        "Table 1 lists messages from Item 2 and Phone 3 to (555) 555-0118.",
-        "Table 1 lists a selection of Telegram messages from March 5, 2026.",
-        "Table 2 sets out the call log of Exhibit 3A.",
-    ],
-)
-def test_a_number_that_counts_nothing_leaves_a_title(text):
-    assert only_a_title(text)
 
 
 @pytest.mark.parametrize(

@@ -364,7 +364,9 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 + ". Accept, edit or remove each one."
                 + (
                     f" {cut} half sentence{' was' if cut == 1 else 's were'} not sent to the model,"
-                    " because the document reader found only part of each: step 2 lists them."
+                    " because words may be missing where"
+                    f" {'it starts or ends' if cut == 1 else 'they start or end'}: step 2"
+                    f" lists {'it' if cut == 1 else 'them'}."
                     if cut
                     else ""
                 )

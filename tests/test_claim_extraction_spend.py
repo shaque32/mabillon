@@ -284,3 +284,54 @@ def test_a_bar_case_whose_days_call_is_down_is_set_aside(tmp_path) -> None:
     with pytest.raises(ModelUnavailable):
         ce.run(["case03"], _model(Client(ApiStatusError(401)), 100.0), tmp_path)
     assert (tmp_path / "case03.db.aborted").exists() and not (tmp_path / "case03.db").exists()
+
+
+def test_a_stopped_run_goes_on_without_paying_again(tmp_path, monkeypatch, pdf) -> None:
+    """The answers paid before the stop are reused, the spend cap holds for both runs together,
+    and what is proposed is what one whole run proposes."""
+    sent: list[str] = []
+    stop_at = [4]
+
+    def client(self):  # noqa: ANN001, ANN202
+        class Counted(Client):
+            def create(inner, **kw: object) -> object:  # noqa: N805
+                if len(sent) + 1 == stop_at[0]:
+                    raise ApiStatusError(401)
+                sent.append(kw["messages"][0]["content"])
+                return super().create(**kw)
+
+        return Counted(None)
+
+    monkeypatch.setattr(cloud, "load_config", lambda: CC)
+    monkeypatch.setattr(cloud.ClaudeModel, "_get_client", client)
+    monkeypatch.setattr(ce, "check_fresh_doc", lambda _n, _p: pdf)
+    monkeypatch.setitem(ce.FRESH_DOCS, "n0", "0" * 64)
+
+    def args(name: str, *more: str) -> list[str]:
+        return ["run", "--out", str(tmp_path / name), "--cases", "", "--max-usd", "5",
+                "--doc", "n0=x.pdf", "--spend", str(tmp_path / f"{name}.spend"), *more]  # fmt: skip
+
+    with pytest.raises((CloudPaused, ModelUnavailable)):
+        ce.main(args("a"))
+    first = len(sent)
+    spent = float((tmp_path / "a.spend").read_text())
+    assert first == 3 and spent > 0 and (tmp_path / "a" / "n0.db.aborted").exists()
+
+    with pytest.raises(SystemExit, match="--spend"):
+        ce.main([*args("a")[:-1], str(tmp_path / "other.spend"), "--resume"])
+
+    stop_at[0] = 0
+    assert ce.main(args("a", "--resume")) == 0
+    assert len(set(map(str, sent))) == len(sent)  # nothing was sent twice
+    whole = len(sent)
+    entry = json.loads((tmp_path / "a" / "run.json").read_text())["cases"]["n0"]
+    assert entry["reused_answers"] == first
+    assert float((tmp_path / "a.spend").read_text()) > spent
+
+    sent.clear()
+    assert ce.main(args("b")) == 0
+    assert len(sent) == whole
+    other = json.loads((tmp_path / "b" / "run.json").read_text())["cases"]["n0"]
+    assert {k: entry[k] for k in ("proposed", "dropped", "days")} == {
+        k: other[k] for k in ("proposed", "dropped", "days")
+    }

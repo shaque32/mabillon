@@ -56,7 +56,7 @@ def labels(text: str) -> Iterator[tuple[str, str, str]]:
 
 
 _NAMES_THEM = re.compile(
-    rf"\b(?P<noun>(?i:{LABEL_NOUNS}))s\b[^.;]*?\b(?:call|name|label|mark|refer\s+to)(?:ed|led|s)?\s+"
+    rf"\b(?P<noun>(?i:{LABEL_NOUNS}))s\b[^.;]{{0,300}}?\b(?:call|name|label|mark|refer\s+to)(?:ed|led|s)?\s+"
     rf"(?:them|these|those)\s+(?:as\s+)?(?P<marks>(?:{_MARK})(?:{_JOIN}(?:{_MARK}))+)(?!\w)"
 )
 _COLUMNS = re.compile(rf"[ \t]*(?P<noun>(?i:{LABEL_NOUNS}))[ \t]{{2,}}\S.*[ \t]{{2,}}\S")
@@ -100,33 +100,6 @@ def without_row_numbers(text: str, paragraph: str) -> str:
     return _ROW.sub(right, text)
 
 
-_TITLE = re.compile(r"\s*(?:The\s+table|Table\s+\w+)\s+(?:lists|sets\s+out)\b", re.IGNORECASE)
-_SAYS_MORE = re.compile(
-    r"\b(?:every|all|each|only|no|not|none|any|noon|midnight|at\s+\d+)\b|\d:\d\d|\b\d{4}\s+h|[\"“]",
-    re.IGNORECASE,
-)
-
-
-# "a missed call from VOSS": one record, and no title
-_ONE_CALL = re.compile(
-    r"\b(?:an?|one|another|the\s+(?:first|last|longest))\s+(?:(?!of\b)[\w-]+\s+){0,3}?"
-    r"(?:call|message|text|voicemail|photo|video|e-?mail|reply)\b(?!\s+(?:logs?|records?|history))",
-    re.IGNORECASE,
-)
-
-
-def only_a_title(text: str) -> bool:
-    """True when the claim only says what a table lists ("Table 1 lists selected Telegram
-    messages"): no record can settle that. "Lists every call" is a claim, and so is a number of
-    anything: it stays when any number is left once its dates, telephone numbers and labels are
-    set aside."""
-    if not (title := _TITLE.match(text)) or _SAYS_MORE.search(text):
-        return False
-    rest = _apart(text[title.end() :])
-    counts = _NUMBER.search(rest) or any(not nth for _, _, nth in _word_values(rest))
-    return not (counts or _ONE_CALL.search(rest))
-
-
 # ---------------------------------------------------------------- apps
 
 _APP = re.compile(
@@ -135,12 +108,23 @@ _APP = re.compile(
 )
 
 
+# short names of an app; "TG" and "WA" are left out, since they are other things too
+_SHORT = {"facebook": "fb", "instagram": "ig|insta", "snapchat": "snap"}
+
+
 def apps_not_in(text: str, paragraph: str) -> list[str]:
-    """Each app the claim names and the document's words it was given do not."""
+    """Each app the claim names and the document's words it was given do not have in any form. One
+    they write another way ("Face Time", "What's App", "i-Message", "FB") is not here:
+    extract.names_not_in marks it for the examiner."""
     have = paragraph.casefold()
-    return [
-        a for a in dict.fromkeys(_APP.findall(text)) if not re.search(rf"\b{a.casefold()}", have)
-    ]
+
+    def written(app: str) -> bool:
+        low = app.casefold()
+        loose = r"[\s'’\x02\u00ad\u2010-]{0,3}".join(low)
+        short = f"|{_SHORT[low]}" if low in _SHORT else ""
+        return re.search(rf"\b{low}|(?<!\w)(?:{loose}{short})s?(?!\w)", have) is not None
+
+    return [a for a in dict.fromkeys(_APP.findall(text)) if not written(a)]
 
 
 # ---------------------------------------------------------------- numbers
@@ -161,7 +145,7 @@ _ORDINAL = {
     **{"second": 2, "third": 3, "fifth": 5, "eighth": 8, "ninth": 9, "twelfth": 12},
     **{f"{w}th": i for i, w in enumerate(_ONES) if i in (4, 6, 7, 10, 11) or i > 12},
 }
-_NTH = re.compile(r"(?<![\w.,:/-])(\d+)(?:st|nd|rd|th)(?!\w)")
+_NTH = re.compile(r"(?<![\w.,:/-])(\d{1,9})(?:st|nd|rd|th)(?!\w)")
 _NUMBER_WORD = re.compile(r"(?<![\w])[a-z]+(?:-[a-z]+)*(?![\w])", re.IGNORECASE)
 _UNSAID = frozenset({"one", "once"})  # "one of the messages": a word before it is a count
 
@@ -202,7 +186,7 @@ def _numbers(text: str, para: str) -> Iterator[str]:
     have = _tokens(_apart(para)) | set(_YEAR.findall(para))
     have |= {re.sub(r"\D", "", t)[-4:] for t in _TEL.findall(para)}
     values = {(v, nth) for _, v, nth in _word_values(para)}
-    values |= {(int(t), False) for t in have if t.isdigit()}
+    values |= {(int(t), False) for t in have if t.isdigit() and len(t) < 20}  # int() has a limit
     values |= {(int(t), True) for t in _NTH.findall(para)}
     text = _apart(text)
     for t in _NUMBER.findall(text):
@@ -279,7 +263,7 @@ _DATE = re.compile(
 )
 # "11 November 2025", "3 and 4 May"
 _DAY_FIRST = re.compile(
-    rf"(?<![\w:/.,-])(?P<days>{_D}(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)"
+    rf"(?<![\w:/.,-])(?P<days>{_D}(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D}){{0,30}})"
     rf"\s+(?:of\s+)?(?P<mon>{_MONTH})(?!\w)\.?(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
     re.IGNORECASE,
 )
@@ -374,7 +358,8 @@ def without_worded_numbers(text: str, para: str) -> str:
 
     def drop(m: re.Match[str]) -> str:
         t = m.group(0)
-        own = t.isdigit() and not any(a < m.end() and m.start() < b for a, b in apart)
+        own = t.isdigit() and len(t) < 20  # int() has a limit
+        own = own and not any(a < m.end() and m.start() < b for a, b in apart)
         return "_" if own and said.get(int(t), set()) & counted(text, m.end()) else t
 
     return _NUMBER.sub(drop, text)

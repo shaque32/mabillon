@@ -1,0 +1,373 @@
+"""Claims in the document's words are kept, and what the paragraph does not tie together is marked:
+app names broken at a line end, a table's title, call-log rows, words found only inside a quote,
+and a count of one."""
+
+import json
+import re
+import time
+
+import pytest
+
+from core.audit._llm_json import CloudPaused
+from core.claims import extract, left_out, limits
+from core.claims.extract import names_not_in, quotes_in
+from core.claims.places import Place, stray_days
+from core.claims.propose import load_paragraphs, propose_claims
+from core.claims.safe_type import rests_outside
+from core.contracts import ClaimStatus, ClaimType
+from core.llm.runtime import FakeModel
+from core.review import actions
+from tests.test_claim_days import _kept
+from tests.test_claim_days_paused import DOWN
+from tests.test_claims_left_out import NOW, _case, _claim
+from tests.test_claims_propose import _db
+from tests.test_cloud import FakeCloud
+
+
+def _proposed(tmp_path, paragraph: str, text: str, kind: str = "communication", span: str = ""):
+    """The one claim stored from the paragraph and why it waits, or None when it was dropped."""
+    conn, ex = _case(tmp_path, [_claim(text, span or paragraph[:30], kind)], [])
+    conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'", (paragraph,))
+    conn.commit()
+    got = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    if not got:
+        return None
+    (c,) = got
+    return left_out.why_alone(conn, c.paragraph_id, c.text, c.claim_type)
+
+
+def _marks(paragraph: str, text: str, kind: str = "communication", span: str = "") -> list[str]:
+    return [x.words for x in limits.lost_limits(text, paragraph, ClaimType(kind), span)]
+
+
+AT = "On May 5, 2026, at 9:05 p.m., REYES "
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "claim", "names"),
+    [
+        ("called DIAZ on Whats-\nApp.", "called DIAZ on WhatsApp.", ()),
+        ("sent DIAZ a Tele\x02\ngram message.", "sent DIAZ a Telegram message.", ()),
+        ("sent DIAZ a Snap-\nchat message.", "sent DIAZ a Snapchat message.", ()),
+        # another spelling of the same app: kept, and marked
+        ("placed a Face Time call to DIAZ.", "placed a FaceTime call to DIAZ.", ("FaceTime",)),
+        ("called DIAZ on What's App.", "called DIAZ on WhatsApp.", ("WhatsApp",)),
+        ("sent DIAZ an i-Message.", "sent DIAZ an iMessage.", ("iMessage",)),
+        ("wrote DIAZ on FB Messenger.", "wrote DIAZ on Facebook Messenger.", ("Facebook",)),
+    ],
+)
+def test_an_app_name_broken_or_spelled_another_way_is_kept(tmp_path, paragraph, claim, names):
+    why = _proposed(tmp_path, AT + paragraph, AT + claim)
+    assert why is not None and why.names == names
+
+
+def test_an_app_the_paragraph_never_names_is_still_dropped(tmp_path):
+    assert _proposed(tmp_path, AT + "called DIAZ.", AT + "called DIAZ on WhatsApp.") is None
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Table 2 lists the calls between REYES and DIAZ on May 4, 2026.",
+        "Table 2 sets out the calls that DIAZ made to PETROV on the night of the robbery.",
+        "Table 2 lists missed calls from DIAZ.",
+        "The table lists selected messages of REYES.",
+    ],
+)
+def test_a_claim_that_opens_like_a_tables_title_is_kept_and_waits(tmp_path, title):
+    why = _proposed(tmp_path, title, title)
+    assert why is not None and why.unclear
+
+
+LOG = (
+    "Date  Time  From  To  Duration\n"
+    "05/04/2026  9:05 p.m.  REYES  DIAZ  0:45\n"
+    "05/04/2026  9:10 p.m.  DIAZ  PETROV  62:10\n"
+    "05/06/2026  9:20 p.m.  REYES  PETROV  1:10"
+)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "On 05/04/2026, at 9:05 p.m., REYES called DIAZ for 45 seconds.",
+        "On May 4, 2026, at 9:05 p.m., REYES called DIAZ for 0:45.",
+        "On May 4, 2026, at 9:10 p.m., DIAZ called PETROV for 62 minutes and 10 seconds.",
+        "On May 4, 2026, REYES called DIAZ at 9:05 p.m., and DIAZ called PETROV at 9:10 p.m.",
+    ],
+)
+def test_a_claim_that_stands_in_one_row_is_not_marked(claim):
+    assert _marks(LOG, claim) == []
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "On May 4, 2026, at 9:10 p.m., DIAZ called PETROV for 0:45.",
+        "On May 4, 2026, at 9:10 p.m., DIAZ called PETROV for 45 seconds.",
+        "On May 6, 2026, at 9:05 p.m., REYES called DIAZ.",
+        "On May 6, 2026, REYES called DIAZ for 45 seconds.",
+        "On May 4, 2026, at 9:05 p.m., REYES called PETROV.",
+        "At 9:20 p.m., REYES called DIAZ.",
+    ],
+)
+@pytest.mark.parametrize("gap", ["  ", " ", "\t", " | "])
+def test_a_claim_made_of_two_rows_is_marked(claim, gap):
+    assert _marks(LOG.replace("  ", gap), claim)
+
+
+SAID = "On May 4, 2026, at 9:05 p.m., REYES texted DIAZ, "
+
+
+@pytest.mark.parametrize(
+    ("said", "claim"),
+    [
+        ('"meet at 5:30"', 'On May 4, 2026, at 5:30, REYES texted DIAZ "meet at 5:30".'),
+        ("'it took 40 minutes to come'", "On May 4, 2026, REYES called DIAZ for 40 minutes."),
+        ('"three of them"', "On May 4, 2026, REYES sent DIAZ three texts."),
+        ('"it was in May 2025"', "In May 2025, REYES texted DIAZ."),
+        ("\u201csee you May 9, 2026\u201d", "On May 9, 2026, at 9:05 p.m., REYES texted DIAZ."),
+    ],
+)
+def test_a_figure_the_paragraph_gives_only_inside_a_quote_is_marked(said, claim):
+    assert "quoted" in [x.kind for x in limits.lost_limits(claim, SAID + said, "communication", "")]
+
+
+@pytest.mark.parametrize(
+    ("said", "claim"),
+    [
+        ('"meet at 5:30"', 'On May 4, 2026, at 9:05 p.m., REYES texted DIAZ "meet at 5:30".'),
+        ('"see you May 4"', "On May 4, 2026, at 9:05 p.m., REYES texted DIAZ."),
+        ('"bring one"', "On May 4, 2026, at 9:05 p.m., REYES sent DIAZ one text."),
+    ],
+)
+def test_a_figure_given_as_the_paragraph_gives_it_is_not(said, claim):
+    assert _marks(SAID + said, claim) == []
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "REYES called DIAZ once on May 4, 2026.",
+        "REYES made one call to DIAZ on May 4, 2026.",
+        "REYES made a single call to DIAZ on May 4, 2026.",
+        "REYES called DIAZ one time on May 4, 2026.",
+    ],
+)
+def test_one_is_a_count_when_the_paragraph_gives_another(claim):
+    assert _marks("REYES called DIAZ three times on May 4, 2026.", claim, "count")
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "claim"),
+    [
+        ("REYES called DIAZ once on May 4, 2026, and PETROV three times.",
+         "REYES called DIAZ once on May 4, 2026."),
+        ("REYES made two calls, one to DIAZ and one to PETROV, on May 4, 2026.",
+         "REYES made one call to DIAZ on May 4, 2026."),
+        ("On May 4, 2026, REYES sent DIAZ a text, and DIAZ sent six back.",
+         "On May 4, 2026, REYES sent DIAZ one text."),
+    ],
+)  # fmt: skip
+def test_a_one_the_paragraph_gives_is_not_marked(paragraph, claim):
+    assert _marks(paragraph, claim, "count") == []
+
+
+def test_a_word_parted_inside_single_quotes_is_joined():
+    para = AT + "wrote 'bring the counter-\nfeit' to DIAZ."
+    assert quotes_in(AT + 'wrote "bring the counterfeit" to DIAZ.', para)
+
+
+PHONE = " on May 4, 2026, at 9:05 p.m."
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "REYES reset the phone",
+        "REYES locked the phone",
+        "REYES changed the number of his phone",
+        "REYES changed the passcode",
+        "The phone was powered off by REYES",
+        "REYES shared the account with DIAZ",
+        "REYES recorded DIAZ on video",
+        "REYES restored the device",
+    ],
+)
+def test_what_somebody_did_to_the_phone_is_an_event(act):
+    got = rests_outside(act + PHONE + " after the call to DIAZ.", ClaimType.COMMUNICATION)
+    assert got is not None and got[0] is ClaimType.EVENT
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "REYES called the phone",
+        "DIAZ messaged the account",
+        "REYES used the phone to call DIAZ",
+        "The phone recorded a call from DIAZ",
+        "The device recorded DIAZ as the caller",
+        "The phone was contacted by DIAZ",
+        "REYES left the phone a voicemail",
+        "REYES redialed the phone",
+        "The phone was powered off",
+    ],
+)
+def test_a_call_to_the_phone_and_its_own_record_keep_their_type(act):
+    assert rests_outside(act + PHONE + ".", ClaimType.COMMUNICATION) is None
+
+
+CALLED = "On May 5, 2026, at 9:05 p.m., REYES called DIAZ."
+
+
+@pytest.mark.parametrize(
+    ("between", "own", "day"),
+    [
+        ("On May 6, 2026, REYES phoned DIAZ.", "After that call, DIAZ sent a photo.", None),
+        ("On May 6, 2026, DIAZ left a voicemail.", "After that call, DIAZ sent a photo.", None),
+        ("On May 6, 2026, he was arrested.", "After that call, DIAZ sent a photo.", "May 5, 2026"),
+        ("REYES was a customer there.", "After that call, DIAZ sent a photo.", "May 5, 2026"),
+    ],
+)  # fmt: skip
+def test_the_day_of_a_nearer_record_of_the_same_kind_wins(between, own, day):
+    assert _kept(CALLED, own, "May 5, 2026", between) == day
+
+
+def test_a_number_of_many_digits_never_stops_the_checks():
+    digits = "9" * 5000
+    para = f"{CALLED} The hash is {digits}. On May {digits}, 2026, the {digits}th call."
+    assert names_not_in(CALLED, para) == []
+    names_not_in(f"REYES called DIAZ {digits} times on May {digits}, 2026.", para)
+    limits.lost_limits(f"REYES called DIAZ {digits} times.", para, ClaimType.COUNT, "")
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["a", "a-", "5 and ", "not ", "not not ", "did not call, ", "the night of ", "n't ", "May 5 "],
+)
+def test_a_long_run_of_the_same_words_is_read_in_time(unit):
+    """Four times the text takes about four times as long, not sixteen."""
+    claim = "REYES called DIAZ for 5 minutes on May 5, 2026."
+
+    def seconds(size: int) -> float:
+        para = (unit * (size // len(unit) + 1))[:size]
+        start = time.process_time()
+        names_not_in(claim, para)
+        limits.lost_limits(claim, para, ClaimType.COMMUNICATION, "")
+        return time.process_time() - start
+
+    seconds(500)
+    assert seconds(24_000) < 9 * seconds(6_000) + 0.3
+
+
+def test_a_page_reads_the_log_once(tmp_path):
+    conn, ex = _case(tmp_path, [_claim("REYES called PETROV at 9:05 p.m.", "REYES called")], [])
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+    (c,) = conn.execute("SELECT paragraph_id, text, claim_type FROM claims").fetchall()
+    log = left_out.Proposals(conn)
+    want = left_out.why_alone(conn, *c)
+    seen: list[str] = []
+    conn.set_trace_callback(seen.append)
+    assert all(left_out.why_alone(conn, *c, log=log) == want for _ in range(5))
+    conn.set_trace_callback(None)
+    assert not [q for q in seen if "audit_log" in q]
+
+
+def test_a_date_repeated_from_a_quotation_does_not_drop_the_claim():
+    para = 'At 3:40 p.m. ROSS wrote VANN, "I will be there May 9, 2026."'
+    words = "On May 4, 2026, at 3:10 p.m., VANN texted ROSS."
+    sent = [Place("date", "para:gd1:1", "paragraph 1", ((0, len(words)),), words, "May 4, 2026")]
+    told = "ROSS told VANN at 3:40 p.m. on May 4, 2026, that he would be there May 9, 2026."
+    assert stray_days(told, para, sent) == []
+    assert stray_days(told.replace("May 9", "May 8"), para, sent)
+
+
+FIVE = "On May 4, 2026, at 9:05 p.m., REYES called DIAZ for five minutes"
+NEXT = "On May 5, 2026, REYES texted DIAZ."
+
+
+@pytest.mark.parametrize(
+    ("first", "label", "second", "sent"),
+    [
+        (FIVE, "2", NEXT, True),
+        (FIVE + " (Exhibit 3)", "2", NEXT, True),
+        # something may be missing
+        (FIVE, "3", NEXT, False),
+        (FIVE + " and", "2", NEXT, False),
+        (FIVE + " in the", "2", NEXT, False),
+        (FIVE + ",", "2", NEXT, False),
+        (FIVE + ' and said "stay', "2", NEXT, False),
+        (FIVE, "2", "and texted DIAZ.", False),
+    ],
+)
+def test_a_paragraph_that_lacks_only_its_full_stop_is_sent(tmp_path, first, label, second, sent):
+    conn = _db(tmp_path)
+    for i, (n, t) in enumerate((("1", first), (label, second)), start=1):
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET label = ?, text = ?, char_end = ? WHERE para_no = ?",
+            (n, t, len(t), i),
+        )
+    conn.commit()
+    ex = extract.create(conn, model=FakeModel(respond=lambda _p: '{"claims": []}'), reuse=False)
+    cut = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).cut
+    assert ("para:gd1:1" not in {c.paragraph_id for c in cut}) == sent
+
+
+class _Api(FakeCloud):
+    """Answers with nothing found, but stops at the claims calls numbered in `down`."""
+
+    def __init__(self, *down: int) -> None:
+        super().__init__([])
+        self.down, self.asked = down, 0
+
+    def generate_json(self, prompt, schema, params=None):  # noqa: ANN001, ANN201
+        key = schema["required"][0]
+        self.asked += key == "claims"
+        stop = key == "claims" and self.asked in self.down
+        self.replies = [DOWN if stop else json.dumps({key: []})]
+        return super().generate_json(prompt, schema, params)
+
+
+def test_each_paid_answer_is_stored_as_it_comes(tmp_path):
+    """One call for every paragraph: a stop at the last one lost the answers paid before it."""
+    conn = _db(tmp_path)
+    api = _Api(2)
+    with pytest.raises(CloudPaused):
+        propose_claims(conn, extract.create(conn, cloud_model=api), load_paragraphs(conn))
+    count = (
+        "SELECT COUNT(*) FROM model_calls c JOIN model_runs r ON r.id = c.model_run_id"
+        " WHERE r.purpose = 'claims' AND c.outcome = 'ok'"
+    )
+    assert conn.execute(count).fetchone() == (1,)
+    again = _Api()
+    propose_claims(conn, extract.create(conn, cloud_model=again), load_paragraphs(conn))
+    assert again.asked == 1  # only the paragraph that was not answered
+
+
+class _Page:
+    def form(self, *a: object, **_k: object) -> str:
+        return f"{a[0]} {a[1]}"
+
+
+def test_the_note_on_a_claims_type_is_true_after_an_edit(tmp_path):
+    from core import pipeline
+    from ui import pages
+
+    text = "REYES called PETROV at 9:05 p.m. from the garage."
+    conn, ex = _case(tmp_path, [_claim(text, "REYES called PETROV")], [])
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET text = ? WHERE id = 'para:gd1:1'",
+        (text + " Neither of them wrote again.",),
+    )
+    conn.commit()
+    (c,) = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).claims
+    moved = left_out.retyped(conn)[c.id]
+
+    def note() -> str:
+        now = next(x for x in pipeline.load_claims(conn) if x.id == c.id)
+        return re.sub("<[^>]+>", "", pages._claim_type_note(_Page(), now, moved, False))
+
+    assert "before you edited it" not in note()
+    edited = "REYES called PETROV at 9:05 p.m."
+    actions.set_claim_status(conn, c.id, ClaimStatus.EDITED, "expert:X", edited)
+    assert "before you edited it, it said \u201cfrom the garage\u201d" in note()

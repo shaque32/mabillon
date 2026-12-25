@@ -55,7 +55,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_rep
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
-from core.claims.left_out import why_alone
+from core.claims.left_out import Proposals, why_alone
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -1093,6 +1093,7 @@ class App:
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
         held: list[str] = []  # to be decided one by one
+        log = Proposals(conn)
         vague = limited = unwritten = elsewhere = ended = other = 0
         for cid in shown:
             if cid not in still:
@@ -1100,7 +1101,7 @@ class App:
             text, kind, para = conn.execute(
                 "SELECT text, claim_type, paragraph_id FROM claims WHERE id = ?", (cid,)
             ).fetchone()
-            if why := why_alone(conn, para, text, kind):
+            if why := why_alone(conn, para, text, kind, log):
                 held.append(cid)
                 vague += why.unclear
                 limited += bool(why.limits)

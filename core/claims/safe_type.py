@@ -40,6 +40,7 @@ document gives a phone ("the PURCHASE PHONE") is a name, so its words are not re
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterable, Set
 
@@ -1108,12 +1109,14 @@ def _outside_event(bare: str, labels: Set[str] | None = None, timing: bool = Fal
     whole_days = timing and not guard._CLOCK.search(bare)  # beside a clock time it reads neither
     for m in _WHEN.finditer(bare):
         if labels and not m.group(0).isupper():  # never in a claim written all in capitals
-            if label := _dated_by_label(bare[m.end() :], labels):
-                if whole_days and (days := _WHOLE_DAY.search(bare[: m.end()])):
+            if label := _dated_by_label(bare[m.end() : m.end() + 300], labels):
+                if whole_days and (
+                    days := _WHOLE_DAY.search(bare[max(0, m.end() - 300) : m.end()])
+                ):
                     return " ".join([*days.group(0).split(), *label.split()])
                 continue
         named: list[str] = []
-        for t in _words(bare[m.end() :]):
+        for t in _words(bare[m.end() : m.end() + 300]):  # seven words at the most
             low = t.casefold()
             if not t or t in ",;:()\u2013\u2014" or low in _ENDS and named:
                 break
@@ -1239,6 +1242,43 @@ def _done(bare: str) -> str | None:
     return None
 
 
+# What somebody did to the phone or the account itself is no call and no message.
+_DONE_TO_IT = re.compile(
+    r"\b(?P<done>[a-z]+ed|reset|shut\s+(?:off|down)|took|gave|got|sold|bought|hid|broke|lost|left|kept|lent)\s+"
+    r"(?:the|a|an|his|her|their|its|that|this)\s+(?:number\s+of\s+(?:the|his|her|their)\s+)?"
+    r"(?:[\w-]+\s+){0,2}?(?P<it>(?:cell\s*|smart|i)?phone|handset|device|sim\s+card|account|passcode)\b"
+    r"(?!\s+(?:call|number|book|log|record|contact|message)s?\b|\s+(?:a|an|\w+)\s+(?:voicemail|message|text)s?\b)"
+)
+_TO_IT_BY = re.compile(
+    r"\b(?:phone|handset|device|sim\s+card|account)\s+(?:was|were)\s+(?P<done>[a-z]+)"
+    r"(?:\s+(?:on|off|down))?\s+by\s+(?!the\s+(?:user|system|network|carrier))"
+)
+# A call or message reaches the phone, and the tool that made the records reads it.
+_REACHES_IT = _w(
+    "called texted messaged emailed phoned dialed redialed facetimed contacted used reached "
+    "replied responded answered extracted examined imaged searched analyzed processed identified "
+    "listed showed recorded logged displayed matched named included"
+)
+_FILMED = re.compile(
+    r"\b(?:recorded|filmed|videotaped|photographed)\s+(?:him|her|them|(?-i:[A-Z][\w'\u2019-]+))\b"
+    r"(?=\s+(?:on|at|in|with|while|during|for|from|without|outside)\b|\s*(?:[.;,]|$))"
+)
+
+
+def _done_to_the_phone(bare: str) -> str | None:
+    for m in itertools.chain(_DONE_TO_IT.finditer(bare), _TO_IT_BY.finditer(bare)):
+        if m.group("done") not in _REACHES_IT:
+            return " ".join(m.group(0).split())
+    if (
+        (m := _FILMED.search(bare))
+        and not _names_a_record(  # "the phone recorded DIAZ at 9:05"
+            _words(bare[max(0, m.start() - 40) : m.start()])[-1:], _RECORDS | _PHONES
+        )
+    ):
+        return " ".join(m.group(0).split())
+    return None
+
+
 def _counts_something_else(bare: str) -> str | None:
     """What a count claim counts when none of its numbers counts records ("nine wristwatches")."""
     plain = guard._CLOCK.sub(" , ", guard._DATE.sub(" , ", bare))
@@ -1304,6 +1344,7 @@ def rests_outside(
         or _somewhere(bare)
         or _for_whom(bare)
         or _done(bare)
+        or _done_to_the_phone(bare)
         or _aside(bare)
         or _shown(bare)
         or _whereabouts(bare)

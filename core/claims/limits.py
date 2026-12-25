@@ -18,8 +18,10 @@ it can mark a claim that is right as written, and a limit put in other words can
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Set
+from collections import Counter
+from collections.abc import Iterable, Sequence, Set
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 from core.claims import extract, guard, safe_type, written
@@ -29,10 +31,11 @@ from core.timeline.stated import sentences
 
 @dataclass(frozen=True)
 class Limit:
-    kind: Literal["lost", "added", "cut", "quote", "elsewhere"]
+    kind: Literal["lost", "added", "cut", "quote", "elsewhere", "quoted"]
     # lost: the paragraph's words; added: the claim's; cut: how the sentence starts; quote: the
     # whole message the claim quotes a part of; elsewhere: the claim's date, time, length, count
-    # or number that the paragraph gives, but not where the claim came from
+    # or number that the paragraph gives, but not where the claim came from; quoted: one that the
+    # paragraph gives only inside quoted words, and the claim gives outside them
     words: str
 
 
@@ -213,7 +216,9 @@ def _in_seconds(n: float, unit: str) -> float:
     return n * _SECONDS[unit.casefold().removesuffix("s")]
 
 
-def _numbers(text: str) -> list[_Number]:
+# read again for each claim of its paragraph
+@lru_cache(maxsize=512)
+def _numbers(text: str) -> tuple[_Number, ...]:
     text = written.LABEL.sub(lambda m: re.sub(r"\d", "x", m.group(0)), text)
     found = [(m, k) for m in _TOKEN.finditer(text) if (k := _key(m)) is not None]
     out = []
@@ -277,7 +282,7 @@ def _numbers(text: str) -> list[_Number]:
             )
         )
         end = last
-    return out
+    return tuple(out)
 
 
 _IRREGULAR = {
@@ -306,7 +311,7 @@ _NOT = re.compile(
     rf"\b(?:no(?!\.\s*\d|\s+{_THAN})|not"
     rf"(?!\s+(?:only|just|merely|simply|(?:to\s+)?exceed\w*|{_THAN})\b)"
     r"|never|none|neither|nor|nothing|nobody|without|cannot|unable|fail(?:s|ed)?"
-    r"\s+to)\b|\w+n['\u2019]t\b",
+    r"\s+to)\b|(?<!\w)\w{1,20}n['\u2019]t\b",
     re.I,
 )
 # other ways to say that something is not there: a claim or a paragraph with one denies too
@@ -427,7 +432,7 @@ _HEDGE_KEPT = re.compile(
 )
 _ATTRIBUTED = re.compile(
     r"\baccording\s+to\s+(?:[\w'\u2019-]+\s*){1,4}"
-    r"|\b[\w'\u2019-]+\s+(?:said|stated|claimed|advised|told\s+(?:me|us|agents?|officers?|detectives?"
+    r"|(?<![\w'\u2019-])[\w'\u2019-]{1,60}\s+(?:said|stated|claimed|advised|told\s+(?:me|us|agents?|officers?|detectives?"
     r"|investigators?|police|deputies))\b(?!\s*[,:]?\s*[\"\u201c])",
     re.I,
 )
@@ -532,6 +537,7 @@ def _bare(text: str) -> str:
     ).split())  # fmt: skip
 
 
+@lru_cache(maxsize=512)
 def _statements(paragraph: str) -> list[tuple[int, int]]:
     """The paragraph's sentences (core/timeline/stated.py), joined again where one was cut after
     an abbreviation ("dated before Feb." / "25, 2026") and split where one runs on after a time
@@ -561,6 +567,7 @@ def _statements(paragraph: str) -> list[tuple[int, int]]:
     return out
 
 
+@lru_cache(maxsize=512)
 def _content(text: str) -> set[str]:
     words = (re.sub(r"['\u2019]s$", "", w.strip(".'\u2019-")) for w in _WORD.findall(text))
     return {w.casefold() for w in words} - _SMALL - {""}
@@ -753,7 +760,7 @@ def _turned(claim: str, source: str, others: list[str]) -> str | None:
     people = {n for _, n in _names(claim)}
     own = acts(source)
     for text in (source, *others):
-        words = own if text is source else acts(text)
+        words = Counter(own if text is source else acts(text))
         for d in _denials(text):
             verb = "answer" if d.verb in _ANSWERS else d.verb
             if verb not in said or d.but:
@@ -761,7 +768,7 @@ def _turned(claim: str, source: str, others: list[str]) -> str | None:
             if text is not source and (verb in own or not (d.who | d.whom) & people):
                 continue
             # "unanswered" and "missed" do not write the act's own word
-            if words.count(verb) <= (0 if verb not in acts(d.said) and not d.plain else 1):
+            if words[verb] <= (0 if verb not in acts(d.said) and not d.plain else 1):
                 return d.said
     return None
 
@@ -784,15 +791,20 @@ class _Denial:
     but: str  # what is excepted: "until 9:05 p.m."
 
 
+_REACH = 400  # characters
+
+
 def _parts(text: str) -> list[str]:
     """The parts of a sentence that each say one thing: _CLAUSE, and cut before the next act ("and
     texted", ", DIAZ called"), but never in a list that ends in "or"."""
     cuts = [m.span() for rx in (_CLAUSE, _NEXT_THING) for m in rx.finditer(text)]
     for m in _NEXT_ACT.finditer(text):
         listed = m.group(0).startswith(",") and re.match(
-            r"(?:(?!\sand\s)[^;])*?\s(?:or|nor)\s", text[m.end() :]
+            r"(?:(?!\sand\s)[^;])*?\s(?:or|nor)\s", text[m.end() : m.end() + _REACH]
         )
-        if not listed and not re.search(r"\bbetween\s+[^,;]*$", text[: m.start()]):
+        if not listed and not re.search(
+            r"\bbetween\s+[^,;]*$", text[max(0, m.start() - _REACH) : m.start()]
+        ):
             cuts.append(m.span())
     out, at = [], 0
     for a, b in sorted(cuts):
@@ -802,6 +814,7 @@ def _parts(text: str) -> list[str]:
     return [*out, text[at:]]
 
 
+@lru_cache(maxsize=512)
 def _stems(text: str) -> frozenset[str]:
     """The words that say what happened: no names, numbers or small words."""
     names = {n for _, n in _names(text)} | {m.group(0).casefold() for m in _APP.finditer(text)}
@@ -812,6 +825,7 @@ def _stems(text: str) -> frozenset[str]:
     )
 
 
+@lru_cache(maxsize=512)
 def _names(text: str) -> list[tuple[int, str]]:
     """The people, phones and accounts the text names, with their places: a word with a capital
     that is no plain word, "Item 2", and the last digits of a telephone number."""
@@ -830,9 +844,7 @@ def _names(text: str) -> list[tuple[int, str]]:
     return sorted(out)
 
 
-_REACH = 400  # characters
-
-
+@lru_cache(maxsize=512)
 def _denials(text: str) -> list[_Denial]:
     """Every denial of the text. "only" and "instead" are none, nor is what someone denied, but
     "the last messages" says that no later ones were sent."""
@@ -985,8 +997,10 @@ def _denied(claim: str, source: str, share: float, own: Set[str] = frozenset()) 
         parts.append(source[at : c.start()])
         at = c.end()
     parts.append(source[at:])
-    for i, part in enumerate(parts):
-        elsewhere = said & set().union(*(_content(p) for n, p in enumerate(parts) if n != i), set())
+    held = Counter(w for p in parts for w in _content(p))
+    for part in parts:
+        mine = _content(part)
+        elsewhere = {w for w in said if held[w] > (w in mine)}
         # "has advised that a firearm has not been recovered": also read from the last "that"
         for piece in {part, re.split(r"\sthat\s", part)[-1]}:
             m = _DENIES.search(piece)
@@ -1103,31 +1117,78 @@ class _Fact:
     # "day", "weekday", "clock", "s" (a length), "gap" ("two hours later"), "n" (a count), "tel"
     kind: str
     value: tuple[object, ...]
-    more: str  # a day's year, a time's half of the day, or "" when it does not say
+    # a day's year, a time's half of the day, _HARDLY for a "one" that may be no count, or ""
+    more: str
     words: str
     at: int
 
 
+_ONE_RECORD = (
+    r"(?:calls?|messages?|texts?|imessages?|voicemails?|e-?mails?|photos?|photographs?|pictures?"
+    r"|images?|videos?|replies|reply|times?|occasions?|contacts?|attempts?|files?|entry|record)"
+)
+# "one" and "once" as a count: "one text", "called DIAZ once at 9:05", never "one of the texts",
+# "one another" or "once he left"
+_ONE = re.compile(
+    rf"\b(?:one|1|(?:a|the|one)\s+single)\s+(?:(?!of\b|or\b|and\b)[\w-]+\s+){{0,2}}?{_ONE_RECORD}\b"
+    r"|\bonce\b(?=\s*(?:$|[.,;)]|(?:on|at|by|in|during|from|with|between|and|before|after|to|via"
+    r"|over|that)\b))",
+    re.I,
+)
+_HARDLY = "?"
+# a record told of with no count: "a text", "the last call"
+_A_RECORD = re.compile(
+    rf"\b(?:an?|another|the\s+(?:only|sole|first|last))\s+(?:[\w-]+\s+){{0,3}}?{_ONE_RECORD}\b",
+    re.I,
+)
+# "lasted 0:45", "for 62:10": a length, not a time of day
+_BARE_CLOCK = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
+_FOR = re.compile(
+    r"\b(?:for|last(?:ed|s|ing)|ran|duration(?:\s+of)?|length(?:\s+of)?|total(?:ed|ing)?)\s+"
+    r"(?:(?:only|about|just|approximately|exactly|a\s+total\s+of)\s+)?$",
+    re.I,
+)
 _GAP = re.compile(r"\s+(?:before|after|later|earlier|prior|apart|following)\b", re.I)
 _WEEKDAY = re.compile(r"\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b")
 
 
-def _facts(text: str) -> list[_Fact]:
-    """Every fact the text gives, in its order. "one" and "once" are left out: they are seldom a
-    count, and so is a year on its own."""
+def _length(clock: str) -> float:
+    """The seconds of "0:45" or "1:02:10"."""
+    total = 0
+    for part in clock.split(":"):
+        total = total * 60 + int(part)
+    return float(total)
+
+
+@lru_cache(maxsize=512)
+def _facts(text: str) -> tuple[_Fact, ...]:
+    """Every fact the text gives, in its order. A year on its own is left out, and a "one" that
+    counts no record, or "a text", is told apart (_HARDLY): it only shows that one was written."""
     halves = {
         (int(at.split(":")[0]) % 12, int((at.split(":") + ["0"])[1])): half
         for at, half, _ in written._halves(text)
         if half in ("a", "p")
     }
-    out = []
+    ones = {m.start() for m in _ONE.finditer(text)}
+    out = [
+        _Fact("n", (1.0,), "", m.group(0), m.start())
+        for m in _ONE.finditer(text)
+        if "single" in m.group(0).casefold().split()[:2]
+    ]
+    out += [_Fact("n", (1.0,), _HARDLY, m.group(0), m.start()) for m in _A_RECORD.finditer(text)]
     for x in _numbers(text):
         kind, *value = x.key
-        if kind == "n" and (value[0] == 1 or re.fullmatch(r"(?:19|20)\d\d", x.words)):
+        if kind == "n" and re.fullmatch(r"(?:19|20)\d\d", x.words):
             continue
+        said = text[x.at : x.end].strip()
+        if kind == "clock" and _BARE_CLOCK.fullmatch(said) and tuple(value) not in halves:
+            if halves or int(said.split(":")[0]) > 24 or _FOR.search(text[: x.at][-40:]):
+                kind, value = "s", [_length(said)]
         if kind == "s" and _GAP.match(text, x.end):
             kind = "gap"
         more = x.year or x.half or (halves.get(tuple(value), "") if kind == "clock" else "")  # type: ignore[call-overload]
+        if kind == "n" and value[0] == 1 and x.at not in ones:
+            more = _HARDLY
         out.append(_Fact(str(kind), tuple(value), more, " ".join(text[x.at : x.end].split()), x.at))
     for m in written._TEL.finditer(text):
         digits = re.sub(r"\D", "", m.group(0))
@@ -1138,7 +1199,7 @@ def _facts(text: str) -> list[_Fact]:
         day = _Fact("day", (_MONTHS.index(mon[:3].casefold()) + 1, d), y or "", f"{mon} {d}", 0)
         if not _gives(out, day):
             out.append(day)
-    return sorted(out, key=lambda f: f.at)
+    return tuple(sorted(out, key=lambda f: f.at))
 
 
 def _is_same(a: _Fact, b: _Fact) -> bool:
@@ -1159,14 +1220,14 @@ def _gives(facts: Iterable[_Fact], fact: _Fact) -> bool:
     return any(_is_same(f, fact) for f in facts)
 
 
-def _in_its_place(fact: _Fact, mine: list[_Fact], there: list[_Fact]) -> bool:
+def _in_its_place(fact: _Fact, mine: Sequence[_Fact], there: Sequence[_Fact]) -> bool:
     """The words give another fact of the kind where the claim has this one."""
     return not _gives(there, fact) and any(
-        f.kind == fact.kind and not _gives(mine, f) for f in there
+        f.kind == fact.kind and f.more != _HARDLY and not _gives(mine, f) for f in there
     )
 
 
-def _of_another(fact: _Fact, mine: list[_Fact], there: list[_Fact]) -> bool:
+def _of_another(fact: _Fact, mine: Sequence[_Fact], there: Sequence[_Fact]) -> bool:
     """In a list of records ("at 9:05 for 45 seconds and at 9:10 for 62 seconds"), the fact stands
     with another day, time or number than the one the claim gives."""
     for kind in {"day", "weekday", "clock", "tel"} - {fact.kind}:
@@ -1183,6 +1244,151 @@ def _of_another(fact: _Fact, mine: list[_Fact], there: list[_Fact]) -> bool:
     return False
 
 
+_CELLS = re.compile(r"[ \t]{2,}|\t|\s*\|\s*")
+_DATE_AND_TIME = re.compile(
+    rf"(?:\d{{1,4}}[/-]\d{{1,2}}[/-]\d{{1,4}}|{_MONTH}\s+\d{{1,2}}(?:,\s+\d{{4}})?)\s+\d{{1,2}}:\d{{2}}(?!\d)",
+    re.I,
+)
+_LENGTHS_BELOW = re.compile(r"\b(?:dur(?:ation)?|length|secs?|seconds|mins?|minutes)\b", re.I)
+
+
+def _row_shape(line: str) -> tuple[object, ...] | None:
+    """What a line of a table is known by: the place and the kind of its first two cells that
+    are a date, a time or a length whole, or a date with its time right after it. Words of a
+    justified page stand as wide apart, but no two of its lines have one shape."""
+    found = []
+    for i, cell in enumerate(_CELLS.split(line.strip())):
+        whole = [x for x in _numbers(cell) if x.key[0] in ("day", "clock", "s")]
+        if len(whole) == 1 and cell[: whole[0].at].strip() + cell[whole[0].end :].strip() == "":
+            found.append((i, whole[0].key[0]))
+    if len(found) >= 2:
+        return tuple(found[:2])
+    return ("date and time",) if _DATE_AND_TIME.search(line) else None
+
+
+@lru_cache(maxsize=64)
+def _rows(paragraph: str) -> tuple[list[Sequence[_Fact]], list[str], list[int]]:
+    """The facts of each row of the paragraph's table, the row's own words, and the lines that are
+    rows. A line between two rows goes on with the one above it. "0:45" with no a.m. or p.m. can
+    be a time or a length, so it is read as both, and so is "45" under "Duration"."""
+    lines = paragraph.splitlines()
+    shapes = [_row_shape(x) if re.search(r"\d", x) else None for x in lines]
+    known = {s for s in shapes if s is not None and shapes.count(s) >= 2}
+    its = [i for i, s in enumerate(shapes) if s in known]
+    if not its:
+        return [], [], []
+    lengths = _LENGTHS_BELOW.search(" ".join(lines[max(0, its[0] - 2) : its[0]])) is not None
+    facts: list[Sequence[_Fact]] = []
+    words = []
+    for i, following in zip(its, [*its[1:], min(its[-1] + 2, len(lines))], strict=True):
+        row = " ".join(_CELLS.sub("  ", x) for x in lines[i:following])
+        held = [*_facts(row)]
+        for m in re.finditer(
+            rf"(?<![\w:.]){_BARE_CLOCK.pattern}(?![\d:]|\s*[ap]\.?\s?m\b)", row, re.I
+        ):
+            whole = _length(m.group(0))
+            held += [_Fact("s", (x,), "", m.group(0), m.start()) for x in (whole, whole * 60)]
+            hour, minute = (int(x) for x in m.group(0).split(":")[:2])
+            held.append(_Fact("clock", (hour % 12, minute), "", m.group(0), m.start()))
+        for m in re.finditer(r"(?<=\s)\d{1,5}(?!\S)", row) if lengths else ():
+            n = float(m.group(0))
+            held += [_Fact("s", (x,), "", m.group(0), m.start()) for x in (n, n * 60)]
+        facts.append(held)
+        words.append(row)
+    return facts, words, its
+
+
+def _across_rows(claim: str, mine: list[_Fact], paragraph: str) -> tuple[list[_Fact], list[str]]:
+    """The claim's facts that a table writes, and the words of those (and of the names) that stand
+    in no row with the claim's others: a row is one record. A sentence beside the table that gives
+    them together is read as one more row."""
+    rows, words, its = _rows(paragraph)
+    if len(rows) < 2:
+        return [], []
+    rows, words = [*rows], [*words]
+    held = [
+        f
+        for f in mine
+        if f.kind in ("day", "clock", "s", "tel") and any(_gives(r, f) for r in rows)
+    ]
+    if not held:
+        return [], []
+    named = [{n for _, n in _names(w)} for w in words]
+    listed = set().union(*named)
+    beside = "\n".join(x for i, x in enumerate(paragraph.splitlines()) if i not in its)
+    for s, e in _statements(beside):
+        rows.append(_facts(_bare(beside[s:e])))
+        named.append({n for _, n in _names(beside[s:e])})
+    kinds = {f.kind for f in held}
+    fits = [
+        i
+        for i, r in enumerate(rows)
+        if all(any(_gives(r, f) for f in held if f.kind == k) for k in kinds)
+    ]
+    out = [f.words for f in held if not any(_gives(rows[i], f) for i in fits)]
+    if len(fits) == 0:
+        return held, out
+    for n in dict.fromkeys(n for _, n in _names(claim) if not n.isdigit()):
+        if n in listed and not any(n in named[i] for i in fits):
+            at = re.search(rf"(?i)(?<!\w){re.escape(n)}(?!\w)", claim)
+            out.append(at[0] if at else n)
+    return held, out
+
+
+def _marked(text: str) -> list[tuple[int, int]]:
+    """Where double quotation marks open and close, both marks in. One that follows a letter or a
+    digit opens nothing: it is inches, or its other mark is missing."""
+    out, start = [], None
+    for m in re.finditer(r"[\"“”]", text):
+        i, mark = m.start(), m.group(0)
+        if start is not None:
+            if mark == ("”" if text[start] == "“" else '"'):
+                out.append((start, i + 1))
+                start = None
+        elif mark != "”" and not text[max(0, i - 1) : i].isalnum():
+            start = i
+    return out
+
+
+@lru_cache(maxsize=64)
+def _spoken(text: str) -> tuple[str, str]:
+    """The words the text quotes, and the text without them, same marks for both. A label in
+    capitals ("TARGET PHONE") is no message; "5:30" is."""
+    text = extract._quote_marks(text)
+    spans = _marked(text)
+    blank = _blanked(text, spans)
+    spans += [m.span() for m in extract._SINGLE_QUOTE.finditer(blank)]
+    inside = []
+    out = text
+    for s, e in spans:
+        said = text[s + 1 : e - 1]
+        if guard._labels_only(said) and re.search(r"[A-Z]{2}", said):
+            continue
+        inside.append(said)
+        out = _blanked(out, [(s, e)])
+    return " . ".join(inside), out
+
+
+def _blanked(text: str, spans: list[tuple[int, int]]) -> str:
+    for s, e in spans:
+        text = text[:s] + " " * (e - s) + text[e:]
+    return text
+
+
+def _only_quoted(text: str, paragraph: str) -> list[Limit]:
+    """Each fact the claim gives as its own and the paragraph only in quoted words: "On May 9,
+    2026, ROSS wrote VANN" of a message that says "I will be there May 9, 2026"."""
+    inside, outside = _spoken(paragraph)
+    if not inside:
+        return []
+    said, own = _facts(inside), _facts(outside)
+    return [
+        Limit("quoted", f.words)
+        for f in _facts(" ".join(_spoken(text)[1].split()))
+        if f.value != (1.0,) and _gives(said, f) and not _gives(own, f)
+    ]
+
+
 def _elsewhere(text: str, paragraph: str, from_: list[str], span: str) -> list[Limit]:
     """Each fact of the claim that the paragraph seems to give of another record: a call of 62
     minutes claimed as 45, because a later call lasted 45. A fact that the claim's own sentence
@@ -1194,21 +1400,25 @@ def _elsewhere(text: str, paragraph: str, from_: list[str], span: str) -> list[L
       written before it ("On May 5 REYES called DIAZ. At 9:10 p.m. he texted." dates both);
     - every sentence that gives it names someone the claim does not, or another day or time.
 
+    In a table the row is the record (`_across_rows`).
+
     A time, a count or a number the claim took from another sentence with none of these signs is
     not marked: careful claims often do that ("the 9:05 p.m. call lasted two minutes")."""
     claim = _bare(text)
-    mine = _facts(claim)
+    mine = [f for f in _facts(claim) if f.more != _HARDLY]
     parts = [paragraph[s:e] for s, e in _statements(paragraph)]
     given = [_facts(_bare(p)) for p in parts]
     its = [i for i, p in enumerate(parts) if p in from_]
     if not mine or not its:
         return []
+    in_rows, apart = _across_rows(claim, mine, paragraph)
+    out = [Limit("elsewhere", w) for w in apart]
+    mine_left = [f for f in mine if f not in in_rows]
     own = _facts(_bare(" ".join(from_)))
     said = _content(claim)
     nearest = given[max(its, key=lambda i: len(said & _content(parts[i])))]
     people = {n for _, n in _names(claim) if not n.isdigit()}
-    out = []
-    for fact in mine:
+    for fact in mine_left:
         holds = [i for i, g in enumerate(given) if _gives(g, fact)]
         if not holds and fact.kind not in ("s", "n"):
             continue  # names_not_in marks it
@@ -1233,7 +1443,7 @@ def _elsewhere(text: str, paragraph: str, from_: list[str], span: str) -> list[L
 
 
 def _other_record(
-    fact: _Fact, mine: list[_Fact], there: list[_Fact], people: set[str], sentence: str
+    fact: _Fact, mine: Sequence[_Fact], there: Sequence[_Fact], people: set[str], sentence: str
 ) -> bool:
     """The sentence names someone the claim does not, or only other days or times."""
     named = {n for _, n in _names(_bare(sentence)) if not n.isdigit()}
@@ -1264,6 +1474,7 @@ def lost_limits(
     out += _negation(claim, source, others, bool(span.split()))
     out += _added(claim, source)
     out += _bounds(claim, source, others)
+    out += _only_quoted(text, paragraph)
     out += _elsewhere(text, paragraph, from_, span)
     out += _only(claim, source)
     out += _framed(claim, source)

@@ -9,8 +9,9 @@
     `core/claims/propose.py`): a made document of 1,000 pages takes 15 seconds beside the model's
     time (cloud container, 2026-12-24). Before, it was not through after six minutes.
   - "Row 2" counted by the model is allowed when that line of the table holds the claim's times; a
-    claim that only says what a table lists is dropped, and listed as left out; "ROSS's number,
-    (555) 555-0118" makes a claim one about identity (type rules 1.3.0).
+    claim that opens "Table 2 lists" or "sets out" is kept, marked as pointing to a table, and left
+    out of Accept all; "ROSS's number, (555) 555-0118" makes a claim one about identity (type rules
+    1.3.0).
   With the signed prompts:
   - Many paragraphs give a time and no date. `core/claims/days.py` sends the case's cloud model the
     whole document once and asks which earlier paragraph writes the day. Code keeps an answer only

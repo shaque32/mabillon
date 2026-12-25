@@ -8,6 +8,10 @@
     leaves the claim to the examiner. Handles, accounts, files, labels ("Phone C") and digits found
     nowhere in the paragraph still drop it, and accounts, files, labels, dates and times are now
     read whole ("@lena" is not written by "@lena.ost", nor "9:05 a.m." by "9:05 p.m.").
+  - A claim that opens "Table 2 lists" or "Table 2 sets out" is never dropped as a table's title: it
+    can say who called whom and when. Set up marks it as pointing to the table, and Accept all
+    leaves it to the examiner. An app name the paragraph spells another way ("Face Time", "FB
+    Messenger") no longer drops a claim either: it is marked.
   - "Not covered", under the claims on Set up, names each paragraph where a proposal was left out
     and why, each paragraph the model did not read, and each sentence that no proposed claim came
     from. A part of a sentence is named only when a number, a "not" or an "only" in it is in no

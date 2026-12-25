@@ -6,19 +6,20 @@ that already has a claim of any status (the expert's own, or an earlier proposal
 removed one) is skipped, so proposing again never duplicates or revives a claim.
 
 A sentence the reader found cut (core/ingest/govdoc.cut_ends) is not sent to the model: half of
-"none of the messages was sent" says the opposite of the whole. The rest of its paragraph is
+"none of the messages was sent" says the opposite of the whole. One that lacks only its full stop,
+the next number right after it, is sent (`_lacks_only_its_stop`). The rest of its paragraph is
 sent, and the audit-log entry says where the sentence stands, for the expert to read by hand.
 
-Everything is stored in one transaction: the ModelRun, every model call (kept or dropped),
-the proposed claims and one audit-log entry naming them, the drops, and each claim whose type
+What is proposed is stored in one transaction: the claims and one audit-log entry naming them,
+the drops (their model calls are stored too), and each claim whose type
 code changed (core/claims/safe_type.py) with the model's type and the words that caused it.
 When the prompt takes one, the entry also says where the earlier place sent beside each paragraph
 stands (core/claims/places.py); its words are in the document and in the logged prompt.
 
-One thing is stored before that. The call that names the days of undated paragraphs
-(core/claims/days.py) sends the whole document, so it is stored with its run as soon as it is
-answered: when the cloud model stops at the paragraph after it, proposing again reuses the answer
-instead of sending and paying for it again. The days code did not keep are in the entry.
+One thing is stored before that: each model call with its run, as soon as it is answered, the call
+that names the days of undated paragraphs (core/claims/days.py) and each paragraph's own. When the
+cloud model stops part way, proposing again reuses those answers instead of sending and paying for
+them again. The days code did not keep are in the entry.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from core.claims.days import DAY_RULES_VERSION, DocumentJob
@@ -35,7 +36,16 @@ from core.claims.links import LINK_RULES_VERSION
 from core.claims.places import PLACE_RULES_VERSION
 from core.claims.safe_type import TYPE_RULES_VERSION, defined_labels
 from core.contracts import Claim, ClaimStatus, GovDocParagraph, ModelCall, ModelRun, canonical_json
-from core.ingest.govdoc import CutEnds, cut_ends, ends_in_abbreviation, whole_paragraphs
+from core.ingest.govdoc import (
+    _TITLE_END,
+    _UNFINISHED,
+    CutEnds,
+    _body_paragraphs,
+    _BodyPara,
+    cut_ends,
+    ends_in_abbreviation,
+    whole_paragraphs,
+)
 from core.pipeline import claim_digest
 from core.review import audit_log
 from core.timeline.stated import sentences
@@ -195,10 +205,32 @@ def _blanked(paragraph: GovDocParagraph, cut: Sequence[CutSentence]) -> GovDocPa
     return paragraph.model_copy(update={"text": text}) if cut else paragraph
 
 
+def _lacks_only_its_stop(a: _BodyPara, b: _BodyPara) -> bool:
+    """The paragraph ends with no full stop and nothing is missing: the next number follows on the
+    same page, and its last word, quotes and marks leave no sentence open."""
+    numbers = [x.label or "" for x in (a, b)]
+    if a.last_page != b.first_page or not all(re.fullmatch(r"\d{1,4}", n) for n in numbers):
+        return False
+    text = a.last.rstrip()
+    return (
+        int(numbers[1]) == int(numbers[0]) + 1
+        and not b.first.lstrip()[:1].islower()
+        and re.search(r"[^\W_][)\]\"”%]*$", text) is not None
+        and not (_UNFINISHED.search(text) or _TITLE_END.search(text) or ends_in_abbreviation(text))
+        and not _open_quotes(text, CutEnds(ends=True))
+    )
+
+
 def _cut_ends_of(
     conn: sqlite3.Connection, paragraphs: Sequence[GovDocParagraph]
 ) -> dict[str, CutEnds]:
-    cuts = {d: cut_ends(conn, d) for d in {p.govdoc_id for p in paragraphs}}
+    cuts = {}
+    for d in {p.govdoc_id for p in paragraphs}:
+        cuts[d] = cut_ends(conn, d)
+        body = _body_paragraphs(conn, d)
+        for a, b in zip(body, body[1:], strict=False):
+            if a.para_no in cuts[d] and _lacks_only_its_stop(a, b):
+                cuts[d][a.para_no] = replace(cuts[d][a.para_no], ends=False)
     return {p.id: cuts[p.govdoc_id].get(p.para_no, CutEnds()) for p in paragraphs}
 
 
@@ -314,6 +346,7 @@ def propose_claims(
     ended = len(getattr(extractor, "quote_ends", ()))
     whole = whole or whole_document(conn)
     extractor.labels = whole.labels
+    stored = len(extractor.recorder.calls)
     for p in todo:
         readable, cut = without_cut_sentences(p, whole.cuts[p.id])
         result.cut.extend(cut)
@@ -321,6 +354,9 @@ def propose_claims(
             for j in jobs.values():
                 _ask_of_whole(conn, j, readable, whole.read)
             result.claims.extend(extractor.extract_paragraph(readable, whole.read))
+            with conn:
+                _store_calls(conn, runs, extractor.recorder.calls[stored:])
+            stored = len(extractor.recorder.calls)
     sent = [(p.id, x) for p in todo for x in extractor.places.get(p.id, ())]
     result.drops = extractor.drops[before:]
     docs = {p.govdoc_id for p in todo}
@@ -334,7 +370,10 @@ def propose_claims(
         _store_calls(
             conn,
             (*runs, *(m for j in jobs.values() for m in j.model_runs)),
-            (*extractor.recorder.calls, *(c for j in jobs.values() for c in j.recorder.calls)),
+            (
+                *extractor.recorder.calls[stored:],
+                *(c for j in jobs.values() for c in j.recorder.calls),
+            ),
         )
         for c in result.claims:
             if c.status != ClaimStatus.PROPOSED:

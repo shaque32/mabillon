@@ -111,6 +111,7 @@ _IRREGULAR = _words(
     "holds contains gives reads lists states reflects indicates places starts begins ends runs "
     "belongs mean means refers stands"
 )
+_BARE = _words("is are was were am been has have had did does do")  # say nothing done
 _NO_VERB = _words(
     "red bed shed seed speed need weed hundred sacred indeed feed breed naked wicked rugged "
     "crooked "
@@ -471,6 +472,11 @@ def says_one_date(text: str) -> bool:
     if _OF_THE_DATE.search(plain):
         return False
     return all(_date_ok(plain[s:e]) for s, e in parts if "¤" in plain[s:e])
+
+
+def names_a_thing(word: str) -> bool:
+    """True for a word that names what is told of: an event, an act or a thing, no plain word."""
+    return word in _EVENTS or (word not in _LISTED and word not in _APPS and word not in _BARE)
 
 
 def points_at_something(words: str) -> bool:

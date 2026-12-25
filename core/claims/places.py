@@ -153,7 +153,9 @@ _AFTER_QUOTE = re.compile(
 
 
 def _parts(text: str) -> list[Span]:
-    from core.claims.limits import _statements  # noqa: PLC0415 - limits reads extract, which reads this
+    from core.claims.limits import (
+        _statements,  # noqa: PLC0415 - limits reads extract, which reads this
+    )
 
     out = []
     for s, e in _statements(text):
@@ -425,7 +427,9 @@ def stray_days(text: str, paragraph: str, found: Sequence[Place]) -> list[str]:
         elif p.kind == "record":
             if _same_record(text, [q for q in found if q.kind == "record" and q.said == p.said]):
                 given += [d.key for d in _days(p.words)]
-    have = [d.key for d in _days(paragraph)]
+    # a date inside quoted words too: "told VANN that he would be there May 9, 2026". Given as the
+    # record's own day it is marked (limits.lost_limits)
+    have = [d.key for d in _days(re.sub(r"[\"“”]", " ", paragraph))]
     have = [
         k for k in have if len(k) == 1 or k[2] is not None or not any(_same(k, g) for g in given)
     ]

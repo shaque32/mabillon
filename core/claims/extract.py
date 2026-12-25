@@ -87,8 +87,12 @@ _TWO_PRIMES = re.compile(
 
 
 # a word the page parts at a line's end: "counter-" / "feit" ("\x02" is that hyphen as reader
-# versions up to govdoc-pdf/5 stored it)
-_PARTED = re.compile(r"([^\W_](?:[\w'’-]*\w)?)([-\x02])[ \t]*\n\s*([^\W_][\w'’]*)")
+# versions up to govdoc-pdf/5 stored it). No word is longer than about 60 letters, and an
+# apostrophe that ends one is a closing quote mark.
+_HYPHEN = r"[-\x02\u00ad\u2010\u2011]"
+_PARTED = re.compile(
+    rf"(?<![^\W_])([^\W_](?:[\w'’-]{{0,60}}\w)?)({_HYPHEN})[ \t]*\n\s*([^\W_](?:[\w'’]*\w)?)"
+)
 
 
 _PART = "\u2060"  # stands for the line break inside a parted word, so the word is one token
@@ -105,10 +109,27 @@ def _as_printed(text: str, paragraph: str) -> str:
     letters are ever joined without the hyphen, never digits."""
     for left, mark, right in dict.fromkeys(_PARTED.findall(paragraph)):
         digits = left[-1].isdigit() or right[0].isdigit()
-        joint = r"[-\x02]\s*" if digits else r"(?:[-\x02]\s*)?"
+        joint = rf"{_HYPHEN}\s*" if digits else rf"(?:{_HYPHEN}\s*)?"
         word = rf"(?<![\w-]){re.escape(left)}{joint}{re.escape(right)}(?!\w)"
         text = re.sub(word, lambda _, w=f"{left}{mark}{_PART}{right}": w, text)
     return text
+
+
+def _with_whole_words(paragraph: str) -> str:
+    """The paragraph, and after it each word it parts at a line's end in one piece, with the hyphen
+    and, between letters, without: a claim that writes "Snapchat" or "@lena-ost" writes a name the
+    paragraph has."""
+    out = [paragraph]
+    for m in _PARTED.finditer(paragraph):
+        left, _, right = m.groups()
+        before = re.search(r"\S*$", paragraph[max(0, m.start() - 60) : m.start()])
+        after = re.match(r"\S*", paragraph[m.end() : m.end() + 60])
+        digits = left[-1].isdigit() or right[0].isdigit()
+        for joint in ("-",) if digits else ("-", ""):
+            out.append(
+                f"{before[0] if before else ''}{left}{joint}{right}{after[0] if after else ''}"
+            )
+    return "\n.\n".join(dict.fromkeys(out))
 
 
 def span_pattern(span: str, paragraph: str) -> str:
@@ -306,7 +327,9 @@ def _unquoted(text: str) -> str:
 
 def _name_texts(text: str, paragraph: str) -> tuple[str, str, str]:
     """Both texts NFKC-normalized with footnote marks set aside: the claim outside its quotes
-    (quoted words are left to quotes_in), the paragraph with spacing folded, and that casefolded."""
+    (quoted words are left to quotes_in), the paragraph with spacing folded and its parted words in
+    one piece beside it, and that casefolded."""
+    paragraph = _with_whole_words(paragraph)
     plain = _plain(unicodedata.normalize("NFKC", paragraph.translate(_SUPERSCRIPTS)))
     return _SINGLE_QUOTE.sub(" ", _unquoted(text)), plain, plain.casefold()
 
@@ -731,7 +754,7 @@ class LocalClaimExtractor:
                 continue
             missing = anchors_not_in(text, written_in)
             if self.takes_place:
-                missing += written.apps_not_in(_unquoted(text), written_in)
+                missing += written.apps_not_in(_unquoted(text), _with_whole_words(written_in))
             if missing:
                 reason = f"name not in paragraph: {missing[:5]}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
@@ -744,9 +767,6 @@ class LocalClaimExtractor:
             if invented:
                 reason = f"numbers not in paragraph: {sorted(invented)}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
-                continue
-            if written.only_a_title(text):
-                self.drops.append(ClaimDrop(paragraph.id, i, "only a table's title", call.id))
                 continue
             if text in seen:
                 self.drops.append(ClaimDrop(paragraph.id, i, "duplicate claim", call.id))

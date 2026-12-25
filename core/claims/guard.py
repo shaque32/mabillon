@@ -103,7 +103,7 @@ _IN_DOCUMENT = re.compile(
 )
 _ROW = re.compile(
     r"\b(?:rows?\s+\d+(?:\s+(?:and|through|to)\s+\d+)?(?:\s+of\s+table\s+\d+)?"
-    r"|table\s+\d+(?:,?\s+rows?\s+\d+)?)\b",
+    r"|table\s+\d+(?:,?\s+rows?\s+\d+)?|(?:the\s+table|table\s+\w+)(?=\s+(?:lists|sets\s+out)\b))\b",
     re.IGNORECASE,
 )
 # "in that exchange", "those calls", "the same records", "the two numbers"

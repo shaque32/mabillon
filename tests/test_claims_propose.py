@@ -9,9 +9,11 @@ import pytest
 
 from cli.main import main as cli_main
 from core.audit._local_model import MODEL_CONFIG_ENV
+from core.casework import jobs
 from core.claims import extract
 from core.claims.propose import (
     PROPOSE_ACTION,
+    ProposeResult,
     load_paragraphs,
     propose_claims,
     without_cut_sentences,
@@ -223,3 +225,15 @@ def test_cli_propose_without_a_model_config_says_so(tmp_path, monkeypatch, capsy
     monkeypatch.setenv(MODEL_CONFIG_ENV, str(tmp_path / "missing.json"))
     assert cli_main(["claims", "--db", str(tmp_path / "case.db"), "propose"]) == 2
     assert "no model config" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("too_long", [True, False])
+def test_cli_says_why_no_day_was_found(tmp_path, monkeypatch, capsys, too_long):
+    """A document too long to send was never read for its days: the model did not fail to answer."""
+    _db(tmp_path).close()
+    got = ProposeResult(model_run_id=None, days_failed=True, days_too_long=too_long)
+    monkeypatch.setattr("core.claims.propose.propose_claims", lambda *_a: got)
+    monkeypatch.setattr(extract, "create", lambda *_a, **_k: None)
+    assert cli_main(["claims", "--db", str(tmp_path / "case.db"), "propose"]) == 0
+    err = capsys.readouterr().err
+    assert (jobs.LONG_DAYS in err, jobs.NO_DAYS in err) == (too_long, not too_long)

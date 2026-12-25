@@ -23,7 +23,15 @@ from urllib.parse import quote as urlquote
 from core import pipeline
 from core.audit import case_events, challenge, testability
 from core.audit.context import ContextLine, build_context
-from core.claims.left_out import Alone, LeftOut, Retyped, left_out, retyped, why_alone
+from core.claims.left_out import (
+    Alone,
+    LeftOut,
+    Proposals,
+    Retyped,
+    left_out,
+    retyped,
+    why_alone,
+)
 from core.claims.pointers import Dates, Pointer, pointers
 from core.claims.propose import load_paragraphs
 from core.contracts import (
@@ -4754,8 +4762,11 @@ def setup_page(
                 f"<summary>{said}: reword, reorder or remove one</summary>"
             )
         # why each proposed claim waits for the examiner on its own, worked out once for the page
+        log = Proposals(conn) if waiting else None
         why = {
-            cid: why_alone(conn, claims[cid].paragraph_id, claims[cid].text, claims[cid].claim_type)
+            cid: why_alone(
+                conn, claims[cid].paragraph_id, claims[cid].text, claims[cid].claim_type, log
+            )
             for cid in waiting
         }
         moved = retyped(conn)
@@ -5616,10 +5627,15 @@ def _claim_type_note(
             f"<p class='muted'>Listed as {e(was)}, the type the model gave it."
             f" {typed(moved.back_by.removeprefix('expert:'))} set it back from {e(now)}.</p>"
         )
+    folded = (" ".join(x.split()).casefold() for x in (moved.words, c.text))
+    edited = c.status.value == "edited" and next(folded) not in next(folded)
     note = (
-        f"<p class='muted'>Listed as {e(now)}, not {e(was)} as the model had it: it says"
+        f"<p class='muted'>Listed as {e(now)}, not {e(was)} as the model had it:"
+        f" {'before you edited it, it said' if edited else 'it says'}"
         f" \u201c{q(moved.words)}\u201d, which the phone's records alone cannot settle. As"
-        f" {e(now)}, it needs a person to accept its evidence before it can be supported.</p>"
+        f" {e(now)}, it needs a person to accept its evidence before it can be supported."
+        + (" If nothing left in it needs a person, set the type back." if edited else "")
+        + "</p>"
     )
     if locked:
         return note
@@ -5657,6 +5673,12 @@ def _claim_marks(why: Alone | None) -> str:
         marks.append(
             f"This claim quotes part of {said(quote)}. The words it leaves out can change what the"
             " message says."
+        )
+    if inside := [x.words for x in why.limits if x.kind == "quoted"]:
+        them = "it" if len(inside) == 1 else "them"
+        marks.append(
+            f"Its paragraph writes {said(inside)} only inside quoted words. Check that this claim"
+            f" does not give {them} as the record's own."
         )
     if other := why.elsewhere:
         belongs = "it belongs" if len(other) == 1 else "they belong"
@@ -5803,8 +5825,9 @@ def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
         )
     if left.withheld:
         out.append(
-            "<h3>Half sentences not sent to the model</h3><p class='muted'>Only part of each "
-            "sentence was found in its paragraph, because of the page's layout or a page break. "
+            "<h3>Half sentences not sent to the model</h3><p class='muted'>Each one starts or "
+            "ends in its paragraph as if words are missing. The page's layout or a page break can "
+            "do that, or the document leaves out a full stop. "
             "Half a sentence can say what the whole one does not, so the model was not given it. "
             "Read the whole sentence in the document, and add the claim yourself if there is "
             "one.</p><ul>"

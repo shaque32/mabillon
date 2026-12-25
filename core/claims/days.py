@@ -267,6 +267,29 @@ def _told_before(
     return False
 
 
+# "after that second call", "during the robbery", "on his visit": what the tie's words point at
+_POINTED = re.compile(
+    r"\b(?i:that|this|those|these|the|same|his|her|their|its)\s+"
+    r"((?:(?!(?:that|this|the|same|and|or|to|of|at|on|in|by|from|with|before|after|when|while|who"
+    r"|had|was|were|is)\b)[a-z][a-z'’-]+\s*){1,3})"
+)
+
+
+def _tells_of(tie: str) -> re.Pattern[str] | None:
+    """What finds, in another paragraph, the kind of record or act the tie points at: any word for
+    a call or for a message, or the tie's own words. None when it names nothing ("while there")."""
+    plain = pointers._unquoted(tie)
+    said = " ".join(m.group(1) for m in _POINTED.finditer(plain)) or plain
+    out = [
+        w for noun, w in _KINDS if re.search(rf"\b(?:{noun})\b|\b(?:{w})\b", said, re.IGNORECASE)
+    ]
+    if not out:
+        own = {w for w in re.findall(r"\b[a-z]{3,}\b", said) if day_words.names_a_thing(w)}
+        # "robbery", "robbed" and "robbers" by the letters they open with
+        out = [rf"{re.escape(w[: max(4, len(w) - 3)])}\w*" for w in sorted(own)]
+    return re.compile(rf"\b(?:{'|'.join(out)})\b", re.IGNORECASE) if out else None
+
+
 # Another dated sentence that takes nothing from the day: it tells of an arrest, a report, a
 # warrant, in one of these words, gives no time, and does not count itself to the first.
 _ELSEWHERE = re.compile(
@@ -424,7 +447,7 @@ _FOLLOWS = re.compile(
 
 def _number(word: str) -> int | None:
     word = word.lower()
-    if word.isdigit():
+    if word.isdigit() and len(word) < 20:  # int() has a limit
         return int(word)
     if word in ("a", "an"):
         return 1
@@ -575,6 +598,19 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
                 moves[i] = bool(places._days(doc[i].text)) or _could_move(doc[i].text)
         return any(moves[i] for i in range(first, last))
 
+    def nearer(first: int, last: int, day: places._Day, tie: str) -> bool:
+        """True when another day is told of between the two and the tie's words may point there:
+        "that call" is the nearer one, unless a call is told of on the first day and not since."""
+        tells = _tells_of(tie)
+        moved = False
+        for i in range(first, last):
+            written = places._days(doc[i].text)
+            moved = moved or any(not places._same(d.key, day.key) for d in written)
+            moved = moved or not written and _could_move(doc[i].text)
+            if moved and (tells is None or tells.search(pointers._unquoted(doc[i].text))):
+                return True
+        return moved and not (tells and tells.search(pointers._unquoted(doc[first - 1].text)))
+
     named = [a.paragraph for a in answers]
     for a in answers:
         if not 1 <= a.paragraph <= len(doc):
@@ -599,12 +635,16 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
             # "At 3:40 p.m. ROSS called VANN" goes on from it, unless its words point further back
             unsure = text != own.text or not day_words.points_at_something(a.tie)
             tie = re.search(span_pattern(a.tie, own.text), own.text)
+            whole_words = re.compile(r"[\w'\u2019-]*").match(own.text, tie.end()) if tie else None
+            pointing = own.text[tie.start() : whole_words.end()] if tie and whole_words else a.tie
             then = told(a.source - 1, a.paragraph - 1)
             if any(not places._same(d.key, day.key) for d in places._days(source.text)):
                 then[0] = _hours(source.text[slice(*places._statement(source.text, day.s))])
             if _told_before(text, doc[a.source - 1 : a.paragraph - 1], doc[: a.source - 1]):
                 out[own.id] = "the record it follows is told of before that date"
-            elif unsure and another_day(a.source, a.paragraph - 1):
+            elif (unsure and another_day(a.source, a.paragraph - 1)) or nearer(
+                a.source, a.paragraph - 1, day, pointing
+            ):
                 out[own.id] = "another day is told of between the two paragraphs"
             elif _could_move(text):
                 out[own.id] = "the paragraph tells of another day"

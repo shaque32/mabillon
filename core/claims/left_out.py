@@ -5,7 +5,7 @@ many proposals were dropped. This module says where: each paragraph where a prop
 each sentence no proposed claim came from (which also covers what the model itself missed), each
 part of a sentence that the claims from it do not say, the words of a claim that stand for something
 said earlier in the document (core/claims/back.py), each half sentence held back from the
-model because the reader found only part of it, and each paragraph the model never read.
+model because words may be missing where it starts or ends, and each paragraph the model never read.
 It also gathers why a proposed claim waits for the expert on its own (`why_alone`): a name or a
 number its paragraph does not write, a detail taken from the earlier place that was sent beside
 its paragraph (core/claims/places.py), a full stop or comma that code moved out of its quote
@@ -49,7 +49,6 @@ _WHY = (
     ("quote not verbatim", "it quotes words the paragraph does not have"),
     ("name not in paragraph", "it names something the paragraph does not write"),
     ("numbers not in paragraph", "it gives a number the paragraph does not write"),
-    ("only a table's title", "it only says what a table lists"),
 )
 _UNUSABLE = "it was not in a form that could be used"
 _WHOLE = "the model's whole answer could not be used"
@@ -128,15 +127,43 @@ class LeftOut:
     back: tuple[PointsBack, ...] = ()
 
 
-def places_sent(conn: sqlite3.Connection, paragraph_id: str) -> tuple[Place, ...]:
+class Proposals:
+    """What the case's log and stored model answers say of the claim proposals. Read once for a
+    page: read again for each of 1,200 claims, a page took five seconds."""
+
+    def __init__(self, conn: sqlite3.Connection, paragraph_id: str | None = None) -> None:
+        """Of one paragraph, or of them all."""
+        self.entries: dict[str, list[dict]] = {}  # by paragraph, the latest first
+        self.answers: dict[str, str] = {}  # by paragraph: the model's latest
+        sql, of = "SELECT payload_json FROM audit_log WHERE action = ?", [PROPOSE_ACTION]
+        if paragraph_id is not None:
+            sql, of = f"{sql} AND instr(payload_json, ?) > 0", [*of, canonical_json(paragraph_id)]
+        for (payload,) in conn.execute(f"{sql} ORDER BY seq DESC", of):
+            entry = json.loads(payload)
+            ended = (x["paragraph_id"] for x in entry.get("quote_ends", ()))
+            for pid in {*entry.get("paragraphs", ()), *ended}:
+                self.entries.setdefault(pid, []).append(entry)
+        sql, of = (
+            (
+                "SELECT c.subject_json, c.raw_output FROM model_calls c JOIN model_runs r"
+                " ON r.id = c.model_run_id WHERE r.purpose = 'claims'"
+            ),
+            [],
+        )
+        if paragraph_id is not None:
+            sql, of = f"{sql} AND c.subject_json = ?", [canonical_json([paragraph_id])]
+        for subject, raw in conn.execute(f"{sql} ORDER BY c.rowid", of):
+            for pid in json.loads(subject):
+                self.answers[pid] = raw
+
+
+def places_sent(
+    conn: sqlite3.Connection, paragraph_id: str, log: Proposals | None = None
+) -> tuple[Place, ...]:
     """The earlier places that went to the model beside the paragraph (core/claims/places.py), from
     the latest proposal that read it; their words are read from the document again."""
-    for (payload,) in conn.execute(
-        "SELECT payload_json FROM audit_log WHERE action = ? AND instr(payload_json, ?) > 0"
-        " ORDER BY seq DESC",
-        (PROPOSE_ACTION, json.dumps(paragraph_id)),
-    ):
-        entry = json.loads(payload)
+    log = log or Proposals(conn, paragraph_id)
+    for entry in log.entries.get(paragraph_id, ()):
         if paragraph_id not in entry.get("paragraphs", ()):
             continue
         out = []
@@ -151,13 +178,16 @@ def places_sent(conn: sqlite3.Connection, paragraph_id: str) -> tuple[Place, ...
     return ()
 
 
-def unwritten_names(conn: sqlite3.Connection, paragraph_id: str, text: str) -> list[str]:
+def unwritten_names(
+    conn: sqlite3.Connection, paragraph_id: str, text: str, sent: tuple[Place, ...] | None = None
+) -> list[str]:
     """The words in capitals and numbers the claim writes and neither its whole paragraph nor the
     places sent beside it do (extract.names_not_in); empty for a paragraph that is not there."""
     paragraph = whole_text(conn, paragraph_id)
     if paragraph is None:
         return []
-    return extract.names_not_in(text, extract.source(paragraph, places_sent(conn, paragraph_id)))
+    sent = places_sent(conn, paragraph_id) if sent is None else sent
+    return extract.names_not_in(text, extract.source(paragraph, sent))
 
 
 @dataclass(frozen=True)
@@ -181,21 +211,28 @@ class Alone:
 
 
 def why_alone(
-    conn: sqlite3.Connection, paragraph_id: str, text: str, claim_type: ClaimType | str
+    conn: sqlite3.Connection,
+    paragraph_id: str,
+    text: str,
+    claim_type: ClaimType | str,
+    log: Proposals | None = None,
 ) -> Alone:
-    """The reasons one proposed claim waits, read from its words and its whole paragraph."""
+    """The reasons one proposed claim waits, read from its words and its whole paragraph. `log` is
+    for a page that asks of many (`Proposals(conn)`)."""
+    log = log or Proposals(conn, paragraph_id)
     paragraph = whole_text(conn, paragraph_id)
-    model_text, ended = _quote_ends(conn, paragraph_id, text)
+    model_text, ended = _quote_ends(log, paragraph_id, text)
     found: list[limits.Limit] = []
-    sent = places_sent(conn, paragraph_id)
+    sent = places_sent(conn, paragraph_id, log)
     # code may have changed the model's type. The safe type asks for less of the record a claim
     # names, but an absence asks for more of its limits, so those are read under both
     kinds = [ClaimType(claim_type)]
     if paragraph is not None:
-        span, model_type = _proposed_as(conn, paragraph_id, model_text)
+        span, model_type = _proposed_as(log, paragraph_id, model_text)
         kinds = list(dict.fromkeys([ClaimType(model_type or claim_type), *kinds]))
         found = [x for k in kinds for x in limits.lost_limits(text, paragraph, k, span)]
-    names = tuple(unwritten_names(conn, paragraph_id, text))
+    names = tuple(unwritten_names(conn, paragraph_id, text, sent))
+    quoted = {x.words for x in found if x.kind == "quoted"}
     return Alone(
         unclear=guard.waits(text, kinds[0]),
         points=tuple(guard.points_elsewhere(text)),
@@ -207,7 +244,9 @@ def why_alone(
             dict.fromkeys(
                 x.words
                 for x in found
-                if x.kind == "elsewhere" and not {*names} & {*x.words.split(), x.words}
+                if x.kind == "elsewhere"
+                and x.words not in quoted
+                and not {*names} & {*x.words.split(), x.words}
             )
         ),
     )
@@ -220,34 +259,23 @@ def waits_alone(
     return bool(why_alone(conn, paragraph_id, text, claim_type))
 
 
-def _quote_ends(
-    conn: sqlite3.Connection, paragraph_id: str, text: str
-) -> tuple[str, tuple[str, ...]]:
+def _quote_ends(log: Proposals, paragraph_id: str, text: str) -> tuple[str, tuple[str, ...]]:
     """The claim as the model wrote it, and its quotes whose closing mark code moved, from the
     latest proposal that names it; the claim itself and no quotes when code moved nothing."""
-    for (payload,) in conn.execute(
-        "SELECT payload_json FROM audit_log WHERE action = ? AND instr(payload_json, ?) > 0"
-        " ORDER BY seq DESC",
-        (PROPOSE_ACTION, canonical_json(paragraph_id)),
-    ):
-        for x in json.loads(payload).get("quote_ends", ()):  # none in an older case's log
+    for entry in log.entries.get(paragraph_id, ()):
+        for x in entry.get("quote_ends", ()):  # none in an older case's log
             if (x["paragraph_id"], x["text"]) == (paragraph_id, text):
                 return x["model_text"], tuple(x["quotes"])
     return text, ()
 
 
-def _proposed_as(conn: sqlite3.Connection, paragraph_id: str, text: str) -> tuple[str, str | None]:
+def _proposed_as(log: Proposals, paragraph_id: str, text: str) -> tuple[str, str | None]:
     """The paragraph's words the model said a claim came from, and the type it gave it, from its
     latest answer for the paragraph; nothing when the claim is not in it."""
-    row = conn.execute(
-        "SELECT c.raw_output FROM model_calls c JOIN model_runs r ON r.id = c.model_run_id"
-        " WHERE r.purpose = 'claims' AND c.subject_json = ? ORDER BY c.rowid DESC LIMIT 1",
-        (canonical_json([paragraph_id]),),
-    ).fetchone()
-    if row is None:
+    if paragraph_id not in log.answers:
         return "", None
     try:
-        items = extract._validate_list(parse_json_object(row[0]))
+        items = extract._validate_list(parse_json_object(log.answers[paragraph_id]))
     except BadModelOutput:
         return "", None
     for item in items:
@@ -440,14 +468,7 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
     latest = _latest(conn)
     if latest is None:
         return LeftOut()
-    answers: dict[str, str] = {}
-    for subject, raw in conn.execute(
-        "SELECT c.subject_json, c.raw_output FROM model_calls c JOIN model_runs r"
-        " ON r.id = c.model_run_id WHERE r.purpose = 'claims' ORDER BY c.rowid"
-    ):
-        for pid in json.loads(subject):
-            answers[pid] = raw
-
+    answers = Proposals(conn).answers
     drops: list[DroppedIn] = []
     unclaimed: list[Unclaimed] = []
     partly: list[PartlyClaimed] = []
