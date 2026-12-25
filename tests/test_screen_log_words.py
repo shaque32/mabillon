@@ -689,10 +689,16 @@ def test_a_list_of_steps_says_each_without_its_reason(app) -> None:
     assert _text(log_words.sentence("verdict.confirm", noted, brief=True)) == (
         "Confirmed the verdict on claim C05."
     )
-    # the demo's Activity page says the scripted decisions that way; the Audit log keeps the reason
+    # the demo's Activity says the scripted decisions in words too, without the reason and with
+    # a link to where it is: what another person did on a claim, and that person's own page of it
     reason = "Scripted demo review"
-    activity = _get(app, "/activity", all="1")
-    assert "Accepted an evidence item on claim " in activity and reason not in _text(activity)
+    others = _get(app, "/activity", claim="C07")
+    name = demo.SCRIPTED_EXPERT.removeprefix("expert:")
+    assert f"{name} accepted 3 records in 8 decisions." in _text(others)
+    theirs = _get(app, "/activity", claim="C07", who=demo.SCRIPTED_EXPERT)
+    assert "8 decisions on 3 records." in theirs
+    assert "The reasons given are in the <a href='/log'>Audit log</a>" in theirs
+    assert reason not in _text(others) and reason not in _text(theirs)
     assert reason in _text(_get(app, "/log", all="1"))
 
 

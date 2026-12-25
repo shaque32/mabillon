@@ -34,17 +34,19 @@ def test_the_log_says_its_state_in_view_and_folds_how_the_check_works(app):  # n
 
 
 def test_activity_is_one_line_and_the_warning_sits_at_the_switch(app, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(app, "expert", "Pat Examiner")  # the choice is made under a name
     page = get(app, "/activity")
-    assert "<details class='readmore'>" not in page  # one line, no second fold beside the first
+    assert "<details class='readmore'>" not in page  # one line, no fold beside it
     shown = visible(page)
-    assert "Which claims and evidence you opened, and for how long." in shown
+    assert shown.count("<h1>") == 1 and shown.count("<p class='pl-say'>") == 1
+    assert "<p class='pl-say'>You have not opened a claim yet.</p>" in shown
     switch = shown.split('action="/activity/report"', 1)[1].split("</form>", 1)[0]
     warning = "Once included, anyone who reads the report sees it."
-    assert f"In the report: left out.</strong> {warning}" in switch
+    assert f"This activity is not in the report. {warning}</span>" in switch
     # the switch when on (read only: the demo database is not written)
     monkeypatch.setattr(activity, "in_report", lambda conn: True)
     on = visible(get(app, "/activity"))
-    assert "In the report: included.</strong> Anyone who reads the report sees it." in on
+    assert "This activity is in the report. Anyone who reads the report sees it.</span>" in on
 
 
 def test_identities_keeps_its_one_fold_and_the_limits_in_view(app, monkeypatch):  # noqa: F811

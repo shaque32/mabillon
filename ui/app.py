@@ -19,8 +19,8 @@ through core/review/redecide.py, which calls core/audit/rules.py and the invaria
 never sets a verdict itself. Nothing here makes a network call.
 
 Each case page the examiner opens is recorded in the same audit log as a `view` entry, with the
-time, the examiner's name, the page and the evidence it listed (core/review/activity.py). The
-Activity page shows that trail with time on each page; a view never changes a verdict.
+time, the examiner's name, the page and the evidence it listed (core/review/activity.py).
+Examiner activity adds them up, one person at a time; a view never changes a verdict.
 
 Local-server protections. Every request first needs this launch's screen key, which ui/server.py
 checks before handle() runs (ui/screen_key.py), so another account on the computer cannot read
@@ -1037,9 +1037,10 @@ class App:
             )
             return self._html(body)
         if p == "/activity":
+            q = req.query
             return self._html(
                 activity_page.activity_page(
-                    conn, page, req.query.get("claim", ""), req.query.get("all") == "1"
+                    conn, page, q.get("claim", ""), q.get("who", ""), q.get("claims") == "1"
                 )
             )
         if p == "/activity.csv":

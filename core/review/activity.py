@@ -45,15 +45,15 @@ IDLE = timedelta(minutes=30)
 MAX_LISTED = 500  # evidence ids kept per view; a longer list says how many were left out
 # The address fields a view keeps, per page: the item id on the pages that open one item, and
 # the page switches each page reads ("1" only; what names a claim, a paragraph, an account link,
-# an account or a person only when the case holds it; on Add a claim, the list narrowed to the
-# paragraphs with no claim; on the log, the number of the entry an older page starts before).
-# Anything else, such as a flag summary's pilot name, the words of a search or a name the examiner
-# typed, is counted, never stored.
+# an account or a person only when the case holds it, and an examiner only when the log already
+# names them; on Add a claim, the list narrowed to the paragraphs with no claim; on the log, the
+# number of the entry an older page starts before). Anything else, such as a flag summary's pilot
+# name, the words of a search or a name the examiner typed, is counted, never stored.
 ID_PAGES = frozenset({"/claim", "/evidence", "/exhibit", "/exhibit/match", "/selection/context"})
 SWITCHES = {
     "/claim/new": frozenset({"paragraph", "show"}),
     "/log": frozenset({"all", "views", "before"}),
-    "/activity": frozenset({"all", "claim"}),
+    "/activity": frozenset({"claim", "claims", "who"}),
     "/report": frozenset({"download"}),
     "/identities": frozenset({"link", "account", "person"}),
 }
@@ -144,6 +144,9 @@ def _switch(conn: sqlite3.Connection, page: str, key: str, value: str) -> bool:
     if key in _IN_CASE:
         held = conn.execute(f"SELECT 1 FROM {_IN_CASE[key]} WHERE id = ?", (value,))  # noqa: S608
         return held.fetchone() is not None
+    if key == "who":
+        said = "SELECT 1 FROM audit_log WHERE actor = ? LIMIT 1"
+        return conn.execute(said, (value,)).fetchone() is not None
     if key == "before":
         return entry_number(value)
     return value == ("unclaimed" if key == "show" else "1")

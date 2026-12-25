@@ -34,14 +34,21 @@ def test_the_way_to_every_step_shows_only_when_some_are_left_out(app, monkeypatc
     assert "<a href='/log?all=1'>Show all " in under
 
 
-def test_a_long_evidence_id_in_the_trail_wraps_on_a_phone():
-    # at 390 px an evidence id such as ev:asm:C05:sender:...|msg:item1:Chats!948|... widened
-    # the whole Activity page by about 90 px; in the stacked trail it now wraps in its line
+def test_nothing_long_in_the_activity_widens_the_page_on_a_phone(app):  # noqa: F811
+    # at 390 px an evidence id such as ev:asm:C05:sender:...|msg:item1:Chats!948|... widened the
+    # whole Activity page by about 90 px. The page prints no such id any more (the Audit log and
+    # the CSV do), and what can still be long wraps: a claim's name, and a record's path
+    from eval import demo
     from ui.css import activity as css
 
-    phone = css.CSS.split("@media (max-width: 600px)", 1)[1]
-    item = phone.split(".pg-activity .trail td:nth-child(5) {", 1)[1].split("}", 1)[0]
-    assert "overflow-wrap: anywhere" in item and "min-width: 0" in item
+    decided = {"claim": "C07", "who": demo.SCRIPTED_EXPERT}  # a line for each record decided
+    for query in ({}, {"claim": "C05"}, decided):
+        page = get(app, "/activity", **query)
+        assert "ev:asm:" not in page and "|msg:" not in page, query
+    assert "Excel row 1013" in page
+    for cell in (".act-claims td:first-child", "td.act-place"):
+        rule = css.CSS.split(f".pg-activity {cell} {{", 1)[1].split("}", 1)[0]
+        assert "overflow-wrap: anywhere" in rule, cell
 
 
 def test_help_opens_with_a_link_to_each_of_its_sections(app):  # noqa: F811
