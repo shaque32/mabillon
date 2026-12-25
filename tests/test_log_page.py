@@ -15,9 +15,10 @@ import re
 import shutil
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qsl
 
 import pytest
@@ -192,66 +193,79 @@ def found(page: str) -> str:
 # ---------------------------------------------------------------- a sentence for every entry
 
 
-def _called(call: ast.Call) -> ast.expr | None:
-    """The action id a call writes to the log, as code; None for another call."""
-    name = ast.unparse(call.func)
-    if name in ("audit_log.append", "_logged", "cases._logged"):
-        return call.args[3]
-    return call.args[0] if name == "self._append" else None
+class _Call(NamedTuple):
+    """A call in the code: where it stands, and the function it names, by its module and name."""
+
+    path: Path
+    function: ast.FunctionDef
+    call: ast.Call
+    named: tuple[str, str]
+
+    def kind(self, place: int) -> tuple[ast.expr, int | None]:
+        """What the call gives as the kind of entry, as code; and where that stands among the
+        arguments of the function around it, when it only passes on what it was given."""
+        node = self.call.args[place]
+        given = [a.arg for a in self.function.args.args if a.arg != "self"]
+        passed = isinstance(node, ast.Name) and node.id in given
+        return node, given.index(node.id) if passed else None  # type: ignore[attr-defined]
+
+
+def _calls(path: Path) -> Iterator[_Call]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported = {
+        name.asname or name.name: ((x.module or "").rpartition(".")[2], name.name)
+        for x in ast.walk(tree)
+        if isinstance(x, ast.ImportFrom)
+        for name in x.names
+    }
+    for function in ast.walk(tree):
+        for call in ast.walk(function) if isinstance(function, ast.FunctionDef) else ():
+            if isinstance(call, ast.Call):
+                owner, _, name = ast.unparse(call.func).rpartition(".")
+                here = imported.get(name, (path.stem, name))
+                there = (imported.get(owner, ("", owner))[1], name)
+                yield _Call(path, function, call, here if owner in ("", "self") else there)
 
 
 def _value(node: ast.expr, names: dict[str, object]) -> set[str]:
-    """What an action id written as code is: a word, a constant's name, or one of two."""
+    """What a kind of entry written as code is: a word, a constant's name, or one of two."""
     if isinstance(node, ast.IfExp):
         return _value(node.body, names) | _value(node.orelse, names)
     return {eval(compile(ast.Expression(node), "action", "eval"), names)}  # noqa: S307
 
 
-def _written(path: Path) -> tuple[set[str], set[str]]:
-    """The action ids a module writes, and its functions that write one they are given."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    actions: set[str] = set()
-    given: set[str] = set()
-    module = ".".join(path.relative_to(ROOT).with_suffix("").parts)
-    for function in ast.walk(tree):
-        if not isinstance(function, ast.FunctionDef):
+def _kinds_written(paths: Iterable[Path]) -> set[str]:
+    """Every kind of entry the code writes, in whatever function's hands it reaches the log."""
+    writes = {("audit_log", "append"): 3}  # a function -> where the kind stands in a call of it
+    calls = [c for path in paths for c in _calls(path)]
+    known = 0
+    while known != len(writes):  # what passes on the kind it was given writes entries too
+        known = len(writes)
+        for c in calls:
+            if c.named in writes and (place := c.kind(writes[c.named])[1]) is not None:
+                writes[c.path.stem, c.function.name] = place
+    kinds: set[str] = set()
+    for c in calls:
+        node, passed = c.kind(writes[c.named]) if c.named in writes else (None, None)
+        if node is None or passed is not None:
             continue
-        inside = list(ast.walk(function))
-        for call in inside:
-            node = _called(call) if isinstance(call, ast.Call) else None
-            if node is None:
-                continue
-            taken = {a.arg for a in (*function.args.args, *function.args.kwonlyargs)}
-            if isinstance(node, ast.Name) and node.id in taken:
-                given.add(function.name)
-                continue
-            names = dict(vars(importlib.import_module(module)))
-            for local in inside:  # constants a function imports for itself
-                if isinstance(local, ast.ImportFrom):
-                    exec(compile(ast.Module([local], []), "import", "exec"), names)  # noqa: S102
-            actions |= _value(node, names)
-    return actions, given
+        module = ".".join(c.path.relative_to(ROOT).with_suffix("").parts)
+        names = dict(vars(importlib.import_module(module)))
+        for x in ast.walk(c.function):  # constants a function imports for itself
+            if isinstance(x, ast.ImportFrom):
+                exec(compile(ast.Module([x], []), "import", "exec"), names)  # noqa: S102
+        kinds |= _value(node, names)
+    return kinds
 
 
 def test_every_kind_of_entry_the_code_can_write_has_a_sentence() -> None:
-    actions: set[str] = set()
-    given: set[str] = set()
-    direct = []
-    for path in sorted((*(ROOT / "core").rglob("*.py"), *(ROOT / "ui").rglob("*.py"))):
-        if "case02" in str(path):
-            continue
-        source = path.read_text(encoding="utf-8")
-        if "INSERT INTO audit_log" in source:
-            direct.append(path.name)
-        if any(w in source for w in ("audit_log.append(", "_logged(", "self._append(")):
-            more = _written(path)
-            actions |= more[0]
-            given |= more[1]
+    paths = sorted((*(ROOT / "core").rglob("*.py"), *(ROOT / "ui").rglob("*.py")))
+    paths = [p for p in paths if "case02" not in str(p)]
+    direct = [p.name for p in paths if "INSERT INTO audit_log" in p.read_text(encoding="utf-8")]
     assert direct == ["audit_log.py"]  # every entry goes through audit_log.append
-    # the two helpers that pass an action on, whose callers are read above
-    assert given == {"_logged", "_append"}
-    assert {"case.create", "cloud.sent", "pipeline.halted", "testability.reject"} <= actions
-    assert actions == set(log_words.SENTENCES)
+    kinds = _kinds_written(paths)
+    assert {"case.create", "cloud.sent", "pipeline.halted", "testability.reject"} <= kinds
+    assert kinds == set(log_words.SENTENCES)
 
 
 # ---------------------------------------------------------------- every entry, whole
