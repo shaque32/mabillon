@@ -44,7 +44,7 @@
   groups of fixes above, 5,040 more on a new seed: 0 in every row that must be 0, 860 of 959 days
   found, 44 wrong only by meaning; the reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
   are no pass rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
-  1,026 older ones, 84 lose or change a limit against 57 before the rule on reworded messages. Cloud
+  1,026 older ones, 91 lose or change a limit against 57 before the rule on reworded messages. Cloud
   container, 2026-12-25. No model was run.
 - Open: a document set with many words broken across lines gets many such marks, plain words among
   them. An unusual wording can still pass the day check. Swapped people, "respectively" lists and

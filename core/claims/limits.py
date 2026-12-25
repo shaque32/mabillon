@@ -692,18 +692,18 @@ _TELLS = re.compile(
 )
 
 
-_ACTS = re.compile(rf"\b{_DID}\b")  # in lower case: names are none
 _SENT_ONE = re.compile(  # says that there was a message, not what it says
     r"\bsent\s+(?:[\w'\u2019@.-]+\s+){0,5}?(?=(?:messages?|texts?|i?messages?|e-?mails?|replies|reply)\b)",
     re.I,
 )
-_RECORD_ACTS = {
+_OF_A_RECORD = {  # words that say only that there was a message or another record
     _stem(w)
     for w in "sent wrote texted messaged emailed called phoned telephoned dialed placed made left"
     " received got exchanged replied responded answered contacted communicated posted shared"
     " forwarded missed connected lasted contained included showed quoted used said told stated had"
     " has have was were is are did dated timed addressed recorded stored attached asked"
-    " occurred happened referred".split()
+    " occurred happened referred communication conversation contact message text call recipient"
+    " sender statement request reply user".split()
 }
 
 
@@ -718,10 +718,9 @@ def _reworded(text: str, claim: str, paragraph: str, from_: Sequence[str]) -> li
 
     mine = [" ".join(q.casefold().split()).strip(" .,!?") for q in _quotes(text)]
     said = stems(_SENT_ONE.sub(" ", claim))
-    # an act no word outside the quotes gives ("ROSS paid VANN") can only be read into a message
-    acts = {_stem(m.group(0).casefold()) for m in _ACTS.finditer(claim)} - _RECORD_ACTS
-    acts -= {min(_stems(w)) for w in _WORD.findall(_bare(paragraph)) if _stems(w)}
-    acts -= stems(_bare(paragraph))
+    # what no word outside the quotes says ("ROSS pays VANN") can only be read into a message
+    acts = _stems(_SENT_ONE.sub(" ", claim)) - _OF_A_RECORD
+    acts -= _stems(_bare(paragraph)) | stems(_bare(paragraph))
     out: list[Limit] = []
     for part in dict.fromkeys([*from_, *(paragraph[s:e] for s, e in _statements(paragraph))]):
         outside = stems(_bare(part))
@@ -1552,7 +1551,8 @@ def lost_limits(
     others = [_bare(p) for p in parts if p not in from_]
     told = _reworded(text, claim, paragraph, from_)
     denied = _negation(claim, source, others, bool(span.split()))
-    if len(_denials(claim)) == 1 and any(_DENIAL.search(x.words) for x in told):
+    theirs = [max(1, len(_denials(x.words))) for x in told if _DENIAL.search(x.words)]
+    if 0 < len(_denials(claim)) <= sum(theirs):
         denied = [x for x in denied if x.kind != "added"]  # the "not" may be the message's own
     out += [*told, *denied]
     out += _added(claim, source)

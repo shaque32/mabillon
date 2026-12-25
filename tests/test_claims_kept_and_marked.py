@@ -651,6 +651,15 @@ IF = 'On March 3, 2026, ROSS wrote VANN: "If you pay I will bring the car."'
         (SENT, "ROSS sent VANN a message on March 3, 2026.", []),
         (SENT, "ROSS replied to VANN on March 3, 2026.", []),
         (SENT, "ROSS paid VANN on March 3, 2026.", ["reworded", "lost"]),
+        (SENT, "ROSS pays VANN on March 3, 2026.", ["reworded", "lost"]),
+        (SENT, "ROSS made a payment to VANN on March 3, 2026.", ["reworded", "lost"]),
+        (SENT, "The communication from ROSS to VANN occurred on March 3, 2026.", []),
+        (SENT, "The recipient of ROSS's message of March 3, 2026 was VANN.", []),
+        (
+            'On March 3, 2026, ROSS wrote VANN: "I did not send the money and did not meet DIAZ."',
+            "ROSS wrote VANN that he did not send the money and did not meet DIAZ.",
+            ["reworded"],
+        ),
         (
             SENT,
             "ROSS wrote VANN that he did not send it and did not meet DIAZ.",
