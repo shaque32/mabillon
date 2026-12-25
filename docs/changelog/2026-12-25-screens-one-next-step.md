@@ -72,9 +72,10 @@
   at most 45 minutes: one of four had run past its 30 minutes, and one of five on a slow machine.
 - Open: looked at in Chromium only; Safari, the Mac and Windows windows and a printed page
   are unverified until the CI jobs and a person have looked. No examiner has used the new pages.
-  The citation tracer (`eval/fidelity/`) reads the old pages and has to learn the new ones. The
-  report still says the full trail is on the Activity page: every entry is on the Audit log page
-  and in the CSV; that sentence needs a report version of its own.
+  The citation tracer (`eval/fidelity/`) reads six of these pages word for word; its own entry
+  (0.9.0) names them and the ones it does not read. The report still says the full trail is on the
+  Activity page: every entry is on the Audit log page and in the CSV; that sentence needs a report
+  version of its own.
 - Affects: capabilities (a name set aside, an exhibit corrected, the letter as a Word document),
   performance (pages only, numbers above). Not verdicts, privacy, network use, the exported report
   or customer-facing claims.
