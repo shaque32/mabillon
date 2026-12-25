@@ -140,16 +140,6 @@ _HAPPENED = re.compile(r"\b(?:did not|didn't|never) (?:happen|occur|take place)"
 _BOUND = re.compile(
     r"\b(?:before|after|until|till|since|by|prior to|following|through)(?: the)? $", re.I
 )
-# Where what a message says begins: "told him to meet at 8", "asked whether", "set a meeting".
-_DOT = r"(?:[^.;]|\.(?=m\b)|(?<=[ap]\.m)\.)"
-_SPOKEN_OF = re.compile(
-    r"\b(?:told|tell|ask|wrote|writ|text|messag|said|say|sent|propos|inform|set|arrang|agree|plan"
-    r"|invit|offer|stat|repl|respon|answer|post|indicat|suggest|schedul|promis|remind|confirm)\w*\b"
-    rf"{_DOT}*?\b(?:that|whether|if|because|meeting|appointment"
-    r"|to (?!(?:the|his|her|him|them|their|a|an|one|another|both|someone|number)\b)(?-i:[a-z])\w+"
-    r"|(about|for|concerning|regarding|of))\b",
-    re.I,
-)
 # What only a reader can say of a message, never one record itself. The first kind a chat can say
 # outright, when one side asks and the other answers; the second and third no record holds. That a
 # reply agreed to something is a reading of it (ruled on the signed key of the public phones).
@@ -339,6 +329,8 @@ def _marked_in(q: str, lines: Iterable[str]) -> bool:
             for x in pieces
             if re.search(r"[^\W_]", x)
         ]
+        if len(said) > 7:  # that many gaps leave too little of the quote to look for
+            return False
         if said:
             rx = r"(?:\S+ ){0,3}?".join(said)
             rx = re.sub(rf"{_INSIDE}\w+?{_INSIDE}(?=\\ )", r"\\w{0,3}", rx)  # "ha[d]" for "have"
@@ -1632,7 +1624,7 @@ class AnswerCheck:
                 continue  # "an hour after the theft", "that he would be ten minutes late"
             rows = (found or cited) if x.none or x.longest else near(x.at) or found
             if x.none or (x.longest and not found):  # of all those of its days, not those cited
-                more = {o.id: o for r in rows for o in (r, *self.search.between_same(r))}
+                more = {o.id: o for o in (*rows, *self.search.between_all(rows))}
                 more |= {o.id: o for o in self._left_out(claim, p, rows)} if x.none else {}
                 rows = [o for o in more.values() if self._in_period(claim, o, at, at) is not False]
             held = [float(r.duration_s) for r in rows if r.duration_s is not None]

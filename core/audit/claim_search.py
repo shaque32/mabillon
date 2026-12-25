@@ -89,6 +89,7 @@ PROPOSALS = frozenset({ROUND_ACTION, second_reading.ACTION, ANSWER_ACTION})
 CALL_ACTIONS = frozenset({ROUND_ACTION, second_reading.ACTION})
 
 MAX_ROUNDS = 8  # calls per claim; a refused answer in the last one gets one call more
+MAX_CHECKED = 6_000  # characters of a claim or a reason that code checks
 MAX_SEARCHES = 8  # searches one reply may ask for
 MAX_SEARCH_CHARS = 100_000  # printed search answers one prompt carries; the oldest go first
 MIN_SEARCH_CHARS = 4_000  # with less room than this a model cannot read one search
@@ -359,6 +360,20 @@ def _own_words(part: claim_answer.Part) -> list[str]:
     return [part.why, *([part.confirm.because] if part.confirm else [])]
 
 
+def _refusals(
+    check: AnswerCheck, claim: str, answer: ClaimAnswer, printed: Iterable[str]
+) -> list[str]:
+    """`problems`, where a check that breaks refuses the answer and never the whole step: what code
+    could not check is not let through, and the claims after it are still searched."""
+    long = max(len(claim), *(len(p.why) for p in answer.parts), 0) if answer.parts else 0
+    if long > MAX_CHECKED:
+        return [f"code checks a claim or a reason of up to {MAX_CHECKED} characters: shorten it"]
+    try:
+        return problems(check, claim, answer, printed)
+    except Exception:  # noqa: BLE001
+        return ["code could not check this answer: put it in simpler parts, or leave it open"]
+
+
 def problems(
     check: AnswerCheck, claim: str, answer: ClaimAnswer, printed: Iterable[str]
 ) -> list[str]:
@@ -588,7 +603,7 @@ class ClaimSearch:
                 if isinstance(reply, ClaimAnswer):
                     read = (document, *(a.text for a in out.asked))
                     check.who.document = document
-                    why = problems(check, claim.text, reply, read)
+                    why = _refusals(check, claim.text, reply, read)
                     this.kind = "refused" if why else "answer"
                     this.reasons = loggable(why, claim.text, reply)
                     if not why:

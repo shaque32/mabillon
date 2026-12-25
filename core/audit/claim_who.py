@@ -118,18 +118,20 @@ _ACCOUNT = (
 )
 _PHONE_WORD = r"(?:i?phone|cellphone|telephone|device|handset|tablet|ipad|samsung|galaxy|pixel)"
 # People by what they are to somebody, which no record holds.
+_ROLES = """
+man men woman women boy girl guy supplier buyer seller dealer courier runner customer client friend
+brother sister mother father son daughter wife husband girlfriend boyfriend cousin uncle aunt
+partner boss employee associate accomplice informant co-?conspirator conspirator defendant victim
+witness suspect crew gang member driver lookout leader manager mechanic lawyer doctor neighbor
+roommate landlord tenant recruiter owner operator family parent colleague co-?worker contractor
+foreman teacher student kid child minor adult stranger writer author trafficker smuggler distributor
+middleman broker handler teen teenager juvenile office
+""".split()
 _ROLE = (
-    r"(?:man|men|woman|women|boy|girl|guy|supplier|buyer|seller|dealer|courier|runner|customer"
-    r"|client|friend|brother|sister|mother|father|son|daughter|wife|husband|girlfriend|boyfriend"
-    r"|cousin|uncle|aunt|partner|boss|employee|associate|accomplice|informant|co-?conspirator"
-    r"|conspirator|defendant|victim|witness|suspect|crew|gang|member|driver|lookout|leader"
-    r"|manager|mechanic|lawyer|doctor|neighbor|roommate|landlord|tenant|recruiter|owner|operator"
-    r"|family|parent|colleague|co-?worker|contractor|foreman|teacher|student|kid|child|minor"
-    r"|adult|stranger|writer|author|trafficker|smuggler|distributor|middleman|broker|handler|teen"
-    r"|teenager|juvenile|undercover(?: \w+)?|office|(?:subject|target|source)(?! (?:i?phone"
-    r"|telephone"
-    r"|device|number|account|line)))(?:e?s)?"
+    rf"(?:{'|'.join(_ROLES)}|undercover(?: \w+)?|(?:subject|target|source)"
+    r"(?! (?:i?phone|telephone|device|number|account|line)))(?:e?s)?"
 )
+_NOBODY = re.compile(r"nobody|no[ -]one|none", re.I)
 _UNNAMED = (
     r"(?:un(?:known|identified|named|listed|specified|determined)|anonymous|blocked|private"
     r"|restricted|withheld|hidden)"
@@ -539,6 +541,7 @@ class Reading:
 
     def __init__(self, search: RecordSearch, claim: str) -> None:
         self.search, self.claim, self.even = search, claim, _even(claim)
+        self._asking: set[int] = set()
         self.text = re.sub(r'"([^"]*)"', self._quote, self.even)
         self.people = self._merged(sorted(self._pieces()))
         self.verbs: list[Verb] = []
@@ -604,7 +607,7 @@ class Reading:
 
         for m in re.finditer(r"\x02([^\x02]*)\x02", t):
             name = " ".join(words_of(m[1]))
-            known = [n for n in self.search.known if " ".join(words_of(n)) == name]
+            known = [n for n in sorted(self.search.known) if " ".join(words_of(n)) == name]
             before = t[max(0, m.start() - 90) : m.start()]
             if _TITLED.search(before) or re.search(
                 r"\b(?:group|chat|community|channel|server|thread)\b[^.,;]{0,20} $", before
@@ -638,7 +641,7 @@ class Reading:
                 if not self._known_at(m.start()) or before.endswith((" as ", " name ")):
                     add(m.start(), m.end(), "words", m[0])
         own_word = {" ".join(words_of(p.text)) for p in out if p.kind == "words"}
-        for n in sorted(self.search.known, key=len, reverse=True):
+        for n in sorted(self.search.known, key=lambda n: (-len(n), n)):
             if len(n) < 2 and not n.isalpha() or not re.search(r"\w", n):
                 continue
             rx = r"\s+".join(re.escape(w) for w in n.split())
@@ -877,6 +880,17 @@ class Reading:
         return out
 
     def _side(self, x: Someone, left: str, right: str) -> tuple[str, str, int]:
+        """The side that the words around somebody put them on, by which word and where. In "A and
+        B and C" each may ask for the next one's; asked for again meanwhile, it gives none."""
+        if x.start in self._asking:
+            return "", "", x.start
+        self._asking.add(x.start)
+        try:
+            return self._side_by(x, left, right)
+        finally:
+            self._asking.discard(x.start)
+
+    def _side_by(self, x: Someone, left: str, right: str) -> tuple[str, str, int]:
         prior = next((v for v in reversed(self.verbs) if v.end <= x.start), None)
         if _BESIDE.search(left) and not any(
             isinstance(v.subject, Someone) and v.subject.start == x.start for v in self.verbs
@@ -977,7 +991,7 @@ class Reading:
             if v.kind == "use" and _TO_ACT.match(self.text, v.end):
                 return SENT, "used", v.start
         if m := _IN_TOUCH.match(right):  # two of whom it is said were in contact with each other
-            return EITHER, "contact", x.end + m.end()
+            return EITHER, "contact", x.end + m.end() - 1
         if m := re.match(r"(?:,| and| or| &)+ ", right):
             if (y := self._at(x.end + m.end())) and y.start > x.start and " and" in m[0]:
                 there = self._side(y, self.text[: x.start], self.text[y.end :])
@@ -1209,6 +1223,9 @@ _RELATES = re.compile(
 _SHARE = re.compile(r"\bof (?:the|those|these|all) (?:\w+ )?")  # "of the four calls, two were"
 _EACH = re.compile(r"(?: and [\w -]{1,30}?)? each\b")
 _BETWEEN = re.compile(r"\b(?:between|exchanged|each other|one another)\b")
+_BETWEEN_TIMES = re.compile(
+    r"\bbetween (?:the |about |approximately |noon |midnight )*(?=\W*[,\d])"
+)
 _IN_PERSON = re.compile(r"\b(?:himself|herself|themselves|personally|in person)\b")
 _SEVERAL = re.compile(
     r"\b(?:calls|messages|texts|imessages|replies|images|pictures|photos|links|files|posts|codes"
@@ -1432,6 +1449,8 @@ class WhoCheck:
             else x if any(p.kind == "name" or p.text.casefold() in known for p in x.pieces)
             else self._named_by(x, claim, why, on) for x in people
         ]  # fmt: skip
+        if any(o.row.direction == "missed" for o in on):  # "nobody answered" is the mark it has
+            people = [x for x in people if not _NOBODY.fullmatch(read.text[x.start : x.end])]
         if confirm:
             people = [x for x in people if not self._asked_about(x, on, *confirm)]
         text = read.text[slice(*span)]
@@ -1445,7 +1464,10 @@ class WhoCheck:
         for o in on:
             if o.row.direction == "unknown" and not o.sent and (m := _ANY_WAY.search(text)):
                 return f"{o.row.id} does not say which way it went, so {m[0]!r} is not shown by it"
-            two = _BETWEEN.search(text) if len(o.of(EITHER)) > 2 else None
+            undated = _BETWEEN_TIMES.sub(
+                " ", _DATED.sub(" , ", text)
+            )  # "between March 1 and March 5" is no pair of people
+            two = _BETWEEN.search(undated) if len(o.of(EITHER)) > 2 else None
             if o.group and (m := _ALONE.search(text) or two):
                 return f"{o.row.id} stands in a group chat, so {m[0]!r} is not shown by it"
         return self._not_the_author(read, people, on)

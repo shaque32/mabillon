@@ -27,6 +27,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from core.audit import claim_answer as ca
+from core.audit.claim_calls import without_untaken
 
 if TYPE_CHECKING:
     from core.audit.claim_answer import AnswerCheck, Part
@@ -483,6 +484,8 @@ class Reach:
         text = _NO_DENIAL.sub(_spaces, _PLAIN_USE.sub(_spaces, t.all))
         # the end of a quote's own frame: "read only ~", "the entire message read ~"
         text = self._quotes_whole(p, text, rows)
+        if any(r.direction == "missed" for r in rows):  # the mark itself says that nobody took it
+            text = without_untaken(text)
 
         def here(rx: re.Pattern[str]) -> Iterator[re.Match[str]]:
             return (m for m in rx.finditer(text) if t.start <= m.start() < t.end)
@@ -1125,6 +1128,8 @@ class Reach:
         for d, x in days:  # "in the ten days after March 4", "the week of March 4"
             if n := _STRETCH.search(text[: d.start()]):
                 size = (ca._number(n[1]) if n[1] else 1) * (7 if n[2][0] in "wW" else 1)
+                if not size < x.toordinal() < date.max.toordinal() - size:
+                    continue
                 way = n[3].casefold()
                 ends = (x - timedelta(days=size), x) if way in ("before", "preceding") else (
                     x, x + timedelta(days=size))  # fmt: skip

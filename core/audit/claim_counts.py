@@ -717,7 +717,7 @@ def _wider(counter: Counter, claim: str, c: Count, got: Counted, base: Sequence[
     counts and gives no search: more of them in the period break the count."""
     if inside(base[0], *c.scope) is None:
         return got  # the claim names no period, so nothing bounds the others
-    more = {o.id: o for r in base for o in (r, *counter.search.between_same(r))}
+    more = {o.id: o for o in (*base, *counter.search.between_all(base))}
     wide = counter.fitting(claim, c, list(more.values()), inside)
     return wide if wide.low > got.high else got
 

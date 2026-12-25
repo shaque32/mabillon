@@ -972,11 +972,15 @@ class RecordSearch:
     def own_numbers(self, dids: Iterable[str | None]) -> set[str]:
         """The digits of the phones' own accounts."""
         on = set(dids)
-        return {
-            _digits(acc.identifier)
+        return {n for d, n in self._own_lines if d in on}
+
+    @cached_property
+    def _own_lines(self) -> list[tuple[str | None, str]]:
+        return [
+            (self._home.get(aid), _digits(acc.identifier))
             for aid, acc in self.names.account_names.items()
-            if acc.own and self._home.get(aid) in on and not re.search(r"[a-z]{3}", acc.identifier)
-        }
+            if acc.own and not re.search(r"[a-z]{3}", acc.identifier)
+        ]
 
     @cached_property
     def case_names(self) -> set[str]:
@@ -1037,7 +1041,13 @@ class RecordSearch:
 
     def called(self, aid: str) -> set[str]:
         """Every name and number the case has for an account."""
-        return self._account_called(aid)
+        if aid not in self._called:
+            self._called[aid] = self._account_called(aid)
+        return self._called[aid]
+
+    @cached_property
+    def _called(self) -> dict[str, set[str]]:
+        return {}
 
     def shown_as(self, aid: str) -> set[str]:
         """What a phone or an app shows for an account: its saved names and its display name. They
@@ -1057,7 +1067,18 @@ class RecordSearch:
 
     def named_in(self, text: str) -> list[tuple[int, int, str]]:
         """Where a text names somebody: the place of each name or number, and the name as
-        `called` and `shown_as` write it."""
+        `called` and `shown_as` write it. A count asks it of the same few words for each record."""
+        if text not in self._named_at:
+            if len(self._named_at) > 256:
+                self._named_at.clear()
+            self._named_at[text] = self._find_names(text)
+        return self._named_at[text]
+
+    @cached_property
+    def _named_at(self) -> dict[str, list[tuple[int, int, str]]]:
+        return {}
+
+    def _find_names(self, text: str) -> list[tuple[int, int, str]]:
         plain = text.replace("’", "'").replace("‘", "'")
         out = []
         for m in _A_NUMBER.finditer(plain):
@@ -1272,9 +1293,23 @@ class RecordSearch:
 
     def between_same(self, r: _Row) -> list[_Row]:
         """The records of the same kind and phone between the same two sides as this one."""
-        keys = self._keys(r)
-        rows = self._messages if r.group else self._calls
-        return [o for o in rows if o.device_id == r.device_id and keys and self._keys(o) & keys]
+        keys = frozenset(self._keys(r))
+        at = r.device_id, bool(r.group), keys
+        if at not in self._between:
+            rows = self._messages if r.group else self._calls
+            self._between[at] = [
+                o for o in rows if o.device_id == r.device_id and keys and self._keys(o) & keys
+            ]
+        return self._between[at]
+
+    def between_all(self, rows: Iterable[_Row]) -> Iterable[_Row]:
+        """The records between the same two sides as any of these, looked up once for each pair."""
+        pairs = {(r.device_id, bool(r.group), frozenset(self._keys(r))): r for r in rows}
+        return (o for r in pairs.values() for o in self.between_same(r))
+
+    @cached_property
+    def _between(self) -> dict[tuple[str | None, bool, frozenset[Any]], list[_Row]]:
+        return {}
 
     def tied(self, aid: str) -> tuple[tuple[str, ...], str | None]:
         """The people an expert tied to an account, and the spelling of the number they tied when

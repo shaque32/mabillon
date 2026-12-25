@@ -2251,6 +2251,9 @@ def _claim_search(
             if claim is None:
                 fail(f"{claim_id}: a searched claim is not in the bundle")
                 continue
+            if second[claim_id] and "claim_second_reading" not in source["config"]:
+                fail(f"{claim_id}: a second reading is logged that the run did not set up")
+                continue
             why = _claim_search_again(
                 conn,
                 _claim_as_tried(claim, log, seq),

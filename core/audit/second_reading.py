@@ -122,12 +122,13 @@ class Reading:
 # ---------------------------------------------------------------- the prompt
 
 
-def _record(records: RecordSearch, part: Part, record_id: str) -> str:
+def _record(records: RecordSearch, parts: Sequence[Part], record_id: str) -> str:
     line = records.line(record_id)
     if len(line) <= MAX_RECORD:
         return line
-    quoted = [r.quote for r in part.records if r.id == record_id and r.quote]
-    said = json.dumps(quoted[0][:MAX_RECORD], ensure_ascii=False) if quoted else "nothing"
+    quoted = [r.quote for p in parts for r in p.records if r.id == record_id and r.quote]
+    quoted = [json.dumps(q[:MAX_RECORD], ensure_ascii=False) for q in dict.fromkeys(quoted)]
+    said = " and ".join(quoted) or "nothing"
     return f"{line[:MAX_RECORD]} [cut here]\n  the first reader quoted from it: {said}"
 
 
@@ -146,7 +147,7 @@ def blocks(
     """What the prompt says of one answer, by placeholder: each record and search once, with the
     parts that rest on it, because most parts of a claim rest on the same few records."""
     parts: list[str] = []
-    cites: dict[str, tuple[Part, list[int]]] = {}
+    cites: dict[str, tuple[list[Part], list[int]]] = {}
     uses: dict[Any, tuple[SearchUsed, list[int]]] = {}
     for n, p in enumerate(answer.parts, 1):
         words = json.dumps(p.words, ensure_ascii=False)
@@ -155,7 +156,9 @@ def blocks(
             continue
         parts.append(f"Part {n}, marked {p.finding}: {words}\n  The first reader's reason: {p.why}")
         for r in p.records:
-            cites.setdefault(r.id, (p, []))[1].append(n)
+            by, ns = cites.setdefault(r.id, ([], []))
+            by.append(p)
+            ns.append(n)
         for s in p.searches:
             key = s.search, tuple(sorted(s.filters.items()))
             uses.setdefault(key, (s, []))[1].append(n)
@@ -165,8 +168,8 @@ def blocks(
         return f"part{'' if len(ns) == 1 else 's'} {', '.join(map(str, ns))}"
 
     out = []
-    for i, (p, ns) in cites.items():
-        text = f"Cited by {of(ns)}:\n{_record(records, p, i)}"
+    for i, (by, ns) in cites.items():
+        text = f"Cited by {of(ns)}:\n{_record(records, by, i)}"
         before = _before(records, i)
         if before and before.split(" | ", 1)[0] not in cites:
             text += f"\n  The message before it in that chat, cited by no part: {before}"
