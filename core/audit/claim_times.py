@@ -141,6 +141,10 @@ _BY_SO_MUCH = re.compile(
     r"(?: (?:about|around|approximately|roughly|just|some|only|over|under|nearly|almost|a|an))* $",
     re.I,
 )
+# "a total of nine minutes between April 6 and April 9"
+_TOTAL_OF = re.compile(
+    r"\b(?:total\w*|combined)(?: (?:of|about|around|just|some|over|under))* $", re.I
+)
 _IS_LENGTH = re.compile(
     r"^[ -](?:(?!later|after|before|earlier|to )\w+ ){0,3}?(?:calls?|long|in length|in duration"
     r"|voicemails?)\b",
@@ -207,7 +211,8 @@ _OR_SO = re.compile(r" or so\b| or more\b|,? (?:approximately|roughly)\b", re.I)
 
 # "just under seven minutes": below it, and close to it
 _CLOSE_TO = re.compile(
-    r"\b(?:(?:just|slightly|a little|a bit|barely) (?:(?P<under>under|below|less than|shy of|short of)"
+    r"\b(?:(?:just|slightly|a little|a bit|barely) "
+    r"(?:(?P<under>under|below|less than|shy of|short of)"
     r"|(?P<over>over|above|more than|past))|(?P<near>nearly|almost))(?: (?:a|an))? $",
     re.I,
 )
@@ -282,7 +287,7 @@ def amounts(words: str) -> list[Amount]:
         apart = bool(_STANDS_APART.match(after) or _BY_SO_MUCH.search(before))
         use = (
             "gap" if apart
-            else "length" if _IS_LENGTH.match(after)
+            else "length" if _IS_LENGTH.match(after) or _TOTAL_OF.search(before)
             else "gap" if _GAP_AFTER.match(after)
             else "length" if _LENGTH_OF.search(before)
             else "gap" if _GAP_BEFORE.search(before)

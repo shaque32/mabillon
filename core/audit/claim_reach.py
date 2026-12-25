@@ -796,7 +796,7 @@ class Reach:
         if _ALL_THEY_MADE.match(rest) or (
             _OF_ALL.match(rest)
             and (kind != "all" or named and named[0])
-            and not self._counts_them(named[0] if named else "", self.claim[m.end() : b], rows, kind)
+            and not (named and self._counts_them(named[0], self.claim[m.end() : b], rows, kind))
         ):
             return False
         if _WHEN_ELSE.search(rest):

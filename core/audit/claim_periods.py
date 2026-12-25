@@ -21,14 +21,15 @@ _NUMBER_OF = {m: n for n, m in enumerate(_MONTHS.split(), 1)}
 _NAMED = "|".join(m.capitalize() for m in _MONTHS.split())
 # a month by itself: "in March 2026", "from February to April 2026", not "March 7"
 _MONTH = re.compile(
-    rf"\b(?P<m>{_NAMED}|{_NAMED.upper()})\b(?!\.?,? \d{{1,2}}(?!\d))(?:,? (?:of )?(?P<y>\d{{4}})\b)?"
+    rf"\b(?P<m>{_NAMED}|{_NAMED.upper()})\b(?!\.?,? \d{{1,2}}(?!\d))"
+    r"(?:,? (?:of )?(?P<y>\d{4})\b)?"
 )
 _OVER = re.compile(  # what may stand before it when it is a period
-    r"\b(?:(?P<part>early|mid|middle|late|beginning|start|end|first half|second half)[- ]?(?:part )?"
-    r"(?:in |of |to )?(?:(?:early|mid|late)[- ])?"
+    r"\b(?:(?P<part>early|mid|middle|late|beginning|start|end|first half|second half)[- ]?"
+    r"(?:part )?(?:in |of |to )?(?:(?:early|mid|late)[- ])?"
     rf"|(?P<nth>first|second|third|fourth|last|final) (?:(?P<n>{NUMBER}) )?"
-    r"(?P<u>days?|weeks?) (?:of|in) |(?:in|during|throughout|within|over|across|for|of|from|between|to"
-    r"|through|and|until) )(?:the )?(?:(?:entire |whole |full |calendar )?month of )?$",
+    r"(?P<u>days?|weeks?) (?:of|in) |(?:in|during|throughout|within|over|across|for|of|from"
+    r"|between|to|through|and|until) )(?:the )?(?:(?:entire |whole |full |calendar )?month of )?$",
     re.I,
 )
 _IN = re.compile(r"\b(?:in|during|throughout|early|mid|late|weeks? of|days of)[ -]$", re.I)
@@ -123,8 +124,9 @@ def _nth(said: re.Match[str], a: date, b: date) -> list[Span]:
     first = a + _days(at * size)
     out = [(first, min(b, first + _days(size - 1)))]
     if not size % 7:
-        for week, _ in _weeks_of(a):  # its first week by the calendar, short or whole
-            for start in (week, week + _days(7)):
+        for week, _ in _weeks_of(a):  # by the calendar: from its first day, or its first whole one
+            starts = (week, week + _days(7)) if a - week < _days(5) else (week + _days(7),)
+            for start in starts if week < a else ():
                 x = start + _days(7 * at)
                 out.append((max(a, x), min(b, x + _days(size - 1))))
     return list(dict.fromkeys(x for x in out if x[0] <= x[1]))
@@ -198,9 +200,9 @@ def _size(unit: str) -> int:
 _ANY_TIME = re.compile(
     rf"\b(?:{_NAMED}|{_NAMED.upper()})\b"
     r"|\b(?:19|20)\d\d\b"
-    r"|\b(?:seconds?|minutes?|hours?|days?|nights?|weeks?|weekends?|months?|years?|period|time ?frame"
-    r"|morning|afternoon|evening|noon|midnight|today|yesterday|tomorrow|(?:mon|tues|wednes|thurs|fri"
-    r"|satur|sun)days?|after\w*|before|until|till|since|then|during|while|when|within|later|earlier"
+    r"|\b(?:seconds?|minutes?|hours?|days?|nights?|weeks?|weekends?|months?|years?|period"
+    r"|time ?frame|morning|afternoon|evening|noon|midnight|today|yesterday|tomorrow"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|after\w*|before|until|till|since|then|during|while|when|within|later|earlier"
     r"|between (?:the|his|her)|following|next|again|prior|preceding|subsequent\w*|previous\w*"
     r"|same|that|those|these|this|dates?|recent\w*|first|last)\b",
     re.I,

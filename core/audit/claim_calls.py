@@ -27,24 +27,24 @@ out to toward towards through throughout under up upon via with within inside wi
 are be been being am has had have having did does do done would could can may might there here so
 such then than if because since during between among about around against per own same different
 separate distinct respective respectively certain following follows followed preceding preceded
-however further furthermore again back just even already still yet instead rather there's more
-most less least fewer few several many much very too quite well total altogether together combined overall
-single sole entire whole first last next final initial mr mrs ms dr us i you we s never ever
-always my our your multiple numerous various occasion occasions excess upwards maximum minimum man
-men woman women
+however further furthermore again back just even already still yet instead rather there's more most
+less least fewer few several many much very too quite well total altogether together equal combined
+overall single sole entire whole first last next final initial mr mrs ms dr us i you we s never
+ever always my our your multiple numerous various occasion occasions excess upwards maximum minimum
+man men woman women
 """
 _FRAMING = """
 touch above below aforementioned said foregoing activity affiant co confirm confirmed confirms
 confirming corroborated corroborates learned obtained retrieved determined established establishes
 """
 _TIME = """
-second seconds minute minutes hour hours day days week weeks month months year years moment
-moments time times morning mornings afternoon evening evenings night nights nightly midnight noon
-midday dawn daybreak overnight tonight today yesterday tomorrow date dated dates early earlier
-earliest late later latest shortly soon immediately promptly before after afterward afterwards
-beforehand subsequently subsequent previous previously prior until till by past ago eve holiday
-daily consecutive successive continuous sequence row span spanning spanned gap interval pause
-apart elapsed passed period window range spread course half quarter approximately approx roughly nearly
+second seconds minute minutes hour hours day days week weeks month months year years moment moments
+time times morning mornings afternoon evening evenings night nights nightly midnight noon midday
+dawn daybreak overnight tonight today yesterday tomorrow date dated dates early earlier earliest
+late later latest shortly soon immediately promptly before after afterward afterwards beforehand
+subsequently subsequent previous previously prior until till by past ago eve holiday daily
+consecutive successive continuous sequence row span spanning spanned gap interval pause apart
+elapsed passed period window range spread course half quarter approximately approx roughly nearly
 almost exactly precisely circa some little bit somewhat close near just barely merely simply alone
 short shorter shortest long longer longest brief briefly length lengths duration durations lengthy
 quick lasted lasting last lasts ran run running runs took take takes taking continued continuing

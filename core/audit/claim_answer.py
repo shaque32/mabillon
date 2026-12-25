@@ -132,7 +132,9 @@ _LENGTH = re.compile(
 _LASTED = re.compile(
     r"\b(?:last(?:ed|ing|s)|duration|length)(?: (?:of|for|was|exactly))*\W*$", re.I
 )
-_CALL_RAN = re.compile(r"\bcall (?:\w+ )?(?:lasted|ran)(?: \w+){0,2} $", re.I)  # no message tells it
+_CALL_RAN = re.compile(
+    r"\bcall (?:\w+ )?(?:lasted|ran)(?: \w+){0,2} $", re.I
+)  # no message tells it
 _RAN = re.compile(r"(?<![\d:])(\d+):(\d\d)(?::(\d\d))?(?![\d:])")  # "2:03", "00:02:03"
 _COUNTED = re.compile(
     # not the number in "Item 3", and no second number between a count and what it counts
@@ -186,8 +188,8 @@ _NONE = re.compile(r"\b(?:no|not|never|none|nothing|neither|without)\b|n['’]t\
 _SPAN = re.compile(rf"\b(?:({_NUMBER}) |the )(days?|weeks?)\b", re.I)
 # "on three days between March 2 and March 8": what is counted, and no other period
 _ON_DAYS = re.compile(
-    rf"\bon (?:\w+ )?{_NUMBER} (?:\w+ )?days\b|\b(?:in|of|during|on) the (?:same )?day\b(?! (?:after|before"
-    r"|of|that)\b)",
+    rf"\bon (?:\w+ )?{_NUMBER} (?:\w+ )?days\b"
+    r"|\b(?:in|of|during|on) the (?:same )?day\b(?! (?:after|before|of|that)\b)",
     re.I,
 )
 # "and the following day": the days a claim counts over are more than those it names
@@ -1076,7 +1078,9 @@ class AnswerCheck:
         the United States the records stand just when the claim says."""
         rows = [r for c in p.records if (r := self.search.row(c.id))]
         said = _blank(p.words)
-        if _NONE.search(said) and any(self._in_period(claim, r, *self._span(claim, p)) for r in rows):
+        if _NONE.search(said) and any(
+            self._in_period(claim, r, *self._span(claim, p)) for r in rows
+        ):
             return ""  # it breaks "no calls from ... to ..." in every zone
         if (
             not rows
@@ -1628,7 +1632,7 @@ class AnswerCheck:
         read = len(clocks) == (len(spans) or bool(edge)) and len(part) < 2
         loose = not read or self._says_an_hour(said)
         spans_: list[claim_periods.Span] = []  # the days counted over, in each fair reading
-        for level, (x, y) in enumerate(((a, b), (lo, hi), (0, len(plain)))):
+        for x, y in ((a, b), (lo, hi), (0, len(plain))):
             days = [d for d in _DAY.finditer(plain) if x <= d.start() < y]
             # "three messages, the last on March 7"
             if days := [d for d in days if not _ONE_ON.search(plain[b : d.start()])
@@ -1646,7 +1650,9 @@ class AnswerCheck:
         named = [n for d in days if (n := _date(d, _year_near(every, d)))]
         for d, n in zip(days, tuple(named), strict=False) if len(named) == len(days) else ():
             if d[1] and (m := _DAY_LIST.match(plain, d.start())):  # "March 7 and 8, 2026"
-                named += [(*n[:2], int(x)) for x in re.findall(r"\b\d{1,2}", m[0])]
+                year = re.match(r",? (\d{4})\b", plain[m.end() :])
+                named = [(n[0] or int(year[1]) if year else n[0], *x[1:]) for x in named]
+                named += [(*named[0][:2], int(x)) for x in re.findall(r"\b\d{1,2}", m[0])]
         if len(days) == 1 and (d := _real_day(*named[0]) if named else None):
             spans_ = claim_periods.around(plain, *days[0].span(), d, d)
             if spans_:
@@ -1671,7 +1677,9 @@ class AnswerCheck:
         if not ends_ and len(named) == 1 and (m := _BOUND.search(plain[: days[0].start()])):
             early = re.match(r"(?:before|until|till|by|prior|through)", m[0], re.I)
             first, last = ((0, 0, 0), last) if early else (first, (9999, 12, 31))
-        if not ends_ and (not first[0] and first != (0, 0, 0) or not last[0]):  # a day with no year bounds nothing
+        if not ends_ and (
+            not first[0] and first != (0, 0, 0) or not last[0]
+        ):  # a day with no year bounds nothing
             if first[1:] != last[1:] or len(named) > 1:
                 return anywhen
         night = timedelta(hours=7 if re.search(r"\b(?:over)?night\b", said, re.I) else 0)
@@ -1716,7 +1724,9 @@ class AnswerCheck:
             return claim_counts.Period(holds, True, ends[0], ends[1], loose)
 
         also = [over(*x) for x in ends_[1:]]
-        if level == 2 and _LOG_SAYS.search(said):  # "the phone holds four messages", of any day
+        if (
+            (x, y) != (a, b) and (x, y) != (lo, hi) and _LOG_SAYS.search(said)
+        ):  # "the phone holds four messages", of any day
             also.append(claim_counts.Period(lambda r: None if r.ts is None else True))
         return replace(over(first, last), also=tuple(also))
 
@@ -1948,9 +1958,7 @@ class AnswerCheck:
         calls = self.search.joined(r for r in rows if not r.group)
         return sum(max(r.duration_s or 0 for r in g) for g in calls)
 
-    def _sums(
-        self, claim: str, p: Part, at: int, cited: list[Any], found: list[Any]
-    ) -> list[int]:
+    def _sums(self, claim: str, p: Part, at: int, cited: list[Any], found: list[Any]) -> list[int]:
         """What the calls a total speaks of add up to: every call of the claim's own days and
         people, or those cited when they are as many as the claim counts."""
         flat = self.search.without_names(_flat(claim))

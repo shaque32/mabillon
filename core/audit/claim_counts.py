@@ -362,7 +362,9 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
             near = flat[lo:hi]
             noun = _verb(flat[a:b]) or _verb(near)
         loose = not c.days and LOOSE.search(flat[lo : c.at])
-        loose = loose or c.days and LOOSE.search(re.sub(r"\b(?:over|across) $", "", flat[lo : c.at]))
+        loose = (
+            loose or c.days and LOOSE.search(re.sub(r"\b(?:over|across) $", "", flat[lo : c.at]))
+        )
         bound = next((x for x in ("min", "max", "about") if loose and loose[x]), c.bound)
         if re.search(r"\b(?:first|last|next|final|other|initial) $", flat[lo : c.at], re.I):
             bound = "min"  # "the first two messages": some of however many there are
@@ -642,8 +644,11 @@ class Counter:
             if self.who.unstored(_bare(whole), (0, len(_bare(whole))), keep):
                 keep, blank = [], [r.id for r in keep]
         if unsure:  # the copy on a phone whose zone is known tells the day
-            keep = [r for r in keep
-                    if r.id not in unsure or not any(self._one_event([r], [o]) for o in out_of)]  # fmt: skip
+            keep = [
+                r
+                for r in keep
+                if r.id not in unsure or not any(self._one_event([r], [o]) for o in out_of)
+            ]
         out = self._different(keep)
         out.blank = blank
         out.unsure = sum(all(r.id in unsure for r in g) for g in out.groups)
@@ -917,6 +922,8 @@ def miscounted(
     for c in here:
         if c.member and finding == "differs":
             continue
+        if re.search(r"\b(?:those|these) $", claim[: c.at], re.I):
+            continue  # "between those two messages": no count, but the ones just told of
         if _FILES.search(c.said) and _IN_ONE.search(claim[: c.at]):
             held = {len(counter.search.files_of(r)) for r in cited}
             if finding == "shown" and c.n not in held:

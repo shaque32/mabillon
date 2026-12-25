@@ -60,6 +60,9 @@ _THEIRS = re.compile(  # "X answered Y's question 'q' at 7:45": the hour is that
 )
 _IN_ORDER = re.compile(  # "a call that was followed by a text", "that call preceded the text"
     r"\b(?:(?P<back>(?:was|were|been|being) preceded by"
+    # "it followed by about three minutes a call that he had placed"
+    r"|(?<!was )(?<!were )followed by (?:[\w-]+ ){0,4}?(?:seconds?|minutes?|hours?)"
+    r"(?= (?:the|that|this|his|her|their|an?) )"
     r"|followed(?= (?:the|that|this|his|her|their|an?|[\w.-]+'s?) (?![^.;,]*\bby\b)))"
     r"|followed(?= [^.;]{0,50}?\bby\b)"
     r"|preceded(?= (?:the|that|this|his|her|their|an?|[\w.-]+'s?) ))"

@@ -383,6 +383,7 @@ _DAYS = re.compile(
     rf"{_COUNT}(?: to the day)? (?P<w>later|after(?:wards?)?|thereafter|earlier|before(?:hand)?"
     r"|prior(?: to)?|of|apart)\b"
 )
+_WINDOW = re.compile(r"\b(?:in|during|over|within|throughout|for) the (?:first |last )?$")
 _DAYS_TO = re.compile(rf"(?P<the>\b(?:in|during|over|on) the (?:last |first )?)?{_COUNT} $")
 _NEXT_DAY = re.compile(
     rf"\bthe (?:very )?(?P<which>next|following|previous|preceding|prior) (?P<unit>day|{_PART})\b"
@@ -1017,6 +1018,8 @@ class Days:
                 continue
             if m["w"] == "of" and (m["hedge"] or "").strip() not in ("within", "inside"):
                 continue
+            if _WINDOW.search(t[: m.start()]):  # "in the three days after March 2": any of them
+                n = 0, n[1]
             r = self._count(m.start(), m.end(), m["w"], *n)
             out += [r] if r else []
         for m in _NEXT_DAY.finditer(t):
