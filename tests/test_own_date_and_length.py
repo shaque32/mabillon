@@ -430,6 +430,9 @@ def test_a_length_that_closes_with_the_end_of_its_call(text, read):
     [
         # the date of what was sent (review of 5720a384)
         "REYES sent DIAZ the photo of June 2, 2026.",
+        "REYES sent DIAZ a picture he took on June 2, 2026.",
+        "REYES sent DIAZ a message he received on June 2, 2026.",
+        "REYES forwarded DIAZ the text that ORLOV had received on June 2, 2026.",
         "REYES sent DIAZ the June 2, 2026 photo.",
         "REYES sent DIAZ ORLOV's June 2, 2026 message.",
         "REYES sent DIAZ June 2, 2026 photos.",

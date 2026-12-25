@@ -510,6 +510,17 @@ _ITS_TOLD_RE = re.compile(
 )
 
 
+# "sent DIAZ a picture he took on June 2", "forwarded a text he received on June 2": when the
+# thing was made or got, not when it was sent
+_GOT_BEFORE_RE = re.compile(
+    r"\b(?:sen[dt]|sends|sending|forward\w*|shar(?:e|es|ed|ing)|post(?:s|ed|ing)?|text(?:s|ed|ing)?|"
+    rf"messag(?:es|ed|ing)|wrote|told)\b[^.;]*?\b(?:an?|the|his|her|their|its|this|that|two|some)\s+"
+    rf"(?:[\w-]+\s+){{0,3}}?{_NOUN}\s+(?:(?:that|which)\s+)?(?:he|she|they|it|(?-i:[A-Z])[\w.-]*)\s+"
+    r"(?:(?:had|has|have|once|first|also)\s+)*(?:took|taken|got|gotten|received|saw|seen)\b",
+    re.IGNORECASE,
+)
+
+
 def another_acts_date(
     text: str, start: int, end: int, *, open_end: bool = False, ranged: bool = False
 ) -> str | None:
@@ -535,6 +546,8 @@ def another_acts_date(
         # "wrote (quote) to the number saved on June 2"
         if (part := _DATED_BY_RE.search(sentence, last, start - begin)) is not None:
             return part.group(0).split()[0]
+        if _GOT_BEFORE_RE.search(sentence, 0, start - begin) is not None:
+            return _short(sentence[: start - begin])
         between = sentence[last : start - begin]
         if (topic := _TOPIC_RE.search(between) or _ABOUT_A_NAME_RE.search(between)) is not None:
             return " ".join(topic.group(0).split())
