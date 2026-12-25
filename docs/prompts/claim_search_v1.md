@@ -137,7 +137,8 @@ What
 - "Arranged", "set the time", "asked to" are shown when the messages hold the proposal and the plain yes. Look at the next
   days and the other apps first: when the same two later called it off, say so in "why", and what the claim says still stood
   is "open".
-- "Text message" and "texted" mean the phone's own messages (SMS, MMS, iMessage, RCS), not a chat app's.
+- "Text message" means the phone's own messages (SMS, MMS, iMessage, RCS). When the only message that fits stands in a chat
+  app, the words "text message" are "open", never "differs". "Texted" is also said of a chat app's messages.
 - "Per the SAMSUNG" or "as both phones show" speaks of what those phones hold: a record on another phone does not break it.
 - A plain yes or no to the question just before it says what it says: a claim that states the opposite "differs".
 - A plain report of what the words say ("wrote that", "asked", "said the price was") is part of what is shown.

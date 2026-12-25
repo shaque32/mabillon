@@ -48,7 +48,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.audit import claim_answer, record_search
 from core.audit._llm_json import (
+    MAX_OUTPUT_CHARS,
     PROMPTS_DIR,
+    TOO_LONG,
     BadModelOutput,
     CallRecorder,
     JsonModel,
@@ -67,7 +69,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation
 from core.audit.record_search import FILTERS, PAGE, RecordSearch, SearchError
 from core.contracts import Claim, ModelCall, ModelRun, canonical_json
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PURPOSE = "claim_search"
 PROMPT_FILE = "claim_search.md"  # the signed copy in core/audit/prompts/, once there is one
 DRAFT_PROMPT = Path(__file__).parents[2] / "docs" / "prompts" / "claim_search_v1.md"
@@ -166,6 +168,10 @@ def read_reply(obj: Mapping[str, Any]) -> list[Ask] | ClaimAnswer:
     held = {k: v for k, v in obj.items() if v not in (None, [], {})}
     if len(held) != 1 or not set(held) <= {"searches", "answer"}:
         raise BadModelOutput('a reply holds either "searches" or "answer", and one of them', None)
+    try:
+        json.dumps(held, ensure_ascii=False).encode()
+    except (UnicodeEncodeError, RecursionError):  # "\ud83d" alone: no log or database takes it
+        raise BadModelOutput("a reply holds half of a character pair", None) from None
     try:
         if "answer" in held:
             return ClaimAnswer.model_validate(held["answer"])
@@ -355,6 +361,11 @@ def problems(
     out = check.problems(claim, answer)
     printed = tuple(printed)
     held = _plain(" ".join((claim, *printed)))
+
+    def lines(p: claim_answer.Part) -> list[str]:
+        read = [x for text in printed for x in text.splitlines()]
+        return [claim, *(check.search.line(r.id) for r in p.records), *read]
+
     for p in answer.parts:
         cited = _plain(" ".join(check.search.line(r.id) for r in p.records))
         for text in _own_words(p):
@@ -362,13 +373,19 @@ def problems(
                 marks = not _plain(w).strip()  # marks alone, such as "?", stand as they are
                 if marks and any(w in x for x in (claim, *printed)):
                     continue
-                if marks or (_plain(w) not in held and _plain(w) not in cited):
+                if marks or not (
+                    _plain(w) in held or _plain(w) in cited or claim_answer._marked_in(w, lines(p))
+                ):
                     out.append(
                         f"part {p.words[:60]!r}: the reason quotes words no record it read"
-                        f" holds: {w!r}"
+                        f" holds: {w!r}; copy them letter for letter or leave the quotation marks"
+                        " out"
                     )
             if FORBIDDEN_WORDS.search(_QUOTED.sub(" ", text)):
-                out.append(f"part {p.words[:60]!r}: the reason uses a word Mabillon never uses")
+                out.append(
+                    f"part {p.words[:60]!r}: the reason uses a word Mabillon never uses: say what"
+                    " the record shows, or that these files do not hold it"
+                )
     return list(dict.fromkeys(out))
 
 
@@ -381,7 +398,7 @@ def loggable(reasons: Iterable[str], claim: str, answer: ClaimAnswer) -> list[st
     shown = {repr(w) for w in words if w} | {repr(w[:60]) for w in words if w}
     out = []
     for r in reasons:
-        for w in sorted(shown, key=len, reverse=True):
+        for w in sorted(shown, key=lambda w: (-len(w), w)):
             r = r.replace(w, "(words not kept)")
         out.append(r)
     return out
@@ -702,6 +719,8 @@ class _Replay(ClaimSearch):
         raw, outcome, error = reply
         if outcome == "error":  # the model gave nothing: what it failed with is all there is
             return error or "", None
+        if error == TOO_LONG and len(raw) == MAX_OUTPUT_CHARS:  # stored cut, so not to be read
+            return error, None
         try:
             return read_reply(parse_json_object(raw)), None
         except BadModelOutput as err:

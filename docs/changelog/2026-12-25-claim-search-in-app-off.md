@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off, with its prompt unsigned (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
-  part by part, what they show (`core/audit/claim_search.py` 0.2.0, on
-  `core/audit/record_search.py` 0.6.0 and `core/audit/claim_answer.py` 0.5.0). It runs after the
+  part by part, what they show (`core/audit/claim_search.py` 0.3.0, on
+  `core/audit/record_search.py` 0.7.0 and `core/audit/claim_answer.py` 0.6.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -14,6 +14,9 @@
     end to end, or who wrote while a message says somebody else was using the phone or account.
     A count called shown must be one its searches or records make up, and a record that went the
     other way does not show who called or wrote.
+    A part called shown is refused when the cited record names another app, direction, sender,
+    weekday or kind of call than the claim; a part called differs, when another record between the
+    same two sides fits the claimed day and minute.
     Words the model quotes in its reason must be in the claim, a cited record or something it read.
   - Claims and records stand in the prompt between lines with a random marker that no text in them
     can hold. Tests plant instructions in a message, a contact's name, an attachment's name, a chat's
@@ -35,7 +38,9 @@
     `docs/prompts/claim_search_v1.md`.
 - Where: PR #377
 - Verified: `tests/test_claim_search.py` (synthetic case01) and `tests/test_claim_search_checks.py`
-  (a small made-up case; each check with an answer it refuses and one it lets through), scripted
+  (a small made-up case; each check with an answer it refuses and one it lets through),
+  `tests/test_claim_search_wrong_details.py`, `tests/test_claim_search_wordings.py` and
+  `tests/test_claim_search_hostile.py` (broken replies and records), scripted
   models only. With the step off, a case01 audit's whole database as SQL, report and three bundles
   (whole case, default, records and prompts) were byte for byte those of main `55df6292` (fixed
   clock and build label; Linux cloud container, 2026-12-25). The claim and progress pages were
@@ -56,7 +61,7 @@
   the bullet "**Claim search (built, off, prompt unsigned):** after an audit the case's model
   searches the records for each claim the rules leave Unproven and proposes what they show, part by
   part; code checks each answer, an examiner accepts or rejects each part on the claim page, and no
-  verdict reads it (`core/audit/claim_search.py` 0.2.0). Nothing in the app or `mabillon audit` turns
+  verdict reads it (`core/audit/claim_search.py` 0.3.0). Nothing in the app or `mabillon audit` turns
   it on (#377)." Section 9, add at the end of the numbered list "**The claim search has not been run
   with a real model in the app.** At 8,192 tokens the local model has no room for its prompt, so
   the step gives a local case no answer (#377)."

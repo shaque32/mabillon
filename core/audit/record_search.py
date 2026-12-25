@@ -33,7 +33,7 @@ from core.identity.aliases import person_names
 from core.review import account_names, device_names
 from core.zones import device_zones, given_zones
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 FILTERS: dict[str, tuple[str, ...]] = {
     "messages": (
         "text",
@@ -71,6 +71,7 @@ FILTERS: dict[str, tuple[str, ...]] = {
     "members": ("chat", "page"),
 }
 PAGE = 40  # records one answer prints; the total is always printed
+MAX_EITHER = 100  # choices one "a|b" may hold: each is looked for in every record
 MAX_BODY = 600  # characters of one message a list prints; `around` prints it whole
 
 
@@ -232,7 +233,7 @@ class RecordSearch:
             " JOIN threads t ON t.id = m.thread_id"
         )
         out = [
-            _Row(i, d, s, app, parse_utc(ts), raw, loc, (a, tuple(to.get(i, ()))), way, body, th)
+            _Row(i, d, s, app, _time(ts), raw, loc, (a, tuple(to.get(i, ()))), way, body, th)
             for i, d, s, app, ts, raw, loc, a, way, body, th in rows
         ]
         return _in_order(out)
@@ -244,7 +245,7 @@ class RecordSearch:
             " to_account_id, direction, duration_s FROM calls"
         )
         out = [
-            _Row(i, d, s, app, parse_utc(ts), raw, loc, (a, (b,) if b else ()), way, "", "", length)
+            _Row(i, d, s, app, _time(ts), raw, loc, (a, (b,) if b else ()), way, "", "", length)
             for i, d, s, app, ts, raw, loc, a, b, way, length in rows
         ]
         return _in_order(out)
@@ -724,10 +725,12 @@ class RecordSearch:
     def messages(self, **a: Any) -> Found:
         rows = self._filter(self._messages, a)
         if a.get("text"):
-            starts = "|".join(  # each at the start of a word: "van" is not in "advance"
-                (r"(?<!\w)" if w[0].isalnum() else "") + re.escape(w) for w in _either(a["text"])
-            )
-            rx = re.compile(starts or r"(?!)")
+            words, marks = [], []
+            for w in _either(a["text"]):
+                (words if w[0].isalnum() else marks).append(re.escape(w))
+            if words:  # each at the start of a word: "van" is not in "advance"
+                marks.append(rf"(?<!\w)(?:{'|'.join(words)})")
+            rx = re.compile("|".join(marks) or r"(?!)")
             rows = [r for r in rows if rx.search(self._words_of[r.id])]
         if a.get("files"):
             rows = [r for r in rows if r.id in self._files]
@@ -766,6 +769,7 @@ class RecordSearch:
                 far = [x for x in (first, *others) if x and not self._own(x, r.device_id)]
                 if not far and r.group:
                     far = [x for x in self._chat_sides(r.group) if not self._own(x, r.device_id)]
+                    far = far if len(far) == 1 else []  # which of two it was is not said
                 who = self._side(far[0], r.device_id) if far else "(other side not in the record)"
                 per[(r.device_id, r.app, who)] += 1
             for (d, app, who), n in per.most_common():
@@ -932,6 +936,127 @@ class RecordSearch:
             full, aliases = known.get(x, ("", []))
             out += [self.names.person(x), full, *aliases, *full.split()[-1:]]
         return [n for n in dict.fromkeys(out) if n]
+
+    def users_of(self, did: str | None) -> list[str]:
+        """Every name the case has for the person an expert says uses a phone."""
+        known = person_names(self.conn)
+        out: list[str] = []
+        for d, pid in self.conn.execute(
+            "SELECT subject_id, person_id FROM stipulations WHERE kind = 'device_owner'"
+            " AND status = 'confirmed' ORDER BY id"
+        ):
+            if d == did:
+                full, aliases = known.get(pid, ("", []))
+                out += [self.names.person(pid), full, *aliases, *full.split()[-1:]]
+        return [n for n in dict.fromkeys(out) if n]
+
+    def holds_number(self, aid: str, number: str) -> bool:
+        """Whether an account is written with this number."""
+        acc = self.names.account_names.get(aid)
+        return bool(acc and _digits(_CHAT_DOMAIN.sub("", acc.identifier)).endswith(number))
+
+    def own_numbers(self, dids: Iterable[str | None]) -> set[str]:
+        """The digits of the phones' own accounts."""
+        on = set(dids)
+        return {
+            _digits(acc.identifier)
+            for aid, acc in self.names.account_names.items()
+            if acc.own and self._home.get(aid) in on and not re.search(r"[a-z]{3}", acc.identifier)
+        }
+
+    @cached_property
+    def case_names(self) -> set[str]:
+        """The names the case has for its phones and its people, as plain words."""
+        logged = device_names.logged_names(self.conn)
+        phones = [n for d, *_ in self._devices for n in (self.names.phone(d), *logged.get(d, []))]
+        people = [n for full, also in person_names(self.conn).values() for n in (full, *also)]
+        said = [n for names in self._called.values() for n in names]
+        words = (" ".join(re.findall(r"[^\W_]+", _fold(n))) for n in (*phones, *people, *said) if n)
+        return {w.removeprefix("the ") for w in words}
+
+    # ------------------------------------------------------------------ what the case calls a side
+
+    @cached_property
+    def _phone_called(self) -> dict[str, set[str]]:
+        """What the case calls each phone and the person an expert says uses it."""
+        logged, out = device_names.logged_names(self.conn), {}
+        for did, *_rest in self._devices:
+            phone = self.names.phone(did)
+            out[did] = _called(
+                {phone, re.sub(r"(?<=[a-z])(?=\d)", " ", phone), *logged.get(did, [])}
+            )
+            for pid, dids in self.names.users.items():
+                out[did] |= self._person_called(pid) if did in dids else set()
+        return out
+
+    @cached_property
+    def phones(self) -> set[str]:
+        """The names of the phones alone."""
+        logged = device_names.logged_names(self.conn)
+        return _called(
+            {self.names.phone(d) for d, *_ in self._devices}
+            | {n for x in logged.values() for n in x}
+        )
+
+    def _person_called(self, pid: str) -> set[str]:
+        full, aliases = person_names(self.conn).get(pid, ("", []))
+        return _called({full, *aliases, *full.split()[-1:]})
+
+    @cached_property
+    def known(self) -> set[str]:
+        """Every name the case gives a person, a phone or a number."""
+        people = [self._person_called(x) for x in person_names(self.conn)]
+        named = [_called(set(x)) for x in self._called.values()]
+        return set().union(*self._phone_called.values(), *people, *named)
+
+    def _account_called(self, aid: str) -> set[str]:
+        acc, people = self.names.account_names[aid], self.tied(aid)[0]
+        out = {_ident_key(_CHAT_DOMAIN.sub("", acc.identifier))}
+        for x in people:
+            out |= self._person_called(x)
+        for did in (d for x in people for d in self.names.users.get(x, ())):
+            out |= self._phone_called[did]
+        for ident, names in self._called.items():
+            if account_names.holds(ident, acc.identifier, acc.app):
+                out |= _called(set(names))
+        return out
+
+    def who(self, r: _Row) -> tuple[set[str], set[str]]:
+        """Every name and number the case has for who sent a record, and for who got it: empty
+        when the record does not say. A phone's name stands for its user, and the other way."""
+        first, others = r.sides
+        far = set(others) | (self._chat_sides(r.group) - {first} if r.group else set())
+        sent = self._account_called(first) if first else set()
+        got = set().union(*(self._account_called(x) for x in far))
+        own = self._phone_called.get(r.device_id or "", set())
+        if r.direction == "outgoing":
+            sent = sent | own
+        elif r.direction in ("incoming", "missed"):
+            got = got | own
+        return sent, got
+
+    def by_text(self, r: _Row) -> bool:
+        """Whether a message is one of the phone's own (SMS, MMS, iMessage, RCS), not an app's."""
+        return namespace(r.app) in _LINE_APPS or _fold(r.app) in _TEXT_KINDS
+
+    def in_group(self, r: _Row) -> bool:
+        """Whether a message may stand in a group chat: it does not when it names its two sides
+        and nobody else wrote or got a message there."""
+        return self._is_group(r) or not r.sides[0] or not r.sides[1]
+
+    def files_of(self, r: _Row) -> list[str]:
+        return self._names_in(r)
+
+    def held_by(self, record_id: str) -> set[str]:
+        """What the case calls the phone whose file holds a record, a contact included."""
+        r = self.row(record_id)
+        did = r.device_id if r else None
+        if not r:
+            row = self.conn.execute(
+                "SELECT device_id FROM contacts WHERE id = ?", (record_id,)
+            ).fetchone()
+            did = row[0] if row else None
+        return self._phone_called.get(did or "", set())
 
     def between_same(self, r: _Row) -> list[_Row]:
         """The records of the same kind and phone between the same two sides as this one."""
@@ -1370,6 +1495,10 @@ def _same(x: _Row, r: _Row, keys: Callable[[_Row], set[str]]) -> bool:
     return other and (x.app == r.app or "unknown" in (x.app, r.app))
 
 
+def _called(names: set[str]) -> set[str]:
+    return {x for n in names if (x := _fold(n).removeprefix("the ").strip())}
+
+
 # Sources whose report names a text's kind as its app.
 _TEXT_KINDS = frozenset({"imessage", "sms", "mms", "rcs"})
 _WAYS = {"in": "incoming", "received": "incoming", "out": "outgoing", "sent": "outgoing"}
@@ -1383,7 +1512,10 @@ def _app(app: str, what: str) -> str:
 
 def _either(text: str) -> list[str]:
     """ "a|b": the folded choices of a search."""
-    return [_fold(w) for w in text.split("|") if w.strip()]
+    out = list(dict.fromkeys(_fold(w) for w in text.split("|") if w.strip()))
+    if len(out) > MAX_EITHER:
+        raise SearchError(f"{len(out)} choices in one filter; it takes at most {MAX_EITHER}")
+    return out
 
 
 # The names importers give a phone's own calls and texts ("unknown" is its call log).
@@ -1419,6 +1551,13 @@ def _in_order(rows: list[_Row]) -> list[_Row]:
 
 
 _NO_TIME = datetime(1, 1, 1, tzinfo=UTC)
+
+
+def _time(value: str | None) -> datetime | None:
+    """A stored time; none for one at the calendar's edge ("0001-01-01", an empty field in some
+    files), which no phone's time zone can hold. The line then prints what the source wrote."""
+    t = parse_utc(value)
+    return t if t and 1 < t.year < 9999 else None
 
 
 def _order(r: _Row) -> tuple[Any, ...]:
