@@ -248,7 +248,9 @@ def test_a_detail_the_cited_record_holds_does_not_differ():
     start = "ADEYEMI texted QUILL "
     assert "does not differ" in _differs(p, start, "on March 4, 2026.", m)
     assert "does not differ" in _differs(p, start, "at 10:00 a.m.", m)
-    assert _differs(p, start, "on March 7, 2026.", m) == ""
+    # another day differs only for a message that the claim marks as the very one
+    assert _differs(p, f'{start}"{HI}" ', "on March 7, 2026.", m) == ""
+    assert "marks it as the very message" in _differs(p, start, "on March 7, 2026.", m)
 
 
 def test_a_record_that_fits_the_claim_better_is_the_one_it_means():

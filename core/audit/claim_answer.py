@@ -836,6 +836,7 @@ class AnswerCheck:
             said := self._read_as_utc(claim, p)
             or self._another_length(claim, p, rows)
             or self._another_fits(claim, p)
+            or claim_events.another_day(self, claim, p)
             or self._same(claim, p)
         ):
             return [said]

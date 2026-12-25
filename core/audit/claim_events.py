@@ -120,6 +120,14 @@ _TOTAL = re.compile(r"\btotal\w*|\bcombined\b|\baggregate\b")
 _WITH = frozenset("with between among contact".split())
 
 
+# a set of records or none: which of them a record breaks is no matter of one day
+_OF_MANY = re.compile(
+    r"\b(?:no|not|never|none|nobody|nothing|neither|without|only|first|last|latest|earliest|next"
+    r"|every|each|all|any|until|since|stopped|ceased|began|again|other)\b|n't\b",
+    re.I,
+)
+
+
 class Act(NamedTuple):
     """A word that tells of a message or a call, and where its own stretch begins, when it has
     somebody of its own or is a noun."""
@@ -681,3 +689,47 @@ class Events:
     def _answers(self, a: Any, b: Any) -> bool:
         before = self._answered(b)
         return before == [b] or any(o.id == a.id or self.search.same_event(o, a) for o in before)
+
+
+def another_day(check: AnswerCheck, claim: str, p: Part) -> str:
+    """Why a record of another day does not differ from a claimed one: nothing marks it as the very
+    message or call that the claim means, so that one may be missing from the files."""
+    rows = [r for c in p.records if (r := check.search.row(c.id)) and r.ts]
+    if not rows:
+        return ""
+    read, blank = check.who.reading(claim), ca._blank(claim)
+    text = _level(blank)
+    a, b = check._span(claim, p)
+    ends = [0, *(m.end() for m in _SENTENCE_END.finditer(text)), len(text)]
+    low = max(e for e in ends[:-1] if e <= a)
+    high = min(e for e in ends[1:] if e >= b)
+    said = text[low:high]
+    if _OF_MANY.search(said) or _COUNTS.search(ca._countable(said)) or ca._day_ranges(said):
+        return ""  # what is said of a whole period is weighed by claim_reach.py
+    days = [m for m in ca._DAY.finditer(blank, a, b)] or [*ca._DAY.finditer(blank)]
+    dated = [d for m in days if not claim_times.bound(blank[: m.start()])
+             and (d := ca._date(m, None))]  # fmt: skip
+    if len(dated) != 1 or any(low <= x < high for x, *_ in read.told):
+        return ""
+    if any(x in read.text[low:high] for x in "\0") or claim_times.bound(blank[: days[0].start()]):
+        return ""
+    clocks = [ca._minutes(m) for m in ca._CLOCK.finditer(text, low, high)]
+    lengths = [x for x in claim_times.amounts(ca._flat(said)) if x.use == "length"]
+    for r in rows:
+        moments = [t for t, _ in check._moments([r.id], None, claim)]
+        if any((t.month, t.day) == dated[0][1:] for t in moments):
+            return ""
+        at = [ca._minute_of(t) for t in moments]
+        held = check._line_forms(r.id)[1]
+        if any(f" {ca._words(q)} " in held for q in ca._QUOTED.findall(claim)):
+            return ""
+        if any(abs(t - w) <= 2 for ws in clocks for w in ws for t in at):
+            return ""
+        if r.duration_s and any(claim_times.fits_length(x, [r.duration_s]) for x in lengths):
+            return ""
+    what = "message" if rows[0].group else "call"
+    return (
+        f"{rows[0].id} stands on another day than {days[0][0]!r}, and neither its words, its time"
+        f" of day nor its length marks it as the very {what} the claim means: that one may not be"
+        " in these files, so the day is open"
+    )
