@@ -104,6 +104,7 @@ from core.contracts import (
     Fidelity,
     Stance,
     StipulationStatus,
+    Verdict,
     VerdictDecision,
     display_tier,
 )
@@ -1325,7 +1326,13 @@ def _claim_block(
     nt = " v-nt" if st.untested else ""
     out.append(f'<p><span class="verdict {st.css}{nt}">{e(st.label)}</span></p>')
     reasons = decision.reasons if decision is not None else ()
-    dates = [r for r in reasons if why.date_reason(r)]
+    # only while the verdict is the one that reason gives: an expert's override has the last word
+    ruled = (
+        decision is not None
+        and decision.verdict is Verdict.CONTRADICTED
+        and decision.override_note is None
+    )
+    dates = [r for r in reasons if why.date_reason(r)] if ruled else []
     out += [f"<p><strong>{names.html(why.date_reason(r))}</strong></p>" for r in dates]
     out.extend(
         f"<p class='gap'><strong>{e(topic)}:</strong> {e(text)}</p>"

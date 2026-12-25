@@ -138,6 +138,60 @@ def test_the_exact_words_on_another_app_or_from_another_person():
     assert found([msg(1, QUOTE, frm=THIRD)], quoted_text=QUOTE, channels=["Signal"]) is None
 
 
+def beside(row: dict[str, Any], *days: int, body: str = QUOTE, **more: Any):  # noqa: ANN201
+    """The nearest record of a claim whose quote is given no time, beside a call on each day."""
+    conn = case([row])
+    conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+    said = instantiate("C1", "sender", {"person_ids": [Y], "quoted_text": body, **more})
+    calls = [
+        instantiate("C1", "record_time", {
+            "person_ids": [Y, OWNER], "channels": ["call"],
+            "window": window(D(2026, 6, d), D(2026, 6, d + 1), f"June {d}, 2026")})
+        for d in days
+    ]  # fmt: skip
+    got = NearestRecordCheck().after([said, *calls], run_checks(said, conn), conn)
+    return got[0] if got else None
+
+
+def test_a_time_the_claim_gives_to_something_else_is_not_the_messages():
+    # no service is stored, so the sender check stays open on a claim that says iMessage
+    native = msg(1, QUOTE)
+    for days in ((9,), (2, 9), (2,)):
+        assert beside(native, *days, channels=["imessage"]) is None, days
+    # on another app it is named for the app alone, with no word about its time
+    r = beside(msg(1, QUOTE), 9, channels=["Signal"])
+    assert r is not None and f"It is on {APP}, and the claim says Signal" in r.detail
+    assert "time range" not in r.detail and "window" not in r.searched
+    # near words: a second one the claim's other times leave out is still a second one
+    near = msg(1, "bring the small van tonight")
+    assert beside(near, 2) is not None and beside(near, 9) is None
+
+
+def test_near_words_count_every_message_when_the_claim_gives_theirs_no_time():
+    conn = case([msg(1, "bring the small van tonight"), msg(2, "bring the old van tonight", LATER)])
+    said = instantiate("C1", "sender", {"person_ids": [Y], "quoted_text": QUOTE})
+    called_ = instantiate("C1", "record_time", {
+        "person_ids": [Y, OWNER], "channels": ["call"], "window": JUNE_2})  # fmt: skip
+    assert not NearestRecordCheck().after([said, called_], run_checks(said, conn), conn)
+
+
+def test_the_exact_words_on_another_app_say_who_is_not_settled():
+    def on_signal(row):  # noqa: ANN001, ANN202
+        return found([row], quoted_text=QUOTE, channels=["Signal"])
+
+    # the phone's owner sent it, so Y did not
+    assert on_signal(msg(1, QUOTE, frm=OWN, to=OTHER)) is None
+    assert on_signal(msg(1, QUOTE, frm=OWN, to=LINKED)) is None
+    r = on_signal(msg(1, QUOTE, frm=OTHER))
+    assert r is not None and f"No confirmed link ties its sender to {Y}" in r.detail
+    r = on_signal(msg(1, QUOTE, frm=None, to=None))
+    assert r is not None and "Who sent it is not recorded" in r.detail
+    r = on_signal(msg(1, QUOTE))
+    assert r is not None and "link" not in r.detail
+    r = quoted([msg(1, QUOTE, frm=OTHER)], channels=["Signal"])  # a time row names Y too
+    assert r is not None and f"No confirmed link ties anyone on it to {Y}" in r.detail
+
+
 def test_a_check_that_passed_leaves_no_near_miss():
     rows = [msg(1, QUOTE), msg(2, "bring the small van tonight")]
     assert quoted(rows) is None
@@ -181,3 +235,20 @@ def test_calls_both_ways_in_the_close_minute_are_two_calls():
     r = called([call(1, first), call(2, second)])  # placed the same way: maybe one, stored twice
     assert r is not None and "msg" not in r.detail
     assert "call:2 at" in r.detail and "may be this call stored twice" in r.detail
+
+
+def test_a_call_of_another_length_is_not_the_claims():
+    def lasting(*rows):  # noqa: ANN002, ANN202
+        return found(list(rows), person_ids=[Y, OWNER], channels=["call"], window=NOON,
+                     duration_s=(270, 330))  # fmt: skip
+
+    hour = "2026-06-02T15:00:30Z"
+    assert lasting({**call(1, hour), "s": 3}) is None
+    unknown = {"s": None}
+    assert lasting({**call(1, hour), **unknown}) is None  # its length is not recorded
+    r = lasting({**call(1, hour), "s": 300})
+    assert r is not None and "lasting 270 to 330 s" in r.searched
+    # one of another length is not a second call that fits; one of no recorded length may be
+    two = {**call(2, "2026-06-02T17:00:30Z"), "s": 3}
+    assert lasting({**call(1, hour), "s": 300}, two) is not None
+    assert lasting({**call(1, hour), "s": 300}, {**two, **unknown}) is None

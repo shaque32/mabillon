@@ -354,7 +354,7 @@ def test_the_extra_records_dismissed_reach_the_report_and_the_bundle(tmp_path):
 def test_the_page_lists_the_counted_records_no_item_shows(tmp_path):
     """A failed count is labeled now, so a labeler can find none of its records relevant: the page
     then lists them, and does not say there is no evidence."""
-    from ui.pages import Page, claim_page
+    from ui.pages import Page, _basis, claim_page
 
     conn = rp.build_case("case04", tmp_path / "case04.db")
     gold = GoldKey(rp.load_jsonl(rp.gold_path("case04"), rp.GoldClaim))
@@ -363,6 +363,21 @@ def test_the_page_lists_the_counted_records_no_item_shows(tmp_path):
     comps.model_runs = (*comps.model_runs, FAKE_STANCE_RUN)
     pipeline.run_audit(conn, comps, claim_ids=["C27"])
     page = claim_page(conn, Page("t", "expert:Dana Reyes"), "C27")
+    basis = _basis(claim_state(conn, "C27"))
+    # contradicted by something else, the failed count set aside (rule 3g), or by the expert's
+    # own verdict: the page does not give the count as the reason
+    conn.execute("SAVEPOINT cited")
+    conn.execute("UPDATE verdicts SET cited_json = json_set(cited_json, '$.checks',"
+                 " json_array('chk:x')) WHERE claim_id = 'C27'")  # fmt: skip
+    aside, aside_basis = claim_page(conn, Page("t", "x"), "C27"), _basis(claim_state(conn, "C27"))
+    conn.execute("ROLLBACK TO cited")
+    actions.override_verdict(
+        conn, "C27", Verdict.CONTRADICTED, "expert:Dana Reyes", "My own reading."
+    )
+    own = claim_page(conn, Page("t", "x"), "C27")
     conn.close()
+    assert "records check failed" in basis and "records check failed" not in aside_basis
+    for other in (aside, own):
+        assert "does not match the number the claim" not in other
     assert "The count of the phone's records does not match the number the claim" in page
     assert "Records the failed check cites (5)" in page and "No relevant evidence items" not in page

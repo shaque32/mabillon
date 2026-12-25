@@ -13,7 +13,8 @@
   - A claim contradicted by its count alone is now labeled, so its records can be reviewed. That is
     up to 20 more model calls for such a claim.
   - When such a claim's items to review do not show every record that was counted, the claim page
-    lists the counted records under the verdict.
+    lists the counted records under the verdict. The page gives a failed count as the reason only
+    when the verdict rests on it, not when rule 3g set it aside or an expert overrode the verdict.
   - On a count, the review hint says: accept a record that is one of those counted, dismiss one
     that is not.
   - A scoped bundle always ships a dismissed record that a claim's count includes, because the

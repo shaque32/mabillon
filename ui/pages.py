@@ -17,7 +17,7 @@ import json
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from urllib.parse import quote as urlquote
 
 from core import pipeline
@@ -1036,7 +1036,8 @@ def _basis(st: ClaimState) -> list[str]:
     out = list(short_label(st.label)[1])
     d = st.decision
     if d is not None and d.verdict == Verdict.CONTRADICTED and d.override_note is None:
-        if any(c.outcome is CheckOutcome.FAIL for c in st.checks):
+        # a failed check the verdict does not cite is not its reason (rule 3g sets a count aside)
+        if any(c.outcome is CheckOutcome.FAIL and c.id in d.cited_check_ids for c in st.checks):
             out.append("records check failed")
         if any(n.check.id in d.cited_check_ids for n in st.near):
             out.append("near miss confirmed by an expert")
@@ -2738,17 +2739,22 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         ev.append(_near_miss_card(page, conn, st, back))
     contradicted = d is not None and d.verdict is Verdict.CONTRADICTED and not st.stale
     # a failed count is labeled like any claim (rules 0.11.0), so its records can be missing
-    # among the items: then they are listed, or the page would say there is nothing
-    have = {x.record_id for x in st.evidence if x.stance is not Stance.IRRELEVANT}
-    count_records = (
-        contradicted
-        and not st.unlabeled
-        and any(
-            ch.check_name == "count"
-            and ch.outcome is CheckOutcome.FAIL
-            and not have.issuperset(ch.record_ids)
+    # among the items: then they are listed, or the page would say there is nothing. Only a count
+    # the verdict cites: one rule 3g set aside, or an expert's own verdict, does not rest on it
+    counts = (
+        {
+            ch.id
             for ch in st.checks
-        )
+            if ch.check_name == "count"
+            and ch.outcome is CheckOutcome.FAIL
+            and ch.id in d.cited_check_ids
+        }
+        if d is not None and contradicted and d.override_note is None
+        else set()
+    )
+    have = {x.record_id for x in st.evidence if x.stance is not Stance.IRRELEVANT}
+    count_records = not st.unlabeled and any(
+        ch.id in counts and not have.issuperset(ch.record_ids) for ch in st.checks
     )
     if st.unlabeled and contradicted:
         # The run's own note (pipeline.unlabeled_reason) stays in the report; here, plainly,
@@ -2791,7 +2797,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
             "states, so the verdict rules contradict it. These are the records that were counted. "
             "The items to review do not show them all.</p>"
         )
-        ev.append(_failed_check_records(conn, st, nested=None if beside else under))
+        ev.append(_failed_check_records(conn, st, None if beside else under, counts))
     if st.untested:
         ev.append(_not_tested_block(conn, st))
         if "matches no person" in (st.not_tested or ""):
@@ -3064,7 +3070,10 @@ def _carrier_line(conn: sqlite3.Connection, row: screen_records.Row | None) -> s
 
 
 def _failed_check_records(
-    conn: sqlite3.Connection, st: ClaimState, nested: dict[str, list[str]] | None = None
+    conn: sqlite3.Connection,
+    st: ClaimState,
+    nested: dict[str, list[str]] | None = None,
+    only: Collection[str] | None = None,
 ) -> str:
     """The records each failed check cites, as the evidence of a claim the rules contradict on
     that check, so the page never says "no evidence" beside a contradiction. Display only: the
@@ -3072,12 +3081,15 @@ def _failed_check_records(
     values as exported (UTC, the time as printed, the record id) fold under the table.
     nested: a check whose assumption is in st.assumptions puts its block there, under that
     assumption's key, without repeating the assumption (the page draws it under that line);
-    the rest are returned."""
+    the rest are returned.
+    only: the checks to show, when the page speaks of some of them."""
     by_assumption = {a.id: a for a in st.assumptions}
     sources = screen_records.Sources(conn)
     out = []
     for ch in st.checks:
         if ch.outcome is not CheckOutcome.FAIL or not ch.record_ids:
+            continue
+        if only is not None and ch.id not in only:
             continue
         a = by_assumption.get(ch.assumption_id)
         n = len(ch.record_ids)

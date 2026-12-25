@@ -68,6 +68,35 @@ def test_the_call_placed_the_other_way_is_named_and_decides_nothing():
     assert "c:1 at 2026-06-02 11:57:30 EDT" in near.detail
 
 
+@pytest.mark.parametrize(
+    "other",
+    [
+        by_y(9, at(50), way="unknown"),
+        by_owner(9, at(50), way="missed"),
+        by_y(9, at(50), **{"from": None, "to": None}),  # names neither side
+        by_owner(9, at(50), to=None),  # names the phone's own side only
+        by_y(9, at(50), **{"from": PLAIN}),  # Y's number in another spelling, perhaps
+        by_y(9, at(50), to=PLAIN),  # may name Y's line twice
+    ],
+)
+def test_the_near_miss_names_every_call_whose_caller_is_not_known(other):
+    _, near = read([by_owner(2, at(54)), other])
+    assert near is not None and near.record_ids == ("c:2",)
+    assert "For 1 other call in the claim's time range the log does not settle" in near.detail
+    assert "c:9 at 2026-06-02 11:50:30 EDT" in near.detail
+    _, near = read([by_owner(2, at(54)), other, by_y(3, at(57))])
+    assert near is not None and "c:9 at" in near.detail and "c:3 at" in near.detail
+    _, near = read([by_owner(2, at(54)), by_y(3, at(57))])
+    assert near is not None and "does not settle" not in near.detail
+
+
+def test_the_near_miss_names_all_of_them_not_only_the_first_ten():
+    rows = [by_y(k, at(47, k), **{"from": None, "to": None}) for k in range(10, 25)]
+    _, near = read([by_owner(2, at(54)), *rows])
+    assert near is not None and "For 15 other calls in the claim's time range" in near.detail
+    assert all(f"c:{k} at" in near.detail for k in range(10, 25))
+
+
 def test_one_call_logged_twice_in_the_minute_is_one_near_miss():
     _, near = read([by_y(1, at(57)), by_owner(2, at(54, 5)), by_owner(3, at(54, 9))])
     assert near is not None and near.record_ids == ("c:2",)

@@ -89,16 +89,19 @@ class CallerCheck(TemplateCheck):
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         return self._read(assumption_id, p, data)[0]
 
-    def other_way(self, p: AssumptionParams, data: CaseData) -> tuple[list[str], list[str]] | None:
+    def other_way(
+        self, p: AssumptionParams, data: CaseData
+    ) -> tuple[list[str], list[str], list[str]] | None:
         """The call that began in the minute the claim states and was placed by the other side
         (its rows, when the phone and an app both log it), with the calls in the window placed
-        as claimed; None when there is no such call.
+        as claimed, and those that may be between them and do not say who placed them; None when
+        there is no such call.
         Its near miss is `nearest_record`'s to store, for an expert to confirm."""
         return self._read("", p, data)[1]
 
     def _read(
         self, assumption_id: str, p: AssumptionParams, data: CaseData
-    ) -> tuple[CheckResult, tuple[list[str], list[str]] | None]:
+    ) -> tuple[CheckResult, tuple[list[str], list[str], list[str]] | None]:
         if p.window is None:
             raise ValueError("the caller check needs a window")
         sources = data.sources_for(p.device_ids)
@@ -380,7 +383,8 @@ class CallerCheck(TemplateCheck):
                     f"The claim states {minute:%H:%M}. {shown} began in that minute, placed by the "
                     "other side"
                 )
-                other_way = (sorted(named), list(agree))
+                unsettled = every - named - set(agree) - set(against)
+                other_way = (sorted(named), list(agree), sorted(unsettled))
         if not record_ids:
             return inconclusive(
                 "No call between them in the window. Not found does not mean it did not happen"

@@ -12,6 +12,9 @@
   message on another app, or whose sender no confirmed link settles, is named with that said. When
   the difference is the time, it is named only if the extraction itself records the phone's zone,
   and it says the zone, its source and the time as stored.
+  A time the claim gives to something else is never taken as the message's. When the exact words are
+  on another app, a side no confirmed link settles is said, and a message somebody else sent is not
+  named. When the claim states a call's length, only a call of that length is named.
   (2) `claim_weekday` 1.0.0, calendar arithmetic on the claim's own words. The filler (27) adds the
   row (`claim_date`) for a weekday right before a full date with its own year, outside quoted words.
   No record is retrieved for it and no model is asked. With nothing else to test the claim still
@@ -21,7 +24,8 @@
   later audit that finds something else, or an edit, asks again (taking the claim out and putting
   it back does not); "No" takes a yes back. The audit,
   a verdict re-run and verify-bundle read the same answers. A confirmed wrong date prints the
-  rule's own sentence right under the verdict: it does not say that the event did not happen.
+  rule's own sentence right under the verdict, unless the expert overrides it: it does not say that
+  the event did not happen.
   The rule's text is the one Arsh signed on 2026-12-24, unchanged. Report 0.49.0.
 - Where: branch (not merged)
 - Verified: tests/contract/test_rules_090.py, tests/checks/test_nearest.py, tests/test_near_miss.py
@@ -32,6 +36,9 @@
   signed synthetic claims that are not Contradicted, none shows one. `make eval` numbers unchanged.
   A message whose service the phone does not store is not called "on another app" when the claim
   names iMessage or SMS: it may be the one the claim names.
+  After the review of #391: 12,000 more random logs, with other senders, lengths, unknown callers and
+  times given to other parts of the claim. All 2,155 near misses named agree with the raw rows (before
+  the fixes, 154 of 417 did not), and the verdicts on the development claims stay the same.
 - Open: the shapes were chosen on the development phones, so how often a near miss is shown wrongly
   on a new phone is unverified. Left out because they did badly: a call of another length, fewer
   calls than claimed, and exact words from another sender.

@@ -27,7 +27,12 @@ from core.bundle import verify as verify_mod
 from core.bundle.verify import FAIL, PASS
 from core.contracts import CheckOutcome, ClaimStatus, Verdict
 from core.report.html import render_report
-from core.review.actions import ReviewError, answer_near_miss, set_claim_status
+from core.review.actions import (
+    ReviewError,
+    answer_near_miss,
+    override_verdict,
+    set_claim_status,
+)
 from core.review.redecide import redecide
 from core.review.status import NEAR_DATE_STEP, NEAR_RECORD_STEP, NOT_TESTED, claim_state
 from eval.pipeline_fakes import FAKE_REVIEW_RUN, FAKE_STANCE_RUN, FakeReviewer, PhraseLabeler
@@ -306,6 +311,11 @@ def test_a_confirmed_date_says_what_it_does_not_mean_under_the_verdict(dated):
     after = body.split('<span class="verdict', 1)[1].split("</span></p>", 1)[1]
     assert after.startswith(f"<p><strong>{said}</strong></p>")
     assert _verified(dated) == [PASS]
+    # the expert's own verdict over it is the last word: the bold line would deny it
+    override_verdict(dated, "C12", Verdict.UNPROVEN, EXAMINER, "I read the page again.")
+    body = render_report(dated).split('id="C12"', 1)[1].split('id="C13"', 1)[0]
+    assert "<p><strong>Contradicted on its date" not in body
+    assert said in body  # the rules' own reason stays in the list of reasons
 
 
 @pytest.mark.parametrize(
