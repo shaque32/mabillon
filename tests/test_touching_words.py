@@ -237,6 +237,7 @@ def test_words_after_a_date_that_widen_it_are_refused(rest, t):
         'PETROV wrote to REYES on March 18, 2026, "on my way", from the TARGET PHONE.',
         "On March 18, 2026 (UTC), PETROV called REYES.",
         "PETROV called REYES on March 18, 2026, local time.",
+        "PETROV placed a call on March 18, 2026 to phone number (919) 555-0144.",
         "On March 18, 2026, later that evening, PETROV called REYES.",
         "On March 18, 2026, two days after the raid, PETROV called REYES.",
         "On March 18, 2026, the day after the raid, PETROV called REYES.",

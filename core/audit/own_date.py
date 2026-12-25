@@ -287,11 +287,15 @@ def _short(words: str) -> str:
 
 
 _WHOSE_RE = re.compile(r"\b(?:that|which|who|whom|whose|where)\b", re.IGNORECASE)
-# "used the TARGET PHONE to send"
+# "used the TARGET PHONE to send", "used WhatsApp to send"
 _USED_TO_RE = re.compile(
-    r"\bused\s+(?:the|an?|his|her|their|its)\s+(?:[\w-]+\s+){1,4}$", re.IGNORECASE
+    r"\bused\s+(?:(?:the|an?|his|her|their|its)\s+(?:[\w-]+\s+){1,4}|(?-i:[A-Z])[\w-]*\s+(?:[\w-]+\s+){0,2})"
+    r"(?:$|(?=to\s+(?:send|text|call|message|phone|write|contact)\b))",
+    re.IGNORECASE,
 )
-_DATED_BY_RE = re.compile(rf"\b\w+(?:ed|own|ught|und|aken)\s+(?:{WHEN}\s*)*$", re.IGNORECASE)
+_DATED_BY_RE = re.compile(
+    rf"\b(?!dated\b)\w+(?:ed|own|ught|und|aken)\s+(?:{WHEN}\s*)*$", re.IGNORECASE
+)
 _TOPIC_RE = re.compile(
     r"\b(?:about|regarding|concerning|over)\s+(?:(?:the|an?|his|her|their|its|what|how|why|when|"
     r"that|this|these|those|it|them|him)\b|\w+ing\b)|"
@@ -300,6 +304,92 @@ _TOPIC_RE = re.compile(
     r"hours?|half|total|duration)\b)\w+",
     re.IGNORECASE,
 )
+
+# "about Court", "regarding Trial", "for Trial": the topic, whatever its first letter. Never "about
+# 9 p.m." or "about two minutes", nor "for REYES", whom a voicemail was left for.
+_NUMBER = (
+    r"(?:\d|noon|midnight|an?\s+(?:hour|minute|second)|half|one|two|three|four|five|six|seven|eight|"
+    r"nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty)\b"
+)
+_ABOUT_A_NAME_RE = re.compile(
+    rf"\b(?:(?i:about)\s+(?!\s*(?i:{_NUMBER}|\d))|(?i:regarding|concerning|re)\s+)[A-Z(]|"
+    r"\b(?i:over|for|on|with|of|at)\s+(?!(?:Item|Phone|WhatsApp|Signal|Telegram|Viber|Skype|FaceTime|"
+    r"Instagram|Snapchat|Messenger|Facebook|Wickr|Discord|Threema|Monday|Tuesday|Wednesday|"
+    r"Thursday|Friday|Saturday|Sunday)\b)"
+    r"(?i:court|trial|hearing|sentencing|arraignment|bail|bond|probation|parole|jury|christmas|"
+    r"thanksgiving|easter|halloween|graduation|school|church|work|bible|surgery|deposition)\b"
+)
+# "sent DIAZ the photo of June 2", "sent DIAZ ORLOV's June 2 message": the date is the sent
+# thing's. In "wrote (quote) in a message of June 2" and "made the June 2 call" it is the act's.
+_THING = (
+    rf"(?:{_NOUN}|screenshots?|screen\s+shots?|clips?|documents?|receipts?|invoices?|letters?|lists?|"
+    r"memes?|gifs?|stickers?|articles?|statements?|reports?|addresses|address|codes?|threads?)"
+)
+_THING_OF_RE = re.compile(
+    rf"\b(?:{_THING}\s+(?:(?:on|via|over|by|to|from)\s+[\w-]+\s+)?from|"
+    rf"(?:[\w'\u2019-]+\s+){{1,2}}?(?<!day\s)(?<!date\s)(?<!morning\s)(?<!afternoon\s)(?<!evening\s)"
+    rf"(?<!night\s)(?<!hours\s)(?<!month\s)(?:of|dated))\s+(?>{WHEN}\s*)*+$",
+    re.IGNORECASE,
+)
+_ITS_THING_RE = re.compile(
+    r"\s+(?!(?:to|from|on|at|by|with|via|in|and|or|but|over|using|between|through|for|during|"
+    rf"while|when|as|local|time|{WHEN})\b)(?:[\w-]+(?:\s+|\b)){{1,4}}",
+    re.IGNORECASE,
+)
+_ITS_LEAD_RE = re.compile(r"(?:\b(?:the|an?|his|her|their|its|this|that)|['\u2019]s?)\s+$", re.I)
+_THE_ACTS_THING_RE = re.compile(
+    rf"\b(?:in|by|via|through|during)\s+(?:the|an?|one|his|her|their|this|that)\s+(?:[\w-]+\s+){{0,3}}?"
+    rf"(?:{_NOUN}\s+(?:of|from|dated)\s+(?>{WHEN}\s*)*+)?$",
+    re.IGNORECASE,
+)
+# "sent DIAZ a WhatsApp message dated June 2", "by text message of June 2": never "forwarded a
+# message dated June 2", whose date is the older message's
+_A_NEW_ONE_RE = re.compile(
+    rf"\b(?:an?|by|via)\s+(?:[\w-]+\s+){{0,2}}?(?:messages?|texts?|sms|i?messages?)\s+"
+    rf"(?:(?:to|from)\s+[\w-]+\s*,?\s*)?,?\s*(?:of|dated)\s+(?>{WHEN}\s*)*+$",
+    re.IGNORECASE,
+)
+_SENT_NEW_RE = re.compile(
+    r"\b(?:sent|sending|wrote|writing|texted|messaged|received|receiving|got|said|told|asked|"
+    r"replied|responded)\s*$",
+    re.IGNORECASE,
+)
+_A_CALL_RE = re.compile(r"\b(?:calls?|conversations?|voicemails?)\b", re.IGNORECASE)
+_PLACES_A_CALL_RE = re.compile(
+    r"\b(?:placed|placing|made|makes|making|initiated|answered|received|had|missed|declined|"
+    r"rejected|ignored|completed|left)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _of_a_thing(sentence: str, last: int, start: int, end: int, ranged: bool) -> str | None:
+    """The thing sent, received or answered whose date stands at [start, end), after the act that
+    ends at `last`."""
+    between, rest = sentence[last:start], sentence[end:]
+    of = _THING_OF_RE.search(between)
+    if of is not None and ranged and re.search(r"\bfrom\s", of.group(0), re.IGNORECASE):
+        of = None  # "exchanged messages from June 2 to June 9"
+    its = _ITS_THING_RE.match(rest) if of is None and _is_its_lead(between) else None
+    if of is None and its is None:
+        return None
+    if _THE_ACTS_THING_RE.search(between) is not None:
+        return None
+    new = _A_NEW_ONE_RE.search(between)
+    if new is not None and _SENT_NEW_RE.search(sentence[:last]):
+        # never "sent DIAZ a photo of a text dated June 2"
+        before = between[: new.start()]
+        if re.search(rf"\b(?:{_THING}|with|of|about)\b", before, re.IGNORECASE) is None:
+            return None
+    thing = of.group(0) if of is not None else its.group(0)  # type: ignore[union-attr]
+    if _A_CALL_RE.search(thing) and _PLACES_A_CALL_RE.search(sentence[:last]):
+        return None
+    return " ".join(thing.split())
+
+
+def _is_its_lead(between: str) -> bool:
+    """Whether the words before the date make it a word for the noun after it: "the June 2 photo",
+    "sent DIAZ June 2 photos", never "on June 2"."""
+    return _ITS_LEAD_RE.search(between) is not None or _LED_TO_RE.search(between) is None
 
 
 # a word that starts something new between the act and the date
@@ -446,8 +536,14 @@ def another_acts_date(
         if (part := _DATED_BY_RE.search(sentence, last, start - begin)) is not None:
             return part.group(0).split()[0]
         between = sentence[last : start - begin]
-        if (topic := _TOPIC_RE.search(between)) is not None:
+        if (topic := _TOPIC_RE.search(between) or _ABOUT_A_NAME_RE.search(between)) is not None:
             return " ".join(topic.group(0).split())
+        # "called DIAZ for June 2"
+        if (meant := re.search(rf"\bfor\s+(?>{WHEN}\s*)*+$", between, re.IGNORECASE)) is not None:
+            return meant.group(0).strip()
+        thing = _of_a_thing(sentence, last, start - begin, end - begin, ranged)
+        if thing is not None:
+            return thing
         # "wrote (quote), and on June 2 was in Miami", "wrote (quote), then on June 2 went silent"
         if (joined := _JOINS_RE.search(_BOTH_ENDS_RE.sub(" ", between))) is not None:
             return joined.group(0)
@@ -556,6 +652,7 @@ def _before_the_date(
             and not _SAME_RECORD_RE.search(before)
         ):
             return _short(clause)
-        clause = clause[last.end() :]
+        # "sent DIAZ a message dated June 2": whose date it is, `_of_a_thing` reads
+        clause = re.sub(r"\bdated\s*$", "", clause[last.end() :])
         return _unread_word(clause, starts=False)
-    return _unread_word(clause, starts=opens)
+    return _unread_word(_USED_TO_RE.sub(" ", clause), starts=opens)
