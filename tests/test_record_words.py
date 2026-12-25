@@ -29,7 +29,7 @@ from core import pipeline
 from core.audit.checks.base import CaseData
 from core.audit.checks.identity import ContactCheck
 from core.audit.invariants import FORBIDDEN_WORDS, WORDS, InvariantViolation, check_report_text
-from core.bundle import export
+from core.bundle import export, verify
 from core.bundle.verify import FAIL, PASS, verify_bundle
 from core.contracts import (
     AssumptionParams,
@@ -41,7 +41,7 @@ from core.contracts import (
 )
 from core.report.fmt import e, q, said
 from core.report.html import write_report
-from core.report.record_names import NAME_FIELDS, Labels, RecordNames
+from core.report.record_names import NAME_FIELDS, QUOTE, Labels, RecordNames
 from core.restore.store import add_exhibit
 from core.review import actions, activity, flags
 from core.review.redecide import redecide
@@ -1033,3 +1033,18 @@ def test_a_left_out_name_and_a_left_out_quote_may_say_the_same(
     assert sorted(listed) == sorted(want)  # each once
     assert "[account name of a record this bundle leaves out 1] sent it" in scoped
     assert not FORBIDDEN_WORDS.search(_own(scoped))
+
+
+def test_a_left_out_names_kind_is_one_an_export_writes_and_is_never_markup(conn):
+    """A crafted bundle could name a kind of its own, and the report printed it as it stood
+    (CodeRabbit on PR 388)."""
+    markup = "<img src=x onerror=alert(1)>"
+    name = {"kind": "name", "before": "", "name": "Deleted Account", "after": ""}
+    for of in (*(kind for *_, kind in NAME_FIELDS), "examiner", "name", QUOTE):
+        assert verify._withheld_line({**name, "of": of})
+    for of in (markup, "person <b>", "", "Person", ["person"], None):
+        assert not verify._withheld_line({**name, "of": of})
+    # and where it is printed, whatever reached it
+    left_out = [{**name, "of": markup}]
+    page = Labels(RecordNames(conn, left_out=left_out)).page("<p>Sent by Deleted Account.</p>")
+    assert "&lt;img" in page and "<img" not in page

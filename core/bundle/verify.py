@@ -98,6 +98,7 @@ from core.identity import aliases, links
 from core.ingest import forwarded, rows_digest
 from core.llm import cloud
 from core.report import html as report_html
+from core.report.record_names import MISSING_KINDS
 from core.restore import match as restore_match
 from core.restore import store
 from core.review import audit_log
@@ -467,7 +468,11 @@ def _withheld_line(w: Any) -> bool:
         )
     if w.get("kind") == "name":  # what the report calls "[account name 1]" (record_names.py)
         given = [w.get(k) for k in ("of", "before", "name", "after")]
-        return all(isinstance(x, str) for x in given) and bool(FORBIDDEN_WORDS.search(w["name"]))
+        return (
+            all(isinstance(x, str) for x in given)
+            and w["of"] in MISSING_KINDS
+            and bool(FORBIDDEN_WORDS.search(w["name"]))
+        )
     if w.get("kind") == "audit_log":
         return (
             isinstance(w.get("seq"), int)

@@ -97,6 +97,8 @@ _RECORD = {
     "call_kinds": "call_id",
 }
 QUOTE = "quoted words"
+# Every kind `RecordNames.missing` writes, and so the only ones a bundle may list.
+MISSING_KINDS = frozenset({*(kind for *_, kind in NAME_FIELDS), "examiner", "name", QUOTE})
 ELSEWHERE = " of a record this bundle leaves out"
 _NAMED = 3  # how many records of one name the list gives
 # A record's id, and the place it was read from.
@@ -467,8 +469,8 @@ class RecordNames:
                 rows += [r for (r,) in self._conn.execute(sql, (value,))]
             rows = sorted(set(rows))
             more = f" and {len(rows) - _NAMED} more" if len(rows) > _NAMED else ""
-            out.append(", ".join([kind, *(q(r) for r in rows[:_NAMED])]) + more)
-        return out or [self.kind(name)]
+            out.append(", ".join([html.escape(kind), *(q(r) for r in rows[:_NAMED])]) + more)
+        return out or [html.escape(self.kind(name))]
 
 
 class Labels:
@@ -541,7 +543,9 @@ class Labels:
         for name in dict.fromkeys(names):
             label, records = self._labels[name]
             of = "; ".join(records.records(name))
-            rows.append(f"<li>{label}: \u201c{q(name)}\u201d{f' ({of})' if of else ''}</li>")
+            rows.append(
+                f"<li>{html.escape(label)}: \u201c{q(name)}\u201d{f' ({of})' if of else ''}</li>"
+            )
         return (
             "<div class='names-here'><p>Names that hold a word Mabillon never prints in a sentence "
             f"of its own:</p><ul>{''.join(rows)}</ul></div>"
