@@ -49,6 +49,13 @@
   differs". Before, any order the record did not break printed "Matches. The records the sentence
   names are in the order it states.", however far away. Why: the page review found it on case01
   (overseer check, baker/validation/overseer-checks/page-review-bugs-2026-12-25/).
+  The chips now say what code knows: "At the stated time" (was "Matches"), "Not at the stated
+  time" (was "Differs") and "Order or distance stated" (called "Not at the time" above), and the
+  counts use the same words. Under the summary, on the screen and in the report: "Mabillon
+  compares the date as written with the record. If the date belongs to another event in the
+  sentence, read the row yourself." Why: in "arrested on March 1, and at trial PETROV said ..."
+  the date is not the message's, and no list of words finds every such sentence (overseer's 372
+  made sentences on #394).
 - Where: PR #394
 - Verified: tests/test_timeline_order_words.py (more than 100 made sentences on case01's paragraph 12: then,
   later, afterwards, subsequently, earlier, after that call, before that, shortly after, two
@@ -70,8 +77,8 @@
   to text", "it is false that ...") reads as if nothing were denied. A passive absence ("No calls were received from ...") is read rightly that way. A distance is recognised only as a
   number or count word with a unit ("two weeks later") or in the wordings above. No verdict reads the timeline check. The
   citation tracer's part for the new chips and sentences (0.7.0, and 0.8.0 for "Negation not read") is in the same pull request.
-- Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (a
-  "Matches" on the timeline now always means the record is at the stated time)
+- Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (the
+  timeline says where a record is, never that the sentence matches it)
 - Status doc: pending: in "Report version", change the report version to 0.53.0
   and add "0.53.0 an order word never makes a timeline record outside the stated time
   Matches; such a row is Not at the time (dates-order)".

@@ -219,7 +219,7 @@ def test_screen_pages_and_report(db):
         return r.text
 
     page = get("/timeline")
-    assert "Differs" in page and "Order differs" in page and "its done" in page
+    assert "Not at the stated time" in page and "Order differs" in page and "its done" in page
     assert "agrees with the clock the report printed" in page
     gaps = get("/gaps")
     assert 'No <span class="q">WhatsApp</span> messages for' in gaps

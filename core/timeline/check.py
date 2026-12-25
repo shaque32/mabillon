@@ -927,16 +927,19 @@ def timeline(data: CaseRecords, stated: list[StatedTime], s: Settings) -> list[T
 
 
 FLAGGED: frozenset[RowStatus] = frozenset({"differs", "order", "weekday"})
+# The chips say where the record is, not whether the sentence is right: the date may belong to
+# another event ("arrested on March 1, and at trial PETROV said 'x'"), which no list of words
+# closes (overseer, 2026-12-25; DATES_AS_WRITTEN says so under the summary).
 STATUS_TEXT: dict[RowStatus, str] = {
-    "differs": "Differs",
+    "differs": "Not at the stated time",
     "order": "Order differs",
     "weekday": "Weekday differs",
-    "apart": "Not at the time",
+    "apart": "Order or distance stated",
     "unread": "Distance not read",
     "absent": "Absence not checked",
     "denial": "Negation not read",
     "times": "Time words not read",
-    "matches": "Matches",
+    "matches": "At the stated time",
     "not_tied": "No record tied",
     "not_compared": "Not compared",
 }

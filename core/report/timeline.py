@@ -264,6 +264,12 @@ def _v(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
+DATES_AS_WRITTEN = (
+    "Mabillon compares the date as written with the record. If the date belongs to another event in"
+    " the sentence, read the row yourself."
+)
+
+
 def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
     compared = [r for r in rows if r.status not in ("not_compared", "absent", "denial", "times")]
     n = {k: sum(1 for r in rows if r.status == k) for k in STATUS_TEXT}
@@ -273,9 +279,8 @@ def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
     ]
     if n["differs"]:
         parts.append(
-            f"{n['differs']} {_v(n['differs'], 'differs', 'differ')} from the records the "
-            "sentence names by more than "
-            f"{s.tolerance_min} min."
+            f"{n['differs']} {_v(n['differs'], 'is', 'are')} not at the stated time: the record the"
+            f" sentence names is more than {s.tolerance_min} min from it."
         )
     if n["order"]:
         parts.append(
@@ -314,7 +319,7 @@ def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
             "agree with."
         )
     parts.append(
-        f"{n['matches']} {_v(n['matches'], 'matches', 'match')}, and {n['not_tied']} "
+        f"{n['matches']} {_v(n['matches'], 'is', 'are')} at the stated time, and {n['not_tied']} "
         f"{_v(n['not_tied'], 'names', 'name')} no record Mabillon can tie to it."
     )
     return " ".join(parts)
@@ -461,6 +466,7 @@ def report_section(conn: sqlite3.Connection, s: Settings) -> str:
             f"<p>{e(timeline_summary(views.rows, s))} Tolerance {s.tolerance_min} min. Code "
             "reads the dates and ties a record to a statement only by the quoted words or call "
             "number in the same sentence. These findings do not change any verdict.</p>"
+            f"<p>{e(DATES_AS_WRITTEN)}</p>"
         )
         out.append(timeline_rows(views.rows, views.data))
     else:

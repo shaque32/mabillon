@@ -1,10 +1,10 @@
-"""An order word never makes a far record "Matches" (page review, 2026-12-25).
+"""An order word never puts a far record at the stated time (page review, 2026-12-25).
 
 "On March 1, 2026, PETROV then told REYES "got the money, come get it"" printed "Matches. The
 records the sentence names are in the order it states." for the message of March 18. Made
 sentences on synthetic case01's paragraph 12 (the message is at 5:40:09 p.m. EDT on March 18):
 an order matches only when the record is also at the stated time; otherwise the row says the
-order and the distance ("Not at the time"), or, for a date with an order word that takes no
+order and the distance ("Order or distance stated"), or, for a date with an order word that takes no
 object, it reads as at that date and differs. A date with "after" or "before" and its object
 beside it reads both ways (overseer, 2026-12-25): never an order, never flagged. All data is
 synthetic.
@@ -132,7 +132,7 @@ def test_a_date_with_an_order_word_and_its_object_reads_both_ways(
     """The date may be the message's own or another event's: no order, no flag, and no word
     about the document's order (overseer, 2026-12-25)."""
     r = _row(conn, sentence)
-    assert r.status == "apart" and STATUS_TEXT[r.status] == "Not at the time"
+    assert r.status == "apart" and STATUS_TEXT[r.status] == "Order or distance stated"
     assert [lk.relation for lk in r.links] == ["unclear"]
     assert not any(c.order_conflict for lk in r.links for c in lk.shown)
     assert r.summary == _unclear(word, distance)

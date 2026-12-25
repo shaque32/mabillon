@@ -306,9 +306,10 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   not say which: a record whose service is stored says so on its line.
 #   A record from another day than the one an approximate date writes ("on or about March 13") says
 #   so beside it.
-#   Dates and order words: an order word never makes a record outside the stated time "Matches";
-#   such a row is "Not at the time" and says the order and the distance, and a date with "then" or
-#   "later" alone reads as at that date.
+#   Dates and order words: the timeline's chips say where the record is ("At the stated time", "Not
+#   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
+#   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
+#   or words about time Mabillon does not read says so and how far it is.
 REPORT_VERSION = "0.53.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
