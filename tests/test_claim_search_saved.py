@@ -76,6 +76,8 @@ def test_a_contact_entry_does_not_say_what_somebody_is_to_somebody():
     contact = _saved(p, "Dana Brill", DANA)
     claim = "QUILL's phone holds the number of her landlord, Dana Brill."
     assert "'landlord'" in p.refused(claim, part(claim, "shown", contact))
+    claim = "QUILL's phone holds the number of QUILL's violinist, Dana Brill."  # in no list
+    assert "'violinist'" in p.refused(claim, part(claim, "shown", contact))
     claim = "QUILL's phone holds a contact saved as Dana Brill."
     assert p.refused(claim, part(claim, "shown", contact)) == ""
 
@@ -110,6 +112,18 @@ def test_a_call_is_checked_when_a_text_is_cited_beside_it():
         assert p.refused(wrong, part(wrong, "shown", *cited)), wrong
 
 
+def test_a_time_put_before_the_caller_opens_the_call_and_ends_no_sentence():
+    p = Phone()
+    m = p.message("03-04 09:48", "ring me")
+    c = p.call("03-04 10:00", 95)
+    claim = (
+        f'NOOR texted QUILL {DAY}, "ring me," and at 10:00 a.m. QUILL called NOOR for 95 seconds.'
+    )
+    assert p.refused(claim, part(claim, "shown", (m, "ring me"), c)) == ""
+    claim = claim.replace("95 seconds", "five minutes")
+    assert p.refused(claim, part(claim, "shown", (m, "ring me"), c))
+
+
 # ---------------------------------------------------------------- the minute the claim names
 
 
@@ -119,6 +133,8 @@ def test_the_call_at_the_claimed_minute_is_the_one_meant():
     b = p.call("03-04 10:02", 65)
     claim = f"QUILL called NOOR at 10:00 a.m. {DAY}, and that call ran 65 seconds."
     assert p.refused(claim, part(claim, "shown", a, b))
+    claim = f"QUILL called NOOR at 10:00 a.m. {DAY}, a call that lasted over one minute."
+    assert p.refused(claim, part(claim, "shown", b))
     claim = f"QUILL called NOOR at 10:02 a.m. {DAY}, and that call ran 65 seconds."
     assert p.refused(claim, part(claim, "shown", b)) == ""
 

@@ -135,9 +135,14 @@ _OF_MANY = re.compile(
 )
 
 
+_TIME_FIRST = re.compile(  # "and at 9:20 a.m. QUILL called": no sentence ends at that "a.m."
+    r"\b(?:and|but|then|when|while|that),? (?:at|by|around|about)"
+    r" (?:about |around |approximately )?\d{1,2}(?::\d\d)? [ap]\.?m[ .]*$",
+    re.I,
+)
 _MORE_THAN_ONE = re.compile(  # "missed, and a voicemail followed one minute later"
-    r"\b(?:two|three|four|five|several|both|each|calls|second|another|again|twice|followed|later"
-    r"|earlier|after|before|then)\b",
+    r"\b(?:(?:two|three|four|five)(?![ -](?:minute|second|hour))|several|both|each|calls|second"
+    r"|another|again|twice|followed|later|earlier|after|before|then)\b",
     re.I,
 )
 
@@ -446,7 +451,11 @@ class Events:
     def _ends(self) -> list[int]:
         """Where each sentence, or half of one, ends."""
         return sorted(
-            {m.end() for rx in (_SENTENCE_END, re.compile(";")) for m in rx.finditer(self._text)}
+            m
+            for m in {
+                m.end() for rx in (_SENTENCE_END, re.compile(";")) for m in rx.finditer(self._text)
+            }
+            if not _TIME_FIRST.search(self._text[max(0, m - 60) : m])
         )
 
     @cached_property

@@ -151,6 +151,14 @@ _A_ROLE = re.compile(rf"\b(?:his|her|their|its|the|an?|\w+['’]s?) (?:[\w-]+ )?
                      re.I)  # fmt: skip
 
 
+# "her dentist, Hollis Dental": whatever the word is, it says what one is to the other
+_BESIDE_A_NAME = re.compile(
+    r"\b(?:his|her|their|\w+['’]s?) (?:[\w-]+ ){0,2}?(?!(?:phone|device|tablet|contacts?|list|book"
+    r"|numbers?|file|extraction|records?|data|accounts?|entry|entries|name|handset|cellphone)\b)"
+    r"(?P<r>[a-z][a-z-]+), (?=[A-Z])"
+)
+
+
 def of_contacts(check: AnswerCheck, claim: str, p: Part) -> str:
     """Why a part that rests on contact entries alone is not shown: it says what somebody is to
     somebody, or names a person whom no entry it cites names and no expert tied to its number."""
@@ -166,7 +174,7 @@ def of_contacts(check: AnswerCheck, claim: str, p: Part) -> str:
     ]
     held = {w for row in rows for x in row for w in cw.words_of(x)}
     blank = re.sub(r"[\"“][^\"“”]*[\"”]", lambda m: " " * len(m[0]), p.words)
-    for m in _A_ROLE.finditer(blank):
+    for m in (*_A_ROLE.finditer(blank), *_BESIDE_A_NAME.finditer(blank)):
         if not set(cw.words_of(m["r"])) <= held:
             return (
                 f"a contact entry holds a saved name and a number, not what somebody is to"

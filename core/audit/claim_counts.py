@@ -361,7 +361,7 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
         elif not noun:
             near = flat[lo:hi]
             # "texted her, and called her twice": of the words after the last comma
-            own = re.split(r"[,;]", flat[lo : c.at])[-1]
+            own = flat[max(lo, *(claim.rfind(x, lo, c.at) + 1 for x in ",;")) : c.at]
             noun = _verb(flat[a:b]) or _verb(near) or _verb(own)
         loose = not c.days and LOOSE.search(flat[lo : c.at])
         loose = (
