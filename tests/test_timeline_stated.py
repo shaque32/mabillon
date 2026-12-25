@@ -163,3 +163,18 @@ def test_an_inch_mark_does_not_hold_sentences_together():
     text = 'The TV was 55" wide. Then SMITH left. He wrote "go." Then he left.'
     spans = [text[a:b].strip() for a, b in sentences(text)]
     assert spans == ['The TV was 55" wide.', "Then SMITH left.", 'He wrote "go."', "Then he left."]
+
+
+def test_a_short_month_or_a_rank_does_not_end_the_sentence():
+    # "On Feb. 20, 2026, ..." was cut after "Feb.", so the claims list and the timeline showed
+    # half sentences (attack on the claim checks, 2026-12-24)
+    from core.timeline.stated import sentences
+
+    text = "On Feb. 20, 2026, Det. Smith called. He left in Dec. The phone rang. Lt. Ruiz saw it."
+    spans = [text[a:b].strip() for a, b in sentences(text)]
+    assert spans == [
+        "On Feb. 20, 2026, Det. Smith called.",
+        "He left in Dec.",
+        "The phone rang.",
+        "Lt. Ruiz saw it.",
+    ]

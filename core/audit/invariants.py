@@ -428,12 +428,23 @@ def check_decision(
         )
 
 
+# What a person reads in a tag; every other attribute is for the browser.
+READ = re.compile(r"""(\b(?:title|aria-label|alt|placeholder)\s*=\s*)("[^"]*"|'[^']*')""")
+_TAG = re.compile(r"<[^>]*>")
+
+
+def _read_in(tag: re.Match[str]) -> str:
+    return f"<{' | '.join(m[2][1:-1] for m in READ.finditer(tag[0]))}>"
+
+
 def check_report_text(html: str) -> None:
     """Tool-authored report text never uses the forbidden words. Cited spans, the expert's own
     reasons and notes, and the word a withheld rationale used are exempt. A model's rationale is
     checked item by item before it is shown (core/review/withheld.py), so one that reaches the
-    page anyway, or a model's reason, is checked like Mabillon's."""
+    page anyway, or a model's reason, is checked like Mabillon's. No name is exempt: one that holds
+    a word never stands in a sentence of Mabillon's (core/report/record_names.py)."""
     own_text = WITHHELD_WORD.sub("", EXPERT_SPAN.sub("", QUOTED_SPAN.sub("", html)))
+    own_text = _TAG.sub(_read_in, own_text)
     m = FORBIDDEN_WORDS.search(own_text)
     if m:
         start = max(0, m.start() - 60)

@@ -1,0 +1,169 @@
+"""What an import says it left out or could not read: the fixed line for each thing the import's own
+record lists, so the report's list can be compared line for line.
+
+Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose. The
+lines were read one by one. A thing listed under a name that is not here has no line to compare, and
+fails the run.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+_WORDS = json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
+SKIPPED: dict[str, str] = _WORDS["skipped"]
+TIMES: dict[str, str] = _WORDS["times"]
+FLAGGED: dict[str, str] = _WORDS["flagged"]
+COUNTED: dict[str, str] = _WORDS["counted"]
+INFO_ONLY = frozenset(_WORDS["info_only"])  # on the screen's own list, not in the report
+
+TOOLS = {"ufdr": ("Cellebrite Reader", "package"), "axiom": ("AXIOM Examine", "report")}
+TOOLS["leapp"] = ("the LEAPP report", "output")
+REASONS = {
+    "category not imported": "Mabillon does not import this category",
+    "model type not recognised": (
+        "Mabillon does not know this record type, so its records were not read"
+    ),
+}
+NO_LINE = "(a line this tracer cannot read: {})"
+
+
+def many(n: int, word: str) -> str:
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
+def fill(text: str, count: int, **more: str) -> str:
+    """A line in the singular or the plural."""
+    one = count == 1
+    agree = {
+        "be": ("is", "are"),
+        "have": ("has", "have"),
+        "were": ("was", "were"),
+        "s0": ("s", ""),
+        "they": ("it", "they"),
+        "them": ("it", "them"),
+        "each": ("", "each "),
+        "do": ("does", "do"),
+        "a": ("a ", ""),
+        "an": ("an ", ""),
+        "s": ("", "s"),
+    }
+    return text.format(**{k: v[0 if one else 1] for k, v in agree.items()}, **more)
+
+
+def see(places: list[str]) -> str:
+    """The first places to open."""
+    if not places:
+        return ""
+    return f" (see {', '.join(places[:5])}{', ...' if len(places) > 5 else ''})"
+
+
+def lines(p: dict) -> list[str]:
+    """Every line on what one import left out or could not read, in the report's order."""
+    out: list[str] = []
+    tables = [t for t in p.get("tables") or [] if isinstance(t, dict)]
+    left = [x for x in p.get("not_imported") or [] if isinstance(x, dict)]
+    leapp = p.get("importer") == "leapp"
+    tool, container = TOOLS.get(str(p.get("importer")), TOOLS["ufdr"])
+    if leapp:
+        device = (p.get("leapp") or {}).get("device") or {}
+        zones = device.get("zones_seen") or []
+        if not (device.get("timezone") and (len(zones) == 1 or device.get("same_clock"))):
+            out.append(NO_LINE.format("the phone's time zone"))
+        for x in (x for x in left if x.get("read_failed") and x.get("may_hold_records", True)):
+            out.append(
+                f"{x['name']} could not be read: {x.get('reason')}. None of its records were"
+                " imported, so a claim resting on its app is not tested from this source, and an"
+                " absence there is not shown."
+            )
+        left = [x for x in left if not x.get("read_failed")]
+        if left:
+            held = sorted(
+                {
+                    str(x["name"])
+                    for x in left
+                    if x.get("may_hold_records", (x.get("records") or 0) > 0)
+                }
+            )
+            out.append(
+                fill(
+                    "{n} in the LEAPP output {were} not imported: Mabillon reads only its"
+                    " messages, calls and contacts tables, so a claim resting on any other app or"
+                    " artifact is not tested from this source, and a record missing from {them} is"
+                    " not shown to be absent from the phone.",
+                    len(left),
+                    n=many(len(left), "other artifact"),
+                )
+                + (f" Those holding records ({len(held)}): {', '.join(held)}." if held else "")
+            )
+        left = []
+    for x in left:
+        reason = str(x.get("reason") or "")
+        if reason == "category not imported" or reason.startswith("section '"):
+            continue  # left out by design: the screen lists it, the report does not
+        n = x.get("records")
+        how = f" ({many(n, 'record')})" if isinstance(n, int) else ""
+        if not how or x.get("section") or x.get("columns"):
+            out.append(NO_LINE.format(x.get("name")))
+            continue
+        out.append(f"{x['name']} was not imported{how}: {REASONS.get(reason, reason)}.")
+    for t in tables:
+        out += _table(t, p.get("layout") == "xml", tool, container)
+    counts = p.get("counts") or {}
+    out += [f"{text}: {counts[k]:,}." for k, text in COUNTED.items() if counts.get(k)]
+    if (p.get("ufdr") or {}).get("partial_extractions"):
+        out.insert(0, NO_LINE.format("partial extractions"))
+    return out
+
+
+def _table(t: dict, xml: bool, tool: str, container: str) -> list[str]:
+    out = []
+    where = f"In {t['name']}, "
+    for k in t.get("missing_key_fields") or []:
+        out.append(where + NO_LINE.format(k))
+    for k, n in sorted((t.get("rows_skipped") or {}).items()):
+        if k in ("empty", "repeated_header"):
+            continue
+        what = many(n, "record" if xml else "row")
+        why = SKIPPED.get(k)
+        out.append(
+            where
+            + (
+                fill(f"{what} {{were}} not imported: {{they}} {why}.", n)
+                if why
+                else NO_LINE.format(k)
+            )
+            + see((t.get("skipped_locators") or {}).get(k) or [])
+        )
+    for k, n in sorted((t.get("time_problems") or {}).items()):
+        said = f"{many(n, 'time value')} {TIMES[k]}." if k in TIMES else NO_LINE.format(k)
+        out.append(where + fill(said, n) + see((t.get("time_problem_locators") or {}).get(k) or []))
+    out += [where + NO_LINE.format("a second column") for _ in t.get("duplicate_columns") or []]
+    if t.get("merged_columns_not_filled"):
+        out.append(where + NO_LINE.format("merged cells"))
+    for k, places in sorted((t.get("flagged_locators") or {}).items()):
+        if k in INFO_ONLY or k == "no_body_or_attachment":
+            continue
+        n = int((t.get("flag_counts") or {}).get(k, len(places)))
+        text = FLAGGED.get(k, NO_LINE.format(k))
+        said = fill(text, n, n=many(n, "record"), tool=tool, container=container)
+        out.append(where + said + see(places))
+    return out
+
+
+def headline(p: dict) -> str:
+    """How much of the file the import read, and how many lines follow to review."""
+    tables = [t for t in p.get("tables") or [] if isinstance(t, dict)]
+    got, read = (sum(int(t.get(k) or 0) for t in tables) for k in ("rows_imported", "rows_read"))
+    row, table = ("record", "record type") if p.get("layout") == "xml" else ("row", "table")
+    left = len(p.get("not_imported") or [])
+    unread = p.get("format_support") == "unverified"
+    items = len(lines(p)) + unread
+    how = f"all {many(read, row)}" if got == read != 1 else f"{many(got, row)} of {many(read, row)}"
+    return (
+        f"{'Unverified format. ' if unread else ''}Imported {how} read from"
+        f" {many(len(tables), table)}"
+        + (f"; {many(left, 'part')} of the report not imported" if left else "")
+        + (f". {many(items, 'item')} to review." if items else ". Nothing needs review.")
+    )

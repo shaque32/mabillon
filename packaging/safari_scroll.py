@@ -9,7 +9,8 @@ safaridriver (WebDriver over HTTP, standard library only). The demo case is synt
     python packaging/safari_scroll.py --demo http://127.0.0.1:8766 --driver http://127.0.0.1:4444
 
 Prints one JSON line per step and a summary. Exit 1 if a step lands in the wrong place:
-at the top when it should not, or down the page when it should be at the top.
+at the top when it should not, or down the page when it should be at the top. Exit 1 too if
+Enter in a reason box sends the form.
 """
 
 from __future__ import annotations
@@ -113,6 +114,7 @@ class Driver:
 
 
 TYPED = "Safari check: agreed"  # what step 5 types into each reason box
+ENTER = "\ue007"  # WebDriver's code for the Enter key
 
 STATE = """
 const h = decodeURIComponent(location.hash.slice(1));
@@ -206,7 +208,7 @@ def main() -> int:
         # 4. Confirm a verdict from far down the page (POST, 303 to #verdict).
         d.get(demo + "/claim?id=C09")
         d.js("document.querySelectorAll('#verdict details').forEach(x => x.open = true); return 1")
-        btn = d.find("form[action='/verdict'] button")
+        btn = d.find("form[action='/verdict'] button:not([formmethod])")
         if btn:
             refused = d.try_click(btn)
             if refused:
@@ -258,6 +260,17 @@ def main() -> int:
                 lambda s, y=before["y"], v=value, r=refused: (
                     r is None and v == TYPED and s["y"] > 0 and abs(s["y"] - y) < 40
                 ),
+                value=value,
+                **({"error": refused} if refused else {}),
+            )
+            # Enter in a reason box records nothing (ui/pages.py NO_ENTER): had it sent the form,
+            # the page would come back with an empty box, or without one.
+            refused = d.keys(ENTER)
+            time.sleep(1.2)
+            value = d.js(f"const b = document.querySelector({sel}); return b && b.value")
+            note(
+                f"{claim}: Enter in the reason box sends nothing",
+                refused is None and value == TYPED,
                 value=value,
                 **({"error": refused} if refused else {}),
             )
