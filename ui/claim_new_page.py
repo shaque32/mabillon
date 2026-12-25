@@ -234,19 +234,25 @@ _MERIDIEM = re.compile(r"\s*[ap]\.?\s?m\.?(?![a-z])", re.IGNORECASE)
 
 
 def offers(text: str) -> list[tuple[int, int]]:
-    """Where a paragraph itself names a message or a call, as the guard reads it and in the
-    guard's order: quoted words, a clock time, a phone number, an account, a file name. A claim
-    that holds any one of them is not asked about."""
+    """Where a paragraph itself names a message or a call, as the guard reads it: quoted words, a
+    clock time, a phone number, a file name, an account. A claim that holds any one of them is not
+    asked about."""
     clocks = []
     for m in guard._CLOCK.finditer(text):
         later = _MERIDIEM.match(text, m.end())  # the guard stops at "10:05"; a reader needs p.m.
         clocks.append((m.start(), later.end() if later else m.end()))
+    phones = []
+    for m in guard._PHONE_RUN.finditer(text):
+        if guard._phone(m[0]):  # it starts at a digit, inside the bracket of "(212) 555-0182"
+            bracket = text[: m.start()].endswith("(")
+            phones.append((m.start() - 1 if bracket else m.start(), m.end()))
     found = [
         *(m.span() for m in guard._QUOTE.finditer(text) if guard._quote(m[0])),
         *clocks,
-        *(m.span() for m in guard._PHONE_RUN.finditer(text) if guard._phone(m[0])),
-        *(m.span() for m in guard._ACCOUNT.finditer(text) if guard._account(m[0])),
+        *phones,
+        # before the accounts: "scan_2" of scan_2.PDF would pass for one
         *(m.span() for m in guard._FILE.finditer(text)),
+        *(m.span() for m in guard._ACCOUNT.finditer(text) if guard._account(m[0])),
     ]
     out: list[tuple[int, int]] = []
     for a, b in found:  # an account inside quoted words is marked with them

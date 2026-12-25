@@ -272,7 +272,7 @@ def test_a_long_list_is_counted_over_several_views(app, monkeypatch) -> None:
     for i in range(3):
         _add(app, FOUR + "\nok" * i, f"Exhibit {i}")
     X._COUNTED.clear()
-    monkeypatch.setattr(X, "COUNT_FOR", 0.0)
+    monkeypatch.setattr(X, "COUNT_FOR", -1.0)  # over after the first, also on a clock of 16 ms
     for left in (2, 1):
         page = _get(app)
         assert _state(page) == f"3 exhibits, {left} still to count Count the rest"

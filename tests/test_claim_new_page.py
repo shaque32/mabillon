@@ -665,6 +665,13 @@ def test_what_the_page_marks_is_what_the_check_accepts(app):
         assert all(b <= c for (_, b), (c, _) in zip(spans, spans[1:], strict=False))
 
 
+def test_a_marked_detail_is_marked_whole():
+    text = 'At 9 p.m. ROE sent scan_2.PDF from (212) 555-0182 to @doe and "ok then".'
+    marked = sorted(claim_new_page.offers(text))
+    whole = ["9 p.m.", "scan_2.PDF", "(212) 555-0182", "@doe", '"ok then"']
+    assert [text[a:b] for a, b in marked] == whole
+
+
 def test_the_same_words_twice_are_refused_with_the_way_to_the_claim_that_says_them(app):
     para, before = _para(app, "8"), _held(app)
     c10 = 'At 2:31 a.m. on March 5, 2026, PETROV texted REYES "its done".'
