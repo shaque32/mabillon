@@ -20,7 +20,7 @@ from core.report.html import record_line
 from core.restore.view import Line, context_view, related_threads
 from core.review.status import ClaimState, claim_state
 from eval import demo
-from ui import records
+from ui import records, talk
 from ui.app import App, Request
 
 PORT = 8766
@@ -804,12 +804,13 @@ def test_the_items_own_page_shows_a_forwarded_copys_caution_as_the_claim_page_do
     assert "class='part'" not in record and caution in note and "class='part'" in form
 
 
-def test_the_match_page_leaves_the_times_to_the_note_above_the_rows(app, conn) -> None:
+def test_the_match_page_says_once_how_to_read_the_times(app, conn) -> None:
     (match,) = conn.execute("SELECT id FROM exhibit_matches LIMIT 1").fetchone()
     page = html.unescape(_get(app, "/exhibit/match", id=match))
-    assert "Messages are observed.</p>" in page
-    # how to read the times is said once, by the note that knows whether they are local or UTC
-    assert page.count("derived from UTC and the phone's time zone") == 1
+    # by the note that knows whether they are local or UTC, above the table of stored values
+    assert page.count("Read straight from the file (observed).") == 1
+    assert page.count("The phone's time is worked out from UTC and its time zone") == 1
+    assert page.index("Read straight from the file") < page.index("<th>As printed</th>")
 
 
 def test_a_cited_id_that_is_not_a_record_is_not_described_with_the_others(
@@ -834,12 +835,15 @@ def test_a_cited_id_that_is_not_a_record_is_not_described_with_the_others(
     assert "no date" not in table
 
 
-def test_one_message_in_a_conversation_table_is_said_in_the_singular(conn) -> None:
-    from ui import restore_pages
-
-    view = context_view(conn, M948)
-    _, table = restore_pages._table(conn, view.lines[:1], view.thread.app, records.Sources(conn))
-    assert "<summary>Exported values for this message (UTC" in table
+def test_one_message_in_a_fold_of_a_conversation_is_said_in_the_singular(conn) -> None:
+    convo = talk.Files(conn).talk(M948)
+    last = len(convo.ids) - 1
+    view = talk.View(convo, ((1, 1), (3, last - 1)), 0, last)  # one message in each fold
+    assert re.findall(r"<summary>(.*?)</summary>", talk.card([view], talk.PLAIN)) == [
+        "1 earlier message, February 20",
+        "1 message in between, 7:07 PM to 7:07 PM",
+        "1 later message, March 28",
+    ]
 
 
 def test_a_cited_account_or_thread_is_not_called_a_missing_record(app, conn, monkeypatch) -> None:
@@ -909,15 +913,10 @@ def test_a_list_of_accounts_and_threads_alone_is_not_called_records(app, conn, m
 
 
 def test_a_date_too_far_to_move_into_the_phones_zone_reads_as_time_unknown(conn) -> None:
-    from ui import restore_pages
-
     # year 1 parses, but New York is west of UTC: the local time would fall before year 1
     far = "0001-01-01T00:00:00Z"
     sources = records.Sources(conn)
     assert records.local_day(sources, far, "dev:item1") == ""
-    # the conversation's header reads the thread's first and last message
-    thread = replace(context_view(conn, M948).thread, first_utc=far)
-    assert restore_pages._span(conn, thread, sources) == ""
     call = conn.execute("SELECT id FROM calls LIMIT 1").fetchone()[0]
     conn.execute("UPDATE messages SET ts_utc = ? WHERE id = ?", (far, M948))
     conn.execute("UPDATE calls SET ts_utc = ? WHERE id = ?", (far, call))
@@ -925,6 +924,10 @@ def test_a_date_too_far_to_move_into_the_phones_zone_reads_as_time_unknown(conn)
         message, called = records.record_rows(conn, [M948, call], sources=sources)
         assert message.local.startswith("time unknown (source shows") and message.who
         assert called.local.startswith("time unknown")
+        # a conversation draws it with no time, and says what the file prints
+        (m,) = talk.Files(conn).messages([M948])
+        assert m.at is None and "is not a time Mabillon can read" in talk.untimed(m)
+        assert "<td class='t'>No time</td>" in talk.days([m])
     finally:
         conn.rollback()
 

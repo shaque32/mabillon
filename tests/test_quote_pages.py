@@ -385,6 +385,15 @@ def test_a_group_is_not_called_two_people(db, conn) -> None:  # noqa: F811
     page = draw(db, "/selection/context", id=M(948))
     assert "Telegram with Garage crew, on Apple iPhone 13, New York time" in words(page)
     assert "the same two" not in shown(page)
+    ex = add_exhibit(
+        conn, "Exhibit", "friday hard. saturday", ExcerptSplit.LINE, EXPERT, clock=lambda: NOW
+    )
+    (match,) = conn.execute(
+        "SELECT id FROM exhibit_matches WHERE excerpt_id = ?", (f"exc:{ex.id}#1",)
+    ).fetchone()
+    assert "5551234 sent a group the same words" in finding(draw(db, "/exhibit/match", id=match))
+    # who answered whom is not known in a group
+    assert "The reply" not in finding(draw(db, "/exhibit", id=ex.id))
 
 
 # ---------------------------------------------------------------- how a quote's finding is said
@@ -795,13 +804,18 @@ def test_no_name_or_text_of_a_source_is_read_as_mabillons_words(db, conn) -> Non
             (M(950), f"{odd}.jpg"),
         )
     _reword(conn, "9", '"move it\ntonight"', f'"i deleted it {BAD}"')
-    add_exhibit(
+    ex = add_exhibit(
         conn, odd, f"need 2 more by friday\n{odd}", ExcerptSplit.LINE, EXPERT, clock=lambda: NOW
     )
+    (match,) = conn.execute(
+        "SELECT id FROM exhibit_matches WHERE excerpt_id = ?", (f"exc:{ex.id}#1",)
+    ).fetchone()
     pages = [
         draw(db, "/selection"),
         paragraph(db, conn, "6", 948),
         *(draw(db, "/selection/context", id=M(n)) for n in (949, 950, 952, 965)),
+        draw(db, "/exhibit", id=ex.id),
+        draw(db, "/exhibit/match", id=match),
     ]
     for page in pages:  # draw() saw a 200: the word check refused none
         assert "<img" not in page.split("</style>", 1)[1] and html.escape(BAD) in page

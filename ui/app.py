@@ -77,7 +77,13 @@ from core.report.fmt import value
 from core.report.html import Header as ReportHeader
 from core.report.html import render_report
 from core.report.record_names import Labels, RecordNames
-from core.restore.store import ExhibitError, add_exhibit, match_exhibits, remove_exhibit
+from core.restore.store import (
+    ExhibitError,
+    add_exhibit,
+    load_exhibit,
+    match_exhibits,
+    remove_exhibit,
+)
 from core.review import actions, activity, audit_log, flags, withheld
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
@@ -350,6 +356,7 @@ class App:
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
         self._open_conn: sqlite3.Connection | None = None  # the case, while a request reads it
         self._added: str | None = None
+        self._correction: dict[str, str] | None = None  # a refused correction of an exhibit
         # the claims whose verdict the last re-run changed, for the next page only, so their
         # rows are marked once (ui/theme.py, .changed): (case database, claim ids)
         self._changed: tuple[str, frozenset[str]] | None = None
@@ -977,7 +984,8 @@ class App:
                 page.flash = None  # the page says it, beside the field it is about
             return self._html(exhibits_page.exhibits_page(conn, page, back))
         if p == "/exhibit":
-            body = restore_pages.exhibit_page(conn, page, req.query.get("id", ""))
+            ex_id = req.query.get("id", "")
+            body = restore_pages.exhibit_page(conn, page, ex_id, self._typed_for(ex_id))
             return self._html(body) if body else self._not_found(page, "no such exhibit")
         if p == "/exhibit/match":
             body = restore_pages.match_page(conn, page, req.query.get("id", ""))
@@ -1163,6 +1171,7 @@ class App:
             "/exhibit/add": lambda: self._add_exhibit(conn, f),  # type: ignore[arg-type]
             "/exhibit/remove": lambda: self._remove_exhibit(conn, f),  # type: ignore[arg-type]
             "/exhibit/rematch": lambda: self._rematch(conn, f),  # type: ignore[arg-type]
+            "/exhibit/correct": lambda: self._correct_exhibit(conn, f),  # type: ignore[arg-type]
             "/timeline/settings": lambda: self._timeline_settings(conn, f),  # type: ignore[arg-type]
             "/flag/add": lambda: self._add_flag(conn, f),  # type: ignore[arg-type]
             "/flag/withdraw": lambda: self._withdraw_flag(conn, f),  # type: ignore[arg-type]
@@ -1174,6 +1183,9 @@ class App:
             back, typed = self._way_back(page, req), error_pages.typed_in(req.path, f)
             return self._html(error_pages.no_such_step(page, back, typed), 404)
         try:
+            if req.path == "/exhibit/correct" and self.case is not None:
+                self._correction = {k: f.get(k, "") for k in ("id", "label", "text")}
+                self._correction["case"] = str(self.case.db)
             if req.path == "/claim/add" and self.case is not None:
                 back = self._keep_claim(conn, f, back)  # type: ignore[arg-type]
             if req.path == "/exhibit/add" and self.case is not None:
@@ -1202,7 +1214,7 @@ class App:
                 back = "/setup#recovery"
             if req.path == "/case/lock":
                 back = "/cases"
-            if req.path == "/exhibit/add" and self._added:
+            if req.path in ("/exhibit/add", "/exhibit/correct") and self._added:
                 back = pages.link("/exhibit", id=self._added)
             back = setup_forms.onward(f) or back
             if not msg:  # the page it leads to says it
@@ -2539,6 +2551,34 @@ class App:
     def _remove_exhibit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         remove_exhibit(conn, f.get("id", ""), self.actor)
         return "Exhibit removed."
+
+    def _correct_exhibit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Save an exhibit as corrected and take the old one out. A stored exhibit is never
+        edited, so the audit log shows both."""
+        self._added = None
+        old = load_exhibit(conn, f.get("id", ""))
+        if old is None:
+            raise ExhibitError("no such exhibit")
+        label = " ".join(f.get("label", "").split())
+        text = f.get("text", "").replace("\r\n", "\n")
+        if (label, text.strip()) == (old.label, old.text.strip()):
+            raise ExhibitError("nothing was changed")
+        new = add_exhibit(conn, label, text, old.split, self.actor, old.paragraph_id)
+        remove_exhibit(conn, old.id, self.actor)
+        self._correction, self._added = None, new.id
+        return "Corrected, and searched again."
+
+    def _typed_for(self, ex_id: str) -> dict[str, str] | None:
+        """A correction of this exhibit that was refused, shown once more as typed, as a refused
+        claim is: in the case it was typed in and in no other, and kept while no name is given."""
+        typed = self._correction
+        if typed is not None and self.case is not None and typed["case"] != str(self.case.db):
+            typed = self._correction = None
+        if typed is None or typed["id"] != ex_id:
+            return None
+        if self.expert:
+            self._correction = None
+        return typed
 
     def _rematch(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         n = match_exhibits(conn, [f["id"]] if f.get("id") else None)

@@ -123,12 +123,12 @@ def test_forms_on_cards_post_what_they_posted(app, monkeypatch):  # noqa: F811
         assert field in form.split("</form>", 1)[0]
 
 
-def test_a_page_one_level_down_links_back_behind_an_arrow(app):  # noqa: F811
+def test_a_page_one_level_down_links_back_above_its_title(app):  # noqa: F811
     from urllib.parse import unquote
 
     ex_id = unquote(re.search(r"/exhibit\?id=([^'\"]+)", get(app, "/exhibits"))[1])
     page = get(app, "/exhibit", id=ex_id)
-    assert f"<p class='back'><a href='/exhibits'>{icon('back')}All exhibits</a></p>" in page
+    assert "<p class='pl-back'><a href='/exhibits'>Exhibits</a></p><h1>" in page
 
 
 def test_the_case_list_draws_an_open_padlock_while_any_of_a_case_is_readable():
