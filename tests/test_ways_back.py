@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import html
 import re
+from pathlib import Path
 from urllib.parse import quote, unquote
 
 from core.report.selection import anchor
 from core.selection.audit import Mark, Unit
 from tests.test_ease_selection import _links, _rows
 from tests.test_read_more import HOST, app, get  # noqa: F401
-from ui import around, context_pages
+from ui import around, context_pages, css
 from ui.app import Request
 
 
@@ -129,3 +130,12 @@ def test_a_conversation_stacks_each_row_at_phone_width_so_the_message_shows(app)
         get(app, "/selection/context", **_links(six)[0]),
     ):
         assert "<table class='pl-talk'>" in page and "class='recs'" not in page
+
+
+def test_no_rule_of_the_old_pages_reaches_the_four_plain_ones():
+    """They kept their class names, and their old rules sat in ui/css/exhibits.py: one left there
+    would still widen or move the new pages."""
+    rule = re.compile(r"\.pg-(?:exhibit|match|selection|context)\b")
+    for module in Path(css.__file__).parent.glob("*.py"):
+        if module.name not in ("exhibit.py", "selection.py"):
+            assert not rule.search(module.read_text(encoding="utf-8")), module.name
