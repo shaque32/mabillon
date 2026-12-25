@@ -99,7 +99,7 @@ from core.review.status import (
 )
 from core.selection.audit import selection_audit
 from core.selection.paired import paired_check
-from core.zones import given_zones
+from core.zones import ZONE_CHANGED, given_zones, recorded_spans, set_aside_zones
 from ui import log_words
 from ui import records as screen_records
 from ui.css import PAGE_CSS
@@ -732,6 +732,8 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
     stips = {s.subject_id: s for s in pipeline.load_stipulations(conn)}
     named = device_names.logged_names(conn)
     given = given_zones(conn)
+    changed_zone = recorded_spans(conn)
+    set_aside = set_aside_zones(conn)
     no_zone = {
         did for (did,) in conn.execute("SELECT id FROM devices WHERE coalesce(timezone, '') = ''")
     }
@@ -787,7 +789,17 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
             back,
             f"dev-{dev_id}",
         )
-        if dev_id in no_zone:
+        if dev_id in changed_zone:
+            # The import found the phone changed zone: no one zone may be given (core.zones).
+            why = ZONE_CHANGED[0].upper() + ZONE_CHANGED[1:]
+            names += f"<p class='muted'>No time zone can be given. {e(why)}.</p>"
+            if dev_id in set_aside:
+                zone, by, at = set_aside[dev_id]
+                names += (
+                    f"<p class='muted'>The zone {e(zone)} that {e(by)} gave on {e(at)} is set "
+                    "aside and not read.</p>"
+                )
+        elif dev_id in no_zone:
             # The extraction records no zone: the expert may give one, or no time range on
             # the phone can be read.
             names += page.form(

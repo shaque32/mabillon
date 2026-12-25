@@ -131,7 +131,7 @@ from core.review.status import (
 from core.review.status import verdict_label as _verdict_label
 from core.review.withheld import Withheld, forbidden_word
 from core.review.withheld import summary as withheld_summary
-from core.zones import given_zones
+from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 
 # 0.4.0 (#76): a "Quote check" row in Versions and the run line, and a call's UTC and printed
 # time beside its line (the review screen shows the same line, through record_line).
@@ -277,6 +277,10 @@ from core.zones import given_zones
 #   "[account name 1]", and the name is listed under the claim (core/report/record_names.py).
 #   #379: a Timeline sentence no longer ends at a short month before its day ("Feb. 20") or at a
 #   rank ("Det. Smith").
+#   #336: a zone the expert gave a phone that its import found to have changed zone is listed in
+#   Limitations as set aside and not read, with who gave it and when (core.zones.set_aside_zones);
+#   the timeline says such a phone recorded more than one time zone or a change of zone, not that
+#   it states none.
 REPORT_VERSION = "0.48.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
@@ -857,6 +861,12 @@ def _limitations(
             f"The extraction of {q(device_labels.get(did, did))} ({e(did)}) records no time zone; "
             f"{e(by)} said on {e(at)} that it kept time in {e(zone)}. Mabillon did not verify "
             "it. Every time range on this phone was read in that zone.</li>"
+        )
+    for did, (zone, by, at) in sorted(set_aside_zones(conn).items()):
+        items.append(
+            "<li><strong>A time zone the expert gave a phone was set aside.</strong> "
+            f"{e(by)} said on {e(at)} that {q(device_labels.get(did, did))} ({e(did)}) kept time "
+            f"in {e(zone)}; Mabillon did not read it, because {e(ZONE_CHANGED)}.</li>"
         )
     for ident, by, at, names in account_names.named_by(conn):
         said = ", ".join(q(n) for n in names)

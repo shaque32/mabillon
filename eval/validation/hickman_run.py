@@ -483,12 +483,30 @@ def build(  # noqa: ANN001
                     f"--phone-zone: {ph.source_id} recorded {len(seen)} zones"
                     f" ({', '.join(seen)}), so no one zone can be given for it"
                 )
+            elif not recorded and (changed := zone_changes(conn, ph.source_id)):
+                # The phone logged zone changes (LEAPP 0.4.4 leapp.device.zone_changes_logged),
+                # or its zone change log (Samsung Digital Wellbeing, leapp.device.zone_change_log)
+                # names two or more zones: it may have spent time in another zone, so one given
+                # zone could misread part of its times, as with two names.
+                raise SystemExit(
+                    f"--phone-zone: {ph.source_id} {changed}, so no one zone can be given for it"
+                )
             elif ph.zone:
-                if seen and resolve_zone(seen[0]) != resolve_zone(ph.zone):
-                    # One zone in the phone's tables, left unrecorded only because some zone values
-                    # could not be read: the given zone must still say the same (Claude review).
+                report_only = zone_only_from_report(conn, ph.source_id)
+                if seen and not report_only and resolve_zone(seen[0]) != resolve_zone(ph.zone):
+                    # One zone in the phone's tables, left unrecorded because a zone value or table
+                    # could not be read or a stated offset clashed (never because the phone logged
+                    # a change, above): the given zone must still say the same (Claude review).
                     raise SystemExit(
                         f"--phone-zone: {ph.source_id}'s own tables name the zone {seen[0]},"
+                        f" not {ph.zone}"
+                    )
+                logged = change_log_zone(conn, ph.source_id)
+                if not seen and logged and resolve_zone(logged) != resolve_zone(ph.zone):
+                    # A zone change log naming one zone, not used only because a zone table
+                    # could not be read: the given zone must say the same (Claude review on #336).
+                    raise SystemExit(
+                        f"--phone-zone: {ph.source_id}'s zone change log names the zone {logged},"
                         f" not {ph.zone}"
                     )
                 # The examiner's statement of the zone, for a package that records none.
@@ -498,6 +516,14 @@ def build(  # noqa: ANN001
                     raise SystemExit(f"--phone-zone: {e}") from None
                 rec["zone_set_by_examiner"] = True
                 log(f"{ph.source_id}: the phone's zone, as the examiner gives it: {ph.zone}")
+            elif seen and not recorded and zone_only_from_report(conn, ph.source_id):
+                # The only zone found is a bug report's, which may be the lab's zone: never the
+                # zone to give unchecked (Claude review on #336)
+                raise SystemExit(
+                    f"--phone-zone: {ph.source_id}'s zone was found only in a bug report"
+                    f" ({seen[0]}), which may be where the report was taken; give the phone's"
+                    " zone with --phone-zone or in the header"
+                )
             elif seen and not recorded:
                 # One zone in the phone's tables, unrecorded only because some zone values could
                 # not be read, and none given: every stated window on it would be refused, as
@@ -625,6 +651,49 @@ def zones_seen(conn, source_id: str) -> list[str]:  # noqa: ANN001
     cov = coverage.load(conn, source_id)
     device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
     return sorted({z["zone"] for z in device.get("zones_seen", [])})
+
+
+def zone_changes(conn, source_id: str) -> str | None:  # noqa: ANN001
+    """What a LEAPP import found that says the phone changed zone, beside the zone names its
+    tables recorded: zone changes logged, dated or not (leapp.device.zone_changes_logged,
+    LEAPP 0.4.4), or a zone change log naming two or more zones (leapp.device.zone_change_log);
+    None for another importer or neither."""
+    from core.ingest import coverage
+
+    cov = coverage.load(conn, source_id)
+    device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
+    logged = int((device.get("zone_changes_logged") or {}).get("count") or 0)  # undated included
+    if logged:
+        return f"logged {logged} zone change(s)"
+    log = device.get("zone_change_log") or {}
+    named = log.get("zones") or []
+    if len(named) > 1 and not log.get("one_clock"):
+        return f"has a zone change log naming {len(named)} zones ({', '.join(named)})"
+    if "zone_spans" in device:
+        # the importer found the phone did not keep one zone (spans recorded, even empty)
+        return "is known not to have kept one zone (leapp.device.zone_spans)"
+    return None
+
+
+def zone_only_from_report(conn, source_id: str) -> bool:  # noqa: ANN001
+    """True when a LEAPP import found the phone's zone only in bug reports
+    (leapp.device.zone_only_from_report, LEAPP 0.4.4)."""
+    from core.ingest import coverage
+
+    cov = coverage.load(conn, source_id)
+    device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
+    return bool(device.get("zone_only_from_report"))
+
+
+def change_log_zone(conn, source_id: str) -> str | None:  # noqa: ANN001
+    """The one zone a LEAPP import's zone change log named when it set no zone
+    (leapp.device.zone_change_log), else None."""
+    from core.ingest import coverage
+
+    cov = coverage.load(conn, source_id)
+    device = (cov.payload.get("leapp") or {}).get("device") or {} if cov else {}
+    named = (device.get("zone_change_log") or {}).get("zones") or []
+    return named[0] if len(named) == 1 else None
 
 
 def _one_line(value: object) -> str:
