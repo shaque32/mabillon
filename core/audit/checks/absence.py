@@ -61,7 +61,9 @@ class AbsenceCheck(TemplateCheck):
     # 1.3.1: wording only: the lines about held rows name only numbers on those rows, and a
     # row between the two that may be on another service, or does not say its kind, is never
     # said to lack a party or a time (fidelity check, 2026-12-22).
-    version = "1.3.1"
+    # 1.3.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed
+    # 1706799845 (UTC epoch seconds))" (`local_str`, #392).
+    version = "1.3.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

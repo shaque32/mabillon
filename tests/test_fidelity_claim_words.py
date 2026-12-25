@@ -6,6 +6,7 @@ the pages of three public phones (docs/changelog/)."""
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import shutil
 import sqlite3
@@ -13,6 +14,7 @@ from collections import Counter
 
 import pytest
 
+from eval.fidelity import read_claim_words as rw
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.read_words import PageReader
 from tests.test_fidelity_reader import ZONES, _faults, case  # noqa: F401 - the audited case
@@ -133,3 +135,51 @@ def test_a_claim_with_nothing_to_pick_says_so_only_when_every_word_is_listed(rea
 
 def test_a_claim_that_was_tested_has_no_such_block(reader):
     assert _said(reader, BLOCK, "claim_C05.html") - _said(reader, "", "claim_C05.html")
+
+
+TIMES = [
+    "half past nine",
+    "half past nine in the morning",
+    "ten past eight",
+    "a quarter to midnight",
+    "ten minutes before noon",
+    "half an hour after 11",
+    "ten o’clock",
+    "midnight",
+    "2130 hrs",
+    "3/9/2026",
+]
+
+
+@pytest.mark.parametrize("time", TIMES)
+def test_a_time_said_in_words_belongs_in_the_first_list_only(reader, time):
+    """#377 picks these out; the tracer called them no time, and passed them as not picked."""
+    span = f"<span class='q'>{time}</span>"
+    drawn = BLOCK.replace("<span class='q'>March 9, 2026</span>", span)
+    unpicked = BLOCK.replace("; <span class='q'>March 9, 2026</span>", "")
+    texted = "<span class='q'>texted</span>"
+    unpicked = unpicked.replace(texted, f"{texted}; {span}")
+    claim = reader.words.claims["C09"]
+    try:
+        object.__setattr__(claim, "text", CLAIM.replace("March 9, 2026", time))
+        assert _said(reader, drawn) == _said(reader, "")
+        assert _said(reader, unpicked) - _said(reader, "")
+    finally:
+        object.__setattr__(claim, "text", CLAIM)
+
+
+def test_a_count_beside_to_is_not_a_time(reader):
+    for words in ("ten to twelve calls", "hours before two", "minutes after nine calls"):
+        assert not rw._WHEN.search(words), words
+    assert not rw._TIME.search("one to two")
+
+
+def test_a_claim_with_only_side_assumptions_is_untested_too(reader):
+    claim, tested = reader.words.claims["C09"], reader.words.claims["C05"]
+    side = next(a for c in reader.words.claims.values() for a in c.assumptions if a.core)
+    try:
+        claim.assumptions.append(dataclasses.replace(side, core=False))
+        assert _said(reader, BLOCK) == _said(reader, "")
+    finally:
+        claim.assumptions.clear()
+    assert any(a.core for a in tested.assumptions)

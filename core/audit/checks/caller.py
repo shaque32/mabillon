@@ -66,7 +66,9 @@ class CallerCheck(TemplateCheck):
     # 1.1.1: wording only: the line on another spelling of a number names the spellings on
     # its calls, those of a call that may name one line twice too
     # (fidelity check, 2026-12-22).
-    version = "1.1.1"
+    # 1.1.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed
+    # 1706799845 (UTC epoch seconds))" (`local_str`, #392).
+    version = "1.1.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

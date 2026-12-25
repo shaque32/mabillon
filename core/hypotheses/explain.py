@@ -65,7 +65,9 @@ from core.identity.links import cite
 # (`_sides`, import check 2026-12-16 F1)
 # 1.2.1: wording only: a name an account's user gives is quoted as the message writes it, and a
 # summary states as many records as the list under it holds
-VERSION = "1.2.1"
+# 1.2.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed 1706799845
+# (UTC epoch seconds))" (`local_str`, #392)
+VERSION = "1.2.2"
 MAX_FITS = 6  # records shown per alternative; the total is always given
 HANDOFF_DAYS = 2  # how far either side of a message the hand-off search looks, on its phone
 

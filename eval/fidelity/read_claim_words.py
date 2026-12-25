@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 
+from eval.fidelity.claim_state import ClaimState
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, rule
 
@@ -46,11 +47,27 @@ _MONTH = (
     r"Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?"
 )
 _DAY = rf"{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s+20\d\d)?"
-_WHEN = re.compile(rf"\b{_DAY}|\b{_MONTH}\s+20\d\d|\b\d{{1,2}}:\d\d|\b\d{{1,2}} ?[ap]\.?m\b", re.I)
+_HOUR = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|1[0-2]|[1-9])"
+_MANY = (
+    r"(?:an?|some|several|few|couple(?:\s+of)?|\d{1,2}|one|two|three|four|five|six|seven|eight|nine"
+    r"|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty)"
+)
+_SPOKEN = (  # "half past nine", "a quarter to midnight", "ten minutes before noon", "ten o'clock"
+    r"(?:(?:quarter\s+(?:to|past|before|after|till|of)|half\s+past|(?:five|ten|twenty)\s+past"
+    rf"|(?:{_MANY}\s+(?:min(?:ute)?s?|hours?)|half[\s-](?:an\s+)?hour|quarters?\s+of\s+an\s+hour)"
+    rf"\s+(?:to|past|before|after|till|until))\s+(?:midnight|noon|{_HOUR}(?![\w:/]))"
+    rf"|(?<!\w){_HOUR}\s+o['’]clock)"
+)
+_WHEN = re.compile(  # what is always picked: a date with its day, a time of day
+    rf"\b{_DAY}|\b{_MONTH}\s+20\d\d|\b\d{{1,2}}:\d\d|\b\d{{1,2}} ?[ap]\.?m\b|\b{_SPOKEN}"
+    r"|(?<![\w/.\-])\d{1,2}/\d{1,2}/(?:20)?\d\d(?![\w/])"
+    r"|(?<![\w:/.\-])[0-2]\d:?[0-5]\d\s*(?:hrs?|hours)\b|\b(?:midnight|noon)\b",
+    re.I,
+)
 _TIME = re.compile(
     rf"\b{_MONTH}|\b\d{{1,2}}:\d\d|\b\d{{1,2}}\s*[ap]\.?m\b|\b\d{{1,2}}/\d{{1,2}}/\d\d"
     r"|\b(?:20)\d\d\b|\b(?:mid)?night\b|\bnoon\b|\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?\b"
-    r"|\b\d{4}\s*(?:hrs?|hours)\b|\bo['’]clock\b",
+    rf"|\b\d{{4}}\s*(?:hrs?|hours)\b|\b{_SPOKEN}",
     re.I,
 )
 _NUMBER = re.compile(
@@ -260,7 +277,7 @@ def _none_searched(r: PageReader, n: Node) -> object:
 
 @rule("claim", "details.claim-words")
 def _own_words(r: PageReader, n: Node) -> object:
-    if r.claim is None or r.claim.assumptions:
+    if r.claim is None or not ClaimState.untested(r.claim):
         r.fault("wrong text", n, TITLE, "nothing: only an untested claim has this block")
         return None
     r.claim_words += 1

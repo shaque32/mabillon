@@ -100,7 +100,9 @@ class TimeCheck(TemplateCheck):
     # 1.6.1: wording only: held rows are named each with its own reason, and calls are
     # called calls
     # (fidelity check, 2026-12-22).
-    version = "1.6.1"
+    # 1.6.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed
+    # 1706799845 (UTC epoch seconds))" (`local_str`, #392).
+    version = "1.6.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
