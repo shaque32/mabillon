@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from core.enrich.local_time import parse_utc
 from core.report.fmt import e
 from ui.icons import icon
-from ui.records import MONTHS, UNREAD
+from ui.records import MONTHS, UNREAD, here
 
 
 def _attr(name: str, text: str) -> str:
@@ -273,24 +273,27 @@ def _read(at: datetime | str | None) -> datetime | None:
         return None
 
 
+def _here(at: datetime | str | None) -> datetime | None:
+    dt = _read(at)
+    return here(dt) if dt is not None else None
+
+
 def clock(at: datetime | str | None, *, seconds: bool = True) -> str:
     """A time Mabillon itself stored, on this computer's clock and in reading words: "Dec 24,
     2026, 7:00:49 PM". Plain text. The logs print UTC beside it (utc()). Never for a record's
     time, which is told on its phone's clock (ui/records.py)."""
-    dt = _read(at)
+    dt = _here(at)
     if dt is None:
         return str(at or "")
-    dt = dt.astimezone()
     hms = f"{dt.hour % 12 or 12}:{dt:%M:%S}" if seconds else f"{dt.hour % 12 or 12}:{dt:%M}"
     return f"{day(dt)}, {hms} {'AM' if dt.hour < 12 else 'PM'}"
 
 
 def day(at: datetime | str | None) -> str:
     """The day a time falls on, on this computer's clock: "Dec 24, 2026". Plain text."""
-    dt = _read(at)
+    dt = _here(at)
     if dt is None:
         return str(at or "")
-    dt = dt.astimezone()
     return f"{MONTHS[dt.month - 1]} {dt.day}, {dt.year}"
 
 

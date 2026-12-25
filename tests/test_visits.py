@@ -16,7 +16,8 @@ import pytest
 
 from core.db import connect
 from core.review import activity, audit_log
-from ui import visits
+from ui import log_steps, records, visits
+from ui import parts as k
 
 YOU = "expert:Pat Examiner"
 DANA = "expert:Dana Reyes"
@@ -316,3 +317,23 @@ def test_the_parts_of_a_time_add_up_to_what_the_total_says(total, parts):
     assert sum(n for n, _ in split) == (round(total) // unit if parts else 0)
     for (n, u), part in zip(split, parts, strict=True):
         assert abs(n * u - part) < u  # each is its own time, rounded
+
+
+class _Windows(datetime):
+    """A time as Windows treats it: no time before 1970 has a place on the computer's clock."""
+
+    def astimezone(self, tz=None):  # noqa: ANN001, ANN201 - datetime's own signature
+        if tz is None and self.year < 1970:
+            raise OSError(22, "Invalid argument")
+        return super().astimezone(tz)
+
+
+def test_a_time_this_computer_has_no_place_for_is_printed_as_stored(monkeypatch) -> None:
+    raw, old = "0001-01-01T00:00:00Z", _Windows(1, 1, 1, tzinfo=UTC)
+    assert records.here(old) is None and records.here(START) == START
+    assert k.clock(old) == k.day(old) == "0001-01-01 00:00:00+00:00"
+    monkeypatch.setattr(log_steps, "parse_utc", lambda _text: old)
+    monkeypatch.setattr(k, "parse_utc", lambda _text: old)
+    monkeypatch.setattr(visits, "datetime", _Windows)
+    assert log_steps.moment(raw) is None and visits.local(raw) is None
+    assert k.clock(raw) == k.day(raw) == raw

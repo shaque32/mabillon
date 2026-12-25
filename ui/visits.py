@@ -20,7 +20,7 @@ from datetime import date, datetime
 
 from core.audit import near_miss, testability
 from core.review import activity
-from ui.records import UNREAD
+from ui.records import UNREAD, here
 
 CLAIM = "/claim"
 RECORD = "/evidence"  # one record of a claim, on a page of its own
@@ -47,7 +47,7 @@ DECISIONS = frozenset(
 def local(at_utc: str) -> datetime | None:
     """A stored time on this computer's clock; None when it is not a time."""
     try:
-        return datetime.fromisoformat(at_utc.replace("Z", "+00:00")).astimezone()
+        return here(datetime.fromisoformat(at_utc.replace("Z", "+00:00")))
     except UNREAD:
         return None
 

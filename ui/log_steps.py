@@ -35,7 +35,7 @@ from core.review.status import claim_name, claim_sort_key
 from ui import log_words as W
 from ui import parts as k
 from ui.pages import link
-from ui.records import UNREAD
+from ui.records import UNREAD, here
 
 CLOUD = (SENT_ACTION, RECEIVED_ACTION)
 DECIDE = "evidence.decide"
@@ -74,9 +74,9 @@ def moment(at_utc: str) -> datetime | None:
     """A stored time on this computer's clock; None for text that is no time."""
     try:
         at = parse_utc(at_utc)
-        return at.astimezone() if at is not None else None
     except UNREAD:
         return None
+    return here(at) if at is not None else None
 
 
 def read(raw: str) -> object:

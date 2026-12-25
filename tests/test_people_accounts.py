@@ -28,9 +28,10 @@ from core.contracts import ClaimType, IdentityLinkStatus
 from core.db import connect
 from core.identity import links as L
 from core.identity import set_aside
-from core.review import actions, activity
+from core.review import actions, activity, audit_log
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
+from core.review.status import claim_states
 from eval import demo
 from eval import first_case_standin as standin
 from ui import identity_pages
@@ -375,6 +376,50 @@ def test_a_name_set_aside_is_asked_about_no_more_until_it_is_taken_back(app, con
     post(app, "/person/add", name=SOKOLOV, who="new")
     page = get(app)
     assert "Set aside, and asked about no more" not in page and "Did " in page
+
+
+def test_a_name_set_aside_moves_no_verdict_count_or_check(app, conn):
+    """Not in the case as it stands, and not in an audit made while the name is set aside. Taken
+    back, the case is as it was and the log holds two entries more, with its chain whole."""
+
+    def stored() -> dict[str, list]:
+        tables = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+        return {
+            t: conn.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall()  # noqa: S608
+            for (t,) in tables
+            if t != "audit_log"
+        }
+
+    def found() -> list[tuple]:
+        """What an audit made of each claim, without the ids and times of that audit."""
+        return [
+            (
+                s.claim.id,
+                s.decision.model_dump(exclude={"id", "pipeline_run_id", "decided_at_utc"}),
+                s.assumptions,
+                s.checks,
+                [x.model_dump(exclude={"model_run_id"}) for x in s.evidence],
+            )
+            for s in claim_states(conn)
+        ]
+
+    def log() -> list[tuple]:
+        return conn.execute("SELECT * FROM audit_log ORDER BY seq").fetchall()
+
+    pipeline.run_audit(conn, standin.components_for(conn, False))
+    rows, states, before, entries = stored(), claim_states(conn), found(), log()
+    set_aside.set_aside(conn, SOKOLOV, set_aside.NOBODY, EXPERT)
+    assert stored() == rows and claim_states(conn) == states
+    pipeline.run_audit(conn, standin.components_for(conn, False))
+    assert found() == before and len(before) == len(states) > 20
+    rows, states = stored(), claim_states(conn)
+    set_aside.take_back(conn, SOKOLOV, EXPERT)
+    assert stored() == rows and claim_states(conn) == states
+    assert log()[: len(entries)] == entries and audit_log.verify_chain(conn)
+    said = "SELECT count(*) FROM audit_log WHERE action IN ('name.set_aside', 'name.take_back')"
+    assert conn.execute(said).fetchone() == (2,)
 
 
 def test_a_name_that_would_match_somebody_here_cannot_be_added(app, conn):
