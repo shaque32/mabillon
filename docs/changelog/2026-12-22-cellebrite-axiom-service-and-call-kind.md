@@ -1,26 +1,25 @@
 ## 2026-12-22: Cellebrite and AXIOM imports keep each message's service and each call's kind (#364)
 - Changed: A UFDR, Cellebrite Excel or PDF, or AXIOM import now stores whether a message was an
-  iMessage, SMS, MMS or RCS (`message_services`) and whether a call was voice, video or a
-  voicemail (`call_kinds`), as LEAPP imports have since #289. Only a field of the record itself
-  states either one; the sheet title, artifact name, model type, app and record shape are never
-  read for it, and a record that does not say keeps none. Every field that may state one is read,
-  and any doubt stores none and lists the record: fields that disagree or name a second one inside
-  other words (`service_columns_disagree`, `call_kind_columns_disagree`; a field written twice
-  counts with both its values), and a value Mabillon does not read (`service_not_read`,
-  `call_kind_not_read`). `Voicemail` beside a direction or a word saying how the call ended stores
-  no kind. `VideoCall` False on an `Unspecified App Call` states no kind. A UFDR copy held twice
-  is dropped only when both say the same about their service; else it is imported and listed.
-  `mabillon ufdr-check` (0.6.0) and the import check (1.4.0, eval only) read both fields on their
-  own and compare them record by record. The report's note on Native Messages no longer says its
-  records do not say which kind a message is: "Unless a record's own line says which service it
-  was stored as, it may be either" (report 0.48.1). Versions: `ufdr` 0.5.0, Cellebrite Excel and
-  PDF 0.5.0, AXIOM 0.4.0.
+  iMessage, SMS, MMS or RCS (`message_services`) and whether a call was voice, video or a voicemail
+  (`call_kinds`), as LEAPP imports have since #289. Only a field of the record itself states either
+  one; the sheet title, artifact name, model type, app and record shape are never read for it, and a
+  record that does not say keeps none. Every field that may state one is read, and any doubt stores
+  none and lists the record: fields that disagree or name a second one inside other words
+  (`service_columns_disagree`, `call_kind_columns_disagree`; a field written twice counts with both
+  its values), and a value Mabillon does not read (`service_not_read`, `call_kind_not_read`).
+  `Voicemail` beside a direction or a word saying how the call ended stores no kind. `VideoCall`
+  False on an `Unspecified App Call` states no kind. A UFDR copy held twice is dropped only when
+  both say the same about their service; else it is imported and listed. `mabillon ufdr-check`
+  (0.6.0) and the import check (1.4.0, eval only) read both fields on their own and compare them
+  record by record. The report's note on Native Messages no longer says its records do not say which
+  kind a message is: "Unless a record's own line says which service it was stored as, it may be
+  either" (report 0.48.1). Versions: `ufdr` 0.5.0, Cellebrite Excel and PDF 0.5.0, AXIOM 0.4.0.
 - Where: PR #364
 - Verified: tests/test_service_and_kind_import.py (49: each format, batches, copies, planted faults
   both checkers must catch). The three public UFDRs (Android 12, Android 13, iOS 15) imported on
   main 18aea6c and on this change, 2026-12-22, cloud container: every message, call, recipient,
   thread and account row the same; 388 of 2,818 messages gained a service and 205 of 454 calls a
-  kind; `ufdr-check` 0 differences on all three. Full tests pass (17,850, on #388's head 9e587309,
+  kind; `ufdr-check` 0 differences on all three. Full tests pass (17,852, on #388's head 9e587309,
   with the checks change and the app notices of this PR) and make eval prints what it prints on main
   (case01 gated 1.00, case02 0.90, case01 report-only 0.55, 0 false supported).
 - Open: The checks read a service stored by these imports correctly only with the checks change in

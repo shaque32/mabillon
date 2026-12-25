@@ -81,6 +81,7 @@ decides.
 | M6 | Received | Yes | R no | unknown | none | same as M4 |
 | M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status`, flag `direction_only_in_status` |
 | M8 | Received, by Status alone | not No with the owner known for the app | R no, and no receiver a known owner (with the sender none) | unknown | as written | same as M7 |
+| M8' | Received, by Status alone | not Yes, sender not a known owner; the sender is the app itself (M11') | any | unknown | as written | same as M7 |
 | M9 | Sent | any left | | outgoing | as written | `direction_stated` |
 | M10 | Received | any left | | incoming | as written | `direction_stated` |
 | M11 | None | Yes, or sender a known owner | | outgoing | as written | `direction_derived_from_owner` |
@@ -93,8 +94,9 @@ decides.
 M11' is a notice the app put in the chat itself ("You called.", "X created the group"). No person
 sent it, so the tool's "not the owner" mark on such a sender and the owner's place in the chat do
 not say which way it went. Until cellebrite 0.5.1 these were stored incoming, so "You called."
-showed as received (fidelity run of 2026-12-22, public iOS 15 UFDR). A direction the source does
-state (M7 to M10) is still read as stated.
+showed as received (fidelity run of 2026-12-22, public iOS 15 UFDR). For the same reason the marks
+do not back up a Status that alone says received (M8'). A direction the source states in any other
+column (M9, M10) is still read as stated.
 
 "As written" means the following:
 - The sender is the first From (or Parties with role From).

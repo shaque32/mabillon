@@ -1448,6 +1448,17 @@ NOTICES = [
     ("system", None, None, [], "unknown"),  # GroupMe
     ("system", "GroupMe", False, [], "unknown"),
     ("SYSTEM  MESSAGE", None, None, [], "unknown"),
+    # only Status says received: M8 wants a mark saying the same, and a notice's say nothing (M8')
+    ("System Message", None, None, [field("Status", "Received")], "unknown"),
+    ("System Message", None, False, [field("Status", "Received")], "unknown"),
+    (
+        "system",
+        None,
+        None,
+        [field("Status", "Received"), many("To", [_p("own-1", True)])],
+        "unknown",
+    ),
+    ("bo", None, False, [field("Status", "Received")], "incoming"),
     # what the source does state is kept
     ("System Message", None, None, [field("Direction", "Incoming")], "incoming"),
     # a person: an account of their own whatever the name, or a name that only holds the word
@@ -1503,6 +1514,15 @@ def test_ufdr_check_catches_a_notice_stored_as_received(tmp_path, monkeypatch, s
     path = write_package(
         tmp_path / "f.ufdr", report_xml({"Chat": [_notice(0, sender, None, None)]})
     )
+    assert (ufdr_check.run(path).shareable["differences"] > 0) == (sender == "System Message")
+
+
+@pytest.mark.parametrize("sender", ["System Message", "bo"])
+def test_ufdr_check_catches_a_notice_received_by_status_alone(tmp_path, monkeypatch, sender):
+    """The same planted fault where only Status says received (M8')."""
+    monkeypatch.setattr("core.ingest.cellebrite_common.app_notice", lambda _s: False)
+    chat = _notice(0, sender, None, False, field("Status", "Received"))
+    path = write_package(tmp_path / "s.ufdr", report_xml({"Chat": [chat]}))
     assert (ufdr_check.run(path).shareable["differences"] > 0) == (sender == "System Message")
 
 

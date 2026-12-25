@@ -591,14 +591,15 @@ def test_an_mms_row_from_a_table_of_mms_only_is_mms_for_certain() -> None:
 
 @pytest.mark.parametrize(
     ("app", "service", "proves"),
-    [("SMS", "imessage", False), ("SMS", "rcs", False), ("SMS", "sms", True), ("SMS", "mms", True),
+    [("SMS", "imessage", False), ("SMS", "rcs", False), ("SMS", "sms", True), ("SMS", "mms", False),
      ("SMS", None, True), ("iMessage", "sms", False), ("iMessage", "imessage", True)],
 )  # fmt: skip
 def test_a_message_on_an_app_named_for_another_service_never_proves_it(
     app: str, service: str | None, proves: bool
 ) -> None:
     """An AXIOM export files SMS, MMS and iMessage under one app "SMS": a message stored as an
-    iMessage there is no proof of an SMS, and none that there was none (Claude review on #364)."""
+    iMessage or an MMS there is no proof of an SMS, and none that there was none (Claude reviews
+    on #364)."""
     conn = build()
     _on_app(conn, app, "msg:p1:s", "2026-03-22T15:00:00Z", "see you at the pier")
     if service is not None:

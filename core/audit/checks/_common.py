@@ -1523,8 +1523,8 @@ def channel_ok(row: Row, channels: Iterable[str]) -> bool:
     An app named for a service ("SMS", "iMessage": an AXIOM "SMS" app holds MMS too) admits
     its messages only when a channel names it as an app, as written, not as the service's own
     lower-case value ('sms'); under the service they are `channel_maybe` (CodeRabbit on #289).
-    So is one there whose stored service that name cannot mean: an AXIOM export files an
-    iMessage under "SMS" too, and it never proves a claim of an SMS (Claude review on #364)."""
+    So is one there stored as any other service: an AXIOM export files an iMessage or an MMS
+    under "SMS" too, and neither proves a claim of an SMS (Claude reviews on #364)."""
     given = [c.strip() for c in channels]
     wanted = {c.lower() for c in given}
     if not wanted:
@@ -1540,11 +1540,7 @@ def channel_ok(row: Row, channels: Iterable[str]) -> bool:
         return True
     app = row.app.strip().lower()
     if row.kind == "message" and app in SERVICE_CHANNELS:
-        return _names_service_app(app, given) and (
-            row.service is None
-            or row.service == app
-            or row.service in _NEAR_SERVICES.get(app, frozenset())
-        )
+        return _names_service_app(app, given) and row.service in (None, app)
     return app in wanted
 
 

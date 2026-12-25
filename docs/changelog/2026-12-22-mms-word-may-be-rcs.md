@@ -7,8 +7,8 @@
   - "This source tells the phone's services apart" is now said of LEAPP output only. A Cellebrite
     or AXIOM import keeps the source app's name, so an app such as Textra may hold any service.
   - A message on an app called "SMS" (or "iMessage") counts under that app's name only when its
-    stored service is one the name can mean. An AXIOM export files iMessages under "SMS" too: such
-    a row holds a claim of an SMS open and never proves or fails it.
+    stored service is that one, or none is stored. An AXIOM export files iMessages and MMS under
+    "SMS" too: such a row holds a claim of an SMS open and never proves or fails it.
 
   Versions: absence 1.3.1 to 1.3.2, count 1.6.1 to 1.6.2, sender 1.4.1 to 1.4.2, time 1.6.1 to
   1.6.2, weekday 1.2.1 to 1.2.2, alternatives 1.2.1 to 1.2.2. It is in #364 because #364 starts

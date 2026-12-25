@@ -1777,7 +1777,8 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             not disagree and (stated is None or (alone and stated == "incoming")) and owner == "no"
         )
         unnamed = unstated_no and not _owner_named(t, x)  # M12 needs the owner known
-        notice = stated is None and from_the_app(x)
+        # the app's own notice, with no direction stated (M11') or only Status saying received (M8')
+        notice = from_the_app(x) and (stated is None or (alone and stated == "incoming"))
         clash = unstated_no and known and not unnamed
         if disagree or clash:
             # the package contradicts itself: no side stored, direction unknown
@@ -1803,12 +1804,15 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             agrees = (
                 owner == "yes" or known
                 if stated == "outgoing"
-                else owner == "no"
-                or x.recipient_owner
-                or (
-                    owner != "yes"
-                    and not known
-                    and any((slug, r) in t.owner_keys for r in x.recipient_idents)
+                else not notice  # the marks beside a notice say nothing of its way (M8')
+                and (
+                    owner == "no"
+                    or x.recipient_owner
+                    or (
+                        owner != "yes"
+                        and not known
+                        and any((slug, r) in t.owner_keys for r in x.recipient_idents)
+                    )
                 )
             )
             stated = stated if agrees else "unknown"

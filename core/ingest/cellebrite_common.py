@@ -1995,7 +1995,7 @@ class _OwnerPending:
     owner_named: bool = True  # a party of the record or its chat is marked the owner's
     app_slug: str | None = None
     status_in: bool = False  # only Status states it, and says received (row M8)
-    notice: bool = False  # its sender is the app itself (`app_notice`, row M11')
+    notice: bool = False  # its sender is the app itself (`app_notice`, rows M8' and M11')
 
 
 def _sms_key(parties: list[Party], locator: str) -> str:
@@ -2046,9 +2046,11 @@ def _owner_direction(
     that is a known owner account while the sender is none; else unknown, counted and listed.
     A `notice` of the app (row M11') was sent by no one, so neither a "not the owner" mark on
     its sender nor the owner among its receivers says which way it went: unknown, counted and
-    listed."""
+    listed. With `status_in` they are no second word for the Status either (row M8')."""
     if status_in:
         alone = MessageDirection.UNKNOWN, "messages_direction_only_in_status"
+        if notice and not w.is_owner(sender):
+            return alone  # no mark on a notice says which way it went (row M8')
         if owner_said == "no":
             if not (owner_named or _owner_known_for(w, app_slug)):
                 return alone

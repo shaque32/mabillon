@@ -806,6 +806,7 @@ def message(
         if (
             m["direction"] == "unknown"
             and sender_owner(row, chat) not in ("no", "yes")
+            and not app_notice(sender)  # M8': whoever received it, unknown
             and any(own.possible(p) for p in recips)
         ):
             m["alternatives"] = {
@@ -841,8 +842,8 @@ def message(
 
 
 def app_notice(sender: dict[str, Any] | None) -> bool:
-    """Row M11': the sender is the app itself, no person: "System Message" or "system", as its
-    identifier or, with none, its name."""
+    """Rows M8' and M11': the sender is the app itself, no person: "System Message" or
+    "system", as its identifier or, with none, its name."""
     said = (sender["ident"] or sender["name"] or "") if sender else ""
     return said.lower().split() in (["system", "message"], ["system"])
 
@@ -903,6 +904,10 @@ def _message(
         if stated == "outgoing":  # M7 unless the owner is said or known to have sent it
             known = o == "yes" or bool(sender and is_owner(sender))
             direction = "outgoing" if known else unsettled
+        elif app_notice(sender) and not (
+            sender and _withheld(own, app, sender, row, chat, is_owner)
+        ):  # M8': a notice's marks are no second word for its Status
+            direction = "unknown"
         elif o == "no":  # M8 unless marked not the owner's where the owner is known (M12)
             known_for_app = owner_named(row, chat) or (
                 own is not None and any(a == slug(app) for a, _i in own.accounts)
