@@ -15,7 +15,13 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 from core.db import apply_schema
-from core.ingest.govdoc import CutEnds, GovDocIngestResult, PdfGovDocIngester, cut_ends
+from core.ingest.govdoc import (
+    CutEnds,
+    GovDocIngestError,
+    GovDocIngestResult,
+    PdfGovDocIngester,
+    cut_ends,
+)
 
 W, H = 612.0, 792.0
 LEFT, RIGHT = 72.0, 540.0
@@ -725,3 +731,525 @@ def test_a_sentence_cut_after_a_semicolon_is_seen(tmp_path):
             (f"p{n}", n, label, len(text), text),
         )
     assert cut_ends(conn, "g") == {1: CutEnds(ends=True), 2: CutEnds(opens=True)}
+
+
+# ---------------------------------------------------------------- pages, notes and page numbers
+
+
+SEE = "See Report No. 12, at 4."
+TIMES = "All times are given in local time."
+
+
+def marked(p: Page, text: str, mark: str, *, gap: float = 10.0, size: float = 7.5) -> None:
+    """A paragraph whose last word carries a raised footnote mark."""
+    x, line = p.wrap(text, p.left)[-1]
+    y = p.y + p.pitch * (len(p.wrap(text, p.left)) - 1)
+    p.para(text)
+    at, p.y = p.y, y
+    p.put(x + stringWidth(line, p.font, p.size), mark, size=size, rise=0.38 * p.size)
+    p.y = at + gap
+
+
+def notes(p: Page, *texts: str, top: float = 660.0, size: float = 9.0, rule: bool = True) -> None:
+    """Footnotes at the foot, each '<mark> <text>' with a raised mark, under a short line."""
+    if rule:
+        p.c.line(LEFT, H - top + 12, LEFT + 144, H - top + 12)
+    at = (p.y, p.size, p.pitch, p.left)
+    p.y, p.size, p.pitch = top, size, 1.15 * size
+    for text in texts:
+        mark, words = text.split(" ", 1)
+        p.put(LEFT, mark, size=0.65 * size, rise=0.38 * size)
+        p.para(words, indent=stringWidth(mark, ROMAN, 0.65 * size) + 2)
+    p.y, p.size, p.pitch, p.left = at
+
+
+def words(result: GovDocIngestResult) -> list[str]:
+    return [" ".join(p.text.split()) for p in result.paragraphs]
+
+
+@pytest.mark.parametrize("empty", ["blank", "a photograph", "only a header"])
+def test_a_page_without_text_after_a_page_with_footnotes(tmp_path, empty):
+    """The reader looked for the rest of the last footnote on a page that has no line."""
+
+    def first(p: Page) -> None:
+        marked(p, f"1. {CALLS} {STORE}", "1")
+        notes(p, f"1 {TIMES} Investigators compared the two lists and", top=726)
+
+    def second(p: Page) -> None:
+        if empty == "a photograph":
+            p.c.rect(100, 200, 400, 300, fill=1)
+        if empty == "only a header":
+            p.y = 30
+            p.put(LEFT, "Case 4:26-cr-00123 Document 1", size=8)
+
+    r = draw(tmp_path / "a.pdf", first, second, listed(numbered((2, NIGHT))))
+    assert [n for n, _ in read(r) if n] == ["1", "2"]
+
+
+def test_a_page_that_cannot_be_read_is_refused_by_its_number(tmp_path):
+    path = tmp_path / "a.pdf"
+    draw(path, *(listed(numbered((n, CALLS))) for n in (1, 2)))
+    data = path.read_bytes()
+    at = data.rindex(b"/Type /Page\n") if b"/Type /Page\n" in data else data.rindex(b"/Type /Page ")
+    path.write_bytes(data[:at] + b"/Type /Pagx" + data[at + 11 :])
+    with pytest.raises(GovDocIngestError, match="page 2 of this PDF is damaged"):
+        PdfGovDocIngester().parse(path)
+
+
+def test_half_a_character_in_the_files_own_title(tmp_path):
+    path = tmp_path / "a.pdf"
+    c = canvas.Canvas(str(path), pagesize=(W, H), invariant=1)
+    c.setTitle("TITLETITLE")
+    listed(numbered((1, CALLS)))(Page(c))
+    c.save()
+    path.write_bytes(path.read_bytes().replace(b"(TITLETITLE)", b"<FEFFD83D41>"))
+    r = PdfGovDocIngester().parse(path)
+    assert read(r) == numbered((1, CALLS))
+    assert r.govdoc.title.startswith("1. The extraction shows")
+
+
+def test_footnotes_that_hold_more_words_than_the_text(tmp_path):
+    """The type of the footnotes counted as the document's own, so none was seen as one."""
+
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            marked(p, f"{k}. {CALLS}", str(k))
+            p.y, p.size, p.pitch = 500, 9, 10.4
+            p.para(f"{k}. {SEE} {STORE} {NIGHT} {CAMERA}")
+
+        return on
+
+    r = draw(tmp_path / "a.pdf", page(1), page(2), page(3))
+    assert [t for n, t in read(r) if n] == [f"{k}. {CALLS}" for k in (1, 2, 3)]
+    assert r.marks == ((1, "1"), (2, "2"), (3, "3"))
+
+
+def test_single_spaced_quotations_do_not_cut_double_spaced_paragraphs(tmp_path):
+    want = [f"{k}. {CALLS} {STORE} {NIGHT} {CAMERA}" for k in (1, 2, 3)]
+    quote = f'"{NIGHT} {CAMERA}"'
+
+    def page(p: Page) -> None:
+        for text in want:
+            p.pitch = 27.6
+            p.para(text)
+            p.size, p.pitch, p.left, p.right = 10, 11.5, 108, 504
+            p.para(quote)
+            p.para(quote, gap=16)
+            p.size, p.left, p.right = 12, LEFT, RIGHT
+
+    got = read(draw(tmp_path / "a.pdf", page))
+    assert [t for n, t in got if n] == want
+
+
+ROMANS = ("i", "ii", "iii", "iv")
+
+
+@pytest.mark.parametrize(
+    "form", ["{r}", "- {r} -", "[{n}]", "Page {r} of iv", "Pg. {n}", "{n} of 4"]
+)
+@pytest.mark.parametrize("noted", [True, False], ids=["under a note", "under the text"])
+def test_page_numbers_of_every_form_are_no_text(tmp_path, form, noted):
+    """A Roman page number was read as the last word of the footnote above it."""
+
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            if noted:
+                marked(p, f"{k}. {CALLS} {STORE}", str(k))
+                notes(p, f"{k} {TIMES} Investigators compared the lists and kept both", top=722)
+            else:
+                while p.y < 720:
+                    p.para(f"{NIGHT} {CAMERA}")
+            p.y, text = 756, form.format(r=ROMANS[k - 1], n=k)
+            p.put(W / 2 - stringWidth(text, ROMAN, 10) / 2, text, size=10)
+
+        return on
+
+    r = draw(tmp_path / "a.pdf", *(page(k) for k in (1, 2, 3, 4)))
+    want = [form.format(r=ROMANS[k], n=k + 1) for k in range(4)]
+    assert [t for n, t in r.furniture if (n, t) not in r.marks] == want
+    assert not any(t.endswith(w) for t in words(r) for w in want)
+
+
+@pytest.mark.parametrize("last", ["(ii) the tablet;", "v. Doe", "see p. 4", "both of 2", "ii"])
+def test_text_at_the_foot_that_looks_like_a_page_number_stays(tmp_path, last):
+    """The last line of one page only, at the text's own left edge."""
+
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            while p.y < 730:
+                p.para(f"{NIGHT} {CAMERA}")
+            if k == 3:
+                p.put(LEFT, last)
+
+        return on
+
+    r = draw(tmp_path / "a.pdf", *(page(k) for k in (1, 2, 3, 4)))
+    assert any(last in t for t in words(r)) and not r.furniture
+
+
+def filled(text: str, end: str, indent: float) -> str:
+    """The text, made longer until its second line is full, and its end."""
+    while True:
+        lines = Page(None).wrap(f"1. {text} {end}", LEFT + indent)
+        if len(lines) == 2 and LEFT + stringWidth(lines[-1][1], ROMAN, 12) > 524:
+            return f"{text} {end}"
+        text += " so"
+
+
+@pytest.mark.parametrize("indent", [0.0, 36.0])
+@pytest.mark.parametrize("end", ["tapes; and", "tapes;", "tapes"])
+def test_the_next_number_after_a_full_line_with_no_full_stop(tmp_path, end, indent):
+    """Numbered paragraphs that are items of one sentence: '...; and' / '2. ...'. Where the
+    numbers are set in, no wrapped line stands at their place."""
+    first, second = (filled(t[:-1], end, indent) for t in (STORE, CAMERA))
+    want = numbered((1, first), (2, second), (3, f"{CALLS} {NIGHT}"), (4, NIGHT))
+    assert read(draw(tmp_path / "a.pdf", listed(want, indent=indent))) == want
+
+
+def test_symbols_and_superscript_numbers_in_one_block_of_footnotes(tmp_path):
+    """The '*' footnote was read as the end of the one above it, and its mark stayed."""
+
+    def page(p: Page) -> None:
+        marked(p, f"1. {STORE}", "*")
+        p.para(f"2. {NIGHT}\u00b9")
+        p.y, p.size, p.pitch = 660, 9, 10.4
+        p.para(f"\u00b9 {TIMES}")
+        p.para(f"* {SEE}")
+
+    r = draw(tmp_path / "a.pdf", page)
+    assert read(r)[:2] == numbered((1, STORE), (2, NIGHT))
+    assert [t for _, t in read(r)[2:]] == [f"\u00b9 {TIMES}", f"* {SEE}"]
+    assert [m for _, m in r.marks] == ["*", "\u00b9"]
+
+
+def test_a_small_quotation_above_the_footnotes_is_text(tmp_path):
+    """A block quotation in the footnotes' type, right above their line, went into the footnote
+    that the page before had left open."""
+
+    def first(p: Page) -> None:
+        marked(p, f"1. {CALLS} {STORE}", "1")
+        notes(p, f"1 {TIMES} Investigators compared the two lists of calls and", top=720)
+
+    def second(p: Page) -> None:
+        marked(p, f"2. {NIGHT} One witness wrote:", "2")
+        p.y, p.size, p.pitch, p.left = 610, 9, 10.4, 108
+        p.para(f'"{CAMERA} {STORE}"')
+        notes(p, f"2 {SEE}")
+
+    r = draw(tmp_path / "a.pdf", first, second)
+    assert f'"{CAMERA} {STORE}"' in words(r)
+
+
+def test_a_stamp_the_file_prints_last_does_not_hide_the_footnotes(tmp_path):
+    """Its height under the last footnote's hid the block, and the marks stayed."""
+
+    def page(p: Page) -> None:
+        marked(p, f"1. {CALLS} {STORE}", "1")
+        marked(p, f"2. {NIGHT}", "2")
+        notes(p, f"1 {SEE}", f"2 {TIMES}")
+        p.y = 75
+        p.put(400, "FILED 03/14/2026 CLERK", size=8)
+
+    r = draw(tmp_path / "a.pdf", page)
+    got = read(r)
+    assert [t for n, t in got if n in ("1", "2")][:2] == [f"1. {CALLS} {STORE}", f"2. {NIGHT}"]
+    assert [m for _, m in r.marks] == ["1", "2"]
+    assert any("FILED 03/14/2026 CLERK" in t for t in [*words(r), *(t for _, t in r.furniture)])
+
+
+def test_the_last_footnote_in_the_margin_is_one(tmp_path):
+    """Its mark stayed in the sentence, as the margin was taken for the page's furniture."""
+
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            marked(p, f"{k}. {CALLS}", str(2 * k - 1))
+            p.para(NIGHT)
+            marked(p, STORE, str(2 * k))
+            notes(p, f"{2 * k - 1} {SEE}", f"{2 * k} {TIMES}", top=748)
+
+        return on
+
+    r = draw(tmp_path / "a.pdf", page(1), page(2))
+    assert [m for _, m in r.marks] == ["1", "2", "3", "4"]
+    assert r.furniture == r.marks
+
+
+def test_the_last_word_of_a_footnote_is_no_footer(tmp_path):
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            marked(p, f"{k}. {CALLS} {STORE}", str(k))
+            p.right = 330
+            notes(
+                p,
+                f"{k} Investigators compared the two lists of the two phones and of the two "
+                "accounts.",
+                top=737,
+            )
+
+        return on
+
+    r = draw(tmp_path / "a.pdf", page(1), page(2))
+    assert not [t for _, t in r.furniture if "accounts" in t]
+    assert sum(t.endswith("two accounts.") for t in words(r)) == 2
+
+
+def test_a_comma_drawn_by_itself_stays_on_its_line(tmp_path):
+    """Its box holds little of the line's height, so it was read as a line of its own."""
+
+    def page(p: Page) -> None:
+        x = LEFT
+        for text in ("1. The office used Cellebrite", ",", " then read what the owner owns."):
+            p.put(x, text)
+            x += stringWidth(text, ROMAN, 12)
+        p.y += p.pitch
+        p.para(f"2. {CALLS}")
+
+    first, second = read(draw(tmp_path / "a.pdf", page))
+    assert first == ("1", "1. The office used Cellebrite, then read what the owner owns.")
+    assert second == ("2", f"2. {CALLS}")
+
+
+@pytest.mark.parametrize("size, rise", [(7.5, 4), (7, 5), (6, 6)])
+def test_a_mark_after_a_word_of_low_letters(tmp_path, size, rise):
+    """'owner.' has no letter as high as the mark, so the mark was read as a line of its own."""
+    text = "1. The office asked the store who owned the phone and heard that no one there was its"
+
+    def page(p: Page) -> None:
+        p.para(text)
+        p.put(LEFT, "owner.")
+        p.put(LEFT + stringWidth("owner.", ROMAN, 12), "1", size=size, rise=rise)
+        p.y += 30
+        p.para(f"2. {CALLS}")
+        notes(p, f"1 {SEE}")
+
+    r = draw(tmp_path / "a.pdf", page)
+    assert read(r)[:2] == [("1", f"{text} owner."), ("2", f"2. {CALLS}")]
+    assert [m for _, m in r.marks] == ["1"]
+
+
+class Unit(Page):
+    """Sets type of size 1 and scales it, as the print systems of a Mac and of a browser do."""
+
+    def put(self, x: float, text: str, *, size: float | None = None, font: str = "", rise=0.0):
+        self.c.saveState()
+        s = size or self.size
+        self.c.transform(s, 0, 0, s, x, H - self.y + rise)
+        self.c.setFont(font or self.font, 1)
+        self.c.drawString(0, 0, text)
+        self.c.restoreState()
+
+
+class Letters(Page):
+    """Draws every letter by itself."""
+
+    def put(self, x: float, text: str, *, size: float | None = None, font: str = "", rise=0.0):
+        s = size or self.size
+        self.c.setFont(font or self.font, s)
+        for ch in text:
+            self.c.drawString(x, H - self.y + rise, ch)
+            x += stringWidth(ch, font or self.font, s)
+
+
+@pytest.mark.parametrize("style", [Page, Unit, Letters])
+def test_the_way_a_file_sets_its_type_changes_nothing(tmp_path, style):
+    """A footnote's number stood in the sentence as a value, with no note, where the file set
+    all its type in size 1 and scaled it."""
+    want = numbered((9, f"{CALLS} {STORE}"), (10, f"{NIGHT} {CAMERA}"), (11, STORE))
+
+    def page(p: Page) -> None:
+        p = style(p.c)
+        for (_, text), mark in zip(want, ("11", "12", "13"), strict=True):
+            marked(p, text, mark)
+        notes(p, f"11 {SEE}", f"12 {TIMES}", f"13 {SEE}")
+
+    r = draw(tmp_path / "a.pdf", page)
+    assert read(r)[:3] == want
+    assert [m for _, m in r.marks] == ["11", "12", "13"]
+    assert [t.replace(" ", "") for _, t in read(r)[3:]] == [
+        f"{n}{t}".replace(" ", "") for n, t in ((11, SEE), (12, TIMES), (13, SEE))
+    ]
+
+
+def test_a_centred_heading_in_the_texts_own_type(tmp_path):
+    heading = "The Search of the Phone"
+
+    def page(p: Page) -> None:
+        p.para(f"{CALLS} {STORE}")
+        p.put(W / 2 - stringWidth(heading, ROMAN, 12) / 2, heading)
+        p.y += p.pitch
+        p.para(f"{NIGHT} {CAMERA}")
+
+    got = [t for _, t in read(draw(tmp_path / "a.pdf", page))]
+    assert got == [f"{CALLS} {STORE}", heading, f"{NIGHT} {CAMERA}"]
+
+
+def test_a_document_with_footnotes_can_be_imported_again(tmp_path):
+    """The footnotes come after the text of all pages but are stored by page, so the same file
+    was refused as one that parses differently."""
+
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            p.para(f"1. {NIGHT} Nobody at the" if k == 1 else f"store had seen it. {CAMERA}")
+            notes(p, f"{k} {TIMES}")
+
+        return on
+
+    path = tmp_path / "a.pdf"
+    draw(path, page(1), page(2))
+    conn = sqlite3.connect(tmp_path / "t.db")
+    apply_schema(conn)
+    first = PdfGovDocIngester().ingest_full(path, conn)
+    assert PdfGovDocIngester().ingest_full(path, conn).paragraphs == first.paragraphs
+
+
+@pytest.mark.parametrize("opens", ["{} ", "{}. "])
+def test_footnotes_with_the_same_words_on_every_page_are_no_footer(tmp_path, opens):
+    """'1 Id. at 4.' and '2 Id. at 4.' at one height count the pages as a footer does."""
+
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            marked(p, f"{k}. {CALLS if k % 2 else STORE}", str(k))
+            p.para(NIGHT)
+            if opens == "{} ":
+                notes(p, f"{k} Id. at 4.", top=752)
+            else:
+                p.y, p.size = 752, 9
+                p.para(f"{k}. Id. at 4.")
+
+        return on
+
+    r = draw(tmp_path / "a.pdf", *(page(k) for k in (1, 2, 3)))
+    assert r.furniture == r.marks == ((1, "1"), (2, "2"), (3, "3"))
+    assert [t.split(" ", 1)[1].strip() for t in words(r)[-3:]] == ["Id. at 4."] * 3
+
+
+def test_a_power_of_ten_keeps_its_number(tmp_path):
+    """'5 x 10' and a raised 4 lost the 4 where the page has a footnote 4."""
+
+    def page(p: Page) -> None:
+        for n in (1, 2, 3):
+            marked(p, f"{n}. {CALLS}", str(n))
+        text = "4. The estimate was 5 x 10"
+        p.put(LEFT, text)
+        x = LEFT + stringWidth(text, ROMAN, 12)
+        p.put(x, "4", size=7.5, rise=4.5)
+        p.put(x + 4, " calls in all.")
+        p.y += 26
+        marked(p, f"5. {NIGHT}", "4")
+        notes(p, *(f"{n} {SEE}" for n in (1, 2, 3, 4)))
+
+    r = draw(tmp_path / "a.pdf", page)
+    assert [t for n, t in read(r) if n == "4"] == ["4. The estimate was 5 x 10 4 calls in all."]
+    assert [m for _, m in r.marks] == ["1", "2", "3", "4"]
+
+
+def test_a_page_number_above_another_footer(tmp_path):
+    """The number was looked for on the page's last line only, and a stamp stood below it."""
+
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            marked(p, f"{k}. {CALLS} {STORE}", str(k))
+            notes(p, f"{k} {TIMES} {STORE}", top=700)
+            p.y = 727
+            p.put(500, str(k), size=10)
+            p.y = 778
+            p.put(450, f"DISC_00044{k}", size=8)
+
+        return on
+
+    r = draw(tmp_path / "a.pdf", *(page(k) for k in (1, 2, 3)))
+    assert not [t for t in words(r) if t.endswith((" 1", " 2", " 3"))]
+    assert [t for _, t in r.furniture[: -len(r.marks)]] == [
+        t for k in (1, 2, 3) for t in (str(k), f"DISC_00044{k}")
+    ]
+
+
+def test_an_excerpt_of_two_numbered_paragraphs(tmp_path):
+    want = numbered((18, f"{CALLS} {STORE}"), (19, f"{NIGHT} {CAMERA}"))
+    r = draw(tmp_path / "a.pdf", listed(want, indent=36))
+    assert read(r) == want
+
+
+def test_a_heading_in_plain_type_over_an_indented_paragraph(tmp_path):
+    def page(p: Page) -> None:
+        for heading in ("Background on the Accounts", "The Search"):
+            p.para(heading)
+            p.para(f"{CALLS} {STORE}", indent=36)
+            p.para(f"{NIGHT} {CAMERA}", indent=36)
+
+    got = [t for _, t in read(draw(tmp_path / "a.pdf", page))]
+    text = [f"{CALLS} {STORE}", f"{NIGHT} {CAMERA}"]
+    assert got == ["Background on the Accounts", *text, "The Search", *text]
+
+
+def test_a_double_spaced_sentence_goes_on_after_a_title(tmp_path):
+    """'... carried out by Sgt.' / 'Doe. ...' on a page of mostly single-spaced text."""
+
+    def page(p: Page) -> None:
+        p.pitch = 24
+        p.para("1. The search was authorized by the court and was carried out by Sgt.", indent=36)
+        p.para(f"Doe. {CALLS} {STORE}", gap=12)
+        p.pitch = 14.4
+        p.para(f"{NIGHT} {CAMERA} " * 5)
+
+    first = read(draw(tmp_path / "a.pdf", page))[0]
+    assert first[1].endswith(f"by Sgt. Doe. {CALLS} {STORE}")
+
+
+def test_the_blank_after_a_paragraphs_number_makes_no_columns(tmp_path):
+    """'5.', a wide blank and the text was read as a table row, so a double-spaced paragraph was
+    cut after its second line."""
+
+    def page(p: Page) -> None:
+        p.pitch = 24
+        p.put(LEFT + 36, "1.")
+        p.put(
+            LEFT + 72,
+            "The report of the search of the store was entered that week at the front office of it",
+        )
+        p.y += 24
+        p.para("as Case No. 2023-5527 by the clerk of the court and was then read by Det.")
+        p.para(f"Doe. {CALLS}", gap=12)
+        p.pitch = 14.4
+        p.para(f"{NIGHT} {CAMERA} " * 5)
+
+    first = read(draw(tmp_path / "a.pdf", page))[0]
+    assert first[1].endswith(f"read by Det. Doe. {CALLS}")
+
+
+def test_a_heading_that_two_pages_open_with_is_no_header(tmp_path):
+    """'RELEVANT STATUTES' in the text's own type, where the first page's text starts too."""
+
+    def page(k: int) -> Callable[[Page], None]:
+        def on(p: Page) -> None:
+            heading = "AFFIDAVIT OF THE AGENT" if k == 1 else "RELEVANT STATUTES"
+            p.put(230, heading)
+            p.y += 30
+            p.para(f"{k}. {(CALLS, STORE, CAMERA)[k - 1]} {NIGHT}")
+
+        return on
+
+    r = draw(tmp_path / "a.pdf", *(page(k) for k in (1, 2, 3)))
+    assert words(r).count("RELEVANT STATUTES") == 2 and not r.furniture
+
+
+def test_a_footnote_called_together_with_one_on_the_next_page(tmp_path):
+    """'1,2' stays in the sentence, as footnote 2 is overleaf. Footnote 1 was then read as text,
+    and the sentence that the page cuts went on from it."""
+
+    def first(p: Page) -> None:
+        marked(p, f"1. {CALLS} {STORE}", "1,2", gap=14.4)
+        p.y -= 14.4
+        p.para("The office kept the list, and the investigators later went back to the store and")
+        p.y, p.size, p.pitch = 690, 9, 10.4
+        p.para(f"[1] {TIMES} {STORE}")
+
+    def second(p: Page) -> None:
+        p.para(f"asked the owner for it. {NIGHT}")
+        p.y, p.size, p.pitch = 690, 9, 10.4
+        p.para(f"[2] {SEE}")
+
+    r = draw(tmp_path / "a.pdf", first, second, listed(numbered((2, NIGHT))))
+    got = read(r)
+    assert got[0][0] == "1" and got[0][1].endswith(f"store and asked the owner for it. {NIGHT}")
+    assert got[-1] == (None, f"[1] {TIMES} {STORE}")
