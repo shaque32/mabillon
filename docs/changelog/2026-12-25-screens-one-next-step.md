@@ -54,7 +54,12 @@
   opened after a claim's page, one record 1.1 and 0.2 s, was 0.1 s, and one exhibit 1.7 and
   1.5 s, was 0.8 s; Claims, one claim, Timeline, Gaps and People as before. The names an exhibit
   may print are read once each (`core/restore/store.py`), with the same answers on 44,002 texts.
-  The whole suite, lint and eval: CI on the PR.
+  The identity links proposed before and after are the same, in the same order, with the same
+  records for and against: 6,534 on the four practice phones (their own people and 760 more names
+  taken from the phones) and 707 on the five open synthetic cases. Setting a name aside leaves
+  every stored row, verdict and check as it was, also in an audit made meanwhile (test).
+  The whole suite, lint and eval: CI on the PR, which now runs the Windows tests in five parts:
+  one of four had run past its 30 minutes.
 - Open: looked at in Chromium only; Safari, the Mac and Windows windows and a printed page
   are unverified until the CI jobs and a person have looked. No examiner has used the new pages.
   The citation tracer (`eval/fidelity/`) reads the old pages and has to learn the new ones. The
@@ -82,4 +87,5 @@
   document, and Gaps gives words that ask about each gap (#397)". §8 item 7: replace "a Help tab
   on every screen page with the support contact, a short what-Mabillon-does, and a bug report"
   with "Help on every page with or without a case: the next step, answers to common questions,
-  what every word means, Find, the support contact, and a bug report".
+  what every word means, Find, the support contact, and a bug report". The paragraph on CI: replace
+  "(4 on Windows, 2 on Ubuntu)" with "(5 on Windows, 2 on Ubuntu)".
