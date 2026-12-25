@@ -64,7 +64,7 @@ from core.contracts import (
     IdentityLinkStatus,
     Verdict,
 )
-from core.db import CaseLocked, connect
+from core.db import CaseFileMissing, CaseLocked, connect_existing
 from core.encryption import EncryptionError
 from core.identity.links import propose_links
 from core.llm import cloud as cloud_llm
@@ -330,7 +330,7 @@ class App:
     def open_case(self, case: cases.Case) -> None:
         if protect.is_locked(case):
             raise CaseLocked("this case is locked: open it with its passphrase or recovery key")
-        conn = connect(case.db)
+        conn = connect_existing(case.db)
         anchors = audit_log.anchors_path(case.db)
         try:
             # a broken or cut-short log fails closed: no review, no writes
@@ -364,6 +364,15 @@ class App:
         self.last_check = None
         if protect.state(case) != "plain":
             protect.lock(case)
+
+    def _close_missing(self) -> str | None:
+        """Close the open case if its database is no longer where it was (the folder was moved,
+        a drive was unplugged), and say so; None when it is there."""
+        if self.case is None or self.case.db.is_file():
+            return None
+        why = str(CaseFileMissing(self.case.db))
+        self._close_broken(self.case)
+        return f"Case closed: {why}. Mabillon put no file in its place."
 
     # -- identity
 
@@ -416,6 +425,11 @@ class App:
             if self._opened_here(req):
                 self._last_view = None  # the examiner left the case pages
             return self._help(req.path)
+        missing = self._close_missing()
+        if missing is not None:
+            self.flash = (missing, True)
+            if req.path not in (NO_CASE_GET if req.method == "GET" else NO_CASE_POST):
+                return self._redirect("/cases")
         if self.case is None:
             if req.method == "GET" and req.path not in NO_CASE_GET:
                 return self._redirect("/cases")
@@ -437,7 +451,7 @@ class App:
         if req.method == "POST" and req.path in OWN_DB_POST:
             return self._post(None, req)
         try:
-            conn = connect(self.case.db)
+            conn = connect_existing(self.case.db)
             conn.execute("PRAGMA busy_timeout = 10000")  # an audit may be saving a claim
         except CaseLocked as err:
             self.case = None
@@ -842,6 +856,7 @@ class App:
         except (
             ReviewError,
             audit_log.ChainBroken,
+            CaseFileMissing,
             CaseLocked,
             EncryptionError,
             ExhibitError,
@@ -872,7 +887,7 @@ class App:
             }[job.kind]
             raise ReviewError(f"wait until {what} finishes (or stop it)")
         if path == "/redecide" and self.case is not None:
-            conn = connect(self.case.db)
+            conn = connect_existing(self.case.db)
             try:
                 if pipeline.view_run(conn) != pipeline.last_run(conn):
                     raise ReviewError(
@@ -1244,7 +1259,7 @@ class App:
                 if lock in ("locked", "partial-locked"):
                     state = "locked"
                 else:
-                    conn = connect(c.db)
+                    conn = connect_existing(c.db)
                     try:
                         try:
                             audit_log.require_intact(conn, audit_log.anchors_path(c.db))
@@ -1296,7 +1311,7 @@ class App:
         expert; a case still being set up on Set up and run."""
         if self.case is None:
             return "/setup"
-        conn = connect(self.case.db)
+        conn = connect_existing(self.case.db)
         try:
             return "/" if pipeline.view_run(conn) is not None else "/setup"
         finally:
@@ -1513,7 +1528,7 @@ class App:
         _ = self.actor  # a named expert starts model work on the case
         case = self._open()
         try:
-            conn = connect(case.db)
+            conn = connect_existing(case.db)
         except (*db.Error, CaseLocked, EncryptionError):
             on_cloud = False
         else:
@@ -1561,7 +1576,7 @@ class App:
         if job is not None and job.running and job.cloud:
             return True  # the running audit keeps the choice it started with
         try:
-            conn = connect(self.case.db)
+            conn = connect_existing(self.case.db)
         except (*db.Error, CaseLocked, EncryptionError):
             return False
         try:
@@ -1789,12 +1804,17 @@ class App:
             return self._plain(411, "the upload has no length")
         if length > MAX_UPLOAD:
             return self._plain(413, "the file is larger than this screen accepts")
+        missing = self._close_missing()
+        if missing is not None:
+            _drain(stream, length)
+            self.flash = (missing, True)
+            return self._redirect("/cases")
         if self.case is None:
             self.flash = ("Open or make a case first.", True)
             return self._redirect("/cases")
         case = self.case
         try:  # uploads skip handle(), so they check the log here, before a byte is written
-            conn = connect(case.db)
+            conn = connect_existing(case.db)
             try:
                 audit_log.require_intact(conn, audit_log.anchors_path(case.db))
             finally:
@@ -1852,7 +1872,7 @@ class App:
             self.flash = (f"Not imported: {err}", True)
             return self._redirect(self._setup_files())
         _drain(stream, length - counted.read_bytes)
-        conn = connect(case.db)
+        conn = connect_existing(case.db)
         conn.execute("PRAGMA busy_timeout = 10000")
         try:
             got = cases.import_upload(
@@ -1902,7 +1922,7 @@ class App:
     def _letter_text(self, conn: sqlite3.Connection, page: pages.Page) -> Response:
         text = request_letter(conn)
         if text is None:
-            return self._not_found(page, "no request is needed for this case")
+            return self._not_found(page, "no request is drafted for this case")
         try:
             check_report_text(text)
         except InvariantViolation as err:
@@ -1962,7 +1982,7 @@ class App:
         conn = None
         if case is not None and case.db.exists():  # never create an empty database here
             try:
-                conn = connect(case.db)
+                conn = connect_existing(case.db)
                 conn.execute("PRAGMA busy_timeout = 10000")
             except (*db.Error, CaseLocked, EncryptionError):
                 conn = None
@@ -2102,7 +2122,7 @@ def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
 def _chain_problem(case: cases.Case) -> str | None:
     """Why this (unlocked) case cannot be opened for review, or None when its chain verifies."""
     try:
-        conn = connect(case.db)
+        conn = connect_existing(case.db)
     except (*db.Error, CaseLocked) as err:
         return f"cannot read: {err}"
     try:
