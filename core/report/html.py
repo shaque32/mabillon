@@ -617,6 +617,14 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
     return f"Local AI reviewer dismissed; no expert has decided it{later}"
 
 
+def _near_step(answer: near_miss.Answer | None) -> str:
+    """The expert step of a near miss the verdict rests on (rule 1c): it counts only because an
+    expert confirmed it."""
+    if answer is not None and answer.confirmed:
+        return f"Expert confirmed: {typed(answer.by)}"
+    return "An expert confirmed it for this verdict, and that answer no longer stands"
+
+
 def repair_marks(used: dict[str, testability.Used]) -> dict[str, str]:
     """Assumption id -> the line saying the shown audit used the testability step's proposal of
     it under an examiner's acceptance (testability.used_repairs, as the claim page reads it)."""
@@ -640,6 +648,7 @@ def verdict_trace(
     checks = {c.id: c for c in st.checks}
     stips = {s.id: s for s in pipeline.load_stipulations(conn)}
     assumptions = {a.id: a for a in st.assumptions}
+    near = {n.check.id: n.answer for n in st.near}
     marks = marks or {}
     names = (names or case_names.Names(conn)).for_claim(
         st.claim.text, near_miss.record_texts(conn, st.checks)
@@ -659,6 +668,8 @@ def verdict_trace(
             what = f"Check {e(c.check_name)} {e(c.check_version)}: {e(c.outcome.value)}"
             who = "Code (deterministic, no model)"
             step = "None needed: a code result anyone can re-run"
+            if cited in near and cited in decision.cited_check_ids:
+                step = _near_step(near[cited])
         elif cited in stips:
             s = stips[cited]
             what = f"Stipulation: {q(s.statement)}"

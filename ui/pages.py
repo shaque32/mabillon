@@ -3582,7 +3582,9 @@ def _must_be_true(
         r.assumption_id for r in st.checks if r.outcome is CheckOutcome.FAIL and r.id in cited
     }
     # rules 0.9.0, rule 1c: a near miss counts only once an expert confirms it
-    near = {n.assumption.id for n in st.near if n.check.id in cited}
+    # (an override keeps the rules' cited checks, and the verdict is then the expert's own)
+    rules_said = d is not None and d.verdict is Verdict.CONTRADICTED and d.override_note is None
+    near = {n.assumption.id for n in st.near if rules_said and n.check.id in cited}
     # rules 0.4.0: a failed check on an agent's assumption counts only once an expert confirms it
     awaiting = {c.assumption_id for c in st.agent_fails}
     opposed = _opposed(st)
