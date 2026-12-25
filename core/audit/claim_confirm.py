@@ -15,6 +15,7 @@ from core.audit import claim_answer as ca
 from core.audit import claim_terms
 from core.audit.claim_who import _AN_ID, _BY_DOCUMENT
 from core.audit.record_search import SearchError
+from core.identity.aliases import person_names
 
 if TYPE_CHECKING:
     from core.audit.claim_answer import AnswerCheck, Part
@@ -43,6 +44,10 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
             names |= search.names_for(n)
     elif _BY_DOCUMENT.search(why.casefold()):
         return ""  # the document is not at hand to look
+    said = [set(ca._words(n).split()) - _NO_NAME for n in names]
+    for full, aliases in person_names(search.conn).values():  # an expert's other names for them
+        if any(x and x <= set(ca._words(n).split()) for x in said for n in (full, *aliases)):
+            names = {*names, full, *aliases}
     numbers = {d for n in names if len(d := claim_terms.digits(n)) > 6 and not _LETTER.search(n)}
     asked = claim_terms.digits(c.account)
     if document and len(asked) > 6 and asked in numbers:
