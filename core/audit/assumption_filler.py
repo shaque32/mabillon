@@ -914,8 +914,10 @@ _ZONE = (
     r"|(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time)\b"
 )
 _CLOCK_END = r"(?:\b[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
-# "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time"
-_BEFORE_A_ZONE = r"\s*,?\s*(?:in\s+)?\(?"
+# "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time". After a comma
+# "CT" may be a person ("at 9:07 p.m., CT called"), so the two-letter ones count there only after
+# "in" or in brackets.
+_BEFORE_A_ZONE = r"(?:\s*(?:in\s+)?\(?|\s*,\s*(?:in\s+\(?|\(|(?!(?-i:[ECMP]T)\b)))"
 _TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}{_BEFORE_A_ZONE}(?P<z>{_ZONE})", re.IGNORECASE)
 # A zone that code does not read, so the range is never put in the phone's zone instead: an
 # abbreviation not in capitals ("pdt", or "pt" all in lowercase, since "Pt." after a time may
@@ -949,10 +951,12 @@ _ZONE_NAME = (
     rf"|(?i:(?:[a-z]+\s+){{0,2}}(?:{_ZONE_REGIONS})(?:\s+(?:standard|daylight|summer))?\s+time))\b"
 )
 _UNREAD_ZONE_RE = re.compile(
-    rf"(?i:{_CLOCK_END})\s*\(?(?P<z>{_OFFSET_ZONE}"
+    rf"(?i:{_CLOCK_END}{_BEFORE_A_ZONE})(?P<z>{_OFFSET_ZONE}"
     r"|(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst)\b|[ecmp]t\b"
     rf"|{_OTHER_ZONE}|{_ZONE_NAME})"
 )
+# "at 9:07 p.m., CT, on June 2": a zone or a person, so the time is not read
+_MAYBE_ZONE_RE = re.compile(rf"(?i:{_CLOCK_END})\s*,\s*(?P<z>[ECMP]T)\b(?=\s*(?:[,.;)]|on\b|$))")
 # "09:31:04 UTC", "9:31:04 p.m.", "09:31:04-04:00", "09:31:04 (UTC)", "09:31:04 Eastern Time":
 # a.m./p.m. or a zone after a time to the second, in any syntax a zone is written in after a
 # time, makes it a time of day, whatever word stands before it (`_states_seconds`; CodeRabbit
@@ -966,7 +970,7 @@ _ZONED_AFTER_RE = re.compile(
 # After a date only an offset, or a zone in brackets, counts: a capitalized word after a date
 # may be a person ("On January 9, 2026, AST called").
 _UNREAD_DATE_ZONE_RE = re.compile(
-    rf"\s*,?\s*(?:\(?(?P<z>{_OFFSET_ZONE})"
+    rf"\s*,?\s*(?:in\s+)?(?:\(?(?P<z>{_OFFSET_ZONE})"
     r"|\(\s*(?P<z2>(?i:utc|gmt|akst|akdt|[ecmp][sd]t|hst|[ecmp]t)\b"
     rf"|{_OTHER_ZONE}|{_ZONE_NAME})\s*\))"
 )
@@ -984,7 +988,8 @@ def unread_zone(text: str) -> str | None:
     for z in found:
         if not re.fullmatch(_ZONE, z, re.IGNORECASE):
             return z
-    return None
+    m = _MAYBE_ZONE_RE.search(plain)
+    return m.group("z") if m is not None else None
 
 
 _ENDS_TIMED_RE = re.compile(rf"{_CLOCK_END}\s*$", re.IGNORECASE)

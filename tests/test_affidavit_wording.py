@@ -554,3 +554,37 @@ def test_an_app_the_claim_does_not_name_is_still_refused(conn):
     text = f'On January 9, 2026, PETROV wrote "{QUOTE}" on Signal.'
     with pytest.raises(Reject, match="does not name the channel 'Wickr Pro'"):
         filler(conn)._resolve(claim(text), "", proposal("sender", channels=["Wickr Pro"]))
+
+
+@pytest.mark.parametrize(
+    ("claim", "zone"),
+    [
+        ("REYES called at 9:07 p.m., Pacific time, on June 2, 2026.", "Pacific time"),
+        ("REYES called at 9:07 p.m., PDT, on June 2, 2026.", "PDT"),
+        ("REYES called at 9:07 p.m. CT on June 2, 2026.", "CT"),
+        ("REYES called at 9:07 p.m., in CT, on June 2, 2026.", "CT"),
+        ("REYES called at 9:07 p.m. (CT) on June 2, 2026.", "CT"),
+        # a person's initials
+        ("On June 2, 2026, at 9:07 p.m., CT called REYES.", None),
+        ("At about 9:07 p.m., MT texted REYES.", None),
+    ],
+)
+def test_a_zone_after_a_comma_is_never_a_persons_initials(claim, zone):
+    assert written_zone("9:07 p.m.", claim) == zone
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "REYES called DIAZ on June 2, 2026 at 9:07 p.m., UTC+3.",
+        "REYES called DIAZ on June 2, 2026 at 9:07 p.m. in UTC+3.",
+        "REYES called DIAZ on June 2, 2026 at 9:07 p.m., BST.",
+        "REYES called DIAZ on June 2, 2026 at 9:07 p.m., CT.",  # a zone, or a person's initials
+        "REYES called DIAZ at 9:07 p.m., CT, on June 2, 2026.",
+        "On June 2, 2026, in UTC+3, REYES called DIAZ at 9:07 p.m.",
+    ],
+)
+def test_a_zone_after_a_comma_that_code_does_not_read_is_refused(claim):
+    words = "9:07 p.m." if "2026, in" not in claim else "June 2, 2026"
+    with pytest.raises(Reject):
+        written_zone(words, claim)
