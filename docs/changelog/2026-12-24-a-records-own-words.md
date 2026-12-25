@@ -35,7 +35,7 @@
     left-out name and left-out quoted words that say the same are two items in it. The check takes
     only the kinds of name an export writes, and the report prints a kind as text, never as markup.
     Report 0.48.0.
-- Where: PR #380
+- Where: main (#380 via #388, merged 2026-12-25)
 - Verified: `tests/test_record_words.py`, on synthetic case01. The four words in 36 text fields, and
   six names in every name field and as the examiner's: no page and no bundle refused, no claim left
   out, and none of the words outside a cited or typed span. The 23 lines that five reviews of the PR
@@ -56,7 +56,4 @@
   each line is written is planned for later, with labels a stored text cannot imitate. A name listed for a record the bundle leaves out cannot be compared with that record.
 - Affects: capabilities (the report, the pages and the bundles open for cases they refused) and the
   bundle's `withheld.jsonl`. No verdict, check, quote or time changes.
-- Status doc: pending: in the report's description, add "a name that holds a word Mabillon never
-  prints is listed under the claim as a record's value and never stands in one of Mabillon's
-  sentences; if one of Mabillon's own lines ever held such a word, that claim is named as not shown
-  and the rest is written (report 0.48.0)."
+- Status doc: applied 2026-12-25
