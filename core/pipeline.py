@@ -85,7 +85,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db
-from core.audit import challenge, claim_search, invariants, quotes, rules, stance
+from core.audit import (
+    challenge,
+    claim_search,
+    invariants,
+    quotes,
+    rules,
+    second_reading,
+    stance,
+)
 from core.audit import testability as testability_mod
 from core.audit._llm_json import ModelUnavailable
 from core.contracts import (
@@ -1529,6 +1537,11 @@ def run_audit(
         **({"challenge": challenge.VERSION} if components.challenge else {}),
         **({"testability": testability_mod.VERSION} if components.testability else {}),
         **({"claim_search": claim_search.VERSION} if components.claim_search else {}),
+        **(
+            {"claim_second_reading": second_reading.VERSION}
+            if components.claim_search and components.claim_search.second
+            else {}
+        ),
         "claim_order": [cl.id for cl in claims],
         "components": components.names(),
         **({"cloud": components.cloud} if components.cloud is not None else {}),
