@@ -47,7 +47,9 @@ _ITS_FILE = re.compile(  # "... shows that", "...'s call log"
     re.I,
 )
 _ON_IT = re.compile(r"\b(?:on|in|from) $", re.I)
-_COMMUNICATED = re.compile(r"\b(?:call|text|messag|wrote|writ|sen[dt]|phon(?:ed|ing)|told|ask)", re.I)
+_COMMUNICATED = re.compile(
+    r"\b(?:call|text|messag|wrote|writ|sen[dt]|phon(?:ed|ing)|told|ask)", re.I
+)
 
 
 class Named(NamedTuple):
@@ -92,10 +94,13 @@ def _phones_of(check: AnswerCheck, name: str) -> frozenset[str]:
         or len(claim_terms.digits(v)) > 6
         and any(claim_terms.same(v, n) for n in search.own_numbers({d}))
     ]  # fmt: skip
-    if on or given:
+    if on:
         return frozenset(on)
     whose = re.sub(r" (?:\w*PHONE|DEVICE|HANDSET)(?:[ -]\d+)?$", "", name).casefold()
-    return frozenset(d for d, names in called.items() if whose in names)
+    return frozenset(
+        d for d, names in called.items()
+        if whose in names and not (given and search.own_numbers({d}))  # its number is another
+    )  # fmt: skip
 
 
 def problems(check: AnswerCheck, claim: str, p: Part) -> list[str]:
@@ -132,6 +137,9 @@ def _another_phone(check: AnswerCheck, claim: str, p: Part) -> str:
             own = check.search.own_numbers(on)
             sides = [a for a in (r.sides[0], *r.sides[1]) if a]
             if any(check.search.holds_number(a, n[-10:]) for a in sides for n in own if len(n) > 6):
+                continue
+            theirs = set().union(*(check.search._phone_called[d] for d in on))
+            if any(check.search.called(a) & theirs for a in sides):
                 continue
         said = " ".join(p.words[named[0].start : named[0].end].split())
         return f"{c.id} stands in another phone's file than that of {said!r}"
@@ -182,9 +190,15 @@ def only_an_app(words: str) -> bool:
     return bool(_OF_AN_APP.fullmatch(ca._APP_NAMED.sub("@", words)))
 
 
-def copy_fits(
-    check: AnswerCheck, claim: str, p: Part, beside: set[str], reach: Reach
-) -> list[str]:
+def both_named(check: AnswerCheck, claim: str, p: Part, rows: Sequence[Any]) -> bool:
+    """Whether a part names who sent and who got a call, one of them by a word of the document."""
+    people = check.who.placed(claim, check._span(claim, p), rows, check._opened, p)
+    return all(any(x.side == side and x.named for x in people) for side in (SENT, GOT)) and not any(
+        r.group for r in rows
+    )
+
+
+def copy_fits(check: AnswerCheck, claim: str, p: Part, beside: set[str], reach: Reach) -> list[str]:
     """Why a part does not differ: the records it cites have another entry each, or a copy on the
     phone the claim names, that has the detail just as claimed."""
     rows = [r for c in p.records if (r := check.search.row(c.id))]
@@ -288,8 +302,11 @@ def _people_in(check: AnswerCheck, text: str) -> Iterable[str]:
 
 def _somebody_else(check: AnswerCheck, who: str, ident: str) -> bool:
     """Whether an expert tied a contact's number to people, and none of them has this name."""
-    tied = {n.casefold() for a, acc in check.search.names.account_names.items()
-            if claim_terms.same(acc.identifier, ident) for n in check.search.names_of(a)}  # fmt: skip
+    search = check.search
+    held = [
+        a for a, x in search.names.account_names.items() if claim_terms.same(x.identifier, ident)
+    ]
+    tied = {n.casefold() for a in held for n in search.names_of(a)}
     return bool(tied) and who.casefold() not in tied
 
 
@@ -322,14 +339,20 @@ def _to_one(check: AnswerCheck, claim: str, p: Part) -> str:
 # ---------------------------------------------------------------- "each ... within ten minutes"
 
 _OF_EVERY = re.compile(r"\b(?:each|every|all|always|both)\b", re.I)
-_REPLYING = re.compile(r"\b(?:answer|repl[iy]|respond|respon[ds]|wrote back|call(?:ed|ing) back|return)", re.I)
+_REPLYING = re.compile(
+    r"\b(?:answer|repl[iy]|respond|respon[ds]|wrote back|call(?:ed|ing) back|return)", re.I
+)
 
 
 _ONE_BEFORE = re.compile(r"\b(?:after|from|of) the (?:one before|last|previous)\b", re.I)
 
 
 def slow_answer(
-    check: AnswerCheck, blank: str, x: claim_times.Amount, cited: Sequence[Any], others: Sequence[Any]
+    check: AnswerCheck,
+    blank: str,
+    x: claim_times.Amount,
+    cited: Sequence[Any],
+    others: Sequence[Any],
 ) -> str:
     """Why "answered each of them within ten minutes" is not so of every answer cited: the time
     from the other side's record right before it."""
@@ -355,9 +378,11 @@ def slow_answer(
         if writer(r) != writer(rows[-1]) or writer(r) is None:
             continue
         chat = check.search.chat(r) if r.group else []
-        before = [o for o in {o.id: o for o in (*every.values(), *chat)}.values()
-                  if o.ts and o.ts < r.ts and o.device_id == r.device_id
-                  and writer(o) not in (None, writer(r)) and bool(o.group) == bool(r.group)]  # fmt: skip
+        before = [
+            o for o in (*every.values(), *chat)
+            if o.ts and o.ts < r.ts and o.device_id == r.device_id
+            and writer(o) not in (None, writer(r)) and bool(o.group) == bool(r.group)
+        ]  # fmt: skip
         if before:
             gap = (r.ts - max(o.ts for o in before)).total_seconds()
             if gap > x.seconds + 59:

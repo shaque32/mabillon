@@ -37,10 +37,16 @@ _REACHED = re.compile(  # "CW-1 called (646) 555-0104": the number of the other 
 )
 _DESCRIBED = re.compile(  # "a man who bought from Ada QUILL (the "BUYER")": the man, not her
     r"\b(?:an?|another|the) (?:[\w-]+ ){0,2}?(?:individual|person|man|woman|male|female|buyer"
-    r"|customer|source|officer|witness) (?:who|that)\b(?!.*\b(?:known|identified|named|is|was)\b)[^.;()]*$",
+    r"|customer|source|officer|witness) (?:who|that)\b"
+    r"(?!.*\b(?:known|identified|named|is|was)\b)[^.;()]*$",
     re.I,
 )
-_BY_MEANS = re.compile(r"(?:(?!\b(?:to|that|who|which|and)\b)[^.;()])*\b(?:using|from) (?:[a-z]+ ){0,4}")
+_RELATED = re.compile(  # "OTTO is an associate of QUILL": what he is to her is no name of his
+    r"(?<!\bname)(?<!\bnames)(?<!\buser) (?:of|for|with|and|from|against) (?:the |an? )?$"
+)
+_BY_MEANS = re.compile(
+    r"(?:(?!\b(?:to|that|who|which|and)\b)[^.;()])*\b(?:using|from) (?:[a-z]+ ){0,4}"
+)
 _USED = re.compile(r"^\W*(?:\w+ ){0,2}us(?:ed|es|ing) $")
 _ONE_MORE = re.compile(r"\W*(?:(?:and|or|also|the|later|then|numbers?|telephone|phone)\b\W*)*")
 _PERSON = r"(?:[A-Z][\w'’-]*\.? ){1,3}[A-Z][\w'’-]+"
@@ -108,6 +114,8 @@ def _in_sentence(said: str, label: str, names: Collection[str]) -> list[str]:
         ):  # fmt: skip
             after = after[1:]  # "CW-1 communicated with QUILL using (646) 555-0104"
             b = after[0][0]
+        if after and said[after[0][0]].isalpha() and _RELATED.search(said[b : after[0][0]]):
+            continue
         if not after or _REACHED.search(said[b : after[0][0]]):
             continue
         out.append(said[slice(*after[0])])

@@ -119,7 +119,9 @@ def _letters(text: str) -> str:
 def _names_shown(check: AnswerCheck, i: str) -> list[str]:
     """The name of a saved contact, or those a record shows for the other side's accounts."""
     if r := check.search.row(i):
-        far = [a for a in (r.sides[0], *r.sides[1]) if a and not check.search.is_own(a, r.device_id)]
+        far = [
+            a for a in (r.sides[0], *r.sides[1]) if a and not check.search.is_own(a, r.device_id)
+        ]
         names = [n for a in far for n in check.search.shown_as(a)]
     else:
         rows = check.conn.execute("SELECT name FROM contacts WHERE id = ?", (i,))

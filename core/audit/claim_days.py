@@ -765,7 +765,9 @@ class Days:
         n, a = self.clauses.index(c), c.spans[0][0]
         head = self.text[self._sentence(a)[0] : a]
         opens = not self._acts(self._sentence(a)[0], a) or re.search(
-            r"\b(?:and|but|that),? $", head
+            r"\b(?:and|but|that),? (?:(?:[\w-]+ ){0,4}?(?:seconds?|minutes?|hours?|days?) "
+            r"|(?:shortly|just|soon) )?$",
+            head,
         )
         others = self.clauses[n + 1 :] if opens else reversed(self.clauses[:n])
         here = self._sentence(a)
@@ -1166,8 +1168,8 @@ class Days:
         many = next((x for x in claim_times.amounts(head) if x.end >= len(head) - 1), None)
         for rx, _, hi in _WORDY:
             if many is None and (m := re.search(rf"(?:{rx.pattern}) $", head)):
-                if e.minute is None:
-                    return m.start(), None
+                if e.minute is None:  # "in the hours before" may still be told by the day
+                    return (m.start(), None) if hi <= 3600 else None
                 return m.start(), gap(lambda g, hi=hi: -300 <= g <= hi + 300)
         if many:
             if e.minute is None:

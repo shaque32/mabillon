@@ -1087,6 +1087,7 @@ class AnswerCheck:
             text
             or timed
             or claim_named.only_an_app(p.words)
+            or claim_named.both_named(self, claim, p, rows)
             or not texts
             and self.calls.tells(said)
             or self.counter.went_so(claim, self._span(claim, p), rows)
@@ -1106,7 +1107,8 @@ class AnswerCheck:
         for some in (p.records, *each):  # one that is cited to compare with does not fit it
             shown = p.model_copy(update={"finding": "shown", "records": some})
             went = self._how_it_went(claim, shown, beside)
-            why += [went] if went else self._grounds(claim, shown) + reach.problems(shown)
+            bare = shown.model_copy(update={"why": ""})  # its reason says why it would differ
+            why += [went] if went else self._grounds(claim, shown) + reach.problems(bare)
             why += self._details(claim, shown, {c.id for c in some}, beside)
         self._opened = opened
         if not why and self._close(claim, p, rows, beside):

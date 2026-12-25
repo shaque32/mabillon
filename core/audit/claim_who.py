@@ -45,7 +45,8 @@ _VERBS = {
     r"|explain(?:ed|ing)|offer(?:ed|ing)|mention(?:ed|ing)|announc(?:ed|ing)|suggest(?:ed|ing)"
     r"|propos(?:ed|ing)|admitt(?:ed|ing)|confirm(?:ed|ing)|insist(?:ed|ing)"
     r"|acknowledg(?:ed|ing)|quipped|wondered|agreed|demand(?:ed|ing)|threaten(?:ed|ing)"
-    r"|quot(?:ed|ing)|not(?:ed|ing)|reported|reporting|observ(?:ed|ing)|claimed|claiming|sp(?:oke"
+    r"|quot(?:ed|ing)|named(?= an? (?:\w+ )?price\b)"
+    r"|not(?:ed|ing)|reported|reporting|observ(?:ed|ing)|claimed|claiming|sp(?:oke"
     r"|eaks?)(?= of)",
     "send": r"sent|sends?|sending|forward(?:ed|ing)|shar(?:ed|es|ing)|text(?:ed|ing)"
     r"|messag(?:ed|ing)(?! (?:app|service|platform|program))|e-?mail(?:ed|ing)|relay(?:ed|ing)"
