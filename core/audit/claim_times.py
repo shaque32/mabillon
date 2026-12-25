@@ -227,6 +227,7 @@ def amounts(words: str) -> list[Amount]:
             n = n * 60 + (30 if m["mh1"] or m["mh2"] else 0) + (number(m["ms"]) if m["ms"] else 0)
             slack = max(20, n // 5) if n % 60 else max(45, n // 4)
             slack = slack if rough else min(slack, 60)
+            slack = 10 if re.search(r"\b(?:exactly|precisely) $", before, re.I) else slack
             slack = 2 if m["ms"] else 10 if exact else slack
 
         else:
