@@ -35,12 +35,13 @@ import unicodedata
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    NOT_COPY,
     SERVICE_CHANNELS,
     CaseData,
     Key,
@@ -51,6 +52,7 @@ from core.audit.checks._common import (
     in_window,
     involves_all,
     local_str,
+    messages_by_id,
     messages_for_accounts,
     messages_with_text,
     parties,
@@ -167,7 +169,14 @@ class Case:
     data: CaseData
     ids: idl.Case  # names on accounts, persons and every name word in the case
     files: dict[str, tuple[str, str, str]]  # source id -> (file name, fidelity, extraction)
-    phone_rows: dict[str, list[Row]] = field(default_factory=dict)  # source id -> its records
+    # (source id, app) -> when each of the app's records on that phone was, and which record
+    app_times: dict[tuple[str, str], list[tuple[datetime | None, str, str]]] = field(
+        default_factory=dict
+    )
+    # What the claims' people share, read once however many claims name them: the records
+    # between two sides, and the messages in which an account's user may name themselves.
+    between: dict[tuple[frozenset[str], ...], list[Row]] = field(default_factory=dict)
+    intros: dict[frozenset[str], list[Row]] = field(default_factory=dict)
 
     def person(self, person_id: str) -> idl.Person | None:
         return next((p for p in self.ids.persons if p.id == person_id), None)
@@ -433,14 +442,29 @@ def _intro_conflicts(person: idl.Person, words: list[str]) -> bool:
 # ---------------------------------------------------------------- someone else used it
 
 
+def _intro_rows(case: Case, accounts: set[str]) -> list[Row]:
+    """The messages these accounts sent that hold a self-introduction, copies on two phones
+    once. Copies share their words, so leaving the other messages out first changes no choice
+    _dedupe makes."""
+    key = frozenset(accounts)
+    if key not in case.intros:
+        sent = case.conn.execute(
+            "SELECT m.id, m.body FROM messages m"  # noqa: S608  (constant SQL)
+            f" WHERE m.sender_account_id IN (SELECT value FROM json_each(?)) AND {NOT_COPY}",
+            (json.dumps(sorted(accounts)),),
+        )
+        ids = [mid for mid, body in sent if _INTRO.search(body or "")]
+        rows = [r for r in messages_by_id(case.data, ids) if r.sender in accounts]
+        case.intros[key] = _dedupe(case.data, rows)
+    return case.intros[key]
+
+
 def _intro_fits(
     case: Case, keys: set[Key], persons: list[idl.Person]
 ) -> tuple[list[tuple[Row, str]], str]:
     accounts = case.data.account_ids(keys)
     found: list[tuple[Row, str]] = []
-    for row in _dedupe(
-        case.data, [r for r in messages_for_accounts(case.data, accounts) if r.sender in accounts]
-    ):
+    for row in _intro_rows(case, accounts):
         for m in _INTRO.finditer(row.text or ""):
             if (row.text or "")[m.end() : m.end() + 1] in ("'", "’"):
                 continue  # "this is Daniel's phone" names whose phone, not who is writing
@@ -583,8 +607,8 @@ def _handoff_fits(case: Case, claimed: list[Row]) -> tuple[list[tuple[Row, str]]
     out: dict[str, tuple[Row, str]] = {}
     claimed_ids = {r.id for r in claimed}
     spans: list[str] = []
-    # Per phone, the claimed messages in time order, each with its place in the claim, so each
-    # phone's records are read once (cached on the case) however many messages are claimed.
+    # Per phone, the claimed messages in time order, each with its place in the claim, so the
+    # phone's records near them are read once however many messages are claimed.
     anchors: dict[str, list[tuple[datetime, int, Row]]] = {}
     for i, c in enumerate(claimed):
         if c.ts_utc is None:
@@ -596,7 +620,7 @@ def _handoff_fits(case: Case, claimed: list[Row]) -> tuple[list[tuple[Row, str]]
     for sid, near in anchors.items():
         near.sort(key=lambda x: (x[0], x[1]))
         times = [t for t, _, _ in near]
-        for r in _phone_rows(case, sid):
+        for r in _phone_rows(case, sid, [(t - pad, t + pad) for t in times]):
             if r.kind != "message" or r.ts_utc is None:
                 continue
             # The claimed messages within the pad of this one, exactly, in the claim's order.
@@ -962,14 +986,36 @@ def _clock(
 # ---------------------------------------------------------------- the day boundary
 
 
+def _message_count(case: Case, accounts: set[str]) -> int:
+    """How many messages name these accounts, near enough to pick the side with fewer."""
+    ids = json.dumps(sorted(accounts))
+    return case.conn.execute(
+        "SELECT (SELECT COUNT(*) FROM messages"
+        "  WHERE sender_account_id IN (SELECT value FROM json_each(?)))"
+        " + (SELECT COUNT(*) FROM message_recipients"
+        "  WHERE account_id IN (SELECT value FROM json_each(?)))",
+        (ids, ids),
+    ).fetchone()[0]
+
+
+def _between(case: Case, sets: list[set[str]]) -> list[Row]:
+    """The records with a time that name every side, messages then calls, each in id order.
+    A record that names every side names the one with the fewest messages, so only that side's
+    are read, not the phone owner's every message."""
+    key = tuple(frozenset(s) for s in sets)
+    if key not in case.between:
+        few = min(sets, key=lambda s: _message_count(case, s))
+        rows = messages_for_accounts(case.data, few) + calls_for_accounts(case.data, few)
+        case.between[key] = [r for r in rows if r.ts_utc is not None and involves_all(r, sets)]
+    return case.between[key]
+
+
 def _party_rows(case: Case, a: Assumption) -> tuple[list[Row], list[set[str]]] | None:
     ps = parties(case.data, a.params)
     sets = [case.data.account_ids(p.keys) for p in ps]
     if len(sets) < 2 or not all(sets):
         return None
-    accounts = set().union(*sets)
-    rows = messages_for_accounts(case.data, accounts) + calls_for_accounts(case.data, accounts)
-    return [r for r in rows if r.ts_utc is not None and involves_all(r, sets)], sets
+    return _between(case, sets), sets
 
 
 def _day_boundary(
@@ -1144,36 +1190,84 @@ def _other_app(
 
 # Every message and call on one phone. Times are compared in Python as datetimes, to the
 # microsecond, never as text or through SQLite's millisecond julianday().
-_PHONE_RECORDS = (
+_PHONE_MESSAGES = (
     "SELECT m.id, 'message', m.source_id, t.app, m.sender_account_id, m.ts_utc, m.ts_raw,"
     " m.body, NULL, NULL FROM messages m JOIN threads t ON t.id = m.thread_id"
     " WHERE m.source_id = ?"
-    " UNION ALL"
-    " SELECT c.id, 'call', c.source_id, c.app, c.from_account_id, c.ts_utc, c.ts_raw, NULL,"
+)
+_PHONE_CALLS = (
+    "SELECT c.id, 'call', c.source_id, c.app, c.from_account_id, c.ts_utc, c.ts_raw, NULL,"
     " c.duration_s, c.to_account_id FROM calls c WHERE c.source_id = ?"
+)
+# Whether a stored time may fall on one of some days. A time not written as a day first may be
+# any day, so it is always read.
+_ON_DAYS = (
+    " AND (substr({0}, 1, 10) IN (SELECT value FROM json_each(?))"
+    " OR {0} NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*')"
 )
 
 
-def _phone_rows(case: Case, sid: str) -> list[Row]:
-    """Read once per phone and kept on the case, so a report reads each phone's records once."""
-    if sid not in case.phone_rows:
-        case.phone_rows[sid] = [
-            # A call's callee is read here; a message's recipients only for the edges shown.
-            Row(
-                r[0],
-                r[1],
-                r[2],
-                r[3],
-                r[4],
-                (r[9],) if r[9] else (),
-                _parse(r[5]),
-                r[6],
-                r[7],
-                r[8],
+def _days(spans: Iterable[tuple[datetime, datetime]]) -> set[str]:
+    """Every day a stored time inside one of these spans may be written with. An offset moves
+    the written day by one at most, so a day is added at each end."""
+    out: set[str] = set()
+    for start, end in spans:
+        first, last = (t.astimezone(UTC).date().toordinal() for t in (start, end))
+        for n in range(max(first - 1, 1), min(last + 1, date.max.toordinal()) + 1):
+            out.add(date.fromordinal(n).isoformat())
+    return out
+
+
+def _phone_row(r: tuple) -> Row:
+    # A call's callee is read here; a message's recipients only for the edges shown.
+    to = (r[9],) if r[9] else ()
+    return Row(r[0], r[1], r[2], r[3], r[4], to, _parse(r[5]), r[6], r[7], r[8])
+
+
+def _phone_rows(case: Case, sid: str, spans: Iterable[tuple[datetime, datetime]]) -> list[Row]:
+    """One phone's messages and calls near these spans: every record with a time in one of them,
+    and others the caller still has to compare. A large phone holds far more than a claim needs."""
+    days = json.dumps(sorted(_days(spans)))
+    found = case.conn.execute(
+        _PHONE_MESSAGES
+        + _ON_DAYS.format("m.ts_utc")
+        + " UNION ALL "
+        + _PHONE_CALLS
+        + _ON_DAYS.format("c.ts_utc"),
+        (sid, days, sid, days),
+    )
+    return [_phone_row(r) for r in found]
+
+
+def _phone_record(case: Case, sid: str, kind: str, record_id: str) -> Row:
+    sql = _PHONE_MESSAGES + " AND m.id = ?" if kind == "message" else _PHONE_CALLS + " AND c.id = ?"
+    return _phone_row(case.conn.execute(sql, (sid, record_id)).fetchone())
+
+
+def _app_times(case: Case, sid: str, app: str) -> list[tuple[datetime | None, str, str]]:
+    """The time, id and kind of each record an app has on one phone (its name's letter case and
+    outer spaces aside), read once per case."""
+    key = (sid, app.strip().casefold())
+    if key not in case.app_times:
+        named = [
+            a
+            for (a,) in case.conn.execute(
+                "SELECT app FROM threads UNION SELECT app FROM calls WHERE source_id = ?", (sid,)
             )
-            for r in case.conn.execute(_PHONE_RECORDS, (sid, sid))
+            if a.strip().casefold() == key[1]
         ]
-    return case.phone_rows[sid]
+        case.app_times[key] = [
+            (_parse(ts), rid, kind)
+            for ts, rid, kind in case.conn.execute(
+                "SELECT m.ts_utc, m.id, 'message' FROM messages m JOIN threads t"
+                " ON t.id = m.thread_id"
+                " WHERE m.source_id = ? AND t.app IN (SELECT value FROM json_each(?))"
+                " UNION ALL SELECT ts_utc, id, 'call' FROM calls"
+                " WHERE source_id = ? AND app IN (SELECT value FROM json_each(?))",
+                (sid, json.dumps(named)) * 2,
+            )
+        ]
+    return case.app_times[key]
 
 
 def _app_quiet(
@@ -1194,22 +1288,18 @@ def _app_quiet(
         window = p.window
         for app in apps:
             for sid in case.data.sources_for(p.device_ids):
-                rows = _phone_rows(case, sid)
-                mine_ = [r for r in rows if r.app.strip().casefold() == app.strip().casefold()]
-                holds = len(mine_)
-                untimed = sum(1 for r in mine_ if r.ts_utc is None)
-                inside = sum(1 for r in mine_ if r.ts_utc and in_window(r.ts_utc, window))
+                mine_ = _app_times(case, sid, app)
+                if not mine_:
+                    continue  # this phone holds no records of the app at all
+                if any(t is None or in_window(t, window) for t, _, _ in mine_):
+                    continue  # the app has records in the window, or some that cannot be placed
                 rest = sum(
                     1
-                    for r in rows
+                    for r in _phone_rows(case, sid, [(window.start_utc, window.end_utc)])
                     if r.app.strip().casefold() != app.strip().casefold()
                     and r.ts_utc
                     and in_window(r.ts_utc, window)
                 )
-                if not holds:
-                    continue  # this phone holds no records of the app at all
-                if inside or untimed:
-                    continue  # the app has records in the window, or some that cannot be placed
                 if not rest:
                     continue  # the whole phone is quiet; the gaps view covers that
                 used.append(a.id)
@@ -1217,16 +1307,16 @@ def _app_quiet(
                 key = (app, window.raw, window.start_utc, window.end_utc)
                 phones = quiet.setdefault(key, [])
                 phones.append(f"{cite(sid)} ({rest} other record(s))")
-                timed = [r for r in mine_ if r.ts_utc is not None]
-                before = [r for r in timed if r.ts_utc < window.start_utc]  # type: ignore[operator]
-                after = [r for r in timed if r.ts_utc > window.end_utc]  # type: ignore[operator]
+                before = [x for x in mine_ if x[0] < window.start_utc]  # type: ignore[operator]
+                after = [x for x in mine_ if x[0] > window.end_utc]  # type: ignore[operator]
                 edges = (
-                    ("last before", max(before, key=lambda r: (r.ts_utc, r.id), default=None)),
-                    ("first after", min(after, key=lambda r: (r.ts_utc, r.id), default=None)),
+                    ("last before", max(before, default=None)),
+                    ("first after", min(after, default=None)),
                 )
-                for edge, row in edges:
-                    if row is None:
+                for edge, at in edges:
+                    if at is None:
                         continue
+                    row = _phone_record(case, sid, at[2], at[1])
                     if row.kind == "message":  # copies are told apart by who they went to
                         row = replace(row, recipients=_recipients(case, row.id))
                     pairs.append(

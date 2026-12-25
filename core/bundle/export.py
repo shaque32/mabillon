@@ -745,10 +745,12 @@ def _build(
     clock: Clock | None,
     include: tuple[str, ...],
     left_out: dict[str, str],
+    step: Callable[[str], None],
 ) -> tuple[bytes, dict[str, Any], dict[str, Any], dict[str, int], Plan, datetime]:
     """(the bundle's bytes, run, audit-log head, contents, scope, export time), read from the
     case inside export_bundle's transaction. Refuses what cannot be exported. `left_out` takes
     the claims the report could not show (core/report/html.render_report)."""
+    step("Reading the case")
     run, last = pipeline.view_run(conn), pipeline.last_run(conn)
     if last is None:
         raise ReviewError("no completed audit to export; run the audit first")
@@ -793,6 +795,7 @@ def _build(
     mem = load(files)
     try:
         facts = derived(mem, run, scope.withheld)
+        step("Writing the report")
         report = _report(conn, mem, logged, scope, left_out)
     finally:
         mem.close()
@@ -828,6 +831,7 @@ def _build(
         json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     ).encode()
 
+    step("Packing the files")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for name in sorted(files):
@@ -836,6 +840,7 @@ def _build(
             info.external_attr = 0o644 << 16
             zf.writestr(info, files[name])
     data = buf.getvalue()
+    step("Checking the bundle as verify-bundle does")
     _self_check(data)
     if encrypted_case:
         assert passphrase is not None  # noqa: S101 - checked by export_bundle
@@ -961,6 +966,7 @@ def export_bundle(
     inputs_dir: Path | None = None,
     clock: Clock | None = None,
     include: str | list[str] | tuple[str, ...] | None = None,
+    step: Callable[[str], None] | None = None,
 ) -> ExportResult:
     """Write the bundle for the latest completed audit to `out` (a new file). The caller has
     already checked the audit log (core/review/audit_log.require_intact), as every path that
@@ -973,7 +979,8 @@ def export_bundle(
     `passphrase` (core/bundle/sealed.py); without one it is refused, never written in plain
     form. The export is logged (bundle.export, with the bundle's SHA-256) only after the file
     is fully written; if that entry cannot be written the file is removed, so a failed export
-    leaves neither a bundle nor a success entry."""
+    leaves neither a bundle nor a success entry. `step` is told what the export is doing as each
+    part starts: a large phone takes minutes."""
     _expert(actor)
     chosen = parts(include)
     if not counsel_confirmed:
@@ -1002,7 +1009,16 @@ def export_bundle(
     left_out: dict[str, str] = {}
     try:
         data, run, head, counts, scope, now = _build(
-            conn, actor, encrypted_case, passphrase, timeline, inputs_dir, clock, chosen, left_out
+            conn,
+            actor,
+            encrypted_case,
+            passphrase,
+            timeline,
+            inputs_dir,
+            clock,
+            chosen,
+            left_out,
+            step or (lambda _doing: None),
         )
         bundle_sha = sha256(data)
         _publish(out, data)

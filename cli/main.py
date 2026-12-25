@@ -98,6 +98,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -123,6 +125,34 @@ def _ask(prompt: str) -> str:
     if not sys.stdin.isatty():
         raise SystemExit("this needs a passphrase typed in a terminal")
     return getpass.getpass(prompt)
+
+
+class _Working:
+    """Says what a long command is doing, and every `every` seconds that it is still at it, so a
+    few silent minutes on a large phone do not read as a frozen program. On the error stream:
+    the command's own output stays as it was."""
+
+    def __init__(self, first: str, every: float = 10.0) -> None:
+        self.every, self.started = every, time.monotonic()
+        self.over = threading.Event()
+        self.ticker = threading.Thread(target=self._tick, daemon=True)
+        self(first)
+
+    def __call__(self, doing: str) -> None:
+        print(f"{doing}...", file=sys.stderr, flush=True)
+
+    def _tick(self) -> None:
+        while not self.over.wait(self.every):
+            took = int(time.monotonic() - self.started)
+            print(f"  still working, {took} s so far", file=sys.stderr, flush=True)
+
+    def __enter__(self) -> _Working:
+        self.ticker.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.over.set()
+        self.ticker.join()
 
 
 def _unlock(path: Path) -> None:
@@ -507,17 +537,19 @@ def cmd_export_bundle(a: argparse.Namespace) -> int:
         except ValueError as e:
             raise SystemExit(f"error: {e}") from e
     try:
-        r = export_bundle(
-            conn,
-            a.out,
-            by,
-            counsel_confirmed=True,
-            encrypted_case=encrypted,
-            passphrase=passphrase,
-            timeline=from_case(case.settings),
-            inputs_dir=case.inputs if case.inputs.is_dir() else None,
-            include=include,
-        )
+        with _Working("Starting the export (a large phone takes a few minutes)") as working:
+            r = export_bundle(
+                conn,
+                a.out,
+                by,
+                counsel_confirmed=True,
+                encrypted_case=encrypted,
+                passphrase=passphrase,
+                timeline=from_case(case.settings),
+                inputs_dir=case.inputs if case.inputs.is_dir() else None,
+                include=include,
+                step=working,
+            )
     except actions.ReviewError as e:
         raise SystemExit(f"error: {e}") from e
     print(f"wrote {r.path}{' (encrypted)' if r.encrypted else ''}")
@@ -535,7 +567,8 @@ def cmd_verify_bundle(a: argparse.Namespace) -> int:
     except OSError:
         encrypted = False  # verify_bundle reports why it cannot be read
     passphrase = _ask("Bundle passphrase: ") if encrypted else None
-    findings = verify_bundle(a.bundle, a.inputs, passphrase)
+    with _Working("Checking the bundle (a large phone takes a few minutes)"):
+        findings = verify_bundle(a.bundle, a.inputs, passphrase)
     for level, title in ((PASS, "VERIFIED"), (NOTE, "NOT VERIFIED"), (FAIL, "FAILED")):
         rows = [f for f in findings if f.level == level]
         if rows:
