@@ -298,6 +298,14 @@ def _signin(signin: SignIn) -> str:
     )
 
 
+def _tied(field: str, wrong: bool) -> str:
+    """Ties a field's box to the words about it (ids `<field>-wrong` and `<field>-help`), so a
+    screen reader says them after its name: what was wrong first, then the help."""
+    if wrong:
+        return f" aria-invalid=true aria-describedby='{field}-wrong {field}-help'"
+    return f" aria-describedby='{field}-help'"
+
+
 # ---------------------------------------------------------------- the name
 
 
@@ -318,11 +326,10 @@ def _name(
     field = (
         "<div class='k-field'><small id='name-help'>In full, as it should read on the report."
         "</small><div class='st-line'><input type='text' id='your-name' name='name' "
-        f"value='{e(filled)}' maxlength='60' autocomplete='name' aria-describedby='name-help' "
-        f"required{' autofocus' if solid and first else ''}"
-        f"{' aria-invalid=true' if wrong else ''}>"
+        f"value='{e(filled)}' maxlength='60' autocomplete='name' "
+        f"required{' autofocus' if solid and first else ''}{_tied('name', bool(wrong))}>"
         f"<button type='submit'{' class=primary' if solid else ''}>Save name</button></div>"
-        + (k.refused(e(wrong.fix)) if wrong else "")
+        + (k.refused(f"<span id='name-wrong'>{e(wrong.fix)}</span>") if wrong else "")
         + "</div>"
     )
     who = f"<span class='st-who'>{typed(page.expert) if page.expert else 'your name'}</span>"
@@ -424,7 +431,7 @@ def _paste(page: Page, key: Key, wrong: str, solid: bool) -> str:
     """The key's one field, folded away until someone needs it. A pasted key is never shown."""
     line = (
         "<div class='st-line'><input type='password' id='ai-key' name='api_key' "
-        f"autocomplete='off' required{' aria-invalid=true' if wrong else ''}>"
+        f"autocomplete='off' required{_tied('key', bool(wrong))}>"
         f"<button type='submit'{' class=primary' if solid else ''}>Save key</button></div>"
     )
     form = page.form(
@@ -433,9 +440,11 @@ def _paste(page: Page, key: Key, wrong: str, solid: bool) -> str:
             "ai-key",
             "The key",
             line,
-            help="The key Mabillon gave you, or your firm's own key if its Anthropic account has "
-            f"zero data retention in writing. It starts with {BEGINS}",
-            error=e(wrong).replace("sk-ant-.", BEGINS),
+            help="<span id='key-help'>The key Mabillon gave you, or your firm's own key if its "
+            f"Anthropic account has zero data retention in writing. It starts with {BEGINS}</span>",
+            error=f"<span id='key-wrong'>{e(wrong).replace('sk-ant-.', BEGINS)}</span>"
+            if wrong
+            else "",
         ),
         "st-form",
         HERE,

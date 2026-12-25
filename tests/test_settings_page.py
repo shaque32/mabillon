@@ -359,7 +359,10 @@ def test_before_a_key_its_two_warnings_stand_beside_the_field(screen):
     assert "It is saved on this computer, not encrypted, readable by your user account" in text
     assert "never shown again. Every case without a key of its own uses it." in text
     assert "To keep a key inside one encrypted case instead, save it at step 2" in text
-    assert "<input type='password' id='ai-key' name='api_key' autocomplete='off' required>" in fold
+    assert (
+        "<input type='password' id='ai-key' name='api_key' autocomplete='off' required "
+        "aria-describedby='key-help'>" in fold
+    )
 
 
 def test_a_key_removed_leaves_the_cases_that_used_it_waiting(screen):
@@ -425,6 +428,46 @@ def test_a_refused_key_says_why_and_is_never_written_back(screen, pasted, why):
     assert "aria-invalid=true" in key and "value=" not in key.split("id='ai-key'", 1)[1][:80]
     assert not pasted or pasted not in page
     assert "aria-invalid" not in section(screen.open(), "key")
+
+
+def part(page: str, id: str) -> str:
+    """The words of the one element that carries this id."""
+    starts = list(re.finditer(rf"<(\w+) id='{id}'[^>]*>", page))
+    assert len(starts) == 1, id
+    rest, depth = page[starts[0].end() :], 1
+    for tag in re.finditer(rf"<(/?){starts[0][1]}\b[^>]*>", rest):
+        depth += -1 if tag[1] else 1
+        if not depth:
+            return reads(rest[: tag.start()])
+    raise AssertionError(f"{id} is never closed")
+
+
+def heard(page: str, id: str) -> list[str]:
+    """What a screen reader says after a field's name: the parts of the page it is tied to."""
+    field = re.search(rf"<input[^>]* id='{id}'[^>]*>", page)
+    assert field, id
+    tied = re.search(r"aria-describedby='([^']+)'", field[0])
+    return [part(page, each) for each in tied[1].split()] if tied else []
+
+
+def test_each_field_is_read_with_its_help_and_first_with_what_was_wrong(screen):
+    in_full = "In full, as it should read on the report."
+    begins = "It starts with sk-ant-."
+    page = screen.open()
+    assert heard(page, "your-name") == [in_full]
+    (which_key,) = heard(page, "ai-key")
+    assert "zero data retention in writing" in which_key and which_key.endswith(begins)
+
+    screen.name("")
+    assert heard(screen.open(), "your-name") == ["The name is empty. Type it in full.", in_full]
+    screen.key("my-synthetic-password")
+    page = screen.open()
+    assert heard(page, "ai-key") == [
+        "That is not an Anthropic key: one starts with sk-ant-. Copy the whole key and paste it "
+        "again.",
+        which_key,
+    ]
+    assert heard(page, "your-name") == [in_full]  # the other field is not called wrong
 
 
 def test_a_key_kept_inside_the_open_case_is_left_alone(screen):
