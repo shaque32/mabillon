@@ -10,7 +10,7 @@
   the output may hold two message stores (two users of the phone, or a store and a copy of it)
   and its calls may be two people's: it is now refused before anything is stored, in plain words
   that name the table and the id and say what to do.
-- Where: PR #369
+- Where: main (#369, merged 2026-12-25)
 - Verified: Full tests pass (17,242 after taking main 67dca15d; the free replay of the 663 stored
   claims moves nothing) and make eval is unchanged (case01 gated 1.00, hostile PASS, case02
   aggregate 0.90, 0 false supported). Two synthetic outputs (one iLEAPP, one ALEAPP) and the LEAPP
@@ -30,7 +30,4 @@
   bundle made before keeps its old raw times and texts until the file is imported again; a call's
   record text shows its raw time, so that text loses the added words. Verdict rules, privacy and
   customer-facing claims none.
-- Status doc: pending: importer line `leapp` 0.4.2 -> 0.4.3 (raw times and message texts exactly
-  as LEAPP wrote them; an output where one message id names two messages is refused in plain words);
-  report 0.45.2 -> 0.47.0; import check 1.3.1 -> 1.3.2; citation tracer
-  0.3.0 -> 0.3.1.
+- Status doc: applied 2026-12-25
