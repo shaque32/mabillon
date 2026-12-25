@@ -60,7 +60,9 @@ class ThreadInfo:
 @dataclass(frozen=True)
 class Related:
     thread: ThreadInfo
-    shared: tuple[str, ...]  # identifiers (or confirmed persons) the two threads share
+    # what the two threads share, each after its kind and a colon: identifiers, and the names of
+    # confirmed persons
+    shared: tuple[str, ...]
     lines: tuple[Line, ...]  # messages in the same period as the main context
     nearest: bool  # True if no message fell in that period and the nearest ones are shown
     more: int  # messages in the period beyond RELATED_CAP
@@ -203,6 +205,8 @@ def related_threads(
     devices = dict(conn.execute("SELECT id, device_id FROM threads"))
     own = _own_keys(conn, devices.get(thread_id))
     counterparts = mine - own
+    # an account is keyed to a person only by a link an expert confirmed, so the name may stand
+    names = {f"person:{i}": f"person:{n}" for i, n in conn.execute("SELECT id, name FROM persons")}
     out: list[Related] = []
     for other, theirs in sorted(keys.items()):
         if other == thread_id:
@@ -218,7 +222,8 @@ def related_threads(
         if info is None:
             continue
         lines, nearest, more = _period(conn, other, first_utc, last_utc)
-        out.append(Related(info, tuple(sorted(shared)), tuple(lines), nearest, more))
+        said = tuple(sorted({names.get(k, k) for k in shared}))
+        out.append(Related(info, said, tuple(lines), nearest, more))
     return out
 
 

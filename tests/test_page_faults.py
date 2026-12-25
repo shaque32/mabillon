@@ -5,6 +5,7 @@ after an unexpected error. All data is synthetic."""
 from __future__ import annotations
 
 import io
+import re
 import shutil
 import sqlite3
 import time
@@ -372,6 +373,27 @@ def test_no_related_thread_says_what_that_leaves_out(conn, db) -> None:
     assert other and NO_RELATED in page.text and NO_RELATED in render_report(conn)
     assert "No other thread shares" not in page.text + render_report(conn)
     assert "A thread elsewhere that shares only one is not listed." in NO_RELATED
+
+
+def test_a_shared_person_is_named_and_never_by_an_id(conn, db) -> None:
+    accounts = conn.execute(
+        "SELECT id FROM accounts WHERE identifier = '5551234' ORDER BY id"
+    ).fetchall()
+    with conn:
+        conn.execute("INSERT INTO persons VALUES ('person:subject-2', 'Dana Reyes', ?)", (EXPERT,))
+        for (account,) in accounts:
+            conn.execute("DELETE FROM identity_links WHERE account_id = ?", (account,))
+            conn.execute(
+                "INSERT INTO identity_links (id, person_id, account_id, status, tier,"
+                " basis, decided_by) VALUES (?, 'person:subject-2', ?, 'confirmed', 'confirmed',"
+                " 'test', ?)",
+                (f"link:{account}", account, EXPERT),
+            )
+    ex = _add(conn, "need 2 more by friday")
+    (m,) = load_matches(conn, load_excerpts(conn, ex.id)[0].id)
+    for page in (render_report(conn), _get(_app(db), "/exhibit/match", id=m.id).text):
+        said = re.findall(r"Shares (.*?)\.</", page)
+        assert any("Dana Reyes" in s for s in said) and "person:" not in "".join(said)
 
 
 # ---------------------------------------------------------------- 4. a missing case file
