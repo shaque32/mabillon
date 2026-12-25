@@ -145,6 +145,7 @@ from core.audit.checks._common import (
     namespace,
     person_party,
 )
+from core.audit.checks.claim_date import written_date, wrong_weekday
 from core.contracts import AssumptionKind, Claim, ClaimType, ModelRun, TimeWindow
 from core.identity.aliases import answers as alias_answers
 from core.identity.aliases import (
@@ -288,7 +289,10 @@ MAX_PROPOSALS = 8
 #      second (`ANSWERED_S`), which the time check reads (policy P1, Arsh, 2026-12-09).
 #      "answered" alone counts as read only beside a caller row, since it also says who took
 #      the call (Claude review 2 on #304).
-FILLER_VERSION = "26"
+#  27: a claim that writes a date with the wrong weekday ("Tuesday, April 24, 2023", a Monday)
+#      gets a core `claim_date` row naming those words, which the calendar check reads (rule 1c,
+#      rules 0.9.0, Arsh, 2026-12-24). A range on that date is still refused.
+FILLER_VERSION = "27"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -322,6 +326,7 @@ TEMPLATE_HELP: dict[str, str] = {
     "event": "an event the claim states happened (a seizure, a meeting, a delivery).",
     # code-only (CODE_ONLY_TEMPLATES): never in a prompt
     "caller": "who placed one call, read by code from the claim's plain words.",
+    "claim_date": "the weekday the claim writes is its date's, by the calendar alone.",
 }
 
 # A party written right after a verb of telling ("PETROV instructed REYES by Telegram"): the
@@ -1365,6 +1370,48 @@ def weekday_mismatch(text: str, years: set[int]) -> bool:
     """True when the text gives a weekday beside a date ("Tuesday, March 3, 2025") that is
     not that date's weekday. A date whose year is not plain is not judged."""
     return any(wrong for _, wrong in _weekday_judgements(text, years))
+
+
+# What may stand right before a weekday that is its date's own: the start of a sentence, a word
+# that places the claim's act on that day, or a clock time. A closed list, so a weekday listed
+# with another ("Monday and Tuesday, April 24, 2023") is never read as that date's alone.
+_DATE_LEAD_RE = re.compile(
+    r"(?:^|[.!?;:]|[ap]\.?m\.?,?|\b(?:on|of|about|around|since|by|from|until|before|after|dated|"
+    r"the|that))\s*$",
+    re.IGNORECASE,
+)
+
+
+def wrong_dates(claim: str) -> list[tuple[str, date]]:
+    """The dates a claim writes with the wrong weekday ("Tuesday, April 24, 2023", a Monday), in
+    its own words (rule 1c, rules 0.9.0). Only a weekday right before one full date with its own
+    year, outside quoted words, whose lead is on `_DATE_LEAD_RE`; and none when the claim also
+    names the day of the week that date was, which may be the claim correcting it."""
+    text = _unquoted(_flat(_nfc(claim)))
+    out: dict[str, date] = {}
+    for m in _DATE_RE.finditer(text):
+        wd = _WD_BEFORE_RE.search(text[: m.start()])
+        if wd is None or m.group(3) is None or m.group(5) is not None:
+            continue
+        raw = text[wd.start() : m.end()]
+        got = written_date(raw)
+        if (
+            got is not None
+            and got[1] < date.max  # its range ends on the next day, and there is none
+            and wrong_weekday(raw)
+            and _DATE_LEAD_RE.search(text[: wd.start()])
+            and not re.search(rf"\b{got[1]:%A}s?\b", text, re.IGNORECASE)
+        ):
+            out[raw] = got[1]
+    return list(out.items())
+
+
+def _date_row(raw: str, written: date) -> Proposal:
+    """The row the calendar check reads. Its window is the day in UTC: no record is compared
+    with it, so no phone's zone is read into it."""
+    day = datetime.combine(written, time(0))
+    window = local_window(day, day + _DAY, "UTC", raw)
+    return Proposal("claim_date", {"window": window}, code_made=True)
 
 
 def _near(t: datetime, times: list[time]) -> bool:
@@ -6139,6 +6186,15 @@ class LocalAssumptionFiller:
     # -- Filler
 
     def __call__(self, claim: Claim, allowed: list[Template]) -> list[Proposal]:
+        """The model's fills as code kept them, then a row for each date the claim writes with
+        the wrong weekday (filler 28). Such a date is read by no other row: its ranges are
+        still refused, and the claim stays not tested when nothing else is left."""
+        got = self._fill(claim, allowed)
+        if "claim_date" not in {t.id for t in allowed}:
+            return got
+        return [*got, *(_date_row(raw, day) for raw, day in wrong_dates(claim.text))]
+
+    def _fill(self, claim: Claim, allowed: list[Template]) -> list[Proposal]:
         allowed_ids = {t.id for t in allowed}
         offered = [t for t in allowed if t.id not in CODE_ONLY_TEMPLATES]  # the model's to fill
         run_id = model_run_id(self.model)

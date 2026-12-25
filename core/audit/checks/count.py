@@ -178,6 +178,7 @@ def each_way_open_sides(
     ]
 
 
+ONE_SIDE_SILENT = "Not finding a message each way does not mean one was never sent"
 _EACH_WAY_OPEN = (
     "A message each way rests on rows that repeat another's words and time, which may be one "
     "message; an expert must decide which rows are the same message"
@@ -418,7 +419,7 @@ class CountCheck(TemplateCheck):
             lines.append(f"{a.describe()} sent {by_a} of them and {b.describe()} sent {by_b}")
             one_side_silent = not (by_a and by_b)
             if one_side_silent:
-                lines.append("Not finding a message each way does not mean one was never sent")
+                lines.append(ONE_SIDE_SILENT)
             ew_groups = groups  # read over the counted rows and those beside them
             open_sides = (
                 []

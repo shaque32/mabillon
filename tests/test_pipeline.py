@@ -74,7 +74,7 @@ def conn(built_case, tmp_path) -> sqlite3.Connection:
 def supporting_rule(lie_about_basis: bool = False):
     """Test-only rule: SUPPORTED when any supporting item is accepted, citing those items."""
 
-    def rule(claim, assumptions, evidence, checks, stipulations, pipeline_run_id):
+    def rule(claim, assumptions, evidence, checks, stipulations, pipeline_run_id, **_ids):
         ok = [
             e
             for e in evidence
