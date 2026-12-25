@@ -5600,7 +5600,7 @@ def _claim_type_note(
     if moved.back_by:
         return (
             f"<p class='muted'>Listed as {e(was)}, the type the model gave it."
-            f" {e(moved.back_by.removeprefix('expert:'))} set it back from {e(now)}.</p>"
+            f" {typed(moved.back_by.removeprefix('expert:'))} set it back from {e(now)}.</p>"
         )
     note = (
         f"<p class='muted'>Listed as {e(now)}, not {e(was)} as the model had it: it says"

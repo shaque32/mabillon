@@ -23,9 +23,12 @@ from core.ingest.govdoc import (
     _SHORT_FORMS,
     _TITLES,
     PARSER_VERSION,
+    CutEnds,
     GovDocIngestResult,
     PdfGovDocIngester,
+    _body_paragraphs,
     _build_page,
+    _cut_at,
     cut_ends,
     page_break_note,
 )
@@ -1202,6 +1205,11 @@ def test_both_halves_of_a_cut_sentence_say_so(tmp_path, conn):
     )
     cut = cut_ends(conn, r.govdoc.id)
     assert {n: (c.opens, c.ends) for n, c in cut.items()} == {2: (False, True), 3: (True, False)}
+    # a page asks for one paragraph at a time, and gets the same answer
+    paras = _body_paragraphs(conn, r.govdoc.id)
+    assert {p.para_no: _cut_at(paras, i) for i, p in enumerate(paras)} == {
+        p.para_no: cut.get(p.para_no, CutEnds()) for p in paras
+    }
     notes = _notes(conn, r)
     assert "ends mid-sentence on page 2" in (notes["Affidavit of J. Doe"] or "")
     assert (notes["the calls was answered."] or "").startswith("opens mid-sentence on page 2")

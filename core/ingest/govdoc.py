@@ -2353,6 +2353,15 @@ def cut_ends(conn: sqlite3.Connection, govdoc_id: str) -> dict[int, CutEnds]:
     return {n: CutEnds(n in opens, n in ends) for n in sorted(opens | ends)}
 
 
+def _cut_at(paras: list[_BodyPara], i: int) -> CutEnds:
+    """`cut_ends` for one paragraph, read from it and its two neighbours only: the screens ask
+    for it once a claim, and judging the whole document each time made a claim page slow."""
+    opens = i > 0 and _cut_between(paras[i - 1], paras[i]).opens
+    if i + 1 < len(paras):
+        return CutEnds(opens, _cut_between(paras[i], paras[i + 1]).ends)
+    return CutEnds(opens, paras[i].label is not None and _unfinished(paras[i].last))
+
+
 def _raised_numbers(conn: sqlite3.Connection, govdoc_id: str, para_no: int) -> dict[int, list[str]]:
     """page -> the raised numbers in the paragraph's text there, as its import logged them."""
     row = conn.execute("SELECT source_id FROM govdocs WHERE id = ?", (govdoc_id,)).fetchone()
@@ -2384,7 +2393,7 @@ def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
     notes: list[str] = []
     body = _body_paragraphs(conn, row[0])
     at = next((i for i, p in enumerate(body) if p.para_no == row[1]), None)
-    cut = cut_ends(conn, row[0]).get(row[1], CutEnds())
+    cut = CutEnds() if at is None else _cut_at(body, at)
     if cut.opens:
         notes.append(
             f"opens mid-sentence on page {parts[0][0]}, so words before it may be missing;"

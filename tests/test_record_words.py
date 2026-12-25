@@ -497,6 +497,13 @@ WRITTEN = {
     "core/ingest/ufdr_check.py": {*COLUMN_NAMES, STATES},
 }
 
+# Files whose compiled patterns read a claim's or a paragraph's words ("deleted 88 messages").
+PATTERNS = {
+    "core/audit/assumption_filler.py",
+    "core/claims/limits.py",
+    "core/claims/safe_type.py",
+}
+
 
 def _strings(tree: ast.AST) -> Iterator[tuple[ast.Constant, list[ast.AST]]]:
     """Every string of a file but its docstrings, with what it stands in, innermost last."""
@@ -526,7 +533,7 @@ def test_no_string_in_the_code_says_one_of_the_words():
                 or (isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add | ast.Mod))
                 for n in around
             )
-            pattern = name == "core/audit/assumption_filler.py" and any(
+            pattern = name in PATTERNS and any(
                 isinstance(n, ast.Call) and ast.unparse(n.func) == "re.compile" for n in around
             )
             split = (
