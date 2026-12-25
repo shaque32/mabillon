@@ -175,7 +175,9 @@ _BOUND = re.compile(
 _MEANT = r"mean|(?<!by )(?<!any )(?<!other )means(?! of\b)|meant|meaning"
 _MOOD = (
     r"slang|refer(?:s|red|ring)? to|refer(?:ence|ring)|impl(?:y|ies|ied|ying)"
-    r"|suggest(?:s|ed|ing)?|intend(?:s|ed|ing)?|hint(?:s|ed|ing)?|agree[sd]?|agreeing"
+    # "suggested Wednesday", "suggested 7:30" says what stands in the message
+    r"|suggest(?:s|ed|ing)?(?! (?:on )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\d))"
+    r"|intend(?:s|ed|ing)?|hint(?:s|ed|ing)?|agree[sd]?|agreeing"
     r"|teas(?:es?|ed|ing)|jok(?:es?|ed|ing)|threaten(?:s|ed|ing)?|warn(?:s|ed|ing)?"
 )
 _WHOSE = (
@@ -184,6 +186,8 @@ _WHOSE = (
     r"|used by|on behalf of|at the direction of"
 )
 _READING = re.compile(rf"\b(?:{_MEANT}|{_MOOD}|{_WHOSE})\b", re.I)
+# "asked whether he meant the blue tile": the meaning is asked for, not claimed
+_ASKED_MEANT = re.compile(r"\bask(?:ed|ing)\b[^.;,]{0,40}\b(?:whether|if|what) [\w-]+ $", re.I)
 _SAID_OUT = re.compile(rf"\b(?:{_MEANT})\b", re.I)
 _OWNS = re.compile(_WHOSE, re.I)
 _IS = re.compile(r"\b(?:is|was|are|were|be|been|being)(?: \w+)? $", re.I)  # "was used by"
@@ -776,7 +780,12 @@ class AnswerCheck:
         """Why a part that says what somebody meant, or whose an account is, stays open: no record
         holds that. A meaning the chat itself says is another thing: then the part cites at least
         two messages, from both sides of it."""
-        said = [m for m in _READING.finditer(_blank(p.words))]
+        blank = _blank(p.words)
+        said = [
+            m
+            for m in _READING.finditer(blank)
+            if not (m[0].casefold() == "meant" and _ASKED_MEANT.search(blank[: m.start()]))
+        ]
         if p.finding == "confirm":  # whose an account is may wait to be confirmed, a meaning not
             said = [m for m in said if not _OWNS.fullmatch(m[0])]
         if p.finding == "shown":

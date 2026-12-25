@@ -57,7 +57,8 @@ _VERBS = {
     r"|plac(?:ed|ing)|made|making|initiat(?:ed|ing)|return(?:ed|ing)",
     "take": r"receiv(?:ed|es|ing)|got|getting|t(?:ook|aking)(?=(?: [\w-]+){1,4}? (?:calls?"
     r"|messages?)\b)|accept(?:ed|ing)|pick(?:ed|ing) up"
-    r"|miss(?:ed|ing)|declin(?:ed|ing)|reject(?:ed|ing)|ignor(?:ed|ing)|heard|hearing",
+    r"|miss(?:ed|ing)|declin(?:ed|ing)(?= (?:[\w'.-]+ ){0,4}?(?:calls?|messages?|voicemails?|texts?"
+    r"|invitations?|requests?)\b)|reject(?:ed|ing)|ignor(?:ed|ing)|heard|hearing",
     "keep": r"logs?|logged|holds?|held|contain(?:s|ed)|show(?:s|ed|n)?|lists?|listed"
     r"|stor(?:es|ed)|sav(?:es|ed)|record(?:s|ed)|display(?:s|ed)|reflects?|captur(?:es|ed)",
     "read": r"review(?:ed|s|ing)|examin(?:ed|ing)|analy[sz](?:ed|ing)|extracted|recovered|found"
@@ -1298,7 +1299,10 @@ _BETWEEN_TIMES = re.compile(
     r"\bbetween (?:the |about |approximately |noon |midnight )*(?=\W*[,\d])"
 )
 _ARRIVED = re.compile(r"(?:receiv|got|get|read|saw|see|view|open)", re.I)  # what "sent" never says
-_IN_PERSON = re.compile(r"\b(?:himself|herself|themselves|personally|in person)\b")
+_IN_PERSON = re.compile(
+    r"\b(?:(?<!introduced )(?<!introducing )himself|(?<!introduced )(?<!introducing )herself"
+    r"|themselves|personally|in person)\b"
+)
 _SEVERAL = re.compile(
     r"\b(?:calls|messages|texts|imessages|replies|images|pictures|photos|links|files|posts|codes"
     r"|voicemails|again|twice|times|several|many|both|each|every|all|another|repeatedly|(?:two"
@@ -1701,7 +1705,7 @@ class WhoCheck:
                 for m in re.finditer(r"[\"“]([^\"“”]+)[\"”]", read.claim)
                 if event[0] <= m.start() < event[1]
             ]
-            for o in on:
+            for o in [o for o in on if fits(x, o)] or on:  # not what it answers, cited beside it
                 text = o.row.text
                 if (
                     self.search.forwarded(o.row.id)
