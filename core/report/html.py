@@ -298,7 +298,7 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   its count of a message from each side is still open.
 # 0.51.0 (rules 0.11.0, rules 2d and 3g): a claim that states a number says which counted records an
 #   expert dismissed, or why the accepted ones do not make the number.
-# 0.53.0 (the second merge group; the claim-reading PR takes 0.52.0), with what each PR changes:
+# 0.53.0 (the second merge group; 0.52.0 was never used), with what each PR changes:
 #   #389: an exhibit's count of quoted messages leaves out the names and times it prints beside
 #   them and says how many; where no related thread is listed, what that means; the draft request
 #   (letter 1.2.0) says only what the case shows.
