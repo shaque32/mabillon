@@ -34,7 +34,7 @@ def _here(r: PageReader, n: Node, v: str) -> bool:
 def _linked_claim(r: PageReader, n: Node, v: str) -> bool:
     """The claim a link names is the one it opens."""
     a = n if n.tag == "a" else n.one("a")
-    return v in r.words.claims and (a is None or f"id={v}" in a.attrs.get("href", ""))
+    return v in r.words.claims and (a is None or r.opens(a) == [v])
 
 
 def _beside(step: int) -> Check:
@@ -273,8 +273,10 @@ say(
     "No evidence item to decide.",
     "No relevant evidence items.",
     "Selection audit",
-    "Native Messages holds iMessages and SMS together. Its records do not say which kind a"
-    " message is, so a record from Native Messages may be either, whatever word the claim uses.",
+    # the second wording is #364's
+    "Native Messages holds iMessages and SMS together. (Its records do not say which kind a message"
+    " is, so a record from Native Messages|Unless a record's own line says which service it was"
+    " stored as, it) may be either, whatever word the claim uses.",
     "Who is behind an account The identity link the claim states is not established.",
     "Time The time the claim states is not established.",
     "Event or role The event or role the claim states is not established.",
@@ -519,7 +521,8 @@ say(
     "Request for the full extraction",
     "Every evidence source in this case is recorded as {all_full}, so no request for one is"
     " drafted.",
-    "This audit covers what the supplied reports contain: {asked}. Records an examiner left out of"
+    "(This audit covers what the supplied reports contain|Not recorded as a full extraction):"
+    " {asked}. Records an examiner left out of"
     " a curated report were not available to Mabillon, so a finding here can change once the full"
     " extraction is reviewed. Below is a draft request for the full extraction and the extraction"
     " summary, for counsel to review. It is not legal advice and Mabillon does not send it.",

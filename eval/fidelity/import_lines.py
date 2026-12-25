@@ -59,8 +59,9 @@ def see(places: list[str]) -> str:
     return f" (see {', '.join(places[:5])}{', ...' if len(places) > 5 else ''})"
 
 
-def lines(p: dict) -> list[str]:
-    """Every line on what one import left out or could not read, in the report's order."""
+def lines(p: dict, mms: bool = True) -> list[str]:
+    """Every line on what one import left out or could not read, in the report's order. `mms`:
+    whether the build names MMS among the services it reads (since #364)."""
     out: list[str] = []
     tables = [t for t in p.get("tables") or [] if isinstance(t, dict)]
     left = [x for x in p.get("not_imported") or [] if isinstance(x, dict)]
@@ -114,7 +115,7 @@ def lines(p: dict) -> list[str]:
     out += [f"{text}: {counts[k]:,}." for k, text in COUNTED.items() if counts.get(k)]
     if (p.get("ufdr") or {}).get("partial_extractions"):
         out.insert(0, NO_LINE.format("partial extractions"))
-    return out
+    return out if mms else [x.replace("SMS, MMS or RCS)", "SMS or RCS)") for x in out]
 
 
 def _table(t: dict, xml: bool, tool: str, container: str) -> list[str]:

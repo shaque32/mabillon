@@ -362,7 +362,8 @@ def _gaps(r: PageReader, n: Node) -> object:
         part = [x for x in n.kids[a:b] if isinstance(x, Node)]
         wide, threads = _due(r, s)
         strips = [x for x in part if x.is_a("div", "strips")]
-        if not strips and r.quotes.counts.series().get((s, "phone", None, None)):
+        held = r.quotes.counts.series().get((s, "phone", None, None), [])
+        if not strips and any(x.at for x in held):
             r.fault("missing text", n, "", f"the bars of {r.facts.file(s)}")
         for x in strips:
             _strip(r, x, s)

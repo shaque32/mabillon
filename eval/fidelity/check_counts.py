@@ -930,10 +930,10 @@ class Counts:
                 ),
                 None,
             )
-            zone = self.zone.get(source or "")
-            if source is None or unit is None or zone is None:
+            if source is None or unit is None:
                 self.unread(page, plain(block)[:120], "a strip of counts no check reads")
                 continue
+            zone = self.zone.get(source) or UTC  # as the strip of a phone with no zone says
             step = 1 if unit[1] == "day" else 7
             for app, bars, pace in re.findall(
                 rf"<div class='strip'><div>{_Q}</div><div class='bars'[^>]*>(.*?)</div>"

@@ -183,6 +183,7 @@ _IMPORT_NOTES = {
     "attachments_without_file_reference": "Attachments the package names without pointing",
     "messages_owner_marks_disagree": "Messages whose sender the package marks both",
     "messages_not_owner_mark_without_known_owner": "Messages whose sender is marked not the",
+    "messages_app_notice_without_direction": "Notices an app put in a chat itself",
     "messages_direction_columns_disagree": "Messages whose direction columns disagree",
     "messages_direction_disagrees_with_owner_marks": "Messages whose stated direction disagrees",
     "calls_owner_marks_disagree": "Calls that mark the phone's owner on both sides",
@@ -477,7 +478,7 @@ class Totals:
             "items to review",
             rf"aria-label='Item {N} of {N}'",
             text,
-            lambda m: (number(m[1]) if number(m[1]) <= t.undecided else 0, sum(t.by_part.values())),
+            lambda m: (min(number(m[1]), sum(t.by_part.values())), sum(t.by_part.values())),
         )
         if order:
             true = list(range(1, sum(t.by_part.values()) + 1))
@@ -1070,14 +1071,16 @@ class Totals:
             page, "files with a notice", rf"Format notices for {N} files?", x, lambda _: len(cov)
         )
         flat = plain(text)
+        known = "|".join(re.escape(plain(f)) for f in sorted(self.coverage, key=len, reverse=True))
+        named = rf"Mabillon did not read all of ({known or '(?!)'}|\S+) ?: "
         for m in re.finditer(
-            rf"Mabillon did not read all of (\S+) ?: (?:Unverified format\. )?Imported (?:all )?{N}"
+            named + rf"(?:Unverified format\. )?Imported (?:all )?{N}"
             rf" (?:record|row)s?(?: of {N} (?:record|row)s?)? read from {N}"
             r" (?:record types?|tables?)"
             rf"(?:; {N} parts? of the report not imported)?(?:\. {N} items? to review)?",
             flat,
         ):
-            c = self.coverage.get(m[1])
+            c = next((c for f, c in self.coverage.items() if plain(f) == m[1]), None)
             if c is None:
                 self.k.unread(page, m[0], "an import of a file the case does not hold")
                 continue
@@ -1087,8 +1090,8 @@ class Totals:
             true = (got, read, len(tables), len(c.get("not_imported") or []))
             self.k.same(page, "records imported", says, true, m[0])
         for part in re.split(r"(?=Mabillon did not read all of)", text)[1:]:
-            name = plain(part[:200]).split("Mabillon did not read all of ", 1)[1].split(" ")[0]
-            c = self.coverage.get(name.rstrip(":")) or {}
+            m = re.match(named, plain(part[:900]))
+            c = next((c for f, c in self.coverage.items() if m and plain(f) == m[1]), {})
             self.issues(page, c, part)
             lines = [plain(x) for x in re.split(r"<li>", part.split("</ul>", 1)[0])[1:]]
             if m := re.search(rf"\. {N} items? to review\.", plain(part[:900])):
@@ -1190,7 +1193,10 @@ class Totals:
             ok = json.loads(html.unescape(cell)) in stored
             self.k.same(page, "a model's settings", ok, True, html.unescape(cell))
         letter = re.search(r"<pre class='letter'>(.*?)</pre>", text, re.S)
-        for part in letter[1].split("Reports produced so far:") if letter else ():
+        lists = re.split(
+            "(?:Reports produced so far|Files this request covers):", letter[1] if letter else ""
+        )
+        for part in lists if letter else ():
             says = [int(n) for n in re.findall(r"^ *(\d+)\. ", part, re.M)]
             self.k.same(page, "a letter's list", says, list(range(1, len(says) + 1)), "the letter")
 

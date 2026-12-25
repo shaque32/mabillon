@@ -9,6 +9,7 @@ dates it quotes, and which side of them the record falls.
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -68,7 +69,7 @@ _NOTES = {
 
 def printed(r: PageReader, f: Fact) -> str:
     """A record's time as a lead gives it: the phone's clock and the source's own value."""
-    return f"{r.facts.when(f)} (printed {f.raw})"
+    return f"{r.facts.when(f)} (printed {f.raw}{f.seconds_note})"
 
 
 def windows(c: Claim) -> dict[str, dict]:
@@ -212,10 +213,14 @@ def _note_holds(r: PageReader, c: Claim, rid: str, told: str, kind: str, m: re.M
         if f.side is not None and f.kind == "message" and " stored as " in m["what"]:
             what += f" stored as {f.side[1]}"
         named = [
-            ", ".join(dict.fromkeys(x for x in a.params.get("channels") or () if x != "call"))
+            list(dict.fromkeys(x for x in a.params.get("channels") or () if x != "call"))
             for a in c.assumptions
         ]
-        return m["what"] == bare(what) and m["apps"] in {bare(x) for x in named}
+        return m["what"] == bare(what) and any(
+            m["apps"] == bare(", ".join(apps))
+            and (f.kind == "call" or f.app.casefold() not in {x.casefold() for x in apps})
+            for apps in named
+        )
     if kind == "edge":
         if f is None or f.utc is None or w is None or (f.source, f.app) != (m["source"], m["app"]):
             return False
@@ -231,10 +236,13 @@ def _note_holds(r: PageReader, c: Claim, rid: str, told: str, kind: str, m: re.M
         ]
         return bool(side) and f.utc == (max(side) if early else min(side))
     if kind == "same words":
-        quotes = [bare(a.params.get("quoted_text") or "") for a in c.assumptions]
+        quotes = [bare(q) for a in c.assumptions if (q := a.params.get("quoted_text"))]
         word = m["word"]
+        quoted = {i for q in quotes for i in r.quotes.counts.holding(q)}
         return (
             f is not None
+            and rid not in quoted
+            and f.thread in {r.facts.recs[i].thread for i in quoted if i in r.facts.recs}
             and re.search(rf"\b{re.escape(word)}\b", bare(f.words)) is not None
             and any(re.search(rf"\b{re.escape(word)}\b", q, re.I) for q in quotes)
         )
@@ -283,6 +291,12 @@ def _clock_holds(r: PageReader, f: Fact, w: dict, m: re.Match[str]) -> bool:
     return m["at"] == f"{t:%Y-%m-%d %H:%M}" and lo <= t <= hi and m["own"] == bare(printed(r, f))
 
 
+def _name_words(name: str) -> set[str]:
+    """The parts of a name: its words, a bare number aside ("DFIR Part 2" and "SUBJECT-2")."""
+    said = unicodedata.normalize("NFKC", name).casefold()
+    return {w for w in re.findall(r"[^\W_]+", said) if not w.isdecimal()}
+
+
 def _no_part(r: PageReader, c: Claim, rid: str, told: str, m: re.Match[str]) -> bool:
     """A name the phone gives an account: the entry is that account's, and no word of the name
     is a word of the person the claim names."""
@@ -293,6 +307,14 @@ def _no_part(r: PageReader, c: Claim, rid: str, told: str, m: re.Match[str]) -> 
         return False
     source = f.source if f is not None else rid.split(":")[1]
     if m["source"] != source:
+        return False
+    if f is not None:
+        name = f.name
+    elif rid in r.facts.accounts:
+        name = r.facts.accounts[rid][2]
+    else:
+        name = r.facts.threads[rid][1]
+    if _name_words(name or "") & _name_words(m["who"].replace(" or ", " ")):
         return False
     if kind == "saved contact":
         assert f is not None  # noqa: S101 - the kind says so
