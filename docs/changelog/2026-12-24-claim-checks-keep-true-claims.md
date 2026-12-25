@@ -8,10 +8,6 @@
     leaves the claim to the examiner. Handles, accounts, files, labels ("Phone C") and digits found
     nowhere in the paragraph still drop it, and accounts, files, labels, dates and times are now
     read whole ("@lena" is not written by "@lena.ost", nor "9:05 a.m." by "9:05 p.m.").
-  - A claim that opens "Table 2 lists" or "Table 2 sets out" is never dropped as a table's title: it
-    can say who called whom and when. Set up marks it as pointing to the table, and Accept all
-    leaves it to the examiner. An app name the paragraph spells another way ("Face Time", "FB
-    Messenger") no longer drops a claim either: it is marked.
   - "Not covered", under the claims on Set up, names each paragraph where a proposal was left out
     and why, each paragraph the model did not read, and each sentence that no proposed claim came
     from. A part of a sentence is named only when a number, a "not" or an "only" in it is in no
@@ -20,7 +16,7 @@
   - Sentence splitting no longer ends a sentence at "Feb. 20" or "Det. Smith". The report's
     Timeline prints that sentence, so it is report 0.48.0, one number
     for the pull requests that merged with it: a bundle made by an older build is told apart by its version.
-- Where: PR #379
+- Where: main (#379 via #388, merged 2026-12-25)
 - Verified: replay of stored model answers, no new model calls. In the re-test's two passes the old
   checks dropped 37 of 816 proposals; 21 come through and 16 are still dropped, each for a full stop
   or comma inside a closing quote mark. Those 16 are the only ones dropped of the 1,842 stored
@@ -43,11 +39,4 @@
 - Affects: capabilities (Set up page, claim proposal, the sentence shown in the report's Timeline;
   report 0.48.0); no verdict path, no network use, no
   customer-facing claim
-- Status doc: pending: in the Report version line, add "0.48.0 a Timeline sentence no longer ends
-  at a short month before its day or at a rank (#379)"; in row 4 (Claims), add that Accept all
-  also leaves out claims that write a name or number their paragraph does not; in the Claim
-  proposal paragraph, replace what it says about names with "a claim
-  with a name, number, date or time its paragraph does not write is marked and left out of Accept
-  all; handles, accounts, files, labels and quotes that do not match still drop it", add "Set up
-  lists each paragraph where a proposal was left out and each sentence with no proposed claim", and
-  record that the 2026-12-24 extraction re-test failed 6 of 8 bars
+- Status doc: applied 2026-12-25

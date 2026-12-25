@@ -16,7 +16,7 @@
   Set up says what changed and why, and one button sets the model's type back: logged as
   `claim.type` under the expert's name, only for a claim code retyped, once, refused while an audit
   runs; after an audit the case asks for a new one. `verify-bundle` accepts that logged change and
-  no other, and the report says "The claim type changed after this audit" (report 0.51.0). (2)
+  no other, and the report says "The claim type changed after this audit" (report 0.54.0). (2)
   `core/claims/limits.py`: a proposed claim that drops a limit of the sentence it came from (about,
   at least, only, not, none of, according to, the period or app of an absence), or adds a "not",
   "only", "at least", "exactly" or "at most" that its paragraph does not have, is marked on Set up
@@ -29,7 +29,7 @@
   account is an anchor only with a date. "Accept all" leaves (2) and (3) for one-by-one decisions,
   as it does an unwritten name. Several marks on one claim show as a list, and a claim that names no
   record now says so in its own row.
-- Where: PR #383
+- Where: PR #NNN, in place of #383
 - Verified: tests/test_claim_safe_type.py, test_claim_type_events.py, test_claim_type_back.py,
   test_claim_deleted_count.py, test_claim_limits.py, test_claim_guard.py, test_claims_left_out.py,
   test_start_case.py, test_screen_log_words.py. Counted on the stored, graded proposals (no model
@@ -70,8 +70,8 @@
   missing words change it without one of the listed words. The share of vague proposals itself is
   unchanged; that is the prompt's job.
 - Affects: capabilities
-- Status doc: pending: in "Report version", change the number on main to "0.51.0 on main" and add
-  "0.51.0 a claim whose type the examiner set back after the audit says so"; in "Other versions
+- Status doc: pending: in "Report version", change the number on main to "0.54.0 on main" and add
+  "0.54.0 a claim whose type the examiner set back after the audit says so"; in "Other versions
   (main)", change "claim proposal guard 1.1.0
   (`core/claims/guard.py`, #301)" to "claim proposal guard 1.2.0 (`core/claims/guard.py`), claim
   type rules 1.2.0 (`core/claims/safe_type.py`)"; in the "4. Claims" row, replace the sentence

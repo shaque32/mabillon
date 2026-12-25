@@ -281,7 +281,7 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   Limitations as set aside and not read, with who gave it and when (core.zones.set_aside_zones);
 #   the timeline says such a phone recorded more than one time zone or a change of zone, not that
 #   it states none.
-# 0.49.0 (#383 and #384, merged as one):
+# 0.54.0 (the claim-reading pull request, in place of #383 to #385):
 #   A claim whose type the examiner set back after the audit says so, in place of "The claim text
 #   changed". Reader govdoc-pdf/6: a paragraph that opens mid-sentence, or that may be the rest of
 #   the numbered paragraph on the page before, says so beside its place, and so does one with a

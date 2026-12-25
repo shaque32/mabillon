@@ -17,7 +17,7 @@
   not 6.9 (one run each, cloud container, 2026-12-22). The planter (`plant_faults.py`, and
   `plant_words.py`, new, which knows nothing of how a page is built) has 50 kinds of fault on every
   kind of page it reads and fails when a kind has nowhere to be planted.
-- Where: PR #376
+- Where: main (#376 via #388, merged 2026-12-25)
 - Verified: free replays of the three public development cases (v5's two phones, Android 13, iOS 15;
   $0, cloud container). As it is now, on the pages of main eca12685, 2026-12-24: 0 mismatches of any
   kind on the 1,463 pages; 3,682 of 3,683 planted faults caught page by page, 50 kinds, 25 or more
@@ -49,5 +49,4 @@
   agreement within a page, since the log grows as pages are opened. "About 17 minutes before"
   inside a model's rationale is the model's own and is only compared with the stored rationale.
 - Affects: none (evaluation only)
-- Status doc: pending: in the header's "Verified on" list and in the version list, "citation tracer
-  0.3.0" becomes "citation tracer 0.5.0", with this PR's number added after #331.
+- Status doc: applied 2026-12-25

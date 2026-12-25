@@ -19,7 +19,7 @@
   faults of the PDF text layer: a real number next to a raised mark could be dropped ("lasted 3
   minutes" read as "lasted minutes"), and a mark could be read as a number in the sentence ("called
   from 4 an iPhone"). (6) What the reader still cannot join says so on the claim page and in the
-  report (report 0.52.0): a paragraph that opens mid-sentence, an unnumbered paragraph at the top
+  report (report 0.54.0): a paragraph that opens mid-sentence, an unnumbered paragraph at the top
   of a page that may be the rest of the numbered one before it, and a raised number in a sentence
   (15). (7) `core/claims/propose.py` keeps a sentence found cut (`govdoc.cut_ends`) from the model
   and sends the rest of its paragraph. The end of the proposal, the CLI and the audit-log entry
@@ -48,7 +48,7 @@
   claim page and the report say that a raised number stands in a sentence and may be a footnote's
   mark. A footnote whose raised number counts on from the one above it is a footnote of its own even
   if its mark is on another page.
-- Where: PR #384
+- Where: PR #NNN, in place of #384
 - Verified: 75 reader tests by the reader's author and 2 for the proposal; 27 more by the agent that
   attacked it (`tests/test_govdoc_attack.py`), 25 of which fail on the author's version, and 5 for
   the "Not covered" list. The comparison below is by that agent, not by the author. It then fixed
@@ -92,8 +92,8 @@
   beside a paragraph, the "Not covered" list)
 - Status doc: pending: (1) in the header's version line, change "affidavit reader govdoc-pdf/5 since
   #365, re-read at `d382116`" to "affidavit reader govdoc-pdf/6 since #384", and after "0.45.2 since
-  #370, re-read at `906655e`" add "; 0.52.0 since #384". (2) In "Report version", change "0.51.0 on
-  main" to "0.52.0 on main" and add "0.52.0 a paragraph that opens mid-sentence, may be the rest of
+  #370, re-read at `906655e`" add "; 0.54.0 since #384". (2) In "Report version", change the number on
+  main to "0.54.0 on main" and add "0.54.0 a paragraph that opens mid-sentence, may be the rest of
   the one on the page before, or holds a raised number that may be a footnote's mark, says so
   (#384)". (3) In the component versions, change
   "`govdoc-pdf/5` (`core/ingest/govdoc.py`, #300, #365)" to "`govdoc-pdf/6`

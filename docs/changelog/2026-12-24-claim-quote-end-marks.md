@@ -14,7 +14,7 @@
     marks.
 - Why: earlier versions in #379 tried to tell whole quotes from cut ones, and four reviews each
   found a cut quote that came through unmarked. #379 took the step out; this is its replacement.
-- Where: local only; its pull request opens on top of #385
+- Where: PR #NNN
 - Verified: replay of all 1,842 stored proposals, no new model calls: 16 were dropped, now 0; those
   16 are the only ones changed, all 16 were read and quote the document right, and all 16 wait for the
   examiner. Every cut quote from the four reviews of #379 is a test that it comes through named. Full tests:
