@@ -1030,6 +1030,14 @@ def summary(unit: Unit, p: Passage) -> list[str]:
 
 def lookup_note(lk: Lookup) -> str:
     """Where code found one quote, or why it was not placed. Tool's own words only."""
+    if lk.beside:  # its hits hold words from it, and may say more
+        n = len(lk.hits)
+        return f"Not counted as a quoted message: {lk.skipped}." + (
+            f" {_n(n, 'message')} {'holds' if n == 1 else 'hold'} words from it, so "
+            f"{'it is' if n == 1 else 'they are'} marked as may be quoted."
+            if n
+            else ""
+        )
     if lk.skipped:
         if not lk.hits:
             return f"Not looked up: {lk.skipped}."

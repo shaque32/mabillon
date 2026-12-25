@@ -28,7 +28,7 @@ from core.restore.fold import fold
 from core.restore.match import WORD_RE, Index, find, find_every, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
 from core.review import audit_log
-from core.selection.audit import label_unsure, reworded
+from core.selection.audit import label_unsure, lookup_note, reworded
 from core.selection.picks import exhibit_lookups, look_up
 from eval import run_pipeline
 from tests.test_restore_match import _found, _index
@@ -146,7 +146,7 @@ def test_a_screenshot_typed_as_the_phone_shows_it_counts_its_messages(
     ex = _add(conn, text, split)
     t = tally(conn, ex.id)
     assert (t.found, t.quoted, len(t.aside)) == (2, 2, aside)
-    assert "Exhibit 4:" not in request_letter(conn)
+    assert "- Exhibit 4:" not in request_letter(conn)
     html = render_report(conn)
     check_report_text(html)
     assert "2 of 2 quoted messages found in the extraction." in html
@@ -397,6 +397,41 @@ def test_a_time_not_compared_is_said_beside_a_name_mabillon_never_prints(conn) -
 # ---------------------------------------------------------------- 2. the request letter
 
 
+@pytest.mark.parametrize("line", ["Meet 7:30?", "7:30", "Petrov: ok"])
+@pytest.mark.parametrize("label", ["Exhibit 4", "Leader", "Deleted messages"])
+def test_a_part_that_is_not_counted_is_never_silent_in_the_letter(conn, line, label) -> None:
+    ex = _add(conn, line, label=label)
+    assert len(tally(conn, ex.id).aside) == 1 and not tally(conn, ex.id).missing
+    letter = Labels(RecordNames(conn)).text(request_letter(conn))[0]
+    check_report_text(letter)
+    shown = label if label == "Exhibit 4" else "[exhibit name 1]"
+    assert (
+        f"1 part of an exhibit is not counted as a quoted message ({shown}: 1), because" in letter
+    )
+    assert "not located" not in letter
+
+
+def test_a_part_that_is_not_counted_says_only_what_its_lookup_shows(conn) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE messages SET body = 'ask Petrov about friday, mom said ok' WHERE id ="
+            " (SELECT min(id) FROM messages)"
+        )
+    ex = _add(conn, "Petrov\nzebra 8:03 PM")
+    one, none = exhibit_lookups(conn, ex.id, Index.from_db(conn))
+    assert one.hits and not none.hits
+    n = len(one.hits)
+    beside = (
+        "Not counted as a quoted message: only a name, a time, or one word printed beside them."
+    )
+    assert lookup_note(none) == beside
+    assert lookup_note(one) == beside + (
+        " 1 message holds words from it, so it is marked as may be quoted."
+        if n == 1
+        else f" {n} messages hold words from it, so they are marked as may be quoted."
+    )
+
+
 def test_an_exhibit_with_no_message_to_search_is_not_called_not_located(tmp_path, conn) -> None:
     c = connect(tmp_path / "empty.db")
     apply_schema(c)
@@ -556,6 +591,23 @@ def test_a_missing_case_file_closes_the_case_and_is_not_replaced(db, what: str) 
     c = connect(db)
     assert audit_log.verify_chain(c)
     c.close()
+
+
+@pytest.mark.parametrize("name", ["Deleted texts", "US v. Leader", "Leader"])
+@pytest.mark.parametrize("gone", ["folder", "file"])
+def test_a_missing_case_with_a_name_mabillon_never_prints_says_why_it_closed(
+    tmp_path, name, gone
+) -> None:
+    app = App(home=tmp_path / "cases", port=8765, model_check=None)
+    for path, fields in (("/expert", {"name": "Test Expert"}), ("/case/new", {"name": name})):
+        app.handle(Request("POST", path, {}, dict(HOST), {"token": app.token} | fields))
+    case = app.case
+    assert case is not None
+    (case.folder if gone == "folder" else case.db).rename(tmp_path / "unplugged")
+    assert _get(app, "/setup").status == 303 and app.case is None
+    page = _get(app, "/cases")
+    assert page.status == 200 and "Case closed: case.db is not in" in page.text
+    assert str(case.folder) in page.text  # where to put it back
 
 
 def test_an_upload_to_a_missing_case_makes_nothing(db) -> None:

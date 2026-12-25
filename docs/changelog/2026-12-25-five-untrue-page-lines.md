@@ -26,13 +26,16 @@
     the message is named, and the letter leaves the line out and tells counsel so.
     Where the exhibit prints words or a time beside a quote that were not compared, a note in the
     letter tells counsel, by exhibit, to ask for them too if they are part of the message.
+    Another note says, by exhibit, how many parts are not counted as quoted messages, because a
+    short message ("Meet 7:30?") reads like a printed label. The Selection audit says of such a
+    part that messages hold words from it, no longer that they "are just these words".
   - Related threads printed a person's internal id ("person:subject-2"); they print the name.
   - An exhibit an examiner named with a word Mabillon never prints ("Deleted messages") made its
     own page fail and could refuse the whole report. It now prints by the rule of
     `core/report/record_names.py`: "[exhibit name 1]" in a sentence, with the name listed under it.
     A claim id holding such a word is refused when it is typed, since every page calls a claim by
     its id. A file so named no longer stops the line saying it is not a full extraction. A
-    backup saved to a folder so named no longer ends in an error page.
+    backup saved to a folder so named, and a missing case so named, no longer end in an error page.
 - Where: PR #389
 - Verified: tests/test_typed_words.py (11 names typed in 20 forms, 4 as a removal
   reason and a backup folder: no page, report, letter or bundle refused); tests/test_page_faults.py (each fault, on synthetic data; 600 generated lines read the

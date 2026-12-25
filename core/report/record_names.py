@@ -126,6 +126,7 @@ _BESIDE = (
     ("messages", "sender_raw", ("sender shown as {}", "sender shown as '{}'")),
     ("exhibits", "label", ("{} · Mabillon", "{}, message", "Back to {}", "Added {} and searched")),
     ("exhibits", "label", ("- {}: ", "not located ({}: ", "; {}: ")),  # the draft request
+    ("exhibits", "label", ("quoted message ({}: ", "quoted messages ({}: ")),
     ("govdoc_paragraphs", "label", ("paragraph {}", "para {}", "\u00b6{}", "\u00b6 {}")),
 )
 # The same for a name a person typed: the examiner "Leader", or a case of that name.

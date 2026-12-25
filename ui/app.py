@@ -289,6 +289,7 @@ class App:
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
         self._typed: list[str] = []  # see `_keep_typed`
+        self._gone: cases.Case | None = None  # closed by `_close_missing`: no list holds it now
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
@@ -390,6 +391,7 @@ class App:
         self._close_broken(case)
         protect.lock(case)  # its key file may be gone too, so its state can read as plain
         self.recovery = recovery
+        self._gone = case
         return f"Case closed: {why}. Mabillon put no file in its place."
 
     # -- identity
@@ -2127,7 +2129,7 @@ class App:
         it is: the examiner's, and each case's with its place on this computer."""
         names = [(self.expert or "", "examiner"), (str(self.home or ""), "folder")]
         listed = cases.list_cases(self.home) if self.home is not None else []
-        for c in (*listed, *(x for x in (self.case, self.single) if x is not None)):
+        for c in (*listed, *(x for x in (self.case, self.single, self._gone) if x is not None)):
             names += [(c.name, "case name"), (c.folder.name, "folder")]
             names += [(str(c.folder), "folder"), (str(c.db), "file name")]
         return names
