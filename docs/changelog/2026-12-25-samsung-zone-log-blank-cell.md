@@ -3,7 +3,9 @@
   change log (ALEAPP `samsung_wellbeing_timezone`, ed1b63d, which splits "prevTimezone( ),
   newTimezone( ..)" into an empty Previous Timezone) as naming no zone (`leapp.BLANK_CELL`),
   not as a value not read: a log whose non-blank cells all hold one valid zone names that zone,
-  and a log row whose only name is the tables' one zone cuts no span. A cell that is not a valid
+  and a log row whose only name is the tables' one zone cuts no span. A log table that lacks one of
+  its columns (missing, renamed, or in another case) is refused and listed as not read, as a zone
+  table is, never read as blank cells (review of #394). A cell that is not a valid
   zone name, or two different names, still set no zone. v6 amendment 8, signed by Arsh
   2026-12-25 07:49Z (card cmsg_01Tcd6eEyYCVzMTtqNQCETjW48aTxQyZKGGimyuEkbyAcx). Before the final
   freeze and before any result, the importer was changed so that a blank cell in Samsung's zone

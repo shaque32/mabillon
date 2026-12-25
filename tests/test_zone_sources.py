@@ -997,3 +997,49 @@ def test_a_blank_cell_beside_another_zone_in_the_samsung_log_still_cuts(tmp_path
     conn, device = _import(tmp_path, lv)
     assert _zone(conn) is None
     assert device["zone_changes_logged"]["count"] == 1
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        (("Timestamp", "datetime"), "New Timezone"),  # a column missing
+        (("Timestamp", "datetime"), "Old Timezone", "New Timezone"),  # renamed
+        (("Timestamp", "datetime"), "previous timezone", "New Timezone"),  # in lower case
+    ],
+)
+def test_a_samsung_log_missing_a_column_is_not_read_not_blank(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headers: tuple
+) -> None:
+    # review of #394: a missing column is not a blank cell; the table is listed as not read and
+    # the phone gets no zone from it
+    from eval.synthetic import leapp as synth
+
+    monkeypatch.setitem(synth.HEADERS, "samsung_wellbeing_timezone", headers)
+    lv = Lava(leapp="ALEAPP")
+    lv.add("samsung_wellbeing_timezone", **{"Timestamp": "2024-03-02T00:00:00Z",
+           "Old Timezone": CHI, "previous timezone": CHI, "New Timezone": NY})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    why = device["zone_tables_not_read"]["samsung_wellbeing_timezone"]
+    assert "has no column Previous Timezone" in why
+
+
+def test_a_samsung_log_with_a_renamed_column_beside_a_zone_table_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # review of #394: beside Turbo_Battery, a log whose "changed to" column is renamed is no
+    # log of blank cells: it is listed as not read, and the phone gets no one zone from a
+    # table it could not read
+    from eval.synthetic import leapp as synth
+
+    headers = (("Timestamp", "datetime"), "Previous Timezone", "Changed To")
+    monkeypatch.setitem(synth.HEADERS, "samsung_wellbeing_timezone", headers)
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    lv.add("samsung_wellbeing_timezone", **{"Timestamp": "2024-03-02T00:00:00Z",
+           "Previous Timezone": NY, "Changed To": CHI})  # fmt: skip
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert (
+        "has no column New Timezone" in device["zone_tables_not_read"]["samsung_wellbeing_timezone"]
+    )

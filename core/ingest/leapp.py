@@ -2653,6 +2653,15 @@ def _change_log_rows(
     BLANK_CELL: a blank cell names no zone, so it is not another zone (v6 amendment 8, signed
     2026-12-25)."""
 
+    # a missing column reads as empty on every row, which would now read as blank cells: a table
+    # with rows that lacks a column is refused, as _zone_rows refuses one, and listed as not read
+    # (review of #394)
+    missing = sorted(set(src) - lava.headers(art))
+    if missing and next(lava.rows(art), None) is not None:
+        raise ValueError(
+            f"its table has no column {', '.join(missing)}, a shape Mabillon has not checked"
+        )
+
     def cell(v: object) -> str | None:
         text = _text(v)
         return BLANK_CELL if text is None else _zone(text)
