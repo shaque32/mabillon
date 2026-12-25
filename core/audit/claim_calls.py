@@ -214,6 +214,20 @@ class CallWords:
             return m[0]
         return ""
 
+    def plain(self, said: str) -> bool:
+        """Whether a log is told in no other words than these, every name in them one the case
+        has: a count in such words is of all the records that fit them."""
+        said = self.search.without_names(said)
+        if "@" in said or self.not_held(said, []):
+            return False
+        for m in _ONE_WORD.finditer(said):
+            w, before = m[0].casefold().removesuffix("'s"), said[: m.start()].rstrip()
+            if m[0][0].isupper() and w not in _WORDS and w not in _DAYS:
+                app = any(w in a.casefold() for a in self.search.apps)
+                if not (app or _COUNTING.fullmatch(w) or not before or before[-1] in ".!?"):
+                    return False
+        return True
+
     def _connected(self, r: Any) -> bool:
         long = r.direction != "missed" and bool(r.duration_s) and r.duration_s > 0
         ringing = self.search.missed_with_length(r.device_id, r.app)
