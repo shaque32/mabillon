@@ -86,7 +86,7 @@ def pages(tmp_path: Path):
     )
     c.commit()
     c.close()
-    got = trace_citations.PageCounts(path, ZONES, {})
+    got = trace_citations.PageCounts(path, ZONES)
     yield got
     got.close()
 
@@ -131,11 +131,8 @@ TRUTHS = (
         ("claim_C01.html", QUIET, "and 3 more"),
         ("claim_C01.html", TRUTHS, "Records found 2"),
         ("claim_C01.html", TRUTHS, "3 to review"),
-        ("home.html", "<a>1 claim needs you</a>", None),
-        ("home.html", "<a>2 claims need you</a>", "3 claims"),
-        ("home.html", "<ul class='findings'><span>Unproven</span> <b>2</b></ul>", "<b>1</b>"),
-        ("identities.html", "<div class='counts'><span>Confirmed by the expert <b>1</b></span>"
-         "</div>", "<b>2</b>"),
+        ("claims.html", "<a>1 claim needs you</a>", None),
+        ("claims.html", "<a>2 claims need you</a>", "3 claims"),
         ("report.html", "<table class='summary'><tr><td>Support found: do you agree?</td>"
          "<td>1</td></tr><tr><td>Unproven, not tested</td><td>1</td></tr></table>", "<td>2</td>"),
         ("report.html", "<div>Mabillon did not read all of phone.zip: Imported 3 rows of 4 rows"
@@ -179,7 +176,7 @@ def test_a_count_is_read_against_the_rows_it_stands_for(pages, page, true, false
     ],
 )
 def test_a_count_in_words_no_check_reads_fails(pages, text):
-    assert _kinds(pages, "home.html", text) == {trace_citations.UNREAD_COUNT}
+    assert _kinds(pages, "report.html", text) == {trace_citations.UNREAD_COUNT}
 
 
 @pytest.mark.parametrize(
@@ -191,7 +188,7 @@ def test_a_count_in_words_no_check_reads_fails(pages, text):
     ],
 )
 def test_a_number_that_counts_nothing_is_passed_over(pages, text):
-    assert not _kinds(pages, "home.html", text)
+    assert not _kinds(pages, "report.html", text)
 
 
 def test_records_of_one_name_are_numbered_from_one(pages):

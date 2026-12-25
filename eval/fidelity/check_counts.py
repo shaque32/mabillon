@@ -157,7 +157,6 @@ class Counts:
         self.bad: list[tuple[str, str, str]] = []  # page, shown, detail
         self.read: Counter[str] = Counter()
         self._stretches: dict[int, list[Stretch]] = {}
-        self.units: dict[str, dict[str, object]] = {}
 
     def close(self) -> None:
         self.c.close()
@@ -345,8 +344,6 @@ class Counts:
         ):
             says = tuple(map(number, m.groups()))
             self.same(page, "messages not quoted", says, (t["runs"], t["left"], t["between"]), m[0])
-        for label, passages, _ in units:
-            self.units[label] = {**self.totals(passages)}
 
     def totals(self, passages: list[dict[str, object]]) -> dict[str, int]:
         """Counts over passages, one message seen on two phones counted once."""
@@ -625,24 +622,6 @@ class Counts:
         if m:
             rows = m[3].count("<tr") - m[3].count("<thead")
             self.same(page, "rows shown", number(m[1] or m[2]), rows, line)
-
-    def claim_note(self, page: str, text: str) -> None:
-        """A claim page's line about its paragraph's quotes, against the Selection page."""
-        for m in re.finditer(r"Selection audit: (.*?) This does not change", plain(text)):
-            line = m[1]
-            n = re.match(
-                r"(.+?) quotes ([\d,]+) messages? from ([\d,]+) exchanges?; (?:([\d,]+) other"
-                r" messages? in (?:that|those) exchanges? (?:is|are) not quoted anywhere in the"
-                r" document(?:, ([\d,]+) of them between)?|every message)",
-                line,
-            )
-            t = self.units.get(n[1]) if n else None
-            if n is None or t is None:
-                self.unread(page, line, "a selection line whose counts no check reads")
-                continue
-            says = tuple(map(number, n.groups()[1:]))
-            true = (t["picked"], t["runs"], t["left"], t["between"])
-            self.same(page, "a claim's selection line", says, true, line)
 
     # ---- quiet stretches
 

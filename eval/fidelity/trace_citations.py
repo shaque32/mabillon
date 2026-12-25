@@ -87,6 +87,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
@@ -99,7 +100,7 @@ from eval.fidelity.claim_state import ClaimStates  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -130,11 +131,20 @@ MISMATCH = frozenset(
     }
 )  # fmt: skip
 # the pages a case has beside one for each claim and each evidence item
-SCREENS = ("claims", "gaps", "home", "identities", "report", "selection", "timeline")
+SCREENS = ("claims", "front", "gaps", "home", "identities", "report", "selection", "timeline")
+# the pages drawn again from the case word for word, each count, time and link worked out from its
+# rows and nothing left to a pattern: the checks that look for counts and times by their shape skip
+# these, and the rows themselves are held against the source like any other (Tracer.fields)
+WHOLE = frozenset(("evidence", "front", "gaps", "home", "identities", "selection"))
 # the words Mabillon never prints (docs/PRODUCT_STATUS.md): a rationale that uses one is withheld
 HELD_WORDS = re.compile(r"\b(?:guilty|innocent|leader|deleted)\b", re.IGNORECASE)
 
 EPOCH_MIN, EPOCH_MAX = 946684800, 2208988800  # 2000-01-01 to 2040-01-01, in seconds
+
+
+def kind_of(page: str) -> str:
+    """The kind of page a file holds: "claim_V001.html" is a claim's."""
+    return page.removesuffix(".html").partition("_")[0]
 
 
 @dataclass
@@ -594,6 +604,26 @@ def tool_times(case_db: Path) -> set[str]:
     return out
 
 
+def _tools(case_db: Path) -> list[str]:
+    c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+    try:
+        rows = c.execute("SELECT tool_name, tool_version FROM sources").fetchall()
+    finally:
+        c.close()
+    return [" ".join(x for x in r if x) for r in rows]
+
+
+def _accounts(case_db: Path) -> list[tuple[str, str, str, str, str | None]]:
+    """Every account the case holds: its id, file, place in the file, identifier and name."""
+    c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+    try:
+        return c.execute(
+            "SELECT id, source_id, locator, identifier, display_name FROM accounts ORDER BY id"
+        ).fetchall()
+    finally:
+        c.close()
+
+
 def page_reader(case_db: Path, zones: dict[str, str]) -> PageReader | None:
     """What reads a page word for word, or None for a database that holds no audited case."""
     c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
@@ -747,6 +777,8 @@ def unbalanced(span: str) -> bool:
 _Q_RE = re.compile(r'<span class="q">(.*?)</span>', re.S)
 _JOIN_RE = re.compile(r'</span>(\s*|(?:</?mark>)+)<span class="q">')
 _OPTION_RE = re.compile(r"<option\b.*?</option>", re.S)
+# the evidence item a record's page is about: its link back opens the claim there
+_ITEM_RE = re.compile(r"class='k-back'>\s*<a href='[^']*[?;]item=([^'&#]+)")
 _WORDS_BLOCK = "<details class='why-tech claim-words'>"
 _Q_OPEN = '<span class="q">'
 
@@ -1120,6 +1152,16 @@ class Tracer:
                             self.all.append((sid, row))
                             for v in row.texts():
                                 self.u.add("source", v)
+        # an account is read from a row of its own, which may hold no record (an account table)
+        self.account_rows = [
+            (rid, ident, name, self.pk[sid].rows(locator))
+            for rid, sid, locator, ident, name in _accounts(case_db)
+            if sid in self.pk
+        ]
+        for *_, rows in self.account_rows:
+            for row in rows:
+                for v in row.texts():
+                    self.u.add("source", v)
         for p in self.pk.values():
             for v in getattr(p, "manifest_texts", []):
                 self.u.add("source manifest", v)
@@ -1138,6 +1180,9 @@ class Tracer:
             self.u.add("file name", document.name)
         for f in self.files:
             self.u.add("file name", f)
+        # the tool each file says made it, or Mabillon's own reader for a document
+        for tool in _tools(case_db):
+            self.u.add("import", tool)
         # each phone's zone by name: given by the examiner or read from the phone's report
         for z in zones.values():
             self.u.add("zone", z)
@@ -2320,8 +2365,6 @@ class Tracer:
         item, the claim's own words and all that its checks say. Read from the database, so a
         page this tracer reads nothing on is a mismatch, not a clean page."""
         one = re.fullmatch(r"claim_(.+)\.html", page)
-        if page.startswith("evidence_") and not _CARD.search(text):
-            rep.add(UNTRACED, page, "no evidence card", "in a form this tracer cannot read")
         if one is None and page != "report.html":
             return
         if one is not None and one.group(1) not in self.claim_texts:
@@ -2403,7 +2446,9 @@ class Tracer:
     def unread_times(self, page: str, text: str, rep: Report) -> None:
         """Every time on the page must have been read by one of the checks above, or stand
         inside a cited span (the source's or the document's own words). One that was not is a
-        mismatch: a new way of showing a time must get its own check."""
+        mismatch: a new way of showing a time must get its own check. Not on the pages of WHOLE."""
+        if self.word_for_word and kind_of(page) in WHOLE:
+            return
         spans = sorted([*self._read, *(m.span() for m in _Q_RE.finditer(text))])
         spans += [m.span() for m in _NO_PAGE.finditer(text)]
         merged: list[list[int]] = []
@@ -2924,6 +2969,18 @@ class Tracer:
         lines = (rec.body or "").split("\n")
         return len(lines) > 1 and all(x in held for x in lines)
 
+    def accounts(self, rep: Report) -> None:
+        """Every account of the case against the row it was read from, which holds its identifier
+        (a phone number by its last ten digits) and its name."""
+        for rid, ident, name, rows in self.account_rows:
+            rep.counts["accounts held against their row"] += 1
+            texts = [v for row in rows for v in row.texts()]
+            low, d = ident.casefold(), _digits(ident)[-10:]
+            if not any(low in v.casefold() or (len(d) == 10 and d in _digits(v)) for v in texts):
+                rep.add(WRONG_VALUE, "accounts", f"{rid} {ident!r}", "not in a cell of its row")
+            if name and not any(name in v for v in texts):
+                rep.add(WRONG_VALUE, "accounts", f"{rid} name {name!r}", "not in a cell of its row")
+
     def _named_so(self, rec: Rec, ident: str, name: str) -> bool:
         """Whether some original row of the phone holds an identifier and a name together."""
         key = (rec.source, ident)
@@ -3041,6 +3098,7 @@ def run(
         tracer.app_labels(p.name, text)
     tracer.app_report(rep)
     tracer.fields(cited, rep)
+    tracer.accounts(rep)
     return rep
 
 
@@ -3053,10 +3111,9 @@ def floor(tracer: Tracer, pages: dict[str, str], rep: Report) -> None:
         if f"claim_{c}.html" not in pages:
             rep.add(UNTRACED, "pages", f"claim_{c}.html", "a claim whose page was not given")
     own = {
-        html.unescape(x)
+        unquote(html.unescape(m[1]))
         for n, t in pages.items()
-        if n.startswith("evidence_")
-        for x in re.findall(r"id='(ev:[^']+)'", t)
+        if n.startswith("evidence_") and (m := _ITEM_RE.search(t))
     }
     if tracer.reader is not None:
         # since #377 an untested claim's page lists the claim's own words (read_claim_words.py)
@@ -3100,19 +3157,19 @@ def statements(case_db: Path, rep: Report) -> None:
 
 
 class PageCounts:
-    """Every count a page states, counted again from the case (check_counts.py, check_totals.py).
-    `pages` are all the run's pages: a claim's page repeats counts of the Selection page."""
+    """Every count a page states, counted again from the case (check_counts.py, check_totals.py),
+    but for the pages of WHOLE: their reader writes each count itself (read_words.py)."""
 
-    def __init__(self, case_db: Path, zones: dict[str, str], pages: dict[str, str]) -> None:
+    def __init__(self, case_db: Path, zones: dict[str, str]) -> None:
         self.counts = Counts(case_db, zones)
         self.totals = Totals(self.counts, HELD_WORDS)
-        self.counts.selection("selection.html", pages.get("selection.html", ""))
-        self.units = dict(self.counts.units)
 
     def close(self) -> None:
         self.counts.close()
 
     def check(self, name: str, text: str, rep: Report) -> None:
+        if kind_of(name) in WHOLE:
+            return
         with stopping(rep, name, "counts"):
             self._check(name, text, rep)
 
@@ -3120,12 +3177,9 @@ class PageCounts:
         k = self.counts
         k.bad.clear()
         k.read.clear()
-        k.units = dict(self.units)
         k.selection(name, text)
         k.timeline(name, text)
         k.gaps(name, text)
-        if name.startswith("claim_"):
-            k.claim_note(name, text)
         self.totals.page(name, text)
         for kind, n in k.read.items():
             rep.counts[f"counts read: {kind}"] += n
@@ -3134,7 +3188,7 @@ class PageCounts:
 
 
 def page_counts(case_db: Path, zones: dict[str, str], pages: dict[str, str], rep: Report) -> None:
-    c = PageCounts(case_db, zones, pages)
+    c = PageCounts(case_db, zones)
     try:
         for name, text in pages.items():
             c.check(name, text, rep)

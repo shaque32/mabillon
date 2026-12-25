@@ -14,7 +14,6 @@ from collections.abc import Callable, Iterator
 from eval.fidelity.case_words import Claim
 from eval.fidelity.page_sentences import WRITTEN
 from eval.fidelity.page_tree import Node
-from eval.fidelity.read_case import nobody_yet
 from eval.fidelity.read_timeline import AS_WRITTEN
 from eval.fidelity.read_words import GO, PageReader, rule
 
@@ -60,22 +59,7 @@ ALWAYS: dict[str, tuple[str, ...]] = {
         "Save new wording",
         "⟦not_sure⟧Not sure⟦{verdict1}",
     ),
-    "evidence": (
-        *SCREEN,
-        "Evidence · Mabillon",
-        "Evidence item",
-        "Context",
-        "Review history",
-        "Not reviewed yet.",
-        "⟦Reason⟧",
-        "⟦accepted⟧Accept",
-        "⟦dismissed⟧Dismiss",
-        "Flag this label",
-        "It should be",
-        "⟦not_sure⟧Not sure⟦{stance1}",
-        "⟦Note \\(optional",
-        "Save flag",
-    ),
+    "evidence": SCREEN,
     "claims": (
         *SCREEN,
         "Claims queue · Mabillon",
@@ -83,56 +67,9 @@ ALWAYS: dict[str, tuple[str, ...]] = {
         "Find",
         "What the words mean",
     ),
-    "home": (
-        *SCREEN,
-        "Case · Mabillon",
-        "{notice}",
-        "Case setup",
-        "Change",
-        "Record",
-        "Record details",
-        "Files and their",
-        "Sources",
-        "Change reviewer",
-        "⟦Your name⟧",
-    ),
-    "identities": (
-        *SCREEN,
-        "Identities · Mabillon",
-        "Identities",
-        "How links work",
-        "Nothing is merged",
-        "Look for links again",
-        "Code proposes a link only",
-        "Add a person",
-        "Add person",
-        "Link an account yourself",
-        "Account",
-        "Person",
-        "Why \\(one sentence",
-        "Link and confirm",
-        "Confirmed at once",
-    ),
-    "selection": (
-        *SCREEN,
-        "Selection audit · Mabillon",
-        "Read more: about the paired check",
-        "Draft request for the full extraction",
-        "Selection audit",
-        "What the government quoted",
-        "Read more: about the selection audit",
-        "Key:Picked",
-        "⟦On this page⟧",
-        "Code places every quote",
-        "The government document puts",
-        "In the {a#} exchanges",
-        "Curated report against a larger source of",
-        "Not yet checked on real",
-        "Each record of an examiner-curated",
-        "What the government picked out",
-        "An exchange is a run",
-        "Government document",
-    ),
+    "home": SCREEN,
+    "identities": SCREEN,
+    "selection": SCREEN,
     "timeline": (
         *SCREEN,
         "Timeline check · Mabillon",
@@ -147,17 +84,8 @@ ALWAYS: dict[str, tuple[str, ...]] = {
         "Code reads the dates and ties",
         "The document states",
     ),
-    "gaps": (
-        *SCREEN,
-        "Gaps · Mabillon",
-        "Gaps",
-        "Not found does not mean it did not happen.",
-        "When a stretch is listed",
-        "A stretch is listed when",
-        "Save settings",
-        "{settings}",
-        "Time tolerance",
-    ),
+    "front": SCREEN,
+    "gaps": SCREEN,
     "report": (
         "Mabillon claims report",
         "Back to the case",
@@ -224,7 +152,7 @@ def _claim(r: PageReader) -> Iterator[Want]:
     if _mixed(r, c):
         yield "Native Messages holds iMessages and SMS together", 1
     if any(q.sure for q in r.quotes.quotes.get(c.paragraph, ())):
-        yield "Selection audit: ¶", 1
+        yield "Selection audit: {quoting}", 1
     if fails:
         yield "Records the failed check cites", 1
         yield "Exported values for", 1
@@ -251,12 +179,6 @@ def _mixed(r: PageReader, c: Claim) -> bool:
     return "Native Messages" in apps
 
 
-def _selection(r: PageReader) -> Iterator[Want]:
-    yield from _coverage(r, "What this can show: the counts")
-    if any(not any(q.sure for q in qs) for qs in r.quotes.quotes.values() if qs):
-        yield "Paragraphs with no quote placed", 1
-
-
 def _report(r: PageReader) -> Iterator[Want]:
     yield from _coverage(r, "What this can show. Not recorded")
     if any(not any(q.sure for q in qs) for qs in r.quotes.quotes.values() if qs):
@@ -274,22 +196,13 @@ def _coverage(r: PageReader, partial: str) -> Iterator[Want]:
         yield "{uncurated}", 1
 
 
-def _home(r: PageReader) -> Iterator[Want]:
-    yield "Change", 2  # the case's setup, and the reviewer's name
-    odd = any(str(d["notice"]).startswith("Untested") for d in r.words.notices)
-    yield "{n#} of {m#} files? come from an untested export format", int(odd)
-    yield "Format notices for", int(bool(r.words.notices) and not odd)
-
-
 def _timeline(r: PageReader) -> Iterator[Want]:
     yield "The document states", len(r.root.find("ol", "tl"))
 
 
 WHEN: dict[str, Callable[[PageReader], Iterator[Want]]] = {
     "claim": _claim,
-    "home": _home,
     "timeline": _timeline,
-    "selection": _selection,
     "report": _report,
 }
 
@@ -299,13 +212,14 @@ def _blocks(r: PageReader) -> Iterator[Want]:
     nothing to read checked nothing."""
     c, v = r.claim, r.claim.verdict if r.claim is not None else None
     if r.kind == "home":
-        yield from ((x, 1) for x in ("_title", "_status", "_setup", "_record", "_details"))
-        yield "_sources", 1
-        yield "_withheld", int(any(r.states.withheld(x) for x in r.words.items.values()))
+        yield "_overview", 1
+        yield "_formats", int(bool(r.words.notices))
+    elif r.kind == "selection":
+        yield "_quoted", 1
+    elif r.kind == "front":
+        yield "_front", 1
     elif r.kind == "identities":
-        yield "_counts", 1
-        yield "_one", len(r.facts.people)
-        yield "_all_unplaced", int(bool(nobody_yet(r)))
+        yield "_people_page", 1
     elif r.kind == "claims":
         yield "_head", 1
         yield "_tally", 1
@@ -347,7 +261,7 @@ def unsaid(r: PageReader) -> Iterator[str]:
     for rule_name, n in _blocks(r):
         if r.fired[rule_name] < n:
             yield f"what the rule {rule_name} reads ({r.fired[rule_name]} of {n})"
-    if r.kind in ("selection", "report"):
+    if r.kind == "report":
         yield from _paragraphs(r)
     if r.kind in ("claim", "report"):
         yield from uneven(r)

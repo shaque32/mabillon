@@ -478,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         marks = tc.ListedNames(a.case)
         tracer._pages = {p.name: tc.page_text(p, marks) for p in a.pages}  # type: ignore[attr-defined]
-        counts = tc.PageCounts(a.case, tc._pairs(a.zone, "zone"), tracer._pages)  # type: ignore[attr-defined]
+        counts = tc.PageCounts(a.case, tc._pairs(a.zone, "zone"))
         rng = random.Random(a.seed)  # noqa: S311 - a seeded sample, not a secret
         names = sorted(tracer._pages)  # type: ignore[attr-defined]
         base: dict[tuple[str, bool, bool], Counter] = {}

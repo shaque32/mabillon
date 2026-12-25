@@ -1,0 +1,500 @@
+"""Case overview, read whole: what to do next, the results so far, the nine steps with what each
+holds, what the other checks found, and the case's record with every file's hash.
+
+Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from eval.fidelity.case_accounts import unplaced
+from eval.fidelity.case_standing import (
+    REVIEW,
+    STEPS,
+    UNPROVEN,
+    Standing,
+    clock,
+    counted,
+    day,
+    goes,
+    in_utc,
+    listed,
+    stack,
+)
+from eval.fidelity.case_timeline import FLAGGED
+from eval.fidelity.check_counts import Stretch
+from eval.fidelity.page_tree import Node
+from eval.fidelity.read_case import COVERAGE, KINDS, words
+from eval.fidelity.read_gaps import Gaps, long
+from eval.fidelity.read_words import GO, PageReader, rule
+
+COUNTED = 25_000  # messages and calls: a larger case leaves the counting to each check's own page
+CHECKED = "Supported by the records (code checks)"
+MEANS = {
+    "Contradicted": "The phone records contradict a key part of the claim.",
+    "Unproven": UNPROVEN,
+    CHECKED: "Every key part passed Mabillon's code checks. Nobody has confirmed it.",
+}
+DATES = (
+    ("has its record at another time", "have their record at another time"),
+    ("gives another order than the records", "give another order than the records"),
+    ("names a weekday that is not its date's", "name a weekday that is not the date's"),
+)
+NAMES_SHOWN = 3  # names no person has yet that step 4 gives
+
+
+@rule("home", "title")
+def _title(r: PageReader, n: Node) -> object:
+    return r.same(n, "Case · Mabillon")
+
+
+@rule("home", "div#formats")
+def _formats(r: PageReader, n: Node) -> object:
+    """What the import said of each file's format."""
+    s = Standing(r)
+    notices = sorted(r.words.notices, key=lambda d: d["source_id"])
+    said = [f"{d['notice']} File {r.facts.file(d['source_id'])}." for d in notices]
+    head = (
+        f"{s.untested} of {counted(len(s.phones), 'file')} {'comes' if s.untested == 1 else 'come'}"
+        " from an untested export format. Check results against the source tool."
+        if s.untested
+        else f"Format notices for {counted(len(said), 'file')}"
+    )
+    r.each(n, n.find("p"), said)
+    return r.hold(n, [("summary", head)])
+
+
+@rule("home", "div.pg-overview")
+def _overview(r: PageReader, n: Node) -> object:
+    """Every part of the page in its place, and no other."""
+    s = Standing(r)
+    if s.next is None or r.words.run is None:
+        return GO  # no audit to speak of: this reader has no words for it
+    want: list[tuple[str, str | None]] = [
+        ("header.k-head", _head(s)),
+        ("div.ov-top", f"{_next(s)} {_results(s)}"),
+    ]
+    if s.withheld:
+        want.append(("div", _withheld(s)))
+    said = _steps(s)
+    want += [
+        ("div.k-gh", f"The nine steps {_done(s)} done"),
+        ("ol.k-steps", None),
+        (
+            "div.k-gh",
+            "Beyond the claims Other checks of the document and the phones. They change no verdict,"
+            " and the report prints them.",
+        ),
+        ("ul.k-list", None),
+        ("div.k-gh", None),
+        ("div.k-folds", None),
+    ]
+    kids = stack(r, n, want)
+    if len(kids) != len(want):
+        return None
+    steps, beyond, record, folds = kids[-5], kids[-3], kids[-2], kids[-1]
+    r.each(steps, steps.find("li"), [f"{mark} {name} {body}" for mark, name, body in said])
+    r.each(beyond, beyond.find("li"), [f"{k} {v} ⟦Open {k}⟧" for k, v in _beyond(s)])
+    r.same(record, _record(r, record))
+    _folds(r, folds)
+    _links(r, n, s)
+    return None
+
+
+# ---------------------------------------------------------------- the head and the next step
+
+
+def _head(s: Standing) -> str:
+    n, k = len(s.claims), len(s.waiting)
+    said = (
+        f"{k} of {counted(n, 'claim')} {'needs' if k == 1 else 'need'} you"
+        f" Audited {day(s.w.run[1])}. The verdicts are up to date."
+        if k
+        else f"{len(s.judged)} of {counted(len(s.judged), 'verdict')}"
+        f" {'waits' if len(s.judged) == 1 else 'wait'} for you to confirm"
+        f" {'it' if len(s.judged) == 1 else 'them'}"
+        " Every record is decided. The verdicts are up to date."
+    )
+    return f"{s.r.facts.case} Where this case stands, from the files to the saved report. {said}"
+
+
+def _next(s: Standing) -> str:
+    c, n = s.next, len(s.claims)
+    see = f"See {'the claim' if n == 1 else f'all {n:,} claims'}"
+    at = f"{c.text} {c.id} is next: {s.r.place_of(c.paragraph)} of the government's document."
+    if s.step == REVIEW:
+        ask = s.ask(c)
+        return (
+            f"Next: step 6 of 9 Review the records Read each record Mabillon found for a claim,"
+            f" then accept it or dismiss it, with a one-sentence reason. {at}"
+            f"{f' {ask}.' if ask else ''} Review the next claim {see} After this: re-run the"
+            " verdicts, confirm each one, save the report."
+        )
+    return (
+        "Next: step 8 of 9 Confirm each verdict Read each verdict and what it rests on, then"
+        " confirm it or set your own. The report prints your name and the time with it."
+        f" {at} {_rests(s)}. Confirm the next verdict {see} After this: save the report. You can"
+        " open it as it stands."
+    )
+
+
+def _rests(s: Standing) -> str:
+    c = s.next
+    checked = any(k.outcome == "fail" and k.id in c.verdict.cited.get("checks", ())
+                  for k in c.checks)  # fmt: skip
+    con = c.verdict.verdict == "contradicted" and checked
+    return s.s.label(c) + (", by a check of the phone records" if con else "")
+
+
+def _results(s: Standing) -> str:
+    """Each verdict, what it means and how many; what is still open in Unproven, by name."""
+    out = "Results so far What the words mean"
+    for group, name in (("contradicted", "Contradicted"), ("unproven", "Unproven")):
+        by = s.by_label(group)
+        out += f" {name} {MEANS[name]} {sum(map(len, by.values()))}"
+        out += "".join(f" {label} {len(cs)}" for label, cs in by.items() if label != name)
+    kinds = s.by_label("supported")
+    for label, cs in kinds.items():
+        out += f" {label} {MEANS.get(label, '(a verdict this tracer has no words for)')} {len(cs)}"
+    if not kinds:
+        out += " Supported None yet: records found as support count only once you accept them. 0"
+    if none := len(s.claims) - len(s.judged):
+        out += f" Not audited No verdict yet: the audit has not reached it. {none}"
+    return (
+        f"{out} These can still change: you have confirmed 0 of"
+        f" {counted(len(s.judged), 'verdict')} (step 8)."
+    )
+
+
+def _withheld(s: Standing) -> str:
+    k = len(s.withheld)
+    return (
+        f"{k} model rationale{'' if k == 1 else 's'} withheld: each uses a word Mabillon does not"
+        " print, so the item shows a notice instead and needs expert review. 0 acknowledged by the"
+        f" expert, {k} not yet."
+        + "".join(f" {c.id} {i}: not yet acknowledged" for c, i in s.withheld)
+    )
+
+
+# ---------------------------------------------------------------- the nine steps
+
+
+def _done(s: Standing) -> int:
+    """The steps that are done. Where the AI runs is a setting, not a record of the case, so its
+    mark is taken as the page has it."""
+    return 4 + _ai_set(s.r) + (s.step != REVIEW) * 2
+
+
+def _ai_step(r: PageReader) -> Node | None:
+    box = r.root.one("ol", "k-steps")
+    found = box.find("li") if box is not None else []
+    return found[1] if len(found) > 1 else None
+
+
+def _ai_set(r: PageReader) -> bool:
+    li = _ai_step(r)
+    return li is not None and r.said(li).startswith("Done")
+
+
+def _ai(r: PageReader) -> str:
+    """One of the lines the setting has."""
+    li = _ai_step(r)
+    said = r.said(li) if li is not None else ""
+    for line in ("On this computer", "In the cloud: Claude, by Anthropic"):
+        if _ai_set(r) and (m := re.search(rf"{line}(?: \(claude-[\w.\-]+\))?$", said)):
+            return m[0]
+    return "Not chosen yet. Needed only to propose claims or to run the audit again."
+
+
+def _steps(s: Standing) -> list[tuple[str, str, str]]:
+    """Each step's mark, name and what it holds."""
+    n, k = len(s.claims), len(s.waiting)
+    ready = (
+        {1, 3, 4, 5} | ({2} if _ai_set(s.r) else set()) | ({6, 7} if s.step != REVIEW else set())
+    )
+    which = f"All {counted(n, 'claim')}" if len(s.judged) == n else (
+        f"{len(s.judged)} of {counted(n, 'claim')}"
+    )  # fmt: skip
+    body = (
+        _files(s),
+        _ai(s.r),
+        f"{counted(n, 'claim')} from the document",
+        _phones(s),
+        f"{which} audited {clock(s.w.run[1])}",
+        _review(s) if k else "Every record is decided",
+        "Up to date. A new decision changes a verdict only after the next update."
+        if k
+        else f"Up to date since {clock(s.w.run[1])}",
+        f"0 of {len(s.judged)} confirmed",
+        "One file for the lawyer. You can open it as it stands.",
+    )
+    return [
+        ("Done" if i in ready else str(i), name, said)
+        for i, (name, said) in enumerate(zip(STEPS, body, strict=True), 1)
+    ]
+
+
+def _files(s: Standing) -> str:
+    out = []
+    for doc, title in sorted(s.w.docs.items()):
+        pages = len({p.page for p in s.w.paragraphs.values() if p.doc == doc})
+        lead = "The" if len(s.w.docs) == 1 else "A"
+        out.append(f"{lead} government's document: {title}" if lead == "The" else
+                   f"A government's document: {title}")  # fmt: skip
+        out[-1] += f", {counted(pages, 'page')} of text" if pages else ""
+    kinds = [f.kind for f in s.r.facts.recs.values()]
+    out.append(
+        f"{counted(len(s.phones), 'phone report')}: {counted(kinds.count('message'), 'message')}"
+        f" and {counted(kinds.count('call'), 'call')}"
+    )
+    if s.untested:
+        some = "" if s.untested == len(s.phones) else f" in {s.untested} of {len(s.phones)}"
+        out.append(f"Untested export format{some}. Check results against the source tool.")
+    if limit := _coverage(s):
+        out.append(f"{limit} Ask for the full extractions")
+    return " ".join(out)
+
+
+def _coverage(s: Standing) -> str:
+    """Why the phone reports cannot show that something is absent."""
+    of = len(s.phones)
+    if k := s.curated:
+        it = "it" if k == 1 else "they"
+        which = (
+            "The phone report is"
+            if of == 1
+            else ("Both" if of == 2 else f"All {of}") + " phone reports are"
+            if k == of
+            else f"{k} of {of} phone reports {'is' if k == 1 else 'are'}"
+        )
+        return (
+            f"{which} curated: whoever made {'it' if k == 1 else 'them'} chose which records went"
+            f" in, so {it} cannot show that something is absent."
+        )
+    if k := s.unknown:
+        which = (
+            "the phone report holds"
+            if of == 1
+            else f"{k} of {of} phone reports {'holds' if k == 1 else 'hold'}"
+        )
+        return (
+            f"Mabillon cannot tell whether {which} every record, so {'it' if k == 1 else 'they'}"
+            " cannot show that something is absent."
+        )
+    return ""
+
+
+def _phones(s: Standing) -> str:
+    """Who used each phone as the expert stipulated it, and the names nobody has yet."""
+    r, out = s.r, []
+    for _, p in sorted(r.facts.phones.items()):
+        who = next(
+            (
+                f"⟦{p.id}⟧Stipulated: {x['statement'].replace(f' ({p.id})', '')}"
+                for x in r.words.stipulations
+                if x["subject_id"] == p.id and x["status"] == "confirmed"
+            ),
+            f"Nobody named yet for {p.label}",
+        )
+        called = f" The document calls it {', '.join(p.names)}." if p.names else ""
+        out.append(who + called)
+    if left := unplaced(r):
+        places = [f"{name}, in {listed(ids)}" for name, ids in left[:NAMES_SHOWN]]
+        more = f" and {len(left) - NAMES_SHOWN} more" if len(left) > NAMES_SHOWN else ""
+        out.append(
+            f"{counted(len(left), 'name')} to place: {'; '.join(places)}{more}. Go to People and"
+            " accounts"
+        )
+    return " ".join(out)
+
+
+def _review(s: Standing) -> str:
+    if len(s.waiting) > 3:
+        return f"{counted(s.decisions, 'decision')} to make, on {counted(len(s.waiting), 'claim')}"
+    first = [c.id for c in s.waiting if s.open(c)]
+    said = []
+    if first:
+        have = "has" if len(first) == 1 else "have"
+        said.append(f"{listed(first)} {have} records to decide.")
+    for c in s.waiting:
+        if not s.open(c):
+            ask = s.ask(c)
+            said.append(f"{c.id}: {ask[:1].lower()}{ask[1:]}.")
+    return " ".join(said)
+
+
+# ---------------------------------------------------------------- what the other checks found
+
+
+def _beyond(s: Standing) -> list[tuple[str, str]]:
+    r = s.r
+    many = sum(f.kind in ("message", "call") for f in r.facts.recs.values()) > COUNTED
+    none = "None added yet. Paste an exhibit's messages to find them in the phones."
+    held = r.facts.db.execute("SELECT COUNT(*) FROM exhibits").fetchone()[0]
+    if held:
+        none = f"{held} added. Open it for what each one shows and leaves out."
+    said = (
+        (
+            "Each date and time the document states, next to the phone records.",
+            "What the document quotes, and the messages around each quote.",
+            f"Stretches of {long(r.hours)} or more with no records. Not found does not mean it did"
+            " not happen.",
+        )
+        if many
+        else (_dates(r), _quoted(s), _gaps(s))
+    )
+    names = ("Timeline", "Quoted messages", "Gaps in the records", "Exhibits")
+    return list(zip(names, (*said, none), strict=True))
+
+
+def _dates(r: PageReader) -> str:
+    rows = r.timeline.rows
+    if not rows:
+        return "The document states no date or time Mabillon can read."
+    each = [
+        f"{k} {one if k == 1 else more}"
+        for of, (one, more) in zip(FLAGGED, DATES, strict=True)
+        if (k := sum(x.status == of for x in rows))
+    ]
+    return (
+        f"The document states {counted(len(rows), 'date or time', 'dates and times')}."
+        f" {listed(each) if each else 'The Timeline flags none'}."
+    )
+
+
+def _quoted(s: Standing) -> str:
+    if not s.r.quotes.paragraphs:
+        return "The document quotes no message."
+    k = s.left_out()
+    if not k:
+        return "No message around the document's quotes is left out."
+    return (
+        f"{counted(k, 'message')} around the document's quotes {'is' if k == 1 else 'are'} not"
+        " quoted in it."
+    )
+
+
+def _gaps(s: Standing) -> str:
+    listed_: list[Stretch] = Gaps(s.r).listed
+    said = f"{long(s.r.hours)} or more with no records"
+    if not listed_:
+        return f"No stretch of {said} is listed."
+    if all(g.scope == "app" and g.app != "Calls" for g in listed_):
+        said += " from an app"
+    kind = "curated report" if s.curated == len(s.phones) else "phone report"
+    return (
+        f"{len(listed_)} listed: stretches of {said}, in {counted(len(s.phones), kind)}. Not found"
+        " does not mean it did not happen."
+    )
+
+
+# ---------------------------------------------------------------- for the record
+
+
+def entries(r: PageReader, n: Node) -> int:
+    """How long the audit log was when the page was drawn: the page's own number when it is one
+    the log had on an opening of this page, else the length now."""
+    m = re.search(r"([\d,]+) entries", r.said(n))
+    k = int(m[1].replace(",", "")) if m else 0
+    return k if k in r.words.entries else max(r.words.entries)
+
+
+def _who(r: PageReader, n: Node) -> str:
+    """The name in the settings; the case holds it only once a decision is recorded."""
+    m = re.search(r"carry the name (.+?)\. Change it in Settings$", r.said(n))
+    return m[1] if m else "(a name)"
+
+
+def _record(r: PageReader, n: Node) -> str:
+    run = r.words.run
+    return (
+        f"For the record Audited {clock(run[1])} ({in_utc(run[1])}), {run[6] or 'full audit'}."
+        f" Rules {run[4]}. Audit log intact, {entries(r, n):,} entries."
+        f" Decisions you record carry the name {_who(r, n)}. Change it in Settings"
+    )
+
+
+def _folds(r: PageReader, n: Node) -> None:
+    run = r.words.run
+    config = json.loads(run[5])
+    build, k = config["build"], r.words.flags
+    facts = [
+        ("Latest run", f"{run[0]}, {run[6] or 'full audit'}. Its claims, one by one"),
+        ("Started (UTC)", run[1]),
+        (
+            "Versions",
+            f"Mabillon {build['release']}, commit {str(build['commit'])[:12]}, rule version"
+            f" {run[4]}, quote check {config.get('quote_check', '')}, contracts {run[3]}",
+        ),
+        ("Audit log", f"{entries(r, n)} entries, hash chain verified"),
+        ("Flags", f"{k} {'label or verdict' if k == 1 else 'labels or verdicts'} marked as wrong"),
+    ]
+    files = "".join(_file(r, s.id) for s in sorted(r.facts.sources.values(), key=lambda s: s.id))
+    count = len(r.facts.sources)
+    stack(
+        r,
+        n,
+        [
+            ("details", f"Audit, versions and flags {' '.join(f'{a} {b}' for a, b in facts)}"),
+            ("details", f"Files and their SHA-256 hashes (chain of custody) {count} {files}"),
+        ],
+    )
+
+
+def _file(r: PageReader, sid: str) -> str:
+    """One file: what it is, its hash, the tool that made it and when it came in."""
+    s, at = r.facts.sources[sid], r.words.imported[sid]
+    of = [p.label for _, p in sorted(r.facts.phones.items()) if p.source == sid]
+    of = of or [p.label for x, p in r.facts.phone_of.items() if x == sid]
+    what = f"{KINDS.get(s.kind, s.kind)}"
+    what += (
+        f", {r.words.docs[sid]}" if sid in r.words.docs else f" of {', '.join(of)}" if of else ""
+    )
+    if s.kind == "govdoc" and sid not in r.words.docs:
+        title = r.facts.db.execute("SELECT title FROM govdocs WHERE source_id = ?", (sid,))
+        what += "".join(f", {t}" for (t,) in title)
+    return (
+        f" {s.file} Kind {what} Coverage {COVERAGE.get(s.fidelity, s.fidelity)} Extraction"
+        f" {words(s.extraction)} SHA-256 {s.sha} Made by {f'{s.tool} {s.version}'.strip()} Imported"
+        f" {clock(at)} ({in_utc(at)}) File id {sid}"
+    )
+
+
+# ---------------------------------------------------------------- where the links go
+
+
+def _links(r: PageReader, n: Node, s: Standing) -> None:
+    c, all_ = s.next, len(s.claims)
+    open_ = f"/claim?id={c.id}"
+    see = f"See {'the claim' if all_ == 1 else f'all {all_:,} claims'}"
+    first = "Review the next claim" if s.step == REVIEW else "Confirm the next verdict"
+    want = [(first, open_ if s.step == REVIEW else f"{open_}#verdict"), (see, "/claims")]
+    want += [("open it as it stands", "/report/read")] if s.step != REVIEW else []
+    want.append(("What the words mean", "/help#words"))
+    want += [("Contradicted", "/claims#con")] if s.by_label("contradicted") else []
+    want += [("Unproven", "/claims#unp")] if s.by_label("unproven") else []
+    want += [(label, "/claims#sup") for label in s.by_label("supported")]
+    places = [
+        *("/setup?open=files#files", "/setup?open=model#model", "/setup?open=claims#claims"),
+        *("/setup?open=owners#owners", "/run", "/claims", "/claims", "/claims", "/report"),
+    ]
+    steps = list(zip(STEPS, places, strict=True))
+    if s.curated or s.unknown:
+        steps.insert(1, ("Ask for the full extractions", "/request-letter"))
+    if unplaced(r):
+        i = next(k for k, x in enumerate(steps) if x[0] == STEPS[3])
+        steps.insert(i + 1, ("Go to People and accounts", "/identities"))
+    want += steps
+    pages = ("/timeline", "/selection", "/gaps", "/exhibits")
+    want += [(f"⟦Open {k}⟧", to) for (k, _), to in zip(_beyond(s), pages, strict=True)]
+    want += [("Audit log", "/log"), ("Change it in Settings", "/account")]
+    want += [("Its claims, one by one", "/run"), (f"{entries(r, n)} entries", "/log")]
+    want.append((str(r.words.flags), "/help#flags"))
+    box = n.one("div", "k-note")
+    skip = {id(a) for a in box.find("a")} if box is not None else set()
+    goes(r, [a for a in n.find("a") if id(a) not in skip], want, n)
+    if box is not None:
+        due = [(k.id, f"/claim?id={k.id}#{i}") for k, i in s.withheld]
+        goes(r, box.find("a"), due, box)

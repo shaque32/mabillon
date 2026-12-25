@@ -522,8 +522,11 @@ class CaseTimeline:
 
     def in_stretch(self, a: datetime, b: datetime, source: str) -> list[Said]:
         """The stated times that overlap a stretch of one phone's clock."""
+        return self.within(self.said, a, b, source)
+
+    def within(self, said: list[Said], a: datetime, b: datetime, source: str) -> list[Said]:
         out = []
-        for s in self.said:
+        for s in said:
             zone = s.zone or self.facts.zone_names.get(source)
             if not s.compared or zone is None:
                 continue

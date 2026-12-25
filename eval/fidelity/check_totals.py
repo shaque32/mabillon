@@ -1062,7 +1062,6 @@ class Totals:
         x = own_words(text)
         cs = list(self.claims.values())
         need = sum(t.needs for t in cs)
-        by = Counter(t.group for t in cs)
 
         def say(kind: str, rx: str, true: object, where: str = x) -> None:
             self.each(page, kind, rx, where, lambda _: true)
@@ -1080,19 +1079,6 @@ class Totals:
             rf"{N} model rationales? withheld: .*?{N} acknowledged by the expert, {N} not yet",
             (self.withheld, self.acked, self.withheld - self.acked),
         )
-        findings = re.search(r"<ul class='findings[^']*'>(.*?)</ul>", text, re.S)
-        for name, n in re.findall(rf">([^<]*)</span> <b>{N}</b>", findings[1] if findings else ""):
-            self.k.same(page, "claims by verdict", number(n), by[name], name)
-        pills = re.search(r"<div class='counts'>(.*?)</div>", text, re.S)
-        if pills and page == "identities.html":
-            links = Counter(s for (s,) in self.k.c.execute("SELECT status FROM identity_links"))
-            says = {
-                k.split(" ")[0].lower(): number(n)
-                for k, n in re.findall(rf">([^<]+?) <b>{N}</b>", pills[1])
-            }
-            self.k.same(
-                page, "account links", {k: n for k, n in says.items() if n}, dict(links), ""
-            )
         labels = re.search(r"<table class='summary'>(.*?)</table>", text, re.S)
         if labels:
             says = {

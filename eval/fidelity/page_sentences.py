@@ -188,6 +188,9 @@ SLOTS.update(
         r.claim is not None and v in {str(x) for x in r.paragraph_names(r.claim.paragraph)}
     ),
     times=lambda r, n, v: v in r.time_notes(),
+    quoting=lambda r, n, v: (
+        r.claim is not None and v == r.quotes.noted(r.words.paragraphs[r.claim.paragraph])
+    ),
     leads=_leads,
     others=lambda r, n, v: summary_holds(r, n, v),
     notice=lambda r, n, v: v in r.notices(),
@@ -295,10 +298,7 @@ say(
     "{n#} retrieved records were labeled irrelevant",
     "Mabillon found {n#} record(s|) it reads as support. Check each one: accept the ones you"
     " agree with and dismiss the rest.",
-    "Selection audit: ¶{label} quotes {n#} messages? from {m#} exchanges?; ({k#} other messages? in"
-    " (that exchange|those exchanges) (is|are) not quoted|every message in (that exchange|those"
-    " exchanges) is quoted) (anywhere )?in the document. See them in context. This does not change"
-    " the verdict.",
+    "Selection audit: {quoting} This does not change the verdict.",
     "Tier: observed, for every record. {times}",
     "{times}",
     "{notice}",
@@ -308,22 +308,10 @@ say(
 )
 
 
-# ---------------------------------------------------------------- an evidence item's page
+# ---------------------------------------------------------------- a decision, on the claim's page
 
 say(
-    "evidence",
-    "Evidence · Mabillon",
-    "Evidence item",
-    "Context",
-    "Review history",
-    "Not reviewed yet.",
-    "Acknowledge the withheld rationale",
-    "Recorded in the audit log with this item, the word and the rationale's SHA-256. Needed before"
-    " you confirm or override the claim's verdict.",
-    "No surrounding messages for this kind of record.",
-)
-say(
-    "evidence claim",
+    "claim",
     "⟦Reason⟧",
     "⟦accepted⟧Accept",
     "⟦accepted⟧Confirm contradiction",
@@ -343,53 +331,6 @@ say(
     "Find a claim by its name or wording⟦Find a claim⟧",
     "Find",
     "What the words mean Add a claim",
-)
-
-# ---------------------------------------------------------------- the Case and Identities pages
-
-say(
-    "home",
-    "Case · Mabillon",
-    "{case} · Mabillon",
-    "{n#} of {m#} files? come from an untested export format. Check results against the source"
-    " tool.",
-    "Format notices for {n#} files?",
-    "{notice}",
-    "Case setup",
-    "Change",
-    "Record",
-    "Record details \\(run, versions\\)",
-    "Files and their SHA-256 hashes \\(chain of custody\\)",
-    "Sources",
-    "Change reviewer",
-    "⟦Your name⟧",
-)
-say(
-    "identities",
-    "Identities · Mabillon",
-    "Identities",
-    "How links work",
-    "Nothing is merged: a link counts in the audit's checks only after you confirm it.",
-    "Look for links again",
-    "Code proposes a link only where the extraction itself puts a form of the person's name on the"
-    " account; no model is involved. Every report lists each confirmed link as a limitation."
-    " Proposed, unresolved and rejected links stay unknown. A proposed or unresolved link only"
-    " widens what the audit searches for that person. Adding a name ties it to nothing; Mabillon"
-    " then proposes links for you to decide.",
-    "Names the claims use with no person yet",
-    "Add a person ⟦The name as the document prints it⟧",
-    "Add person",
-    "Also called in the document ⟦For example SUBJECT-1, HAL⟧",
-    "Save names",
-    "No account beyond this phone's own carries this name or a part of it.",
-    "The owner accounts of this phone are tied to this person by the stipulation. Links below are"
-    " other accounts that carry the name.",
-    "Link an account yourself",
-    "Account",
-    "Person",
-    "Why \\(one sentence, recorded with your name\\)",
-    "Link and confirm",
-    "Confirmed at once, and listed in the report as a limitation.",
 )
 
 # ---------------------------------------------------------------- the Selection audit
@@ -430,23 +371,7 @@ def _uncurated(r: PageReader, n: Node, v: str) -> bool:
 SLOTS.update({"untagged": _untagged, "partial": _partial, "whole": _whole, "uncurated": _uncurated})
 
 say(
-    "selection",
-    "Selection audit · Mabillon",
-    "Read more: about the paired check",
-    "Curated report against a larger source",
-    "Draft request for the full extraction",
-    "Selection audit",
-    "What the government quoted from the phones, each quote in its conversation, and the messages"
-    " around it that it left out.",
-    "Read more: about the selection audit",
-    "What this can show: the counts cover what was supplied",
-    "Key:Picked quoted by the paragraph, in the exhibit or taggedNot picked same exchange, left"
-    " outGrey text outside the exchangeOn the right sent from this phone",
-    "⟦On this page⟧",
-    "A draft request for the full extraction is below.",
-)
-say(
-    "selection report",
+    "report",
     "Code places every quote and counts every message; no model is involved. Nothing here changes a"
     " claim's verdict.",
     "The government document puts {a#} sets? of words in quotation marks, in {b#} paragraphs?."
@@ -538,7 +463,7 @@ say(
     " was supplied. A draft request for the full extraction is below.",
 )
 
-# ---------------------------------------------------------------- the Timeline and the Gaps
+# ---------------------------------------------------------------- the Timeline
 
 
 def _settings(r: PageReader, n: Node, v: str) -> bool:
@@ -556,7 +481,7 @@ SLOTS.update(
     }
 )
 say(
-    "timeline gaps",
+    "timeline",
     "Save settings",
     "{settings}",
     "Time tolerance⟦{tolerance}⟧minShortest quiet stretch⟦{hours}⟧hours",
@@ -574,13 +499,4 @@ say(
     " offset a report printed.",
     "The document statesPhone recordsResult",
     "Dates that read more than one way. Mabillon never picks a month and day order.",
-)
-say(
-    "gaps",
-    "Gaps · Mabillon",
-    "Gaps",
-    "Not found does not mean it did not happen. Mabillon does not say why a stretch is quiet.",
-    "When a stretch is listed",
-    "A stretch is listed when it lasts at least the shortest quiet stretch in the case settings"
-    " \\({hours} h\\) and the series' pace would put at least 8 records in it.",
 )

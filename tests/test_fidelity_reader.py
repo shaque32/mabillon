@@ -25,6 +25,7 @@ import pytest
 from core import pipeline
 from core.db import connect
 from eval import run_pipeline
+from eval.fidelity import plant_faults
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.case_facts import Fact, Facts
@@ -61,7 +62,8 @@ def case(tmp_path_factory) -> tuple[Path, dict[str, str]]:
     def get(path: str, **query: str) -> str:
         return app.handle(Request("GET", path, dict(query), dict(HOST))).text
 
-    at = {"home": "/", "report": "/report/read"}  # the report itself, not the page before it
+    # the report itself, and the page before it
+    at = {"home": "/", "report": "/report/read", "front": "/report"}
     pages = {f"{x}.html": get(at.get(x, f"/{x}")) for x in tc.SCREENS}
     for cid in ("C01", "C05"):
         pages[f"claim_{cid}.html"] = get("/claim", id=cid)
@@ -103,6 +105,10 @@ def test_an_error_planted_anywhere_is_a_new_fault(case, reader, kind):
         "gaps.html",
         "claim_C05.html",
         "evidence_0001.html",
+        "home.html",
+        "front.html",
+        "selection.html",
+        "identities.html",
     ):
         page = pages[name]
         got = pw.planted(kind, page, pw.visible(page), words, rng)
@@ -169,8 +175,13 @@ STRAY = "The defendant deleted the messages at 3:02 AM."
 @pytest.mark.parametrize(
     ("name", "box"),
     [
-        ("home.html", "<dl class='record'>"),
-        ("home.html", "<ul class='setuplist'>"),
+        ("home.html", "<ul class='ov-tally'>"),
+        ("home.html", "<ol class='k-steps'>"),
+        ("front.html", "<ul class='rep-tally'>"),
+        ("gaps.html", "<table class='gap-recs'>"),
+        ("identities.html", "<table class='ids-t n2'>"),
+        ("selection.html", "<table class='pl-list'>"),
+        ("evidence_0001.html", "<dl class='k-facts'>"),
         ("claim_C05.html", "<ul class='needs'>"),
         ("report.html", "<table class='summary'>"),
     ],
@@ -198,6 +209,36 @@ def test_no_element_of_a_page_takes_a_word_unread(case, reader):
                 got = pw.planted(kind, page, "", words, rng)
                 assert got is not None
                 assert _faults(reader, name, got[0]) != before, f"{name}: {got[1]}"
+
+
+@pytest.mark.parametrize("kind", sorted(tc.WHOLE))
+def test_a_page_no_pattern_check_reads_has_each_of_its_numbers_read(case, reader, kind):
+    """The checks that find counts and times by their shape skip these pages, so the reader of
+    the page has to find a number that is one off, wherever it stands."""
+    name = {"evidence": "evidence_0001"}.get(kind, kind) + ".html"
+    page, rng = case[1][name], random.Random(kind)  # noqa: S311 - a seeded sample
+    before, tried = _faults(reader, name, page), 0
+    for _ in range(40):
+        got = plant_faults.page_count(page, rng)
+        if got is not None:
+            tried += 1
+            assert _faults(reader, name, got[0]) != before, got[1]
+    assert tried
+
+
+@pytest.mark.parametrize("kind", sorted(tc.WHOLE))
+def test_an_element_added_anywhere_is_read(case, reader, kind):
+    """One more element in a box whose parts are read one by one is no part anybody read."""
+    name = {"evidence": "evidence_0001"}.get(kind, kind) + ".html"
+    page, rng = case[1][name], random.Random(kind)  # noqa: S311 - a seeded sample
+    before = _faults(reader, name, page)
+    inside = [
+        m.end()
+        for m in re.finditer(r"<(?:div|section|ul|ol|li|table|tr|td|p|dl|span)\b[^>]*>", page)
+    ]
+    for at in rng.sample(inside, 30):
+        for new in (f"<caption>{STRAY}</caption>", f"<div>{STRAY}</div>"):
+            assert _faults(reader, name, page[:at] + new + page[at:]) != before, page[:at][-80:]
 
 
 def test_a_stray_element_among_the_strips_is_named(reader, case):
@@ -667,14 +708,14 @@ def test_an_items_label_opens_that_item(case, reader):
         assert _faults(reader, "claim_C05.html", page.replace(old, new, 1)) - before
 
 
-def test_each_person_has_one_section(case, reader):
+def test_each_person_has_one_part_of_the_table(case, reader):
     page = case[1]["identities.html"]
-    a, b = (m.start() for m in re.finditer("<section class='person'", page))
-    end = page.index("</section>", b) + len("</section>")
-    twice = page[:a] + page[b:end] + page[b:]
-    said = _faults(reader, "identities.html", twice)
-    assert any("each person once" in should for _, _, should in said)
-    assert not any("each person once" in x for *_, x in _faults(reader, "identities.html", page))
+    before = _faults(reader, "identities.html", page)
+    parts = re.findall(r"<tbody>.*?</tbody>", page, re.S)[:2]
+    assert len(parts) == 2 and all("rowgroup" in p for p in parts)
+    a, b = parts
+    for new in (b + b, a, a + b + b, b + a):  # one twice, one gone, one more, the other way round
+        assert _faults(reader, "identities.html", page.replace(a + b, new, 1)) - before
 
 
 def test_an_appendix_with_no_claim_left_is_missing(case, reader):
