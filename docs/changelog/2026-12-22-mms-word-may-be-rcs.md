@@ -11,9 +11,9 @@
     a row holds a claim of an SMS open and never proves or fails it.
 
   Versions: absence 1.3.1 to 1.3.2, count 1.6.1 to 1.6.2, sender 1.4.1 to 1.4.2, time 1.6.1 to
-  1.6.2, weekday 1.2.1 to 1.2.2, alternatives 1.2.1 to 1.2.2. Must merge before import PR #364,
-  which starts storing services from other formats.
-- Where: local only (until the v6 tag)
+  1.6.2, weekday 1.2.1 to 1.2.2, alternatives 1.2.1 to 1.2.2. It is in #364 because #364 starts
+  storing services from other formats.
+- Where: PR #364
 - Verified: tests/checks/test_services_and_call_kinds.py and the version pins. Free replay of stored
   filler answers (no model call, cloud container, 2026-12-22) on 663 claims against main: 0 moves,
   and 0 on the v5 phones re-read with their message services stored. No message there carries the
