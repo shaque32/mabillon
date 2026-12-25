@@ -30,7 +30,9 @@ message, and **Open in context** for the conversation around a match.
 **The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
 used by the Exhibits page, the exhibit's page, the report and the request letter. A line or
 paragraph that is only a name in the case, a time, or one word printed beside them is not counted
-as a quoted message, unless it is the whole text of a message found. Each is still listed, as "not
+as a quoted message, unless it is the whole text of a message found. A short real
+message can read like that ("Meet 7:30?"), so the draft request tells counsel how many parts are not
+counted. Each is still listed, as "not
 counted". A name the case does not hold, alone on its line, still counts as a quoted message not
 found.
 

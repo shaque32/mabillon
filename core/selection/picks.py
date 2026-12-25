@@ -72,6 +72,7 @@ class Lookup:
     loose: int = 0  # more messages holding the same words with different punctuation
     before: str = ""  # text in front of those words that some of these messages do not hold
     skipped: str | None = None  # why the words were not looked up
+    beside: bool = False  # what an exhibit prints beside a message, not counted as quoted
     part: bool = False  # only the words after a colon or dash were found, not the whole quote
     span: tuple[int, int] | None = None  # in the paragraph text, quotation marks excluded
     hits: tuple[str, ...] = ()  # every message the words were found in, placed or not
@@ -324,6 +325,7 @@ def exhibit_lookups(conn: sqlite3.Connection, exhibit_id: str, index: Index) -> 
             " ".join(x.text.split()),
             x.seq,
             skipped="only a name, a time, or one word printed beside them",
+            beside=True,
             hits=look_up(conn, x.text, x.seq, index).hits,
         )
         if x.id in aside

@@ -74,6 +74,8 @@ class _Quoted:
     # exhibit label, quoted messages found, or found with other punctuation, beside words or a
     # time that were not compared and may be part of the message
     unsure: list[tuple[str, int]] = field(default_factory=list)
+    # exhibit label, parts not counted as quoted messages (Tally.aside): one may still be a message
+    aside: list[tuple[str, int]] = field(default_factory=list)
     due: int = 0  # exhibits with no current search, which says nothing of a miss
 
 
@@ -88,14 +90,32 @@ def _quoted(conn: sqlite3.Connection) -> _Quoted:
         out.other += len(same) - apart
         if t.missing > len(same):
             out.missing.append((ex.label, t.missing - len(same), t.quoted))
+        if t.aside:
+            out.aside.append((ex.label, len(t.aside)))
         if n := len(t.unsure) + apart:
             out.unsure.append((ex.label, n))
     return out
 
 
+def _by_exhibit(counts: list[tuple[str, int]]) -> tuple[int, str]:
+    """The total, and "Exhibit 4: 1; Exhibit 7: 2"."""
+    return sum(k for _label, k in counts), "; ".join(f"{label}: {k}" for label, k in counts)
+
+
+def _aside_note(aside: list[tuple[str, int]]) -> str:
+    n, where = _by_exhibit(aside)
+    one = n == 1
+    return (
+        f"[Before sending: {n} part{' of an exhibit is' if one else 's of the exhibits are'} not "
+        f"counted as {'a quoted message' if one else 'quoted messages'} ({where}), because "
+        f"{'it' if one else 'each'} is only a name, a time, or one word printed beside them. If "
+        f"{'it' if one else 'one'} is a message itself and the phone records do not show it, ask "
+        f"for it too. The exhibit's page marks {'it' if one else 'them'}.]"
+    )
+
+
 def _unsure_note(unsure: list[tuple[str, int]]) -> str:
-    n = sum(k for _label, k in unsure)
-    where = "; ".join(f"{label}: {k}" for label, k in unsure)
+    n, where = _by_exhibit(unsure)
     it = "it" if n == 1 else "them"
     return (
         f"[Before sending: {n} quoted message{' is' if n == 1 else 's are'} not listed as not "
@@ -225,6 +245,8 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
         ]
     if quoted.unsure:
         lines += ["", _unsure_note(quoted.unsure)]
+    if quoted.aside:
+        lines += ["", _aside_note(quoted.aside)]
     if due:  # no names: the Exhibits page marks each one
         lines += [
             "",
