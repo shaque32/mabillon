@@ -574,6 +574,7 @@ class AnswerCheck:
                     why = [*why, *reach.problems(p)]
             if not why and p.finding == "shown":
                 cut = claim_quotes.cut_short(claim, p.words, self._rows(p))
+                cut = cut or claim_confirm.saved_as(self, p)
                 why = [cut] if cut else []
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
         out = out or self._one_event(claim, answer)

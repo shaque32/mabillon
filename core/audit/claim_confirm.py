@@ -77,6 +77,33 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
     )
 
 
+_SAVED = re.compile(  # "saved in the iPHONE as Cal", "stored under the contact name "Liz""
+    r"\b(?:saved?|stored?|listed|entered|kept|labell?ed)\b(?: (?!as\b|under\b)[\w.'’()+-]+){0,8}?"
+    r",? (?:as|under(?: the)?(?: contact)?(?: name)?(?: of)?),? "
+    r"(?:[\"“](?P<q>[^\"“”]+)[\"”]|(?P<n>[A-Z][\w'’]*(?: [A-Z][\w'’]*)*))"
+)
+
+
+def saved_as(check: AnswerCheck, p: Part) -> str:
+    """Why the name a phone is said to have saved somebody under is not the one it saved."""
+    names = [m["q"] or m["n"] for m in _SAVED.finditer(p.words)]
+    if not names or not p.records:
+        return ""
+    held = [*_printed(check, dict.fromkeys(r.id for r in p.records))]
+    held += [_line(check, r.id) for r in p.records if r.id.startswith("contact:")]
+    held += [
+        check.search.run(s.search, s.filters).text for s in p.searches if s.search == "contacts"
+    ]
+    printed = f" {' | '.join(ca._words(x) for x in held)} "
+    for name in names:
+        if f" {ca._words(name)} " not in printed:
+            return (
+                f"no record it cites shows {name!r} as the name saved there: cite the contact that"
+                " has it; another saved name differs"
+            )
+    return ""
+
+
 _LETTER = re.compile(r"[^\W\d_]")
 _LONG = re.compile(r"\+?\d[\d() .-]{6,}\d")
 
