@@ -45,8 +45,9 @@ shows **once**, when the case is encrypted. Either opens the case.
 
 An unlocked key lives only in the memory of the running Mabillon. Stopping Mabillon (or pressing
 "Lock this case now") locks the case. Locking also drops the index of message text the Selection
-tab keeps in memory to look quotes up quickly. Python cannot promise to wipe memory, so turn on the
-computer's own disk encryption too (FileVault on a Mac, BitLocker on Windows).
+tab keeps in memory to look quotes up quickly, and the copy of the records a running audit keeps to
+search them. Python cannot promise to wipe memory, so turn on the computer's own disk encryption too
+(FileVault on a Mac, BitLocker on Windows).
 
 ## New cases
 

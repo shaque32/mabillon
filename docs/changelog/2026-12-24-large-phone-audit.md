@@ -3,10 +3,10 @@
   stay the same. The audit's search (`core/audit/retrieval.py`) read every message in the case for
   each statement it looked up. It now keeps them in memory in rank order for one audit
   (`core/audit/record_index.py`), notes once which records hold each keyword, and walks only the
-  records of the people a claim names. The copy is dropped when the audit ends or fails, and made
-  again if a file is imported or removed; it is never written to disk or to the case. Identity
-  links are still read from the case for each search. The retriever's version does not change,
-  because no result does.
+  records of the people a claim names. The copy is dropped when the audit ends or fails or a case
+  is locked, and made again if a file is imported or removed; it is never written to disk or to the
+  case. Identity links are still read from the case for each search. The retriever's version does
+  not change, because no result does.
 - Where: PR #393
 - Verified: on a synthetic phone of 200,000 messages and 20,000 calls, 2026-12-24, 4-core cloud
   Linux container, one run each: the audit of 23 claims without a model took 378 s before and 48 s

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from core import db, pipeline
+from core import db, encryption, pipeline
 from core.audit import retrieval
 from core.audit.record_index import Records, parse_ts
 from core.audit.retrieval import RetrievalQuery, SqlRetriever, query_for, search
@@ -309,6 +309,28 @@ def test_release_lets_go_of_the_text(case) -> None:
     r = SqlRetriever()
     _found(r, case, "tonight")
     r.release()
+    assert r._records is None
+
+
+def test_locking_a_case_lets_go_of_the_text(case, monkeypatch) -> None:
+    r = SqlRetriever()
+    before = _found(r, case, "tonight")
+    assert r._records is not None
+    encryption.forget_all()  # what a lock runs too: every module's on_lock hook
+    assert r._records is None
+    assert _found(r, case, "tonight") == before
+
+    # locked while the records are being read: this search is answered, nothing is kept
+    r.release()
+    read = Records.read
+
+    def read_then_locked(conn: sqlite3.Connection) -> Records:
+        records = read(conn)
+        encryption.forget_all()
+        return records
+
+    monkeypatch.setattr(Records, "read", read_then_locked)
+    assert _found(r, case, "tonight") == before
     assert r._records is None
 
 

@@ -43,9 +43,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from heapq import merge
 from itertools import islice
+from weakref import WeakSet
 
 from pydantic import BaseModel, ConfigDict
 
+from core import encryption
 from core.audit.checks._common import SERVICE_CHANNELS, phone_message_app
 from core.audit.context import DEFAULT_WINDOW, context_ids
 from core.audit.record_index import Entry, Records, parse_ts
@@ -694,26 +696,44 @@ class SqlRetriever:
     """Retriever contract implementation: structured + keyword, no semantic stage yet.
 
     An audit asks many questions of one case, so the records are read once and kept until they
-    change (Records.current: an import, a removed file, another case) or the audit is over
-    (`release`, called by core.pipeline.run_audit)."""
+    change (Records.current: an import, a removed file, another case), the audit is over
+    (`release`, called by core.pipeline.run_audit) or a case is locked."""
 
     version = RETRIEVER_VERSION
 
     def __init__(self, window: int = DEFAULT_WINDOW) -> None:
         self.window = window
         self._records: Records | None = None
+        self._releases = 0
+        _LIVE.add(self)
 
     def retrieve(
         self, assumption: Assumption, conn: sqlite3.Connection, k: int
     ) -> list[EvidenceCandidate]:
-        if self._records is None or not self._records.current(conn):
-            self._records = None  # let go of the old ones before reading the new
-            self._records = Records.read(conn)
-        return search(conn, query_for(assumption, conn), k, self.window, self._records)
+        records = self._records  # a lock in another thread may release them meanwhile
+        if records is None or not records.current(conn):
+            self._records = records = None  # let go of the old ones before reading the new
+            releases = self._releases
+            records = Records.read(conn)
+            if releases == self._releases:  # not locked while they were read
+                self._records = records
+        return search(conn, query_for(assumption, conn), k, self.window, records)
 
     def release(self) -> None:
         """Let go of the case's text."""
+        self._releases += 1
         self._records = None
+
+
+_LIVE: WeakSet[SqlRetriever] = WeakSet()
+
+
+def _release_all() -> None:
+    for r in tuple(_LIVE):
+        r.release()
+
+
+encryption.on_lock(_release_all)  # no message text stays in memory once a case is locked
 
 
 def create(conn: sqlite3.Connection) -> SqlRetriever:
