@@ -47,6 +47,10 @@ class Phone:
         )
         self.account(VERA, own=True)
         self.account(NOOR)
+        # a name in a claim shows who a side was only where the file gives it to the account
+        c.execute(
+            "INSERT INTO contacts VALUES ('contact:p1:0', 'p1', 'k0', 'dev:p1', 'Noor', ?)", (NOOR,)
+        )
 
     def person(self, pid: str, name: str) -> None:
         self.conn.execute("INSERT INTO persons VALUES (?, ?, 'expert:T')", (f"person:{pid}", name))

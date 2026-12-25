@@ -46,12 +46,12 @@ def _shown(p: Phone, claim: str, *ids: str, words: str = "", **kw: object) -> st
 @pytest.mark.parametrize(
     ("claim", "why"),
     [
-        ("ADEYEMI wrote to QUILL over Line.", "'adeyemi' is not shown"),
+        ("ADEYEMI wrote to QUILL over Line.", "'ADEYEMI' is not shown"),
         ("QUILL received a Line message.", "is not shown"),
         ("QUILL wrote on Line.", "is not shown"),
-        ("A Line user wrote it.", "'user' is not shown"),
-        ("She wrote it on Line.", "'she' is not shown"),
-        ("Marta wrote it on Line.", "'wrote' is not shown"),
+        ("A Line user wrote it.", "'A Line user' is not shown"),
+        ("She wrote it on Line.", "'She' is not shown"),
+        ("Marta wrote it on Line.", "'Marta' is not shown"),
         ("shed.fan22 wrote it on Line.", "'shed.fan22' is not shown"),
         ('"bring the lamp to the shed"', ""),
         ('At 10:00 a.m. on March 4, 2026, a Line entry read "bring the lamp to the shed".', ""),
@@ -71,23 +71,24 @@ def test_the_phones_own_side_is_known_by_the_direction_alone():
     p = _phone()
     sent = _blank(p, p.message("03-04 10:00", HI, app="Line", out=True), "outgoing")
     assert _shown(p, "QUILL wrote it on Line.", sent) == ""
-    assert "'adeyemi' is not shown" in _shown(p, "QUILL wrote to ADEYEMI on Line.", sent)
+    assert "'ADEYEMI' is not shown" in _shown(p, "QUILL wrote to ADEYEMI on Line.", sent)
     got = _blank(p, p.message("03-04 10:05", HI, app="Line"), "incoming")
-    assert "names nobody as the sender" in _shown(p, "ADEYEMI wrote it on Line.", got)
+    assert "names nobody on the other side" in _shown(p, "ADEYEMI wrote it on Line.", got)
     assert _shown(p, "QUILL received it on Line.", got) == ""
 
 
 def test_a_chat_kept_under_an_account_names_the_other_side():
     """The record's own chat id is that account: nothing is read from who else wrote there."""
-    p = _phone()
-    m = _blank(p, p.message("03-04 10:00", HI, app="Line", out=True), "outgoing")
+    p, app = _phone(), "Telegram"
+    p.account(NOOR, app, tie="noor")
+    m = _blank(p, p.message("03-04 10:00", HI, app=app, out=True), "outgoing")
     p.conn.execute("PRAGMA foreign_keys = OFF")
-    chat = f"thr:p1:Line:chat:{NOOR}"
-    p.conn.execute("INSERT INTO threads VALUES (?, 'p1', 'x', 'dev:p1', 'Line', NULL)", (chat,))
+    chat = f"thr:p1:{app}:chat:{NOOR}"
+    p.conn.execute("INSERT INTO threads VALUES (?, 'p1', 'x', 'dev:p1', ?, NULL)", (chat, app))
     p.conn.execute("UPDATE messages SET thread_id = ? WHERE id = ?", (chat, m))
     assert "its chat is kept under" in RecordSearch(p.conn).line(m)
-    assert _shown(p, "QUILL wrote to ADEYEMI on Line.", m) == ""
-    assert "'lind' is not shown" in _shown(p, "QUILL wrote to LIND on Line.", m)
+    assert _shown(p, "QUILL wrote to ADEYEMI on Telegram.", m) == ""
+    assert "does not name 'LIND'" in _shown(p, "QUILL wrote to LIND on Telegram.", m)
 
 
 def test_the_words_that_say_who_cannot_be_hidden_in_another_part():
@@ -100,7 +101,7 @@ def test_the_words_that_say_who_cannot_be_hidden_in_another_part():
         part("ADEYEMI", "shown", (named, "are you there")),
         part("wrote it on Line.", "shown", (m, HI)),
     )
-    assert "'wrote' is not shown" in got
+    assert "parts of one clause rest on two records" in got
 
 
 def test_a_side_nobody_is_on_differs_from_no_name():
@@ -112,7 +113,7 @@ def test_a_side_nobody_is_on_differs_from_no_name():
         part("LIND wrote", "differs", (m, HI)),
         part('"bring the lamp to the shed" on Line.', "shown", (m, HI)),
     )
-    assert "names nobody on that side, so it cannot differ" in got
+    assert "does not say who that side was" in got
 
 
 def test_a_count_for_one_person_does_not_take_in_calls_that_name_nobody():
@@ -133,7 +134,7 @@ def test_a_count_for_one_person_does_not_take_in_calls_that_name_nobody():
 def test_a_name_the_case_has_for_nobody_is_not_shown_as_the_sender():
     p = _phone()
     m = p.message("03-04 10:00", "its Marta, " + HI)
-    assert "names 'Marta' as a side" in _shown(p, "Marta texted QUILL.", m)
+    assert "does not name 'Marta' as the sender" in _shown(p, "Marta texted QUILL.", m)
     assert _shown(p, "Someone giving the name Marta texted QUILL.", m) == ""
 
 

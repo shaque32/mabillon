@@ -571,6 +571,7 @@ class ClaimSearch:
             else:
                 if isinstance(reply, ClaimAnswer):
                     read = (document, *(a.text for a in out.asked))
+                    check.who.document = document
                     why = problems(check, claim.text, reply, read)
                     this.kind = "refused" if why else "answer"
                     this.reasons = loggable(why, claim.text, reply)

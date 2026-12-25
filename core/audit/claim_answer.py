@@ -21,7 +21,8 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit.claim_grounds import not_found, only_who, reaches, stranger, uncounted, unnamed_side
+from core.audit.claim_grounds import not_found, reaches, uncounted
+from core.audit.claim_who import WhoCheck
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
@@ -204,53 +205,6 @@ _LOOSE = re.compile(
     r"\b(?:more than|at least|over|fewer than|less than|under|up to|about|around|approximately"
     r"|roughly|nearly|almost|some|no (?:more|fewer|less) than|exceed(?:s|ed|ing)?"
     r"|(?:excess|upwards|minimum) of)(?: \w+)? $",
-    re.I,
-)
-# What a claim says of a person, a phone or a number ({n}) beside a call or a message: who sent
-# it (0), who got it (1), whose phone's file holds it (2).
-_THEN = r"(?:(?:then|also|later|again|next|first|last|once|twice|only|had) )*"
-_TOLD = "called|phoned|dialed|rang|texted|texting|messaged|told|telling|asked"
-_ITS = r"(?:'s (?:\w+ ){0,2}(?:account|number|phone))?"
-_ITEM = (
-    r"\b(?:sent|wrote|called|texted|messaged|replied|calls?|messages?|imessages?|texts?|reply|replies"
-    r"|images?|pictures?|photos?|links?|files?)\b[^.,;:]{0,30}?"
-)
-_DOES = r"(?:send|call|text|message|write|place)\b"
-_BESIDE = (
-    (
-        r"{n}'s (?:(?!phone|account|report|log|list|record|show|hold|contact|received|got|had)"
-        r"[\w,-]+ ){0,4}?(?:message|text|imessage|reply)\b"
-        r"(?! (?:messages|thread|history|log))",
-        0,
-    ),
-    (rf"{_ITEM} (?:between|with) (?:the )?{{n}}", 3),
-    (rf"{{n}}{_ITS} {_THEN}(?:{_TOLD}|sent|wrote|placed|shared|replied|responded)\b", 0),
-    (rf"{{n}}{_ITS} used [^.,;:]{{0,30}}? to {_DOES}", 0),
-    (rf"\bused (?:the )?{{n}} to {_DOES}", 0),
-    (rf"\b(?:{_TOLD}|sent|placed|made|written) by (?:the )?{{n}}", 0),
-    (rf"{_ITEM} from (?:the )?{{n}}", 0),
-    (rf"{{n}}{_ITS} {_THEN}(?:received|got|missed)\b", 1),
-    (rf"{{n}} (?:was|were) {_THEN}(?:{_TOLD})\b", 1),
-    (rf"\b(?:{_TOLD}|sent) (?:the )?{{n}}", 1),
-    (rf"{_ITEM} to (?:the )?{{n}}", 1),
-    (
-        r"{n}(?:'s)? (?:contacts|contact list|address book|call (?:log|history)|records?|report"
-        r"|extraction|logs?|logged|recorded|shows?|saves?|saved|stores?|holds?|lists?|contains?)\b",
-        2,
-    ),
-)
-# What somebody wrote or said, from here to the end of the sentence.
-_REPORTED = re.compile(
-    r"\b(?:wrote|writing|said|saying|told|telling|ask(?:ed|ing)|answer(?:ed|ing)|repl(?:ied|ying)"
-    r"|texted|texting|stat(?:ed|ing)|announc(?:ed|ing)|know|inform(?:ed|ing)|warn(?:ed|ing))\b"
-    r"[^.]*?(\b(?:(?<!after )that|whether|about|if|not to)\b[^.]*)",
-    re.I,
-)
-_CONTENT = re.compile(
-    r"\b(?:ask|offer(?:ed|ing)?|comment(?:ed)?|remark(?:ed)?|statement|added|explain(?:ed|ing)"
-    r"|not(?:ed|ing)|mention(?:ed|ing)|report(?:ed|ing)|promis(?:ed|ing)|advis(?:ed|ing)"
-    r"|suggest(?:ed|ing)|proposed|warned|notice|reading|joked|complained|admitted|observed)\b"
-    r"[^.\0]{0,40}?(\b(?:(?<!after )that|whether|if|to (?=[a-z]+\b))[^.]*)",
     re.I,
 )
 # One event: such a claim speaks of one record, the one with its quoted words or at its time.
@@ -566,16 +520,24 @@ def _real_day(y: int, m: int, d: int) -> date | None:
         return None
 
 
-def uncovered(claim: str, parts: Iterable[str]) -> tuple[list[str], list[str]]:
-    """The words of the claim that stand in no part, each part taking its own place once, and the
+def _placed(claim: str, parts: Iterable[str]) -> tuple[dict[str, int], str, list[str]]:
+    """Where each part stands, each taking its own place once, what is left of the claim, and the
     parts that found their place taken."""
     left, taken = claim, []
+    places: dict[str, int] = {}
     for words in sorted(parts, key=len, reverse=True):
         at = left.find(words)
         if at >= 0:
+            places.setdefault(words, at)
             left = left[:at] + "\n" * len(words) + left[at + len(words) :]
         elif words in claim:
             taken.append(words)
+    return places, left, taken
+
+
+def uncovered(claim: str, parts: Iterable[str]) -> tuple[list[str], list[str]]:
+    """The words of the claim that stand in no part, and the parts that found their place taken."""
+    _, left, taken = _placed(claim, parts)
     return re.findall(r"[\w$€£%@#+]+(?:[.'’:-]\w+)*", left), taken
 
 
@@ -592,11 +554,18 @@ class AnswerCheck:
     def __init__(self, conn: sqlite3.Connection, search: RecordSearch | None = None) -> None:
         self.conn = conn
         self.search = search or RecordSearch(conn)
+        self.who = WhoCheck(self.search)
         self._read: dict[str, tuple[str, str, str]] = {}
+        self._places: dict[str, int] = {}  # where the parts of the claim being checked stand
+        self._opened: list[tuple[int, int]] = []  # and those of them that are not called shown
+        self._left_open: list[tuple[int, int]] = []  # and that are called open
 
     def problems(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """Why an answer is refused; empty when every check passed."""
         out: list[str] = []
+        self._places, _, _ = _placed(claim, [p.words for p in answer.parts])
+        self._opened = [self._span(claim, p) for p in answer.parts if p.finding != "shown"]
+        self._left_open = [self._span(claim, p) for p in answer.parts if p.finding == "open"]
         for p in answer.parts:
             if not p.words.strip() or p.words not in claim:
                 near = _as_written(claim, p.words)
@@ -615,7 +584,35 @@ class AnswerCheck:
             out.append(f"these words stand in two parts: {taken[0]!r}; leave them in one")
         for p in answer.parts:
             out += [f"part {p.words[:60]!r}: {x}" for x in self._part(claim, p)]
-        return out
+        return out or self._one_event(claim, answer)
+
+    def _span(self, claim: str, p: Part) -> tuple[int, int]:
+        """Where a part stands in the claim."""
+        at = self._places.get(p.words, claim.find(p.words))
+        return at, at + len(p.words)
+
+    def _rows(self, p: Part) -> list[Any]:
+        """The messages and calls a part rests on: those it cites, or, when it cites none, those
+        its searches found."""
+        ids: Iterable[str] = [c.id for c in p.records]
+        if not p.records:
+            ids = sorted({i for s in p.searches for i in self.search.run(s.search, s.filters).ids})
+        return [r for i in ids if (r := self.search.row(i))]
+
+    def _one_event(self, claim: str, answer: ClaimAnswer) -> list[str]:
+        """What a clause says of one message or call must rest on one record in all its parts."""
+        parts = [
+            (self._span(claim, p), [r for c in p.records if (r := self.search.row(c.id))])
+            for p in answer.parts
+            if p.finding in ("shown", "differs")
+        ]
+        if two := self.who.mixed(claim, parts):
+            return [
+                f"parts of one clause rest on two records, {two[0]} and {two[1]}: who it was, the"
+                " words, the time and the length are shown together only by one record that has"
+                " them all; what that record does not hold is open"
+            ]
+        return []
 
     def _two_wrong(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """A message whose words are not those the claim quotes, and which differs in another
@@ -770,13 +767,15 @@ class AnswerCheck:
             ]
         ids = [r.id for r in p.records]
         rows = [r for i in ids if (r := self.search.row(i))]
-        if not _APP_NAMED.search(p.words) and only_who(
-            self.search, self._own_words(claim, p, "\0"), rows
-        ):
-            return [
-                f"{ids[0]} names nobody on that side, so it cannot differ from who the claim says"
-                " it was: open"
-            ]
+
+        def else_differs() -> bool:
+            held = [x for x in self._details(claim, p, set(ids)) if not x.startswith("the number ")]
+            return bool(held or self._unlike(claim, p) or self._counted(claim, p))
+
+        if silent := self.who.silent(
+            claim, self._span(claim, p), rows, self._left_open, else_differs, p.why
+        ) or self.who.reason(p.why, rows, claim):
+            return [silent]
         chosen = all(self.search.curated(i) for i in ids)
         if chosen and all(i.startswith("contact:") for i in ids):
             return [
@@ -960,14 +959,21 @@ class AnswerCheck:
         itself, and what a part says beyond its records only from a search that would have found
         the others."""
         rows = [r for c in p.records if (r := self.search.row(c.id))]
-        bare = self._own_words(claim, p, " ", True)
-        if why := unnamed_side(self.search, bare, rows, _plain):
+        asked = (
+            (p.confirm.account, p.confirm.person)
+            if p.confirm and p.confirm.account and p.confirm.person
+            else None
+        )
+        if why := self.who.unstored(
+            claim,
+            self._span(claim, p),
+            self._rows(p),
+            self._opened,
+            asked,
+            p.why,
+            [c.id for c in p.records],
+        ) or ("" if p.confirm else self.who.reason(p.why, rows, claim)):
             return [why]
-        if name := stranger(self.search, bare, rows):
-            return [
-                f"no record it cites names {name!r} as a side: that it was this one is a part of"
-                " its own, open or to confirm"
-            ]
         found = [
             r
             for s in p.searches
@@ -1135,9 +1141,7 @@ class AnswerCheck:
         records it rests on."""
         out: list[str] = []
         if p.finding == "shown":
-            out += (
-                self._wider(claim, p, ids) + self._counted(claim, p) + self._who_to_whom(claim, p)
-            )
+            out += self._wider(claim, p, ids) + self._counted(claim, p)
             out += self._unlike(claim, p) + self._none_or_edge(claim, p) + self._apart(p)
         meant = {r.id for r in self._meant(claim, p)}
         if meant and meant != {c.id for c in p.records if self.search.row(c.id)}:
@@ -1273,54 +1277,14 @@ class AnswerCheck:
             " differs, if fewer it is open unless the claim counts what the files hold"
         ]
 
-    def _who_to_whom(self, claim: str, p: Part) -> list[str]:
-        """ "NOOR called QUILL" is not shown by a record that went from Quill to Noor, nor by one
-        of somebody else, nor "the TARGET PHONE's contacts" by an entry on another phone."""
-        said = self._own_words(claim, p, '""')
-        said = _plain(_TEN_DIGITS.sub(r"\1\2\3", said))
-        rows = self._meant(claim, p)
-        sides = [
-            (sent, got, sent | got, self.search.held_by(r.id))
-            for r in rows
-            for sent, got in (self.search.who(r),)
-        ]
-        files = [self.search.held_by(c.id) for c in p.records]
-        names = sorted(self.search.known | set(re.findall(r"\b\d{10}\b", said)), key=len)
-        one = "|".join(re.escape(_plain(n)) for n in reversed(names))
-        for form, side in _BESIDE:
-            here = (
-                [(x, x) for x in files] if side == 2 else [(x[min(side, 2)], x[3]) for x in sides]
-            )
-            for m in re.finditer(
-                form.replace("{n}", rf"(?<![\w.@-])(?P<n>{one})(?![\w-]|\.\w)"), said
-            ):
-                n = m["n"]
-                phone = n in self.search.phones
-                if here and not any(
-                    not x
-                    or n in x
-                    or (n.isdigit() and not any(y.isdigit() for y in x))
-                    # an account nobody tied may be another phone's own
-                    or (phone and len(x) == 1 and n not in own)
-                    for x, own in here
-                ):
-                    what = ("went the other way or from somebody else", "went to somebody else")
-                    why = (*what, "stands in another phone's file", "is with somebody else")[side]
-                    return [
-                        f"{m[0]!r}: every record it cites {why}: {p.records[0].id}; if that is"
-                        " the one the claim means, this differs"
-                    ]
-        return []
-
-    @staticmethod
-    def _own_words(claim: str, p: Part, quote: str, content: bool = False) -> str:
-        """A part without what it quotes and what it reports somebody as saying; with `content`,
-        also without what it says somebody offered, noted or asked for."""
-        at = claim.find(p.words)
+    def _own_words(self, claim: str, p: Part, quote: str, content: bool = False) -> str:
+        """A part without what it quotes and what it reports a side of the cited messages as
+        saying; with `content`, also without what it says that side offered, noted or asked for."""
+        at, end = self._span(claim, p)
         text = _QUOTED.sub(lambda m: "\0" * len(m[0]), claim)
-        for rx in (_REPORTED, _CONTENT) if content else (_REPORTED,):
-            text = rx.sub(lambda m: m[0][: m.start(1) - m.start()] + "\1" * len(m[1]), text)
-        return re.sub("\0+", quote, text[at : at + len(p.words)].replace("\1", ""))
+        for a, b in self.who.content(claim, self._rows(p), self._opened, content):
+            text = text[:a] + "\1" * (b - a) + text[b:]
+        return re.sub("\0+", quote, text[at:end].replace("\1", ""))
 
     def _meant(self, claim: str, p: Part) -> list[Any]:
         """The records a part cites; of one event, only those with the claim's quoted words, else

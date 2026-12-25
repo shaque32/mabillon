@@ -222,7 +222,7 @@ def test_words_quoted_across_two_parts_are_both_checked():
 
 def test_a_record_beside_the_claimed_one_does_not_lend_its_details():
     p = _phone()
-    a, b = p.message("03-04 10:00", HI), p.message("03-05 15:30", "done", out=True)
+    a, b = p.message("03-04 10:00", HI), p.message("03-05 15:30", "done")
     assert _shown(p, f'ADEYEMI wrote "{HI}" on March 4, 2026.', a, b) == ""
     got = _shown(p, f'ADEYEMI wrote "{HI}" on March 5, 2026.', a, b)
     assert "is dated March 5, 2026" in got
