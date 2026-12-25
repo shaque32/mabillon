@@ -159,9 +159,13 @@ def test_a_time_the_claim_gives_to_something_else_is_not_the_messages():
     for days in ((9,), (2, 9), (2,)):
         assert beside(native, *days, channels=["imessage"]) is None, days
     # on another app it is named for the app alone, with no word about its time
-    r = beside(msg(1, QUOTE), 9, channels=["Signal"])
+    r = beside(msg(1, QUOTE), 2, channels=["Signal"])
     assert r is not None and f"It is on {APP}, and the claim says Signal" in r.detail
     assert "time range" not in r.detail and "window" not in r.searched
+    # outside the claim's other times it is not named, as for near words: nothing would say so
+    for days in ((9,), (2, 9)):
+        assert beside(msg(1, QUOTE), *days, channels=["Signal"]) is None, days
+    assert beside(msg(1, QUOTE, None), 2, channels=["Signal"]) is None
     # near words: a second one the claim's other times leave out is still a second one
     near = msg(1, "bring the small van tonight")
     assert beside(near, 2) is not None and beside(near, 9) is None
@@ -173,6 +177,36 @@ def test_near_words_count_every_message_when_the_claim_gives_theirs_no_time():
     called_ = instantiate("C1", "record_time", {
         "person_ids": [Y, OWNER], "channels": ["call"], "window": JUNE_2})  # fmt: skip
     assert not NearestRecordCheck().after([said, called_], run_checks(said, conn), conn)
+
+
+def test_words_the_claim_gives_two_times_are_at_another_time_only_outside_both():
+    june_9 = window(D(2026, 6, 9), D(2026, 6, 10), "June 9, 2026")
+    for ts, named in ((LATER, False), ("2026-06-05T15:00:00Z", True)):
+        conn = case([msg(1, QUOTE, ts, to=None)])
+        conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+        said = {"person_ids": [Y], "quoted_text": QUOTE}
+        rows = [instantiate("C1", "sender", said)] + [
+            instantiate("C1", "record_time", {**said, "window": w}) for w in (JUNE_2, june_9)
+        ]
+        checks = [c for a in rows for c in run_checks(a, conn)]
+        assert bool(NearestRecordCheck().after(rows, checks, conn)) is named
+
+
+def test_near_words_that_may_be_on_the_service_claimed_are_not_called_on_another():
+    near = msg(1, "bring the small van tonight")
+    for service in ("imessage", "sms"):
+        r = found([near], quoted_text=QUOTE, channels=[service])
+        assert r is not None and "and the claim says" not in r.detail
+        assert f"does not settle whether it was sent as the claim says ({service})" in r.detail
+    r = found([{**near, "service": "imessage"}], quoted_text=QUOTE, channels=["imessage"])
+    assert r is not None and "It is on" not in r.detail
+
+
+def test_the_same_words_from_two_senders_are_two_messages():
+    a, b = msg(1, QUOTE, frm=OTHER), msg(2, QUOTE, "2026-06-02T15:00:20Z")
+    assert found([b, a], quoted_text=QUOTE, channels=["Signal"]) is None
+    twice = msg(2, QUOTE, "2026-06-02T15:00:20Z")
+    assert found([msg(1, QUOTE), twice], quoted_text=QUOTE, channels=["Signal"]) is not None
 
 
 def test_the_exact_words_on_another_app_say_who_is_not_settled():
@@ -252,3 +286,20 @@ def test_a_call_of_another_length_is_not_the_claims():
     two = {**call(2, "2026-06-02T17:00:30Z"), "s": 3}
     assert lasting({**call(1, hour), "s": 300}, two) is not None
     assert lasting({**call(1, hour), "s": 300}, {**two, **unknown}) is None
+
+
+def test_a_near_call_says_which_way_it_was_logged_and_an_app_the_log_leaves_out():
+    hour = "2026-06-02T15:00:30Z"
+    for way in ("incoming", "outgoing", "missed"):
+        r = called([{**call(1, hour), "way": way}])
+        assert r is not None and f"The phone logged it as {way}" in r.detail
+    r = called([{**call(1, hour), "way": "unknown"}])
+    assert r is not None and "The log does not say who placed it" in r.detail
+    assert "does not name its app" not in r.detail
+    conn = case([call(1, hour)])
+    conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+    conn.execute("UPDATE calls SET app = 'unknown'")
+    a = instantiate("C1", "record_time", {
+        "person_ids": [Y, OWNER], "channels": ["call", "WhatsApp"], "window": NOON})  # fmt: skip
+    (r,) = NearestRecordCheck().after([a], run_checks(a, conn), conn)
+    assert "The log does not name its app, and the claim says whatsapp" in r.detail
