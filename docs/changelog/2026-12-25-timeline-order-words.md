@@ -80,5 +80,6 @@
 - Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (the
   timeline says where a record is, never that the sentence matches it)
 - Status doc: pending: in "Report version", change the report version to 0.53.0
-  and add "0.53.0 an order word never makes a timeline record outside the stated time
-  Matches; such a row is Not at the time (dates-order)".
+  and add "0.53.0 the timeline's chips say where a record is (At the stated time, Not
+  at the stated time, Order or distance stated), and negations and time words it does not read
+  are named (dates-order)".
