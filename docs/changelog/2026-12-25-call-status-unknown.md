@@ -13,8 +13,8 @@
   calls change, all Instagram, from unknown to incoming (Android 12 `Call[32]`; Android 13 `Call[38]`,
   `[40]`, `[42]`, `[44]`), and in each the export marks the called party as the phone's owner; no other
   record changes. ufdr-check 0 differences on all three. Free replays of the Android 13 and iOS 15
-  claims, imported again: no verdict moves; claim D130 stays unproven and its check now names the
-  incoming call in the minute the claim states.
+  claims, imported again: no verdict moves. Claim D130 stays unproven on its own; its check now names the
+  incoming call in the minute the claim states, and an expert can now contradict the claim with it.
 - Open: No real Excel or AXIOM export with such a call was seen; both are tested on synthetic files. Import
   check run 3 (45ffb96) does not cover this; the fresh import check does. "Incoming" says who placed the
   call, not that it was answered: a call with no length still does not end a "no contact" claim.
