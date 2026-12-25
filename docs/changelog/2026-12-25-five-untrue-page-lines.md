@@ -27,11 +27,20 @@
     Where the exhibit prints words or a time beside a quote that were not compared, a note in the
     letter tells counsel, by exhibit, to ask for them too if they are part of the message.
   - Related threads printed a person's internal id ("person:subject-2"); they print the name.
+  - An exhibit an examiner named with a word Mabillon never prints ("Deleted messages") made its
+    own page fail and could refuse the whole report. It now prints by the rule of
+    `core/report/record_names.py`: "[exhibit name 1]" in a sentence, with the name listed under it.
+    A claim id holding such a word is refused when it is typed, since every page calls a claim by
+    its id. A file so named no longer stops the line saying it is not a full extraction. A
+    backup saved to a folder so named no longer ends in an error page.
 - Where: PR #389
-- Verified: tests/test_page_faults.py (each fault, on synthetic data; 600 generated lines read the
+- Verified: tests/test_typed_words.py (11 names typed in 20 forms, 4 as a removal
+  reason and a backup folder: no page, report, letter or bundle refused); tests/test_page_faults.py (each fault, on synthetic data; 600 generated lines read the
   same in the exhibit's section, the Selection audit and the letter).
 - Open: a contact's name that the case does not hold, alone on its line, still counts as a quoted
   message not found. An exhibit added before this change asks to be searched again once.
+  Known limit: a claim whose id already holds one of the words, typed before this change, still
+  stops its pages and the report. No pilot case exists yet.
 - Affects: capabilities (exhibit matching); customer-facing claims: none. No verdict reads any of it.
 - Status doc: pending: in the versions list, Context Restore matcher 1.1.0 and request letter 1.2.0
   (#389), and the report version of this PR; in the Context Restore line, add "a name and time

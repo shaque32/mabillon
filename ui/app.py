@@ -39,6 +39,7 @@ import functools
 import hmac
 import html
 import json
+import os
 import re
 import secrets
 import shutil
@@ -130,7 +131,7 @@ ANSWER = re.compile(
 )
 # The form fields the answer to a form may repeat (`App._keep_typed`), so never a passphrase, a key
 # or the token.
-TYPED = ("name", "alias", "label", "file", "aliases", "names", "text", "reason", "note")
+TYPED = ("name", "alias", "label", "file", "aliases", "names", "text", "reason", "note", "to")
 MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 
 # What each action needs: an open case, and no background job of these kinds running.
@@ -2115,8 +2116,10 @@ class App:
 
     def _keep_typed(self, form: dict[str, str]) -> None:
         """What this form typed that holds one of the four words, until the next form: whole, and
-        each name of a list."""
+        each name of a list. A backup's folder also as the answer prints it, with its full path."""
         held = [form[k] for k in TYPED if FORBIDDEN_WORDS.search(form.get(k, ""))]
+        if FORBIDDEN_WORDS.search(to := form.get("to", "").strip()):
+            held.append(os.path.realpath(os.path.expanduser(to.replace("\0", ""))))
         self._typed = [n for text in held for n in dict.fromkeys((text, *text.split(",")))]
 
     def _named(self) -> list[tuple[str, str]]:

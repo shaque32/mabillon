@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 from core.contracts import ExcerptSplit, Exhibit, ExhibitExcerpt, ExhibitMatch, MatchMethod
 from core.ingest import forwarded
-from core.report.fmt import e, q
+from core.report.fmt import e, q, value
 from core.restore.fold import differences
 from core.restore.match import MAX_MATCHES, omitted
 from core.restore.store import (
@@ -158,7 +158,7 @@ def not_found_text(conn: sqlite3.Connection, excerpt: ExhibitExcerpt) -> str:
     )
     if curated:
         out += (
-            e("; ".join(curated))
+            "; ".join(value(name) for name in curated)
             + (" is" if len(curated) == 1 else " are")
             + " not a full extraction: messages left out of a curated report were not available "
             "to search. See the draft request for the full extraction (Selection audit). "

@@ -14,7 +14,6 @@ import html
 import sqlite3
 from dataclasses import dataclass, field
 
-from core.audit.invariants import FORBIDDEN_WORDS
 from core.report.fmt import q
 from core.restore.store import load_exhibits, stale_reason, tally
 from core.selection.audit import label_unsure, reworded
@@ -94,14 +93,9 @@ def _quoted(conn: sqlite3.Connection) -> _Quoted:
     return out
 
 
-def _named(label: str) -> str:
-    """An exhibit in Mabillon's own sentence, which may not hold a word Mabillon never prints."""
-    return "an exhibit whose name is not repeated here" if FORBIDDEN_WORDS.search(label) else label
-
-
 def _unsure_note(unsure: list[tuple[str, int]]) -> str:
     n = sum(k for _label, k in unsure)
-    where = "; ".join(f"{k} in {_named(label)}" for label, k in unsure)
+    where = "; ".join(f"{label}: {k}" for label, k in unsure)
     it = "it" if n == 1 else "them"
     return (
         f"[Before sending: {n} quoted message{' is' if n == 1 else 's are'} not listed as not "

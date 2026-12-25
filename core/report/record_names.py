@@ -86,6 +86,7 @@ NAME_FIELDS = (
     ("sources", "tool_version", "tool version"),
     ("govdocs", "title", "document title"),
     ("govdoc_paragraphs", "label", "paragraph label"),
+    ("exhibits", "label", "exhibit name"),
 )
 # How the list says which record a name stands in; the record's id for every other table.
 _RECORD = {
@@ -123,6 +124,8 @@ _BESIDE = (
     ("persons", "name", ("would also match {} (",)),
     ("threads", "title", ("titled {}", "titled '{}'")),
     ("messages", "sender_raw", ("sender shown as {}", "sender shown as '{}'")),
+    ("exhibits", "label", ("{} · Mabillon", "{}, message", "Back to {}", "Added {} and searched")),
+    ("exhibits", "label", ("- {}: ", "not located ({}: ", "; {}: ")),  # the draft request
     ("govdoc_paragraphs", "label", ("paragraph {}", "para {}", "\u00b6{}", "\u00b6 {}")),
 )
 # The same for a name a person typed: the examiner "Leader", or a case of that name.
