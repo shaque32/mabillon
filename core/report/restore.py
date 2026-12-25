@@ -27,6 +27,7 @@ from core.restore.match import MAX_MATCHES, omitted
 from core.restore.store import (
     FIDELITY_WORDS,
     Tally,
+    known_label,
     load_excerpts,
     load_exhibits,
     load_matches,
@@ -35,7 +36,10 @@ from core.restore.store import (
     tally,
 )
 from core.restore.view import ContextView, Line, match_view
+from core.selection.audit import reworded
+from core.selection.picks import Lookup
 
+REWORDED_SHOWN = 3  # messages printed for a line whose words they hold with other punctuation
 REPORT_CONTEXT_MAX_MATCHES = 3  # excerpts with more matches list them without full context
 
 # related_threads (core/restore/view.py) lists none: what that rules out, and what it does not.
@@ -163,6 +167,33 @@ def not_found_text(conn: sqlite3.Connection, excerpt: ExhibitExcerpt) -> str:
     return out + f"</p><p class='muted'>{e(excerpt.searched)}</p>"
 
 
+def reworded_text(conn: sqlite3.Connection, lk: Lookup) -> str:
+    """A line not found word for word, whose words are in a message with other punctuation."""
+    n = len(lk.hits)
+    out = [
+        "<p><span class='nf'>Not found word for word.</span> The same words with different "
+        f"punctuation are in {n:,} message{'' if n == 1 else 's'}, so this line is not counted as "
+        "found."
+        + (
+            f" In at least one, {shown(lk.before)} in front of the words was not compared: "
+            "Mabillon cannot tell whether it is part of what the exhibit quotes."
+            if lk.before and not known_label(conn, lk.before)
+            else ""
+        )
+        + "</p><ul class='notes'>"
+    ]
+    for rid in lk.hits[:REWORDED_SHOWN]:
+        source, locator, body = conn.execute(
+            "SELECT source_id, locator, body FROM messages WHERE id = ?", (rid,)
+        ).fetchone()
+        out.append(
+            f"<li><span class='mono'>{e(source)} {e(locator)}</span> (observed): {shown(body)}</li>"
+        )
+    if n > REWORDED_SHOWN:
+        out.append(f"<li>{n - REWORDED_SHOWN:,} more.</li>")
+    return "".join(out) + "</ul>"
+
+
 def context_table(lines: tuple[Line, ...] | list[Line]) -> str:
     out = [
         "<table class='ctx'><thead><tr><th>UTC (observed)</th><th>Phone's local time "
@@ -230,9 +261,9 @@ def view_block(view: ContextView) -> str:
     return "".join(out)
 
 
-def found_sentence(t: Tally, split: ExcerptSplit) -> str:
-    """How many of an exhibit's quoted messages were found, and how many parts of it are not
-    counted as quoted messages."""
+def found_sentence(t: Tally, split: ExcerptSplit, other_marks: int = 0) -> str:
+    """How many of an exhibit's quoted messages were found, how many are in a message only with
+    other punctuation, and how many parts of it are not counted as quoted messages."""
     if not t.searched:
         return "Not searched yet: no message was in the case when this exhibit was last searched."
     said = (
@@ -241,6 +272,11 @@ def found_sentence(t: Tally, split: ExcerptSplit) -> str:
         if t.quoted
         else "No quoted message to look for."
     )
+    if other_marks:
+        said += (
+            f" For {other_marks} more, a message holds the same words with different punctuation; "
+            f"{'it is' if other_marks == 1 else 'they are'} not counted as found."
+        )
     if n := len(t.aside):
         part = "line" if split is ExcerptSplit.LINE else "paragraph"
         said += (
@@ -278,8 +314,9 @@ def exhibit_section(
     )
     counted = tally(conn, ex.id)
     stale = stale_reason(conn, ex.id)
+    other = reworded(conn, ex.id)
     if not stale:  # an old count would read as the result of the search that is due
-        out.append(f"<p>{found_sentence(counted, ex.split)}</p>")
+        out.append(f"<p>{found_sentence(counted, ex.split, len(other))}</p>")
     else:
         out.append(f"<div class='banner'><strong>Search again.</strong> {e(stale)}</div>")
     for x in load_excerpts(conn, ex.id):
@@ -294,7 +331,8 @@ def exhibit_section(
             )
             continue
         if not matches:
-            out.append(not_found_text(conn, x))
+            lk = other.get(x.id)
+            out.append(reworded_text(conn, lk) if lk else not_found_text(conn, x))
             continue
         if len(matches) > 1:
             out.append(

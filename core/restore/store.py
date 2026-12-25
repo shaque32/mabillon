@@ -535,10 +535,19 @@ def _beside_a_message(text: str, names: _Names) -> bool:
 def _more_beside(text: str, m: ExhibitMatch, names: _Names) -> bool:
     """The exhibit prints more beside the words matched than a time and a known name in front of
     them. A time after them may be the message's own last word ("meet me at 8:03 PM")."""
-    before = without_times(text[: m.excerpt_spans[0][0]], days=True)
-    return bool(WORD_RE.search(text, m.excerpt_spans[-1][1])) or (
-        bool(WORD_RE.search(before)) and not names.holds(before)
+    return bool(WORD_RE.search(text, m.excerpt_spans[-1][1])) or not _known_label(
+        text[: m.excerpt_spans[0][0]], names
     )
+
+
+def _known_label(before: str, names: _Names) -> bool:
+    rest = without_times(before, days=True)
+    return not WORD_RE.search(rest) or names.holds(rest)
+
+
+def known_label(conn: sqlite3.Connection, before: str) -> bool:
+    """What an exhibit prints in front of a message is only a time and a name the case holds."""
+    return _known_label(before, _Names(conn))
 
 
 def tally(conn: sqlite3.Connection, ex_id: str) -> Tally:

@@ -5,6 +5,7 @@ after an unexpected error. All data is synthetic."""
 from __future__ import annotations
 
 import io
+import random
 import re
 import shutil
 import sqlite3
@@ -22,9 +23,11 @@ from core.db import CaseFileMissing, apply_schema, connect, connect_existing
 from core.report.html import render_report
 from core.report.letter import letter_body, request_letter
 from core.report.restore import NO_RELATED
-from core.restore.match import Index, find, find_every, verify
+from core.restore.fold import fold
+from core.restore.match import WORD_RE, Index, find, find_every, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
 from core.review import audit_log
+from core.selection.audit import reworded
 from core.selection.picks import exhibit_lookups, look_up
 from eval import run_pipeline
 from tests.test_restore_match import _found, _index
@@ -271,6 +274,92 @@ def test_a_message_a_part_not_counted_was_found_in_is_not_called_left_out(conn) 
     lk = exhibit_lookups(conn, ex.id, Index.from_db(conn))[1]
     held = conn.execute("SELECT id FROM messages WHERE body LIKE 'friday hard%'").fetchone()[0]
     assert lk.skipped and not lk.places and held in lk.hits
+
+
+def _marks_changed(rng: random.Random, body: str) -> str:
+    """The same words with a mark added, dropped, doubled or curled, or one stray quotation mark."""
+    words = body.split()
+    i = rng.randrange(len(words) - 1)
+    how = rng.randrange(6)
+    if how == 0:
+        words[i] += rng.choice([",", ".", "!", " -", ";"])
+    elif how == 1:
+        words[i] = words[i].rstrip(".,!?;:") or words[i]
+    elif how == 2:
+        words[i] += "..."
+    elif how == 3:
+        return rng.choice("\"'“”‘’«") + body
+    elif how == 4:
+        return body + rng.choice("\"'“”‘’»")
+    else:
+        return body.replace("'", rng.choice("’‘")) + rng.choice(["!", "?!", " ."])
+    return " ".join(words)
+
+
+def test_generated_lines_read_the_same_in_all_three_places(conn) -> None:
+    """Context Restore, the Selection audit and the request letter, on lines whose words are in a
+    message and on lines whose words are in none."""
+    rng = random.Random(389)  # noqa: S311
+    bodies = [
+        b
+        for (b,) in conn.execute("SELECT DISTINCT body FROM messages ORDER BY body")
+        if len(WORD_RE.findall(b)) >= 4 and "\n" not in b
+    ]
+    held = [" ".join(WORD_RE.findall(fold(b).text)) for b in bodies]
+    present = [_marks_changed(rng, rng.choice(bodies)) for _ in range(300)]
+    absent = []
+    while len(absent) < 300:
+        words = rng.choice(bodies).split()
+        words.insert(rng.randrange(1, len(words)), rng.choice(["harbor", "ledger", "violet"]))
+        line = _marks_changed(rng, " ".join(words))
+        if not any(" ".join(WORD_RE.findall(fold(line).text)) in h for h in held):
+            absent.append(line)
+    index, seen = Index.from_db(conn), 0
+    ex = _add(conn, "\n".join(present + absent))
+    t, other = tally(conn, ex.id), reworded(conn, ex.id)
+    looked = {lk.seq: lk for lk in exhibit_lookups(conn, ex.id, index)}
+    html, letter = render_report(conn), request_letter(conn)
+    section = html.split("<h4>Quoted message ")
+    for x in load_excerpts(conn, ex.id):
+        lk, found = looked[x.seq], bool(load_matches(conn, x.id))
+        block = next(b for b in section if b.startswith(f"{x.seq}</h4>"))
+        assert found == bool(lk.found)
+        assert (x.id in other) == bool(lk.loose and not lk.found)
+        assert ("Not found word for word." in block) == (x.id in other)
+        assert ("Not found in the messages searched." in block) == (not found and x.id not in other)
+        assert found or x.id in other or x.text in absent, x.text
+        if x.text in absent and (found or x.id in other):  # only words after a printed label
+            assert x.id in t.unsure or lk.before, x.text
+        seen += x.id in other
+    assert seen > 50
+    missing = t.missing - len(other)
+    assert f"Exhibit 4: {missing} of {t.quoted} quoted messages not located" in letter
+    assert f"{len(other)} quoted messages are not listed as not located" in letter
+
+
+@pytest.mark.parametrize(
+    ("line", "warned"),
+    [
+        ("need 2 more, by friday", False),
+        ("“need 2 more by friday", False),
+        ("Petrov 8:03 PM\nneed 2 more, by friday", False),
+        ("she wrote: need 2 more, by friday", True),
+    ],
+)
+def test_the_same_words_with_other_marks_are_said_as_such(conn, db, line, warned) -> None:
+    ex = _add(conn, line, "block")
+    (rid,) = [r for lk in reworded(conn, ex.id).values() for r in lk.hits]
+    locator = conn.execute("SELECT locator FROM messages WHERE id = ?", (rid,)).fetchone()[0]
+    letter = request_letter(conn)
+    assert "Exhibit 4:" not in letter and "1 quoted message is not listed as not" in letter
+    app = _app(db)
+    for page in (render_report(conn), _get(app, "/exhibit", id=ex.id).text):
+        check_report_text(page)
+        assert "0 of 1 quoted message found" in page and "Not found word for word." in page
+        assert "For 1 more, a message holds the same words with different punctuation" in page
+        assert "Not found in the messages searched" not in page.split("Exhibit text as pasted")[0]
+        assert locator in page
+        assert ("in front of the words was not compared" in page) is warned
 
 
 # ---------------------------------------------------------------- 2. the request letter

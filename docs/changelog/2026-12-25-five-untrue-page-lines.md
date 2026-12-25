@@ -19,8 +19,15 @@
      recovery key not yet written down is shown again when the case is back.
   5. The page after an unexpected error said nothing in the case had changed, which it cannot know.
      It now says to check whether the last step was saved.
+- Also fixed, both older and found by the citation tracer:
+  - A quoted line that differs from a message only in punctuation read "Not found in the messages
+    searched", and the letter counted it as not located, while the Selection audit said the same
+    words were in a message. All three now read one lookup: the line is not found word for word,
+    the message is named, and the letter leaves the line out and tells counsel so.
+  - Related threads printed a person's internal id ("person:subject-2"); they print the name.
 - Where: PR #389
-- Verified: tests/test_page_faults.py (each fault, on synthetic data).
+- Verified: tests/test_page_faults.py (each fault, on synthetic data; 600 generated lines read the
+  same in the exhibit's section, the Selection audit and the letter).
 - Open: the request letter lists only messages not located, so it does not name text a match does
   not cover. A contact's name that the case does not hold, alone on its line, still counts as a quoted
   message not found. An exhibit added before this change asks to be searched again once.

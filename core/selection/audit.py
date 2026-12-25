@@ -46,7 +46,7 @@ from core import encryption
 from core.contracts import short_hash
 from core.enrich.local_time import device_zone, parse_utc
 from core.restore.match import Index
-from core.restore.store import searched_statement
+from core.restore.store import load_excerpts, load_matches, searched_statement, tally
 from core.restore.view import Line, ThreadInfo, message_lines, thread_info
 from core.selection.picks import (
     MAX_PLACES,
@@ -58,6 +58,7 @@ from core.selection.picks import (
     exhibit_ids,
     exhibit_lookups,
     facts,
+    look_up,
     same_message,
     tagged,
 )
@@ -648,6 +649,24 @@ def _index(conn: sqlite3.Connection) -> Index:
             _INDEXES.pop(next(iter(_INDEXES)))
         _INDEXES[path] = (key, index)
     return index
+
+
+def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
+    """Excerpt id -> the lookup of each quoted message Context Restore did not find, where some
+    message holds the same words with different punctuation. The exhibit's section and the draft
+    request read this, and the Selection audit the same lookup (exhibit_lookups), so the three
+    say the same of a line."""
+    t = tally(conn, exhibit_id)
+    if not t.missing or not t.searched:
+        return {}
+    index = _index(conn)
+    out = {}
+    for x in load_excerpts(conn, exhibit_id):
+        if x.id not in t.aside and not load_matches(conn, x.id):
+            lk = look_up(conn, x.text, x.seq, index)
+            if lk.loose and not lk.found:
+                out[x.id] = lk
+    return out
 
 
 @dataclass(frozen=True)

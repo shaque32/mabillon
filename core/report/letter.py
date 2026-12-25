@@ -16,13 +16,15 @@ from dataclasses import dataclass
 
 from core.report.fmt import q
 from core.restore.store import load_exhibits, stale_reason, tally
+from core.selection.audit import reworded
 
 # 1.1.0: the draft names the product Mabillon (formerly Baker). Nothing else changed.
 # 1.2.0: says only what the case shows. The files listed are part of the evidence produced, not
 # all of it; only a curated report is said to hold what an examiner chose; a file that does not
 # state its coverage is said to not state it; the request leaves out what was already produced;
 # an exhibit's names and times are not counted as messages, and counsel is told of an
-# exhibit still to be searched, which is not counted.
+# exhibit still to be searched, which is not counted, and of a line whose words are in a message
+# with other punctuation, which is not listed as not located.
 LETTER_VERSION = "1.2.0"
 
 
@@ -63,16 +65,20 @@ def has_evidence(conn: sqlite3.Connection) -> bool:
 
 def _exhibits_not_found(
     conn: sqlite3.Connection,
-) -> tuple[list[tuple[str, int, int]], int]:
+) -> tuple[list[tuple[str, int, int]], int, int]:
     """(exhibit label, quoted messages not found, quoted messages) for each exhibit with a miss,
-    and how many exhibits have no current search, which says nothing of a miss."""
-    missing, due = [], 0
+    how many quoted messages are not misses because a message holds the same words with other
+    punctuation, and how many exhibits have no current search, which says nothing of a miss."""
+    missing, other, due = [], 0, 0
     for ex in load_exhibits(conn):
         if stale_reason(conn, ex.id) or not (t := tally(conn, ex.id)).searched:
             due += 1
         elif t.missing:
-            missing.append((ex.label, t.missing, t.quoted))
-    return missing, due
+            same = len(reworded(conn, ex.id))
+            other += same
+            if t.missing > same:
+                missing.append((ex.label, t.missing - same, t.quoted))
+    return missing, other, due
 
 
 def _items(ns: list[int], total: int) -> str:
@@ -166,7 +172,7 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
             + (" (UTC)" if s.extracted_at_utc else ""),
             f"     SHA-256 of the file received: {s.sha256}",
         ]
-    missing, due = _exhibits_not_found(conn)
+    missing, other, due = _exhibits_not_found(conn)
     if missing:
         lines += [
             "",
@@ -183,6 +189,14 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
             "",
             "Please produce the native records for those messages with their surrounding "
             "conversations, or identify where they appear in the material already produced.",
+        ]
+    if other:
+        lines += [
+            "",
+            f"[Before sending: {other} quoted message{' is' if other == 1 else 's are'} not listed "
+            "as not located. The phone records do not hold "
+            f"{'it' if other == 1 else 'them'} word for word, but a message holds the same words "
+            "with different punctuation. The exhibit's page shows which.]",
         ]
     if due:  # no names: the Exhibits page marks each one
         lines += [

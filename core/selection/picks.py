@@ -70,6 +70,7 @@ class Lookup:
     places: tuple[Place, ...] = ()  # one message, or its copies on other sources
     found: int = 0  # messages the matcher found the words in, in the whole case
     loose: int = 0  # more messages holding the same words with different punctuation
+    before: str = ""  # text in front of those words that some of these messages do not hold
     skipped: str | None = None  # why the words were not looked up
     part: bool = False  # only the words after a colon or dash were found, not the whole quote
     span: tuple[int, int] | None = None  # in the paragraph text, quotation marks excluded
@@ -152,7 +153,9 @@ class _Words:
     marks: dict[str, list[str]]  # messages with no letter or digit, by their marks
     # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
     # page that shows the same quotes again does not read every message for them again
-    looked: dict[tuple[str, bool], tuple[Outcome, frozenset[str]]] = field(default_factory=dict)
+    looked: dict[tuple[str, bool], tuple[Outcome, tuple[tuple[int, frozenset[str]], ...]]] = field(
+        default_factory=dict
+    )
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -274,18 +277,21 @@ def look_up(
             nets = [*nets, outcome.core]  # found without the time the exhibit prints after it
         looked[words, whole] = (
             outcome,
-            frozenset().union(*(same_words(words[a:b], index) for a, b in nets)),
+            tuple((a, frozenset(same_words(words[a:b], index))) for a, b in nets),
         )
-    outcome, same = looked[words, whole]
+    outcome, nets_found = looked[words, whole]
+    same = frozenset().union(*(ids for _start, ids in nets_found))
     matched = {f.record_id for f in outcome.found}
     loose = same - matched
     hits = tuple(sorted(matched | loose))
+    rest = loose - nets_found[0][1] if nets_found else loose  # held only from after a label
+    before = next((words[:a].strip() for a, ids in nets_found if ids & rest), "")
     text = " ".join(words.split())
     part = (
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])
     )
     places = () if part or loose else place(conn, outcome.found)
-    return Lookup(text, seq, places, len(matched), len(loose), part=part, hits=hits)
+    return Lookup(text, seq, places, len(matched), len(loose), part=part, hits=hits, before=before)
 
 
 # ---------------------------------------------------------------- the three kinds of pick

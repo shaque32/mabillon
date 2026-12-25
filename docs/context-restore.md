@@ -40,6 +40,11 @@ at 8:03 PM" matches a message "meet me at". The match counts as found, and the c
 both say that the match does not cover that text and that Mabillon cannot tell which it is. An
 exhibit whose search is out of date shows no count until it is searched again.
 
+A line not found word for word, whose words are in a message with other punctuation (or that has
+one stray quotation mark), is not counted as found. The exhibit's section says so and names the
+message, and the request letter does not list the line as not located. `reworded` in
+`core/selection/audit.py` decides this for both, with the lookup the Selection audit uses.
+
 Every match shows how it was found, what the tolerant step set aside, the exhibit text that was
 not compared (a printed time or sender), the words the exhibit left out, and whether the message
 continues past the quoted words. All matches are listed, up to 25; text found more often than that
