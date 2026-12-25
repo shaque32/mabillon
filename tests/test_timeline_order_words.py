@@ -376,3 +376,66 @@ def test_a_row_names_the_one_record_that_is_off(conn) -> None:
     assert r.status == "differs"
     assert r.summary.startswith("Of the records the sentence names, the call with")
     assert "No record the sentence names" not in r.summary
+
+
+# Claude review of #394 (2026-12-25): a negation that governs another verb, and "later that month".
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        f"PETROV did not say who the money was for when he texted REYES {QUOTE}",
+        f"PETROV never called REYES again after he texted him {QUOTE}",
+        f"PETROV did not call REYES again after texting him {QUOTE}",
+        f"PETROV did not call until he had sent REYES {QUOTE}",
+        f"PETROV did not say who sent {QUOTE}",
+        f"there were no calls before PETROV told REYES {QUOTE}",
+    ],
+)
+def test_a_negation_of_another_verb_is_no_absence(conn, said) -> None:
+    for day, status in (("March 1", {"differs", "apart"}), ("March 18", {"matches"})):
+        r = _row(conn, f"12. On {day}, 2026, {said}.")
+        assert r.status in status and not r.links[0].negated, r.summary
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        f"PETROV did not text REYES when he got home and never sent {QUOTE}",
+        f"the phone holds no message sent after PETROV called REYES saying {QUOTE}",
+        f"no message was sent after lunch saying {QUOTE}",
+        f"PETROV did not send REYES {QUOTE}",
+        f"there is no record that PETROV texted {QUOTE}",
+        f"there is no message from anyone who called REYES and no text {QUOTE}",
+        f"PETROV did not tell REYES before lunch {QUOTE}",
+    ],
+)
+def test_a_negation_of_the_record_is_still_an_absence(conn, said) -> None:
+    assert _row(conn, f"12. On March 18, 2026, {said}.").status == "absent"
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        "later that month",
+        "later in the month",
+        "later that same month",
+        "later in March",
+        "weeks later",
+        "some time later",
+        "much later",
+        "later that year",
+    ],
+)
+def test_later_that_month_is_a_distance_not_read(conn, when) -> None:
+    r = _row(conn, f"12. REYES was arrested on March 1, 2026, and {when} PETROV told him {QUOTE}.")
+    assert r.status == "apart" and r.links[0].distance
+    assert "by a distance Mabillon does not read" in r.summary
+    wrong = f"12. REYES was arrested on March 25, 2026, and {when} PETROV told him {QUOTE}."
+    assert _row(conn, wrong).status == "order"  # the record is before that date
+
+
+@pytest.mark.parametrize("when", ["later that day", "later that evening", "later", "then"])
+def test_later_that_day_is_still_that_day(conn, when) -> None:
+    r = _row(conn, f"12. REYES was arrested on March 1, 2026, and {when} PETROV told him {QUOTE}.")
+    assert r.status == "differs"

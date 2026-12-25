@@ -21,13 +21,18 @@
   a song two weeks earlier tried to call") are not read for order, and "prior" alone ("the
   phone's prior user") is no order word. Beside a clock time, "after" or "before" with an event
   of its own ("before he drove home") reads both ways too; "after that call" still orders.
+  A distance also counts when it is worded "later that month", "earlier in March", "weeks later" or
+  "some time later"; "later that day" is still that day (Claude review of #394).
   "Matches" no longer says "in the order it states": within the tolerance a record may stand on
   either side. A record within the stated time in a sentence whose distance or order is not
   read gets the chip "Distance not read". A sentence whose negation governs the named record,
   before it in its own clause ("logged no calls from (919) 916-3476 on July 26, 2024", "No
   message ... was sent", "did not send ...", "is missing a message ..."), gets the chip
   "Absence not checked": the records it names stay listed, and none matches or contradicts it.
-  A "no" after the record, in another clause, or in "no other" changes nothing; the "and" of "between A and B"
+  A negation of another verb, with a clause of its own after it in which somebody sends the record
+  ("did not say who the money was for when he texted REYES ...", "never called REYES again after
+  he texted ...", "did not say who sent ..."), denies no record: the row is checked (Claude review
+  of #394). A "no" after the record, in another clause, or in "no other" changes nothing; the "and" of "between A and B"
   and a comma just before the record end no clause. A row whose sentence names two records,
   one at the stated time, now names the one that is off ("Of the records the sentence names,
   the call with ... is not within 5 min of the stated time") where it said no record was. A wrong weekday stays flagged beside it. A relative
@@ -37,7 +42,7 @@
   names are in the order it states.", however far away. Why: the page review found it on case01
   (overseer check, baker/validation/overseer-checks/page-review-bugs-2026-12-25/).
 - Where: PR #394
-- Verified: tests/test_timeline_order_words.py (95 made sentences on case01's paragraph 12: then,
+- Verified: tests/test_timeline_order_words.py (more than 100 made sentences on case01's paragraph 12: then,
   later, afterwards, subsequently, earlier, after that call, before that, shortly after, two
   weeks later, ten minutes later, both ways and none; the record on the stated date, 17 days
   away and 2 days before; clock times inside, 15 min and 3 h before, 20 min after; the
@@ -48,7 +53,8 @@
   of cases 01 and 03 to 06 (137 rows) is unchanged, case01's order conflict included. Timeline,
   report, screen, govdoc, zone, fidelity and demo tests pass (1,140, Python 3.12). The fidelity
   tracer read the version before this one with 0 faults on 895 made sentences and the timeline
-  and report of v5, A13 and iOS 15 (372 rows); this version changes only the absence words.
+  and report of v5, A13 and iOS 15 (372 rows); the changes after
+  it (absence words, and distances like "later that month") are traced again on the group's final head.
 - Open: which order words take an object is a word list (after, before, following, prior), not a
   parse; any of them anywhere before a date reads both ways, also where the sentence plainly
   dates the message. "once" and "when" are not in the list, so "On March 1, 2026, once the car
@@ -58,7 +64,7 @@
   "and" between ("On March 1, 2026, PETROV with no messages left told REYES ..."), reads as an
   absence: the row lists the record and does not check it, and a wrong date there is not
   flagged. A passive absence ("No calls were received from ...") is read rightly that way. A distance is recognised only as a
-  number or count word with a unit ("two weeks later"). No verdict reads the timeline check. The
+  number or count word with a unit ("two weeks later") or in the wordings above. No verdict reads the timeline check. The
   citation tracer's part for the new chips and sentences (0.7.0) is in the same pull request.
 - Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (a
   "Matches" on the timeline now always means the record is at the stated time)

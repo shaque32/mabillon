@@ -91,6 +91,21 @@ _NEGATION = re.compile(
 )  # fmt: skip
 # where a clause ends, going back from the record
 _CLAUSE = re.compile(r"[.;:,]|\b(?:and|but|while|whereas|although|though)\b", re.I)
+# A clause of its own after the negation, in which somebody sends or tells the record ("did not
+# say who the money was for when he texted REYES 'x'", "did not say who sent 'x'"): the negation
+# does not reach it. "saying 'x'" after it goes back to the message that is denied.
+_SENDS = (
+    r"(?:tells?|told|telling|sends?|sent|sending|calls?|called|calling|texts?|texted|texting|"
+    r"messages?|messaged|messaging|writes?|wrote|writing|says?|said)"
+)
+_BACK_TO_NOUN = r"(?!.*\b(?:saying|reading|stating|that\s+said)\b)"
+_OWN_CLAUSE = re.compile(
+    r"\b(?:when|after|before|until|once|because|since)\s+(?:[\w'’-]+\s+){0,6}?"
+    + _SENDS + r"\b" + _BACK_TO_NOUN, re.I
+)  # fmt: skip
+_WHO_SENT = re.compile(
+    r"\b(?:who|whom|whoever)\s+(?:[\w'’-]+\s+){0,6}?" + _SENDS + r"\b" + _BACK_TO_NOUN, re.I
+)
 
 
 def _negated(plain: str, s0: int, pos: int) -> bool:
@@ -111,7 +126,12 @@ def _negated(plain: str, s0: int, pos: int) -> bool:
     # a verb between "no messages" and the record is not read as cutting it off: "No calls were
     # received from N" is passive, and a false Matches costs more than a row that does not check
     # an absence ("with no messages left told REYES 'x'"; fidelity thread)
-    return bool(_NEGATION.search(clause))
+    denials = list(_NEGATION.finditer(clause))
+    if not denials:
+        return False
+    last = denials[-1]
+    rest = clause[last.end() :]
+    return not (_OWN_CLAUSE.search(rest) or (not last["noun"] and _WHO_SENT.search(rest)))
 
 
 # The order word whose object is the date itself, where the date does not take it into an
@@ -123,7 +143,19 @@ _SPAN = (
     r"\b(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|"
     r"few|some|many)\s+(?:minutes?|hours?|days?|weeks?|months?|years?)"
 )
-_DISTANCE = re.compile(_SPAN + r"\s+(?:later|earlier|after(?:wards?)?|before|prior)\b", re.I)
+# "later that month", "earlier in March", "weeks later" and "some time later" give one too.
+_LONG = r"(?:weeks?|months?|years?|spring|summer|fall|autumn|winter)"
+_MONTH = (
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b\.?)"
+)
+_DISTANCE = re.compile(
+    _SPAN + r"\s+(?:later|earlier|after(?:wards?)?|before|prior)\b"
+    r"|\b(?:minutes|hours|days|weeks|months|years|some\s?time|a\s+while|much|long)\s+"
+    r"(?:later|earlier|after(?:wards?)?|before)\b"
+    r"|\b(?:later|earlier)\s+(?:(?:in|during)\s+)?(?:(?:that|this|the)\s+(?:same\s+)?" + _LONG
+    + r"|(?:in|during)\s+(?:" + _MONTH + r"|\d{4}))\b", re.I
+)  # fmt: skip
 # A distance just before a date that leaves one end open ("Two days after March 16, 2026"):
 # the open end is read, the distance is not.
 _SPAN_END = re.compile(_SPAN + r"\s+$", re.I)
