@@ -98,6 +98,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -107,7 +109,7 @@ from core.audit._local_model import ModelConfigError
 from core.audit.invariants import InvariantViolation
 from core.contracts import ClaimStatus, ClaimType, EvidenceStatus, Verdict, VerdictDecision
 from core.db import CaseLocked, apply_schema, connect
-from core.report.html import write_report
+from core.report.html import left_out_line, write_report
 from core.review import actions, audit_log
 
 if TYPE_CHECKING:
@@ -123,6 +125,34 @@ def _ask(prompt: str) -> str:
     if not sys.stdin.isatty():
         raise SystemExit("this needs a passphrase typed in a terminal")
     return getpass.getpass(prompt)
+
+
+class _Working:
+    """Says what a long command is doing, and every `every` seconds that it is still at it, so a
+    few silent minutes on a large phone do not read as a frozen program. On the error stream:
+    the command's own output stays as it was."""
+
+    def __init__(self, first: str, every: float = 10.0) -> None:
+        self.every, self.started = every, time.monotonic()
+        self.over = threading.Event()
+        self.ticker = threading.Thread(target=self._tick, daemon=True)
+        self(first)
+
+    def __call__(self, doing: str) -> None:
+        print(f"{doing}...", file=sys.stderr, flush=True)
+
+    def _tick(self) -> None:
+        while not self.over.wait(self.every):
+            took = int(time.monotonic() - self.started)
+            print(f"  still working, {took} s so far", file=sys.stderr, flush=True)
+
+    def __enter__(self) -> _Working:
+        self.ticker.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.over.set()
+        self.ticker.join()
 
 
 def _unlock(path: Path) -> None:
@@ -444,8 +474,18 @@ def cmd_report(a: argparse.Namespace) -> int:
     # A broken or cut-short log stops the export (fail closed); _open anchors the newest entry.
     conn = _open(a.db)
     tl = from_case(Case(Path(a.db)).settings)  # the case's own timeline settings
-    print(f"wrote {write_report(conn, a.out, tl)}")
-    return 0
+    left_out: dict[str, str] = {}
+    print(f"wrote {write_report(conn, a.out, tl, left_out)}")
+    return _say_left_out(left_out)
+
+
+def _say_left_out(left_out: dict[str, str]) -> int:
+    """Name the claims a written report could not show; the command's exit code."""
+    if not left_out:
+        return 0
+    why = next(iter(left_out.values()))
+    print(f"{left_out_line(left_out)} First: {why}", file=sys.stderr)
+    return 1
 
 
 def cmd_export_bundle(a: argparse.Namespace) -> int:
@@ -497,23 +537,25 @@ def cmd_export_bundle(a: argparse.Namespace) -> int:
         except ValueError as e:
             raise SystemExit(f"error: {e}") from e
     try:
-        r = export_bundle(
-            conn,
-            a.out,
-            by,
-            counsel_confirmed=True,
-            encrypted_case=encrypted,
-            passphrase=passphrase,
-            timeline=from_case(case.settings),
-            inputs_dir=case.inputs if case.inputs.is_dir() else None,
-            include=include,
-        )
+        with _Working("Starting the export (a large phone takes a few minutes)") as working:
+            r = export_bundle(
+                conn,
+                a.out,
+                by,
+                counsel_confirmed=True,
+                encrypted_case=encrypted,
+                passphrase=passphrase,
+                timeline=from_case(case.settings),
+                inputs_dir=case.inputs if case.inputs.is_dir() else None,
+                include=include,
+                step=working,
+            )
     except actions.ReviewError as e:
         raise SystemExit(f"error: {e}") from e
     print(f"wrote {r.path}{' (encrypted)' if r.encrypted else ''}")
     print(f"bundle SHA-256 {r.sha256}")
     print(f"audit run {r.run_id}; audit log {r.audit_entries} entries, last hash {r.last_hash}")
-    return 0
+    return _say_left_out(r.left_out)
 
 
 def cmd_verify_bundle(a: argparse.Namespace) -> int:
@@ -525,7 +567,8 @@ def cmd_verify_bundle(a: argparse.Namespace) -> int:
     except OSError:
         encrypted = False  # verify_bundle reports why it cannot be read
     passphrase = _ask("Bundle passphrase: ") if encrypted else None
-    findings = verify_bundle(a.bundle, a.inputs, passphrase)
+    with _Working("Checking the bundle (a large phone takes a few minutes)"):
+        findings = verify_bundle(a.bundle, a.inputs, passphrase)
     for level, title in ((PASS, "VERIFIED"), (NOTE, "NOT VERIFIED"), (FAIL, "FAILED")):
         rows = [f for f in findings if f.level == level]
         if rows:

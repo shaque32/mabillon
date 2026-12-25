@@ -1,0 +1,231 @@
+"""Numbers, dates, times, telephone numbers and labels a claim writes and its paragraph does not.
+
+`digit_runs` (core/audit/_llm_json.py) asks only whether each run of digits stands somewhere in the
+paragraph. So "9:11" passed where the paragraph has 9:05 and 11 calls, "9:05 a.m." for 9:05 p.m.,
+"March 9" for March 5, "2 calls" because of "2:11 p.m.", and a number written as a word ("four
+missed calls") was never read (planting test, 2026-12-24). These rules read each of them whole.
+They only mark: extract.names_not_in adds what they find to the words the Set up page shows and
+Accept all leaves to the expert, so a rule that is too strict costs a look, never a claim.
+
+They compare what is written, never what it means: "9 p.m." is not matched to "2100 hours", and a
+number the paragraph writes about something else is not caught ("12 calls, 9 of them missed" read
+as "9 calls").
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+
+# ---------------------------------------------------------------- phone and item labels
+
+LABEL_NOUNS = (
+    "phone|item|device|exhibit|handset|tablet|laptop|computer|sim|line|target|subject|cell|"
+    "mobile|telephone"
+)
+_MARK = r"\d{1,3}[A-Za-z]?|[A-Z]|[IVX]{2,4}|[b-hj-z]"
+_JOIN = r"\s*(?:,\s*(?:and|or)\b|,|&|/|\band\b|\bor\b|\bthrough\b|\bto\b|-|–)\s*"
+# "Item 2", "phone-C", "Item #2", "Exhibit No. 12", "Phones A, B and C", "Items 1 through 4"
+LABEL = re.compile(
+    rf"(?<![\w-])(?P<noun>(?i:{LABEL_NOUNS}))(?P<many>s)?(?:[\s-]+|(?=\d))"
+    rf"(?:(?:#|(?i:nos?\.|number))\s*)?"
+    rf"(?P<marks>(?:{_MARK})(?(many)(?:{_JOIN}(?:{_MARK}))*))(?![\w]|[-.:/,]\d)"
+)
+_ONE_MARK = re.compile(rf"(?<!\w)(?:{_MARK})(?!\w)")
+
+
+def labels(text: str) -> Iterator[tuple[str, str, str]]:
+    """Each phone or item label with its letter or number, one by one: (noun as written, mark,
+    noun and mark folded for comparing). A list or a range counts only after a plural ("Items 1
+    and 3"): in "Item 1 and 3 messages" the 3 is a count."""
+    for m in LABEL.finditer(text):
+        noun = m.group("noun")
+        marks = _ONE_MARK.findall(m.group("marks"))
+        if not m.group("many"):
+            marks = marks[:1]
+        elif re.search(r"\bthrough\b|\bto\b|-|–", m.group("marks")) and len(marks) == 2:
+            if all(k.isdigit() for k in marks) and int(marks[0]) < int(marks[1]):
+                marks = [str(n) for n in range(int(marks[0]), int(marks[1]) + 1)]
+            elif all(len(k) == 1 and k.isupper() for k in marks):
+                marks = [chr(n) for n in range(ord(marks[0]), ord(marks[1]) + 1)]
+        for k in marks:
+            yield noun, k, f"{noun.casefold()} {k.casefold()}"
+
+
+# ---------------------------------------------------------------- numbers
+
+_OWN_NUMBER = re.compile(r"\s*(\d{1,3})[.)]\s")  # the paragraph's own number is not a count
+# a number, whole; the digits of a name ("CS-1", "SHA-256", "antduq.5") are part of the name
+_NUMBER = re.compile(r"(?<!\w)(?<!\w[.-])[$€£]?(?<!\w)\d+(?:[.,:/⁄-]\d+)*")
+_YEAR = re.compile(r"(?:19|20)\d\d")
+_ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen " \
+        "fifteen sixteen seventeen eighteen nineteen".split()  # fmt: skip
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_VALUE = {
+    **{w: i for i, w in enumerate(_ONES)},
+    **{w: (i + 2) * 10 for i, w in enumerate(_TENS)},
+    **{"hundred": 100, "thousand": 1000, "million": 10**6, "dozen": 12, "twice": 2, "once": 1},
+}
+_ORDINAL = {
+    **{"second": 2, "third": 3, "fifth": 5, "eighth": 8, "ninth": 9, "twelfth": 12},
+    **{f"{w}th": i for i, w in enumerate(_ONES) if i in (4, 6, 7, 10, 11) or i > 12},
+}
+_NTH = re.compile(r"(?<![\w.,:/-])(\d+)(?:st|nd|rd|th)(?!\w)")
+_NUMBER_WORD = re.compile(r"(?<![\w])[a-z]+(?:-[a-z]+)*(?![\w])", re.IGNORECASE)
+_UNSAID = frozenset({"one", "once"})  # "one of the messages": a word before it is a count
+
+
+def _word_values(text: str) -> Iterator[tuple[str, int, bool]]:
+    """Each number written as a word, its value, and whether it is an ordinal: "four",
+    "twenty-three", "second"."""
+    for m in _NUMBER_WORD.finditer(text):
+        parts = m.group(0).casefold().split("-")
+        ones = _VALUE.get(parts[-1])
+        if len(parts) == 2 and parts[0] in _TENS and ones is not None and 0 < ones < 10:
+            yield m.group(0), _VALUE[parts[0]] + ones, False
+            continue
+        for p in parts:
+            w = p.removesuffix("s")
+            if w in _VALUE or w in _ORDINAL:
+                yield p, _VALUE.get(w, _ORDINAL.get(w, 0)), w in _ORDINAL
+
+
+def _tokens(text: str) -> set[str]:
+    """Every number of the paragraph whole ("9:05", "1,000", "$200"), and what may be read out of
+    one: each end of a range or last part of a telephone number, the amount without its sign, a
+    date's year."""
+    out: set[str] = set()
+    for t in _NUMBER.findall(text):
+        ends = t.split("-")  # "10-31", "555-0142"; not a date or a law's number
+        two = re.fullmatch(r"\d{1,3}-\d{1,4}", t)
+        for part in (t, *(ends if two else ())):
+            out |= {part, part.lstrip("$€£"), part.replace(",", "").lstrip("$€£")}
+        if "/" in t or "-" in t or "." in t:
+            out.update(p for p in re.split(r"[/.-]", t) if _YEAR.fullmatch(p))
+    return out
+
+
+def _numbers(text: str, para: str) -> Iterator[str]:
+    """`para` with its own number, and both with their dates, times, telephone numbers and labels
+    set aside, so "5 calls" is not written by "March 5", "9:05" or "Item 5"."""
+    have = _tokens(_apart(para)) | set(_YEAR.findall(para))
+    have |= {re.sub(r"\D", "", t)[-4:] for t in _TEL.findall(para)}
+    values = {(v, nth) for _, v, nth in _word_values(para)}
+    values |= {(int(t), False) for t in have if t.isdigit()}
+    values |= {(int(t), True) for t in _NTH.findall(para)}
+    text = _apart(text)
+    for t in _NUMBER.findall(text):
+        if t in have or t.replace(",", "") in have or all(p in have for p in t.split("-")):
+            continue
+        yield t
+    for w, v, nth in _word_values(text):
+        if (v, nth) not in values and w.casefold() not in _UNSAID:
+            yield w
+
+
+# ---------------------------------------------------------------- times of day
+
+_TIME = re.compile(
+    r"(?<![\d:.,/-])(?P<at>\d{1,2}(?::\d{2}){0,2})\s?(?P<ap>[ap])\.?\s?m\b", re.IGNORECASE
+)
+
+
+def _times(text: str, para: str) -> Iterator[str]:
+    """A time whose a.m. or p.m. the paragraph does not give it."""
+    have = {(m.group("at"), m.group("ap").casefold()) for m in _TIME.finditer(para)}
+    # "between 8 and 9 p.m.": the 8 has no half of the day of its own
+    bare = set(
+        re.findall(
+            r"(?<![\d:.,/-])(\d{1,2}(?::\d{2}){0,2})(?=\s*(?:and|or|to|until|through|-|–)\s*\d)",
+            para,
+        )
+    )
+    for m in _TIME.finditer(text):
+        if (m.group("at"), m.group("ap").casefold()) not in have and m.group("at") not in bare:
+            yield " ".join(m.group(0).split()) + ("." if "." in m.group(0) else "")
+
+
+# ---------------------------------------------------------------- dates
+
+_MONTHS = "january february march april may june july august september october november " \
+          "december".split()  # fmt: skip
+_MONTH = (
+    r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
+    r"Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+)
+_D = r"\d{1,2}(?:st|nd|rd|th)?(?![\w:/])"
+_DATE = re.compile(
+    rf"(?<!\w)(?P<mon>{_MONTH})\.?\s+(?P<days>{_D}"
+    rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
+    re.IGNORECASE,
+)
+# words that name a day, an hour or a part, whatever their case; "may" and "march" are also plain
+# words
+_DAY_WORDS = re.compile(
+    r"(?<!\w)(?:noon|midnight|half|(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+    + "|".join(m for m in _MONTHS if m not in ("may", "march"))
+    + r")(?!\w)"
+)
+
+
+def _days(text: str) -> Iterator[tuple[str, str, int, str | None]]:
+    for m in _DATE.finditer(text):
+        for d in re.findall(r"\d+", m.group("days")):
+            yield m.group("mon"), m.group("mon")[:3].casefold(), int(d), m.group("year")
+
+
+def _dates(text: str, para: str) -> Iterator[str]:
+    years: dict[tuple[str, int], set[str | None]] = {}
+    for _, mon, d, y in _days(para):
+        years.setdefault((mon, d), set()).add(y)
+    for written, mon, d, y in _days(text):
+        have = years.get((mon, d))
+        if have is None:
+            yield f"{written} {d}"
+        elif y is not None and None not in have and y not in have:
+            yield f"{written} {d}, {y}"
+    low = para.casefold()
+    for m in _DAY_WORDS.finditer(text):
+        if not re.search(rf"(?<!\w){m.group(0)}", low):
+            yield m.group(0)
+
+
+# ---------------------------------------------------------------- telephone numbers
+
+_TEL = re.compile(
+    r"(?<![\d.,:/-])(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?)?\d{3}[.-]\d{4}(?![\d-])"
+)
+
+
+def _telephones(text: str, para: str) -> Iterator[str]:
+    have = [re.sub(r"\D", "", t) for t in _TEL.findall(para)]
+    runs = set(re.findall(r"\d+", para))
+    for t in _TEL.findall(text):
+        digits = re.sub(r"\D", "", t)
+        if digits not in runs and not any(h.endswith(digits) or digits.endswith(h) for h in have):
+            yield t
+
+
+# "between 8 and 9 p.m.": the first hour goes with the second
+_FIRST_HOUR = r"(?:(?<![\d:.,/-])\d{1,2}(?::\d{2})?\s*(?:and|or|to|until|through|-|–)\s*)?"
+_APART = tuple(
+    re.compile(p, re.IGNORECASE) for p in (_TEL.pattern, _DATE.pattern, _FIRST_HOUR + _TIME.pattern)
+)
+
+
+def _apart(text: str) -> str:
+    for rx in _APART:
+        text = rx.sub(" . ", text)
+    return LABEL.sub(" . ", text)
+
+
+def unwritten_values(text: str, para: str) -> list[str]:
+    """Every number, date, time, telephone number and label the claim writes (its quotes set
+    aside) and the paragraph does not write whole. Both already have their spacing folded, and
+    the phone and item labels are checked by the caller (`labels`)."""
+    if own := _OWN_NUMBER.match(para):
+        para = para[own.end() :]
+        text = re.sub(rf"\b(paragraph )0*{own.group(1)}(?!\d)", r"\1_", text)
+    out = [*_telephones(text, para), *_dates(text, para), *_times(text, para)]
+    out += _numbers(text, para)
+    return list(dict.fromkeys(out))

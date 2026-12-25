@@ -51,11 +51,12 @@ from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
 from core import db, encryption, pipeline
-from core.audit.invariants import InvariantViolation, check_report_text
+from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
 from core.claims import guard as claim_guard
+from core.claims.left_out import unwritten_names, waits_alone
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -71,6 +72,7 @@ from core.llm import cloud as cloud_llm
 from core.report.html import Header as ReportHeader
 from core.report.html import render_report
 from core.report.letter import request_letter
+from core.report.record_names import Labels, RecordNames
 from core.restore.store import ExhibitError, add_exhibit, match_exhibits, remove_exhibit
 from core.review import actions, activity, audit_log, flags, withheld
 from core.review.actions import ReviewError
@@ -121,6 +123,14 @@ def report_said(flash: tuple[str, bool] | None) -> str:
 
 MAX_BODY = 1_000_000
 TEXTAREA = re.compile(r"<textarea([^>]*)>[^<]*</textarea>")
+# What opens the answer to the last form (`pages.Page.wrap`, `report_said`).
+ANSWER = re.compile(
+    r"""<div class="flash toast(?: err)?" role="status">"""
+    r"""|<p class='screen-said(?: err)?' role='[a-z]+'>"""
+)
+# The form fields the answer to a form may repeat (`App._keep_typed`), so never a passphrase, a key
+# or the token.
+TYPED = ("name", "alias", "label", "file", "aliases", "names", "text", "reason", "note")
 MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 
 # What each action needs: an open case, and no background job of these kinds running.
@@ -277,9 +287,11 @@ class App:
         self.token = secrets.token_urlsafe(32)
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
+        self._typed: list[str] = []  # see `_keep_typed`
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
+        self._open_conn: sqlite3.Connection | None = None  # the case, while a request reads it
         self._added: str | None = None
         # the claims whose verdict the last re-run changed, for the next page only, so their
         # rows are marked once (ui/theme.py, .changed): (case database, claim ids)
@@ -396,6 +408,7 @@ class App:
     def handle(self, req: Request) -> Response:
         self.path = req.path
         self._stand_in = ""
+        self._open_conn = None
         if req.headers.get("host") not in self.allowed_hosts():
             return self._plain(400, "This screen only answers requests from this computer.")
         if req.method not in ("GET", "POST"):
@@ -408,6 +421,7 @@ class App:
             return self._stale_page()
         if req.method == "POST":
             self._last_view = None  # whatever the post did, the next page is a new view
+            self._keep_typed(req.form)
         if (req.method, req.path) in {("GET", p) for p in ACCOUNT_GET} | {
             ("POST", p) for p in ACCOUNT_POST
         }:
@@ -445,9 +459,11 @@ class App:
             return self._redirect("/cases")
         except db.Error as err:
             return self._plain(500, f"cannot open the case database: {err}")
+        self._open_conn = conn  # whose names a page may hold (`_html`)
         try:  # the log may have changed since the case opened: every page checks it again
             audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
         except audit_log.ChainBroken as err:
+            self._open_conn = None
             conn.close()
             self._close_broken(self.case)
             what = "No report" if req.path in ("/report", "/report.html") else "Case closed"
@@ -473,6 +489,7 @@ class App:
             back = pages.link(req.path, **req.query) if req.path in activity.PAGES else "/"
             return self._html(pages.stored_verdict_page(self._page(), str(err), back), 409)
         finally:
+            self._open_conn = None
             conn.close()
 
     def _setup_files(self) -> str:
@@ -736,7 +753,10 @@ class App:
                 return self._redirect("/cases")
             made = self.clock()
             header = ReportHeader(case.name, self.expert, made)
-            body = render_report(conn, timeline=self._timeline(), header=header)
+            try:
+                body = render_report(conn, timeline=self._timeline(), header=header)
+            except InvariantViolation as err:
+                return self._plain(500, f"page withheld: {err}")
             download = req.query.get("download") == "1" or p == "/report.html"
             if not download:  # on screen, the vendored fonts; a saved copy uses system fonts
                 body = body.replace("<style>", f"<style>{theme.FONT_CSS}{REPORT_SAID_CSS}", 1)
@@ -1054,7 +1074,8 @@ class App:
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
         proposed after the page was drawn was not read, so it waits), except a communication
-        or timing claim that names no record of its own (core/claims/guard.py), which waits to
+        or timing claim that names no record of its own (core/claims/guard.py) and a claim that
+        writes a name or number its paragraph does not (core/claims/left_out.py), which wait to
         be decided one by one."""
         shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
@@ -1064,15 +1085,18 @@ class App:
         }
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
-        held: list[str] = []  # name no record of their own (core/claims/guard.py): one by one
+        held: list[str] = []  # to be decided one by one
+        vague = unwritten = 0
         for cid in shown:
             if cid not in still:
                 continue
-            text, kind = conn.execute(
-                "SELECT text, claim_type FROM claims WHERE id = ?", (cid,)
+            text, kind, para = conn.execute(
+                "SELECT text, claim_type, paragraph_id FROM claims WHERE id = ?", (cid,)
             ).fetchone()
-            if claim_guard.names_no_record(text, kind):
+            if waits_alone(conn, para, text, kind):
                 held.append(cid)
+                vague += claim_guard.names_no_record(text, kind)
+                unwritten += bool(unwritten_names(conn, para, text))
                 continue
             actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
         done = len(still) - len(held)
@@ -1081,10 +1105,19 @@ class App:
         if held:
             out += (
                 f" {len(held)} left for you to decide one by one:"
-                f" {', '.join(_named(conn, c) for c in held)}. Each has no quote, clock time,"
-                " telephone number, account or file name of its own to say which record it"
-                " means. Accept it as written, edit it, or remove it."
+                f" {', '.join(_named(conn, c) for c in held)}."
             )
+            if vague:
+                out += (
+                    f" {_of(vague, len(held))} no quote,"
+                    " clock time, telephone number, account or file name of its own to say which"
+                    " record it means."
+                )
+            if unwritten:
+                out += (
+                    f" {_of(unwritten, len(held))} a name or number its paragraph does not write."
+                )
+            out += " Accept it as written, edit it, or remove it."
         if (newer := left - len(held)) > 0:
             out += f" {newer} more proposed since that page was drawn; decide on them below."
         return out
@@ -1792,6 +1825,7 @@ class App:
         if self.case is None:
             self.flash = ("Open or make a case first.", True)
             return self._redirect("/cases")
+        self._keep_typed({})
         case = self.case
         try:  # uploads skip handle(), so they check the log here, before a byte is written
             conn = connect(case.db)
@@ -1852,6 +1886,7 @@ class App:
             self.flash = (f"Not imported: {err}", True)
             return self._redirect(self._setup_files())
         _drain(stream, length - counted.read_bytes)
+        self._keep_typed({"file": up.file_name or ""})
         conn = connect(case.db)
         conn.execute("PRAGMA busy_timeout = 10000")
         try:
@@ -1903,10 +1938,13 @@ class App:
         text = request_letter(conn)
         if text is None:
             return self._not_found(page, "no request is needed for this case")
+        text, names = Labels(RecordNames(conn)).text(text)
         try:
-            check_report_text(text)
+            check_report_text(html.escape(text))
         except InvariantViolation as err:
             return self._plain(500, f"letter withheld: {err}")
+        if names:
+            text += f"\n\n{names}"
         return Response(
             200,
             text.encode("utf-8"),
@@ -2050,7 +2088,28 @@ class App:
             ("Cache-Control", "no-store"),
         ]
 
+    def _keep_typed(self, form: dict[str, str]) -> None:
+        """What this form typed that holds one of the four words, until the next form: whole, and
+        each name of a list."""
+        held = [form[k] for k in TYPED if FORBIDDEN_WORDS.search(form.get(k, ""))]
+        self._typed = [n for text in held for n in dict.fromkeys((text, *text.split(",")))]
+
+    def _named(self) -> list[tuple[str, str]]:
+        """The names a person chose that a page may print and the case may not hold, each with what
+        it is: the examiner's, and each case's with its place on this computer."""
+        names = [(self.expert or "", "examiner"), (str(self.home or ""), "folder")]
+        listed = cases.list_cases(self.home) if self.home is not None else []
+        for c in (*listed, *(x for x in (self.case, self.single) if x is not None)):
+            names += [(c.name, "case name"), (c.folder.name, "folder")]
+            names += [(str(c.folder), "folder"), (str(c.db), "file name")]
+        return names
+
     def _html(self, body: str, status: int = 200) -> Response:
+        if FORBIDDEN_WORDS.search(body):  # a page with none of the four words is as it was
+            names, answer = self._named(), None
+            if self._typed and ANSWER.search(body):
+                answer = (ANSWER, RecordNames(self._open_conn, names, self._typed))
+            body = Labels(RecordNames(self._open_conn, names), answer).page(body)
         try:
             # A textarea holds cited claim text for the expert to edit; it cannot carry the
             # cited-text span, so its contents are left out of the check like any cited span.
@@ -2120,6 +2179,11 @@ UPDATES = "This page updates itself."
 def _named(conn: sqlite3.Connection, claim_id: str) -> str:
     """A claim as messages name it ("¶6.2", as on screen), not by its internal id."""
     return (claim_names(conn, [claim_id]) or [claim_id])[0]
+
+
+def _of(n: int, total: int) -> str:
+    """How many of the claims just listed a reason holds for: "Each has", "1 has", "2 have"."""
+    return "Each has" if n == total else f"{n} {'has' if n == 1 else 'have'}"
 
 
 def _when(iso_utc: str) -> str:

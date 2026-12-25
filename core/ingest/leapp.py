@@ -124,7 +124,7 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
-from core.zones import same_clock
+from core.zones import no_spans_reason, same_clock, zone_spans
 
 IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
@@ -140,7 +140,11 @@ IMPORTER_NAME = "leapp"
 # 0.4.3: a time's raw value is LEAPP's cell with nothing added; an MMS or Google Messages text
 # keeps the spaces at its ends; an output where one message id names two messages is refused in
 # plain words (`_refuse_two_stores`): two SMS stopped it on a database error, MMS or iOS were joined
-IMPORTER_VERSION = "0.4.3"
+# 0.4.4 (after #369's 0.4.3): reads every zone source of the pinned LEAPP commits (Biome
+# Device.TimeZone, Device Health Services, bug reports, logd zone changes), checks powerlog's
+# stated offset, keeps zone_runs, and records the zone spans of a phone with no one zone
+# (core.zones.zone_spans).
+IMPORTER_VERSION = "0.4.4"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -478,7 +482,12 @@ def _key_spellings(leapp: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for k in NATIVE_CALL_KEYS:
         out.setdefault(k.lower(), k)
-    for lp, k in (*SPECS, *CHAT_SPECS, *CALL_SPECS, *SAME_RECORDS):
+    # the zone and OS tables too, so a zone table keyed in another case is still read (Claude
+    # review on #336)
+    for lp, k in (
+        *SPECS, *CHAT_SPECS, *CALL_SPECS, *SAME_RECORDS, *ZONE_SOURCES, *ZONE_CHANGE_LOGS,
+        *OS_SOURCES,
+    ):  # fmt: skip
         if lp == leapp:
             out.setdefault(k.lower(), k)
     return out
@@ -2310,15 +2319,114 @@ ORDER = [RecordKind.CONTACTS, RecordKind.CHATS, RecordKind.SMS, RecordKind.CALLS
 # ---------------------------------------------------------------- the device
 
 
-# Where LEAPP writes the phone's time zone: (tool, artifact) -> (time header, zone header), or
-# (property header, value header, property) for a property table.
-ZONE_SOURCES: dict[tuple[str, str], tuple[str, str] | tuple[str, str, str]] = {
-    ("iLEAPP", "powerlogTimeZone"): ("Timestamp", "Time Zone Name"),
-    ("iLEAPP", "timezone_info"): ("Property", "Property Value", "Last Bootstrap Timezone"),
-    ("ALEAPP", "get_battery_usage_v4"): ("Timestamp", "Timezone"),
+@dataclass(frozen=True)
+class ZoneSource:
+    """Where a LEAPP artifact writes the phone's time zone, as its parser at the pinned commit
+    writes it (only the parser's query and headers are read, never its notes).
+
+    A row table holds one zone per row in `zone`, with the time the phone recorded it in `time`
+    (LEAPP's UTC epoch, or `time_text`: a 'YYYY-MM-DD HH:MM:SS' UTC text). A property table
+    holds the zone as the value of one property (`prop` names the property header and the
+    value header, `prop_name` the property); `time_prop` names the property holding its time,
+    in the same `group` (a column naming the report the two rows came from). `offset` is a
+    column stating the phone's seconds from UTC beside the name: a row whose name does not have
+    that offset at that time is a clash (counted, and the phone then gets no zone). A value in
+    `no_zone` states that the phone recorded none (not a zone, not a value that cannot be read);
+    with `raw_prop` it may also stand for a zone the parser could not name: the raw property
+    settles it, and when none does it is a value that cannot be read."""
+
+    zone: str = "Timezone"
+    time: str | None = "Timestamp"
+    time_text: bool = False
+    prop: tuple[str, str] | None = None
+    prop_name: str | None = None
+    time_prop: str | None = None
+    group: str | None = None
+    offset: str | None = None
+    no_zone: tuple[str, ...] = ()
+    # property tables: (column, value) every row read must hold, e.g. the bug report's Origin
+    origin: tuple[str, str] | None = None
+    # a column that must hold a value for the row's time to be used: else the row is undated
+    time_needs: str | None = None
+    # (column, value): rows that only say the zone changed at their time, naming no zone; each
+    # cuts the spans at its time and never counts as a zone or a value that cannot be read
+    cut_event: tuple[str, str] | None = None
+    # property tables: (property, origin) of the raw value read in place of a `no_zone` value
+    # of the same group, since the parser writes that sentence also for a value it cannot name
+    raw_prop: tuple[str, str] | None = None
+    # (column, value): a row that holds it records the zone right after a change: it is a zone
+    # point and also a cut at its time, like a logd change line
+    change_trigger: tuple[str, str] | None = None
+    # a zone recorded only at one moment late in the phone's life (a bug report, often taken at
+    # extraction, where the phone may have changed zone to the lab's): it never sets the phone's
+    # one zone on its own
+    alone_sets_no_zone: bool = False
+
+
+# Every artifact of the pinned LEAPP commits (ALEAPP ed1b63d, iLEAPP fb05694) that writes the
+# phone's own zone. Zones that are not the phone's clock are never read: a weather or world
+# clock city, a calendar's or an app account's zone, a fitness app's activity zone. Samsung's
+# ContextLog `time_zone` column is not read either: its form is not stated by its parser. ALEAPP
+# powerOffReset's Timezone Offset is an offset, not a zone, and is not read. iLEAPP's
+# Ph087UFEDdevcievaluesplist TimeZone is not read: its parser reads any file named
+# device_values.plist, whatever its origin, so nothing ties it to the phone. Samsung Digital
+# Wellbeing's zone changes are read by their own change (#337), not here.
+ZONE_SOURCES: dict[tuple[str, str], ZoneSource] = {
+    # PowerLog's PLLocaleAgent_EventForward_TimeZone, with the offset the phone stated
+    # A row's time is the log's clock corrected by its time-offset entries; with none, Time
+    # Offset (seconds) is empty and the time is the uncorrected clock, so the row is undated
+    # (powerlog.py _corrected_utc at fb05694; Claude review on #336).
+    ("iLEAPP", "powerlogTimeZone"): ZoneSource(
+        zone="Time Zone Name",
+        offset="Seconds From GMT (as stored)",
+        time_needs="Time Offset (seconds)",
+        # a row PowerLog wrote on the system's zone-change notification (powerlog.py at
+        # fb05694 writes Trigger as stored; Claude review on #336)
+        change_trigger=("Trigger", "kCFTimeZoneSystemTimeZoneDidChangeNotification"),
+    ),
+    # Biome Device.TimeZone stream: the zone with its SEGB record time
+    ("iLEAPP", "get_biomeDevTimeZone"): ZoneSource(time="SEGB Timestamp"),
+    # com.apple.AppStore.plist lastBootstrapTimeZone (no time)
+    ("iLEAPP", "timezone_info"): ZoneSource(
+        zone="Property Value",
+        time=None,
+        prop=("Property", "Property Value"),
+        prop_name="Last Bootstrap Timezone",
+    ),  # fmt: skip
+    # diagnostics logd: a "Time zone changed" line says the zone changed at its time and names
+    # no zone; it only cuts spans
+    ("iLEAPP", "diagnosticLogdEvents"): ZoneSource(
+        zone="Event", time="Timestamp (UTC)", cut_event=("Event", "Time zone changed")
+    ),
+    ("ALEAPP", "get_battery_usage_v4"): ZoneSource(),
     # Android 14 keeps battery usage in com.android.settings' battery-usage-db-v9; ALEAPP
     # battery_usage_v9.py at ed1b63d writes the zone from each row's protobuf under "Timezone"
-    ("ALEAPP", "get_battery_usage_v9"): ("Timestamp", "Timezone"),
+    ("ALEAPP", "get_battery_usage_v9"): ZoneSource(),
+    # Device Health Services (turbo.db): battery_event and the Bluetooth battery table, each row
+    # with the zone text it was stored with
+    ("ALEAPP", "Turbo_Battery"): ZoneSource(),
+    ("ALEAPP", "Turbo_Bluetooth"): ZoneSource(),
+    # An Android bug report's persist.sys.timezone, as the zone the report's clock was read in,
+    # at the report's time
+    ("ALEAPP", "bugreport_device_facts"): ZoneSource(
+        zone="Value",
+        time=None,
+        prop=("Fact", "Value"),
+        prop_name="Time zone used for UTC values",
+        time_prop="Report time (UTC)",
+        group="Source File",
+        time_text=True,
+        no_zone=("none: the report records no usable time zone",),
+        # bugreportDevice.py writes both rows with Origin 'derived', the zone from
+        # dumpstate_reader's persist.sys.timezone only (no fallback): any other origin is not
+        # this fact as that parser writes it, and is not read
+        origin=("Origin", "derived"),
+        # the "none" sentence is printed both when the property is missing and when it names a
+        # zone the parser does not know (bugreportDevice.py at ed1b63d): the same report's
+        # getprop persist.sys.timezone row then holds the value as recorded (Claude review)
+        raw_prop=("persist.sys.timezone", "getprop"),
+        alone_sets_no_zone=True,
+    ),
 }
 # A log of the phone's zone changes: (tool, artifact) -> (time header, previous zone header, new
 # zone header). ALEAPP swellbeing.py at ed1b63d writes `samsung_wellbeing_timezone` ("Samsung
@@ -2337,56 +2445,249 @@ OS_SOURCES: dict[tuple[str, str], tuple[str, str, tuple[str, ...]]] = {
 
 
 def _zone(name: str | None) -> str | None:
-    """A zone name the standard library knows ("America/New_York", "UTC"), else None."""
+    """A zone name the standard library knows ("America/New_York", "UTC"), else None. A value
+    that names a folder of the zone database ("America") or is too long for a file name is no
+    zone either (it raises OSError, not ZoneInfoNotFoundError: Claude review on #336)."""
     if not name or not name.strip() or name != name.strip():
         return None
     try:
         ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return None
     return name
 
 
-def _zone_from_change_log(lava: Lava) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """(the one zone the phone's zone change logs (ZONE_CHANGE_LOGS) name, as a zones_seen entry,
-    else None; what the logs read when they named a zone but set none, else None). A change log
-    names a zone it changed from and one it changed to, so it fails closed: no zone when no log
-    row is there, when any value in either column is missing or not a zone name `_zone` reads,
-    or when more than one zone appears across both columns. The second value says which (the
-    tables, every zone name read and how many values were not read), so the coverage line says
-    what was found instead of that nothing was; it never sets a zone."""
-    found: dict[str, Any] | None = None
-    names: set[str] = set()
-    not_read = 0
-    for art in lava.artifacts:
-        src = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
-        if src is None:
-            continue
+def _text_utc(v: object) -> datetime | None:
+    """A 'YYYY-MM-DD HH:MM:SS' text read as UTC, else None."""
+    s = _text(v)
+    try:
+        return datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC) if s else None
+    except ValueError:
+        return None
+
+
+# What _zone_rows yields for a row that only says the zone changed at its time (cut_event).
+CUT = "\x00zone changed"
+_JUST_BEFORE = timedelta(microseconds=1)
+
+
+def _zone_rows(
+    lava: Lava, art: Artifact, src: ZoneSource
+) -> Iterator[tuple[str, datetime | None, str | None]]:
+    """(zone text as stored, its UTC time or None, offset text or None) for each row of the
+    artifact that records the phone's zone."""
+    # A table with rows that lacks a column its source names is never read in part (a missing
+    # column reads as empty on every row): it is refused here and listed as not read (Claude
+    # review on #336).
+    if lava.has_table(art):
+        # the offset and the time-offset columns are optional: an older shape without them has
+        # no clash check and undated rows (Claude review on #336)
+        named = (src.zone, src.time, src.group, *(src.prop or ()))
+        wanted = {c for c in (*named, *(src.origin[:1] if src.origin else ())) if c}
+        missing = sorted(wanted - lava.headers(art))
+        if missing and next(lava.rows(art), None) is not None:
+            raise ValueError(
+                f"its table has no column {', '.join(missing)}, a shape Mabillon has not checked"
+            )
+    if src.prop is not None:
+        # A zone takes its time only from the one time row of its own group (the report it
+        # came from): a group with no name, or with two times, leaves its zones undated.
+        times: dict[str, set[datetime | None]] = defaultdict(set)
+        raw_values: dict[str | None, list[str]] = defaultdict(list)
+        if (src.time_prop is not None and src.group is not None) or src.raw_prop is not None:
+            for _rowid, r in lava.rows(art):
+                g = _text(r.get(src.group)) if src.group else None
+                prop = _text(r.get(src.prop[0]))
+                if src.raw_prop is not None and prop == src.raw_prop[0]:
+                    if _text(r.get(src.origin[0] if src.origin else "")) == src.raw_prop[1]:
+                        value = _text(r.get(src.prop[1]))
+                        if value is not None:
+                            raw_values[g].append(value)
+                    continue
+                if src.origin and _text(r.get(src.origin[0])) != src.origin[1]:
+                    continue
+                if g is not None and prop == src.time_prop:
+                    times[g].add(_text_utc(r.get(src.prop[1])))
         for _rowid, r in lava.rows(art):
-            for col in src[1:]:
-                name = _zone(_text(r.get(col)))
-                if name is None:
-                    not_read += 1
-                else:
-                    names.add(name)
-            when = _time(r.get(src[0])).utc
-            if found is None:
-                found = {"zone": None, "rows": 0, "first": None, "last": None, "tables": []}
-            found["rows"] += 1
-            if art.table not in found["tables"]:
-                found["tables"].append(art.table)
-            if when is not None:
-                w = _iso(when)
-                found["first"] = min(filter(None, (found["first"], w)))
-                found["last"] = max(filter(None, (found["last"], w)))
-    if found is None:
+            if _text(r.get(src.prop[0])) != src.prop_name:
+                continue
+            if src.origin and _text(r.get(src.origin[0])) != src.origin[1]:
+                continue
+            raw = _text(r.get(src.prop[1]))
+            if raw is None:
+                continue
+            g = _text(r.get(src.group)) if src.group else None
+            at = times.get(g, set()) if g is not None else set()
+            when = next(iter(at)) if len(at) == 1 else None
+            if raw in src.no_zone and raw_values.get(g):
+                # the report recorded a zone the parser could not name: read the value as
+                # recorded (a name this reader knows, or a value it cannot read)
+                for value in raw_values[g]:
+                    yield value, when, None
+                continue
+            yield raw, when, None
+        return
+    for _rowid, r in lava.rows(art):
+        if src.cut_event is not None and _text(r.get(src.cut_event[0])) != src.cut_event[1]:
+            continue
+        raw = CUT if src.cut_event is not None else _text(r.get(src.zone))
+        trig = src.change_trigger
+        changed = trig is not None and _text(r.get(trig[0])) == trig[1]
+        if raw is None and not changed:
+            continue
+        if src.time is None or (src.time_needs and _text(r.get(src.time_needs)) is None):
+            # (a table without the time_needs column reads None here too: undated)
+            when = None
+        elif src.time_text:
+            when = _text_utc(r.get(src.time))
+        else:
+            when = _time(r.get(src.time)).utc
+        if changed:
+            # the zone changed just before this row (a change row with no zone name still cuts:
+            # Claude review on #336), which records the new zone: the cut goes a
+            # microsecond earlier, so the row stays a point of its zone (Claude review on #336)
+            try:
+                cut_at = when - _JUST_BEFORE if when is not None else None
+            except OverflowError:  # a row at the calendar's very first instant
+                cut_at = None
+            yield CUT, cut_at, None
+        if raw is not None:
+            yield raw, when, (_text(r.get(src.offset)) if src.offset else None)
+
+
+def _offset_clashes(name: str, when: datetime | None, stated: str | None) -> bool:
+    """True when the row states a whole number of seconds from UTC (written as an integer or a
+    whole real, "-18000" or "-18000.0", at most 18 hours) that the named zone has neither at the
+    row's time nor within an hour of it. A
+    row with no time, an offset that is not a whole number, or a time at the calendar's edge
+    (where no offset can be computed) is not checked."""
+    if when is None or stated is None:
+        return False
+    try:
+        seconds = float(stated)
+    except ValueError:
+        return False
+    # no zone is more than 18 hours from UTC: a larger stated offset is not an offset to check
+    # (and too large for a timedelta: Claude review on #336)
+    if not math.isfinite(seconds) or seconds != int(seconds) or abs(seconds) > 18 * 3600:
+        return False
+    # The zone's offset at the row's time or within an hour of it: a row logged as the clock
+    # changed for daylight time may state the offset of either side (Claude review on #336).
+    try:
+        z = ZoneInfo(name)
+        had = {(when + timedelta(hours=h)).astimezone(z).utcoffset() for h in (-1, 0, 1)}
+    except (OverflowError, ValueError):
+        return False
+    return timedelta(seconds=int(seconds)) not in had
+
+
+def _zone_runs(found: list[tuple[str, str | None, datetime | None]]) -> list[dict[str, Any]]:
+    """Each table's rows in time order, cut where the zone changes: (table, zone, first, last,
+    rows) runs, undated rows as one run per table and zone with no times. A zone of None is a
+    row this reader could not use (a value it cannot read, or a name beside an offset it lacks):
+    it cuts the runs around it. The order a phone's zones came in, listed for the reader; the
+    spans are built from every row (core.zones.zone_spans), not from these runs."""
+    runs: list[dict[str, Any]] = []
+    by_table: dict[str, list[tuple[datetime | None, str | None]]] = defaultdict(list)
+    for table, name, when in found:
+        by_table[table].append((when, name))
+    for table, rows in sorted(by_table.items()):
+        undated = Counter(name for when, name in rows if when is None)
+        for name, n in sorted(undated.items(), key=lambda x: x[0] or ""):
+            runs.append({"table": table, "zone": name, "first": None, "last": None, "rows": n})
+        cur: dict[str, Any] | None = None
+        dated = sorted(((w, n) for w, n in rows if w is not None), key=lambda x: (x[0], x[1] or ""))
+        for when, name in dated:
+            w = _iso(when)
+            if cur is None or cur["zone"] != name:
+                cur = {"table": table, "zone": name, "first": w, "last": w, "rows": 0}
+                runs.append(cur)
+            cur["last"] = w
+            cur["rows"] += 1
+    return sorted(runs, key=lambda r: (r["first"] or "", r["table"], r["zone"] or ""))
+
+
+def _zone_from_change_log(
+    log_rows: list[tuple[str, datetime | None, str | None, str | None]],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(the one zone the phone's zone change logs (ZONE_CHANGE_LOGS) name, as a zones_seen entry,
+    else None; what the logs read when they named a zone but set none, else None), from the
+    log rows `_change_log_rows` read. A change log names a zone it changed from and one it
+    changed to, so it fails closed: no zone when no log row is there, when any value in either
+    column is missing or not a zone name `_zone` reads, or when more than one zone appears across
+    both columns. The second value says which (the tables, every zone name read and how many
+    values were not read), so the coverage line says what was found instead of that nothing
+    was; it never sets a zone."""
+    if not log_rows:
         return None, None
+    names = {n for _t, _w, *pair in log_rows for n in pair if n is not None}
+    not_read = sum(1 for _t, _w, *pair in log_rows for n in pair if n is None)
+    tables = list(dict.fromkeys(t for t, *_rest in log_rows))
+    dated = [_iso(w) for _t, w, *_pair in log_rows if w is not None]
     if not_read or len(names) != 1:
-        log = {"tables": found["tables"], "rows": found["rows"], "zones": sorted(names),
+        log = {"tables": tables, "rows": len(log_rows), "zones": sorted(names),
                "values_not_read": not_read}  # fmt: skip
         return None, log
-    found["zone"] = next(iter(names))
+    found = {"zone": next(iter(names)), "rows": len(log_rows),
+             "first": min(dated) if dated else None, "last": max(dated) if dated else None,
+             "tables": tables}  # fmt: skip
     return found, None
+
+
+def _change_log_rows(
+    lava: Lava, art: Artifact, src: tuple[str, str, str]
+) -> Iterator[tuple[str, datetime | None, str | None, str | None]]:
+    """(table, UTC time or None, zone changed from, zone changed to) for every row of one zone
+    change log (ZONE_CHANGE_LOGS); a value `_zone` cannot read, or a missing one, is None."""
+    for _rowid, r in lava.rows(art):
+        yield (
+            art.table,
+            _time(r.get(src[0])).utc,
+            _zone(_text(r.get(src[1]))),
+            _zone(_text(r.get(src[2]))),
+        )
+
+
+# How far either side of a zone change log's dated rows two names must keep one clock to be
+# read as one zone (a tzdata rename): over a year, so zones that differ only in summer (Denver
+# and Phoenix, London and Reykjavik) are told apart in any season (Claude review on #336).
+_LOG_CLOCK_MARGIN = timedelta(days=400)
+
+
+def _log_one_clock(
+    log_rows: list[tuple[str, datetime | None, str | None, str | None]],
+) -> Callable[[set[str | None]], bool]:
+    """A test, for sets of zone names, of whether they are one zone, or one clock from a year
+    before the log's first dated row to a year after its last (never for a name that could
+    not be read, and never over more than _LONGEST_SPAN). Results are kept per set."""
+    dated = [w for _t, w, *_pair in log_rows if w is not None]
+    window: tuple[datetime, datetime] | None = None
+    if dated:
+        try:
+            window = (min(dated) - _LOG_CLOCK_MARGIN, max(dated) + _LOG_CLOCK_MARGIN)
+        except OverflowError:  # a row at the very edge of the calendar
+            window = None
+    if window is not None and window[1] - window[0] > _LONGEST_SPAN:
+        window = None
+    seen: dict[frozenset[str | None], bool] = {}
+
+    def one(names: set[str | None]) -> bool:
+        key = frozenset(names)
+        if key not in seen:
+            if None in key:
+                seen[key] = False
+            elif len(key) == 1:
+                seen[key] = True
+            elif window is None:
+                seen[key] = False
+            else:
+                try:
+                    seen[key] = same_clock(sorted(n for n in key if n), *window)
+                except (OverflowError, ValueError):  # a window at the calendar's very edge
+                    seen[key] = False
+        return seen[key]
+
+    return one
 
 
 def device_facts(lava: Lava) -> dict[str, Any]:
@@ -2394,27 +2695,80 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     when every zone the phone recorded is the same one; a phone that recorded two or more gets
     none, since no one zone places all its records, and the expert enters it. So does a phone
     that recorded a zone value this reader cannot read beside the one it can (Greptile on
-    #264): that value may be another zone."""
+    #264), or a name beside an offset it does not have at that time: either may be another
+    zone. zone_runs keeps every table's zones in time order."""
     zones: dict[str, dict[str, Any]] = {}
     invalid: Counter[str] = Counter()
+    clashes: Counter[str] = Counter()
+    tables_failed: dict[str, str] = {}
+    cuts: list[datetime] = []
+    cuts_undated = 0
+    cut_tables: set[str] = set()
+    report_tables: set[str] = set()
+    found: list[tuple[str, str | None, datetime | None]] = []
     os_parts: dict[str, str] = {}
     os_from: str | None = None
+    log_rows: list[tuple[str, datetime | None, str | None, str | None]] = []
     for art in lava.artifacts:
+        lsrc = ZONE_CHANGE_LOGS.get((lava.leapp_name, art.key))
+        if lsrc is not None and not lava.has_table(art):
+            if _may_hold_records(lava, art):
+                # listed with rows but not in the database: it may hold a change of zone
+                tables_failed[art.table] = "its table is not in the database"
+                found.append((art.table, None, None))
+        elif lsrc is not None:
+            try:
+                log_rows += list(_change_log_rows(lava, art, lsrc))
+            except (*db_errors.DatabaseError, ValueError) as e:
+                tables_failed[art.table] = str(e)
+                found.append((art.table, None, None))
         src = ZONE_SOURCES.get((lava.leapp_name, art.key))
+        if src is not None and not lava.has_table(art) and _may_hold_records(lava, art):
+            # listed with rows but not in the database: it may hold another zone
+            tables_failed[art.table] = "its table is not in the database"
+            found.append((art.table, None, None))
+            src = None
         if src is not None:
-            for _rowid, r in lava.rows(art):
-                if len(src) == 3:
-                    if _text(r.get(src[0])) != src[2]:
-                        continue
-                    raw, when = _text(r.get(src[1])), None
-                else:
-                    raw, when = _text(r.get(src[1])), _time(r.get(src[0])).utc
-                if raw is None:
+            # A zone table that cannot be read is listed and may hold another zone, so the
+            # phone then gets no zone; the import of its records goes on (Claude review on
+            # #336).
+            try:
+                zone_rows = list(_zone_rows(lava, art, src))
+            except (*db_errors.DatabaseError, ValueError) as e:
+                # a change-log table may hold a change, a zone table another zone: both leave
+                # the phone with no one zone
+                tables_failed[art.table] = str(e)
+                found.append((art.table, None, None))
+                zone_rows = []
+            if src.alone_sets_no_zone:
+                report_tables.add(art.table)
+            for raw, when, stated in zone_rows:
+                # a sentence saying the source recorded no zone is skipped; one that may also
+                # stand for a zone the parser could not name, and that its raw property did not
+                # settle, is a value that cannot be read (Claude review on #336)
+                if raw in src.no_zone and src.raw_prop is None:
+                    continue
+                if raw == CUT:
+                    # an undated change line is a change at some unknown moment: it blocks the
+                    # one zone and every span (Claude review on #336)
+                    cut_tables.add(art.table)
+                    if when is not None:
+                        cuts.append(when)
+                    else:
+                        cuts_undated += 1
+                    found.append((art.table, None, when))
                     continue
                 name = _zone(raw)
                 if name is None:
                     invalid[raw] += 1
+                    found.append((art.table, None, when))
                     continue
+                clash = _offset_clashes(name, when, stated)
+                if clash:
+                    clashes[f"{name} at {_iso(when)}, stated {stated} s from UTC"] += 1
+                # a clashing row is no point in time a zone can be read from, but the phone did
+                # record that name: it stays among the zones seen
+                found.append((art.table, None if clash else name, when))
                 z = zones.setdefault(
                     name, {"zone": name, "rows": 0, "first": None, "last": None, "tables": []}
                 )
@@ -2432,29 +2786,120 @@ def device_facts(lava: Lava) -> dict[str, Any]:
                 if prop in osrc[2] and value and prop not in os_parts:
                     os_parts[prop] = value
                     os_from = art.table
+    for t in lava.tableless:
+        key = (lava.leapp_name, t["key"])
+        if (key in ZONE_SOURCES or key in ZONE_CHANGE_LOGS) and t["records"] != 0:
+            tables_failed[t["name"]] = "the manifest names no table for it"
+            found.append((t["name"], None, None))
     change_log: dict[str, Any] | None = None
-    if not zones and not invalid:
-        # no zone source recorded any value: a change log that names one zone only gives it
-        logged, change_log = _zone_from_change_log(lava)
-        if logged is not None:
+    # A log row whose names, with every zone the tables name, are one clock around its time (one
+    # zone, or a tzdata rename such as Asia/Calcutta and Asia/Kolkata) says no more than that
+    # zone; any other log row is a change of zone at its time, cut like a logd line, so a
+    # travelling phone's spans never run over a trip its log records (Claude review on #336).
+    table_zones = set(zones)
+    one_clock = _log_one_clock(log_rows)
+    change_rows = [row for row in log_rows if not one_clock({row[2], row[3], *table_zones})]
+    log_changed = bool(change_rows)
+    logged, change_log = _zone_from_change_log(log_rows)
+    if change_log is not None and change_log["zones"]:
+        # whether the log's names are one clock (a rename), for the validation driver
+        change_log["one_clock"] = not change_log["values_not_read"] and one_clock(
+            set(change_log["zones"])
+        )
+    if logged is not None and not zones:
+        # no zone source named a zone: a change log that names one zone only gives it, unless
+        # a zone value or table could not be read or a zone change was logged (each may be
+        # another zone: the log's one zone is then not the phone's one zone)
+        why = (
+            "a zone table could not be read" if tables_failed
+            else "a zone table recorded a value this reader cannot read" if invalid
+            else "a zone change was logged" if cuts or cuts_undated
+            else None
+        )  # fmt: skip
+        if why is None:
             zones[logged["zone"]] = logged
-    found = sorted(zones)
+        else:
+            # kept, with why it set no zone, for the coverage page and the validation driver
+            change_log = {"tables": logged["tables"], "rows": logged["rows"],
+                          "zones": [logged["zone"]], "values_not_read": 0,
+                          "not_used_because": why}  # fmt: skip
+    elif zones:
+        change_log = None  # beside the tables' own zones the log is read as changes only
+        if logged is not None and table_zones == {logged["zone"]}:
+            # the log agrees with the tables' one zone: it is one of that zone's sources (so a
+            # bug report beside it is no longer the zone's only source: Claude review on #336)
+            z = zones[logged["zone"]]
+            z["tables"] += [t for t in logged["tables"] if t not in z["tables"]]
+    if log_changed and (zones or invalid):
+        for table, when, *_names in change_rows:
+            if when is not None:
+                cuts.append(when)
+            else:
+                cuts_undated += 1
+            cut_tables.add(table)
+            found.append((table, None, when))
+    found_names = sorted(zones)
+    # every zone named only by a source that never sets the zone alone (a bug report)
+    only_report = bool(found_names) and all(
+        set(zones[n]["tables"]) <= report_tables for n in found_names
+    )
     os_props = next((o[2] for k, o in OS_SOURCES.items() if k[0] == lava.leapp_name), ())
     os_version = " ".join(os_parts[k] for k in os_props if k in os_parts) or None
     if lava.leapp_name == "ALEAPP" and os_version:
         os_version = f"Android {os_version}"
-    facts = {
-        "timezone": found[0] if len(found) == 1 and not invalid else None,
-        "zones_seen": [zones[n] for n in found],
+    device: dict[str, Any] = {
+        "timezone": (
+            found_names[0]
+            if len(found_names) == 1
+            and not invalid
+            and not clashes
+            and not tables_failed
+            and not cuts
+            and not cuts_undated
+            and not only_report
+            else None
+        ),
+        "zones_seen": [zones[n] for n in found_names],
+        # a zone found only in a bug report, at its time: never the phone's one zone alone
+        "zone_only_from_report": only_report,
         "zones_not_read": dict(invalid),
+        "zone_offset_clashes": dict(clashes),
+        "zone_tables_not_read": tables_failed,
+        # lines saying the zone changed (diagnostics logd, or a zone change log's rows)
+        "zone_changes_logged": (
+            {
+                "tables": sorted(cut_tables),
+                "count": len(cuts) + cuts_undated,
+                "undated": cuts_undated,
+                "first": _iso(min(cuts)) if cuts else None,
+                "last": _iso(max(cuts)) if cuts else None,
+            }
+            if cuts or cuts_undated
+            else None
+        ),
+        "zone_runs": _zone_runs(found),
         "os_version": os_version,
         "os_version_table": os_from,
     }
+    if len(found_names) > 1 or cuts or cuts_undated or log_changed:
+        # A phone that recorded two or more zones, or that logged a zone change,
+        # changed zone (or recorded one clock under two names, which _one_clock settles
+        # later): the spans it is known to have kept one zone in, from every dated row. []
+        # when none can be known; the key's presence says the phone is known not to have kept
+        # one zone, so an expert's one zone never fills it.
+        points = [(when, name) for _t, name, when in found]
+        spans = zone_spans(points) if found_names else None
+        device["zone_spans"] = spans or []
+        if not found_names:
+            # logged changes and no zone name: nothing to place in time (Grok review on #336)
+            device["zone_spans_none_because"] = {"why": "no_names"}
+        elif spans is None:
+            device["zone_spans_none_because"] = no_spans_reason(points)
     if change_log is not None:
         # a change log that named zones but set none, for the coverage line only: it is never
         # in zones_seen, so _one_clock never reads it
-        facts["zone_change_log"] = change_log
-    return facts
+        device["zone_change_log"] = change_log
+    return device
 
 
 def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any]) -> bool:
@@ -2470,7 +2915,15 @@ def _one_clock(conn: sqlite3.Connection, source_id: str, device: dict[str, Any])
     zones_seen, and device["same_clock"] says the zone was set this way, for the coverage page.
     True when the zone was set."""
     names = [z["zone"] for z in device["zones_seen"]]
-    if device["timezone"] is not None or len(names) < 2 or device["zones_not_read"]:
+    if (
+        device["timezone"] is not None
+        or len(names) < 2
+        or device["zones_not_read"]
+        or device.get("zone_offset_clashes")
+        or device.get("zone_tables_not_read")
+        or device.get("zone_changes_logged")
+        or device.get("zone_only_from_report")
+    ):
         return False
     ends: list[str] = [w for z in device["zones_seen"] for w in (z["first"], z["last"]) if w]
     for table in _DATED_TABLES:
@@ -2898,6 +3351,9 @@ class LeappImporter:
                 conn.execute(
                     "UPDATE devices SET timezone = ? WHERE id = ?", (device["timezone"], dev)
                 )
+                # one clock under several names: one zone at every instant, no spans
+                device.pop("zone_spans", None)
+                device.pop("zone_spans_none_because", None)
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,

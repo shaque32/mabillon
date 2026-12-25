@@ -13,7 +13,9 @@ nothing until the examiner confirms counsel reviewed it. The bundle holds the ca
     withheld.jsonl     what the scope left out that a digest in the audit log names: each
                        evidence item and model call by its hash, an import's left-out rows by
                        their row hashes (per source and table: import.rows), each audit-log
-                       entry by its time, actor, action and hashes (empty in a full bundle)
+                       entry by its time, actor, action and hashes (empty in a full bundle);
+                       and each name of a left-out record that holds a word Mabillon never prints
+                       and that the report lists (core/report/record_names.py)
 
 Scope. By default a bundle holds only what the verdicts rest on: the latest audit's
 assumptions, check results and evidence items, the records they cite (with the thread and
@@ -60,7 +62,7 @@ import tempfile
 import zipfile
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -74,6 +76,7 @@ from core.enrich.records import kind_of
 from core.ingest import rows_digest
 from core.llm import cloud
 from core.report import html as report_html
+from core.report.record_names import RecordNames
 from core.review import activity, audit_log, withheld
 from core.review.actions import ReviewError, _expert
 from core.timeline.settings import Settings
@@ -114,6 +117,7 @@ class ExportResult:
     last_hash: str
     encrypted: bool = False
     scope: str | dict[str, Any] = FULL
+    left_out: dict[str, str] = field(default_factory=dict)  # claims its report could not show
 
 
 def schema_tables() -> list[tuple[str, list[str]]]:
@@ -187,7 +191,9 @@ class Plan:
         return (
             None
             if self.full
-            else report_html.BundleScope(self.included, dict(self.left_out), dict(self.log))
+            else report_html.BundleScope(
+                self.included, dict(self.left_out), dict(self.log), withheld_names(self.withheld)
+            )
         )
 
     def describe_scope(self) -> str | dict[str, Any]:
@@ -605,6 +611,15 @@ def withheld_log(withheld: list[dict[str, Any]]) -> dict[int, dict[str, str]]:
     }
 
 
+def withheld_names(withheld: list[dict[str, Any]]) -> tuple[dict[str, str], ...]:
+    """The names of left-out records withheld.jsonl lists, for the report to list."""
+    return tuple(
+        {k: str(w[k]) for k in ("of", "before", "name", "after")}
+        for w in withheld
+        if w.get("kind") == "name"
+    )
+
+
 def withheld_known(withheld: list[dict[str, Any]]) -> dict[str, str]:
     """Evidence item and model call id -> the hash withheld.jsonl lists for it."""
     return {
@@ -729,9 +744,13 @@ def _build(
     inputs_dir: Path | None,
     clock: Clock | None,
     include: tuple[str, ...],
+    left_out: dict[str, str],
+    step: Callable[[str], None],
 ) -> tuple[bytes, dict[str, Any], dict[str, Any], dict[str, int], Plan, datetime]:
     """(the bundle's bytes, run, audit-log head, contents, scope, export time), read from the
-    case inside export_bundle's transaction. Refuses what cannot be exported."""
+    case inside export_bundle's transaction. Refuses what cannot be exported. `left_out` takes
+    the claims the report could not show (core/report/html.render_report)."""
+    step("Reading the case")
     run, last = pipeline.view_run(conn), pipeline.last_run(conn)
     if last is None:
         raise ReviewError("no completed audit to export; run the audit first")
@@ -772,14 +791,15 @@ def _build(
     files: dict[str, bytes] = {}
     for table, cols in schema_tables():
         files[f"{TABLES}{table}.jsonl"] = _dump(conn, table, cols, scope.keep[table])
-    files[WITHHELD] = _jsonl(scope.withheld)
     # Everything below is read from the bundle's own rows, as core/bundle/verify.py reads them.
     mem = load(files)
     try:
         facts = derived(mem, run, scope.withheld)
-        report = report_html.render_report(mem, logged, scope.scope())
+        step("Writing the report")
+        report = _report(conn, mem, logged, scope, left_out)
     finally:
         mem.close()
+    files[WITHHELD] = _jsonl(scope.withheld)
     invariants.check_report_text(report)
     files[REPORT] = report.encode("utf-8")
     if inputs_dir is not None:
@@ -811,6 +831,7 @@ def _build(
         json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     ).encode()
 
+    step("Packing the files")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for name in sorted(files):
@@ -819,11 +840,40 @@ def _build(
             info.external_attr = 0o644 << 16
             zf.writestr(info, files[name])
     data = buf.getvalue()
+    step("Checking the bundle as verify-bundle does")
     _self_check(data)
     if encrypted_case:
         assert passphrase is not None  # noqa: S101 - checked by export_bundle
         data = sealed.seal(data, passphrase)
     return data, run, facts["audit_log"], facts["contents"], scope, now
+
+
+def _report(
+    conn: sqlite3.Connection,
+    mem: sqlite3.Connection,
+    logged: Settings,
+    scope: Plan,
+    left_out: dict[str, str] | None,
+) -> str:
+    """The report, rendered from the bundle's own rows (`mem`). A check's line may name a record a
+    scope leaves out, with a word Mabillon never prints. Then the report has to list that name, so
+    withheld.jsonl carries it (`scope.withheld`): without it the claim could not be shown."""
+    unshown: dict[str, str] = {}
+    try:
+        report = report_html.render_report(mem, logged, scope.scope(), left_out=unshown)
+    except invariants.InvariantViolation:
+        if scope.full:
+            raise
+        report = ""
+    if not scope.full and (unshown or not report):
+        whole = RecordNames(conn)
+        report_html.render_report(mem, logged, scope.scope(), names_of=whole)
+        scope.withheld += [{"kind": "name", **w} for w in whole.missing(RecordNames(mem))]
+        unshown.clear()
+        report = report_html.render_report(mem, logged, scope.scope(), left_out=unshown)
+    if left_out is not None:
+        left_out |= unshown
+    return report
 
 
 def _jsonl(rows: list[dict[str, Any]]) -> bytes:
@@ -916,6 +966,7 @@ def export_bundle(
     inputs_dir: Path | None = None,
     clock: Clock | None = None,
     include: str | list[str] | tuple[str, ...] | None = None,
+    step: Callable[[str], None] | None = None,
 ) -> ExportResult:
     """Write the bundle for the latest completed audit to `out` (a new file). The caller has
     already checked the audit log (core/review/audit_log.require_intact), as every path that
@@ -928,7 +979,8 @@ def export_bundle(
     `passphrase` (core/bundle/sealed.py); without one it is refused, never written in plain
     form. The export is logged (bundle.export, with the bundle's SHA-256) only after the file
     is fully written; if that entry cannot be written the file is removed, so a failed export
-    leaves neither a bundle nor a success entry."""
+    leaves neither a bundle nor a success entry. `step` is told what the export is doing as each
+    part starts: a large phone takes minutes."""
     _expert(actor)
     chosen = parts(include)
     if not counsel_confirmed:
@@ -954,9 +1006,19 @@ def export_bundle(
             f"the case is busy saving something else ({e}); try the export again in a moment"
         ) from e
     published = False
+    left_out: dict[str, str] = {}
     try:
         data, run, head, counts, scope, now = _build(
-            conn, actor, encrypted_case, passphrase, timeline, inputs_dir, clock, chosen
+            conn,
+            actor,
+            encrypted_case,
+            passphrase,
+            timeline,
+            inputs_dir,
+            clock,
+            chosen,
+            left_out,
+            step or (lambda _doing: None),
         )
         bundle_sha = sha256(data)
         _publish(out, data)
@@ -993,6 +1055,7 @@ def export_bundle(
         last_hash=head["last_hash"],
         encrypted=encrypted_case,
         scope=scope.describe_scope(),
+        left_out=left_out,
     )
 
 

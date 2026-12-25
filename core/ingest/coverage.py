@@ -314,6 +314,43 @@ def reader_words(importer: str) -> tuple[str, str, str]:
     return READERS.get(importer, READERS["ufdr"])
 
 
+def _spans_words(device: dict[str, Any], known: str) -> str:
+    """What a phone's zone spans say, or why it has none (core.zones.no_spans_reason)."""
+    if device.get("zone_spans"):
+        return (
+            "From its dated zone records, the phone is read as having kept one zone in these "
+            "spans (assumed between records up to 31 days apart; a trip there and back between "
+            f"two records would not show): {known}. Between and outside them the zone is not "
+            "known: a change of zone, a logged change, a record that could not be used or more "
+            "than 31 days with no zone record may fall there."
+        )
+    why = device.get("zone_spans_none_because") or {}
+    if why.get("why") == "undated_name":
+        names = " and ".join(why.get("names") or [])
+        return (
+            f"The phone also recorded {names} with no time, so it may have been the zone at any "
+            "moment, inside the stretch of another zone: no span of time is known in which the "
+            "phone kept one zone."
+        )
+    if why.get("why") == "unusable_undated":
+        return (
+            "A zone value or zone table that could not be used, or a logged zone change, has no "
+            "time, so it may fall at any moment: no span of time is known in which the phone kept "
+            "one zone."
+        )
+    if why.get("why") == "no_names":
+        return (
+            "The phone logged a zone change, but none of its zone tables names a zone, so no "
+            "span of time is known for any zone."
+        )
+    if why.get("why") == "no_dated":
+        return "None of its zone records has a time, so no span of time is known for any zone."
+    return (
+        "Its dated zone records show no span of time in which the phone is known to have kept "
+        "one zone (they disagree at the instants they share, or could not be used)."
+    )
+
+
 def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
     """What a LEAPP import read of the phone's time zone (core/ingest/leapp.device_facts)."""
     seen = device.get("zones_seen") or []
@@ -321,6 +358,14 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
         " A claim with a time window is not tested until the phone's zone is set on the case "
         "screen (or with mabillon set-device-zone)."
     )
+    if "zone_spans" in device:
+        # the import found the phone did not keep one zone: one given zone would be read for
+        # every record, including those after a change, so none is taken (core.zones)
+        fix = (
+            " A claim with a time window is not tested, and no zone can be given for this phone "
+            "on the case screen: one zone would be read for every record, including any "
+            "recorded after a change of zone, and put some of them hours off."
+        )
 
     def span(z: dict[str, Any]) -> str:
         tables = ", ".join(z.get("tables") or [])
@@ -368,8 +413,13 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 ),
             )
         ]
+    items: list[CoverageItem] = []
+    clashes = device.get("zone_offset_clashes") or {}
+    unread = device.get("zones_not_read") or {}
+    failed = device.get("zone_tables_not_read") or {}
+    changes = device.get("zone_changes_logged")
     if len(seen) > 1:
-        return [
+        items.append(
             CoverageItem(
                 "attention",
                 "leapp_timezones_differ",
@@ -382,25 +432,24 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                     ),
                 ),
             )
-        ]
-    unread = device.get("zones_not_read") or {}
-    if unread:
-        values = "; ".join(f"{v!r} ({_n(int(n), 'records')})" for v, n in sorted(unread.items()))
-        read = f" Beside them it recorded {'; '.join(span(z) for z in seen)}." if seen else ""
-        return [
+        )
+    elif device.get("zone_only_from_report") and seen:
+        items.append(
             CoverageItem(
                 "attention",
-                "leapp_timezone_not_read",
+                "leapp_zone_only_from_report",
                 (
                     _t(
-                        "The phone recorded time zone values that are not zone names this "
-                        f"reader knows, so no zone was set: {values}.{read}{fix}"
+                        "The phone's time zone was found only in a bug report, as it stood when "
+                        "the report was taken: "
+                        + "; ".join(span(z) for z in seen)
+                        + ". A phone may change zone to where the report was taken, so no zone "
+                        "was set." + fix
                     ),
                 ),
             )
-        ]
-    log = device.get("zone_change_log")
-    if log:
+        )
+    elif log := device.get("zone_change_log"):
         # core/ingest/leapp._zone_from_change_log: the log named zones but set none
         zones = list(log.get("zones") or [])
         missed = int(log.get("values_not_read") or 0)
@@ -416,7 +465,7 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                 + ("is" if missed == 1 else "are")
                 + " missing or not a zone name this reader knows"
             )
-        return [
+        items.append(
             CoverageItem(
                 "attention",
                 "leapp_zone_change_log_not_used",
@@ -424,19 +473,113 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                     _t(
                         "The phone's zone change log ("
                         + ", ".join(log.get("tables") or [])
-                        + f") was read but set no zone: it names {named}. A log of zone "
-                        "changes gives the zone only when every value in it is the same zone." + fix
+                        + f") was read but set no zone: it names {named}. "
+                        + (
+                            f"It was not used because {log['not_used_because']}."
+                            if log.get("not_used_because")
+                            else "A log of zone changes gives the zone only when every value in "
+                            "it is the same zone."
+                        )
+                        + fix
                     ),
                 ),
             )
-        ]
-    return [
-        CoverageItem(
-            "attention",
-            "leapp_no_timezone",
-            (_t("No time zone for the phone was found in the LEAPP output." + fix),),
         )
-    ]
+    elif not clashes and not unread and not failed and not changes:
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_no_timezone",
+                (_t("No time zone for the phone was found in the LEAPP output." + fix),),
+            )
+        )
+    # several names and one clock was handled above; any other phone that recorded several
+    # zones carries spans (core.zones.zone_spans), [] when none could be known
+    spans = device.get("zone_spans")
+    if spans is not None:
+        known = "; ".join(
+            f"{s['zone']} at {s['from']}" if s["from"] == s["to"]
+            else f"{s['zone']} from {s['from']} to {s['to']}"
+            for s in spans
+        )  # fmt: skip
+        items.append(
+            CoverageItem(
+                "info",
+                "leapp_zone_spans",
+                (_t(_spans_words(device, known) + " Claims are not yet read by these spans."),),
+            )
+        )
+    read = f" Beside them it recorded {'; '.join(span(z) for z in seen)}." if seen else ""
+    if clashes:
+        rows = "; ".join(f"{v} ({_n(int(n), 'records')})" for v, n in sorted(clashes.items()))
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_timezone_offset_clash",
+                (
+                    _t(
+                        "The phone recorded a time zone name beside a UTC offset that zone does "
+                        f"not have at that time, so no zone was set: {rows}.{read}{fix}"
+                    ),
+                ),
+            )
+        )
+    if unread:
+        values = "; ".join(f"{v!r} ({_n(int(n), 'records')})" for v, n in sorted(unread.items()))
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_timezone_not_read",
+                (
+                    _t(
+                        "The phone recorded time zone values that are not zone names this "
+                        f"reader knows, so no zone was set: {values}.{read}{fix}"
+                    ),
+                ),
+            )
+        )
+    if changes:
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_zone_changes_logged",
+                (
+                    _t(
+                        "The phone's logs ("
+                        + ", ".join(changes.get("tables") or [])
+                        + ") record that its time zone changed "
+                        f"{_n(int(changes['count']), 'times')}"
+                        + (
+                            f" ({changes['first']} to {changes['last']})"
+                            if changes.get("first")
+                            else ""
+                        )
+                        + (
+                            f", {changes['undated']} of them with no time"
+                            if changes.get("undated")
+                            else ""
+                        )
+                        + f", so no one zone was set.{read}{fix}"
+                    ),
+                ),
+            )
+        )
+    if failed:
+        tables = "; ".join(f"{t} ({why})" for t, why in sorted(failed.items()))
+        items.append(
+            CoverageItem(
+                "attention",
+                "leapp_zone_table_not_read",
+                (
+                    _t(
+                        "A table that records the phone's time zone, or its zone changes, could "
+                        "not be read, and it may hold another zone or a change, so no zone was "
+                        f"set: {tables}.{read}{fix}"
+                    ),
+                ),
+            )
+        )
+    return items
 
 
 # Record flags a UFDR import lists by locator: (level, words). {n} is the count with its noun;

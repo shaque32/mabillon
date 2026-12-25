@@ -67,10 +67,11 @@ from pathlib import Path
 from typing import Any
 
 from core import db, encryption, pipeline
-from core.audit import case_events, challenge, quotes, rules, stance, testability
+from core.audit import case_events, challenge, invariants, quotes, rules, stance, testability
 from core.audit import review as review_mod
 from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.audit._local_model import RECEIVED_ACTION
+from core.audit.invariants import FORBIDDEN_WORDS
 from core.bundle import export, sealed
 from core.claims import propose as claims_propose
 from core.contracts import (
@@ -119,6 +120,11 @@ NOT_BOUND: dict[str, str] = {
     "withheld.jsonl why": (
         "which left-out part an evidence item belongs to (dismissed, irrelevant, history) is "
         "checked only to name a part the bundle left out: the item itself is not in the bundle"
+    ),
+    "withheld.jsonl of, before, name, after": (
+        "a name or quote of a record a scoped bundle left out, which holds a word Mabillon never "
+        "prints: the report lists it under the check's line that names it, and the record is not "
+        "in the bundle to compare it with"
     ),
     "a government document read before documents were logged": (
         "a source that holds only a document and its paragraphs, with no import in the log, "
@@ -459,6 +465,9 @@ def _withheld_line(w: Any) -> bool:
             and bool(hashes)
             and all(_hash(h) for h in hashes)
         )
+    if w.get("kind") == "name":  # what the report calls "[account name 1]" (record_names.py)
+        given = [w.get(k) for k in ("of", "before", "name", "after")]
+        return all(isinstance(x, str) for x in given) and bool(FORBIDDEN_WORDS.search(w["name"]))
     if w.get("kind") == "audit_log":
         return (
             isinstance(w.get("seq"), int)
@@ -506,7 +515,10 @@ def _withheld(
         out.add(FAIL, "scope", "bundle.json's scope is neither full nor a scope Mabillon writes")
         return None
     keys = [
-        (w["kind"], w.get("id", w.get("seq")), w.get("source_id"), w.get("table")) for w in lines
+        (w["kind"], w.get("id", w.get("seq")), w.get("source_id"), w.get("table"))
+        if w["kind"] != "name"
+        else (w["kind"], w["before"], w["name"], w["after"])
+        for w in lines
     ]
     if len(keys) != len(set(keys)):
         out.add(FAIL, "scope", f"{export.WITHHELD} lists the same item twice")
@@ -2507,15 +2519,22 @@ def _report(
             f"{commit or 'the one in bundle.json'}.",
         )
         return
-    rendered = report_html.render_report(
-        conn,
-        export.logged_timeline(conn),
-        None
-        if scope == export.FULL
-        else report_html.BundleScope(
-            tuple(scope["included"]), dict(scope["left_out"]), export.withheld_log(withheld)
-        ),
-    )
+    try:
+        rendered = report_html.render_report(
+            conn,
+            export.logged_timeline(conn),
+            None
+            if scope == export.FULL
+            else report_html.BundleScope(
+                tuple(scope["included"]),
+                dict(scope["left_out"]),
+                export.withheld_log(withheld),
+                export.withheld_names(withheld),
+            ),
+        )
+    except invariants.InvariantViolation as err:  # an export never writes such a report
+        out.add(FAIL, "report", f"these tables do not render a report Mabillon prints: {err}")
+        return
     if rendered.encode("utf-8") != zf.read(export.REPORT):
         out.add(FAIL, "report", "the report in the bundle is not the one these tables render")
         return

@@ -13,7 +13,7 @@
   `mabillon ufdr-check` (0.6.0) and the import check (1.4.0, eval only) read both fields on their
   own and compare them record by record. The report's note on Native Messages no longer says its
   records do not say which kind a message is: "Unless a record's own line says which service it
-  was stored as, it may be either" (report 0.47.1). Versions: `ufdr` 0.5.0, Cellebrite Excel and
+  was stored as, it may be either" (report 0.48.1). Versions: `ufdr` 0.5.0, Cellebrite Excel and
   PDF 0.5.0, AXIOM 0.4.0.
 - Where: PR #364
 - Verified: tests/test_service_and_kind_import.py (49: each format, batches, copies, planted faults
@@ -45,7 +45,7 @@
   imports by the checks already on main); privacy, performance and customer-facing claims none.
 - Status doc: pending: Versions, Importers: `ufdr` 0.5.0, Cellebrite Excel and PDF 0.5.0, AXIOM
   0.4.0 (message services and call kinds where the export states them, this PR); import check
-  1.4.0 and `ufdr-check` 0.6.0; report 0.47.1 (the Native Messages note). Known limits, item 3: replace "Native Messages records from UFDR
+  1.4.0 and `ufdr-check` 0.6.0; report 0.48.1 (the Native Messages note). Known limits, item 3: replace "Native Messages records from UFDR
   and Cellebrite imports do not say whether a message is an iMessage or an SMS (iLEAPP imports
   store the service since `leapp` 0.4.0, #289)" with "Native Messages holds iMessage and SMS
   together; imports store each message's service where the export states it (`leapp` since 0.4.0,

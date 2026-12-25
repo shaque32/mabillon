@@ -57,6 +57,11 @@ _VARIANTS = (
 _CYRILLIC_RE = re.compile(r"[Ѐ-ӿ]")
 
 
+# The variants as one pattern: leftmost, then the first listed, as _fold_variants reads them.
+_VARIANT_RE = re.compile("|".join(re.escape(pat) for pat, _ in _VARIANTS))
+_VARIANT_MAP = dict(_VARIANTS)
+
+
 @dataclass(frozen=True)
 class Folded:
     text: str
@@ -114,6 +119,54 @@ def fold(text: str, level: Level = "tolerant") -> Folded:
     if level == "transliteration":
         chars, starts, ends = _fold_variants(chars, starts, ends)
     return Folded("".join(chars), tuple(starts), tuple(ends))
+
+
+class _Marked(Exception):
+    """A combining mark: what it folds to depends on the character before it."""
+
+
+class _CharFold(dict[int, str]):
+    """What each character that stands alone folds to, worked out once and used by
+    str.translate. Whitespace folds to one space; a run of them is closed up afterwards."""
+
+    def __init__(self, level: Level) -> None:
+        self.level = level
+
+    def __missing__(self, code: int) -> str:
+        ch = chr(code)
+        if unicodedata.combining(ch):
+            raise _Marked
+        out = []
+        for c in "" if ch in _IGNORABLE else unicodedata.normalize("NFKC", ch).casefold():
+            c = " " if c.isspace() else c
+            c = _QUOTE_MAP.get(c, "е" if c == "ё" else c)
+            out.append(_CYRILLIC.get(c, c) if self.level == "transliteration" else c)
+        self[code] = "".join(out)
+        return self[code]
+
+
+_CHAR_FOLDS: dict[Level, _CharFold] = {
+    "tolerant": _CharFold("tolerant"),
+    "transliteration": _CharFold("transliteration"),
+}
+
+
+def folded_text(text: str, level: Level = "tolerant") -> str:
+    """fold(text, level).text, without the map back to the original characters: many times
+    faster, for finding which of a phone's messages can hold an excerpt at all. A text with a
+    combining mark is folded by fold() itself. Tests hold the two equal on every kind of text."""
+    try:
+        out = text.translate(_CHAR_FOLDS[level])
+    except _Marked:
+        return fold(text, level).text
+    out = " ".join(out.split())  # every whitespace character is a space by now
+    return even_variants(out) if level == "transliteration" else out
+
+
+def even_variants(text: str) -> str:
+    """What the transliteration fold does to a tolerant fold with no Cyrillic in it: spelling
+    variants of one sound become one."""
+    return _VARIANT_RE.sub(lambda m: _VARIANT_MAP[m.group()], text)
 
 
 def _fold_variants(
