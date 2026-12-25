@@ -183,7 +183,11 @@ public test phones writes any field twice, so this rests on synthetic files):
   record where the two differ is listed.
 - **Which columns are compared.** In Excel and PDF a second time column only when its name means the
   message's own time (Timestamp, Date/Time and the like); "Start Time", or a "Date" beside a Timestamp,
-  may be another time and is listed as a column not read. A UFDR call's StartTime is read only where it
+  may be another time and is listed as a column not read. "Timestamp: Date" and "Timestamp: Time" beside a
+  "Timestamp" are the same time split in two, and are read with it: they agree when they write its own
+  day or clock time, are listed when only another zone would show them so, and else give no time. Any
+  other Date and Time beside a whole time ("Call Date" beside "Timestamp") are read as before, and the
+  column not read is named. A UFDR call's StartTime is read only where it
   writes no TimeStamp or DateTime. In AXIOM a time field of the same name with another zone or date
   format is read in its own.
 - A record that writes anything twice is never dropped as a copy of another.

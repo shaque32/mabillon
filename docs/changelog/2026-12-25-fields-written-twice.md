@@ -20,6 +20,8 @@
     counts on either, and a record whose two identifiers differ is listed.
   - A second time column is read with its own offset and its own order of day and month, where it was
     not read. The report's time zone is not given to a "Device local" column beside another time column.
+  - "Timestamp: Date" and "Timestamp: Time" beside a "Timestamp" are read with it. A Date alone was not
+    read and not named, and the two together hid the Timestamp and its offset, so no time was stored.
   - The line "more than one sender, where only the first was kept" no longer counts one sender
     written twice.
   - `mabillon ufdr-check` and the import check read the same rule on their own. Four checker faults
@@ -32,13 +34,14 @@
   Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
   tracer 0.8.2.
 - Where: branch `claude/project-thread-jc9qvd` (its own PR once #394 is on main)
-- Verified: 2026-12-25, cloud container, on #394 at 12323e4d. tests/test_written_twice.py reads each case
+- Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-26 at e9cc8a1b, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
   27,500 random UFDR messages and calls that write fields up to three times: the three readers agree on
   all but one, where the import check does not know a sender named only by a name as the phone's owner
   (it holds owners by identifier only, as before). 5,600 random rows in pairs of one message id: the
   importer and ufdr-check agree on every copy. 12,000 random Excel and AXIOM rows: the order of the columns changes nothing. 10,000 random
-  Excel and AXIOM files that write nothing twice store the same as before. The Android 12, Android 13
+  Excel and AXIOM files that write nothing twice store the same as before. 1,853 random rows with a Date or a Time column beside a
+  Timestamp match the rule written separately. The Android 12, Android 13
   and iOS 15 public UFDRs, imported before and after: no stored record differs, none writes any field
   twice, and ufdr-check finds 0 differences. Android 13 and iOS 15 claims on a fresh import: 0 verdicts,
   checks, labels or pieces of evidence moved (150 and 106 claims, stored answers only). `make eval`

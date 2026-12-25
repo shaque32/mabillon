@@ -1019,8 +1019,7 @@ def test_a_second_column_not_read_has_the_imports_line_and_a_compared_one_has_no
     drawn = [coverage.render(x, str, str) for x in said.attention if x.code != "format_unverified"]
     assert drawn == lines(_payload(conn))
     assert [x for x in drawn if "column" in x] == [
-        "In Chats, column Start Time was not read: an earlier column, Timestamp, holds the same"
-        " field."
+        "In Chats, column Start Time was not read: another column, Timestamp, holds the same field."
     ]
     assert sum(x.code == "duplicate_column" for x in said.info) == 2
 

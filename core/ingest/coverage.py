@@ -1109,9 +1109,9 @@ def _table_items(t: dict, xml: bool = False, importer: str = "ufdr") -> list[Cov
                         " was read only for the message's service or the kind of call: an earlier "
                         "column, "
                         if d.get("read_for") == "kind"
-                        else " was compared, record by record, with an earlier column, "
+                        else " was compared, record by record, with another column, "
                         if d.get("read_for") == "compare"
-                        else " was not read: an earlier column, "
+                        else " was not read: another column, "
                     ),
                     _q(d.get("used")),
                     _t(

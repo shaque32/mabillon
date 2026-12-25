@@ -1519,3 +1519,76 @@ def test_two_times_not_known_to_differ_keep_their_own_reason(tmp_path, cells, pr
     (table,) = [t for t in payload["tables"] if t.get("time_problems")]
     assert table["time_problems"] == {problem: 1}
     assert ("field_written_twice" in _flags(payload)) is (problem != "written_twice")
+
+
+# ---------------------------------------------------------------- found by the fidelity thread
+
+STAMP = "2026-03-05 21:31:00(UTC-5)"
+AT = "2026-03-06T02:31:00Z"
+
+
+@pytest.mark.parametrize(
+    ("columns", "cells", "utc", "listed"),
+    [
+        # the day of the Timestamp, as it writes it or in another zone in use, or another day
+        (["Date"], ["2026-03-05"], AT, False),
+        (["Date"], [datetime(2026, 3, 5)], AT, False),
+        (["Date"], ["2026-03-06"], AT, True),
+        (["Date"], ["2026-03-09"], None, False),
+        (["Date", "Date"], ["2026-03-05", "2026-03-05"], AT, False),
+        (["Date", "Date"], ["2026-03-05", "2026-03-09"], None, False),
+        # the same time split over two columns, with no offset of its own
+        (["Date", "Time"], ["2026-03-05", "21:31:00"], AT, False),
+        (["Date", "Time"], ["2026-03-06", "02:31:00"], AT, True),
+        (["Date", "Time"], ["2026-03-07", "10:00:00"], None, False),
+        (["Date", "Time"], ["", ""], AT, False),
+        # the clock alone
+        (["Time"], ["21:31:00"], AT, False),
+        (["Time", "Time"], ["21:31:00", "21:32:10"], None, False),
+        (["Time"], [STAMP], AT, False),
+    ],
+)
+def test_a_date_or_a_time_column_beside_a_timestamp_is_read_with_it(
+    tmp_path, columns, cells, utc, listed
+):
+    names = [f"Timestamp: {c}" for c in columns]
+    conn = _excel(tmp_path, [*XL_HEAD[:4], "Timestamp", *names], [*XL_ROW[:4], STAMP, *cells])
+    payload = _payload(conn)
+    assert _rows(conn)[0][3] == utc
+    assert ("field_written_twice" in _flags(payload)) is listed
+    (table,) = [t for t in payload["tables"] if t["name"] == "Chats"]
+    assert (table.get("time_problems") or {}) == ({} if utc else {"written_twice": 1})
+
+
+def test_a_split_time_stands_where_the_timestamp_is_blank(tmp_path):
+    head = [*XL_HEAD[:4], "Timestamp", "Timestamp: Date", "Timestamp: Time"]
+    row = [*XL_ROW[:4], "", "2026-03-05", STAMP]
+    assert _rows(_excel(tmp_path, head, row))[0][3] == AT
+
+
+@pytest.mark.parametrize("zone", ["PST", "(Pacific Standard Time)"])
+def test_a_zone_name_beside_an_offset_is_listed(tmp_path, zone):
+    cells = (STAMP, f"2026-03-05 21:31:00 {zone}")
+    conn = _two_columns(tmp_path, ("Timestamp", "Date/Time"), cells)
+    assert _rows(conn)[0][3] == AT and "field_written_twice" in _flags(_payload(conn))
+
+
+@pytest.mark.parametrize(
+    ("head", "cells", "utc", "unread"),
+    [
+        # a chat's or a call's start may be another moment: the Date and Time stand, as before
+        (["Start Time", "Timestamp: Date", "Timestamp: Time"],
+         ["2026-03-01 01:00:00(UTC+0)", "2026-03-05", STAMP], AT, ["Start Time"]),
+        (["Timestamp: Date", "Timestamp: Date", "Start Time"],
+         ["3/1/2026", "3/2/2026", STAMP], AT, ["Timestamp: Date", "Timestamp: Date"]),
+    ],
+)  # fmt: skip
+def test_a_time_column_that_may_be_another_moment_is_named_as_not_read(
+    tmp_path, head, cells, utc, unread
+):
+    conn = _excel(tmp_path, [*XL_HEAD[:4], *head], [*XL_ROW[:4], *cells])
+    assert _rows(conn)[0][3] == utc
+    (page,) = coverage.summaries(conn)
+    said = [i.plain for i in page.attention if i.code == "duplicate_column"]
+    assert [x.split("column ")[1].split(" was not read")[0] for x in said] == unread
+    assert not _flags(_payload(conn))

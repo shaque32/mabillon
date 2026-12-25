@@ -98,7 +98,7 @@
   "calls_sides_written_twice": "Calls that name two different callers, or write one party's identifier, role or owner mark twice with two different values, imported with no direction and no caller or callee"
  },
  "second_column": {
-  "said": "column {column} was not read: an earlier column, {used}, holds the same field.",
+  "said": "column {column} was not read: another column, {used}, holds the same field.",
   "fields": ["body", "duration", "from", "parties", "to", "ts", "ts_date", "ts_time"]
  },
  "info_only": [

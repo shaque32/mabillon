@@ -428,6 +428,8 @@ class HeaderMap:
     beside: set[str] = field(default_factory=set)
     # columns read beside it and compared with it, record by record (_compared)
     compared: set[int] = field(default_factory=set)
+    # column index -> the field it is named beside, where not its own (_split_beside_whole)
+    against: dict[int, str] = field(default_factory=dict)
 
     def also(self, f: str, i: int) -> str:
         """Map one more column of `f`: 'f', else 'f#2', 'f#3' ...; the name given."""
@@ -482,6 +484,8 @@ _ONE_TIME = frozenset(
     {"timestamp", "date/time", "timestamp: date/time", "date & time", "date and time", "datetime",
      "time stamp", "message timestamp", "message date/time"}
 )  # fmt: skip
+# The halves of that time, in columns of their own.
+_ITS_HALVES = frozenset({"timestamp: date", "timestamp: time"})
 
 
 def _compared(kind: RecordKind, f: str, name: str, used: str) -> bool:
@@ -537,7 +541,37 @@ def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
             hm.attachments.append(i)
         elif n not in IGNORED_COLUMNS:
             hm.unknown.append(raw)
+    if "ts" in used and used.keys() & {"ts_date", "ts_time"}:
+        _split_beside_whole(hm, used, {i: raw for i, raw, *_ in parsed})
     return hm
+
+
+def _split_beside_whole(hm: HeaderMap, used: dict[str, str], raw: dict[int, str]) -> None:
+    """A table with a time in one column and one in a Date or a Time column of their own. The
+    halves of the record's own time ('Timestamp: Date' beside 'Timestamp') are read with it and
+    compared, record by record. Any other two ('Call Date' beside 'Timestamp') may be two moments:
+    one is read, the Date and Time where both are there, and the other is named as not read."""
+    halves = [f for f in hm.fields if f.split("#", 1)[0] in ("ts_date", "ts_time")]
+    said = {i for _raw, _f, i in hm.duplicates}
+    if used["ts"] in _ONE_TIME and {used[f] for f in used if f in halves} <= _ITS_HALVES:
+        for f in halves:
+            if (i := hm.fields[f]) not in said:
+                hm.duplicates.append((raw[i], f, i))
+                hm.compared.add(i)
+                hm.against[i] = "ts"
+        return
+    whole = [f for f in hm.fields if f.split("#", 1)[0] == "ts"]
+    both = {"ts_date", "ts_time"} <= hm.fields.keys()
+    for f in whole if both else halves:
+        i = hm.fields.pop(f)
+        hm.offsets.pop(f, None)
+        hm.qualifiers.pop(f, None)
+        hm.compared.discard(i)
+        if i not in said:
+            hm.duplicates.append((raw[i], f.split("#", 1)[0], i))
+    for _raw, f, i in hm.duplicates:
+        if f in TIME_FIELDS and f not in hm.fields:
+            hm.against[i] = "ts_time" if both else "ts"
 
 
 def has_core_fields(kind: RecordKind, hm: HeaderMap) -> bool:
@@ -2144,12 +2178,39 @@ def _readings(row: Row, tctx: TimeContext) -> list[_Reading]:
         cols = [c for c in row.fields if c.split("#", 1)[0] == f]
         return [c for c in cols if text(row.cell(c)) is not None]
 
-    if not _split(row):
-        return [_reading(row.cell(c), c, tctx) for c in filled("ts")]
+    whole = [_reading(row.cell(c), c, tctx) for c in filled("ts")]
+    dates, clocks = filled("ts_date"), filled("ts_time")
+    if not row.has("ts_time") or (whole and not clocks):
+        return whole + [_day_alone(row.cell(d), d, tctx) for d in dates]
+    if whole and not dates:
+        return whole + [_clock_beside(row.cell(c), c, whole, tctx) for c in clocks]
     if not row.has("ts_date"):
-        return [_reading(row.cell(c), c, tctx) for c in filled("ts_time")]  # each a full value
-    dates, clocks = filled("ts_date") or ["ts_date"], filled("ts_time") or ["ts_time"]
-    return [x for d in dates for x in _with_date(row, d, clocks, tctx)]
+        return [_reading(row.cell(c), c, tctx) for c in clocks]  # each a full value
+    split = [x for d in dates or ["ts_date"]
+             for x in _with_date(row, d, clocks or ["ts_time"], tctx)]  # fmt: skip
+    return whole + split
+
+
+def _day_alone(value: Cell, used: str, tctx: TimeContext) -> _Reading:
+    """A Date column beside a whole time: a day, whatever clock time an Excel date cell holds."""
+    res = _no_utc(str(text(value) or ""), TimeProblem.DATE_ONLY)
+    day = _date_column_value(value, tctx.order_of(used))
+    return _Reading(used, res, timedelta(days=1), day=day)
+
+
+def _clock_beside(value: Cell, used: str, whole: list[_Reading], tctx: TimeContext) -> _Reading:
+    """A Time column beside a whole time, with no Date: a time of day is read on the day the whole
+    time writes."""
+    days = [at.date().isoformat() for r in whole if (at := _as_written(r)) is not None]
+    if _holds_date_and_time(value) or not days:
+        return _reading(value, used, tctx)
+    return _reading(f"{days[0]} {text(value)}", used, tctx)
+
+
+def _as_written(r: _Reading) -> datetime | None:
+    """The date and clock time a reading writes, its offset aside."""
+    utc = r.res.ts.utc
+    return r.clock if utc is None else utc + timedelta(minutes=r.res.ts.offset_min or 0)
 
 
 def _with_date(row: Row, d: str, clocks: list[str], tctx: TimeContext) -> list[_Reading]:
@@ -2185,9 +2246,9 @@ def _agree(found: list[_Reading]) -> tuple[_Reading | None, bool]:
     them is not shown to be that time). Two are one when they are the same text, the same instant
     or, with no offset, the same clock time, the one written less finely (no seconds) being the
     other cut short: the finer is the time. A time with no offset that some zone makes the
-    instant, one with a zone name beside one with none, the day alone of it, and a value that is
-    no time Mabillon can read contradict nothing, but are not shown to agree. Several of which
-    none can be read give no time either, for the reason each has."""
+    instant, one with a zone name beside one with none, a day alone near it, and a value that is
+    no time Mabillon can read contradict nothing, but are not shown to agree (`_shown_to_be`).
+    Several of which none can be read give no time either, for the reason each has."""
     if len({(r.res.ts.utc, str(r.res.ts.raw).strip()) for r in found}) == 1:
         return found[0], False
     placed = [r for r in found if r.res.ts.utc is not None]
@@ -2222,15 +2283,36 @@ def _agree(found: list[_Reading]) -> tuple[_Reading | None, bool]:
             start = datetime(r.day.year, r.day.month, r.day.day, tzinfo=UTC)
             if not back - timedelta(days=1) < start - at <= ahead:
                 return None, False
-    unsure = len(placed + shown) < len(found) or bool(placed and shown) or len(zones) > 1
-    return best, unsure or dated
+    dated = dated or len(zones) > 1 or any(not _shown_to_be(r, placed or shown) for r in found)
+    return best, dated
+
+
+def _whole(r: _Reading) -> bool:
+    """Whether a reading is of a column that holds the date and the time."""
+    return r.used.split("#", 1)[0] == "ts"
+
+
+def _shown_to_be(r: _Reading, same: list[_Reading]) -> bool:
+    """Whether a reading that agrees is known to be the time of `same`: one of them, or a Date or
+    Time column beside a whole time of them that writes its very day or clock time."""
+    if any(r is x for x in same) or _whole(r) or r.zone is not None:
+        return any(r is x for x in same)
+    own = [(x.unit, at) for x in same if _whole(x) and (at := _as_written(x)) is not None]
+    if r.day is not None:
+        return any(r.day == at.date() for _u, at in own)
+    clock = r.clock
+    return clock is not None and any(
+        _cut(at, max(u, r.unit)) == _cut(clock, max(u, r.unit)) for u, at in own
+    )
 
 
 def _time_unsure(row: Row, tctx: TimeContext) -> bool:
     """Whether the time kept stands beside another that is not shown to be the same."""
-    return any(c.startswith(("ts#", "ts_time#", "ts_date#")) for c in row.fields) and (
-        _agree(found)[1] if len(found := _readings(row, tctx)) > 1 else False
-    )
+    columns = [c for c in row.fields if c.split("#", 1)[0] in TIME_FIELDS]
+    # one time, or a Date and a Time of one
+    if len(columns) < 2 or sorted(columns) == ["ts_date", "ts_time"]:
+        return False
+    return _agree(found)[1] if len(found := _readings(row, tctx)) > 1 else False
 
 
 def some_zone_gives(instant: datetime, local: datetime) -> bool:
@@ -2358,11 +2440,8 @@ def _local_columns(hm: HeaderMap) -> frozenset[str]:
     """The time columns whose name gives a zone that is not applied, where another column gives
     the same time without one."""
     named = {f for f, q in hm.qualifiers.items() if not is_date_format(q)}
-    out: set[str] = set()
-    for base in ("ts", "ts_time"):
-        cols = {f for f in hm.fields if f.split("#", 1)[0] == base}
-        out |= cols & named if cols - named else set()
-    return frozenset(out)
+    cols = {f for f in hm.fields if f.split("#", 1)[0] in ("ts", "ts_time")}
+    return frozenset(cols & named if cols - named else set())
 
 
 def _further_orders(rows: list[Row], fields: dict[str, int], table: DateOrder,
@@ -3274,7 +3353,7 @@ def _table_rows(
     hm = map_headers(rkind, headers)
     tc.unknown_columns = hm.unknown
     tc.duplicate_columns = [
-        {"column": col, "field": f, "used": str(headers[hm.fields[f]]).strip()}
+        {"column": col, "field": f, "used": str(headers[hm.fields[hm.against.get(i, f)]]).strip()}
         # read for the service or kind alone (_EVERY_COLUMN), as coverage says
         | ({"read_for": "kind"} if col in hm.beside else {})
         | ({"read_for": "compare"} if i in hm.compared else {})
