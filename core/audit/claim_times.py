@@ -176,6 +176,14 @@ _NONE = re.compile(
 )
 
 
+_ROUGHLY = re.compile(
+    r"\b(?:about|around|approximately|approx\.?|roughly|nearly|almost|some|close to|circa)"
+    r"(?: (?:the|a|an|only|just))? $",
+    re.I,
+)
+_OR_SO = re.compile(r" or so\b| or more\b|,? (?:approximately|roughly)\b", re.I)
+
+
 @dataclass(frozen=True)
 class Amount:
     """A number of seconds that a claim writes out, and how it uses it."""
@@ -191,6 +199,7 @@ class Amount:
     none: bool = False  # "no call lasted longer": what is said is that none did
     apart: bool = False  # "four minutes later": it stands between two records and nothing else
     longest: str = ""  # "longest" or "shortest": what is said is said of that one
+    rough: bool = False  # "some ten minutes", "about an hour"
     beyond: bool = False  # "an hour after the theft": it counts from what no record is
 
 
@@ -205,6 +214,7 @@ def amounts(words: str) -> list[Amount]:
         before, after = words[: m.start()], words[m.end() :]
         if _NO_AMOUNT.match(after):
             continue
+        rough = _ROUGHLY.search(before) or _OR_SO.match(after)
         if m["h"]:
             half = m["h"].casefold().startswith("half")
             n = 1800.0 if half else number(m["h"]) * 3600 + (1800 if m["hh"] else 0)
@@ -216,6 +226,7 @@ def amounts(words: str) -> list[Amount]:
             n = float(whole) if exact else 0.5 if whole == "half a" else number(whole)
             n = n * 60 + (30 if m["mh1"] or m["mh2"] else 0) + (number(m["ms"]) if m["ms"] else 0)
             slack = max(20, n // 5) if n % 60 else max(45, n // 4)
+            slack = slack if rough else min(slack, 60)
             slack = 2 if m["ms"] else 10 if exact else slack
 
         else:
@@ -241,7 +252,20 @@ def amounts(words: str) -> list[Amount]:
         x = _FROM_WHAT.match(after)
         beyond = bool(x and (x[1][:1] == " " or not _AN_EVENT.search(x[1])))
         out.append(
-            Amount(_said(m), m.start(), m.end(), n, slack, use, side, none, apart, longest, beyond)
+            Amount(
+                _said(m),
+                m.start(),
+                m.end(),
+                n,
+                slack,
+                use,
+                side,
+                none,
+                apart,
+                longest,
+                bool(rough),
+                beyond,
+            )
         )
     return out
 
@@ -283,11 +307,12 @@ def fits_sum(x: Amount, held: float) -> bool:
 
 def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
     """Whether one of these times between two records is the one a claim gives."""
-    slack = max(10 if x.seconds < 60 else 90, x.seconds / 4)
+    slack = max(10 if x.seconds < 60 else 90, x.seconds / (4 if x.rough else 8))
+    edge = min(60, x.seconds / 4)
     if x.side == "most":
-        return any(0 <= g <= x.seconds + 60 for g in gaps)
+        return any(0 <= g <= x.seconds + edge for g in gaps)
     if x.side == "least":
-        return any(g >= x.seconds - 60 for g in gaps)
+        return any(g >= x.seconds - edge for g in gaps)
     return any(abs(g - x.seconds) <= slack for g in gaps)
 
 

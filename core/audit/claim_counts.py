@@ -802,7 +802,7 @@ def miscounted(
         wide = _Wide(counter, claim, flat, asked, plain, period)
         readings = wide.readings(c, base)
         if found is None:
-            if c.n == 1 or not base or c.bound and len(readings[0]) == len(base):
+            if c.n == 1 or not base or c.bound == "max" and len(readings[0]) == len(base):
                 if c.n > 5 and finding == "shown" and not c.bound:
                     return f"the claim counts {c.said!r}: give the search that finds them"
                 continue
