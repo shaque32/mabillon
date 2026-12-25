@@ -915,7 +915,8 @@ def test_a_case_attested_under_the_old_text_must_choose_again(tmp_path):
 def test_a_key_from_the_environment_is_not_silently_replaced(tmp_path, monkeypatch):
     app, get, post = _screen(tmp_path, monkeypatch)
     monkeypatch.setenv(cloud.KEY_ENV, "sk-ant-env-0123456789abcdef")
-    assert "comes from" in get("/setup").text
+    step = get("/setup", open="model").text.split("<main", 1)[1]
+    assert f"comes from <span class='mono'>{cloud.KEY_ENV}</span>" in step
     post("/cloud/key", api_key=KEY)
     assert not (tmp_path / "cloud.json").exists()
     with pytest.raises(cloud.CloudConfigError):

@@ -38,7 +38,7 @@ def test_the_icon_pill_and_the_chips_are_shared_and_only_an_earned_verdict_is_gr
     for own in (claims.CSS, setup.CSS):
         assert ".chip.todo {" not in own and ".chip.plain {" not in own
     assert THEME_CSS.count(".chip.todo {") == 1 and ".chip.plain {" not in THEME_CSS
-    tags = _rule(THEME_CSS, ".badge, .stpill, .chip, .tag, .sel-n")
+    tags = _rule(THEME_CSS, ".badge, .chip, .tag")
     assert "background" not in tags and "border" not in tags
     assert _rule(THEME_CSS, ".chip.todo") == " color: var(--ink); "
 
@@ -224,9 +224,6 @@ def test_plain_word_tags_keep_their_meaning_without_their_boxes():
     assert "var(--support)" in _rule(THEME_CSS, ".tl .chip.ok")
     assert "color" not in _rule(timeline.CSS, ".tl .st .chip")
     assert _rule(timeline.CSS, ".tl .st .chip:not(.ok)") == " color: var(--ink); "
-    # tags in a row stand a full step apart, so a stance, a tier and a review state read as
-    # three tags and not as one phrase
-    assert "gap: var(--s1) var(--s4);" in _rule(claim.CSS, ".ev-tags")
     # the claim's verdict block has no box, so on a phone it is not inset from the claim's words
     assert "padding" not in _rule(claim.CSS, ".pg-claim .vcard")
     phone = claim.CSS.split("@media (max-width: 600px)", 1)[1]

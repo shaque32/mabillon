@@ -181,15 +181,6 @@ def test_going_to_another_page_and_back_is_two_views(db, conn):
     assert [p["id"] for _, p in _views(conn)] == ["C05", "C05"]
 
 
-def test_a_capped_list_is_counted_as_a_floor():
-    s = activity.Step(
-        1, "2026-10-21T15:00:00Z", EXPERT, "view",
-        {"page": "/claim", "id": "C05", "listed": ["ev:a"], "listed_left_out": 3}, "h",
-        claim_id="C05",
-    )  # fmt: skip
-    assert activity.listed_count(activity.by_claim([s])["C05"]) == "at least 1"
-
-
 def test_a_withdrawn_flag_counts_on_its_claim(conn):
     t = datetime(2026, 10, 21, tzinfo=UTC)
     with conn:

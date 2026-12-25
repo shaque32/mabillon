@@ -462,31 +462,13 @@ blockquote.claimtext { font: 600 var(--t4)/var(--l4) var(--sans); border: 0; pad
 .pg-claim .c-rest > h2 { font: 600 var(--t2)/var(--l2) var(--sans);
   margin: var(--s6) 0 var(--s3); }
 
-/* one piece of evidence, a card (ui/theme.py .item): how it bears and where it comes from,
-   the record, then the decision. Its conversation runs to the card's edges, so the record
-   under review sits on a band the width of the card. */
-.ev-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4);
-  margin: 0 0 var(--s2); }
-.ev-tags .badge + .badge { margin-left: 0; }
-.ev-tags .badge:first-child { font-weight: 600; color: var(--ink); }
-.ev-tags .badge.b-against:first-child { color: var(--signal); }
-.item .thread { margin: var(--s3) calc(-1 * var(--s5)); }
-.item .thread .msg { padding-left: var(--s5); padding-right: var(--s5); border-radius: 0; }
+/* one piece of evidence, a card (ui/theme.py .item): the record, then the decision */
 .item blockquote { margin: 0 0 var(--s2); }
 .item p.quoted { margin: var(--s2) 0 var(--s1); }
-p.ev-same, p.ev-rec { margin: var(--s1) 0 0; max-width: 80ch; font-size: var(--t1);
+p.ev-rec { margin: var(--s1) 0 0; max-width: none; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); overflow-wrap: anywhere; }
-p.ev-rec { max-width: none; }
 .ev-asx { font-weight: 600; }
 p.ev-review { margin: var(--s3) 0 0; max-width: none; }
-.ev-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s5);
-  margin: var(--s2) 0 0; font-size: var(--t1); line-height: var(--l1); }
-.ev-foot > details { margin: 0; }
-.ev-foot > details[open] { flex-basis: 100%; }
-.ev-foot summary { color: var(--muted); }
-.ev-foot summary:hover { color: var(--ink); }
-.ev-foot details p { margin: var(--s1) 0; }
-.ev-foot .ev-around { margin-left: auto; }
 /* a decision's form: the reason field and its buttons on one line */
 .pg-claim form.box { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--s2); margin: var(--s2) 0 0; }
@@ -538,9 +520,6 @@ p.ev-review { margin: var(--s3) 0 0; max-width: none; }
 }
 @media (max-width: 600px) {
   .item { padding: var(--s3) var(--s4); }
-  .item .thread { margin: var(--s3) calc(-1 * var(--s4)); }
-  .item .thread .msg { padding-left: var(--s3); padding-right: var(--s3); }
-  .ev-foot .ev-around { margin-left: 0; }
   .pg-claim .checklist > li { padding: var(--s3) var(--s3) var(--s3) var(--s4); }
   .pg-claim .v-head { padding: var(--s3) var(--s3) var(--s3) var(--s4); }
   .pg-claim .v-lab { order: 2; flex: 1 1 100%; }

@@ -1,4 +1,4 @@
-"""Help (/help), and the cards of the Account page, which stand on the same class.
+"""Help (/help).
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py). Its head, folds, cards and
 notices are the shared parts (ui/css/parts.py). What is its own: Find beside the title, the
@@ -7,17 +7,6 @@ the three steps of reporting a problem.
 """
 
 CSS = """
-/* Account while sign-in is on (ui/account_page.py): each section a white card at a reading
-   width */
-.pg-help:has(> section.hs), main:has(> .pg-help > section.hs) > .banner { max-width: 760px; }
-.pg-help section.hs { margin: 0 0 var(--s4); padding: var(--s5); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius); }
-.pg-help section.hs > :last-child { margin-bottom: 0; }
-.pg-help section.hs p.actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.pg-help section.hs p.actions button { margin: 0; }
-.pg-help section.hs .flash { max-width: none; }
-.pg-help section.hs h2 { margin: 0 0 var(--s2); }
-
 /* Help's top: Find at the right of the title, with the way to the page's other parts under it */
 .pg-help .hlp-seek { display: grid; justify-items: end; gap: var(--s2); }
 .pg-help .hlp-on { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4);

@@ -1,5 +1,5 @@
 """Cases (/cases): the list, the form that makes a case and the first page after installing. Also
-the enter-your-name form of the pages that ask for it, and the error page.
+the enter-your-name form of the pages that ask for it.
 
 This page's own CSS, scoped to its markup (see ui/css/__init__.py). Every value comes from the
 tokens in ui/theme.py.
@@ -98,7 +98,7 @@ CSS = """
    then the field and its button on one line */
 form.nameform { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4);
   margin: 0 0 var(--s5); }
-.pg-overview > form.nameform, .pg-newclaim > form.nameform {
+.pg-overview > form.nameform {
   padding: var(--s3) var(--s4); background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius); }
 form.nameform p { margin: 0; color: var(--muted); }
@@ -106,20 +106,6 @@ form.nameform p strong { color: var(--ink); }
 form.nameform .row { display: flex; flex: 1 1 320px; align-items: center; gap: var(--s2); }
 form.nameform .row input { flex: 0 1 280px; min-width: 0; }
 form.nameform .row button { margin: 0; }
-
-/* The error page: what went wrong, and one way back */
-.pg-error { max-width: 560px; margin-top: var(--s7); padding: var(--s6);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-.pg-error form.box { margin: 0 0 var(--s4); }
-.pg-error form.box .muted { display: block; margin-top: var(--s2); white-space: normal;
-  font-size: var(--t1); line-height: var(--l1); }
-.pg-error h1 { font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
-  margin: 0 0 var(--s2); font-variant-numeric: tabular-nums; }
-.pg-error p.lede { font: 600 var(--t4)/var(--l4) var(--sans); color: var(--ink);
-  margin: 0 0 var(--s5); }
-.pg-error p.lede::first-letter { text-transform: uppercase; }
-.pg-error .actions { display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s2) var(--s5); margin: 0; }
 
 @media (max-width: 1080px) {
   .pg-cases .cs-steps li { grid-template-columns: 24px minmax(0, 1fr); margin: 0 0 var(--s2); }
@@ -147,8 +133,7 @@ form.nameform .row button { margin: 0; }
   .pg-cases .cs-help { order: 2; margin-top: var(--s1); }
   .pg-cases .cs-sub { display: block; margin-bottom: var(--s4); }
   .pg-cases .cs-two { grid-template-columns: minmax(0, 1fr); }
-  .pg-error { margin-top: var(--s4); padding: var(--s5) var(--s4); }
-  .pg-overview > form.nameform, .pg-newclaim > form.nameform { padding: var(--s4); }
+  .pg-overview > form.nameform { padding: var(--s4); }
   main > div > form.nameform .row { flex: 1 1 100%; flex-wrap: wrap; }
   main > div > form.nameform .row input { flex: 1 1 160px; width: auto; }
   main > div > form.nameform .row button { flex: 1 1 auto; }

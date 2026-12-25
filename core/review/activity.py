@@ -415,11 +415,6 @@ def time_on_pages(a: ClaimActivity) -> str:
     return out
 
 
-def listed_count(a: ClaimActivity) -> str:
-    n = len(a.evidence_listed)
-    return f"at least {n}" if a.listed_capped else str(n)
-
-
 def summary(trail: list[Step]) -> dict:
     views = [s for s in trail if s.is_view]
     return {

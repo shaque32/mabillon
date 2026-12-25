@@ -62,7 +62,6 @@ class Job:
     done: int = 0
     total: int = 0
     awake: str = ""
-    estimate_seconds: float | None = None  # the upfront estimate, kept for the progress page
     finished_at: datetime | None = None
     check: ModelCheck | None = None
     hashed: tuple[int, int] | None = None  # model check: bytes hashed of total

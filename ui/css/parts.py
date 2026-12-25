@@ -306,7 +306,7 @@ main .k-head h1 { margin: 0; overflow-wrap: anywhere; }
 .cv-day span { font-weight: 400; color: var(--muted); }
 .cv-m { display: grid; grid-template-columns: 104px 112px minmax(0, 1fr) auto;
   gap: 0 var(--s3); align-items: baseline; max-width: none; margin: 0;
-  padding: var(--s1) var(--s5); border-left: 3px solid transparent; }
+  padding: var(--s1) var(--s5); position: relative; }
 /* a conversation of many people: their names take more room */
 .cv.cv-many .cv-m { grid-template-columns: 104px 168px minmax(0, 1fr) auto; }
 .cv-m .t { font-size: var(--t1); line-height: var(--l1); font-variant-numeric: tabular-nums;
@@ -343,7 +343,10 @@ main .k-head h1 { margin: 0; overflow-wrap: anywhere; }
   margin: var(--s1) 0 var(--s2); }
 .cv-m dd { max-width: none; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .cv li.cv-m.target { margin: var(--s1) 0; padding-top: var(--s3); padding-bottom: var(--s3);
-  background: var(--accent-wash); border-left-color: var(--accent); }
+  background: var(--accent-wash); }
+/* its bar takes no room, so every row starts where the day above it does */
+.cv li.cv-m.target::before { content: ""; position: absolute; inset: 0 auto 0 0;
+  border-left: 3px solid var(--accent); }
 .cv-m.target:not(.out) .x { background: var(--surface); }
 .cv-more { margin: 0; border-bottom: 1px solid var(--line); }
 .cv-more.after { margin-top: var(--s2); border: 0; border-top: 1px solid var(--line); }

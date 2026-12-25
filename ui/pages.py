@@ -449,25 +449,6 @@ def read_more(
     return f"{line}<details class='readmore'><summary>{e(label)}{what}</summary>{full}</details>"
 
 
-_FOLD = re.compile(
-    r"(?:<p class='short'>(?P<short>(?:(?!</p>).)*)</p>)?<details class='readmore'>", re.S
-)
-
-
-def _drawn_open(m: re.Match[str]) -> str:
-    """A Read more fold drawn open, for a page that reloads itself (the reload would snap an
-    opened fold shut). The short line above it is left out when the open text says the same
-    words, so the page does not say a sentence twice; a short line that adds something stays."""
-    short = m["short"]
-    if short is None:
-        return "<details class='readmore' open>"
-    end = m.string.find("</details>", m.end())
-    full = m.string[m.end() : end if end >= 0 else None]
-    said = [part.rstrip(".") for part in re.split(r"(?<=\.)\s+", short) if part]
-    line = "" if all(part in full for part in said) else f"<p class='short'>{short}</p>"
-    return f"{line}<details class='readmore' open>"
-
-
 def partial_banner(conn: sqlite3.Connection, run: dict) -> str:
     """Says plainly that the run shown has not finished, and which run each claim comes from."""
     order = run.get("claim_order") or ()
