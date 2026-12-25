@@ -260,7 +260,7 @@ def context_table(r: PageReader, box: Node, rows: list[Fact], target: Fact | Non
             [
                 f"{f.utc:%Y-%m-%d %H:%M:%S} UTC" if f.utc else "not given",
                 r.facts.local(f),
-                f.raw or "not given",
+                (f.raw or "not given") + f.seconds_note,
                 sender(f),
                 f.direction,
                 f.words,

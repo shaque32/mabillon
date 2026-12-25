@@ -276,7 +276,7 @@ def _line(r: PageReader, row: Row, x: Beside) -> str:
         how = f"{far(x.off)} {'before' if x.off < 0 else 'after'} the stated time"
     if x.clash:
         how += " (the document puts it on the other side)"
-    raw = f"printed {f.raw}" if f.raw else ""
+    raw = f"printed {f.raw}{f.seconds_note}" if f.raw else ""
     if not screen(r):
         kind = "Message" if f.kind == "message" else "Call"
         return (
@@ -315,7 +315,7 @@ def exported(r: PageReader, facts: list[Fact], lead: str = "") -> str:
         stored = ""
         if f.utc is not None and r.facts.zone(f) is not None:
             stored = f" (stored as {f.utc.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC)"
-        raw = f", printed {f.raw}" if f.raw else ""
+        raw = f", printed {f.raw}{f.seconds_note}" if f.raw else ""
         out.append(f"{when(r, f)}{stored}{raw} {r.facts.file(f.source)} {f.locator} · {f.id}")
     of = "this record" if len(facts) == 1 else f"these {len(facts)} records"
     return f"Exported values for {of} {lead} {''.join(out)}"

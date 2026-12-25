@@ -206,7 +206,8 @@ def _claim(r: PageReader) -> Iterator[Want]:
         yield "Checks", 1
     if waits:
         n = len(waits)
-        yield "{times}", 1
+        recs = [r.facts.recs[x.record] for x in waits if x.record in r.facts.recs]
+        yield "{times}", int(bool(r.times_note(recs)))  # saved contacts alone have no time to read
         yield "⟦accepted⟧Accept", n - confirms
         yield "⟦accepted⟧Confirm contradiction", confirms
         for x in ("⟦dismissed⟧Dismiss", "⟦Reason⟧", "Flag this label", "⟦not_sure⟧Not sure⟦{st"):

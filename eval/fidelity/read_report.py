@@ -14,6 +14,7 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta
 
+from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
 from eval.fidelity.import_lines import headline, lines
@@ -161,7 +162,7 @@ def _made(r: PageReader, logged: list[tuple[int, str, str, str, str, str]]) -> s
     """The minute the report was made: its log entry's, or the minute it was begun in, which is at
     most DRAWN before that entry and never before the entry in front of it."""
     first, last = (datetime.fromisoformat(x[1]) for x in (logged[0], logged[-1]))
-    due = [f"{t:%Y-%m-%d %H:%M}" for t in (last, max(first, last - DRAWN))]
+    due = [f"{t:%Y-%m-%d %H:%M}" for t in (last, min(last, max(first, last - DRAWN)))]
     line = r.root.find("p", "made")
     m = re.search(r" · made ([\d-]{10} [\d:]{5}) UTC", r.said(line[0]) if line else "")
     return m[1] if m and m[1] in due else due[0]
@@ -283,13 +284,24 @@ def _limits(r: PageReader) -> list[Part]:
             " Mabillon did not verify it. Every claim that names the phone this way was audited on"
             " that device."
         )
+    aside = []  # each given zone of a phone that its import found to have changed zone
     for d, (x, by, at) in sorted(said["device.timezone"].items()):
-        out.append(
-            "The phone's time zone is an expert statement, not a finding. The extraction of"
-            f" {f.phones[d].label} ({d}) records no time zone; {by} said on {at} that it kept time"
-            f" in {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
-            " in that zone."
-        )
+        phone = f"{f.phones[d].label} ({d})"
+        if x["zone"] and moved(w.coverage.get(f.phones[d].source, {})):
+            aside.append(
+                f"A time zone the expert gave a phone was set aside. {by} said on {at} that {phone}"
+                f" kept time in {x['zone']}; Mabillon did not read it, because the phone recorded"
+                " more than one time zone or a change of zone, so no one zone places all its"
+                " records and a timed claim on it is not tested."
+            )
+        elif x["zone"]:
+            out.append(
+                "The phone's time zone is an expert statement, not a finding. The extraction of"
+                f" {phone} records no time zone; {by} said on {at} that it kept time in"
+                f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
+                " in that zone."
+            )
+    out += aside
     for x in w.links:
         if x["status"] == "confirmed":
             app, ident, _, _ = f.accounts[x["account_id"]]

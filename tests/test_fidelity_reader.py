@@ -9,6 +9,7 @@ clean page gives no fault at all is held on the pages of three public phones (do
 from __future__ import annotations
 
 import html
+import json
 import random
 import re
 import shutil
@@ -26,11 +27,13 @@ from core.db import connect
 from eval import run_pipeline
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
-from eval.fidelity.case_facts import Facts
+from eval.fidelity.case_facts import Fact, Facts
+from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.claim_state import R0, R1, links
+from eval.fidelity.listed_names import ListedNames
 from eval.fidelity.page_tree import fold, parse, pattern, text_of
 from eval.fidelity.read_leads import _dated
-from eval.fidelity.read_report import _made
+from eval.fidelity.read_report import _limits, _made
 from eval.fidelity.read_words import PageReader
 from eval.pipeline_fakes import fake_components
 from ui.app import App, Request
@@ -127,6 +130,7 @@ def test_a_record_a_lead_gives_twice_is_a_fault(reader, name):
         ("08:00:00", "08:14:00.8", ("08:13", "08:14"), ("08:12", "08:05", "08:00")),
         ("08:00:00", "08:14:30", ("08:14",), ("08:13", "08:00")),
         ("08:14:00.1", "08:14:00.8", ("08:14",), ("08:13",)),
+        ("08:14:00.2", "08:13:59.9", ("08:13",), ("08:14",)),  # two writers' clocks crossed
     ],
 )
 def test_a_reports_time_is_its_log_entrys_or_seconds_before(reader, before, logged, right, wrong):
@@ -250,6 +254,29 @@ def test_a_check_that_stops_fails_the_page_and_the_others_still_run(case, monkey
     assert rep.counts["tool-stored times shown"] or rep.counts["pages read word for word"]
 
 
+def test_a_marked_drop_down_choice_is_held_to_the_account_it_names(case):
+    """An account's app and number stand in no input as one phrase, so the choice is compared
+    with the account its value names and not looked up as a quote."""
+    db, pages = case
+    choice = ">Phone +12125550105 · Bay Ridge Tire</option>"
+    marked = re.sub(
+        r">(.*) · (.*)</", r'><span class="q">\1</span> · <span class="q">\2</span></', choice
+    )
+    page = pages["identities.html"]
+    assert page.count(choice) == 1
+
+    def found(text: str) -> set[tuple[str, str]]:
+        rep = tc.Report()
+        with tc.Tracer(db, {}, ZONES, None, None, None) as t:
+            t.check_page("identities.html", text, rep)
+        return {(f.kind, f.shown) for f in rep.findings if f.kind in tc.MISMATCH}
+
+    as_drawn = found(page)
+    assert found(page.replace(choice, marked)) == as_drawn
+    for wrong in ("Bay Ridge Tyre", "Dan P"):
+        assert found(page.replace(choice, marked.replace("Bay Ridge Tire", wrong))) - as_drawn
+
+
 def test_a_page_of_no_known_kind_fails(case):
     with tc.Tracer(case[0], {}, ZONES, None, None, None) as t:
         rep = tc.Report()
@@ -316,3 +343,172 @@ def test_a_record_that_reads_as_another_does_carries_its_time():
     facts.zone = lambda f: None
     said = links(facts, list(facts.recs), 5).replace(R0, "").replace(R1, "")
     assert said == ("msg:item1:1@; msg:item1:2@; msg:item1:3(1); msg:item1:4(2); and call:item1:1")
+
+
+Q = '<span class="q">{}</span>'.format
+ROWS = {
+    "A": f"<li>[account name 1]: “{Q('Deleted Account')}” (account name, {Q('Telegram 1')},"
+    f" {Q('Telegram 2')}, {Q('Telegram 3')} and 1 more)</li>",
+    "B": f"<li>[name 1]: “{Q('O&#x27;Brien, leader')}” (account name, {Q('Telegram 5')}; contact"
+    f" name, {Q('contact:1')})</li>",
+}
+
+
+def _listed(*rows: str) -> str:
+    return (
+        "<div class='names-here'><p>Names that hold a word Mabillon never prints in a sentence of"
+        f" its own:</p><ul>{''.join(rows)}</ul></div>"
+    )
+
+
+@pytest.fixture
+def names(tmp_path) -> ListedNames:
+    db = tmp_path / "case.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE accounts (app TEXT, identifier TEXT, display_name TEXT)")
+    c.execute("CREATE TABLE contacts (id TEXT, name TEXT, identifier TEXT)")
+    c.execute("CREATE TABLE audit_log (actor TEXT)")
+    held = [(str(n), "Deleted Account") for n in (3, 1, 4, 2)] + [("5", "O'Brien, leader")]
+    c.executemany("INSERT INTO accounts VALUES ('Telegram', ?, ?)", [*held, ("6", "Dan P")])
+    c.execute("INSERT INTO contacts VALUES ('contact:1', 'O''Brien, leader', '555')")
+    c.execute("INSERT INTO contacts VALUES ('contact:Deleted 7', 'Bo', '556')")
+    c.commit()
+    c.close()
+    return ListedNames(db)
+
+
+SAID = "<p>From telegram 1 ([account name 1]) to [name 1]</p>"
+
+
+def test_a_name_is_read_where_its_label_stands(names):
+    """#380: a sentence says "[account name 1]", and the list under it gives the name."""
+    a, b = ROWS["A"], ROWS["B"]
+    whole = "<p>From telegram 1 (Deleted Account) to O&#x27;Brien, leader</p>"
+    assert names.read(f"<div>{SAID}{_listed(a, b)}</div>") == f"<div>{whole}</div>"
+    assert names.count == 2
+    # one list for each part, the same labels in both, a tooltip, and a message that says a label
+    cited = Q("[account name 1]")
+    page = f"<div><p title='[account name 1]'>{cited}</p>{_listed(a)}</div><div>{SAID}{{}}</div>"
+    assert names.read(page.format(_listed(a, b))) == (
+        f"<div><p title='Deleted Account'>{cited}</p></div><div>{whole}</div>"
+    )
+    # a record's id is cited in a sentence only for its words; another span stays
+    ids = "<p>From {} by {}</p>".format
+    assert names.read(ids(Q("contact:Deleted 7"), Q("Deleted 7"))) == ids(
+        "contact:Deleted 7", Q("Deleted 7")
+    )
+    # a label holds only in the part its list ends
+    left = names.read(f"<div>{SAID}{_listed(a, b)}</div><p>[account name 1]</p>")
+    assert left.endswith("<p>[account name 1]</p>")
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        ("Deleted Account", "Deleted Accounts"),
+        ("[account name 1]", "[contact name 1]"),
+        ("[account name 1]", "[account name 2]"),
+        ("Telegram 2", "Telegram 6"),
+        ("and 1 more", "and 2 more"),
+        ("(account name, ", "("),
+        (ROWS["A"], ""),
+        (ROWS["A"], ROWS["A"] * 2),
+        ("never prints", "prints"),
+    ],
+)
+def test_a_list_that_is_wrong_in_anything_stays_to_be_read(names, right, wrong):
+    lists = _listed(*ROWS.values())
+    assert right in lists
+    read = names.read(f"<div>{SAID}{lists.replace(right, wrong)}</div>")
+    assert "names-here" in read or "[account name 1]" in read
+    # and so does one with a name that nothing above it gives
+    assert "names-here" in names.read(f"<div><p>[name 1]</p>{lists}</div>")
+
+
+def test_the_records_of_two_fields_of_one_kind_count_together(tmp_path):
+    """An app's name stands on its conversations and on its calls."""
+    db = tmp_path / "case.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE threads (id TEXT, title TEXT, app TEXT)")
+    c.execute("CREATE TABLE calls (id TEXT, app TEXT)")
+    c.execute("CREATE TABLE audit_log (actor TEXT)")
+    c.executemany("INSERT INTO threads VALUES (?, 'Bo', 'Deleted')", [("thr:1",), ("thr:2",)])
+    c.executemany("INSERT INTO calls VALUES (?, 'Deleted')", [("call:1",), ("call:2",)])
+    c.commit()
+    c.close()
+    said = "app name, call:1, call:2, thr:1 and 1 more"
+    assert ListedNames(db).names == {"Deleted": ("app name", said)}
+
+
+def test_a_given_zone_is_told_as_set_aside_for_a_phone_that_changed_zone(case, tmp_path):
+    """#336: the expert's zone is not read, and the report says whose it was and when."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    given = {"device_id": "dev:item1", "zone": "America/New_York"}
+    c.execute(
+        "INSERT INTO audit_log SELECT max(seq) + 1, '2026-12-01T00:00:00Z', 'expert:jane',"
+        " 'device.timezone', ?, 'x', 'y' FROM audit_log",
+        (json.dumps(given),),
+    )
+    c.commit()
+    said = {}
+    for spans in (None, []):
+        payload = json.dumps({"leapp": {"device": {"zone_spans": spans}}})
+        c.execute(
+            "UPDATE source_coverage SET payload_json = ? WHERE source_id = 'item1'", (payload,)
+        )
+        c.commit()
+        r = tc.page_reader(db, ZONES)
+        assert r is not None
+        r.log_length = len(r.words.log)
+        said[spans is None] = " ".join(x for part in _limits(r) for x in part)
+    c.close()
+    aside = " kept time in America/New_York; Mabillon did not read it"
+    assert "The phone's time zone is an expert statement" in said[True]
+    assert aside not in said[True]
+    assert "The phone's time zone is an expert statement" not in said[False]
+    assert aside in said[False]
+    assert "expert:jane said on 2026-12-01T00:00:00Z that" in said[False]
+
+
+def test_the_timeline_names_the_phones_it_cannot_place(case, tmp_path):
+    """One with no zone, and one whose import found a change of zone (#336)."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    payload = json.dumps({"leapp": {"device": {"zone_spans": []}}})
+    c.execute("UPDATE source_coverage SET payload_json = ? WHERE source_id = 'item1'", (payload,))
+    c.commit()
+    c.close()
+
+    def notes(zones: dict[str, str]) -> set[str]:
+        r = tc.page_reader(db, zones)
+        assert r is not None
+        rows = CaseTimeline(r.facts, r.words, r.quotes.counts, 5).rows
+        return {n for row in rows for n in row.notes if n.endswith("not compared here.")}
+
+    assert notes(ZONES) == set()
+    one, two = notes({}), notes({"item2": "America/New_York"})
+    assert len(one) == 2 and len(two) == 1
+    (moved,) = two
+    assert moved in one
+    assert " recorded more than one time zone or a change of zone, so its times are" in moved
+    assert any(" does not state its time zone, so its records" in n for n in one)
+
+
+@pytest.mark.parametrize(
+    ("raw", "note"),
+    [
+        ("1705345982", " (UTC epoch seconds)"),
+        ("1705345982.6", " (UTC epoch seconds)"),
+        ("1705345983.5", ""),  # a count that gives another time
+        ("1705345982 (LEAPP UTC epoch)", ""),
+        ("1/15/2024 7:13:02 PM", ""),
+        (None, ""),
+    ],
+)
+def test_a_bare_count_of_seconds_is_named_only_when_it_gives_the_time(raw, note):
+    utc = datetime(2024, 1, 15, 19, 13, 2, tzinfo=UTC)
+    f = Fact("msg:p:t/1", "message", "p", "t/1", utc, "2024-01-15T19:13:02Z", raw, "hello")
+    assert f.seconds_note == note

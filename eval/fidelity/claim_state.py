@@ -381,7 +381,7 @@ class ClaimStates:
                 continue
             out += (
                 f" {self.facts.called(f.source)} prints it in {offset_said(off)} as"
-                f" \u201c{f.raw}\u201d, not in {name}."
+                f" \u201c{f.raw}\u201d{f.seconds_note}, not in {name}."
             )
         return out
 

@@ -89,6 +89,35 @@ FLAGGED = ("Differs", "Order differs", "Weekday differs")
 STATUSES = (*FLAGGED, "Matches", "No record tied", "Not compared")
 
 
+def moved(import_: dict) -> bool:
+    """Whether the import found that the phone changed zone."""
+    return ((import_.get("leapp") or {}).get("device") or {}).get("zone_spans") is not None
+
+
+def _unplaced(facts: Facts, words: CaseWords) -> list[str]:
+    """The notes that name the phones with no zone, and those that changed zone (#336)."""
+    none, more = [], []
+    for sid in sorted(k for k, s in facts.sources.items() if s.kind != "govdoc"):
+        if facts.zone_names.get(sid) is None:
+            phone = facts.phone_of.get(sid)
+            name = (phone and phone.label) or facts.sources[sid].file
+            (more if moved(words.coverage.get(sid, {})) else none).append(name)
+    out = []
+    if none:
+        does, its = ("does", "its") if len(none) == 1 else ("do", "their")
+        out.append(
+            f"{', '.join(none)} {does} not state {its} time zone, so {its} records are not"
+            " compared here."
+        )
+    if more:
+        its = "its" if len(more) == 1 else "their"
+        out.append(
+            f"{', '.join(more)} recorded more than one time zone or a change of zone, so {its}"
+            f" times are not placed in one zone and {its} records are not compared here."
+        )
+    return out
+
+
 class CaseTimeline:
     def __init__(self, facts: Facts, words: CaseWords, counts: Counts, tolerance: int) -> None:
         self.facts, self.counts, self.minutes = facts, counts, tolerance
@@ -110,6 +139,7 @@ class CaseTimeline:
             for (v,) in facts.db.execute(sql)
             if v
         }
+        self.unplaced = _unplaced(facts, words)
         tied = self._tie()
         self.rows = [self._row(s, tied.get(s.id, [])) for s in self.said]
         end = datetime.max.replace(tzinfo=UTC)
@@ -147,7 +177,7 @@ class CaseTimeline:
         close = abs(_off(wall, s.start, s.end)) <= self.pad.total_seconds()
         sign = "-" if minutes < 0 else "+"
         h, m = divmod(abs(minutes), 60)
-        raw = f.raw or f"{wall:%Y-%m-%d %H:%M:%S}"
+        raw = f"{f.raw}{f.seconds_note}" if f.raw else f"{wall:%Y-%m-%d %H:%M:%S}"
         if not near and close:
             return (
                 f"The stated time agrees with the clock the report printed ({raw}, UTC{sign}"
@@ -236,6 +266,8 @@ class CaseTimeline:
         for x in (x for t in tied for x in t.shown if x.printed):
             row.printed.add(x.fact.id)
             row.notes += [n for n in x.printed if n not in row.notes]
+        if s.zone is None:  # else the phones' own zones do not matter
+            row.notes += self.unplaced
         return row
 
     def _judge(self, row: Row) -> None:

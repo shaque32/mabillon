@@ -95,9 +95,10 @@ from eval.fidelity.case_words import CaseWords  # noqa: E402
 from eval.fidelity.check_counts import Counts  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
+from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -556,10 +557,12 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     return recs
 
 
-def page_text(path: Path) -> str:
+def page_text(path: Path, marks: ListedNames | None = None) -> str:
     """A page's text exactly as written: a line ending inside a cited message is the source's
-    own ("\\r\\n" in two v5 texts), so none is translated."""
-    return path.read_bytes().decode("utf-8")
+    own ("\\r\\n" in two v5 texts), so none is translated. Only the labels Mabillon prints
+    for some names are read as those names (listed_names.py)."""
+    text = path.read_bytes().decode("utf-8")
+    return marks.read(text) if marks else text
 
 
 _ISO_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
@@ -736,6 +739,7 @@ def unbalanced(span: str) -> bool:
 
 _Q_RE = re.compile(r'<span class="q">(.*?)</span>', re.S)
 _JOIN_RE = re.compile(r'</span>(\s*|(?:</?mark>)+)<span class="q">')
+_OPTION_RE = re.compile(r"<option\b.*?</option>", re.S)
 _Q_OPEN = '<span class="q">'
 
 
@@ -908,7 +912,8 @@ _WINDOW = re.compile(
     rf" \((?P<c>{_END})(?: to (?P<d>{_END}))? UTC\)"
 )
 _OWN_ZONE = re.compile(
-    r"<span class=\"q\">(?P<raw>[^<]+)</span> \(UTC[+-]\d{2}:\d{2}\); in the phone(?:'|&#x27;)s own"
+    r"<span class=\"q\">(?P<raw>[^<]+)</span>" + _EPOCH_NOTE + r" \(UTC[+-]\d{2}:\d{2}\);"
+    r" in the phone(?:'|&#x27;)s own"
     r" zone \((?P<zone>[A-Za-z_/+\-]+)\) it is (?P<local>"
     + _LOCAL
     + r"|[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}:\d{2} [AP]M [A-Z]{2,5})"
@@ -1272,6 +1277,11 @@ class Tracer:
         # Only a cited span joins the next: a label ("Quoted:", "As exported:") or a link arrow
         # closed by the same </span> stays apart, or the span after it is never read
         # (independent re-run of the tracer, 2026-12-15).
+        if page == "identities.html" and self.word_for_word:
+            # A drop-down's choice is an account's or a person's name, which the word reader
+            # compares whole with the one its value names (read_case.py, `_option`).
+            text, n = _OPTION_RE.subn("", text)
+            rep.counts["drop-down choices"] += n
         text = _JOIN_RE.sub(_join_cited, text)
         for raw in _Q_RE.findall(text):
             span = html.unescape(raw)
@@ -2981,10 +2991,12 @@ def unbalanced_in_origin(span: str, u: Universe) -> bool:
     return any(span == part for parts in u.parts.values() for part in parts)
 
 
-def run(tracer: Tracer, pages: list[Path], cited: set[str]) -> Report:
+def run(
+    tracer: Tracer, pages: list[Path], cited: set[str], marks: ListedNames | None = None
+) -> Report:
     rep = Report()
     for p in pages:
-        text = page_text(p)
+        text = page_text(p, marks)
         if not text.strip():
             rep.add(MISSING_TEXT, p.name, "nothing", "a page that holds no text")
         tracer.check_page(p.name, text, rep)
@@ -3150,8 +3162,10 @@ def main(argv: list[str] | None = None) -> int:
         a.document,
         a.definitions,
     ) as tracer:
-        rep = run(tracer, a.pages, set(tracer.recs))
-        pages = {p.name: page_text(p) for p in a.pages}
+        marks = ListedNames(a.case)
+        rep = run(tracer, a.pages, set(tracer.recs), marks)
+        rep.counts["names read for their labels"] = marks.count
+        pages = {p.name: page_text(p, marks) for p in a.pages}
         floor(tracer, pages, rep)
     with stopping(rep, "checks", "statements"):
         statements(a.case, rep)
