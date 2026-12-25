@@ -170,7 +170,8 @@ def test_flags_from_the_claim_page(db, conn):
     assert "Your flags on this claim (1)" in get(app, "/claim", id="C05").text
 
     case_page = get(app, "/").text
-    assert "<dt>Flags</dt><dd><a href='/log#flags'>1</a></dd>" in case_page
+    flags_row = "<dt>Flags</dt><dd><a href='/log#flags'>1</a> label or verdict marked as wrong</dd>"
+    assert flags_row in case_page
     log_page = get(app, "/log").text
     assert "<h2 id='flags'>Flags</h2>" in log_page and "Download the redacted summary" in log_page
     r = get(app, "/flags/summary.json", pilot="P1")

@@ -5,7 +5,7 @@ is in reach. Every test runs on the scripted demo case."""
 from __future__ import annotations
 
 from tests.test_read_more import app, get, visible  # noqa: F401
-from ui import pages
+from ui import log_page
 
 
 def test_the_log_comes_before_the_flags_tool_and_its_count_links_down_to_it(app):  # noqa: F811
@@ -28,8 +28,8 @@ def test_newest_200_or_all_shows_only_when_there_are_more_than_200(app, monkeypa
     assert "aria-label='Show'" not in page and ">Newest 200<" not in page
     assert "aria-label='Page views'" in page  # the page-view filter still shows
     # a longer log offers the choice, with the count All would show
-    real = pages.audit_log_summary
-    monkeypatch.setattr(pages, "audit_log_summary", lambda conn: {**real(conn), "entries": 900})
+    real = log_page.audit_log_summary
+    monkeypatch.setattr(log_page, "audit_log_summary", lambda conn: {**real(conn), "entries": 900})
     longer = get(app, "/log")
     bar = longer.split("<div class='logbar'>", 1)[1].split("</div>", 1)[0]
     assert "<span class='on' aria-current='true'>Newest 200</span>" in bar

@@ -173,7 +173,7 @@ def test_the_check_reads_the_rationale_as_it_would_be_printed():
 
 
 def _overview_items(page: str) -> list[str]:
-    card = page.split("<div class='card' id='withheld'>", 1)[1].split("</div></div>", 1)[0]
+    card = page.split("<div id='withheld'>", 1)[1].split("</ul>", 1)[0]
     return re.findall(r"<span class='mono'>([^<]*)</span>", card)
 
 

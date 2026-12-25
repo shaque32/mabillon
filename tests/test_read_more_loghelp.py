@@ -5,8 +5,9 @@ in view to the visible page."""
 
 from __future__ import annotations
 
+from core.review import activity
 from tests.test_read_more import app, folds, get, visible  # noqa: F401
-from ui import log_page, pages
+from ui import log_page
 
 LOG_INTRO = (
     "Every step taken in this case, by Mabillon and by you, in order. Each entry is chained to "
@@ -51,7 +52,7 @@ def test_activity_is_one_line_and_the_warning_sits_at_the_switch(app, monkeypatc
     warning = "Once included, anyone who reads the report sees it."
     assert f"In the report: left out.</strong> {warning}" in switch
     # the switch when on (read only: the demo database is not written)
-    monkeypatch.setattr(pages.activity, "in_report", lambda conn: True)
+    monkeypatch.setattr(activity, "in_report", lambda conn: True)
     on = visible(get(app, "/activity"))
     assert "In the report: included.</strong> Anyone who reads the report sees it." in on
 

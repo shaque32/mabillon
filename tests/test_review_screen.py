@@ -290,7 +290,11 @@ def test_claims_and_stipulations_from_the_screen(db, conn):
         conn.execute("SELECT status FROM stipulations WHERE id = ?", (stip,)).fetchone()[0]
         == "rejected"
     )
-    assert "Verdicts are out of date" in get(app, "/").text
+    # the new claim and the reworded one need a full audit, so that is the case page's next step;
+    # it lists the change that waits, and Claims offers the re-run
+    case = get(app, "/").text
+    assert "2 claims have no verdict yet" in case and "Waiting: 1 stipulation change" in case
+    assert "Verdicts are out of date" in get(app, "/claims").text
     dev = conn.execute("SELECT subject_id FROM stipulations WHERE id = ?", (stip,)).fetchone()[0]
     post(app, "/stipulate", device=dev, person="Daniel Petrov")
     assert (
