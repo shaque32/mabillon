@@ -113,6 +113,20 @@ def link(path: str, **params: str) -> str:
     return path + "?" + "&".join(f"{k}={urlquote(v, safe='')}" for k, v in params.items())
 
 
+# Enter in a text box, on a choice or on a tick box presses its form's first submit button, so
+# Enter in a decision's reason box used to press Accept. This button comes first and takes the
+# Enter. Its method, "dialog", closes the dialog a form is in; no form here is in one, so nothing
+# is sent and what was typed stays (HTML standard, form submission). It is enabled and drawn
+# (.vh, ui/theme.py): a browser may pass over a disabled button, or one that is not drawn, and
+# press the next one, which decides.
+NO_ENTER = (
+    "<button type='submit' class='vh' formmethod='dialog' formnovalidate tabindex='-1'"
+    " aria-hidden='true'></button>"
+)
+# The forms Enter still sends: each has one button, and none records anything about the evidence.
+ENTER_SENDS = frozenset({"/expert", "/case/open", "/case/new", "/cloud/key", "/timeline/settings"})
+
+
 class Page:
     """Shared page furniture: token for forms, the reviewing expert, a flash message, the open
     case's name, and a line about background work (an audit or claim proposal running)."""
@@ -155,12 +169,14 @@ class Page:
         self, action: str, body: str, cls: str = "box", back: str = "", anchor: str = ""
     ) -> str:
         """anchor: the id of the element to come back to after the post, so a click does not
-        land the expert at the top of a long page."""
+        land the expert at the top of a long page. The Enter key sends only the forms in
+        ENTER_SENDS; every other form opens with NO_ENTER."""
         if back and anchor:
             back = f"{back}#{urlquote(anchor, safe='')}"
         return (
             f'<form method="post" action="{e(action)}" class="{cls}">'
-            f'<input type="hidden" name="token" value="{e(self.token)}">'
+            + ("" if action in ENTER_SENDS else NO_ENTER)
+            + f'<input type="hidden" name="token" value="{e(self.token)}">'
             + self.case_field()
             + (f'<input type="hidden" name="next" value="{e(back)}">' if back else "")
             + body
@@ -4297,7 +4313,8 @@ def _upload_form(
     off = " disabled" if disabled else ""
     return (
         "<form method='post' action='/case/import' enctype='multipart/form-data' class='box'>"
-        f"<input type='hidden' name='token' value='{e(page.token)}'>"
+        + NO_ENTER
+        + f"<input type='hidden' name='token' value='{e(page.token)}'>"
         + page.case_field()
         + f"<input type='hidden' name='kind' value='{e(kind)}'>"
         f"<p><strong>{e(label)}</strong>"
