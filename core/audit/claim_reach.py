@@ -27,7 +27,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from core.audit import claim_answer as ca
-from core.audit import claim_gaps
+from core.audit import claim_gaps, claim_other
 from core.audit.claim_calls import without_untaken
 
 if TYPE_CHECKING:
@@ -448,7 +448,7 @@ class Reach:
 
     def _places(self, p: Part) -> Iterator[_Text]:
         """The part's own words in the claim; the same words twice are read at both places."""
-        at, claim = self.claim.find(p.words), _level(self.claim)
+        at, claim = self.claim.find(p.words), _level(claim_other.stop_outside(self.claim))
         while at >= 0:
             texts = [
                 self.check._own_words(  # noqa: SLF001
@@ -544,6 +544,11 @@ class Reach:
                     continue
                 if m[0].endswith("time") and self._told_before(p, t, m, rows):
                     continue
+                if claim_other.until_told(self, t.all[slice(*t.sentence(m.start()))], m[0], rows,
+                    t.all[m.end() : t.sentence(m.start())[1]]):  # fmt: skip
+                    continue
+                if claim_other.ends_of_counted(self, p, t, m, rows):
+                    continue
                 yield m, kind
         for m in _WHOLE.finditer(text):
             if re.match(rf"\W*(?:the )?(?:one|first|last|second|third|fourth|{_ONE}|\d+) of\b",
@@ -633,7 +638,7 @@ class Reach:
         return any(
             s.start <= m.start() < s.end or 0 <= s.start - m.end() <= 1
             for s in self._spans(t, a, b)
-        ) and bool(re.match(r"(?:until|till|beginning|starting|commencing)$", m[0], re.I))
+        ) and bool(re.match(r"(?:until|till|beginning|starting|commencing|the end)$", m[0], re.I))
 
     def _own_ends(self, p: Part, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
         """The start and the end of one cited call, and the first or last words of one message."""
@@ -701,7 +706,7 @@ class Reach:
         return bool(
             re.search(
                 r"\b(?:second|third|fourth|fifth|a (?:\w+ ){0,2}(?:call|chat)|that call"
-                r"|the call)\b",
+                r"|the call|the \w+ call (?=(?:that|which) $))\b",
                 t.all[max(0, a - 40) : m.start()],
                 re.I,
             )
@@ -1109,6 +1114,9 @@ class Reach:
                                         t.all[m.start() :], re.I):  # fmt: skip
             days = self._single_days(t, a, m.start(), f)
             spans += [s for s in days if _LEADS.match(_WEEKDAY.sub("", t.all[a : s.start]))]
+        if kind in ("first", "last"):  # "his last text to her on May 4 left at 9:10"
+            days = self._single_days(t, m.end(), b, f)
+            spans += [s for s in days if claim_other.of_that_day(t.all, m.end(), s.start, s.end)]
         if kind == "whole" or kind == "none" and not rows:  # one day, of the calls themselves
             spans += self._single_days(t, lo, min(hi, m.end()) if kind == "whole" else hi, f)
             if kind == "none":
@@ -1185,6 +1193,7 @@ class Reach:
                 and x <= y
             ):
                 out.append(_Span(d.start(), e.end(), x, y, exact=False))
+        out += [_Span(s, e, x, y) for s, e, x, y in claim_other.to_months_end(text, days)]
         clocks = ca._clock_ranges(text)
         for (s, _, lo, hi), (_, e, *_rest) in zip(clocks[::2], clocks[1::2], strict=False):
             for _, x in days:

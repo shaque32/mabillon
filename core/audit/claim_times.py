@@ -15,6 +15,8 @@ from core.audit.claim_counts import NUMBER, number
 
 SENTENCE = re.compile(
     r"(?<!\bM[rs])(?<!\bDr)(?<!\bMrs)(?<! [ap])(?<!\.[mM])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
+    # "at 2:26 p.m. The call lasted": a sentence may end in an hour
+    r"|(?<= [ap]\.m\.)\s+(?=(?:The|It|Its|He|She|They|That|This|His|Her|Their|Both|Each)\b)"
 )
 
 # ---------------------------------------------------------------- what a message told
@@ -37,7 +39,9 @@ _OPENS = re.compile(
 # "proposed coffee at 9:00": the hour is the coffee's
 _PROPOSED = re.compile(r"\b(?:propos|suggest|offer|request)\w* (?:[a-z]+ ){1,3}(?:at|for) $", re.I)
 _AN_HOUR = re.compile(r"\d{1,2}(?::\d\d| ?[ap]\.? ?m\b)", re.I)
-_ABOUT = re.compile(r"\b(?:about|concerning|regarding|on the subject of|for)\b", re.I)
+_ABOUT = re.compile(
+    r"\b(?:about(?! (?:\d|noon|midnight))|concerning|regarding|on the subject of|for)\b", re.I
+)
 # "for Sunday", "a shipment expected on March 12"
 _FOR = re.compile(r"\b(?:for|to|until) (?:the |this |next )?$", re.I)
 _DUE = re.compile(
@@ -135,8 +139,14 @@ _AMOUNT = re.compile(
     re.I,
 )
 _IS_LENGTH = re.compile(
-    r"^[ -](?:(?!later|after|before|earlier|to )\w+ ){0,3}?(?:calls?|long|in length|in duration"
+    r"^[ -](?!(?:an?|the|another|his|her|their) )(?:(?!later|after|before|earlier|to )\w+ ){0,3}?"
+    r"(?:calls?|long|in length|in duration"
     r"|voicemails?)\b",
+    re.I,
+)
+_CALL_OF = re.compile(  # "a call of two minutes to QUILL"
+    r"\b(?:calls?|voicemails?) (?:of|lasting|that lasted)(?: (?:about|around|just|over|under|nearly"
+    r"|almost|exactly|approximately|roughly|some))? $",
     re.I,
 )
 _LENGTH_OF = re.compile(
@@ -266,7 +276,7 @@ def amounts(words: str) -> list[Amount]:
         apart = bool(_STANDS_APART.match(after))
         use = (
             "gap" if apart
-            else "length" if _IS_LENGTH.match(after)
+            else "length" if _IS_LENGTH.match(after) or _CALL_OF.search(before)
             else "gap" if _GAP_AFTER.match(after)
             else "length" if _LENGTH_OF.search(before)
             else "gap" if _GAP_BEFORE.search(before)

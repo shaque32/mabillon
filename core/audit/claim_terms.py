@@ -25,13 +25,15 @@ _A_LABEL = re.compile(  # another name of the document's own
     r"\b[A-Z]{2,}-\d+\b|\b[Tt]he [\"“]?[A-Z]{3,}\b(?! (?:PHONE|TELEPHONE|DEVICE|ACCOUNT|NUMBER))"
 )
 _FROM_BEHIND = re.compile(  # what stands between a value and the label it is given to
-    r"[\s,)]*(?:(?:is|was|were|has been|which|that|and|then|also|herein(?:after)?|later) )*"
+    # the second of two names in one bracket: Rosa HALE ("HALE" or "SUBJECT-3")
+    r"[\"”],? (?:or|and|a/?k/?a) (?:the )?[\"“]"
+    r"|[\s,)]*(?:(?:is|was|were|has been|which|that|and|then|also|herein(?:after)?|later) )*"
     r"(?:[\s,)]*[(\"“]+\s*(?:hereinafter )?|(?:(?:known|identified|referred to|described|saved"
     r"|listed) (?:\w+ )?as|(?:used|operated|held|owned|carried|controlled) by"
     r"|(?:belong(?:s|ed|ing)|assigned|subscribed|registered) to) )(?:the )?[\"“]?"
 )
 _REACHED = re.compile(  # "CW-1 called (646) 555-0104": the number of the other one
-    r"\b(?:call|text|messag|contact|phon|dial|rang|wrote|sent|spoke|met|told)\w*\b"
+    r"\b(?:call|text|messag|contact|(?:tele)?phon(?=ed|ing)|dial|rang|wrote|sent|spoke|met|told)\w*\b"
     r"(?!.*\b(?:from|using|number (?:was|is)))",
     re.S,
 )

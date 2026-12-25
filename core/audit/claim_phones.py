@@ -52,6 +52,12 @@ _FILE_OF = re.compile(
     r"\b(?:log|logs|records?|report|history|extraction|download|data)\b[^.,;]*$", re.I
 )
 
+_CHAT_WITH = re.compile(  # with names as Counter.marked writes them
+    r"(?:\x02(?P<whose>[^\x03]*)\x03(?:'s?)? (?:[\w-]+ ){0,3}?)?"
+    r"\b(?:chats?|threads?|conversations?|correspondence|messages|texts|calls) with (?:the )?$",
+    re.I,
+)
+
 
 def other_phone(counter: Counter, said: str, rows: Sequence[Any]) -> str:
     """Why the records a part cites are not of the phone or the number it names, or "". `said` is
@@ -80,8 +86,11 @@ def other_phone(counter: Counter, said: str, rows: Sequence[Any]) -> str:
         if not _BOTH_FILES.search(said) and len(far) < 2:
             return f"{m[0]!r}: the records it cites are with one number"
     on = _names_on(counter, rows)
-    for m in IN_FILE.finditer(counter.marked(named, on)):
+    marked = counter.marked(named, on)
+    for m in IN_FILE.finditer(marked):
         n = next(iter(re.findall(r"\x02([^\x03]*)\x03", m[0])), "")
+        if re.match(r"\x02[^\x03]*\x03 ", m[0]) and (w := _CHAT_WITH.search(marked[: m.start()])):
+            n = w["whose"] or ""  # "the TABLET's chat with QUILL shows": the file is the TABLET's
         if n in {a.casefold() for a in search.apps}:  # "Telegram recorded that ..."
             continue
         if n and not any(n in counter.sides(r)[2] | _users(counter, r) for r in rows):

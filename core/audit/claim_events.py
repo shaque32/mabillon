@@ -60,7 +60,10 @@ _THEIRS = re.compile(  # "X answered Y's question 'q' at 7:45": the hour is that
 )
 _IN_ORDER = re.compile(  # "a call that was followed by a text", "that call preceded the text"
     r"\b(?:(?P<back>(?:was|were|been|being) preceded by"
-    r"|followed(?= (?:the|that|this|his|her|their|an?|[\w.-]+'s?) (?![^.;,]*\bby\b)))"
+    r"|followed(?= (?:the|that|this|his|her|their|an?|[\w.-]+'s?) (?![^.;,]*\bby\b))"
+    # "it followed by three minutes a call that he had placed"
+    r"|followed(?= by (?:[\w-]+ ){1,4}?(?:seconds?|minutes?|hours?|days?)"
+    r" (?:the|that|his|her|their|an?|another) ))"
     r"|followed(?= [^.;]{0,50}?\bby\b)"
     r"|preceded(?= (?:the|that|this|his|her|their|an?|[\w.-]+'s?) ))"
 )
@@ -617,6 +620,8 @@ class Events:
         def turned(o: Any, r: Any) -> bool:
             return self._then(r, o)
 
+        if act.placed and self._opens_another(x, act):
+            return  # "He called. A minute before the call, she had written": of what comes next
         if act.placed and (m := _IN_ORDER.match(text, act.start)):
             yield act.word, turned if m["back"] else self._then, left
         elif m := self._opens(_AFTER, y.start):
@@ -636,6 +641,17 @@ class Events:
             yield w[0], self._then, left
         elif not answers and said and (w := _BACK.match(text, act.end)):
             yield act.word + w[0], self._then, left
+
+    def _opens_another(self, x: Statement, act: Act) -> bool:
+        """Whether "before the call" stands in a sentence of its own ahead of another act, whose
+        place beside that call it gives, and not the place of what was told of before it."""
+        later = next((v for v in self._acts if v.start >= act.end and not v.placed), None)
+        return (
+            later is not None
+            and _BESIDE.match(self.read.text, act.start) is not None
+            and any(x.start < e <= act.start for e in self._ends)
+            and not any(act.end <= e <= later.start for e in self._ends)
+        )
 
     def _opens(self, rx: re.Pattern[str], at: int) -> str:
         """The "after" or "before" that a statement opens with, when an act follows it."""
