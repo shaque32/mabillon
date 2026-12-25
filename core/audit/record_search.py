@@ -1862,7 +1862,7 @@ def _same(x: _Row, r: _Row, keys: Callable[[_Row], set[str]]) -> bool:
     if gap < x.duration_s - 1 and gap <= 15:  # it starts before the other one could have ended
         return not (a and b) or bool(a & b) or x.app != r.app
     other = abs(gap - x.duration_s) <= 5 and abs(x.duration_s - r.duration_s) <= 3
-    return other and (x.app == r.app or "unknown" in (x.app, r.app))
+    return other and (x.app == r.app or "unknown" in (x.app, r.app) or bool(a & b))
 
 
 def _called(names: set[str]) -> set[str]:

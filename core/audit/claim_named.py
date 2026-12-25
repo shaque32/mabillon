@@ -394,7 +394,7 @@ def slow_answer(
 
 _NOW_IT_IS = re.compile(
     r"\b(?:it'?s|its|it is|now)(?: (?:about|almost|like|only|already|past|just))? "
-    r"(?P<h>1[0-2]|[1-9])(?::(?P<m>[0-5]\d))? ?(?P<ap>[ap])\.?m?\b",
+    r"(?:(?P<h>1[0-2]|[1-9])(?::(?P<m>[0-5]\d))? ?(?P<ap>[ap])\.?m?|(?P<w>noon|midnight))\b",
     re.I,
 )
 
@@ -413,7 +413,10 @@ def points_to_zone(check: AnswerCheck, because: str, ids: Iterable[str], zone: s
             continue
         if r.ts and (m := _NOW_IT_IS.search(r.text)):
             local = r.ts.astimezone(ZoneInfo(zone))
-            said = int(m["h"]) % 12 * 60 + int(m["m"] or 0) + 720 * (m["ap"].casefold() == "p")
+            if m["w"]:
+                said = 720 * (m["w"].casefold() == "noon")
+            else:
+                said = int(m["h"]) % 12 * 60 + int(m["m"] or 0) + 720 * (m["ap"].casefold() == "p")
             off = abs(local.hour * 60 + local.minute - said)
             if min(off, 1440 - off) > 35:
                 return False

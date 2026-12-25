@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo, available_timezones
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.audit import (
+    claim_agrees,
     claim_confirm,
     claim_counts,
     claim_days,
@@ -926,6 +927,7 @@ class AnswerCheck:
             or claim_events.another_day(self, claim, p)
             or self._same(claim, p)
             or self._in_another_zone(claim, p)
+            or claim_agrees.does_not_differ(self, claim, p, rows)
         ):
             return [said]
         quoted = [_words(q) for q in _QUOTED.findall(p.words) or _QUOTED.findall(claim)]
@@ -1390,6 +1392,7 @@ class AnswerCheck:
             out += self._miscounted(claim, p)
             out += [x] if (x := claim_other.not_between(self, claim, p)) else []
             out += [x] if (x := claim_other.another_until(p, self._rows(p))) else []
+            out += [x] if (x := claim_agrees.of_two_calls(self, claim, p)) else []
             out += self._unlike(claim, p) + self._none_longer(claim, p) + self._content(claim, p)
             out += claim_named.problems(self, claim, p)
             cited = [self.search.row(c.id) for c in p.records]
@@ -2048,7 +2051,7 @@ class AnswerCheck:
                 x.beyond
                 or x.seconds in told
                 or not _CALL_RAN.search(blank[: x.at])
-                and claim_times.is_told(_blank(claim), at + x.at, at + x.end, ())
+                and claim_times.is_told(claim_agrees.stops(claim), at + x.at, at + x.end, ())
             ):
                 continue  # "an hour after the theft", "that he would be ten minutes late"
             rows = (found or cited) if x.none or x.longest else near(x.at) or found

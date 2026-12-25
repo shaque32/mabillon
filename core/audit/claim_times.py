@@ -112,7 +112,7 @@ _BOUND = re.compile(
     re.I,
 )
 _NOT_UNTIL = re.compile(r"\b(?:not|never|n['’]t|no|waited)\b[^.;]*$", re.I)
-_CLOSE = re.compile(r"\b(?:shortly|just|soon|moments|immediately|right|a little)(?: \w+)? $", re.I)
+_CLOSE = re.compile(r"\b(?:shortly|slightly|just|soon|moments|immediately|right|a little)(?: \w+)? $", re.I)
 
 
 def bound(before: str) -> tuple[str, bool, bool] | None:
@@ -180,7 +180,7 @@ _CALL_OF = re.compile(  # "a call of two minutes to QUILL"
 )
 _LENGTH_OF = re.compile(
     r"\b(?:last\w*|for|duration|length|ran|runs|running|calls? of|connected|on the (?:line|phone)"
-    r"|voicemail of|totall?\w*)(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
+    r"|voicemail of|totall?\w*)(?: a (?:little|bit)| well)?(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
     re.I,
 )
 _GAP_BEFORE = re.compile(
@@ -189,11 +189,14 @@ _GAP_BEFORE = re.compile(
     re.I,
 )
 _GAP_AFTER = re.compile(
-    r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|gap|interval|pause|span|period"
+    r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|hence|thereafter|on(?=[,.;])|gap|interval|pause|span|period"
     r"|window|pass\w*|elapsed|went by|between|separat\w+|to (?!the\b)[a-z]+)\b",
     re.I,
 )
-_STANDS_APART = re.compile(r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior)\b", re.I)
+_STANDS_APART = re.compile(
+    r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|hence|thereafter|on(?=[,.;]))\b",
+    re.I,
+)
 _NO_AMOUNT = re.compile(r"^ (?:of|past|to (?:\d|the hour)|late)\b", re.I)  # "ten past nine"
 _WITHIN = re.compile(r"\b(?:within|inside)(?: \w+)? $", re.I)  # "within ten minutes of that call"
 _OF_THAT = re.compile(r"^ of (?!\d|(?:noon|midnight|midday)\b)", re.I)
@@ -382,8 +385,17 @@ _SUM = re.compile(
 )
 
 
+# "Taken together, the five calls between them, from March 2 on, lasted": of all that follows
+_SUM_AHEAD = re.compile(
+    r"(?:^|[.;]\s)\s*(?:taken together|together|altogether|in (?:all|total)|combined),?\s[^.;]*$",
+    re.I,
+)
+
+
 def is_sum(words: str, x: Amount) -> bool:
     """Whether an amount is what several calls ran together, "a combined nine minutes"."""
+    if x.use != "gap" and _SUM_AHEAD.search(words[: x.at]):
+        return True
     ends = [m.end() for m in _CLAUSE.finditer(words, 0, x.at)]
     end = next((m.start() for m in _CLAUSE.finditer(words, x.end)), len(words))
     return x.use != "gap" and bool(_SUM.search(words, ends[-1] if ends else 0, end))
@@ -457,6 +469,8 @@ def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
         return any(0 <= g <= x.seconds + edge for g in gaps)
     if x.side == "least":
         return any(g >= x.seconds - edge for g in gaps)
+    if slack == 60 and not x.rough:  # by the clock they are told as so many minutes or not
+        return any(abs(g - x.seconds) < slack for g in gaps)
     return any(abs(g - x.seconds) <= slack for g in gaps)
 
 

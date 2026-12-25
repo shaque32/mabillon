@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from core.audit import claim_answer as ca
-from core.audit import claim_times
+from core.audit import claim_agrees, claim_times
 from core.audit.claim_counts import NUMBER, number
 from core.audit.claim_who import EITHER, GOT, SENT, Someone, fits
 
@@ -1281,6 +1281,7 @@ class Days:
                 or re.fullmatch(r",? at ", self.plain[b : m.start()])
             ]  # fmt: skip
             head = self.plain[: m.start()]
+            days = claim_agrees.in_turn(self.plain, m, self.dates) or days
             if len(days) != 1 or self._told(*m.span()) or claim_times.bound(head):
                 continue
             if re.search(r"\bbetween\b|\bfrom\b|\b(?:to|until|through) $", head[-60:]):
