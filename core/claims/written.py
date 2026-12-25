@@ -104,10 +104,24 @@ _SAYS_MORE = re.compile(
 )
 
 
+# "a missed call from VOSS": one record, and no title
+_ONE_CALL = re.compile(
+    r"\b(?:an?|one|another|the\s+(?:first|last|longest))\s+(?:(?!of\b)[\w-]+\s+){0,3}?"
+    r"(?:call|message|text|voicemail|photo|video|e-?mail|reply)\b(?!\s+(?:logs?|records?|history))",
+    re.IGNORECASE,
+)
+
+
 def only_a_title(text: str) -> bool:
     """True when the claim only says what a table lists ("Table 1 lists selected Telegram
-    messages"): no record can settle that. "Lists every call" is a claim."""
-    return bool(_TITLE.match(text)) and not _SAYS_MORE.search(text)
+    messages"): no record can settle that. "Lists every call" is a claim, and so is a number of
+    anything: it stays when any number is left once its dates, telephone numbers and labels are
+    set aside."""
+    if not (title := _TITLE.match(text)) or _SAYS_MORE.search(text):
+        return False
+    rest = _apart(text[title.end() :])
+    counts = _NUMBER.search(rest) or any(not nth for _, _, nth in _word_values(rest))
+    return not (counts or _ONE_CALL.search(rest))
 
 
 # ---------------------------------------------------------------- apps
@@ -204,19 +218,45 @@ _TIME = re.compile(
 )
 
 
+# two times that share the one a.m. or p.m. written after the second
+_SHARED = re.compile(
+    r"(?<![\d:.,/-])(?P<first>\d{1,2}(?::\d{2}){0,2})\s*"
+    r"(?P<join>and|or|to|until|till|through|-|–|—)\s*"
+    r"(?P<at>\d{1,2}(?::\d{2}){0,2})\s?(?P<ap>[ap])\.?\s?m\b",
+    re.IGNORECASE,
+)
+_BETWEEN = re.compile(r"\bbetween\s*$", re.IGNORECASE)
+
+
+def _on_the_clock(at: str) -> tuple[int, ...]:
+    """A time's place in its half of the day, where twelve comes first."""
+    hour, *rest = (int(n) for n in at.split(":"))
+    return (hour % 12, *rest, *(0 for _ in range(2 - len(rest))))
+
+
+def _halves(text: str) -> Iterator[tuple[str, str, str]]:
+    """Each time the text gives a half of the day: the time, "a", "p" or "?", and the words that
+    give it. In "between 9:05 and 10:15 p.m." the first is p.m. too, and in "from 9 to 5 p.m." it
+    is a.m., since a range runs forward. A list need not ("11:58 and 12:03 a.m."): where the first
+    is the later one on the clock, its half is not known."""
+    for m in _TIME.finditer(text):
+        yield m.group("at"), m.group("ap").casefold(), m.group(0)
+    for m in _SHARED.finditer(text):
+        first, half = m.group("first"), m.group("ap").casefold()
+        yield m.group("at"), half, m.group(0)
+        if _on_the_clock(first) > _on_the_clock(m.group("at")):
+            runs = m.group("join").casefold() not in ("and", "or")
+            runs = runs or _BETWEEN.search(text[: m.start()]) is not None
+            half = {"a": "p", "p": "a"}[half] if runs else "?"
+        yield first, half, m.group(0)
+
+
 def _times(text: str, para: str) -> Iterator[str]:
     """A time whose a.m. or p.m. the paragraph does not give it."""
-    have = {(m.group("at"), m.group("ap").casefold()) for m in _TIME.finditer(para)}
-    # "between 8 and 9 p.m.": the 8 has no half of the day of its own
-    bare = set(
-        re.findall(
-            r"(?<![\d:.,/-])(\d{1,2}(?::\d{2}){0,2})(?=\s*(?:and|or|to|until|through|-|–)\s*\d)",
-            para,
-        )
-    )
-    for m in _TIME.finditer(text):
-        if (m.group("at"), m.group("ap").casefold()) not in have and m.group("at") not in bare:
-            yield " ".join(m.group(0).split()) + ("." if "." in m.group(0) else "")
+    have = {(at, half) for at, half, _ in _halves(para)}
+    for at, half, words in _halves(text):
+        if (at, half) not in have:
+            yield " ".join(words.split()) + ("." if "." in words else "")
 
 
 # ---------------------------------------------------------------- dates

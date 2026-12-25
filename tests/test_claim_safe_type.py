@@ -346,3 +346,223 @@ def test_any_word_no_record_holds_moves_the_claim(text, kind, word) -> None:
 )
 def test_a_claim_in_record_words_alone_keeps_its_type(text, kind) -> None:
     assert rests_outside(text, kind) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "word"),
+    [
+        # all in capitals: a name cannot be told from an act
+        ("REYES PURGED 88 MESSAGES ON MARCH 3, 2026.", N, "REYES PURGED"),
+        ("REYES DESTROYED 88 MESSAGES ON MARCH 3, 2026.", N, "REYES DESTROYED"),
+        ("REYES HANDED DIAZ THE CASH AT 9:05 P.M. ON MARCH 3, 2026.", C, "REYES HANDED"),
+        # an act in capitals beside words in lower case
+        ("REYES PURGED 88 messages on March 3, 2026.", N, "PURGED"),
+        ("REYES Purged 88 messages on March 3, 2026.", N, "Purged"),
+        ("REYES HID the phone after the 9:05 p.m. call.", C, "HID"),
+        ("On March 3, 2026, Marc Reyes BURNT his phone and texted DIAZ.", C, "BURNT"),
+        ("REYES FLED after the 9:05 p.m. call.", C, "FLED"),
+        ("REYES PURGED DIAZ's messages at 9:05 p.m.", C, "PURGED"),
+        ("REYES sent DIAZ a message at 9:05 p.m. and Destroyed the phone.", C, "Destroyed"),
+        ("REYES sent DIAZ a message at 9:05 p.m. and then FLED.", C, "FLED"),
+        ("REYES texted DIAZ at 9:05 p.m., Confirming the deal.", C, "Confirming"),
+        ("REYES texted DIAZ at 9:05 p.m. while Driving home.", C, "Driving"),
+        ("After he RANSACKED the unit, REYES called DIAZ at 9:05 p.m.", C, "RANSACKED"),
+        ("REYES was ARRESTED after the 9:05 p.m. call.", T, "ARRESTED"),
+        ("88 messages were SCRUBBED on March 3, 2026.", N, "SCRUBBED"),
+        ("SUBJECT-1 DUMPED 88 messages on March 3, 2026.", N, "DUMPED"),
+        ("REYES was AWAY during the 9:05 p.m. call.", T, "AWAY"),
+        ("REYES was BUSY during the 9:05 p.m. call.", T, "BUSY"),
+    ],
+)
+def test_an_act_in_capitals_moves_the_claim(text, kind, word) -> None:
+    moved = rests_outside(text, kind)
+    assert moved is not None and word in moved[1] and moved[1] in text
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("ITEM 1 RECEIVED 14 CALLS FROM (555) 555-0122 ON MARCH 3, 2026.", N),
+        ("Alfred MANNING called Jared REED 5 times on March 3, 2026.", N),
+        ("REYES texted Kevin Manning 4 times on March 3, 2026.", N),
+        ("REYES texted DIAZ and Ahmed the next day, March 4, 2026.", C),
+        ("Mohammed SAEED called DIAZ at 9:05 p.m. on March 3, 2026.", C),
+        ("REYES sent DIAZ and Juan Soto 4 messages on March 3, 2026.", N),
+        ("On March 3, 2026, Will Drew texted Dawn Shook 4 times.", N),
+        ("Dawn Shook's three texts of March 2 went unanswered.", C),
+        ("The text was sent by Fleming at 9:05 p.m. on March 3, 2026.", C),
+        ("REYES did NOT answer the 9:05 p.m. call.", C),
+        ("The 9:05 p.m. call was placed by the UNIDENTIFIED CALLER to DIAZ.", C),
+    ],
+)
+def test_a_name_in_capitals_is_no_act(text, kind) -> None:
+    assert rests_outside(text, kind) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "word"),
+    [
+        ("A photo of the cocaine was taken at 9:05 p.m. on March 3, 2026.", T, "cocaine"),
+        ("A photo of the pistol was taken at 9:05 p.m. on March 3, 2026.", T, "pistol"),
+        ("The video that shows the robbery was taken on March 3, 2026.", T, "robbery"),
+        ("A photo of DIAZ was taken at 9:05 p.m. on March 3, 2026.", T, "photo of DIAZ"),
+        ("A photo of DIAZ holding cash was taken at 9:05 p.m.", T, "photo of DIAZ"),
+        ("REYES sent MORA 4 photos of DIAZ on March 3, 2026.", N, "photos of DIAZ"),
+        ("The 9:05 p.m. video shows REYES and DIAZ.", T, "video shows REYES"),
+        ("The 9:05 p.m. photo has DIAZ in it.", T, "photo has DIAZ"),
+        ("The picture in which DIAZ appears was taken at 9:05 p.m.", T, "in which DIAZ"),
+        ("DIAZ appears in the photo sent at 9:05 p.m.", T, "DIAZ appears in the photo"),
+        ("DIAZ is in the picture taken at 9:05 p.m.", T, "DIAZ is in the picture"),
+        ("A voicemail the dealer left at 9:05 p.m. is on Item 1.", T, "dealer"),
+        ("A voicemail threatening DIAZ was left at 9:05 p.m.", T, "threatening"),
+        ("A text from his dealer came at 9:05 p.m.", T, "dealer"),
+        ("REYES took part in the robbery chat at 9:05 p.m.", C, "robbery"),
+    ],
+)
+def test_what_a_picture_or_a_voicemail_shows_moves_the_claim(text, kind, word) -> None:
+    moved = rests_outside(text, kind)
+    assert moved is not None and word in moved[1]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The photo was taken at 9:05 p.m. on March 3, 2026.",
+        "The photo REYES sent DIAZ was taken at 9:05 p.m. on March 3, 2026.",
+        "The three photos in the camera roll were taken on March 3, 2026.",
+        "A screenshot of the Signal chat was sent at 9:05 p.m.",
+        "The voicemail REYES left at 9:05 p.m. lasted 41 seconds.",
+        "A text from REYES came at 9:05 p.m.",
+        "REYES sent DIAZ a photo in the video chat at 9:05 p.m.",
+    ],
+)
+def test_the_record_of_a_picture_or_a_voicemail_keeps_its_type(text) -> None:
+    assert rests_outside(text, T) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "REYES was with DIAZ when the call was placed at 9:05 p.m. on March 3.",
+        "REYES was present during the call at 9:05 p.m. on March 3.",
+        "REYES and DIAZ were together during the 9:05 p.m. call on March 3.",
+        "The 9:05 p.m. call was placed to MORA while REYES was with DIAZ.",
+        "REYES, who was with DIAZ, called MORA at 9:05 p.m.",
+        "The user of Item 1 was with DIAZ during the 9:05 p.m. call.",
+        "When he called MORA at 9:05 p.m., REYES was still with him.",
+        "After the 9:05 p.m. call REYES was with DIAZ.",
+        "REYES at 9:05 p.m. was with DIAZ, the call log shows.",
+        "REYES called MORA at 9:05 p.m. with DIAZ present.",
+        "REYES called MORA at 9:05 p.m. while with DIAZ.",
+        "REYES had DIAZ with him during the 9:05 p.m. call.",
+        "REYES had DIAZ there during the 9:05 p.m. call.",
+        "The records show REYES with DIAZ at 9:05 p.m.",
+        "REYES and DIAZ had been with MORA before the 9:05 p.m. call.",
+        "Item 1 was with REYES at 9:05 p.m., when the call was placed.",
+        "REYES and DIAZ remained together until the 9:05 p.m. call.",
+        "REYES and DIAZ together called MORA at 9:05 p.m.",
+        "Together with DIAZ, REYES called MORA at 9:05 p.m.",
+        "They were together when the 9:05 p.m. text was sent.",
+        "REYES was there when DIAZ sent the 9:05 p.m. text.",
+        "REYES was at DIAZ's when the 9:05 p.m. text was sent.",
+        "REYES was next to DIAZ during the 9:05 p.m. call.",
+        "REYES and DIAZ were in the same place during the 9:05 p.m. call.",
+        "REYES and DIAZ were side by side during the 9:05 p.m. call.",
+        "REYES accompanied DIAZ during the 9:05 p.m. call.",
+        "REYES joined DIAZ before the 9:05 p.m. call.",
+        "REYES was out when DIAZ called at 9:05 p.m.",
+        "Present during the 9:05 p.m. call were REYES and DIAZ.",
+        "REYES went to DIAZ after the 9:05 p.m. call.",
+        "REYES arrived at 9:05 p.m., two minutes after the call.",
+        "The photo was taken with DIAZ at 9:05 p.m.",
+    ],
+)
+def test_where_or_with_whom_a_person_was_moves_the_claim(text) -> None:
+    for kind in (T, C):
+        moved = rests_outside(text, kind)
+        assert moved is not None and moved[0] in (ClaimType.EVENT, ClaimType.IDENTITY)
+        assert moved[1] in text
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("The 9:05 p.m. call was with DIAZ.", C),
+        ("Of the 31 calls on Item 1, 22 were with DIAZ.", N),
+        ("Nine were calls with DIAZ, and most were with MORA.", N),
+        ("The calls between REYES and DIAZ were in March 2026.", T),
+        ("REYES's last contact with DIAZ was at 9:05 p.m. on March 3, 2026.", T),
+        ("REYES was in contact with DIAZ on March 3, 2026.", C),
+        ("REYES was on the phone with DIAZ at 9:05 p.m.", C),
+        ("REYES was on a call with DIAZ from 9:05 p.m. to 9:11 p.m.", T),
+        ("REYES was in the WhatsApp group on March 3, 2026.", C),
+        ("The 88 messages are present in the extraction of Item 1.", N),
+        ("The calls together lasted 41 minutes.", T),
+        ("Together, REYES and DIAZ exchanged 63 messages.", N),
+        ("REYES joined the group chat at 9:05 p.m.", C),
+        ("REYES joined Telegram on March 3, 2026.", T),
+        ("A photo accompanied the 9:05 p.m. message.", C),
+        ("Item 1 was in airplane mode at 9:05 p.m.", C),
+        ("The text arrived at 9:05 p.m. on March 3, 2026.", T),
+    ],
+)
+def test_a_record_with_someone_keeps_its_type(text, kind) -> None:
+    assert rests_outside(text, kind) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "word"),
+    [
+        ('REYES "deleted" 88 messages on March 3, 2026.', N, "deleted"),
+        ('REYES "got rid of" 88 messages on March 3, 2026.', N, "got"),
+        ("REYES 'wiped' 88 messages on March 3, 2026.", N, "wiped"),
+        ("REYES \u201cnuked\u201d 88 messages on March 3, 2026.", N, "nuked"),
+        ('Item 1 "deleted" 88 messages on March 3, 2026.', N, "deleted"),
+        ('REYES later "deleted" 88 messages on March 3, 2026.', N, "deleted"),
+        ('REYES had "deleted" 88 messages by March 3, 2026.', N, "deleted"),
+        ('88 messages were "deleted" on March 3, 2026.', N, "deleted"),
+        ('88 messages "vanished" on March 3, 2026.', N, "vanished"),
+        ('REYES texted DIAZ at 9:05 p.m. and "ditched" the phone.', C, "ditched"),
+        ('REYES texted DIAZ at 9:05 p.m. and "disappeared".', C, "disappeared"),
+        ("REYES \"'nuked'\" 88 messages on March 3, 2026.", N, "nuked"),
+        ('REYES texted DIAZ at 9:05 p.m., then "fled".', C, "fled"),
+        ('After the 9:05 p.m. text REYES "ditched" the phone.', C, "ditched"),
+        ('REYES sent DIAZ 88 "deleted" messages on March 3, 2026.', N, "deleted"),
+        ('Item 1 shows REYES\'s "deletion" of 88 messages.', N, "deletion"),
+        ('The report lists 88 messages as "deleted".', N, "deleted"),
+        ('88 messages were subsequently "deleted" on March 3, 2026.', N, "deleted"),
+        ('88 messages "deleted" by REYES were sent on March 3, 2026.', N, "deleted"),
+        ('REYES, "deleting" 88 messages, texted DIAZ on March 3, 2026.', N, "deleting"),
+        ('REYES used a "burner" phone to call DIAZ at 9:05 p.m.', C, "burner"),
+        ('REYES, who "robbed" DIAZ, called MORA at 9:05 p.m.', C, "robbed"),
+    ],
+)
+def test_the_claims_own_act_in_quote_marks_is_read(text, kind, word) -> None:
+    moved = rests_outside(text, kind)
+    assert moved is not None and word in moved[1]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'REYES wrote "deleted" to DIAZ at 9:05 p.m.',
+        'REYES texted DIAZ "deleted" at 9:05 p.m.',
+        'REYES texted DIAZ and MORA "wiped it" at 9:05 p.m.',
+        'REYES texted DIAZ "wiped" 3 times on March 3, 2026.',
+        'At 9:05 p.m., REYES wrote to DIAZ: "robbed him".',
+        'REYES replied, "deleted," at 9:05 p.m.',
+        '"wiped it," REYES wrote to DIAZ at 9:05 p.m.',
+        'REYES wrote "ok" and "deleted" to DIAZ at 9:05 p.m.',
+        'The 9:05 p.m. message from REYES read "deleted".',
+        'The message "deleted" was sent at 9:05 p.m.',
+        'REYES sent a text with the words "got rid of it" at 9:05 p.m.',
+        'REYES posted in the "stolen dreams" group at 9:05 p.m.',
+        'The 9:05 p.m. text was "wiped it".',
+        'REYES told DIAZ that he "got the tickets" at 9:05 p.m.',
+        'The group "deleted scenes" had 9 messages on March 3, 2026.',
+        'Luis "peanut" REYES called DIAZ at 9:05 p.m.',
+        'The photo is in the "Recently Deleted" album with a date of May 4, 2026.',
+    ],
+)
+def test_a_messages_words_in_quote_marks_are_not_the_claims(text) -> None:
+    assert rests_outside(text, C) is None

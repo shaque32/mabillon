@@ -244,3 +244,79 @@ def test_a_claim_that_only_gives_a_tables_title_is_no_claim():
     assert not only_a_title("The table lists an outgoing call at 1304 on April 11, 2026.")
     assert not only_a_title('The table lists an incoming text with the words "how heavy".')
     assert not only_a_title("Table 1 shows that TN1 and TN2 were in contact eight times.")
+
+
+HALF = "REYES called DIAZ {} on March 3, 2026."
+
+
+@pytest.mark.parametrize(
+    ("when", "right", "wrong"),
+    [
+        ("between 9:05 and 10:15 p.m.", "9:05 p.m.", "9:05 a.m."),
+        ("from 9 to 11 AM", "9 AM", "9 PM"),
+        ("at 9:05-10:15 p.m.", "9:05 p.m.", "9:05 a.m."),
+        ("at 9:05-10:15 p.m.", "10:15 p.m.", "10:15 a.m."),
+        ("at 9:05 \u2013 10:15 p.m.", "9:05 p.m.", "9:05 a.m."),
+        ("at 9:05 or 9:11 p.m.", "9:05 p.m.", "9:05 a.m."),
+        # the first hour is the later one on the clock: the half before
+        ("between 11:30 and 1:15 a.m.", "11:30 p.m.", "11:30 a.m."),
+        ("from 9 until 5 p.m.", "9 a.m.", "9 p.m."),
+        ("from 12:10 to 1:15 a.m.", "12:10 a.m.", "12:10 p.m."),
+        ("from 11 to 12 p.m.", "11 a.m.", "11 p.m."),
+        # each has its own
+        ("between 9:05 a.m. and 10:15 p.m.", "9:05 a.m.", "9:05 p.m."),
+    ],
+)
+def test_the_first_time_of_a_range_takes_its_half_of_the_day_from_the_second(when, right, wrong):
+    para = HALF.format(when)
+    assert names_not_in(HALF.format("at " + right), para) == []
+    assert names_not_in(HALF.format("at " + wrong), para) == [wrong]
+    assert names_not_in(para, para) == []
+
+
+@pytest.mark.parametrize(
+    ("para", "claim", "marked"),
+    [
+        # no half of the day is written for either
+        ("between 9:05 and 10:15", "at 9:05 p.m.", ["9:05 p.m."]),
+        ("between 9:05 and 10:15", "between 9:05 and 10:15", []),
+        # a list out of order says nothing for certain about the first
+        ("at 11:58 and 12:03 a.m.", "at 11:58 a.m.", ["11:58 a.m."]),
+        ("at 11:58 and 12:03 a.m.", "at 11:58 and 12:03 a.m.", []),
+        # the claim's own range changes the half of the first
+        ("from 9:05 a.m. to 10:15 p.m.", "between 9:05 and 10:15 p.m.", ["9:05 and 10:15 p.m."]),
+        ("from 9:05 p.m. to 10:15 p.m.", "between 9:05 and 10:15 p.m.", []),
+    ],
+)
+def test_a_half_of_the_day_the_paragraph_does_not_settle_is_marked(para, claim, marked):
+    assert names_not_in(HALF.format(claim), HALF.format(para)) == marked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Table 1 lists 14 calls between VOSS and ROSS on March 5, 2026.",
+        "Table 1 lists fourteen calls from (555) 555-0118.",
+        "Table 2 lists 1,204 WhatsApp messages from Target Phone 1.",
+        "The table lists a dozen outgoing text messages.",
+        "The table sets out twenty-three of the calls.",
+        "Table 1 lists calls from two phones.",
+        "Table 1 lists a total of 9 contacts between TN1 and TN2.",
+        "Table 1 lists a missed call from VOSS to ROSS.",
+    ],
+)
+def test_a_count_in_a_table_is_a_claim(text):
+    assert not only_a_title(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Table 14 lists selected calls between VOSS and ROSS.",
+        "Table 1 lists messages from Item 2 and Phone 3 to (555) 555-0118.",
+        "Table 1 lists a selection of Telegram messages from March 5, 2026.",
+        "Table 2 sets out the call log of Exhibit 3A.",
+    ],
+)
+def test_a_number_that_counts_nothing_leaves_a_title(text):
+    assert only_a_title(text)

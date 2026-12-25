@@ -12,8 +12,11 @@ A claim keeps its type only when every word it writes in lower case outside quot
 closed list of what may be said (`_PLAIN`): record words, time words and plain grammar. Any other
 word moves it, so a word nobody thought of is held. Before that, patterns catch listed words used
 for something off the phone ("before the search", "at the end of the bar") and choose the type.
-Not caught: a name in capitals that is a place or a person's role ("called from Cleveland", "the
-DEALER"), and who really held the phone.
+A word in capitals is on no list, so it is read by where it stands: an act has its place in the
+sentence ("REYES PURGED 88 messages"), and in a claim written all in capitals no name can be told
+from an act, so such a claim keeps its type only in listed words. Not caught: a name in capitals
+that is a place, a thing or a person's role ("called from Cleveland", "the DEALER", "sent DIAZ
+COCAINE"), and who really held the phone.
 
 A time counted from an event the document itself names and defines (`(the "SEARCH")`, "on the
 night before the SEARCH") does not move a claim. The audit dates it only by the day the examiner
@@ -30,8 +33,9 @@ words that caused it.
 
 The cost is real: a claim moved here can no longer be SUPPORTED by checks alone, and an event
 claim cannot carry a message count check. When in doubt it moves the claim. Only words outside
-quote marks are read: what a message says is the message's, not the claim's. A label the document
-gives a phone ("the PURCHASE PHONE") is a name, so its words are not read either.
+quote marks are read: what a message says is the message's, not the claim's. A short quote that
+stands as the claim's own act (`REYES "deleted" 88 messages`) is read all the same. A label the
+document gives a phone ("the PURCHASE PHONE") is a name, so its words are not read either.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ from collections.abc import Iterable, Set
 
 from core.audit.invariants import CODE_SUPPORT_TYPES
 from core.claims import guard
+from core.claims.written import LABEL_NOUNS
 from core.contracts import ClaimType
 
 # 1.2.0: a claim keeps its type only when every lower-case word outside quotes is on a list of
@@ -48,7 +53,9 @@ from core.contracts import ClaimType
 # 1.1.0: a time counted from an event the document defines, a phone's label, single quote marks and
 # the extraction itself no longer move a claim; an end of contact is an absence.
 # 1.3.0: a number given with whose it is ("ROSS's number, (555) 555-0118") says who a person is.
-TYPE_RULES_VERSION = "1.3.0"
+# 1.4.0: an act in capitals or in quote marks, what a picture shows, and where or with whom a
+# person was move a claim.
+TYPE_RULES_VERSION = "1.4.0"
 # the audit-log entry of an expert who set a changed type back to the model's
 # (core/review/actions.set_type_back)
 TYPE_BACK_ACTION = "claim.type"
@@ -229,7 +236,7 @@ _RETOLD_THEN_QUOTE = re.compile(
 )
 _WHO = re.compile(
     r"\b(?:who\s+(?:is|was|are|were)(?!\s+(?:also\s+)?[\w-]+(?:ed|ing)\b)|(?<!\bcontacts\s)(?:is|was|are|were)\s+(?:also\s+)?saved\s+(?:[\w'\u2019]+\s+){0,5}?(?:as|under|with\s+the\s+name)|(?:is|was|are|were)\s+(?:the\s+)?(?:\w+\s+)?users?\s+of|used\s+by|belong(?:s|ed)?\s+to(?!\s+(?:the|an?)\s+(?:\w+\s+)?(?:group|chat|channel|thread)\b)"
-    r"|owned\s+by|the\s+owners?\s+of|registered\s+to|subscribed|subscriber|same\s+person|(?:voice|name)\s+of|known\s+as"
+    r"|owned\s+by|the\s+owners?\s+of|registered\s+to|subscribed|subscriber|same\s+person|(?:voice|name)\s+of|(?<=['\u2019]s\s)voice(?!\s+(?:memos?|messages?|mails?|notes?|calls?|recordings?))|known\s+as"
     r"|the\s+(?:two\s+)?(?:man|men|woman|women)"
     r"|brothers?|sisters?|mother|father|sons?|daughters?|wife|husband|girlfriend|boyfriend|fianc[eé]e?"
     r"|cousins?|uncle|aunt|nephew|niece|roommate)\b"
@@ -313,7 +320,7 @@ _AMOUNT = _w(
     "count counts counted single double part portion majority rest remainder remaining set "
     "series string sequence batch list average combined separate individual distinct different "
     "various multiple additional further about approximately roughly nearly almost exactly "
-    "precisely around under over apart altogether together"
+    "precisely around under over apart altogether"
 )
 _ORDER_AND_TIME = _w(
     "first second last next previous prior earlier earliest later latest following subsequent "
@@ -351,7 +358,7 @@ _RECORD_TALK = _w(
     "undelivered pending direct one-to-one individual plain native "
     "blank empty identical unsaved saved unknown unlisted international toll video cellular "
     "original attached unedited edited forwarded quoted full complete entire whole partial active "
-    "automatic automatically two-way one-way one-sided "
+    "automatic automatically two-way three-way one-way one-sided "
     # what a record, a phone or a party does in the records
     "send sends sent sending receive receives received receiving call calls called calling text "
     "texts texted texting message messages messaged messaging write writes wrote written writing "
@@ -378,7 +385,7 @@ _RECORD_TALK = _w(
     "attempted attempting correspond corresponds "
     "corresponding match matches matched matching reference according "
     "account accounts accounted involving between add adds added adding "
-    "join joined joining receive join unlock "
+    "receive unlock "
     "view viewed views viewing mark marked marks marking "
     "recovered recover separated separate separates separating"
 )
@@ -421,7 +428,7 @@ _THINGS = _w(
     "transcripts transcription trash junk spam archive hit hits result results match matches "
     "chat chats channel channels window windows app's log's phone's device's "
     "group's thread's message's chat's text's call's contact's account's user's sender's "
-    "accompanied accompanies accompanying timestamped cancelled "
+    "timestamped cancelled "
     "canceled snap snaps subscriber's subscriber nowhere "
     "subscribers statistics downloading chatted chatting volume oldest newest "
     "smartphone smartphones tablet multimedia attachment attachments connection connections log "
@@ -435,7 +442,7 @@ _ORDINARY = _w(
     "trail trails trailed lag lags lagged predate predates predated postdate postdates postdated "
     "precedes straddle straddles straddled bracket brackets constitute constitutes constituted "
     "represent represents represented rank ranks ranked schedule scheduled schedules apply applied "
-    "pulled present inactive idle dormant silent addressed depict depicts depicted "
+    "pulled inactive idle dormant silent addressed depict depicts depicted "
     "disclose discloses disclosed document's expressed measured measures extracting extracted "
     "archiving unlocking installing uninstalling finish finished finishes finishing completes "
     "complete completing return returns returned returning failed fail fails failing succeeded "
@@ -460,7 +467,9 @@ _REPORT_TALK = _w(
     "recently otherwise unless marked based "
     "provider provider's"
 )
-# words that are plain only in a record's own phrase: "left a voicemail", never "left at noon"
+_NAME = r"(?-i:[A-Z@][\w.'\u2019-]*\w)"
+# Words that are plain only in a record's own phrase: "left a voicemail", never "left at noon". What
+# a phrase holds beside its own words ("a photo OF THE CASH was taken") is a group, and is read.
 _RECORD_NOUN = (
     r"(?:messages?|texts?|i?messages?|calls?|voicemails?|repl(?:y|ies)|responses?|photos?"
     r"|photographs?|pictures?|images?|videos?|screenshots?|recordings?|chats?|threads?"
@@ -478,9 +487,9 @@ _PHRASES = re.compile(
     r"|(?:got|gets?)\s+no\s+(?:reply|response|answer)"
     rf"|group\s+(?={_RECORD_NOUN})|(?:in|to)\s+(?:the|a)\s+group(?=\s*(?:[,.;\"\u201c]|$|named|called))"
     r"|turned\s+(?:on|off)(?=\s+(?:at|on|by)\b|\s*[,.]|$)"
-    rf"|(?:came|comes)\s+(?:the|a|an|another)\s+(?:\w+\s+)?{_RECORD_NOUN}"
+    rf"|(?:came|comes)\s+(?:the|a|an|another)\s+(\w+\s+)?{_RECORD_NOUN}"
     r"|comes?\s+(?=(?:about\s+|just\s+)?(?:\d|one|two|three|four|five|six|seven|eight|nine|ten)\b)"
-    rf"|took\s+(?:part\s+)?in\s+(?:the|a|an|this|that)\s+(?:[\w-]+\s+){{0,2}}?{_RECORD_NOUN}"
+    rf"|took\s+(?:part\s+)?in\s+(?:the|a|an|this|that)\s+((?:[\w-]+\s+){{0,2}}?){_RECORD_NOUN}"
     r"|(?:carries|carried|bears|bore)\s+(?=(?:the|a|an)\s+(?:[\w'\u2019]+\s+){0,2}(?:,\s+)?(?:status|time|date|timestamp"
     r"|caption|label|mark|tag)\b)|(?<=,\s)tag\b"
     r"|(?:dropped|rose|fell|grew|increased|decreased)\s+(?:to\s+|from\s+)(?=\d)|tried\s+(?=[\d(+@])"
@@ -507,10 +516,10 @@ _PHRASES = re.compile(
     rf"(?:attachments?\b|files?\b|captions?\b|{_RECORD_NOUN}))"
     r"|belong(?:s|ed)\s+to(?=\s+(?:the|an?)\s+(?:\w+\s+)?(?:group|chat|channel|thread)\b)"
     r"|back(?:ed|s)?\s+up(?=\s+(?:to|on|at)\b)|(?:log|book|list|folder|inbox|thread)\s+held"
-    rf"|{_RECORD_NOUN}\s+(?:from|to)\s+(?:[^\s,;]+\s+){{1,3}}?came(?=\s+(?:at|on|in)\b)"
-    r"|voicemails?\b[^.;]{0,40}?\bleft(?=\s+(?:at|on|\d))|(?:hours?|minutes?|days?)\s+lie"
+    rf"|{_RECORD_NOUN}\s+(?:from|to)\s+((?:[^\s,;]+\s+){{1,3}}?)came(?=\s+(?:at|on|in)\b)"
+    r"|voicemails?\b([^.;]{0,40}?)\bleft(?=\s+(?:at|on|\d))|(?:hours?|minutes?|days?)\s+lie"
     rf"|found(?=\s+(?:that\b|(?:an?|no|one|two|three|\d+)\s+(?:[\w-]+\s+){{0,3}}?{_RECORD_NOUN}))"
-    r"|(?:photo|photograph|picture|image|video|screenshot)s?\b[^.;,]{0,60}?\b(?:was|were)\s+taken"
+    r"|(?:photo|photograph|picture|image|video|screenshot)s?\b((?:[^.;,]|\.(?=\w)){0,60}?)\b(?:was|were)\s+taken"
     r"(?=\s+(?:at|on|between|with|from)\b)|(?:are|is|were|was)\s+given\s+(?=(?:in|as)\b)"
     r"|moved\s+to(?=\s+(?:the\s+)?(?:\w+\s+)?(?:folder|album|trash|archive|recently\s+deleted)\b)"
     r"|(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+passed\b"
@@ -523,7 +532,24 @@ _PHRASES = re.compile(
     r"|(?:keypad|lock|home|splash)\s+screen|do\s+not\s+disturb|most\s+frequently"
     r"|(?:[\w-]+\s+){1,2}emojis?"
     r"|pen[- ]registers?|(?:sim|memory|sd)\s+card"
-    r"|toll[- ]free|question\s+mark|could\s+not\s+be|returned\s+the)\b",
+    r"|toll[- ]free|question\s+mark|could\s+not\s+be|returned\s+the"
+    # listed only here: people are together, present, joined and accompanied too
+    rf"|{_RECORD_NOUN}\s+together"
+    r"|(?:taken|added|counted|grouped|totaled|totalled|put|combined|threaded|listed)\s+together"
+    r"|together,?\s+(?:(?:they|the)\s+)?(?=(?:had|have|total|totaled|hold|contain|contained|recorded"
+    r"|show|showed|lasted|make|(?:sent|made|placed|received|exchanged))\s+(?:about\s+|over\s+|nearly\s+)?"
+    rf"(?:{_NUMBER_WORD}|an?)\b)"
+    r"|(?:was|were|is|are|be|not|both|also|still)\s+present(?=\s+(?:only\s+)?(?:in|on|within)\b)"
+    r"|present(?=\s+(?:the\s+)?(?:times?|dates?)\b)"
+    r"|accompan(?:ied|ies|y|ying)(?:\s+by)?(?=\s+(?:(?:an?|the|no|one|two|three|\d+)\s+(?:[\w.-]+\s+){0,2}?)?"
+    rf"(?:{_RECORD_NOUN}|captions?\b|attachments?\b|,))"
+    rf"|join(?:s|ed|ing)?(?=\s+(?:{_NAME}\s+){{1,3}}(?:on|in)\s+(?:the|an?|that)\s+"
+    r"(?:[^\s,;]+\s+){0,3}?(?:group|chat|call|thread|channel)\b)"
+    r"|join(?:s|ed|ing)?(?=\s*(?:[,.;]|$)|\s+(?:,|(?:at|on|by|via|from|through|using)\b"
+    r"|(?:,\s+|(?!(?:before|after|during|when|while|as|for|on|at|in)\b)[^\s,;]+\s+){0,4}?(?:groups?|chats?"
+    r"|channels?|calls?|threads?|conversations?|servers?|sessions?|whatsapp|signal|telegram|discord"
+    r"|instagram|facebook|snapchat|messenger|wickr|viber|threema|kik|skype|tiktok)\b)))"
+    r"\b",
     re.I,
 )
 # The examiner's or the writer's own finding adds nothing to the record it introduces: "Agents
@@ -613,9 +639,9 @@ def _unlisted(bare: str, quoted: bool, labels: Set[str]) -> str | None:
     for label in labels:
         bare = re.sub(rf"\b{re.escape(label)}(?=\W)(?:{_LABEL_NOUN.pattern})?", " , ", bare)
     plain = guard._CLOCK.sub(" ", guard._DATE.sub(" ", bare))
-    plain = _PHRASES.sub(" , ", plain)
+    plain = _PHRASES.sub(lambda m: " , ".join(["", *filter(None, m.groups()), ""]), plain)
     for first in (_FIRST_WORD, _FIRST_CLAUSE):
-        if (m := first.match(plain)) and m.group(1).casefold() not in _PLAIN:
+        if (m := first.match(plain)) and m.group(1).casefold() not in _PLAIN | _NOT_ACTS:
             return m.group(1)
     for m in _LOWER_WORD.finditer(plain):
         word = m.group(0).strip("'\u2019-")
@@ -643,6 +669,399 @@ def _bare(text: str) -> str:
 
     out = guard._QUOTE.sub(label_or_gap, text)
     return _PHONE_LABEL.sub("", _SINGLE_QUOTED.sub(label_or_gap, out))
+
+
+_WHEN_WRITTEN = re.compile(
+    r"(?:\b(?:at|on|in|around|about|by)\s+(?:(?:about|approximately|around)\s+)?)?"
+    rf"(?:\d{{1,2}}(?::\d{{2}}){{0,2}}\s*[ap]\.?\s?m\b\.?|(?:{guard._CLOCK.pattern})"
+    rf"|(?:{guard._DAY.pattern})(?:,?\s+\d{{4}}\b)?)",
+    re.I,
+)
+
+
+def _undated(bare: str) -> str:
+    """The claim with its dates and clock times blanked out, every other word where it was."""
+    return _WHEN_WRITTEN.sub(lambda m: " " * len(m.group(0)), bare)
+
+
+# ---------------------------------------------------------------- the claim's own words in quotes
+
+# acts whose past has no -ed
+_PAST = _w(
+    "beat began bent bit blew bought broke brought built burnt came caught chose cut dealt did "
+    "drew drove dug fed fell fled flew flung fought gave gone got grabbed grew hid hidden hit "
+    "hung hurt kept knelt laid lay led left lent let lied lost made met paid put ran rid rode "
+    "rose sank sat saw sent shook shot shut slept slid snuck sold sought spent split spun stole "
+    "stolen stood struck stuck stuffed swam swept swore swung taken threw thrown took tore torn "
+    "went woke won wore wrung"
+)
+# names that only look like an act
+_NOT_ACTS = _w(
+    "ahmad ahmed alfred allred ared creed ered ethelred fleming fred freed gilead hamed "
+    "hameed harding jamshed jared javed jed khaled khalid king majed manning mildred ming "
+    "mohamed mohammed moied muhamed muhammed nared naveed ned obed rashed rasheed reed reid "
+    "saeed sayed shed sneed steed sterling swed syed ted tweed waleed wilfred winfred zahed "
+    "zayed"
+)
+
+
+# plain only in a phrase of `_PHRASES`, where `_unlisted` reads them
+_IN_PHRASES = _w("joined joining accompanied accompanying")
+
+
+def _like_an_act(word: str) -> bool:
+    low = word.casefold().strip(".,'\u2019-")
+    return low in _PAST or len(low) > 3 and low.endswith("ed") and low not in _NOT_ACTS
+
+
+# lower-case words that carry a claim's sentence: its verb
+_VERBS = _w(
+    "is are was were be been has have had did does do can show shows shown list lists contain "
+    "contains hold holds include includes indicate indicates reflect reflects read reads say "
+    "says said sent wrote written rang rung ran run runs left made got gets went goes came "
+    "comes spoke told tells joins heard set lies fell falls drew rose finds plays gave gives "
+    "took takes put held bore bears cover covers span spans last lasts begin begins began start "
+    "starts end ends appear appears remain remains occur occurs exist exists correspond "
+    "corresponds match matches use uses receive receives send sends call text state states "
+    "stood make makes total totals bear carry carries identify identifies record write writes"
+)
+
+
+def _is_verb(word: str) -> bool:
+    return word in _VERBS | _INTRODUCES or word.endswith("ed") and word in _PLAIN | _IN_PHRASES
+
+
+# an object, never a name's own: what an act takes ("the phone", "88 messages", "him")
+_OBJECT = re.compile(
+    r"\s+(?!(?:the|a|an|one|two|this|that)\s+(?:(?:next|same|following|previous|second|third)\s+)?"
+    r"(?:seconds?|minutes?|hours?|days?|weeks?|months?|times?|night|morning|evening|afternoon)\b)"
+    rf"(?:the|an?|his|her|their|its|all|any|every|him|them|it|this|these|those|{_NUMBER_WORD}"
+    r"(?![\w:/]|\s+(?:more\s+)?(?:times?|seconds?|minutes?|hours?|days?)\b))(?![\w-])",
+    re.I,
+)
+# what puts a message's words, a name or a title before a quote
+_TELLS = (
+    (_RECORDS - _w("call calls called calling contact contacts contacted phoned dialed dialled"))
+    | _INTRODUCES
+    | _w(
+        "say says said saying state states stated stating write writes writing send sends sending "
+        "reads reading reply respond responded word words worded phrase containing contained name "
+        "names named title titled label labeled labelled caption captioned saved known handle "
+        "username nickname nicknamed alias group subject with to into"
+    )
+)
+_ADVERBS = (
+    r"(?:(?:also|later|then|now|again|still|already|first|soon|not|never|just|once|had|has|\w+ly)"
+    r"\s+)*"
+)
+_HELPING = re.compile(
+    rf"\b(?:was|were|been|being|is|are|be|got|had|has|have|did)\s+{_ADVERBS}$", re.I
+)
+_JOINED = re.compile(rf"[\w).]\s+and\s+{_ADVERBS}$", re.I)
+# "told DIAZ that he "got the tickets"": the message's words, inside the claim's own sentence
+_TOLD_THAT = re.compile(
+    r"\b(?:told|tells|said|says|saying|wrote|writes|texted|messaged|warned|asked|replied|answered"
+    r"|stated|added|informed)\b[^.;]*\bthat\b"
+    r"(?!\s+(?:same|night|evening|morning|afternoon|day|week|month|year|time)\b)[^.;]*$",
+    re.I,
+)
+# the claim's part that a quote stands in
+_CLAUSE_STARTS = re.compile(
+    r"(?<![ap]\.m)[;:,.](?=\s)|\b(?:when|while|after|before|as|who|which|that|because|until|since|but|then)\b",
+    re.I,
+)
+_RECORD_FOLLOWS = re.compile(
+    r"\s+(?:of\b|(?:(?!(?:in|to|from|at|on|with|by|for|was|were|is|are|had|has|have|and|\d+)\b)[\w-]+\s+){0,2}?"
+    rf"(?!chats?\b|threads?\b|conversations?\b)"
+    rf"(?:{_RECORD_NOUN}|(?:phones?|devices?|handsets?)\b))",
+    re.I,
+)
+
+
+def _own_quotes(text: str) -> str:
+    """The claim with the quote marks taken off a word or two that are its own act, no
+    message's words: `REYES "deleted" 88 messages`, `88 messages were "wiped"`,
+    `88 "deleted" messages`."""
+
+    def own(m: re.Match[str]) -> str:
+        inner = m.group(1).strip(" ,.;")
+        before, after = m.string[: m.start()], m.string[m.end() :]
+        return f" {inner} " if _is_own(inner, before, after) else m.group(0)
+
+    return _SINGLE_QUOTED.sub(own, guard._QUOTE.sub(own, text))
+
+
+def _is_own(quote: str, before: str, after: str) -> bool:
+    """The quoted words are a part of the claim's own sentence, by what stands beside them."""
+    words = quote.split()
+    if not 0 < len(words) <= 4 or guard._labels_only(quote) or quote[-1:] in "?!":
+        return False
+    if _TOLD_THAT.search(before):
+        return False
+    deletes = _DELETED.search(quote) is not None
+    acts = deletes or any(map(_like_an_act, words))
+    prev = (before.split() or [""])[-1]
+    low = prev.casefold()
+    if low == "as" and deletes:  # `listed as "deleted"`
+        return not re.search(r"\b(?:saved|named|known)\b", before, re.I)
+    if len(words) <= 2 and prev[-1:] not in tuple(",:"):
+        if (deletes or _ACT.search(quote) or _READING.search(quote)) and _RECORD_FOLLOWS.match(
+            after
+        ):  # `88 "deleted" messages`
+            return True
+        if quote.islower() and re.match(r"\s+(?:cell)?phones?\b", after):
+            return True  # `a "burner" phone`
+    if acts and re.match(rf"\s+by\s+(?:him|her|them|{_NAME})", after):
+        return True
+    if (acts or words[0].endswith("ing")) and prev[-1:] != ":" and low not in _TELLS:
+        if _OBJECT.match(after):
+            return True
+    if not before.strip() or prev[-1] in ',:;."\u201c\u201d(':
+        return False
+    # `were "wiped"`, never `the text was "wiped it"`
+    ends = _like_an_act(words[-1]) or words[-1] in ("up", "off", "out", "away", "down", "of")
+    if (acts and ends or deletes and len(words) == 1) and _HELPING.search(before):
+        return True
+    clause = before[max((x.end() for x in _CLAUSE_STARTS.finditer(before)), default=0) :]
+    joined = _JOINED.search(clause) is not None  # `texted DIAZ and "hid" the phone`
+    told = not joined and any(w.casefold() in _TELLS for w in _words(clause))
+    alone = acts and _no_verb(before, after)
+    if told and not alone or joined and not acts:
+        return False
+    if re.search(r"['\u2019]s?$", prev) or _is_verb((_words(after) or [""])[0]):
+        return False  # `REYES's "ok" was sent`
+    subject = prev[0].isupper() or prev[0] in "@+(" or prev[-1].isdigit()
+    nick = re.match(r"\s+[A-Z][\w.-]*\s+([a-z]+)", after)
+    if subject and nick and _is_verb(nick.group(1)):
+        return False  # `Luis "peanut" REYES called`
+    actor = low in ("he", "she", "they", "who", "it", "then", "later", "also")
+    return subject or joined or actor or alone
+
+
+# lower-case words that are no verb: with only these the claim's verb is in quotes or in capitals
+_NO_VERB = (_GRAMMAR | _AMOUNT | _CALENDAR | _PHONES | _w("phone device contact contacts")) - _w(
+    "is are was were be been am has have had do does did can number numbers count counts total"
+) - _w("totals set") | frozenset(
+    w for w in _RECORDS if w.endswith("s") and w[:-1] in _RECORDS
+) - _w("calls texts records links logs posts notes contacts events times")
+
+
+def _no_verb(*parts: str) -> bool:
+    return all(
+        w.group(0) in _NO_VERB
+        for p in parts
+        for w in _LOWER_WORD.finditer(guard._QUOTE.sub(" ", p))
+    )
+
+
+# ---------------------------------------------------------------- acts in capitals
+
+_PIECE = re.compile(r"[^\s,;:]+|[,;:]")
+_AFTER_AN_ACTOR = _w(
+    "and then or but he she they who also was were had has have been being is are it not later"
+)
+_KEPT = _w("saved stored archived pinned starred unread")  # what a message may be, as well
+_STARTS = _w(", ; : that when while after before as because since until if but where then once") | {
+    ""
+}
+
+
+def _act_in_capitals(bare: str, labels: Set[str]) -> str | None:
+    """An act written in capitals, by where it stands in the sentence: after its actor and before
+    what it was done to ("REYES HID the phone"), or in the form of an act where no name can stand
+    ("and Destroyed the phone", "while Driving"). A list cannot tell it from a name."""
+    for label in labels:
+        bare = re.sub(rf"\b{re.escape(label)}(?=\W)", lambda m: "," * len(m.group(0)), bare)
+    plain = _undated(bare)
+    found = list(_PIECE.finditer(plain))
+
+    def low(i: int) -> str:
+        return found[i].group(0).casefold().strip(".'\"\u2019") if 0 <= i < len(found) else ""
+
+    def capital(i: int) -> bool:
+        w = found[i].group(0).strip("('\u2019") if 0 <= i < len(found) else ""
+        return w[:1].isupper() and len(w.strip(".")) > 1 and not re.search(r"\d", w)
+
+    def named(i: int) -> bool:
+        return capital(i) and not _is_plain(low(i))
+
+    for i, m in enumerate(found):
+        if not named(i):
+            continue
+        first = i
+        while named(first - 1):
+            first -= 1
+        actor = low(first - 1)  # what stands before the names
+        acts, takes = _like_an_act(m.group(0)), _OBJECT.match(plain, m.end()) is not None
+        # a name goes on to a verb or another name ("Will Drew texted", "Dawn Shook and REYES"), an
+        # act to what was done ("PURGED saved messages")
+        n = i + 2 if low(i + 1) in ("also", "first", "then", "later", "again", "never") else i + 1
+        goes_on = (_is_verb(low(n)) and not capital(n) and low(n) not in _KEPT) or (
+            low(n) == "and" and capital(n + 1)
+        )
+        whose = capital(i + 1) and re.search(r"['\u2019]s?$", found[i + 1].group(0)) is not None
+        if re.search(r"['\u2019]s?$", m.group(0)):
+            hit = False  # "Bianca Lund's three texts"
+        elif i > first:
+            hit = (acts and not goes_on or takes) and actor in _STARTS
+            hit = hit or acts and takes and actor == "and"
+        elif re.search(r"\d", actor):
+            hit = acts and not goes_on  # "Item 1 PURGED"
+        else:
+            hit = (
+                (acts and actor in _AFTER_AN_ACTOR and not goes_on)
+                and (not capital(i + 1) or whose or actor not in ("and", "or", "but", "was", "is"))
+                or actor in ("he", "she", "they")
+                or actor in ("was", "were", "is", "are")  # "REYES was JAILED", "REYES was MORA"
+                and (named(first - 2) or low(first - 2) in ("he", "she", "they", "who"))
+                and low(i) not in _NO_PLACE
+                or takes
+                and actor == "who"
+                or low(i).endswith("ing")
+                and (actor in ("while", "was", "were", "is", "are") or takes and actor == ",")
+            )
+        if hit:
+            start = found[max(0, i - 1)].start()
+            return " ".join(bare[start : m.end()].split()).strip(" ,;:.")
+    if len(found) > 1 and _no_verb(plain):
+        for i in range(len(found) - 1):  # "REYES SWAM home": the verb can only be in capitals
+            if capital(i) and named(i + 1) or named(i) and capital(i + 1):
+                return " ".join(bare[found[i].start() : found[i + 1].end()].split()).strip(" ,;:.")
+    return None
+
+
+# ---------------------------------------------------------------- where or with whom a person was
+
+_IS = (
+    r"(?:(?:(?:had|has|have)(?:\s+(?:also|not|never|both))?\s+been"
+    r"|(?:was|were|is|are)(?:n['\u2019]t)?|remained|remains|stayed))\s+"
+    r"(?:(?:also|still|already|both|all|then|now|again|later|not|only|just|never|always)\s+)*"
+)
+_PERSON = (
+    r"(?:he|she|who|they|both|(?:users?|callers?|senders?|recipients?|participants?|part(?:y|ies))"
+    rf"(?:\s+of\s+(?:the\s+)?[^\s,;]+(?:\s+(?-i:[\dA-Z]{{1,3}}))?)?|{_NAME}"
+    rf"|(?P<thing>(?:{LABEL_NOUNS})s?(?:\s+(?-i:\d{{1,3}}[A-Z]?|[A-Z])(?!\w))?))"
+)
+# a person is never one of these in a record; the rest only with a record ("in contact", "on the
+# call")
+_NEVER = r"with|together|present|there|here|near|next\s+to|beside|alongside|late|early"
+_WAS = re.compile(
+    rf"(?<!\w)(?P<who>{_PERSON})\s*,?\s+{_IS}"
+    rf"(?:(?P<never>{_NEVER})|(?P<where>at|in|on|out|up|down|off|over|away|back|around|by|under|past"
+    r"|across|ahead|behind|beyond|inside|outside|within|among|between|along|through|from))\b"
+    r"(?P<rest>(?:\s+(?!(?:when|while|as|before|after|during|for|until)\b)[^\s,;]+){0,5})",
+    re.I,
+)
+_ALONGSIDE = re.compile(
+    rf"\b(?:while|when)\s+(?:still\s+)?(?:with|together|there|present)\b"
+    rf"|(?<!\w){_NAME}\s+with\s+(?:him|her|them)(?!\s+(?:number|phone))\b"
+    rf"|\b(?:places?|placed|puts?|shows?|showed|had|has|have|left)\s+{_NAME}\s+"
+    rf"(?:there|together|present|near|beside|alongside|with\s+{_NAME}(?!['\u2019]))(?!\w)"
+    r"|\bpresent\s+(?:during|for|when|while|as|throughout)\b"
+    r"|\bside[\s-]by[\s-]side\b"
+    rf"|\bnext\s+to\s+(?:him|her|them|{_NAME}(?!\w|['\u2019]))"
+    r"|\b(?:same|this|that|one|some|another)\s+place\b"
+    rf"|\btaken\s+with\s+{_NAME}"
+    rf"|(?:(?<!\w){_NAME}|\b(?:he|she))\s+(?:arriv(?:es?|ed)"
+    r"|went(?=\s+(?:to|with|from|back|over|out|in|into|off|away|up|down)\b)"
+    r"(?!\s+to\s+(?:the\s+)?(?:voicemail|message|call|text))"
+    r"|returned(?=\s*(?:$|[,.;]|(?:at|to|with|from|on|by|in|before|after|when)\b)))\b",
+    re.I,
+)
+_HELD_BY_RECORDS = (
+    (_RECORDS | _THINGS | _RECORD_TALK | _PHONES | _CALENDAR | _NO_PLACE)
+    - _w("place places state states side sides line page address addresses screen")
+) | _w("touch app group chronological order total")
+_NEW_CLAUSE = re.compile(
+    r"[,;:.](?=\s)|\b(?:when|while|as|because|since|after|before|but|though|where|until)\b"
+    r"|\b(?:was|were|did|had|sent|called|texted|rang|wrote|placed|made)\b[^,;]*\band\b",
+    re.I,
+)
+
+
+def _is_name(word: str) -> bool:
+    """A word in capitals that names a person or a place: no listed word, app or numbered item."""
+    low = re.sub(r"['\u2019]s?$", "", word).casefold()
+    return not (_is_plain(low) or low in _NO_PLACE)
+
+
+def _of_a_record(before: str) -> bool:
+    """The name that ends the subject belongs to a record ("the calls between REYES and DIAZ")."""
+    cut = [m.end() for m in _NEW_CLAUSE.finditer(before)]
+    clause = before[cut[-1] if cut else 0 :]
+    return bool(
+        re.search(
+            rf"\b(?:{_RECORD_NOUN}|contacts?\b|{_NUMBER_WORD}\b)[^,;]*\b(?:from|to|between|with|of|by"
+            r"|for|involving|than)\s+(?:the\s+)?(?:[^\s,;]+\s+and\s+(?:the\s+)?)?(?:[A-Z][\w.'\u2019-]*\s+)?$",
+            clause,
+            re.I,
+        )
+    )
+
+
+def _whereabouts(bare: str) -> str | None:
+    """Where or with whom a person was ("REYES was with DIAZ", "DIAZ was out"): a phone's records
+    hold what the phone did, never who stood beside whom."""
+    plain = _undated(bare)
+    for m in _WAS.finditer(plain):
+        who = m.group("who")
+        if m.group("thing"):
+            if not m.group("never"):
+                continue  # "Item 1 was in airplane mode"
+        elif who[0].isupper() or who[0] == "@":
+            pronoun = who.casefold() in ("he", "she", "who", "they", "both")
+            if not (" " in who or pronoun or _is_name(who)):
+                continue  # "Nine were with DIAZ", "Signal was on"
+            if re.search(rf"\b(?:{LABEL_NOUNS})\s+$", plain[: m.start()], re.I):
+                continue  # "Phone B was in airplane mode"
+        if _of_a_record(plain[: m.start()]):
+            continue
+        rest = _words(m.group("rest"))
+        if not m.group("never") and (
+            any(w.casefold() in _HELD_BY_RECORDS for w in rest) or rest and rest[0][:1].isdigit()
+        ):
+            continue  # "REYES was in contact with DIAZ", "was on the 9:05 p.m. call"
+        if who.casefold() == "both" and _names_a_record(_words(plain[: m.start()])):
+            continue
+        end = m.end("rest") if m.group("rest") else m.end()
+        return " ".join(bare[m.start() : end].split()).strip(" ,;:.")
+    for m in _ALONGSIDE.finditer(plain):
+        names = [w for w in m.group(0).split() if w[:1].isupper() or w[:1] == "@"]
+        if all(_is_name(w) for w in names) and not _of_a_record(plain[: m.start()]):
+            return " ".join(bare[m.start() : m.end()].split())
+    return None
+
+
+# ---------------------------------------------------------------- what a picture shows
+
+_PICTURE = (
+    r"(?:photos?|photographs?|pictures?|images?|videos?|clips?|recordings?|screenshots?|gifs?)"
+)
+_SHOWS = re.compile(
+    rf"\b{_PICTURE}(?:\s+(?:(?:that|which)\s+)?(?:(?:is|was|are|were|only)\s+)?of"
+    rf"|\s+(?:in|on)\s+which|\s+{_NAME}\s+(?:had\s+)?\w+\s+of"
+    r"|(?:(?!\b(?:and|but|logs?|reports?|tables?|records?|extractions?|data)\b)[^;]){0,50}?\s"
+    r"(?:shows?|showed|showing|depicts?|depicted|depicting|contains?|contained|containing"
+    r"|captures?|captured|capturing|includes?|included|including|has|have|had))\s+(?:(?:the|both|only)\s+)?"
+    rf"(?P<what>(?:him|them|himself|herself|themselves)\b|{_NAME})"
+    rf"|(?<!\w)(?P<who>{_NAME}|he|she|they)\s+(?:(?:is|was|are|were|can\s+be|also)\s+)*"
+    r"(?:(?:appears?|appeared|visible|shown|depicted|captured|displayed)\s+)?(?:in|on)\s+"
+    rf"(?:the|an?|that|this|one)\s+(?:[^\s,;]+\s+){{0,4}}?{_PICTURE}(?!\s+(?:chats?|calls?)\b)",
+    re.I,
+)
+_SEEN = re.compile(r"\b(?:is|was|are|were|be|appears?|appeared|visible)\s", re.I)
+
+
+def _shown(bare: str) -> str | None:
+    """Whom a picture shows: its record holds the time and the file, never who is in it."""
+    for m in _SHOWS.finditer(_undated(bare)):
+        what = m.group("what") or m.group("who")
+        if what[0].isupper() and not _is_name(what):
+            continue
+        if m.group("who") and not _SEEN.search(m.group(0)):
+            continue
+        return " ".join(bare[m.start() : m.end()].split())
+    return None
 
 
 def defined_labels(paragraphs: Iterable[str]) -> frozenset[str]:
@@ -782,7 +1201,7 @@ def _done(bare: str) -> str | None:
     """An act no phone records, beside the record the claim is about ("and picked up the bag",
     "confirming the deal")."""
     for m in _DOING.finditer(bare):
-        if (m.group("ing") or m.group("past")) not in _RECORD_ACTS | _PLAIN:
+        if (m.group("ing") or m.group("past")) not in _RECORD_ACTS | _PLAIN | _IN_PHRASES:
             return " ".join([*m.group(0).split(), *bare[m.end() :].split()[:2]]).strip(" ,.;:")
     return None
 
@@ -816,13 +1235,19 @@ def rests_outside(
     kind = ClaimType(claim_type)
     if kind not in CODE_SUPPORT_TYPES:
         return None
+    text = _own_quotes(text)
     bare = _FINDING.sub(" ", _bare(text))
+    shouted = not _LOWER_WORD.search(_undated(bare))
+    if shouted:  # no name can be told from an act: every word must be a listed one
+        bare = bare.casefold()
     quoted = guard._quote(text) or any(
         not guard._labels_only(m.group(1)) for m in _SINGLE_QUOTED.finditer(text)
     )
 
     def said(m: re.Match[str]) -> str:
-        return " ".join(re.sub(r"^['\u2019]s?\s", "", m.group(0)).split())
+        words = " ".join(re.sub(r"^['\u2019]s?\s", "", m.group(0)).split())
+        own = re.search(re.escape(words), " ".join(text.split()), re.I) if shouted else None
+        return own.group(0) if own else words
 
     if m := _ROLE.search(bare):
         return ClaimType.ROLE, said(m)
@@ -846,6 +1271,8 @@ def rests_outside(
         or _somewhere(bare)
         or _done(bare)
         or _aside(bare)
+        or _shown(bare)
+        or _whereabouts(bare)
     ):
         return ClaimType.EVENT, words
     if kind is ClaimType.COUNT and (words := _counts_something_else(bare)):
@@ -856,6 +1283,8 @@ def rests_outside(
         known = re.sub(rf"\b{re.escape(label)}\b", " , ", known)
     if not (quoted or _names_a_record(_words(known), phone_things) or _SPOKEN.search(known)):
         return ClaimType.EVENT, " ".join(text.split()[:6])
-    if words := _unlisted(bare, quoted, labels):
+    if words := _act_in_capitals(bare, labels):
         return ClaimType.EVENT, words
+    if words := _unlisted(_undated(bare) if shouted else bare, quoted, labels):
+        return ClaimType.EVENT, " ".join(text.split()[:6]) if shouted else words
     return None
