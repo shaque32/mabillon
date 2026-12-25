@@ -1,0 +1,451 @@
+"""Read what each check says its records hold against the case's stored rows.
+
+The tracer proves that a check's sentence stands on the page word for word. This proves that the
+sentence is true: each account it names is on a record it lists, each side it calls missing is
+missing, each count is the number of records listed, and each record it puts inside or outside
+the window is there. A count in a form it cannot read is a finding, never a pass.
+
+Read-only, and imports nothing from Mabillon, like the tracer.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections import Counter
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
+_IDS = rf"(?:{ID}(?:, {ID})*)"
+# a long list ends "and 17 more"
+_MORE = r"(?: and (?P<more>\d+) more)?"
+_AT = r"(?: \((?:message|call) on [^)]*\))?(?: at [^(]*?\(printed [^()]*(?:\([^()]*\))?[^()]*\))?"
+_ROWS = rf"(?:{ID}{_AT}(?:; {ID}{_AT})*)"
+_WINDOW = re.compile(
+    r"\((\d{4}-\d\d-\d\d \d\d:\d\d:\d\d|open) to (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d|open) UTC\)"
+)
+# a number that counts something: "3 calls", "sent 12 of them", "Counted 21;", "Found 6 inside"
+_COUNT = re.compile(
+    r"(?:(?<=^)|(?<=[.:;] )|(?<=\bCounted )|(?<=\bFound )|(?<=\bsent ))\d+(?= [a-z]|[;.])"
+)
+# "3 calls in the window or with no usable time", "2 matching messages", up to the next count
+_WHAT = (
+    r"(?P<n>\d+) (?:matching )?(?P<what>messages|calls|rows)\b"
+    r"(?:(?!\b\d+ (?:matching )?(?:messages|calls|rows)\b|: ).)*?"
+)
+# a check's sentence that counts or places records, by the words it is told by
+SENTENCE = re.compile(
+    r"\b(?P<n>\d+)(?= rows (?:name|could not be placed)"
+    r"| (?:matching )?(?:calls|messages|rows)\b[^.:]{0,120}? (?:name (?:no|neither|only)\b"
+    r"|name (?:every|the) party the claim"
+    r"|may name one|have no (?:usable time|recorded sender|message service)|do not say their kind"
+    r"|are stored as|are on a (?:party's own number|phone the claim|number confirmed))"
+    r"| of them carr(?:y|ies)\b| pairs? of counted\b| inside the window: )"
+    r"|\bCounted (?P<n1>\d+)(?=(?: calls)?; the claim says)|\) sent (?P<n2>\d+)(?= of them|\.)"
+)
+
+
+class Statements:
+    """The checks of one case, read against its records."""
+
+    def __init__(self, case_db: Path) -> None:
+        self.c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+        self.account = {
+            i: f"{app} {ident}".casefold()
+            for i, app, ident in self.c.execute("SELECT id, app, identifier FROM accounts")
+        }
+        # accounts a confirmed link, or a confirmed owner of their phone, ties to a person
+        self.tied: set[str] = set()
+        held = {r[0] for r in self.c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        # the service a message was sent by and a call's kind, for the records that state one
+        self.stated: dict[str, str] = {}
+        for table, key, value in (
+            ("message_services", "message_id", "service"),
+            ("call_kinds", "call_id", "kind"),
+        ):
+            if table in held:
+                rows = self.c.execute(f"SELECT {key}, {value} FROM {table}")  # noqa: S608
+                self.stated |= {i: str(v).casefold() for i, v in rows if v}
+        if {"identity_links", "stipulations"} <= held:
+            for sql in (
+                "SELECT account_id FROM identity_links WHERE status = 'confirmed'",
+                "SELECT a.id FROM accounts a JOIN stipulations s ON s.subject_id = a.device_id"
+                " WHERE s.status = 'confirmed'",
+            ):
+                self.tied |= {self.account.get(i, "") for (i,) in self.c.execute(sql)}
+        self.read: Counter[str] = Counter()
+        self.bad: list[tuple[str, str]] = []
+
+    def close(self) -> None:
+        self.c.close()
+
+    # ---- a record's stored values
+
+    def _one(self, column: str, rid: str) -> object:
+        table = "calls" if rid.startswith("call:") else "messages"
+        row = self.c.execute(
+            f"SELECT {column} FROM {table} WHERE id = ?",  # noqa: S608 - names from this file
+            (rid,),
+        ).fetchone()
+        return row[0] if row else None
+
+    def sides(self, rid: str) -> tuple[list[str], list[str]]:
+        """The accounts stored on a record's two sides."""
+        if rid.startswith("call:"):
+            a, b = self._one("from_account_id", rid), self._one("to_account_id", rid)
+            return [str(a)] if a else [], [str(b)] if b else []
+        s = self._one("sender_account_id", rid)
+        to = self.c.execute(
+            "SELECT account_id FROM message_recipients WHERE message_id = ?", (rid,)
+        )
+        return [str(s)] if s else [], [str(x) for (x,) in to if x]
+
+    def when(self, rid: str) -> datetime | None:
+        ts = self._one("ts_utc", rid)
+        if not ts:
+            return None
+        t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+    # ---- the sentences
+
+    def run(self) -> None:
+        for claim, name, searched, ids, detail in self.c.execute(
+            "SELECT a.claim_id, r.check_name, r.searched, r.record_ids_json, r.detail"
+            " FROM check_results r JOIN assumptions a ON a.id = r.assumption_id ORDER BY r.id"
+        ).fetchall():
+            self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
+
+    def check(self, where: str, detail: str, searched: str, cited: list[str]) -> None:
+        spans: list[tuple[int, int]] = []
+
+        def each(kind: str, pattern: str, test: Callable[[re.Match[str]], list[str]]) -> None:
+            for m in re.finditer(pattern, detail):
+                self.read[kind] += 1
+                spans.append(m.span())
+                self.bad += [(where, f"{x}: {m.group(0)[:160]!r}") for x in test(m)]
+
+        def listed(m: re.Match[str], unit: str = "") -> list[str]:
+            ids = re.findall(ID, m["ids"])
+            k = len(ids) + int(m.groupdict().get("more") or 0)
+            out = [] if int(m["n"]) == k else [f"says {m['n']}, lists {k}"]
+            out += [f"{i} is not in the case" for i in ids if self._one("id", i) is None]
+            wrong = [i for i in ids if unit and not i.startswith(unit)]
+            return out + ([f"{len(wrong)} of them are not that kind of record"] if wrong else [])
+
+        def unit(m: re.Match[str]) -> str:
+            return {"messages": "msg:", "calls": "call:"}.get(m["what"], "")
+
+        def rows_name(m: re.Match[str]) -> list[str]:
+            held = {
+                i: {self.account.get(x, "") for s in self.sides(i) for x in s}
+                for i in re.findall(ID, m["ids"])
+            }
+            named = [x.casefold() for x in m["who"].split(", ")]
+            on = set().union(*held.values()) if held else set()
+            out = [f"{x} is on none of them" for x in named if x not in on]
+            counted = listed(m) if "n" in m.groupdict() else []
+            return counted + out + [f"{i} names none" for i, h in held.items() if not h & {*named}]
+
+        def someone_elses(m: re.Match[str]) -> list[str]:
+            named = [x.casefold() for x in m["who"].split(", ")]
+            return rows_name(m) + [f"{x} is not confirmed" for x in named if x not in self.tied]
+
+        def blank(m: re.Match[str]) -> list[str]:
+            hedged = "or a spelling" in m["how"]
+            both = [i for i in re.findall(ID, m["ids"]) if all(self.sides(i))]
+            out = [f"{i} stores both sides" for i in both if not hedged]
+            return listed(m, unit(m)) + out
+
+        def filled(want: int) -> Callable[[re.Match[str]], list[str]]:
+            def test(m: re.Match[str]) -> list[str]:
+                out = listed(m, unit(m)) if "n" in m.groupdict() else []
+                return out + [
+                    f"{i} stores {k} sides"
+                    for i in re.findall(ID, m["ids"])
+                    if (k := sum(map(bool, self.sides(i)))) != want
+                ]
+
+            return test
+
+        def every(test: Callable[[str], str]) -> Callable[[re.Match[str]], list[str]]:
+            """Each record listed, by a test that says what is wrong with one."""
+
+            def run(m: re.Match[str]) -> list[str]:
+                out = listed(m, unit(m)) if "n" in m.groupdict() else []
+                return out + [f"{i} {x}" for i in re.findall(ID, m["ids"]) if (x := test(i))]
+
+            return run
+
+        blank_side = "stores a side that is blank"
+
+        def one_line(rid: str) -> str:
+            """Both sides stored, and the same phone line by its last seven digits."""
+            tails = [
+                {re.sub(r"\D", "", self.account.get(x, ""))[-7:] for x in s}
+                for s in self.sides(rid)
+            ]
+            both = {t for t in tails[0] & tails[1] if len(t) == 7}
+            return "" if both else "does not store one line on both sides"
+
+        def stored_as(m: re.Match[str]) -> list[str]:
+            names = {x.casefold() for x in m["service"].split(" or ")}
+            on = {i: self.stated.get(i, "") for i in re.findall(ID, m["ids"])}
+            out = [f"{i} is stored as {v or 'none'}" for i, v in on.items() if v not in names]
+            return out + (listed(m, unit(m)) if "n" in m.groupdict() else [])
+
+        each(
+            "rows that name accounts",
+            rf"{_WHAT} name (?P<who>(?:(?! name ).)+?), which may write a"
+            rf"(?:(?!: {ID}).)*: (?P<ids>{_IDS})",
+            rows_name,
+        )
+        each(
+            "rows on a party's own number",
+            rf"{_WHAT} are on a party's own number \((?P<who>.+?)\), and the two (?:(?!: {ID}).)*"
+            rf": (?P<ids>{_IDS})",
+            rows_name,
+        )
+        each(
+            "rows on a number confirmed as someone else's",
+            rf"{_WHAT} are on a number confirmed as someone else's \((?P<who>.+?)\), written so"
+            rf"(?:(?!: {ID}).)*: (?P<ids>{_IDS})",
+            someone_elses,
+        )
+        each(
+            "rows on a number confirmed as someone else's",
+            r"A call on a number confirmed as someone else's \((?P<who>.+?)\), written so"
+            rf"(?:(?!: {ID}).)*: (?P<ids>{ID} at [^;]+?, \d+ s(?:; {ID} at [^;]+?, \d+ s)*)",
+            someone_elses,
+        )
+        each(
+            "rows on a look-alike number beside the parties",
+            rf"{_WHAT} name (?:every|the) party the claim names, and also (?P<who>.+?), written so"
+            rf"(?:(?!: {ID}).)*: (?P<ids>{_IDS})",
+            lambda m: rows_name(m) + every(lambda i: "" if all(self.sides(i)) else blank_side)(m),
+        )
+        each(
+            "records that may name one line twice",
+            rf"{_WHAT} may name one phone line twice[^:]*: (?P<ids>{_IDS}){_MORE}",
+            every(one_line),
+        )
+        each(
+            "records that may name one line twice",
+            rf"(?P<ids>{ID}) on [^.;]+? may name one phone line twice",
+            every(one_line),
+        )
+        each(
+            "records that may name one line twice",
+            rf"A call that may name one phone line twice[^:]*: (?P<ids>{_IDS})",
+            every(one_line),
+        )
+        each(
+            "calls on another phone",
+            rf"{_WHAT} are on a phone the claim does not name[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: ""),
+        )
+        each(
+            "messages with no service stored",
+            rf"{_WHAT} have no message service stored[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "stores one" if i in self.stated else ""),
+        )
+        each(
+            "messages with no service stored",
+            rf"(?P<ids>{ID}) on [^.;]+? has no message service stored",
+            every(lambda i: "stores one" if i in self.stated else ""),
+        )
+        each(
+            "messages by their service",
+            rf"{_WHAT} are stored as (?P<service>[A-Z]+(?: or [A-Z]+)*), and SMS[^:]*:"
+            rf" (?P<ids>{_IDS})",
+            stored_as,
+        )
+        each(
+            "messages by their service",
+            rf"(?P<ids>{ID}) on [^.;]+? is stored as (?P<service>[A-Z]+), and SMS",
+            stored_as,
+        )
+        each(
+            "calls with no kind stored",
+            rf"{_WHAT} do not say their kind[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "stores one" if i in self.stated else ""),
+        )
+        each(
+            "records with no time",
+            rf"{_WHAT} have no usable time: (?P<ids>{_IDS})",
+            every(lambda i: "stores one" if self.when(i) else ""),
+        )
+        each(
+            "records with no sender",
+            rf"{_WHAT} have no recorded sender[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "stores one" if self.sides(i)[0] else ""),
+        )
+        each(
+            "records with a side missing",
+            rf"(?P<n>\d+) (?P<what>messages|calls)(?P<how>(?:(?!\d+ (?:messages|calls))[^:])*?"
+            r"name (?:no sender or no receiver|no other side|only one side)[^:]*):"
+            rf" (?P<ids>{_IDS})",
+            blank,
+        )
+        each(
+            "records with both sides missing",
+            rf"(?P<n>\d+) (?P<what>messages|calls)[^:]*? name neither side[^:]*: (?P<ids>{_IDS})"
+            + _MORE,
+            filled(0),
+        )
+        each(
+            "records with one side only",
+            rf"(?P<n>\d+) (?P<what>messages|calls)[^:]*? name only the phone's own side[^:]*:"
+            rf" (?P<ids>{_IDS})",
+            filled(1),
+        )
+        each(
+            "records with one side only", rf"(?P<ids>{_IDS}) names? only the other side", filled(1)
+        )
+        each(
+            "records with no receiver",
+            rf"(?P<ids>{_IDS}) stores? no receiver",
+            lambda m: [f"{i} stores one" for i in re.findall(ID, m["ids"]) if self.sides(i)[1]],
+        )
+        each(
+            "records not placed",
+            rf"(?P<n>\d+) rows could not be placed in the window or tied to both parties:"
+            rf" (?P<ids>{_IDS})",
+            listed,
+        )
+
+        # who sent it, how long it was, how it was logged
+        def sent_by(m: re.Match[str]) -> list[str]:
+            on = [self.account.get(x, "") for x in self.sides(m["id"])[0]]
+            return [] if m["who"].casefold() in on else [f"its sender is {on}"]
+
+        each(
+            "senders",
+            rf"(?P<id>{ID}) on [^.;]+? was sent by (?P<who>[^;]+?) \((?:[^()]|\([^()]*\))*\)\.",
+            sent_by,
+        )
+        each(
+            "records with no sender",
+            rf"(?P<id>{ID}) on [^.;]+? has no recorded sender",
+            lambda m: ["it stores one"] if self.sides(m["id"])[0] else [],
+        )
+        each(
+            "call lengths",
+            r"(?P<id>call:[^\s;]+) at [^;]+?, (?P<s>\d+) s(?=;|\.|$)",
+            lambda m: (
+                []
+                if (d := self._one("duration_s", m["id"])) == int(m["s"])
+                else [f"stored as {d} s"]
+            ),
+        )
+        each(
+            "calls with no length",
+            rf"(?P<id>{ID}){_AT} has no recorded length",
+            lambda m: ["it stores one"] if self._one("duration_s", m["id"]) is not None else [],
+        )
+        each(
+            "logged directions",
+            rf"(?P<id>{ID}){_AT} is logged '(?P<way>\w+)'",
+            lambda m: (
+                [] if m["way"] == (d := self._one("direction", m["id"])) else [f"stored as {d}"]
+            ),
+        )
+
+        # pairs a few seconds apart
+        def close_pairs(m: re.Match[str]) -> list[str]:
+            pairs = [re.findall(ID, x) for x in m["pairs"].split("; ")]
+            out = []
+            if m["n"] and int(m["n"]) != len(pairs):
+                out.append(f"says {m['n']}, lists {len(pairs)}")
+            for p in pairs:
+                at = [t for i in p if (t := self.when(i)) is not None]
+                if (
+                    len(p) != 2
+                    or len(at) != 2
+                    or abs((at[0] - at[1]).total_seconds()) > int(m["s"])
+                ):
+                    out.append(f"{p} are not two records that close")
+            return out
+
+        pair = rf"{ID} and {ID}"
+        each(
+            "pairs a few seconds apart",
+            rf"(?P<n>)Rows (?P<pairs>{pair}(?:; {pair})*) are within (?P<s>\d+) seconds",
+            close_pairs,
+        )
+        each(
+            "pairs a few seconds apart",
+            r"(?P<n>\d+) pairs? of counted (?:calls|messages) (?:are|is) within (?P<s>\d+) seconds"
+            rf" of each other \((?P<pairs>{pair}(?:; {pair})*)\)",
+            close_pairs,
+        )
+
+        # inside and outside the window
+        windows = [
+            tuple(None if x == "open" else datetime.fromisoformat(x + "+00:00") for x in m.groups())
+            for m in _WINDOW.finditer(searched)
+        ]
+
+        def placed(inside: bool) -> Callable[[re.Match[str]], list[str]]:
+            def test(m: re.Match[str]) -> list[str]:
+                out = listed(m) if "n" in m.groupdict() else []
+                if not windows:
+                    return [*out, "the check states no window"]
+                for i in re.findall(ID, m["ids"]):
+                    t = self.when(i)
+                    t = t.replace(microsecond=0) if t else None
+                    held = t is not None and any(
+                        (a is None or a <= t) and (b is None or t <= b) for a, b in windows
+                    )
+                    if held != inside:
+                        out.append(f"{i} at {t} is {'outside' if inside else 'inside'}")
+                return out
+
+            return test
+
+        each("records inside the window", rf"Inside the window: (?P<ids>{_ROWS})", placed(True))
+        each("records outside the window", rf"Outside the window: (?P<ids>{_ROWS})", placed(False))
+        each(
+            "records inside the window",
+            rf"Found (?P<n>\d+) inside the window: (?P<ids>{_ROWS})",
+            placed(True),
+        )
+
+        # what a count check counted: the records it cites, less those it could not place
+        apart = {
+            i
+            for m in re.finditer(rf"\d+ (?:rows|calls|messages) [^:]*: ({_IDS})", detail)
+            for i in re.findall(ID, m.group(1))
+        }
+        counted = [i for i in cited if i not in apart]
+        each(
+            "counts",
+            r"Counted (?P<n>\d+)(?: calls)?; the claim says",
+            lambda m: [] if int(m["n"]) == len(counted) else [f"the check cites {len(counted)}"],
+        )
+        each(
+            "counts of deleted records",
+            r"(?P<n>\d+) of them carr(?:y|ies) the source's deletion flag",
+            lambda m: (
+                []
+                if int(m["n"]) == (k := sum(bool(self._one("deleted_flag", i)) for i in counted))
+                else [f"{k} do"]
+            ),
+        )
+
+        def sent(m: re.Match[str]) -> list[str]:
+            who = {x.casefold() for x in m["who"].split(", ")}
+            k = sum(
+                bool(who & {self.account.get(x, "") for x in self.sides(i)[0]}) for i in counted
+            )
+            return [] if k == int(m["n"]) else [f"{k} are from those accounts"]
+
+        each("counts by sender", r"\((?P<who>[^;]+?)\) sent (?P<n>\d+)(?: of them)?\b", sent)
+
+        for m in _COUNT.finditer(detail):
+            if not any(a <= m.start() and m.end() <= b for a, b in spans):
+                at = detail[max(0, m.start() - 20) : m.end() + 60]
+                self.bad.append((where, f"a count in a form no check reads: {at!r}"))

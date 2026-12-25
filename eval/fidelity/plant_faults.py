@@ -3,18 +3,23 @@
 Each fault is planted in a copy of one rendered page, in a place the tracer reads: a cited span
 from the source or the document gets one character changed, a message bubble's time moves one
 minute (both of its forms, so they still agree with each other), a shown UTC time or printed raw
-value moves by one, a bubble's party gets another number, a bubble's direction flips, an
-evidence card names another app, and a Timeline row's call length, place, number or printed
-time changes, and a time the tool stored (a run's start, a decision) moves one minute. A
-fault counts as caught when the tracer reports a mismatch on
-that page that it did not report on the page as rendered. Like the tracer, this imports nothing
+value moves by one, a bubble's party gets another number, a bubble's direction flips, an evidence
+card names another app, and a Timeline row's call length, place, number or printed time changes, a
+time the tool stored (a run's start, a decision) moves one minute, a message loses its words, a
+card loses the record it shows, a count in a check's sentence goes up by one, and so does any
+count a page states in Mabillon's own words. A fault counts
+as caught when the tracer reports a mismatch on that page that it did not report on the page as
+rendered. Then the same number of faults of each kind of plant_words.py, which knows nothing of
+how a page is built, on every kind of page in turn: any time, date, zone, direction, party, name,
+app, length, number, place, "not" or plain word changed or left out, a row or a block left out,
+shown twice or moved, a link that opens another record. Like the tracer, this imports nothing
 from core/ or ui/.
 
 Usage:
     python -I eval/fidelity/plant_faults.py <tracer arguments, as trace_citations.py> \
         --per-kind 25 --seed 20261215 --out OUT_DIR PAGE.html [PAGE.html ...]
 Writes OUT_DIR/planted.json (each fault, where, caught or not) and OUT_DIR/planted.md.
-Exit 0 when every planted fault was caught.
+Exit 0 when every planted fault was caught and every kind had a place to be planted.
 """
 
 from __future__ import annotations
@@ -31,7 +36,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
+from eval.fidelity import plant_words as pw  # noqa: E402
 from eval.fidelity import trace_citations as tc  # noqa: E402  (the tracer; never core/)
+from eval.fidelity.check_statements import SENTENCE  # noqa: E402
+from eval.fidelity.check_totals import NOT_COUNTS  # noqa: E402
 
 Planter = Callable[[str, random.Random], tuple[str, str] | None]
 
@@ -122,7 +130,9 @@ def party_number(text: str, rng: random.Random) -> tuple[str, str] | None:
     found = [
         m
         for m in re.finditer(
-            r"<div class='who2' title='[a-z]+'><span class=\"q\">([^<]*\d{7,}[^<]*)</span>", text
+            r"<div class='who2' title='[a-z]+'>(?:<span class='cited'>.*?</span>)?(?:<span>)?"
+            r"<span class=\"q\">([^<]*\d{7,}[^<]*)</span>",
+            text,
         )
     ]
     if not found:
@@ -135,19 +145,78 @@ def party_number(text: str, rng: random.Random) -> tuple[str, str] | None:
 
 
 def direction(text: str, rng: random.Random) -> tuple[str, str] | None:
-    """A bubble's direction flipped."""
-    found = list(re.finditer(r"<div class='who2' title='(incoming|outgoing)'>", text))
+    """A bubble's direction flipped, with the word the viewer says it in, so the two agree."""
+    found = list(
+        re.finditer(
+            r"<div class='who2' title='(incoming|outgoing)'>"
+            r"(?:(?!</div>).)*?(?:(Sent|Received)</span>)?</div>",
+            text,
+            re.S,
+        )
+    )
     if not found:
         return None
     m = rng.choice(found)
     new = "outgoing" if m.group(1) == "incoming" else "incoming"
-    return text[: m.start(1)] + new + text[m.end(1) :], f"direction {m.group(1)} -> {new}"
+    flipped = text[: m.start(1)] + new + text[m.end(1) :]
+    if m.group(2):
+        at = m.start(2) + len(new) - len(m.group(1))
+        word = "Sent" if new == "outgoing" else "Received"
+        flipped = flipped[:at] + word + flipped[at + len(m.group(2)) :]
+    return flipped, f"direction {m.group(1)} -> {new}"
+
+
+def way_word(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """The viewer's word for a bubble's direction changed, its stored direction left."""
+    found = list(re.finditer(r"(Sent|Received)</span></div>", text))
+    if not found:
+        return None
+    m = rng.choice(found)
+    new = "Sent" if m.group(1) == "Received" else "Received"
+    return text[: m.start(1)] + new + text[m.end(1) :], f"word {m.group(1)} -> {new}"
+
+
+def marked_record(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """The "This record" mark moved to another message of the same card."""
+    found = []
+    for c in re.finditer(r"<ol class='msgs'>(.*?)</ol>", text, re.S):
+        marked = list(re.finditer(r"<li class='msg((?: out)?) target'>", c.group(0)))
+        others = list(re.finditer(r"<li class='msg((?: out)?)'>", c.group(0)))
+        found += [(c.start(), a, b) for a in marked for b in others]
+    if not found:
+        return None
+    at, a, b = rng.choice(found)
+    edits = [(a, f"<li class='msg{a.group(1)}'>"), (b, f"<li class='msg{b.group(1)} target'>")]
+    out = text
+    for m, new in sorted(edits, key=lambda x: -x[0].start()):
+        out = out[: at + m.start()] + new + out[at + m.end() :]
+    return out, "This record moved to another message"
+
+
+def card_place(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A viewer card's place in the file naming another locator (its last digit changed)."""
+    found = [
+        m
+        for c in tc._V_PLACE.finditer(text)
+        for m in [re.compile(r"at <span class='mono'>([^<]*\d[^<]*)<").search(text, c.start())]
+        if m is not None and m.end() <= c.end()
+    ]
+    if not found:
+        return None
+    m = rng.choice(found)
+    new = _last_digit_up(m.group(1))
+    return text[: m.start(1)] + new + text[m.end(1) :], f"card place {m.group(1)} -> {new}"
 
 
 def app_name(text: str, rng: random.Random) -> tuple[str, str] | None:
-    """An evidence card naming another app for its record."""
+    """An evidence card naming another app for its record, in its line or its heading."""
     found = list(
-        re.finditer(r"(<p class='ev-rec'>.*? in <span class=\"q\">)([^<]+)(</span>)", text)
+        re.finditer(
+            r"(<p class='ev-rec'>(?:(?!</p>).)*? in <span class=\"q\">"
+            r"|<div class='v-title'>(?:(?!<b>).)*<b><span class=\"q\">)([^<]+)(</span>)"
+            r"(?=(?:(?!</p>).)*<span class='mono'>| thread )",
+            text,
+        )
     )
     if not found:
         return None
@@ -248,6 +317,71 @@ def tl_printed(text: str, rng: random.Random) -> tuple[str, str] | None:
     return text[:a] + new + text[b:], f"Timeline printed {old[:40]} -> {new[:40]}"
 
 
+def words_dropped(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A message shown with its words left out, its sender and time kept."""
+    found = list(re.finditer(r"<div class='body'><span class=\"q\">([^<]+)</span></div>", text))
+    if not found:
+        return None
+    m = rng.choice(found)
+    return text[: m.start(1)] + text[m.end(1) :], f"words left out: {m.group(1)[:60]!r}"
+
+
+def card_emptied(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """The record a card shows taken out, its frame left: a page that says less than it should."""
+    found = list(re.finditer(r"<li class='msg(?: out)? target'>.*?</li>", text, re.S))
+    found += list(
+        re.finditer(r"(?<=<div class='v-thread solo'>)<blockquote.*?</blockquote>", text, re.S)
+    )
+    found += list(re.finditer(r"(?<=</span></div>)<blockquote>.*?</blockquote>", text, re.S))
+    if not found:
+        return None
+    m = rng.choice(found)
+    return text[: m.start()] + text[m.end() :], f"record taken out: {tc._text(m.group(0))[:60]!r}"
+
+
+def check_count(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A number in a check's sentence raised by one."""
+    found = list(SENTENCE.finditer(text))
+    if not found:
+        return None
+    m = rng.choice(found)
+    g = m.lastgroup or "n"
+    new = str(int(m.group(g)) + 1)
+    return text[: m.start(g)] + new + text[m.end(g) :], f"count {m.group(g)} -> {new}"
+
+
+# source text on a page, whose numbers are not Mabillon's own, and whole tags
+_NOT_OWN = re.compile(
+    r"<(style|script|blockquote|svg|title|head|form)\b.*?</\1>"
+    r"|Model rationale \(inferred\):.*?(?=</span>|</p>|</div>)"
+    r"|<span class=[\"'](?:q|mono|lt)[\"'][^>]*>.*?</span>|<[^>]*>|&#?\w+;",
+    re.S,
+)
+_NUMBER = re.compile(r"(?<![\w.:/#¶$=\[-])(?:\d{1,3}(?:,\d{3})+|\d+)(?![\w%/\]|-])(?![:.]\w)")
+
+
+# words before a number that names a thing: a rule, a version, a place, a date's day or year
+_NAMES_NO_COUNT = re.compile(
+    r"(?:Rule|decision|Android|iOS|version|p\.|¶|page|paragraph|Item|[A-Z][a-z][a-z](?: \d+,)?"
+    r"|\s[a-z]+|UTC) \($|(?:Rule|decision|Android|iOS|version|p\.|¶|page|paragraph|Item"
+    r"|\b[A-Z][a-z][a-z](?: \d+,)?) $"
+)
+
+
+def page_count(text: str, rng: random.Random) -> tuple[str, str] | None:
+    """A count the page states in Mabillon's own words raised by one."""
+    # the source's words and the tags out, each by its own length, so places stay the same
+    own = _NOT_OWN.sub(lambda m: "\n" * len(m[0]), text)
+    own = NOT_COUNTS.sub(lambda m: "\n" * len(m[0]), own)
+    found = [m for m in _NUMBER.finditer(own) if not _NAMES_NO_COUNT.search(own[: m.start()][-24:])]
+    if not found:
+        return None
+    m = rng.choice(found)
+    new = f"{int(m[0].replace(',', '')) + 1:,}" if "," in m[0] else str(int(m[0]) + 1)
+    near = " ".join(own[max(0, m.start() - 40) : m.end() + 40].split())
+    return text[: m.start()] + new + text[m.end() :], f"count {m[0]} -> {new} in {near!r}"
+
+
 PLANTERS: dict[str, Planter] = {
     "changed character in a cited span": quote_char,
     "bubble time one minute off": bubble_minute,
@@ -255,18 +389,60 @@ PLANTERS: dict[str, Planter] = {
     "printed raw value changed": raw_digit,
     "party's number changed": party_number,
     "direction flipped": direction,
+    "word for a direction changed": way_word,
+    "This record on another message": marked_record,
+    "card's place changed": card_place,
     "app name changed": app_name,
     "Timeline call length changed": tl_length,
     "Timeline place changed": tl_place,
     "Timeline party's number changed": tl_party,
     "Timeline printed time changed": tl_printed,
     "tool-stored time one minute off": tool_minute,
+    "message's words left out": words_dropped,
+    "card's record taken out": card_emptied,
+    "count in a check's sentence changed": check_count,
+    "count on the Selection audit changed": page_count,
+    "count on the Timeline or Gaps changed": page_count,
+    "count on a claim's page changed": page_count,
+    "count on another screen changed": page_count,
+    "count in the report changed": page_count,
+}
+# the pages a count is planted on, by kind; every other kind is planted wherever it can be
+COUNT_PAGES = {
+    "count on the Selection audit changed": r"selection\.html",
+    "count on the Timeline or Gaps changed": r"(?:timeline|gaps)\.html",
+    "count on a claim's page changed": r"claim_.*",
+    "count on another screen changed": r"(?!selection|timeline|gaps|claim_|report|evidence_).*",
+    "count in the report changed": r"report\.html",
 }
 
 
-def mismatches(tracer: tc.Tracer, name: str, text: str, with_apps: bool) -> Counter:
+# the kinds of page a fault of plant_words.py is planted on, in turn
+PAGE_KINDS = ("claim", "evidence", *tc.SCREENS)
+
+
+class Anywhere:
+    """The faults of plant_words.py on the pages of one case."""
+
+    def __init__(self, case_db: Path, pages: dict[str, str]) -> None:
+        self.words = pw.Words(case_db)
+        self.pages = pages
+        self.seen: dict[str, str] = {}
+
+    def plant(self, kind: str, name: str, rng: random.Random) -> tuple[str, str] | None:
+        text = self.pages[name]
+        if name not in self.seen:
+            self.seen[name] = pw.visible(text)
+        return pw.planted(kind, text, self.seen[name], self.words, rng)
+
+
+def mismatches(
+    tracer: tc.Tracer, name: str, text: str, with_apps: bool, counts: tc.PageCounts | None = None
+) -> Counter:
     rep = tc.Report()
     tracer.check_page(name, text, rep)
+    if counts is not None:
+        counts.check(name, text, rep)
     if with_apps:
         tracer.labels.clear()
         tracer.app_cards.clear()
@@ -286,6 +462,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--definitions", type=Path)
     ap.add_argument("--per-kind", type=int, default=25)
     ap.add_argument("--seed", type=int, default=20261215)
+    ap.add_argument("--only", choices=("words", "places"), help="one of the two planters")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("pages", type=Path, nargs="+")
     a = ap.parse_args(argv)
@@ -297,20 +474,70 @@ def main(argv: list[str] | None = None) -> int:
         a.document,
         a.definitions,
     )
+    counts = None
     try:
-        tracer._pages = {p.name: p.read_text(encoding="utf-8") for p in a.pages}  # type: ignore[attr-defined]
+        tracer._pages = {p.name: tc.page_text(p) for p in a.pages}  # type: ignore[attr-defined]
+        counts = tc.PageCounts(a.case, tc._pairs(a.zone, "zone"), tracer._pages)  # type: ignore[attr-defined]
         rng = random.Random(a.seed)  # noqa: S311 - a seeded sample, not a secret
         names = sorted(tracer._pages)  # type: ignore[attr-defined]
-        base: dict[tuple[str, bool], Counter] = {}
-        results = []
-        for kind, plant in PLANTERS.items():
+        base: dict[tuple[str, bool, bool], Counter] = {}
+        results: list[dict] = []
+        none_planted: list[str] = []
+
+        def told(name: str, text: str, apps: bool, by: tc.PageCounts | None) -> Counter:
+            """The mismatches of the page as rendered, worked out once."""
+            key = (name, apps, by is not None)
+            if key not in base:
+                base[key] = mismatches(tracer, name, text, apps, by)
+            return base[key]
+
+        # the report first: a claim's page is held to it, and it to them
+        if "report.html" in names:
+            told("report.html", tracer._pages["report.html"], False, None)  # type: ignore[attr-defined]
+        anywhere = Anywhere(a.case, tracer._pages)  # type: ignore[attr-defined]
+        for kind in pw.PLANTS if a.only != "places" else ():
+            done = 0
+            for turn in range(a.per_kind * 4):
+                if done >= a.per_kind:
+                    break
+                group = PAGE_KINDS[turn % len(PAGE_KINDS)]
+                able = [n for n in names if re.match(rf"{group}[_.]", n)]
+                name = rng.choice(able) if able else ""
+                planted = anywhere.plant(kind, name, rng) if able else None
+                if planted is None:
+                    continue
+                before = told(name, tracer._pages[name], False, counts)  # type: ignore[attr-defined]
+                new = mismatches(tracer, name, planted[0], False, counts) - before
+                # what a lead's page and the report say of each other is as rendered again
+                if group in ("claim", "report") and tracer.reader is not None:
+                    tracer.every_word(name, tracer._pages[name], tc.Report())  # type: ignore[attr-defined]
+                caught = [k for k in new if k[0] != tc.UNSTATED]
+                results.append(
+                    {
+                        "kind": kind,
+                        "page": name,
+                        "planted": planted[1],
+                        "checkable": True,
+                        "caught": bool(caught),
+                        "by": [f"{k}: {s[:100]}" for (k, s) in caught[:3]],
+                    }
+                )
+                done += 1
+            if not done:
+                none_planted.append(kind)
+        for kind, plant in PLANTERS.items() if a.only != "words" else ():
             apps = kind == "app name changed"
+            on = COUNT_PAGES.get(kind)
+            by = counts if on else None  # only a changed count needs the counts read again
             # only the pages this fault can be planted on (a Timeline fault: the Timeline)
             able = [
                 n
                 for n in names
-                if plant(tracer._pages[n], random.Random(0)) is not None  # type: ignore[attr-defined]  # noqa: S311
+                if (on is None or re.fullmatch(on, n))
+                and plant(tracer._pages[n], random.Random(0)) is not None  # type: ignore[attr-defined]  # noqa: S311
             ]
+            if not able:
+                none_planted.append(kind)
             tries = 0
             done = 0
             while able and done < a.per_kind and tries < a.per_kind * 20:
@@ -321,10 +548,7 @@ def main(argv: list[str] | None = None) -> int:
                 if planted is None:
                     continue
                 new_text, what = planted
-                if (name, apps) not in base:
-                    base[(name, apps)] = mismatches(tracer, name, text, apps)
-                after = mismatches(tracer, name, new_text, apps)
-                new = after - base[(name, apps)]
+                new = mismatches(tracer, name, new_text, apps, by) - told(name, text, apps, by)
                 caught = [k for k in new if k[0] != tc.UNSTATED]
                 # a fault on a value the source does not state cannot be traced: it is kept
                 # apart, counted, and another fault is planted in its place
@@ -342,6 +566,8 @@ def main(argv: list[str] | None = None) -> int:
                 done += checkable
     finally:
         tracer.close()
+        if counts is not None:
+            counts.close()
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "planted.json").write_text(
         json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8"
@@ -360,14 +586,17 @@ def main(argv: list[str] | None = None) -> int:
         lines.append(f"| {k} | {len(ok)} | {sum(r['caught'] for r in ok)} | {len(rs) - len(ok)} |")
     missed = [r for r in results if r["checkable"] and not r["caught"]]
     results = [r for r in results if r["checkable"]]
+    if none_planted:
+        lines += ["", f"No place to plant (not tested): {', '.join(none_planted)}"]
     lines += ["", f"Missed: {len(missed)}", ""]
     lines += [f"- {r['kind']} on {r['page']}: {r['planted']}" for r in missed[:50]]
     (a.out / "planted.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(
         f"{len(results) - len(missed)} of {len(results)} planted faults caught; "
         f"see {a.out}/planted.md"
+        + (f"; no place to plant: {', '.join(none_planted)}" if none_planted else "")
     )
-    return 0 if not missed else 1
+    return 0 if results and not missed and not none_planted else 1
 
 
 if __name__ == "__main__":
