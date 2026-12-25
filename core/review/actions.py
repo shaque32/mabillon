@@ -831,10 +831,12 @@ def set_device_zone(
     finding: the report lists it with who gave it and when. The zone is an IANA name
     ("America/New_York"); an abbreviation ("EST") or an offset is refused, since it does not
     say when the clocks change. Refused when the extraction records a zone: an expert never
-    replaces the source's own. An empty zone clears it. Returns the zone as recorded."""
+    replaces the source's own. Refused too for a phone its import found to have changed zone
+    (core.zones.recorded_spans): one zone would be read at every instant, after the change too.
+    An empty zone clears it. Returns the zone as recorded."""
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-    from core.zones import GIVEN_ACTION
+    from core.zones import GIVEN_ACTION, ZONE_CHANGED, recorded_spans
 
     _expert(actor)
     dev = conn.execute("SELECT label, timezone FROM devices WHERE id = ?", (device_id,)).fetchone()
@@ -844,6 +846,8 @@ def set_device_zone(
     if recorded:
         raise ReviewError(f"the extraction records this phone's zone ({recorded}); it is kept")
     name = zone.strip()
+    if name and device_id in recorded_spans(conn):
+        raise ReviewError(f"no zone can be given: {ZONE_CHANGED}")
     if name:
         try:
             ZoneInfo(name)

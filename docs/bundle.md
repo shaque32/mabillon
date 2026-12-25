@@ -20,6 +20,14 @@ would hold (its row count per table, and each part it leaves out) and writes not
 counsel has reviewed that, run it again with `--confirm-counsel-reviewed`. Add
 `--include <parts>` (comma separated, or `all` for the whole case) to both runs to widen it.
 
+The list also gives, word for word, each name and each quoted text of a left-out record that the
+report has to list (a check's line says it and it holds a word Mabillon never prints), since
+those go into `withheld.jsonl`.
+
+`export-bundle` exits 0 when the bundle was written, 1 when nothing was, and 2 when
+`--confirm-counsel-reviewed` was not given. It exits 3 when the bundle was written and its report could
+not show a claim, which it names.
+
 ## Scope
 
 By default a bundle holds what the latest audit's verdicts rest on: the claims; the
@@ -82,7 +90,7 @@ does not verify is refused, as for a report.
 | `METHOD.md` | Plain-English method note: what Mabillon did, who labelled the evidence, how to check the bundle, its limits |
 | `report.html` | The claims report, rendered from exactly the rows in `tables/` |
 | `tables/<table>.jsonl` | Every table `core/schema.sql` defines, one JSON object per row the scope holds, in the database's own order |
-| `withheld.jsonl` | What the scope left out that the log names: evidence items and model calls by SHA-256, an import's left-out record rows by their row hashes per source and table (only when the scope leaves records out), log entries by time, actor, action and hashes (empty in a full bundle) |
+| `withheld.jsonl` | What the scope left out that the log names: evidence items and model calls by SHA-256, an import's left-out record rows by their row hashes per source and table (only when the scope leaves records out), log entries by time, actor, action and hashes, and each name of a left-out record that holds a word Mabillon never prints and that the report lists (empty in a full bundle) |
 
 Model identity, per model run (`bundle.json` `models`, and `tables/model_runs.jsonl`):
 - Local model: the model file's SHA-256, the seed, the generation settings and the prompt's
@@ -242,6 +250,9 @@ the tests until a check binds it or this list names it (`verify.NOT_BOUND`):
 - `withheld.jsonl why`: which left-out part an evidence item belongs to (dismissed, irrelevant,
   history) is checked only to name a part the bundle left out; the item itself is not in the
   bundle.
+- `withheld.jsonl of, before, name, after`: a name or quote of a record a scoped bundle left out,
+  which holds a word Mabillon never prints ("Deleted Account"). The report lists it under the
+  check's line that names it; the record is not in the bundle to compare it with.
 - `a government document read before documents were logged`: a source that holds only a
   document and its paragraphs, with no import in the log, comes from a case made before the
   reader logged its import. Its paragraphs are bound only where a claim cites them, and verify
@@ -255,3 +266,8 @@ locator, the document's paragraphs, a claim's progress row, who added a person, 
 bundle's withheld reasons, and accepted any character between a stored date and time. This
 version names the commit to verify such a bundle with (its `METHOD.md` wording differs), and
 that commit's check has those gaps.
+
+Format 1.4.0 adds the names and quoted words above to a scoped bundle's `withheld.jsonl`. A
+Mabillon from before it fails such a bundle ("line N is not a withheld item or entry"), so verify
+it with the commit in `bundle.json` or a later one of that format. From 1.4.0 on, a check that
+meets a line it does not know, in a bundle of another format, names the commit.

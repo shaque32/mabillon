@@ -15,6 +15,7 @@ from __future__ import annotations
 import html
 import sqlite3
 
+from core.report.fmt import typed, value
 from core.report.letter import has_evidence, needs_request, request_letter
 from core.report.restore import NO_RELATED, context_table, exhibit_section, match_notes
 from core.restore.store import (
@@ -195,7 +196,7 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
             out.append(
                 f"<tr><td><a href='{e(link('/exhibit', id=ex.id))}'>{q(ex.label)}</a></td>"
                 f"<td class='n'>{found}</td>"
-                f"<td class='meta'>{e(screen_records.by(ex.added_by))}, "
+                f"<td class='meta'>{typed(screen_records.by(ex.added_by))}, "
                 f"{e(ex.added_at_utc.strftime('%Y-%m-%d %H:%M UTC'))}</td>"
                 + (f"<td class='meta'>{e(stale or 'Current')}</td>" if stale_any else "")
                 + "</tr>"
@@ -220,8 +221,8 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
         )
     )
     options = "<option value=''>(none)</option>" + "".join(
-        f"<option value='{e(pid)}'>Page {pg}, paragraph {e(lbl)}: "
-        f"{e(_option_text(txt, str(lbl)))}</option>"
+        f"<option value='{e(pid)}'>Page {pg}, paragraph {value(lbl)}: "
+        f"{value(_option_text(txt, str(lbl)))}</option>"
         for pid, pg, lbl, txt in paragraphs
     )
     out.append(
