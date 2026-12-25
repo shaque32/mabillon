@@ -373,7 +373,7 @@ class Counter:
 
     # ------------------------------------------------------------ one record's sides
 
-    def _sides(self, r: Any) -> tuple[set[str], set[str], set[str], bool]:
+    def sides(self, r: Any) -> tuple[set[str], set[str], set[str], bool]:
         """What the sender and the receiver of a record are called, what its phone is called, and
         whether the record leaves the other side blank."""
         k = r.sides, r.group, r.direction, r.device_id
@@ -411,16 +411,16 @@ class Counter:
         rows = [r for r in rows if not c.noun or bool(r.group) == (c.noun == _TEXT)]
         a, b = c.scope
         said = claim[a:b]
-        on = set().union(*(s | g | h for s, g, h, _ in (self._sides(r) for r in rows)), set())
+        on = set().union(*(s | g | h for s, g, h, _ in (self.sides(r) for r in rows)), set())
         names = self._named(said, on)
         ending = _ENDING.findall(said)
-        far = [n for n in names if not all(n[2] in self._sides(r)[2] for r in rows)]
+        far = [n for n in names if not all(n[2] in self.sides(r)[2] for r in rows)]
         up, whole = c.above, said
         while up and not far and not ending:  # "two calls with ORLOV, one of them missed"
             more = claim[up.scope[0] : up.scope[1]]
             whole = more + "\n" + whole
             here = self._named(more, on)
-            far = [n for n in here if not all(n[2] in self._sides(r)[2] for r in rows)]
+            far = [n for n in here if not all(n[2] in self.sides(r)[2] for r in rows)]
             ending = _ENDING.findall(more)
             up = up.above
         keep, blank = [], []
@@ -428,14 +428,14 @@ class Counter:
             if inside(r, a, b) is False or not self._is_so(r, said, whole, on):
                 continue
             if _NAMELESS.search(_bare(said)):  # "two calls that name no caller"
-                fits: bool | None = self._sides(r)[3]
+                fits: bool | None = self.sides(r)[3]
             else:
                 fits = self._is_theirs(r, claim, c, said, whole, ending, on)
             if fits is None:
                 blank.append(r.id)
             elif fits:
                 keep.append(r)
-        if keep and all(self._sides(r)[3] for r in keep) and not _NAMELESS.search(whole):
+        if keep and all(self.sides(r)[3] for r in keep) and not _NAMELESS.search(whole):
             # nobody the case knows is named, but somebody may be: "her supplier called twice"
             if unnamed_side(self.search, _bare(whole), keep, _plain):
                 keep, blank = [], [r.id for r in keep]
@@ -447,7 +447,7 @@ class Counter:
             if not c.above or not _MISSED.search(claim[a:b]):
                 out.low -= sum(1 for g in out.groups if g[0].direction == "missed")
         far_sides = [frozenset((s if g[0].direction != "outgoing" else t) or {g[0].id})
-                     for g in out.groups for s, t, *_ in (self._sides(g[0]),)]  # fmt: skip
+                     for g in out.groups for s, t, *_ in (self.sides(g[0]),)]  # fmt: skip
         if _SAME.search(said) and len(set(far_sides)) > 1:
             out.low = out.high = 0
         if _DIFFERENT.search(said) and len(set(far_sides)) < len(far_sides):
@@ -496,7 +496,7 @@ class Counter:
             return False
         for m in _IN_FILE.finditer(self._marked(whole, on)):
             n = next((x for x in re.findall(r"\x02([^\x03]*)\x03", m[0])), "")
-            if n in s.phones and n not in self._sides(r)[2]:
+            if n in s.phones and n not in self.sides(r)[2]:
                 return False
         return True
 
@@ -512,7 +512,7 @@ class Counter:
                    ending: list[str], on: set[str]) -> bool | None:  # fmt: skip
         """Whether a record is between the people counted, the way the words say; None when it
         leaves blank who that was."""
-        sent, got, own, blank = self._sides(r)
+        sent, got, own, blank = self.sides(r)
         head = claim[c.head[0] : c.head[1]] if c.above or c.short else ""
         texts = [said]
         if not c.every:  # "ORLOV placed two and received one", "ORLOV sent two texts and a photo"
@@ -566,14 +566,14 @@ class Counter:
         if not x.group and not r.group and x.device_id == r.device_id and x.app == r.app:
             # no phone starts two calls of one app the same way within five seconds
             near = bool(x.ts and r.ts and abs(x.ts - r.ts) <= timedelta(seconds=5))
-            return near and x.direction == r.direction and self._sides(x) != self._sides(r)
+            return near and x.direction == r.direction and self.sides(x) != self.sides(r)
         if {y.device_id for y in h} & {y.device_id for y in g} or bool(x.group) != bool(r.group):
             return False
         if not x.ts or not r.ts or abs(x.ts - r.ts) > timedelta(seconds=60) or x.app != r.app:
             return False
         if x.group and x.text != r.text:
             return False
-        a, b = self._sides(x), self._sides(r)
+        a, b = self.sides(x), self.sides(r)
         return bool(a[0] & b[0]) and bool(a[1] & b[1])
 
 

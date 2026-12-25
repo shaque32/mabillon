@@ -1496,6 +1496,19 @@ class RecordSearch:
         self._asides = asides
         return out
 
+    def missed_with_length(self, device_id: str, app: str) -> bool:
+        """Whether a phone's log of one app gives a length to calls it marks as missed: then a
+        length there may be ringing."""
+        return (device_id, app) in self._rings_with_length
+
+    @cached_property
+    def _rings_with_length(self) -> set[tuple[str, str]]:
+        return {
+            (r.device_id, r.app)
+            for r in self._calls
+            if r.direction == "missed" and r.duration_s and self.kind_of(r) != "voicemail"
+        }
+
     def lumps_missed(self, record_id: str) -> bool:
         """Whether a call stands as missed from a report that has several words for it (Missed,
         Rejected, Not Established), which the import reads as one."""

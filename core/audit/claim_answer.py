@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, available_timezones
@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo, available_timezones
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.audit import claim_counts
+from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_grounds import not_found, only_who, reaches, stranger, unnamed_side
@@ -248,15 +249,12 @@ _ANSWERED = re.compile(r"\b(?:answer|repl[iy]|respon[ds]|exchang)\w*", re.I)
 _TEN_DIGITS = re.compile(r"(?:\+?1[ .-]?)?\(?\b(\d{3})\)?[ .-]*(\d{3})[ .-]*(\d{4})\b")
 _NOT_SAID = re.compile(r"\((?:iMessage|voice), [^()]* not said\)")
 _BY_TEXT = re.compile(r"\btext messages?\b", re.I)
-_CALL_KIND = re.compile(r"\b(?:(video) (?:call|chat)|(?:(voice)|audio) call|(voicemail))s?\b", re.I)
 _FILE = re.compile(
     r"\b(?:attach\w*|photos?|photographs?|pictures?|pics?|images?|screenshots?)\b", re.I
 )
 _HOLDS = re.compile(
     r"\b(?:sent|received|got|with|attach\w*|held|holds?|contain\w*|shared|went)\b", re.I
 )
-_TAKEN = re.compile(r"(?<!not )(?<!never )\b(?:answered|connected|picked up)\b", re.I)
-_MISSED = re.compile(r"\b(?:missed|unanswered)\b", re.I)
 _NO_RECORD = re.compile(
     r"\b(?:no(?! (?:fewer|less|more) than\b)|never|neither|nor|did not|didn['’]t)\b(?! to\b)"
     r"[^.,;:]{0,40}?\b(?:contact(?:ed)?|communicat\w+|calls?|called|messages?|messaged|texts|texted|imessages?|exchanged?|send|sent"
@@ -296,6 +294,7 @@ _NIGHT = re.compile(r"\b(?:night|overnight)\b[^.;]{0,30}$", re.I)
 _STOP = re.compile(
     r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bMrs)(?<! [ap])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
 )
+_NEXT_CLAUSE = re.compile(r"[,;:]\s|\b(?:and|but|then|while|when|after|before)\b", re.I)
 _ONE_ON = re.compile(r"\b(?:first|second|third|last|latter|former|longest|other)\b[^,;.]*$", re.I)
 _DAYTIME = re.compile(r"\b(morning|afternoon|evening)\b", re.I)
 _HOURS = {"morning": (0, 12.25), "afternoon": (11.75, 18.5), "evening": (16, 24)}
@@ -579,6 +578,7 @@ class AnswerCheck:
         self.search = search or RecordSearch(conn)
         self._read: dict[str, tuple[str, str, str]] = {}
         self.counter = claim_counts.Counter(self.search)
+        self.calls = CallWords(self.counter)
 
     def problems(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """Why an answer is refused; empty when every check passed."""
@@ -599,8 +599,9 @@ class AnswerCheck:
             )
         elif taken:
             out.append(f"these words stand in two parts: {taken[0]!r}; leave them in one")
+        beside = {r.id for p in answer.parts for r in p.records}
         for p in answer.parts:
-            out += [f"part {p.words[:60]!r}: {x}" for x in self._part(claim, p)]
+            out += [f"part {p.words[:60]!r}: {x}" for x in self._part(claim, p, beside)]
         return out
 
     def _two_wrong(self, claim: str, answer: ClaimAnswer) -> list[str]:
@@ -624,7 +625,7 @@ class AnswerCheck:
                 ]
         return []
 
-    def _part(self, claim: str, p: Part) -> list[str]:
+    def _part(self, claim: str, p: Part, beside: Iterable[str] = ()) -> list[str]:
         out: list[str] = []
         said = _QUOTED.sub(" ", " ".join((p.why, p.confirm.because if p.confirm else "")))
         if FORBIDDEN_WORDS.search(said) or _HAPPENED.search(said):
@@ -666,7 +667,7 @@ class AnswerCheck:
             return out
         if not p.records and not p.searches:
             return ["it rests on no record and no search: cite what shows it, or it is open"]
-        if m := self._read_into(p):
+        if m := self._read_into(p) or self._how_it_went(claim, p, beside):
             return [m]
         if p.finding == "differs":
             return self._differs(claim, p, again)
@@ -695,14 +696,6 @@ class AnswerCheck:
         if p.finding == "shown":
             said = [m for m in said if not self._used_by_tied(p, m)]
         if not said:
-            if p.finding == "shown" and (m := _TALKED.search(_blank(p.words))):
-                on = [r for c in p.records if (r := self.search.row(c.id))]
-                if on and not any(r.group for r in on):
-                    return (
-                        f"{m[0]!r} says that people talked. A call log shows a connected call and"
-                        " its length, not who was on it or whether anyone spoke: that part is open,"
-                        " and the call, its day and its length can be parts of their own"
-                    )
             return ""
         if p.finding == "shown" and all(_SAID_OUT.fullmatch(m[0]) for m in said):
             rows = [r for c in p.records if (r := self.search.row(c.id)) and r.group]
@@ -717,6 +710,63 @@ class AnswerCheck:
             f"{said[0][0]!r} says what a person meant or whose an account is, which no record"
             " holds: that part is open, and what a record does show can be a part of its own"
         )
+
+    def _how_it_went(self, claim: str, p: Part, beside: Iterable[str]) -> str:
+        """What core/audit/claim_calls.py says of a part that rests on call records alone."""
+        rows = [self.search.row(c.id) for c in p.records]
+        if p.finding not in ("shown", "differs") or not rows or any(not r or r.group for r in rows):
+            return ""
+        said, near = _flat(p.words), self._near(claim, p, rows)
+        if p.finding == "differs":
+            if all(r.direction == "missed" for r in rows):
+                said = _TALKED.sub(" ", said)  # on a call that nobody took, nobody spoke
+            word = self.calls.not_held(said, rows) or self.calls.open_either_way(said, near)
+            return word and (
+                f"no call record says whether {word!r} is so, so none differs from it: that part is"
+                " open, and what does differ can be a part of its own"
+            )
+        if m := _TALKED.search(said):
+            return (
+                f"{m[0]!r} says that people talked. A call log shows a connected call and its"
+                " length, not who was on it or whether anyone spoke: that part is open, and the"
+                " call, its day and its length can be parts of their own"
+            )
+        if word := self.calls.not_held(said, rows):
+            return (
+                f"no call record holds {word!r}: a log has the two sides, the way, the start, the"
+                " length, the kind and a missed mark. That part is open, and the call itself can"
+                " be a part of its own"
+            )
+        others = [r for i in {*beside, *(c.id for c in p.records)} if (r := self.search.row(i))]
+        why = self.calls.unlike(said, near, others)
+        return why and f"{why}; else that part is open"
+
+    def _near(self, claim: str, p: Part, rows: list[Any]) -> Callable[[int], list[Any]]:
+        """Which of the cited records the words at a place in a part speak of: those at the clock
+        time nearest to them, or all of them when it names fewer than two such times."""
+        blank = _blank(p.words)
+        at = []
+        for m in _CLOCK.finditer(_undated(blank)):
+            here = [
+                r
+                for r in rows
+                if any(
+                    abs(_minute_of(t) - w) <= 5
+                    for t, _ in self._moments([r.id], None, claim)
+                    for w in _minutes(m)
+                )
+            ]
+            if here:
+                at.append((m.start(), m.end(), here))
+
+        def near(i: int) -> list[Any]:
+            def far(x: tuple[int, int, list[Any]]) -> int:
+                a, b = (x[1], i) if x[1] <= i else (i, x[0])
+                return b - a + 40 * len(_NEXT_CLAUSE.findall(blank, a, b))
+
+            return min(at, key=far)[2] if len(at) > 1 else rows
+
+        return near
 
     def _used_by_tied(self, p: Part, m: re.Match[str]) -> bool:
         """Whether "a number used by QUILL" only repeats what an expert tied: the number before it
@@ -1245,7 +1295,7 @@ class AnswerCheck:
         rows = self._meant(claim, p)
         if not rows or any(not self.search.row(c.id) for c in p.records):
             return []
-        texts, calls = [r for r in rows if r.group], [r for r in rows if not r.group]
+        texts = [r for r in rows if r.group]
         held = _NOT_SAID.sub(
             "", " ".join(self.search.line(r.id).split(" | ", 1)[1] for r in rows)
         ).casefold()
@@ -1265,9 +1315,6 @@ class AnswerCheck:
                 "a text message is the phone's own, and every message it cites is an app's, so"
                 " whether it is a text message is open"
             )
-        kinds = {x.casefold() for m in _CALL_KIND.finditer(said) for x in m.groups() if x}
-        if kinds and len(calls) == len(rows) and not any(f"({x})" in held for x in kinds):
-            out.append(f"no call it cites is said to be a {min(kinds)} one, so that is open")
         ways = {r.direction.replace("missed", "incoming") for r in rows}
         for way in ("incoming", "outgoing"):
             # the other phone's "outgoing" call is one its receiver "received an incoming call" by
@@ -1277,11 +1324,6 @@ class AnswerCheck:
                 and " or " not in said
             ):
                 out.append(f"no record it cites is {way}")
-        missed = {r.direction == "missed" for r in calls if r.direction != "unknown"}
-        if missed == {True} and _TAKEN.search(said):
-            out.append("the log marks every call it cites as missed")
-        if missed == {False} and _MISSED.search(said) and all(r.duration_s for r in calls):
-            out.append("the log marks no call it cites as missed, and each has a length")
         if re.search(r"\bforwarded\b", said, re.I) and not re.search(r"\bf(?:or)?w(?:ar)?d", held):
             out.append("no record it cites says that it was forwarded")
         if re.search(r"\bgroup (?:chat|text|message)\b", said, re.I) and texts == rows:
