@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 _NO_NAME = frozenset(  # words of a label or a role, and words that any message holds
     "subject unknown user person contact number account phone the and for from with his her him"
+    " mr mrs ms dr agent officer detective defendant"
     " she they that this was are you your not but all man woman out new one two has had".split()
 )
 _SAYS_WHO = re.compile(  # "its toby", "this is Ada", "thx dez"
@@ -40,6 +41,8 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
     if document:
         given = claim_terms.given(document, c.person, search.known)
         names |= {*given, *claim_terms.also_called(document, c.person)}
+        first = rf"\b[A-Z][a-z]+ (?={re.escape(c.person)}(?!\w))"  # "Otto LIND"
+        names |= set(re.findall(first, document))
         for n in given:
             names |= search.names_for(n)
     elif _BY_DOCUMENT.search(why.casefold()):

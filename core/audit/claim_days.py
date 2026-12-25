@@ -1149,6 +1149,9 @@ class Days:
             return at, lambda r: any(e.first <= d <= e.last for d in self._day_of(r))
         if way in ("following", "since"):
             return len(head), days(0, 10**6)
+        if way == "of" and re.search(r"\bwithin (?:[\w-]+ ){1,4}$", head) and e.minute is None:
+            if soon := next((x for x in claim_times.amounts(head) if x.end >= len(head) - 1), None):
+                return soon.at, None  # "within an hour of the STOP"
         if way not in ("after", "before", "prior to"):
             return None
         if m := _DAYS_TO.search(head):

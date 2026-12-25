@@ -1903,8 +1903,9 @@ class AnswerCheck:
                 if len(held) > 1 and not all(claim_times.fits_length(x, [h]) for h in held):
                     out.append(f"not every call it cites lasted {x.said}")
                     continue
-            if slow := claim_named.slow_answer(self, blank, x, cited, others):
-                out.append(slow)
+            slow = claim_named.slow_answer(self, blank, x, cited, others)
+            if slow is not None:
+                out += [slow] if slow else []
                 continue
             calls = any(not r.group for r in (*cited, *found))
             if x.use == "difference":

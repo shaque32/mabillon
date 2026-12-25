@@ -353,22 +353,21 @@ def slow_answer(
     x: claim_times.Amount,
     cited: Sequence[Any],
     others: Sequence[Any],
-) -> str:
+) -> str | None:
     """Why "answered each of them within ten minutes" is not so of every answer cited: the time
-    from the other side's record right before it."""
+    from the other side's record right before it. None when the words say no such thing."""
     if x.use != "gap" and x.side != "most" or not _OF_EVERY.search(blank) or x.none:
-        return ""
+        return None
+    rows = sorted((r for r in cited if r.ts), key=lambda r: (r.ts, r.id))
+    if len(rows) < 2:
+        return None
     if _ONE_BEFORE.search(blank):
-        rows = sorted((r for r in cited if r.ts), key=lambda r: r.ts)
         gaps = [(b.ts - a.ts).total_seconds() for a, b in pairwise(rows)]
         if not all(claim_times.fits_gap(x, [g]) for g in gaps):
             return f"not every two of the records it cites stand {x.said!r} apart"
         return ""
     if not _REPLYING.search(blank) or not re.search(r"\bwithin (?:\w+ )?$", blank[: x.at]):
-        return ""
-    rows = sorted((r for r in cited if r.ts), key=lambda r: (r.ts, r.id))
-    if len(rows) < 2:
-        return ""
+        return None
 
     def writer(r: Any) -> Any:
         return "own" if r.direction == "outgoing" else r.sides[0]
@@ -383,10 +382,11 @@ def slow_answer(
             if o.ts and o.ts < r.ts and o.device_id == r.device_id
             and writer(o) not in (None, writer(r)) and bool(o.group) == bool(r.group)
         ]  # fmt: skip
-        if before:
-            gap = (r.ts - max(o.ts for o in before)).total_seconds()
-            if gap > x.seconds + 59:
-                return f"{r.id} came {gap / 60:.0f} minutes after what it answers, not {x.said!r}"
+        if not before:
+            return None
+        gap = (r.ts - max(o.ts for o in before)).total_seconds()
+        if gap > x.seconds + 59:
+            return f"{r.id} came {gap / 60:.0f} minutes after what it answers, not {x.said!r}"
     return ""
 
 

@@ -225,6 +225,18 @@ def test_a_part_to_confirm_gets_every_check_but_the_one_it_asks() -> None:
         assert (why == "") is passes, why
 
 
+def test_a_first_name_that_the_document_gives_points_to_a_person() -> None:
+    p = Pair()
+    m = (p.message("03-04 10:00", "its remy, new phone", far=IDA), "its remy")
+    claim = "SOLBERG wrote to QUILL on March 4, 2026."
+    asks = {"account": f"SMS {IDA}", "person": "SOLBERG", "because": f"{m[0]} says its remy"}
+    check = AnswerCheck(p.conn)
+    answer = ClaimAnswer.model_validate({"parts": [part(claim, "confirm", m, confirm=asks)]})
+    for first, passes in (("Remy", True), ("Karl", False)):
+        check.who.document = f"{first} SOLBERG is an associate of QUILL."
+        assert (check.problems(claim, answer) == []) is passes
+
+
 def test_a_reason_points_to_the_very_account() -> None:
     p = Pair()
     his = (p.message("03-04 10:00", "its otto, new phone", far=OTTO), "its otto")
@@ -290,6 +302,7 @@ def test_what_a_document_gives_a_label(text: str, label: str, value: str | None)
         ("Two hours after the SEARCH,", "03-06 09:00", False),
         ("Minutes before the SEARCH,", "03-06 09:00", False),
         ("During the SEARCH,", "03-06 09:00", False),
+        ("Within an hour of the SEARCH,", "03-06 09:00", False),
     ],
 )
 def test_an_event_that_the_document_gives_no_hour(words: str, when: str, passes: bool) -> None:
@@ -322,7 +335,7 @@ def test_each_answer_came_within_the_time() -> None:
     late = claim.format("five")
     assert "minutes after what it answers" in p.asked(late, part(late, "shown", *ids))
     late = claim.format("fifteen")
-    assert "minutes after what it answers" not in p.asked(late, part(late, "shown", *ids))
+    assert "minutes" not in p.asked(late, part(late, "shown", *ids)).replace(late[:60], "")
 
 
 @pytest.mark.parametrize(("word", "passes"), [("before which", False), ("after which", True)])
