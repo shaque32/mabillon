@@ -13,7 +13,7 @@ A wrong date can become a wrong "Contradicted", so code never says which date is
   entered it, since the audit then reads its day (core/audit/case_events.py).
 
 What it does not catch: an event with neither a date nor a defined name ("the second purchase"),
-"as noted above", a day given only as a weekday, and a person or number named elsewhere.
+"as noted above", and a person or number named elsewhere.
 
 This module only reads text. It never changes a claim, its type or a verdict.
 """
@@ -59,6 +59,15 @@ _BACK = re.compile(
     r"|\b(?:during|in|over|within)\s+(?:that|this|the\s+same)\s+(?:period|window|time)\b",
     re.IGNORECASE,
 )
+# a day said with no month: "on Monday", "the 7th", "two hours later", "over the weekend"
+_SOME_DAY = re.compile(
+    r"\b(?:on|by|that|last|next|following|previous)\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day\b"
+    r"|\b(?:on|by|of)\s+the\s+\d{1,2}(?:st|nd|rd|th)\b(?!\s+(?:st|street|ave|avenue|floor)\b)"
+    r"|\b(?:minutes?|hours?|days?|nights?|weeks?|months?|years?)\s+(?:later|earlier)\b"
+    rf"|\b(?:the\s+{_DAY}\s+(?:after|before)(?=\s*(?:[,.;]|$))|next\s+{_DAY})\b"
+    r"|\b(?:in|by|during|over)\s+(?:the\s+)?(?:morning|afternoon|evening|night|weekend)\b",
+    re.IGNORECASE,
+)
 _EVENT_DAY = re.compile(
     rf"\b(?:(?:on|in|by)\s+)?the\s+{_DAY}\s+(?:of|before|after|following)\s+"
     r"(?:the|his|her|their|that)\s+[^\W\d_]+(?:\s+(?-i:[A-Z]{2,})\b)*",
@@ -82,10 +91,12 @@ _LABEL = re.compile(
     r"[\"“]([^\"“”]+?)[.,]?[\"”]"
 )
 _NUMBERS = r"\d{1,3}(?:(?:\s*(?:,\s*and|,|and|through|to|-|–)\s*)\d{1,3})*"
-_CITED = re.compile(rf"\b(?P<what>paragraph|finding)s?\s+(?P<n>{_NUMBERS})(?![\w(])", re.IGNORECASE)
+_CITED = re.compile(
+    rf"\b(?P<what>paragraph|finding)(?P<many>s?)\s+(?P<n>{_NUMBERS})(?![\w(])", re.IGNORECASE
+)
 _TABLE = re.compile(r"\bTable\s+(\d{1,3}|[A-Z])\b")
 _ROWS = re.compile(
-    rf"(?:\bTable\s+(?:\d{{1,3}}|[A-Z]),?\s+)?\brows?\s+(?P<n>{_NUMBERS})(?!\w)"
+    rf"(?:\bTable\s+(?:\d{{1,3}}|[A-Z]),?\s+)?\brow(?P<many>s?)\s+(?P<n>{_NUMBERS})(?!\w)"
     r"(?:\s+(?:of|in)\s+Table\s+(?:\d{1,3}|[A-Z])\b)?",
     re.IGNORECASE,
 )
@@ -113,19 +124,61 @@ def _dated(text: str) -> bool:
 
 
 def _time_said(plain: str) -> str | None:
-    """The first time of day, or words that point back to a day, that the claim writes."""
+    """The first time of day, or words that point back to a day, that the claim writes; with
+    neither, a day said without its month."""
     clock = _NOT_A_CLOCK.sub(lambda m: " " * len(m.group(0)), plain)
     found = [m for m in (_CLOCK.search(clock), _BACK.search(plain)) if m]
-    return _fold(min(found, key=lambda m: m.start()).group(0)) if found else None
+    first = min(found, key=lambda m: m.start(), default=None) or _SOME_DAY.search(plain)
+    return _fold(first.group(0)) if first else None
 
 
-def _expand(numbers: str) -> list[int]:
-    """ "2, 3 and 4" and "3 through 7" as numbers, in order, at most MAX_NUMBERS."""
+def _expand(cited: re.Match[str]) -> list[int]:
+    """ "2, 3 and 4" and "3 through 7" as numbers, in order, at most MAX_NUMBERS. "rows 5 to 3" are
+    three rows; "row 5 - 3 minutes later" is one."""
     out: list[int] = []
-    for part in re.split(r"\s*(?:,\s*and|,|and)\s*", numbers):
+    for part in re.split(r"\s*(?:,\s*and|,|and)\s*", cited.group("n")):
         ends = [int(n) for n in re.findall(r"\d+", part)]
-        out += range(ends[0], ends[-1] + 1) if len(ends) > 1 else ends
+        if not cited.group("many"):
+            ends = ends[:1]
+        out += range(min(ends), max(ends) + 1) if len(ends) > 1 else ends
     return list(dict.fromkeys(out))[:MAX_NUMBERS]
+
+
+_ROW_NUMBER = re.compile(r"[ \t]*(\d{1,3})(?:[.)]?[ \t]).*")
+_ROW_HEAD = re.compile(r"\s*Row\b", re.IGNORECASE)
+
+
+def table_rows(
+    doc: Sequence[GovDocParagraph], at: int
+) -> list[tuple[GovDocParagraph, dict[int, tuple[int, int]]]]:
+    """The table whose name opens paragraph `at`, with the unnumbered paragraphs right after it:
+    of each, the span of every row by its printed number. In a table without row numbers a line
+    can still open with one: "2 May 2026  7:15 p.m." may be the fourth row, "2  VOSS" a count. So
+    the numbers count only when every line under the column names has one and they run 1, 2, 3 and
+    on, or when the first column is headed "Row" and they go up."""
+    out: list[tuple[GovDocParagraph, dict[int, tuple[int, int]]]] = []
+    last, headed = 0, False
+    for i, p in enumerate(doc[at:]):
+        if i and (p.label is not None or re.match(r"\s*Table\s", p.text)):
+            break
+        lines = [m for m in re.finditer(r"[^\n]+", p.text) if m.group(0).strip()]
+        opens = [(m, h) for m in lines if (h := _ROW_NUMBER.fullmatch(m.group(0)))]
+        if not opens and (last or (i and len(lines) > 1)):
+            break  # the table has ended, or its lines have no numbers
+        top = lines.index(opens[0][0]) if opens else len(lines)
+        headed = headed or any(_ROW_HEAD.match(m.group(0)) for m in lines[:top])
+        numbers = [int(h.group(1)) for _, h in opens]
+        if headed:
+            runs = all(a < b for a, b in zip([last, *numbers], numbers, strict=False))
+        else:
+            runs = numbers == list(range(last + 1, last + 1 + len(lines) - top))
+            runs = runs and top <= (1 if i else 2)  # the column names, after the table's own name
+        dates = {s for s, _ in stated.date_spans(p.text)}
+        if not runs or any(m.start() + h.start(1) in dates for m, h in opens):
+            break
+        out.append((p, {n: m.span() for n, (m, _) in zip(numbers, opens, strict=True)}))
+        last = max([last, *numbers])
+    return out
 
 
 def _defined(plain: str, doc: Sequence[GovDocParagraph]) -> Pointer | None:
@@ -175,7 +228,7 @@ def _cited(plain: str, doc: Sequence[GovDocParagraph], own: GovDocParagraph) -> 
     """Each paragraph the claim cites by its printed number, when just one paragraph has it."""
     out = []
     for m in _CITED.finditer(plain):
-        for n in _expand(m.group("n")):
+        for n in _expand(m):
             hits = [p for p in doc if p.label == str(n)]
             if len(hits) == 1 and hits[0].id != own.id:
                 out.append(Pointer("paragraph", f"{m.group('what').lower()} {n}", hits[0].id))
@@ -194,23 +247,14 @@ def _rows(plain: str, doc: Sequence[GovDocParagraph], own: GovDocParagraph) -> l
         at = next((i for i, p in enumerate(doc) if opens.match(p.text)), None)
         if at is None:
             continue
-        table = [doc[at]]
-        for p in doc[at + 1 :]:
-            if p.label is not None or re.match(r"\s*Table\s", p.text):
-                break
-            table.append(p)
         found = Pointer("table", _fold(m.group(0)), doc[at].id)
-        for p in table:
-            lines = p.text.splitlines()
-            rows = [
-                _fold(line)
-                for n in _expand(m.group("n"))
-                for line in lines
-                if re.match(rf"\s*{n}(?:[.)]?\s)", line)
-            ]
+        for p, by_number in table_rows(doc, at):
+            rows = [by_number[n] for n in _expand(m) if n in by_number]
             if rows:
-                head = [] if re.match(r"\s*\d", lines[0]) else [_fold(lines[0])]
-                found = Pointer("table", _fold(m.group(0)), p.id, tuple(head + rows))
+                top = p.text.splitlines()[0]
+                head = [] if re.match(r"\s*\d", top) else [_fold(top)]
+                words = (*head, *(_fold(p.text[s:e]) for s, e in rows))
+                found = Pointer("table", _fold(m.group(0)), p.id, words)
                 break
         out.append(found)
     return out

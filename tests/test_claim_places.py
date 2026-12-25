@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from core.claims import places
+from core.claims.pointers import pointers
 from tests.test_claim_pointers import _at, _doc
 
 
@@ -36,6 +37,46 @@ def test_no_rows_when_one_is_missing_or_the_table_is_not_certain():
     assert _pick(*TABLE, ("1", "The call in row 2 was short.")) is None
     assert _pick(*TABLE, *TABLE, ("1", "The call in row 2 of Table 2 was short.")) is None
     assert _pick(("1", "The call in row 2 of Table 2 was short."), *TABLE, n=1) is None
+
+
+def _rows_of(*table: str, own: str = "The call in row 2 of Table 2 was short.") -> str | None:
+    got = _pick(TABLE[0], *((None, t) for t in table), ("1", own))
+    return got.words if got else None
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        ("Date  Time\n30 April 2026  7:05 p.m.\n1 May 2026  7:10 p.m.\n2 May 2026  7:15 p.m.",),
+        ("Date  Time\n1 May 2026  7:10 p.m.\n2 May 2026  7:15 p.m.",),
+        ("Calls  Number\n14  555-0118\n2  555-0119",),
+        ("Calls  Number\n1  555-0118\n3  555-0119\n2  555-0120",),
+        ("Calls  Number\n-  555-0118\n1  555-0119\n2  555-0120",),
+        ("From  To\nVANN  ROSS\nROSS  VANN", "1. The first phone\n2. The second phone"),
+    ],
+)
+def test_no_row_from_a_table_that_does_not_number_them(table):
+    assert _rows_of(*table) is None
+    doc = _doc([TABLE[0], *((None, t) for t in table), ("1", "Row 2 of Table 2 was short.")])
+    (p,) = pointers("Row 2 of Table 2 was short.", doc[-1].id, doc)
+    assert (p.kind, p.words) == ("table", ())
+
+
+def test_a_table_numbered_without_a_heading_is_read_by_its_numbers():
+    body = "1  05/04/2026  9:00 a.m.\n2  05/04/2026  9:30 a.m."
+    for table in (body, f"No.  Date  Time\n{body}", f"Date  Time\n{body}"):
+        assert (_rows_of(table) or "").splitlines()[-1] == "2  05/04/2026  9:30 a.m."
+    # on to the next page, and a row wrapped under a "Row" heading
+    assert _rows_of("Row  Date\n1  May 4\n   again", "2  May 5\n3  May 6") == "2  May 5"
+
+
+def test_a_range_of_rows_written_backwards_stops_nothing():
+    table = "Row  Date\n" + "\n".join(f"{n}  05/0{n}/2026" for n in range(1, 7))
+    want = "Row  Date\n3  05/03/2026\n4  05/04/2026\n5  05/05/2026"
+    assert _rows_of(table, own="Table 2, rows 5 to 3, show calls.") == want
+    assert _rows_of(table, own="Table 2, rows 3 to 5, show calls.") == want
+    for own in ("In row 5 - 3 minutes later - of", "In row 3 - 5 minutes later - of"):
+        assert _rows_of(table, own=f"{own} Table 2, he called.") is None
 
 
 CITED = (

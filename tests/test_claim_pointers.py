@@ -65,6 +65,38 @@ def test_a_time_with_no_date_points_to_the_last_dated_sentence_before_it():
     )
 
 
+def test_a_date_written_day_first_is_a_date():
+    doc = _doc(
+        [
+            ("1", "On May 1, 2026, VANN left."),
+            ("2", "On 4 May 2026, VANN texted ROSS. At 9:15 p.m., ROSS called VANN."),
+            ("3", "On May 4 and 6, 2026, VANN left. At 9 p.m. he called."),
+        ]
+    )
+    (p,) = pointers("At 9:15 p.m., ROSS called VANN.", _at(2), doc)
+    assert (p.kind, p.paragraph_id, p.words) == ("date_here", _at(2), ("4 May 2026",))
+    for said in ("On 4 May", "On the 4th of May", "On 4 May 2026"):
+        assert pointers(f"{said} at 9:15 p.m., ROSS called VANN.", _at(2), doc) == ()
+    (p,) = pointers("At 9 p.m. he called.", _at(3), doc)
+    assert p.words == ("May 4 and 6, 2026",)
+
+
+def test_a_claim_that_says_its_day_without_a_month_is_pointed_out():
+    """Code gives such a paragraph no day (core/claims/days.py), so Set up has to say it."""
+    doc = _doc([("1", "On May 4, 2026, VANN left."), ("2", "He called.")])
+    for text, said in (
+        ("On the 7th, VANN called ROSS.", "On the 7th"),
+        ("The following Monday, VANN called ROSS.", "following Monday"),
+        ("Two hours later, VANN called ROSS.", "hours later"),
+        ("The evening after, VANN called ROSS.", "The evening after"),
+        ("Over the weekend, VANN called ROSS.", "Over the weekend"),
+        ("At 9 p.m. on Monday, VANN called ROSS.", "9 p.m."),
+    ):
+        (p,) = pointers(text, _at(2), doc)
+        assert (p.kind, p.said, p.paragraph_id) == ("date_before", said, _at(1)), text
+    assert pointers("VANN lived on 7th Street.", _at(2), doc) == ()
+
+
 def test_a_date_in_quoted_words_is_not_the_claims_date():
     """And neither is one in a message the document quotes."""
     doc = _doc([("1", "On May 4, 2026 VANN left."), ("2", 'At 9 p.m. ROSS wrote "back June 3".')])

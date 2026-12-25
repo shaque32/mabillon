@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import pytest
 
 from core.audit._llm_json import load_prompt
+from core.claims import places
 from core.claims.days import DayFinder
 from core.claims.extract import LocalClaimExtractor
 from core.claims.left_out import why_alone
@@ -120,8 +121,9 @@ def test_the_place_gives_one_day_only():
     model = FakeModel({"claims": [_claim(t, "They met", "event") for t in texts]})
     ex = LocalClaimExtractor(model, template=WITH_PLACE)
     ex.day_finder = _days(tie="They met")
-    assert [c.text for c in ex.extract_paragraph(doc[1], doc)] == texts[:1]
-    assert [d.reason for d in ex.drops] == ["numbers not in paragraph: ['May 5, 2026']"]
+    assert ex.extract_paragraph(doc[1], doc) == []  # it writes two days: neither is certain
+    day = places.Place("date", "p", "paragraph 1", ((0, 1),), doc[0].text, "May 4, 2026")
+    assert [places.stray_days(t, doc[1].text, [day]) for t in texts] == [[], ["May 5, 2026"]]
 
 
 def test_a_cited_row_may_be_quoted():

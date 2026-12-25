@@ -113,22 +113,12 @@ class _Day:
 
 
 def _days(text: str) -> list[_Day]:
-    """Every date the text writes outside quoted words; "March 20-23" is two."""
-    quoted = [(q.start, q.end) for q in stated.quotes(text)]
-    found = stated._named_dates(text, quoted) + stated._numeric_dates(text, quoted)
-    out = []
-    for d in stated._drop_overlaps(sorted(found, key=lambda d: d.s)):
-        for n in (d.day, d.day2) if d.day2 else (d.day,):
-            key = (text[d.s : d.e],) if d.problem else (d.month, n, d.year)
-            out.append(_Day(key, d.s, d.e))
-    taken = [(d.s, d.e) for d in out] + quoted
-    for m in written._DAY_FIRST.finditer(text):  # "11 November 2025"
-        if not any(s < m.end() and m.start() < e for s, e in taken):
-            month = written._MONTHS_AT[m.group("mon")[:3].casefold()]
-            year = int(m.group("year")) if m.group("year") else None
-            for n in re.findall(r"\d+", m.group("days")):
-                out.append(_Day((month, int(n), year), m.start(), m.end()))
-    return sorted(out, key=lambda d: d.s)
+    """Every date the text writes outside quoted words; "March 20-23" and "March 5 and 7" are
+    two."""
+    return [
+        _Day((d.month, d.day, d.year) if d.month else (text[d.s : d.e],), d.s, d.e)
+        for d in stated.written_days(text)
+    ]
 
 
 def _same(a: DayKey, b: DayKey) -> bool:
@@ -247,26 +237,15 @@ def _rows(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place | No
     ]
     if len(opens) != 1:
         return None
-    table = [before[opens[0]]]
-    for p in before[opens[0] + 1 :]:
-        if p.label is not None or re.match(r"\s*Table\s", p.text):
-            break
-        table.append(p)
-    found: list[tuple[GovDocParagraph, Span]] = []
-    for n in sorted({n for m in cited for n in pointers._expand(m.group("n"))}):
-        hits = [
-            (p, m.span())
-            for p in table
-            for m in re.finditer(rf"^[ \t]*{n}(?:[.)]?[ \t]).*$", p.text, re.MULTILINE)
-        ]
-        if len(hits) != 1:
-            return None
-        found += hits
-    p = found[0][0]
-    if any(q is not p for q, _ in found):
+    if any(not m.group("many") and re.search(r"\d\D+\d", m.group("n")) for m in cited):
+        return None  # "row 5 - 7 minutes later": one row or three
+    numbers = {n for m in cited for n in pointers._expand(m)}
+    hits = [(p, rows) for p, rows in pointers.table_rows(before, opens[0]) if numbers & rows.keys()]
+    if len(hits) != 1 or numbers - hits[0][1].keys():
         return None
+    p, rows = hits[0]
+    spans = [rows[n] for n in sorted(numbers)]
     head = re.match(r"[^\n]*", p.text)
-    spans = [span for _, span in found]
     if head and not re.match(r"\s*\d", head.group(0)):
         spans.insert(0, head.span())
     return _place("row", p, spans, f"Table {name}")
