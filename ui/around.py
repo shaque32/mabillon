@@ -402,7 +402,7 @@ def kin_body(talk: Talk, each: Sequence[Kin], during: str, table: bool = False) 
         )
         t = talks[0]
         out.append(f"<p>{upper(_there(talk, t.device, t.info.file_name))}, holds {same_ones}.</p>")
-    return "".join(out) + _shared(talk, each)
+    return "".join(out) + _shared(each)
 
 
 def _of_app(n: int, app: str) -> str:
@@ -423,17 +423,9 @@ def _there(talk: Talk, device: str, file: str) -> str:
     return f"{'the other' if len(labels) < 3 else 'another'} phone, {phone}"
 
 
-def _shared(talk: Talk, each: Sequence[Kin]) -> str:
+def _shared(each: Sequence[Kin]) -> str:
     """How the conversations were matched: by identifier, never by a guess about people."""
-    named = []
-    for s in sorted({s for r in each for s in r.related.shared}):
-        kind, _, what = s.partition(":")
-        if kind == "person":
-            row = talk.files.conn.execute(
-                "SELECT name FROM persons WHERE id = ?", (what,)
-            ).fetchone()
-            what = row[0] if row else "a person"
-        named.append(q(what))
+    named = [q(s.partition(":")[2]) for s in sorted({s for r in each for s in r.related.shared})]
     return (
         f"<p>Matched on {k.listed(named)}: phone numbers by their digits, other accounts as the "
         "files write them. A link between people counts only once an expert confirms it.</p>"
@@ -446,11 +438,11 @@ def elsewhere(talk: Talk, but: Iterable[str]) -> str:
     of the case is that account's own: then all its conversations are."""
     if not talk.other:
         return ""
-    conn, key = talk.files.conn, identifier_key(talk.others[0])
+    conn, key = talk.files.conn, identifier_key(talk.others[0], talk.info.app)
     alike = [
         (i, own)
-        for i, x, own in conn.execute("SELECT id, identifier, device_id FROM accounts")
-        if x and identifier_key(x) == key
+        for i, x, app, own in conn.execute("SELECT id, identifier, app, device_id FROM accounts")
+        if x and identifier_key(x, app) == key
     ]
     if any(own for _, own in alike):
         return ""

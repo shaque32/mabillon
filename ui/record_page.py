@@ -27,7 +27,7 @@ from itertools import groupby
 from urllib.parse import quote as urlquote
 
 from core import encryption, pipeline
-from core.audit import challenge
+from core.audit import about_a_day, challenge
 from core.audit.checks._common import CaseData, Key, in_window, key, parties
 from core.audit.context import chat_members, context_ids
 from core.contracts import (
@@ -49,6 +49,7 @@ from core.report.html import (
     _side_note,
     ai_reason,
     labelled_by,
+    near_day_note,
     rationale_html,
 )
 from core.report.names import Names
@@ -1072,7 +1073,8 @@ def _verdict_now(s: _Shown) -> str:
 def _part(conn: sqlite3.Connection, s: _Shown, p: _Part, pick: str = "", own: str = "") -> str:
     """One part of the claim: its words, what the record shows for it, and the choice. own: how
     this part stands, when the parts do not stand alike."""
-    n, shows = s.number(p), _shows(conn, s, p)
+    n, near = s.number(p), e(near_day_note(conn, p.item))  # a day off "on or about June 2"
+    shows = " ".join(filter(None, (_shows(conn, s, p), f"<b>{near}</b>" if near else "")))
     lead = f"<span class='rc-n'>{s.lead(p).strip()}</span> " if s.lead(p) else ""
     group = f" role='radiogroup' aria-labelledby='p{n}'" if pick else ""
     return (
@@ -1127,7 +1129,21 @@ def _meaning(s: _Shown, parts: Sequence[_Part]) -> str:
             "Accept a complication if it bears on the part without settling it. Once accepted, "
             f"it keeps {s.name} from becoming Supported. Dismiss it if it has no bearing."
         )
-    return "".join(f"<p class='rc-fine'>{x}</p>" for x in out)
+    return "".join(f"<p class='rc-fine'>{x}</p>" for x in out) + _counted(s, parts)
+
+
+def _counted(s: _Shown, parts: Sequence[_Part]) -> str:
+    """What a decision does where a part of the claim is a count (rule 3g, core/audit/rules.py)."""
+    if not any(
+        p.item.stance is Stance.SUPPORTS and p.rests and p.rests.params.count_op is not None
+        for p in parts
+    ):
+        return ""
+    which = "This part" if len(parts) == 1 else "A part of the claim"
+    return (
+        f"<p class='rc-fine'>{which} is a count. Accept the {s.rec.noun} if it is one of those "
+        "counted. Dismiss it if it is not, and the count leaves it out.</p>"
+    )
 
 
 def _closed(conn: sqlite3.Connection, s: _Shown, confirm: bool) -> str:
@@ -1165,6 +1181,8 @@ def _next(conn: sqlite3.Connection, s: _Shown, confirm: bool) -> str:
         return f"Next: back to {s.name}. Its verdict waits for the full audit."
     if s.page.busy or _unfinished(conn):
         return f"Next: back to {s.name}. The verdicts can be re-run once the audit has finished."
+    if near := standing.near_misses(s.st):  # an answer there re-runs them
+        return f"Next: back to {s.name}, with {near}."
     return f"Next: back to {s.name}, to re-run the verdicts."
 
 
@@ -1188,7 +1206,7 @@ def _change(s: _Shown, p: _Part) -> str:
         inside = s.page.form(
             "/evidence/decide",
             f"{form.bound()}<div class='part' role='radiogroup' aria-label='Your decision'>"
-            f"{form.pick(p)}</div>{form.why(REASON)}"
+            f"{form.pick(p)}</div>{_counted(s, [p])}{form.why(REASON)}"
             "<p class='after'>Reopened, it waits for a decision again. Every decision stays "
             "listed here with its reason, name and time. The verdict changes only when you "
             "re-run the verdicts.</p>",
@@ -1422,7 +1440,11 @@ def _shows_counted(conn: sqlite3.Connection, rec: _Record, a: Assumption) -> str
     both as the check reads them (core/audit/checks)."""
     if rec.at is None or a.params.window is None:
         return ""
-    bits = ["inside these dates" if in_window(rec.at, a.params.window) else "outside these dates"]
+    bits = []
+    if in_window(rec.at, a.params.window):
+        bits.append("inside these dates")
+    elif about_a_day.record_note(a.params.window, rec.at) is None:  # else it says how far
+        bits.append("outside these dates")
     data = CaseData(conn)
     sides = [data.account_ids(party.keys) for party in parties(data, a.params)]
     if len(sides) == 2:
@@ -1430,7 +1452,8 @@ def _shows_counted(conn: sqlite3.Connection, rec: _Record, a: Assumption) -> str
         if (rec.sender in one and to & two) or (rec.sender in two and to & one):
             people = len(a.params.person_ids) == 2
             bits.append(f"between these two {'people' if people else 'accounts'}")
-    return f"{_did(rec)} {screen_records.when(rec.row.local)}, {' and '.join(bits)}."
+    where = f", {' and '.join(bits)}" if bits else ""
+    return f"{_did(rec)} {screen_records.when(rec.row.local)}{where}."
 
 
 def _length(seconds: int) -> str:

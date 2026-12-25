@@ -10,11 +10,13 @@ under "Needs you" on Claims. Nothing here changes a case or decides anything.
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
 from core import pipeline
+from core.audit import near_miss
 from core.casework.cases import Ready
 from core.contracts import EvidenceItem, EvidenceStatus, Stance
 from core.ingest import tested
@@ -80,8 +82,9 @@ def open_items(st: ClaimState) -> list[EvidenceItem]:
 
 def to_review(st: ClaimState) -> bool:
     """The claim waits on the examiner for more than a new run of the rules or of the audit: a
-    record to decide, a proposed check, a withheld rationale, or a claim nothing could test. That
-    last one is done once its verdict is confirmed, although Claims keeps it under "Needs you"."""
+    record to decide, a near miss to answer, a proposed check, a withheld rationale, or a claim
+    nothing could test. That last one is done once its verdict is confirmed, although Claims keeps
+    it under "Needs you"."""
     if not needs_you(st):
         return False
     asks = sum(1 for p, _ in st.needs() if 0 < p < NEEDS_YOU)
@@ -91,6 +94,12 @@ def to_review(st: ClaimState) -> bool:
 
 
 _NOUN = {"msg": "message", "call": "call", "contact": "contact"}
+
+
+def near_misses(*states: ClaimState) -> str:
+    """ "1 near miss to answer", as the Claims page counts them; "" when none waits. Plain text."""
+    n = sum(len(near_miss.groups(st.near_waiting)) for st in states)
+    return f"{count(n, 'near miss', 'near misses')} to answer" if n else ""
 
 
 def ask(st: ClaimState) -> str:
@@ -104,8 +113,9 @@ def ask(st: ClaimState) -> str:
         return f"{count(len(st.agent_fails), 'failed check')} to confirm"
     if st.agent_waiting:
         return "A proposed check waits for your decision"
+    near = near_misses(st)
     if st.untested and not st.verdict_reviewed:
-        return "Not tested: check it yourself"
+        return f"Not tested: {near or 'check it yourself'}"
     if st.withheld_waiting:
         return f"{count(st.withheld_waiting, 'withheld rationale')} to acknowledge"
     if items and needs_you(st):
@@ -113,7 +123,11 @@ def ask(st: ClaimState) -> str:
         noun = _NOUN.get(next(iter(kinds)), "record") if len(kinds) == 1 else "record"
         parts = len({x.assumption_id for x in items})
         said = f"{count(len(records), noun)} to decide"
+        if near:
+            return f"{near} and {said}"
         return f"{said}, for {parts} parts of the claim" if len(items) > len(records) else said
+    if near:
+        return near
     if st.edited_after_run:
         return "Its words changed: run the audit again"
     if st.stale:
@@ -355,6 +369,23 @@ def held(conn: sqlite3.Connection) -> Held:
         unknown=kinds.count("unknown"),
         untested=sum(1 for c in tested.all_sources(conn) if not c.tested),
     )
+
+
+# What the Timeline flags (core/timeline/check.py FLAGGED), said of one date and of several. As on
+# the Timeline, it is where the record is, never that the document is wrong: a date can belong to
+# another event in its sentence.
+_DATES = (
+    ("differs", "has its record at another time", "have their record at another time"),
+    ("order", "gives another order than the records", "give another order than the records"),
+    ("weekday", "names a weekday that is not its date's", "name a weekday that is not the date's"),
+)
+
+
+def flagged_dates(statuses: Iterable[str]) -> list[str]:
+    """ "1 has its record at another time", "2 give another order than the records": the document's
+    dates that the Timeline flags, by what each one is flagged for. Plain text."""
+    n = Counter(statuses)
+    return [f"{n[of]} {one if n[of] == 1 else many}" for of, one, many in _DATES if n[of]]
 
 
 def coverage_limit(h: Held) -> str:

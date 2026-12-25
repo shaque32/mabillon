@@ -749,8 +749,7 @@ def _so_far(v: View) -> str:
 def _under(st: ClaimState, waits: bool) -> str:
     """The line under a finished claim's status: what it asks, else what it rests on."""
     if waits:
-        n = _records(st)
-        words = f"{k.count(n, 'record')} to review" if n else S.ask(st)
+        words = _to_do(st)
     elif st.decided_after_run:
         words = "Your decisions are saved"
     elif st.css == "v-con":
@@ -760,6 +759,14 @@ def _under(st: ClaimState, waits: bool) -> str:
     else:
         words = ", ".join(topic for topic, _ in st.explain_lines())
     return f"<small>{e(words)}</small>" if words else ""
+
+
+def _to_do(st: ClaimState) -> str:
+    """What a finished claim asks: records to review, and the near misses to answer."""
+    n = _records(st)
+    if not n:
+        return S.ask(st)
+    return k.listed(x for x in (f"{k.count(n, 'record')} to review", S.near_misses(st)) if x)
 
 
 def _by(st: ClaimState) -> str:
@@ -1317,9 +1324,7 @@ def _still(each: list[ClaimState]) -> str:
         return f" {'They all' if len(waits) == len(each) else f'{len(waits)} of them'} need you."
     said = []
     for st in waits:
-        n = _records(st)
-        # "not tested" is what the status above says already
-        ask = f"{k.count(n, 'record')} to review" if n else S.ask(st).removeprefix("Not tested: ")
+        ask = _to_do(st).removeprefix("Not tested: ")  # what the status above says already
         said.append(f"{typed(st.name)} needs you: {e(ask[:1].lower() + ask[1:])}.")
     return " " + " ".join(said)
 
@@ -1344,6 +1349,22 @@ def _unusable(v: View, audit: Audit) -> str:
     return k.limit(f"<b>{n} of {whose} answers could not be used.</b> {why}: {k.listed(each)}.")
 
 
+def _review_line(st: S.Standing) -> str:
+    """What the review asks: records to read, or else the near misses to answer and the claims
+    nothing could test. While nothing waits yet, what it will ask."""
+    if read := sum(_records(x) for x in st.to_review):
+        return (
+            f"{read:,} to read, counted claim by claim. Accept or dismiss each one, with your "
+            "reason."
+        )
+    yourself = sum(1 for x in st.to_review if not x.near_waiting)
+    own = f"{k.count(yourself, 'claim')} to check yourself" if yourself else ""
+    waits = k.listed(x for x in (S.near_misses(*st.to_review), own) if x)
+    if waits:
+        return f"{waits}, with your reason."
+    return "Accept or dismiss each record Mabillon finds, with your reason."
+
+
 def _steps(v: View) -> str:
     """The steps from here on, numbered as on Case overview, with a line each."""
     st = v.st
@@ -1354,14 +1375,10 @@ def _steps(v: View) -> str:
         S.CONFIRM: (S.CONFIRM, S.SAVE),
         S.SAVE: (S.SAVE,),
     }[st.next_step]
-    read = sum(_records(x) for x in st.to_review)
     lines = {
         S.AUDIT: "Only an audit looks up the records again. Make every change first, then run it "
         "once.",
-        S.REVIEW: f"{read:,} to read, counted claim by claim. Accept or dismiss each one, with "
-        "your reason."
-        if read
-        else f"{k.count(len(st.to_review), 'claim')} to check yourself, with your reason.",
+        S.REVIEW: _review_line(st),
         S.RERUN: "One press counts your decisions. Fixed rules do it, no AI.",
         S.CONFIRM: "Agree with each one, or set your own. Then save the report.",
         S.SAVE: "One file for the lawyer: every claim, its verdict and the records behind it.",

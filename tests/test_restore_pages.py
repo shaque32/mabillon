@@ -173,6 +173,49 @@ def test_a_line_that_is_not_placed_says_what_to_check(db, conn) -> None:  # noqa
     assert "<a href='/request-letter'>Ask for the full extractions</a>" in page
 
 
+def _held(conn: sqlite3.Connection, *bodies: str) -> None:  # noqa: F811
+    """The first messages of the case, with these words."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM messages ORDER BY id LIMIT ?", [len(bodies)])]
+    with conn:
+        conn.executemany("UPDATE messages SET body = ? WHERE id = ?", zip(bodies, ids, strict=True))
+
+
+def test_a_line_that_matches_only_in_part_says_which_part(db, conn) -> None:  # noqa: F811
+    """Another symbol or number can change what a message says, and words in front of a line can be
+    part of it: each is named with the words themselves, and neither is called found as typed."""
+    _held(conn, "bring €500 to the lot", "see you at the usual lot", "see you at the usual lot!")
+    text = (
+        "J.B.: need 2 more by friday\nfriday, hard... saturday\nbring $500 to the lot\n"
+        "see you at the usual lot,\nits done"
+    )
+    page = draw(db, "/exhibit", id=add(conn, text).id)
+    assert finding(page).startswith("2 of its 5 lines are in the phone records.")
+    assert looks(page) == {
+        "Line 1": "“J.B.” beside these words was not compared. It may be a name or a time, or part "
+        "of the message.",
+        "Line 2": "The phone has other punctuation: “friday hard. saturday”.",
+        "Line 3": "The phone has other symbols or numbers: “bring €500 to the lot”.",
+        "Line 4": "In 2 messages. Find the right one by hand.",
+    }
+    assert "word for word" not in finding(page)
+
+
+@pytest.mark.parametrize(
+    ("typed", "said", "asks"),
+    [
+        ("bring $500 to the lot", "only with other symbols or numbers.", True),
+        ("need 2 more, by friday", "only with other punctuation.", False),
+    ],
+)
+def test_the_letter_is_offered_for_what_it_calls_not_located(db, conn, typed, said, asks) -> None:  # noqa: F811
+    """The letter lists a line whose symbols or numbers differ as not located, and one with other
+    punctuation as found (core/restore/store.py), so the page leads there for the first alone."""
+    _held(conn, "bring €500 to the lot")
+    page = draw(db, "/exhibit", id=add(conn, typed).id)
+    assert finding(page) == f"Its one line is in the phone records {said}"
+    assert ("Ask for the full extractions" in page) is asks
+
+
 def test_nothing_not_found_asks_for_nothing(db, conn) -> None:  # noqa: F811
     page = shown(draw(db, "/exhibit", id=add(conn, "need 2 more by friday").id))
     assert "need a look" not in page and "needs a look" not in page
@@ -255,8 +298,8 @@ def test_an_exhibit_searched_before_a_file_was_added_says_so(db, conn) -> None: 
     page = draw(db, "/exhibit", id=ex.id)
     old = page.split("<div class='exh-old'>", 1)[1].split("</form>", 1)[0]
     assert words(old).startswith(
-        "This exhibit was last searched before item2.xlsx was added. The report prints what was "
-        "found then."
+        "This exhibit was last searched before item2.xlsx was added. The report gives no count for "
+        "it until you search again."
     )
     assert 'action="/exhibit/rematch"' in old
     with conn:
@@ -303,6 +346,11 @@ def _match(conn: sqlite3.Connection, ex_id: str, seq: int, n: int = 0) -> str:  
             "March 18, 2026, at 5:40 PM. The exhibit leaves out “come” from it. The line also has "
             "“PETROV” beside these words, which Mabillon did not compare.",
         ),
+        (
+            "need ... friday",
+            "Line 1 of 1. These are only some of the words of a message sent from this phone on "
+            "March 12, 2026, at 8:03 PM. The exhibit leaves out “2 more by” from it.",
+        ),
     ],
 )
 def test_a_line_says_who_sent_the_same_words_and_when(db, conn, text, said) -> None:  # noqa: F811
@@ -341,17 +389,17 @@ def _by_an_older_search(conn, ex_id: str, seq: int, n: int, spans: str, typed: s
 def test_a_match_an_older_search_stored_is_not_called_found_now(db, conn) -> None:  # noqa: F811
     """An earlier matcher can have stored a match that a look-up today does not make: its page
     says so, and lists nothing as if there were other messages."""
-    ex = add(conn, "its done\nneed ... friday\nneed 2 more by friday")
-    # a line that is only a name or a time and a word is not counted any more
-    old = _by_an_older_search(conn, ex.id, 2, 948, "[[0, 4], [15, 21]]", "[[0, 4], [9, 15]]")
+    ex = add(conn, "its done\nfriday\nneed 2 more by friday")
+    # a line that is only a name, a time or one word is not counted any more
+    old = _by_an_older_search(conn, ex.id, 2, 948, "[[15, 21]]", "[[0, 6]]")
     page = draw(db, "/exhibit/match", id=old)
     assert finding(page) == (
-        "Line 2 of 3. These are only some of the words of a message sent from this phone on "
-        "March 12, 2026, at 8:03 PM. The exhibit leaves out “2 more by” from it. The words typed "
-        "in are only a name, a time or one word beside them, so they are not counted."
+        "Line 2 of 3. These are only the last words of a message sent from this phone on March 12, "
+        "2026, at 8:03 PM. The words typed in are only a name, a time or one word beside them, so "
+        "they are not counted."
     )
-    marked = re.findall(r"<mark>(.*?)</mark>", page)
-    assert [words(m) for m in marked] == ["need", "friday"]
+    marked = {words(m) for m in re.findall(r"<mark>(.*?)</mark>", page)}
+    assert marked == {"friday"}
     assert "in 0 messages" not in shown(page) and "Both messages" not in shown(page)
     # and a line that is found in another message now
     old = _by_an_older_search(conn, ex.id, 1, 950, "[[0, 4]]", "[[0, 3]]")

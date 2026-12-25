@@ -21,6 +21,8 @@ from datetime import date
 from typing import NamedTuple, Self
 
 from core import pipeline
+from core.audit import near_miss
+from core.audit.checks.claim_date import ClaimWeekdayCheck
 from core.casework.cloud import MINOR_CONTENT
 from core.identity.links import CITE_CLOSE, CITE_OPEN
 from core.report.fmt import e, q, said, typed
@@ -561,6 +563,28 @@ def _testability_confirm(p: dict, n: Ids) -> Said:
     )
 
 
+def is_claim_date(p: dict) -> bool:
+    """Whether an answer on a near miss is about the claim's own date, and not about a record
+    (core/audit/near_miss.py)."""
+    return _s(p, "check_name") == ClaimWeekdayCheck.name
+
+
+def _near_miss_confirm(p: dict, n: Ids) -> Said:
+    c = _which(p, n)
+    return Said(
+        f"Confirmed that the date in {c} is wrong as written."
+        if is_claim_date(p)
+        else f"Confirmed a near miss on {c}: the claim is about that record, and wrong about it.",
+        ("It counts against the claim from the next time the verdicts are re-run.",),
+        reason=_s(p, "reason"),
+    )
+
+
+def _near_miss_open(p: dict, n: Ids) -> Said:
+    what = "the date in" if is_claim_date(p) else "a near miss on"
+    return Said(f"Left {what} {_which(p, n)} open.", reason=_s(p, "reason"))
+
+
 def _agent(verb: str) -> Callable[[dict, Ids], Said]:
     return lambda p, n: Said(
         f"{verb} the agent's proposal of what to check for {_which(p, n)}.", reason=_s(p, "reason")
@@ -795,6 +819,8 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     "testability.accept": _agent("Accepted"),
     "testability.reject": _agent("Rejected"),
     "testability.confirm": _testability_confirm,
+    near_miss.CONFIRM_ACTION: _near_miss_confirm,
+    near_miss.OPEN_ACTION: _near_miss_open,
     "evidence.decide": _evidence_decide,
     "rationale.acknowledge": _rationale,
     "verdict.confirm": _verdict_confirm,

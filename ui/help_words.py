@@ -254,6 +254,13 @@ ON_A_CLAIM = Group(
             "or when. No AI.",
         ),
         Word(
+            "near miss",
+            "A record that says nearly what the claim says, or a date in the claim with the wrong "
+            "weekday. It decides nothing until an expert says the claim is about it and wrong "
+            "about it.",
+            also="close, but not the same",
+        ),
+        Word(
             "inconclusive",
             "The records could not settle this check. It counts neither for the claim nor "
             "against it.",
@@ -472,13 +479,16 @@ LOOK = Group(
     "Dates, gaps, quotes and exhibits",
     (
         Word(
-            "Matches",
-            "A record the sentence names is at the stated time, within your tolerance of it, or "
-            "in the order the sentence gives. It does not say who wrote it.",
+            "At the stated time",
+            "A record the sentence names is at the stated time or within your tolerance of it. It "
+            "does not say who wrote it.",
+            also="matches",
         ),
         Word(
-            "Differs",
-            "The record the sentence names is outside the stated time by more than your tolerance.",
+            "Not at the stated time",
+            "The record the sentence names is outside the stated time by more than your tolerance. "
+            "The date may belong to another event in the sentence, so read it yourself.",
+            also="differs",
         ),
         Word(
             "Order differs",
@@ -486,6 +496,26 @@ LOOK = Group(
             "says otherwise.",
         ),
         Word("Weekday differs", "The weekday the document gives does not match its own date."),
+        Word(
+            "Order or distance stated",
+            "The record is not at the stated time, and the sentence does not say it is: it gives "
+            "an order or a distance, such as two weeks later. It is not a finding.",
+        ),
+        Word(
+            "Distance not read",
+            "The record is within the stated time, but the sentence also gives a distance or an "
+            "order that Mabillon does not read.",
+        ),
+        Word(
+            "Absence not checked",
+            "The sentence speaks of records that are absent. Mabillon lists the records it names "
+            "and does not check an absence.",
+        ),
+        Word(
+            "Negation not read, Time words not read",
+            "The sentence denies something, or says more about time, in words Mabillon does not "
+            "read. The row says how far the record is from the stated time, and no more.",
+        ),
         Word(
             "Not compared",
             "The document's date could not be read for certain: it reads two ways, such as "

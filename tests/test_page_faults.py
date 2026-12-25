@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import time
 from datetime import UTC, datetime
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -72,6 +73,13 @@ def _app(db: Path) -> App:
 
 def _get(app: App, path: str, **query: str):
     return app.handle(Request("GET", path, query, dict(HOST)))
+
+
+def _words(page: str) -> str:
+    """What a page says, as a reader sees it."""
+    main = re.sub(r"<svg.*?</svg>", "", page[page.index("<main") :], flags=re.S)
+    main = re.sub(r"</?(?:a|b|span|mark|small)\b[^>]*>", "", main)
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", main)).split())
 
 
 # ---------------------------------------------------------------- 1. the exhibit's count
@@ -217,15 +225,22 @@ def test_a_phrase_said_twice_is_found_at_the_messages_end() -> None:
 
 
 @pytest.mark.parametrize(
-    ("excerpt", "body"),
+    ("excerpt", "body", "beside"),
     [
-        ("meet me at 8:03 PM", "meet me at"),  # the time may be the message's own last word
-        ("call at 9:00", "call at"),
-        ("MEET ME AT 8:00 PM\nneed 2 more by friday", "need 2 more by friday"),  # no name
-        ("Danny 8:00 PM\nneed 2 more by friday", "need 2 more by friday"),  # not in this case
+        # the time may be the message's own last word
+        ("meet me at 8:03 PM", "meet me at", "8:03 PM"),
+        ("call at 9:00", "call at", "9:00"),
+        # no name
+        (
+            "MEET ME AT 8:00 PM\nneed 2 more by friday",
+            "need 2 more by friday",
+            "MEET ME AT 8:00 PM",
+        ),
+        # not in this case
+        ("Danny 8:00 PM\nneed 2 more by friday", "need 2 more by friday", "Danny 8:00 PM"),
     ],
 )
-def test_words_or_a_time_the_match_does_not_cover_are_said(conn, db, excerpt, body) -> None:
+def test_words_or_a_time_the_match_does_not_cover_are_said(conn, db, excerpt, body, beside) -> None:
     rid = conn.execute("SELECT id FROM messages WHERE body = 'its done' LIMIT 1").fetchone()[0]
     with conn:
         conn.execute("UPDATE messages SET body = ? WHERE id = ?", (body, rid))
@@ -236,9 +251,16 @@ def test_words_or_a_time_the_match_does_not_cover_are_said(conn, db, excerpt, bo
     cannot = "Mabillon cannot tell whether it is a name or time printed beside the message or part"
     m = load_matches(conn, load_excerpts(conn, ex.id)[0].id)[0]
     app = _app(db)
-    for page in (render_report(conn), _get(app, "/exhibit", id=ex.id).text):
-        assert said in page and cannot in page
-    assert cannot in _get(app, "/exhibit/match", id=m.id).text
+    html = render_report(conn)
+    assert said in html and cannot in html
+    # the screen names the very words, on the exhibit's page and on its line's
+    for path, id in (("/exhibit", ex.id), ("/exhibit/match", m.id)):
+        page = _words(_get(app, path, id=id).text)
+        assert (
+            f"“{beside}” beside these words was not compared. It may be a name or a time, or part "
+            "of the message."
+        ) in page
+        assert "word for word" not in page
 
 
 def test_a_known_name_and_time_in_front_need_no_warning(conn) -> None:
@@ -258,10 +280,11 @@ def test_an_exhibit_searched_before_the_change_shows_no_count(conn, db) -> None:
         )
     html = render_report(conn)
     check_report_text(html)
+    assert "0 of 1" not in html and "earch again" in html and "older matcher version" in html
     app = _app(db)
-    for page in (html, _get(app, "/exhibits").text, _get(app, "/exhibit", id=ex.id).text):
+    for page in (_get(app, "/exhibits").text, _get(app, "/exhibit", id=ex.id).text):
         assert "0 of 1" not in page and "earch again" in page
-        assert "older matcher version" in page
+        assert "last searched by an older version of Mabillon" in page
 
 
 def test_a_long_exhibit_is_counted_in_time(conn) -> None:
@@ -358,14 +381,21 @@ def test_the_same_words_with_other_marks_are_said_as_such(conn, db, line, warned
     assert "- Exhibit 4:" not in letter and "1 quoted message is not listed as not" in letter
     assert ("(Exhibit 4: 1), but the exhibit prints words" in letter) is warned
     assert ("a message holds the same words" in letter) is not warned
-    app = _app(db)
-    for page in (render_report(conn), _get(app, "/exhibit", id=ex.id).text):
-        check_report_text(page)
-        assert "0 of 1 quoted message found" in page and "Not found word for word." in page
-        assert "For 1 more, a message holds the same words with different punctuation" in page
-        assert "Not found in the messages searched" not in page.split("Exhibit text as pasted")[0]
-        assert locator in page
-        assert ("in front of the words was not compared" in page) is warned
+    html = render_report(conn)
+    check_report_text(html)
+    assert "0 of 1 quoted message found" in html and "Not found word for word." in html
+    assert "For 1 more, a message holds the same words with different punctuation" in html
+    assert "Not found in the messages searched" not in html.split("Exhibit text as pasted")[0]
+    assert locator in html
+    assert ("in front of the words was not compared" in html) is warned
+    page = _get(_app(db), "/exhibit", id=ex.id).text
+    check_report_text(page)
+    said = _words(page)
+    assert "Its one message is in the phone records only with other punctuation." in said
+    assert "Not found" not in said and "not found" not in said
+    sheet, row = locator.split("!")  # as every message on the screen is named, in the last fold
+    assert f"{sheet} sheet" in said and f"<tr><td>{row}</td>" in page
+    assert ("in front of these words was not compared" in said) is warned
 
 
 @pytest.mark.parametrize("words", ["need 2 more by friday", "need 2 more, by friday"])
@@ -699,9 +729,11 @@ def test_a_shared_person_is_named_and_never_by_an_id(conn, db) -> None:
     _link(conn, "7001001", "7001002")
     ex = _add(conn, "need 2 more by friday")
     (m,) = load_matches(conn, load_excerpts(conn, ex.id)[0].id)
-    for page in (render_report(conn), _get(_app(db), "/exhibit/match", id=m.id).text):
-        said = re.findall(r"Shares (.*?)\.</", page)
-        assert any("Dana Reyes" in s for s in said) and "person:" not in "".join(said)
+    said = re.findall(r"Shares (.*?)\.</", render_report(conn))
+    assert any("Dana Reyes" in s for s in said) and "person:" not in "".join(said)
+    page = _words(_get(_app(db), "/exhibit/match", id=m.id).text)
+    (said,) = re.findall(r"Matched on (.*?)\.", page)
+    assert "Dana Reyes" in said and "person:" not in page
 
 
 # ---------------------------------------------------------------- 4. a missing case file
@@ -747,8 +779,9 @@ def test_a_missing_case_file_closes_the_case_and_is_not_replaced(db, what: str) 
 
 @pytest.mark.parametrize("name", ["Deleted texts", "US v. Leader", "Leader"])
 @pytest.mark.parametrize("gone", ["folder", "file"])
+@pytest.mark.parametrize("asked", ["/setup", "/cases"])
 def test_a_missing_case_with_a_name_mabillon_never_prints_says_why_it_closed(
-    tmp_path, name, gone
+    tmp_path, name, gone, asked
 ) -> None:
     app = App(home=tmp_path / "cases", port=8765, model_check=None)
     for path, fields in (("/expert", {"name": "Test Expert"}), ("/case/new", {"name": name})):
@@ -756,10 +789,14 @@ def test_a_missing_case_with_a_name_mabillon_never_prints_says_why_it_closed(
     case = app.case
     assert case is not None
     (case.folder if gone == "folder" else case.db).rename(tmp_path / "unplugged")
-    assert _get(app, "/setup").status == 303 and app.case is None
-    page = _get(app, "/cases")
-    assert page.status == 200 and "Case closed: case.db is not in" in page.text
-    assert str(case.folder) in page.text  # where to put it back
+    page = _get(app, asked)
+    assert app.case is None and str(case.folder) in page.text  # where to put it back
+    said = _words(page.text)
+    if asked == "/cases":
+        assert page.status == 200 and "Case closed: case.db is not in" in said
+    else:  # a page of its own says it
+        assert page.status == 404 and f"Case {gone} not found" in said
+        assert "Nothing was changed. The case is closed until" in said
 
 
 def test_an_upload_to_a_missing_case_makes_nothing(db) -> None:
@@ -794,7 +831,7 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
     assert app.recovery is not None and app.case is not None
     case, key = app.case, app.recovery[1]
     away = case.folder.rename(tmp_path / "unplugged")
-    assert _get(app, "/setup").status == 303 and app.case is None
+    assert _get(app, "/setup").status == 404 and app.case is None
     away.rename(case.folder)  # plugged in again
     assert protect.is_locked(case)
     encryption.unlock(case.db, PASS)

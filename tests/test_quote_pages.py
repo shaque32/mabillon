@@ -22,6 +22,7 @@ from core.db import connect
 from core.report.selection import anchor, totals
 from core.restore.store import add_exhibit
 from core.selection.audit import EXCHANGE_GAP, selection_audit
+from core.selection.picks import Lookup
 from core.timeline.gaps import find_gaps
 from core.timeline.records import CaseRecords
 from core.timeline.settings import Settings
@@ -406,13 +407,26 @@ def test_a_group_is_not_called_two_people(db, conn) -> None:  # noqa: F811
         ("a b, c", "a b c", "The exhibit has a comma where the phone has none."),
         ("a b c", "so a b - c", "The phone has a dash where the exhibit has none."),
         ("a, b, c", "a. b! c", "The phone has other punctuation: “a. b! c”."),
-        ("a b @ c", "a b # c", "The phone has other punctuation: “a b # c”."),
+        (
+            "“a b c",
+            "a b c",
+            "The marks before or after these words differ. The phone has “a b c”.",
+        ),
     ],
 )
 def test_words_with_other_marks_say_which(typed, body, said) -> None:
-    how, spans = quotes.apart(typed, body, "exhibit")
+    how, spans = quotes.apart(Lookup(typed, 1, loose=1), body, "exhibit")
     assert words(how) == said
     assert spans and body[spans[0][0] : spans[0][1]].startswith("a")
+
+
+@pytest.mark.parametrize(
+    ("typed", "body"), [("a b @ c", "a b # c"), ("a b, 5", "a b. 6"), ("a $5, b", "a €5 b")]
+)
+def test_another_symbol_or_number_is_never_called_other_punctuation(typed, body) -> None:
+    """Not even when a comma differs too: the message can mean something else."""
+    how, _ = quotes.apart(Lookup(typed, 1, near=1), body, "exhibit")
+    assert words(how) == f"The phone has other symbols or numbers: “{body}”."
 
 
 def test_each_kind_of_quote_that_needs_a_look_says_what_to_check(db, conn) -> None:  # noqa: F811

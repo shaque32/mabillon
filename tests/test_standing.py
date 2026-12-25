@@ -21,6 +21,7 @@ from core.db import connect
 from core.restore import store
 from core.review import actions
 from core.review.redecide import redecide
+from core.timeline.check import FLAGGED
 from eval import demo
 from eval import first_case_standin as standin
 from tests.test_start_case import get, post, send_file, wait
@@ -258,6 +259,28 @@ def test_what_a_case_holds(conn):
     assert (h.reports, h.messages, h.calls, h.curated, h.untested) == (2, 1954, 42, 2, 2)
     assert h.documents == (("AFFIDAVIT (SYNTHETIC CASE01)", 3),)
     assert S.coverage_limit(h).startswith("Both phone reports are curated: ")
+
+
+@pytest.mark.parametrize(
+    "statuses, said",
+    [
+        ([], []),
+        (["matches", "times", "not_tied", "absent"], []),  # none of them is flagged
+        (["differs"], ["1 has its record at another time"]),
+        (
+            ["order", "differs", "matches", "differs"],
+            ["2 have their record at another time", "1 gives another order than the records"],
+        ),
+        (["weekday"], ["1 names a weekday that is not its date's"]),
+        (["order", "order"], ["2 give another order than the records"]),
+    ],
+)
+def test_flagged_dates_are_said_by_what_each_is_flagged_for(statuses, said):
+    assert S.flagged_dates(statuses) == said
+
+
+def test_every_kind_of_date_the_timeline_flags_has_its_words():
+    assert {of for of, _, _ in S._DATES} == set(FLAGGED)
 
 
 @pytest.mark.parametrize(

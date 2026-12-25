@@ -336,7 +336,7 @@ class Talk:
         their digits. None for a group, whose members' calls are not its own."""
         if not self.other or not self.device:
             return []
-        key = identifier_key(self.others[0])
+        key = identifier_key(self.others[0], self.info.app)
         out = []
         for rid, sid, loc, app, way, ts, raw, seconds, a, b in self.files.conn.execute(
             "SELECT c.id, c.source_id, c.locator, c.app, c.direction, c.ts_utc, c.ts_raw,"
@@ -346,7 +346,7 @@ class Talk:
             " WHERE c.device_id = ? ORDER BY c.ts_utc, c.id",
             (self.device,),
         ):
-            party = next((x for x in (a, b) if x and identifier_key(x) == key), None)
+            party = next((x for x in (a, b) if x and identifier_key(x, app) == key), None)
             if party is not None:
                 utc = _utc(ts)
                 at = self.files.local(utc, self.device)

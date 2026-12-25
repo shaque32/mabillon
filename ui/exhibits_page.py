@@ -46,12 +46,14 @@ from core.restore.store import (
     searched_sources,
     split_excerpts,
     stale_reason,
+    tally,
 )
 from core.restore.view import ThreadInfo
 from core.review.status import claim_names
 from core.selection.audit import Unit, _index, _same_messages, _unit_passages
-from core.selection.picks import exhibit_lookups, look_up
+from core.selection.picks import exhibit_lookups
 from ui import parts as k
+from ui import quotes
 from ui.icons import icon
 from ui.pages import Page, _select, format_notices, link, name_form
 from ui.records import titled
@@ -77,8 +79,10 @@ class Shown:
     found: int = 0  # lines placed on one message, or on the same one in two phones
     missing: int = 0  # lines whose words are in no message
     marks: int = 0  # lines whose words are in a message with other punctuation only
+    symbols: int = 0  # lines whose words are in one with other symbols or numbers only ("€500")
     many: tuple[int, ...] = ()  # for each line in several messages, in how many
     aside: int = 0  # not counted as messages: a name, a time, or one word beside them
+    beside: int = 0  # lines found beside words or a time that may be part of the message
     left: int = 0  # messages sent around the ones found that were not typed in
     side: str = ""  # "before", "between" or "after", when all of those stand there in one run
     untimed: bool = False  # a message found has no usable time, so nothing says what was near it
@@ -87,12 +91,12 @@ class Shown:
 
     @property
     def lines(self) -> int:
-        return self.found + self.missing + self.marks + len(self.many)
+        return self.found + self.missing + self.marks + self.symbols + len(self.many)
 
     @property
     def typing(self) -> int:
         """Lines to compare with the exhibit once more."""
-        return self.missing + self.marks
+        return self.missing + self.marks + self.symbols
 
 
 # What was counted, kept for as long as core/selection/audit.py keeps its index of the messages,
@@ -147,22 +151,9 @@ def _count(conn: sqlite3.Connection, ex_id: str, index: Index) -> Shown:
     if not searched:
         return Shown(searched=False)
     looked = exhibit_lookups(conn, ex_id, index)
-    aside, missing, marks, many = 0, 0, 0, []
-    for x, lk in zip(lines, looked, strict=True):
-        if lk.skipped and not lk.hits:
-            aside += 1
-            continue
-        # A line that reads as a name or a time is not looked up. When some message is just its
-        # words ("friday hard, saturday"), it is a message all the same.
-        at = look_up(conn, x.text, x.seq, index) if lk.skipped else lk
-        if at.places:
-            continue
-        if at.found:
-            many.append(at.found + at.loose)
-        elif at.loose:
-            marks += 1
-        else:
-            missing += 1
+    states = Counter(quotes.state(lk) for lk in looked)
+    close = [lk for lk in looked if quotes.state(lk) == "close"]
+    marks = sum(lk.loose > 0 for lk in close)
     # What is left out, as Quoted messages and the report count it.
     places = [p for lk in looked for p in lk.places]
     picked = {p.record_id for p in places}
@@ -179,10 +170,12 @@ def _count(conn: sqlite3.Connection, ex_id: str, index: Index) -> Shown:
     every = set.intersection(*found) if found else set()
     return Shown(
         found=len(found),
-        missing=missing,
+        missing=states["missing"],
         marks=marks,
-        many=tuple(many),
-        aside=aside,
+        symbols=len(close) - marks,
+        many=tuple(len(lk.hits) for lk in looked if quotes.state(lk) == "several"),
+        aside=states["aside"],
+        beside=len(tally(conn, ex_id).unsure),
         left=left,
         side=side,
         untimed=any(p.untimed for p in passages),
@@ -230,9 +223,9 @@ def _found(s: Shown, searched: int, phone: Callable[[ThreadInfo], str]) -> str:
     why, one = [], "It" if s.lines == 1 else "1"
     if s.missing:
         why.append(f"{s.missing} {'was' if s.missing == 1 else 'were'} not found")
-    if s.marks:
-        does = f"{one} has" if s.marks == 1 else f"{s.marks} have"
-        why.append(f"{does} other punctuation than the phone")
+    for n, what in ((s.marks, "punctuation"), (s.symbols, "symbols or numbers")):
+        if n:
+            why.append(f"{f'{one} has' if n == 1 else f'{n} have'} other {what} than the phone")
     if len(s.many) == 1:
         why.append(f"{one} is in {s.many[0]:,} messages, so code cannot tell which one is meant")
     elif s.many:
@@ -293,6 +286,11 @@ def _besides(s: Shown, split: ExcerptSplit) -> list[str]:
         )
     if s.untimed:
         said.append("A message found has no usable time, so code cannot say what was sent near it.")
+    if s.beside:
+        said.append(
+            f"Beside {s.beside} of the messages found, it prints words or a time that Mabillon did "
+            "not compare."
+        )
     if s.aside and s.lines:
         hold, they = ("holds", "it is") if s.aside == 1 else ("hold", "they are")
         said.append(

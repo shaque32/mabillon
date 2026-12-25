@@ -13,19 +13,22 @@ page can say so. Nothing is stored, and neither the CSV nor the report reads thi
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from core.audit import testability
+from core.audit import near_miss, testability
 from core.review import activity
 from ui.records import UNREAD
 
 CLAIM = "/claim"
 RECORD = "/evidence"  # one record of a claim, on a page of its own
 HERE = "/activity"
-# What an examiner decides in a review: a record, a verdict, a check the AI proposed, or whether an
-# account is a person's. Setting the case up (files, claims, who used each phone) is not one.
+NEAR_MISS = frozenset({near_miss.CONFIRM_ACTION, near_miss.OPEN_ACTION})
+# What an examiner decides in a review: a record, a verdict, a near miss, a check the AI proposed,
+# or whether an account is a person's. Setting the case up (files, claims, who used each phone) is
+# not one.
 DECISIONS = frozenset(
     {
         "evidence.decide",
@@ -34,6 +37,7 @@ DECISIONS = frozenset(
         testability.ACCEPT_ACTION,
         testability.REJECT_ACTION,
         testability.CONFIRM_ACTION,
+        *NEAR_MISS,
         "identity.decide",
         "identity.link",
     }
@@ -46,6 +50,20 @@ def local(at_utc: str) -> datetime | None:
         return datetime.fromisoformat(at_utc.replace("Z", "+00:00")).astimezone()
     except UNREAD:
         return None
+
+
+def steps(conn: sqlite3.Connection) -> list[activity.Step]:
+    """activity.steps(), with one answer on a near miss as one step. The log holds an entry for
+    every part of the claim the answer is about, all of one time (core/review/actions.py)."""
+    out: list[activity.Step] = []
+    for s in activity.steps(conn):
+        if s.action in NEAR_MISS and out:
+            last = out[-1]
+            same = (last.action, last.actor, last.claim_id, last.at_utc)
+            if same == (s.action, s.actor, s.claim_id, s.at_utc):
+                continue
+        out.append(s)
+    return out
 
 
 def is_decision(s: activity.Step) -> bool:
@@ -137,8 +155,8 @@ def people(trail: Sequence[activity.Step]) -> dict[str, int]:
 
 
 def work(trail: Sequence[activity.Step], actor: str) -> Work:
-    """One person's steps, added up. trail: activity.steps(), all of it, because another person
-    at the same screen ends a visit."""
+    """One person's steps, added up. trail: steps(), all of it, because another person at the
+    same screen ends a visit."""
     here = _on_screen(trail)
     days: dict[date, Day] = {}
     claims: dict[str, OnClaim] = {}

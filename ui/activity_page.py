@@ -17,6 +17,7 @@ from datetime import date, datetime
 from functools import cached_property
 
 from core import pipeline
+from core.audit import near_miss
 from core.audit.assumptions import CODE_MADE_NOTE, UNREAD_EVENT_NOTE
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.readable import OWNER_PERSON
@@ -54,7 +55,7 @@ def activity_page(
     """claim: show how this claim was reviewed. who: whose activity, as the audit log names them
     ("expert:Dana Reyes"); yours when left out. claims_open: "Claim by claim" is drawn open, for
     the way back from one claim."""
-    trail = activity.steps(conn)
+    trail = visits.steps(conn)
     people = visits.people(trail)
     me = f"expert:{page.expert}" if page.expert else ""  # nobody yet, and nobody in the log
     v = _View(conn, page, trail, people, _claims(conn), me, who if who in people else me)
@@ -992,6 +993,11 @@ def _kind(s: activity.Step) -> str:
         return "put the claim back" if was == "removed" else "accepted the proposed claim"
     if s.action == "flag.add":
         return f"flagged {log_words.FLAGGED.get(str(p.get('kind')), 'a label or verdict')}"
+    if s.action in visits.NEAR_MISS:
+        yes = s.action == near_miss.CONFIRM_ACTION
+        if log_words.is_claim_date(p):
+            return "confirmed the claim's date is wrong" if yes else "left the claim's date open"
+        return "confirmed a near miss" if yes else "left a near miss open"
     if s.action in KINDS:
         return KINDS[s.action]
     said = log_words.sentence(s.action, p, brief=True).removesuffix(".")

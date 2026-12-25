@@ -259,6 +259,59 @@ def test_each_part_says_what_the_record_shows(demo_app) -> None:
     assert "Received Mar 10, 2026, 11:15:03 AM EDT, inside these dates and between these" in counted
 
 
+def _dated(conn, item: str, template: str, raw: str, start: str, end: str) -> None:  # noqa: ANN001
+    """The dates one part of a claim gives, as the audit stored them."""
+    (aid, params) = conn.execute(
+        "SELECT a.id, a.params_json FROM evidence_items e JOIN assumptions a"
+        " ON a.id = e.assumption_id WHERE a.claim_id = ? AND a.template_id = ?"
+        " AND e.record_id = ?",
+        (item.split(":", 1)[0], template, item.split(":", 1)[1]),
+    ).fetchone()
+    window = json.loads(params)["window"] | {"raw": raw, "start_utc": start, "end_utc": end}
+    with conn:
+        conn.execute(
+            "UPDATE assumptions SET params_json = ? WHERE id = ?",
+            (json.dumps(json.loads(params) | {"window": window}), aid),
+        )
+
+
+def test_a_record_a_day_off_an_approximate_date_says_how_far(app, conn) -> None:
+    """The claim writes "on or about March 13": a record of the 12th may be the one it means, so
+    its distance stands with its time, and it is never only "outside these dates"."""
+    march_13 = ("On or about March 13, 2026", "2026-03-13T04:00:00Z", "2026-03-14T04:00:00Z")
+    _dated(conn, f"C05:{M948}", "record_time", *march_13)
+    parts = _page(app, _first(app, "C05", M948)).split("<div class='part'")[1:]
+    note = (
+        "This record is from March 12, 2026, 1 day before the day the claim writes. The claim's "
+        "date is approximate (on or about)."
+    )
+    assert note in _between(parts[1], "<small>", "</small>").replace("&#x27;", "'")
+    assert "days" not in _text(parts[0])
+    # and on a part that counts messages, which gives its dates a verdict of their own
+    _dated(conn, f"C03:{M948}", "message_count", *march_13)
+    counted = _text(_page(app, _first(app, "C03", M948)))
+    assert note in counted and "outside these dates" not in counted
+    _dated(conn, f"C03:{M948}", "message_count", "On March 13, 2026", *march_13[1:])
+    counted = _text(_page(app, _first(app, "C03", M948)))
+    assert "outside these dates" in counted and "day before the day" not in counted
+
+
+def test_a_part_that_counts_records_says_what_a_decision_means(app, conn) -> None:
+    """Rule 3g: a dismissed record is left out of the count, so the page says so beside the
+    choice, first or changed, and says nothing of a count where no part is one."""
+    said = (
+        "This part is a count. Accept the message if it is one of those counted. Dismiss it if it "
+        "is not, and the count leaves it out."
+    )
+    item = _first(app, "C03", M947)
+    change = _between(_page(app, item), "<summary>Change this decision", "</details>")
+    assert said in _text(change)
+    actions.decide_evidence(conn, item, EvidenceStatus.OPEN, EXPERT, "To read again.")
+    ask = _between(_page(app, item), 'class="k-ask', "</form>")
+    assert said in _text(ask) and "Your reason, in one sentence" in ask
+    assert "is a count" not in _text(_page(app, _first(app, "C05", M948)))
+
+
 def test_every_part_is_recorded_with_the_reason_and_leads_back_to_the_claim(app, conn) -> None:
     eids, before = _items(conn, "C05", M948), _decisions(conn)
     resp = _send(app, eids[0], answer1="accepted", answer2="dismissed", reason=f" {READ}\n")

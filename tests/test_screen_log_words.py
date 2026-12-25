@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from core import pipeline
+from core.audit import near_miss
 from core.audit.invariants import check_report_text
 from core.casework import cases
 from core.db import connect
@@ -542,6 +543,29 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
             "reviewer.rename",
             {"from": "expert:Pat", "to": "expert:Pat Examiner"},
             "Changed the reviewer's name from Pat to Pat Examiner.",
+        ),
+        (
+            near_miss.CONFIRM_ACTION,
+            {"claim_id": "C12", "check_name": "nearest_record", "reason": "It is the one meant."},
+            "Confirmed a near miss on claim C12: the claim is about that record, and wrong about "
+            "it: It is the one meant. It counts against the claim from the next time the verdicts "
+            "are re-run.",
+        ),
+        (
+            near_miss.CONFIRM_ACTION,
+            {"claim_id": "C12", "check_name": "claim_weekday"},
+            "Confirmed that the date in claim C12 is wrong as written. It counts against the claim "
+            "from the next time the verdicts are re-run.",
+        ),
+        (
+            near_miss.OPEN_ACTION,
+            {"claim_id": "C12", "check_name": "nearest_record"},
+            "Left a near miss on claim C12 open.",
+        ),
+        (
+            near_miss.OPEN_ACTION,
+            {"claim_id": "C12", "check_name": "claim_weekday"},
+            "Left the date in claim C12 open.",
         ),
     ],
 )

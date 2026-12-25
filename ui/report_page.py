@@ -941,19 +941,9 @@ def _dates(found: list[str]) -> str:
     """found: how each date the document states compares (core/timeline/check.py)."""
     if not found:
         return "The document states no date or time Mabillon can read"
-    differ = []
-    for status, one, more in (
-        ("differs", "differs from the phone records", "differ from the phone records"),
-        ("order", "is in a different order", "are in a different order"),
-        ("weekday", "names another weekday", "name another weekday"),
-    ):
-        n = found.count(status)
-        if n:
-            differ.append(f"{n} {one if n == 1 else more}")
+    flagged = S.flagged_dates(found)
     of = f"Of {k.count(len(found), 'date or time', 'dates and times')} in the document"
-    if not differ:
-        return f"{of}, none was found to differ from the phone records"
-    return f"{of}, {k.listed(differ)}"
+    return f"{of}, {k.listed(flagged) if flagged else 'the Timeline flags none'}"
 
 
 def _quoted(conn: sqlite3.Connection) -> str:

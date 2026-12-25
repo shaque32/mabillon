@@ -104,7 +104,7 @@ def _head(blocks: Sequence[letter_file.Block]) -> str:
             "This draft says nothing yet of the exhibits that must be searched again. "
             "<a href='/exhibits'>Search them on Exhibits</a>, then save it."
         )
-        if any(b.kind == "note" for b in blocks[1:-1])
+        if letter_file.unsearched(blocks)
         else ""
     )
     return k.head(
@@ -182,9 +182,15 @@ OPENS = (
 )
 
 
+# How many notes of Mabillon's a letter holds: its first and last lines, and up to four on what the
+# exhibits quote (core/report/letter.py)
+NUMBERS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+
+
 def _next(blocks: Sequence[letter_file.Block], asked: Sequence[SourceLine], *, again: bool) -> str:
     """again: an audit of the case has run, or is running."""
     notes = sum(b.kind == "note" for b in blocks)
+    remove = "remove" if notes == 2 else "read and remove"  # those in the middle ask for something
     curated = sum(s.fidelity == Fidelity.CURATED_REPORT for s in asked)
     one = curated == 1
     # only a curated report is compared with a larger file (core/selection/paired.py)
@@ -196,8 +202,8 @@ def _next(blocks: Sequence[letter_file.Block], asked: Sequence[SourceLine], *, a
     )
     steps = (
         "<p>Give the draft to the defense lawyer</p><small>They check every detail against the "
-        f"discovery, fill in the {k.count(_blanks(blocks), 'blank')}, remove Mabillon's "
-        f"{'three' if notes == 3 else 'two'} notes, sign it and send it.</small>",
+        f"discovery, fill in the {k.count(_blanks(blocks), 'blank')}, {remove} Mabillon's "
+        f"{NUMBERS.get(notes, notes)} notes, sign it and send it.</small>",
         "<p>When the files come, add them on "
         f"<a href='{e(standing.HREF[standing.FILES])}'>Set up and run</a></p>{keep}{OPENS}",
         "<p>Run the audit again</p><small>Every claim goes through the model again, which can take "

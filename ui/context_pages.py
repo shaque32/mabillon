@@ -298,16 +298,15 @@ def _may_quote(files: Files, lk: Lookup, record_id: str) -> str:
                 "the one quoted."
             )
         (m,) = files.messages([record_id])
-        apart, _ = quotes.apart(lk.text, m.line.body, "document")
+        apart, _ = quotes.apart(lk, m.line.body, "document")
         return f"{words} may be quoted from this message. {apart}"
     this = f"This is one of them. See the other{'' if n == 2 else 's'}, then judge."
     if state == "aside":
         return f"{not_looked_up} {n:,} messages are just that. {this}"
     held = "is" if state != "part" else "is only in part, the words after a colon or dash,"
-    other = f", {lk.loose:,} with other punctuation" if lk.loose else ""
     return (
-        f"{words} {held} in {n:,} messages{other}, so Mabillon cannot tell which one the document "
-        f"quotes. {this}"
+        f"{words} {held} in {n:,} messages{quotes.otherwise(lk)}, so Mabillon cannot tell which "
+        f"one the document quotes. {this}"
     )
 
 
@@ -338,7 +337,7 @@ def _paragraph_notes(r: _Paragraph, msgs: Sequence[Msg]) -> Shown:
         elif mine:
             notes[m.id] = "May be quoted"
             if r.maybe:
-                spans[m.id] = quotes.apart(r.maybe.text, m.line.body, "document")[1]
+                spans[m.id] = quotes.apart(r.maybe, m.line.body, "document")[1]
         elif m.id in left:
             notes[m.id] = "<b>Not quoted</b>"
         elif m.id in around_:

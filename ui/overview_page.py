@@ -262,7 +262,8 @@ def _next(page: Page, st: S.Standing, held: S.Held) -> str:
             + "<a href='/claims'>See the claims</a>",
             after=after,
         )
-    see = f"<a href='/claims'>See all {k.count(len(st.states), 'claim')}</a>"
+    n = len(st.states)
+    see = f"<a href='/claims'>See {'the claim' if n == 1 else f'all {n:,} claims'}</a>"
     if step == S.REVIEW and st.next_claim is not None:
         return _card(
             where,
@@ -756,19 +757,9 @@ def _found(conn: sqlite3.Connection, held: S.Held, s: Settings) -> dict[str, str
 def _dates(rows: list) -> str:
     if not rows:
         return "The document states no date or time Mabillon can read."
-    by = {s: sum(1 for r in rows if r.status == s) for s in ("differs", "order")}
-    said = [
-        f"{by['differs']} {'differs' if by['differs'] == 1 else 'differ'} from the phone records"
-        if by["differs"]
-        else "",
-        f"{by['order']} {'puts' if by['order'] == 1 else 'put'} events in another order"
-        if by["order"]
-        else "",
-    ]
-    found = ", ".join(x for x in said if x)
-    n = len(rows)
-    lead = f"The document states {n} {'date or time' if n == 1 else 'dates and times'}."
-    return f"{lead} {found}." if found else f"{lead} None differs from the phone records."
+    flagged = S.flagged_dates(r.status for r in rows)
+    lead = f"The document states {k.count(len(rows), 'date or time', 'dates and times')}."
+    return f"{lead} {k.listed(flagged) if flagged else 'The Timeline flags none'}."
 
 
 def _quoted(audit: SelectionAudit) -> str:

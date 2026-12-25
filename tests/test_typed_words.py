@@ -95,7 +95,8 @@ def _forms(conn: sqlite3.Connection, name: str) -> list[tuple[str, dict[str, str
         ("/verdict", {"claim": other, "verdict": "unproven", "note": name}),
         ("/claim/edit", {"claim": third, "status": "edited", "text": f"They said {name}."}),
         ("/claim/add", event | {"id": name, "text": f"He is {name}.", "type": "event"}),
-        ("/claim/add", event | {"id": "D1", "text": f"He is {name}.", "type": "event"}),
+        # other words than the claim before it, which can be in the case by now
+        ("/claim/add", event | {"id": "D1", "text": f"He was {name}.", "type": "event"}),
         ("/redecide", {}),
     ]
 

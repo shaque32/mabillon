@@ -23,6 +23,7 @@ from core.casework.jobs import Job
 from core.contracts import ClaimStatus, ExcerptSplit, Verdict
 from core.db import apply_schema, connect
 from core.hypotheses import explain
+from core.report.fmt import q
 from core.report.letter import request_letter
 from core.restore.store import add_exhibit
 from core.review import actions, activity
@@ -189,9 +190,27 @@ def _names_like_the_letters_own(conn: sqlite3.Connection) -> None:
         )
 
 
+def _every_note(conn: sqlite3.Connection) -> None:
+    """A line one message holds with other punctuation, one beside initials that were not compared,
+    one that is only a name, and an exhibit still to be searched: a note each."""
+    _exhibit(conn, "need 2 more, by friday", "Exhibit 6")
+    _exhibit(conn, "J.B.: need 2 more by friday", 'Exhibit 7 (texts); "A" [Date]')
+    _exhibit(conn, "Petrov\nneed 2 more by friday", "Exhibit 8: 1; 2")
+    _exhibit(conn, "need 2 more by friday", "Exhibit 9")
+    _change(
+        conn,
+        "UPDATE exhibit_excerpts SET matcher_version = '1.0.0' WHERE exhibit_id ="
+        " (SELECT id FROM exhibits WHERE label = 'Exhibit 9')",
+    )
+
+
 def _names_never_printed(conn: sqlite3.Connection) -> None:
     _exhibit(conn, "we never talked about this", "Exhibit 9: deleted thread")
     _change(conn, "UPDATE sources SET file_name = 'deleted items.xlsx' WHERE id = 'item1'")
+
+
+def _a_note_on_a_name_never_printed(conn: sqlite3.Connection) -> None:
+    _exhibit(conn, "Petrov\nneed 2 more by friday", "Exhibit 9: deleted (texts)")
 
 
 SHAPES = [
@@ -200,9 +219,12 @@ SHAPES = [
     _nothing_stated,
     _not_located,
     _to_search_again,
+    _every_note,
     _names_like_the_letters_own,
     _names_never_printed,
+    _a_note_on_a_name_never_printed,
 ]
+NAMES_AT_THE_END = (_names_never_printed, _a_note_on_a_name_never_printed)
 
 
 @pytest.mark.parametrize("shape", SHAPES)
@@ -213,8 +235,9 @@ def test_the_page_and_both_files_hold_the_same_words(
     text, names = letter_file.drafted(conn)
     assert letter_file.whole(letter_file.read(text, names)) == text  # nothing left out
     saved = f"{text}\n\n{names}" if names else text
-    if shape is not _names_never_printed:
-        assert text == request_letter(conn) and not names  # the text the report prints
+    assert bool(names) is (shape in NAMES_AT_THE_END)
+    if not names:
+        assert text == request_letter(conn)  # the text the report prints
     assert _fetch(app, "/request-letter.txt").body.decode() == saved
 
     page = _get(app)
@@ -227,6 +250,22 @@ def test_the_page_and_both_files_hold_the_same_words(
     drawn = "\n".join(words for _style, words in written)
     assert drawn.count(letter_file.REMOVE) == notes
     assert drawn.replace(letter_file.REMOVE, "").split() == saved.split()
+
+
+def test_a_note_cites_the_exhibits_it_names_and_the_page_counts_every_note(app, conn) -> None:
+    _every_note(conn)
+    page = _get(app)
+    notes = [
+        "".join(run.text for run in line.runs if run.of == "value")
+        for block in letter_file.read(letter_file.drafted(conn)[0])
+        if block.kind == "note"
+        for line in block.lines
+    ]
+    # the first and the last line, then: other punctuation, beside other words, only a name, due
+    assert notes == ["", "", 'Exhibit 7 (texts); "A" [Date]: 1', "Exhibit 8: 1; 2: 1", "", ""]
+    for name in filter(None, notes):
+        assert q(name) in _sheet(page)
+    assert "read and remove Mabillon's six notes" in _said(page)
 
 
 def test_a_line_of_no_known_shape_is_drawn_as_a_paragraph() -> None:
@@ -266,13 +305,13 @@ def test_a_name_mabillon_never_prints_is_given_at_the_end(app, conn) -> None:
     _names_never_printed(conn)
     given = [
         "[file name 1]: \u201cdeleted items.xlsx\u201d",
-        "[typed name 1]: \u201cExhibit 9: deleted thread\u201d",
+        "[exhibit name 1]: \u201cExhibit 9: deleted thread\u201d",
     ]
     text = _fetch(app, "/request-letter.txt").body.decode()
     letter, names = text.split("\n\n(Mabillon request draft ")
     assert "deleted" not in letter
     assert "  1. [file name 1] (examiner-curated report)" in letter
-    assert "  - [typed name 1]: 1 of 1 quoted message not located" in letter
+    assert "  - [exhibit name 1]: 1 of 1 quoted message not located" in letter
     assert names.split("\n\n")[1].split("\n") == given
     page = _get(app)
     end = re.search(r"<div class='rl-slip end'>.*?</div>", page, re.S)[0]
@@ -505,11 +544,19 @@ def test_an_exhibit_to_search_again_is_said_before_the_draft_is_saved(app, conn)
     page = _get(app)
     head = page[: page.index("<div class='rl-cols'>")]
     assert says in _said(head) and "<a href='/exhibits'>Search them on Exhibits</a>" in head
-    assert "remove Mabillon's three notes" in _said(page)
+    assert "read and remove Mabillon's three notes" in _said(page)
     app.handle(
         Request("POST", "/exhibit/rematch", {}, dict(HOST), {"token": app.token, "next": "/"})
     )
     assert says not in _said(_get(app))
+
+
+def test_a_note_about_an_exhibit_that_was_searched_asks_for_no_search(app, conn) -> None:
+    _exhibit(conn, "need 2 more, by friday")
+    page = _said(_get(app))
+    assert "a message holds the same words with different punctuation" in page
+    assert "read and remove Mabillon's three notes" in page
+    assert "must be searched again" not in page
 
 
 # ---------------------------------------------------------------- no letter

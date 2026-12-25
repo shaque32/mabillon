@@ -18,7 +18,7 @@ from core.report.selection import totals
 from core.restore.fold import fold
 from core.restore.match import WORD_RE, core_groups
 from core.restore.store import FIDELITY_WORDS
-from core.selection.audit import Mark, Passage, SelectionAudit, Unit
+from core.selection.audit import Mark, Passage, SelectionAudit, Unit, label_unsure
 from core.selection.picks import Lookup
 from ui import parts as k
 from ui.around import marked, para, paragraph_link
@@ -41,6 +41,7 @@ from ui.talk import (
 
 State = Literal["placed", "close", "part", "several", "missing", "aside"]
 NEVER = "Not found does not show that a message was never sent."
+EDGES = " \t\r\n:;,.\"'“”„«»‘’"  # marks around words, left off when a sentence cites them
 ROWS = 8  # quotes that need a look in view; more than two past these fold
 EACH = 100  # messages with the same words listed on one page
 MARKS = {
@@ -58,16 +59,16 @@ MARKS = {
 
 
 def state(lk: Lookup) -> State:
-    """placed: on one message (or its copies on two phones). close: the same words with other
-    punctuation. part: only the words after a colon or dash. several: in more messages than one.
-    aside: not looked up."""
+    """placed: on one message (or its copies on two phones). close: the same words, with other
+    punctuation or with other symbols or numbers. part: only the words after a colon or dash.
+    several: in more messages than one. aside: not looked up, or not counted as a message."""
     if lk.places:
         return "placed"
     if lk.skipped:
         return "aside"
     if lk.part:
         return "part"
-    return "several" if lk.found else "close" if lk.loose else "missing"
+    return "several" if lk.found else "close" if lk.loose or lk.near else "missing"
 
 
 _WHY = {
@@ -114,35 +115,78 @@ def _compared(typed: str, body: str) -> tuple[list[tuple[str, str]], Spans]:
     return [], ()
 
 
-def apart(typed: str, body: str, where: str) -> tuple[str, Spans]:
-    """How a message with the same words differs from them, as HTML, and the words' place in it.
-    where: what the words are typed from, "exhibit" or "document"."""
-    pairs, spans = _compared(typed, body)
-    if len(pairs) == 1 and all(m in MARKS or not m for m in pairs[0]):
+def kinds(lk: Lookup) -> list[tuple[int, str]]:
+    """How many messages hold a quote's words otherwise than it prints them, and what differs.
+    Another symbol or number ("$500", "€500") is never called other punctuation."""
+    each = ((lk.loose, "other punctuation"), (lk.near, "other symbols or numbers"))
+    return [(n, what) for n, what in each if n]
+
+
+def otherwise(lk: Lookup) -> str:
+    """ ", 2 with other punctuation and 1 with other symbols or numbers", to follow a count of the
+    messages that hold a quote's words; "" when all of them hold it as printed."""
+    each = [f"{'all' if n == len(lk.hits) else f'{n:,}'} with {what}" for n, what in kinds(lk)]
+    return f", {k.listed(each)}" if each else ""
+
+
+def apart(lk: Lookup, body: str, where: str) -> tuple[str, Spans]:
+    """How a message with the same words as a quote differs from it, as HTML, and the words'
+    place in the message. where: what the words are typed from, "exhibit" or "document"."""
+    pairs, spans = _compared(lk.text, body)
+    if len(pairs) == 1 and all(m in MARKS or not m for m in pairs[0]) and not lk.near:
         mine, phone = pairs[0]
         if mine and phone:
             return f"The phone has {MARKS[phone]} where the {where} has {MARKS[mine]}.", spans
         if phone:
             return f"The phone has {MARKS[phone]} where the {where} has none.", spans
         return f"The {where} has {MARKS[mine]} where the phone has none.", spans
-    return f"The phone has other punctuation: “{short(body)}”.", spans
+    if spans and not pairs and not lk.near:  # a quotation mark that never closes
+        said = "The marks before or after these words differ. The phone has"
+        return f"{said} “{short(body)}”.", spans
+    what = k.listed([what for _, what in kinds(lk)], "or") or "other punctuation"
+    return f"The phone has {what}: “{short(body)}”.", spans
 
 
 def to_check(files: Files, lk: Lookup, where: str, href: str = "") -> str:
     """What to look at by hand for words found but not placed, as HTML. href: a page that shows
     the message, or lists them."""
     n = len(lk.hits)
-    if n == 1 and (lk.loose or lk.skipped):
-        said, _ = apart(lk.text, files.messages(lk.hits)[0].line.body, where)
-        return f"<a href='{href}'>{said}</a>" if href else said
+    if n == 1 and not lk.part:
+        said, _ = apart(lk, files.messages(lk.hits)[0].line.body, where)
+        return (f"<a href='{href}'>{said}</a>" if href else said) + _in_front(files, lk)
     many = k.count(n, "message")
     many = f"<a href='{href}'>{many}</a>" if href else many
     if lk.part:
         return f"Only the words after a colon or dash were found, in {many}."
-    other = (
-        "" if not lk.loose else f", {'all' if lk.loose == n else lk.loose} with other punctuation"
+    return f"In {many}{otherwise(lk)}. Find the right one by hand.{_in_front(files, lk)}"
+
+
+def bare(text: str) -> str:
+    """Words without the marks around them, for a sentence that cites them: "J.B.: " is "J.B."."""
+    return text.lstrip(EDGES).rstrip(EDGES.replace(".", ""))
+
+
+def _in_front(files: Files, lk: Lookup) -> str:
+    """What an exhibit prints in front of words that some message holds without it, when it is
+    more than a time and a name of the case (core/selection/audit.py label_unsure)."""
+    if not label_unsure(files.conn, lk):
+        return ""
+    return " " + not_compared([bare(lk.before)], "in front of")
+
+
+def not_compared(texts: Sequence[str], where: str) -> str:
+    """What an exhibit prints beside words found, which may be part of what it quotes, as HTML.
+    where: "beside", or "in front of" when all of it stands there."""
+    named = k.listed(f"“{short(t)}”" for t in texts)
+    if len(texts) == 1:
+        return (
+            f"{named} {where} these words was not compared. It may be a name or a time, or part of "
+            "the message."
+        )
+    return (
+        f"{named} {where} these words were not compared. They may be names or times, or part of "
+        "the message."
     )
-    return f"In {many}{other}. Find the right one by hand."
 
 
 def check(files: Files, unit: Unit, lk: Lookup) -> str:

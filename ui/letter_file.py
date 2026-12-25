@@ -22,7 +22,7 @@ from typing import Literal
 
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.report.letter import request_letter
-from core.report.record_names import Labels, RecordNames, held
+from core.report.record_names import Labels, RecordNames
 
 NAME = "mabillon-request-draft"  # of either file, before its suffix
 REMOVE = "Mabillon's note. Remove it before sending."
@@ -37,8 +37,7 @@ def drafted(conn: sqlite3.Connection) -> tuple[str, str] | None:
         return None
     if not FORBIDDEN_WORDS.search(text):
         return text, ""
-    # An examiner typed an exhibit's name, so it is not among the names the records hold.
-    return Labels(RecordNames(conn, given=held(conn, "exhibits", "label"))).text(text)
+    return Labels(RecordNames(conn)).text(text)
 
 
 def text_file(text: str, names: str = "") -> bytes:
@@ -81,6 +80,7 @@ class Block:
 
 
 _NOTES = ("DRAFT FOR COUNSEL'S REVIEW.", "[Before sending: ", "(Mabillon request draft ")
+_DUE = "[Before sending: this draft does not say whether the messages in "
 _FILE = re.compile(r"  \d+\. ")
 _FACT = re.compile(r"^ {5}[A-Z][^:\n]*: ", re.M)
 _ITEM = re.compile(r"\d+\. |  - ")
@@ -95,7 +95,9 @@ _HOLDS = tuple(
         r"(?P<lead>  \d+\. )(?P<value>.*)(?P<after> \([^()]*\))",  # a file, and its coverage
         r"(?P<lead> {5})(?P<label>[A-Z][^:\n]*:)(?P<before> )(?P<value>.*?)(?P<after> \(UTC\)|)",
         r"(?P<lead>  - )(?P<value>.*)(?P<after>: \d+ of \d+ quoted .*)",  # an exhibit
-        r"(?P<before>\[Before sending: .*? on the Exhibits page: )(?P<value>.*)(?P<after>\])",
+        # a note that names exhibits, each with its count: "(Exhibit 4: 1; Exhibit 7: 2)"
+        r"(?P<before>\[Before sending: \d+ [^()]*\()(?P<value>.*)"
+        r"(?P<after>\), (?:but the exhibit prints|because (?:it|each) is only) .*\])",
         r"(?P<before>A full extraction was already produced for: )(?P<value>.*)"
         r"(?P<after>\. This request .*)",
     )
@@ -115,6 +117,11 @@ def read(text: str, names: str = "") -> list[Block]:
         first, last = files[0], files[-1] + 1
         parts[first:last] = ["\n\n".join(parts[first:last])]
     return [_block(part, stands) for part in parts]
+
+
+def unsearched(blocks: Iterable[Block]) -> bool:
+    """A note says that the letter leaves out exhibits, because they must be searched first."""
+    return any(b.kind == "note" and b.lines[0].text.startswith(_DUE) for b in blocks)
 
 
 def whole(blocks: Iterable[Block]) -> str:

@@ -674,8 +674,8 @@ def test_before_an_audit_the_page_counts_what_the_other_pages_found(
     status = [r.status for r in views.rows]
     assert (len(status), status.count("differs"), status.count("order")) == (19, 1, 1)
     assert (
-        "Of 19 dates and times in the document, 1 differs from the phone records and 1 is in a "
-        "different order" in said
+        "Of 19 dates and times in the document, 1 has its record at another time and 1 gives "
+        "another order than the records" in said
     )
     n = int(re.search(r"(\d+) stretches of 3 days or more with no records in one app", said)[1])
     assert n == sum(1 for g in views.gaps if g.series.scope != "thread")

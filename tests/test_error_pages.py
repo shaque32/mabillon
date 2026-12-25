@@ -375,8 +375,12 @@ def test_an_encrypted_case_changed_while_it_was_gone_is_locked(app, home) -> Non
     _tamper(case.db)
     case.folder.rename(away)
     assert get(app, "/claims").status == 404
+    assert not protect.is_locked(case)  # nothing is there to lock
     away.rename(case.folder)
-    assert get(app, "/claims").status == 303 and "Not opened: the audit log" in app.flash[0]
+    assert get(app, "/claims").status == 303 and app.case is None and protect.is_locked(case)
+    assert "this case is locked" in app.flash[0]  # as any encrypted case that is not open
+    post(app, "/case/open", case="sealed", passphrase=PHRASE)
+    assert "Not opened: the audit log" in app.flash[0]
     assert app.case is None and protect.is_locked(case)
 
 

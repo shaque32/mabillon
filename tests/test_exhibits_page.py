@@ -213,6 +213,30 @@ def test_a_row_is_right_for_none_one_and_many(app, text: str, says: str, state: 
     assert _state(page) == state
 
 
+def test_a_message_that_matches_only_in_part_says_how(app, conn) -> None:
+    """Other symbols or numbers are not other punctuation, and what is printed beside words that
+    were found is said, since it may be part of the message."""
+    with conn:
+        conn.execute(
+            "UPDATE messages SET body = 'bring €500 to the lot'"
+            " WHERE id = (SELECT min(id) FROM messages)"
+        )
+    _add(app, "bring $500 to the lot", go="typed")
+    text = "J.B.: need 2 more by friday\nbring $500 to the lot\nfriday hard, saturday"
+    _add(app, text, "Exhibit 5", go="typed")
+    page = _get(app)
+    assert _rows(page) == {
+        "Exhibit 4": "0 of 1 message found. It has other symbols or numbers than the phone. "
+        "Check the typing of 1 message No paragraph given.",
+        "Exhibit 5": "1 of 3 messages found, in the Telegram conversation @northstar on Apple "
+        "iPhone 13. 1 has other punctuation than the phone, and 1 has other symbols or numbers "
+        "than the phone. Check the typing of 2 messages As typed in, it leaves out 2 messages. "
+        "Beside 1 of the messages found, it prints words or a time that Mabillon did not compare. "
+        "No paragraph given.",
+    }
+    assert _state(page) == "2 exhibits, both with typing to check"
+
+
 def test_a_message_on_two_phones_is_one_message_in_one_conversation(app) -> None:
     _add(app, "dont text me about it, use telegram")
     row = _rows(_get(app))["Exhibit 4"]

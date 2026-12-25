@@ -37,7 +37,7 @@ from core.restore.store import (
     tally,
 )
 from core.review.status import claim_states
-from core.selection.audit import SelectionAudit, Unit, selection_audit
+from core.selection.audit import SelectionAudit, Unit, reworded, selection_audit
 from core.selection.picks import Lookup, Place, exhibit_lookups
 from ui import parts as k
 from ui import quotes
@@ -68,7 +68,6 @@ from ui.talk import (
 CHECK = "Mabillon compared the words only. Check the sender and the time against the exhibit."
 LEFT = "<b>Left out</b>"
 ASIDE = "only a name, a time or one word beside them"  # a line that is no message
-EDGES = " \t\r\n:;,.\"'“”„«»‘’"  # marks around words, left off when a sentence cites them
 SHORT_TEXT = 200  # typed text up to this long reads as a sentence: “…” and “…”
 
 
@@ -93,10 +92,18 @@ class Quoted:
 
     @property
     def state(self) -> quotes.State:
-        """As quotes.state, but a line that reads as a name or a time and is all of some message,
-        punctuation aside ("friday hard, saturday"), is a message all the same."""
-        found = quotes.state(self.lookup)
-        return "close" if found == "aside" and self.lookup.hits else found
+        return quotes.state(self.lookup)
+
+    @cached_property
+    def as_typed(self) -> Lookup:
+        """Its lookup, with the line as it was typed in: a name or a time printed above a message
+        ends with its line, and the lookup keeps the words without line breaks."""
+        return replace(self.lookup, text=self.excerpt.text)
+
+    @cached_property
+    def beside(self) -> list[str]:
+        """What the exhibit prints beside the words found: a name, a time."""
+        return next(filter(None, (_beside(self, m) for m in self.matches.values())), [])
 
     def spans(self, m: Msg) -> Spans:
         """The words of the line in one of the messages they were found in."""
@@ -105,11 +112,12 @@ class Quoted:
                 return p.spans
         if m.id in self.matches:
             return self.matches[m.id].spans
-        return quotes.apart(self.lookup.text, m.line.body, "exhibit")[1]
+        return quotes.apart(self.as_typed, m.line.body, "exhibit")[1]
 
     def page(self, record_id: str) -> str:
         """The page of this line in one of its messages; the message's own page when the last
-        search stored no match for it (words with other punctuation, or past the most it keeps)."""
+        search stored no match for it (its words are in it with other marks or symbols, or it is
+        past the most a search keeps)."""
         m = self.matches.get(record_id)
         return link("/exhibit/match", id=m.id) if m else link("/selection/context", id=record_id)
 
@@ -148,6 +156,11 @@ class _Read:
         """What the last search stored, as the report and the request letter count it."""
         return tally(self.conn, self.ex.id)
 
+    def unsure(self, x: Quoted) -> bool:
+        """Words of the line were found, and the exhibit prints more beside them than a time and a
+        name of the case: they may be part of the message (Tally.unsure)."""
+        return x.excerpt.id in self.tally.unsure and bool(x.beside)
+
     @property
     def left_out(self) -> int:
         """Messages sent around the ones found and not typed in, as the report counts them."""
@@ -172,6 +185,8 @@ class _Read:
         left = {rid for p in self.passages for rid in p.left_out_ids}
         for m in msgs:
             here = [x for x in self.counted if m.id in x.hits]
+            # words from a line that is not counted are in it, so it is not called left out
+            here = here or [x for x in self.lines if m.id in x.hits]
             if here:
                 notes[m.id] = "<br>".join(self._note(x, m, only is None) for x in here)
             elif m.id in left:
@@ -245,9 +260,9 @@ def _found(r: _Read, page: Page, views: Sequence[View], msgs: Sequence[Msg]) -> 
         say += " counted."
     seen = {m.id for m in msgs}
     rows = [
-        (r.name(x), short(x.excerpt.text), _to_check(r, x, seen))
+        (r.name(x), short(x.excerpt.text), what)
         for x in r.counted
-        if x.state != "placed"
+        if (what := _to_check(r, x, seen))
     ]
     missing = any(x.state == "missing" for x in r.counted)
     return (
@@ -280,6 +295,8 @@ def found_words(r: _Read) -> str:
     part = sum(r.in_part(x, _first(r, x)) for x in r.placed)
     spelled = sum(p.method is MatchMethod.TRANSLITERATION for p in map(_place, r.placed))
     if not part and not spelled:
+        if any(map(r.unsure, r.placed)):  # said of each line that needs a look
+            return f"{who} {'is' if n == 1 else 'are'} in the phone records."
         return f"{who} {'matches' if n == 1 else 'match'} the phone records word for word."
     if n == 1:
         how = "is part of a longer message" if part else "is"
@@ -307,13 +324,16 @@ def _first(r: _Read, x: Quoted) -> Msg:
 def _none_placed(r: _Read) -> str:
     n, states = len(r.counted), {x.state for x in r.counted}
     if n == 1:
-        hits = len(r.counted[0].hits)
+        lk = r.counted[0].lookup
+        hits = len(lk.hits)
         if not hits:
             return f"Its one {r.noun} was not found in the phone records."
+        only = "" if lk.found else f" only with {k.listed((w for _, w in quotes.kinds(lk)), 'or')}"
         if hits == 1:
-            return f"Its one {r.noun} is in the phone records only with other punctuation."
+            return f"Its one {r.noun} is in the phone records{only}."
         return (
-            f"Its one {r.noun} is in {hits:,} messages, so Mabillon cannot tell which one it means."
+            f"Its one {r.noun} is in {hits:,} messages{only}, so Mabillon cannot tell which one it "
+            "means."
         )
     none = f"Neither {r.noun}" if n == 2 else f"None of its {n} {r.noun}s"
     if states == {"missing"}:
@@ -332,14 +352,18 @@ def _aside(r: _Read) -> str:
 
 
 def _to_check(r: _Read, x: Quoted, seen: set[str]) -> str:
-    """What to look at by hand for a line that is not placed."""
+    """What to look at by hand for a line; "" for one placed on a message with nothing beside it
+    that may be part of the message."""
+    beside = quotes.not_compared(x.beside, "beside") if r.unsure(x) else ""
+    if x.state == "placed":
+        return beside
     if x.state == "missing":
         return "Not found. Check the typing first."
     first = next((i for i in x.lookup.hits if i in x.matches), "")
     if len(x.hits) == 1:
         first = "" if x.lookup.hits[0] in seen else x.lookup.hits[0]
-    href = e(x.page(first)) if first else ""
-    return quotes.to_check(r.files, replace(x.lookup, text=x.excerpt.text), "exhibit", href)
+    said = quotes.to_check(r.files, x.as_typed, "exhibit", e(x.page(first)) if first else "")
+    return said if x.lookup.before or not beside else f"{said} {beside}"
 
 
 # ---------------------------------------------------------------- what can be done with it
@@ -370,7 +394,10 @@ def _stale(r: _Read, page: Page) -> str:
     else:
         since = "before a phone file was removed"
     return _again(
-        f"This exhibit was last searched {since}. The report prints what was found then.", r, page
+        f"This exhibit was last searched {since}. The report gives no count for it until you "
+        "search again.",
+        r,
+        page,
     )
 
 
@@ -402,10 +429,14 @@ def _cited_in(r: _Read) -> str:
 
 
 def _ask(r: _Read) -> str:
-    """The way to the request letter, when words were not found and a file may hold less than the
-    phone did."""
+    """The way to the request letter, when words were not found, or only with other symbols or
+    numbers, which the letter counts as not located too, and a file may hold less than the phone
+    did."""
     files = needs_request(r.conn)
-    if not files or not any(x.state == "missing" for x in r.counted):
+    not_located = (
+        x.state == "missing" or x.state == "close" and not x.lookup.loose for x in r.counted
+    )
+    if not files or not any(not_located):
         return ""
     full = "full extraction" if len(files) == 1 else "full extractions"
     return f"<p><a href='/request-letter'>Ask for the {full}</a></p>"
@@ -488,12 +519,18 @@ def _record(r: _Read, msgs: Sequence[Msg]) -> str:
     if any(x.state == "missing" for x in r.counted):
         out += quotes.coverage(r.files, sources, {m.line.source_id for m in msgs})
     out += _not_alike(r) + quotes.copies(r.files, r.unit)
-    if r.tally.found != len(r.placed) or r.tally.quoted != len(r.counted):
+    counts_apart = r.tally.found != len(r.placed) or r.tally.quoted != len(r.counted)
+    if counts_apart and not stale_reason(r.conn, r.ex.id):  # else the report gives no count
+        other = len(reworded(r.conn, r.ex.id))
         out += (
             "<p>The report's Context Restore section counts what the last search stored: "
-            f"{found_sentence(r.tally, r.ex.split)}</p>"
+            f"{found_sentence(r.tally, r.ex.split, other)}</p>"
         )
     out += "<p>Nothing here changes a verdict.</p>"
+    # and a message that is not drawn, which one line may be with other marks or symbols
+    drawn_ = {m.id for m in msgs}
+    close = [x.lookup.hits[0] for x in r.counted if x.state == "close" and len(x.hits) == 1]
+    msgs = [*msgs, *r.files.messages([i for i in dict.fromkeys(close) if i not in drawn_])]
     return out + (observed(r.files, msgs) + stored(r.files, msgs) if msgs else "")
 
 
@@ -572,7 +609,7 @@ def _beside(x: Quoted, m: ExhibitMatch) -> list[str]:
     """What the exhibit prints before and after the words compared: a name, a time."""
     typed_ = x.excerpt.text
     ends = typed_[: m.excerpt_spans[0][0]], typed_[m.excerpt_spans[-1][1] :]
-    return [t.strip(EDGES) for t in ends if WORD_RE.search(t)]
+    return [quotes.bare(t) for t in ends if WORD_RE.search(t)]
 
 
 # ---------------------------------------------------------------- one line of an exhibit
@@ -626,7 +663,7 @@ def _said(r: _Read, x: Quoted, m: ExhibitMatch, talk: Talk, msg: Msg) -> str:
         which = "some of the" if gaps or all(ends) else "the last" if ends[0] else "the first"
         out.append(f"These are only {which} words of a message {_passive(talk, msg)}{at}.")
         if gaps:
-            left = k.listed(quotes.cited(g.strip(EDGES)) for g in gaps)
+            left = k.listed(quotes.cited(g.strip(quotes.EDGES)) for g in gaps)
             out.append(f"The exhibit leaves out {left} from it.")
         if letters:
             out.append(f"The phone has them {letters}.")
@@ -655,7 +692,7 @@ def _doubt(x: Quoted, msg: Msg) -> str:
     if x.state == "placed":
         return ""
     if (n := len(x.hits)) == 1:
-        return quotes.apart(x.lookup.text, msg.line.body, "exhibit")[0]
+        return quotes.apart(x.as_typed, msg.line.body, "exhibit")[0]
     return (
         f"The words are in {n:,} messages. See the other{'' if n == 2 else 's'}, then judge which "
         "one the exhibit means."
@@ -691,6 +728,8 @@ def _printed_beside(r: _Read, x: Quoted, m: ExhibitMatch) -> str:
     beside = _beside(x, m)
     if not beside:
         return ""
+    if r.unsure(x):
+        return quotes.not_compared(beside, "beside")
     return (
         f"The {r.noun} also has {k.listed(f'“{short(t)}”' for t in beside)} beside these words, "
         "which Mabillon did not compare."

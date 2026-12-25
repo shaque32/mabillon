@@ -21,6 +21,7 @@ from core.report.fmt import e, typed
 from core.review import activity
 from ui import parts as k
 from ui import standing as S
+from ui import visits
 from ui.pages import Page
 
 HERE = "/account"  # every form of this page comes back to it
@@ -36,20 +37,6 @@ SENDS = (
 NOTHING_SENT = "Nothing from any case is ever sent."  # the sentence of it in bold
 BEGINS = "<span class='st-whole'>sk-ant-.</span>"  # how a key begins, never cut at a line's end
 
-# What this page calls a decision, as the audit log names it: an expert's answer on a record, a
-# verdict, a person's account or a proposed check.
-DECISIONS = frozenset(
-    {
-        "evidence.decide",
-        "verdict.confirm",
-        "verdict.override",
-        "identity.decide",
-        "identity.link",
-        "testability.accept",
-        "testability.confirm",
-        "testability.reject",
-    }
-)
 # The entries that say only who was at the screen.
 PRESENT = frozenset({activity.VIEW, "reviewer.rename"})
 
@@ -130,7 +117,7 @@ def _decided(conn: sqlite3.Connection, name: str | None) -> bool | None:
             "SELECT DISTINCT action FROM audit_log WHERE actor = ?", (f"expert:{name}",)
         )
     }
-    if done & DECISIONS:
+    if done & visits.DECISIONS:
         return True
     return None if done - PRESENT else False
 
