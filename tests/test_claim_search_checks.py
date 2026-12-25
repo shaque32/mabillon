@@ -396,7 +396,7 @@ def test_a_count_is_read_as_the_claim_writes_it(said, n):
     last = f"msg:p1:{n}"
     p.conn.execute("DELETE FROM message_recipients WHERE message_id = ?", (last,))
     p.conn.execute("DELETE FROM messages WHERE id = ?", (last,))
-    assert f"fewer than the {said} claimed" in differs()
+    assert f"fewer than the '{said} messages' claimed" in differs()
     for i in range(2):
         p.message(f"04-04 10:0{i}", "one more")
     assert differs() == ""
@@ -409,7 +409,7 @@ def test_a_day_that_ends_a_count_does_not_bound_it():
     ends = "NOOR sent three messages, the last on March 7, 2026."
     assert p.refused(ends, part(ends, "shown", (ids[2], "note 7"), searches=[s])) == ""
     on = "NOOR sent three messages on March 7, 2026."
-    assert "goes outside the days the claim names" in p.refused(
+    assert "the claim counts 'three messages', and 1 of" in p.refused(
         on, part(on, "shown", (ids[2], "note 7"), searches=[s])
     )
 
@@ -482,7 +482,7 @@ def test_a_count_reached_only_with_second_entries_does_not_differ():
     p.call("03-04 10:00:05", 85)
     s = used(p, "calls", **{"with": NOOR})
     claim = "QUILL made one call to NOOR."
-    assert "second entries" in p.refused(claim, part(claim, "differs", a, searches=[s]))
+    assert "holds 'one call'" in p.refused(claim, part(claim, "differs", a, searches=[s]))
     p.call("03-04 12:00:00", 40)  # a second call, however the first two are counted
     s = used(p, "calls", **{"with": NOOR})
     assert p.refused(claim, part(claim, "differs", a, searches=[s])) == ""

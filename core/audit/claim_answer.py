@@ -13,7 +13,6 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Any, Literal
@@ -21,7 +20,10 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit.claim_grounds import not_found, only_who, reaches, stranger, uncounted, unnamed_side
+from core.audit import claim_counts
+from core.audit.claim_counts import NUMBER as _NUMBER
+from core.audit.claim_counts import number as _number
+from core.audit.claim_grounds import not_found, only_who, reaches, stranger, unnamed_side
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
@@ -95,21 +97,6 @@ _PHONE = re.compile(
     r"(?!\d|:\d)"
 )
 _QUOTED = re.compile(r"[\"“]([^\"“”]+)[\"”]")
-_ONES = (
-    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
-    " sixteen seventeen eighteen nineteen"
-).split()
-_TENS = {
-    t: 10 * n
-    for n, t in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
-}
-_NUMBER = (
-    r"(?:\d{1,3}(?:,\d{3})+|\d+|(?:"
-    + "|".join((*_TENS, *_ONES[1:]))
-    + r")(?:[- ](?:"
-    + "|".join(_ONES[1:10])
-    + "))?)"
-)
 _LENGTH = re.compile(
     # a time that several calls fall in is no call's length
     r"(?<!\bspan of )(?<!\bperiod of )(?<!\bwindow of )(?<!\bspace of )"
@@ -146,7 +133,6 @@ _COUNTED = re.compile(
     r"|images?|links?|attempts?|times)\b",
     re.I,
 )
-_BY_WAY = re.compile(rf"(?<![\w,-])({_NUMBER}) (incoming|outgoing|missed)\b", re.I)
 _LOG_SAYS = re.compile(
     r"\b(?:logs?|logged|records? (?:shows?|holds?|contains?|lists?)|recorded|holds?|contains?"
     r"|stores?|lists?|history|extraction|entries)\b",
@@ -187,7 +173,6 @@ _NONE = re.compile(r"\b(?:no|not|never|none|nothing|neither|without)\b|n['’]t\
 # "13 texts, the last on March 7": a day that ends the count, not the day it covers.
 _SPAN = re.compile(rf"\b(?:({_NUMBER}) |the )(days?|weeks?)\b", re.I)
 _ISO = re.compile(r"\d{4}-\d\d-\d\d")
-_END_OF = re.compile(r"\b(?:last|latest|first|earliest|most recent)\b", re.I)
 # "and the following day": the days a claim counts over are more than those it names
 _NEXT = re.compile(
     r"\b(?:next|following|previous|preceding) (?:\w+ )?(?:day|night|morning|week|month)s?\b"
@@ -198,12 +183,6 @@ _NEXT = re.compile(
 _EXAMINED = re.compile(
     r"\b(?:extract|examin|download|seiz|search|warrant|arrest|report|imaged)\w*(?: \w+){0,6} $"
     r"|(?:(?<=\d)|^) (?:\w+ )?(?:extraction|examination|download|seizure|search|report)\b",
-    re.I,
-)
-_LOOSE = re.compile(
-    r"\b(?:more than|at least|over|fewer than|less than|under|up to|about|around|approximately"
-    r"|roughly|nearly|almost|some|no (?:more|fewer|less) than|exceed(?:s|ed|ing)?"
-    r"|(?:excess|upwards|minimum) of)(?: \w+)? $",
     re.I,
 )
 # What a claim says of a person, a phone or a number ({n}) beside a call or a message: who sent
@@ -314,6 +293,12 @@ _FILLER = re.compile(
 )
 _OPENS = ("between", "beginning", "starting", "commencing")
 _NIGHT = re.compile(r"\b(?:night|overnight)\b[^.;]{0,30}$", re.I)
+_STOP = re.compile(
+    r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bMrs)(?<! [ap])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
+)
+_ONE_ON = re.compile(r"\b(?:first|second|third|last|latter|former|longest|other)\b[^,;.]*$", re.I)
+_DAYTIME = re.compile(r"\b(morning|afternoon|evening)\b", re.I)
+_HOURS = {"morning": (0, 12.25), "afternoon": (11.75, 18.5), "evening": (16, 24)}
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _FILLERS = frozenset(
     "a an and approximately about around at by call in it lasted lasting of on or read reading said"
@@ -377,15 +362,6 @@ def _lower(s: str) -> str:
     return s.casefold().replace("i\u0307", "i").replace("\u0131", "i")
 
 
-def _number(word: str) -> int:
-    w = _lower(word)
-    if w in ("a", "an"):
-        return 1
-    if w[0].isdigit():
-        return int(w.replace(",", "")[:4000])  # int() reads no more digits than 4,300
-    return sum(_TENS.get(x) or _ONES.index(x) for x in re.split(r"[- ]", w) if x)
-
-
 def _blank(s: str) -> str:
     """The text with its quotes blanked, every other character in its place."""
     return _QUOTED.sub(lambda m: " " * len(m[0]), s)
@@ -401,6 +377,15 @@ def _countable(s: str) -> str:
     for rx in (_QUOTED, _DAY, _MONTH_ONLY, _CLOCK, _PHONE):
         s = rx.sub(" , ", s)
     return re.sub(rf"\({_NUMBER}\) ?", "", s, flags=re.I)  # "fourteen (14) calls"
+
+
+def _flat(claim: str) -> str:
+    """The claim with its quotes, days, times and telephone numbers blanked, and the figures that
+    only repeat a number word, "fourteen (14)", every other character in its place."""
+    s = claim
+    for rx in (_QUOTED, _DAY, _MONTH_ONLY, _CLOCK, _PHONE):
+        s = rx.sub(lambda m: " " * len(m[0]), s)
+    return re.sub(rf"\({_NUMBER}\)", lambda m: " " * len(m[0]), s, flags=re.I)
 
 
 _GAP = re.compile(r"\[?(?:\. ?){3,}\]?")  # "...", ". . .", "[...]"; NFKC makes … of them
@@ -593,6 +578,7 @@ class AnswerCheck:
         self.conn = conn
         self.search = search or RecordSearch(conn)
         self._read: dict[str, tuple[str, str, str]] = {}
+        self.counter = claim_counts.Counter(self.search)
 
     def problems(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """Why an answer is refused; empty when every check passed."""
@@ -824,23 +810,8 @@ class AnswerCheck:
                 f"{max(f.unnamed for f in again)} other records of the same phone, app and days do"
                 " not name the other side, so a count below the one claimed is open"
             ]
-        if m and again and not _LOG_SAYS.search(_QUOTED.sub(" ", claim)):
-            most = max(f.total for f in again)
-            if most < _number(m[1]):
-                return [
-                    f"the files hold {most}, fewer than the {m[1]} claimed; a missing one may not"
-                    " be in these files, so it is open"
-                ]
-        if m and again and all(f.least == f.total == _number(m[1]) for f in again):
-            return [
-                f"the search finds exactly the {m[1]} the claim counts: if another detail differs,"
-                " give that detail its own part"
-            ]
-        if m and any(f.least <= _number(m[1]) <= f.total and f.least < f.total for f in again):
-            return [
-                f"the search finds {m[1]} with, and fewer without, what may be second entries or an"
-                " app's notes of calls: it is shown if the claim can count them, else open"
-            ]
+        if counted := self._miscounted(claim, p):
+            return counted
         if (
             m
             and re.search(r"\bmissed\b", _blank(p.words), re.I)
@@ -968,19 +939,6 @@ class AnswerCheck:
                 f"no record it cites names {name!r} as a side: that it was this one is a part of"
                 " its own, open or to confirm"
             ]
-        found = [
-            r
-            for s in p.searches
-            if s.search in ("messages", "calls")
-            for i in self.search.run(s.search, s.filters).ids
-            if (r := self.search.row(i))
-        ]
-        if _COUNTED.search(_countable(p.words)) or _BY_WAY.search(p.words):
-            if lost := uncounted(self.search, _plain(_blank(claim)), [*rows, *found]):
-                return [
-                    f"{len(set(lost))} of the records it counts (such as {lost[0]}) name nobody on"
-                    " the other side, so how many were with one person is open"
-                ]
         word, never = reaches(_blank(claim), self._own_words(claim, p, "\0", True), rows)
         word = word or not_found(_blank(p.why))
         if not word:
@@ -1135,9 +1093,7 @@ class AnswerCheck:
         records it rests on."""
         out: list[str] = []
         if p.finding == "shown":
-            out += (
-                self._wider(claim, p, ids) + self._counted(claim, p) + self._who_to_whom(claim, p)
-            )
+            out += self._miscounted(claim, p) + self._who_to_whom(claim, p)
             out += self._unlike(claim, p) + self._none_or_edge(claim, p) + self._apart(p)
         meant = {r.id for r in self._meant(claim, p)}
         if meant and meant != {c.id for c in p.records if self.search.row(c.id)}:
@@ -1217,61 +1173,6 @@ class AnswerCheck:
                            words[: m.start()], re.I)  # fmt: skip
         named = re.sub(r"^the ", "", m[1])
         return bool(before and words[m.end() :].startswith(")") and (before[1] or named.isupper()))
-
-    def _counted(self, claim: str, p: Part) -> list[str]:
-        """A count is one its searches found, one its cited records make up, or one a search
-        prints."""
-        blank = _PHONE.sub(lambda m: " " * len(m[0]), _blank(claim))
-        at = claim.find(p.words) if claim.count(p.words) == 1 else -1
-        plain = _countable(p.words)
-        found = [self.search.run(s.search, s.filters) for s in p.searches]
-        rows = [
-            self.search.row(i)
-            for i in {i for f in found for i in f.ids} or {c.id for c in p.records}
-        ]
-        for m in _BY_WAY.finditer(plain):
-            if _number(m[1]) > sum(
-                r is not None and r.direction in (m[2].lower(), "unknown") for r in rows
-            ):
-                return [f"the claim counts {m[0]}, and what it rests on holds fewer"]
-        m = _COUNTED.search(plain)
-        if not m and at >= 0:  # "twenty" in this part and "missed calls" in the next one
-            plain = blank
-            m = next(
-                (x for x in _COUNTED.finditer(blank) if at <= x.start() < at + len(p.words)), None
-            )
-        if not m or not found:
-            return []
-        on_one = Counter(r.device_id for r in map(self.search.row, {c.id for c in p.records}) if r)
-        n, most = _number(m[1]), max(f.total for f in found)
-        if loose := _LOOSE.search(plain[: m.start()]):
-            over = re.match(
-                r"more than|at least|over|excess|upwards|minimum|exceed|no (?:fewer|less)",
-                loose[0],
-                re.I,
-            )
-            under = re.match(r"no more|fewer|less|under|up to", loose[0], re.I)
-            if (over and n > sum(f.total for f in found)) or (
-                under and n < min(f.least for f in found)
-            ):
-                return [
-                    f"the claim counts {loose[0]}{m[1]}, and the search it rests on finds {most}"
-                ]
-            return []
-        if (
-            n in (len({c.id for c in p.records}), *on_one.values())
-            or any(f.least <= n <= f.total for f in found)
-            or sum(f.least for f in found) <= n <= sum(f.total for f in found)
-            or any(
-                re.search(rf"(?<![\d:.-]){n} (?:\S+ )?(?:messages|calls)\b", f.text) for f in found
-            )
-        ):
-            return []
-        return [
-            f"the claim counts {m[1]}, and the searches it rests on find {found[0].total}: search"
-            " the very days, app, people and direction the claim counts; if more are there it"
-            " differs, if fewer it is open unless the claim counts what the files hold"
-        ]
 
     def _who_to_whom(self, claim: str, p: Part) -> list[str]:
         """ "NOOR called QUILL" is not shown by a record that went from Quill to Noor, nor by one
@@ -1425,43 +1326,82 @@ class AnswerCheck:
                 ]
         return []
 
-    def _wider(self, claim: str, p: Part, ids: set[str]) -> list[str]:
-        """A count rests on records of the days the claim names, and no others."""
-        m = _COUNTED.search(_countable(p.words))
-        plain = _QUOTED.sub(" ", claim)
-        if not m or not p.searches or _number(m[1]) < 2 or _END_OF.search(plain):
-            return []
-        days = list(_DAY.finditer(plain))
-        if _NEXT.search(plain) or any(
-            _EXAMINED.search(plain[max(0, d.start() - 60) : d.start()])
-            or _EXAMINED.match(plain[d.end() :])
-            for d in days
+    def _miscounted(self, claim: str, p: Part) -> list[str]:
+        """What core/audit/claim_counts.py says of the counts that stand in a part."""
+        at = max(0, claim.find(p.words))
+        used = [s for s in p.searches if s.search in ("messages", "calls")]
+        ids = {i for s in used for i in self.search.run(s.search, s.filters).ids}
+        why = claim_counts.miscounted(
+            self.counter,
+            claim,
+            self.search.without_names(_flat(claim)),
+            (at, at + len(p.words)),
+            p.finding,
+            [r for c in p.records if (r := self.search.row(c.id))],
+            [r for i in ids if (r := self.search.row(i))] if used else None,
+            lambda r, a, b: self._in_period(claim, r, a, b),
+            bool(_LOG_SAYS.search(_QUOTED.sub(" ", claim))),
+        )
+        return [why] if why else []
+
+    def _in_period(self, claim: str, r: Any, a: int, b: int) -> bool | None:
+        """Whether a record falls in the days and hours that the words from a to b count over,
+        or, where they name none, those that the sentence or the claim names; None when no day is
+        named."""
+        plain = _blank(claim)
+        lo = max((m.end() for m in _STOP.finditer(plain, 0, a)), default=0)
+        hi = next((m.start() for m in _STOP.finditer(plain, a + 1)), len(plain))
+        for x, y in ((a, b), (lo, hi), (0, len(plain))):
+            days = [d for d in _DAY.finditer(plain) if x <= d.start() < y]
+            # "three messages, the last on March 7"
+            if days := [d for d in days if not _ONE_ON.search(plain[b : d.start()])]:
+                break
+        else:
+            return None
+        said = plain[lo:hi]
+        if (
+            r.ts is None
+            or _NEXT.search(plain)
+            or _SPAN.search(said)
+            or any(
+                _EXAMINED.search(plain[max(0, d.start() - 60) : d.start()])
+                or _EXAMINED.match(plain[d.end() :])
+                for d in days
+            )
         ):
-            return []
-        if not days or any(_BOUND.search(plain[: d.start()]) for d in days):
-            ranges = [r for r in _day_ranges(plain) if r[2] and r[3]]
-            if not ranges or len(days) > 2:
-                return []
-        named = [x for d in days if (x := _date(d, _year_near(days, d)))]
-        named += [y for _, _, a, b in _day_ranges(plain) for y in (a, b) if y]
-        if not named or not all(x[0] for x in named):  # a day with no year bounds nothing here
-            return []
-        found = {i for s in p.searches for i in self.search.run(s.search, s.filters).ids}
-        for i in sorted(found):
-            r = self.search.row(i)
-            if r is None or r.ts is None:
-                continue
-            z = self.search.zone(r.device_id)
-            if z is None:
-                return []
+            return None if r.ts is None else True
+        every = list(_DAY.finditer(plain))
+        named = [n for d in days if (n := _date(d, _year_near(every, d)))]
+        first, last = min(named), max(named)
+        if len(named) == 1 and (m := _BOUND.search(plain[: days[0].start()])):
+            early = re.match(r"(?:before|until|till|by|prior|through)", m[0], re.I)
+            first, last = ((0, 0, 0), last) if early else (first, (9999, 12, 31))
+        if not first[0] and first != (0, 0, 0) or not last[0]:  # a day with no year bounds nothing
+            if first[1:] != last[1:] or len(named) > 1:
+                return True
+        night = timedelta(hours=7 if re.search(r"\b(?:over)?night\b", said, re.I) else 0)
+        spans = [c for c in _clock_ranges(plain) if lo <= c[0] < hi]
+        zones = [z for z in (self.search.zone(r.device_id), *_named_zones(plain)) if z]
+        if not zones:
+            return True
+        for z in zones:
             t = r.ts.astimezone(z)
-            u = t - timedelta(hours=6) if re.search(r"\b(?:over)?night\b", plain, re.I) else t
-            if (t.year, t.month, t.day) < min(named) or (u.year, u.month, u.day) > max(named):
-                return [
-                    f"the search it counts goes outside the days the claim names ({i}): set its"
-                    " 'after' and 'before' to those days and count again"
-                ]
-        return []
+            if not any(
+                first[bool(not first[0]) :] <= ((u.year, u.month, u.day)[bool(not first[0]) :])
+                <= last[bool(not first[0]) :]
+                for u in (t, t - night)
+            ):  # fmt: skip
+                continue
+            if spans and len({c[2:] for c in spans}) == 1:
+                if not _inside(int(_minute_of(t)), spans[0][2] - 2, spans[0][3] + 2):
+                    continue
+            elif (
+                not spans and (part := _DAYTIME.findall(said)) and len({*map(str.lower, part)}) == 1
+            ):
+                if not _inside(t.hour + t.minute / 60, *_HOURS[part[0].lower()]):
+                    continue
+            return True
+        return False
 
     def _moments(
         self, ids: Iterable[str], zone: ZoneInfo | None, claim: str

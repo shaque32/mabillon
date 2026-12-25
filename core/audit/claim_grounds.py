@@ -223,27 +223,6 @@ def stranger(search: RecordSearch, said: str, rows: Iterable[Any]) -> str:
     return ""
 
 
-def uncounted(search: RecordSearch, claim: str, rows: Iterable[Any]) -> list[str]:
-    """The records of a count that leave a side blank, where the claim speaks of a person: whose
-    they are is not in them. `claim` is without its quotes, in comparable letters."""
-    blank = []
-    for r in rows:
-        first, others = r.sides
-        if (not others if r.direction == "outgoing" else first is None) and (
-            r.direction == "unknown" or not search.chat_account(r)
-        ):
-            blank.append(r)
-    if not blank:
-        return []
-    own = set().union(*(search.held_by(r.id) for r in blank))
-    others_named = any(
-        re.search(rf"(?<![\w.@-]){re.escape(n)}(?![\w-]|\.\w)", claim)
-        for n in search.known - own
-        if len(n) > 1 and not set(_words_of(n)) <= _PLAIN_CAPITALS
-    )
-    return [r.id for r in blank] if others_named else []
-
-
 # ---------------------------------------------------------------- reach
 
 # Always more than any file can hold: a habit, or all of time.
