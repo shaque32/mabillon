@@ -20,14 +20,16 @@ The definitions below are what an expert would need to reproduce a citation by h
   and label.
 - Where a paragraph starts, in the order asked: more space above the line than between the lines
   before it; the next printed number ("7.", "7)", "¶ 7"), or one up to MAX_SKIPPED ahead or the
-  last one again, in the column where the document's numbers stand; a first-line indent, or the
-  text's edge after an indented block; a heading in capitals, in bold or in the middle of the
-  page; and, only in a document that has no space between its paragraphs, a finished sentence
-  whose line stops well short.
+  last one again, in the column where the document's numbers stand (a list inside a paragraph
+  counts in a column of its own; a number that two paragraphs carry is noted); a first-line
+  indent, or the text's edge after an indented block; a heading in capitals, in bold or in the
+  middle of the page; and, only in a document that has no space between its paragraphs, a
+  finished sentence whose line stops well short.
 - Page breaks. The paragraph goes on when its sentence was left open. In a document whose
   paragraphs open with an indent it also goes on after a full line that ends a sentence, when the
-  next page starts at the text's edge. Elsewhere such a break is noted (page_break_note), not
-  joined, and a half sentence the reader sees is named by cut_ends.
+  next page starts at the text's edge. Elsewhere such a break is not joined. It is noted after a
+  numbered paragraph (page_break_note); between two paragraphs with no numbers it is not, as most
+  such breaks are real ones. A half sentence the reader sees is named by cut_ends.
 - Page furniture. Lines in the top or bottom margin that are page numbers, or that repeat on
   most pages once digits are ignored (running headers, Bates stamps), are left out of
   paragraphs. So is a line at the edge of the page's text, printed at one height on two or more
@@ -54,7 +56,10 @@ The definitions below are what an expert would need to reproduce a citation by h
   (and in GovDocIngestResult.marks). A number that stays, raised or after a value, is listed in
   the import's audit-log entry, and page_break_note says that it stands in a sentence; only the 2
   or 3 of a measure ('76 m²') is not, unless a footnote of the page has no other mark.
-- Footnotes. Lines at the foot of the page that open with a mark, set off from the text. Lines
+- Footnotes. Lines at the foot of the page that open with a mark, set off from the text. A number
+  alone is no sign of one, as a table's row or a message opens with one too: its mark stands in the
+  text, a line is drawn above it, it is raised, or the document's footnotes count on to it
+  (_counted). With none of these the lines stay where they are printed. Lines
   numbered as paragraphs are ('2. ', '2) ', '[2] ', '(2) ') are footnotes only in type smaller
   than the document's text; in any other case they stay in the text, where they can be seen.
 - OCR. A page is OCR'd only when its text layer is nearly empty and an image covers most of
@@ -78,6 +83,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -144,11 +150,13 @@ _SENTENCE_END = re.compile(rf"[.!?][\"'”’)\]]*{_MARKS_AFTER}\s*$")
 # letters (U.S., a single initial), a.m. and p.m. Cased as printed, so "said no." still ends a
 # sentence.
 _TITLES = ("Mr", "Mrs", "Ms", "Mx", "vs")
-_SHORT_FORMS = (
-    *("Agt", "Capt", "Cmdr", "Col", "Cpl", "Det", "Dr", "Gen", "Hon", "Insp", "Lt", "Maj", "Ofc"),
-    *("Prof", "Rev", "Sgt", "Supt", "Jr", "Sr", "No", "Nos", "Co", "Corp", "Inc", "Ltd"),
+_RANKS = (
+    *("Agt", "Capt", "Cmdr", "Col", "Cpl", "Det", "Gen", "Hon", "Insp", "Lt", "Maj", "Ofc"),
+    *("Prof", "Rev", "Sgt", "Supt"),
 )
+_SHORT_FORMS = (*_RANKS, "Dr", "Jr", "Sr", "No", "Nos", "Co", "Corp", "Inc", "Ltd")
 _TITLE_END = re.compile(rf"(?<![\w'’])(?:{'|'.join(_TITLES)})\.\s*$")
+_RANK_END = re.compile(rf"(?<![\w'’])(?:{'|'.join(_RANKS)})\.\s*$")
 _ABBREVIATION_END = re.compile(
     r"(?:(?<![\w'’])(?:[^\W\d_]\.)+|(?<![^\W\d_])[AaPp]\.\s?[Mm]\."
     rf"|(?<![\w'’])(?:{'|'.join(_SHORT_FORMS)})\.)\s*$"
@@ -197,6 +205,7 @@ _HEADING_WORDS = frozenset(
     " VICTIM VICTIMS VIOLATIONS WARRANT WARRANTS WITNESS WITNESSES".split()
 )
 _ONE_MARK = rf"(?:\d{{1,3}}|[{_SUPERSCRIPTS}]{{1,3}}|[*†‡§]{{1,3}})"
+_ANY_NUMBER = frozenset(str(n) for n in range(1, 1000))
 _MARK = re.compile(rf"^\s*({_ONE_MARK}(?:,\s?{_ONE_MARK})*)\s*$")  # a mark, or '2,3', on its own
 # How a footnote opens: '2 Times', '²Times', '*Times'; a plain number needs the space.
 _NOTE_START = re.compile(rf"^\s*([{_SUPERSCRIPTS}]{{1,3}}|[*†‡§]{{1,3}}|\d{{1,3}}(?=\s|$))")
@@ -307,6 +316,7 @@ class PageText:
     raised: tuple[RaisedNumber, ...] = ()  # raised numbers that stay in the text
     far_marks: frozenset[str] = frozenset()  # the marks whose footnote stands on another page
     text_size: float | None = None  # the type size of the document's text, where known
+    counted: frozenset[str] = frozenset()  # the marks the document's count vouches for (_counted)
 
 
 @dataclass(frozen=True)
@@ -965,7 +975,41 @@ def extract_pages(pdf: pdfium.PdfDocument, ocr: Tesseract) -> tuple[PageText, ..
     for i, far in _far_marks(pages, margins).items():
         raw, scanned, width, height, rules = read[i]
         pages[i] = _build_page(i + 1, height, raw, scanned, width, rules, margins[i], far, size)
+    for i, mark in _counted(pages, margins).items():
+        pages[i] = replace(pages[i], counted=frozenset({mark}))
     return tuple(pages)
+
+
+def _counted(pages: list[PageText], margins: list[frozenset[tuple[float, str]]]) -> dict[int, str]:
+    """Footnotes in small type under a gap whose marks the reader finds nowhere in the text, known
+    by the count: 2 where the last footnote was 1, or 1 where the next is 2. Page index -> the
+    number the first of them opens with. One that no count bears out may be a table's row or a
+    message ('2 more tmrw'), and stays in the text."""
+    blocks: list[tuple[int, list[int], bool]] = []  # page index, numbers, known without the count
+    for i, p in enumerate(pages):
+        body = [ln for ln in p.lines if (ln.y0, ln.text) not in margins[i]]
+        text, _ = _in_flow(body, p.height)
+        for vouched in (frozenset(), _ANY_NUMBER):
+            notes = _footnotes(text, _known_marks(p), p.rules, p.text_size, vouched)[1]
+            values = [int(m) for m in _opening_marks(notes) if m.isdecimal()]
+            if not values:
+                continue
+            if vouched and (
+                notes[-1][-1].y1 < FOOT_FRAC * p.height
+                or values != list(range(values[0], values[0] + len(notes)))
+            ):
+                continue
+            blocks.append((i, values, not vouched))
+            break
+    found: dict[int, str] = {}
+    last: int | None = None
+    for k, (i, values, known) in enumerate(blocks):
+        following = blocks[k + 1][1][0] if k + 1 < len(blocks) else None
+        if known or values[0] == (last or 0) + 1 and (last or following == values[-1] + 1):
+            last = values[-1]
+            if not known:
+                found[i] = str(values[0])
+    return found
 
 
 def _far_marks(
@@ -1413,7 +1457,7 @@ def find_furniture(pages: tuple[PageText, ...]) -> set[tuple[int, int]]:
         text, _ = _in_flow([ln for k, ln in enumerate(p.lines) if (p.page, k) not in out], p.height)
         flow = {id(ln) for ln in text}
         body = [k for k, ln in enumerate(p.lines) if id(ln) in flow]
-        above, notes = _footnotes(text, _known_marks(p), p.rules)
+        above, notes = _footnotes(text, _known_marks(p), p.rules, p.text_size, p.counted)
         if notes:  # what stands between the text and the first note is its rule
             rules = body[len(above) : len(body) - sum(map(len, notes))]
             out.update((p.page, k) for k in rules)
@@ -1458,7 +1502,9 @@ def _lone_headers(pages: tuple[PageText, ...], out: set[tuple[int, int]]) -> set
     before: Line | None = None
     for p in pages:
         body = [k for k in range(len(p.lines)) if (p.page, k) not in out]
-        text, _ = _footnotes([p.lines[k] for k in body], _known_marks(p), p.rules)
+        text, _ = _footnotes(
+            [p.lines[k] for k in body], _known_marks(p), p.rules, p.text_size, p.counted
+        )
         n = 0
         while n < len(text) - 2 and _smaller([text[n]], _upper(text[n + 1 :])):
             n += 1
@@ -1682,23 +1728,42 @@ def _longest_count(found: list[_Found], lefts: dict[int, float]) -> list[_Found]
     the text's edge, with a few skipped or printed twice: the document's paragraph numbers, not
     the numbers of its footnotes or of a list."""
     chains: list[tuple[float, int | None]] = []  # the best count that ends here, and its step back
+    # number -> each place it stood at -> the best count that ends there: each new number looks at
+    # the few before it that it can follow, not at every line of a long log
+    in_column: dict[int, dict[float, tuple[float, int]]] = {}
+    from_edge: dict[int, dict[float, tuple[float, int]]] = {}
     for i, (page, _, n, x0) in enumerate(found):
         best: tuple[float, int | None] = (1.0, None)
-        for k, (before, _, m, x) in enumerate(found[:i]):
-            shift = min(abs(x0 - x), abs((x0 - lefts[page]) - (x - lefts[before])))
-            if shift <= SAME_COLUMN_PT and 0 <= n - m <= 1 + MAX_SKIPPED:
-                gain = {0: 0.0, 1: 1.0}.get(n - m, 0.5)
-                if chains[k][0] + gain > best[0]:
-                    best = (chains[k][0] + gain, k)
+        spots = ((in_column, round(x0, 1)), (from_edge, round(x0 - lefts[page], 1)))
+        for m in range(n - 1 - MAX_SKIPPED, n + 1):
+            gain = {0: 0.0, 1: 1.0}.get(n - m, 0.5)
+            for stood, at in spots:
+                for x, (count, k) in stood.get(m, {}).items():
+                    more = count + gain
+                    if abs(at - x) <= SAME_COLUMN_PT and (
+                        more > best[0] or (more == best[0] and best[1] is not None and k < best[1])
+                    ):
+                        best = (more, k)
         chains.append(best)
+        for stood, at in spots:
+            here = stood.setdefault(n, {})
+            if at not in here or best[0] > here[at][0]:
+                here[at] = (best[0], i)
     if not chains:
         return []
-    at: int | None = max(range(len(chains)), key=lambda i: chains[i][0])
+    end: int | None = max(range(len(chains)), key=lambda i: chains[i][0])
     run = []
-    while at is not None:
-        run.append(found[at])
-        at = chains[at][1]
+    while end is not None:
+        run.append(found[end])
+        end = chains[end][1]
     return run[::-1]
+
+
+_Spot = tuple[int, int]  # where a number stands: from the page's left, and from the text's edge
+
+
+def _one_column(a: _Spot, b: _Spot) -> bool:
+    return min(abs(a[0] - b[0]), abs(a[1] - b[1])) <= SAME_COLUMN_PT
 
 
 class _Numbers:
@@ -1712,6 +1777,13 @@ class _Numbers:
             for ln in body
             if (n := _marker(ln.text)) is not None
         ]
+        # number -> where it stands in _ahead, and page -> its first there, so that a question about
+        # the lines further on does not read them all
+        self._places: dict[int, list[int]] = {}
+        self._first_on: dict[int, int] = {}
+        for i, (page, _, n, _) in enumerate(self._ahead):
+            self._places.setdefault(n, []).append(i)
+            self._first_on.setdefault(page, i)
         lefts = {page: _text_left(body) for page, body in bodies}
         self.left = _text_left([ln for _, body in bodies for ln in body])
         for page, body in bodies:  # a page mostly of items or a quotation has the same edge
@@ -1720,12 +1792,19 @@ class _Numbers:
         # how far the numbers stand from the text's edge: where the longest count stands
         count = _longest_count(self._ahead, lefts)
         offsets = [x0 - lefts[page] for page, _, _, x0 in count]
+        # where that count's numbers stand, when it is long enough to tell
+        self._own = {(round(x0), round(x0 - lefts[page])) for page, _, _, x0 in count}
+        self._own_left = (
+            sorted(x0 for *_, x0 in count)[len(count) // 2] if len(count) >= 3 else None
+        )
         start = _first_marker([n for _, _, n, _ in count])
         if start is None and len(count) == 2 and all(x >= INDENT_PT for x in offsets):
             # an excerpt of two paragraphs ('18.' and '19.'), each set in as no wrapped line is
             a, b = (n for _, _, n, _ in count)
             start = a if b == a + 1 and a > 1 else None
         self.last: int | None = start - 1 if start is not None else None
+        self._read: set[_Spot] = set()  # where the paragraphs' numbers read so far stood
+        self._others: dict[int, list[_Spot]] = {}  # the numbers since the last one, of no paragraph
         opens = [
             ln.x0 - lefts[page]
             for page, body in bodies
@@ -1774,8 +1853,63 @@ class _Numbers:
     def expected(self) -> int:
         return 1 if self.last is None else self.last + 1
 
-    def next_one(self, line: Line) -> bool:
-        return _marker(line.text) == self.expected
+    def _spot(self, page: int, line: Line) -> _Spot:
+        return round(line.x0), round(line.x0 - self.lefts.get(page, self.left))
+
+    def _further_on(self, n: int, page: int, line: Line, start: int | None = None) -> int | None:
+        """Where the number `n` stands next after this line, at the same place on its line.
+        `start`: look from there on in the document's numbers, where it is known to be later."""
+        places = self._places.get(n, [])
+        start = self._first_on.get(page, 0) if start is None else start
+        for i in places[bisect_left(places, start) :]:
+            m = self._ahead[i]
+            if m[:2] > (page, line.y0) and abs(m[3] - line.x0) <= 4:
+                return i
+        return None
+
+    def next_one(self, page: int, line: Line) -> bool:
+        return _marker(line.text) == self.expected and not self._of_a_list(page, line)
+
+    def _of_a_list(self, page: int, line: Line) -> bool:
+        """The number belongs to a list inside a paragraph and not to the document's count: it
+        stands in a column where no paragraph's number did, and after the last of those the number
+        before it stands there too ('2. ...' / '1)' / '2)' / '3)'); or it stands further in than
+        the document's numbers, which come to the same number in their own column later."""
+        n, spot = _marker(line.text) or 0, self._spot(page, line)
+        if any(_one_column(spot, other) for other in self._read):
+            return False
+        if self._read and any(_one_column(spot, other) for other in self._others.get(n - 1, [])):
+            return True
+        if self._own_left is None or line.x0 <= self._own_left + SAME_COLUMN_PT:
+            return False
+        if any(_one_column(spot, own) for own in self._own):
+            return False
+        later = next(
+            (
+                i
+                for i in self._places.get(n, [])
+                if self._ahead[i][:2] > (page, line.y0)
+                and abs(self._ahead[i][3] - self._own_left) <= SAME_COLUMN_PT
+            ),
+            None,
+        )
+        if later is None:
+            return False
+        # but where this line's own count goes on after that number, the other is the list
+        i: int | None = self._first_on.get(page, 0)
+        while i is not None and i < later:
+            n += 1
+            i = self._further_on(n, page, line, i)
+        return i is None
+
+    def read(self, page: int, line: Line, label: int | None) -> None:
+        """The line opens with a number that was read as a paragraph's (`label`), or as none."""
+        n = _marker(line.text)
+        if label is not None:
+            self.last, self._others = label, {}
+            self._read.add(self._spot(page, line))
+        elif n is not None:
+            self._others.setdefault(n, []).append(self._spot(page, line))
 
     def apart(self, page: int, prev: Line, line: Line) -> bool:
         """The line stands where the document's numbers do, set in from the text's edge, and the
@@ -1792,23 +1926,15 @@ class _Numbers:
 
     def counts_on(self, page: int, line: Line) -> bool:
         """The number after this line's own stands further on, at the same place on its line."""
-        want = (_marker(line.text) or 0) + 1
-        later = [m for m in self._ahead if m[:2] > (page, line.y0)]
-        return any(n == want and abs(x0 - line.x0) <= 4 for _, _, n, x0 in later)
+        return self._further_on((_marker(line.text) or 0) + 1, page, line) is not None
 
     def due(self, page: int, line: Line) -> bool:
         """The count goes on from this line: further on stands the number after its own, at the
         same place, and its own not again before that ('met on January' / '5. They ...' comes
         before the document's '5.')."""
         n = _marker(line.text) or 0
-        return n + 1 == next(
-            (
-                m[2]
-                for m in self._ahead
-                if m[:2] > (page, line.y0) and m[2] in (n, n + 1) and abs(m[3] - line.x0) <= 4
-            ),
-            None,
-        )
+        following, again = self._further_on(n + 1, page, line), self._further_on(n, page, line)
+        return following is not None and (again is None or following < again)
 
     def jumps(self, page: int, line: Line, before: str) -> bool:
         """The document skips a number or prints one twice: a line that opens with a number a
@@ -1827,12 +1953,28 @@ class _Numbers:
             return False
         if not (_SENTENCE_END.search(before) if apart else _finished(before)):
             return False
-        for other in (m for m in self._ahead if m[:2] > (page, line.y0)):
-            if n > self.expected and other[2] == self.expected and abs(other[3] - line.x0) <= 4:
-                return False
-            if other[2] == n + 1:
-                break
-        return True
+        if self._of_a_list(page, line):
+            return False
+        if n == self.last and self._read:
+            # printed twice in its own column; elsewhere it is a list's
+            spot = self._spot(page, line)
+            return any(_one_column(spot, other) for other in self._read)
+        if n <= self.expected:
+            return True
+        skipped = self._further_on(self.expected, page, line)
+        if skipped is None:
+            return True
+        start = self._first_on.get(page, 0)
+        places = self._places.get(n + 1, [])
+        following = next(
+            (
+                i
+                for i in places[bisect_left(places, start) :]
+                if self._ahead[i][:2] > (page, line.y0)
+            ),
+            None,
+        )
+        return following is not None and following < skipped
 
 
 def _bold_heading(line: Line) -> bool:
@@ -1859,7 +2001,7 @@ def _set_apart(cur: _Para, line: Line, after: Line | None, usual: float, wide: b
     """More space above the line than between the lines of the paragraph it follows: that
     paragraph's own pitch when it has one (a table or a quotation set tighter than the text, a
     double-spaced paragraph on a page of single-spaced ones), else the page's. `wide`: the
-    sentence before the line runs on, or may."""
+    sentence before the line runs on."""
     prev = cur.lines[-1]
     pitch = _step(prev, line)
     steps = list(zip(cur.lines, cur.lines[1:], strict=False))
@@ -1868,8 +2010,10 @@ def _set_apart(cur: _Para, line: Line, after: Line | None, usual: float, wide: b
         own = sorted(_step(a, b) for a, b in steps)[(len(steps) - 1) // 2] if steps else 0.0
         away = pitch
     else:
-        # a line's box follows its letters, so its top and its foot must both be further away
-        own = max((max(b.y0 - a.y0, b.y1 - a.y1) for a, b in steps), default=0.0)
+        # a line's box follows its letters ('years.' has a low top), so the lesser step of its top
+        # and its foot counts, for the paragraph's lines as for this one
+        each = sorted(min(b.y0 - a.y0, b.y1 - a.y1) for a, b in steps)
+        own = each[(len(each) - 1) // 2] if each else 0.0
         away = min(pitch, line.y1 - prev.y1)
     wider = 1.1 * usual < own <= RUN_ON_GAP_RATIO * usual and not any(ln.cells for ln in cur.lines)
     if wider or 0 < own < usual / PARA_GAP_RATIO:
@@ -1878,6 +2022,30 @@ def _set_apart(cur: _Para, line: Line, after: Line | None, usual: float, wide: b
         if pitch <= 1.15 * _step(line, after) and pitch <= RUN_ON_GAP_RATIO * usual:
             return False
     return pitch > PARA_GAP_RATIO * usual
+
+
+def _may_run_on(prev: Line, line: Line, after: Line | None, full: bool) -> bool:
+    """`prev` ends in an abbreviation, and the lines after it show that the wide space is the
+    paragraph's own line pitch: 'by Mr.' goes on with a name, and 'by Sgt.' / 'Doe that the' /
+    'phone was ...' has a sentence over the next space as well. After an abbreviation that ends
+    sentences too the line must also be `full`: 'at 9:14 p.m.' may be a paragraph of one line,
+    with a blank line after it."""
+    if _TITLE_END.search(prev.text):
+        return True
+    rank = bool(_RANK_END.search(prev.text))
+    word = (line.text.split() or [""])[0]
+    if ends_in_abbreviation(prev.text) and _opens_lower(line.text):
+        return True  # 'between 11:02 a.m.' / 'and 11:40 a.m.'
+    if rank and re.fullmatch(r"[^\W\d_][\w'’-]+\.", word) and not ends_in_abbreviation(word):
+        return True  # 'by Sgt.' / 'Doe. The phone ...'
+    return (
+        ends_in_abbreviation(prev.text)
+        and (full or rank)
+        and after is not None
+        and prev.size == line.size == after.size
+        and not _terminal(line.text)
+        and _opens_lower(after.text)
+    )
 
 
 def _is_title(prev: Line, line: Line, after: Line | None, left: float, right: float) -> bool:
@@ -1914,11 +2082,45 @@ def _under_title(cur: _Para, line: Line, after: Line | None, left: float, right:
     )
 
 
-def _first_line(cur: _Para, line: Line, after: Line | None, left: float, indented: bool) -> bool:
+def _opens_item(text: str) -> bool:
+    """'a. ', 'iv) ', '(2) ', '3) ', '• ': the line opens an item of a list, or a numbered
+    paragraph. Not 'week. ', which ends a sentence."""
+    if _BRACKET_ITEM.match(text) or _marker(text) is not None:
+        return True
+    word = (text.split() or [""])[0]
+    if not _ITEM.match(text):
+        return False
+    return len(set(word)) <= 2 or _count_value(word[:-1]) is not None
+
+
+def _hangs(prev: Line, line: Line, after: Line | None, left: float, right: float) -> bool:
+    """The line is the wrapped text of the item that the line before opens: that line is full, and
+    this one is set in from the item's mark. A paragraph's first line may stand there too, but its
+    next line is back at the text's edge, no further down than a line is."""
+    if (
+        not _opens_item(prev.text)
+        or line.x0 <= prev.x0 + 2
+        or _opens_item(line.text)
+        or _stops_short(prev, line, right)
+    ):
+        return False
+    return not (
+        after is not None
+        and abs(after.x0 - left) <= 2
+        and not _opens_item(after.text)
+        and _step(line, after) <= PARA_GAP_RATIO * _step(prev, line)
+    )
+
+
+def _first_line(
+    cur: _Para, line: Line, after: Line | None, left: float, right: float, indented: bool
+) -> bool:
     """After a finished sentence, the line's place shows that it opens a paragraph: it is set in
     from the lines before it, or from the text's edge with the next line back at that edge; or it
     is back at that edge after a block set in as a whole (an item, a quotation)."""
     prev = cur.lines[-1]
+    if cur.label is None and _hangs(prev, line, after, left, right):
+        return False
     if (
         len(cur.lines) >= 2
         and line.x0 >= cur.lines[1].x0 + INDENT_PT
@@ -1928,6 +2130,13 @@ def _first_line(cur: _Para, line: Line, after: Line | None, left: float, indente
         return True
     if not _finished(prev.text) or any(ln.cells for ln in cur.lines):
         return False
+    if (
+        cur.label is None
+        and _opens_item(cur.lines[0].text)
+        and _opens_item(line.text)
+        and line.x0 <= min(ln.x0 for ln in cur.lines) - INDENT_PT
+    ):
+        return True  # after a list, a number or a letter further out than its items'
     if len(cur.lines) == 1 and line.x0 > prev.x0 + 2 and not indented:
         return False  # the text of a number that hangs in the margin
     block = len(cur.lines) >= 2 and all(ln.x0 >= left + INDENT_PT for ln in cur.lines)
@@ -1939,7 +2148,9 @@ def _first_line(cur: _Para, line: Line, after: Line | None, left: float, indente
         if cur.lines[0].text.lstrip()[:1] in '"“' and prev.text.rstrip()[-1:] not in '"”':
             return False  # inside a quotation
         return _room_left(prev, line, max(ln.x1 for ln in cur.lines))
-    return abs(prev.x0 - left) <= 2 or (len(cur.lines) == 1 and abs(prev.x0 - line.x0) <= 2)
+    if len(cur.lines) == 1 and (abs(prev.x0 - line.x0) <= 2 or _opens_item(prev.text)):
+        return True
+    return abs(prev.x0 - left) <= 2
 
 
 def _stops_short(prev: Line, line: Line, right: float) -> bool:
@@ -2009,7 +2220,7 @@ def _split_page(
         cur = paras[-1] if paras else None
         after = body[k + 1] if k + 1 < len(body) else None
         new = cur is None
-        numbered = numbers.next_one(line)
+        numbered = numbers.next_one(page.page, line)
         jump = not numbered and numbers.jumps(
             page.page, line, body[k - 1].text if k else before or ""
         )
@@ -2020,7 +2231,7 @@ def _split_page(
             running = numbers.pitch(page.page, prev, line, usual) if full else usual
             one_number = not numbered and not jump and _one_number(prev.text, line.text)
             runs_on = one_number or (full and not _terminal(prev.text))
-            open_end = runs_on or ends_in_abbreviation(prev.text)  # 'by Sgt.' / 'Doe.'
+            open_end = runs_on or _may_run_on(prev, line, after, full)
             if (
                 cur.heading
                 and len(cur.lines) == 1
@@ -2073,7 +2284,7 @@ def _split_page(
                 # sentence ("... met on January / 5. They ..."), not a new paragraph.
                 new = True
             elif not one_number and (
-                _first_line(cur, line, after, left, numbers.indented)
+                _first_line(cur, line, after, left, right, numbers.indented)
                 or _under_title(cur, line, after, left, right)
                 or _is_title(prev, line, after, left, right)
                 or (not numbers.spaced and _broke_off(cur, line, right, left))
@@ -2094,10 +2305,10 @@ def _split_page(
         if new:
             label = _marker(line.text) if numbered or jump else None
             paras.append(_Para(page.page, [line], cur is None and opens_run_on, label))
-            if label is not None:
-                numbers.last = label
         else:
+            label = None
             paras[-1].lines.append(line)
+        numbers.read(page.page, line, label)
     return paras
 
 
@@ -2168,32 +2379,55 @@ def _is_list(notes: list[list[Line]]) -> bool:
     )
 
 
-def _counts_on(note: list[Line], mark: str) -> bool:
-    last = (_opening_marks([note]) or [""])[0]
-    return last.isdecimal() and mark.isdecimal() and int(mark) == int(last) + 1
+def _counts_on(last: str | None, mark: str | None) -> bool:
+    """The number is the one after the last note's."""
+    return bool(
+        last and mark and last.isdecimal() and mark.isdecimal() and int(mark) == int(last) + 1
+    )
 
 
 def _split_notes(block: list[Line], called: frozenset[str]) -> list[list[Line]]:
     """One line list per footnote. A wrapped line can open with a number too ('and lasted' / '3
     minutes'), so when the first note's mark stands in the text, every other must as well, and
     after a superscript the others are superscripts or symbols. A raised number that counts on
-    from the last note opens one even if its mark is on another page."""
+    from the last note opens one even if its mark is on another page. The numbers of one block
+    only go up, and a plain number opens a note only where the first one's stands on its line, and
+    not in the middle of a sentence when another line has the better claim to it."""
     first = _opening_marks([block])
     strict = bool(first) and first[0] in called
     superscript = block[0].text.lstrip()[0] in _SUPERSCRIPTS
+    marks = [(_opening_marks([[ln]]) or [None])[0] for ln in block]
+    # a line shows that it opens a note: it is raised, or stands after the end of a sentence
+    shows = [
+        ln.raised
+        or ln.text.lstrip()[0] in _SUPERSCRIPTS
+        or (k > 0 and _terminal(block[k - 1].text))
+        for k, ln in enumerate(block)
+    ]
+    sure = {m for m, show in zip(marks[1:], shows[1:], strict=True) if show}
     notes: list[list[Line]] = [[block[0]]]
-    for ln in block[1:]:
-        mark = (_opening_marks([[ln]]) or [None])[0]
+    last = marks[0]
+    for ln, mark, show in zip(block[1:], marks[1:], shows[1:], strict=True):
+        on = _counts_on(last, mark)
         opens = mark is not None and (
-            mark in called or (ln.raised and _counts_on(notes[-1], mark))
-            if strict
-            else _opening_mark(ln.text) is not None
+            mark in called or (ln.raised and on) if strict else _opening_mark(ln.text) is not None
         )
+        if opens and mark is not None and mark.isdecimal():
+            ahead = int(mark) - int(last) if last is not None and last.isdecimal() else 1
+            if ahead < 1 or (
+                ahead > 1 and mark not in called and (not show or ahead > MAX_SKIPPED)
+            ):
+                opens = False
+            elif not ln.raised and abs(ln.x0 - block[0].x0) > SAME_COLUMN_PT:
+                opens = False
+            elif not show and mark in sure:
+                opens = False
         if superscript and ln.text.lstrip()[0] not in _SUPERSCRIPTS + "*†‡§":
             opens = False
         joined_mark = len(notes[-1]) == 1 and _MARK.match(notes[-1][0].text)
         if opens and not joined_mark:
             notes.append([ln])
+            last = mark
         else:
             notes[-1].append(ln)
     return notes
@@ -2227,6 +2461,7 @@ def _footnotes(
     known: frozenset[str] = frozenset(),
     rules: tuple[float, ...] = (),
     text_size: float | None = None,
+    counted: frozenset[str] = frozenset(),
 ) -> tuple[list[Line], list[list[Line]]]:
     """Split a trailing footnote block off the page's body lines. It opens with a footnote mark
     and is set below a gap, or a drawn line, and smaller than the body. When its mark stands in
@@ -2238,8 +2473,16 @@ def _footnotes(
     the body lines and one line list per note; a rule drawn in underscores between them is in
     neither."""
     usual = _usual_pitch(body)
+    # the marks in the text above each line, gathered once: a page can open every line with a number
+    marked: list[frozenset[str]] = [frozenset(known)]
+    valued: list[frozenset[str]] = [frozenset()]
+    if any(_NOTE_START.match(ln.text) or _NOTE_START_LIKE_ITEM.match(ln.text) for ln in body):
+        for ln in body:
+            marked.append(marked[-1] | _called([ln], frozenset()))
+            valued.append(valued[-1] | _after_values([ln]))
     # rows of a small table right above the notes can open with the same numbers: of two blocks
-    # with one mark, the lower is the footnotes', if it is set off as they are
+    # with one mark, the lower is the footnotes', if it is set off as they are; so is one whose
+    # number is lower, as footnotes count up
     blocks: list[tuple[int, int, str, bool]] = []  # first line, end of text, mark, set off
     for k in range(1, len(body)):
         text = body[k].text
@@ -2254,8 +2497,8 @@ def _footnotes(
             continue  # the block must run down the page to its foot
         if _smaller(block[-1:], block[:1]):
             continue  # the page ends in smaller type than this: the footnotes start further down
-        called = _called(above, known)
-        maybe = called | _after_values(above)
+        called = marked[end]
+        maybe = called | valued[end]
         mark = _opening_marks([block])[0]
         gap = _step(above[-1], block[0]) > PARA_GAP_RATIO * usual
         small = _smaller(block, above)
@@ -2287,13 +2530,21 @@ def _footnotes(
                 continue
         elif not (small and (gap or ruled)) or (like_item and mark not in maybe):
             continue
+        elif not (mark in maybe or ruled or raised) and (
+            mark not in counted or any(ln.cells for ln in block)
+        ):
+            continue  # a table's row, a statute or a message in small type opens so too
         if mark not in maybe and _is_list(_split_notes(block, maybe)):
             continue
-        blocks.append((k, end, mark, gap or raised or ruled))
+        # a line that goes on with the note above it is no other note under the same drawn line
+        over = ruled and (_ruled(above[-1], block[0], rules) or _terminal(above[-1].text))
+        blocks.append((k, end, mark, gap or raised or over))
     for i, (k, end, mark, _) in enumerate(blocks):
-        if not any(m == mark and set_off for _, _, m, set_off in blocks[i + 1 :]):
-            marks = _called(body[:end], known) | _after_values(body[:end])
-            return body[:end], _split_notes(body[k:], marks)
+        if not any(
+            set_off and (m == mark or (m.isdecimal() and mark.isdecimal() and int(m) < int(mark)))
+            for _, _, m, set_off in blocks[i + 1 :]
+        ):
+            return body[:end], _split_notes(body[k:], marked[end] | valued[end])
     return body, []
 
 
@@ -2495,7 +2746,7 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
         body = [ln for k, ln in enumerate(p.lines) if (p.page, k) not in furniture]
         body, strays = _in_flow(body, p.height)
         aside[p.page] = strays
-        body, page_notes = _footnotes(body, _known_marks(p), p.rules, p.text_size)
+        body, page_notes = _footnotes(body, _known_marks(p), p.rules, p.text_size, p.counted)
         if notes:
             last_page, last_lines = notes[-1][-1]
             if last_page.page == p.page - 1:
@@ -2523,7 +2774,7 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
         opens_run_on = (
             prev_text is not None
             and before is not None
-            and not numbers.next_one(body[0])
+            and not numbers.next_one(p.page, body[0])
             and _caps_run_on(prev_text, body[0].text, full)
         )
         last = before[1][-1] if before else None
@@ -2681,12 +2932,17 @@ class PdfGovDocIngester:
             for r in rows
         ]
         marks = tuple((p.page, m) for p in pages for m in p.marks)
+        held: dict[int, list[_Row]] = {}
+        for r in rows:
+            held.setdefault(r.page, []).append(r)
+        # every line is in a paragraph or in this list
         dropped = (
             tuple(
-                (p.page, p.lines[k].text)
+                (p.page, ln.text)
                 for p in pages
-                for k in range(len(p.lines))
+                for k, ln in enumerate(p.lines)
                 if (p.page, k) in furniture
+                or not any(r.start <= ln.start < r.end for r in held.get(p.page, []))
             )
             + marks
         )
@@ -3040,8 +3296,9 @@ def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
     break by anything but a sentence running on in lower case; a paragraph that opens or ends
     mid-sentence (cut short, perhaps, by a page break or a misread line); one with no number
     at the top of a page, after a numbered paragraph that ended a sentence at the foot of the
-    page before, which may be the rest of it; or one that holds a raised number, which reads as a
-    number of the sentence and may be a footnote's mark. None when none of these."""
+    page before, which may be the rest of it; one whose number another paragraph has too; or one
+    that holds a raised number, which reads as a number of the sentence and may be a footnote's
+    mark. None when none of these."""
     row = conn.execute(
         "SELECT govdoc_id, para_no FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
     ).fetchone()
@@ -3073,6 +3330,13 @@ def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
                 f"has no number of its own at the top of page {here.first_page} and may be the"
                 f" rest of paragraph {before.label}; check the printed pages"
             )
+    twice = [p for p in body if at is not None and p.label and p.label == body[at].label]
+    others_at = sorted({p.first_page for p in twice if p.para_no != row[1]})
+    if others_at:
+        notes.append(
+            f"another paragraph, on page {' and '.join(map(str, others_at))}, has the number"
+            f" {body[at or 0].label} too; check the printed pages"
+        )
     for (p1, t1), (p2, t2) in zip(parts, parts[1:], strict=False):
         if not _joined_for_sure(t1, t2):
             notes.append(

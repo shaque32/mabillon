@@ -76,7 +76,8 @@
 - Open: a paragraph with no number, indent or space before it, whose line before is nearly full, is
   read into the one above, with no note. A table with no space around it is read into the text
   beside it. In a document without indents a page break between two sentences of one paragraph is
-  noted, not joined. A footnote that runs on to the next page with no drawn line and no smaller type
+  not joined; it is noted only after a numbered paragraph, and between two paragraphs without
+  numbers nothing says so. A footnote that runs on to the next page with no drawn line and no smaller type
   can end up inside a sentence. 80 whole sentences in the 1,600 drawn documents were held back as
   half ones; they show in the "Not covered" list. A half sentence that starts with a capital after a
   full stop is seen only at a page break after an abbreviation, and only in a numbered paragraph.
@@ -101,7 +102,8 @@
   (govdoc-pdf/5, #300;" change govdoc-pdf/5 to govdoc-pdf/6 and add "#384 reads marks written as
   superscript characters, and keeps a sentence it finds cut from the claim model, with a note on the
   claim page and the sentence in the 'Not covered' list; a page break between two sentences of one
-  paragraph is joined only where paragraphs open with an indent, else noted, and a paragraph that no
+  paragraph is joined only where paragraphs open with an indent; else it is not, and only after a
+  numbered paragraph is that noted; and a paragraph that no
   number, indent, space or short line sets apart is read into the one above;". (5) In the list
   of merged changes, add "affidavit reader govdoc-pdf/6, footnote marks written as superscript
   characters and cut sentences (#384)".
