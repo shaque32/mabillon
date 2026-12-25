@@ -5,8 +5,9 @@
   between them, or that may be, began in the minute before or after it or has no usable time:
   placed as claimed, the check passes on that call; placed the other way, the check stays open and
   `nearest_record` 1.1.0 names the call for an expert to confirm (rule 1c), with every call in the
-  range that was placed as claimed beside it, and every one the log leaves something open about,
-  with what it leaves open, since the claim may mean one of those. A minute that
+  range that was placed as claimed beside it, and every one the caller
+  check does not rule out, since the claim may mean one of those. Nothing is named when a call
+  between them of another length, or on another app, began in that minute or the one beside it. A minute that
   ends in 0 or 5 may be rounded, so it is not read this way; nor is a time without "about", a range or
   two times. "May be" covers every call the check holds open today: no side stored, one side only,
   another spelling of a number, one line that may be named twice, no recorded length, a direction

@@ -91,17 +91,17 @@ class CallerCheck(TemplateCheck):
 
     def other_way(
         self, p: AssumptionParams, data: CaseData
-    ) -> tuple[list[str], list[str], dict[str, str]] | None:
+    ) -> tuple[list[str], list[str], list[str]] | None:
         """The call that began in the minute the claim states and was placed by the other side
         (its rows, when the phone and an app both log it), with the calls in the window placed
-        as claimed, and every other one there that may be the claim's call, with what the log
-        leaves open about it; None when there is no such call.
+        as claimed, and those that may be between them and do not say who placed them; None when
+        there is no such call.
         Its near miss is `nearest_record`'s to store, for an expert to confirm."""
         return self._read("", p, data)[1]
 
     def _read(
         self, assumption_id: str, p: AssumptionParams, data: CaseData
-    ) -> tuple[CheckResult, tuple[list[str], list[str], dict[str, str]] | None]:
+    ) -> tuple[CheckResult, tuple[list[str], list[str], list[str]] | None]:
         if p.window is None:
             raise ValueError("the caller check needs a window")
         sources = data.sources_for(p.device_ids)
@@ -149,7 +149,6 @@ class CallerCheck(TemplateCheck):
         agree: list[str] = []
         against: list[str] = []
         unread: list[str] = []
-        open_on: dict[str, str] = {}  # what the log leaves open about a call that is not read
         lines: list[str] = []
         times: list[tuple[datetime, str]] = []
         own_only: list[str] = []
@@ -206,14 +205,6 @@ class CallerCheck(TemplateCheck):
                 # a call of unknown length may be the claimed one, so it never lets a fail stand
                 unread.append(r["id"])
                 lines.append(f"{r['id']} at {when} has no recorded length, so it may be this call")
-                placed = (
-                    _placed_by(data, r, phone_at, ids[1 - phone_at]) if phone_at in (0, 1) else None
-                )
-                open_on[r["id"]] = (
-                    f"is logged as placed by {found[placed].label}"
-                    if placed is not None
-                    else "does not say who placed it"
-                )
                 continue
             if phone_at is None:
                 unread.append(r["id"])
@@ -221,7 +212,6 @@ class CallerCheck(TemplateCheck):
                     f"{r['id']} at {when} is on {r['device_id'] or 'no device'}, which no "
                     "confirmed device_owner stipulation gives to exactly one of the sides"
                 )
-                open_on[r["id"]] = "is on a phone not confirmed to be one side's"
                 continue
             placed = _placed_by(data, r, phone_at, ids[1 - phone_at])
             direction = r["direction"]
@@ -236,7 +226,6 @@ class CallerCheck(TemplateCheck):
                         " it is not read"
                     )
                 )
-                open_on[r["id"]] = "does not say who placed it"
                 continue
             caller = found[placed]
             lines.append(f"{r['id']} at {when} is logged {direction!r}: {caller.label} placed it")
@@ -246,7 +235,6 @@ class CallerCheck(TemplateCheck):
                 # 'missed' is an incoming call in the call logs this reads, but a fail rests
                 # only on the plain words 'incoming' and 'outgoing'
                 unread.append(r["id"])
-                open_on[r["id"]] = f"is logged 'missed' ({caller.label} placed it)"
             else:
                 against.append(r["id"])
         # A call that names neither side (an Android voicemail row) may be this call or one
@@ -395,15 +383,8 @@ class CallerCheck(TemplateCheck):
                     f"The claim states {minute:%H:%M}. {shown} began in that minute, placed by the "
                     "other side"
                 )
-                open_on |= dict.fromkeys(sideless, "names neither side")
-                open_on |= dict.fromkeys(own_only, "names only the phone's own side")
-                open_on |= dict.fromkeys(one_side, "names only one of the two")
-                open_on |= dict.fromkeys(twice, "may name one phone line twice")
-                open_on |= dict.fromkeys(
-                    held_forms, "is on a number that may be one of theirs in another spelling"
-                )
-                rest_open = sorted(every - named - set(agree) - set(against))
-                other_way = (sorted(named), list(agree), {i: open_on[i] for i in rest_open})
+                unsettled = every - named - set(agree) - set(against)
+                other_way = (sorted(named), list(agree), sorted(unsettled))
         if not record_ids:
             return inconclusive(
                 "No call between them in the window. Not found does not mean it did not happen"

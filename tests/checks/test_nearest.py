@@ -88,8 +88,14 @@ def test_near_words_from_someone_else_are_not_this_message():
 
 def test_near_words_say_what_is_not_known_about_who_and_where():
     near = "bring the small van tonight"
-    r = found([msg(1, near, frm=None, to=None)], quoted_text=QUOTE)
+    r = found([{**msg(1, near, frm=None, to=None), "way": "unknown"}], quoted_text=QUOTE)
     assert r is not None and "Who sent it is not recorded" in r.detail
+    r = found([msg(1, near, frm=None, to=None)], quoted_text=QUOTE)
+    assert r is not None and "p1 recorded it as received, and names no sender" in r.detail
+    # the phone logged it as sent, so its owner sent it and Y did not
+    sent = {**msg(1, near, frm=None, to=LINKED), "way": "outgoing"}
+    assert found([sent], quoted_text=QUOTE) is None
+    assert found([msg(1, near, to=PLAIN)], quoted_text=QUOTE) is None  # may name one line twice
     r = found([msg(1, near, frm=OTHER)], quoted_text=QUOTE)
     assert r is not None and f"No confirmed link ties its sender to {Y}" in r.detail
     r = quoted([msg(1, near, frm=OTHER)])
@@ -219,7 +225,7 @@ def test_the_exact_words_on_another_app_say_who_is_not_settled():
     r = on_signal(msg(1, QUOTE, frm=OTHER))
     assert r is not None and f"No confirmed link ties its sender to {Y}" in r.detail
     r = on_signal(msg(1, QUOTE, frm=None, to=None))
-    assert r is not None and "Who sent it is not recorded" in r.detail
+    assert r is not None and "p1 recorded it as received, and names no sender" in r.detail
     r = on_signal(msg(1, QUOTE))
     assert r is not None and "link" not in r.detail
     r = quoted([msg(1, QUOTE, frm=OTHER)], channels=["Signal"])  # a time row names Y too
@@ -292,7 +298,7 @@ def test_a_near_call_says_which_way_it_was_logged_and_an_app_the_log_leaves_out(
     hour = "2026-06-02T15:00:30Z"
     for way in ("incoming", "outgoing", "missed"):
         r = called([{**call(1, hour), "way": way}])
-        assert r is not None and f"The phone logged it as {way}" in r.detail
+        assert r is not None and f"p1 logged it as {way}" in r.detail
     r = called([{**call(1, hour), "way": "unknown"}])
     assert r is not None and "The log does not say who placed it" in r.detail
     assert "does not name its app" not in r.detail
@@ -302,4 +308,93 @@ def test_a_near_call_says_which_way_it_was_logged_and_an_app_the_log_leaves_out(
     a = instantiate("C1", "record_time", {
         "person_ids": [Y, OWNER], "channels": ["call", "WhatsApp"], "window": NOON})  # fmt: skip
     (r,) = NearestRecordCheck().after([a], run_checks(a, conn), conn)
-    assert "The log does not name its app, and the claim says whatsapp" in r.detail
+    assert "The record does not name its app, and the claim says whatsapp" in r.detail
+
+
+def test_two_messages_that_may_differ_are_not_one_stored_twice():
+    near, later = "bring the small van tonight", "2026-06-02T15:00:20Z"
+    alone = msg(1, near)
+    assert found([alone, msg(2, near, later)], quoted_text=QUOTE) is not None
+    for other in (
+        msg(2, near, later, frm=None, to=None),  # whose it is, the record leaves open
+        msg(2, near, later, frm=OTHER),
+        msg(2, near, later, frm=THIRD),
+        msg(2, near, later, frm=OWN, to=LINKED),
+    ):
+        assert found([alone, other], quoted_text=QUOTE) is None
+        assert (
+            found([{**other, "id": "msg:1"}, {**alone, "id": "msg:2"}], quoted_text=QUOTE) is None
+        )
+    # the owner sends one text to two people: two messages
+    rows = [msg(1, near, frm=OWN, to=OTHER), msg(2, near, later, frm=OWN, to=LINKED)]
+    assert found(rows, quoted_text=QUOTE, person_ids=[OWNER]) is None
+
+
+def test_the_claims_own_words_in_other_capitals_inside_a_longer_message_are_no_near_miss():
+    own = "Hey. Bring the big van tonight."
+    assert found([msg(1, own)], quoted_text=QUOTE) is None
+    longer = "Bring the big van tonight and then call me back please"
+    rows = [msg(1, longer), msg(2, "bring the small van tonight", "2026-06-02T18:00:00Z")]
+    assert found(rows, quoted_text=QUOTE) is None
+
+
+@pytest.mark.parametrize("app", ["unknown", ""])
+def test_a_message_whose_app_is_not_named_is_not_on_another_app(app):
+    for body in (QUOTE, "bring the small van tonight"):
+        conn = case([msg(1, body)])
+        conn.execute("UPDATE threads SET app = ?", (app,))
+        a = instantiate("C1", "sender", {
+            "person_ids": [Y], "quoted_text": QUOTE, "channels": ["Signal"]})  # fmt: skip
+        got = NearestRecordCheck().after([a], run_checks(a, conn), conn)
+        if body == QUOTE:
+            assert not got  # it may be the claim's own message
+        else:
+            assert "The record does not name its app, and the claim says Signal" in got[0].detail
+
+
+def test_a_near_call_is_between_the_two_sides_and_one_call():
+    hour, later = "2026-06-02T15:00:05Z", "2026-06-02T15:00:40Z"
+    assert called([{**call(1, hour), "to": OTHER}]) is None  # Y and somebody else
+    assert called([call(1, hour), call(2, later)]) is not None  # one call stored twice
+    for two in (
+        [{**call(1, hour), "s": 1}, {**call(2, later), "s": 300}],
+        [call(1, hour), {**call(2, later), "way": "unknown"}],
+        [call(1, hour), {**call(2, later), "way": "outgoing"}],
+    ):
+        assert called(two) is None
+
+
+def test_a_near_record_on_another_persons_phone_is_not_between_the_two():
+    near = "bring the small van tonight"
+    conn = case([])
+    conn.execute(
+        "INSERT INTO sources VALUES ('p2','synthetic','full_extraction','file_system','g','1',"
+        "NULL,NULL,NULL,'2026-05-01T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO devices VALUES ('dev:p2','p2','x','phone',NULL,NULL,'America/New_York')"
+    )
+    conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?,'p2','x',?,'Native Messages',?,NULL)",
+        [("b:own", "dev:p2", "+12125550102"), ("b:y", None, "+19195550102")],
+    )
+    conn.execute("INSERT INTO threads VALUES ('t2','p2','x',NULL,'Native Messages',NULL)")
+    ts = "2026-06-02T15:00:05Z"
+    conn.execute(
+        "INSERT INTO messages (id,source_id,locator,thread_id,sender_account_id,direction,ts_utc,"
+        "body) VALUES ('m:p2','p2','x','t2','b:y','incoming',?,?)",
+        (ts, near),
+    )
+    conn.execute(
+        "INSERT INTO calls (id,source_id,locator,device_id,app,from_account_id,to_account_id,"
+        "direction,ts_utc,duration_s) VALUES ('c:p2','p2','x','dev:p2','Native Messages','b:y',"
+        "'b:own','incoming',?,60)",
+        (ts,),
+    )
+    both = {"person_ids": [Y, OWNER]}
+    for a in (
+        instantiate("C1", "record_time", {**both, "quoted_text": QUOTE, "window": JUNE_2}),
+        instantiate("C1", "record_time", {**both, "channels": ["call"], "window": NOON}),
+    ):
+        assert not NearestRecordCheck().after([a], run_checks(a, conn), conn)

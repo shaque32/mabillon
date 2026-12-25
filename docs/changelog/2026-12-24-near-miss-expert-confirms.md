@@ -36,12 +36,14 @@
   signed synthetic claims that are not Contradicted, none shows one. `make eval` numbers unchanged.
   A message whose service the phone does not store is not called "on another app" when the claim
   names iMessage or SMS: it may be the one the claim names.
-  After two reviews of #391: 12,000 more random logs, with other senders, lengths, unknown callers,
-  unnamed apps and services, and times given to other parts of the claim. All 2,173 near misses
-  named, and what each says about its record, agree with the raw rows. The verdicts on the
-  development claims stay the same. A call an hour off now says which way the phone logged it, and
-  that the log does not name its app when the claim names one. A claim that gives the same words two
-  times shows no near miss for a message at either time.
+  After three reviews of #391: 12,000 more random logs, with other senders, lengths, unknown callers,
+  unnamed apps and services, records stored twice, and times given to other parts of the claim. All
+  1,970 near misses named, and what each says about its record, agree with the raw rows. The verdicts
+  on the development claims stay the same. The check now names nothing when a second record may be
+  another message or call (another or no sender, another app, direction or length), when the record
+  is on the phone of somebody the claim does not name, when the phone logged a message as sent by its
+  owner and the claim says the other side sent it, or when a longer message holds the claim's own
+  words in other capitals. It says which phone logged a call and which way, and when no app is named.
 - Open: the shapes were chosen on the development phones, so how often a near miss is shown wrongly
   on a new phone is unverified. Left out because they did badly: a call of another length, fewer
   calls than claimed, and exact words from another sender.
