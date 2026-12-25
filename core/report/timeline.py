@@ -16,6 +16,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
 
+from core.enrich.local_time import epoch_note
 from core.ingest import forwarded
 from core.report.fmt import e, q
 from core.timeline.check import (
@@ -153,7 +154,7 @@ def _compared_line(c: Compared, data: CaseRecords) -> str:
     phone = data.phone(r.source_id)
     how = compared_how(c)
     what = f"&ldquo;{q(r.what)}&rdquo;" if r.kind == "message" else q(r.what)
-    printed = f", printed {q(r.ts_raw)}" if r.ts_raw else ""
+    printed = f", printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.ts_utc))}" if r.ts_raw else ""
     label = forwarded.copy_label(r.locator)
     if label:
         what += f" <strong class='warn'>{e(label)}</strong>"

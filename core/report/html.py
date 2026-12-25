@@ -96,6 +96,7 @@ from core.contracts import (
     VerdictDecision,
     display_tier,
 )
+from core.enrich.local_time import epoch_note
 from core.enrich.records import side_row
 from core.hypotheses import explain
 from core.identity import aliases
@@ -262,7 +263,10 @@ from core.zones import given_zones
 #   "Other explanations" counts the records it lists.
 # 0.45.2 (#370, after 0.45.1 of #372): the Selection audit counts what two phones each hold of one
 #   exchange by the words and the time, not the words alone.
-REPORT_VERSION = "0.45.2"
+# 0.47.0 (#369; 0.46.0 is set aside for another open change): a time LEAPP holds as a bare number
+#   of seconds is named beside the value ("printed 1706799845 (UTC epoch seconds)"), no longer
+#   inside it.
+REPORT_VERSION = "0.47.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1084,14 +1088,15 @@ def record_line(
             return (
                 f"{e(r[4])} message from {q(sender or 'unknown sender')} in thread "
                 f"{q(r[5] or '(untitled)')}; UTC {e(r[0] or 'not given')}, "
-                f"as printed {q(r[1] or 'not given')}{_side_note(conn, record_id, 'service')}"
+                f"as printed {q(r[1] or 'not given')}{e(epoch_note(r[1], r[0]))}"
+                f"{_side_note(conn, record_id, 'service')}"
             )
     text = invariants.record_text(conn, record_id)
     if text is not None and record_id.startswith("call:"):
         r = conn.execute("SELECT ts_utc, ts_raw FROM calls WHERE id = ?", (record_id,)).fetchone()
         return (
             f"{q(text)}; UTC {e(r[0] or 'not given')}, as printed {q(r[1] or 'not given')}"
-            f"{_side_note(conn, record_id, 'kind')}"
+            f"{e(epoch_note(r[1], r[0]))}{_side_note(conn, record_id, 'kind')}"
         )
     return q(text) if text is not None else "record not found"
 

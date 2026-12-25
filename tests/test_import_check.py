@@ -789,8 +789,8 @@ PLANTED = {
     # another app's call given a side
     "party": ("UPDATE calls SET from_account_id = (SELECT id FROM accounts LIMIT 1)"
               " WHERE locator = 'get_calllog/rowid=4'", "get_calllog/rowid=4", "party"),
-    # the raw time without its mark
-    "time": ("UPDATE messages SET ts_raw = replace(ts_raw, ' (LEAPP UTC epoch)', '')"
+    # the raw time with a mark LEAPP did not write
+    "time": ("UPDATE messages SET ts_raw = ts_raw || ' (LEAPP UTC epoch)'"
              " WHERE locator = 'get_sms_mms/msg_id=5'", "get_sms_mms/msg_id=5", "time.ts_raw"),
     "app": ("UPDATE calls SET app = 'Phone' WHERE locator = 'get_calllog/rowid=1'",
             "get_calllog/rowid=1", "app"),
