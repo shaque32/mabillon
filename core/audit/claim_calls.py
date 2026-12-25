@@ -171,6 +171,12 @@ _WENT = re.compile(
 )
 
 
+def without_untaken(said: str) -> str:
+    """The words without those that say a call was not taken, each other one in its place: "no one
+    answered" rests on the record's own mark, and on no search that finds nothing."""
+    return _UNTAKEN.sub(lambda m: " " * len(m[0]), said)
+
+
 class CallWords:
     """The words of a part that rests on call records alone, against those records."""
 
@@ -276,6 +282,9 @@ class CallWords:
     def open_either_way(self, said: str, near: Near) -> str:
         """The word a part cannot differ on, because the calls it cites say neither that it is so
         nor that it is not: "" when there is none."""
+        for m in _WENT.finditer(said):
+            if all(r.direction == "unknown" and not all(r.sides) for r in near(m.start())):
+                return m[0]
         rest = said
         for m in _UNTAKEN.finditer(said):
             rest = rest[: m.start()] + " " * len(m[0]) + rest[m.end() :]

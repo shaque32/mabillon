@@ -238,6 +238,8 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
             noun = _verb(flat[a:b]) or _verb(near)
         loose = _LOOSE.search(flat[lo : c.at])
         bound = next((x for x in ("min", "max", "about") if loose and loose[x]), "")
+        if re.search(r"\b(?:first|last|next|final|other|initial) $", flat[lo : c.at], re.I):
+            bound = "min"  # "the first two messages": some of however many there are
         whole = bool(re.search(r"\bof (?:the|these|those) $", flat[lo : c.at], re.I))
         if whole:  # "two of the four messages": the four are all there are, whoever sent them
             a, before = c.at, []

@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+from core.audit.claim_counts import NUMBER, number
 
 _SENTENCE = re.compile(
     r"(?<!\bM[rs])(?<!\bDr)(?<!\bMrs)(?<! [ap])(?<!\.[mM])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
@@ -115,47 +118,144 @@ def within(bounds: tuple[str, bool, bool], minute: float, wanted: Iterable[int])
 
 # ---------------------------------------------------------------- a length or a gap
 
+_AMOUNT = re.compile(
+    rf"(?<![\d.:$])\b(?:"
+    rf"(?P<h>half an?|{NUMBER}|an?)(?:\s+|-)hours?(?P<hh> and a half)?"
+    rf"(?:,? (?:and )?(?P<hm>{NUMBER})(?:\s+|-)minutes?)?"
+    rf"|(?P<m>\d+\.\d+|{NUMBER}|an?|half a)(?P<mh1> and a half)?(?:\s+|-)minutes?"
+    r"(?P<mh2> and a half)?"
+    rf"(?:(?:,? (?:and )?|-)(?P<ms>{NUMBER})(?:\s+|-)seconds?)?"
+    rf"|(?P<s>{NUMBER})(?:\s+|-)seconds?)\b",
+    re.I,
+)
 _IS_LENGTH = re.compile(
-    r"^[ -](?:\w+ ){0,3}?(?:calls?|long|in length|in duration|voicemails?)\b", re.I
+    r"^[ -](?:(?!later|after|before|earlier|to )\w+ ){0,3}?(?:calls?|long|in length|in duration"
+    r"|voicemails?)\b",
+    re.I,
 )
 _LENGTH_OF = re.compile(
     r"\b(?:last\w*|for|duration|length|ran|runs|running|calls? of|connected|on the (?:line|phone)"
-    r"|voicemail of|totall?\w*)(?:\W+(?!(?:later|after|within|in|followed)\b)\w+){0,3}\W*$",
+    r"|voicemail of|totall?\w*)(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
     re.I,
 )
 _GAP_BEFORE = re.compile(
-    r"\b(?:within|in|inside|under|after|took|over|followed|follow|some|span of|less than|only|by)"
-    r"(?:\W+\w+){0,2}\W*$",
+    r"\b(?:within|in|inside|under|after|took|over|followed|follow|less than|only|by|some"
+    r"|(?:span|period|window|space|interval|gap) of)(?:\W+\w+){0,2}\W*$",
     re.I,
 )
 _GAP_AFTER = re.compile(
-    r"^[ -](?:gap|interval|pause|span|period|window|pass\w*|elapsed|went by|apart|between|to \w+"
-    r"|separat\w+)\b",
+    r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|gap|interval|pause|span|period"
+    r"|window|pass\w*|elapsed|went by|between|separat\w+|to (?!the\b)[a-z]+)\b",
     re.I,
 )
-_NONE_LASTED = re.compile(
-    r"\b(?:no|none|neither|not one|never)\b[^.;]*\b(?:last\w*|ran|run|longer|shorter|exceed\w*"
-    r"|more than|less than|over|under)\b",
+_STANDS_APART = re.compile(r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior)\b", re.I)
+_NO_AMOUNT = re.compile(r"^ (?:of|past|to (?:\d|the hour)|late)\b", re.I)  # "ten past nine"
+_MORE_THAN = re.compile(r"^ (?:longer|shorter|more|less) than\b", re.I)
+_FROM_WHAT = re.compile(r"^ (?:after|before) ([^,.;]*)", re.I)
+_AN_EVENT = re.compile(
+    r"\b(?:call\w*|text\w*|messag\w*|wrote|writ\w+|sent|send\w*|repl\w+|respon\w+|that|this|it"
+    r"|which|voicemails?|phon\w+|photo\w*|post\w*|last|first|one)\b",
     re.I,
+)
+_AT_MOST = re.compile(
+    r"\b(?:within|inside|(?<!no )(?<!not )less than|under|(?:no|not) (?:more|longer) than|up to"
+    r"|(?<!no )shorter than|in|span of)"
+    r"(?: (?:about|around|just|some|approximately|roughly|only|the|a|an))*\s+$",
+    re.I,
+)
+_AT_LEAST = re.compile(
+    r"\b(?:(?<!no )(?<!not )more than|over|at least|(?:no|not) less than"
+    r"|(?<!no )(?<!not )longer than|exceed\w*)"
+    r"(?: (?:about|around|just|some|approximately|roughly))*\s+$",
+    re.I,
+)
+_NONE = re.compile(
+    r"\b(?:no|none|neither|not one|never)\b(?! (?:more|less|longer|shorter)\b)", re.I
 )
 
 
-def length_or_gap(words: str, a: int, b: int) -> str:
-    """Whether a number of minutes is a call's "length", the "gap" between two records, or either
-    ("")."""
-    before, after = words[:a], words[b:]
-    if _IS_LENGTH.search(after):
-        return "length"
-    if _GAP_AFTER.search(after):
-        return "gap"
-    if _LENGTH_OF.search(before):
-        return "length"
-    return "gap" if _GAP_BEFORE.search(before) else ""
+@dataclass(frozen=True)
+class Amount:
+    """A number of seconds that a claim writes out, and how it uses it."""
+
+    said: str
+    at: int
+    end: int
+    seconds: float
+    slack: float  # how far a length may be from it
+    use: str  # a call's "length", the "gap" between two records, the "difference" of two lengths,
+    # or "" when a length or a gap may be meant
+    side: str = ""  # "most", "least", or "" for about that much
+    none: bool = False  # "no call lasted longer": what is said is that none did
+    apart: bool = False  # "four minutes later": it stands between two records and nothing else
+    beyond: bool = False  # "an hour after the theft": it counts from what no record is
 
 
-def none_lasted(words: str) -> bool:
-    """Whether the words say that no call was longer or shorter than something."""
-    return bool(_NONE_LASTED.search(words))
+def _said(m: re.Match[str]) -> str:
+    return " ".join(m[0].split())
+
+
+def amounts(words: str) -> list[Amount]:
+    """The lengths and gaps that some words name."""
+    out = []
+    for m in _AMOUNT.finditer(words):
+        before, after = words[: m.start()], words[m.end() :]
+        if _NO_AMOUNT.match(after):
+            continue
+        if m["h"]:
+            half = m["h"].casefold().startswith("half")
+            n = 1800.0 if half else number(m["h"]) * 3600 + (1800 if m["hh"] else 0)
+            n += number(m["hm"]) * 60 if m["hm"] else 0
+            slack = 60 if m["hm"] else n / 4
+        elif m["m"]:
+            exact = "." in m["m"]
+            whole = m["m"].casefold()
+            n = float(whole) if exact else 0.5 if whole == "half a" else number(whole)
+            n = n * 60 + (30 if m["mh1"] or m["mh2"] else 0) + (number(m["ms"]) if m["ms"] else 0)
+            slack = max(20, n // 5) if n % 60 else max(45, n // 4)
+            slack = 2 if m["ms"] else 10 if exact else slack
+
+        else:
+            n = number(m["s"])
+            slack = 10
+        if _MORE_THAN.match(after):  # "ran eight seconds longer than the first"
+            out.append(Amount(_said(m), m.start(), m.end(), n, 10, "difference"))
+            continue
+        apart = bool(_STANDS_APART.match(after))
+        use = (
+            "gap" if apart
+            else "length" if _IS_LENGTH.match(after)
+            else "gap" if _GAP_AFTER.match(after)
+            else "length" if _LENGTH_OF.search(before)
+            else "gap" if _GAP_BEFORE.search(before)
+            else ""
+        )  # fmt: skip
+        least = bool(_AT_LEAST.search(before))
+        none = bool(least and _NONE.search(before))  # "no call lasted longer than four minutes"
+        side = "most" if none or _AT_MOST.search(before) else "least" if least else ""
+        beyond = bool((x := _FROM_WHAT.match(after)) and not _AN_EVENT.search(x[1]))
+        out.append(Amount(_said(m), m.start(), m.end(), n, slack, use, side, none, apart, beyond))
+    return out
+
+
+def fits_length(x: Amount, held: Sequence[float]) -> bool:
+    """Whether a call of one of these lengths is what a claim says; all of them when it says that
+    none was longer."""
+    if x.none:
+        return all(h <= x.seconds for h in held)
+    if x.side:
+        return any(h <= x.seconds if x.side == "most" else h >= x.seconds for h in held)
+    return any(abs(h - x.seconds) <= x.slack for h in held)
+
+
+def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
+    """Whether one of these times between two records is the one a claim gives."""
+    slack = max(10 if x.seconds < 60 else 90, x.seconds / 4)
+    if x.side == "most":
+        return any(0 <= g <= x.seconds + 60 for g in gaps)
+    if x.side == "least":
+        return any(g >= x.seconds - 60 for g in gaps)
+    return any(abs(g - x.seconds) <= slack for g in gaps)
 
 
 # ---------------------------------------------------------------- a call or a message

@@ -169,7 +169,7 @@ def test_the_time_between_two_records():
     a, b = p.message("03-04 10:00", HI), p.message("03-04 10:10", "done")
     assert _shown(p, "ADEYEMI texted QUILL twice, the second ten minutes later.", a, b) == ""
     got = _shown(p, "ADEYEMI texted QUILL twice, the second three minutes later.", a, b)
-    assert "stand 'three minutes later' apart" in got
+    assert "stand 'three minutes' apart" in got
 
 
 @pytest.mark.parametrize(
