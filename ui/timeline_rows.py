@@ -1,17 +1,14 @@
-"""The Timeline's rows and the Gaps cards in reading words, for the review screen only.
+"""The Timeline's rows in reading words, for the review screen only.
 
-The report prints each stated time and each quiet stretch in full (core/report/timeline.py: the
-"Read as" line, every record's time as stored and as the source printed it, its locator and its
-record id, a caveat on every card). The screen says the same rows shorter and keeps those values
-one fold away, on the same row. Nothing here changes what is compared, stored or reported: each
-row is built from the same TimelineRow and Gap the report prints, and every sentence that
-states a finding (a status, how far a record is from the stated time, what was searched) is the
-report's own, from the helpers that module shares. One line is the screen's own short form: the
-Searched line a Gaps card keeps in view (searched()), with the report's full line in the card's
-Read more.
+The report prints each stated time in full (core/report/timeline.py: the "Read as" line, every
+record's time as stored and as the source printed it, its locator and its record id). The screen
+says the same rows shorter and keeps those values one fold away, on the same row. Nothing here
+changes what is compared, stored or reported: each row is built from the same TimelineRow the
+report prints, and every sentence that states a finding (a status, how far a record is from the
+stated time) is the report's own, from the helpers that module shares.
 
 Tiers: said once above the rows, as the page's note. What the document states and a record's
-stored time are observed; a comparison, a local time and a quiet stretch are derived.
+stored time are observed; a comparison and a local time are derived.
 """
 
 from __future__ import annotations
@@ -24,15 +21,10 @@ from core.enrich.local_time import epoch_note, format_local
 from core.ingest import forwarded
 from core.report.fmt import e, q
 from core.report.timeline import (
-    FIDELITY,
-    Views,
     compared_how,
-    gap_facts,
-    gap_what,
     link_head,
     read_as,
     status_chip,
-    strip_block,
 )
 from core.timeline.check import (
     FLAGGED,
@@ -41,16 +33,14 @@ from core.timeline.check import (
     Parts,
     TimelineRow,
     changed_zone_note,
-    fmt_delta,
     joined,
     zoneless_note,
 )
-from core.timeline.gaps import Gap
 from core.timeline.records import CaseRecords, Record, zone
 from core.timeline.stated import StatedTime
 from ui import records as screen_records
 from ui.icons import icon
-from ui.pages import link, read_more
+from ui.pages import link
 
 # a call as the timeline holds it: "outgoing call from A to B, 123 s"
 _CALL = re.compile(r"^(?P<lead>[a-z]+ call from .+), (?P<s>\d+) s$", re.S)
@@ -64,20 +54,15 @@ _WHEN = re.compile(
     r"(?P<zone>[A-Z]{2,6}|ChST|[+-]\d{2,4})\b"
 )
 # a phone with no zone: format_local's mark on its time, and the mark the report's own lines
-# on these two pages carry (Record.when in a summary, a note and the fold; the day strip).
-# The rows' times and the page's note take the report's, so a page says it one way.
+# on this page carry (Record.when in a summary, a note and the fold). The rows' times and the
+# page's note take the report's, so the page says it one way.
 _NO_ZONE = ("device zone unknown", "phone zone unknown")
 # records further from the stated time than the tolerance, beside ones that are at it
 FURTHER = "further from the stated time"
-PACE_NOTE = (
-    "Pace is a series' average between its first and last record: a rate, not a count of "
-    "missing records."
-)
 TIMELINE_TIERS = (
     "Tier: what the document states and each phone record are observed; each comparison is "
     "derived, computed by code."
 )
-GAP_TIERS = "Tier: each stretch is derived, computed by code from the records' stored times."
 
 
 def local(r: Record) -> str:
@@ -392,108 +377,3 @@ def shown_records(rows: Iterable[TimelineRow]) -> list[Record]:
         for cs in ([c for lk in row.links for c in lk.shown], row.nearby)
         for c in cs
     ]
-
-
-# ---------------------------------------------------------------- quiet stretches
-
-
-# The coverage a card shows in view, in short form; the full wording (FIDELITY) is in the
-# card's Read more, in the report's own Searched line. A source not listed here shows FIDELITY.
-SHORT_FIDELITY = {
-    "curated_report": (
-        "an examiner-curated report: a quiet stretch may only reflect the examiner's choice"
-    ),
-}
-
-
-def searched(g: Gap, data: CaseRecords) -> str:
-    """What was searched and the source's coverage, in one short line, as HTML."""
-    phone = data.phone(g.series.source_id)
-    cover = SHORT_FIDELITY.get(phone.fidelity) or FIDELITY.get(phone.fidelity, phone.fidelity)
-    return f"{gap_what(g)} in {q(phone.file_name)}, {e(cover)}."
-
-
-def untimed(g: Gap) -> str:
-    """The report's row for a series' records with no usable time (core/report/timeline.py
-    gap_facts), word for word; "" when the series has none. They could fall in the stretch, so
-    a card keeps this row in view."""
-    n = g.series.untimed
-    if not n:
-        return ""
-    return (
-        f"<dt>No usable time</dt><dd>{n} record{'s' if n != 1 else ''} "
-        "in this series have no usable time and could fall in this stretch.</dd>"
-    )
-
-
-def gap_card(
-    g: Gap, data: CaseRecords, sources: screen_records.Sources, folded: bool = True
-) -> str:
-    """One quiet stretch: what the file holds none of and for how long, then from when to
-    when, then the limits, in view on every card: what was searched with the source's coverage,
-    and the series' records with no usable time. The rest (the pace, the records on either side
-    with their stored UTC times, the report's own Searched line, the other phones, the
-    document's times in the stretch, and the exported values) is in the card's Read more.
-    folded=False: no Read more. A card already inside the threads fold is drawn as it was
-    before the trim, every row in view once that fold is open, with the exported values in
-    their own fold."""
-    either = (
-        f"<p>Last before: {e(g.before.when())} <span class='mono'>{e(g.before.id)}</span>; "
-        f"first after: {e(g.after.when())} <span class='mono'>{e(g.after.id)}</span>.</p>"
-    )
-    head = (
-        f"<div class='gap'><div class='stmt'>No {gap_what(g)} for {e(fmt_delta(g.seconds))}"
-        f"</div><div class='span'>{clock(g.before)} to {clock(g.after)}</div>"
-    )
-    rows = (
-        f"<dt>Pace</dt><dd>{g.per_day:.1f} a day; about {g.expected:.0f} would fall in this "
-        "stretch at that pace.</dd>"
-        f"<dt>Either side</dt><dd>Last record before: {place(g.before, sources)}. First after: "
-        f"{place(g.after, sources)}.</dd>"
-    )
-    facts = gap_facts(g, data)
-    if not folded:  # as before the trim: the rows, and the exported values in their own fold
-        return f"{head}<dl>{rows}{facts}</dl>{exported((g.before, g.after), data, either)}</div>"
-    limit = untimed(g)  # in view; said once, so it leaves the fold's rows
-    # a Read more never holds a fold: the exported values go in it under a plain heading
-    values = exported((g.before, g.after), data, either, folded=False)
-    rest = f"<dl>{rows}{facts.replace(limit, '', 1) if limit else facts}</dl>{values}"
-    # the fold's name says which card it is: the series, the phone as its heading names it
-    # (two phones' files can share a file name) and the card's first time
-    phone = q(data.phone(g.series.source_id).name)
-    start = re.sub(r"<[^>]+>", "", clock(g.before))  # the time's words, without its hover title
-    name = f" {gap_what(g)} on {phone} from {start}"
-    return (
-        f"{head}<dl class='searched'><dt>Searched</dt><dd>{searched(g, data)}</dd>{limit}</dl>"
-        + read_more("", rest, "about the quiet stretch with no", cited=name)
-        + "</div>"
-    )
-
-
-def gap_lists(views: Views, sources: screen_records.Sources) -> str:
-    """Each phone's day strip and its quiet stretches, widest first, with one note per phone
-    on the tier, the pace and how to read the times."""
-    data = views.data
-    out = []
-    for sid in data.phones:
-        mine = [g for g in views.gaps if g.series.source_id == sid]
-        sp = next((x for x in views.strips if x.source_id == sid), None)
-        out.append(f"<h2>{q(data.phone(sid).name)}</h2>")
-        if sp is not None:
-            out.append(strip_block(sp, mine, data))
-        wide = sorted((g for g in mine if g.series.scope != "thread"), key=lambda g: -g.expected)
-        threads = sorted((g for g in mine if g.series.scope == "thread"), key=lambda g: -g.expected)
-        if not wide and not threads:
-            out.append("<p class='muted'>No quiet stretch meets the settings on this phone.</p>")
-            continue
-        how = reading_note((r for g in mine for r in (g.before, g.after)), data, sources)
-        said = " ".join(x for x in (e(GAP_TIERS), e(PACE_NOTE), how) if x)
-        out.append(f"<p class='muted cited-note'>{said}</p>")
-        out += [gap_card(g, data, sources) for g in wide]
-        if threads:
-            out.append(
-                f"<details><summary>Quiet stretches inside single threads ({len(threads)})"
-                f"</summary>"
-                f"{''.join(gap_card(g, data, sources, folded=False) for g in threads)}</details>"
-            )
-    return "".join(out)

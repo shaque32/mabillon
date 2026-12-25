@@ -178,20 +178,24 @@ def test_selection_lists_each_quote_tied_to_no_message_with_the_reason(app):
         assert "A name in the case." in row
 
 
-def test_the_gaps_strip_gives_each_app_the_cards_pace(app):
+def test_the_gaps_page_gives_each_app_one_pace(app):
+    """The line for each phone in the page's record, and each gap's own Usual pace."""
     body = _get(app, "/gaps")
-    q = r"<span class=\"q\">([^<]+)</span>"
+    paces = {}
+    for phone, line in re.findall(r"<span class=\"q\">([^<]+)</span>, a day: (.*?)\. ", body):
+        for name, pace in re.findall(r"<span class=\"q\">([^<]+)</span> ([\d.]+)", line):
+            paces[phone, name] = pace
     checked = 0
-    for phone in body.split("<h2>")[1:]:  # each phone's strip, then its cards
-        strip = rf"<div class='strip'><div>{q}</div>.*?([\d.]+) a day</div>"
-        paces = dict(re.findall(strip, phone))
-        # each phone-wide app stretch: "No WhatsApp messages for ...", then its card's pace
-        for app_name, pace in re.findall(
-            rf"No {q} messages for .*?<dt>Pace</dt><dd>([\d.]+)", phone
-        ):
-            assert paces[app_name] == pace, app_name
+    # each gap of a whole app: "WhatsApp, Apple iPhone 13", then its own pace once it is open
+    named = (
+        r"<span class='gap-a'><span class=\"q\">([^<]+)</span>, <span class=\"q\">([^<]+)</span>"
+    )
+    for row in body.split("<details class='gap-row'>")[1:]:
+        if m := re.match(rf"<summary>{named}", row):
+            pace = re.search(r"<dt>Usual pace</dt><dd>([\d.]+) a day", row)[1]
+            assert paces[m[2], m[1]] == pace, m[0]
             checked += 1
-    assert checked
+    assert checked == 8
 
 
 def test_the_report_reads_plainly_and_keeps_every_id_in_its_appendix(app):

@@ -378,6 +378,8 @@ class App:
         self._listed: dict[Path, tuple[tuple[object, ...] | None, cases_page.Row]] = {}
         # a refused answer on People and accounts, to refill (ui/identity_pages.py KEPT)
         self._people_draft: dict[str, str] | None = None
+        # a refused shortest gap, shown once more in its form: (case database, as typed)
+        self._gap_draft: tuple[str, str] | None = None
         self.components_for = components_for or _real_components
         self.extractor_for = extractor_for or self._case_extractor
         self.model_check = model_check
@@ -1007,7 +1009,9 @@ class App:
         if p == "/timeline":
             return self._html(timeline_pages.timeline_page(conn, page, self._timeline()))
         if p == "/gaps":
-            return self._html(gaps_page.gaps_page(conn, page, self._timeline()))
+            draft, self._gap_draft = self._gap_draft, None
+            typed = draft[1] if draft and draft[0] == str(self.case.db) else None
+            return self._html(gaps_page.gaps_page(conn, page, self._timeline(), typed))
         if p in letter_file.FILES:
             return self._letter_file(conn, page, p)
         if p == "/flags/summary.json":
@@ -1239,6 +1243,8 @@ class App:
                 self._people_draft["error"] = said
                 if req.path != "/person/aliases":  # that one goes back to its person
                     back = "/identities#answer"  # what was typed, and why it was refused
+            if req.path == "/timeline/settings" and "tolerance_min" not in f:
+                back = "/gaps#shortest"  # the form, open, with the number as it was typed
             if (
                 isinstance(err, audit_log.ChainBroken)
                 and self.case is not None
@@ -1284,9 +1290,15 @@ class App:
         return timeline_settings.from_case(self._open().settings)
 
     def _timeline_settings(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        s = timeline_settings.save(
-            self._open(), conn, self.actor, f.get("tolerance_min", ""), f.get("gap_hours", "")
-        )
+        """Both settings, from the Timeline; from Gaps in the records only the shortest gap, the
+        one number that page shows and sends, and the tolerance stays as it is."""
+        case, old, gap = self._open(), self._timeline(), f.get("gap_hours", "")
+        if "tolerance_min" not in f:
+            self._gap_draft = (str(case.db), gap)
+            s = timeline_settings.save(case, conn, self.actor, str(old.tolerance_min), gap)
+            self._gap_draft = None
+            return gaps_page.saved(old, s)
+        s = timeline_settings.save(case, conn, self.actor, f["tolerance_min"], gap)
         return (
             f"Saved: time tolerance {s.tolerance_min} min, shortest quiet stretch "
             f"{s.gap_hours} h. Findings only; no verdict changes."

@@ -78,18 +78,18 @@ def test_timeline_and_gaps_keep_every_limit_in_view(app):  # noqa: F811
     timeline = visible(get(app, "/timeline").split("<div class='pg-timeline'>", 1)[1])
     assert "Tier: what the document states and each phone record are observed" in timeline
     assert "America/New_York" in timeline and "An Excel row is the spreadsheet's own" in timeline
-    gaps = get(app, "/gaps").split("<div class='pg-gaps'>", 1)[1]
-    assert "Not found does not mean it did not happen." in visible(gaps)
-    assert "Pace is a series' average" in visible(gaps)
-    # every card outside the threads fold says what was searched and the source's coverage,
-    # outside any fold
-    cards = gaps.split("<details><summary>Quiet stretches inside single threads", 1)[0]
-    cards = cards.split("<div class='gap'>")[1:]
-    assert cards
-    for card in cards:
-        shown = card.split("<details", 1)[0]
-        assert "<dl class='searched'><dt>Searched</dt>" in shown
-        assert "an examiner-curated report" in shown
+    gaps = get(app, "/gaps").split("<div class='pl pg-gaps'>", 1)[1]
+    shown = visible(gaps)
+    assert "Not found does not mean it did not happen." in shown
+    # what the files cover, and so what a gap in them may be, is said once for every gap
+    assert "curated reports, so a gap may only be what their makers left out." in shown
+    # and again with each gap once it is open, beside what was searched in its file
+    rows = gaps.split("<details class='gap-row'>")[1:]
+    assert len(rows) == 41
+    for row in rows:
+        searched = row.split("<dt>Searched</dt><dd>", 1)[1].split("</dd>", 1)[0]
+        assert "a curated report, which holds only the records its maker chose" in searched
+        assert "That is a rate, not a count of missing records." in row
 
 
 def test_the_log_says_the_chain_is_verified_in_one_card_and_never_in_green(app):  # noqa: F811
@@ -204,10 +204,12 @@ def test_the_error_pages_say_what_happened_and_have_one_solid_way_back():
 
 
 def test_no_page_scrolls_sideways_because_of_the_settings_or_the_day_strip():
-    from ui.css import timeline
+    from ui.css import gaps, timeline
 
-    phone = timeline.CSS.split("@media (max-width: 600px)", 1)[1]
-    assert "min-width: 0" in _rule(phone, ".strip")
+    # a row of the chart takes the phone's width, and its drawing shrinks with it
+    phone = gaps.CSS.split("@media (max-width: 600px)", 1)[1]
+    assert "grid-template-columns: minmax(0, 1fr);" in _rule(phone, ".pg-gaps .gap-r")
+    assert "width: 100%" in _rule(gaps.CSS, ".pg-gaps .gap-r svg")
     assert "min(220px, 100%)" in _rule(timeline.CSS, ".tl-folds form.settings .fields")
 
 
