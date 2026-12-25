@@ -352,3 +352,19 @@ def test_no_checked_range_is_made_from_such_a_date(template, lead, words, end):
         check_window(first, datetime(2026, *end), words, f"{lead}, {SAID}.", "", template)
     own = "In June 2026" if end == (7, 1) else "On June 2, 2026"
     check_window(first, datetime(2026, *end), own, f"{own}, {SAID}.", "", template)
+
+
+@pytest.mark.parametrize("dates", ["June 2, 2026 to June 9, 2026", "June 2 through June 9, 2026"])
+@pytest.mark.parametrize("lead", ["During the period from", "In the period from", "During"])
+def test_a_range_that_opens_the_claim_is_its_own(lead, dates):  # noqa: ANN001
+    # the filler hands over the whole range, so the comma stands right after it
+    text = f"{lead} {dates}, REYES called DIAZ."
+    at = text.index(dates)
+    assert another_acts_date(text, at, at + len(dates), ranged=True) is None
+
+
+def test_notes_for_a_period_still_leave_its_dates_unread():
+    text = "Lab notes for the period from June 2 to June 9, 2026, REYES called DIAZ."
+    at = text.index("June 2")
+    end = text.index(", REYES")
+    assert another_acts_date(text, at, end, ranged=True) is not None

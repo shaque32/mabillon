@@ -31,6 +31,8 @@
   key, and 2 with a Contradicted one that were not decided before), and the synthetic affidavit
   loses one (¶6.2). Such a claim stays Unproven and names the word that stopped it. The tests of the later guards
   run with this rule off (`any_date_or_length`), so each guard still holds alone.
+  Other plain ranges that stay unread, so their claims stay Unproven: "between the dates of", "over
+  the period from", "in the time period from", "at various times between" and "from on or about".
 - Affects: capabilities (fewer claims are tested, and some wrong answers are gone); no privacy or
   performance change; no customer-facing claim change.
 - Status doc: pending: section 2, filler 38 "a date is read only when the claim tells one act, and
