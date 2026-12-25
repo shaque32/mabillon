@@ -235,7 +235,7 @@ class RecordNames:
             self._person(value, kind)
         self._given = {value.strip() for value in given}
         for value in self._given:
-            self._put("", value, "")
+            self._put("", value, "", anywhere=True)
         for w in left_out:
             if w["of"] == QUOTE:
                 self._texts.append(_fold(w["name"]))
@@ -279,21 +279,25 @@ class RecordNames:
             self._put(f"{role}:", name, "", "examiner")
             self._person(name, "examiner")
 
-    def _put(self, before: str, value: str, after: str, kind: str = "") -> None:
-        """A name in one place: what stands right before it and right after it."""
+    def _put(
+        self, before: str, value: str, after: str, kind: str = "", anywhere: bool = False
+    ) -> None:
+        """A name in one place: what stands right before it and right after it. A name of ordinary
+        words is not kept for a place that is only spaces and brackets, as an account with a blank
+        app or number gives: it would match in any sentence (Claude duet after PR 388)."""
         if before:  # a value may be stored with spaces around it
             before += value[: len(value) - len(value.lstrip())]
         if after:
             after = value[len(value.rstrip()) :] + after
         value = value.strip()
-        lead, name = _plain(before)[0], _plain(value)[0]
+        lead, name, then = _plain(before)[0], _plain(value)[0], _plain(after)[0]
         word = FORBIDDEN_WORDS.search(name)
         if word is None:
             return
+        if not (anywhere or (lead + then).strip(" ()") or telling(value)):
+            return
         left = lead + name[: word.start()]
-        self._forms.setdefault(left, set()).add(
-            (name[word.start() :], _plain(after)[0], len(lead), value)
-        )
+        self._forms.setdefault(left, set()).add((name[word.start() :], then, len(lead), value))
         self._longest = max(self._longest, len(left))
         if kind:
             self._kinds.setdefault(value, {}).setdefault(kind, [])

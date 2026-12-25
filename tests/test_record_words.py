@@ -480,6 +480,8 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
         conn.backup(copy)
     r = get(App(tmp_path / "case01.db", by, 8765, model_check=None), "/claim", id=claim)
     assert (r.status == 500) is bool(left_out)
+    if '"' in name or "\u201c" in name:  # ordinary words but for their quotes: always refused
+        assert left_out
     if left_out:
         assert list(left_out) == [claim_state(conn, claim).name] and b"page withheld" in r.body
     else:
@@ -521,6 +523,49 @@ def test_double_quotes_in_a_name_are_no_mark(conn):
                     new, names = labels.write(f"<p>{e(line)}</p>")
                     assert f"[{label} 1]" in new
                     check_report_text(new + labels.listing(names))
+
+
+BLANK = ("", " ", "   ", "\u00a0")
+
+
+@pytest.mark.parametrize("name", ["the leader", "Leader", "not guilty"])
+def test_a_blank_field_beside_a_name_is_no_place_for_it(conn, name):
+    """An account with a blank app put its name after a space, so any sentence that said the words
+    was read as that name (Claude duet after PR 388). The same for a number, a tool or a version."""
+    own = f"<p>{e(f'PETROV is {name} of it, he said ({name}) and {name} again.')}</p>"
+    with pytest.raises(InvariantViolation):
+        check_report_text(own)
+    for blank in BLANK:
+        for table, blanks, field in (
+            ("accounts", ("app",), "display_name"),
+            ("accounts", ("app",), "identifier"),
+            ("accounts", ("app", "identifier"), "display_name"),
+            ("accounts", ("identifier",), "app"),
+            ("accounts", ("identifier", "display_name"), "app"),
+            ("sources", ("tool_version",), "tool_name"),
+            ("sources", ("tool_name",), "tool_version"),
+        ):
+            with sqlite3.connect(":memory:") as one:
+                conn.backup(one)
+                for column in blanks:
+                    _name(one, f"{table}.{column}", blank)
+                _name(one, f"{table}.{field}", name)
+                got = Labels(RecordNames(one)).write(own)[0]
+                assert got == own, (table, blanks, field, blank)
+    # and from a bundle that says so
+    left = {"of": "contact name", "before": " ", "name": name, "after": ""}
+    assert Labels(RecordNames(None, left_out=[left])).write(own)[0] == own
+
+
+def test_an_account_with_a_blank_app_never_shows_a_claims_own_word(conn, tmp_path):
+    _name(conn, "accounts.app", "")
+    _name(conn, "accounts.display_name", "the leader")
+    claim, aid = conn.execute("SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1").fetchone()
+    _one(conn, f"UPDATE assumptions SET text = 'PETROV is the leader of it.' WHERE id = '{aid}'")  # noqa: S608
+    left_out: dict[str, str] = {}
+    page = write_report(conn, tmp_path / "r.html", left_out=left_out).read_text("utf-8")
+    assert list(left_out) == [claim_state(conn, claim).name]
+    assert not FORBIDDEN_WORDS.search(_own(page))
 
 
 # What may stand in a string of the code, by file. None of them is a sentence Mabillon prints.
