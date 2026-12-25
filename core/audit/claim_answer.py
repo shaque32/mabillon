@@ -37,7 +37,7 @@ from core.audit import (
     claim_times,
     claim_who,
 )
-from core.audit.claim_calls import CallWords, of_each
+from core.audit.claim_calls import CallWords, of_calls_alone, of_each
 from core.audit.claim_content import Content, figure_not_held, no_message_shows
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
@@ -800,9 +800,16 @@ class AnswerCheck:
     def _how_it_went(self, claim: str, p: Part, beside: Iterable[str]) -> str:
         """What core/audit/claim_calls.py says of a part that rests on call records alone."""
         rows = [self.search.row(c.id) for c in p.records]
+        said = _flat(p.words)
+        if p.finding == "shown" and not rows and {s.search for s in p.searches} == {"calls"}:
+            rows = [self.search.row(i) for s in p.searches
+                    for i in self.search.run(s.search, s.filters).ids]  # fmt: skip
+        elif p.finding == "shown" and any(r and r.group for r in rows) and all(rows):
+            said = of_calls_alone(self._told_blank(claim, p, rows))
+            rows = [r for r in rows if not r.group]
         if p.finding == "open" or not rows or any(not r or r.group for r in rows):
             return ""
-        said, near = _flat(p.words), self._near(claim, p, rows)
+        near = self._near(claim, p, rows)
         if p.finding == "differs":
             if all(r.direction == "missed" for r in rows):
                 said = _TALKED.sub(" ", said)  # on a call that nobody took, nobody spoke
@@ -826,6 +833,15 @@ class AnswerCheck:
         others = [r for i in {*beside, *(c.id for c in p.records)} if (r := self.search.row(i))]
         why = self.calls.unlike(said, near, others, rows)
         return why and f"{why}; else that part is open"
+
+    def _told_blank(self, claim: str, p: Part, rows: list[Any]) -> str:
+        """A part's words with its quotes and what it says somebody said marked as a message's."""
+        at, end = self._span(claim, p)
+        text = _QUOTED.sub(lambda m: "\0" * len(m[0]), claim)
+        told = (*self.who.content(claim, rows, (), False), *self.who.reading(claim).told_at)
+        for a, b in told:
+            text = text[:a] + "\0" * (b - a) + text[b:]
+        return _flat(text)[at:end]
 
     def _near(self, claim: str, p: Part, rows: list[Any]) -> Callable[[int], list[Any]]:
         """Which of the cited records the words at a place in a part speak of: those at the clock

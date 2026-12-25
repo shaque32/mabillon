@@ -206,6 +206,36 @@ def of_each(said: str, at: int) -> bool:
     return bool(_OF_EACH.search(said, lo, hi)) and not _OF_ONE.search(said, lo, hi)
 
 
+_CALL_WORD = re.compile(
+    r"\b(?:call(?!ed (?:himself|herself))\w*|(?:tele)?phoned|dial\w*|rang|voicemails?|hung|spoke\w*"
+    r"|speak\w*|talk\w*|on the phone|by (?:tele)?phone|connected|lasted)\b", re.I)  # fmt: skip
+_TEXT_WORD = re.compile(
+    r"\b(?:text\w*|(?:i|voice )?messag\w*|wrote|writ\w+|sent|sends?|sending|repl[iy]\w*|respon\w+"
+    r"|post\w*|photo\w*|pictures?|images?|links?|told|tell\w*|ask\w*|says?|said|saying|read|chat\w*"
+    r"|sms|mms|quot\w+|offer\w*|agree\w*|suggest\w*)\b|\x00", re.I)  # fmt: skip
+_JOINT = re.compile(
+    r"(?:[,;:]|(?<!\b[ap]\.m)\.)\s|\b(?:and|but|then|while|when|after|before|followed)\b", re.I
+)
+
+
+def of_calls_alone(said: str) -> str:
+    """The clauses of a part that tell of a call, every other one blanked. One with no word for a
+    call or a message ("and they argued") goes with the one before it, or, when it opens the part,
+    with the next."""
+    cuts = [0, *(m.start() for m in _JOINT.finditer(said)), len(said)]
+    pieces = [(a, b) for a, b in zip(cuts, cuts[1:], strict=False) if a < b]
+    kinds: list[bool | None] = []
+    for a, b in pieces:
+        text, call = _TEXT_WORD.search(said, a, b), _CALL_WORD.search(said, a, b)
+        kinds.append(False if text else True if call else None)
+    last = next((k for k in kinds if k is not None), False)
+    out = ""
+    for (a, b), k in zip(pieces, kinds, strict=True):
+        last = last if k is None else k
+        out += said[a:b] if last else " " * (b - a)
+    return _KIND.sub(lambda m: " " * len(m[0]), out)  # the app's note beside it may say the kind
+
+
 def without_untaken(said: str) -> str:
     """The words without those that say a call was not taken, each other one in its place: "no one
     answered" rests on the record's own mark, and on no search that finds nothing."""
