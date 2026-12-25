@@ -6,6 +6,7 @@ eval/first_case_standin.py; synthetic case01, no model."""
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import sqlite3
@@ -15,13 +16,15 @@ import pytest
 
 from core.audit import testability
 from core.casework import cases
-from core.contracts import ClaimStatus, EvidenceStatus
+from core.contracts import ClaimStatus, ClaimType, EvidenceStatus, ExcerptSplit
 from core.db import connect
+from core.restore import store
 from core.review import actions
 from core.review.redecide import redecide
 from eval import demo
 from eval import first_case_standin as standin
 from tests.test_start_case import get, post, send_file, wait
+from ui import exhibits_page
 from ui import standing as S
 from ui.app import App
 
@@ -150,6 +153,75 @@ def test_a_reworded_claim_needs_a_new_audit(conn):
     st = S.standing(conn)
     assert st.again and st.next_step == S.AUDIT
     assert S.ask(next(x for x in st.states if x.claim.id == claim.id)).startswith("Its words")
+
+
+def _screen(conn: sqlite3.Connection) -> App:
+    """The screen on the test's own copy of the case."""
+    path = next(row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main")
+    return App(Path(path), "Test Examiner", port=8765, model_check=None)
+
+
+def _words(app: App, path: str) -> str:
+    main = get(app, path).text.split("<main", 1)[1]
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", main)).split())
+
+
+def test_a_phone_report_added_after_the_audit_needs_a_new_one(conn):
+    """No verdict rests on it, and running the rules again would not change that: only an audit
+    looks up the records. Every page that says what is next says so."""
+    assert not S.standing(conn).again
+    conn.execute("UPDATE sources SET imported_at_utc = '2099-01-01T00:00:00Z' WHERE id = 'item2'")
+    conn.commit()
+    st = S.standing(conn)
+    assert st.late == {"item2"} and st.again and st.next_step == S.AUDIT
+    assert st.why_again == "A phone report was added after the last audit."
+    app = _screen(conn)
+    home = _words(app, "/")
+    assert "The verdicts need a new audit" in home and st.why_again in home
+    assert "The verdicts are up to date" not in home
+    assert st.why_again in _words(app, "/report")
+    assert "This case is audited. A phone report was added since" in _words(app, "/setup")
+
+
+def test_a_claim_and_a_report_added_after_the_audit_are_both_named(conn):
+    para = conn.execute("SELECT id FROM govdoc_paragraphs ORDER BY id LIMIT 1").fetchone()[0]
+    actions.add_claim(conn, "X1", para, "Reyes had a phone.", ClaimType.EVENT, EXPERT)
+    assert S.standing(conn).why_again == "1 claim was added after the last audit."
+    conn.execute("UPDATE sources SET imported_at_utc = '2099-01-01T00:00:00Z' WHERE id = 'item2'")
+    said = "1 claim and a phone report were added after the last audit."
+    assert S.standing(conn).why_again == said
+
+
+def test_a_case_whose_claims_were_all_removed_goes_back_to_the_claims(conn):
+    for x in S.standing(conn).states:
+        actions.set_claim_status(conn, x.claim.id, ClaimStatus.REMOVED, EXPERT)
+    st = S.standing(conn)
+    assert st.run is not None and not st.states and st.next_step == S.CLAIMS
+    home = _words(_screen(conn), "/")
+    assert "This case has no claims left" in home
+    assert "0 of 0" not in home and "All 0" not in home and "Every record is decided" not in home
+    assert not any(st.done(n) for n in (S.AUDIT, S.REVIEW, S.RERUN, S.CONFIRM))
+
+
+def test_one_record_behind_two_parts_of_a_claim_is_one_record_to_decide(conn):
+    st = next(x for x in S.standing(conn).states if x.claim.id == "C05")
+    items = S.open_items(st)
+    assert len(items) == 2 and len({i.record_id for i in items}) == 1
+    assert S.ask(st) == "1 message to decide, for 2 parts of the claim"
+    st.open_contradicts = 2
+    assert st.contradiction_found and S.ask(st) == "1 record to confirm or dismiss"
+
+
+def test_the_case_page_counts_an_exhibit_as_exhibits_does(conn):
+    """A line whose words stand in many messages is not found: code cannot tell which one is
+    meant."""
+    text = "bring the spare key\nok"
+    ex = store.add_exhibit(conn, "Government Exhibit 9", text, ExcerptSplit.LINE, EXPERT)
+    shown = exhibits_page.counts(conn, [ex.id])[ex.id]
+    assert shown.many and shown.lines == 2
+    app = _screen(conn)
+    assert f"{shown.found} of 2 messages found in the phones." in _words(app, "/")
+    assert f"{shown.found} of 2 messages found." in _words(app, "/exhibits")
 
 
 def test_while_an_audit_runs_it_is_the_step(conn):

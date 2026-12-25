@@ -31,7 +31,6 @@ from core.support import errors as support_errors
 from ui import parts as k
 from ui import standing as S
 from ui.icons import icon
-from ui.overview_page import _started
 from ui.pages import Page
 
 NO_RECOVERY = "Mabillon cannot recover a lost passphrase."
@@ -258,7 +257,7 @@ def _read_open(
     return replace(
         row,
         says=tuple(says),
-        audited=_started(conn, st.run),
+        audited=S.audited_at(conn, st.run)[0],
         partial=st.partial,
         notice=_stand_in(st.run) if st.run.get("fake") else "",
     )

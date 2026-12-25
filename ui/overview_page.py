@@ -32,7 +32,9 @@ from core.review import flags as F
 from core.review import withheld as W
 from core.review.status import ClaimState, claim_names
 from core.selection.audit import SelectionAudit, selection_audit
+from core.timeline.gaps import Gap
 from core.timeline.settings import Settings
+from ui import exhibits_page
 from ui import parts as k
 from ui import standing as S
 from ui.icons import icon
@@ -128,6 +130,8 @@ def _stands(st: S.Standing, held: S.Held) -> tuple[str, str]:
         waits = sum(1 for x in st.states if x.claim.status.value == "proposed")
         if waits:
             return f"{k.count(waits, 'proposed claim')} {_wait(waits)} for you to check", ""
+        if st.run is not None:
+            return "This case has no claims left", "Every one was removed."
         return "The document is not split into claims yet", "The files are in."
     if st.next_step == S.PHONES:
         return "Say who used each phone", f"{k.count(n, 'claim')} ready to audit."
@@ -312,16 +316,10 @@ def _audit(st: S.Standing) -> tuple[str, str, str]:
             "verdict. You then decide on what it found.</p>",
             k.button(S.HREF[S.AUDIT], "Go to Run the audit", True),
         )
-    new = len(st.states) - len(st.judged)
-    why = (
-        f"{k.count(new, 'claim')} {'was' if new == 1 else 'were'} added after the last audit."
-        if new
-        else "A claim, a name, an account or a phone's settings changed after the last audit."
-    )
     return (
         "Run the audit again",
-        f"<p>{why} Re-running the verdicts is not enough: only an audit looks up the records "
-        "again. Make every such change first, then run it once.</p>",
+        f"<p>{e(st.why_again)} Re-running the verdicts is not enough: only an audit looks up the "
+        "records again. Make every such change first, then run it once.</p>",
         k.button(S.HREF[S.AUDIT], "Go to Run the audit", True)
         + "<a href='/claims'>See the claims</a>",
     )
@@ -340,7 +338,9 @@ _AFTER = {
 
 def _after(step: int) -> str:
     if step == S.CONFIRM:
-        return "After this: save the report. You can <a href='/report'>open it as it stands</a>."
+        return (
+            "After this: save the report. You can <a href='/report/read'>open it as it stands</a>."
+        )
     return f"After this: {_AFTER[step]}." if step in _AFTER else ""
 
 
@@ -632,29 +632,20 @@ def _phones(conn: sqlite3.Connection, st: S.Standing) -> str:
 def _audited(conn: sqlite3.Connection, st: S.Standing) -> str:
     if st.busy:
         return "<p>Running now</p>"
-    if st.run is None:
+    if st.empty or st.run is None:
         return (
             "<p>Mabillon looks up the phone records behind each claim. Fixed rules set each "
             "verdict.</p>"
         )
-    at = k.clock(_started(conn, st.run))
+    at = k.clock(S.audited_at(conn, st.run)[0])
     n, all_ = len(st.judged), len(st.states)
     which = f"All {k.count(n, 'claim')}" if n == all_ else f"{n} of {k.count(all_, 'claim')}"
     again = "<p>Something it rests on changed after it</p>" if st.again else ""
     return f"<p>{which} audited {e(at)}</p>{again}"
 
 
-def _started(conn: sqlite3.Connection, run: dict) -> str:
-    """When the audit on screen started: a re-run of the rules reuses an earlier audit's evidence,
-    so its own start is not when the case was audited (cases.audited_on)."""
-    row = conn.execute(
-        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (run.get("evidence_from_run"),)
-    ).fetchone()
-    return str(row[0]) if row is not None else str(run["started_at_utc"])
-
-
 def _review(st: S.Standing) -> str:
-    if st.run is None:
+    if st.empty:
         return "<p>You accept or dismiss each record it found, with a reason.</p>"
     if not st.to_review:
         return "<p>Every record is decided</p>" if st.audited else "<p>None waits now</p>"
@@ -674,7 +665,7 @@ def _review(st: S.Standing) -> str:
 
 
 def _rerun(st: S.Standing) -> str:
-    if st.run is None:
+    if st.empty or st.run is None:
         return "<p>The rules run again with your decisions.</p>"
     if st.stale:
         return f"<p>Waiting: {e(k.listed(st.decided))}</p>" if st.decided else "<p>Waiting</p>"
@@ -686,7 +677,7 @@ def _rerun(st: S.Standing) -> str:
 
 
 def _confirm(st: S.Standing) -> str:
-    if st.run is None:
+    if st.empty:
         return "<p>The report prints your name and the time with it.</p>"
     n = len(st.judged)
     return f"<p>{n - len(st.to_confirm)} of {n} {_settled(st)}</p>"
@@ -735,8 +726,8 @@ def _found(conn: sqlite3.Connection, held: S.Held, s: Settings) -> dict[str, str
         return {
             "/timeline": "Each date and time the document states, next to the phone records.",
             "/selection": "What the document quotes, and the messages around each quote.",
-            "/gaps": f"Stretches of {_hours(s.gap_hours)} or more with no records from an app. "
-            "Not found does not mean it did not happen.",
+            "/gaps": f"Stretches of {_hours(s.gap_hours)} or more with no records. Not found does "
+            "not mean it did not happen.",
             "/exhibits": _exhibits(conn),
         }
     # everything the counts rest on is in the audit log, so its newest entry that is not a view
@@ -753,8 +744,8 @@ def _found(conn: sqlite3.Connection, held: S.Held, s: Settings) -> dict[str, str
             "/timeline": _dates(views.rows),
             "/selection": _quoted(audit),
             # as the Gaps page leads with them: a gap inside one conversation stays on that page
-            "/gaps": _gaps(sum(1 for g in views.gaps if g.series.scope != "thread"), held, s),
-            "/exhibits": _exhibits(conn, audit),
+            "/gaps": _gaps([g for g in views.gaps if g.series.scope != "thread"], held, s),
+            "/exhibits": _exhibits(conn, counted=True),
         }
         _COUNTED[key] = said
         while len(_COUNTED) > 8:
@@ -797,10 +788,13 @@ def _hours(n: int) -> str:
     return k.count(n // 24, "day") if n % 24 == 0 else k.count(n, "hour")
 
 
-def _gaps(n: int, held: S.Held, s: Settings) -> str:
-    long = f"{_hours(s.gap_hours)} or more with no records from an app"
+def _gaps(listed: list[Gap], held: S.Held, s: Settings) -> str:
+    n, long = len(listed), f"{_hours(s.gap_hours)} or more with no records"
     if not n:
         return f"No stretch of {long} is listed."
+    # one can also be of a whole phone, or of its call log
+    if all(g.series.scope == "app" and g.series.app != "Calls" for g in listed):
+        long += " from an app"
     where = (
         f", in {k.count(held.reports, 'curated report')}"
         if held.curated == held.reports
@@ -809,28 +803,35 @@ def _gaps(n: int, held: S.Held, s: Settings) -> str:
     return f"{n} listed: stretches of {long}{where}. Not found does not mean it did not happen."
 
 
-def _exhibits(conn: sqlite3.Connection, audit: SelectionAudit | None = None) -> str:
+def _exhibits(conn: sqlite3.Connection, counted: bool = False) -> str:
     """Up to two exhibits: how many of the messages each shows were found, and how many around
-    them it leaves out (audit: only when the case is small enough to have counted)."""
+    them it leaves out, as Exhibits says it. counted: the case is small enough to count them."""
     each = store.load_exhibits(conn)
     if not each:
         return "None added yet. Paste an exhibit's messages to find them in the phones."
-    if len(each) > 2:
+    if len(each) > 2 or not counted:
         return f"{len(each)} added. Open it for what each one shows and leaves out."
-    said = []
-    for x in each:
-        t = store.tally(conn, x.id)
-        said.append(
-            f"{q(x.label)}: {t.found} of {k.count(t.quoted, 'message')} found in the phones."
-        )
-        units = [u for u in audit.of("exhibit") if u.label == x.label] if audit else []
-        left = totals(units, audit.same).left_out if audit and units else 0
-        if left:
-            said.append(
-                f"{k.count(left, 'message')} around them {'is' if left == 1 else 'are'} not in "
-                "the exhibit."
-            )
-    return " ".join(said)
+    shown = exhibits_page.counts(conn, [x.id for x in each])
+    return " ".join(f"{q(x.label)}: {_shows(shown.get(x.id))}" for x in each)
+
+
+def _shows(s: exhibits_page.Shown | None) -> str:
+    if s is None:  # the count ran out of time: Exhibits goes on from there
+        return "open it for what it shows and leaves out."
+    if s.stale:
+        return "search it again, because what was found may have changed."
+    if not s.searched:
+        return "not searched yet, because the case holds no phone messages."
+    if not s.lines:
+        return "only names and times are typed in, so there is no message to find."
+    said = f"{s.found} of {k.count(s.lines, 'message')} found in the phones."
+    if not s.left:
+        return said
+    around = "it" if s.found == 1 else "them"
+    return (
+        f"{said} {k.count(s.left, 'message')} around {around} {'is' if s.left == 1 else 'are'} "
+        "not in the exhibit."
+    )
 
 
 # ---------------------------------------------------------------- for the record
@@ -864,7 +865,7 @@ def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dic
 
 
 def _ran(conn: sqlite3.Connection, run: dict) -> str:
-    first = _started(conn, run)
+    first = S.audited_at(conn, run)[0]
     said = f"Audited {e(k.clock(first))} {_utc(first)}"
     if run.get("mode") == "rules_only":
         return f"{said}, verdicts updated {_later(first, str(run['started_at_utc']))}."
@@ -924,7 +925,7 @@ def _versions(conn: sqlite3.Connection, run: dict, summary: dict) -> str:
                 ),
                 (
                     "Flags",
-                    f"<a href='/log#flags'>{flags}</a> "
+                    f"<a href='/help#flags'>{flags}</a> "
                     f"{'label or verdict' if flags == 1 else 'labels or verdicts'} marked as "
                     "wrong",
                 ),

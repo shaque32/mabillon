@@ -29,8 +29,6 @@ from ui.setup_case import (
     Setup,
     Shown,
     at,
-    audited_at,
-    came_after,
     estimate,
     were_added,
 )
@@ -195,7 +193,7 @@ def _left(conn: sqlite3.Connection, s: Setup) -> int:
     """How many claims the AI is still asked about. An audit that goes on has the answers for the
     claims it finished, or that a try before it did, in the words they still have. In a phone
     report that came in since, it looks for every claim."""
-    if s.attempt is None or _moved(s, s.attempt) or came_after(conn, s.attempt):
+    if s.attempt is None or _moved(s, s.attempt) or S.came_after(conn, s.attempt):
         return len(s.order)
     tries = conn.execute(
         "SELECT id, started_at_utc, note, config_json FROM pipeline_runs"
@@ -420,10 +418,10 @@ def _audited_before(conn: sqlite3.Connection, s: Setup) -> str:
     moved = _moved(s, run)
     count = f" {moved}, so they count where the two AIs agree." if moved else ""
     return k.note(
-        f"<p><b>This case was audited on {e(k.day(audited_at(conn, run)[0]))}{since}.</b> Running "
-        f"it again sends every claim through the AI again{longer}; your evidence decisions are "
-        f"kept.{count} To apply decisions you made since, use Re-run verdicts instead (rules only, "
-        "no AI runs).</p>"
+        f"<p><b>This case was audited on {e(k.day(S.audited_at(conn, run)[0]))}{since}.</b> "
+        f"Running it again sends every claim through the AI again{longer}; your evidence "
+        f"decisions are kept.{count} To apply decisions you made since, use Re-run verdicts "
+        "instead (rules only, no AI runs).</p>"
     )
 
 

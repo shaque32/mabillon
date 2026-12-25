@@ -25,7 +25,7 @@ from core.zones import recorded_spans
 from ui import parts as k
 from ui import setup_claims, setup_files, setup_phones
 from ui import standing as S
-from ui.setup_case import Refused, at, came_after, first
+from ui.setup_case import Refused, at, first
 
 # the forms a refusal is said again in, filled in as they were, and what is never kept of one: a
 # form of passphrases comes back with nothing but the reason
@@ -259,7 +259,7 @@ def say_of_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str)
         said = "Saved."
     # a zone changes what an audit reads, a user only what the rules make of it, unless no audit
     # has read that phone's report yet
-    late = came_after(conn, pipeline.last_run(conn))
+    late = S.came_after(conn, pipeline.last_run(conn))
     return said + to_apply(conn, bool(zones) or any(phones[id].source in late for id in named))
 
 

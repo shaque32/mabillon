@@ -39,7 +39,6 @@ from ui.setup_case import (
     Setup,
     Shown,
     at,
-    audited_at,
     case_file,
     estimate,
     first,
@@ -235,7 +234,7 @@ def _audited(conn: sqlite3.Connection, page: Page, s: Setup) -> str:
         says, act = "Write down the recovery key", ""
     else:
         says, act = _stands(page, s, st)
-        waits = st.next_step != S.SAVE or bool(s.late)
+        waits = st.next_step != S.SAVE
     rows = "".join(
         (
             _files_row(conn, s, held),
@@ -470,9 +469,8 @@ def _in_paragraphs(conn: sqlite3.Connection, names: list[setup_phones.UnplacedNa
 def _audit_row(conn: sqlite3.Connection, s: Setup, st: S.Standing) -> str:
     """When the case was audited, on this computer's clock and in UTC, and whether the verdicts
     hold everything decided and added since."""
-    began, again = audited_at(conn, st.run)
-    anew = st.again or bool(s.late)  # only another audit brings the verdicts up to date
-    current = not (st.stale or anew)
+    began, again = S.audited_at(conn, st.run)
+    current = not (st.stale or st.again)
     if again:
         updated = _later(began, again)
         said = f"Verdicts updated {updated}, {'and up to date' if current else 'now out of date'}."
@@ -480,7 +478,7 @@ def _audit_row(conn: sqlite3.Connection, s: Setup, st: S.Standing) -> str:
         said = f"The verdicts are {'up to date' if current else 'out of date'}."
     return _row(
         S.AUDIT,
-        not anew,
+        not st.again,
         f"<p class='d'>Audited {e(k.clock(began))}</p><p>{e(k.utc(began))}. {said}</p>",
         "See it",
         "/run",
@@ -521,7 +519,7 @@ def _after_a_change(page: Page, s: Setup, st: S.Standing) -> str:
         )
     current = (
         "Only a full audit brings them up to date"
-        if st.again or s.late
+        if st.again
         else _rerun(page, False)
         if st.stale
         else "Up to date now"

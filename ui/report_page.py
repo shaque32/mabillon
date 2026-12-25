@@ -303,13 +303,7 @@ def _audit(st: S.Standing) -> str:
             f"It stopped after {len(st.judged)} of {k.count(len(st.states), 'claim')}. Nothing it "
             "finished is lost: it goes on from there."
         )
-    new = len(st.states) - len(st.judged)
-    why = (
-        f"{k.count(new, 'claim')} {'was' if new == 1 else 'were'} added after the last audit."
-        if new
-        else "A claim, a name, an account or a phone's settings changed after the last audit."
-    )
-    return f"{why} Only an audit looks up the records again."
+    return f"{e(st.why_again)} Only an audit looks up the records again."
 
 
 def _review(st: S.Standing) -> str:

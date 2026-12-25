@@ -10,7 +10,7 @@ under "Needs you" on Claims. Nothing here changes a case or decides anything.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -33,7 +33,7 @@ from ui.pages import (
     link,
     needs_you,
 )
-from ui.parts import count
+from ui.parts import count, listed
 
 # the nine steps of a case, named the same wherever they are listed
 FILES, AI, CLAIMS, PHONES, AUDIT, REVIEW, RERUN, CONFIRM, SAVE = range(1, 10)
@@ -97,8 +97,9 @@ def ask(st: ClaimState) -> str:
     """What waits on the examiner on this claim, in a few words ("2 records to decide"); "" when
     nothing does. Plain text."""
     items = open_items(st)
+    records = {x.record_id for x in items}  # one can stand behind several parts of the claim
     if st.contradiction_found and st.open_contradicts:
-        return f"{count(len(items), 'record')} to confirm or dismiss"
+        return f"{count(len(records), 'record')} to confirm or dismiss"
     if st.contradiction_found:
         return f"{count(len(st.agent_fails), 'failed check')} to confirm"
     if st.agent_waiting:
@@ -108,7 +109,6 @@ def ask(st: ClaimState) -> str:
     if st.withheld_waiting:
         return f"{count(st.withheld_waiting, 'withheld rationale')} to acknowledge"
     if items and needs_you(st):
-        records = {x.record_id for x in items}
         kinds = {r.split(":", 1)[0] for r in records}
         noun = _NOUN.get(next(iter(kinds)), "record") if len(kinds) == 1 else "record"
         parts = len({x.assumption_id for x in items})
@@ -139,6 +139,7 @@ class Standing:
     ready: tuple[Ready, ...] = ()
     busy: bool = False  # an audit is running now
     rebuild: bool = False  # a change only a new full audit takes in (status.needs_full_audit)
+    late: frozenset[str] = frozenset()  # phone reports that came in after it (came_after)
 
     @cached_property
     def waiting(self) -> tuple[ClaimState, ...]:
@@ -173,17 +174,41 @@ class Standing:
         return self.run is not None and bool(self.run.get("partial"))
 
     @property
+    def empty(self) -> bool:
+        """No audit has anything to show: none ran, or every claim it read was removed."""
+        return self.run is None or not self.states
+
+    @property
     def audited(self) -> bool:
         """An audit has finished, and every claim has its verdict from it."""
-        return self.run is not None and not self.partial and len(self.judged) == len(self.states)
+        return not self.empty and not self.partial and len(self.judged) == len(self.states)
 
     @cached_property
     def again(self) -> bool:
-        """Only a new full audit brings the verdicts up to date: a claim was added or reworded, or
-        a name, an account link, a phone's zone or an event changed after the audit."""
-        if self.run is None or self.partial:
+        """Only a new full audit brings the verdicts up to date: a phone report or a claim was
+        added, a claim was reworded, or a name, an account link, a phone's zone or an event changed
+        after the audit."""
+        if self.empty or self.partial:
             return False
-        return self.rebuild or not self.audited or any(st.edited_after_run for st in self.judged)
+        return (
+            bool(self.late)
+            or self.rebuild
+            or not self.audited
+            or any(st.edited_after_run for st in self.judged)
+        )
+
+    @property
+    def why_again(self) -> str:
+        """Why only a new audit does, as a sentence. Plain text."""
+        new = len(self.states) - len(self.judged)
+        if new or self.late:
+            added = [count(new, "claim")] if new else []
+            if self.late:
+                added.append(late_reports(self.late))
+            said = listed(added)
+            was = "was" if new + len(self.late) == 1 else "were"
+            return f"{said[:1].upper()}{said[1:]} {was} added after the last audit."
+        return "A claim, a name, an account or a phone's settings changed after the last audit."
 
     @cached_property
     def stale(self) -> bool:
@@ -219,6 +244,8 @@ class Standing:
         records, then the verdicts."""
         if self.run is None and not self.busy:
             return next((s for s in (FILES, AI, CLAIMS, PHONES) if not self.done(s)), AUDIT)
+        if self.empty and not self.busy:
+            return CLAIMS  # every claim was removed, so there is nothing to audit or to confirm
         if self.busy or not self.done(AUDIT):
             return AUDIT
         if self.stale:
@@ -252,7 +279,42 @@ def standing(
         ready=tuple(ready),
         busy=busy,
         rebuild=run is not None and needs_full_audit(conn, run),
+        late=came_after(conn, run),
     )
+
+
+# ---------------------------------------------------------------- the last audit
+
+
+def audited_at(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> tuple[str, str]:
+    """When the audit started that gave the case its evidence, and when the rules last ran on it
+    again ("" when they did not). Both as stored, in UTC."""
+    if run is None:
+        return "", ""
+    started = str(run.get("started_at_utc") or "")
+    row = conn.execute(
+        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (run.get("evidence_from_run"),)
+    ).fetchone()
+    return (str(row[0]), started) if row is not None else (started, "")
+
+
+def came_after(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> frozenset[str]:
+    """The phone reports that came in after that audit started, by id. No verdict rests on them,
+    and running the rules again does not change that: only an audit searches the records."""
+    if run is None:
+        return frozenset()
+    return frozenset(
+        id
+        for (id,) in conn.execute(
+            "SELECT id FROM sources WHERE kind != 'govdoc' AND imported_at_utc > ?",
+            (audited_at(conn, run)[0],),
+        )
+    )
+
+
+def late_reports(late: frozenset[str]) -> str:
+    """ "a phone report", "2 phone reports": the ones no verdict rests on."""
+    return "a phone report" if len(late) == 1 else f"{len(late):,} phone reports"
 
 
 # ---------------------------------------------------------------- what the case holds

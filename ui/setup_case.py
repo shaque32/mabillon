@@ -3,7 +3,6 @@ knows of it, how long an audit takes, and its file on this computer: encryption,
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -115,7 +114,7 @@ class Setup:
     job: jobs.Job | None = None  # at work on this case now
     attempt: Mapping[str, Any] | None = None  # an audit that stopped before its last claim
     audited: bool = False  # an audit finished, and none was started after it and left
-    late: frozenset[str] = frozenset()  # phone reports that came in after it (came_after)
+    late: frozenset[str] = frozenset()  # phone reports that came in after it (S.came_after)
     bare: tuple[str, ...] = ()  # documents without a claim yet (ui/setup_claims.py unread)
     unread: int = 0  # paragraphs of the others that the last proposal did not reach
     protection: str = "plain"  # core/casework/protect.py state
@@ -240,36 +239,9 @@ def first(words: str) -> str:
 # ---------------------------------------------------------------- the last audit
 
 
-def audited_at(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> tuple[str, str]:
-    """When the audit started that gave the case its evidence, and when the rules last ran on it
-    again ("" when they did not). Both as stored, in UTC."""
-    if run is None:
-        return "", ""
-    started = str(run.get("started_at_utc") or "")
-    row = conn.execute(
-        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (run.get("evidence_from_run"),)
-    ).fetchone()
-    return (str(row[0]), started) if row is not None else (started, "")
-
-
-def came_after(conn: sqlite3.Connection, run: Mapping[str, object] | None) -> frozenset[str]:
-    """The phone reports that came in after that audit started, by id. No verdict rests on them,
-    and running the rules again does not change that: only an audit searches the records."""
-    if run is None:
-        return frozenset()
-    return frozenset(
-        id
-        for (id,) in conn.execute(
-            "SELECT id FROM sources WHERE kind != 'govdoc' AND imported_at_utc > ?",
-            (audited_at(conn, run)[0],),
-        )
-    )
-
-
 def were_added(late: frozenset[str]) -> str:
     """ "a phone report was added", for the reports no verdict rests on."""
-    n = len(late)
-    return "a phone report was added" if n == 1 else f"{n:,} phone reports were added"
+    return f"{S.late_reports(late)} {'was' if len(late) == 1 else 'were'} added"
 
 
 # ---------------------------------------------------------------- how long an audit takes
