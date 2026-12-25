@@ -92,14 +92,14 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
 from eval.fidelity.case_facts import Facts  # noqa: E402  (never core/, as all of these)
 from eval.fidelity.case_words import CaseWords  # noqa: E402
-from eval.fidelity.check_counts import Counts  # noqa: E402
+from eval.fidelity.check_counts import Counts, without_exhibits  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.claim_state import ClaimStates  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.8.1"
+VERSION = "0.10.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -1151,6 +1151,10 @@ class Tracer:
                     for spec in v.values():
                         for x in spec.values() if isinstance(spec, dict) else ():
                             self.u.add("examiner", str(x))
+        if self.reader is not None:
+            for ex in self.reader.exhibits.all:
+                for v in (ex.label, ex.text):
+                    self.u.add("exhibit", v)
         self.u.freeze()
         # every original row by each second it holds, for message bubbles
         self.at_time: dict[datetime, list[tuple[str, Row]]] = defaultdict(list)
@@ -1213,8 +1217,10 @@ class Tracer:
 
     def check_page(self, page: str, text: str, rep: Report) -> None:
         """Every check one page gets. The fault planter runs these same checks, so a check
-        added here is tested by it too."""
+        added here is tested by it too. What a page says of an exhibit is read there word for
+        word against the stored rows (read_exhibits.py), which `fields` holds to the originals."""
         self._read = []
+        rest = without_exhibits(text)
         for check in (
             self.every_word,
             self.spans,
@@ -1240,7 +1246,7 @@ class Tracer:
             self.unread_times,
         ):
             with stopping(rep, page, check.__name__):
-                check(page, text, rep)
+                check(page, text if check == self.every_word else rest, rep)
 
     # ---- every word of the page
 
@@ -3106,7 +3112,8 @@ class PageCounts:
     def __init__(self, case_db: Path, zones: dict[str, str], pages: dict[str, str]) -> None:
         self.counts = Counts(case_db, zones)
         self.totals = Totals(self.counts, HELD_WORDS)
-        self.counts.selection("selection.html", pages.get("selection.html", ""))
+        text = without_exhibits(pages.get("selection.html", ""))
+        self.counts.selection("selection.html", text)
         self.units = dict(self.counts.units)
 
     def close(self) -> None:
@@ -3117,7 +3124,7 @@ class PageCounts:
             self._check(name, text, rep)
 
     def _check(self, name: str, text: str, rep: Report) -> None:
-        k = self.counts
+        k, text = self.counts, without_exhibits(text)
         k.bad.clear()
         k.read.clear()
         k.units = dict(self.units)

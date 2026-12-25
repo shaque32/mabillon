@@ -24,6 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
+from eval.fidelity.case_exhibits import CaseExhibits
 from eval.fidelity.case_facts import MONTHS, Fact, Facts, day_and_clock, utc
 from eval.fidelity.case_quotes import CaseQuotes
 from eval.fidelity.case_timeline import CaseTimeline
@@ -229,6 +230,11 @@ class PageReader:
             counts = Counts(self.facts.path, self.facts.zone_names)
             self._quotes = CaseQuotes(self.facts, self.words, counts)
         return self._quotes
+
+    @property
+    def exhibits(self) -> CaseExhibits:
+        """The exhibits pasted into the case, counted again."""
+        return self.quotes.pasted
 
     @property
     def timeline(self) -> CaseTimeline:

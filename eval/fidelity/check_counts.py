@@ -50,6 +50,26 @@ def when(value: str | None) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
+def without_exhibits(page: str) -> str:
+    """A page without what it says of the exhibits pasted into the case: each exhibit's own box,
+    its card and lines in the Selection audit, and its lines in the draft request. Every count
+    there is worked out from the rows by read_exhibits.py and read_selection.py, a whole line at a
+    time; the counts read here are of what the document quotes."""
+    head, *boxes = re.split(r"(?=<div class='exhibit' id=')", page)
+    if boxes:  # they stand together, up to the section after them
+        page = head + "".join(boxes[-1].partition("<h2")[1:])
+    page = re.sub(r"<section class='sel-unit' id='sel-exh:.*?</section>", "", page, flags=re.S)
+    page = re.sub(r"<li><a href='#sel-exh:.*?</li>", "", page, flags=re.S)
+    inside = r"(?:(?!</li>).)*"
+    page = re.sub(rf"<li>{inside}quoted messages? placed[;.]{inside}</li>", "", page)
+    page = re.sub(r"^  - .*: \d+ of \d+ quoted messages? not located$", "", page, flags=re.M)
+    note = (
+        r"^\[Before sending: (?:this draft does not say|\d+ quoted messages? (?:is|are) not"
+        r"|\d+ parts? of (?:an exhibit is|the exhibits are) not) .*\]$"
+    )
+    return re.sub(note, "", page, flags=re.M)
+
+
 def words(text: str) -> list[str]:
     """A text's words, letter case, the shape of a letter and every mark aside."""
     return _WORD.findall(unicodedata.normalize("NFKC", text).casefold().replace("’", "'"))

@@ -336,6 +336,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
 def _paragraphs(r: PageReader) -> Iterator[str]:
     """Every paragraph with a quote placed has its section, once, in order."""
     want = [f"sel-{p.id}" for p in r.quotes.paragraphs if r.quotes.exchanges[p.id]]
+    want += [f"sel-{i}" for i in r.quotes.exhibits]
     there = [n.attrs.get("id", "") for n in r.root.find("section", "sel-unit")]
     if there != want:
         lost = [x for x in want if x not in there]

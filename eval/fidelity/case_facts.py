@@ -47,6 +47,7 @@ class Fact:
     sender_app: str = ""
     own: bool = False  # the sender is an account of the phone itself
     name: str = ""  # the sending account's display name
+    shown: str = ""  # the sender as the source printed it, when it was kept
     receiver: str = ""
     seconds: int | None = None
     to: list[str] = field(default_factory=list)  # recipients: "app identifier"
@@ -177,14 +178,14 @@ class Facts:
             r[0]: (r[1], fold(r[2] or ""), r[3], r[4])
             for r in c.execute("SELECT id, app, title, device_id, source_id FROM threads")
         }
-        for i, src, loc, th, snd, way, ts, raw, body in c.execute(
+        for i, src, loc, th, snd, way, ts, raw, body, shown in c.execute(
             "SELECT id, source_id, locator, thread_id, sender_account_id, direction, ts_utc,"
-            " ts_raw, body FROM messages"
+            " ts_raw, body, sender_raw FROM messages"
         ):
             app, title, dev, _ = self.threads.get(th, ("", "", None, src))
             f = Fact(i, "message", src, loc, utc(ts), ts, raw, body, app, way)
             f.thread, f.title, f.phone, f.sender = th, title or UNTITLED, dev, snd
-            f.to = to[i]
+            f.to, f.shown = to[i], fold(shown or "")
             if snd in self.accounts:
                 f.sender_app, f.ident, f.name, f.own = self.accounts[snd]
             self.recs[i] = f

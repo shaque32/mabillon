@@ -427,6 +427,7 @@ def _uncurated(r: PageReader, n: Node, v: str) -> bool:
     )
 
 
+SLOTS.update({"pasted": lambda r, n, v: v in r.quotes.placed})
 SLOTS.update({"untagged": _untagged, "partial": _partial, "whole": _whole, "uncurated": _uncurated})
 
 say(
@@ -456,6 +457,8 @@ say(
     "In the {a#} exchanges? those quotes come from, {b#} messages? (is|are) not quoted anywhere in"
     " the document(, {c#} of them between two quoted messages)?.",
     "{untagged}",
+    "{pasted}",
+    "Exhibits",
     "{whole}",
     "{uncurated}",
     "Curated report against a larger source of the same phone",

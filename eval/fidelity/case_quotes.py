@@ -1,5 +1,5 @@
-"""What the government document quotes, found again in the stored messages: each quote's messages,
-the exchange each stands in, and the quiet stretches around it.
+"""What the government document and each exhibit quote, found again in the stored messages: each
+quote's messages, the exchange each stands in, and the quiet stretches around it.
 
 Part of the citation tracer (read_selection.py uses it); imports nothing from core/ or ui/.
 """
@@ -9,7 +9,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import cached_property
 
+from eval.fidelity.case_exhibits import CaseExhibits, Pasted
 from eval.fidelity.case_facts import Fact, Facts, utc
 from eval.fidelity.case_words import CaseWords, Paragraph
 from eval.fidelity.check_counts import COPY, HOUR, Counts, words
@@ -23,6 +25,7 @@ NAME, NO_WORDS, ONE_WORD = (
     "no letters or digits to look up",
     "a single word, too short to place a message",
 )
+BESIDE = "only a name, a time, or one word printed beside them"
 
 
 def pause(seconds: float) -> str:
@@ -42,17 +45,21 @@ def pause(seconds: float) -> str:
 @dataclass(eq=False)
 class Quote:
     words: str
-    paragraph: str  # the paragraph's first part
+    paragraph: str  # the paragraph's first part, or the exhibit
     skipped: str | None = None
     sure: frozenset[str] = frozenset()  # the message it is, or that message's copies
     maybe: frozenset[str] = frozenset()  # messages holding its words, when it is not placed
+    number: int = 0  # its place in an exhibit
+    held: dict[str, str] = field(default_factory=dict)  # an exhibit's: how each holds it
+    core: str = ""  # and the words of it that were found
 
 
 @dataclass(eq=False)
 class Exchange:
-    """The run of messages a paragraph's quotes stand in, no pause longer than an hour."""
+    """The run of messages a paragraph's or an exhibit's quotes stand in, no pause longer than an
+    hour."""
 
-    paragraph: str
+    paragraph: str  # the paragraph's first part, or the exhibit
     row: list[Fact]  # the whole conversation
     a: int  # the run's first and last place in it
     b: int
@@ -83,10 +90,130 @@ class CaseQuotes:
         every = [q for qs in self.quotes.values() for q in qs]
         self.sure = {i for q in every for i in q.sure}
         self.maybe = {i for q in every for i in q.maybe} - self.sure
-        self.exchanges = {p.id: self._exchanges(p) for p in self.paragraphs}
+        # an exhibit counts what it quotes itself and nothing else as quoted
+        self.pasted = CaseExhibits(facts, counts)
+        self.exhibits: dict[str, Pasted] = {x.id: x for x in self.pasted.all if x.parts}
+        self.lines: dict[str, list[Quote]] = {i: self._parts(x) for i, x in self.exhibits.items()}
+        units = [*(p.id for p in self.paragraphs), *self.exhibits]
+        self.exchanges = {i: self._exchanges(i) for i in units}
+
+    def of(self, unit: str) -> list[Quote]:
+        """What a paragraph or an exhibit quotes."""
+        return self.lines[unit] if unit in self.exhibits else self.quotes[unit]
 
     def label(self, p: Paragraph) -> str:
         return f"¶{p.label or f'#{p.number}'}"
+
+    def called(self, ex: Pasted, start: bool = False) -> str:
+        """An exhibit by its label, with the word exhibit when the label lacks it."""
+        if re.search(r"\b(?:ex|exhibit|gx)\b", ex.label, re.IGNORECASE):
+            return ex.label
+        return f"{'Exhibit' if start else 'exhibit'} {ex.label}"
+
+    def _parts(self, ex: Pasted) -> list[Quote]:
+        """An exhibit's lines or paragraphs, looked for again."""
+        out = []
+        for p in ex.parts:
+            q = Quote(" ".join(p.text.split()), ex.id, number=p.number)
+            q.held, q.core = self.pasted.held(p.text)
+            if self.pasted.aside(p):
+                q.skipped = BESIDE
+            got = frozenset(q.held)
+            same = not {"loose", "near"} & {*q.held.values()}
+            if got and not q.skipped and len(got) <= TOO_MANY and self._one(set(got)) and same:
+                q.sure = got
+            else:
+                q.maybe = got
+            out.append(q)
+        return out
+
+    def note(self, q: Quote) -> str:
+        """Where a part of an exhibit was found, as the Selection audit says it."""
+        n = len(q.held)
+        many = f"{n:,} message{'' if n == 1 else 's'}"
+        it = "it is" if n == 1 else "they are"
+        if q.skipped == BESIDE:  # an exhibit's part: a message may hold its words and say more
+            some = (
+                f" {many} {'holds' if n == 1 else 'hold'} words from it, so {it} marked as may be"
+            )
+            return f"Not counted as a quoted message: {BESIDE}.{f'{some} quoted.' if n else ''}"
+        if q.skipped:
+            just = f" {many} {'is' if n == 1 else 'are'} just these words, so {it} marked as may be"
+            return f"Not looked up: {q.skipped}.{f'{just} quoted.' if n else ''}"
+        if not n:
+            return (
+                "Not found in the messages searched. This does not show that the message was never"
+                " sent or received."
+            )
+        hows = [*q.held.values()]
+        other = [
+            (how, k)
+            for how, k in (
+                ("different punctuation", hows.count("loose")),
+                ("other symbols or numbers", hows.count("near")),
+            )
+            if k
+        ]
+        found = n - sum(k for _, k in other)
+        some = [f"{k:,} more message{'' if k == 1 else 's'}" for _, k in other]
+        if not found:
+            first = f"{other[0][1]:,} message{'' if other[0][1] == 1 else 's'}"
+            rest = f", and with {other[1][0]} in {some[1]}" if other[1:] else ""
+            return (
+                f"Not found as printed. The same words with {other[0][0]} are in {first}{rest}, so"
+                f" it is not placed and {it} marked as may be quoted."
+            )
+        if found > TOO_MANY:
+            return (
+                f"Found in {found:,} messages, too many to tell which one is meant. Not placed."
+                + "".join(
+                    f" The same words with {how} are in {m}."
+                    for (how, _), m in zip(other, some, strict=True)
+                )
+            )
+        if other:
+            held = " and with ".join(
+                f"{how} in {m}" for (how, _), m in zip(other, some, strict=True)
+            )
+            return (
+                f"Found in {found} message{'' if found == 1 else 's'}, and the same words with"
+                f" {held}. Code does not decide which one is meant. Not placed."
+            )
+        if not q.sure:
+            return (
+                f"Found in {found} messages. Code cannot confirm they are one message seen on"
+                " different phones, so it does not decide which one is meant. Not placed."
+            )
+        how = "Tolerant match."
+        i = min(
+            q.sure, key=lambda i: (self.facts.recs[i].source, self.facts.recs[i].thread or "", i)
+        )
+        if q.held[i] == "exact":
+            how = "Exact match: character for character."
+        if found == 1:
+            return f"Found in 1 message. {how}"
+        return (
+            f"Found in {found} messages with the same text, on {found} sources and at most 2"
+            f" minutes apart, so read as copies of one message. {how}"
+        )
+
+    def left(self, unit: str) -> dict[str, int]:
+        """How many exchanges an exhibit's quotes come from and how many messages of them it
+        leaves out, a message seen on two phones counted once."""
+        every = [y for x in self.exchanges[unit] for y in (x, *x.copies)]
+        return self.counts.totals(
+            [
+                {
+                    "run": [f.id for f in x.run],
+                    "picked": [x.row[i].id for i in x.picks],
+                    "left": [
+                        x.row[i].id for i in range(x.a, x.b + 1) if self.status(x, i) == "left"
+                    ],
+                    "between": [],
+                }
+                for x in every
+            ]
+        )
 
     def _names(self) -> set[str]:
         """What a quote may just name: a contact, an account, a conversation, a person."""
@@ -134,9 +261,32 @@ class CaseQuotes:
             and abs(x.utc - y.utc) <= COPY
         )
 
-    def _exchanges(self, p: Paragraph) -> list[Exchange]:
+    @cached_property
+    def placed(self) -> set[str]:
+        """The Selection audit's line on each exhibit: how many of its messages were placed, and
+        what their exchanges hold beside them."""
+        out = set()
+        for ex in self.pasted.all:
+            name = " ".join(self.called(ex, True).split())
+            if ex.id not in self.exhibits:
+                out.add(
+                    f"{name} has not been searched on the Exhibits screen yet, so it is not checked"
+                    " here."
+                )
+                continue
+            parts, t = [q for q in self.lines[ex.id] if not q.skipped], self.left(ex.id)
+            many = f"{t['left']:,} message{'' if t['left'] == 1 else 's'}"
+            are = "is" if t["left"] == 1 else "are"
+            rest = f"; {many} in their exchanges {are} not in the exhibit" if t["runs"] else ""
+            out.add(
+                f"{name}: {sum(bool(q.sure) for q in parts):,} of {len(parts):,} quoted"
+                f" message{'' if len(parts) == 1 else 's'} placed{rest}."
+            )
+        return out
+
+    def _exchanges(self, unit: str) -> list[Exchange]:
         by: dict[tuple[str, int, int], Exchange] = {}
-        for i in {i for q in self.quotes[p.id] for i in q.sure}:
+        for i in {i for q in self.of(unit) for i in q.sure}:
             f = self.facts.recs[i]
             row = self.facts.in_thread(f.thread or "")
             k = a = b = row.index(f)
@@ -144,7 +294,7 @@ class CaseQuotes:
                 a -= 1
             while b + 1 < len(row) and _near(row[b], row[b + 1]):
                 b += 1
-            by.setdefault((f.thread or "", a, b), Exchange(p.id, row, a, b, [])).picks.append(k)
+            by.setdefault((f.thread or "", a, b), Exchange(unit, row, a, b, [])).picks.append(k)
         out: list[Exchange] = []
         far = utc("9999-01-01T00:00:00Z")
         for x in sorted(
@@ -181,6 +331,11 @@ class CaseQuotes:
         f = x.row[i]
         if i in x.picks:
             return "picked"
+        if x.paragraph in self.exhibits:
+            qs = self.lines[x.paragraph]
+            if any(f.id in q.sure for q in qs):
+                return "sure"
+            return "maybe" if any(f.id in q.maybe for q in qs) else "left"
         return "sure" if f.id in self.sure else "maybe" if f.id in self.maybe else "left"
 
     def minute(self, t: datetime, source: str) -> str:
@@ -199,7 +354,9 @@ class CaseQuotes:
 
     def sentences(self, x: Exchange) -> list[str]:
         """Every line under an exchange, in order."""
-        who = self.label(self.said.paragraphs[x.paragraph])
+        ours = x.paragraph in self.exhibits
+        who = "This exhibit" if ours else self.label(self.said.paragraphs[x.paragraph])
+        lack = "not in this exhibit" if ours else "not quoted"
         n, held = len(x.picks), [self.status(x, i) for i in range(x.a, x.b + 1)]
         first, last = x.picks[0], x.picks[-1]
         them = "the quoted message" + ("" if n == 1 else "s")
@@ -229,27 +386,29 @@ class CaseQuotes:
             if k
         ]
         if parts:
-            out.append(f"Not quoted anywhere in the document: {', '.join(parts)}.")
+            head = "Not in this exhibit" if ours else "Not quoted anywhere in the document"
+            out.append(f"{head}: {', '.join(parts)}.")
         if k := held.count("sure"):
             out.append(
                 f"{k} more message{'' if k == 1 else 's'} in this exchange"
-                f" {'is' if k == 1 else 'are'} quoted in another paragraph."
+                f" {'is' if k == 1 else 'are'} quoted in another"
+                f" {'place' if ours else 'paragraph'}."
             )
         if k := held.count("maybe"):
             it = ("it holds", "it is") if k == 1 else ("they hold", "they are")
             out.append(
                 f"{k} more message{'' if k == 1 else 's'} in this exchange may be quoted: {it[0]}"
-                " words the document quotes that are also found in other messages, so"
-                f" {it[1]} not counted as not quoted."
+                f" words {'this exhibit' if ours else 'the document'} quotes that are also found in"
+                f" other messages, so {it[1]} not counted as {lack}."
             )
         senders = {x.row[i].sender for i in x.picks if x.row[i].sender}
         lefts = [x.row[i] for i in range(x.a, x.b + 1) if self.status(x, i) == "left"]
         k = sum(bool(f.sender) and f.sender not in senders for f in lefts) if senders else 0
         if k:
             all_ = len(lefts)
-            subject = f"{k} of the {all_} not quoted {'is' if k == 1 else 'are'}"
+            subject = f"{k} of the {all_} {lack} {'is' if k == 1 else 'are'}"
             if k == all_:
-                subject = "The message not quoted is" if k == 1 else f"All {k} not quoted are"
+                subject = f"The message {lack} is" if k == 1 else f"All {k} {lack} are"
             whose = "the sender" if n == 1 else "the senders"
             out.append(f"{subject} from someone other than {whose} of {them}.")
         out += self._edges(x)
@@ -320,9 +479,10 @@ class CaseQuotes:
         """Whether the paragraph quotes only some of a message's words."""
         f = x.row[i]
         rest = f" {' '.join(words(f.words))} "
-        for q in self.quotes[x.paragraph]:
+        for q in self.of(x.paragraph):
             if f.id in q.sure:
-                for piece in re.split(r"\.{3,}|…", q.words):
+                said = q.core or q.words
+                for piece in re.split(r"\.{3,}|…", said):
                     if w := words(piece):
                         rest = rest.replace(f" {' '.join(w)} ", " ", 1)
         return bool(rest.strip())
@@ -332,15 +492,26 @@ class CaseQuotes:
         another paragraph."""
         f, st = x.row[i], self.status(x, i)
         out: list[str] = []
+        ours = x.paragraph in self.exhibits
         if st == "picked":
-            out.append(f"Quoted in {self.label(self.said.paragraphs[x.paragraph])}")
+            mine = "In this exhibit"
+            if not ours:
+                mine = f"Quoted in {self.label(self.said.paragraphs[x.paragraph])}"
+            out.append(mine)
         elif st == "left" and x.a <= i <= x.b:
-            out.append("Not quoted")
+            out.append("Not in this exhibit" if ours else "Not quoted")
         for p in self.paragraphs:
             for q in self.quotes[p.id]:
                 for held, word in ((q.sure, "Quoted"), (q.maybe, "May be quoted")):
                     if f.id in held and f"{word} in {self.label(p)}" not in out:
                         out.append(f"{word} in {self.label(p)}")
+        for u, ex in self.exhibits.items():
+            for q in self.lines[u]:
+                own = u == x.paragraph and st == "picked"
+                for held, word in ((q.sure, "In"), (q.maybe, "May be in")):
+                    said = f"{word} {self.called(ex)}"
+                    if f.id in held and said not in out and not (own and word == "In"):
+                        out.append(said)
         return out
 
     def nearby(self, x: Exchange) -> tuple[list[Fact], int]:
