@@ -10,6 +10,8 @@ sqlite3's own classes, because SQLCipher raises its own classes of the same name
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from core import encryption
@@ -33,6 +35,7 @@ __all__ = [
     "connect_existing",
     "ensure_side_tables",
     "is_encrypted",
+    "together",
     "upgrade_verdicts",
 ]
 
@@ -113,6 +116,39 @@ def open_encrypted(path: Path, dek: bytes) -> sqlite3.Connection:
 
 def is_encrypted(conn: sqlite3.Connection) -> bool:
     return _cipher is not None and isinstance(conn, _cipher.Connection)
+
+
+class _Joined:
+    """A case whose writes belong to the transaction its caller holds: a function it is given to
+    does not end that transaction, by its own `with conn` or by a commit."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def __enter__(self) -> _Joined:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        return None
+
+    def commit(self) -> None:
+        return None
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._conn, name)
+
+
+@contextmanager
+def together(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Several writes as one, all of them or none, through the connection it gives. The case is
+    taken for writing first: a busy one is refused before anything is done, and nothing changes
+    between what is read inside and what is written. Inside another one, it is part of that."""
+    if isinstance(conn, _Joined):
+        yield conn
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        yield _Joined(conn)  # type: ignore[misc]
 
 
 def apply_schema(conn: sqlite3.Connection) -> None:

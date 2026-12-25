@@ -945,8 +945,8 @@ def test_a_change_after_the_audit_asks_for_a_new_one(decided):
     actions.add_person(conn, "Someone New", "expert:Test Examiner")
     page = run(app)
     assert state(page) == (
-        "The audit is finished, but a claim, a name, an account or a phone's settings changed "
-        "after it. Run it again."
+        "The audit is finished. A claim, a name, an account or a phone's settings changed after "
+        "the last audit. Run it again."
     )
     assert f"href='{S.HREF[S.AUDIT]}'>Go to Run the audit</a>" in page
 

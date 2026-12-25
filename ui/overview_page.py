@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from collections import OrderedDict
 
-from core import pipeline
+from core import encryption, pipeline
 from core.contracts import Stance, StipulationStatus
 from core.enrich.local_time import parse_utc
 from core.identity.links import load_persons, unplaced_names
@@ -697,6 +697,7 @@ def _settled(st: S.Standing) -> str:
 # (the case's records and settings, as a key) -> the four lines, so a page opened again does not
 # count again. Small: one entry per case state, in memory only, dropped oldest first.
 _COUNTED: OrderedDict[tuple, dict[str, str]] = OrderedDict()
+encryption.on_lock(_COUNTED.clear)
 
 
 def _beyond(conn: sqlite3.Connection, held: S.Held, s: Settings) -> str:
@@ -949,7 +950,7 @@ def _hashes(conn: sqlite3.Connection, srcs: list[tuple]) -> str:
                     ("Coverage", e(COVERAGE.get(fidelity, fidelity))),
                     ("Extraction", e(EXTRACTION.get(extraction, extraction))),
                     ("SHA-256", f"<span class='mono'>{e(sha)}</span>"),
-                    ("Made by", f"{q(tool)} {q(version)}"),
+                    ("Made by", k.made_by(tool, version)),
                     ("Imported", f"{e(k.clock(at))} {_utc(at)}"),
                     ("File id", f"<span class='mono'>{e(sid)}</span>"),
                 ]

@@ -16,7 +16,14 @@ import pytest
 
 from core.audit import testability
 from core.casework import cases
-from core.contracts import ClaimStatus, ClaimType, EvidenceStatus, ExcerptSplit
+from core.contracts import (
+    ClaimStatus,
+    ClaimType,
+    EvidenceItem,
+    EvidenceStatus,
+    ExcerptSplit,
+    Stance,
+)
 from core.db import connect
 from core.restore import store
 from core.review import actions
@@ -162,8 +169,8 @@ def _screen(conn: sqlite3.Connection) -> App:
     return App(Path(path), "Test Examiner", port=8765, model_check=None)
 
 
-def _words(app: App, path: str) -> str:
-    main = get(app, path).text.split("<main", 1)[1]
+def _words(app: App, path: str, **query: str) -> str:
+    main = get(app, path, **query).text.split("<main", 1)[1]
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", main)).split())
 
 
@@ -182,6 +189,7 @@ def test_a_phone_report_added_after_the_audit_needs_a_new_one(conn):
     assert "The verdicts are up to date" not in home
     assert st.why_again in _words(app, "/report")
     assert "This case is audited. A phone report was added since" in _words(app, "/setup")
+    assert f"The audit is finished. {st.why_again} Run it again." in _words(app, "/run")
 
 
 def test_a_claim_and_a_report_added_after_the_audit_are_both_named(conn):
@@ -202,6 +210,12 @@ def test_a_case_whose_claims_were_all_removed_goes_back_to_the_claims(conn):
     assert "This case has no claims left" in home
     assert "0 of 0" not in home and "All 0" not in home and "Every record is decided" not in home
     assert not any(st.done(n) for n in (S.AUDIT, S.REVIEW, S.RERUN, S.CONFIRM))
+    # Audit progress says the same, leads to the same step, and keeps what the audit read
+    run = get(_screen(conn), "/run")
+    assert run.status == 200
+    assert "This case has no claims left" in run.text
+    assert f"href='{S.HREF[S.CLAIMS]}'>Go to Claims in Set up</a>" in run.text
+    assert "Every claim with its counts" in run.text and "Where the 0 claims" not in run.text
 
 
 def test_one_record_behind_two_parts_of_a_claim_is_one_record_to_decide(conn):
@@ -209,8 +223,23 @@ def test_one_record_behind_two_parts_of_a_claim_is_one_record_to_decide(conn):
     items = S.open_items(st)
     assert len(items) == 2 and len({i.record_id for i in items}) == 1
     assert S.ask(st) == "1 message to decide, for 2 parts of the claim"
-    st.open_contradicts = 2
+    st.evidence, st.open_contradicts = [_against(x) for x in items], 2
     assert st.contradiction_found and S.ask(st) == "1 record to confirm or dismiss"
+
+
+def _against(x: EvidenceItem) -> EvidenceItem:
+    return x.model_copy(update={"stance": Stance.CONTRADICTS})
+
+
+def test_a_found_contradiction_counts_only_the_records_against_the_claim(conn):
+    """The claim's other open records are read for something else: confirming or dismissing is
+    about the ones that contradict it, as the claim's own page says."""
+    st = next(x for x in S.standing(conn).states if x.claim.id == "C05")
+    one, other = S.open_items(st)
+    elsewhere = other.model_copy(update={"record_id": "msg:item1:Chats!99"})
+    st.evidence, st.open_contradicts = [_against(one), elsewhere], 1
+    assert st.contradiction_found and len({x.record_id for x in S.open_items(st)}) == 2
+    assert S.ask(st) == "1 record to confirm or dismiss"
 
 
 def test_the_case_page_counts_an_exhibit_as_exhibits_does(conn):
@@ -223,6 +252,19 @@ def test_the_case_page_counts_an_exhibit_as_exhibits_does(conn):
     app = _screen(conn)
     assert f"{shown.found} of 2 messages found in the phones." in _words(app, "/")
     assert f"{shown.found} of 2 messages found." in _words(app, "/exhibits")
+
+
+def test_a_file_that_states_no_tool_or_version_says_so(conn):
+    """A UFDR package gives no version of its tool: the file list printed "None" after it."""
+    conn.execute("UPDATE sources SET tool_version = NULL WHERE id = 'item1'")
+    conn.execute("UPDATE sources SET tool_name = NULL, tool_version = NULL WHERE id = 'item2'")
+    conn.commit()
+    tool = conn.execute("SELECT tool_name FROM sources WHERE id = 'item1'").fetchone()[0]
+    app = _screen(conn)
+    files = _words(app, "/").split("Files and their SHA-256 hashes", 1)[1]
+    assert re.findall(r"Made by (.*?) Imported ", files)[:2] == [tool, "Not stated"]
+    setup = _words(app, "/setup", open="files")
+    assert f"Made by {tool} Format" in setup and "Made by Not stated Format" in setup
 
 
 def test_while_an_audit_runs_it_is_the_step(conn):

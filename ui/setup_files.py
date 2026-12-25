@@ -272,7 +272,7 @@ def _report(page: Page, conn: sqlite3.Connection, s: Setup, source: tuple) -> st
     )
     what = e(f"{SOURCE_KIND.get(kind, kind)}{how}")
     body = f"<p>{', '.join(phones)}&nbsp;\u00b7 {what}</p>" if phones else f"<p>{what}</p>"
-    facts = [("Made by", q(f"{tool} {version or ''}".strip()))]
+    facts = [("Made by", k.made_by(tool, version))]
     form = tested.for_source(conn, sid)
     if form is not None and form.tested:
         body += format_notice(form)

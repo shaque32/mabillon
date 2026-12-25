@@ -40,6 +40,7 @@ from core.contracts import (
     Verdict,
     display_tier,
 )
+from core.db import together
 from core.enrich.local_time import epoch_note, parse_utc
 from core.enrich.records import KIND_BY_PREFIX, get_record
 from core.ingest import forwarded, tested
@@ -2228,23 +2229,6 @@ def _checked(
 # ---------------------------------------------------------------- recording
 
 
-class _Together:
-    """The case, for decisions recorded together. Each one's own `with conn` joins the
-    transaction its caller holds, which alone commits all of them or none."""
-
-    def __init__(self, conn: sqlite3.Connection) -> None:
-        self._conn = conn
-
-    def __enter__(self) -> _Together:
-        return self
-
-    def __exit__(self, *_error: object) -> None:
-        return None
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._conn, name)
-
-
 @dataclass(frozen=True)
 class Recorded:
     """What a form of the page recorded, and where the examiner goes next."""
@@ -2270,8 +2254,7 @@ def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Rec
     recorded on a record, a label or an audit the examiner did not see."""
     asked, asks = _asked(form), form.get("asks", "")
     reason = " ".join(form.get("reason", "").split())
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")  # nothing changes between the look and the record
+    with together(conn) as one:
         now = datetime.now(UTC)  # one form is one moment, whatever number of parts it decides
         on = _judged(conn, form.get("id", ""))
         if on is None:
@@ -2290,7 +2273,7 @@ def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Rec
             raise ReviewError("say why, in one sentence")
         for p, answer in zip(parts, answers, strict=True):
             actions.decide_evidence(
-                _Together(conn),  # type: ignore[arg-type]
+                one,
                 p.item.id,
                 EvidenceStatus(answer),
                 actor,
@@ -2322,11 +2305,10 @@ def flag(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> str:
     if not form.get("should_be"):
         raise ReviewError("choose what the label should be")
     asked = _asked(form)
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
+    with together(conn) as one:
         for eid, _, _ in asked:
             F.add_flag(
-                _Together(conn),  # type: ignore[arg-type]
+                one,
                 form.get("claim", ""),
                 F.WRONG_LABEL,
                 actor,

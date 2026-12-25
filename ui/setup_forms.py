@@ -1,7 +1,8 @@
 """What the forms of Set up and run (ui/setup_page.py) record, and what they answer: a paragraph's
 claims accepted in one press, who used each phone, what the document calls the phones, where the AI
 runs, and a file that was added or refused. ui/app.py hands each form here with the open case and
-the examiner.
+the examiner; a form that records more than one thing comes inside one transaction (core/db.py
+together), so all of it is recorded, or nothing.
 
 A refused form comes back once, filled in, with what is wrong said again at its field (`kept`,
 `Refused`): never with the AI key or a passphrase in it."""
@@ -213,8 +214,8 @@ def check_zone(phone: str, zone: str) -> None:
 
 def say_of_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> str:
     """Record who used each phone the form names a person for, and the time zone it gives a phone
-    whose report records none: all of it, or nothing. A field left empty records nothing. Says how
-    the claims write each name; "" when the form gave nothing."""
+    whose report records none. A field left empty records nothing. Says how the claims write each
+    name; "" when the form gave nothing."""
     own = "device" in form  # one phone's own form ("Name someone else") has to give a name
     given = {id: " ".join(name.split()) for id, name in _by_phone(conn, form, _PERSON).items()}
     if not given:
@@ -284,8 +285,8 @@ def name_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -
             out += actions.name_device(conn, id, given[id], actor)
         except ReviewError as err:
             why = re.sub(r" \(dev:[^()]*\)$", "", str(err))  # the phone's name says which it is
-            if out:
-                why += f". Saved before that: {k.listed(out)}"
+            if len(changed) > 1:
+                why += ". Nothing was saved"
             raise FieldError(f"{_NAMES}{id}", why) from err
     return out
 

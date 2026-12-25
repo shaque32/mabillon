@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 
 from core.enrich.local_time import parse_utc
-from core.report.fmt import e
+from core.report.fmt import e, q
 from ui.icons import icon
 from ui.records import MONTHS, UNREAD, here
 
@@ -145,6 +145,12 @@ def facts(pairs: Iterable[tuple[str, str]], cls: str = "") -> str:
     """Names of things at the left, the things at the right."""
     rows = "".join(f"<dt>{name}</dt><dd>{what}</dd>" for name, what in pairs)
     return f"<dl class='k-facts{f' {cls}' if cls else ''}'>{rows}</dl>"
+
+
+def made_by(tool: str | None, version: str | None) -> str:
+    """The tool that wrote an imported file, and its version, each as the file states it. Many
+    files state only the tool, and some state neither."""
+    return " ".join(q(x) for x in (tool, version) if x) or "Not stated"
 
 
 def limit(words: str, mark: str = "info") -> str:

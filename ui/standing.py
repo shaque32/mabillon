@@ -108,7 +108,8 @@ def ask(st: ClaimState) -> str:
     items = open_items(st)
     records = {x.record_id for x in items}  # one can stand behind several parts of the claim
     if st.contradiction_found and st.open_contradicts:
-        return f"{count(len(records), 'record')} to confirm or dismiss"
+        against = {x.record_id for x in items if st.to_confirm(x)}
+        return f"{count(len(against), 'record')} to confirm or dismiss"
     if st.contradiction_found:
         return f"{count(len(st.agent_fails), 'failed check')} to confirm"
     if st.agent_waiting:

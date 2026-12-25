@@ -1157,6 +1157,17 @@ def _not_started(v: View, job: jobs.Job) -> tuple[str, str]:
 
 
 def _finished(v: View, audit: Audit) -> tuple[str, str]:
+    if v.st.empty:
+        return "Audit finished", (
+            _head("")
+            + k.empty(
+                "This case has no claims left",
+                "Every claim this audit read was removed after it. Put one back, or add one "
+                "yourself, then run the audit again.",
+                k.button(S.HREF[S.CLAIMS], "Go to Claims in Set up", True),
+            )
+            + _folds(v)
+        )
     n = len(v.st.states)
     title = "Where the claim stands" if n == 1 else f"Where the {n} claims stand"
     words, action = _what_now(v)
@@ -1204,14 +1215,8 @@ def _what_now(v: View) -> tuple[str, str]:
             f"{done} and every verdict is confirmed.",
             k.button(S.HREF[S.SAVE], "Go to the report", True) + see,
         )
-    new = len(st.states) - len(st.judged)
-    since = (
-        f"{k.count(new, 'claim')} {'was' if new == 1 else 'were'} added"
-        if new
-        else "a claim, a name, an account or a phone's settings changed"
-    )
     return (
-        f"{done}, but {since} after it. Run it again.",
+        f"{done}. {e(st.why_again)} Run it again.",
         k.button(S.HREF[S.AUDIT], "Go to Run the audit", True) + see,
     )
 

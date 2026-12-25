@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from core import encryption, paths
-from core.db import OperationalError, apply_schema, connect
+from core.db import OperationalError, apply_schema, connect, together
 from core.ingest.pick import REPORT_SUFFIXES
 from core.ingest.source_file import InputChanged, require_sha256, sha256_input
 from core.review import audit_log
@@ -194,13 +194,8 @@ def _logged(conn: sqlite3.Connection, at: datetime, actor: str, action: str, pay
     entry, so a concurrent writer cannot take the same seq)."""
     if conn.in_transaction:
         conn.commit()
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        audit_log.append(conn, at, actor, action, payload)
-    except BaseException:
-        conn.rollback()
-        raise
-    conn.commit()
+    with together(conn) as one:
+        audit_log.append(one, at, actor, action, payload)
 
 
 # ---------------------------------------------------------------- claim order

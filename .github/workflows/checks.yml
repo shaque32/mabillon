@@ -42,10 +42,10 @@ jobs:
           - { os: windows-latest, part: 5, of: 5 }
     runs-on: ${{ matrix.os }}
     # The whole suite in one Windows job took 29 to 42 minutes by 2026-12-15 (limit 75, #313). A
-    # part took 7 to 15 minutes on this split's first runs; 30 leaves room for a slow runner and
-    # still stops a hung test early. By 2026-12-25 one of four Windows parts ran past it, so there
-    # are five.
-    timeout-minutes: 30
+    # part took 7 to 15 minutes on this split's first runs. By 2026-12-25 one of four Windows
+    # parts ran past a limit of 30, so there are five, of 15 to 22 minutes; a slow runner still
+    # took one of those past 30. 45 leaves room for that and stops a hung test early.
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash

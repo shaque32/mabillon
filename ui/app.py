@@ -466,6 +466,12 @@ class App:
         self.last_check = None
         if protect.state(case) != "plain":
             protect.lock(case)
+            self._forget_typed()
+
+    def _forget_typed(self) -> None:
+        """Nothing typed into a case stays in memory once it is locked."""
+        self._claim_draft = self._exhibit_draft = self._correction = self._people_draft = None
+        self._setup_draft = self._record_form = self._gap_draft = self._not_added = None
 
     def _close_missing(self) -> bool:
         """Close the open case if its database is no longer where it was: the folder was moved, or
@@ -1532,7 +1538,8 @@ class App:
         return f"Claim {_named(conn, f.get('claim', ''))} is {status.value}."
 
     def _accept_paragraph(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        done, self.flash_link = setup_forms.accept_claims(conn, f, self.actor)
+        with db.together(conn) as one:
+            done, self.flash_link = setup_forms.accept_claims(one, f, self.actor)
         return done
 
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
@@ -1653,7 +1660,8 @@ class App:
         return f"Added {_named(conn, cid)} from {x.where}."
 
     def _name_device(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        kept = setup_forms.name_phones(conn, f, self.actor)
+        with db.together(conn) as one:
+            kept = setup_forms.name_phones(one, f, self.actor)
         if kept is None:
             return "No name was changed."
         if not kept:
@@ -1673,8 +1681,9 @@ class App:
         )
 
     def _stipulate(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        said = setup_forms.say_of_phones(conn, f, self.actor)
-        propose_links(conn)  # a renamed owner may carry other names now
+        with db.together(conn) as one:
+            said = setup_forms.say_of_phones(one, f, self.actor)
+            propose_links(one)  # a renamed owner may carry other names now
         return said
 
     # -- people and accounts
@@ -1694,8 +1703,9 @@ class App:
             return f"{set_aside.take_back(conn, name, self.actor)} is a name to place again."
         if who != "new":
             raise ReviewError("choose an answer")
-        pid = actions.add_person(conn, name, self.actor)
-        n = sum(lid.endswith(f"|{pid}") for lid in propose_links(conn).added)
+        with db.together(conn) as one:
+            pid = actions.add_person(one, name, self.actor)
+            n = sum(lid.endswith(f"|{pid}") for lid in propose_links(one).added)
         carry = f"{n:,} accounts carry" if n > 1 else f"{'1' if n else 'No'} account carries"
         return f"Added {name}. {carry} a part of the name."
 
@@ -2027,6 +2037,7 @@ class App:
                 'it down" first. Locking now would lose the only copy of it'
             )
         protect.lock(case)
+        self._forget_typed()
         self.case = None
         self.recovery = None
         self.last_check = None
@@ -2208,10 +2219,9 @@ class App:
         sent with another key is made anew, because it speaks of the key."""
         _ = self._open()
         cloud = setup_forms.check_place(f)
-        key, said = f.get("api_key", "").strip(), ""
-        if cloud and key:
-            scope = "case" if f.get("scope") == "case" else "computer"
-            said = self._cloud_key({"api_key": setup_forms.check_key(key), "scope": scope})
+        key, said = f.get("api_key", "").strip() if cloud else "", ""
+        if key:
+            key = setup_forms.check_key(key)
         elif cloud and "api_key" in f and self._cloud_key_source() is None:
             raise setup_forms.FieldError(
                 "api_key",
@@ -2221,10 +2231,14 @@ class App:
         minor, had = f.get("csam") == "1", cloud_policy.case_cloud(conn)
         same = (had.get("chosen"), had.get("allowed"), had.get("csam")) == (True, cloud, minor)
         same = same and (not cloud or had.get("attested_by") == self.actor)
-        if same and not said:
+        if same and not key:
             place = "Claude, in the cloud" if cloud else "the AI on this computer"
             return f"No change: this case uses {place}."
-        cloud_policy.set_cloud(conn, self.actor, allowed=cloud, csam=minor)
+        with db.together(conn) as one:
+            cloud_policy.set_cloud(one, self.actor, allowed=cloud, csam=minor)
+            if key:  # last, so a case that cannot take the choice leaves no key behind
+                scope = "case" if f.get("scope") == "case" else "computer"
+                said = self._cloud_key({"api_key": key, "scope": scope})
         if same:
             return said
         if minor:
@@ -2615,8 +2629,9 @@ class App:
         text = f.get("text", "").replace("\r\n", "\n")
         if (label, text.strip()) == (old.label, old.text.strip()):
             raise ExhibitError("nothing was changed")
-        new = add_exhibit(conn, label, text, old.split, self.actor, old.paragraph_id)
-        remove_exhibit(conn, old.id, self.actor)
+        with db.together(conn) as one:
+            new = add_exhibit(one, label, text, old.split, self.actor, old.paragraph_id)
+            remove_exhibit(one, old.id, self.actor)
         self._correction, self._added = None, new.id
         return "Corrected, and searched again."
 

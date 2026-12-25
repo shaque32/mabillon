@@ -34,11 +34,16 @@
   flags summary that was on the Audit log page.
   (10) A page that cannot be shown says what happened, what is kept and the way on, and shows what
   was typed in a form that was not saved, never a passphrase or a key.
+  (11) A form that records several things (one record's parts, a paragraph's claims, the phones'
+  settings, a new person and the links proposed for them, a corrected exhibit, where the AI runs
+  and its key) stores all of them with their log entries, or none (`core/db.py`, `together`).
+  Locking an encrypted case also drops from memory what was typed into a form that was refused
+  and the counts a page had worked out.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
-  verdict rests on it; while Claude read the claims, the time left was worked out at this
-  computer's speed; a claim number holding a word Mabillon never prints was taken, and Claims and
-  the report were then withheld; a name whose change the audit log could not take was used all the
-  same.
+  verdict rests on it; a report that does not name its tool was listed as made by "None"; while
+  Claude read the claims, the time left was worked out at this computer's speed; a claim number
+  holding a word Mabillon never prints was taken, and Claims and the report were then withheld; a
+  name whose change the audit log could not take was used all the same.
 - Where: PR #397
 - Verified: the 20 pages drawn in Chromium at 1440 and 390 px on synthetic case01 and compared with
   the accepted drawings, state by state. Claims, 400 claim pages and Timeline give the same HTML
@@ -58,8 +63,13 @@
   records for and against: 6,534 on the four practice phones (their own people and 760 more names
   taken from the phones) and 707 on the five open synthetic cases. Setting a name aside leaves
   every stored row, verdict and check as it was, also in an audit made meanwhile (test).
-  The whole suite, lint and eval: CI on the PR, which now runs the Windows tests in five parts:
-  one of four had run past its 30 minutes.
+  Audited again with no model, against the same code without this change (at 8c017632,
+  2026-12-25, the same container): 663 stored claims on the practice phones and synthetic cases,
+  with the same assumptions, checks and verdicts; 181 claims of the open synthetic cases with the
+  simulated examiner, with the same verdicts and the same exported report but for its times, run
+  ids and hashes.
+  The whole suite, lint and eval: CI on the PR, which now runs the Windows tests in five parts of
+  at most 45 minutes: one of four had run past its 30 minutes, and one of five on a slow machine.
 - Open: looked at in Chromium only; Safari, the Mac and Windows windows and a printed page
   are unverified until the CI jobs and a person have looked. No examiner has used the new pages.
   The citation tracer (`eval/fidelity/`) reads the old pages and has to learn the new ones. The
