@@ -225,6 +225,9 @@ def app_name(text: str, rng: random.Random) -> tuple[str, str] | None:
     return text[: m.start(2)] + new + text[m.end(2) :], f"app {m.group(2)} -> {new}"
 
 
+_UTC_BESIDE = re.compile(r"\((\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\)")
+
+
 def tool_minute(text: str, rng: random.Random) -> tuple[str, str] | None:
     """A time the tool stored (a run's start, a decision) moved by one minute, its words and its
     title together, so it still reads as itself."""
@@ -234,8 +237,13 @@ def tool_minute(text: str, rng: random.Random) -> tuple[str, str] | None:
         if not tc._LOCAL_RE.search(html.unescape(m.group(1)))
         and tc._ISO_STAMP.fullmatch(m.group(1))
     ]
-    if not found:
-        return None
+    if not found:  # since #397 a screen says it on this computer's clock, with UTC beside it
+        beside = list(_UTC_BESIDE.finditer(text))
+        if not beside:
+            return None
+        m = rng.choice(beside)
+        moved = f"{datetime.fromisoformat(m[1]) + timedelta(minutes=1)}"
+        return text[: m.start(1)] + moved + text[m.end(1) :], f"tool time {m[1]} -> {moved}"
     m = rng.choice(found)
     t = datetime.fromisoformat(m.group(1).replace("Z", "+00:00")) + timedelta(minutes=1)
     title = t.astimezone(UTC).isoformat().replace("+00:00", "Z")

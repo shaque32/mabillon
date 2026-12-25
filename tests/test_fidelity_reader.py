@@ -226,6 +226,13 @@ def test_a_page_no_pattern_check_reads_has_each_of_its_numbers_read(case, reader
     assert tried
 
 
+def test_a_time_the_tool_stored_is_planted_beside_the_computers_clock(case, reader):
+    page, rng = case[1]["home.html"], random.Random(1)  # noqa: S311 - a seeded sample
+    new, what = plant_faults.tool_minute(page, rng) or ("", "")
+    assert what.startswith("tool time ") and len(new) == len(page)
+    assert _faults(reader, "home.html", new) != _faults(reader, "home.html", page)
+
+
 @pytest.mark.parametrize("kind", sorted(tc.WHOLE))
 def test_an_element_added_anywhere_is_read(case, reader, kind):
     """One more element in a box whose parts are read one by one is no part anybody read."""
