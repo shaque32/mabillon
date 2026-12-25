@@ -319,3 +319,14 @@ def test_a_text_message_never_differs_for_a_message(app: str, why: str):
         _part(p, rest, "shown", m),
     )
     assert why in got
+
+
+def test_a_gap_between_a_message_and_a_call_does_not_differ():
+    p = _phone()
+    m, c = p.message("03-14 10:00", "is the lamp ready"), p.call("03-14 10:31", way="incoming")
+    first, then = (
+        "ADEYEMI texted QUILL on March 14, 2026.",
+        "Half an hour later ADEYEMI called QUILL.",
+    )
+    got = p.refused(f"{first} {then}", _part(p, first, "shown", m), _part(p, then, "differs", m, c))
+    assert "does not differ" in got

@@ -998,22 +998,23 @@ class AnswerCheck:
         a detail of its own (a time, a length, a gap, how a call went, who called whom), and the
         records it cites pass every check that the same part would have to pass as shown."""
         rows = [self.search.row(c.id) for c in p.records]
-        if not rows or not all(rows) or len({bool(r.group) for r in rows}) > 1:
+        if not rows or not all(rows):
             return []
+        texts = any(r.group for r in rows)
         said = _flat(p.words)
-        text = bool(rows[0].group and _BY_TEXT.search(said))
+        text = bool(texts and _BY_TEXT.search(said))
         long = [x for x in claim_times.amounts(said) if x.use]
         apart = any(x.use == "gap" for x in long)
         timed = long or _CLOCK.search(_blank(p.words)) or re.search(r"\b(?:noon|midnight)\b", said)
         if not (
             text
             or timed
-            or not rows[0].group
+            or not texts
             and self.calls.tells(said)
             or self.counter.went_so(claim, self._span(claim, p), rows)
         ) or (_IN_ORDER.search(said) and not apart):
             return []
-        read = self.calls.unread if rows[0].group else self.calls.not_held
+        read = self.calls.unread if texts else self.calls.not_held
         if read(_LENGTH.sub(" ", said), rows):
             return []
         each = (
