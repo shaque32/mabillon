@@ -58,9 +58,10 @@
   answerable ones. A second agent confirmed the second set's keys; no person did.
   Blind run 1, 2026-12-25 (400 synthetic claims on public test phones and made-up cases, written and
   keyed by agents apart from the builders, Opus 5.5 in Claude Code sessions, checker 0.6.1): MISSED
-  its bar of no wrong answer. 2 of 237 answers called all shown were wrong, 0 of 247 parts or claims
-  called differs; 268 of 316 answerable claims right. That set is development data now. The new
-  checks refuse both wrong answers, and 13 more of 1,080 stored right answers than before.
+  its bar of no wrong answer. 2 of 237 answers called all shown were wrong, 0 of 247 answers
+  with a part called differs; 268 of 316 answerable claims right. That set is development data now. The new
+  checks refuse both wrong answers, and 45 of 1,080 stored right answers (the model
+  has one more try at each).
 - Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and a second
   blind run on 400 unseen claims comes first. No real model has run the step in the app, so its quality
   there is unverified. A cloud request would carry search results: names, numbers, record ids (which
