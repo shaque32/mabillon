@@ -12,7 +12,7 @@
   still working. (4) `python -m eval.large_phone` builds a synthetic phone of 200,000 messages,
   20,000 calls and 3,000 people in a temporary folder and prints how long the pages, the report and
   the audit take, plain and encrypted. No model, key or network; not part of `make check`.
-- Where: PR #381
+- Where: main (#381, merged 2026-12-25)
 - Verified: on that phone, one step at a time in a fresh process, 2026-12-24, 4-core cloud Linux
   container, first / second opening in seconds. Plain: untested claim
   41.0 / 1.0 to 3.6 / 0.5; tested claim 40.4 / 2.7 to 3.3 / 0.9; Selection 38.7 / 4.6 to 8.8 / 5.9;

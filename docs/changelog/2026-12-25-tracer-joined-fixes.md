@@ -11,7 +11,7 @@
   changed zone. #369 writes "(UTC epoch seconds)" beside a printed time that is a bare count of
   seconds; the tracer expects it beside such a count that gives the record's own time, and
   nowhere else.
-- Where: PR #388
+- Where: main (#388, merged 2026-12-25)
 - Verified: free replays of the three public development cases, imported again on #388's 9e587309
   with this change, $0, cloud container, 2026-12-25: 0 mismatches on their 1,408 pages (v5 448,
   Android 13 416, iOS 15 544), and 0 on 769 pages of the same Android 13 and iOS 15 phones with
@@ -25,5 +25,4 @@
   place of an AI reviewer's reason, a claim named as not shown, and a list with a name of a record
   that a bundle leaves out.
 - Affects: none (evaluation only)
-- Status doc: pending: in the header's "Verified on" list and in the version list, "citation tracer
-  0.5.0" becomes "citation tracer 0.5.1", with #388 added after #376.
+- Status doc: applied 2026-12-25
