@@ -22,6 +22,8 @@
   share a part. A right page could fail on a file name with a space, a quote with words left out,
   a changed quiet-stretch setting, a phone with no zone, or a report with two lists of the names
   that hold a word Mabillon never prints.
+  A time said in words ("half past nine", "ten minutes before noon") is read as a time, which the
+  first list must hold, as are a date in figures, "2130 hrs", midnight and noon (Grok review).
 - Where: PR #392
 - Verified: free replays and drawings of the public development cases, $0, cloud container.
   2026-12-24, #377 at 1da60810: 0 mismatches on 1,463 pages, 188 of them with the fold; 7,357 of

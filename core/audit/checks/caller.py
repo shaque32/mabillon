@@ -76,6 +76,8 @@ class CallerCheck(TemplateCheck):
     # 1.1.1: wording only: the line on another spelling of a number names the spellings on
     # its calls, those of a call that may name one line twice too
     # (fidelity check, 2026-12-22).
+    # 1.1.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed
+    # 1706799845 (UTC epoch seconds))" (`local_str`, #392).
     # 1.2.0: a claim that states its minute passes on the call that began in it, when that call
     # was placed as claimed; placed the other way, it is named and the check stays open (Arsh,
     # 2026-12-24). Calls held since 1.1.0 (another spelling, one line named twice) count among

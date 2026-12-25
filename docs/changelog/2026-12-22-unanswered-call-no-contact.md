@@ -1,5 +1,5 @@
 ## 2026-12-22: A missed call alone does not contradict "no contact"
-- Changed: absence check 1.3.3 to 1.4.0 (`_unanswered` in `core/audit/checks/absence.py`). For a claim of
+- Changed: absence check 1.3.4 to 1.4.0 (`_unanswered` in `core/audit/checks/absence.py`). For a claim of
   no contact or no communication, a call logged missed or as voicemail, or stored with no length or a
   length of 0, no longer contradicts the claim by itself. The check stays open and names the calls for
   the examiner. Before, one such call turned the claim Contradicted with no one asked, although a

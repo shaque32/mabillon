@@ -52,10 +52,12 @@ class WeekdayCheck(TemplateCheck):
     # 1.2.1: wording only: held messages are named each with its own reason, and the weekday
     # is quoted as the words write it
     # (fidelity check, 2026-12-22).
-    # 1.2.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # 1.2.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed
+    # 1706799845 (UTC epoch seconds))" (`local_str`, #392).
+    # 1.2.3: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
     # services apart (`_common.py`).
-    # 1.2.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
-    version = "1.2.3"
+    # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    version = "1.2.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:

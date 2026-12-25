@@ -8,7 +8,7 @@
     time range on that date. So every wording read with "on" is read with "on or about".
   - A record on the day, or in the range as written, passes, as with a plain date.
   - A check that fails or finds nothing there stays open. Its line says the date is approximate and
-    names the nearest record that passes, its day and how many days off it is (time 1.6.4,
+    names the nearest record that passes, its day and how many days off it is (time 1.6.5,
     caller 1.2.3, count 1.6.5, absence 1.4.2). "At most N" never passes, since a day near it may hold
     more.
   - The records an examiner is shown reach 3 days each side, the claimed day first (retriever 0.4.0).

@@ -1,6 +1,6 @@
 ## 2026-12-22: Calls counted by who placed them and by kind
 - Changed: filler 28 to 29 (`core/audit/call_tally.py`, new, and `_call_tally` in
-  `core/audit/assumption_filler.py`), absence 1.3.2 to 1.3.3, count 1.6.2 to 1.6.3.
+  `core/audit/assumption_filler.py`), absence 1.3.3 to 1.3.4, count 1.6.2 to 1.6.3.
   - The filler reads a claim that counts calls by side or kind ("three calls with X: two outgoing
     and one incoming", "two FaceTime video calls with X"), or says one side placed none ("logged no
     calls from X"). It sets `called_by` and `call_kinds` of contracts 0.10.0, which nothing filled
@@ -27,5 +27,5 @@
 - Affects: capabilities (call counts and absences by side and kind are tested); no privacy or
   performance change; no customer-facing claim change.
 - Status doc: pending: section 2 and 4, filler 29 "a count of calls by who placed them or by kind,
-  and an absence of calls one side placed, read from a closed list of sentences"; absence 1.3.3 and
+  and an absence of calls one side placed, read from a closed list of sentences"; absence 1.3.4 and
   count 1.6.3 "a call whose direction does not bear out its sides does not say who placed it".

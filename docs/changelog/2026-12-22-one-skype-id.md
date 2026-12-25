@@ -1,7 +1,7 @@
 ## 2026-12-22: A Skype id written with and without "8:" is one id
 - Changed: `norm_identifier` in `core/audit/checks/_common.py` reads "8:live:.cid.1a2b" and
   "live:.cid.1a2b" on Skype as one id. Versions: absence 1.4.1, caller 1.2.2, count 1.6.4,
-  same_account 1.0.3, sender 1.4.3, time 1.6.3, weekday 1.2.3, alternatives 1.2.3, filler 34,
+  same_account 1.0.3, sender 1.4.3, time 1.6.4, weekday 1.2.4, alternatives 1.2.4, filler 34,
   retriever 0.4.1.
   - One store of a phone writes the id with Skype's own "8:" (a user) before it and another without. A
     display name on both was then two accounts, so its party was never resolved and the claim stayed

@@ -10,8 +10,8 @@
     stored service is that one, or none is stored. An AXIOM export files iMessages and MMS under
     "SMS" too: such a row holds a claim of an SMS open and never proves or fails it.
 
-  Versions: absence 1.3.1 to 1.3.2, count 1.6.1 to 1.6.2, sender 1.4.1 to 1.4.2, time 1.6.1 to
-  1.6.2, weekday 1.2.1 to 1.2.2, alternatives 1.2.1 to 1.2.2. It is in #364 because #364 starts
+  Versions: absence 1.3.2 to 1.3.3, count 1.6.1 to 1.6.2, sender 1.4.1 to 1.4.2, time 1.6.2 to
+  1.6.3, weekday 1.2.2 to 1.2.3, alternatives 1.2.2 to 1.2.3. It is in #364 because #364 starts
   storing services from other formats.
 - Where: PR #364
 - Verified: tests/checks/test_services_and_call_kinds.py and the version pins. Free replay of stored
@@ -22,6 +22,6 @@
   called "SMS" with an iMessage on it, so both holds are tested on invented rows.
 - Affects: capabilities (a service claim stays open on more sources); no privacy, performance or
   customer-facing claim change.
-- Status doc: pending: section 2 and 4, versions absence 1.3.2, count 1.6.2, sender 1.4.2, time 1.6.2,
-  weekday 1.2.2, alternatives 1.2.2, each "a source's 'Mms' may be RCS, and only LEAPP output tells
+- Status doc: pending: section 2 and 4, versions absence 1.3.3, count 1.6.2, sender 1.4.2, time 1.6.3,
+  weekday 1.2.3, alternatives 1.2.3, each "a source's 'Mms' may be RCS, and only LEAPP output tells
   the phone's services apart".

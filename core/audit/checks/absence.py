@@ -69,9 +69,11 @@ class AbsenceCheck(TemplateCheck):
     # 1.3.1: wording only: the lines about held rows name only numbers on those rows, and a
     # row between the two that may be on another service, or does not say its kind, is never
     # said to lack a party or a time (fidelity check, 2026-12-22).
-    # 1.3.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # 1.3.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed
+    # 1706799845 (UTC epoch seconds))" (`local_str`, #392).
+    # 1.3.3: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
     # services apart (`_common.py`).
-    # 1.3.3: a call whose stored direction does not bear out its stored sides does not say who
+    # 1.3.4: a call whose stored direction does not bear out its stored sides does not say who
     # placed it (`_side_borne_out`).
     # 1.4.0: a call not shown answered leaves "no contact" open; it still ends "no calls"
     # (`_unanswered`; overseer, 2026-12-22).

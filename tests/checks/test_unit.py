@@ -581,7 +581,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # keeps them from passing or failing as if it were not there (#264).
     # weekday 1.1.0: a message that may be on the service named holds it open; 1.1.1: never
     # passes on such messages alone (#289).
-    assert CHECKS["weekday"].version == "1.2.3"
+    assert CHECKS["weekday"].version == "1.2.4"
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
@@ -590,7 +590,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # case; 1.4.0: a received message is to the phone's owner (#307); 1.5.0: a stated call
     # length no call in the window has fails (policy P1); 1.6.0: a copy or call on another
     # spelling of a party's number keeps it from failing (#323).
-    assert CHECKS["time"].version == "1.6.4"
+    assert CHECKS["time"].version == "1.6.5"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
     # a call naming only the other side through the phone's owner (1.4.0), holds rows with no
