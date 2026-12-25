@@ -265,7 +265,7 @@ def _v(n: int, one: str, many: str) -> str:
 
 
 def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
-    compared = [r for r in rows if r.status not in ("not_compared", "absent", "denial")]
+    compared = [r for r in rows if r.status not in ("not_compared", "absent", "denial", "times")]
     n = {k: sum(1 for r in rows if r.status == k) for k in STATUS_TEXT}
     parts = [
         f"The document states {len(rows)} date{'s' if len(rows) != 1 else ''} or time"
@@ -301,6 +301,12 @@ def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
         parts.append(
             f"{n['denial']} {_v(n['denial'], 'names', 'name')} a record beside a negation Mabillon"
             " does not read; it says how far the record is from the stated time, and no more."
+        )
+    if n["times"]:
+        parts.append(
+            f"{n['times']} {_v(n['times'], 'names', 'name')} a record beside other words about time"
+            " Mabillon does not read; it says how far the record is from the stated time, and no"
+            " more."
         )
     if n["weekday"]:
         parts.append(

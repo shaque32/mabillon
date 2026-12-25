@@ -30,10 +30,17 @@
   message ... was sent", "did not send ...", "is missing a message ..."), gets the chip
   "Absence not checked": the records it names stay listed, and none matches or contradicts it.
   Any other sentence with a negation word before the record ("did not say who the money was for
-  when he texted REYES ...", "no one told ...", "denied that ...", "failed to tell ..."), or a verb
-  that denies it just after ("... was never sent"), gets the chip "Negation not read": the row
+  when he texted REYES ...", "no one told ...", "denied that ...", "failed to tell ..."), or after it up
+  to an "and" ("... was never sent", "..., but the phone does not hold it"), gets the chip "Negation not read": the row
   says how far the record is from the stated time and never "Matches" or "Differs" (Claude review
-  and overseer on #394; word lists read 13 of the overseer's 18 denials as "Matches"). A "no" after the record in another clause changes nothing; the "and" of "between A and B"
+  and overseer on #394; word lists read 13 of the overseer's 18 denials as "Matches"). So does a denial that is turned round ("no messages except ...", "did not only tell ...").
+  Any words about time beside the record that Mabillon does not read ("later the next day", "17
+  nights later", "two hours after his arrest at 5:40 p.m.", "... two days later") get the chip
+  "Time words not read", with the words and how far the record is, and never "Matches" or
+  "Differs"; "that evening", "in the evening hours of" and a call's length are not such words
+  (second review of #394: a right date read "Differs", and a wrong one "Matches"). "After" with an
+  event at a clock time reads no order, as beside a date. When two records differ, the nearest is
+  named. A "no" after the record in another part of the sentence changes nothing; the "and" of "between A and B"
   and a comma just before the record end no clause. A row whose sentence names two records,
   one at the stated time, now names the one that is off ("Of the records the sentence names,
   the call with ... is not within 5 min of the stated time") where it said no record was. A wrong weekday stays flagged beside it. A relative

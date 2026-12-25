@@ -47,7 +47,8 @@ MAX_NEARBY = 6
 Relation = Literal["at", "after", "before", "sequence", "unclear"]
 Status = Literal["inside", "within", "differs", "no_time", "no_zone"]
 RowStatus = Literal[
-    "differs", "order", "weekday", "apart", "unread", "absent", "denial", "matches", "not_tied",
+    "differs", "order", "weekday", "apart", "unread", "absent", "denial", "times",
+    "matches", "not_tied",
     "not_compared",
 ]  # fmt: skip
 
@@ -100,24 +101,31 @@ _LOOSE = re.compile(
     r"|^(?!.*\bthat\b).*\b(?<!was )(?<!were )(?<!been )(?<!be )"
     r"(?:told|sent|called|texted|messaged|wrote|said)\b", re.I
 )  # fmt: skip
-# Any other negation word before the record in its sentence, or a verb that denies it just after
-# ("'x' was never sent"): the row says it holds one that is not read, and neither matches nor
-# differs (overseer, 2026-12-25: word lists read 13 of 18 denials as "Matches").
+# Words that turn a denial round or leave it open ("no messages except 'x'", "did not only tell",
+# "no doubt the message 'x'", "did not send a photo with the message 'x'").
+_TURNED = re.compile(
+    r"\b(?:except|excepting|other\s+than|besides|apart\s+from|aside\s+from|but|only|just|merely|"
+    r"simply|doubt|question|so|asked|replied|answered|wrote\s+back|"
+    r"with\s+(?:the|a|an|his|her|their|this|that)\s+(?:message|text|words?|caption|note))\b", re.I
+)  # fmt: skip
+# Any other negation word in the sentence up to the record, or after it in the same part ("'x'
+# was never sent", "'x', but the phone does not hold it"): the row says it holds one that is not
+# read, and neither matches nor differs (overseer, 2026-12-25: word lists read 13 of 18 denials as
+# "Matches").
 _NOT_READ = re.compile(
     r"\b(?:no(?!\.)|not|cannot|never|none|nobody|nothing|nowhere|neither|nor|without|unable|"
     r"fail(?:s|ed|ing|ure)?|den(?:y|ies|ied|ying|ial)|refus(?:e|es|ed|ing|al)|lack(?:s|ed|ing)?|"
     r"missing|absent|absence)\b|\b\w+n['’]t\b", re.I
 )  # fmt: skip
-_DENIED_AFTER = re.compile(
-    r"^[\s\"”'’)]*(?:to\s+[\w-]+\s+)?(?:(?:was|were|is|are|has|have|had|did|does|do|could|can)"
-    r"\s+(not|never)|((?:was|were|is|are|has|have|had|did|does|do|could|ca)n['’]t))\b", re.I
-)  # fmt: skip
+# where the part of the sentence that follows a record ends, for a denial and for a time word
+_ENGLISH = re.compile(r"\(in English\b[^)]*\)", re.I)  # a message's words again, translated
+_AFTER_IT = re.compile(r"[;]|[.](?=\s|$)|\band\b", re.I)
 
 
-def _negated(plain: str, s0: int, pos: int, end: int) -> tuple[bool, str]:
+def _negated(plain: str, s0: int, pos: int, end: int, stop: int) -> tuple[bool, str]:
     """Whether the sentence plainly says the record at `pos` to `end` is absent (a negation before
-    it, in its own clause, that governs it), and the negation word nearest before it, or just
-    after, whether read or not. The "and" of
+    it, in its own clause, that governs it), and the negation word nearest before it, or after
+    it, whether read or not. The "and" of
     "between A and B", and a comma just before the record ("SUBJECT-2's number, (919)
     888-7386", "no message from REYES, saying 'x'"), end no clause (fidelity thread, A13
     ¶15)."""
@@ -132,12 +140,23 @@ def _negated(plain: str, s0: int, pos: int, end: int) -> tuple[bool, str]:
     ends = [m.end() for m in _CLAUSE.finditer(seg)]
     clause = seg[ends[-1] if ends else 0 :]
     denials = list(_NEGATION.finditer(clause))
-    absent = bool(denials) and not _LOOSE.search(clause[denials[-1].end() :])
+    absent = (
+        bool(denials)
+        and not _LOOSE.search(clause[denials[-1].end() :])
+        and not _TURNED.search(clause[denials[-1].start() :])
+    )
     before = list(_NOT_READ.finditer(plain, s0, pos))
     if before:
         return absent, before[-1].group(0)
-    after = _DENIED_AFTER.match(plain[end:])
-    return absent, (after[1] or after[2]) if after else ""
+    after = _NOT_READ.search(_tail(plain, end, stop))
+    return absent, after.group(0) if after else ""
+
+
+def _tail(plain: str, end: int, stop: int) -> str:
+    """The rest of the sentence after a record, up to an "and" or a semicolon."""
+    rest = _ENGLISH.sub(" ", plain[end:stop])
+    cut = _AFTER_IT.search(rest)
+    return rest[: cut.start()] if cut else rest
 
 
 # The order word whose object is the date itself, where the date does not take it into an
@@ -166,6 +185,48 @@ _DISTANCE = re.compile(
     r"|\b(?:minutes|hours|days|weeks|months|years)\s+(?:that|which)\s+followed\b"
     r"|" + _SPAN + r"\s+on\b", re.I
 )  # fmt: skip
+# Any other words about time beside a record ("later the next day", "17 nights later", "two hours
+# after his arrest at 5:40 p.m.", "'x' two days later"): they may move the record off the stated
+# time, so the row says it does not read them and neither matches nor differs. A list of the
+# distances it does read cannot be whole (review of #394, 2026-12-25).
+_PART = r"(?:day|morning|afternoon|evening|night)"
+_WEEKDAY = r"(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)"
+_TIME_WORDS = re.compile(
+    r"\b(?i:(?:[\w-]+\s+)?(?:seconds|minutes?|mins?|hours?|hrs?|days|mornings|afternoons|evenings|"
+    r"nights|weeks?|wks?|weekends?|fortnights?|months?|years?|yrs?))\b"
+    r"|\b(?i:(?:next|following|previous|prior|preceding|other|another|an?|one|each|every|last|"
+    r"later)\s+" + _PART + r"|" + _PART + r"\s+(?:after|before|later|earlier|prior|following))\b"
+    r"|\b(?i:tomorrow|yesterday|ago|since|eventually|ultimately|finally|soon|sometime|recently|meanwhile|in\s+due\s+course|in\s+the\s+end|"
+    r"(?:later|earlier),?\s+(?:in|during|on|at)\s+\w+(?:\s+\w+)?)\b"
+    r"|\b" + _WEEKDAY + r"s?\b"
+    r"|\b(?:January|February|March|April|May|June|July|August|September|October|November|"
+    r"December)\b"
+)  # fmt: skip
+# Words about time that leave a record where the date puts it: that day, a part of it, a length.
+_SAME_TIME = re.compile(
+    r"\b(?:that|the\s+same|this)\s+(?:same\s+)?(?:day|date|morning|afternoon|evening|night|hour|"
+    r"minute|time)\b(?!\s+(?:after|before))"
+    r"|\b(?:in|during)\s+the\s+(?:[\w-]+\s+)?(?:morning|afternoon|evening|night(?:time)?)"
+    r"(?:\s+hours)?\s+(?:of|on)\b"
+    r"|\b(?:early|late|small)(?:\s+(?:morning|evening|night))?\s+hours\b"
+    r"|\b(?:last(?:ing|ed)|of|for)\s+(?:about\s+|approximately\s+|over\s+|"
+    r"under\s+|nearly\s+)?[\w.]+\s+(?:seconds?|minutes?|hours?)"
+    r"(?:(?:\s+and|,)?\s+[\w.]+\s+(?:seconds?|minutes?))?\b"
+    r"|\b[\w.]+-(?:second|minute|hour)\b(?:-long)?", re.I
+)  # fmt: skip
+
+
+def _time_words(flat: str, s0: int, pos: int, end: int, stop: int) -> str:
+    """The first words about time beside the record that are not read, or "". `flat` has the
+    quotes and the stated times blanked."""
+    # the stated time may stand after the record: every word up to the part's end is read
+    region = _SAME_TIME.sub(
+        lambda m: "," * len(m.group(0)), flat[s0:pos] + "\n" + _tail(flat, end, stop)
+    )
+    m = _TIME_WORDS.search(region)
+    return " ".join(m.group(0).split()) if m else ""
+
+
 # A distance just before a date that leaves one end open ("Two days after March 16, 2026"):
 # the open end is read, the distance is not.
 _SPAN_END = re.compile(_SPAN + r"\s+$", re.I)
@@ -205,6 +266,7 @@ class Link:
     # the sentence gives a distance from the stated time ("two weeks later") that is not read
     distance: bool = False
     word: str = ""  # with "unclear": the order word as the document wrote it (cited)
+    times: str = ""  # words about time beside it that are not read (cited)
     negated: bool = False  # the sentence says this record is absent ("no message saying 'x'")
     denial: str = ""  # a negation word by the record, as the document wrote it (cited)
 
@@ -427,7 +489,7 @@ def _order(
             lead
         ):  # "following March 1, 2026": after it, by how much?
             return "after", True, ""
-        prep = _PREPOSITION.search(lead) if quote_after and not moment else None
+        prep = _PREPOSITION.search(lead) if quote_after else None
         if prep:
             return "unclear", False, prep.group(0)
         return "at", False, ""
@@ -512,7 +574,8 @@ def tie_records(
                     len(found),
                     far,
                     said,
-                    *_negated(flat, s0, q.start, q.end),
+                    "" if far else _time_words(flat, s0, q.start, q.end, s1),
+                    *_negated(flat, s0, q.start, q.end, s1),
                 )  # fmt: skip
             )
         if not _CALL_WORDS.search(sentence):
@@ -547,7 +610,8 @@ def tie_records(
                     len(found),
                     far,
                     said,
-                    *_negated(flat, s0, m.start(), m.end()),
+                    "" if far else _time_words(flat, s0, m.start(), m.end(), s1),
+                    *_negated(flat, s0, m.start(), m.end(), s1),
                 )  # fmt: skip
             )
     return links
@@ -642,8 +706,8 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
 
     key = _sort_key(st, data)
     tol = f"{s.tolerance_min} min"
-    # a record beside a negation is never said to match or differ
-    plain = [lk for lk in links if not lk.denial]
+    # a record beside a negation, or words about time, not read is never said to match or differ
+    plain = [lk for lk in links if not lk.denial and not lk.times]
     flagged = [c for lk in plain for c in lk.shown if c.order_conflict]
     at_links = [lk for lk in plain if lk.relation == "at"]
     differs = [
@@ -666,11 +730,12 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
     # a sentence about absent records ("logged no calls from (919) 916-3476 on July 26, 2024"):
     # a record it names neither matches nor contradicts it; the records stay listed
     absent = bool(links) and all(lk.negated for lk in links)
-    denied = [] if absent else [lk for lk in links if lk.denial and lk.total and _timed(lk)]
-    denial = _denial_parts(denied[0]) if denied else ()
-    if denial and weekday_bad:
-        notes.append(joined(denial))
-        cited_notes[notes[-1]] = denial
+    held = [] if absent else [lk for lk in links if lk not in plain and lk.total and _timed(lk)]
+    held.sort(key=lambda lk: not lk.denial)  # a negation is named first
+    not_read = _not_read_parts(held[0]) if held else ()
+    if not_read and weekday_bad:
+        notes.append(joined(not_read))
+        cited_notes[notes[-1]] = not_read
     if absent:
         if weekday_bad:  # the weekday stays flagged; the absence is said in a note
             notes.append(
@@ -680,7 +745,9 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
 
     parts: Parts = ()
     if differs:
-        lk = differs[0]
+        lk = min(
+            differs, key=lambda x: min(abs(c.delta_s) for c in x.shown if c.delta_s is not None)
+        )
         best = next(c for c in lk.shown if c.delta_s is not None)
         side = "before" if (best.delta_s or 0) < 0 else "after"
         if any(x.ok for x in links):  # another record the sentence names is at the time
@@ -714,10 +781,10 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
     elif weekday_bad:
         summary = st.weekday_note or "The weekday does not match the date."
         status = "weekday"
-    elif denial:
-        parts = denial
+    elif not_read:
+        parts = not_read
         summary = joined(parts)
-        status = "denial"
+        status = "denial" if held[0].denial else "times"
     elif apart:
         lk = apart[0]
         best = next(c for c in lk.shown if c.delta_s is not None)
@@ -813,15 +880,25 @@ def _timed(lk: Link) -> bool:
     return any(c.delta_s is not None for c in lk.shown)
 
 
-def _denial_parts(lk: Link) -> Parts:
-    """What a row says of a record beside a negation Mabillon does not read: where it is."""
+def _not_read_parts(lk: Link) -> Parts:
+    """What a row says of a record beside a negation, or words about time, Mabillon does not
+    read: where the record is."""
     best = next(c for c in lk.shown if c.delta_s is not None)
     side = "before" if (best.delta_s or 0) < 0 else "after"
     inside = best.status in ("inside", "within")
     where = "within the stated time" if inside else f"{fmt_delta(best.delta_s or 0)} {side} it"
+    if lk.denial:
+        why: Parts = (
+            ('The sentence uses the word "', False), (lk.denial, True),
+            ('", and Mabillon does not read what it denies, so ', False),
+        )  # fmt: skip
+    else:
+        why = (
+            ('The sentence also says "', False), (lk.times, True),
+            ('", and Mabillon does not read what time that gives, so ', False),
+        )  # fmt: skip
     return (
-        ('The sentence uses the word "', False), (lk.denial, True),
-        ('", and Mabillon does not read what it denies, so ', False), *label_parts(lk),
+        *why, *label_parts(lk),
         (" is not checked against the stated time. The record is"
          f" {where} ({best.record.when()}).", False),
     )  # fmt: skip
@@ -858,6 +935,7 @@ STATUS_TEXT: dict[RowStatus, str] = {
     "unread": "Distance not read",
     "absent": "Absence not checked",
     "denial": "Negation not read",
+    "times": "Time words not read",
     "matches": "Matches",
     "not_tied": "No record tied",
     "not_compared": "Not compared",

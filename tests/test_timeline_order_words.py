@@ -209,10 +209,6 @@ def test_the_summary_counts_rows_not_at_the_time(conn) -> None:
 @pytest.mark.parametrize(
     "sentence",
     [
-        # a distance and an order word inside a relative clause speak of another event (v5 ¶44)
-        f"12. On March 18, 2026, the man who had met PETROV two weeks earlier told REYES {QUOTE}.",
-        f"12. At 5:40 p.m. on March 18, 2026, the man who had met PETROV two weeks earlier told "
-        f"REYES {QUOTE}.",
         # "prior" alone is no order word (v5 ¶23)
         f"12. At 5:40 p.m. on March 18, 2026, REYES's prior tenant sent {QUOTE}.",
         # on either side of the time by under 5 min, or no order read: no word on order
@@ -301,8 +297,8 @@ def test_a_wrong_weekday_stays_flagged_beside_an_absence(conn) -> None:
 def test_a_relative_clause_that_runs_to_the_record_is_its_own(conn) -> None:
     """ "the man who two weeks later sent 'x'": the clause's order words may be the record's."""
     r = _row(conn, f"12. On March 1, 2026, PETROV met the man who two weeks later sent {QUOTE}.")
-    assert r.status == "apart" and [lk.relation for lk in r.links] == ["unclear"]
-    assert r.summary.startswith('The sentence uses the word "later" with the date')
+    assert r.status == "times" and [lk.relation for lk in r.links] == ["unclear"]
+    assert r.summary.startswith('The sentence also says "two weeks", and Mabillon does not read')
 
 
 # Absence only where the negation governs the named record, before it in its own clause
@@ -330,8 +326,6 @@ def test_a_negation_before_the_record_makes_an_absence(conn, sentence) -> None:
     [
         (f"12. On March 18, 2026, PETROV told REYES {QUOTE} and had no other contact.", "matches"),
         (f"12. On March 1, 2026, PETROV told REYES {QUOTE} and had no other contact.", "differs"),
-        (f"12. On March 1, 2026, PETROV told REYES {QUOTE}, not knowing he was watched.",
-         "differs"),
     ],
 )  # fmt: skip
 def test_a_negation_after_the_record_changes_nothing(conn, sentence, status) -> None:
@@ -473,3 +467,98 @@ def test_later_that_month_is_a_distance_not_read(conn, when) -> None:
 def test_later_that_day_is_still_that_day(conn, when) -> None:
     r = _row(conn, f"12. REYES was arrested on March 1, 2026, and {when} PETROV told him {QUOTE}.")
     assert r.status == "differs"
+
+
+# Second review of #394 (2026-12-25): words about time, or a denial, anywhere in the record's part
+# of the sentence. The record is at 5:40 p.m. on Wednesday, March 18.
+
+ARRESTED = "REYES was arrested on {}, 2026, and {} PETROV told him " + QUOTE
+
+
+@pytest.mark.parametrize(
+    ("sentence", "says"),
+    [
+        # right, and "Differs" before
+        (ARRESTED.format("March 17", "later the next day"), "next day"),
+        (ARRESTED.format("March 17", "then, the next day,"), "next day"),
+        (ARRESTED.format("March 17", "then on Wednesday"), "Wednesday"),
+        (ARRESTED.format("March 17", "an evening later"), "an evening"),
+        (ARRESTED.format("March 17", "24 hrs later"), "24 hrs"),
+        (ARRESTED.format("March 1", "17 nights later"), "17 nights"),
+        (ARRESTED.format("March 1", "two weekends later"), "two weekends"),
+        (ARRESTED.format("March 1", "later in the case"), "later in the case"),
+        (ARRESTED.format("March 1", "eventually"), "eventually"),
+        (
+            f"Two hours after a meeting at 3:40 p.m. on March 18, 2026, PETROV told REYES {QUOTE}",
+            "Two hours",
+        ),
+        # wrong, and "Matches" before
+        (ARRESTED.format("March 18", "the next day"), "next day"),
+        (f"The day after his arrest on March 18, 2026, PETROV told REYES {QUOTE}", "day after"),
+        (
+            f"Two hours after his arrest at 5:40 p.m. on March 18, 2026, PETROV told him {QUOTE}",
+            "Two hours",
+        ),
+        (f"On March 18, 2026, PETROV told REYES {QUOTE} two days later", "two days"),
+        (f"On March 18, 2026, PETROV met a man who two weeks later sent {QUOTE}", "two weeks"),
+        # of another event, maybe: not read either
+        (
+            f"On March 18, 2026, the man who had met PETROV two weeks earlier told him {QUOTE}",
+            "two weeks",
+        ),
+    ],
+)
+def test_words_about_time_not_read_neither_match_nor_differ(conn, sentence, says) -> None:
+    r = _row(conn, f"12. {sentence}.")
+    assert r.status == "times" and STATUS_TEXT[r.status] == "Time words not read"
+    assert r.summary.startswith(f'The sentence also says "{says}", and Mabillon does not read')
+    assert "The record is " in r.summary and r.links[0].total == 2
+    assert "1 names a record beside other words about time" in timeline_summary([r], Settings())
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        f"On the evening of March 18, 2026, PETROV told REYES {QUOTE}",
+        f"In the evening hours of March 18, 2026, PETROV told REYES {QUOTE}",
+        f"On Wednesday, March 18, 2026, at 5:40 p.m., PETROV told REYES {QUOTE}",
+        ARRESTED.format("March 18", "later that evening"),
+        f"On March 18, 2026, in a chat lasting 3 minutes, PETROV told REYES {QUOTE}",
+        f"On March 18, 2026, PETROV told REYES {QUOTE} (in English: come tomorrow)",
+    ],
+)
+def test_words_that_keep_the_stated_time_are_read(conn, sentence) -> None:
+    assert _row(conn, f"12. {sentence}.").status == "matches"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        f"the phone holds no messages except {QUOTE}",
+        f"PETROV did not only tell REYES {QUOTE}",
+        f"PETROV made no calls other than to say {QUOTE}",
+        f"PETROV received no calls so he asked REYES {QUOTE}",
+        f"PETROV did not send a photo with the message {QUOTE}",
+        f"there is no doubt the message {QUOTE} was sent",
+        f"PETROV wrote {QUOTE}, which was never sent",
+        f"PETROV sent {QUOTE}, but the phone does not hold it",
+        f"the message {QUOTE} is missing from the phone",
+        f"PETROV told REYES {QUOTE}, not knowing he was watched",
+    ],
+)
+def test_a_denial_turned_round_or_after_the_record_is_not_read(conn, said) -> None:
+    for day in ("March 1", "March 18"):
+        assert _row(conn, f"12. On {day}, 2026, {said}.").status == "denial"
+
+
+def test_after_an_event_at_a_clock_time_reads_no_order(conn) -> None:
+    r = _row(conn, f"12. After a meeting at 3:40 p.m. on March 18, 2026, PETROV wrote {QUOTE}.")
+    assert r.status == "apart" and r.links[0].relation == "unclear"
+
+
+def test_the_nearest_of_two_records_that_differ_is_named(conn) -> None:
+    r = _row(conn, f"12. On March 19, 2026, PETROV called (212) 555-0111 to say {QUOTE}.")
+    assert r.status == "differs"
+    off = [min(abs(c.delta_s) for c in lk.shown if c.delta_s is not None) for lk in r.links]
+    named = r.links[off.index(min(off))].words.strip('"')
+    assert len(off) == 2 and named in r.summary
