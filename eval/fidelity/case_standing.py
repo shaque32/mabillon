@@ -84,8 +84,9 @@ class Standing:
         """What waits on the examiner, in a few words."""
         items = self.open(c)
         records = {x.record for x in items}
-        if self.s.to_confirm(c):
-            return f"{counted(len(records), 'record')} to confirm or dismiss"
+        if self.s.to_confirm(c):  # what speaks against it; what supports it waits too
+            against = {x.record for x in items if self.s.confirms(x)}
+            return f"{counted(len(against), 'record')} to confirm or dismiss"
         n = len(self.s.near_waiting(c))
         near = f"{counted(n, 'near miss', 'near misses')} to answer" if n else ""
         if self.s.untested(c):

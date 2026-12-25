@@ -457,8 +457,9 @@ def _file(r: PageReader, sid: str) -> str:
         what += "".join(f", {t}" for (t,) in title)
     return (
         f" {s.file} Kind {what} Coverage {COVERAGE.get(s.fidelity, s.fidelity)} Extraction"
-        f" {words(s.extraction)} SHA-256 {s.sha} Made by {f'{s.tool} {s.version}'.strip()} Imported"
-        f" {clock(at)} ({in_utc(at)}) File id {sid}"
+        f" {words(s.extraction)} SHA-256 {s.sha} Made by"
+        f" {f'{s.tool} {s.version}'.strip() or 'Not stated'} Imported {clock(at)} ({in_utc(at)})"
+        f" File id {sid}"
     )
 
 

@@ -18,8 +18,8 @@
 - Verified: 2026-12-25, this PR at 8c017632, cloud container, $0: 1,050 pages of the three public
   development phones (v5 384, Android 13 307, iOS 15 359), drawn at 8c017632 from the case databases
   of #394's last replay (5720a384). v5: 0 mismatches. Android 13 and iOS 15: one fault each, a real
-  one in the page: Case overview's file list prints "None" where a file states no tool version. All
-  2,522 accounts match their rows.
+  one in the page: Case overview's file list printed "None" where a file states no tool version
+  (fixed in this PR). All 2,522 accounts match their rows.
   tests/test_fidelity_reader.py, test_fidelity_tracer.py and test_check_counts.py: 299 passed.
 - Open: `/run`, `/request-letter`, `/selection/context` and the Exhibits screens are not read, nor
   Set up, Audit log, Activity and Help. On People and accounts: an account question with records for
