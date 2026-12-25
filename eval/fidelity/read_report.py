@@ -21,7 +21,7 @@ from eval.fidelity.import_lines import headline, lines
 from eval.fidelity.near_misses import steps
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_selection import unplaced
-from eval.fidelity.read_timeline import NOT_FOUND, summary
+from eval.fidelity.read_timeline import AS_WRITTEN, NOT_FOUND, summary
 from eval.fidelity.read_words import CASE_NAME, GO, PageReader, bare, rule
 
 Cells = list[list[str]]
@@ -667,7 +667,8 @@ def _timeline(r: PageReader) -> list[Part]:
     return [
         f"{summary(r)} Tolerance {r.timeline.minutes} min. Code reads the dates and ties a record"
         " to a statement only by the quoted words or call number in the same sentence. These"
-        " findings do not change any verdict."
+        " findings do not change any verdict.",
+        *([AS_WRITTEN] if r.timeline.rows else []),
     ]
 
 

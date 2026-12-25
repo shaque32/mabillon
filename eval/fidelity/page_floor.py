@@ -15,6 +15,7 @@ from eval.fidelity.case_words import Claim
 from eval.fidelity.page_sentences import WRITTEN
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_case import nobody_yet
+from eval.fidelity.read_timeline import AS_WRITTEN
 from eval.fidelity.read_words import GO, PageReader, rule
 
 SCREEN = (
@@ -138,6 +139,7 @@ ALWAYS: dict[str, tuple[str, ...]] = {
         "Timeline",
         "Read more: about the comparisons",
         "{timeline}",
+        AS_WRITTEN,
         "Save settings",
         "{settings}",
         "Time tolerance",

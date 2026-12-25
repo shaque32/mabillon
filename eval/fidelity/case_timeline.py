@@ -18,6 +18,7 @@ from eval.fidelity.case_facts import CALLS, Fact, Facts
 from eval.fidelity.case_words import CaseWords
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.doc_times import DAYS, Said, read_times
+from eval.fidelity.time_words import after_it, time_said
 
 NEAREST = 4  # records shown for each quote or number
 AROUND = 6  # records shown around a time nothing is tied to
@@ -60,17 +61,19 @@ _SOMEBODY_SENT = re.compile(
     re.I,
 )
 _THAT = re.compile(r"\bthat\b", re.I)
-# any word that denies something: before the record in its sentence, or said of it just after
+# any word that denies something: before the record in its sentence, or said of it after
 _NOT = re.compile(
     r"\b(?:not|never|no(?!\.)|none|nobody|nothing|nowhere|neither|nor|cannot|without|unable"
     r"|absen(?:t|ce)|missing|lack(?:s|ed|ing)?|fail(?:s|ed|ing|ure)?|refus(?:e|es|ed|ing|al)"
     r"|den(?:y|ies|ied|ying|ial)|\w+n['’]t)\b",
     re.I,
 )
-_AUX = r"(?:is|are|was|were|has|have|had|do|does|did|could)"
-_NOT_AFTER = re.compile(
-    rf"[\s\"”'’)]*(?:to\s+[\w-]+\s+)?(?:(?:{_AUX}|can)\s+(?P<a>not|never)"
-    rf"|(?P<b>(?:{_AUX}|ca)n['’]t))\b",
+# words that turn a denial round, or leave it open what is denied ("no messages except 'x'", "did
+# not only tell", "no doubt the message 'x'", "did not send a photo with the message 'x'")
+_TURNS = re.compile(
+    r"\b(?:but|except(?:ing)?|besides|(?:other\s+than|(?:apart|aside)\s+from)|only|just|merely|simply"
+    r"|doubt|question|so|asked|replied|answered|wrote\s+back"
+    r"|with\s+(?:an?|the|this|that|his|her|their)\s+(?:message|text|words?|caption|note))\b",
     re.I,
 )
 _CLAUSE_END = re.compile(r"[.;:,]|\b(?:and|but|while|whereas|although|though)\b", re.I)
@@ -113,6 +116,8 @@ def _denies(clause: str) -> bool:
     said = list(_DENIED.finditer(clause))
     if not said:
         return False
+    if _TURNS.search(clause, said[-1].start()):
+        return False
     after = clause[said[-1].end() :]
     return not _OPENS.search(after) and (
         _THAT.search(after) is not None or not _SOMEBODY_SENT.search(after)
@@ -121,12 +126,12 @@ def _denies(clause: str) -> bool:
 
 def _denial(before: str, after: str) -> str:
     """The word of a sentence that denies something by a record: the last one before the record,
-    else one said of it straight after."""
+    else the first one said of it after."""
     said = [m[0] for m in _NOT.finditer(before)]
     if said:
         return said[-1]
-    m = _NOT_AFTER.match(after)
-    return (m["a"] or m["b"]) if m else ""
+    m = _NOT.search(after_it(after))
+    return m[0] if m else ""
 
 
 def far(seconds: float) -> str:
@@ -167,6 +172,7 @@ class Tied:
     word: str = ""  # for "unclear", the order word of the sentence
     denied: bool = False  # the clause it stands in says there is no such record
     negation: str = ""  # the word by it that denies something, whatever that is
+    times: str = ""  # other words about time beside it
 
     @property
     def timed(self) -> bool:
@@ -191,10 +197,12 @@ class Row:
     at: datetime | None = None
 
 
-FLAGGED = ("Differs", "Order differs", "Weekday differs")
-APART, UNREAD, ABSENT = "Not at the time", "Distance not read", "Absence not checked"
-NEGATION = "Negation not read"
-STATUSES = (*FLAGGED, APART, UNREAD, ABSENT, NEGATION, "Matches", "No record tied", "Not compared")
+OFF, AT = "Not at the stated time", "At the stated time"
+FLAGGED = (OFF, "Order differs", "Weekday differs")
+APART, UNREAD, ABSENT = "Order or distance stated", "Distance not read", "Absence not checked"
+NEGATION, TIMES = "Negation not read", "Time words not read"
+NOT_READ = (ABSENT, NEGATION, TIMES)  # rows whose record is not checked against the time
+STATUSES = (*FLAGGED, APART, UNREAD, *NOT_READ, AT, "No record tied", "Not compared")
 
 
 def moved(import_: dict) -> bool:
@@ -342,18 +350,21 @@ class CaseTimeline:
         near = [self.beside(s, self.facts.recs[x], order) for x in found]
         near.sort(key=lambda x: (x.off is None, abs(x.off or 0), x.fact.source, x.fact.id))
         # its clause, up to it; the comma of a date ends no clause
-        lead = _QUOTES.sub(lambda m: " " * len(m[0]), text)
+        a, b = s.sentence
+        dateless = marked = text
         for x in group:
-            lead = lead[: x.a] + " " * (x.b - x.a) + lead[x.b :]
-        lead = lead[s.sentence[0] : i - quote]
+            dateless = dateless[: x.a] + " " * (x.b - x.a) + dateless[x.b :]
+            marked = marked[: x.a] + "|" * (x.b - x.a) + marked[x.b :]
+        times = "" if distance else time_said(marked[a:i], marked[end:b])
+        lead = _QUOTES.sub(lambda m: " " * len(m[0]), dateless)[a : i - quote]
         # the "and" of "between A and B" and the comma just before the record end none either
         lead = re.sub(r"(\bbetween\b[^.;:]*?)\band\b", r"\1", lead, flags=re.I)
         lead = re.sub(r",(\s*(?:(?:saying|reading|stating|that\s+said)\s+)?\(?\s*)$", r"\1", lead)
         clause = _CLAUSE_END.split(lead)[-1]
-        negation = _denial(text[s.sentence[0] : i - quote], text[end:])
+        negation = _denial(text[a : i - quote], text[end:b])
         out[s.id].append(
             Tied(words, quote, order, near[:NEAREST], len(found), distance, word,
-                 _denies(clause), negation)
+                 _denies(clause), negation, times)
         )  # fmt: skip
 
     # ---- one row
@@ -399,9 +410,11 @@ class CaseTimeline:
 
     def _judge(self, row: Row) -> None:
         tol = f"{self.minutes} min"
-        # a record beside a word that denies something is never said to match or differ
-        open_ = [t for t in row.tied if t.negation and t.timed]
-        read = [t for t in row.tied if not t.negation]
+        # a record beside a word that denies something, or gives another time, is never said to
+        # match or differ; the word that denies is named first
+        read = [t for t in row.tied if not t.negation and not t.times]
+        open_ = [t for t in row.tied if t not in read and t.timed]
+        open_.sort(key=lambda t: not t.negation)
         ended = row.said.kind == "open"
         wrong = [
             t for t in read if t.order == "at" and t.timed and not t.ok and (ended or not t.far)
@@ -411,9 +424,11 @@ class CaseTimeline:
         if open_ and row.said.weekday_wrong:
             row.notes.append(_not_read(open_[0]))
         if wrong:
-            t = wrong[0]
-            x = next(x for x in t.shown if x.off is not None)
-            row.status = "Differs"
+            x, t = min(
+                ((next(x for x in t.shown if x.off is not None), t) for t in wrong),
+                key=lambda at: abs(at[0].off or 0),
+            )
+            row.status = OFF
             row.summary = (
                 f"Of the records the sentence names, {_named(t)} is not within {tol} of the stated"
                 f" time: the nearest is {_side(x)} it ({_at(x.fact)})."
@@ -431,12 +446,13 @@ class CaseTimeline:
         elif row.said.weekday_wrong:
             row.status, row.summary = "Weekday differs", row.notes[0]
         elif open_:
-            row.status, row.summary = NEGATION, _not_read(open_[0])
+            row.status = NEGATION if open_[0].negation else TIMES
+            row.summary = _not_read(open_[0])
         elif apart:
             t = apart[0]
             row.status, row.summary = UNREAD if t.ok else APART, _apart(row.said, t)
         elif any(t.ok for t in read):
-            row.status = "Matches"
+            row.status = AT
             row.summary = f"Records the sentence names are at the stated time (within {tol})."
         else:
             row.status = "No record tied"
@@ -547,7 +563,7 @@ def _order(s: Said, lead: str, between: str, record_last: bool) -> tuple[str, bo
             return "at", True, ""
         if _FOLLOWING.search(lead) and not opened:
             return "after", True, ""
-        word = _PREPOSITION.search(lead) if record_last and not moment else None
+        word = _PREPOSITION.search(lead) if record_last else None
         open_ = word[0] if word else of_record
         return ("unclear", False, open_) if open_ else ("at", False, "")
     distance = bool(_FAR.search(between))
@@ -563,13 +579,18 @@ def _order(s: Said, lead: str, between: str, record_last: bool) -> tuple[str, bo
 
 
 def _not_read(t: Tied) -> str:
-    """What a row says of a record beside a word that denies something: where it is."""
+    """What a row says of a record beside a word that denies something, or gives another time:
+    where it is."""
     x = next(x for x in t.shown if x.off is not None)
     where = "within the stated time" if x.near else f"{_side(x)} it"
+    why = (
+        f'uses the word "{t.negation}", and Mabillon does not read what it denies'
+        if t.negation
+        else f'also says "{t.times}", and Mabillon does not read what time that gives'
+    )
     return (
-        f'The sentence uses the word "{t.negation}", and Mabillon does not read what it denies, so'
-        f" {_named(t)} is not checked against the stated time. The record is {where}"
-        f" ({_at(x.fact)})."
+        f"The sentence {why}, so {_named(t)} is not checked against the stated time. The record is"
+        f" {where} ({_at(x.fact)})."
     )
 
 

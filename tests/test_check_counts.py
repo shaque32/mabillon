@@ -258,3 +258,52 @@ def test_what_two_phones_each_hold_is_counted_by_text_and_time(pages):
         c.bad.clear()
         c.elsewhere("selection.html", said.format(*numbers), [ours[1]], ours)
         assert len(c.bad) == wrong
+
+
+def _say(pages, i: int, body: str) -> None:
+    counts, key = pages.counts, f"msg:p:{i}"
+    counts.recs[key] = replace(counts.recs[key], text=body)
+    counts.run[key] = f" {' '.join(check_counts.words(body))} "
+
+
+@pytest.mark.parametrize(
+    ("quote", "body", "how"),
+    [
+        ("bring $500 to the lot", "Bring  $500 to the lot!", 0),
+        ("bring $500 to the lot.", "bring $500 to the lot", 0),
+        ("bring $500, to the lot", "bring $500 to the lot", 1),
+        ("call 555-1234, now", "call 555 1234 now", 1),
+        ("half, so ½ kilo", "half so 1/2 kilo", 1),
+        ("he paid 500 €, all of it", "he paid 500€ all of it", 1),
+        ("bring $500 to the lot", "bring €500 to the lot", 2),
+        ("sure thing, boss 👎", "sure thing boss 👍", 2),
+        ("got 2.5 kilos for him", "got 2, 5 kilos for him", 2),
+        ("move it by -5, then stop", "move it by 5 then stop", 2),
+        ("ok see you there :)", "ok see you there :(", 2),
+        ("take 50%, not more", "take 50 not more", 2),
+    ],
+)
+def test_another_symbol_or_number_is_no_other_punctuation(pages, quote, body, how):
+    """#389: as written, with other punctuation, with other symbols or numbers."""
+    _say(pages, 2, body)
+    want = [set(), set(), set()]
+    want[how] = {"msg:p:2"}
+    assert [*pages.counts.quoted(quote)] == want
+
+
+def test_each_way_a_quote_is_held_is_counted_apart(pages):
+    for i, body in enumerate(("bring $5 now", "bring €5 now", "bring $5, now"), 1):
+        _say(pages, i, body)
+    note = (
+        "Found in 1 message, and the same words with different punctuation in 1 more message and"
+        " with other symbols or numbers in 1 more message. Code does not decide which one is"
+        " meant. Not placed."
+    )
+    line = "<li><span class='piece'><span class=\"q\">bring $5 now</span></span> {}</li>"
+    pages.counts.looked_up("report.html", line.format(note))
+    assert not pages.counts.bad
+    swapped = note.replace("different punctuation in 1", "different punctuation in 2").replace(
+        "numbers in 1", "numbers in 0"
+    )
+    pages.counts.looked_up("report.html", line.format(swapped))
+    assert len(pages.counts.bad) == 2

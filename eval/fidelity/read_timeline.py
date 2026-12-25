@@ -14,9 +14,13 @@ from eval.fidelity.case_facts import CALLS, Fact
 from eval.fidelity.case_timeline import (
     ABSENT,
     APART,
+    AT,
     FLAGGED,
     NEGATION,
+    NOT_READ,
+    OFF,
     STATUSES,
+    TIMES,
     UNREAD,
     Beside,
     Row,
@@ -72,22 +76,29 @@ def _reading(r: PageReader, n: Node) -> object:
     return r.same(n, f"{TIERS} {r.phones_note(seen)}")
 
 
+# under the summary, on the screen and in the report: the label says where the record is, no more
+AS_WRITTEN = (
+    "Mabillon compares the date as written with the record. If the date belongs to another event"
+    " in the sentence, read the row yourself."
+)
+
+
 def summary(r: PageReader) -> str:
     """The sentence that counts the stated times by how each compares."""
     rows = r.timeline.rows
     of = Counter(x.status for x in rows)
     k = len(rows)
     s = "" if k == 1 else "s"
-    compared = k - of["Not compared"] - of[ABSENT] - of[NEGATION]
+    compared = k - of["Not compared"] - sum(of[x] for x in NOT_READ)
     out = [f"The document states {k} date{s} or time{s}; {compared} could be compared."]
 
     def verb(status: str, one: str, many: str) -> str:
         return f"{of[status]} {one if of[status] == 1 else many}"
 
-    if of["Differs"]:
+    if of[OFF]:
         out.append(
-            f"{verb('Differs', 'differs', 'differ')} from the records the sentence names by more"
-            f" than {r.timeline.minutes} min."
+            f"{verb(OFF, 'is', 'are')} not at the stated time: the record the sentence names is"
+            f" more than {r.timeline.minutes} min from it."
         )
     if of["Order differs"]:
         out.append(
@@ -113,14 +124,19 @@ def summary(r: PageReader) -> str:
             f"{verb(NEGATION, 'names', 'name')} a record beside a negation Mabillon does not read;"
             " it says how far the record is from the stated time, and no more."
         )
+    if of[TIMES]:
+        out.append(
+            f"{verb(TIMES, 'names', 'name')} a record beside other words about time Mabillon does"
+            " not read; it says how far the record is from the stated time, and no more."
+        )
     if of["Weekday differs"]:
         out.append(
             f"{verb('Weekday differs', 'names', 'name')} a weekday the calendar does not agree"
             f" with."
         )
     out.append(
-        f"{verb('Matches', 'matches', 'match')}, and {verb('No record tied', 'names', 'name')} no"
-        " record Mabillon can tie to it."
+        f"{verb(AT, 'is', 'are')} at the stated time, and"
+        f" {verb('No record tied', 'names', 'name')} no record Mabillon can tie to it."
     )
     return " ".join(out)
 
@@ -268,7 +284,7 @@ def _tied(r: PageReader, row: Row, t: Tied) -> tuple[str, list[Fact]]:
         return f"{head}: {none}.", []
     head += f": {t.total} found"
     away, folded = t.total - len(t.shown), []
-    if screen(r) and row.status == "Matches" and t.order == "at" and t.ok:
+    if screen(r) and row.status == AT and t.order == "at" and t.ok:
         folded = [
             x
             for x in t.shown

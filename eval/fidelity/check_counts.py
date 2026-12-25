@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 import re
 import sqlite3
+import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -22,8 +23,11 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.signs import LABEL_END, holds, same_signs
+
 HOUR = timedelta(hours=1)
 COPY = timedelta(minutes=2)  # "at most 2 minutes apart, so read as copies of one message"
+OTHERWISE = ("different punctuation", "other symbols or numbers")  # how else a quote is held
 AT_LEAST = 8  # "the series' pace would put at least 8 records in it"
 _WORD = re.compile(r"[^\W_]+")
 _TAG = re.compile(r"<[^>]+>")
@@ -47,8 +51,8 @@ def when(value: str | None) -> datetime | None:
 
 
 def words(text: str) -> list[str]:
-    """A text's words, letter case and every mark aside."""
-    return _WORD.findall(text.casefold().replace("’", "'"))
+    """A text's words, letter case, the shape of a letter and every mark aside."""
+    return _WORD.findall(unicodedata.normalize("NFKC", text).casefold().replace("’", "'"))
 
 
 def _body(bubble: str) -> str:
@@ -194,6 +198,22 @@ class Counts:
                 out.add(i)
         return out
 
+    def quoted(self, quote: str, after_label: bool = False) -> tuple[set[str], set[str], set[str]]:
+        """The messages holding a quote as written; those with other punctuation between its
+        words; and those with another symbol or number. after_label: as written, only what
+        follows a colon or dash of the quote is looked for."""
+
+        def written(part: str) -> set[str]:
+            return {i for i in self.holding(part) if holds(self.recs[i].text, part)}
+
+        whole = written(quote)
+        if after_label and not whole:
+            tails = (quote[m.end() :] for m in LABEL_END.finditer(quote))
+            whole = next((x for t in tails if len(words(t)) > 1 and (x := written(t))), whole)
+        other = self.holding(quote) - whole
+        near = {i for i in other if not same_signs(self.recs[i].text, quote)}
+        return whole, other - near, near
+
     def just(self, quote: str) -> set[str]:
         """Messages whose whole text is a quote's words, or, for a mark, just that mark."""
         if words(quote):
@@ -253,19 +273,18 @@ class Counts:
                 tally["above"] += k < above
                 continue
             m = re.search(r"Found in ([\d,]+) messages?|were found, in ([\d,]+) messages?", note)
-            loose = re.search(
-                r"different punctuation (?:are )?in ([\d,]+) (?:more )?messages?", note
-            )
             none = note.startswith(("Not found in the messages", "Not found as printed"))
             if m is None and not none:
                 self.unread(page, line, "a quote's note in a form no check reads")
                 continue
-            part = quote
-            if m and m[2]:
-                part = re.split(r"[:\u2013\u2014-]\s", quote, maxsplit=1)[-1]
-            got = self.holding(part)
-            n = (number(m[1] or m[2]) if m else 0) + number(loose and loose[1])
-            self.same(page, "messages holding a quote", n, len(got), line)
+            got = self.quoted(quote, after_label=bool(m and m[2]))
+            self.same(
+                page, "messages holding a quote", number(m and (m[1] or m[2])), len(got[0]), line
+            )
+            for how, held in zip(OTHERWISE, got[1:], strict=True):
+                n = re.search(rf"{how} (?:are )?in ([\d,]+) (?:more )?messages?", note)
+                self.same(page, f"messages with {how}", number(n and n[1]), len(held), line)
+            got = set().union(*got)
             if apart := re.search(r"on ([\d,]+) sources and at most ([\d,]+) minutes", note):
                 says = (number(apart[1]), number(apart[2]))
                 on = {self.recs[i].source for i in got}
@@ -700,7 +719,7 @@ class Counts:
             if m := re.match(r"<h2>([^<]*) <span class='n'>([\d,]+)</span></h2>", sec):
                 k = len(re.findall(r"<li(?: class='[^']*')? id='st:", sec))
                 self.same(page, "dates in a section", number(m[2]), k, m[1])
-        apart = ("Not compared", "Absence not checked", "Negation not read")
+        apart = "Not compared", "Absence not checked", "Negation not read", "Time words not read"
         compared = len(rows) - sum(chips[x] for x in apart)
         for m in re.finditer(
             r"document states ([\d,]+) dates? or times?; ([\d,]+) could be compared", flat
@@ -708,14 +727,15 @@ class Counts:
             says = (number(m[1]), number(m[2]))
             self.same(page, "dates the document states", says, (len(rows), compared), m[0])
         for rx, chip in (
-            (r"([\d,]+) differs? from the records", "Differs"),
+            (r"([\d,]+) (?:is|are) not at the stated time:", "Not at the stated time"),
             (r"([\d,]+) names? a weekday the", "Weekday differs"),
             (r"([\d,]+) puts? a record on the other side", "Order differs"),
-            (r"([\d,]+) names? a record that is not at", "Not at the time"),
+            (r"([\d,]+) names? a record that is not at", "Order or distance stated"),
             (r"([\d,]+) names? a record within the stated time", "Distance not read"),
             (r"([\d,]+) speaks? of records that are absent", "Absence not checked"),
             (r"([\d,]+) names? a record beside a negation", "Negation not read"),
-            (r"([\d,]+) match(?:es)?, and", "Matches"),
+            (r"([\d,]+) names? a record beside other words about", "Time words not read"),
+            (r"([\d,]+) (?:is|are) at the stated time, and", "At the stated time"),
             (r", and ([\d,]+) names? no record", "No record tied"),
         ):
             m = re.search(rx, flat)

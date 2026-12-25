@@ -28,7 +28,7 @@ from eval import run_pipeline
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.case_facts import Fact, Facts
-from eval.fidelity.case_quotes import CaseQuotes, _holds
+from eval.fidelity.case_quotes import CaseQuotes, holds
 from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.claim_state import R0, R1, links
@@ -39,6 +39,7 @@ from eval.fidelity.page_tree import fold, parse, pattern, text_of
 from eval.fidelity.read_leads import _NOTES, _dated, _name_words, _note_holds
 from eval.fidelity.read_report import _limits, _made, _produced
 from eval.fidelity.read_words import PageReader
+from eval.fidelity.time_words import time_said
 from eval.pipeline_fakes import fake_components
 from ui.app import App, Request
 
@@ -640,7 +641,7 @@ def test_a_report_words_what_it_reads_of_a_service_one_way(reader):
     ],
 )
 def test_a_quote_with_words_left_out_is_held_part_by_part(quote, held):
-    assert _holds("Meet me tomorrow at noon", quote) is held
+    assert holds("Meet me tomorrow at noon", quote) is held
 
 
 def test_a_link_to_a_claim_whose_id_only_starts_alike_is_a_fault(case, reader):
@@ -775,16 +776,20 @@ def test_a_number_is_no_part_of_a_name():
 @pytest.mark.parametrize(
     ("sentence", "status", "said"),
     [
-        ("On March 1, 2026, PETROV then told REYES {q}.", "Differs", "is 16 days 16 h after it"),
+        (
+            "On March 1, 2026, PETROV then told REYES {q}.",
+            "Not at the stated time",
+            "is 16 days 16 h after it",
+        ),
         (
             "On March 1, 2026, before he drove home, PETROV told REYES {q}.",
-            "Not at the time",
+            "Order or distance stated",
             'uses the word "before" with the date, so Mabillon cannot tell whether the date is the'
             " message's own. The record is 16 days 16 h after it",
         ),
         (
             "On March 1, 2026, two weeks later PETROV told REYES {q}.",
-            "Not at the time",
+            "Order or distance stated",
             "after the stated time by a distance Mabillon does not read; the record is 16 days",
         ),
         (
@@ -795,12 +800,12 @@ def test_a_number_is_no_part_of_a_name():
         ),
         (
             "At 2:40 p.m. on March 18, 2026, PETROV left; after that PETROV told REYES {q}.",
-            "Not at the time",
+            "Order or distance stated",
             "after the stated time, and the record is 2 h 59 min after it",
         ),
         (
             "At 2:40 p.m. on March 18, 2026, then, before he left, PETROV told REYES {q}.",
-            "Not at the time",
+            "Order or distance stated",
             "both before and after the stated time, so Mabillon reads no order; the record is 2 h",
         ),
         (
@@ -811,18 +816,18 @@ def test_a_number_is_no_part_of_a_name():
         ),
         (
             "At 2:40 p.m. on March 18, 2026, before he drove home, PETROV told REYES {q}.",
-            "Not at the time",
+            "Order or distance stated",
             'uses the word "before" with the time, so Mabillon cannot tell whether the time is',
         ),
         (
             'PETROV wrote "see you after work" on March 1, 2026 and told REYES {q}.',
-            "Differs",
+            "Not at the stated time",
             "is 16 days 16 h after it",
         ),
         (
             "On March 18, 2026, the man who had met PETROV two weeks earlier told REYES {q}.",
-            "Matches",
-            "Records the sentence names are at the stated time (within 5 min).",
+            "Time words not read",
+            'also says "two weeks"',
         ),
         (
             "The phone holds no message {q} before March 18, 2026.",
@@ -841,17 +846,17 @@ def test_a_number_is_no_part_of_a_name():
         ),
         (
             "On March 18, 2026, PETROV told REYES {q}, and no other message was sent.",
-            "Matches",
+            "At the stated time",
             "Records the sentence names are at the stated time (within 5 min).",
         ),
         (
             "On March 1, 2026, PETROV met the man who two weeks later sent {q}.",
-            "Not at the time",
-            'uses the word "later" with the date',
+            "Time words not read",
+            'also says "two weeks"',
         ),
         (
             "On March 18, 2026 at 5:40 p.m., after that call PETROV told REYES {q}.",
-            "Matches",
+            "At the stated time",
             "Records the sentence names are at the stated time (within 5 min).",
         ),
         (
@@ -881,23 +886,53 @@ def test_a_number_is_no_part_of_a_name():
         ),
         (
             "PETROV was arrested on March 1, 2026, and the same month he told REYES {q}.",
-            "Not at the time",
+            "Order or distance stated",
             "gives a distance from the stated time that Mabillon does not read; the record is 16",
         ),
         (
             "On March 1, 2026, PETROV was away, and later that month he told REYES {q}.",
-            "Not at the time",
+            "Order or distance stated",
             "after the stated time by a distance Mabillon does not read; the record is 16 days",
         ),
         (
             "On March 1, 2026, PETROV was away, and later that day he told REYES {q}.",
-            "Differs",
+            "Not at the stated time",
             "is 16 days 16 h after it",
         ),
         (
             "Following March 20, 2026, PETROV told REYES {q}.",
             "Order differs",
             "after the stated time; the record is 1 day 6 h before it",
+        ),
+        (
+            "REYES was arrested on March 18, 2026, and the next day PETROV told him {q}.",
+            "Time words not read",
+            'also says "next day", and Mabillon does not read what time that gives, so the message',
+        ),
+        (
+            "On March 18, 2026, PETROV told REYES {q} two days later.",
+            "Time words not read",
+            "The record is within the stated time",
+        ),
+        (
+            "In the evening hours of March 18, 2026, PETROV told REYES {q} (in English: tomorrow).",
+            "At the stated time",
+            "are at the stated time",
+        ),
+        (
+            "On March 18, 2026, the phone holds no messages except {q}.",
+            "Negation not read",
+            'the word "no"',
+        ),
+        (
+            "On March 1, 2026, PETROV wrote {q}, but the phone does not hold it.",
+            "Negation not read",
+            'the word "not"',
+        ),
+        (
+            "After a meeting at 3:40 p.m. on March 18, 2026, PETROV wrote {q}.",
+            "Order or distance stated",
+            'uses the word "After" with the time',
         ),
     ],
 )
@@ -916,3 +951,10 @@ def test_an_order_word_is_read_as_the_timeline_reads_it(case, tmp_path, sentence
     assert r is not None
     (row,) = [x for x in r.timeline.rows if x.said.paragraph == paragraph]
     assert (row.status, said in row.summary) == (status, True), row.summary
+
+
+def test_words_about_time_are_shown_as_the_document_has_them():
+    """Never two words with the record or a stated time taken out from between them."""
+    assert time_said("On |||, PETROV called ", " days later") == "days"
+    assert time_said("The ||| weekend he called ", "") == "weekend"
+    assert time_said("He was held 17 nights, and ", "") == "17 nights"

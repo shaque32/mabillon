@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator
 from eval.fidelity.page_tree import Node, pattern
 from eval.fidelity.read_leads import summary_holds
 from eval.fidelity.read_selection import COVERAGE
-from eval.fidelity.read_timeline import summary
+from eval.fidelity.read_timeline import AS_WRITTEN, summary
 from eval.fidelity.read_words import PageReader, Step, steps
 
 Check = Callable[[PageReader, Node, str], bool]
@@ -491,15 +491,19 @@ say(
     " (words|characters), so (it is|they are) marked as may be quoted.)?",
     "⟨note⟩ Not found in the messages searched. This does not show that the message was never sent"
     " or received.",
-    "⟨note⟩ Not found as printed. The same words with different punctuation are in {n#} messages?,"
+    "⟨note⟩ Not found as printed. The same words with (different punctuation|other symbols or"
+    " numbers) are in {n#} messages?,( and with other symbols or numbers in {m#} more messages?,)?"
     " so it is not placed and (it is|they are) marked as may be quoted.",
     "⟨note⟩ The whole quote was not found. Only the words after a colon or dash were found, in"
     " {n#} messages?, so it is not placed.( The same words with different punctuation are in {m#}"
-    " more messages?.)?",
+    " more messages?.)?( The same words with other symbols or numbers are in {k#} more"
+    " messages?.)?",
     "⟨note⟩ Found in {n#} messages, too many to tell which one is meant. Not placed.( The same"
-    " words with different punctuation are in {m#} more messages?.)?",
-    "⟨note⟩ Found in {n#} messages?, and the same words with different punctuation in {m#} more"
-    " messages?. Code does not decide which one is meant. Not placed.",
+    " words with different punctuation are in {m#} more messages?.)?( The same words with other"
+    " symbols or numbers are in {k#} more messages?.)?",
+    "⟨note⟩ Found in {n#} messages?, and the same words with (different punctuation|other symbols"
+    " or numbers) in {m#} more messages?( and with other symbols or numbers in {k#} more"
+    " messages?)?. Code does not decide which one is meant. Not placed.",
     "⟨note⟩ Found in {n#} messages. Code cannot confirm they are one message seen on different"
     " phones, so it does not decide which one is meant. Not placed.",
     "⟨note⟩ Found in 1 message. (Exact match: character for character|Tolerant match).",
@@ -563,6 +567,7 @@ say(
     "Timeline",
     "Read more: about the comparisons",
     "{timeline}",
+    AS_WRITTEN,
     "How Mabillon reads the dates",
     "Code reads the dates and ties a record to a statement only by the quoted words or call number"
     " in the same sentence. Times without a zone are read in the phone's own zone, never in the"
