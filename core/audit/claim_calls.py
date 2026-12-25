@@ -96,7 +96,8 @@ toll billing carrier network system
 _WORDS = frozenset(" ".join((_GRAMMAR, _FRAMING, _TIME, _CALLS, _RECORD)).split())
 _DAYS = frozenset(
     "monday tuesday wednesday thursday friday saturday sunday january february march april"
-    " may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec"
+    " may june july august september october november december jan feb mar apr jun jul"
+    " aug sep sept oct nov dec"
     " weekday weekdays weekend spring summer fall autumn winter".split()
 )
 _COUNTING = re.compile(

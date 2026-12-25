@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit import claim_counts
+from core.audit import claim_counts, claim_times
 from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
@@ -478,6 +478,12 @@ def _day_ranges(text: str) -> list[_DayRange]:
         if last_ and ordered and _joined(text[d.end() : e.start()], opens):
             out.append((d.start(), e.end(), first, last_))
     return out
+
+
+def _times_in(text: str) -> list[tuple[int, int]]:
+    """Where a text names a day, a weekday or a time of day."""
+    clocks = _CLOCK.finditer(_undated(text))
+    return [m.span() for x in (_DAY.finditer(text), _WEEKDAY.finditer(text), clocks) for m in x]
 
 
 def _named_zones(text: str) -> list[tzinfo]:
@@ -1190,17 +1196,27 @@ class AnswerCheck:
                 out.append(f"the number {n.strip()} is not in the records it cites")
         zone = ZoneInfo(p.confirm.zone) if p.confirm and p.confirm.zone else None
         asked = " ".join(v for s in p.searches for v in s.filters.values())
-        moments = self._moments(ids, zone, claim)
+        cited = [r for c in p.records if (r := self.search.row(c.id))]
+        # what is said of a cited record must be so of it: a search's other records do not do
+        those = {r.id for r in cited if r.id in ids} if p.finding == "shown" else set()
+        moments = self._moments(those or ids, zone, claim)
         if moments:
             blank = _blank(claim)
             days, clocks = _day_ranges(blank), _clock_ranges(blank)
             inside = blank[at : at + len(p.words)] if p.words in claim else _blank(p.words)
             told = self._told(p)
-            out += self._days(inside, moments, asked, at, days, told[0])
+            if cited and p.finding == "shown":  # a search's days are not a cited record's
+                asked = ""
+            out += self._days(inside, moments, asked, at, days, told[0], blank)
             held = [
                 r.duration_s for i in ids if (r := self.search.row(i)) and r.duration_s is not None
             ]
-            out += self._clocks(claim, inside, moments, asked, at, clocks, told[1], held)
+            by_kind = {}
+            if len({bool(r.group) for r in cited}) > 1:  # each time against its own kind
+                for k in (True, False):
+                    mine = [r.id for r in cited if (not r.group) is k]
+                    by_kind[k] = self._moments(mine, zone, claim)
+            out += self._clocks(claim, inside, moments, asked, at, clocks, told[1], held, by_kind)
         out += self._lengths(plain, ids)
         if out and p.finding == "shown":
             out[-1] += (
@@ -1494,6 +1510,9 @@ class AnswerCheck:
             if r.ts is None or zone is None:
                 continue
             sent = r.ts.astimezone(zone).date()
+            for m in _DAY.finditer(r.text):  # "lands march 12"
+                if d := _date(m, sent.year):
+                    days.add(d)
             for m in _DAY_WORD.finditer(r.text):
                 if m[1]:
                     want = next(n for n, w in enumerate(_WEEKDAYS) if w[:3] == _lower(m[1][:3]))
@@ -1514,10 +1533,20 @@ class AnswerCheck:
         at: int,
         ranges: list[_DayRange],
         told: set[tuple[int, int, int]],
+        claim: str,
     ) -> list[str]:
         out = []
-        dated = [(y, mo, d) for y, mo, d in told] + [(t.year, t.month, t.day) for t, _ in moments]
+        own = [(t.year, t.month, t.day) for t, _ in moments]
+        # a day within what somebody told is one the message names, any other is its record's
+        places = [m.start() for rx in (_DAY, _WEEKDAY) for m in rx.finditer(claim)]
+
+        def may_be(m: re.Match[str]) -> list[tuple[int, int, int]]:
+            a, b = at + m.start(), at + m.end()
+            there = told and claim_times.is_told(claim, a, b, places, _times_in(claim))
+            return [*told, *own] if there else own
+
         for m in _WEEKDAY.finditer(words):
+            dated = may_be(m)
             beside = (
                 _DAY.match(words, m.end() + 2) if words[m.end() : m.end() + 2] == ", " else None
             )
@@ -1534,14 +1563,25 @@ class AnswerCheck:
             if named is None:
                 continue
             year, month, day = named
-            if _BOUND.search(words[: m.start()]) or f"{year or ''}-{month:02}-{day:02}" in asked:
+            if f"{year or ''}-{month:02}-{day:02}" in asked:
                 continue
             span = next((r for r in ranges if r[0] <= at + m.start() < r[1]), None)
             if span:  # either end of a period: a record inside it is enough
                 lo, hi = span[2][1:], span[3][1:]
                 if any(_inside((t.month, t.day), lo, hi) for t, _ in moments):
                     continue
-            if any((mo, d) == (month, day) and year in (0, y) for y, mo, d in told):
+            if any((mo, d) == (month, day) and year in (0, y) for y, mo, d in may_be(m)):
+                continue
+            if edge := claim_times.bound(words[: m.start()]):
+                side, open_, _ = edge
+                gone = [((y or 0) - (year or y or 0), mo - month, d - day) for y, mo, d in own]
+                zero = (0, 0, 0)
+                if any(
+                    x == zero and not open_ or (x < zero if side == "to" else x > zero)
+                    for x in gone
+                ):
+                    continue
+                out.append(f"no record it rests on is on that side of {m[0]}")
                 continue
             # the night of March 4 runs into the morning of March 5
             late = timedelta(hours=6 if _NIGHT.search(words[: m.start()]) else 0)
@@ -1563,9 +1603,15 @@ class AnswerCheck:
         ranges: list[tuple[int, int, int, int]],
         told: set[int],
         held: list[int],
+        by_kind: dict[bool, list[tuple[datetime, bool]]],
     ) -> list[str]:
         out = []
+        plain, every = _blank(claim), moments
+        places = [m.start() for m in _CLOCK.finditer(_undated(plain))]
         for m in _CLOCK.finditer(_undated(words)):
+            moments = every
+            if by_kind and (k := claim_times.of_calls(words, m.start(), m.end())) is not None:
+                moments = by_kind[k]
             wanted = _minutes(m)
             if held and (ran := _RAN.match(words, m.start())):  # "2:03" may be a call's length
                 a, b, c = (int(x) if x else None for x in ran.groups())
@@ -1577,7 +1623,9 @@ class AnswerCheck:
                     continue
             if not wanted:
                 continue
-            if wanted & told:
+            if wanted & told and claim_times.is_told(
+                plain, at + m.start(), at + m.end(), places, _times_in(plain)
+            ):
                 continue
             if not any(known for _, known in moments):
                 if not re.search(r"\b(UTC|GMT)\b", claim):
@@ -1586,9 +1634,7 @@ class AnswerCheck:
                     )
                 continue
             hour, minute = divmod(min(wanted), 60)
-            if _BOUND.search(words[: m.start()]) or any(
-                f"{w // 60:02}:{w % 60:02}" in asked for w in wanted
-            ):
+            if any(f"{w // 60:02}:{w % 60:02}" in asked for w in wanted):
                 continue
             label = _LABEL.match(words, m.end())  # a time in another zone than the claim says
             here = _named_zones(label[1])[0] if label else None
@@ -1599,6 +1645,13 @@ class AnswerCheck:
             ]
             span = next((r for r in ranges if r[0] <= at + m.start() < r[1]), None)
             if span and any(_inside(t, span[2], span[3]) for t in times) or not times:
+                continue
+            if (edge := claim_times.bound(words[: m.start()])) and any(
+                claim_times.within(edge, t, wanted) for t in times
+            ):
+                continue
+            if edge:
+                out.append(f"no record it rests on is on that side of {m[0]}")
                 continue
             near = claim[max(0, at + m.start() - 30) : at + m.end() + 6]
             hedged, exact = _HEDGED.search(near), ":" in m[0] or bool(m[6])
