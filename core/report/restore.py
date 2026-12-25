@@ -19,22 +19,31 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 
-from core.contracts import Exhibit, ExhibitExcerpt, ExhibitMatch, MatchMethod
+from core.contracts import ExcerptSplit, Exhibit, ExhibitExcerpt, ExhibitMatch, MatchMethod
 from core.ingest import forwarded
 from core.report.fmt import e, q
 from core.restore.fold import differences
 from core.restore.match import MAX_MATCHES, omitted
 from core.restore.store import (
     FIDELITY_WORDS,
+    Tally,
     load_excerpts,
     load_exhibits,
     load_matches,
     searched_sources,
     stale_reason,
+    tally,
 )
 from core.restore.view import ContextView, Line, match_view
 
 REPORT_CONTEXT_MAX_MATCHES = 3  # excerpts with more matches list them without full context
+
+# related_threads (core/restore/view.py) lists none: what that rules out, and what it does not.
+NO_RELATED = (
+    "<p class='muted'>No related thread found. On this phone, that is a thread sharing an "
+    "identifier other than the phone's own; anywhere else, one sharing at least two. A thread "
+    "elsewhere that shares only one is not listed.</p>"
+)
 
 CSS = """
 mark { background: #fbf1cf; color: inherit; padding: 0 2px; border-radius: 3px;
@@ -117,6 +126,8 @@ def match_notes(excerpt: ExhibitExcerpt, m: ExhibitMatch, body: str) -> list[str
 
 
 def not_found_text(conn: sqlite3.Connection, excerpt: ExhibitExcerpt) -> str:
+    if not excerpt.source_ids:
+        return f"<p><span class='nf'>Not searched.</span> {e(excerpt.searched)}</p>"
     curated = [
         s[1]
         for s in searched_sources(conn)
@@ -199,8 +210,31 @@ def view_block(view: ContextView) -> str:
             if r.more:
                 out.append(f"<p class='muted'>{r.more:,} more messages in the period.</p>")
     else:
-        out.append("<p class='muted'>No other thread shares these participants' identifiers.</p>")
+        out.append(NO_RELATED)
     return "".join(out)
+
+
+def found_sentence(t: Tally, split: ExcerptSplit) -> str:
+    """How many of an exhibit's quoted messages were found, and how many parts of it are not
+    counted as quoted messages."""
+    if not t.searched:
+        return "Not searched yet: no message was in the case when this exhibit was last searched."
+    said = (
+        f"{t.found} of {t.quoted} quoted message{'' if t.quoted == 1 else 's'} found in the "
+        "extraction."
+        if t.quoted
+        else "No quoted message to look for."
+    )
+    if n := len(t.aside):
+        part = "line" if split is ExcerptSplit.LINE else "paragraph"
+        said += (
+            f" {n} {part} is not counted: it is only a name, a time, or one word printed beside "
+            "them."
+            if n == 1
+            else f" {n} {part}s are not counted: each is only a name, a time, or one word printed "
+            "beside them."
+        )
+    return said
 
 
 def exhibit_section(
@@ -221,15 +255,22 @@ def exhibit_section(
         f"<span class='mono'>{e(ex.sha256)}</span>; one quoted message per "
         f"{'line' if ex.split.value == 'line' else 'paragraph'}.</p>"
     )
+    counted = tally(conn, ex.id)
+    out.append(f"<p>{found_sentence(counted, ex.split)}</p>")
     stale = stale_reason(conn, ex.id)
     if stale:
         out.append(f"<div class='banner'><strong>Search again.</strong> {e(stale)}</div>")
-    excerpts = load_excerpts(conn, ex.id)
-    found = 0
-    for x in excerpts:
+    for x in load_excerpts(conn, ex.id):
         matches = load_matches(conn, x.id)
-        found += bool(matches)
-        out.append(f"<h4>Quoted message {x.seq}</h4><blockquote>{q(x.text)}</blockquote>")
+        aside = counted.searched and x.id in counted.aside
+        heading = f"Part {x.seq}, not counted" if aside else f"Quoted message {x.seq}"
+        out.append(f"<h4>{heading}</h4><blockquote>{q(x.text)}</blockquote>")
+        if aside and not matches:
+            out.append(
+                "<p class='muted'>Only a name, a time, or one word printed beside them: too "
+                "little to say whether a message is in the records.</p>"
+            )
+            continue
         if not matches:
             out.append(not_found_text(conn, x))
             continue
@@ -263,11 +304,6 @@ def exhibit_section(
                 "<p class='muted'>Too many matches to print each conversation here; open them "
                 "on the review screen.</p>"
             )
-    out.insert(
-        2,
-        f"<p>{found} of {len(excerpts)} quoted message{'' if len(excerpts) == 1 else 's'} "
-        "found in the extraction.</p>",
-    )
     out.append("</div>")
     return "".join(out)
 

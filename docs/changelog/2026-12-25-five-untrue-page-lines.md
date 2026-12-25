@@ -1,0 +1,26 @@
+## 2026-12-25: Five things the screen, the report and the request letter could say untruly (#389)
+- Changed: five faults from the page review.
+  1. An exhibit typed as a phone shows it (a name and time above the words, or a time after them)
+     read "0 of 2 quoted messages found", and the draft letter repeated it. The matcher (1.1.0)
+     sets such a name and time aside; a line that is only a name in the case, a time, or one word
+     beside them is listed but not counted; and the Exhibits page, the report, the Selection audit
+     and the letter use one count. An exhibit added before any phone file reads "Not searched yet".
+  2. The request letter (1.2.0) said the evidence "consists of" the files it lists, called a file
+     of unknown coverage an examiner's selection, asked again for what was already produced, and
+     counted exhibits whose search was out of date. With no phone file in the case, its page said
+     every source is a full extraction. It now says only what the case shows.
+  3. "No other thread shares these participants' identifiers" was shown beside a thread on another
+     phone that shares one. The line now says what counts as related and what is not listed.
+  4. Opening a case whose `case.db` was gone made an empty one in its place and then said the case
+     was changed outside Mabillon. `connect_existing` (`core/db.py`) refuses; the screen closes the
+     case and says where the file should be.
+  5. The page after an unexpected error said nothing in the case had changed, which it cannot know.
+     It now says to check whether the last step was saved.
+- Where: PR #389
+- Verified: tests/test_page_faults.py (each fault, on synthetic data).
+- Open: a contact's name that the case does not hold, alone on its line, still counts as a quoted
+  message not found. An exhibit added before this change asks to be searched again once.
+- Affects: capabilities (exhibit matching); customer-facing claims: none. No verdict reads any of it.
+- Status doc: pending: in the versions list, Context Restore matcher 1.1.0 and request letter 1.2.0
+  (#389), and the report version of this PR; in the Context Restore line, add "a name and time
+  printed beside a message are set aside and not counted (#389)".

@@ -14,10 +14,15 @@ import html
 import sqlite3
 from dataclasses import dataclass
 
-from core.restore.store import load_excerpts, load_exhibits
+from core.restore.store import load_exhibits, stale_reason, tally
 
 # 1.1.0: the draft names the product Mabillon (formerly Baker). Nothing else changed.
-LETTER_VERSION = "1.1.0"
+# 1.2.0: says only what the case shows. The files listed are part of the evidence produced, not
+# all of it; only a curated report is said to hold what an examiner chose; a file that does not
+# state its coverage is said to not state it; the request leaves out what was already produced;
+# an exhibit's names and times are not counted as messages, and an exhibit to search again is
+# named for counsel instead of counted.
+LETTER_VERSION = "1.2.0"
 
 
 @dataclass(frozen=True)
@@ -50,22 +55,61 @@ def needs_request(conn: sqlite3.Connection) -> list[SourceLine]:
     return [s for s in _evidence_sources(conn) if s.fidelity != "full_extraction"]
 
 
-def _exhibits_not_found(conn: sqlite3.Connection) -> list[tuple[str, int, int]]:
-    """(exhibit label, quoted messages not found, quoted messages) for each exhibit with a miss."""
-    out = []
+def has_evidence(conn: sqlite3.Connection) -> bool:
+    """Whether any phone file is in the case."""
+    return bool(_evidence_sources(conn))
+
+
+def _exhibits_not_found(
+    conn: sqlite3.Connection,
+) -> tuple[list[tuple[str, int, int]], list[str]]:
+    """(exhibit label, quoted messages not found, quoted messages) for each exhibit with a miss,
+    and the label of each exhibit whose search is out of date, which says nothing of a miss."""
+    missing, stale = [], []
     for ex in load_exhibits(conn):
-        excerpts = load_excerpts(conn, ex.id)
-        missing = sum(
-            1
-            for x in excerpts
-            if conn.execute(
-                "SELECT 1 FROM exhibit_matches WHERE excerpt_id = ? LIMIT 1", (x.id,)
-            ).fetchone()
-            is None
+        if stale_reason(conn, ex.id):
+            stale.append(ex.label)
+        elif (t := tally(conn, ex.id)).missing:
+            missing.append((ex.label, t.missing, t.quoted))
+    return missing, stale
+
+
+def _items(ns: list[int], total: int) -> str:
+    """Which listed files a sentence is about: "It" and "Each" for all, else "Items 1, 3"."""
+    if total == 1:
+        return "It"
+    if len(ns) == total:
+        return "Each"
+    return f"Item{'' if len(ns) == 1 else 's'} {', '.join(map(str, ns))}"
+
+
+def _what_was_produced(srcs: list[SourceLine]) -> str:
+    """What the listed files are, as far as each file and its format say."""
+    curated = [n for n, s in enumerate(srcs, start=1) if s.fidelity == "curated_report"]
+    unstated = [n for n in range(1, len(srcs) + 1) if n not in curated]
+    listed = "file" if len(srcs) == 1 else "files"
+    said = f"The phone evidence produced in discovery so far includes the {listed} listed below."
+    if curated:
+        who = _items(curated, len(srcs))
+        said += (
+            f" {who} are examiner-generated reports."
+            if who.startswith("Items")
+            else f" {who} is an examiner-generated report."
+        ) + (
+            " A report of this kind contains only the records the examiner chose to include, so it "
+            "does not show the full contents of the extraction it was generated from."
         )
-        if missing:
-            out.append((ex.label, missing, len(excerpts)))
-    return out
+    if unstated:
+        who = _items(unstated, len(srcs))
+        does = "do" if who.startswith("Items") else "does"
+        said += f" {who} {does} not state whether everything in the extraction is included."
+    return said
+
+
+def _as_reported(extraction_type: str) -> str:
+    if extraction_type == "unknown":
+        return "[not stated in the report]"
+    return extraction_type.replace("_", " ")
 
 
 def request_letter(conn: sqlite3.Connection) -> str | None:
@@ -89,11 +133,8 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
         "",
         "Dear [Name]:",
         "",
-        "The phone evidence produced in discovery so far consists of the examiner-generated "
-        "report(s) listed below. A report of this kind contains only the records the examiner "
-        "chose to include, so it does not show the full contents of the extraction it was "
-        "generated from. To review that evidence completely, the defense requests the following "
-        "for each device listed:",
+        _what_was_produced(srcs) + " To review that evidence completely, the defense requests "
+        "the following for each device listed, except what has already been produced:",
         "",
         "1. The complete forensic extraction in its native format (for example the full "
         "extraction package or image produced by the acquisition tool, and any reader package "
@@ -106,7 +147,7 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
         "the time zone and display settings applied.",
         "4. The examiner's notes and any processing logs for the extraction and the report.",
         "",
-        "Reports produced so far:",
+        "Files this request covers:",
         "",
     ]
     for n, s in enumerate(srcs, start=1):
@@ -118,18 +159,19 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
         lines += [
             f"  {n}. {s.file_name} ({coverage})",
             f"     Device: {s.device or '[not stated in the report]'}",
-            f"     Extraction type as reported: {s.extraction_type.replace('_', ' ')}",
+            f"     Extraction type as reported: {_as_reported(s.extraction_type)}",
             f"     Tool as reported: {s.tool or '[not stated in the report]'}",
             f"     Extraction date as reported: {s.extracted_at_utc or '[not stated]'}"
             + (" (UTC)" if s.extracted_at_utc else ""),
             f"     SHA-256 of the file received: {s.sha256}",
         ]
-    missing = _exhibits_not_found(conn)
+    missing, stale = _exhibits_not_found(conn)
     if missing:
         lines += [
             "",
             "In addition, some messages quoted in the government's exhibits could not be "
-            "located in the report(s) above, so the defense cannot review them in context:",
+            "located in the phone records produced so far, so the defense cannot review them in "
+            "context:",
             "",
         ]
         lines += [
@@ -140,6 +182,13 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
             "",
             "Please produce the native records for those messages with their surrounding "
             "conversations, or identify where they appear in the material already produced.",
+        ]
+    if stale:
+        lines += [
+            "",
+            "[Before sending: the files in the case, or Mabillon's search, changed after these "
+            "exhibits were last searched, so this draft does not say whether their messages were "
+            "located. Search them again on the Exhibits page: " + "; ".join(stale) + "]",
         ]
     if full:
         lines += [
@@ -179,7 +228,7 @@ def letter_body(conn: sqlite3.Connection) -> str:
         return "".join(out)
     names = ", ".join(html.escape(s.file_name) for s in srcs)
     out.append(
-        f"<p>This audit covers what the supplied reports contain: {names}. Records an examiner "
+        f"<p>Not recorded as a full extraction: {names}. Records an examiner "
         "left out of a curated report were not available to Mabillon, so a finding here can change "
         "once the full extraction is reviewed. Below is a draft request for the full "
         "extraction and the extraction summary, for counsel to review. It is not legal advice "

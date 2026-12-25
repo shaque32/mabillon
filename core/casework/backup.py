@@ -141,7 +141,7 @@ def back_up(
     if dest.exists():
         raise ReviewError(f"{dest} already exists; wait a second and back up again")
 
-    conn = casedb.connect(case.db)  # CaseLocked for a locked encrypted case
+    conn = casedb.connect_existing(case.db)  # CaseLocked for a locked encrypted case
     try:
         try:
             audit_log.require_intact(conn, audit_log.anchors_path(case.db))
@@ -229,7 +229,7 @@ def _verify(case: Case, dest: Path) -> None:
     file removed on the screen between the database snapshot and the file copy would otherwise
     leave a backup whose database names a file it does not hold)."""
     copy = dest / DB_NAME
-    conn = casedb.connect(copy)
+    conn = casedb.connect_existing(copy)
     try:
         audit_log.require_intact(conn, audit_log.anchors_path(copy))
         logged = set()

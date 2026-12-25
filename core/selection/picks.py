@@ -40,7 +40,7 @@ from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.restore.fold import fold
 from core.restore.match import WORD_RE, Found, Index, Outcome, core_groups, find_every, segments
-from core.restore.store import load_excerpts, load_exhibits
+from core.restore.store import load_excerpts, load_exhibits, tally
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
 SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most this many words
@@ -267,10 +267,13 @@ def look_up(
     each printed label are looked for too."""
     looked = _words_of(index).looked
     if (words, whole) not in looked:
+        outcome = find_every(words, index, times=not whole)
         fullest = [group[0] for group in core_groups(words)]  # from each start: as pasted, labels
         nets = fullest[:1] if whole else fullest
+        if outcome.core is not None and WORD_RE.search(words, outcome.core[1]):
+            nets = [*nets, outcome.core]  # found without the time the exhibit prints after it
         looked[words, whole] = (
-            find_every(words, index),
+            outcome,
             frozenset().union(*(same_words(words[a:b], index) for a, b in nets)),
         )
     outcome, same = looked[words, whole]
@@ -305,9 +308,21 @@ def document_lookups(
 
 
 def exhibit_lookups(conn: sqlite3.Connection, exhibit_id: str, index: Index) -> list[Lookup]:
-    """Each quoted message of a pasted exhibit, as Context Restore split it, looked up again.
-    Empty when Context Restore has not searched the exhibit yet."""
-    return [look_up(conn, x.text, x.seq, index) for x in load_excerpts(conn, exhibit_id)]
+    """Each quoted message of a pasted exhibit, as Context Restore split it, looked up again; a
+    name or a time printed beside one, which Context Restore does not count, is not. Empty when
+    Context Restore has not searched the exhibit yet."""
+    aside = tally(conn, exhibit_id).aside
+    return [
+        Lookup(
+            " ".join(x.text.split()),
+            x.seq,
+            skipped="only a name, a time, or one word printed beside them",
+            hits=whole_messages(x.text, index),
+        )
+        if x.id in aside
+        else look_up(conn, x.text, x.seq, index)
+        for x in load_excerpts(conn, exhibit_id)
+    ]
 
 
 def exhibit_ids(conn: sqlite3.Connection) -> list[tuple[str, str]]:
