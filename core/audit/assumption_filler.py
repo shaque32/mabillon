@@ -340,7 +340,13 @@ MAX_PROPOSALS = 8
 #      (`own_length.py`: never "which rang for two minutes"). A zone's name after a comma or "in"
 #      is read ("June 2, 2026, Pacific time"). "Just over ten seconds" reaches 20 seconds. "On and
 #      before June 2" takes in June 2.
-FILLER_VERSION = "37"
+#  38: a date is read only when the claim tells one act (`one_act.py`; sending and receiving one
+#      message is one), and only plain words stand between the two: never "DIAZ called on June 2 and
+#      REYES wrote", "On June 2, DIAZ reported that REYES wrote". A state is an act too
+#      ("DIAZ was in Miami"), and a heading's or a cite's date is no act's. "During June 2"
+#      and "in the period from June 2 to June 9, inclusive" are read. A length is read only in a
+#      few whole shapes.
+FILLER_VERSION = "38"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)

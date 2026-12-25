@@ -26,8 +26,7 @@
   the change, so this is regression evidence.
 - Open: a plain claim with an unusual word before its date stays Unproven, on purpose ("texted
   about the car on June 2": the date may be the car's). A made-up sentence tests only the wordings
-  its author thought of. "Called for less than a minute" is still Contradicted by a call logged at
-  0 seconds.
+  its author thought of.
 - Affects: capabilities (fewer claims are tested, and some wrong answers are gone); no privacy or
   performance change; no customer-facing claim change.
 - Status doc: pending: section 2, filler 37 "a date is read as the day of the act, and a length as

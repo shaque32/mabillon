@@ -962,6 +962,11 @@ _NEAREST = re.compile(
     r" is [^<()]*? (?:before|after) it \((?P<local>" + _LOCAL + "|" + _READING + r")\)",
     re.S,
 )
+# "The record is within the stated time (<time>)", "the record is 4 h after it (<time>)"
+_PLACED = re.compile(
+    r"\b[Tt]he record is (?:within the stated time|\d[^<()]*? (?:before|after) it)"
+    r" \((?P<local>" + _LOCAL + "|" + _READING + r")\)"
+)
 # a record under "Other explanations to check": its words, what was read, then its own line
 _AS_STORED = re.compile(
     r"Time as stored: (?:<[^>]*>)?(?P<raw>[^<]*?)(?:<[^>]*>)?"
@@ -1227,6 +1232,7 @@ class Tracer:
             self.searched,
             self.dated_records,
             self.nearest,
+            self.placed,
             self.stored_time,
             self.alternatives,
             self.irrelevant,
@@ -2642,6 +2648,15 @@ class Tracer:
                     f"{words[:80]!r} at {m.group('local')}",
                     f"no {m.group('what')} of the case is that one",
                 )
+
+    def placed(self, page: str, text: str, rep: Report) -> None:
+        """Where the Timeline says a record is, beside a time it is not compared with. Which record
+        the sentence means is read_timeline.py's to work out."""
+        for m in _PLACED.finditer(text):
+            rep.counts["records placed beside a stated time"] += 1
+            self._read.append(m.span("local"))
+            if not any(m["local"] in self._forms(r) for r in self.recs.values()):
+                rep.add(WRONG_TIME, page, _text(m[0]), "no record of the case has that time")
 
     def stored_time(self, page: str, text: str, rep: Report) -> None:
         """The time a near miss gives as its record stores it: as exported, and in UTC."""

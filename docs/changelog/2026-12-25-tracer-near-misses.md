@@ -26,8 +26,9 @@
   0.8.1: on 3,738 timeline rows made from the case documents and 12,000 made quotes, the tracer and
   `core/` differ on 2 quotes, both a fraction sign written against a word ("bring½") or a smiley
   before the quote.
-- Open: 0.8.1 has not read the pages of the phones yet; the run is on #394's final commit. No
-  practice phone gives a claim with a failed count, or a covered claim with an open
+  The Timeline, report and Selection audit of the three phones, drawn with the last timeline
+  wordings: 0 mismatches.
+- Open: 0.8.1's full run is on #394's final commit. No practice phone gives a claim with a failed count, or a covered claim with an open
   near miss, so those lines are held by tests only. A case with a near miss an expert has answered
   says more than the tracer knows, and fails. It still refuses a case that holds an exhibit;
   reading one comes after #389.

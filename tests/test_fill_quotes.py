@@ -182,6 +182,7 @@ def test_without_claims_comma(words, text, want):
     assert _without_claims_comma(words, text) == want
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_model_quote_with_the_claims_comma_finds_the_message(conn):
     # The record reads "its done"; the claim writes "its done," and the model copied the
     # comma. Without it the checks find the message; with it they found nothing.
@@ -207,6 +208,7 @@ def test_a_model_quote_with_the_claims_comma_finds_the_message(conn):
     "verb",
     ["complained to REYES by text", "threatened REYES by text", "admitted to REYES by text"],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_characterized_quote_stays_for_the_expert(conn, verb):
     quote = "dont text me about it, use telegram"
     text = f'On March 19, 2026, PETROV {verb}: "{quote}", referring to the search.'
@@ -673,6 +675,7 @@ def test_one_act_with_its_own_time_keeps_it(conn, rest):
     assert any(a.template_id == "record_time" for a in made), reasons(filler)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_joining_word_after_the_act_s_own_quote_keeps_its_time(conn):
     # ", then" joins a second act after the quoted one: the time and the quote both come
     # before it, so the time is the quoted message's own (third Claude review on #283)
@@ -751,6 +754,7 @@ def test_an_asked_question_alone_keeps_its_time(conn):
     assert not any("times one act from another" in d.reason for d in filler.drops), reasons(filler)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_question_before_a_reply_keeps_its_own_time(conn):
     # "wrote" is the first act and the time and quote come before "replied": the time is the
     # question's own (fourth Claude review on #283)
@@ -892,6 +896,7 @@ def test_a_reply_by_text_message_keeps_its_own_words_time(conn):
     assert "record_time" in [t for t, _ in _timed(made)], reasons(filler)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_two_calls_at_the_same_moment_keep_the_time(conn):
     # v5 V053's shape: the one clock time dates both acts
     text = f"{AT_910} PETROV called REYES at the same moment REYES placed a call."
@@ -923,6 +928,7 @@ def test_a_time_after_a_leading_first_act_is_not_the_reply_s(conn):
         'PETROV wrote "Got it!" then went offline.',
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_next_to_and_at_once_are_no_second_act(conn, rest):
     # sixth Claude review on #283
     quote = "Got it" if "Got it" in rest else MY_WAY
@@ -1512,6 +1518,7 @@ def test_a_leading_clause_holding_the_time_still_times_the_first_act(text, words
     assert _clock_time_of_another_act(text, words, MY_WAY)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_punctuation_inside_the_marks_is_not_part_of_the_quote(conn):
     # eighth Claude review on #283: "on my way," with the claim's comma inside the marks
     text = f'{AT_910} PETROV wrote "{MY_WAY}," then went offline.'

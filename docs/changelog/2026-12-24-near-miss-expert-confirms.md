@@ -44,6 +44,10 @@
   is on the phone of somebody the claim does not name, when the phone logged a message as sent by its
   owner and the claim says the other side sent it, or when a longer message holds the claim's own
   words in other capitals. It says which phone logged a call and which way, and when no app is named.
+  After the review of 024bca86: rows stored more than once count as one message only when every two of
+  them are within a minute of each other, so the answer no longer depends on the order of the rows.
+  The report's trace names the expert whose answer a near miss rests on, and a verdict the expert
+  overrode no longer shows "Wrong, as an expert confirmed" on the claim page.
 - Open: the shapes were chosen on the development phones, so how often a near miss is shown wrongly
   on a new phone is unverified. Left out because they did badly: a call of another length, fewer
   calls than claimed, and exact words from another sender.

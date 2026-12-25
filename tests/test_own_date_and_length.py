@@ -1,4 +1,4 @@
-"""A date and a call length are read only when they are the claim's own (filler 37).
+"""A date and a call length are read only when they are the claim's own (fillers 37 and 38).
 
 "After the date of June 2, 2026, X wrote ..." was read as June 2 itself and came out Supported on a
 message of that day, with no reviewer; "on the phone seized on June 2" was read as the message's
@@ -9,6 +9,7 @@ never answered (review of PR 394, 2026-12-25).
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime
 
 import pytest
@@ -56,6 +57,7 @@ SAID = 'REYES wrote "need 2 more" on Viber'
         f"From the June 2, 2026 message, {SAID}.",
         f"Separate from the June 2, 2026 call, {SAID}.",
         f"From the call on June 2, 2026, {SAID}.",
+        f"During the trip of June 2, 2026, {SAID}.",
         f"Around the evening of June 2, 2026, {SAID}.",
         f"Near the date of June 2, 2026, {SAID}.",
         f"About their contact on June 2, 2026, {SAID}.",
@@ -77,10 +79,76 @@ SAID = 'REYES wrote "need 2 more" on Viber'
         # another clause, with its own act
         f"Although Owner called DIAZ on June 2, 2026, {SAID}.",
         f"If Owner texted DIAZ on June 2, 2026, {SAID}.",
+        # its own day, perhaps, but not in words code reads
+        f"On June 2, 2026, after the raid, {SAID}.",
+        f"On June 2, 2026, at 9:05 p.m., two days after the raid, {SAID}.",
+        f"On June 2, 2026, moments later, {SAID}.",
+        f"In a message REYES sent DIAZ on June 2, 2026, {SAID}.",
+        "REYES texted DIAZ on June 2, 2026, and DIAZ replied.",
+        "The message REYES sent on June 2, 2026 said so.",
+        "Sent on June 2, 2026, the message from REYES said so.",
+        # a second act, on the other side of the date or of the message (overseer, 2026-12-25)
+        f"On June 2, 2026, the lab reported that {SAID}.",
+        'On June 2, 2026, I reviewed a Viber message in which REYES wrote "need 2 more".',
+        f"On June 2, 2026, DIAZ admitted that {SAID}.",
+        'On June 2, 2026, DIAZ deleted the message "need 2 more" that REYES wrote on Viber.',
+        'On June 2, 2026, DIAZ read the message "need 2 more" from REYES on Viber.',
+        'On June 2, 2026, DIAZ showed a friend the Viber message "need 2 more" from REYES.',
+        'On June 2, 2026, DIAZ forwarded the message "need 2 more" that REYES wrote on Viber.',
+        f"{SAID} about what happened on June 2, 2026.",
+        f"{SAID} about the call on June 2, 2026.",
+        f"{SAID} to the number saved on June 2, 2026.",
+        f"{SAID} under a picture DIAZ sent on June 2, 2026.",
+        f"{SAID} because DIAZ called on June 2, 2026.",
+        f"{SAID}, but DIAZ called on June 2, 2026.",
+        f"{SAID} and DIAZ called on June 2, 2026.",
+        f"{SAID}, then called DIAZ on June 2, 2026.",
+        f"{SAID}, and on June 2, 2026 called DIAZ.",
+        f"{SAID} to call DIAZ on June 2, 2026.",
+        f"DIAZ called on June 2, 2026 and {SAID}.",
+        f"DIAZ called on June 2, 2026; {SAID}.",
+        f"DIAZ called on June 2, 2026. {SAID}.",
+        f"The June 2, 2026 meeting came after {SAID}.",
+        "On June 2, 2026, REYES received a call and wrote to DIAZ.",
+        "REYES called DIAZ and they spoke again on June 2, 2026.",
         # the act came on a later day
         "On June 2, 2026, REYES was arrested and two days later wrote to DIAZ.",
         "On June 2, 2026, REYES was arrested, and the next day he wrote to DIAZ.",
         "On June 2, 2026, REYES was arrested and later wrote to DIAZ.",
+        # the sentence goes on with something else, or tells a state of somebody's
+        # and a date in a heading or a cite
+        'Report June 2, 2026: REYES wrote "need 2 more".',
+        'Report, Tuesday, June 2, 2026: REYES wrote "need 2 more".',
+        'Report, Tuesday, June 2, 2026, REYES wrote "need 2 more".',
+        'Report, June 2, 2026, REYES wrote "need 2 more".',
+        'REYES wrote "need 2 more", and on June 2, 2026 was in Miami.',
+        'REYES wrote "need 2 more", then on June 2, 2026 went silent.',
+        'REYES wrote "need 2 more", and June 2, 2026 was the drop.',
+        'REYES wrote "need 2 more" as DIAZ, on June 2, 2026, slept.',
+        'On June 2, 2026 DIAZ was in Miami, and REYES wrote "need 2 more".',
+        'On June 2, 2026 DIAZ had a fever, and REYES wrote "need 2 more".',
+        'On June 2, 2026 there was a call with DIAZ, and REYES wrote "need 2 more".',
+        'On June 2, 2026 DIAZ was in Miami. REYES wrote "need 2 more".',
+        'REYES wrote "need 2 more" on Viber (Exhibit 4, June 2, 2026).',
+        'REYES wrote "need 2 more" on Viber (June 2, 2026 extraction).',
+        'Exhibit 4 (June 2, 2026): REYES wrote "need 2 more".',
+        'In Exhibit 4 (June 2, 2026) REYES wrote "need 2 more".',
+        'DIAZ, June 2, 2026: REYES wrote "need 2 more".',
+        'On June 2, 2026, DIAZ told agents that the message "need 2 more" was from REYES.',
+        "Report; June 2, 2026, REYES wrote to DIAZ.",
+        "Lab notes of June 2, 2026, REYES wrote to DIAZ.",
+        "Lab notes of June 2, 2026. REYES wrote to DIAZ.",
+        "REYES wrote to DIAZ [Exhibit 4 (Miami), June 2, 2026].",
+        "DIAZ, who read REYES's message, was on June 2, 2026 in Miami.",
+        "On June 2, 2026, REYES wrote to DIAZ, then went offline.",
+        # what somebody did to a message that was there already
+        'On June 2, 2026, DIAZ saved the Viber message "need 2 more" from REYES.',
+        'On June 2, 2026, DIAZ forwarded the Viber message "need 2 more" from REYES.',
+        'On June 2, 2026, DIAZ answered the Viber message "need 2 more" from REYES.',
+        # what the message was about
+        f"{SAID} for a call on June 2, 2026.",
+        # the word before the date is a time word, and what comes before it is not
+        f"During the trip of June 2, 2026, {SAID}.",
     ],
 )
 def test_a_date_that_is_not_the_acts_own_is_not_read(text):
@@ -99,9 +167,6 @@ def test_a_date_that_is_not_the_acts_own_is_not_read(text):
         f"After 9 a.m. and before 5 p.m. on June 2, 2026, {SAID}.",
         f"About three minutes later, at 9:05 p.m. on June 2, 2026, {SAID}.",
         f"After the raid, on June 2, 2026, {SAID}.",
-        f"On June 2, 2026, after the raid, {SAID}.",
-        f"On June 2, 2026, at 9:05 p.m., two days after the raid, {SAID}.",
-        f"On June 2, 2026, moments later, {SAID}.",
         f"Records show that on June 2, 2026, {SAID}.",
         f"In a message sent on June 2, 2026, {SAID}.",
         f"In June 2026, {SAID}.",
@@ -110,21 +175,75 @@ def test_a_date_that_is_not_the_acts_own_is_not_read(text):
         "The records hold a LINE message received by the TARGET PHONE on June 2, 2026.",
         "Between REYES and DIAZ there were four calls on June 2, 2026.",
         f"From 9 p.m. to 11 p.m. on June 2, 2026, {SAID}.",
+        "REYES texted DIAZ during June 2, 2026.",
+        "REYES sent DIAZ no messages in the period from June 2, 2026 to June 9, 2026.",
+        "During the period from June 2, 2026 to June 9, 2026, REYES called DIAZ.",
+        "REYES texted DIAZ throughout June 2026.",
         "For the day of June 2, 2026, the log shows no calls between REYES and DIAZ.",
+        "On June 2, 2026, REYES used the TARGET PHONE to send a Viber message to DIAZ.",
+        "On June 2, 2026, REYES called DIAZ, and they spoke for two minutes.",
+        "REYES's call to DIAZ on June 2, 2026 began at 9:05 p.m.",
+        "On June 2, 2026, both phones logged a call lasting one minute.",
+        "The first recorded Viber message from REYES was received on June 2, 2026.",
+        'On June 2, 2026, DIAZ received a Viber message sent by REYES that said "need 2 more".',
         "When REYES called DIAZ on June 2, 2026, DIAZ answered.",
-        f"In a message REYES sent DIAZ on June 2, 2026, {SAID}.",
-        "REYES texted DIAZ on June 2, 2026, and DIAZ replied.",
         "PETROV's text to REYES about the barn code was sent on June 2, 2026.",
-        "The message REYES sent on June 2, 2026 said so.",
-        "Sent on June 2, 2026, the message from REYES said so.",
         "The TARGET PHONE logged five FaceTime video calls on June 2, 2026.",
         "The TARGET PHONE had no communication of any kind with (212) 555-0144 on June 2, 2026.",
         "The message from orlov.detailing to jr.parts.nyc was sent on June 2, 2026.",
         "SUBJECT-1 went home. On June 2, 2026, SUBJECT-1 called SUBJECT-2.",
+        "On June 2, 2026, the TARGET PHONE missed an incoming call from (212) 555-0144.",
+        "On June 2, 2026, inclusive, REYES called DIAZ.",
+        "REYES, her call with DIAZ was at about 9:05 p.m. on June 2, 2026.",
+        "REYES spoke to DIAZ by phone at 9:05 p.m. on June 2, 2026 in the Pacific zone.",
+        "REYES first contacted DIAZ on June 2, 2026, two days after the seizure.",
+        "REYES had no contact with DIAZ on Telegram or SMS on June 2, 2026.",
+        'REYES wrote "need 2 more" on Viber (June 2, 2026, at 9:05 p.m.).',
+        'REYES texted DIAZ on June 2, 2026: "need 2 more".',
+        'On Tuesday, June 2, 2026, REYES wrote "need 2 more".',
+        'At 9:05 p.m., on Tuesday, June 2, 2026, REYES wrote "need 2 more".',
+        'On the evening of Tuesday, June 2, 2026, REYES wrote "need 2 more".',
+        'Tuesday, June 2, 2026: REYES wrote "need 2 more".',
+        "The log records its call to (212) 555-0144 at 5:40 p.m. on Tuesday, June 2, 2026.",
+        'REYES wrote "need 2 more" on Viber (June 2, 2026).',
+        'June 2, 2026: REYES wrote "need 2 more".',
+        "REYES and DIAZ had four calls on June 2, 2026, three of them placed by REYES.",
+        "On June 2, 2026, there were three calls between REYES and DIAZ.",
+        "Texts were exchanged between REYES and DIAZ on June 2, 2026.",
+        'REYES\'s June 2, 2026 iMessage, "need 2 more", told DIAZ that he was busy.',
+        'That day, June 2, 2026, REYES wrote "need 2 more".',
+        'On Thanksgiving morning, June 2, 2026, REYES wrote "need 2 more".',
     ],
 )
 def test_the_acts_own_date_is_read(text):
     assert other(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # claims the later guards are tested on with this rule off (`any_date_or_length`)
+        'The Telegram message of June 2, 2026, "need 2 more", shows that DIAZ sold drugs.',
+        'On June 2, 2026, REYES instructed DIAZ by Telegram to hide the car, writing "now".',
+        'On June 2, 2026, REYES threatened DIAZ by text: "need 2 more".',
+        "On June 2, 2026, about six minutes later, at about 9:00 p.m., REYES called DIAZ.",
+        "On June 2, 2026, while driving, REYES wrote to DIAZ.",
+        "REYES called DIAZ on June 2, 2026 at the same moment DIAZ placed a call.",
+        'On June 2, 2026, REYES texted DIAZ "its done," which shows the job was finished.',
+        "On June 2, 2026, REYES wrote to DIAZ, and DIAZ read it within a minute.",
+        "On June 2, 2026, REYES and DIAZ exchanged messages, and REYES wrote to him.",
+        "The call at 9:00 p.m. on June 2, 2026 was with DIAZ, whom REYES also phones.",
+    ],
+)
+def test_a_claim_that_tells_two_acts_stays_unread(text):
+    assert other(text) is not None
+
+
+def test_a_long_heading_of_times_is_read_in_time():
+    # each "p.m." and comma may be read two ways, which once doubled the work every time
+    began = time.monotonic()
+    assert other("at 9:05 p.m., " * 40 + f"Zed, June 2, 2026: {SAID}.") is not None
+    assert time.monotonic() - began < 5
 
 
 def test_an_open_or_a_two_ended_range_keeps_its_own_word():
@@ -134,7 +253,9 @@ def test_an_open_or_a_two_ended_range_keeps_its_own_word():
     text = "There were no calls between PETROV and REYES before the June 2, 2026 meeting."
     assert other(text, open_end=True) is not None
     text = "Beginning on June 2, 2026 and ending on June 9, 2026, there were no calls."
-    assert other(text) is not None and other(text, ranged=True) is None
+    assert other(text) is not None
+    start, end = text.index("June 2"), text.index(", there")
+    assert another_acts_date(text, start, end, ranged=True) is None
 
 
 CALLED = "On June 2, 2026, at 12:00 p.m., Item 1 called (212) 555-0199"
@@ -148,12 +269,24 @@ CALLED = "On June 2, 2026, at 12:00 p.m., Item 1 called (212) 555-0199"
         " and was on hold for two minutes.",
         " and hung up after two minutes.",
         " for two minutes and another three minutes.",
+        ", a call that lasted two minutes, and a second call.",
+        " for two minutes and a second time.",
+        " on a 30 second call that lasted two minutes.",
         " for two minutes until someone picked up.",
         " for two minutes, with no answer.",
         ", and a two minute voicemail was left.",
         " and left a voicemail lasting two minutes.",
         ". The meeting lasted two minutes.",
         " while driving for two minutes.",
+        " on a call of two minutes.",
+        " about a call that lasted two minutes.",
+        ". The last such call lasted two minutes.",
+        ". A typical call lasted two minutes.",
+        ". They spoke again for two minutes.",
+        " but spoke for two minutes with a relative.",
+        ", and nobody spoke for two minutes.",
+        " and both were silent, on a call of two minutes.",
+        " for two minutes, then to her boss.",
         " and let it ring for two minutes.",
         ", and the ringing lasted two minutes.",
     ],
@@ -174,8 +307,7 @@ def test_a_length_that_is_not_the_calls_is_not_read(rest):
         ". It lasted two minutes.",
         ". The call connected and lasted two minutes.",
         " and stayed on the line for two minutes.",
-        " on a call of two minutes.",
-        " in a call lasting two minutes, from Item 2.",
+        " and stayed on the phone for two minutes.",
     ],
 )
 def test_the_calls_own_length_is_read(rest):
@@ -220,3 +352,19 @@ def test_no_checked_range_is_made_from_such_a_date(template, lead, words, end):
         check_window(first, datetime(2026, *end), words, f"{lead}, {SAID}.", "", template)
     own = "In June 2026" if end == (7, 1) else "On June 2, 2026"
     check_window(first, datetime(2026, *end), own, f"{own}, {SAID}.", "", template)
+
+
+@pytest.mark.parametrize("dates", ["June 2, 2026 to June 9, 2026", "June 2 through June 9, 2026"])
+@pytest.mark.parametrize("lead", ["During the period from", "In the period from", "During"])
+def test_a_range_that_opens_the_claim_is_its_own(lead, dates):  # noqa: ANN001
+    # the filler hands over the whole range, so the comma stands right after it
+    text = f"{lead} {dates}, REYES called DIAZ."
+    at = text.index(dates)
+    assert another_acts_date(text, at, at + len(dates), ranged=True) is None
+
+
+def test_notes_for_a_period_still_leave_its_dates_unread():
+    text = "Lab notes for the period from June 2 to June 9, 2026, REYES called DIAZ."
+    at = text.index("June 2")
+    end = text.index(", REYES")
+    assert another_acts_date(text, at, end, ranged=True) is not None

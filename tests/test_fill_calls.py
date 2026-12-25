@@ -303,6 +303,7 @@ def test_an_ordinal_on_the_call_s_app_keeps_the_event(conn):
     ],
 )
 @pytest.mark.parametrize("length", [True, False])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_an_ordinal_beside_a_tested_length_keeps_the_event(conn, noun, length):
     # "a second" before a call is an ordinal, not a length the row tests, however many of the
     # call's words stand between (CodeRabbit on #279)
@@ -353,6 +354,7 @@ def test_a_caller_read_through_an_ordinal_always_keeps_its_event(conn, monkeypat
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_second_is_a_length_only_where_a_length_leads_into_it(conn, noun, kind):
     # "a second" is cut as a tested length only after "lasted", "for" and the like; anywhere
     # else it is an ordinal and keeps the event, whatever stands between it and "call" (Claude
@@ -384,6 +386,7 @@ def test_a_missed_call_with_an_ordinal_tells_the_expert_of_the_unread_part(conn)
 
 
 @pytest.mark.parametrize("length", ["90 second", "ninety second"])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_second_after_digits_is_a_length(conn, length):
     # "a 90 second WhatsApp call": a length the row tests, never an ordinal, as "a ninety
     # second WhatsApp call" reads (Claude review on #279)
@@ -414,6 +417,7 @@ def test_a_second_after_digits_is_a_length(conn, length):
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_second_followed_by_more_words_stays_an_ordinal(conn, text, kind):
     # a length lead before "a second" is not enough: its clause must end there, so "for a
     # second time" and "minutes, and a second call" state an earlier or another call no check
@@ -437,6 +441,7 @@ def test_a_second_followed_by_more_words_stays_an_ordinal(conn, text, kind):
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_and_a_second_before_more_words_is_no_part_of_the_length(conn, after, kind):
     # ", and a second on Item 1" may be a second call by ellipsis, even where the model reads
     # "one minute, and a second" as the length (Claude review on #279)
@@ -455,6 +460,7 @@ def test_and_a_second_before_more_words_is_no_part_of_the_length(conn, after, ki
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_length_no_row_tests_keeps_the_event(conn, text, kind):
     # the row tests "about two minutes"; "30 second" is a length no check reads, so the claim
     # never rests on the time row alone (Claude review on #279)
@@ -506,6 +512,7 @@ def test_a_length_no_row_tests_keeps_the_event(conn, text, kind):
         ("the thirty-second call", (32, 32), [], []),
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_stated_length_is_read_only_where_a_row_tests_it(text, tested, read, unread):
     from core.audit.assumption_filler import _tested_lengths_in
 
@@ -969,6 +976,7 @@ def test_a_contact_or_number_by_what_the_log_shows_keeps_the_event_on_every_path
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_more_ways_to_name_a_contact_or_number_keep_the_event(conn, words, kind):
     # each names the other side as a saved contact or a phone number, which no check reads,
     # so a timing claim can never rest on its time row alone (filler 15)
@@ -1164,6 +1172,7 @@ def test_unread_words_are_whole_words(conn):
     )
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_one_length_stated_for_two_calls_keeps_the_event(conn):
     # a tested length covers one stated length only (Claude review on #279)
     text = (
@@ -1840,6 +1849,7 @@ def test_the_length_forms_follow_the_call_s_app(conn: sqlite3.Connection, joined
         ("that was connected by PETROV for", False),
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_only_the_call_s_own_connected_needs_no_event_on_a_fill(
     conn: sqlite3.Connection, joined: str, read: bool
 ) -> None:

@@ -162,7 +162,11 @@ READ = re.compile(
             rf"{N} differs? from the records the sentence names by more than {N} min",
             rf"{N} speaks? of records that are absent",
             rf"{N} names? a record (?:that is not at|within) the stated time",
-            rf"{N} names? a weekday the calendar|{N} match(?:es)?, and {N} names? no record",
+            rf"{N} (?:is|are) not at the stated time: the record the sentence names is more than"
+            rf" {N} min from it",
+            rf"{N} names? a record beside (?:a negation|other words about time)",
+            rf"{N} names? a weekday the calendar",
+            rf"{N} (?:is|are) at the stated time, and {N} names? no record",
             rf"{N} puts? a record on the other side",
             rf"^\W*{N} dates or times: .*",
             rf"The other {N} are not listed",

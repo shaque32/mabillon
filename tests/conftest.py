@@ -117,3 +117,16 @@ def _case_keys(monkeypatch: pytest.MonkeyPatch):  # noqa: ANN202
     monkeypatch.setattr(encryption, "DEFAULT_KDF", encryption.Kdf(n=1 << 10))
     yield
     encryption.forget_all()
+
+
+@pytest.fixture
+def any_date_or_length(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read every date and length a claim states, whoever they belong to.
+
+    Since filler 38 a claim that tells a second act, or writes its call's length in an unusual
+    shape, is left unread and stays Unproven (`own_date.py`, `own_length.py`). The later guards
+    must hold on their own too, so their tests turn that first one off.
+    `test_a_claim_that_tells_two_acts_stays_unread` holds the same claims with it on.
+    """
+    monkeypatch.setattr("core.audit.own_date.another_acts_date", lambda *a, **k: None)
+    monkeypatch.setattr("core.audit.own_length.another_length", lambda *a, **k: None)

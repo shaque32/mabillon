@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 
+from core.audit import one_act
 from core.audit.touching_words import WEEKDAY, WHEN, WHEN_TAIL_RE
 
 # a sentence ends at a stop that is not part of "9 a.m.", an initial or a short title
@@ -41,6 +42,13 @@ _ORDER_END_RE = re.compile(
     rf"\b{_ORDER}\s+(?P<when>(?:(?:{WHEN}|{_DAY_PART})\s*)*)$", re.IGNORECASE
 )
 # "around the evening of", "about the date of": near the date, not on it
+# "during January 22-23", "in the period from January 22 to January 23": the date's own words only
+# where nothing else stands between them and the date ("during the trip of June 2")
+_DURING_RE = re.compile(
+    r"\b(?:(?:during|throughout)|(?:during|throughout|in|over|for|within)\s+the\s+"
+    r"(?:(?:whole|entire|same)\s+)?period(?:\s+(?:from|of|between))?)\s*$",
+    re.IGNORECASE,
+)
 _NEAR_THE_DATE_RE = re.compile(
     rf"\b(?:about|around|approximately)\s+(?:the|of|on|that)\b"
     rf"(?P<when>(?:\s*(?:{WHEN}|{_DAY_PART}))*)\s*$",
@@ -164,7 +172,7 @@ _PLAIN = frozenset(
     person people user's
     whatsapp signal telegram viber skype facetime instagram snapchat messenger facebook line wickr
     discord groupme threema teams wechat kik
-    there whatsoever ever
+    there whatsoever means ever inclusive local zone pt et ct mt
     """.split()
 )
 _WORD_RE = re.compile(r"[^\s,()\[\]\"\u201c\u201d]+")
@@ -278,18 +286,186 @@ def _short(words: str) -> str:
     return " ".join(words.split()[-6:])
 
 
+_WHOSE_RE = re.compile(r"\b(?:that|which|who|whom|whose|where)\b", re.IGNORECASE)
+# "used the TARGET PHONE to send"
+_USED_TO_RE = re.compile(
+    r"\bused\s+(?:the|an?|his|her|their|its)\s+(?:[\w-]+\s+){1,4}$", re.IGNORECASE
+)
+_DATED_BY_RE = re.compile(rf"\b\w+(?:ed|own|ught|und|aken)\s+(?:{WHEN}\s*)*$", re.IGNORECASE)
+_TOPIC_RE = re.compile(
+    r"\b(?:about|regarding|concerning|over)\s+(?:(?:the|an?|his|her|their|its|what|how|why|when|"
+    r"that|this|these|those|it|them|him)\b|\w+ing\b)|"
+    # "wrote (quote) for a call on June 2", never "called for a minute on June 2"
+    r"\bfor\s+(?:the|an?|his|her|their|its|that|this|another)\s+(?!(?:\w+\s+)?(?:seconds?|minutes?|"
+    r"hours?|half|total|duration)\b)\w+",
+    re.IGNORECASE,
+)
+
+
+# a word that starts something new between the act and the date
+_JOINS_RE = re.compile(
+    r"\b(?:and|then|but|as|so|yet|while|when|where|because|though|although|whereas|until)\b|;",
+    re.IGNORECASE,
+)
+# "between REYES and DIAZ", "at 9:05 and 9:10 p.m.", "after 9 a.m. and before 5 p.m."
+_BOTH_ENDS_RE = re.compile(
+    r"\b(?:between|both)\b[^;]*?\band\b|"
+    r"\b(?:and|or)\s+(?:(?:at|before|after|about|approximately|around|by|until)\s+)*"
+    r"\d{1,2}(?::\d{2}){0,2}\s*[ap]\.?m\b",
+    re.IGNORECASE,
+)
+# "on March 12, 2026, two days after the seizure.": where the date falls
+_FALLS_RE = re.compile(
+    r"^\s*,\s*(?:about\s+)?[\w-]+\s+(?:hours?|days?|weeks?|months?)\s+(?:after|before)\s+"
+    r"(?:the|his|her|their|[A-Z][\w-]*['\u2019]s)\s+[\w-]+\s*\.?\s*$"
+)
+_ONLY_THE_TIME_RE = re.compile(rf"\s*(?>(?:dated\b|{WHEN}|\.)\s*)*+", re.IGNORECASE)
+# "That day, June 2, 2026,", "On Thanksgiving morning, November 26, 2026,"
+_THAT_DAY_RE = re.compile(
+    rf"\s*(?:(?:on\s+)?that\s+(?:same\s+)?(?:{_DAY_PART})|on\s+(?:(?:christmas|thanksgiving|easter|"
+    rf"halloween|independence|labor|memorial|valentine['\u2019]s|new\s+year['\u2019]s|the)\s*)+"
+    rf"(?:eve\s*)?(?:{_DAY_PART})?)\s*,\s*",
+    re.IGNORECASE,
+)
+_HEADS_RE = re.compile(
+    rf"\s*(?:,?\s*{WHEN})*\s*\)?\s*(?::(?!\d)|[\u2013\u2014]|-(?=\s))", re.IGNORECASE
+)
+
+
+def _of_a_cite(sentence: str, start: int, end: int, act_before: bool) -> str | None:
+    """The words of a cite that holds the date: "(Exhibit 4, June 2, 2026)". A date in brackets
+    is the act's only right after it and with nothing but the time beside it."""
+    opened, depth = -1, 0
+    for i in range(start - 1, -1, -1):
+        if sentence[i] in ")]":
+            depth += 1
+        elif sentence[i] in "([":
+            if not depth:
+                opened = i
+                break
+            depth -= 1
+    if opened < 0:
+        return None
+    closed = re.search(r"[)\]]", sentence[end:])
+    inside = sentence[opened + 1 : start]
+    after = sentence[end : end + closed.start()] if closed else sentence[end:]
+    if not act_before:
+        return "(" + " ".join(inside.split())
+    for words in (inside, after):
+        if not _ONLY_THE_TIME_RE.fullmatch(words):
+            return _short(words) or "("
+    return None
+
+
+_NOTES_OF_RE = re.compile(
+    rf"(?<!\bday)(?<!\bdate)(?<!\bmorning)(?<!\bafternoon)(?<!\bevening)(?<!\bnight)(?<!\bhours)"
+    rf"\s+(?:of|dated|from)\s+(?>{WHEN}\s*)*+$",
+    re.IGNORECASE,
+)
+_IN_ONE_RE = re.compile(
+    rf"\s*in\s+(?:an?|the|one)\s+(?:[\w-]+\s+){{0,3}}?{_NOUN}\s+(?:of|dated|from)\b", re.IGNORECASE
+)
+# "During the period from June 2 to June 9, 2026, REYES called": nothing but the time
+_THE_PERIOD_RE = re.compile(
+    r"\s*(?:during|in|within|throughout|for)\s+the\s+(?:(?:entire|whole|same|time)\s+)*period\s+"
+    r"(?:of|from|between)\s+$",
+    re.IGNORECASE,
+)
+_A_LEAD_RE = re.compile(r"\b(?:on|at|in|of|from|between|during)\b", re.IGNORECASE)
+# "on June 2", "at 9 p.m. on Tuesday, June 2", "the June 2 call", "REYES's June 2 message"
+_LED_TO_RE = re.compile(
+    rf"(?:\b(?:on|at|in|of|from|to|between|and|during|within|throughout|through|over|since|until|till|"
+    rf"before|after|by|for|around|about|dated|the|an?|his|her|their|its|this|that)|['\u2019]s?)\s+"
+    rf"(?>{WHEN}\s*)*+$",
+    re.IGNORECASE,
+)
+
+
+def _of_a_heading(text: str, begin: int, start: int, end: int) -> str | None:
+    """The words before the date in a heading the act follows: "Report, June 2, 2026: REYES
+    wrote". Such a date is the act's when it is all the heading holds; any other must be led to
+    by a word of its own sentence, which then tells the act too."""
+    lead = text[begin:start]
+    if _ONLY_THE_TIME_RE.fullmatch(lead) or _THAT_DAY_RE.fullmatch(lead):
+        # "Report; June 2, 2026, REYES wrote"
+        before = text[:begin].rstrip()
+        led = not before or before.endswith(".") or _A_LEAD_RE.search(lead)
+        return None if led else _short(before)
+    # "Lab notes of June 2, 2026, REYES wrote", never "On the evening of June 2, 2026, REYES wrote"
+    notes = re.match(r"\s*,", text[end:]) is not None and _NOTES_OF_RE.search(lead) is not None
+    notes = notes and _IN_ONE_RE.match(lead) is None and _THE_PERIOD_RE.fullmatch(lead) is None
+    if notes or _HEADS_RE.match(text, end) or _LED_TO_RE.search(lead) is None:
+        return _short(lead) or "the date"
+    return None
+
+
+# "REYES's June 2, 2026 iMessage, (quote), told DIAZ that he was busy": the date is the quoted
+# message's, and what stands after "that" is what it told
+_ITS_TOLD_RE = re.compile(
+    rf"\s+(?:[\w-]+\s+)?{_NOUN}\b(?:(?!\s{{3}})[^.;])*\s{{3,}}\s*,?\s*told\s+[\w-]+\s+that\b"
+    r"(?=(?:(?!\s{3})[^.;])*\.?\s*$)",
+    re.IGNORECASE,
+)
+
+
 def another_acts_date(
     text: str, start: int, end: int, *, open_end: bool = False, ranged: bool = False
 ) -> str | None:
     """The words that make the date at [start, end) another act's, or one beside which the claim's
-    act falls, or None when it is the date of the clause it stands in. `open_end` is a range the
-    claim leaves open ("before March 3"), whose own "before" is read elsewhere;
+    act falls, or None when it is the date of the one act the claim tells. `open_end` is a range
+    the claim leaves open ("before March 3"), whose own "before" is read elsewhere;
     `ranged` one it writes with both ends ("beginning on March 18 and ending on March 22")."""
+    if (told := _ITS_TOLD_RE.match(text, end)) is not None:
+        text = text[: told.end()]
+    if (other := _before_the_date(text, start, end, open_end=open_end, ranged=ranged)) is not None:
+        return other
+    begin = max((m.end() for m in _SENTENCE_RE.finditer(text, 0, start)), default=0)
+    stop = next((m.start() for m in _SENTENCE_RE.finditer(text, end)), len(text))
+    if (other := one_act.second_act(text, begin, stop)) is not None:
+        return other
+    sentence = text[begin:stop]
+    act, act_before = one_act.first_act_after(sentence, end - begin)
+    if (cite := _of_a_cite(sentence, start - begin, end - begin, act_before)) is not None:
+        return cite
+    if act_before:
+        # "wrote (quote) about the call on June 2"
+        last = one_act.last_act_before(sentence, start - begin)
+        # "wrote (quote) to the number saved on June 2"
+        if (part := _DATED_BY_RE.search(sentence, last, start - begin)) is not None:
+            return part.group(0).split()[0]
+        between = sentence[last : start - begin]
+        if (topic := _TOPIC_RE.search(between)) is not None:
+            return " ".join(topic.group(0).split())
+        # "wrote (quote), and on June 2 was in Miami", "wrote (quote), then on June 2 went silent"
+        if (joined := _JOINS_RE.search(_BOTH_ENDS_RE.sub(" ", between))) is not None:
+            return joined.group(0)
+        after = _FALLS_RE.sub(" ", sentence[end - begin :])
+        return _unread_word(after, starts=False)
+    if (heading := _of_a_heading(text, begin, start, end)) is not None:
+        return heading
+    # "Lab notes of June 2, 2026. REYES wrote": no act in the date's own sentence, unless it is a
+    # heading of the date alone ("June 2, 2026: REYES wrote")
+    alone = text[stop : stop + 1] == ":" and not _ONLY_THE_TIME_RE.sub("", text[:start], count=1)
+    elsewhere = text[:begin] + " " * (stop - begin) + text[stop:]
+    if act == len(sentence) and not alone and one_act.first_act_after(elsewhere, 0)[0] < len(text):
+        return _short(sentence)
+    # "On June 2, 2026, the lab found that REYES wrote": the words up to the act, as those before
+    between = sentence[end - begin : act]
+    between = _USED_TO_RE.sub(" ", between)
+    if (whose := _WHOSE_RE.search(between)) is not None:
+        return whose.group(0)
+    return _unread_word(between, starts=False)
+
+
+def _before_the_date(
+    text: str, start: int, end: int, *, open_end: bool, ranged: bool
+) -> str | None:
+    """What stands before the date, or beside it, that makes it no date of the claim's act."""
     begin = 0
     for m in _SENTENCE_RE.finditer(text, 0, start):
         begin = m.end()
     lead = text[begin:start]
-    core = lead
+    core = _DURING_RE.sub("", lead)
     near = _NEAR_THE_DATE_RE.search(lead)
     if near is not None and not _CLOCK_FIRST_RE.match(near["when"].strip().casefold()):
         return _short(lead)

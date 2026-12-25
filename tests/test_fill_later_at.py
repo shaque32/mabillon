@@ -32,6 +32,7 @@ def _later(words: str) -> str:
         "later the same day",
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_an_act_placed_after_another_keeps_its_own_clock_time(conn, words):  # noqa: F811
     made, _ = fill(conn, _later(words))
     assert set(made["record_time"].params.account_ids) == set(NUM)
@@ -50,6 +51,7 @@ def test_the_words_may_open_the_claim_or_follow_its_one_act(conn, text):  # noqa
     assert "record_time" in made
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_how_long_after_what_is_a_part_no_check_reads(conn):  # noqa: F811
     # No check knows the act before, so the claim waits for an examiner whatever the calls show.
     made, _ = fill(conn, _later("about six minutes later"))
@@ -98,6 +100,7 @@ def test_other_wordings_of_one_act_after_another_stay_refused(conn, text):  # no
         ("later that evening", "10:14 a.m.", False),
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_time_the_day_before_could_reach_is_refused(conn, words, clock, read):  # noqa: F811
     # "On June 1, 2026, 20 minutes later, at 12:05 a.m.": the date may be the earlier act's.
     h, m = clock.split()[0].split(":")

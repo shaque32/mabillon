@@ -962,6 +962,7 @@ def test_unknown_person_is_dropped(conn):
     assert "matches no person" in filler.drops[0].reason
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_meaning_claim_without_a_meaning_assumption_gets_it_from_its_quote(conn):
     # C06: the model checks only the easy part (who sent it, when) and skips the meaning.
     # Code adds the meaning of the one quoted message, which only the expert can accept.
@@ -973,6 +974,7 @@ def test_meaning_claim_without_a_meaning_assumption_gets_it_from_its_quote(conn)
     assert got == {"sender": quote, "record_time": quote, "meaning": quote}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_meaning_claim_keeps_meaning(conn):
     quote = "the package will be at marcs"
     sent = P(
@@ -1302,6 +1304,7 @@ def test_words_that_are_only_part_of_the_claims_length_are_refused(words, claim)
         duration_range(words, claim)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_the_whole_length_and_lengths_beside_other_words_still_read():
     from core.audit.assumption_filler import duration_range
 
@@ -1668,6 +1671,7 @@ def test_a_code_made_sender_stays_on_the_phones_messages_when_the_claim_names_th
 # ---------------------------------------------------------------- PAST-30 fills (validation)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_dated_quote_with_no_writer_gets_its_time_from_code(conn):
     # Fill a: the claim names no one who sent the words, so code tests when the message was
     # sent, on the app the claim names, with no party; meaning is the model's or code's.
@@ -1760,6 +1764,7 @@ def _sender(assumptions):
     return next((a.params for a in assumptions if a.template_id == "sender"), None)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_the_one_who_instructed_is_the_writer(conn):
     # Fill b: 'X instructed Y by App to <errand>, writing "..."' names X as the writer.
     text = (
@@ -2085,6 +2090,7 @@ def test_a_call_on_no_app_is_refused_without_a_number_as_its_party(call_log, tex
     assert any(w in d.reason for d in filler.drops for w in why), filler.drops
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_code_made_assumptions_say_so_and_model_ones_do_not(conn):
     # Fill g: an assumption code filled from the claim's wording says so in its text, which the
     # expert reads before accepting it; one the model filled whole does not.
@@ -3648,6 +3654,7 @@ def test_a_plain_claim_gets_no_event(conn):
         " over two hours",
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_words_no_check_reads_add_an_event_only_an_expert_carries(conn, tail):
     # Each was a SUPPORTED on its checks alone on Android 13 (v5 failure hunt, 2026-11-16).
     text = C05_TEXT[:-1] + tail + "."
@@ -4072,6 +4079,7 @@ def test_a_quoted_date_or_year_is_never_the_claims(conn):
     assert w.end_utc.astimezone(ZoneInfo("America/New_York")).date().isoformat() == "2026-03-11"
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_words_inside_a_kept_range_are_still_read(conn):
     # The model may keep "On March 12, 2026, while driving" as the day's range; "while
     # driving" is still a word no check reads (Greptile on #265).
@@ -4425,6 +4433,7 @@ _Q = '"need 2 more by friday"'
         (f"On March 12, 2026, PETROV wrote back to @northstar: {_Q}.", False),
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_reply_is_read_only_when_it_is_the_quoted_message(conn, text, event):
     made, _ = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
     assert ("event" in {a.template_id for a in made}) is event
@@ -4794,6 +4803,7 @@ def test_coderabbit_round_on_4a9bc77(tmp_path):
     assert {a.template_id for a in made} == {"sender", "record_time"}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_round_on_4ecf6d3(tmp_path):
     # Findings from CodeRabbit's review of 4ecf6d3 on #265.
     c = _case_with(
@@ -5083,6 +5093,7 @@ def test_a_phone_named_only_by_an_app_the_case_lacks_gives_code_no_sender(tmp_pa
         ' more by friday".',
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_claude_review_on_9f84acb_more_than_the_checks_read(conn, text):
     # The Claude review of 9f84acb on #265: each of these kept only the sender and time rows
     # and could be SUPPORTED on them alone.
@@ -5583,6 +5594,7 @@ def test_claude_review_on_76ef80b_what_no_row_reads_gets_an_event(conn, text):
         'On March 12, 2026, PETROV texted @northstar and asked: "need 2 more by friday".',
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_claude_review_on_76ef80b_a_plain_claim_still_gets_no_event(conn, text):
     made, filler = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
     assert sorted(a.template_id for a in made) == ["record_time", "sender"], (text, filler.drops)
