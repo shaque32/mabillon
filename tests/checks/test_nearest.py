@@ -5,6 +5,7 @@ shows nothing. Every value is invented."""
 from __future__ import annotations
 
 from datetime import datetime as D
+from itertools import permutations
 from typing import Any
 
 import pytest
@@ -144,9 +145,9 @@ def test_the_exact_words_on_another_app_or_from_another_person():
     assert found([msg(1, QUOTE, frm=THIRD)], quoted_text=QUOTE, channels=["Signal"]) is None
 
 
-def beside(row: dict[str, Any], *days: int, body: str = QUOTE, **more: Any):  # noqa: ANN201
+def beside(row: Any, *days: int, body: str = QUOTE, **more: Any):  # noqa: ANN201
     """The nearest record of a claim whose quote is given no time, beside a call on each day."""
-    conn = case([row])
+    conn = case(row if isinstance(row, list) else [row])
     conn.execute("UPDATE devices SET timezone = 'America/New_York'")
     said = instantiate("C1", "sender", {"person_ids": [Y], "quoted_text": body, **more})
     calls = [
@@ -325,6 +326,23 @@ def test_two_messages_that_may_differ_are_not_one_stored_twice():
         assert (
             found([{**other, "id": "msg:1"}, {**alone, "id": "msg:2"}], quoted_text=QUOTE) is None
         )
+    # three in a row 50 seconds apart: the first and the last may be two messages, whichever is
+    # stored first (review of #391)
+    times = [f"2026-06-02T15:{t}Z" for t in ("00:00", "00:50", "01:40")]
+    for order in permutations((1, 2, 3)):
+        for body, more in ((near, {}), (QUOTE, {"channels": ["Signal"]})):
+            chain = [msg(k, body, t) for k, t in zip(order, times, strict=True)]
+            assert found(chain, quoted_text=QUOTE, **more) is None
+            assert found(chain[:2], quoted_text=QUOTE, **more) is not None  # one message, twice
+    # one message stored on both sides of midnight may be outside the day the claim names
+    for a, b in ((1, 2), (2, 1)):
+        for body, more in ((near, {}), (QUOTE, {"channels": ["Signal"]})):
+            pair = [
+                msg(a, body, "2026-06-03T03:59:40Z"),
+                msg(b, body, "2026-06-03T04:00:20Z"),
+            ]
+            assert beside(pair[0], 2, body=QUOTE, **more) is not None
+            assert beside(pair, 2, body=QUOTE, **more) is None
     # the owner sends one text to two people: two messages
     rows = [msg(1, near, frm=OWN, to=OTHER), msg(2, near, later, frm=OWN, to=LINKED)]
     assert found(rows, quoted_text=QUOTE, person_ids=[OWNER]) is None

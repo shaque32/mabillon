@@ -40,6 +40,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
+from itertools import combinations
 from typing import ClassVar
 from zoneinfo import ZoneInfo
 
@@ -155,10 +156,12 @@ def _folded(text: str) -> list[str]:
     return [w.folded for w in _words(text)]
 
 
-def _once(data: CaseData, rows: list[Row]) -> list[Row]:
-    """One row per message: the same words within a minute of each other, on one app and between
-    the same people, are one message a phone or the tool stored twice, or each side's phone holds.
-    Rows that differ in any of these, or may, are kept apart."""
+def _one_message(data: CaseData, rows: list[Row]) -> bool:
+    """True when the rows are all one message: the same words within a minute of each other, on
+    one app and between the same people, which a phone or the tool stored twice, or each side's
+    phone holds. Every two of them must agree in all of these: of three rows 50 seconds apart the
+    first and the last are too far apart, so they may be two messages, in whatever order they are
+    stored."""
     tied = tied_people(data)
 
     def known(ids: Iterable[str]) -> set[object]:
@@ -174,7 +177,7 @@ def _once(data: CaseData, rows: list[Row]) -> list[Row]:
         got = r.recipients or (own if r.direction == "incoming" else ())
         return known(sent), known(got)
 
-    def one_message(a: Row, b: Row) -> bool:
+    def same(a: Row, b: Row) -> bool:
         return (
             _folded(a.text or "") == _folded(b.text or "")
             and a.app.strip().lower() == b.app.strip().lower()
@@ -184,11 +187,7 @@ def _once(data: CaseData, rows: list[Row]) -> list[Row]:
             and all(x & y for x, y in zip(ends(a), ends(b), strict=True))
         )
 
-    out: list[Row] = []
-    for r in rows:
-        if not any(one_message(r, o) for o in out):
-            out.append(r)
-    return out
+    return bool(rows) and all(same(a, b) for a, b in combinations(rows, 2))
 
 
 def _closest_words(quote: list[_Word], text: str) -> list[_Change] | None:
@@ -284,10 +283,10 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
         changes = _closest_words(quote, r.text or "")
         if changes is not None:
             near.append((r, changes))
-    if len(_once(data, [r for r, _ in near])) != 1:
+    if not _one_message(data, [r for r, _ in near]):
         return None
     row, changes = near[0]
-    if (windows or borrowed) and not _in_range(row, [*windows, *borrowed]):
+    if (windows or borrowed) and not all(_in_range(r, [*windows, *borrowed]) for r, _ in near):
         return None
     other = _whose(data, a, claim, row)
     if other is None:
@@ -432,10 +431,9 @@ def _elsewhere(
     (rules draft 1). On another app its accounts are other accounts by nature, so a side no
     confirmed link settles is said, and nothing is named only when it is someone else's."""
     p = a.params
-    rows = _once(data, exact)
-    if len(rows) != 1 or len(quote) < LEAST_EXACT:
+    if not _one_message(data, exact) or len(quote) < LEAST_EXACT:
         return None
-    row = rows[0]
+    row = exact[0]
     if _folded(row.text or "") != [w.folded for w in quote]:
         return None  # the words stand inside a longer message
     channels = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
@@ -446,7 +444,7 @@ def _elsewhere(
     if windows and row.ts_utc is None:
         return None
     # nor one outside the times the claim gives to its other parts, as for near words
-    if borrowed and not _in_range(row, borrowed):
+    if borrowed and not all(_in_range(r, borrowed) for r in exact):
         return None
     # a claim may give the same words two times: a message at either is not at another time
     given = [x.params.window for x in _same_words(a, claim) if x.params.window is not None]

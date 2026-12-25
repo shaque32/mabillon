@@ -27,7 +27,7 @@ from core.audit.invariants import check_report_text
 from core.bundle import verify as verify_mod
 from core.bundle.verify import FAIL, PASS
 from core.contracts import CheckOutcome, ClaimStatus, ProvenanceTier, Verdict
-from core.report.html import render_report
+from core.report.html import render_report, verdict_trace
 from core.review.actions import (
     ReviewError,
     answer_near_miss,
@@ -318,6 +318,19 @@ def test_a_confirmed_date_says_what_it_does_not_mean_under_the_verdict(dated):
     body = render_report(dated).split('id="C12"', 1)[1].split('id="C13"', 1)[0]
     assert "<p><strong>Contradicted on its date" not in body
     assert said in body  # the rules' own reason stays in the list of reasons
+    # nor does the claim's own checklist say the expert found it wrong
+    assert "Wrong, as an expert confirmed" not in pages._must_be_true(dated, _state(dated))
+
+
+def test_the_verdict_trace_names_the_expert_a_near_miss_rests_on(dated):
+    _answer(dated)
+    redecide(dated, EXAMINER)
+    trace = verdict_trace(dated, _state(dated))
+    (line,) = [r for r in trace.split("<tr>") if "claim_weekday" in r]
+    assert "<td>Relied on</td>" in line and f"Expert confirmed: {EXAMINER}" in line
+    assert "None needed" not in line
+    _answer(dated, yes=False)  # taken back: the verdict shown is no longer current
+    assert "that answer no longer stands" in verdict_trace(dated, _state(dated))
 
 
 def test_a_confirmed_near_miss_is_never_shown_as_records_found(dated):
