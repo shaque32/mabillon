@@ -7,8 +7,8 @@ The steps are the ones docs/PILOT_ONBOARDING.md section 4 gives an examiner, in 
  1. name       enter a name on the first page, in the form that makes the case
  2. new-case   make an encrypted case; the recovery key is shown once, then hidden
  3. files      import the government document (PDF) and the two phone reports
- 4. cloud      choose Fast (cloud AI) with the attestation, and paste a key
- 5. claims     let the case's AI propose claims, then accept every proposed claim
+ 4. cloud      choose the cloud with the statement it needs, and paste a key
+ 5. claims     let the case's AI propose claims, then accept them paragraph by paragraph
  6. owners     stipulate who used each phone
  7. audit      start the audit and wait for it to finish
  8. review     on one claim, accept the supporting items, re-run verdicts, confirm the verdict
@@ -183,8 +183,9 @@ class Walk:
         return f
 
     def field(self, form: Locator, sel: str) -> Locator:
-        """A field of form: inside it, or tied to it by its form attribute (Set up's model
-        choice keeps its cards and consent boxes outside the form that saves them)."""
+        """A field of form: inside it, or tied to it by its form attribute (Set up keeps where
+        the AI runs, the statement, the key and the phones' users outside the forms that save
+        them)."""
         inside = form.locator(sel)
         fid = form.get_attribute("id")
         if inside.count() or not fid:
@@ -249,8 +250,7 @@ def step_files(w: Walk) -> None:
     need(reports, f"no phone reports (*.xlsx) in {inputs}")
     for r in reports:
         _import(w, "report", r)
-    # A done step is one closed row on Set up; the files are in the Files row, opened as a
-    # person would by following its link.
+    # Set up opens the step the case needs next; the files stay in step 1, at its own address.
     w.page.goto(w.base + "/setup?open=files#files")
     body = w.text()
     for p in [inputs / "affidavit.pdf", *reports]:
@@ -259,80 +259,73 @@ def step_files(w: Walk) -> None:
 
 
 def step_cloud(w: Walk) -> None:
+    w.click(w.page.get_by_role("link", name="That is every file: go to step 2"))
     f = w.form("/cloud/case")
-    fast = w.field(f, "input[name=mode][value=fast]")
-    w.reveal(fast)
-    fast.check()
+    w.field(f, "input[name=mode][value=fast]").check()
     w.field(f, "input[name=allowed]").check()
     w.step.clicks += 2
     w.submit(f)
-    w.says("No cloud key yet")
-    k = w.form("/cloud/key")
-    w.fill(k.locator("input[name=api_key]"), "my anthropic key")  # a first try a person might make
-    w.submit(k)
-    w.says("does not look like an Anthropic API key")
-    k = w.form("/cloud/key")
-    w.fill(k.locator("input[name=api_key]"), DUMMY_KEY)
-    w.submit(k)
-    need(DUMMY_KEY not in w.page.content(), "the pasted key is shown back on the page")
-    need("No cloud key yet" not in w.text(), "Set up still says there is no cloud key")
-    w.says("attested by " + EXPERT)
+    w.says("needs an AI key: paste it")
+    for key, said in (
+        ("my anthropic key", "is not an Anthropic key"),  # a first try a person might make
+        (DUMMY_KEY, "this case uses Claude, in the cloud"),
+    ):
+        f = w.form("/cloud/case")
+        for kept in ("input[name=mode][value=fast]", "input[name=allowed]"):
+            need(w.field(f, kept).is_checked(), f"the refused form came back without {kept}")
+        w.fill(w.field(f, "input[name=api_key]"), key)
+        w.submit(f)
+        w.says(said)
+        need(key not in w.page.content(), "the pasted key is shown back on the page")
+    w.says("Stated by " + EXPERT)
     w.step.notes.append("a wrong key was refused with a plain message, then a key was saved")
 
 
 def step_claims(w: Walk) -> None:
     w.submit(w.form("/claims/propose"))
-    w.wait_for("/setup", lambda b: "is proposing claims" not in b, 300, "claim proposal")
-    proposed = w.page.locator("form[action='/claims/accept_all']")
-    need(proposed.count() == 1, "no 'Accept all' after claim proposal: " + w.text()[:400])
-    # Every proposed claim, including any Accept all leaves for the examiner: a communication
-    # or timing claim that names no record of its own (no quote, clock time, number, account
-    # or file name) waits to be decided one by one (core/claims/guard.py), and so does a claim
-    # that writes a name its paragraph does not (core/claims/left_out.py).
-    listed = proposed.locator("input[name=claims]").get_attribute("value") or ""
-    total = len([c for c in listed.split(",") if c])
+    w.wait_for("/setup", lambda b: "is reading the document" not in b, 300, "claim proposal")
+    m = re.search(r"\b0 of (\d+) decided", w.text())
+    need(m, "no claims to decide after the proposal: " + w.text()[:400])
+    total = int(m.group(1))
     if w.claims is not None:
         need(total == w.claims, f"{total} claims proposed, wanted {w.claims}")
-    one_by_one = total
-    if proposed.locator("[type=submit]").count():
-        m = re.search(r"Accept all (\d+) proposed claims?", w.text())
-        need(m, "the Accept all button does not say how many claims it accepts")
-        w.submit(proposed)
-        held = re.search(r"(\d+) left for you to decide one by one", w.text())
-        one_by_one = int(held.group(1)) if held else 0
-        if held:
-            w.says("Accept it as written, edit it, or remove it.")
-        need(int(m.group(1)) + one_by_one == total, "Accept all and the held claims miscount")
-    else:  # every one is held: there is no Accept all button, only the note
-        w.says("for you one by one")
-    for _ in range(one_by_one):
-        accept = w.page.locator(
-            "form[action='/claim/edit']:has(button[name=status][value=accepted])"
-        ).first
-        need(accept.count() == 1, "a claim held back by Accept all has no Accept button")
-        w.reveal(accept)
-        w.submit(accept)
-    need("proposed (model)" not in w.text(), "a proposed claim is still waiting after Accept all")
+    # One button accepts what a paragraph's claims say and opens the next paragraph. It leaves
+    # some for the examiner, each with a button of its own: a communication or timing claim that
+    # names no record of its own (no quote, clock time, number, account or file name;
+    # core/claims/guard.py) and one that writes a name its paragraph does not
+    # (core/claims/left_out.py).
+    together = w.page.locator("form[action='/claims/accept']")
+    alone = w.page.locator("form[action='/claim/edit']:has(input[name=status][value=accepted])")
+    presses = one_by_one = 0
+    while presses < total:
+        if together.count():
+            w.submit(together)
+        elif alone.count():
+            w.submit(alone.first)
+            one_by_one += 1
+        else:
+            break
+        presses += 1
+    w.says(f"all {total} claims are accepted")
     w.step.notes.append(
-        f"{total} claims proposed and accepted"
+        f"{total} claims proposed and accepted in {presses} presses"
         + (f", {one_by_one} of them one by one" if one_by_one else "")
     )
 
 
 def step_owners(w: Walk) -> None:
-    inputs = w.inputs
-    owners = json.loads((inputs / "owners.json").read_text(encoding="utf-8"))
+    owners = json.loads((w.inputs / "owners.json").read_text(encoding="utf-8"))
+    w.click(w.page.get_by_role("link", name="Go to step 4: who used each phone"))
+    f = w.form("/stipulate")
     for source, person in owners.items():
-        f = w.form("/stipulate", f"input[name=device][value='dev:{source}']")
-        w.fill(f.locator("input[name=person]"), person)
-        w.submit(f)
+        w.fill(w.field(f, f"input[name='person.dev:{source}']"), person)
+    w.submit(f)
     body = w.text()
     for person in owners.values():
         need(person in body, f"Set up does not show {person} as a stipulated user")
 
 
 def step_audit(w: Walk) -> None:
-    w.page.goto(w.base + "/setup")
     w.submit(w.form("/audit/start"))
 
     def ended(b: str) -> bool:  # what Audit progress says over an audit that is over
