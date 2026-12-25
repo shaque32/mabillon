@@ -215,7 +215,10 @@ class _MeteredFake:
 
         self.calls += 1
         raw = '{"claims": []}'
-        return ModelOutput(raw_text=raw, parsed={"claims": []}, error=None)
+        return ModelOutput(raw_text=raw, parsed={"claims": []}, error=None, prompt_tokens=1)
+
+    def request(self, prompt, schema):  # noqa: ANN001, ANN201
+        return {"prompt": prompt}
 
     def usage(self) -> dict[str, float]:
         return {"calls": self.calls, "cost_usd": round(0.30 * self.calls, 2)}
@@ -244,7 +247,7 @@ class _Answers(_MeteredFake):
 
         self.calls += 1
         raw = self.answer()
-        return ModelOutput(raw_text=raw, parsed=None, error=None)
+        return ModelOutput(raw_text=raw, parsed=None, error=None, prompt_tokens=1)
 
 
 def _raises() -> str:

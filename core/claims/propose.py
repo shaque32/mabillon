@@ -13,25 +13,28 @@ Everything is stored in one transaction: the ModelRun, every model call (kept or
 the proposed claims and one audit-log entry naming them, the drops, and each claim whose type
 code changed (core/claims/safe_type.py) with the model's type and the words that caused it.
 When the prompt takes one, the entry also says where the earlier place sent beside each paragraph
-stands (core/claims/places.py); its words are in the document and in the logged prompt. The call
-that names the days of undated paragraphs (core/claims/days.py) is stored the same way, with the
-days code did not keep.
+stands (core/claims/places.py); its words are in the document and in the logged prompt.
+
+One thing is stored before that. The call that names the days of undated paragraphs
+(core/claims/days.py) sends the whole document, so it is stored with its run as soon as it is
+answered: when the cloud model stops at the paragraph after it, proposing again reuses the answer
+instead of sending and paying for it again. The days code did not keep are in the entry.
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from core.claims.days import DAY_RULES_VERSION
+from core.claims.days import DAY_RULES_VERSION, DocumentJob
 from core.claims.extract import ClaimDrop, LocalClaimExtractor, Retype
 from core.claims.links import LINK_RULES_VERSION
 from core.claims.places import PLACE_RULES_VERSION
 from core.claims.safe_type import TYPE_RULES_VERSION, defined_labels
-from core.contracts import Claim, ClaimStatus, GovDocParagraph, canonical_json
+from core.contracts import Claim, ClaimStatus, GovDocParagraph, ModelCall, ModelRun, canonical_json
 from core.ingest.govdoc import CutEnds, cut_ends, ends_in_abbreviation, whole_paragraphs
 from core.pipeline import claim_digest
 from core.review import audit_log
@@ -233,6 +236,57 @@ def whole_document(conn: sqlite3.Connection) -> WholeDocument:
     return WholeDocument(defined_labels(p.text for p in doc), cuts, read)
 
 
+def _store_calls(
+    conn: sqlite3.Connection, runs: Iterable[ModelRun], calls: Iterable[ModelCall]
+) -> None:
+    """Store what is not stored yet of these runs and calls, in the caller's transaction."""
+    for m in runs:
+        conn.execute(
+            "INSERT OR IGNORE INTO model_runs (id, pipeline_run_id, purpose, model_name,"
+            " model_sha256, prompt_version, prompt_sha256, params_json, seed,"
+            " started_at_utc) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                m.id,
+                m.purpose,
+                m.model_name,
+                m.model_sha256,
+                m.prompt_version,
+                m.prompt_sha256,
+                canonical_json(m.params),
+                m.seed,
+                _iso(m.started_at_utc),
+            ),
+        )
+    for call in calls:
+        conn.execute(
+            "INSERT OR IGNORE INTO model_calls (id, model_run_id, seq, subject_json, prompt,"
+            " raw_output, outcome, error, at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                call.id,
+                call.model_run_id,
+                call.seq,
+                canonical_json(list(call.subject_ids)),
+                call.prompt,
+                call.raw_output,
+                call.outcome.value,
+                call.error,
+                _iso(call.at_utc),
+            ),
+        )
+
+
+def _ask_of_whole(
+    conn: sqlite3.Connection, job: DocumentJob, own: GovDocParagraph, doc: list[GovDocParagraph]
+) -> None:
+    """Put the job's one call for this document now, if it is still to come, and store it at once.
+    The extractor then finds the answer already there."""
+    before = len(job.recorder.calls)
+    job.places(own, doc)
+    if new := job.recorder.calls[before:]:
+        with conn:
+            _store_calls(conn, job.model_runs, new)
+
+
 def propose_claims(
     conn: sqlite3.Connection,
     extractor: LocalClaimExtractor,
@@ -262,6 +316,8 @@ def propose_claims(
         readable, cut = without_cut_sentences(p, whole.cuts[p.id])
         result.cut.extend(cut)
         if readable.text.strip():
+            for j in jobs.values():
+                _ask_of_whole(conn, j, readable, whole.read)
             result.claims.extend(extractor.extract_paragraph(readable, whole.read))
     sent = [(p.id, x) for p in todo for x in extractor.places.get(p.id, ())]
     result.drops = extractor.drops[before:]
@@ -272,42 +328,11 @@ def propose_claims(
     result.retypes = list(getattr(extractor, "retypes", ()))[typed:]
 
     with conn:
-        for m in (*runs, *(m for j in jobs.values() for m in j.model_runs)):
-            conn.execute(
-                "INSERT OR IGNORE INTO model_runs (id, pipeline_run_id, purpose, model_name,"
-                " model_sha256, prompt_version, prompt_sha256, params_json, seed,"
-                " started_at_utc) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    m.id,
-                    m.purpose,
-                    m.model_name,
-                    m.model_sha256,
-                    m.prompt_version,
-                    m.prompt_sha256,
-                    canonical_json(m.params),
-                    m.seed,
-                    _iso(m.started_at_utc),
-                ),
-            )
-        for call in (
-            *extractor.recorder.calls,
-            *(c for j in jobs.values() for c in j.recorder.calls),
-        ):
-            conn.execute(
-                "INSERT OR IGNORE INTO model_calls (id, model_run_id, seq, subject_json, prompt,"
-                " raw_output, outcome, error, at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    call.id,
-                    call.model_run_id,
-                    call.seq,
-                    canonical_json(list(call.subject_ids)),
-                    call.prompt,
-                    call.raw_output,
-                    call.outcome.value,
-                    call.error,
-                    _iso(call.at_utc),
-                ),
-            )
+        _store_calls(
+            conn,
+            (*runs, *(m for j in jobs.values() for m in j.model_runs)),
+            (*extractor.recorder.calls, *(c for j in jobs.values() for c in j.recorder.calls)),
+        )
         for c in result.claims:
             if c.status != ClaimStatus.PROPOSED:
                 raise ValueError(f"{c.id}: an extractor only proposes claims")

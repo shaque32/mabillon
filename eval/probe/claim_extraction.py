@@ -536,32 +536,142 @@ class SpendCapReached(ModelUnavailable):
     case as if the model had proposed nothing)."""
 
 
+class PerJob:
+    """The product's cloud model for each job: a call that reads the whole document may take as
+    long as the app allows it (core/claims/days.py), a paragraph's call the usual limit."""
+
+    def __init__(self, cc: Any) -> None:
+        from core.claims.days import TIMEOUT_SECONDS
+        from core.llm import cloud
+
+        self._usual = cloud.ClaudeModel(cc)
+        self._long = cloud.ClaudeModel(cc, timeout=TIMEOUT_SECONDS)
+        self.name, self.sha256, self.params, self.where = (
+            self._usual.name, self._usual.sha256, self._usual.params, self._usual.where
+        )  # fmt: skip
+
+    def for_job(self, schema: Any) -> Any:
+        from core.claims.extract import CLAIMS_SCHEMA
+
+        return self._usual if schema == CLAIMS_SCHEMA else self._long
+
+    def prepare(self) -> None:
+        """Both clients, or CloudError before anything is sent or counted."""
+        self._usual.prepare()
+        self._long.prepare()
+
+    def request(self, prompt: str, schema: Any) -> Any:
+        return self.for_job(schema).request(prompt, schema)
+
+    def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
+        return self.for_job(schema).generate_json(prompt, schema, params)
+
+
+def _surely_free(e: BaseException) -> bool:
+    """Whether a failed send can have cost nothing: it never reached the API, or the API refused
+    it before any model ran (a bad key, no credit, too large, too many requests, overloaded)."""
+    from eval.validation.hickman_run import _never_sent
+
+    status = getattr(e.__cause__, "status_code", None)
+    if isinstance(status, int):
+        return status == 529 or (400 <= status < 500 and status != 408)
+    return _never_sent(e)
+
+
 class Capped:
-    """A metered cloud model that refuses a call once spend could pass the cap."""
+    """A metered cloud model that sends nothing once the spend could pass the cap.
 
-    PER_CALL_HEADROOM_USD = 0.35  # the most one answer can cost: 16,000 output tokens
+    Every send counts, so each of the up to three sends of one call (SentLog) comes through here.
+    Before a send, the most it can cost must still fit. After it, the tokens the API reported
+    count; a send that reported none (a timeout, a dropped connection) may have been charged all
+    the same, so it counts at that most and is never given back. `ledger` is a file that holds the
+    spend, written before each send with that send at its most: a run killed part way leaves at
+    least what it was charged."""
 
-    def __init__(self, model: Any, max_usd: float) -> None:
+    def __init__(self, model: Any, max_usd: float, ledger: Path | None = None) -> None:
         from eval.bench.claude_bench import PRICES_PER_MTOK
 
         if model.name not in PRICES_PER_MTOK:  # unpriced tokens cost $0, so no cap would hold
             raise SystemExit(f"no price for {model.name!r}; add it to PRICES_PER_MTOK first")
-        self._m, self.max_usd = model, max_usd
+        self._m, self.max_usd, self._ledger = model, max_usd, ledger
+        self._price = PRICES_PER_MTOK[model.name]
+        self.unmetered_usd = 0.0  # what the meter below does not count: sends with no usable answer
+        self.unreported = 0  # how many of them reported no tokens and count at their most
         self.name, self.sha256, self.params, self.where = (
             model.name, model.sha256, model.params, model.where
         )  # fmt: skip
+        self._save(0.0)
+
+    def _cost(self, tokens_in: int, tokens_out: int) -> float:
+        return (tokens_in * self._price[0] + tokens_out * self._price[1]) / 1_000_000
+
+    def _most(self, prompt: str, schema: Any) -> float:
+        """The most one send can cost: a token for every byte of the request, a margin for what
+        the API adds around it, and the longest answer."""
+        from core.llm.cloud import CloudParams
+        from eval.validation.hickman_run import FRAMING_TOKENS
+
+        body = json.dumps(self._m.request(prompt, schema)).encode("utf-8")
+        longest = getattr(self.params, "max_tokens", None) or CloudParams.max_tokens
+        return self._cost(len(body) + FRAMING_TOKENS, longest)
+
+    def spent(self) -> float:
+        """Never less than was spent: the meter rounds to a cent."""
+        metered = self._m.usage()
+        return self.unmetered_usd + (metered["cost_usd"] + 0.005 if metered["calls"] else 0.0)
+
+    def _save(self, usd: float) -> None:
+        if self._ledger is not None:
+            new = self._ledger.with_name(self._ledger.name + ".new")
+            new.write_text(f"{usd:.6f}", encoding="utf-8")
+            new.replace(self._ledger)
 
     def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
-        spent = self._m.usage()["cost_usd"]
-        if spent + self.PER_CALL_HEADROOM_USD > self.max_usd:
-            raise SpendCapReached(f"spend cap: ${spent:.2f} of ${self.max_usd:.2f} used")
-        return self._m.generate_json(prompt, schema, params)
+        spent, most = self.spent(), self._most(prompt, schema)
+        if spent + most > self.max_usd:
+            raise SpendCapReached(
+                f"spend cap: ${spent:.2f} of ${self.max_usd:.2f} used, and the next send could "
+                f"cost ${most:.2f}"
+            )
+        self._save(spent + most)
+        try:
+            out = self._m.generate_json(prompt, schema, params)
+        except BaseException as e:
+            told = self._told(getattr(e, "response", None))  # an answer Mabillon refused
+            if any(told):
+                self.unmetered_usd += self._cost(*told)
+            elif not _surely_free(e):
+                self._count_at_most(most)
+            self._save(self.spent())
+            raise
+        if not any(self._told(out)):
+            self._count_at_most(most)
+        self._save(self.spent())
+        return out
+
+    @staticmethod
+    def _told(answer: Any) -> tuple[int, int]:
+        """The tokens the API reported for an answer: in, out."""
+        return (
+            int(getattr(answer, "prompt_tokens", 0) or 0),
+            int(getattr(answer, "completion_tokens", 0) or 0),
+        )
+
+    def _count_at_most(self, most: float) -> None:
+        self.unmetered_usd += most
+        self.unreported += 1
 
     def request(self, prompt: str, schema: Any) -> Any:
         return self._m.request(prompt, schema)
 
     def usage(self) -> dict[str, Any]:
-        return self._m.usage()
+        """The meter's counts, with what failed sends cost or can have cost in cost_usd."""
+        u = self._m.usage()
+        return {
+            **u,
+            "cost_usd": round(u["cost_usd"] + self.unmetered_usd, 2),
+            "sends_counted_at_most": self.unreported,
+        }
 
 
 def _set_aside(db: Path) -> None:
@@ -645,6 +755,7 @@ def run(
             "one_to_one_recall": r["recall"],
             "proposed": r["proposed"],
             "dropped": r["dropped"],
+            "days": r["days"],
             "usage": {k: round(after[k] - before[k], 2) for k in after},
         }
         record(out, header or {}, case, res[case])
@@ -730,6 +841,7 @@ def propose_pdf(
     from core.db import apply_schema, connect
     from core.ingest.govdoc import PdfGovDocIngester
     from eval import run_pipeline as rp
+    from eval.probe.claim_recall import days_job
 
     pdf = out / f"{name}.pdf"
     pdf.write_bytes(data)
@@ -757,6 +869,7 @@ def propose_pdf(
     return {
         "proposed": len(result.claims),
         "dropped": len(result.drops),
+        "days": days_job(extractor),
         "usage": {k: round(after[k] - before[k], 2) for k in after},
     }
 
@@ -795,6 +908,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--cases", default=",".join(CASES))
     r.add_argument("--max-usd", type=float, required=True)
+    r.add_argument("--spend", type=Path, default=None, metavar="FILE",
+                   help="keep the spend here in dollars, never less than was charged")  # fmt: skip
     r.add_argument("--doc", action="append", default=[], help="NAME=PDF, a fresh document")
     r.add_argument(
         "--links-from",
@@ -840,11 +955,15 @@ def main(argv: list[str] | None = None) -> int:
             links_prompt = load_prompt(LINKS_PROMPT, Path(__file__).parent)
         if (args.out / "run.json").exists():
             raise SystemExit(f"{args.out}: already holds a run; give an empty --out")
+        if args.spend is not None and args.spend.exists():
+            raise SystemExit(f"{args.spend}: already holds a run's spend; give a new --spend")
         cfg = cloud.load_config()
         cc = cloud.CloudConfig(api_key=cfg.api_key, model=args.model or cloud.DEFAULT_MODEL,
                                effort=args.effort or cloud.DEFAULT_EFFORT)  # fmt: skip
-        model = Capped(Metered(cloud.ClaudeModel(cc)), args.max_usd)
+        api = PerJob(cc)
+        api.prepare()
         args.out.mkdir(parents=True, exist_ok=True)
+        model = Capped(Metered(api), args.max_usd, args.spend)
         header = {"model": cc.model, "effort": cc.effort, "scorer_version": VERSION,
                   "max_usd": args.max_usd, "prompts": prompts(links_prompt)}  # fmt: skip
         if args.links_from is not None:
