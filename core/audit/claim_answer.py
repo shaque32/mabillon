@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit import claim_counts, claim_events, claim_reach, claim_times
+from core.audit import claim_confirm, claim_counts, claim_events, claim_reach, claim_times
 from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
@@ -1079,7 +1079,8 @@ class AnswerCheck:
                 ]
             if _WHO_IS.search(p.words):
                 return ["who the account belongs to is what this part itself claims, so it is open"]
-            return []
+            why = claim_confirm.points_nowhere(self, p)
+            return [why] if why else []
         if c.zone not in available_timezones():
             return [f"{c.zone!r} is not a time zone name such as America/New_York"]
         if c.zone in ("UTC", "GMT", "Etc/UTC", "Etc/GMT") and not re.search(

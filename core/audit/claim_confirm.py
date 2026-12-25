@@ -1,0 +1,95 @@
+"""What an examiner is asked to confirm of an account must rest on something.
+
+"Confirm that (646) 555-0104 is QUILL" is a fair question when a record points to him: the account
+gives his name, a phone saves it under one that fits, a contact holds it beside a number that is
+his, or the document itself says so. "He called that night" points to nobody, and the name of
+somebody else points away. Then the part is open.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from core.audit import claim_answer as ca
+from core.audit import claim_terms
+from core.audit.claim_who import _AN_ID, _BY_DOCUMENT
+from core.audit.record_search import SearchError
+
+if TYPE_CHECKING:
+    from core.audit.claim_answer import AnswerCheck, Part
+
+_NO_NAME = frozenset(  # words of a label or a role, and words that any message holds
+    "subject unknown user person contact number account phone the and for from with his her him"
+    " she they that this was are you your not but all man woman out new one two has had".split()
+)
+_SAYS_WHO = re.compile(  # "its toby", "this is Ada", "thx dez"
+    r"\b(?:it'?s|its|this is|i'?m|im|name is|names|here is|thx|thanks|hey|hi|yo) (\w{3,})", re.I
+)
+
+
+def points_nowhere(check: AnswerCheck, p: Part) -> str:
+    """Why nothing a part cites points to the person whom an account is to be confirmed as."""
+    c, search = p.confirm, check.search
+    if c is None or not c.account or not c.person:
+        return ""
+    why = f"{c.because} {p.why}"
+    document = check.who.document
+    names = {c.person} | search.names_for(c.person)
+    if document:
+        given = claim_terms.given(document, c.person, search.known)
+        names |= {*given, *claim_terms.also_called(document, c.person)}
+        for n in given:
+            names |= search.names_for(n)
+    elif _BY_DOCUMENT.search(why.casefold()):
+        return ""  # the document is not at hand to look
+    numbers = {d for n in names if len(d := claim_terms.digits(n)) > 6 and not _LETTER.search(n)}
+    asked = claim_terms.digits(c.account)
+    if document and len(asked) > 6 and asked in numbers:
+        if any(claim_terms.same(asked, n) for n in claim_terms.given(document, c.person, ())):
+            return ""
+    wanted = {w for n in names for w in ca._words(n).split() if not w.isdigit() and len(w) > 2}
+    wanted -= _NO_NAME
+
+    cited = [r.id for r in p.records]
+    ids = dict.fromkeys([*cited, *(i.rstrip(".") for i in _AN_ID.findall(why))])
+    texts = [line for i in ids if (line := _line(check, i))]
+    texts += [
+        search.run(s.search, s.filters).text for s in p.searches
+        if s.search in ("members", "contacts")
+    ]  # fmt: skip
+    held = "\n".join(texts)
+    runs = re.sub(r"[\W_]+", "", held.casefold())
+    if any(w in runs if len(w) > 3 else f" {w} " in f" {ca._words(held)} " for w in wanted):
+        return ""
+    if any(n in re.sub(r"\D", "", x) for n in numbers - {asked} for x in _LONG.findall(held)):
+        return ""  # it stands beside a number that is theirs
+    short = {w for x in (*_printed(check, ids), *_SAYS_WHO.findall(held))
+             for w in ca._words(x).split() if len(w) > 2} - _NO_NAME  # fmt: skip
+    if any(w[:3] == x[:3] for w in wanted for x in short if not x.isdigit()):
+        return ""  # "Ray" for Raymond, "Toby" for Tobias
+    if any(search.held_by(i) & names for i in ids if i not in cited):
+        return ""  # a record of that person's own phone
+    return (
+        f"nothing it cites points to {c.person!r}: name in 'because' the record that gives their"
+        " name or a saved name that fits, or what the document says; a saved name of somebody"
+        " else, or that a call or a message was made, points to nobody, and then it is open"
+    )
+
+
+_LETTER = re.compile(r"[^\W\d_]")
+_LONG = re.compile(r"\+?\d[\d() .-]{6,}\d")
+
+
+def _line(check: AnswerCheck, i: str) -> str:
+    try:
+        return check.search.record(i)
+    except SearchError:
+        return ""
+
+
+def _printed(check: AnswerCheck, ids: dict[str, None]) -> list[str]:
+    """The names the files print for the accounts on the sides of some records."""
+    rows = [r for i in ids if (r := check.search.row(i))]
+    return [n for r in rows for a in (r.sides[0], *r.sides[1]) if a
+            for n in check.search.shown_as(a)]  # fmt: skip

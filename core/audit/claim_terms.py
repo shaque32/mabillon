@@ -122,3 +122,12 @@ def names_a_person(text: str, label: str) -> bool:
         return True
     term = re.search(r"\d", label) or re.search(rf"(?:\b[Tt]he |[\"“]|\bas ){at}(?![\w-])", text)
     return not term
+
+
+def also_called(text: str, person: str) -> list[str]:
+    """The other names in quotes that stand with a person's name in one sentence: "OKAFOR, known
+    as "DEZ""."""
+    return [
+        m[1].strip(" .,") for said in _SENTENCE.split(text) if _found(person, said)
+        for m in re.finditer(r"[\"“](?:the )?([^\"“”()]{2,40})[\"”]", said)
+    ]  # fmt: skip
