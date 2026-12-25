@@ -117,7 +117,9 @@ _COUNTING = re.compile(
     r"|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|(?:\w+)teenth|(?:\w+)tieth"
     r"|\d\w*|half|quarter)-?)+"
 )
-_IN_SUM = re.compile(r"\b(?:when )?taken (?=together\b|as a whole\b)", re.I)  # a sum, no answer
+_IN_SUM = re.compile(  # a sum, and no answer
+    r"\b(?:when )?taken (?=together\b|as a whole\b)|\badd(?:s|ed|ing)? up (?=to\b)", re.I
+)
 _ONE_WORD = re.compile(r"(?<![\w@.])[^\W\d_]+(?:['’][^\W\d_]+)?(?![\w@]|\.\w|-\d)")  # no id
 # "her office line", "New York time"
 _WHOSE_LINE = re.compile(r"\b(?:home|office|work|business|desk|house|store|shop)$", re.I)

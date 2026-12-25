@@ -358,3 +358,20 @@ def test_two_lengths_in_turn_may_have_two_units(long: str, right: bool):
     first = "On March 4, 2026, QUILL called ADEYEMI at 1:00 p.m. and 1:20 p.m., for"
     claim = f"{first} {long}, respectively."
     assert bool(_says(p, claim, ids)) != right
+
+
+@pytest.mark.parametrize(("n", "right"), [("one", False), ("two", True)])
+def test_a_length_beside_a_count_is_no_part_of_it(n: str, right: bool):
+    p = _phone()
+    ids = [p.call("03-04 13:00", 300), p.call("03-04 15:20", 300)]
+    claim = f"On March 4, 2026, QUILL placed {n} five-minute call{'s' * right} to ADEYEMI."
+    search = used(p, "calls", to=NOOR, after="2026-03-04", before="2026-03-04")
+    assert bool(_says(p, claim, ids, search)) != right
+
+
+@pytest.mark.parametrize(("n", "right"), [("three", True), ("five", False)])
+def test_calls_that_add_up_to_a_number_are_counted(n: str, right: bool):
+    p = _phone()
+    ids = _calls(p, "4 10:00", "5 10:00", "6 11:00")
+    claim = f"The calls QUILL made to ADEYEMI {ALL} added up to {n}."
+    assert bool(_says(p, claim, ids, used(p, "calls", to=NOOR, **WEEK))) != right

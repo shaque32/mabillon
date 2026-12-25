@@ -32,10 +32,12 @@ _TENS = {
 }
 NUMBER = (
     r"(?:\d{1,3}(?:,\d{3})+|\d+|(?:"
-    + "|".join((*_TENS, *_ONES[1:]))
+    + "|".join(_TENS)
     + r")(?:[- ](?:"
     + "|".join(_ONES[1:10])
-    + "))?)"
+    + "))?|"  # "two five-minute calls" are two
+    + "|".join(sorted(_ONES[1:], key=len, reverse=True))
+    + ")"
 )
 
 
@@ -433,7 +435,8 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
         elif not noun:
             near = flat[lo:hi]
             noun = _verb(flat[a:b]) or _verb(near) or _last_verb(flat[lo : c.at])
-        loose = not c.days and LOOSE.search(flat[lo : c.at])
+        ahead = re.sub(r"\badd\w* up to $", "", flat[lo : c.at], flags=re.I)  # no bound
+        loose = not c.days and LOOSE.search(ahead)
         loose = (
             loose or c.days and LOOSE.search(re.sub(r"\b(?:over|across) $", "", flat[lo : c.at]))
         )
