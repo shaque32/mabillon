@@ -115,7 +115,7 @@ _COUNTING = re.compile(
     r"|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|(?:\w+)teenth|(?:\w+)tieth"
     r"|\d\w*|half|quarter)-?)+"
 )
-_ONE_WORD = re.compile(r"(?<![\w@.])[^\W\d_]+(?:['’][^\W\d_]+)?(?![\w@]|\.\w)")  # no id, no address
+_ONE_WORD = re.compile(r"(?<![\w@.])[^\W\d_]+(?:['’][^\W\d_]+)?(?![\w@]|\.\w|-\d)")  # no id
 # "her office line", "New York time"
 _WHOSE_LINE = re.compile(r"\b(?:home|office|work|business|desk|house|store|shop)$", re.I)
 _LINE = re.compile(r"\W+(?:tele)?(?:phone|number|line|cell|landline|account)s?\b", re.I)

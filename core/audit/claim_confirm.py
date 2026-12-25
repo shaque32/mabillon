@@ -58,18 +58,27 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
 
     cited = [r.id for r in p.records]
     ids = dict.fromkeys([*cited, *(i.rstrip(".") for i in AN_ID.findall(why))])
-    texts = [line for i in ids if (line := _line(check, i))]
+    about = {i: None for i in ids if _is_of(check, i, c.account)}
+    texts = [line for i in about if (line := _line(check, i))]
     texts += [
         search.run(s.search, s.filters).text for s in p.searches
         if s.search in ("members", "contacts")
     ]  # fmt: skip
-    held = "\n".join(texts)
+    # a record of another account counts by a name that the account asked about has too
+    has = _letters("\n".join([*texts, *_printed(check, about)]))
+    texts += [
+        _line(check, i).replace(r.text, " ") if (r := check.search.row(i)) and r.text
+        else _line(check, i)
+        for i in ids if i not in about and any(n in has for n in _names_shown(check, i))
+    ]  # fmt: skip
+    prints = [n for n in _printed(check, ids) if _letters(n) in has]
+    held = "\n".join([*texts, *prints])
     runs = re.sub(r"[\W_]+", "", held.casefold())
     if any(w in runs if len(w) > 3 else f" {w} " in f" {ca._words(held)} " for w in wanted):
         return ""
     if any(n in re.sub(r"\D", "", x) for n in numbers - {asked} for x in _LONG.findall(held)):
         return ""  # it stands beside a number that is theirs
-    short = {w for x in (*_printed(check, ids), *_SAYS_WHO.findall(held))
+    short = {w for x in (*prints, *_SAYS_WHO.findall(held))
              for w in ca._words(x).split() if len(w) > 2} - _NO_NAME  # fmt: skip
     if any(w[:3] == x[:3] for w in wanted for x in short if not x.isdigit()):
         return ""  # "Ray" for Raymond, "Toby" for Tobias
@@ -80,6 +89,50 @@ def points_nowhere(check: AnswerCheck, p: Part) -> str:
         " name or a saved name that fits, or what the document says; a saved name of somebody"
         " else, or that a call or a message was made, points to nobody, and then it is open"
     )
+
+
+def _is_of(check: AnswerCheck, i: str, account: str) -> bool:
+    """Whether a record says anything of an account: it is on a side, a message names its number,
+    or a contact holds it. "Its toby", from another number, says whose that number is."""
+    r = check.search.row(i)
+    asked, name = claim_terms.digits(account), account.casefold().split(" ")[-1]
+    if r is None:
+        held = "\n".join(_line(check, x) for x in _beside(check, i))
+    elif not r.sides[0] or not r.sides[1]:
+        return True  # it does not say who both are
+    else:
+        idents = [check.search.names.account_names.get(a) for a in (r.sides[0], *r.sides[1]) if a]
+        held = "\n".join([r.text, *(x.identifier for x in idents if x)])
+        held += "\n" + "\n".join(n for a in (r.sides[0], *r.sides[1]) if a
+                                 for n in check.search.shown_as(a))  # fmt: skip
+    return bool(
+        not held
+        or name in held.casefold()
+        or len(asked) > 6 and asked in re.sub(r"[^\d\n]", "", held)
+    )  # fmt: skip
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text.casefold())
+
+
+def _names_shown(check: AnswerCheck, i: str) -> list[str]:
+    """The name of a saved contact, or those a record shows for the other side's accounts."""
+    if r := check.search.row(i):
+        far = [a for a in (r.sides[0], *r.sides[1]) if a and not check.search.is_own(a, r.device_id)]
+        names = [n for a in far for n in check.search.shown_as(a)]
+    else:
+        rows = check.conn.execute("SELECT name FROM contacts WHERE id = ?", (i,))
+        names = [n for (n,) in rows if n]
+    return [x for n in names if len(x := _letters(n)) > 3]
+
+
+def _beside(check: AnswerCheck, contact: str) -> list[str]:
+    """The entries of one saved contact: "contact:x:Contact[7]#2" stands beside its "#1"."""
+    head = contact.partition("#")[0]
+    rows = check.conn.execute("SELECT id FROM contacts WHERE id = ? OR id LIKE ?",
+                              (contact, head.replace("_", "\\_") + "#%"))  # fmt: skip
+    return [i for (i,) in rows if i.partition("#")[0] == head] or [contact]
 
 
 _SAVED = re.compile(  # "saved in the iPHONE as Cal", "stored under the contact name "Liz""

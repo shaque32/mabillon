@@ -27,14 +27,20 @@ _A_LABEL = re.compile(  # another name of the document's own
 _FROM_BEHIND = re.compile(  # what stands between a value and the label it is given to
     r"[\s,)]*(?:(?:is|was|were|has been|which|that|and|then|also|herein(?:after)?|later) )*"
     r"(?:[\s,)]*[(\"“]+\s*(?:hereinafter )?|(?:(?:known|identified|referred to|described|saved"
-    r"|listed) (?:\w+ )?as|(?:used|operated|held|owned|carried|controlled) by"
+    r"|listed) (?:\w+ )?as|as(?= (?:the )?[\"“])|(?:used|operated|held|owned|carried|controlled) by"
     r"|(?:belong(?:s|ed|ing)|assigned|subscribed|registered) to) )(?:the )?[\"“]?"
 )
 _REACHED = re.compile(  # "CW-1 called (646) 555-0104": the number of the other one
-    r"\b(?:call|text|messag|contact|phon|dial|rang|wrote|sent|spoke|met|told)\w*\b"
+    r"\b(?:call|text|messag|contact|phon|dial|rang|wrote|sent|spoke|met|told|communicat|dealt)\w*\b"
     r"(?!.*\b(?:from|using|number (?:was|is)))",
     re.S,
 )
+_DESCRIBED = re.compile(  # "a man who bought from Ada QUILL (the "BUYER")": the man, not her
+    r"\b(?:an?|another|the) (?:[\w-]+ ){0,2}?(?:individual|person|man|woman|male|female|buyer"
+    r"|customer|source|officer|witness) (?:who|that)\b(?!.*\b(?:known|identified|named|is|was)\b)[^.;()]*$",
+    re.I,
+)
+_BY_MEANS = re.compile(r"(?:(?!\b(?:to|that|who|which|and)\b)[^.;()])*\b(?:using|from) (?:[a-z]+ ){0,4}")
 _USED = re.compile(r"^\W*(?:\w+ ){0,2}us(?:ed|es|ing) $")
 _ONE_MORE = re.compile(r"\W*(?:(?:and|or|also|the|later|then|numbers?|telephone|phone)\b\W*)*")
 _PERSON = r"(?:[A-Z][\w'’-]*\.? ){1,3}[A-Z][\w'’-]+"
@@ -84,6 +90,8 @@ def _in_sentence(said: str, label: str, names: Collection[str]) -> list[str]:
     behind = {}  # each value that a label takes from behind, and that label
     for a, b in (*mine, *others):
         near = [v for v in spans if v[1] <= a]
+        if near and _DESCRIBED.search(said[: near[-1][0]]) and said[near[-1][0]].isalpha():
+            continue
         if near and _FROM_BEHIND.fullmatch(said[near[-1][1] : a]):
             behind[near[-1]] = (a, b)
     out: list[str] = []
@@ -95,6 +103,11 @@ def _in_sentence(said: str, label: str, names: Collection[str]) -> list[str]:
         away = (x for x, _ in others if x >= b and not _USED.search(said[b:x]))
         end = min(away, default=len(said))
         after = [v for v in spans if b <= v[0] < end and v not in behind]
+        while len(after) > 1 and _REACHED.search(said[b : after[0][0]]) and (
+            _BY_MEANS.fullmatch(said[after[0][1] : after[1][0]])
+        ):  # fmt: skip
+            after = after[1:]  # "CW-1 communicated with QUILL using (646) 555-0104"
+            b = after[0][0]
         if not after or _REACHED.search(said[b : after[0][0]]):
             continue
         out.append(said[slice(*after[0])])

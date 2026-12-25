@@ -22,7 +22,7 @@ SENTENCE = re.compile(
 _TELLING = re.compile(
     r"\b(?:told|tell\w*|ask\w*|wr[io]t\w*|text\w*|messag\w*|said|say\w*|sen[dt]\w*|propos\w*|suggest\w*"
     r"|inform\w*|arrang\w*|indicat\w*|repl\w*|respon\w*|answer\w*|stat(?:ed|es|ing)|offer\w*"
-    r"|agree\w*|confirm\w*|promis\w*|plan\w*|mention\w*|not(?:ed|ing)|warn\w*|announc\w*"
+    r"|agree\w*|settled|confirm\w*|promis\w*|plan\w*|mention\w*|not(?:ed|ing)|warn\w*|announc\w*"
     r"|invit\w*|explain\w*|remind\w*|claim\w*|request\w*|want\w*|let|set|schedul\w*)\b",
     re.I,
 )
@@ -35,7 +35,11 @@ _OPENS = re.compile(
     re.I,
 )
 # "proposed coffee at 9:00": the hour is the coffee's
-_PROPOSED = re.compile(r"\b(?:propos|suggest|offer|request)\w* (?:[a-z]+ ){1,3}(?:at|for) $", re.I)
+_PROPOSED = re.compile(
+    r"\b(?:propos|suggest|offer|request|arrang|schedul)\w* (?:[a-z]+ ){1,3}(?:at|for|of) $"
+    r"|\b(?:agreed|settled) (?:up)?on $",
+    re.I,
+)
 _AN_HOUR = re.compile(r"\d{1,2}(?::\d\d| ?[ap]\.? ?m\b)", re.I)
 _ABOUT = re.compile(r"\b(?:about|concerning|regarding|on the subject of|for)\b", re.I)
 # "for Sunday", "a shipment expected on March 12"
