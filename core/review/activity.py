@@ -78,6 +78,7 @@ PAGES = {
     "/activity": "Activity",
     "/activity.csv": "Activity (download)",
     "/report": "Report",
+    "/report/read": "Report (on screen)",
     "/report.html": "Report (download)",
     "/setup": "Set up and run",
     "/run": "Audit progress",

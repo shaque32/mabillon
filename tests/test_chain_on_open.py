@@ -310,13 +310,14 @@ def test_screen_refuses_a_report_when_the_log_changed_after_opening(tmp_path):
     post(app, "/case/new", name="Synthetic reported case")
     case = app.case
     assert case is not None
-    assert get(app, "/report").status == 200  # intact: the report builds
+    for path in ("/report", "/report/read"):
+        assert get(app, path).status == 200  # intact: the report builds
     conn = connect(case.db)
     log_three(conn)
     tamper(conn, 2)
     conn.close()
 
-    for path in ("/report", "/report.html"):
+    for path in ("/report", "/report/read", "/report.html"):
         if app.case is None:
             post(app, "/case/open", case=case.folder.name)  # refused: still closed
         r = get(app, path)

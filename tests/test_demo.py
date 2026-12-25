@@ -274,7 +274,8 @@ def test_every_claim_page_and_the_report_render(root):
     for claim_id in _claim_ids():
         resp = app.handle(Request("GET", "/claim", {"id": claim_id}, dict(HOST)))
         assert resp.status == 200, (claim_id, resp.body[:200])
-    assert app.handle(Request("GET", "/report", {}, dict(HOST))).status == 200
+    for path in ("/report", "/report/read"):  # the page in front of the report, and the report
+        assert app.handle(Request("GET", path, {}, dict(HOST))).status == 200, path
 
 
 def test_screen_writes_sources_in_words_and_draws_a_shared_record_once(root):
@@ -443,7 +444,8 @@ def test_an_experts_own_reason_with_a_blocked_word_shows_as_written(root):
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     pages = [("/claim", {"id": c}) for c in _claim_ids()]
-    pages += [("/evidence", {"id": first}), ("/evidence", {"id": second}), ("/report", {})]
+    pages += [("/evidence", {"id": first}), ("/evidence", {"id": second})]
+    pages += [("/report", {}), ("/report/read", {})]
     shown = ""
     for path, query in pages:
         resp = app.handle(Request("GET", path, query, dict(HOST)))

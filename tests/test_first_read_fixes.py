@@ -182,7 +182,7 @@ def test_the_gaps_strip_gives_each_app_the_cards_pace(app):
 
 
 def test_the_report_reads_plainly_and_keeps_every_id_in_its_appendix(app):
-    body = _get(app, "/report")
+    body = _get(app, "/report/read")
     limits = body.split("<h2>Limitations</h2>", 1)[1].split("<h2>", 1)[0]
     for tier in ("observed", "derived", "inferred", "ai_reviewed", "confirmed"):
         assert f"<strong>{tier}</strong>:" in limits

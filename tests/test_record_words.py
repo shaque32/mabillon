@@ -646,7 +646,8 @@ def test_the_examiner_activity_names_any_examiner(conn, only_word_refusals, tmp_
         activity.set_in_report(case, datetime.now(UTC), f"expert:{name}", True)
         for page in _exports(case, tmp_path)[:2]:  # the scoped bundle leaves the page views out
             assert f'by <span class="said">{name}</span>, from ' in page
-    assert get(app, "/report").status == 200
+    for url in ("/report", "/report/read"):
+        assert get(app, url).status == 200
 
 
 REASONS = (

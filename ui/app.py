@@ -101,6 +101,7 @@ from ui import (
     overview_page,
     pages,
     record_page,
+    report_page,
     restore_pages,
     run_page,
     selection_pages,
@@ -141,6 +142,9 @@ def report_said(flash: tuple[str, bool] | None) -> str:
     return f"<p class='{cls}' role='{role}'>{html.escape(message)}</p>"
 
 
+# The report itself: on screen, and as a file, as /report?download=1 also is. /report is the page
+# in front of it (ui/report_page.py).
+REPORT_ITSELF = ("/report/read", "/report.html")
 MAX_BODY = 1_000_000
 TEXTAREA = re.compile(r"<textarea([^>]*)>[^<]*</textarea>")
 # What opens the answer to the last form (`pages.Page.wrap`, `report_said`).
@@ -266,6 +270,7 @@ class Request:
     query: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)  # lower-case names
     form: dict[str, str] = field(default_factory=dict)
+    window: bool = False  # from Mabillon's own window, which saves downloads itself (ui/server.py)
 
 
 @dataclass
@@ -273,6 +278,9 @@ class Response:
     status: int
     body: bytes
     headers: list[tuple[str, str]] = field(default_factory=list)
+    # Mabillon's own window saves a download itself, then calls this with the file it wrote, or
+    # None when it could not (ui/server.py)
+    on_saved: Callable[[Path | None], None] | None = None
 
     @property
     def text(self) -> str:
@@ -362,6 +370,9 @@ class App:
         self.last_check: ModelCheck | None = None
         self.session = secrets.token_hex(8)  # names this screen's page views in the trail
         self._last_view: tuple[tuple, datetime] | None = None  # the last page loaded, and when
+        # the last report Mabillon's own window was given to save: its case, when it was made, and
+        # whether it was saved. In a browser, nothing tells Mabillon (ui/report_page.py last_copy)
+        self._report_saved: tuple[str, datetime, bool] | None = None
         self._unrecorded: list[str] = []  # views that could not be written, not yet shown
         self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)
         self.signin: SignIn | None = None  # cli/main.py hands it over; None: no sign-in
@@ -605,7 +616,7 @@ class App:
             self._open_conn = None
             conn.close()
             self._close_broken(self.case)
-            what = "No report" if req.path in ("/report", "/report.html") else "Case closed"
+            what = "No report" if req.path in ("/report", *REPORT_ITSELF) else "Case closed"
             self.flash = (f"{what}: {err}", True)
             return self._redirect("/cases")
         try:
@@ -989,7 +1000,10 @@ class App:
                     *self._security_headers(),
                 ],
             )
-        if p in ("/report", "/report.html"):
+        download = p == "/report.html" or (p == "/report" and req.query.get("download") == "1")
+        if p == "/report" and not download:
+            return self._html(self._report_page(conn, page, req.window))
+        if p == "/report/read" or download:
             case = self._open()
             try:  # handle() checked the log; anchor its newest entry before the report goes out
                 audit_log.anchor(conn, audit_log.anchors_path(case.db))
@@ -1001,9 +1015,8 @@ class App:
             header = ReportHeader(case.name, self.expert, made)
             try:
                 body = render_report(conn, timeline=self._timeline(), header=header)
-            except InvariantViolation as err:
-                return self._plain(500, f"page withheld: {err}")
-            download = req.query.get("download") == "1" or p == "/report.html"
+            except InvariantViolation as err:  # no report: the page it was asked from says why
+                return self._html(self._report_page(conn, page, req.window, str(err)), 500)
             if not download:  # on screen, the vendored fonts; a saved copy uses system fonts
                 body = body.replace("<style>", f"<style>{theme.FONT_CSS}{REPORT_SAID_CSS}", 1)
                 # On screen only: a way back into the app and a way to save it, at the top and
@@ -1023,8 +1036,40 @@ class App:
             if download:
                 name = _report_file_name(case.name, made)
                 resp.headers.append(("Content-Disposition", f'attachment; filename="{name}"'))
+                resp.on_saved = functools.partial(self._note_saved, str(case.db), made)
             return resp
         return self._not_found(page, "no such page")
+
+    def _note_saved(self, db_path: str, made: datetime, path: Path | None) -> None:
+        """What Mabillon's own window did with a report it was given. The message names the file
+        and its folder; a file name with a word Mabillon never prints (the case's name is in it)
+        is left to the page, which cites it."""
+        from ui.downloads import downloads_folder  # it imports this module
+
+        self._report_saved = (db_path, made, path is not None)
+        if path is not None:
+            ours = path.parent == downloads_folder()
+            name = "the report" if FORBIDDEN_WORDS.search(path.name) else path.name
+            where = "your Downloads folder" if ours else str(path.parent)
+            self.flash = (f"Saved {name} in {where}.", False)
+        elif self.flash is not None and FORBIDDEN_WORDS.search(self.flash[0]):
+            self.flash = ("The report was not saved: Mabillon could not write the file.", True)
+
+    def _report_page(
+        self, conn: sqlite3.Connection, page: pages.Page, window: bool, refused: str = ""
+    ) -> str:
+        """The page in front of the report. refused: why the report just asked for was not made."""
+        case = self._open()
+        ours = self._report_saved
+        made, saved = ours[1:] if ours is not None and ours[0] == str(case.db) else (None, False)
+        save = report_page.Save(
+            _report_file_name(case.name, self.clock()),
+            window,
+            report_page.last_copy(conn, made, saved),
+        )
+        ready = cases.readiness(case, conn, self._cloud_choice(conn))
+        page.path = "/report"  # its place in the bar, also when a refused report brought it up
+        return report_page.report_page(conn, page, save, tuple(ready), self._timeline(), refused)
 
     # -- POST
 

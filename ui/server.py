@@ -125,6 +125,7 @@ class _Handler(BaseHTTPRequestHandler):
             query=dict(parse_qsl(parts.query, keep_blank_values=True)),
             headers={k.lower(): v for k, v in self.headers.items()},
             form=form,
+            window=self.download_folder is not None,
         )
 
     def _send(self, resp: Response) -> None:
@@ -198,7 +199,10 @@ class _Handler(BaseHTTPRequestHandler):
             path = downloads.save(resp, name, folder)
             self.app.flash = (f"Saved {path.name} in {folder}.", False)
         except OSError as err:
+            path = None
             self.app.flash = (f"Not saved in {folder}: {err}", True)
+        if resp.on_saved is not None:
+            resp.on_saved(path)
         back = downloads.back_to(self.headers.get("Referer"), self.app.allowed_hosts())
         return Response(303, b"", [("Location", back), *_SECURITY])
 

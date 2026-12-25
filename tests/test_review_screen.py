@@ -389,7 +389,7 @@ def test_requests_from_other_sites_are_refused(db, conn):
 
 
 PAGES = [("/", {}), ("/claims", {}), ("/claim", {"id": "C05"}), ("/claim/new", {}),
-         ("/log", {}), ("/report", {}), ("/selection", {}),
+         ("/log", {}), ("/report", {}), ("/report/read", {}), ("/selection", {}),
          ("/selection/context", {"id": "msg:item1:Chats!948"})]  # fmt: skip
 
 
@@ -518,7 +518,7 @@ def test_report_has_awaiting_versions_coverage_log_and_print_layout(conn, tmp_pa
 def test_report_on_screen_has_a_way_back_and_the_saved_copy_does_not(db):
     # Mabillon's own window has no Back button: the report on screen links back to the case.
     app = App(db, expert="Test Expert", port=PORT)
-    on_screen = get(app, "/report").body.decode()
+    on_screen = get(app, "/report/read").body.decode()
     assert on_screen.count("Back to the case</a>") == 2  # at the top and again at the end
     assert "@media print{.screen-said{display:none}}" in on_screen
     saved = get(app, "/report", download="1").body.decode()
@@ -526,7 +526,7 @@ def test_report_on_screen_has_a_way_back_and_the_saved_copy_does_not(db):
     # in the window, saving comes back here: the report says where it went, or why it did not
     for flash in (("Saved r.html in /x <D>.", False), ("Not saved in /x: disk full", True)):
         app.flash = flash
-        body = get(app, "/report").body.decode()
+        body = get(app, "/report/read").body.decode()
         assert html.escape(flash[0]) in body and "<D>" not in body
         assert ("role='alert'" in body) is flash[1]
         assert app.flash is None

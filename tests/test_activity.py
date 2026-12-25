@@ -491,7 +491,7 @@ def test_a_report_that_cannot_be_anchored_records_no_view(db, conn, monkeypatch)
 
     before = conn.execute("SELECT MAX(seq) FROM audit_log").fetchone()[0]
     monkeypatch.setattr(audit_log, "anchor", unwritable)
-    assert get(app, "/report").status == 303  # no report, the case closes
+    assert get(app, "/report/read").status == 303  # no report, the case closes
     assert conn.execute("SELECT MAX(seq) FROM audit_log").fetchone()[0] == before
 
 

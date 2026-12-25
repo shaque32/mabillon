@@ -101,7 +101,7 @@ def test_the_bug_reports_text_sits_right_under_the_step_that_says_read_it(app): 
 
 
 def test_the_on_screen_report_offers_save_and_back_at_both_ends_and_never_prints_them(app):  # noqa: F811
-    page = get(app, "/report")
+    page = get(app, "/report/read")
     links = (
         "<p class='screen-only screen-back'><a href='/'>Back to the case</a> · "
         "<a href='/report?download=1'>Save this report (HTML)</a></p>"

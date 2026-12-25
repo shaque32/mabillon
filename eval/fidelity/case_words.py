@@ -152,7 +152,7 @@ class CaseWords:
         self.reported = {
             k
             for k, x in enumerate(self.log)
-            if x[3] == "view" and json.loads(x[4]).get("page") == "/report"
+            if x[3] == "view" and json.loads(x[4]).get("page") in ("/report", "/report/read")
         } | {len(self.log)}
         self.run_logs: dict[str, dict] = {}
         for x in self.log:

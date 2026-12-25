@@ -950,7 +950,7 @@ def test_an_audited_case_opens_on_the_case_page_and_hands_off_cleanly(app, input
     page = html.unescape(get(app, "/claim", id="C05").text)
     assert "Verdict confirmed by Test Expert, 20" in page
     assert "spreadsheet row" in page and "not the report's # column" in page
-    report = get(app, "/report")
+    report = get(app, "/report/read")
     text = html.unescape(report.text)
     assert "Verdict confirmed by Test Expert, 20" in text
     assert "prepared by" in text and "United States v. Petrov (synthetic)" in text

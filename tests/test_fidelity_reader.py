@@ -53,7 +53,8 @@ def case(tmp_path_factory) -> tuple[Path, dict[str, str]]:
     def get(path: str, **query: str) -> str:
         return app.handle(Request("GET", path, dict(query), dict(HOST))).text
 
-    pages = {f"{x}.html": get("/" if x == "home" else f"/{x}") for x in tc.SCREENS}
+    at = {"home": "/", "report": "/report/read"}  # the report itself, not the page before it
+    pages = {f"{x}.html": get(at.get(x, f"/{x}")) for x in tc.SCREENS}
     for cid in ("C01", "C05"):
         pages[f"claim_{cid}.html"] = get("/claim", id=cid)
     link = re.search(r"href='/evidence\?id=([^'#]+)", "".join(pages.values()))

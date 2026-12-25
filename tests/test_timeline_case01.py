@@ -224,7 +224,7 @@ def test_screen_pages_and_report(db):
     gaps = get("/gaps")
     assert 'No <span class="q">WhatsApp</span> messages for' in gaps
     assert "Not found does not mean" in gaps
-    report = get("/report")
+    report = get("/report/read")
     assert "<h2>Timeline check</h2>" in report and "<h2>Quiet stretches</h2>" in report
     r = app.handle(
         Request(
@@ -237,7 +237,7 @@ def test_screen_pages_and_report(db):
     )
     assert r.status == 303 and r.header("Location") == "/timeline"
     assert "tolerance 300 min" in (app.flash or ("", True))[0]
-    assert "Tolerance 300 min" in get("/report")
+    assert "Tolerance 300 min" in get("/report/read")
     refused = app.handle(
         Request(
             "POST",
