@@ -17,6 +17,7 @@ from ui.css import (
     identities,
     log,
     overview,
+    parts,
     selection,
     setup,
     timeline,
@@ -25,6 +26,7 @@ from ui.css import (
 PAGE_CSS = "".join(
     m.CSS
     for m in (
+        parts,
         cases,
         overview,
         claims,

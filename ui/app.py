@@ -297,6 +297,7 @@ class App:
         self.token = secrets.token_urlsafe(32)
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
+        self.flash_link: tuple[str, str] | None = None  # its one link: the words, the address
         self._typed: list[str] = []  # see `_keep_typed`
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
@@ -644,6 +645,7 @@ class App:
 
     def _page(self) -> pages.Page:
         flash, self.flash = self.flash, None
+        flash_link, self.flash_link = self.flash_link, None
         marked, self._changed = self._changed, None
         changed = (
             marked[1]
@@ -676,6 +678,7 @@ class App:
             stand_in=self._stand_in if self.case is not None else "",
             account=self._signin_on(),
             changed=changed,
+            flash_link=flash_link,
         )
 
     def _get(self, conn: sqlite3.Connection, req: Request) -> Response:

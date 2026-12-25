@@ -10,7 +10,6 @@ from core.contracts import (
     Stance,
     StipulationStatus,
 )
-from core.ingest import tested
 from core.report.fmt import e, q
 from core.report.html import (
     COVERAGE,
@@ -18,7 +17,6 @@ from core.report.html import (
     SOURCE_KIND,
     audit_log_summary,
     build_label,
-    format_notice,
     quote_check_label,
     sources,
 )
@@ -30,7 +28,16 @@ from core.review.status import (
     claim_states,
 )
 from ui import records as screen_records
-from ui.pages import GROUPS, Page, _support_mark, _verdict_group, link, needs_you, run_banner
+from ui.pages import (
+    GROUPS,
+    Page,
+    _support_mark,
+    _verdict_group,
+    format_notices,
+    link,
+    needs_you,
+    run_banner,
+)
 
 # ---------------------------------------------------------------- case overview
 
@@ -77,7 +84,7 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
     # the two first lines read as one stack under one hairline (ui/theme.py). The folded lines
     # come first and together; a banner with something to do (re-run the verdicts) comes last,
     # next to the page it acts on
-    notices = page.stand_in + _format_notices(conn) + banners
+    notices = page.stand_in + format_notices(conn) + banners
     page.stand_in = ""
     if notices:
         notices = f"<div class='ov-notices'>{notices}</div>"
@@ -241,27 +248,6 @@ def _record(conn: sqlite3.Connection, page: Page, run: dict | None, summary: dic
         )
     out.append("</section>")
     return "".join(out)
-
-
-def _format_notices(conn: sqlite3.Connection) -> str:
-    """Each evidence source's format notice (core/ingest/tested.py), as the report's Limitations
-    print it, folded under one line that counts the untested ones."""
-    checks = tested.all_sources(conn)
-    if not checks:
-        return ""
-    untested = sum(1 for c in checks if not c.tested)
-    n = len(checks)
-    head = (
-        f"{untested} of {n} file{'' if n == 1 else 's'} come from an untested export format. "
-        "Check results against the source tool."
-        if untested
-        else f"Format notices for {n} file{'' if n == 1 else 's'}"
-    )
-    notices = "".join(format_notice(c) for c in checks)
-    return (
-        f"<div class='banner' id='formats'><details><summary><strong>{e(head)}</strong>"
-        f"</summary>{notices}</details></div>"
-    )
 
 
 def _withheld_overview(states: list[ClaimState]) -> str:

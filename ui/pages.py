@@ -39,12 +39,13 @@ from core.contracts import (
 )
 from core.enrich.records import KIND_BY_PREFIX
 from core.hypotheses import explain
-from core.ingest import forwarded
+from core.ingest import forwarded, tested
 from core.report import why
 from core.report.fmt import e, q, typed
 from core.report.html import (
     STANCE_LABEL,
     claim_format_notices,
+    format_notice,
     forwarded_warning,
     labelled_by,
     mixed_app_note,
@@ -129,6 +130,7 @@ class Page:
         stand_in: str = "",
         account: bool = False,
         changed: frozenset[str] = frozenset(),
+        flash_link: tuple[str, str] | None = None,
     ):
         self.token = token
         # claims whose verdict the re-run just before this page changed: their rows are marked
@@ -139,6 +141,8 @@ class Page:
         # for another case is refused (ui/app.py, App._stale_case)
         self.expert = expert
         self.flash = flash
+        # the words and address of the one link the message may hold: a way back, or on
+        self.flash_link = flash_link
         self.case_name = case_name
         self.notice = notice  # HTML from the app, shown on every page while a job runs
         self.busy = busy  # an audit is running: no re-run of the verdicts
@@ -190,7 +194,12 @@ class Page:
         if self.flash:
             msg, err = self.flash
             # A toast: the page may open part-way down, at the item acted on.
-            flash = f'<div class="flash toast{" err" if err else ""}" role="status">{e(msg)}</div>'
+            more = ""
+            if self.flash_link:
+                words, href = self.flash_link
+                more = f' <a href="{e(href)}">{e(words)}</a>'
+            cls = "flash toast err" if err else "flash toast"
+            flash = f'<div class="{cls}" role="status">{e(msg)}{more}</div>'
         meta = f"<meta http-equiv='refresh' content='{int(refresh)}'>" if refresh else ""
         groups = TAB_GROUPS if self.case_name is not None else []
         if self.many_cases and self.case_name is None:
@@ -327,6 +336,29 @@ def _nav(groups: list[list[tuple[str, str]]], current: str) -> str:
 # ---------------------------------------------------------------- banners
 
 
+def decided_since(conn: sqlite3.Connection, run: dict) -> list[str]:
+    """What the expert decided after the shown run that its verdicts do not hold yet, each kind
+    in words with its count ("2 evidence decisions"); empty when the verdicts are up to date."""
+    later = conn.execute(
+        "SELECT COUNT(*) FROM evidence_reviews WHERE reviewer_kind = 'expert'"
+        " AND decided_at_utc > ?",
+        (run["started_at_utc"],),
+    ).fetchone()[0]
+    stips = conn.execute(
+        "SELECT COUNT(*) FROM stipulations WHERE decided_at_utc > ?", (run["started_at_utc"],)
+    ).fetchone()[0]
+    # a confirmed failed check, or a rejection that undoes one, the claim page marks stale
+    agent = len(_agent(conn, run).confirmed_after)
+    what = []
+    if later:
+        what.append(f"{later} evidence decision{'' if later == 1 else 's'}")
+    if stips:
+        what.append(f"{stips} stipulation change{'' if stips == 1 else 's'}")
+    if agent:
+        what.append(f"a failed-check decision on {agent} claim{'' if agent == 1 else 's'}")
+    return what
+
+
 def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
     run = pipeline.view_run(conn)
     if run is None:
@@ -338,24 +370,8 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
     if run.get("partial"):
         out.append(partial_banner(conn, run))
     # a stand-in run's banner (demo or test run) is on every page: Page.stand_in
-    later = conn.execute(
-        "SELECT COUNT(*) FROM evidence_reviews WHERE reviewer_kind = 'expert'"
-        " AND decided_at_utc > ?",
-        (run["started_at_utc"],),
-    ).fetchone()[0]
-    stips = conn.execute(
-        "SELECT COUNT(*) FROM stipulations WHERE decided_at_utc > ?", (run["started_at_utc"],)
-    ).fetchone()[0]
-    # a confirmed failed check, or a rejection that undoes one, the claim page marks stale
-    agent = len(_agent(conn, run).confirmed_after)
-    if (later or stips or agent) and not run.get("partial") and not page.busy:
-        what = []
-        if later:
-            what.append(f"{later} evidence decision{'' if later == 1 else 's'}")
-        if stips:
-            what.append(f"{stips} stipulation change{'' if stips == 1 else 's'}")
-        if agent:
-            what.append(f"a failed-check decision on {agent} claim{'' if agent == 1 else 's'}")
+    what = decided_since(conn, run)
+    if what and not run.get("partial") and not page.busy:
         primary = " class='primary'" if page.expert else ""
         out.append(
             "<div class='banner'><strong>Verdicts are out of date.</strong> You made "
@@ -372,6 +388,27 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
             + "</div>"
         )
     return "".join(out)
+
+
+def format_notices(conn: sqlite3.Connection) -> str:
+    """Each evidence source's format notice (core/ingest/tested.py), as the report's Limitations
+    print it, folded under one line that counts the untested ones."""
+    checks = tested.all_sources(conn)
+    if not checks:
+        return ""
+    untested = sum(1 for c in checks if not c.tested)
+    n = len(checks)
+    head = (
+        f"{untested} of {n} file{'' if n == 1 else 's'} come from an untested export format. "
+        "Check results against the source tool."
+        if untested
+        else f"Format notices for {n} file{'' if n == 1 else 's'}"
+    )
+    notices = "".join(format_notice(c) for c in checks)
+    return (
+        f"<div class='banner' id='formats'><details><summary><strong>{e(head)}</strong>"
+        f"</summary>{notices}</details></div>"
+    )
 
 
 def stand_in_note(conn: sqlite3.Connection) -> str:

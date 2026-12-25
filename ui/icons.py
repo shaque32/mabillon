@@ -82,7 +82,9 @@ ICONS: dict[str, str] = {
     "search": "<circle cx='10.5' cy='10.5' r='6'/><path d='M15 15l5 5'/>",
     "plus": "<path d='M12 5v14M5 12h14'/>",
     "check": "<path d='M5 12.5l4.5 4.5L19 7.5'/>",
+    "save": "<path d='M12 4v11M7 10.5l5 5 5-5M5 20h14'/>",
     "code": "<path d='M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5'/>",
+    "warn": "<path d='M12 4L2.8 19.5h18.4zM12 10v4.5M12 17.2h.01'/>",
     # marks in a ring
     "ring": "<circle cx='12' cy='12' r='9'/>",
     "info": "<circle cx='12' cy='12' r='9'/><path d='M12 16v-4.5M12 8h.01'/>",
