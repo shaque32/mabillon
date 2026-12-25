@@ -11,6 +11,7 @@ the sentence ends there or goes on with the parties, the time or the app.
 - "the call lasted", "it lasted", "placed a call to Y that lasted", "a call to Y lasting"
 - "a call of"
 - "had a two minute call with Y"
+- "its duration was"
 
 Any other shape leaves the length unread: no check tests it and the claim stays Unproven.
 """
@@ -84,6 +85,21 @@ _ENDS_RE = re.compile(
     r"in|over|until)\b))",
     re.IGNORECASE,
 )
+# "spoke for two minutes and hung up", "lasted two minutes and ended at 9 p.m.", "the two minute
+# call to Y was answered": the end of the same call, and nothing after it
+_THE_SAME_CALL_RE = re.compile(
+    r"\s+(?:and\s+(?:then\s+)?(?:hung\s+up|ended(?:\s+at\s+(?:about\s+)?\d{1,2}(?::\d{2})?\s*"
+    r"[ap]\.?m)?)|was\s+(?:answered|connected|completed))\s*\.?\s*$",
+    re.IGNORECASE,
+)
+# "lasted two minutes in the evening of March 18"
+_IN_THE_EVENING_RE = re.compile(
+    r"\s+in\s+the\s+(?:(?:early|late)\s+)?(?:morning|afternoon|evening)(?P<of>\s+of\b)?",
+    re.IGNORECASE,
+)
+# "lasted two minutes on March 18 and 10 on March 19": another call's
+_AND_ANOTHER_RE = re.compile(r"\band\s+\d+\s+(?:on|in|to|with|for)\b", re.IGNORECASE)
+_ITS_LENGTH_RE = re.compile(r"\bits\s+(?:duration|length)\s+was\s*$", re.IGNORECASE)
 # after the length's comma: more time, or time that was no talking
 _MORE_TIME_RE = re.compile(
     r"\b(?:seconds?|minutes?|hours?|hold|ringing|rang|unanswered|no\s+answer|without|waiting|"
@@ -131,7 +147,7 @@ def _is_the_calls(clause: str) -> bool:
             return False
         before = _back(_cut(said[: spoke.start()].rstrip(" ,"), _WHO_SPOKE_RE))
         return not before or _CALLED_RE.search(before) is not None or _the_call(before)
-    if (m := _LASTED_RE.search(clause)) is None:
+    if (m := _LASTED_RE.search(clause) or _ITS_LENGTH_RE.search(clause)) is None:
         return False
     before = _cut(clause[: m.start()].rstrip(" ,"), _WHICH_RE)
     if not before:
@@ -163,6 +179,10 @@ def another_length(head: str, rest: str) -> str | None:
         rest = rest[long.end() :]
     elif not _is_the_calls(clause):
         return " ".join(clause.split()[-4:]) or "the length"
+    if (more := _AND_ANOTHER_RE.search(rest)) is not None:
+        return more.group(0)
+    if (evening := _IN_THE_EVENING_RE.match(rest)) is not None:
+        rest = (" on" if evening["of"] else "") + rest[evening.end() :]
     if _WITH_RE.match(rest):
         at = 0
         for m in _WORD_RE.finditer(rest):
@@ -172,6 +192,8 @@ def another_length(head: str, rest: str) -> str | None:
         else:
             at = len(rest)
         rest = rest[at:]
+    if _THE_SAME_CALL_RE.match(rest):
+        return None
     if _ENDS_RE.match(rest) is None or _MORE_TIME_RE.search(rest):
         return " ".join(rest.split()[:3])
     return None

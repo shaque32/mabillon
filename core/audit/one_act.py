@@ -41,7 +41,7 @@ _ACT_RE = re.compile(
     r"missed(?=\s+(?:[\w-]+\s+){1,3}?calls?\b))|"
     r"(?P<receive>received|receives?|receiving|got)|"
     r"(?P<other>exchanged|exchanging|contacted|contacting|communicated|communicating|corresponded|"
-    r"chatted|chatting|took\s+place|occurred|arrived|came|recorded|logged)|"
+    r"chatted|chatting|took\s+place|occurred|arrived|came|recorded|logged|passed(?=\s+between\b))|"
     # never the sending of a message or the placing of a call
     r"(?P<foreign>read|reads|reading|showed|shown(?!\s+as\b)|shows|deleted|met|holds?|held|contains?|contained|"
     r"lists|listed|reflects?|reported|admitted|reviewed|saw|seen|heard|knew|began|started|stopped|"
