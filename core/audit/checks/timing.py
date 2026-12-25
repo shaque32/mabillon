@@ -103,7 +103,8 @@ class TimeCheck(TemplateCheck):
     # 1.6.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
     # services apart (`_common.py`).
     # 1.6.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
-    version = "1.6.3"
+    # 1.6.4: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
+    version = "1.6.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

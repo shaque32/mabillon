@@ -42,13 +42,14 @@ from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict
 
+from core.audit import about_a_day
 from core.audit.checks._common import SERVICE_CHANNELS, phone_message_app
 from core.audit.context import DEFAULT_WINDOW, context_ids
 from core.contracts import Assumption, EvidenceCandidate, ProvenanceTier, SourceRef
 from core.enrich.records import call_text
 from core.enrich.text import digits, extract_terms, normalize, quoted, term_matches, tokens
 
-RETRIEVER_VERSION = "0.3.0"
+RETRIEVER_VERSION = "0.4.0"
 ALL_KINDS = ("message", "call", "contact", "attachment")
 QUOTE_EDGE = timedelta(hours=24)  # quoted text this close outside a window is still returned
 MAX_QUOTE_EDGES = 4
@@ -75,6 +76,8 @@ class RetrievalQuery(BaseModel):
     apps: tuple[str, ...] = ()  # limit to these channels ('Telegram', 'SMS'); empty = all
     start_utc: datetime | None = None  # inclusive
     end_utc: datetime | None = None  # inclusive, as in contracts.TimeWindow
+    # "on or about March 13": the claimed range itself, whose records come before the days near it
+    claimed: tuple[datetime, datetime] | None = None
     keywords: tuple[str, ...] = ()  # normalized words or phrases
     quote: str | None = None  # normalized params.quoted_text
     kinds: tuple[str, ...] = ALL_KINDS
@@ -300,7 +303,11 @@ def query_for(
     elif not p.person_ids:
         acc, thr, con, found_unresolved = resolve_identifiers(conn, handles, numbers, names)
         unresolved += found_unresolved
-    window = p.window
+    window, claimed = p.window, None
+    if window is not None and about_a_day.words(window.raw):
+        # "on or about March 13": an expert sees the days near it
+        claimed = (window.start_utc.astimezone(UTC), window.end_utc.astimezone(UTC))
+        window = about_a_day.reach(window)
     return RetrievalQuery(
         account_ids=acc,
         thread_ids=thr,
@@ -310,6 +317,7 @@ def query_for(
         apps=_channel_apps(conn, p.channels),
         start_utc=window.start_utc.astimezone(UTC) if window else None,
         end_utc=window.end_utc.astimezone(UTC) if window else None,
+        claimed=claimed,
         keywords=tuple(keywords),
         quote=quote or None,
         unresolved=_uniq(unresolved),
@@ -493,10 +501,16 @@ FINDERS = {
 }
 
 
-def _rank_key(h: _Hit) -> tuple[object, ...]:
+def _rank_key(h: _Hit, q: RetrievalQuery) -> tuple[object, ...]:
     # Between sides, then keyword share; contacts (few, and about the account itself) before
-    # timed records; then time, then id, so ties are stable.
-    return (-h.tier, -h.kw, not h.id.startswith("contact:"), h.ts is None, h.ts or "", h.id)
+    # timed records; then the day an approximate date writes before the days near it; then time,
+    # then id, so ties are stable.
+    away = timedelta(0)
+    if q.claimed is not None and h.ts is not None:
+        at = _ts(h.ts)
+        away = max(q.claimed[0] - at, at - q.claimed[1], away)
+    contact = h.id.startswith("contact:")
+    return (-h.tier, -h.kw, not contact, h.ts is None, away, h.ts or "", h.id)
 
 
 def _edges(q: RetrievalQuery, outside: list[_Hit]) -> list[_Hit]:
@@ -643,7 +657,7 @@ def search(
     if k <= 0 or not (q.has_party_filter or q.keywords):
         return []
     hits = [h for kind in q.kinds for h in FINDERS[kind](conn, q)]
-    inside = sorted((h for h in hits if _in_window(q, h.ts)), key=_rank_key)
+    inside = sorted((h for h in hits if _in_window(q, h.ts)), key=lambda h: _rank_key(h, q))
     edges = _edges(q, [h for h in hits if not _in_window(q, h.ts)]) if q.has_window else []
     allowed = {_PREFIX_BY_KIND[kind] for kind in q.kinds}
     picked: list[_Hit] = []

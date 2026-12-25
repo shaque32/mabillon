@@ -87,10 +87,19 @@ from functools import cached_property
 from pathlib import Path
 
 from core import build, pipeline
-from core.audit import case_events, challenge, invariants, near_miss, rules, testability
+from core.audit import (
+    about_a_day,
+    case_events,
+    challenge,
+    invariants,
+    near_miss,
+    rules,
+    testability,
+)
 from core.audit.assumption_filler import WIDER_APPS
 from core.contracts import (
     AssumptionKind,
+    AssumptionParams,
     EvidenceItem,
     Fidelity,
     Stance,
@@ -294,6 +303,8 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (letter 1.2.0) says only what the case shows.
 #   #364: the note on an app that holds iMessages and SMS together no longer says its records do
 #   not say which: a record whose service is stored says so on its line.
+#   A record from another day than the one an approximate date writes ("on or about March 13") says
+#   so beside it.
 REPORT_VERSION = "0.53.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
@@ -1119,6 +1130,27 @@ def mixed_app_note(conn: sqlite3.Connection, st: ClaimState) -> str:
     )
 
 
+def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
+    """The line beside a record from a day near the one the claim writes "on or about", with how
+    many days off it is; "" for every other record (core/audit/about_a_day.py)."""
+    row = conn.execute(
+        "SELECT params_json FROM assumptions WHERE id = ?", (item.assumption_id,)
+    ).fetchone()
+    window = AssumptionParams.model_validate_json(row[0]).window if row else None
+    if window is None or about_a_day.words(window.raw) is None:
+        return ""
+    table = {"msg": "messages", "call": "calls"}.get(item.record_id.split(":", 1)[0])
+    got = (
+        table
+        and conn.execute(
+            f"SELECT ts_utc FROM {table} WHERE id = ?",  # noqa: S608
+            (item.record_id,),
+        ).fetchone()
+    )
+    at = datetime.fromisoformat(got[0]) if got and got[0] else None
+    return about_a_day.record_note(window, at) or ""
+
+
 def record_line(
     conn: sqlite3.Connection, record_id: str, found: dict[str, str] | None = None
 ) -> str:
@@ -1379,7 +1411,8 @@ def _claim_block(
             out.append(
                 f"<tr id='{e(x.id)}'><td><blockquote>{q(x.quote)}</blockquote>"
                 f"{record_line(conn, x.record_id, found)}"
-                f"<br><span class='muted'>{e(labelled_by(conn, x.model_run_id))}. "
+                + (f"<br><strong>{e(near)}</strong>" if (near := near_day_note(conn, x)) else "")
+                + f"<br><span class='muted'>{e(labelled_by(conn, x.model_run_id))}. "
                 f"{rationale_html(x, withheld.get(x.id))}</span>"
                 + (
                     f"<br><span class='muted'>{e(challenge.FOUND_MARK.capitalize())}: code's "

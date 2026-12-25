@@ -21,9 +21,8 @@
   verdict changes, and 181 signed claims, the same. These claims shaped the change, so this is
   regression evidence.
 - Open: "on or about March 13" was read as March 13, so a message sent on March 12 said the claim
-  Contradicted with no reviewer. No check reads it now and the claim stays Unproven, also when the day
-  is right. Affidavits often write it, so an assumption an expert can accept for it is the next step.
-  "On March 18, 19 and 20" is not read (it was not before). A plain claim with an unusual word beside
+  Contradicted with no reviewer. This change refuses it; the next one
+  (`2026-12-25-on-or-about-a-day.md`) reads it. "On March 18, 19 and 20" is not read (it was not before). A plain claim with an unusual word beside
   its date stays Unproven, on purpose.
 - Affects: capabilities (fewer claims are tested, and some wrong answers are gone); no privacy or
   performance change; no customer-facing claim change.

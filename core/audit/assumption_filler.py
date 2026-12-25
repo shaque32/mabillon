@@ -112,7 +112,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
-from core.audit import call_tally, case_events, no_contact, saved_contact, touching_words
+from core.audit import (
+    about_a_day,
+    call_tally,
+    case_events,
+    no_contact,
+    saved_contact,
+    touching_words,
+)
 from core.audit._llm_json import (
     PROMPTS_DIR,
     BadModelOutput,
@@ -322,7 +329,11 @@ MAX_PROPOSALS = 8
 #  35: two days are one range only where the claim writes one ("between March 17 and March 24"),
 #      and a date, a month or a call length is read only when the words beside it are on a short
 #      list (`touching_words.py`): never "every day but", "the week of", "a maximum of".
-FILLER_VERSION = "35"
+#  36: "on or about March 13" (also "around", "approximately", and at an end of a range) is set
+#      aside before the claim is read and put back in the words of each time range on that date:
+#      the checks pass on the date as written and stay open on every other day
+#      (`about_a_day.py`). An absence and "a message about March 13" are not read so.
+FILLER_VERSION = "36"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1795,6 +1806,29 @@ def _more_days_after(plain: str, day: touching_words.Day) -> bool:
         return False
     # after a written year a comma alone starts the sentence: "March 18, 2026, 14 WhatsApp calls"
     return day.year is None or not re.match(r"\s*,(?!\s*(?:and|or|&|/))", plain[day.end :])
+
+
+def _set_aside(p: _ProposalOut, near: Iterable[about_a_day.Near]) -> _ProposalOut:
+    """The model's item with its range's words as the claim is read (`about_a_day.plain`)."""
+    if p.window is None:
+        return p
+    said = p.window.as_written
+    for n in near:
+        said = n.set_aside(said)
+    return p.model_copy(update={"window": p.window.model_copy(update={"as_written": said})})
+
+
+def _put_back(p: Proposal, near: Iterable[about_a_day.Near]) -> Proposal:
+    """The row with "on or about" back in its time range's words."""
+    window = p.params.get("window") if isinstance(p.params, Mapping) else None
+    if window is None:
+        return p
+    return replace(p, params={**p.params, "window": about_a_day.marked(window, near)})
+
+
+def _is_near(p: Proposal) -> bool:
+    window = p.params.get("window") if isinstance(p.params, Mapping) else None
+    return window is not None and about_a_day.words(window.raw) is not None
 
 
 def _check_days(
@@ -6600,6 +6634,11 @@ class LocalAssumptionFiller:
             self._drop(claim, None, e.reason, e.call.id if e.call else None)
             return []
 
+        # "on or about March 13" is set aside here, once, for every reader below (`about_a_day`)
+        text, near = about_a_day.plain(claim.text, _unquoted(claim.text))
+        if near:
+            claim = claim.model_copy(update={"text": text})
+            para, _ = about_a_day.plain(para, _unquoted(para))
         out: list[Proposal] = []
         events: list[_ProposalOut] = []  # the model's event items, as it gave them
         for i, item in enumerate(items):
@@ -6607,6 +6646,7 @@ class LocalAssumptionFiller:
                 p = _ProposalOut.model_validate(item)
                 if p.template_id not in allowed_ids:
                     raise Reject(f"template {p.template_id!r} is not allowed for this claim")
+                p = _set_aside(p, near)
                 p, note = unquoted_time_quote(claim.text, p)
                 if note:
                     self._drop(claim, i, note, call.id)
@@ -6624,6 +6664,13 @@ class LocalAssumptionFiller:
         if gap:
             self._drop(claim, None, f"{gap}; the claim stays unproven", call.id)
             return []
+        if near:
+            out = [_put_back(p, near) for p in out]
+            if any(_is_near(p) and p.template_id not in about_a_day.TEMPLATES for p in out):
+                # no contact "on or about March 13" would fall to a record on the next day
+                reason = "the claim's date is approximate, and no check reads this from one"
+                self._drop(claim, None, f"{reason}; the claim stays unproven", call.id)
+                return []
         return out
 
     def gap(self, claim: Claim, proposals: list[Proposal]) -> str | None:

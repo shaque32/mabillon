@@ -39,6 +39,7 @@ from difflib import SequenceMatcher
 from typing import ClassVar
 from zoneinfo import ZoneInfo
 
+from core.audit import about_a_day
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, template_of
 from core.audit.checks._common import (
     _MSG_SQL,
@@ -242,10 +243,12 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
         return None
     if len(quote) < LEAST_WORDS:
         return None
+    # "on or about March 13": a close message a day away may be the claim's own, so it counts too
+    looked = [about_a_day.reach(w) if about_a_day.words(w.raw) else w for w in windows]
     near: list[tuple[Row, list[_Change]]] = []
     for r in _messages(data, sources):
         # a message with no usable time may be in the range too, so it counts as a candidate
-        if windows and r.ts_utc is not None and not _in_range(r, windows):
+        if windows and r.ts_utc is not None and not _in_range(r, looked):
             continue
         changes = _closest_words(quote, r.text or "")
         if changes is not None:
@@ -253,7 +256,7 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
     if len(_once([r for r, _ in near])) != 1:
         return None
     row, changes = near[0]
-    if windows and row.ts_utc is None:
+    if windows and (row.ts_utc is None or not _in_range(row, windows)):
         return None
     other = _whose(data, a, claim, row)
     if other is None:
@@ -363,6 +366,8 @@ def _elsewhere(
                 return None
     elif any(ids and not row.accounts & ids for ids in found):
         return None
+    if other_time and any(about_a_day.words(w.raw) for w in windows):
+        return None  # "on or about March 13": a message a day away is no error of the claim's
     if other_time and recorded_zone(data, p, windows) is None:
         return None
     said = ["One message has these exact words: " + _at(data, row)]
@@ -395,7 +400,7 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
     p = a.params
     w = p.window
     minute = _stated(w) if w is not None else None
-    if w is None or minute is None:
+    if w is None or minute is None or about_a_day.words(w.raw):
         return None
     zone = recorded_zone(data, p, [w])
     if zone is None:
@@ -490,8 +495,8 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     """Shape 4: the call that began in the stated minute, placed by the other side."""
     p = a.params
     read = CallerCheck().other_way(p, data)
-    if read is None or p.window is None:
-        return None
+    if read is None or p.window is None or about_a_day.words(p.window.raw):
+        return None  # "on or about March 13": the claim's own call may be on a day near it
     named, as_claimed = read
     ids = {x for side in parties(data, p) for x in data.account_ids(side.keys)}
     calls = {r.id: r for r in calls_for_accounts(data, ids)}
@@ -569,7 +574,8 @@ class NearestRecordCheck:
 
     name: ClassVar[str] = "nearest_record"
     # 1.1.0: shape 4, a call in the stated minute that the other side placed (rules draft 3)
-    version: ClassVar[str] = "1.1.0"
+    # 1.1.1: another time is no near miss when the claim's date is approximate (`about_a_day`)
+    version: ClassVar[str] = "1.1.1"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False
