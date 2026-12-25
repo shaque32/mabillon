@@ -38,6 +38,13 @@
   (one recorded zone, else its span's zone or None, else the expert's). Look-alike zones
   (weather, world clock, calendar, app accounts) are never read. Why: Arsh asked that the import
   learn every zone source (2026-12-19).
+- Fixed in review of #364 and #388: a phone whose two or more zone names keep one UTC offset at
+  every instant of its records (Asia/Calcutta and Asia/Kolkata), with no change logged, no longer
+  counts as one that changed zone when a value, table or offset could not be used: no spans, an
+  expert may give its zone as on main, and the unread value stays listed on the coverage page
+  (`leapp.names_one_clock`). Names that differ at any record still count as a change. Bug
+  reports with an empty Source File no longer share one recorded zone property, and a Samsung
+  log that agrees with the tables' one zone adds its rows and dates to that zone's line.
 - Where: PR #336 (merges after #369)
 - Verified: tests/test_zone_sources.py (synthetic LAVA cases: each new source, disagreement,
   bug report with no zone, offset clash, runs, change logs, calendar-edge rows, tableless zone
