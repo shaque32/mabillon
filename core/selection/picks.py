@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import combinations
 from weakref import WeakKeyDictionary
@@ -39,7 +39,7 @@ from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.restore.fold import fold
-from core.restore.match import WORD_RE, Found, Index, core_groups, find_every, segments
+from core.restore.match import WORD_RE, Found, Index, Outcome, core_groups, find_every, segments
 from core.restore.store import load_excerpts, load_exhibits
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
@@ -150,6 +150,9 @@ class _Words:
     seq: list[str]  # per message, ' w1 w2 w3 ', for finding a run of words
     short: dict[tuple[str, ...], list[str]]  # messages of at most SHORT_WORDS words, by words
     marks: dict[str, list[str]]  # messages with no letter or digit, by their marks
+    # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
+    # page that shows the same quotes again does not read every message for them again
+    looked: dict[tuple[str, bool], tuple[Outcome, frozenset[str]]] = field(default_factory=dict)
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -159,11 +162,11 @@ def _words_of(index: Index) -> _Words:
     w = _WORDS.get(index)
     if w is None:
         w = _Words([], defaultdict(list), defaultdict(list))
-        for b, f in zip(index.bodies, index.folded("tolerant"), strict=True):
-            words = WORD_RE.findall(f.text)
+        for b, text in zip(index.bodies, index.folded("tolerant"), strict=True):
+            words = WORD_RE.findall(text)
             w.seq.append(" " + " ".join(words) + " ")
             if not words:
-                if key := _marks(f.text):
+                if key := _marks(text):
                     w.marks[key].append(b.record_id)
             elif len(words) <= SHORT_WORDS:
                 w.short[tuple(words)].append(b.record_id)
@@ -262,11 +265,17 @@ def look_up(
     and a match on only the words after a colon or dash (the matcher reads what comes before as
     a printed label) is not placed. Without it (an exhibit's quoted message), the words after
     each printed label are looked for too."""
-    outcome = find_every(words, index)
+    looked = _words_of(index).looked
+    if (words, whole) not in looked:
+        fullest = [group[0] for group in core_groups(words)]  # from each start: as pasted, labels
+        nets = fullest[:1] if whole else fullest
+        looked[words, whole] = (
+            find_every(words, index),
+            frozenset().union(*(same_words(words[a:b], index) for a, b in nets)),
+        )
+    outcome, same = looked[words, whole]
     matched = {f.record_id for f in outcome.found}
-    fullest = [group[0] for group in core_groups(words)]  # from each start: as pasted, labels
-    nets = fullest[:1] if whole else fullest
-    loose = set().union(*(same_words(words[a:b], index) for a, b in nets)) - matched
+    loose = same - matched
     hits = tuple(sorted(matched | loose))
     text = " ".join(words.split())
     part = (

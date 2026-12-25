@@ -25,9 +25,10 @@ import re
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from core.contracts import MatchMethod, SourceRef
-from core.restore.fold import Folded, fold, has_cyrillic
+from core.restore.fold import even_variants, fold, folded_text, has_cyrillic
 
 MATCHER_VERSION = "1.0.0"
 MAX_MATCHES = 25  # per excerpt; more than this and the text is too common to place
@@ -43,11 +44,18 @@ WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'")
 CLOSING_MARKS = ".,;:!?"
 
 
-@dataclass(frozen=True)
-class Body:
+class Body(NamedTuple):
+    """One message's text and where it comes from. A large phone has hundreds of thousands, so
+    the ref is made only for the ones that are found."""
+
     record_id: str
-    ref: SourceRef
+    source_id: str
+    locator: str
     text: str
+
+    @property
+    def ref(self) -> SourceRef:
+        return SourceRef(source_id=self.source_id, locator=self.locator)
 
 
 @dataclass(frozen=True)
@@ -174,11 +182,13 @@ def _find_in_order(needles: Sequence[str], hay: str) -> list[tuple[int, int]] | 
 
 
 class Index:
-    """Every message body in the case, with folded copies made once and reused per excerpt."""
+    """Every message body in the case, with folded texts made once and reused per excerpt. Only
+    the text is kept: the map back to the original characters is made for a message that holds
+    the excerpt, when it is found."""
 
     def __init__(self, bodies: Iterable[Body]) -> None:
         self.bodies = list(bodies)
-        self._folded: dict[str, list[Folded]] = {}
+        self._folded: dict[str, list[str]] = {}
         self._cyrillic: bool | None = None
         self._texts: dict[str, str] | None = None
 
@@ -201,11 +211,18 @@ class Index:
         rows = conn.execute(
             "SELECT id, source_id, locator, body FROM messages ORDER BY source_id, ts_utc, id"
         )
-        return cls(Body(r[0], SourceRef(source_id=r[1], locator=r[2]), r[3]) for r in rows)
+        return cls(map(Body._make, rows))
 
-    def folded(self, level: str) -> list[Folded]:
+    def folded(self, level: str) -> list[str]:
+        """Every body's folded text, in the order of `bodies`. In memory only, never stored."""
         if level not in self._folded:
-            self._folded[level] = [fold(b.text, level) for b in self.bodies]  # type: ignore[arg-type]
+            if level == "transliteration":
+                self._folded[level] = [
+                    even_variants(t) if b.text.isascii() else folded_text(b.text, level)
+                    for b, t in zip(self.bodies, self.folded("tolerant"), strict=True)
+                ]
+            else:
+                self._folded[level] = [folded_text(b.text) for b in self.bodies]
         return self._folded[level]
 
     def search(self, excerpt: str, method: MatchMethod, segs: list[tuple[int, int]]) -> list[Found]:
@@ -226,13 +243,14 @@ class Index:
         needles = [fold(excerpt[a:b], level).text for a, b in segs]  # type: ignore[arg-type]
         if not all(needles):
             return out
-        for body, f in zip(self.bodies, self.folded(level), strict=True):
-            if needles[0] not in f.text:
+        for body, text in zip(self.bodies, self.folded(level), strict=True):
+            if needles[0] not in text:
                 continue
             if method is MatchMethod.TRANSLITERATION and not (
                 cyrillic_excerpt or has_cyrillic(body.text)
             ):
                 continue  # same script on both sides: not a transliteration
+            f = fold(body.text, level)  # type: ignore[arg-type]
             spans = _find_in_order(needles, f.text)
             if spans:
                 mapped = tuple(f.span(i, j) for i, j in spans)
