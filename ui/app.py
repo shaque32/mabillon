@@ -47,7 +47,7 @@ import shutil
 import sqlite3
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
@@ -359,6 +359,7 @@ class App:
         self.jobs = jobs.Jobs()
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
+        self._exhibit_draft: exhibits_page.Draft | None = None  # the same for Add an exhibit
         self._record_form: record_page.Draft | None = None  # the same for a form of One record
         self._onward: str | None = None  # where a decision recorded on One record leads
         self._refused: account_page.Refused | None = None  # what Settings just refused
@@ -958,7 +959,13 @@ class App:
                 self._people_draft = None
             return self._html(identity_pages.identities_page(conn, page, req.query, draft))
         if p == "/exhibits":
-            return self._html(exhibits_page.exhibits_page(conn, page))
+            # an exhibit not saved refills the form as a claim does, above
+            back = self._exhibit_draft
+            back = back and back.now(str(self.case.db), self.expert)
+            self._exhibit_draft = None if self.expert else back
+            if back is not None and back.said:
+                page.flash = None  # the page says it, beside the field it is about
+            return self._html(exhibits_page.exhibits_page(conn, page, back))
         if p == "/exhibit":
             body = restore_pages.exhibit_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such exhibit")
@@ -1154,6 +1161,8 @@ class App:
         try:
             if req.path == "/claim/add" and self.case is not None:
                 back = self._keep_claim(conn, f, back)  # type: ignore[arg-type]
+            if req.path == "/exhibit/add" and self.case is not None:
+                self._exhibit_draft = exhibits_page.draft(f, str(self.case.db))
             # a form of One record, kept the same way, but only until the next form is sent; a
             # link left from a message nobody saw goes too, so no other message carries it
             self._record_form = self._onward = self.flash_link = None
@@ -2491,17 +2500,26 @@ class App:
     # -- Context Restore
 
     def _add_exhibit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Save an exhibit and search for its messages. The form comes back instead when something
+        is missing in it, or when lines look like who sent a message and when: the examiner then
+        leaves out the lines the form showed, or has them all searched as typed."""
         self._added = None
-        ex = add_exhibit(
-            conn,
-            f.get("label", ""),
-            f.get("text", "").replace("\r\n", "\n"),
-            ExcerptSplit(f.get("split", "line")),
-            self.actor,
-            f.get("paragraph") or None,
-        )
-        self._added = ex.id
-        return f"Added {ex.label} and searched the extraction for each quoted message."
+        d = self._exhibit_draft or exhibits_page.draft(f, "")
+        text, split, go = d.text, ExcerptSplit(d.split), f.get("go", "")
+        odd = [] if go == "typed" else exhibits_page.not_messages(conn, text, split)
+        if go == "leave" and {o.key for o in odd} <= set(f.get("odd", "").split()):
+            text, odd = exhibits_page.without(text, odd), []
+        refused = exhibits_page.refusal(conn, self.expert, d.label, text, split)
+        if refused is not None or odd:
+            self._exhibit_draft = replace(d, refused=refused, check=bool(odd))
+            raise ReviewError("the exhibit is not saved yet: see its form on the Exhibits page")
+        ex = add_exhibit(conn, d.label, text, split, self.actor, d.paragraph or None)
+        self._exhibit_draft = None
+        if d.another:
+            self.flash_link = ("Open it", pages.link("/exhibit", id=ex.id))
+        else:
+            self._added = ex.id
+        return exhibits_page.added(conn, ex, d.text)
 
     def _remove_exhibit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         remove_exhibit(conn, f.get("id", ""), self.actor)
@@ -2509,7 +2527,7 @@ class App:
 
     def _rematch(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         n = match_exhibits(conn, [f["id"]] if f.get("id") else None)
-        return f"Searched {n} exhibit(s) again against the messages imported now."
+        return exhibits_page.searched_again(conn, n, f.get("id", ""))
 
     def _letter_text(self, conn: sqlite3.Connection, page: pages.Page) -> Response:
         text = request_letter(conn)

@@ -7,6 +7,7 @@ import html
 import re
 from urllib.parse import unquote
 
+from core.db import connect_existing
 from tests.test_read_more import app, get, visible  # noqa: F401
 from ui.icons import icon
 
@@ -204,19 +205,27 @@ def test_a_conversation_stacks_each_row_at_phone_width_so_the_message_shows(app)
     assert ".pg-claim table.recs" not in page.split("A conversation on a phone", 1)[1][:3000]
 
 
-def test_the_exhibit_list_drops_its_status_column_while_every_exhibit_is_current(app):  # noqa: F811
+def test_the_exhibit_list_asks_for_no_new_search_while_every_exhibit_is_current(app):  # noqa: F811
     page = get(app, "/exhibits")
-    table = page.split("<table class='exhibits'>", 1)[1].split("</table>", 1)[0]
-    assert "<th>Status</th>" not in table and ">Current<" not in table
-    assert "<th>Quoted messages found</th>" in table and "2 of 2" in table
+    row = page.split("<li class='exb-row'>", 1)[1].split("</li>", 1)[0]
+    assert "2 of 2 messages found" in row
+    assert "last searched" not in row and "/exhibit/rematch" not in page
 
 
-def test_a_stale_exhibit_brings_the_status_column_back(app, monkeypatch):  # noqa: F811
-    from ui import exhibits_page
-
-    monkeypatch.setattr(exhibits_page, "stale_reason", lambda conn, ex_id: "Searched before X")
-    table = get(app, "/exhibits").split("<table class='exhibits'>", 1)[1]
-    assert "<th>Status</th>" in table and ">Searched before X<" in table
+def test_a_stale_exhibit_says_why_in_place_of_its_count(app):  # noqa: F811
+    conn = connect_existing(app.case.db)
+    now = conn.execute("SELECT DISTINCT matcher_version FROM exhibit_excerpts").fetchone()
+    with conn:
+        conn.execute("UPDATE exhibit_excerpts SET matcher_version = '1.0.0'")
+    try:
+        page = get(app, "/exhibits")
+    finally:
+        with conn:
+            conn.execute("UPDATE exhibit_excerpts SET matcher_version = ?", now)
+        conn.close()
+    row = page.split("<li class='exb-row'>", 1)[1].split("</li>", 1)[0]
+    assert "It was last searched by an older version of Mabillon" in row
+    assert "2 of 2" not in row and 'action="/exhibit/rematch"' in page
 
 
 def test_identities_with_no_link_says_what_to_do_in_one_line(app, monkeypatch):  # noqa: F811

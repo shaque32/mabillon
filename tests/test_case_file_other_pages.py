@@ -109,7 +109,8 @@ def test_forms_on_cards_post_what_they_posted(app, monkeypatch):  # noqa: F811
     for field in ("name='paragraph'", "name='text'", "name='id'", "name='type'"):
         assert field in form.split("</form>", 1)[0]
     exhibits = get(app, "/exhibits")
-    assert '<form method="post" action="/exhibit/add" class="box sheet">' in exhibits
+    card = exhibits.split("<section class='k-card exb-form", 1)[1]
+    assert '<form method="post" action="/exhibit/add"' in card
     for field in ("name='label'", "name='paragraph'", "name='text'", "name='split'"):
         assert field in exhibits
     # linking an account by hand opens its question first, and the form that answers it posts
