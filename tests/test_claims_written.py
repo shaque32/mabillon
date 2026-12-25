@@ -24,6 +24,12 @@ def flagged(text: str, para: str = PARA) -> bool:
     )
 
 
+def drops(text: str, para: str) -> bool:
+    """The checks that drop a claim, not those that only mark it."""
+    lost = digit_runs(text) - digit_runs(para)
+    return bool(not quotes_in(text, para) or anchors_not_in(text, para) or lost)
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -344,3 +350,33 @@ def test_a_month_written_the_other_way_is_the_same_month():
     para = "REYES called PETROV on Mar. 11, 2024 and on December 2, 2024."
     assert names_not_in("REYES called PETROV on March 11, 2024 and Dec. 2, 2024.", para) == []
     assert names_not_in("REYES called PETROV on March 2, 2024.", para) == ["March 2"]
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "text"),
+    [
+        ("PETROV wrote ″meet at 9″.", "PETROV wrote ″meet at 9″."),
+        ("PETROV wrote ″meet at 9″.", 'PETROV wrote "meet at 9".'),
+        ("PETROV wrote ″ok″ and ″at 9″ to REYES.", "PETROV wrote ″at 9″ to REYES."),
+        ("PETROV wrote ″at 9″, then ″ok″.", "PETROV wrote ″at 9″, then ″ok″."),
+        ("PETROV wrote ″a 24″ screen came″.", 'PETROV wrote "a 24″ screen came".'),
+        ("PETROV sold REYES a 24″ screen.", "PETROV sold REYES a 24″ screen."),
+        ("Items 01 through 03 were seized.", "Items 01 and 03 were seized."),
+        ("Items 08 through 12 were seized.", "Items 08 and 12 were seized."),
+        ("Items 1 through 3 were seized.", "Item 1 and Item 3 were seized."),
+    ],
+)
+def test_double_primes_in_pairs_and_padded_ranges_keep_the_claim(paragraph, text):
+    assert not drops(text, paragraph)
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "text"),
+    [
+        ("PETROV wrote ″meet at 9″.", "PETROV wrote ″meet at 8″."),
+        ("PETROV wrote to REYES.", "PETROV wrote ″meet at 9″ to REYES."),
+        ("Items 01 through 03 were seized.", "Item 04 was seized."),
+    ],
+)
+def test_double_primes_in_pairs_and_padded_ranges_let_no_made_up_one_in(paragraph, text):
+    assert drops(text, paragraph)

@@ -11,12 +11,14 @@ from __future__ import annotations
 import ast
 import html
 import io
+import json
 import re
 import sqlite3
 import zipfile
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -27,18 +29,19 @@ from core import pipeline
 from core.audit.checks.base import CaseData
 from core.audit.checks.identity import ContactCheck
 from core.audit.invariants import FORBIDDEN_WORDS, WORDS, InvariantViolation, check_report_text
-from core.bundle import export
+from core.bundle import export, verify
 from core.bundle.verify import FAIL, PASS, verify_bundle
 from core.contracts import (
     AssumptionParams,
     CheckOutcome,
+    CheckResult,
     EvidenceStatus,
     ExcerptSplit,
     IdentityLinkStatus,
 )
 from core.report.fmt import e, q, said
 from core.report.html import write_report
-from core.report.record_names import NAME_FIELDS, Labels, RecordNames
+from core.report.record_names import NAME_FIELDS, QUOTE, Labels, RecordNames, telling
 from core.restore.store import add_exhibit
 from core.review import actions, activity, flags
 from core.review.redecide import redecide
@@ -442,6 +445,9 @@ REPROS = (
     ("govdoc_paragraphs.label", "the leader", "He is the leader of it."),
     ("persons.name", "Leader 2", "PETROV is Leader 2 of three"),
     ("messages.body", "he was the leader ok", "PETROV was the leader ok"),
+    ("contacts.name", 'the "leader"', "PETROV is the leader of it."),
+    ("accounts.display_name", "\u201cthe leader\u201d", "PETROV is the leader of it."),
+    ("examiner", 'the "Leader"', "PETROV is the leader of it."),
 )
 
 
@@ -481,6 +487,40 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
         assert any(re.search(r"(PETROV|REYES).*\[[a-z ]+ 1\]|\[[a-z ]+ 1\]", p) for p in pages)
     for page in pages:
         assert not FORBIDDEN_WORDS.search(_own(page))
+
+
+QUOTED = ('the "leader"', "\u201cthe leader\u201d", 'not "guilty"', '"Leader"')
+
+
+def test_double_quotes_in_a_name_are_no_mark(conn):
+    """A line is compared without them, so a name that is ordinary words but for its quotes was
+    replaced in any sentence (Claude duet on PR 388)."""
+    assert not any(telling(name) for name in QUOTED)
+    assert all(
+        telling(name) for name in ("Deleted Account", "deleted.zip", "leader 2", 'a "leader" 2')
+    )
+    for name in QUOTED:
+        words = re.sub('["\u201c\u201d]', "", name)
+        own = f"<p>{e(f'PETROV is {words} of it.')}</p>"
+        for field in ("contacts.name", "accounts.display_name", "examiner"):
+            with sqlite3.connect(":memory:") as one:
+                conn.backup(one)
+                typed = [(name, "examiner")] if field == "examiner" else []
+                if not typed:
+                    _name(one, field, name)
+                labels = Labels(RecordNames(one, typed=typed))
+                assert labels.write(own)[0] == own  # no name stands in it, so it is refused
+                with pytest.raises(InvariantViolation):
+                    check_report_text(own)
+                line, label = {
+                    "contacts.name": (f"Contacts named {name} on", "contact name"),
+                    "accounts.display_name": ("", ""),
+                    "examiner": (f"Verdict confirmed by {name}", "examiner"),
+                }[field]
+                if line:  # where Mabillon prints the name, it is still the record's
+                    new, names = labels.write(f"<p>{e(line)}</p>")
+                    assert f"[{label} 1]" in new
+                    check_report_text(new + labels.listing(names))
 
 
 # What may stand in a string of the code, by file. None of them is a sentence Mabillon prints.
@@ -826,9 +866,15 @@ def test_the_command_line_names_a_claim_it_could_not_show(
     monkeypatch.setattr(export, "changed_rows", lambda conn, run: ([], 0))
     bundle = ["export-bundle", "--db", str(path), "--out", str(tmp_path / "b.zip")]
     bundle += ["--by", EXPERT, "--include", "all", "--confirm-counsel-reviewed"]
-    assert cli_main(bundle) == 1
-    assert "1 claim not shown in full: C" in capsys.readouterr().err
+    # its own code: 1 says that nothing was written, and this bundle was, and is logged
+    assert cli_main(bundle) == 3
+    err = capsys.readouterr().err
+    assert "1 claim not shown in full: C" in err and "The bundle was written" in err
     assert (tmp_path / "b.zip").exists()
+    # the same command again: the file is there, so nothing is written
+    with pytest.raises(SystemExit, match="already exists") as none:
+        cli_main(bundle)
+    assert none.value.code not in (0, 3)
 
 
 def test_a_bundle_whose_report_mabillon_would_not_print_fails_verification(
@@ -979,3 +1025,102 @@ def test_a_file_that_was_not_imported_is_named_and_a_passphrase_is_never_kept(tm
     page = get(app, "/setup")
     assert page.status == 200 and b"[typed name 1] is not a readable PDF" in page.body
     assert '\u201c<span class="q">Leader.pdf</span>\u201d' in page.body.decode("utf-8")
+
+
+# What the left-out account is called, and what the left-out messages say.
+SAME_WORDS = {
+    "the same words": ("Deleted Account", ["Deleted Account"]),
+    "the name inside the quote": ("Deleted Account", ["ask Deleted Account about it"]),
+    "the quote inside the name": ("Deleted Account Two", ["Deleted Account"]),
+    "each said again": ("Deleted Account", ["Deleted Account", "Deleted Account", "deleted it"]),
+}
+
+
+@pytest.mark.parametrize("how", SAME_WORDS)
+def test_a_left_out_name_and_a_left_out_quote_may_say_the_same(
+    tmp_path, only_word_refusals, monkeypatch, how
+):
+    """A scoped bundle lists both, as two items: its own check read them as one listed twice and
+    refused the export (Claude review on PR 364)."""
+    name, bodies = SAME_WORDS[how]
+    conn = _case(tmp_path)
+    _audit(conn)
+    export.export_bundle(conn, tmp_path / "first.zip", EXPERT, counsel_confirmed=True)
+    with zipfile.ZipFile(tmp_path / "first.zip") as z:
+        kept = {
+            t: {
+                json.loads(x)["id"]
+                for x in export.jsonl_lines(z.read(f"tables/{t}.jsonl").decode())
+            }
+            for t in ("accounts", "messages")
+        }
+    accounts = [i for (i,) in conn.execute("SELECT id FROM accounts ORDER BY id")]
+    account = next(i for i in accounts if i not in kept["accounts"])
+    left = [i for (i,) in conn.execute("SELECT id FROM messages ORDER BY id")]
+    left = [i for i in left if i not in kept["messages"]][: len(bodies)]
+    assert len(left) == len(bodies)
+    conn.execute("UPDATE accounts SET display_name = ? WHERE id = ?", (name, account))
+    for i, body in zip(left, bodies, strict=True):
+        conn.execute("UPDATE messages SET body = ? WHERE id = ?", (body, i))
+    said = "; ".join(f"the whole message reads '{b}'" for b in bodies)
+    line = f" {name} sent it, and {name} again: {said}; {said}."
+    run = ContactCheck.run
+
+    def names_them(self: ContactCheck, *args: Any) -> CheckResult:
+        r = run(self, *args)
+        return r.model_copy(update={"detail": r.detail + line})
+
+    monkeypatch.setattr(ContactCheck, "run", names_them)
+    _audit(conn)
+    # counsel confirms the export from this text, so it holds every name and quote that goes out
+    log = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()
+    text = export.preview(conn, ())
+    assert f'account name "{name}"' in text
+    assert all(f'quoted words "{b}"' in text for b in bodies)
+    assert "records left out" not in export.preview(conn, export.PARTS)
+    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone() == log
+    scoped = _exports(conn, tmp_path)[2]
+    conn.close()
+    found = {f.check: f for f in verify_bundle(tmp_path / "scoped.zip") if f.level == FAIL}
+    assert "scope" not in found, found["scope"].detail
+    with zipfile.ZipFile(tmp_path / "scoped.zip") as z:
+        lines = [json.loads(x) for x in export.jsonl_lines(z.read(export.WITHHELD).decode())]
+    listed = [(w["of"], w["name"]) for w in lines if w["kind"] == "name"]
+    want = {("account name", name), *(("quoted words", b) for b in bodies)}
+    assert sorted(listed) == sorted(want)  # each once
+    assert "[account name of a record this bundle leaves out 1] sent it" in scoped
+    assert not FORBIDDEN_WORDS.search(_own(scoped))
+
+
+def test_a_line_this_mabillon_does_not_know_names_the_commit_of_another_format():
+    """A bundle of a later format may list what this one does not know, as 1.4.0's names are to a
+    check from before it (CodeRabbit on PR 380)."""
+    line = json.dumps({"kind": "from a later format"}) + "\n"
+    said = []
+    for version in ("9.9.9", export.BUNDLE_VERSION):
+        held, out = io.BytesIO(), verify._Out()
+        with zipfile.ZipFile(held, "w") as z:
+            z.writestr(export.WITHHELD, line)
+        manifest = {"bundle_version": version, "exported_with": {"build": {"commit": "abc123"}}}
+        with sqlite3.connect(":memory:") as none, zipfile.ZipFile(held) as z:
+            assert verify._withheld(none, z, manifest, out) is None
+        (f,) = out.items
+        assert (f.level, f.check) == (FAIL, "scope")
+        said.append(f.detail)
+    assert "format 9.9.9" in said[0] and "commit abc123" in said[0]
+    assert said[1] == "withheld.jsonl line 1 is not a withheld item or entry"
+
+
+def test_a_left_out_names_kind_is_one_an_export_writes_and_is_never_markup(conn):
+    """A crafted bundle could name a kind of its own, and the report printed it as it stood
+    (CodeRabbit on PR 388)."""
+    markup = "<img src=x onerror=alert(1)>"
+    name = {"kind": "name", "before": "", "name": "Deleted Account", "after": ""}
+    for of in (*(kind for *_, kind in NAME_FIELDS), "examiner", "name", QUOTE):
+        assert verify._withheld_line({**name, "of": of})
+    for of in (markup, "person <b>", "", "Person", ["person"], None):
+        assert not verify._withheld_line({**name, "of": of})
+    # and where it is printed, whatever reached it
+    left_out = [{**name, "of": markup}]
+    page = Labels(RecordNames(conn, left_out=left_out)).page("<p>Sent by Deleted Account.</p>")
+    assert "&lt;img" in page and "<img" not in page

@@ -101,6 +101,7 @@ from core.identity import aliases, links
 from core.ingest import forwarded, rows_digest
 from core.llm import cloud
 from core.report import html as report_html
+from core.report.record_names import MISSING_KINDS
 from core.restore import match as restore_match
 from core.restore import store
 from core.review import audit_log
@@ -470,7 +471,11 @@ def _withheld_line(w: Any) -> bool:
         )
     if w.get("kind") == "name":  # what the report calls "[account name 1]" (record_names.py)
         given = [w.get(k) for k in ("of", "before", "name", "after")]
-        return all(isinstance(x, str) for x in given) and bool(FORBIDDEN_WORDS.search(w["name"]))
+        return (
+            all(isinstance(x, str) for x in given)
+            and w["of"] in MISSING_KINDS
+            and bool(FORBIDDEN_WORDS.search(w["name"]))
+        )
     if w.get("kind") == "audit_log":
         return (
             isinstance(w.get("seq"), int)
@@ -480,6 +485,21 @@ def _withheld_line(w: Any) -> bool:
             and (w.get("prev_hash") == "" or _hash(w.get("prev_hash")))
         )
     return False
+
+
+def _other_format(manifest: dict[str, Any]) -> str:
+    """Which Mabillon reads a bundle of another format, for a part this one does not know; empty
+    for a bundle of this format."""
+    made = manifest.get("bundle_version")
+    if made == export.BUNDLE_VERSION:
+        return ""
+    build = (manifest.get("exported_with") or {}).get("build")
+    commit = build.get("commit") if isinstance(build, dict) else None
+    return (
+        f" this Mabillon knows: the bundle is of format {made}, and this Mabillon writes "
+        f"{export.BUNDLE_VERSION}. Verify with Mabillon at commit "
+        f"{commit or 'the one in bundle.json'}."
+    )
 
 
 def _withheld(
@@ -496,7 +516,12 @@ def _withheld(
         return None
     bad = next((n for n, w in enumerate(lines, 1) if not _withheld_line(w)), None)
     if bad is not None:
-        out.add(FAIL, "scope", f"{export.WITHHELD} line {bad} is not a withheld item or entry")
+        out.add(
+            FAIL,
+            "scope",
+            f"{export.WITHHELD} line {bad} is not a withheld item or entry"
+            + _other_format(manifest),
+        )
         return None
     scope = manifest.get("scope")
     if scope == export.FULL:
@@ -520,7 +545,7 @@ def _withheld(
     keys = [
         (w["kind"], w.get("id", w.get("seq")), w.get("source_id"), w.get("table"))
         if w["kind"] != "name"
-        else (w["kind"], w["before"], w["name"], w["after"])
+        else (w["kind"], w["of"], w["before"], w["name"], w["after"])  # a name or quoted words
         for w in lines
     ]
     if len(keys) != len(set(keys)):

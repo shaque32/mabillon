@@ -20,6 +20,14 @@ would hold (its row count per table, and each part it leaves out) and writes not
 counsel has reviewed that, run it again with `--confirm-counsel-reviewed`. Add
 `--include <parts>` (comma separated, or `all` for the whole case) to both runs to widen it.
 
+The list also gives, word for word, each name and each quoted text of a left-out record that the
+report has to list (a check's line says it and it holds a word Mabillon never prints), since
+those go into `withheld.jsonl`.
+
+`export-bundle` exits 0 when the bundle was written, 1 when nothing was, and 2 when
+`--confirm-counsel-reviewed` was not given. It exits 3 when the bundle was written and its report could
+not show a claim, which it names.
+
 ## Scope
 
 By default a bundle holds what the latest audit's verdicts rest on: the claims; the
@@ -259,3 +267,8 @@ locator, the document's paragraphs, a claim's progress row, who added a person, 
 bundle's withheld reasons, and accepted any character between a stored date and time. This
 version names the commit to verify such a bundle with (its `METHOD.md` wording differs), and
 that commit's check has those gaps.
+
+Format 1.4.0 adds the names and quoted words above to a scoped bundle's `withheld.jsonl`. A
+Mabillon from before it fails such a bundle ("line N is not a withheld item or entry"), so verify
+it with the commit in `bundle.json` or a later one of that format. From 1.4.0 on, a check that
+meets a line it does not know, in a bundle of another format, names the commit.

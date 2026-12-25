@@ -45,7 +45,10 @@ def labels(text: str) -> Iterator[tuple[str, str, str]]:
             marks = marks[:1]
         elif re.search(r"\bthrough\b|\bto\b|-|–", m.group("marks")) and len(marks) == 2:
             if all(k.isdigit() for k in marks) and int(marks[0]) < int(marks[1]):
-                marks = [str(n) for n in range(int(marks[0]), int(marks[1]) + 1)]
+                # the ends as written, and those between padded as the first is ("01 through 12")
+                wide = len(marks[0]) if marks[0].startswith("0") else 0
+                between = range(int(marks[0]) + 1, int(marks[1]))
+                marks = [marks[0], *(str(n).zfill(wide) for n in between), marks[1]]
             elif all(len(k) == 1 and k.isupper() for k in marks):
                 marks = [chr(n) for n in range(ord(marks[0]), ord(marks[1]) + 1)]
         for k in marks:

@@ -79,6 +79,13 @@ _ODD_MARKS = str.maketrans(dict.fromkeys("«»„‟‹›「」『』＂", '"')
 _TWO_SINGLES = re.compile(r"(?<!\w)(?:``|''|‘‘)([^'`‘’]+)(?:''|’’)")
 
 
+# double primes in a pair around words (″meet at 9″): the second closes the quote even after a
+# digit. One after a digit that stands before the closing mark is inches (″a 24″ screen came″).
+_TWO_PRIMES = re.compile(
+    r"(?<!\w)″(?=[^\s″])(?:((?:[^″]|(?<=\d)″)*?(?<![\d\s(]))″(?!\w)|([^″]*\d)″(?!\w))"
+)
+
+
 # a word the page parts at a line's end: "counter-" / "feit" ("\x02" is that hyphen as reader
 # versions up to govdoc-pdf/5 stored it)
 _PARTED = re.compile(r"([^\W_](?:[\w'’-]*\w)?)([-\x02])[ \t]*\n\s*([^\W_][\w'’]*)")
@@ -118,6 +125,7 @@ def span_pattern(span: str, paragraph: str) -> str:
 
 def _quote_marks(s: str) -> str:
     s = _TWO_SINGLES.sub(r'"\1"', s.translate(_ODD_MARKS))
+    s = _TWO_PRIMES.sub(lambda m: f'"{m[1] or m[2]}"', s)
     return re.sub(r"(?<!\d)″", '"', s).replace("`", "'")
 
 

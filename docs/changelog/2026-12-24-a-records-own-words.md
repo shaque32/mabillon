@@ -17,7 +17,8 @@
     "Leader") is replaced only next to the words Mabillon prints beside a name: an app or a number,
     or one fixed line. The examiner's name after "Accepted by", "Confirmed by" and the like is
     marked as a name where the line is written, and prints as typed. A name that could not be
-    ordinary words ("Team Leader", "Deleted Account") is replaced wherever it stands.
+    ordinary words ("Team Leader", "Deleted Account") is replaced wherever it stands. Double quotes
+    inside a name do not count for that: 'the "leader"' is ordinary words.
   - A test reads every string in `core`, `ui`, `cli` and `account`: none that Mabillon prints in a
     sentence holds one of the words, so a sentence can hold one only through a name or a quote.
   - A quote in a check's line ("the whole message reads '...'") becomes a cited span when a message,
@@ -30,7 +31,10 @@
     there was no report at all. The command line says so and ends with an error, also for a bundle
     it exported; `make eval` and the validation run still stop on it.
   - A bundle that leaves records out carries, in `withheld.jsonl`, the names of left-out records its
-    report has to list, so it renders the same report on its own (`docs/bundle.md`). Report 0.48.0.
+    report has to list, so it renders the same report on its own (`docs/bundle.md`). A
+    left-out name and left-out quoted words that say the same are two items in it. The check takes
+    only the kinds of name an export writes, and the report prints a kind as text, never as markup.
+    Report 0.48.0.
 - Where: PR #380
 - Verified: `tests/test_record_words.py`, on synthetic case01. The four words in 36 text fields, and
   six names in every name field and as the examiner's: no page and no bundle refused, no claim left

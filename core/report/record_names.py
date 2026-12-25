@@ -97,6 +97,8 @@ _RECORD = {
     "call_kinds": "call_id",
 }
 QUOTE = "quoted words"
+# Every kind `RecordNames.missing` writes, and so the only ones a bundle may list.
+MISSING_KINDS = frozenset({*(kind for *_, kind in NAME_FIELDS), "examiner", "name", QUOTE})
 ELSEWHERE = " of a record this bundle leaves out"
 _NAMED = 3  # how many records of one name the list gives
 # A record's id, and the place it was read from.
@@ -195,7 +197,10 @@ def _plain(text: str) -> tuple[str, list[int]]:
 def telling(value: str) -> bool:
     """Whether a value could not be words of a sentence of Mabillon's: it says more than one of the
     four words, and it holds a digit, a mark or a capital that is not its first letter. "Deleted
-    Account", "deleted.zip" and "leader 2", never "not guilty", "the leader's" or "Leader"."""
+    Account", "deleted.zip" and "leader 2", never "not guilty", "the leader's" or "Leader". Read as
+    names are compared (`_plain`): a line never shows the double quotes of 'the "leader"', so they
+    are no mark (Claude duet on PR 388)."""
+    value = _plain(value)[0]
     words = re.split(r"[\s,'\u2019-]+", value.strip(_ENDS))
     plain = all(w.isalpha() for w in words) and value.strip()[1:] == value.strip()[1:].lower()
     return not plain and bool(re.search(r"\w", FORBIDDEN_WORDS.sub("", value)))
@@ -346,6 +351,10 @@ class RecordNames:
                 self._put(before, name, "." if n == len(listed) - 1 else ", ")
                 before += f"{name}, "
 
+    def any(self) -> bool:
+        """Whether the case holds any name, id or text with one of the words."""
+        return bool(self._forms or self._texts)
+
     def missing(self, have: RecordNames) -> list[dict[str, str]]:
         """The names and quotes of this case that a report held and `have` does not know: for a
         scoped bundle, whose report says them again with only the bundle to read."""
@@ -467,8 +476,8 @@ class RecordNames:
                 rows += [r for (r,) in self._conn.execute(sql, (value,))]
             rows = sorted(set(rows))
             more = f" and {len(rows) - _NAMED} more" if len(rows) > _NAMED else ""
-            out.append(", ".join([kind, *(q(r) for r in rows[:_NAMED])]) + more)
-        return out or [self.kind(name)]
+            out.append(", ".join([html.escape(kind), *(q(r) for r in rows[:_NAMED])]) + more)
+        return out or [html.escape(self.kind(name))]
 
 
 class Labels:
@@ -541,7 +550,9 @@ class Labels:
         for name in dict.fromkeys(names):
             label, records = self._labels[name]
             of = "; ".join(records.records(name))
-            rows.append(f"<li>{label}: \u201c{q(name)}\u201d{f' ({of})' if of else ''}</li>")
+            rows.append(
+                f"<li>{html.escape(label)}: \u201c{q(name)}\u201d{f' ({of})' if of else ''}</li>"
+            )
         return (
             "<div class='names-here'><p>Names that hold a word Mabillon never prints in a sentence "
             f"of its own:</p><ul>{''.join(rows)}</ul></div>"
