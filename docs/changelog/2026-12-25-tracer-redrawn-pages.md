@@ -1,0 +1,32 @@
+## 2026-12-25: The citation tracer reads the redrawn pages (0.9.0)
+- Changed: this PR draws the app's pages again, and the tracer stops on a page it does not know. It
+  now has a reader for each of these, which works the whole page out again from the case and holds
+  every word, count, time, link and order against it: Case overview, the page before the report
+  (`/report`; new to the tracer), a record's own page, Quoted messages, People and accounts, and
+  Gaps (`eval/fidelity/read_overview.py`, `read_front.py`, `read_record.py`, `read_quoted.py`,
+  `read_people.py`, `read_gaps.py`; what they share is in `case_standing.py`, `case_accounts.py`,
+  `case_people.py` and `case_quotes.py`). Timeline, Claims, the claim pages and the report follow
+  their new wording.
+  On those six pages the checks that look for counts and times by their shape no longer run: the
+  reader has read each one already. Tests plant a changed number, a stray word, a label and an
+  extra element on every one of them.
+  A box whose parts are read one by one must hold nothing else (`PageReader.shell`): before, a word
+  or a screen reader's label added between two rows of a table could pass on a redrawn page.
+  Every account of the case is held against the row it was read from, its identifier and its name;
+  before, only the accounts a record names were.
+- Where: PR #397
+- Verified: 2026-12-25, this PR at 8c017632, cloud container, $0: 1,050 pages of the three public
+  development phones (v5 384, Android 13 307, iOS 15 359), drawn at 8c017632 from the case databases
+  of #394's last replay (5720a384). v5: 0 mismatches. Android 13 and iOS 15: one fault each, a real
+  one in the page: Case overview's file list printed "None" where a file states no tool version
+  (fixed in this PR). All 2,522 accounts match their rows.
+  tests/test_fidelity_reader.py, test_fidelity_tracer.py and test_check_counts.py: 299 passed.
+- Open: `/run`, `/request-letter`, `/selection/context` and the Exhibits screens are not read, nor
+  Set up, Audit log, Activity and Help. On People and accounts: an account question with records for
+  and against (`/identities?link=`), another name given to a person, a name set aside, and a case of
+  more than three phone files are not known, and fail. It still knows only a case in which nobody
+  has decided anything. Times the pages give on this computer's clock are worked out on the clock
+  of the computer that runs the tracer, so both have to be in one time zone.
+- Affects: none (evaluation only)
+- Status doc: pending: in the header's "Verified on" list and in the version list, the citation
+  tracer's version becomes 0.9.0, with #397 added after #394.

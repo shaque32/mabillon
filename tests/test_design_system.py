@@ -66,7 +66,7 @@ LIGHT_TEXT = "--surface"
 # against every text color but the ink, so it is held to the marks named here, where the rule
 # sets no text color and the element holds no words. The mark's own edge may match its fill.
 MARK_FILLS = ("--neutral",)
-NEUTRAL_MARKS = re.compile(r"(?:\.pg-claims \.vbar \.s-unp|\.pg-setup \.tally \.s\.unp::before)$")
+NEUTRAL_MARKS = re.compile(r"\.pg-claims \.vbar \.s-unp$")
 # The other colors are edges (--line, --line-strong, --accent-line, --signal-line): a border or
 # an underline, never a fill and never text.
 EDGES = ("--line", "--line-strong", "--accent-line", "--signal-line")
@@ -87,7 +87,7 @@ AA = 4.5
 # A new use is a decision about what may look supported: add it here on purpose.
 SUPPORT_HOOKS = re.compile(
     r"(?:\.v-earned"
-    r"|\.t-sup(?: \.name| \.n)?"
+    r"|\.t-sup(?: \.name| \.n| \.m)?"
     r"|#sup \.ghead h2"
     r"|li\.ok\.unopposed\[data-tier=[a-z_]+\] (?:> )?\.said"
     r"|\.tl \.chip\.ok"
@@ -378,7 +378,7 @@ def test_the_neutral_mark_fill_is_only_ever_a_marks_fill() -> None:
                 assert value == "var(--neutral)", (selector, value)
         assert _token(rule.get("background", "")) == "--neutral", selector
         assert "color" not in rule and "content" not in rule, selector
-    assert len(used) == 2  # the Claims list's verdict bar and Set up's audited card
+    assert len(used) == 1  # the Claims list's verdict bar
     # it is kept out of every list a text check draws from
     assert not {*MARK_FILLS} & {*TEXT_COLORS, *FILLS, *SOLIDS, *EDGES, LIGHT_TEXT}
     # and it is a mid grey: plainly darker than the canvas, the surface and the quiet fills it

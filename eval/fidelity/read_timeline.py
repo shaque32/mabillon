@@ -8,23 +8,34 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC
 
 from eval.fidelity.case_facts import CALLS, Fact
-from eval.fidelity.case_timeline import FLAGGED, STATUSES, Beside, Row, Tied, far
+from eval.fidelity.case_timeline import (
+    ABSENT,
+    APART,
+    AT,
+    FLAGGED,
+    NEGATION,
+    NOT_READ,
+    OFF,
+    STATUSES,
+    TIMES,
+    UNREAD,
+    Beside,
+    Row,
+    Tied,
+    far,
+)
 from eval.fidelity.check_counts import Stretch
 from eval.fidelity.page_tree import Node
-from eval.fidelity.read_words import GO, PageReader, bare, rule
+from eval.fidelity.read_words import PageReader, bare, rule
 
 FIDELITY = {
     "curated_report": "an examiner-curated report: it holds only what the examiner chose to"
     " include, so a quiet stretch may only reflect that choice",
     "full_extraction": "a full extraction",
     "unknown": "a source whose coverage is not known",
-}
-SHORT = {
-    "curated_report": "an examiner-curated report: a quiet stretch may only reflect the"
-    " examiner's choice"
 }
 NOT_FOUND = (
     "Not found does not mean it did not happen. Mabillon does not say why a stretch is quiet."
@@ -33,11 +44,6 @@ TIERS = (
     "Tier: what the document states and each phone record are observed; each comparison is"
     " derived, computed by code."
 )
-GAP_TIERS = (
-    "Tier: each stretch is derived, computed by code from the records' stored times. Pace is a"
-    " series' average between its first and last record: a rate, not a count of missing records."
-)
-UNITS = 120  # days a strip shows one by one; a longer one is shown by week
 
 
 def screen(r: PageReader) -> bool:
@@ -61,27 +67,58 @@ def _reading(r: PageReader, n: Node) -> object:
     return r.same(n, f"{TIERS} {r.phones_note(seen)}")
 
 
+# under the summary, on the screen and in the report: the label says where the record is, no more
+AS_WRITTEN = (
+    "Mabillon compares the date as written with the record. If the date belongs to another event"
+    " in the sentence, read the row yourself."
+)
+
+
 def summary(r: PageReader) -> str:
     """The sentence that counts the stated times by how each compares."""
     rows = r.timeline.rows
     of = Counter(x.status for x in rows)
     k = len(rows)
     s = "" if k == 1 else "s"
-    out = [
-        f"The document states {k} date{s} or time{s}; {k - of['Not compared']} could be compared."
-    ]
+    compared = k - of["Not compared"] - sum(of[x] for x in NOT_READ)
+    out = [f"The document states {k} date{s} or time{s}; {compared} could be compared."]
 
     def verb(status: str, one: str, many: str) -> str:
         return f"{of[status]} {one if of[status] == 1 else many}"
 
-    if of["Differs"]:
+    if of[OFF]:
         out.append(
-            f"{verb('Differs', 'differs', 'differ')} from the records the sentence names by more"
-            f" than {r.timeline.minutes} min."
+            f"{verb(OFF, 'is', 'are')} not at the stated time: the record the sentence names is"
+            f" more than {r.timeline.minutes} min from it."
         )
     if of["Order differs"]:
         out.append(
             f"{verb('Order differs', 'puts', 'put')} a record on the other side of the stated time."
+        )
+    if of[APART]:
+        out.append(
+            f"{verb(APART, 'names', 'name')} a record that is not at the stated time, in an order"
+            " the sentence gives or with a distance it gives."
+        )
+    if of[UNREAD]:
+        out.append(
+            f"{verb(UNREAD, 'names', 'name')} a record within the stated time, in a sentence that"
+            " gives a distance or an order Mabillon does not read."
+        )
+    if of[ABSENT]:
+        out.append(
+            f"{verb(ABSENT, 'speaks', 'speak')} of records that are absent; Mabillon lists the"
+            " records named and does not check an absence."
+        )
+    if of[NEGATION]:
+        out.append(
+            f"{verb(NEGATION, 'names', 'name')} a record beside a negation Mabillon does not read;"
+            " it says how far the record is from the stated time, and no more."
+        )
+    if of[TIMES]:
+        out.append(
+            f"{verb(TIMES, 'names', 'name')} a record beside other words about time Mabillon does"
+            " not read; it says how far the record is from the stated time, and no more."
         )
     if of["Weekday differs"]:
         out.append(
@@ -89,8 +126,8 @@ def summary(r: PageReader) -> str:
             f" with."
         )
     out.append(
-        f"{verb('Matches', 'matches', 'match')}, and {verb('No record tied', 'names', 'name')} no"
-        " record Mabillon can tie to it."
+        f"{verb(AT, 'is', 'are')} at the stated time, and"
+        f" {verb('No record tied', 'names', 'name')} no record Mabillon can tie to it."
     )
     return " ".join(out)
 
@@ -227,6 +264,8 @@ def _tied(r: PageReader, row: Row, t: Tied) -> tuple[str, list[Fact]]:
         "after": " (the document says this came after the stated time)",
         "before": " (the document says this came before the stated time)",
         "sequence": " (the sentence orders events; not compared for closeness)",
+        "unclear": " (the sentence uses an order word with the stated time; not compared for"
+        " order)",
     }[t.order]
     head = (f"Quoted words “{t.words}”" if t.quote else f"Calls with {t.words}") + order
     if not t.total:
@@ -236,7 +275,7 @@ def _tied(r: PageReader, row: Row, t: Tied) -> tuple[str, list[Fact]]:
         return f"{head}: {none}.", []
     head += f": {t.total} found"
     away, folded = t.total - len(t.shown), []
-    if screen(r) and row.status == "Matches" and t.order == "at" and t.ok:
+    if screen(r) and row.status == AT and t.order == "at" and t.ok:
         folded = [
             x
             for x in t.shown
@@ -324,13 +363,6 @@ def exported(r: PageReader, facts: list[Fact], lead: str = "") -> str:
 # ---------------------------------------------------------------- quiet stretches
 
 
-def _due(r: PageReader, source: str) -> tuple[list[Stretch], list[Stretch]]:
-    """A phone's quiet stretches: those of the phone or an app, and those of one thread."""
-    mine = [g for g in r.quotes.counts.stretches(r.hours) if g.source == source]
-    order = _ordered(r, mine)
-    return [g for g in order if g.scope != "thread"], [g for g in order if g.scope == "thread"]
-
-
 def _ordered(r: PageReader, gaps: list[Stretch]) -> list[Stretch]:
     """The most records expected first; the page breaks a tie by phone, app, then thread."""
     rank = {"phone": 0, "app": 1, "thread": 2}
@@ -350,43 +382,9 @@ def what(r: PageReader, g: Stretch) -> str:
     return f"messages in the {g.app} thread {r.facts.threads[g.thread or ''][1] or '(untitled)'}"
 
 
-@rule("gaps", "div.pg-gaps")
-def _gaps(r: PageReader, n: Node) -> object:
-    """Each phone: its bars, then its stretches, none missing."""
-    phones = [s.id for s in r.facts.sources.values() if s.kind != "govdoc"]
-    phones.sort()
-    heads = [x for x in n.kids if isinstance(x, Node) and x.tag == "h2"]
-    r.each(n, heads, [r.timeline.phone(s) for s in phones])
-    at = [k for k, x in enumerate(n.kids) if x in heads]
-    for s, a, b in zip(phones, at, [*at[1:], len(n.kids)], strict=False):
-        part = [x for x in n.kids[a:b] if isinstance(x, Node)]
-        wide, threads = _due(r, s)
-        strips = [x for x in part if x.is_a("div", "strips")]
-        if not strips and r.quotes.counts.series().get((s, "phone", None, None)):
-            r.fault("missing text", n, "", f"the bars of {r.facts.file(s)}")
-        for x in strips:
-            _strip(r, x, s)
-        notes = [x for x in part if x.is_a("p", "muted")]
-        ends = [r.facts.recs[i] for g in [*wide, *threads] for i in g.ends]
-        said = f"{GAP_TIERS} {r.phones_note(ends)}"
-        if not ends:
-            said = "No quiet stretch meets the settings on this phone."
-        r.each(n, notes, [said])
-        _cards(r, n, [x for x in part if x.is_a("div", "gap")], wide, folded=True)
-        for x in (x for x in part if x.tag == "details"):
-            head = [k for k in x.kids if isinstance(k, Node) and k.tag == "summary"]
-            r.each(x, head, [f"Quiet stretches inside single threads ({len(threads)})"])
-            _cards(r, x, x.find("div", "gap"), threads, folded=False)
-        if threads and not any(x.tag == "details" for x in part):
-            r.fault("missing text", n, "", "the stretches inside single threads")
-    return GO
-
-
-def _cards(r: PageReader, box: Node, found: list[Node], due: list[Stretch], folded: bool) -> None:
+def _cards(r: PageReader, box: Node, found: list[Node], due: list[Stretch]) -> None:
     for n, g in zip(found, due, strict=False):
-        text, facts = _card(r, g, folded) if screen(r) else (_report_card(r, g), [])
-        r.same(n, text)
-        links(r, n, facts)
+        r.same(n, _report_card(r, g))
         _points(r, n, g)
     r.each(box, found[len(due) :], [])
     for g in due[len(found) :]:
@@ -396,32 +394,9 @@ def _cards(r: PageReader, box: Node, found: list[Node], due: list[Stretch], fold
 def _points(r: PageReader, n: Node, g: Stretch) -> None:
     """A stated time in a card points at its row on the Timeline."""
     to = [a.attrs.get("href", "") for a in n.find("a") if "#st:" in a.attrs.get("href", "")]
-    page = "/timeline" if screen(r) else ""
-    want = [f"{page}#{s.id}" for s in r.timeline.in_stretch(g.start, g.end, g.source)]
+    want = [f"#{s.id}" for s in r.timeline.in_stretch(g.start, g.end, g.source)]
     if to != want:
         r.fault("wrong text", n, " ".join(to), " ".join(want))
-
-
-def _card(r: PageReader, g: Stretch, folded: bool) -> tuple[str, list[Fact]]:
-    a, b = (r.facts.recs[i] for i in g.ends)
-    file, cover = r.facts.file(g.source), r.facts.sources[g.source].fidelity
-    head = f"No {what(r, g)} for {far((g.end - g.start).total_seconds())}"
-    head += f" {clock(r, a)} to {clock(r, b)}"
-    rows = (
-        f"Pace {g.per_day:.1f} a day; about {g.expected:.0f} would fall in this stretch at that"
-        f" pace. Either side Last record before: {place(r, a)}. First after: {place(r, b)}."
-    )
-    ends = f"Last before: {when(r, a)} {a.id}; first after: {when(r, b)} {b.id}."
-    if not folded:
-        return f"{head} {rows} {_facts(r, g, True)} {exported(r, [a, b], ends)}", [a, b]
-    short = SHORT.get(cover) or FIDELITY.get(cover, cover)
-    start = r.said_plain(clock(r, a))
-    name = f"{what(r, g)} on {r.timeline.phone(g.source)} from {start}"
-    return (
-        f"{head} Searched {what(r, g)} in {file}, {short}. {_untimed(r, g)}"
-        f" Read more: about the quiet stretch with no {name}"
-        f" {rows} {_facts(r, g, False)} {exported(r, [a, b], ends)}"
-    ), [a, b]
 
 
 def _untimed(r: PageReader, g: Stretch) -> str:
@@ -435,7 +410,7 @@ def _untimed(r: PageReader, g: Stretch) -> str:
     )
 
 
-def _facts(r: PageReader, g: Stretch, untimed: bool) -> str:
+def _facts(r: PageReader, g: Stretch) -> str:
     """What was searched, what the other phones hold, and the times the document states."""
     cover = r.facts.sources[g.source].fidelity
     held = Counter(
@@ -452,7 +427,7 @@ def _facts(r: PageReader, g: Stretch, untimed: bool) -> str:
         f"Searched {what(r, g)} imported from {r.facts.file(g.source)},"
         f" {FIDELITY.get(cover, cover)}. Other phones"
         f" {others or 'No other phone in the case holds a record in this stretch.'}"
-        f" {_untimed(r, g) if untimed else ''}"
+        f" {_untimed(r, g)}"
         + (f" The document States a time in this stretch: {said}" if said else "")
     )
 
@@ -465,7 +440,7 @@ def _report_card(r: PageReader, g: Stretch) -> str:
         f" Pace {g.per_day:.1f} a day between this series' first and last record; about"
         f" {g.expected:.0f} would fall in this stretch at that pace. That is a rate, not a count of"
         f" missing records. Either side Last before: {when(r, a)} {a.id}; first after:"
-        f" {when(r, b)} {b.id}. {_facts(r, g, True)} {NOT_FOUND}"
+        f" {when(r, b)} {b.id}. {_facts(r, g)} {NOT_FOUND}"
     )
 
 
@@ -476,66 +451,5 @@ def _report_gap(r: PageReader, n: Node) -> object:
     if n is not found[0]:
         return None  # read with the first
     due = [g for g in _ordered(r, r.quotes.counts.stretches(r.hours)) if g.scope != "thread"]
-    _cards(r, n, found, due, folded=False)
+    _cards(r, n, found, due)
     return None
-
-
-# ---------------------------------------------------------------- the bars
-
-
-def _strip(r: PageReader, n: Node, source: str) -> None:
-    """Records per day or week, one bar each, for every app of a phone."""
-    zone = r.facts.zones.get(source)
-    series = r.quotes.counts.series()
-
-    def day(t: datetime | None) -> date:
-        assert t is not None  # noqa: S101 - the caller keeps timed records
-        return (t.astimezone(zone) if zone else t).date()
-
-    every = [day(x.at) for x in series[source, "phone", None, None] if x.at]
-    lo, hi = min(every), max(every)
-    days = (hi - lo).days + 1
-    unit, step = ("day", 1) if days <= UNITS else ("week", 7)
-    count = -(-days // step)
-    apps = sorted(
-        a or "" for s, k, a, _ in series if s == source and k == "app" and _any(series, s, a)
-    )
-    tz = r.facts.zone_names.get(source) or "UTC (phone zone unknown)"
-    want = [
-        f"{r.timeline.phone(source)} records per local {unit}, {tz}; shaded: a quiet stretch"
-        " listed below; at the right, each app's pace between its first and last record, as the"
-        " cards give it"
-    ]
-    bars = []
-    for app in apps:
-        rs = [x for x in series[source, "app", app, None] if x.at]
-        at = Counter((day(x.at) - lo).days // step for x in rs)
-        bars.append([at[k] for k in range(count)])
-        said = "".join(f"⟦{lo + timedelta(days=k * step):%Y-%m-%d}: {at[k]}⟧" for k in range(count))
-        span = (rs[-1].at - rs[0].at).total_seconds() if len(rs) > 1 else 0  # type: ignore[operator]
-        pace = f"{(len(rs) - 1) / span * 86400:.1f} a day" if span else ""
-        want.append(f"{app} ⟦records per {unit}⟧{said} {pace}")
-    want.append(f"{lo:%b %d}{lo + timedelta(days=(count - 1) * step):%b %d}")
-    kids = [x for x in n.kids if isinstance(x, Node)]
-    r.each(n, kids, want)
-    quiet = [
-        g for g in r.quotes.counts.stretches(r.hours) if g.source == source and g.scope == "app"
-    ]
-    for x, app, held in zip(kids[1:], apps, bars, strict=False):
-        drawn = [b for box in x.find("div", "bars")[:1] for b in box.find("span")]
-        shaded = [k for k, b in enumerate(drawn) if "g" in b.classes]
-        ends = [(day(g.start), day(g.end)) for g in quiet if g.app == app]
-        due = [
-            k
-            for k in range(count)
-            if any(
-                a < lo + timedelta(days=k * step) and lo + timedelta(days=k * step + step - 1) < b
-                for a, b in ends
-            )
-        ]
-        if shaded != due or any(held[k] for k in due):
-            r.fault("wrong text", x, f"shaded {shaded}", f"{due}")
-
-
-def _any(series: dict, source: str, app: str | None) -> bool:
-    return any(x.at for x in series[source, "app", app, None])

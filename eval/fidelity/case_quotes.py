@@ -7,13 +7,15 @@ Part of the citation tracer (read_selection.py uses it); imports nothing from co
 from __future__ import annotations
 
 import re
-import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from eval.fidelity.case_facts import Fact, Facts, utc
+from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_words import CaseWords, Paragraph
 from eval.fidelity.check_counts import COPY, HOUR, Counts, words
+from eval.fidelity.signs import holds
 
 QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 TOO_MANY = 4  # found in more messages than this, a quote is never placed
@@ -65,10 +67,62 @@ class Exchange:
         return self.row[self.a : self.b + 1]
 
 
+class Marks:
+    """What the document does with each message: the paragraphs that quote it, for certain or
+    perhaps, the words of it they quote, and those an exchange holds that no paragraph quotes."""
+
+    def __init__(self, q: CaseQuotes) -> None:
+        self.q = q
+        self.of: dict[str, dict[str, bool]] = {}
+        self.words: dict[str, list[str]] = {}
+        many = len({p.doc for p in q.said.paragraphs.values()}) > 1
+        for p in q.paragraphs:
+            name = f"paragraph {q.label(p).removeprefix('\u00b6')}"
+            name += f" of {q.said.docs[p.doc]}" if many else ""
+            for x in q.quotes[p.id]:
+                for i in x.sure | x.maybe:
+                    of = self.of.setdefault(i, {})
+                    of[name] = of.get(name, False) or i in x.sure
+                    if i in x.sure:
+                        self.words.setdefault(i, []).append(x.words)
+        runs = [y for xs in q.exchanges.values() for x in xs for y in (x, *x.copies)]
+        self.left = {f.id for x in runs for f in x.run} - q.sure - q.maybe
+
+    def said(self, i: str) -> list[str]:
+        """The marks on a message's row."""
+        out = [
+            f"{'Quoted in' if sure else 'May be quoted in'} {name}"
+            for name, sure in self.of.get(i, {}).items()
+        ]
+        return out + (["Not quoted"] if i in self.left else [])
+
+    def quoted_in(self, i: str) -> str:
+        """The same in the facts of the record."""
+        sure = [n for n, s in self.of.get(i, {}).items() if s]
+        maybe = [n for n, s in self.of.get(i, {}).items() if not s]
+        out = ""
+        if sure:
+            said = listed(sure)
+            out = f"P{said[1:]}{'' if ' of ' in said else ' of the document'}"
+        if maybe:
+            out += f" May also be in {listed(maybe)}" if sure else f"May be in {maybe[0]}"
+        return out
+
+    def quotes_words(self, i: str, marked: str) -> bool:
+        """Whether marked words of a message are words a paragraph quotes from it."""
+        run = f" {' '.join(words(marked))} "
+        held = [f" {' '.join(words(x))} " for x in self.words.get(i, ())]
+        return bool(held) and (
+            any(run in x for x in held)
+            or all(any(f" {w} " in x for x in held) for w in run.split())
+        )
+
+
 class CaseQuotes:
     def __init__(self, facts: Facts, said: CaseWords, counts: Counts) -> None:
         self.facts, self.said, self.counts = facts, said, counts
         self.names = self._names()
+        self._marks: Marks | None = None
         self.paragraphs: list[Paragraph] = []
         self.quotes: dict[str, list[Quote]] = {}
         firsts: dict[tuple[str, int], Paragraph] = {}
@@ -84,6 +138,46 @@ class CaseQuotes:
         self.sure = {i for q in every for i in q.sure}
         self.maybe = {i for q in every for i in q.maybe} - self.sure
         self.exchanges = {p.id: self._exchanges(p) for p in self.paragraphs}
+
+    def marks(self) -> Marks:
+        if self._marks is None:
+            self._marks = Marks(self)
+        return self._marks
+
+    def around(self, paragraphs: Iterable[Paragraph]) -> dict[str, int]:
+        """How many messages these paragraphs quote, from how many exchanges, and how many around
+        them no paragraph quotes, of those how many between two quoted ones; one seen on two phones
+        once."""
+        left = self.marks().left
+        passages: list[dict[str, object]] = []
+        for p in paragraphs:
+            for x in (y for e in self.exchanges[p.id] for y in (e, *e.copies)):
+                inside = x.row[x.picks[0] + 1 : x.picks[-1]]
+                passages.append(
+                    {
+                        "run": [f.id for f in x.run],
+                        "left": [f.id for f in x.run if f.id in left],
+                        "picked": [x.row[i].id for i in x.picks],
+                        "between": [f.id for f in inside if f.id in left],
+                    }
+                )
+        return self.counts.totals(passages)
+
+    def noted(self, p: Paragraph) -> str:
+        """The line a claim's page has on its paragraph's quotes."""
+        t = self.around([p])
+        those = "that exchange" if t["runs"] == 1 else "those exchanges"
+        if n := t["left"]:
+            found = f"{counted(n, 'other message')} in {those} {'is' if n == 1 else 'are'} not"
+            found += " quoted anywhere in the document"
+            if t["between"]:
+                found += f", {t['between']:,} of them between quoted messages"
+        else:
+            found = f"every message in {those} is quoted in the document"
+        return (
+            f"{self.label(p)} quotes {counted(t['picked'], 'message')} from"
+            f" {counted(t['runs'], 'exchange')}; {found}. See them in context."
+        )
 
     def label(self, p: Paragraph) -> str:
         return f"¶{p.label or f'#{p.number}'}"
@@ -112,7 +206,7 @@ class CaseQuotes:
             q.maybe = frozenset(self.counts.just(text) if n <= 6 else ())
             return q
         got = self.counts.holding(text)
-        close = all(_tight(text) in _tight(self.facts.recs[i].words) for i in got)
+        close = all(holds(self.facts.recs[i].words, text) for i in got)
         if got and len(got) <= TOO_MANY and self._one(got) and close:
             q.sure = frozenset(got)
         else:
@@ -286,7 +380,7 @@ class CaseQuotes:
         f = x.row[0]
         held = [
             s
-            for s in self.counts.stretches()
+            for s in self.counts.stretches(self.said.settings["gap_hours"])
             if t0 and t1 and s.source == f.source and t0 <= s.start < s.end <= t1
             if s.scope == "phone" or (s.app == f.app if s.scope == "app" else s.thread == f.thread)
         ]
@@ -306,15 +400,6 @@ class CaseQuotes:
             else f"{len(held)} quiet stretches. The longest: {what}"
         )
         return [f"In the pause {side} this exchange, the Gaps check lists {lists}"]
-
-    def quiet(self, x: Exchange) -> int:
-        """How many stretches the lines of an exchange name."""
-        out = 0
-        for side, i, j in (("before", x.a - 1, x.a), ("after", x.b, x.b + 1)):
-            for line in self._quiet(x, side, i, j):
-                m = re.search(r"lists (\d+) quiet", line)
-                out += int(m[1]) if m else 1
-        return out
 
     def _cut(self, x: Exchange, i: int) -> bool:
         """Whether the paragraph quotes only some of a message's words."""
@@ -373,14 +458,6 @@ class CaseQuotes:
         out += _part(range(last + 1, x.b + 1), 8, end=False)
         out += range(x.b + 1, min(len(x.row), x.b + 1 + max(0, 3 - (x.b - last))))
         return out
-
-
-def _tight(text: str) -> str:
-    """A text with letter case, spaces and the shape of its marks aside, and the comma or stop a
-    sentence puts before a closing quotation mark."""
-    t = unicodedata.normalize("NFKC", text).casefold()
-    t = t.translate(str.maketrans("‘’“”–—", "''\"\"--"))
-    return re.sub(r"\s+", " ", t).strip().rstrip(".,")
 
 
 def _part(span: range, keep: int, end: bool) -> list[tuple[int, int] | int]:

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
+
 from core.audit.checks._common import (
     SERVICE_CHANNELS,
     CaseData,
     fmt_key,
+    fold_text,
     key,
     resolve_handle,
     sentences,
@@ -14,18 +17,44 @@ from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
 
 
+def _part_of(handles: list[str]) -> tuple[str, str] | None:
+    """The first handle whose words stand whole inside another one ("Bee Two" in a group title
+    that lists "Bee Two" and "Ay"), with that other one; None when there is none."""
+    names = [(h, fold_text(h).strip().casefold()) for h in handles]
+    ends = ",;/&\"'()"  # what a title puts between names; a dot or an underscore joins one
+    for short, a in names:
+        for long, b in names:
+            if a and a != b and re.search(rf"(?<![^\s{ends}]){re.escape(a)}(?![^\s{ends}])", b):
+                return short, long
+    return None
+
+
+def _ten_digits(number: str) -> str | None:
+    """The ten digits of a North American number, with or without its 1; None for another."""
+    digits = re.sub(r"\D", "", number)
+    if number.strip().startswith("+") and not (len(digits) == 11 and digits[0] == "1"):
+        return None
+    digits = digits.removeprefix("1") if len(digits) == 11 else digits
+    return digits if len(digits) == 10 and digits[0] in "23456789" else None
+
+
 class SameAccountCheck(TemplateCheck):
     """Resolve each handle from the data (account names, thread titles, the sender text a
     report printed, saved phone contacts). Pass if every handle resolves to exactly one
     account id, the same one for all. Fail if each resolves to exactly one id and the ids
-    differ. Anything else is inconclusive. This is about accounts, never about people."""
+    differ, unless one handle is part of the other: the records then use the same words for
+    both, as one account stored under two ids does when the name is missing on one row.
+    Anything else is inconclusive. This is about accounts, never about people."""
 
     name = "same_account"
     # 1.0.2: a phone message service ('imessage') finds its accounts on an app named for a
     # service and on one holding several ("Native Messages"), as `resolve_handle` reads it from
     # contracts 0.10.0, and keys on two such apps are never told apart as different accounts
     # (Grok review on #289)
-    version = "1.0.2"
+    # 1.0.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    # 1.0.4: a handle that is part of the other never tells two accounts apart (missing-record
+    # check, 2026-12-24)
+    version = "1.0.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         (app,) = p.channels
@@ -68,6 +97,21 @@ class SameAccountCheck(TemplateCheck):
                 ids,
                 sources,
             )
+        within = _part_of(list(p.handles)) if len(keys) > 1 else None
+        if within is not None:
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    f"The handles resolve to {', '.join(fmt_key(k) for k in sorted(keys))}, but "
+                    f'"{within[0]}" is part of "{within[1]}", so the records may use one name for '
+                    "both, and an account's name may be missing from the extraction",
+                    notes,
+                ),
+                ids,
+                sources,
+            )
         if len(keys) == 1:
             (k,) = keys
             outcome, line = CheckOutcome.PASS, f"Every handle resolves to {fmt_key(k)}"
@@ -80,34 +124,56 @@ class SameAccountCheck(TemplateCheck):
 
 
 class ContactCheck(TemplateCheck):
-    """Pass if the phone has a contact entry with exactly this name and the account's number.
-    A missing entry is inconclusive: contact lists can be filtered or edited."""
+    """Pass if the phone has a contact entry with exactly this name and the account's number,
+    or, for a number or address no account in the case holds, the one the claim writes (the
+    handle). A missing entry is inconclusive: contact lists can be filtered or edited."""
 
     name = "contact"
-    version = "1.0.0"
+    # 1.1.0: reads the number or e-mail address the claim writes when no account holds it, and
+    # never a contact the source files under another phone
+    version = "1.1.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)
-        account = data.accounts.get(p.account_ids[0])
         name = p.quoted_text or ""
-        number = account.identifier if account else p.account_ids[0]
-        searched = f'Contacts named "{name}" on {", ".join(p.device_ids)}, for the number {number}.'
-        if account is None or len(sources) != 1:
-            why = "the account is not in this case" if account is None else "no single source"
+        if p.handles:
+            number: str | None = p.handles[0].strip()
+        else:
+            account = data.accounts.get(p.account_ids[0])
+            number = account.identifier if account else None
+        kind = "address" if number is not None and p.handles and "@" in number else "number"
+        searched = (
+            f'Contacts named "{name}" on {", ".join(p.device_ids)}, for the {kind} '
+            f"{number if number is not None else p.account_ids[0]}."
+        )
+        if number is None or len(sources) != 1:
+            why = "the account is not in this case" if number is None else "no single source"
             return self.done(
                 assumption_id, CheckOutcome.INCONCLUSIVE, searched, f"Not checked: {why}."
             )
         (source_id,) = sources
-        wanted = key("Phone", account.identifier)
+
+        def same(saved: str) -> bool:
+            if kind == "address":  # the marks of an address are part of it
+                return saved.strip().casefold() == number.casefold()
+            wanted = key("Phone", number)
+            if key("Phone", saved) == wanted:
+                return not p.handles or bool(wanted[1])
+            # the claim's own writing of a number, with or without the country's 1
+            ten = _ten_digits(number) if p.handles else None
+            return ten is not None and _ten_digits(saved) == ten
+
         same_name, exact = [], []
-        for cid, cname, ident in data.conn.execute(
-            "SELECT id, name, identifier FROM contacts WHERE source_id = ? ORDER BY id",
+        for cid, on, cname, ident in data.conn.execute(
+            "SELECT id, device_id, name, identifier FROM contacts WHERE source_id = ? ORDER BY id",
             (source_id,),
         ):
+            if on is not None and on not in p.device_ids:
+                continue  # another phone's contact in the same source
             if (cname or "").strip() != name.strip():
                 continue
             same_name.append(f"{cid} ({ident})")
-            if key("Phone", ident) == wanted:
+            if same(ident):
                 exact.append(cid)
         if exact:
             return self.done(

@@ -23,9 +23,9 @@ except `core/llm/cloud.py` (tests enforce it).
 Every page carries one stylesheet, built from one token block (`ui/theme.py`, with each page's
 own rules in `ui/css/`); `tests/test_design_system.py` fails on a color, size, space, radius or
 shadow that is not a token, and on any text and fill pair under WCAG AA. The look is called
-"Case file": a warm canvas holding white cards with a hairline edge, page titles in Instrument
-Serif (digits in IBM Plex Sans, since the serif's 1 reads as a lowercase L), text in IBM Plex
-Sans, and status words in pills whose words stay ink. Three hues each mean one thing: indigo for
+"Case file": a warm canvas holding white cards with a hairline edge, titles and text in IBM Plex
+Sans (only the name in the bar is in Instrument Serif), and status words that stay ink beside
+their mark. Three hues each mean one thing: indigo for
 what the expert can act on and where they are, green for the claim as stated, red against it.
 Green is only for support an expert, counsel or the code checks stand behind, never a model's
 label or the AI reviewer's acceptance. Icons (`ui/icons.py`) and the mark are inline SVG, so
@@ -47,9 +47,22 @@ In a window narrower than 1100px the three page links fold into the same menu, a
 the right-hand items move to a second row, so nothing runs off a phone's edge
 (`tests/test_top_bar.py`).
 
+Every page but Claims, the claim page and Timeline is built from one set of parts (`ui/parts.py`,
+`ui/css/parts.py`): the title and one line saying what stands, at most one solid button for what
+to do next, plain rows, and the exact values, versions and rules in folds at the end. A limit (an
+untested export format, a report that cannot show absence) stays in view, never in a fold. Which
+step and which claim come next is read in one place (`ui/standing.py`), so Cases, Case overview,
+Set up and run, Audit progress, Report and Help never name two different next steps; the next
+claim is the first one under "Needs you" on Claims. A page that cannot be shown says what
+happened, what is kept and the way on (`ui/error_pages.py`), and shows what was typed in a form
+that was not saved, never a passphrase or a key.
+
 ## Starting a case
 
-**Cases** lists the cases in the folder and makes a new one. Each case is a folder:
+**Cases** lists the cases in the folder, last used first, each with what it needs next and one
+button, and makes a new one. After installing it is one form: your name, the case's name and its
+passphrase. **Settings** (from Cases and Case overview) holds your name, the AI key for every case
+on this computer, the cases folder and the version. Each case is a folder:
 
 ```
 <cases folder>/<case>/case.db      the case database
@@ -57,62 +70,65 @@ the right-hand items move to a second row, so nothing runs off a phone's edge
                       inputs/      read-only copies of every imported file
 ```
 
-**Set up and run** walks through five steps, drawn as a rail. The page's headline says what
-waits ("1 step needs you", "The audit is running", "Every step is done"). A done step is one
-row: its name, one fact, and the limits it keeps in view as chips ("Limit: untested export
-format", "Cannot show absence", "Import needs review", "Stipulated, not a finding"); the row
-opens in place. The step that needs the examiner is the one raised card, open. A step still to
-do after it is a quiet row, and Run is a dashed panel until its turn. The model step is never a
-closed row: it holds the choice of where the case's AI runs, and its cloud consent box and the
-box about sexual material involving a minor stay in view in every state, also after the choice
-is saved (outside its turn the step is a quiet open card). A form inside a row brings
-the page back with that row open (`/setup?open=<step>`), and while a job runs (the page reloads
-itself) every row is drawn open. Beside the rail: the case's file and claim counts, its
-encryption state, and the last audit as one mark per claim by verdict, linking to Claims. Under
-it, "Case file": your name, encryption and backup; the lost-passphrase warning and the
-unencrypted-backup warning stay on the closed rows.
+**Set up and run** has five steps. Until the audit has run it shows one step at a time: all five
+at the left, each with the one fact it holds and the limits its files keep in view ("Untested
+export format", "Curated reports: they cannot show that something is absent"), and the open step
+at the right. The step the case needs next opens by itself, and any other opens from the list
+(`/setup?open=files`, `model`, `claims`, `owners` or `run`). An audited case shows the five as rows
+to change, and says what to run again after which change. Under the steps, "Case file" holds
+encryption, the keys and the backup; the lost-passphrase and unencrypted-backup warnings stay in
+view on its closed rows.
 
+1. **Files.** Upload the government document (PDF) and a report from each phone (Cellebrite Excel,
+   PDF or UFDR, Magnet AXIOM XML or Excel). The upload is written into `inputs/` and SHA-256
+   hashed as it arrives, then made read-only; the importer opens that copy read-only and hashes
+   exactly the bytes it parses, and the two hashes must match or nothing is stored. The expert's
+   original is never touched. Each file shows its record count and what it cannot show; its
+   SHA-256, who made it and the way to remove a wrongly imported one are in the fold under it.
+   The same file twice is refused, and a file that fails to import leaves nothing behind.
+2. **Where the AI runs.** The step asks first whether the case has to stay on this computer (it
+   concerns sexual material or conduct involving a minor, or someone presented as one), then
+   shows the two places side by side: what each sends, needs and roughly takes. The cloud needs
+   the examiner's statement, shown whole, and an AI key. On this computer, "Check the model now"
+   (and every audit, first) checks that the configured model file is there, that its SHA-256
+   matches the config, that this computer has enough memory (the file's size plus 4 GB), and that
+   the local runtime is installed, each with a plain message. A passed hash is remembered for the
+   unchanged file in `~/.mabillon/model-check.json`. `mabillon model-check` does the same from the
+   command line. Nothing is picked or ticked that was not saved before.
+3. **Claims.** "Propose claims" runs `claims propose` in the background, one paragraph at a time
+   (a stop keeps what is done; proposing again skips paragraphs that have claims). The step then
+   shows one paragraph as printed, with its claims under it. One button accepts them and opens the
+   next paragraph that waits; reword or remove a claim that is wrong first, or add one. A claim
+   that names no record of its own, or writes a name or number its paragraph does not, is accepted
+   on its own. Under the paragraph, folded: the paragraphs no claim came from; "Not covered", which
+   names each paragraph where the checks left a proposal out, each one that was not read, each
+   sentence no proposed claim came from, and each sentence whose claims leave part of it out, with
+   that part; every claim in one list, to move (the audit runs them in that order), accept
+   together or put back; and the events the document defines. The audit cannot start while a
+   proposal is undecided.
+4. **Who used each phone.** Stipulate each phone's user before the audit, so the sender checks
+   decide instead of coming back inconclusive. The document's own paragraph about the phones and
+   the way the claims write each name stand beside the fields. A phone may be left without a user,
+   once you tick at step 5 that its sender checks may come back inconclusive. Here too: what the
+   document calls each phone.
+5. **Run the audit.** The step says what will be checked, on which phones, by which AI and for how
+   long (a rough estimate: about 25 model calls per claim, from synthetic case01, at 3 s per call
+   in the cloud, or on this computer at the seconds per call measured there, else 43 s from a
+   24 GB Mac), and what is worth settling first. The audit runs in the background, in the
+   expert's claim order, and the computer is kept awake while it runs (Windows:
+   SetThreadExecutionState; macOS: caffeinate; Linux: systemd-inhibit; Audit progress says if it
+   could not). Options, all off: the AI reviewer (a sorting aid), labeling claims a failed check
+   already decides, and skipping the challenge step.
 
-1. **Files.** Upload the government document (PDF) and each Cellebrite report (Excel or PDF).
-   The upload is written into `inputs/` and SHA-256 hashed as it arrives, then made read-only;
-   the importer opens that copy read-only and hashes exactly the bytes it parses, and the two
-   hashes must match or nothing is stored. The expert's original is never touched. The table
-   shows each source's SHA-256, its coverage (curated report or full extraction) and its record
-   count. The same file twice is refused, and a file that fails to import leaves nothing behind.
-2. **Claims.** "Propose claims" (the button names the case's model, and waits for the choice
-   of where the AI runs) runs `claims propose` in the background, one
-   paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
-   claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
-   up or down: the audit runs them in that order. A proposal that writes a name or number its
-   paragraph does not is marked with it, and "Accept all" leaves it to be decided on its own. "Not
-   covered", folded under the claims, names each paragraph where the checks left a proposal out,
-   each paragraph that was not read, each sentence no proposed claim came from, and each sentence
-   whose claims leave part of it out, with that part. The audit
-   cannot start while a proposal is undecided. After a finished audit with nothing left to decide, the claims table folds under
-   one line ("23 claims: reword, reorder or remove one"); a change made inside it brings the
-   page back with the table open (`/setup?claims=1`).
-3. **Who used each phone.** Stipulate each device's user before the audit, so the sender checks
-   decide instead of coming back inconclusive. The expert may go on without one, after ticking
-   that they accept inconclusive sender checks.
-4. **The model.** "Check the model" (and every audit, first) checks that the configured model
-   file is on this computer, that its SHA-256 matches the config, that this computer has enough
-   memory (the file's size plus 4 GB), and that the local runtime is installed, each with a plain
-   message. A passed hash is remembered for the unchanged file in `~/.mabillon/model-check.json`.
-   `mabillon model-check` does the same from the command line.
-5. **Run the audit.** It runs in the background, in the expert's claim order, with a rough
-   upfront estimate (about 25 model calls per claim, from synthetic case01, at the seconds per
-   call measured on this computer, else 43 s from a 24 GB Mac). The computer is kept awake while
-   it runs (Windows: SetThreadExecutionState; macOS: caffeinate; Linux: systemd-inhibit; the page
-   says if it could not). Options: the AI reviewer (a sorting aid, off by default) and labeling
-   claims a failed check already decides.
-
-**Audit progress** shows each claim's state (waiting, labeling, finished), how many of its
-candidates are labeled, the new model calls it made, and its finding once finished, with time
-left re-estimated from the calls measured in this run. It refreshes itself every 10 seconds
-(a page refresh, not a script). "Stop" stops after the claim being labeled; the run is stored as
-stopped. If the app closes or the computer loses power mid-run, the next start marks that run
-stopped. "Resume" starts a new run on the same order: claims finished before reuse their stored
-model outputs and take seconds.
+**Audit progress** says how far the audit is, about how long is left (from the calls measured in
+this run), which claim it is on, and which finished claims already need you. Its last folds hold
+every claim with its counts (questions asked, new model calls, answers that failed a check) and
+the times, versions and run number. It refreshes itself every 10 seconds (a page refresh, not a
+script), and holds still while a fold is open. "Stop" stops after the claim being labeled; the run
+is stored as stopped. If the app closes or the computer loses power mid-run, the next start marks
+that run stopped. "Resume the audit" starts a new run on the same order: claims finished before
+reuse their stored model outputs and take seconds. After the audit the page groups the claims by
+where they stand.
 
 **While the audit runs.** A claim appears for review as soon as all its candidates are labeled.
 Each claim's model work runs before anything is written, and its rows are then written in one
@@ -125,9 +141,11 @@ eval or re-decided.
 
 ## What the expert does
 
-1. **Case page.** Enter your name once; it is recorded with every decision. Check the sources
-   and their SHA-256 hashes, and stipulate who used each phone (a stipulation, not a finding;
-   every report lists it as a limitation).
+1. **Case overview.** What to do next with its one button, what the audit says so far, the nine
+   steps from the files to the saved report, what the other checks found (Timeline, Quoted
+   messages, Gaps, Exhibits), and folds with the runs, the versions and each file's SHA-256. Your
+   name is recorded with every decision; who used each phone is a stipulation, not a finding, and
+   every report lists it as a limitation.
 2. **Claims queue.** Claims sorted by what needs you: AI-accepted supporting evidence first, then
    supporting evidence nobody reviewed, then contradicting or complicating items, then verdicts to
    confirm. A claim whose supporting evidence no expert has decided shows as
@@ -150,11 +168,12 @@ eval or re-decided.
    review state, and the records a failed check cites under the line it failed on. Evidence
    that names no assumption on the list, and an untested claim's search, stay under Evidence.
    Accept, dismiss or reopen each item with a one-sentence reason. "Messages around it" opens
-   the item's own page, with the conversation around the record in the phone's local time. A
-   record reads as
-   one row: sender, time (written "Mar 10, 2026, 11:16:44 AM EDT"; hover for the full value with
-   its UTC offset) and its place in the file. The values as exported (UTC, the time as printed,
-   the record id) are in the fold beside it, as the report prints them. An item the expert has
+   the record's own page: one question ("Does this message support these 2 parts of C05?"), a
+   choice for each part, one reason and one button, beside the conversation around the record in
+   the phone's local time. A record reads as one row: sender, time (written "Mar 10, 2026,
+   11:16:44 AM EDT"; hover for the full value with its UTC offset) and its place in the file. The
+   values as exported (UTC, the time as printed, the record id) are in the fold beside it, as the
+   report prints them. An item the expert has
    decided is one row (stance, tier, quote, record; a dismissed item says "dismissed by an
    expert"); its "Details" fold holds the messages around it, the form to change the decision,
    the exported values, the link to the item's own page and "Flag this label".
@@ -165,46 +184,58 @@ eval or re-decided.
 5. **Confirm or override** each verdict. An override needs a note and prints as an expert
    override. If a model rationale on the claim's evidence is withheld (below), acknowledge each
    one first: the confirm and the override are refused until you do.
-6. **Selection.** Every message the government's document quotes, an exhibit quotes or the
-   examiner tagged, in its own exchange with the messages around it that were not picked, and the
-   quiet stretches the Gaps tab lists in the pauses around it
-   ([selection-audit.md](selection-audit.md)). A claim page whose paragraph quotes messages links
-   to its passages. It never changes a verdict.
-7. **Timeline and Gaps.** The Timeline tab puts every date and time the government document
-   states beside the phone records' own timestamps and lists the differences first; the Gaps tab
-   lists stretches with no messages or calls on each phone, app and thread. Both are derived by
-   code, change no verdict, and appear in the report. Their two case settings (time tolerance,
-   shortest quiet stretch) are logged with your name. On the Timeline each record reads in the
-   phone's local time with its file and Excel row; that time as the report prints it, the UTC
-   value Mabillon stores, the time as the source printed it and the record id are in the row's
-   "Exported values" fold. A Gaps card shows the stretch, its times and what was searched; the
-   records on either side, with their file and Excel rows and the same exported values, are in
-   the card's "Read more". A card inside "Quiet stretches inside single threads" shows every
-   row once that fold is open, with its exported values in an "Exported values" fold.
+6. **People and accounts** (Identities in the menu). One question at a time: "Did this person use
+   this account?", with the records for and against beside the answer, and "Who is this?" for a
+   name in the claims that nobody here has. Code proposes a link only from names in the records;
+   it stays a proposal until you answer, and no answer is filled in. Your answer counts from the
+   next full audit.
+7. **Quoted messages** (Selection in the menu). Each paragraph that quotes messages, with how many
+   messages sent around the quotes are not quoted in the document
+   ([selection-audit.md](selection-audit.md)). A quote opens its conversation. A claim page whose
+   paragraph quotes messages links here. **Exhibits** does the same for the messages a government
+   exhibit shows, once you type them in ([context-restore.md](context-restore.md)). Neither ever
+   changes a verdict.
+8. **Timeline and Gaps.** The Timeline puts every date and time the government document
+   states beside the phone records' own timestamps and lists the differences first; Gaps
+   lists stretches with no messages or calls on each phone, app and thread, those on dates the
+   document names first. Both are derived by code, change no verdict, and appear in the report.
+   Their two case settings (time tolerance, shortest quiet stretch) are logged with your name. On
+   the Timeline each record reads in the phone's local time with its file and Excel row; that time
+   as the report prints it, the UTC value Mabillon stores, the time as the source printed it and
+   the record id are in the row's "Exported values" fold. A gap opens to the record on either side,
+   what else the phone holds in that time, the claims about those dates, words the defense can use
+   to ask about it, and, in its last fold, the exact values, its usual pace and what was searched.
    See [timeline.md](timeline.md).
-8. **Report.** View it, save it (`Report` page, or `/report?download=1`), or print it to PDF from
-   the browser; the print layout is built in. **Audit log** verifies the hash chain. Each
-   entry reads as one sentence ("Accepted an evidence item on claim C05: ..."); the stored
-   entry, which the hash chain covers, is in the row's "Full entry" fold with its action id
-   and its time in full. An action the screen has no sentence for shows its action id.
-9. **Activity.** Every case page you open is written to the audit log as a page view: the time
-   (UTC), your name, the page, the claim or evidence item it was opened on, the evidence items
-   it listed, and for an evidence item its record and where that record sits in its source
-   (source and locator), never the record's text. The Activity tab shows the trail per claim
-   (times opened, first and last, time on its pages, evidence opened, your actions) and step by
-   step, beside your decisions; `/activity.csv` and `mabillon activity --db case.db [--csv
-   out.csv]` export it with each entry's hash. Time on page runs from opening a page to the
-   next page you open in the same screen session. The screen runs no scripts, so it cannot tell
-   what was on screen or read; a stretch over 30 minutes may include time away and is counted
-   apart, and a reload of the same page within a minute of the last load, with nothing done
-   between, is one view. Only the address fields a page reads are kept (the item id, and switches
-   such as `views=1` or a claim filter); any other field, such as the flag summary's pilot
-   name, is counted, not stored. The
-   report leaves the activity table out unless you include it for the case (off by default): the
-   switch is on the Activity tab, or `mabillon activity --db case.db --in-report on|off --by
-   expert:<name>`, and each change is in the audit log with your name. Views change no verdict.
-   The Audit log page hides them unless you ask (`/log?views=1`). Code:
-   `core/review/activity.py`.
+9. **Report.** `/report` is the page in front of the report: what still waits before it goes out,
+   what it says now and what each verdict rests on, and the main limits it prints. "Read the
+   report" opens the report itself (`/report/read`); "Save the report" saves it as one file
+   (`/report?download=1`), to print or make a PDF from in a browser; the print layout is built in.
+   The page says when the last copy was made and whether the case changed after it. **Request
+   letter** drafts the request for the full extractions, saved as a Word document or as text; only
+   counsel sends it.
+10. **Audit log.** Who did what, when and why, newest first; opening the page verifies the hash
+    chain. Steps taken together share a row ("Dismissed 6 records on C20, in 8 decisions"). The row
+    opens to each entry as it is stored, which the hash chain covers: its action id, its time in
+    full, its data and its hashes. An action the screen has no sentence for shows its action id.
+    Find takes a claim, an entry's number, a hash or any word.
+11. **Examiner activity.** Every case page you open is written to the audit log as a page view: the
+    time (UTC), your name, the page, the claim or evidence item it was opened on, the evidence items
+    it listed, and for an evidence item its record and where that record sits in its source (source
+    and locator), never the record's text. The page says how many claims you opened, how many
+    decisions you made and in how much time, a row for each day; its folds hold each claim (first
+    opened, time, decisions), and a claim opens to its decisions one by one. One person is shown at
+    a time. `/activity.csv` and `mabillon activity --db case.db [--csv out.csv]` export every step
+    with its entry's hash. Time on page runs from opening a page to the next page you open in the
+    same screen session. The screen runs no scripts, so it cannot tell what was on screen or read; a
+    stretch over 30 minutes may include time away and is counted apart, and a reload of the same
+    page within a minute of the last load, with nothing done between, is one view. Only the address
+    fields a page reads are kept (the item id, and switches such as `views=1` or a claim filter);
+    any other field, such as the flag summary's pilot name, is counted, not stored. The report
+    leaves the activity table out unless you include it for the case (off by default): the switch is
+    on the Activity page, or `mabillon activity --db case.db --in-report on|off --by expert:<name>`,
+    and each change is in the audit log with your name. Views change no verdict. The Audit log page
+    leaves them out unless you ask ("With pages opened", `/log?views=1`). Code:
+    `core/review/activity.py`; the page counts one person's visits in `ui/visits.py`.
 
 ## Rules the screen keeps
 
@@ -235,7 +266,7 @@ eval or re-decided.
   --db case.db --id <evidence id> --by expert:<name>`). Each acknowledgment is an audit-log entry
   (`rationale.acknowledge`) with the item, the word and the SHA-256 of the stored rationale,
   never its text, and it covers only that rationale: a later run that stores another one needs
-  a new acknowledgment. The case page and the report list the same withheld items with the same
+  a new acknowledgment. Case overview and the report list the same withheld items with the same
   count. A forbidden word in Mabillon's own text still withholds the page.
 
 ## The audit log check
@@ -290,11 +321,13 @@ one that no longer verifies. The expert:
 
 ## Help and bug reports
 
-**Help**, at the end of the top bar, opens on every page, with or without a case open. It shows
-the support contact, a short "what Mabillon does and doesn't do" and the bug report in full,
-then saves the same text as a JSON file. The report holds no case data (`docs/SUPPORT.md`). An unexpected error on the screen
-answers with a plain message pointing to Help, and the error's type and Mabillon file and line (not
-its message) go into the next bug report.
+**Help**, at the end of the top bar, opens on every page, with or without a case open: what to do
+next, answers to the questions a reviewer asks, the nine steps, and what every word on the pages
+and in the report means, with a Find box. Under "Report a problem" it shows the support contact and
+the bug report in full, then saves the same text as a JSON file, and offers the flag summary
+([flags.md](flags.md)). The bug report holds no case data (`docs/SUPPORT.md`). An unexpected error
+on the screen answers with a plain message pointing to Help, and the error's type and Mabillon
+file and line (not its message) go into the next bug report.
 
 ## Local-server protections
 

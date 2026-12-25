@@ -152,8 +152,8 @@ def stored(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
             "ts": ts,
             "service": service.get(i),
         }
-    for i, frm, to_, ts in conn.execute(
-        "SELECT id, from_account_id, to_account_id, ts_utc FROM calls"
+    for i, frm, to_, ts, way in conn.execute(
+        "SELECT id, from_account_id, to_account_id, ts_utc, direction FROM calls"
     ):
         out[i] = {
             "noun": "calls",
@@ -161,6 +161,7 @@ def stored(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
             "to": {to_} - {None},
             "ts": ts,
             "kind": kind.get(i),
+            "way": way,
         }
     return out
 
@@ -195,10 +196,10 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
             for i in ids:
                 on_row = rows[i]["from"] | rows[i]["to"]
                 assert THIRD not in on_row or on_row - {THIRD, OWN}, line
-        m = re.match(r"(\d+) (rows|messages|calls)\b", line)
+        m = re.match(r"(\d+) (rows|messages|calls?)\b", line)
         if m is None:
             continue
-        noun = m[2]
+        noun = "calls" if m[2] == "call" else m[2]
         if "have no recorded sender" in line:
             assert ids, line
             assert all(not rows[i]["from"] for i in ids), line
@@ -251,7 +252,12 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
         if "do not say their kind" in line:
             read["no kind"] += 1
             assert not any(rows[i]["kind"] for i in ids), line
-        assert "which side placed" not in line, line
+        if "do not say for certain who placed them" in line:
+            read["no caller"] += 1
+            for i in ids:  # no direction, or one that does not fit the owner's side of the call
+                way, x = rows[i]["way"], rows[i]
+                mine = OWN in x["from"] if way == "outgoing" else OWN in x["to"] or not x["to"]
+                assert way == "unknown" or not mine or not x["from"], line
         if "are on a party's own number (" in line:
             read["own number"] += 1
             said = {a for a, shown in named.items() if shown in line}
@@ -259,6 +265,11 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
             assert all(said & (rows[i]["from"] | rows[i]["to"]) for i in ids), line
             assert said <= set().union(*(rows[i]["from"] | rows[i]["to"] for i in ids)), line
             assert "may be contact between" not in line, line
+        if "no record shows" in line:
+            read["unanswered"] += 1
+            for i in ids:  # the phone's own side may be blank, so it never says a row names both
+                assert LINKED in rows[i]["from"] | rows[i]["to"] and rows[i]["ts"] == IN, line
+            assert "both parties" not in line, line
         if "between them in the window" in line:
             assert all(rows[i]["ts"] and rows[i]["ts"] == IN for i in ids), line
         if "could not be placed in the window or tied to both parties" in line:
@@ -278,7 +289,7 @@ def read_back(conn: sqlite3.Connection, r: CheckResult) -> Counter[str]:
 
 
 SEEN = ("numbers", "unplaced", "one phone line twice", SIDELESS, "no service", "stated service",
-        "no kind", "someone else's")  # fmt: skip
+        "no kind", "no caller", "someone else's", "unanswered")  # fmt: skip
 SIDES = [
     (LINKED, OWN), (OWN, LINKED), (PLAIN, OWN), (OWN, LOCAL), (INTL, OWN), (LINKED, None),
     (None, LINKED), (PLAIN, None), (None, None), (OWN, None), (None, OWN), (LINKED, PLAIN),
@@ -461,16 +472,17 @@ def test_a_name_an_account_gives_is_quoted_as_the_message_writes_it(
     group = loaded.ids.groups[loaded.data.accounts[LINKED].key]
     found = links._intros(loaded.ids, group)
     assert [x[0] for x in found] == ["m:1"]
-    side = links._intro_side(p, *found[0][4:])
-    notes += [side[1]] if side else []
     if unicodedata.is_normalized("NFC", body):
         assert notes  # `explain` reads no name past a mark of its own (as before)
+    given = [found[0][-1]]  # the name People and accounts prints (Signal.given)
     for n in notes:
         said = quoted.search(n)
         assert said, n
-        assert said[1] in body, n
+        given.append(said[1])
+    for text in given:
+        assert text in body
         # the first name alone where the case does not know the second word as a name
-        assert unicodedata.normalize("NFC", said[1]) in (name, name.split()[0]), n
+        assert unicodedata.normalize("NFC", text) in (name, name.split()[0])
 
 
 def test_the_weekday_is_quoted_as_the_words_write_it() -> None:

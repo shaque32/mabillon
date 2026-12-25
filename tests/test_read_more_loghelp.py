@@ -5,61 +5,62 @@ in view to the visible page."""
 
 from __future__ import annotations
 
-from tests.test_read_more import app, folds, get, visible  # noqa: F401
-from ui import pages
-
-LOG_INTRO = (
-    "Every step taken in this case, by Mabillon and by you, in order. Each entry is chained to "
-    "the one before, so a changed or missing entry shows. Page views are entries too, so the "
-    "count grows as you look around."
-)
-FLAGS_INTRO = (
-    "A flag is your note that a label or verdict looks wrong. Flags never change a verdict. The "
-    "summary below is a download of counts only, for you to share with the Mabillon team if you "
-    "choose."
-)
+from core.review import activity
+from tests.test_read_more import app, get, visible  # noqa: F401
 
 
-def test_the_folded_wording_is_the_earlier_text_word_for_word():
-    assert pages.LOG_EXPLAINED == LOG_INTRO
-    assert pages.FLAGS_EXPLAINED == FLAGS_INTRO
-
-
-def test_the_log_shows_first_sentences_and_folds_both_explanations(app):  # noqa: F811
+def test_the_log_says_its_state_in_view_and_folds_how_the_check_works(app):  # noqa: F811
     for query in ({}, {"all": "1"}):
         page = get(app, "/log", **query)
-        held = folds(page)
-        assert LOG_INTRO in held[0] and FLAGS_INTRO in held[1]
         shown = visible(page)
-        assert "Every step taken in this case, by Mabillon and by you, in order." in shown
-        assert "so a changed or missing entry shows" not in shown
-        # what a flag is, and that it never changes a verdict, stay in view
-        assert "A flag is your note that a label or verdict looks wrong." in shown
-        assert "Flags never change a verdict." in shown
-        assert "for you to share with the Mabillon team" not in shown
-        # the download's privacy note and the chain state are not folded
-        assert "Counts, labels and versions only: no case text, names or ids." in shown
-        assert "Hash chain verified" in shown
+        # what the page is and whether the log holds are never folded
+        assert "Who did what in this case, when, and the reason given." in shown
+        assert "The log is intact" in shown
+        assert "no changed, missing or moved entry found among its" in shown
+        # how the entries are chained, that a page opened is an entry too, and the check's limits
+        # are one fold away, whole
+        fold = page.split("<details class='lg-more'>", 1)[1].split("</details>", 1)[0]
+        assert "<summary>What this check covers, and what it cannot show</summary>" in fold
+        for words in (
+            "and from the hash of the entry before it",
+            "Change, remove or move an entry, and the hashes after it no longer fit.",
+            "Opening a page adds an entry, so this one changes as you look around.",
+            "the case closes and cannot be reviewed or reported",
+            "<b>What it cannot show:</b>",
+            "a change by someone who rewrote both the case and that file",
+            "It also says nothing about whether a step was right.",
+        ):
+            assert words in fold and words not in shown, words
 
 
 def test_activity_is_one_line_and_the_warning_sits_at_the_switch(app, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(app, "expert", "Pat Examiner")  # the choice is made under a name
     page = get(app, "/activity")
-    assert "<details class='readmore'>" not in page  # one line, no second fold beside the first
+    assert "<details class='readmore'>" not in page  # one line, no fold beside it
     shown = visible(page)
-    assert "Which claims and evidence you opened, and for how long." in shown
+    assert shown.count("<h1>") == 1 and shown.count("<p class='pl-say'>") == 1
+    assert "<p class='pl-say'>You have not opened a claim yet.</p>" in shown
     switch = shown.split('action="/activity/report"', 1)[1].split("</form>", 1)[0]
     warning = "Once included, anyone who reads the report sees it."
-    assert f"In the report: left out.</strong> {warning}" in switch
+    assert f"This activity is not in the report. {warning}</span>" in switch
     # the switch when on (read only: the demo database is not written)
-    monkeypatch.setattr(pages.activity, "in_report", lambda conn: True)
+    monkeypatch.setattr(activity, "in_report", lambda conn: True)
     on = visible(get(app, "/activity"))
-    assert "In the report: included.</strong> Anyone who reads the report sees it." in on
+    assert "This activity is in the report. Anyone who reads the report sees it.</span>" in on
 
 
-def test_identities_keeps_its_one_fold_and_the_limits_in_view(app):  # noqa: F811
+def test_identities_keeps_its_one_fold_and_the_limits_in_view(app, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(app, "expert", "Test Examiner")
     page = get(app, "/identities")
-    assert "<details class='readmore'>" not in page  # How links work is already the fold
-    assert "a link counts in the audit's checks only after you confirm it.</p><p>" in page
+    assert "<details class='readmore'>" not in page  # how accounts are found is already the fold
     shown = visible(page)
-    assert "Phone owner, by stipulation" in shown
-    assert "Confirmed at once, and listed in the report as a limitation." in shown
+    assert "A phone's own accounts count as its user's, by stipulation. Any other account" in shown
+    assert "counts as a person's only after you confirm it." in shown
+    # what was searched for a name, and that finding nothing does not mean there is nothing
+    assert "What was searched for these names:" in shown and "curated reports:" in shown
+    assert "Not found does not mean there is no such account." in shown
+    # what a confirmed account counts for, and that the report lists it, stands at the answer
+    pair = {"account": "acct:item1:Telegram:5551234", "person": "person:dev:item2:owner"}
+    shown = visible(get(app, "/identities", **pair))
+    assert "Every report lists it as a limitation: your decision, not a finding." in shown
+    assert "Nothing ties them until you confirm it." in shown

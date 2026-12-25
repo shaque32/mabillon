@@ -1873,7 +1873,9 @@ def test_baker_windows_pass_bakers_own_window_check(bk: list[Any]) -> None:
         if "window" not in it.baker_params or it.baker_template == "weekday_date":
             continue
         start, end, _, raw = _window(it)
-        check_window(start, end, raw, raw, raw, it.baker_template)
+        # "on or about" a day is no day a check may test (filler 35): only an expert's event has it
+        loose = raw.lower().startswith("on or about")
+        check_window(start, end, raw, raw, raw, "event" if loose else it.baker_template)
         shapes[re.sub(r"[A-Z][a-z]+\.?|\d+(?:st|nd|rd|th)?", "_", raw)] += 1
     assert len(shapes) >= 60, shapes.most_common()
 

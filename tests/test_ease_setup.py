@@ -8,13 +8,24 @@ import re
 
 import pytest
 
-from core.casework import cases
+from core.casework import cases, jobs
+from core.casework.model_check import ModelCheck
 from core.llm import cloud
 from eval import demo
 from tests.test_read_more import HOST, PORT, app, get, visible  # noqa: F401
-from tests.test_read_more_setup import in_view, step, step_kind
-from ui import pages
+from tests.test_read_more_setup import (
+    at_work,
+    beside,
+    chosen,
+    drawn,
+    having,
+    in_view,
+    opened,
+    step_row,
+)
+from ui import cases_page, pages
 from ui.app import App, Request
+from ui.setup_case import OPEN
 
 KEY = "sk-ant-test-0123456789abcdef"
 
@@ -45,6 +56,20 @@ def _name_form(page: str) -> str:
     return page.split('action="/expert"', 1)[1].split("</form>", 1)[0]
 
 
+def _state(page: str) -> str:
+    """Set up's one line on what it waits for, under its title."""
+    line = page.split("<div class='k-state", 1)[1].split("</div>", 1)[0].partition(">")[2]
+    return " ".join(re.sub(r"<[^>]+>", " ", line).split())
+
+
+@pytest.fixture
+def named(app: App) -> App:  # noqa: F811
+    """The shared case with its examiner's name given, for this test only."""
+    app.set_expert("Dana Reyes")
+    yield app
+    app.expert = None
+
+
 # ---------------------------------------------------------------- the name form
 
 
@@ -63,248 +88,303 @@ def test_the_name_form_brings_the_expert_back_to_the_page_it_is_on(app: App, tmp
 # ---------------------------------------------------------------- run the audit
 
 
-def test_a_step_still_to_do_in_the_run_checklist_links_to_its_step(app: App):  # noqa: F811
-    page = get(app, "/setup")
-    ready = page.split("<ul class='ready'>", 1)[1].split("</ul>", 1)[0]
-    todo = re.findall(r"<li class='todo'>(.*?)</li>", ready)
-    assert todo  # the demo case has not chosen where its AI runs
-    assert all("<a href='#model'>" in t for t in todo if "where the AI runs" in t)
-    for anchor in re.findall(r"href='#(\w+)'", ready):
-        assert f"id='{anchor}'" in page  # each link lands on a step that is there
-    # what is done is not listed again under Run: each done step is its own row of the rail
-    assert "<li class='ok'>" not in ready and "Done:" not in in_view(step(page, "run"))
+def test_a_step_still_to_do_in_the_run_checklist_links_to_its_step(named: App):
+    page = get(named, "/setup", open="run")
+    assert _state(page) == "Step 5 of 5: not ready yet"
+    ready = opened(page)
+    todo = re.findall(r"<li><svg.*?</svg><a href='([^']+)'>(.*?)</a></li>", ready)
+    # the demo case has not chosen where its AI runs, and that is all it waits for
+    assert todo == [
+        ("/setup?open=model", "Choose where the AI runs: in the cloud, or on this computer.")
+    ]
+    assert "<a class='button primary' href='/setup?open=model'>Go to step 2</a>" in ready
+    assert "Start the audit" not in ready  # nothing to press that would only be refused
+    # what is done is not listed again under Run: each done step says so at the side
+    assert "Done:" not in in_view(ready)
     for name in ("files", "claims", "owners"):
-        assert step_kind(page, name) == "row done"
-        assert "aria-label='Done'" in step(page, name).split("</summary>", 1)[0]
+        assert "Done: " in _beside(page, name) and "k-mark done" in _beside(page, name)
+    assert "Done: " not in _beside(page, "model")
+
+
+def _beside(page: str, name: str) -> str:
+    """One step as the list at the side has it."""
+    return beside(page).split(f"<li id='{name}'>", 1)[1].split("</li>", 1)[0]
 
 
 # ---------------------------------------------------------------- claims
 
 
-def _propose(page: str) -> str:
-    return page.split('action="/claims/propose"', 1)[1].split("</form>", 1)[0]
+@pytest.fixture
+def unproposed(own: App) -> App:
+    """The same case with its files and no claim yet."""
+    assert own.case is not None
+    for table in ("review_actions", "check_results", "assumptions", "verdicts", "evidence_items",
+                  "evidence_links", "claims"):  # fmt: skip
+        _empty(own, table)
+    return own
 
 
-def test_propose_names_the_case_s_model_and_waits_for_step_4(own: App):
+def _empty(screen: App, table: str) -> None:
+    from core.db import connect
+
+    conn = connect(screen.case.db)
+    try:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute(f"DELETE FROM {table}")
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def test_propose_names_the_case_s_ai_and_waits_for_step_2(unproposed: App):
+    own = unproposed
     post(own, "/expert", name="Dana Reyes")
-    form = _propose(get(own, "/setup"))  # the demo has not chosen where its AI runs
-    assert "<button type='submit' disabled>Propose claims</button>" in form
-    assert "local model" not in form  # it would not run there before a choice
-    assert "First, step 4: <a href='#model'>Choose where the AI runs" in form
+    step = opened(get(own, "/setup", open="claims"))  # the demo has not chosen where its AI runs
+    assert 'action="/claims/propose"' not in step  # nothing to press that would only be refused
+    assert (
+        "<a class='button primary' href='/setup?open=model'>Go to step 2: where the AI runs</a>"
+        in step
+    )
+    assert "The AI proposes claims, and it is not ready yet." in step
+    # it would not run there before a choice
+    assert "on this computer" not in step and "Claude" not in step
+    assert "The AI reads the document one paragraph at a time" in step
     post(own, "/cloud/case", mode="local")
-    form = _propose(get(own, "/setup"))
-    assert "<button type='submit'>Propose claims with the local model</button>" in form
-    assert "step 4" not in form
+    step = opened(get(own, "/setup", open="claims"))
+    assert (
+        "<button type='submit' class='primary'>Propose claims with the AI on this computer</button>"
+        in step
+    )
+    assert "step 2" not in step
     post(own, "/cloud/key", api_key=KEY)
     post(own, "/cloud/case", mode="fast", allowed="1")
-    form = _propose(get(own, "/setup"))
-    assert "<button type='submit'>Propose claims with Opus</button>" in form
+    step = opened(get(own, "/setup", open="claims"))
+    assert "<button type='submit' class='primary'>Propose claims with Claude</button>" in step
 
 
 # ---------------------------------------------------------------- the model
 
 
-def test_not_chosen_yet_says_the_audit_waits_on_it_too(app: App):  # noqa: F811
-    page = get(app, "/setup")
-    cloud_box = page.split("<div id='cloud'>", 1)[1]
-    # the chip beside the step's heading says "Not chosen yet"; the line says what waits on it
-    assert "Choose before proposing claims or running the audit." in cloud_box
-    assert "Not chosen yet" in page.split("<div id='cloud'>", 1)[0]
+def test_not_chosen_yet_says_the_audit_waits_on_it_too(named: App):
+    said = in_view(step_row(get(named, "/setup"), "model"))
+    assert "Not chosen yet, so no cloud AI is used" in said
+    assert "Choose before you propose claims or run the audit again." in said
+    assert _state(get(named, "/setup", open="model")) == "Step 2 of 5: choose where the AI runs"
 
 
-def test_the_local_model_folds_while_the_case_runs_on_fast(own: App, monkeypatch):
-    post(own, "/expert", name="Dana Reyes")
-    page = get(own, "/setup")
-    # no choice yet: the local model may be needed, so its state is in view under the choice
-    # that needs it, and its check opens there
-    local = page.split("<div class='opt'>")[2]
-    assert "value='local'" in local
-    fold = local.split("<details class='fold' id='local-model'>", 1)[1].split("</details>", 1)[0]
-    assert "not used while Fast is chosen" not in fold
-    assert "Needed only for a case that runs on this computer." in fold
-    assert "Check the model now" in fold
-    assert "The local model" in in_view(step(page, "model"))
-    post(own, "/cloud/key", api_key=KEY)
-    post(own, "/cloud/case", mode="fast", allowed="1")
-    page = get(own, "/setup", open="model")
-    fold = page.split("<details class='fold' id='local-model'>", 1)[1].split("</details>", 1)[0]
-    # "chosen", not "runs on": Fast can be chosen and unable to run (its key removed)
-    assert "The local model: not used while Fast is chosen for this case" in fold
-    assert "Needed only for a case that runs on this computer." not in fold
-    assert "Check the model now" in fold and "Check the model now" not in visible(page)
-    # while a check runs the page reloads itself, so the fold is drawn open to be read
-    real = pages.setup_page
-    monkeypatch.setattr(
-        pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "model_check"})
+def test_the_model_on_this_computer_shows_only_where_it_is_picked(own: App):
+    """Its state and its check stand under "On this computer" once that is picked, and are not in
+    the way of a case that runs in the cloud. Both places stand side by side, so the other one is
+    one click away; what each needs is on the card itself."""
+    from ui.css import setup as setup_css
+
+    rule = ".pg-setup .su-ai:has(input[value=local]:checked) .su-local { display: block; }"
+    assert ".pg-setup .su-cloudy, .pg-setup .su-local, .pg-setup .su-stays { display: none; }" in (
+        setup_css.CSS
     )
-    assert "<details class='fold' id='local-model' open>" in get(own, "/setup")
-    monkeypatch.undo()
-    post(own, "/cloud/case", mode="local")
-    page = get(own, "/setup", open="model")
-    assert "not used while Fast is chosen" not in page
-    assert "Needed only for a case that runs on this computer." in page
+    assert rule in setup_css.CSS.replace(
+        ".pg-setup .su-ai:has(input[value=fast]:checked) .su-cloudy,\n", ""
+    )
+    own.model_check = lambda *a, **k: None  # any check, so the page offers to run it
+    post(own, "/expert", name="Dana Reyes")
+    for mode in ("", "fast", "local"):
+        if mode:
+            post(own, "/cloud/key", api_key=KEY)
+            post(own, "/cloud/case", mode=mode, allowed="1" if mode == "fast" else "")
+        step = opened(get(own, "/setup", open="model"))
+        picked = re.findall(r"<input type='radio' name='mode' value='(\w+)' checked", step)
+        assert picked == ([mode] if mode else [])
+        here = step.split("<div class='su-local' id='local-model'>", 1)[1].split("</div>", 1)[0]
+        assert "Not checked yet." in here and "Check the model now</button>" in here
+        assert "<strong>Needs</strong> a 9&nbsp;GB model file" in step  # on the card, in view
 
 
 # ---------------------------------------------------------------- audit progress
 
 
-def test_on_a_phone_the_run_table_leads_with_the_finding(app: App):  # noqa: F811
-    from ui.css import setup as setup_css
+def test_on_a_phone_the_audits_list_shows_each_finding_on_a_line_of_its_own(app: App):  # noqa: F811
+    from ui.css import run as run_css
 
     page = get(app, "/run")
-    table = page.split("<table class='runlist'>", 1)[1].split("</table>", 1)[0]
+    table = page.split("<table class='rn-table'>", 1)[1].split("</table>", 1)[0]
     row = re.findall(r"<tr><td>.*?</tr>", table, re.S)[0]
     # the counts say what they count when the header row is hidden
-    assert "<td data-label='Labeled'>" in row and "<td data-label='New model calls'>" in row
-    phone = setup_css.CSS.split("@media (max-width: 600px)", 1)[1]
-    assert "table.runlist thead" in phone and "clip-path: inset(50%)" in phone
-    assert "table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }" in phone
-    desktop = setup_css.CSS.split("@media")[0]
-    # (Set up's own stacked tables name their cells at every width; the run table only here)
-    assert "attr(data-label)" in phone and "table.runlist tbody td[data-label]" not in desktop
-    # a claim not labeled yet has an empty cell: no "Labeled" with nothing after it
-    assert "td[data-label]:not(:empty)::before" in phone
+    assert "<td data-label='Questions asked'>" in row and "<td data-label='New calls'>" in row
+    # the finding is the last of the row's six cells, and that cell takes the whole width
+    assert re.search(r"<td class='k-plain'><span class='verdict (?:(?!<td).)*</tr>$", row)
+    assert len(re.findall(r"<t[dh][ >]", row)) == 6
+    # the list stacks as soon as its six columns no longer fit: half a screen, and a phone
+    narrow = run_css.CSS.split("@media (max-width: 960px)", 1)[1]
+    assert ".rn-table thead" in narrow and "clip-path: inset(50%)" in narrow
+    assert ".rn-table :is(td:nth-child(3), td:nth-child(6)) { grid-column: 2 / -1; }" in narrow
+    desktop = run_css.CSS.split("@media")[0]
+    assert "attr(data-label)" in narrow and "attr(data-label)" not in desktop
+    # a claim still to come has an empty cell: no "Questions asked" with nothing after it
+    assert "td[data-label]:not(:empty)::before" in narrow
+
+
+def _solid(page: str) -> list[tuple[str, str]]:
+    """Every solid button of the page that is a link: where it leads and what it says."""
+    return re.findall(r"<a class='button primary' href='([^']*)'>([^<]*)</a>", page)
 
 
 def test_a_finished_audit_leads_on_to_the_claims(app: App):  # noqa: F811
     page = get(app, "/run")
-    button = "<a class='button primary' href='/claims'>Review the claims</a>"
-    assert button in page
-    assert page.index(button) < page.index("<table class='runlist'>")  # above the long table
+    # the next claim that needs the examiner, and beside it the way to all of them
+    ((href, words),) = _solid(page)
+    assert href.startswith("/claim?id=") and words == "Review D03"
+    every = "<a href='/claims'>See all claims</a>"
+    assert page.index(words) < page.index(every) < page.index("<table class='rn-table'>")
+    # nothing is left to wait for: no bar, no question being asked, no reload
+    assert "rn-strip" not in page.split("</style>")[-1] and "<progress" not in page
+    assert "http-equiv='refresh'" not in page
 
 
 def test_a_start_that_failed_its_model_check_does_not_lead_on_to_the_claims(app: App, monkeypatch):  # noqa: F811
     """An earlier audit finished, a new one did not start: the next step is the model, so the
-    solid Review the claims button is not drawn under "The audit did not start"."""
-    from types import SimpleNamespace
-
-    failed = SimpleNamespace(
-        running=False,
-        state="failed",
-        check=SimpleNamespace(ok=False, lines=[("fail", "The model file is missing.")]),
-    )
-    real = pages.run_page
-    monkeypatch.setattr(pages, "run_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job": failed}))
+    solid button that reviews a claim is not drawn under "The audit did not start"."""
+    failed = jobs.Job("audit", app.case.db, state="failed")
+    failed.check = ModelCheck(ok=False, lines=[("fail", "The model file is missing.")])
+    monkeypatch.setattr(app.jobs, "current", failed)
     page = get(app, "/run")
-    assert "The audit did not start: the model failed its check." in page
-    assert "Review the claims" not in page
+    assert "The audit did not start." in page and "failed its check" in page
+    assert "The model file is missing." in page
+    assert _solid(page) == [("/setup?open=model#model", "Go to step 2, Where the AI runs")]
     # nor under a start that failed for another reason before it wrote a run (missing parts,
     # the model's settings): the run on the page is the earlier audit, the message is new
     failed.check, failed.message = None, "The audit did not start: no API key is set."
     page = get(app, "/run")
-    assert "no API key is set" in page and "Review the claims" not in page
-    failed.state = "done"
-    assert "Review the claims" in get(app, "/run")
+    assert "No API key is set" in page
+    assert _solid(page) == [("/setup?open=model#model", "Go to step 2, Where the AI runs")]
+    assert "The audit before this one" in page  # what is below it belongs to that one
+    monkeypatch.setattr(app.jobs, "current", None)
+    assert [words for _, words in _solid(get(app, "/run"))] == ["Review D03"]
 
 
 # ---------------------------------------------------------------- cases
 
 
 def test_the_cases_page_makes_its_likely_next_click_the_solid_one(app: App, tmp_path):  # noqa: F811
-
     page = pages.Page("t", "Dana Reyes")
-    one = pages.cases_page(page, tmp_path, [("demo", "Demo", "Audited.", "plain")], None)
-    assert one.count("class='primary'") == 1
-    assert "<button type='submit' class='primary'>Open</button>" in one  # the demo's first click
-    assert "<button type='submit'>Make the case</button>" in one
-    none = pages.cases_page(page, tmp_path, [], None)
-    assert "<button type='submit' class='primary'>Make the case</button>" in none
-    two = [("a", "A", "Audited.", "plain"), ("b", "B", "New.", "plain")]
-    assert "class='primary'" not in pages.cases_page(page, tmp_path, two, None)
-    locked = pages.cases_page(page, tmp_path, [("a", "A", "Locked.", "locked")], None)
-    assert "class='primary'" not in locked  # its button unlocks: the passphrase comes first
-    assert "Mabillon cannot recover a lost passphrase" in visible(one)  # the warning stays
-    assert get(app, "/cases").count("class='primary'") == 1
+
+    def solid(*rows: cases_page.Row, **more) -> list[str]:  # noqa: ANN003
+        """The cases whose button is solid. "New case", above them, never is."""
+        head, *drawn = cases_page.cases_page(page, tmp_path, rows, **more).split("<li class='cs-")
+        assert "primary" not in head.split("</style>")[-1]
+        return [re.search(r'class="q">(.*?)<', li)[1] for li in drawn if "primary" in li]  # type: ignore[index]
+
+    one, last = cases_page.Row("a", "A", used=1.0), cases_page.Row("b", "B", used=2.0)
+    locked = cases_page.Row("c", "C", lock="locked", used=3.0)
+    shut = cases_page.Row("d", "D", opens=False, used=4.0)
+    assert solid(one) == ["A"]  # the demo's first click
+    assert solid(one, last) == ["B"]  # the case used last
+    assert solid(one, last, locked) == ["C"]
+    assert solid(one, shut) == ["A"] and solid(shut) == []  # nothing opens it: no button
+    assert solid(one, last, open_now="a") == ["A"]  # the case that is open
+    refused = cases_page.NotOpened("c", "That does not open this case.")
+    assert solid(one, last, locked, open_now="a", not_opened=refused) == ["C"]
+    first = cases_page.new_case_page(page, tmp_path, first=True)
+    assert "<button type='submit' class='primary'><span>Make the case<" in first
+    assert first.split("</style>")[-1].count("primary") == 1
+    assert "Mabillon cannot recover a lost passphrase" in visible(first)  # the warning stays
+    assert get(app, "/cases").split("</style>")[-1].count("primary") == 1
 
 
 # ---------------------------------------------------------------- the rail
 
 
-def test_the_step_still_to_do_is_the_one_open_card(app: App):  # noqa: F811
+def test_the_step_still_to_do_is_the_one_open_card(named: App):
     from ui.css import setup as setup_css
 
-    page = get(app, "/setup")
-    rail = page.split("<ol class='steps'", 1)[1].split("</ol><h2 class='cf-head'>", 1)[0]
-    now = re.findall(
-        r"<li class='step now'><div class='panel'><div class='phead'>.*?<h2 id='(\w+)'>", rail
-    )
-    assert now == ["model"]
-    assert "<span class='chip todo'>Not chosen yet</span>" in step(page, "model")
-    assert "<button type='submit' class='primary'>Save the choice</button>" in step(page, "model")
-    assert page.count("class='primary'") == 1  # the page's one main action
-    # the step that waits, and only it, takes the accent edge; no card on the page has a shadow
+    page = drawn(named, "", having(audited=False))
+    assert "<section class='pg-setup' id='model'>" in page
+    now = re.findall(r"<li aria-current='step'><span class='k-mark now'>(\d)</span>", beside(page))
+    assert now == ["2"]
+    assert opened(page).count("<section class='k-card su-step") == 1
+    assert "Step 2 of 5: choose where the AI runs" in _state(page)
+    assert "<button type='submit' class='primary'>Save and go to step 5</button>" in opened(page)
+    assert _solid_buttons(page) == 1  # the page's one main action
+    assert "shadow" not in setup_css.CSS  # no card on the page has one
+
+
+def _solid_buttons(page: str) -> int:
+    main = page.split("<main", 1)[1]
+    return main.count("class='primary'") + main.count("class='button primary'")
+
+
+def test_the_line_under_the_title_says_what_the_page_waits_for(named: App):
+    def says(step: str = "", change=None) -> str:
+        return _state(drawn(named, step, change))
+
+    # audited, and where a new run's AI would work is not asked for until one is started
+    assert "Step" not in says()
+    assert says("", having(job=at_work("audit"))) == "Step 5 of 5: the audit is running"
     assert (
-        ".step.now .panel { padding: var(--s5); border-color: var(--accent-line); }"
-        in setup_css.CSS
+        says("", having(job=at_work("model_check")))
+        == "Step 2 of 5: checking the model on this computer"
     )
-    assert "shadow" not in setup_css.CSS
-    # no label or progress dashes over the headline: the rail under it shows how far the case is
-    assert "<div class='pg-setup'><header class='hero'><h1>1 step needs you</h1></header>" in page
-    assert "class='eyebrow'" not in page and "class='pips'" not in page
+    assert (
+        says("", chosen(allowed=True, job=at_work("propose")))
+        == "Step 3 of 5: Claude is reading the document"
+    )
+    # never audited: the first step still to do, then the audit
+    assert says("", having(audited=False)) == "Step 2 of 5: choose where the AI runs"
+    assert says("", chosen(audited=False)) == "Step 5 of 5: run the audit"
+    half = {"manifest": {"c1": 1}, "claim_order": ["c1", "c2"], "note": ""}
+    assert says("", chosen(audited=False, attempt=half)) == "Step 5 of 5: go on with the audit"
+    assert says("run", chosen()) == "Step 5 of 5: run the full audit again"
+    assert says("claims") == "Step 3 of 5: all 23 claims are accepted"
+    assert says("owners").startswith("Step 4 of 5: ")
+    # what comes before every step
+    key = having(audited=False, protection="encrypted", recovery_key="AAAA")
+    assert says("", key) == "Before step 2: write down the recovery key"
+    named.expert = None
+    assert says("claims") == "Before anything else: enter your name"
 
 
-def test_the_headline_says_what_the_page_waits_for(app: App, monkeypatch):  # noqa: F811
-    real = pages.setup_page
-
-    def with_(**over: object) -> str:
-        monkeypatch.setattr(pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, **over}))
-        page = get(app, "/setup")
-        monkeypatch.undo()
-        return page.split("<header class='hero'>", 1)[1].split("</header>", 1)[0]
-
-    assert "<h1>1 step needs you</h1>" in with_()
-    assert "<h1>The audit is running</h1>" in with_(job_kind="audit")
-    assert "<h1>Checking the model</h1>" in with_(job_kind="model_check")
-    # never audited: Run waits too
-    assert "<h1>2 steps need you</h1>" in with_(audited=None)
-
-
-def test_a_new_case_starts_with_the_files_and_walks_the_rail(tmp_path, monkeypatch):
-    """A case with nothing in it: Files is the one open card with its upload forms in view;
-    the other steps are quiet rows, each with what it waits for, and Run waits, locked. After
-    the choice of where the AI runs, that step is a done card, still open, and nothing about it
-    is lost."""
+def test_a_new_case_starts_with_the_files_and_walks_the_steps(tmp_path, monkeypatch):
+    """A case with nothing in it: Files is the open step with its upload forms in view; the other
+    steps stand at the side, each with what it is for, and the audit says what it waits for. Once
+    where the AI runs is chosen, that step is done, still open to change, and nothing about it is
+    lost."""
     monkeypatch.delenv(cloud.KEY_ENV, raising=False)
     fresh = App(home=tmp_path / "cases", port=PORT, model_check=None,
                 cloud_config=tmp_path / "cloud.json")  # fmt: skip
     post(fresh, "/expert", name="Dana Reyes")
     post(fresh, "/case/new", name="Fresh case")
     page = get(fresh, "/setup")
-    assert "<h1>Start with the files</h1>" in page
-    assert "<ol class='steps' aria-label='Steps: 0 of 5 done'>" in page
-    assert step_kind(page, "files") == "now"
-    files = in_view(step(page, "files"))
-    assert "Import the government document. Import at least one phone report." in files
-    assert "No files yet." in files
+    assert _state(page) == "Step 1 of 5: add the files"
+    assert "<section class='pg-setup' id='files'>" in page
+    files = in_view(opened(page))
+    assert "Mabillon checks what the document says against the phones' own records." in files
+    assert "It needs both." in files
     # the upload forms are in view, not behind a click
-    assert "<details class='add-files' open>" in step(page, "files")
-    assert step(page, "files").count("action='/case/import'") == 2
-    assert step_kind(page, "claims") == "row todo"
-    assert "Add claims: propose them with the model, or add your own." in in_view(
-        step(page, "claims")
-    )
-    assert step_kind(page, "owners") == "row idle"
-    # the choice never shuts (its two consent boxes stay in view): a quiet open card, no row
-    assert step_kind(page, "model") == "card todo"
-    assert "Not chosen yet" in in_view(step(page, "model"))
-    assert "<div class='consent'>" in step(page, "model")
-    assert "<details class='panel" not in step(page, "model")
-    assert page.count(" class='primary'") == 1  # Save the choice is not the page's main action
-    assert step_kind(page, "run") == "later"
-    run = step(page, "run")
-    assert re.search(
-        r"<button type='submit' class='primary' disabled>.*Start the audit</button>", run
-    )
-    assert "sidecard audit" not in page  # nothing audited: no verdict bar is drawn
-    assert "<dd>None yet</dd>" in page  # no file, so no hash is claimed
+    assert opened(page).split("<details", 1)[0].count("action='/case/import'") == 2
+    assert _solid_buttons(page) == 1
+    sides = {n: " ".join(in_view(_beside(page, n)).split()) for n in OPEN.values() if n != "files"}
+    assert "1 " not in sides["claims"].replace("Claims 1", "")
+    assert sides["model"].endswith("In the cloud, or on this computer")
+    assert sides["claims"].endswith("The AI proposes them, you accept each one")
+    assert sides["run"].endswith("Each claim checked against the phone records")
+    assert "Done" not in " ".join(sides.values())
+    # what the examiner states about AI is on its own step, whole, with nothing ticked
+    model = get(fresh, "/setup", open="model")
+    assert "Step 2 of 5: choose where the AI runs" in _state(model)
+    assert " checked" not in opened(model)
+    run = opened(get(fresh, "/setup", open="run"))
+    assert "The audit can start when these are done." in run and "Start the audit" not in run
+    for address in ("files", "model", "claims"):
+        assert "<li><svg" in run and f"href='/setup?open={address}'" in run, address
+    assert "class='su-tally'" not in page  # nothing audited: no verdict is counted
+    assert "SHA-256" not in in_view(opened(page))  # no file, so no hash is claimed
 
     post(fresh, "/cloud/case", mode="local")
     page = get(fresh, "/setup")
-    assert step_kind(page, "model") == "card done"
-    assert "On this computer." in in_view(step(page, "model"))
-    assert "This case then runs only on this computer. If unsure, tick it." in in_view(
-        step(page, "model")
-    )
-    assert step_kind(page, "files") == "now"
-    # a form inside the done card comes back to it
-    assert 'name="next" value="/setup?open=model#cloud"' in step(page, "model")
+    assert "k-mark done" in _beside(page, "model")
+    assert "On this computer." in in_view(_beside(page, "model"))
+    assert "<section class='pg-setup' id='files'>" in page  # the first step still to do
+    step = opened(get(fresh, "/setup", open="model"))
+    assert "This case then runs only on this computer. If unsure, tick it." in in_view(step)
+    # a form inside the done step comes back to it
+    assert 'name="next" value="/setup?open=model"' in step

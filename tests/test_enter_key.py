@@ -29,8 +29,11 @@ from ui.pages import ENTER_SENDS, NO_ENTER, Page
 UI = Path(__file__).resolve().parents[1] / "ui"
 # The only pages that write a <form> themselves instead of calling Page.form, and how many.
 OWN_FORMS = {
-    "account_page.py": 1,  # sign in or out: one button and no box, so nothing takes an Enter
-    "pages.py": 4,  # Page.form, the file import, and two that only read (search, flags download)
+    "identity_pages.py": 2,  # they only read: a name to look up, an account with a person
+    "pages.py": 2,  # Page.form, and one that only reads (search)
+    "help_pages.py": 1,  # it only reads: the flags download
+    "parts.py": 1,  # it only reads: the box that finds
+    "setup_files.py": 1,  # the file import
 }
 
 
@@ -164,6 +167,6 @@ def test_no_page_writes_its_own_form_unseen():
         if (n := len(re.findall(r"<form method=", p.read_text(encoding="utf-8"))))
     }
     assert found == OWN_FORMS
-    source = (UI / "pages.py").read_text(encoding="utf-8")
+    source = (UI / "setup_files.py").read_text(encoding="utf-8")
     start = source.index("action='/case/import'")
     assert "NO_ENTER" in source[start : start + 120]

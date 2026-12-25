@@ -276,7 +276,10 @@ def test_claims_and_stipulations_from_the_screen(db, conn):
     app = App(db, expert="Test Expert", port=PORT)
     para = conn.execute("SELECT paragraph_id FROM claims WHERE id = 'C01'").fetchone()[0]
     r = post(app, "/claim/add", id="C21", paragraph=para, type="event", text='Sent "ok".')
-    assert r.header("Location") == "/claim?id=C21"
+    # the paragraph stays open for the next claim, with the new one in its list and a way to it
+    assert r.header("Location") == f"/claim/new?paragraph={quote(para, safe='')}"
+    page = get(app, "/claim/new", paragraph=para).text
+    assert "<a href='/claim?id=C21'>C21</a>" in page and "Added C21 from page " in page
     assert "Not audited" in get(app, "/claim", id="C21").text
     post(app, "/claim/edit", claim="C02", status="edited", text="New wording.")
     post(app, "/claim/edit", claim="C03", status="removed")
@@ -290,7 +293,11 @@ def test_claims_and_stipulations_from_the_screen(db, conn):
         conn.execute("SELECT status FROM stipulations WHERE id = ?", (stip,)).fetchone()[0]
         == "rejected"
     )
-    assert "Verdicts are out of date" in get(app, "/").text
+    # the new claim and the reworded one need a full audit, so that is the case page's next step;
+    # it lists the change that waits, and Claims offers the re-run
+    case = get(app, "/").text
+    assert "2 claims have no verdict yet" in case and "Waiting: 1 stipulation change" in case
+    assert "Verdicts are out of date" in get(app, "/claims").text
     dev = conn.execute("SELECT subject_id FROM stipulations WHERE id = ?", (stip,)).fetchone()[0]
     post(app, "/stipulate", device=dev, person="Daniel Petrov")
     assert (
@@ -313,7 +320,7 @@ def test_the_document_names_for_a_phone_from_the_screen(db, conn):
     assert case_changed_after(conn, pipeline.view_run(conn))
     redecide(conn, EXPERT)
     assert case_changed_after(conn, pipeline.view_run(conn))
-    assert "value='TARGET PHONE, Item 1'" in get(app, "/setup").text
+    assert "value='TARGET PHONE, Item 1'" in get(app, "/setup", open="owners").text
     post(app, "/device/names", device="dev:item2", names="target phone")  # names item1 already
     assert "dev:item2" not in logged_names(conn)
     post(app, "/device/names", device="dev:item1", names="")
@@ -382,14 +389,15 @@ def test_requests_from_other_sites_are_refused(db, conn):
 
 
 PAGES = [("/", {}), ("/claims", {}), ("/claim", {"id": "C05"}), ("/claim/new", {}),
-         ("/log", {}), ("/report", {}), ("/selection", {}),
+         ("/log", {}), ("/report", {}), ("/report/read", {}), ("/selection", {}),
          ("/selection/context", {"id": "msg:item1:Chats!948"})]  # fmt: skip
 
 
 def test_pages_load_nothing_from_outside_and_run_no_script(db, conn):
     app = App(db, expert="Test Expert", port=PORT)
     eid = key_items(conn, "C05")[0]
-    for path, query in [*PAGES, ("/evidence", {"id": eid})]:
+    para = conn.execute("SELECT paragraph_id FROM claims WHERE id = 'C05'").fetchone()[0]
+    for path, query in [*PAGES, ("/claim/new", {"paragraph": para}), ("/evidence", {"id": eid})]:
         r = get(app, path, **query)
         assert r.status == 200, path
         csp = r.header("Content-Security-Policy")
@@ -510,7 +518,7 @@ def test_report_has_awaiting_versions_coverage_log_and_print_layout(conn, tmp_pa
 def test_report_on_screen_has_a_way_back_and_the_saved_copy_does_not(db):
     # Mabillon's own window has no Back button: the report on screen links back to the case.
     app = App(db, expert="Test Expert", port=PORT)
-    on_screen = get(app, "/report").body.decode()
+    on_screen = get(app, "/report/read").body.decode()
     assert on_screen.count("Back to the case</a>") == 2  # at the top and again at the end
     assert "@media print{.screen-said{display:none}}" in on_screen
     saved = get(app, "/report", download="1").body.decode()
@@ -518,7 +526,7 @@ def test_report_on_screen_has_a_way_back_and_the_saved_copy_does_not(db):
     # in the window, saving comes back here: the report says where it went, or why it did not
     for flash in (("Saved r.html in /x <D>.", False), ("Not saved in /x: disk full", True)):
         app.flash = flash
-        body = get(app, "/report").body.decode()
+        body = get(app, "/report/read").body.decode()
         assert html.escape(flash[0]) in body and "<D>" not in body
         assert ("role='alert'" in body) is flash[1]
         assert app.flash is None

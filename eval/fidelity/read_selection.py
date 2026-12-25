@@ -1,4 +1,4 @@
-"""The Selection audit, on its page and in the report, read whole: every quote of the document,
+"""The report's Selection audit, read whole: every quote of the document,
 every exchange it stands in, each message drawn there with its marks, and the lines about it.
 
 Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose.
@@ -15,16 +15,11 @@ from eval.fidelity.check_counts import words
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, rule
 
-BOTH = "selection report"
 COVERAGE = {
     "full_extraction": "full extraction",
     "curated_report": "examiner-curated report",
     "unknown": "coverage unknown",
 }
-
-
-def screen(r: PageReader) -> bool:
-    return r.kind != "report"
 
 
 def _unit(r: PageReader, n: Node) -> Paragraph | None:
@@ -45,7 +40,7 @@ def claims_of(r: PageReader, p: Paragraph) -> list[str]:
 # ---------------------------------------------------------------- the page's opening
 
 
-@rule(BOTH, "nav.sel-jump")
+@rule("report", "nav.sel-jump")
 def _jump(r: PageReader, n: Node) -> object:
     """The list of what follows: each paragraph, its placed quotes and its claims."""
     q = r.quotes
@@ -79,7 +74,7 @@ def _jump(r: PageReader, n: Node) -> object:
     return r.hold(n, [("h3", "On this page")])
 
 
-@rule(BOTH, "section.sel-unit")
+@rule("report", "section.sel-unit")
 def _section(r: PageReader, n: Node) -> object:
     p = _unit(r, n)
     if p is None or not r.quotes.exchanges.get(p.id):
@@ -146,7 +141,6 @@ def _notes(r: PageReader, box: Node, found: list[Node], want: list[tuple[Quote, 
         r.fault("missing text", box, "", f"the quote {q.words}")
 
 
-@rule("selection", "table")
 def unplaced(r: PageReader, n: Node) -> object:
     """The paragraphs with no quote placed: every quote of each."""
     r.each(n, n.find("th"), ["Paragraph", "Quoted words", "Why"])
@@ -168,26 +162,20 @@ def _passage(r: PageReader, n: Node, x: Exchange) -> None:
 
     phone = r.facts.phones.get(f.phone or "")
     source = r.facts.sources[f.source]
-    tier = "Tier: derived; each message observed" if screen(r) else "tier derived"
     r.each(
         n,
         mine("div", "where"),
         [
             f"{f.app} conversation {f.title} · {phone.label if phone else '?'} · {source.file}"
-            f" ({COVERAGE.get(source.fidelity, source.fidelity)}) · {tier}"
+            f" ({COVERAGE.get(source.fidelity, source.fidelity)}) · tier derived"
         ],
     )
-    lines = q.sentences(x)
-    if screen(r) and (k := q.quiet(x)):
-        lines.append(f"See {'it' if k == 1 else 'them'} on the Gaps tab")
-    r.each(n, [li for u in mine("ul", "sum") for li in u.find("li")], lines)
+    r.each(n, [li for u in mine("ul", "sum") for li in u.find("li")], q.sentences(x))
     convos = mine("div", "sel-convo")
     for box in convos:
         _conversation(r, box, x)
     if len(convos) != 1:
         r.fault("missing text", n, f"{len(convos)} conversations", "the one of this exchange")
-    if screen(r) and not mine("p", "sel-go"):
-        r.fault("missing text", n, "", "the link to the exchange in its conversation")
     near, total = q.nearby(x)
     folds = mine("details")
     if total:
@@ -314,25 +302,18 @@ def _conversation(r: PageReader, box: Node, x: Exchange) -> None:
         else:
             want.append(("bub", step))
     kids = [k for k in box.kids if isinstance(k, Node)]
-    last: dict[bool, tuple[object, ...]] = {}
     for n, (kind, what) in zip(kids, want, strict=False):
         if kind not in n.classes:
             r.fault("wrong text", n, r.said(n), "a message" if kind == "bub" else str(what))
             r.whole(n)
         elif isinstance(what, str):
             r.same(n, what)
-            if "not shown" in what:
-                last.clear()
         else:
             f = x.row[what]
-            out = f.direction == "outgoing"
-            who = (f.sender, f.direction)
-            told = screen(r) and f.direction in ("incoming", "outgoing") and last.get(out) == who
-            last[out] = who
-            r.same(n, _bubble(r, x, what, told))
+            r.same(n, _bubble(r, x, what))
             state = q.status(x, what)
             marks = {
-                "out": out,
+                "out": f.direction == "outgoing",
                 "pick": state == "picked",
                 "left": state == "left" and x.a <= what <= x.b,
                 "dim": not x.a <= what <= x.b,
@@ -346,22 +327,15 @@ def _conversation(r: PageReader, box: Node, x: Exchange) -> None:
         r.fault("missing text", box, "", what if isinstance(what, str) else x.row[what].words)
 
 
-def _bubble(r: PageReader, x: Exchange, i: int, told: bool) -> str:
+def _bubble(r: PageReader, x: Exchange, i: int) -> str:
     f = x.row[i]
     files = "".join(f"Attachment: {a}" for a in r.facts.files_on(f))
-    at = f"{f.source} {f.locator}"
-    if screen(r):
-        who, own = r.facts.sender_words(f, f.app)
-        way = "" if f.direction in ("incoming", "outgoing") else f" · direction {f.direction}"
-        head = f"⟦{f.direction} · observed⟧{who}{' (this phone)' if own else ''}{way}"
-        sheet = re.fullmatch(r"([^!]+)!(\d+)", f.locator)
-        said = f"{sheet[1]}, row {sheet[2]}" if sheet else f.locator
-        at = f"⟦{at}⟧{f.source} · {said}"
-    else:
-        head = f"{sender(f)} · {f.direction} · observed"
     marks = "".join(r.quotes.tags(x, i))
     text = f.words if f.words.strip() else "(no text)"
-    return f"{'' if told else head} {text} {files} {marks} {r.facts.local(f)} {at}"
+    return (
+        f"{sender(f)} · {f.direction} · observed {text} {files} {marks} {r.facts.local(f)}"
+        f" {f.source} {f.locator}"
+    )
 
 
 def _marked(r: PageReader, n: Node, x: Exchange, f: Fact) -> None:

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from core.audit.assumption_filler import (
+    _LENGTH_LEADS,
     ANSWERED_S,
     CallForm,
     LocalAssumptionFiller,
@@ -302,6 +303,7 @@ def test_an_ordinal_on_the_call_s_app_keeps_the_event(conn):
     ],
 )
 @pytest.mark.parametrize("length", [True, False])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_an_ordinal_beside_a_tested_length_keeps_the_event(conn, noun, length):
     # "a second" before a call is an ordinal, not a length the row tests, however many of the
     # call's words stand between (CodeRabbit on #279)
@@ -352,6 +354,7 @@ def test_a_caller_read_through_an_ordinal_always_keeps_its_event(conn, monkeypat
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_second_is_a_length_only_where_a_length_leads_into_it(conn, noun, kind):
     # "a second" is cut as a tested length only after "lasted", "for" and the like; anywhere
     # else it is an ordinal and keeps the event, whatever stands between it and "call" (Claude
@@ -383,6 +386,7 @@ def test_a_missed_call_with_an_ordinal_tells_the_expert_of_the_unread_part(conn)
 
 
 @pytest.mark.parametrize("length", ["90 second", "ninety second"])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_second_after_digits_is_a_length(conn, length):
     # "a 90 second WhatsApp call": a length the row tests, never an ordinal, as "a ninety
     # second WhatsApp call" reads (Claude review on #279)
@@ -413,6 +417,7 @@ def test_a_second_after_digits_is_a_length(conn, length):
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_second_followed_by_more_words_stays_an_ordinal(conn, text, kind):
     # a length lead before "a second" is not enough: its clause must end there, so "for a
     # second time" and "minutes, and a second call" state an earlier or another call no check
@@ -436,6 +441,7 @@ def test_a_second_followed_by_more_words_stays_an_ordinal(conn, text, kind):
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_and_a_second_before_more_words_is_no_part_of_the_length(conn, after, kind):
     # ", and a second on Item 1" may be a second call by ellipsis, even where the model reads
     # "one minute, and a second" as the length (Claude review on #279)
@@ -454,6 +460,7 @@ def test_and_a_second_before_more_words_is_no_part_of_the_length(conn, after, ki
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_length_no_row_tests_keeps_the_event(conn, text, kind):
     # the row tests "about two minutes"; "30 second" is a length no check reads, so the claim
     # never rests on the time row alone (Claude review on #279)
@@ -497,7 +504,7 @@ def test_a_length_no_row_tests_keeps_the_event(conn, text, kind):
             ["a thirty second"],
         ),  # fmt: skip
         # a comma after a unit never leads into a bare "a second" (CodeRabbit on #279)
-        ("after one minute, a second call", (60, 119), ["one minute"], []),
+        ("ended after one minute, a second call", (60, 119), ["one minute"], []),
         ("placed a second, telephone call", (1, 1), [], []),
         ("for a second time", (1, 1), [], []),
         ("over a second line", (1, 1), [], []),
@@ -505,6 +512,7 @@ def test_a_length_no_row_tests_keeps_the_event(conn, text, kind):
         ("the thirty-second call", (32, 32), [], []),
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_stated_length_is_read_only_where_a_row_tests_it(text, tested, read, unread):
     from core.audit.assumption_filler import _tested_lengths_in
 
@@ -545,6 +553,65 @@ def test_a_length_written_a_second_is_still_read_as_one(conn, length):
     assert "caller" in made and "event" not in made, [d.reason for d in f.drops]
 
 
+def one_length(conn, text: str, seconds: int, words: str):
+    """The verdict when every call the check could take for the claim's lasted `seconds` (a
+    fitting call on another day would keep a failed length open)."""
+    before = conn.execute("SELECT duration_s, id FROM calls WHERE id LIKE 'c:%'").fetchall()
+    conn.execute("UPDATE calls SET duration_s = ? WHERE id LIKE 'c:%'", (seconds,))
+    try:
+        return verdict(conn, text, 1, duration={"as_written": words})
+    finally:
+        conn.executemany("UPDATE calls SET duration_s = ? WHERE id = ?", before)
+
+
+SPOKE = ("placed a call to (212) 555-0199 that lasted {}", "called (212) 555-0199 for {}")
+# Every word near a length, and the seconds a call of "two minutes" may last beside it.
+NEAR_LEADS = {
+    **{lead: (90, 126) for lead in ("nearly", "almost", "not quite", "shy of", "short of",
+                                  "just shy of",
+                                  "just short of", "a little shy of", "a little short of")},
+    **{f"{w} {b}": span
+       for w in ("just", "only just", "a little", "little", "a bit", "slightly", "barely",
+                 "marginally", "a touch", "a hair")
+       for bs, span in ((("over", "more than", "longer than", "above", "upwards of", "upward of",
+                         "in excess of", "exceeding"), (114, 179)),
+                        (("under", "less than", "shorter than", "below"), (90, 126)))
+       for b in bs},
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("lead", NEAR_LEADS)
+def test_a_length_near_a_number_is_contradicted_only_past_its_ends(conn, lead):
+    # One second inside each end the claim waits for the examiner, since code cannot judge
+    # "just" or "nearly": never Supported, and never on the checks alone. One second outside
+    # each end it is contradicted ("just over" passed a call of 30 minutes before).
+    assert set(NEAR_LEADS) == {k for k, v in _LENGTH_LEADS.items() if v.startswith("just")}
+    lo, hi = NEAR_LEADS[lead]
+    for form, words in zip(SPOKE, (f"{lead} two minutes", "two minutes"), strict=True):
+        text = f"{AT} Item 1 {form.format(f'{lead} two minutes')}."
+        for seconds in (lo, lo + 1, 120, hi - 1, hi):
+            v = one_length(conn, text, seconds, words)
+            assert v.verdict is Verdict.UNPROVEN and not checks_carry(v), (seconds, v.reasons)
+            assert any("The event the claim states" in r for r in v.reasons), v.reasons
+        for seconds in (1, lo - 1, hi + 1, 1800):
+            v = one_length(conn, text, seconds, words)
+            assert v.verdict is Verdict.CONTRADICTED, (seconds, v.reasons)
+
+
+@pytest.mark.parametrize(
+    ("lead", "past", "other_side"),
+    [("well over", 125, 60), ("far more than", 125, 60), ("well under", 115, 300),
+     ("much less than", 115, 300)],
+)  # fmt: skip
+def test_a_length_far_from_a_number_waits_past_the_bound(conn, lead, past, other_side):
+    # a call just past the bound is not plainly "well over": the examiner judges it
+    text = f"{AT} Item 1 {SPOKE[0].format(f'{lead} two minutes')}."
+    for words in (f"{lead} two minutes", "two minutes"):
+        v = one_length(conn, text, past, words)
+        assert v.verdict is Verdict.UNPROVEN and not checks_carry(v), v.reasons
+        assert one_length(conn, text, other_side, words).verdict is Verdict.CONTRADICTED
+
+
 def test_missed_adds_an_event_only_an_expert_carries(conn):
     made, _ = fill(conn, f"{AT} Item 1 missed an incoming call from (212) 555-0199.")
     assert list(made["caller"].params.sent_by) == sorted(NUM)
@@ -562,6 +629,7 @@ def test_a_stated_length_must_be_the_time_range_s(conn):
     assert "caller" not in made
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -597,6 +665,7 @@ def test_wording_that_is_not_a_plain_form_names_no_caller(conn, words):
     assert "caller" not in made, made["caller"].text
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_lead_that_limits_the_call_names_no_caller(conn):
     made, _ = fill(conn, f"{AT} in Spanish, Item 1 called (212) 555-0199.")
     assert "caller" not in made
@@ -822,6 +891,7 @@ def test_a_side_named_by_what_the_log_shows_gets_a_caller(conn, words):
         assert "caller" not in {p.template_id for p in out}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -909,6 +979,7 @@ def test_a_contact_or_number_by_what_the_log_shows_keeps_the_event_on_every_path
     ],
 )
 @pytest.mark.parametrize("kind", [ClaimType.COMMUNICATION, ClaimType.TIMING])
+@pytest.mark.usefixtures("any_date_or_length")
 def test_more_ways_to_name_a_contact_or_number_keep_the_event(conn, words, kind):
     # each names the other side as a saved contact or a phone number, which no check reads,
     # so a timing claim can never rest on its time row alone (filler 15)
@@ -974,6 +1045,7 @@ def test_a_phone_number_or_a_contact_as_a_communication_stays_plain(conn, text):
     assert not any("contact" in w or "number" in w for w in out), (text, out)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1053,6 +1125,7 @@ def test_another_call_keeps_its_event_without_the_guard(conn, monkeypatch):
     assert made["caller"] and is_unread_event("event", made["event"].text)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1104,6 +1177,7 @@ def test_unread_words_are_whole_words(conn):
     )
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_one_length_stated_for_two_calls_keeps_the_event(conn):
     # a tested length covers one stated length only (Claude review on #279)
     text = (
@@ -1485,6 +1559,7 @@ def test_a_side_described_or_given_an_id_before_the_verb_names_no_caller(
 NAMED = [{"as_written": "Marc Garage", "app": "Instagram"}]
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     ("words", "people", "accounts", "form"),
     [
@@ -1527,6 +1602,7 @@ def test_a_description_or_id_that_is_not_the_one_account_names_no_caller(
     assert "caller" not in made
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1563,6 +1639,7 @@ def short_fill(conn: sqlite3.Connection, words: str) -> tuple[dict, LocalAssumpt
                 channels=["call", "Instagram"], window=IG_W)  # fmt: skip
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1580,6 +1657,7 @@ def test_a_short_username_is_read_after_its_label(conn: sqlite3.Connection, word
     assert r.outcome is CheckOutcome.PASS
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1657,11 +1735,13 @@ def test_the_app_tail_takes_the_app_s_alias(conn: sqlite3.Connection) -> None:
     assert read is not None and read.caller == "a", read
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_an_id_touching_its_label_s_colon_gets_a_caller(conn: sqlite3.Connection) -> None:
     made, f = ig_fill(conn, 'PETROV called the Instagram user "Marc Garage," user ID:49800011122.')
     assert list(made["caller"].params.account_ids) == [GARAGE_IG], [d.reason for d in f.drops]
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_written_id_keeps_no_label_the_id_tail_reads(conn: sqlite3.Connection) -> None:
     short_fill(conn, 'PETROV called the Instagram user "Lena Okafor" username lena.')
     _add_instagram(conn)  # before the filler reads its accounts
@@ -1676,6 +1756,7 @@ def test_a_written_id_keeps_no_label_the_id_tail_reads(conn: sqlite3.Connection)
         assert f._accounts(acc, ["dev:item1"]) == {GARAGE_IG}, written
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "ident",
     [
@@ -1780,6 +1861,7 @@ def test_the_length_forms_follow_the_call_s_app(conn: sqlite3.Connection, joined
         ("that was connected by PETROV for", False),
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_only_the_call_s_own_connected_needs_no_event_on_a_fill(
     conn: sqlite3.Connection, joined: str, read: bool
 ) -> None:

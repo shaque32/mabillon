@@ -281,8 +281,6 @@ p.warn:not(.format-notice), .caution, .flash { max-width: var(--measure); margin
 @keyframes toast-out { to { opacity: 0; visibility: hidden; } }
 p.format-notice { margin: var(--s1) 0; font-size: var(--t1); line-height: var(--l1); }
 p.format-notice strong { font-weight: 600; }
-.flash.recovery h2 { margin: 0 0 var(--s2); }
-.recovery-key { font-size: var(--t3); line-height: var(--l3); color: var(--ink); }
 
 /* coming back to the item a form acted on: mark it. The bar stays over the page, so an
    anchor stops a step below it. */
@@ -363,8 +361,7 @@ details.exported > summary { color: var(--muted); font-size: var(--t1); line-hei
 details.exported > summary:hover { color: var(--ink); }
 details.exported ol, details.exported > p { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
-p.conv-head { margin: 0 0 var(--s1); }
-p.conv-note, p.cited-note { margin: 0 0 var(--s1); max-width: none; font-size: var(--t1);
+p.cited-note { margin: 0 0 var(--s1); max-width: none; font-size: var(--t1);
   line-height: var(--l1); }
 p.cited-more { margin: 0 0 var(--s2); font-size: var(--t1); line-height: var(--l1); }
 
@@ -586,21 +583,15 @@ details.readmore > :last-child { margin-bottom: 0; }
   border: 0; }
 /* every other tag is plain words: no box, no fill. Against the claim takes the signal color;
    what an expert confirmed is ink and bold; a count of none recedes. */
-.badge, .stpill, .chip, .tag, .sel-n { display: inline-flex; align-items: center;
+.badge, .chip, .tag { display: inline-flex; align-items: center;
   gap: var(--s1); font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
   white-space: nowrap; }
-.badge + .badge, .stpill + .stpill, .badge + .stpill { margin-left: var(--s3); }
-.b-against, .st-rejected.stpill, .chip.flag, .tag.left, .sel-n { color: var(--signal);
-  font-weight: 600; }
-.sel-n.none { color: var(--muted); font-weight: 500; }
-.b-conf, .st-confirmed.stpill, .chip.ok, .tag.pick { color: var(--ink); font-weight: 600; }
-/* the Timeline's "Matches": the records agree with the time the document states, by code */
+.badge + .badge { margin-left: var(--s3); }
+.b-against, .chip.flag, .tag.left { color: var(--signal); font-weight: 600; }
+.b-conf, .chip.ok, .tag.pick { color: var(--ink); font-weight: 600; }
+/* the Timeline's "At the stated time": code found the record at that time */
 .tl .chip.ok { color: var(--support); font-weight: 600; }
-.stpill b { color: var(--ink); margin-left: var(--s1); }
-/* a count of none is not a status: no weight and no signal */
-.stpill.zero, .stpill.zero b { color: var(--muted); font-weight: 400; }
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); }
-.counts .stpill + .stpill { margin-left: 0; }
 /* a tag's icon; a tag that waits on you (ink, behind the accent ring) */
 .chip svg.i { width: 14px; height: 14px; }
 .chip.todo { color: var(--ink); }
@@ -675,28 +666,18 @@ dl.record { display: grid; grid-template-columns: max-content minmax(0, 1fr);
 dl.record dt { color: var(--muted); }
 dl.record dd { margin: 0; }
 details.case-settings { margin: var(--s3) 0 var(--s5); }
-.inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3);
-  margin: 0 0 var(--s2); }
-.inline-actions .muted { flex: 1 1 260px; font-size: var(--t1); line-height: var(--l1); }
-.inline-actions button + button, .inline-actions button + a.button { margin-left: 0; }
 
 /* ---- a page's head and its blocks. Under the page-top notices the serif title starts a step
    lower, so the notices stand clear of the page. A sheet is the white card for a block
    that is one unit and is not a list or a table: a form, a status, a set of facts. A count
    beside a section's heading is a small quiet pill. */
-:where(main:has(> .banner, > .ov-notices)) h1 { margin-top: var(--s6); }
+:where(main:has(> .banner)) h1 { margin-top: var(--s6); }
 .sheet, form.box.sheet { margin: 0 0 var(--s5); padding: var(--s5); background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius); }
 .sheet > :first-child { margin-top: 0; }
 .sheet > :last-child { margin-bottom: 0; }
 h2 .count { margin-left: var(--s1); font: 500 var(--t2)/var(--l2) var(--sans);
   color: var(--muted); font-variant-numeric: tabular-nums; }
-/* the link up to the page above this one: quiet, behind an arrow, over the title */
-p.back { margin: 0 0 var(--s3); font: 500 var(--t1)/var(--l1) var(--sans); }
-p.back a { display: inline-flex; align-items: center; gap: var(--s1); color: var(--muted);
-  text-decoration: none; }
-p.back a:hover { color: var(--ink); }
-p.back + h1 { margin-top: 0; }
 
 /* ---- narrower windows. Under 1100px the bar keeps only More, which then holds every page
    and names the open one. Under 820px the bar is two rows: the wordmark, the case and More,

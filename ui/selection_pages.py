@@ -1,305 +1,374 @@
-"""Selection audit pages of the review screen: every message the government's document quotes,
-an exhibit quotes or the examiner tagged, in its own exchange with the messages around it that
-were not picked; and one message opened in its conversation.
+"""Quoted messages (/selection): what the government's document quotes from the phones, and what
+was sent around it and is not quoted.
 
-Pure functions of the case database, like ui/pages.py, and rendered with the same HTML fragments
-as the report (core/report/selection.py), so the screen and the report never disagree. Nothing
-here writes to the case: the selection audit is derived each time it is shown.
+A plain page: one sentence with the finding, a row for each paragraph that quotes a message, the
+quotes that need a look, and at the end what is kept for the record. A quote leads to the page of
+its paragraph (ui/context_pages.py). ui/quotes.py words what was found; the counts are those of
+core/selection/audit.py, which the report's Selection section prints too.
 
-On the screen the long opening explanations, and the paired check's, fold under a disclosure
-(every word stays on the page), and each page's body sits in its own wrapper (pg-selection,
-pg-context) so its look lives in ui/css/selection.py.
+Pure functions of the case database, like ui/pages.py. Nothing here writes to the case, no model
+is involved, and nothing changes a verdict.
 """
 
 from __future__ import annotations
 
-import html as html_mod
-import re
 import sqlite3
-from urllib.parse import quote as urlquote
+from collections.abc import Iterable
 
-from core.report.paired import paired_html
-from core.report.selection import (
-    INTRO,
-    Links,
-    anchor,
-    exhibit_name,
-    mark_html,
-    paragraph_name,
-    selection_html,
-    totals,
-)
-from core.restore.view import context_view
-from core.review.status import ClaimState, claim_states
-from core.selection.audit import Mark, SelectionAudit, Unit, selection_audit
-from core.selection.paired import paired_check
-from core.timeline.settings import Settings
-from ui.icons import icon
-from ui.pages import Page, _folded, e, link, q, read_more
-from ui.restore_pages import conversation
+from core.report.fmt import e, q, value
+from core.report.letter import needs_request
+from core.report.selection import anchor, totals
+from core.restore.store import load_excerpts, load_exhibits, searched_sources
+from core.review.status import claim_states
+from core.selection.audit import SelectionAudit, Unit, selection_audit
+from core.selection.paired import PairedCheck, paired_check
+from ui import larger, quotes
+from ui import parts as k
+from ui.around import numbered, para, paragraph, paragraph_link
+from ui.pages import Page, link
+from ui.talk import Files, number, short, upper
 
-COVERAGE_HEAD = "<div class='banner'><strong>What this can show.</strong>"
-# The coverage notice's fold title also carries its limit, a clause of the notice word for word
-# (a test holds it to the notice), so the folded notice still says the counts cover only what
-# was supplied.
-COVERAGE_TITLE = "<strong>What this can show: the counts cover what was supplied.</strong>"
-
-# What shows of the opening paragraph before "Read more": two of its own sentences, word for
-# word (a test holds them to core.report.selection.INTRO), so the line says no more and no less
-# than the paragraph about models and verdicts.
-INTRO_SHORT = (
-    "Code places every quote and counts every message; no model is involved.",
-    "Nothing here changes a claim's verdict.",
-)
-
-# The paired check's opening paragraph as core/report/paired.py prints it, and the sentence of
-# it that shows before "Read more": its limit, that real exports are untested. If the report's
-# paragraph ever changes, it is shown as it is (a test holds the two to the report).
-PAIRED_INTRO = (
-    "<p>Each record of an examiner-curated report is looked for in a larger source of the "
-    "same phone: found once, found more than once, or not found. Records found more than "
-    "once, and records near a report record not found, may be in the report and are never "
-    "counted as left out. Code does all of it; no model ranks anything. It never changes a "
-    "verdict. Not yet checked on real Cellebrite or AXIOM exports: synthetic data only.</p>"
-)
-PAIRED_SHORT = "Not yet checked on real Cellebrite or AXIOM exports: synthetic data only."
+TABS = (("/selection", "Quoted messages"), ("/exhibits", "Exhibits"))
+EXHIBITS = 3  # exhibits with a row of their own at the end of Quoted messages; more fold
+CURATED = "whoever made {it} chose which records went in"
+UNTESTED = "export format is untested: check results against the source tool"
 
 
-def _links() -> Links:
-    return Links(
-        context=lambda rid: link("/selection/context", id=rid),
-        claim=lambda cid: link("/claim", id=cid),
-        gaps="/gaps",
-        plain=True,
-    )
-
-
-def _calmer(html: str) -> str:
-    """The selection audit's opening as the screen shows it: two sentences of the first
-    paragraph show, and one "Read more" holds that paragraph whole and the paragraph that
-    defines exchanges and counts; the coverage notice folds to its bold first sentence and its
-    limit. Every word stays on the page. If the report's opening ever changes shape, the text
-    is shown as it is."""
-    if not html.startswith(INTRO):
-        return html
-    lead, sep, terms = INTRO.partition("</p>")
-    rest = html[len(INTRO) :]
-    if all(s in lead for s in INTRO_SHORT):
-        # one fold, not two in a row: the opening paragraph, then how exchanges and counts are
-        # defined
-        out = read_more(e(" ".join(INTRO_SHORT)), lead + sep + terms, "about the selection audit")
-    else:
-        out = (
-            lead
-            + sep
-            + "<details class='terms'><summary>How exchanges and counts are defined</summary>"
-            + terms
-            + "</details>"
+def selection_page(conn: sqlite3.Connection, page: Page) -> str:
+    audit, files = selection_audit(conn), Files(conn)
+    states = claim_states(conn)
+    paired = paired_check(conn, states, audit)
+    several = len(audit.docs) > 1
+    if several and audit.sources:
+        say = (
+            f"The case holds {number(len(audit.docs))} government documents. Each is counted on "
+            "its own."
         )
-    if rest.startswith(COVERAGE_HEAD):
-        end = rest.index("</div>") + len("</div>")
-        banner = rest[:end]
-        if "the counts cover what was supplied" in banner:
-            banner = banner.replace("<strong>What this can show.</strong>", COVERAGE_TITLE, 1)
-        out += _folded(banner)
-        rest = rest[end:]
-    return out + rest
-
-
-def _paired_calmer(html: str) -> str:
-    """The paired check as the screen shows it: its opening paragraph folds whole under "Read
-    more", under its untested-on-real-exports sentence, which stays in view."""
-    if PAIRED_INTRO not in html:
-        return html
-    return html.replace(
-        PAIRED_INTRO, read_more(e(PAIRED_SHORT), PAIRED_INTRO, "about the paired check"), 1
-    )
-
-
-# The table of paragraphs with no quote placed: the report prints it without an anchor, so the
-# screen gives it one for the list at the top to jump to.
-UNPLACED_HEAD = "<h4>Paragraphs with no quote placed on a message</h4>"
-JUMP_ID = "sel-jump"
-
-_LEFT_WORD = {"document": "not quoted", "exhibit": "not in the exhibit", "tags": "not tagged"}
-
-
-def _jump_row(unit: Unit, audit: SelectionAudit, claims: list[str]) -> str:
-    """One line of the list at the top: the paragraph or exhibit, the words it quotes (cited),
-    its claims, and how many messages of its exchanges it left out (not said for an exhibit
-    whose quotes were only looked up: nothing was compared), linking to its card."""
-    if unit.kind == "document":
-        # with its document's title when the case has more than one, as the cards say it
-        name = f"<strong>{paragraph_name(unit)}</strong>"
-        words = ", ".join(f'"{q(lk.text)}"' for lk in unit.lookups if lk.places)
-        if words:
-            name += f" <span class='w'>{words}</span>"
-    elif unit.kind == "exhibit":
-        name = f"<strong>{q(unit.label)}</strong>"
     else:
-        name = "<strong>Examiner tags</strong>"
-    t = totals([unit], audit.same)
-    meta = [", ".join(e(c) for c in claims)] if claims else []
-    if t.exchanges:  # as the card's own count: none where no exchange was compared
-        meta.append(f"{t.left_out:,} {_LEFT_WORD[unit.kind]}")
-    tail = f"<span class='muted'>{' · '.join(meta)}</span>" if meta else ""
-    return f"<li><a href='#{e(anchor(unit.id))}'>{name}</a>{tail}</li>"
+        say = _found(audit, audit.of("document"), not several)
+    units = quotes.quoting(audit)
+    body = (
+        "<div class='pl pg-selection'><h1>Quoted messages</h1>"
+        + k.tabs("Related pages", TABS, "/selection")
+        + k.plain(say)
+        + "".join(_document(files, audit, d, title, several) for d, title in audit.docs)
+        + (_around_means(audit) if units else "")
+        + larger.section(files, paired)
+        + k.closing(
+            _exhibits(conn, audit),
+            _skipped(audit),
+            _tagged(files, audit),
+            k.ending("For the record", _record(conn, files, audit, paired))
+            if audit.docs or audit.sources
+            else "",
+        )
+        + "</div>"
+    )
+    return page.wrap("Quoted messages", body)
 
 
-def has_card(u: Unit) -> bool:
-    """Whether the Selection page draws a card for this unit, by the report's own rule
-    (core/report/selection.py selection_html): one with a placed passage, and an exhibit also
-    when its quotes were only looked up."""
-    return bool(u.passages) or (u.kind == "exhibit" and bool(u.lookups))
+# ---------------------------------------------------------------- the quotes of a document
 
 
-def _jump(audit: SelectionAudit, states: list[ClaimState], unplaced: bool, paired: bool) -> str:
-    """The list at the top of a long page: every paragraph, exhibit and tag set shown below,
-    each one click away. Only links: the cards themselves say everything."""
-    by_para: dict[str, list[str]] = {}
-    for st in states:  # the claim's name as the cards say it ("¶6.2"), never its raw id
-        by_para.setdefault(st.claim.paragraph_id, []).append(st.name)
+def _found(audit: SelectionAudit, units: list[Unit], alone: bool = True) -> str:
+    """What the quotes of a document come to, for none, one and many. alone: the case holds no
+    other document; else the sentence stands under this one's title."""
+    setup = "<a href='/setup'>Set up and run</a>"
+    if not audit.docs:
+        return f"The case holds no government document yet. Import it in {setup}."
+    if not audit.sources:
+        whose = "the document's" if alone else "the documents'"
+        return (
+            f"The case holds no phone report yet, so {whose} quotes are not looked for. Import one "
+            f"in {setup}."
+        )
+    the, its, inside = (
+        ("The document", "the government's quotes", "in its document")
+        if alone
+        else ("It", "its quotes", "in it")
+    )
+    looked = [lk for u in units for lk in u.lookups if not lk.skipped]
+    if not looked:
+        some = any(u.lookups for u in units)
+        only = "only names, single words and blacked-out text" if some else "no words"
+        return f"{the} puts {only} in quotation marks, so there is no message to find."
+    if not any(lk.places for lk in looked):
+        n, whose = len(looked), "The document's" if alone else "Its"
+        missing = all(quotes.state(lk) == "missing" for lk in looked)
+        if n == 1:
+            what = "was not found in the phone records" if missing else "is not tied to one message"
+            return f"{whose} one quote {what}."
+        what = "was found in the phone records" if missing else "is tied to one message"
+        return f"None of {whose[:1].lower()}{whose[1:]} {n} quotes {what}."
+    left = quotes.count_left(audit, units)
+    if left:
+        return (
+            f"{k.count(left, 'message')} sent around {its} {'is' if left == 1 else 'are'} not "
+            f"quoted {inside}."
+        )
+    passages = [p for u in units for p in u.passages]
+    if all(p.exchange == len(p.picked_ids) for p in passages):
+        return f"No other message was sent within an hour of {its}."
+    also = " or may be" if any(p.maybe for p in passages) else ""
+    return f"Every message sent around {its} is{also} quoted {inside}."
 
-    def rows_of(kind: str) -> list[str]:
-        return [
-            _jump_row(u, audit, [c for pid in (u.ids or (u.id,)) for c in by_para.get(pid, [])])
-            for u in audit.of(kind)
-            if has_card(u)
-        ]
 
-    # in the page's own order: paragraphs, the table of paragraphs with no quote placed,
-    # exhibits, examiner tags (core/report/selection.py selection_html)
-    rows = rows_of("document")
-    if unplaced:
-        rows.append("<li><a href='#sel-unplaced'>Paragraphs with no quote placed</a></li>")
-    rows += rows_of("exhibit") + rows_of("tags")
+def _document(files: Files, audit: SelectionAudit, doc: str, title: str, several: bool) -> str:
+    """One document's paragraphs with a quote placed on a message, then its quotes that need a
+    look. several: the case has more than one, so its title and finding stand over them."""
+    every = [u for u in audit.of("document") if u.doc == doc]
+    units = [u for u in quotes.quoting(audit) if u.doc == doc]
+    out = f"<h2>{q(title)}</h2>" if several else ""
+    if not audit.sources:
+        return out + _waiting(every)
+    out += f"<p>{_found(audit, every, alone=False)}</p>" if several else ""
+    if units:
+        out += (
+            "<div class='pl-card'><table class='pl-list'><thead><tr><th>Paragraph</th>"
+            "<th>It quotes</th><th class='r'>Not quoted</th></tr></thead><tbody>"
+            + "".join(_paragraph_row(audit, u) for u in units)
+            + "</tbody></table></div>"
+        )
+    rows = [
+        (f"Paragraph {value(numbered(u))}", f"“{short(lk.text)}”", quotes.check(files, u, lk))
+        for u in every
+        for lk in u.lookups
+        if quotes.state(lk) not in ("placed", "aside")
+    ]
+    out += quotes.look(rows, "quote", ("Paragraph", "It quotes", "What to check"))
+    if any(map(quotes.missing, every)):
+        out += f"<p class='pl-note'>{quotes.NEVER}</p>"
+    return out
+
+
+def _waiting(units: Iterable[Unit]) -> str:
+    """What a document quotes, while the case holds no phone report to look for it in."""
+    rows = [
+        f"<tr id='{e(anchor(u.id))}'><td class='no'>{value(numbered(u))}</td><td class='w'>"
+        + "<br>".join(f"“{short(lk.text)}”" for lk in u.lookups if not lk.skipped)
+        + "</td></tr>"
+        for u in units
+        if not all(lk.skipped for lk in u.lookups)
+    ]
     if not rows:
         return ""
-    if paired:
-        rows.append("<li><a href='#paired-audit'>Curated report against a larger source</a></li>")
     return (
-        f"<nav class='sel-jump' id='{JUMP_ID}' aria-label='On this page'>"
-        "<h3>On this page</h3><ul>" + "".join(rows) + "</ul></nav>"
+        "<div class='pl-card'><table class='pl-list'><thead><tr><th>Paragraph</th>"
+        f"<th>It quotes</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )
 
 
-# What the message bubbles mean, in one line above the first card, drawn with the bubbles' own
-# classes so the key looks exactly like what it explains. Each state also says its own words
-# on the message itself ("Quoted in ¶6", "In this exhibit", "Tagged"; "Not quoted", "Not
-# tagged"), so the key names all three kinds of card and only saves reading them.
-LEGEND = (
-    "<p class='sel-legend'><span class='muted'>Key:</span>"
-    "<span><span class='bub pick'>Picked</span> quoted by the paragraph, in the exhibit or "
-    "tagged</span>"
-    "<span><span class='bub left'>Not picked</span> same exchange, left out</span>"
-    "<span><span class='bub dim'><span class='body'>Grey text</span></span> outside the "
-    "exchange</span>"
-    "<span><span class='bub out'>On the right</span> sent from this phone</span></p>"
-)
+def _paragraph_row(audit: SelectionAudit, u: Unit) -> str:
+    left = quotes.count_left(audit, [u])
+    links = "<br>".join(
+        f"<a href='{e(paragraph_link(u, lk.places[0].record_id))}'>“{short(lk.text)}”</a>"
+        for lk in u.lookups
+        if lk.places
+    )
+    return (
+        f"<tr id='{e(anchor(u.id))}'><td class='no'>{value(numbered(u))}</td>"
+        f"<td class='w'>{links}</td>"
+        f"<td class='r{'' if left else ' no'}'>{f'{left:,}' if left else 'None'}</td></tr>"
+    )
 
 
-# Each card's last line: open the message in its whole conversation. The screen sets a way
-# back to the list beside it, so a card read at the bottom of the page is not a dead end.
-CARD_OPEN = "<section class='sel-unit' id='"
-OPEN_LINK = re.compile(r"<p><a href='([^']*)'>Open in the conversation</a></p>")
+def _around_means(audit: SelectionAudit) -> str:
+    """What the count takes in, and what it cannot show."""
+    n = len(audit.sources)
+    names = "phone file" if n == 1 else f"{number(n)} phone files"
+    whole = all(s.fidelity == "full_extraction" for s in audit.sources)
+    limit = "." if whole else f", and the {names} may not hold every message."
+    one = len(audit.docs) == 1
+    return (
+        "<p class='pl-note'>Around a quote means in the same conversation, with no pause longer "
+        f"than an hour. {'The' if one else 'A'} document may still describe a message it does not "
+        f"quote{limit}</p>"
+    )
 
 
-def _arranged(html: str, jump: str) -> str:
-    """The selection audit with the list of paragraphs and the key to the messages above the
-    first card, each card ending with a way back to it, and the table of paragraphs with no
-    quote placed given an anchor."""
-    html = html.replace(UNPLACED_HEAD, UNPLACED_HEAD.replace("<h4>", "<h4 id='sel-unplaced'>"), 1)
-    head, sep, rest = html.partition("<h3 class='eyebrow'>")
-    if not sep:
-        # only examiner tags: their card has a plain heading, so the first card is the place
-        head, first, rest = html.partition(CARD_OPEN)
-        rest = first + rest
-    if not rest or not jump:
-        return html
-    cards = rest.split(CARD_OPEN)
-    for i in range(1, len(cards)):
-        # the conversation page's way back returns to this card, not the top of the page
-        here = urlquote(html_mod.unescape(cards[i].split("'", 1)[0]), safe="")
-        cards[i] = OPEN_LINK.sub(
-            lambda m, here=here: (
-                f"<p class='sel-go'><a href='{m[1]}&amp;from={here}'>Open in the conversation</a>"
-                f"<a class='sel-up' href='#{JUMP_ID}'>Back to the list</a></p>"
-            ),
-            cards[i],
+# ---------------------------------------------------------------- the end of Quoted messages
+
+
+def _exhibits(conn: sqlite3.Connection, audit: SelectionAudit) -> str:
+    """What each exhibit leaves out, a link each; many of them in one fold."""
+    units = {u.id: u for u in audit.of("exhibit")}
+    rows, leaving = [], 0
+    for ex in load_exhibits(conn):
+        u = units.get(ex.id)
+        searched = audit.sources and any(x.source_ids for x in load_excerpts(conn, ex.id))
+        if u is None or not searched:
+            said = "is not searched yet"
+        elif not u.placed:
+            looked = [quotes.state(lk) for lk in u.lookups if not lk.skipped]
+            said = "is not found in the phone records"
+            if not looked:
+                said = "holds no message to look for"
+            elif any(s != "missing" for s in looked):
+                said = "is not tied to one message"
+        else:
+            left = quotes.count_left(audit, [u])
+            leaving += bool(left)
+            said = f"leaves out {k.count(left, 'message') if left else 'no message'}"
+        rows.append(f"<p><a href='{e(link('/exhibit', id=ex.id))}'>{q(ex.label)} {said}</a></p>")
+    if len(rows) <= EXHIBITS:
+        return "".join(rows)
+    title = f"{len(rows)} exhibits, {leaving or 'none'} of them leaving out messages"
+    return k.ending(title, "".join(rows))
+
+
+def _skipped(audit: SelectionAudit) -> str:
+    """The quotes code does not look up, each with its reason."""
+    rows = [
+        (u, lk) for u in audit.of("document") for lk in u.lookups if quotes.state(lk) == "aside"
+    ]
+    if not rows:
+        return ""
+    out = []
+    for u, lk in rows:
+        why = upper(quotes.why(lk))
+        if n := len(lk.hits):
+            href = e(paragraph_link(u, lk.hits[0]))
+            why += (
+                f". <a href='{href}'>{k.count(n, 'message')}</a> {'is' if n == 1 else 'are'} just "
+                f"that, and {'it' if n == 1 else 'one of them'} may be the one quoted"
+            )
+        name = upper(paragraph(u)) if u.title else f"Paragraph {value(numbered(u))}"
+        out.append(
+            f"<tr><td class='no'>{name}</td><td class='w'>“{short(lk.text)}”</td>"
+            f"<td>{why}.</td></tr>"
         )
-    rest = CARD_OPEN.join(cards)
-    return head + jump + LEGEND + sep + rest
-
-
-def selection_page(conn: sqlite3.Connection, page: Page, timeline: Settings) -> str:
-    """timeline: the case's timeline settings, for the quiet stretches the Gaps tab lists."""
-    audit = selection_audit(conn, timeline=timeline)
-    states = claim_states(conn)
-    sel = selection_html(audit, _links(), states)
-    paired = paired_html(
-        paired_check(conn, states, audit),
-        claim_link=lambda cid: link("/claim", id=cid),
-        context=lambda rid: link("/selection/context", id=rid),
-    )
-    jump = _jump(audit, states, UNPLACED_HEAD in sel, "id='paired-audit'" in paired)
-    body = (
-        "<div class='pg-selection'><h1>Selection audit</h1>"
-        "<p class='lede'>What the government quoted from the phones, each quote in its "
-        "conversation, and the messages around it that it left out.</p>"
-        + _calmer(_arranged(sel, jump))
-        + _paired_calmer(paired)
-        + "<p class='letter-link'><a href='/request-letter'>Draft request for the full "
-        "extraction</a></p></div>"
-    )
-    return page.wrap("Selection audit", body)
-
-
-def _back(marks: list[Mark], came_from: str) -> str:
-    """The way back from a message's conversation: to the card the examiner opened it from
-    (came_from, that card's anchor, when it is one of the cards that mark this message), else
-    to the first card that placed a quote on it (a paragraph's before an exhibit's or the
-    tags'), else to a card that only may quote it, else to the top of the selection audit."""
-    marks = [m for m in marks if has_card(m.unit)]  # a unit with no card has no anchor
-    units = [m.unit for m in marks]
-    placed = [m.unit for m in marks if m.placed]
-    unit = next((u for u in units if anchor(u.id) == came_from), None)
-    unit = unit or next((u for u in placed if u.kind == "document"), None)
-    unit = unit or next(iter(placed), None)
-    unit = unit or next((u for u in units if u.kind == "document"), None)
-    unit = unit or next(iter(units), None)
-    if unit is None:
-        return f"<a href='/selection'>{icon('back')}Back to the selection audit</a>"
-    name = {
-        "document": paragraph_name(unit),
-        "exhibit": exhibit_name(unit.label, True),
-        "tags": "Examiner tags",
-    }[unit.kind]
-    return (
-        f"<a href='/selection#{e(anchor(unit.id))}'>{icon('back')}Back to {name} in the "
-        "selection audit</a>"
+    return k.ending(
+        f"{k.count(len(rows), 'quote')} not looked up",
+        "<p>Names, single words and blacked-out text in quotation marks. They are not messages, "
+        "so there is nothing to find.</p><table class='pl-list'><thead class='vh'><tr>"
+        "<th>Paragraph</th><th>It quotes</th><th>Why</th></tr></thead>"
+        f"<tbody>{''.join(out)}</tbody></table>",
+        id="sel-skipped",
     )
 
 
-def context_page(
-    conn: sqlite3.Connection, page: Page, record_id: str, came_from: str = ""
-) -> str | None:
-    """One message in its conversation: 20 messages either side, and related threads.
-    came_from: the anchor of the Selection card it was opened from, for the way back."""
-    try:
-        view = context_view(conn, record_id)
-    except LookupError:
-        return None
-    marks = selection_audit(conn).marks().get(record_id, [])
-    back = _back(marks, came_from)
-    picked = (
-        "<p class='picked'>This message: " + " ".join(mark_html(m) for m in marks) + "</p>"
-        if marks
-        else "<p class='muted'>Nothing in the selection picks this message.</p>"
+def _tagged(files: Files, audit: SelectionAudit) -> str:
+    """The messages a phone report marks with a tag that no document quotes; all of them while
+    the case holds no document."""
+    unit = next(iter(audit.of("tags")), None)
+    quoted = {p.record_id for u in audit.of("document") for lk in u.lookups for p in lk.places}
+    ids = [r for p in (unit.passages if unit else ()) for r in p.picked_ids if r not in quoted]
+    if unit is None or not ids:
+        return ""
+    left, them = quotes.count_left(audit, [unit]), "it" if len(ids) == 1 else "them"
+    beside = (
+        f"Of the messages sent around {them}, {left:,} {'has' if left == 1 else 'have'} no tag."
+        if left
+        else f"No message sent around {them} is without a tag."
     )
-    body = (
-        f"<div class='pg-context'><p class='back'>{back}</p><h1>Message in its conversation</h1>"
-        + picked
-        + conversation(conn, view)
-        + f"<p class='back end'>{back}</p></div>"
+    title = k.count(len(ids), "tagged message")
+    if audit.docs:
+        title += f" not quoted in {'the' if len(audit.docs) == 1 else 'any'} document"
+    return k.ending(
+        title,
+        f"<p>Whoever made the phone report marked {them} with a tag. "
+        f"{beside}</p>" + quotes.each(files, ids, lambda rid: link("/selection/context", id=rid)),
+        id=anchor(unit.id),
     )
-    return page.wrap("Message in its conversation", body, wide=True)
+
+
+def _record(
+    conn: sqlite3.Connection, files: Files, audit: SelectionAudit, paired: PairedCheck
+) -> str:
+    out = "".join(_counted(audit, doc, title) for doc, title in audit.docs)
+    if audit.sources and any(not lk.skipped for u in audit.of("document") for lk in u.lookups):
+        out += para(quotes.searched(searched_sources(conn)))
+    out += _tags(audit)
+    if audit.sources and any(u.lookups for u in audit.of("document")):
+        out += (
+            "<p>A quote is tied to a message only when code can tell which one it is: one message, "
+            "or the same one in two files, sent at most 2 minutes apart. A message counts as not "
+            "quoted when no quote of the document is found in it, so check the quotes that need a "
+            "look before relying on a count.</p>"
+        )
+    out += _limits(conn, files)
+    if audit.sources:
+        out += larger.record(files, paired)
+    return out + "<p>The report prints every exchange. Nothing here changes a verdict.</p>"
+
+
+def _counted(audit: SelectionAudit, doc: str, title: str) -> str:
+    """How many quotes a document holds, how many are tied to a message, and how many of the
+    messages it leaves out sit between two it quotes."""
+    units = [u for u in audit.of("document") if u.doc == doc]
+    name = "The document" if len(audit.docs) == 1 else q(title)
+    lks = [lk for u in units for lk in u.lookups]
+    if not lks:
+        return f"<p>{name} puts no words in quotation marks.</p>"
+    said = [
+        f"{name} puts {k.count(len(lks), 'set')} of words in quotation marks, in "
+        f"{k.count(len(units), 'paragraph')}."
+    ]
+    if audit.sources:
+        placed = sum(1 for lk in lks if lk.places)
+        said.append(
+            f"{placed} {'matches one message' if placed == 1 else 'match one message each'}, "
+            "found by code, no AI (derived)."
+            if placed
+            else "None is tied to one message; code looked, no AI (derived)."
+        )
+        t = totals(units, audit.same)
+        if t.between:
+            said.append(
+                f"{t.between} of the {k.count(t.left_out, 'message')} "
+                f"{'sits' if t.between == 1 else 'sit'} between two quoted ones."
+            )
+    if any(u.ocr for u in units):
+        said.append("Its words were read by a program (OCR), so a quote may differ from the page.")
+    return para(*said)
+
+
+def _tags(audit: SelectionAudit) -> str:
+    n = len(audit.tagged_ids)
+    if not n:
+        return "<p>No message in the phone files carries a tag.</p>" if audit.sources else ""
+    each = [f"{s.tagged:,} in {q(s.file_name)}" for s in audit.sources if s.tagged]
+    files = "The phone files mark" if len(audit.sources) > 1 else "The phone file marks"
+    where = f", {k.listed(each)}" if len(audit.sources) > 1 else ""
+    got = audit.tagged_quoted
+    it = "the document" if len(audit.docs) < 2 else "at least one of the documents"
+    if not audit.docs:
+        said = ""
+    elif got == n:
+        said = (
+            f"{'It is' if n == 1 else 'Both are' if n == 2 else f'All {n:,} are'} quoted in {it}."
+        )
+    else:
+        said = (
+            f"{f'{got:,}' if got else 'None'} of them {'is' if got < 2 else 'are'} quoted in {it}."
+        )
+    return para(f"{files} {k.count(n, 'message')} with a tag{where}.", said)
+
+
+def _limits(conn: sqlite3.Connection, files: Files) -> str:
+    """What the phone files can show, each one's kind and whether its format was tested."""
+    every = list(files.all.values())
+    if not every:
+        return ""
+    one, both = len(every) == 1, len(every) == 2
+    if all(f.fidelity == "curated_report" for f in every):
+        if one:
+            said = f"{q(every[0].name)} is a curated report: {CURATED.format(it='it')}."
+        else:
+            who = "Both files" if both else f"All {len(every)} files"
+            said = f"{who} are curated reports: {CURATED.format(it='them')}."
+    else:
+        said = " ".join(f.coverage for f in every)
+    untested = [f for f in every if not f.tested]
+    if len(untested) == len(every):
+        said += f" {'Its' if one else 'Their'} {UNTESTED}."
+    elif untested:
+        said += f" For {k.listed(q(f.name) for f in untested)}, the {UNTESTED}."
+    asked = needs_request(conn)
+    ask = (
+        "<a href='/request-letter'>Ask for the full "
+        f"{'extraction' if len(asked) == 1 else 'extractions'}</a>"
+        if asked
+        else ""
+    )
+    return para(said, ask)

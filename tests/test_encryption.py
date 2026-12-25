@@ -557,12 +557,37 @@ def test_screen_makes_an_encrypted_case_shows_its_recovery_key_once_and_locks(ap
     assert post(app, "/case/lock").header("Location") == "/cases"
     assert app.case is None and protect.is_locked(case)
     listing = get(app, "/cases").text
-    assert "Encrypted, locked" in listing and "Passphrase or recovery key" in listing
+    assert "Locked. Unlock it to see what needs you." in listing
+    assert "Passphrase or recovery key" in listing
     post(app, "/case/open", case=case.folder.name, passphrase="not the passphrase at all")
     assert app.case is None
     assert "does not open this case" in get(app, "/cases").text
     post(app, "/case/open", case=case.folder.name, passphrase=key)
     assert app.case == case and "Unlocked and opened" in get(app, "/setup").text
+
+
+def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs):
+    """What a page read in the case, and what was typed into it and refused, go with its key."""
+    from ui import overview_page
+
+    post(app, "/case/new", name="Synthetic memory", encrypt="1", passphrase=PASS, passphrase2=PASS)
+    post(app, "/case/recovery/done", next="/setup")
+    send_file(app, inputs["affidavit"], "govdoc")
+    app.expert = None  # so that every form below is refused, and kept to fill in again
+    typed = "typed into the locked case"
+    post(app, "/exhibit/add", label=typed, text=typed)
+    post(app, "/claim/add", text=typed, id="X1", type="event")
+    post(app, "/person/add", name=typed, who="new")
+    post(app, "/event/add", name=typed, next="/setup?open=owners")
+    overview_page._COUNTED[("a state of the case",)] = {"/exhibits": typed}
+    kept = [name for name, x in vars(app).items() if typed in repr(x)]
+    assert len(kept) == 4, kept
+    app.expert = "Test Expert"
+    get(app, "/cases")
+    post(app, "/case/lock")
+    assert app.case is None
+    assert [name for name, x in vars(app).items() if typed in repr(x)] == []
+    assert not overview_page._COUNTED
 
 
 def test_screen_encrypts_an_existing_case_on_request_only(app, inputs, tmp_path):

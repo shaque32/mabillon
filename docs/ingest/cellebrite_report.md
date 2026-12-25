@@ -70,7 +70,7 @@ Summary sheet: key-value pairs, key in column A, value in column B. Keys read (a
 | to | `To`, `Recipients`, `Receiver`, `Participants`/`Members` (To only if `To` is absent or blank: means all participants other than the sender, a member with the sender's identifier never one; a `To` cell that names no one readable, such as `(owner)` alone, stores no recipients) |
 | body | `Body`, `Message`, `Text`, `Content`, `Message Body`, `Message Text`. Never `Snippet`, `Preview` or `Body (Translated)`: those are listed as columns Mabillon does not read |
 | time | `Timestamp`, `Date/Time`, `Date & Time`, `Datetime`, `Time Stamp`, `Timestamp: Time` alone (full value), `Timestamp: Date` + `Timestamp: Time`, separate `Date` and `Time` columns (read together; when `Time` already holds the whole date and time, as in Physical Analyzer's per-category export where `Date` is an Excel serial number, `Time` is read and `Date` must name the same local date, else no time is set), `Time`, `Date`. A fixed offset in the column name (`Timestamp (UTC+3)`, `Time - UTC`) applies to values with no offset of their own; a zone name there (`Time (Device local)`) is recorded and not applied |
-| direction | `Direction`, `Message Direction`, `Type`, `Folder`, `Status` (values `Incoming`, `Outgoing`, `Sent`, `Received`, `Inbox`, `Missed`, `Read`, `Unread`). A call: an incoming call whose other columns (any order) say Missed, Rejected, Declined, NotEstablished..., Unanswered or No answer is missed, and one they say was Blocked, Voicemail or Answered elsewhere has no direction (importer 0.4.0, as LEAPP reads Android's call types); so does one whose other columns say anything else than Incoming, Received, Established, Answered, Connected or Accepted (for example Unknown, Cancelled or Busy), counted as `incoming_calls_status_not_read` with the value listed as unread, so a status Mabillon does not know never reads as a connected call; a call kind in Type (Voice, Video, FaceTime Audio and the like) is skipped, so it neither states nor contradicts a direction, and the columns are read together, whichever holds which value: Outgoing with Incoming or Received disagrees, and so does Missed (or Incoming with a missed status) with a status saying it connected (Established, Answered, Connected or Accepted, by prefix, never Answered elsewhere); a call whose columns disagree has no direction, counted as `calls_direction_columns_disagree` (importer 0.4.2); Outgoing with Missed, in either column, stays outgoing; `Rejected` or `Declined` with no Incoming direction stays unmapped; an outgoing call stays outgoing |
+| direction | `Direction`, `Message Direction`, `Type`, `Folder`, `Status` (values `Incoming`, `Outgoing`, `Sent`, `Received`, `Inbox`, `Missed`, `Read`, `Unread`). A call: an incoming call whose other columns (any order) say Missed, Rejected, Declined, NotEstablished..., Unanswered or No answer is missed, and one they say was Blocked, Voicemail or Answered elsewhere has no direction (importer 0.4.0, as LEAPP reads Android's call types); so does one whose other columns say anything else than Incoming, Received, Established, Answered, Connected or Accepted (for example Cancelled or Busy), counted as `incoming_calls_status_not_read` with the value listed as unread, so a status Mabillon does not know never reads as a connected call; a Status of only "Unknown" is read as a blank one, and every Direction, Type and Status column is read, not only the first of each (importer 0.5.2); a call kind in Type (Voice, Video, FaceTime Audio and the like), or a label of the network or device in any Direction or Type (Phone, Cellular call; importer 0.5.3), is skipped, so it neither states nor contradicts a direction, and the columns are read together, whichever holds which value: Outgoing with Incoming or Received disagrees, and so does Missed (or Incoming with a missed status) with a status saying it connected (Established, Answered, Connected or Accepted, by prefix, never Answered elsewhere); a call whose columns disagree has no direction, counted as `calls_direction_columns_disagree` (importer 0.4.2); Outgoing with Missed, in either column, stays outgoing; `Rejected` or `Declined` with no Incoming direction stays unmapped; an outgoing call stays outgoing |
 | deleted | `Deleted`, `Deleted - Instant Message`, `Deleted - Chat`, `Deleted - Call`, `Record status` |
 | attachment | `Attachment #1`..`Attachment #N`, `Attachment 1`, `Attachments`, `Attached files`, `Attachment #1: File name` |
 | examiner tag | `Tag`, `Tags`, `Bookmark` (any text sets `bookmarked = 1`; blank stays NULL) |
@@ -85,6 +85,23 @@ display name. A lone token with a dot, underscore or digit (an Instagram usernam
 `m.reyes.auto`) is an identifier. A trailing ` (owner)` marks the device owner. Several parties are
 separated by new lines, `;`, or `, ` when the next party starts with an identifier (so `Smith, John`
 stays one name).
+
+### Message service and call kind (importer 0.5.0)
+
+A message's service is stored when a `Type`, `Message Type`, `Service` or `Message Service` cell
+reads `iMessage`, `SMS`, `MMS` or `RCS`, in any case or spacing (`Service` still gives the app too,
+and an app's own name there, `GO SMS Pro`, or a package id, `com.android.mms`, is no service). A call is a voicemail when a `Direction`,
+`Call Direction`, `Type`, `Call Type` or `Status` cell reads `Voicemail` and the others are blank,
+`Unknown` or a word for a kind of call; else voice or video when one of them says so or a `Video
+call` column says yes or no. Every such column is read, a second one for this alone, never for
+direction. Any doubt stores nothing and lists the row (attention): columns that disagree, or where
+one names another service or kind inside other words (`SMS/MMS` beside `iMessage`), are
+`service_columns_disagree` or `call_kind_columns_disagree`; a service or kind named only inside
+other words, and any other `Type` on the phone's own messaging that is no direction, is
+`service_not_read` or `call_kind_not_read`. A sheet or table title (`SMS Messages`) is never read
+for either, and no stored value means the report did not say. A row holding only a `Video call`
+value is no call. The `Video call` column name is assumed from the UFDR field, not seen on a real
+Excel report.
 
 ### Times
 

@@ -15,12 +15,12 @@ from core.audit.context import ContextLine
 from core.casework import cases
 from core.contracts import ProvenanceTier
 from core.db import connect
+from core.report.fmt import q
 from core.report.html import record_line
-from core.report.restore import context_table
-from core.restore.view import Line, context_view
+from core.restore.view import Line, context_view, related_threads
 from core.review.status import ClaimState, claim_state
 from eval import demo
-from ui import records
+from ui import records, talk
 from ui.app import App, Request
 
 PORT = 8766
@@ -58,6 +58,18 @@ def _text(markup: str) -> str:
 def _folds(body: str, cls: str) -> list[str]:
     """The inside of every <details class=cls> on a page (none of them nests another)."""
     return re.findall(rf"<details class='{cls}'>(.*?)</details>", body, re.S)
+
+
+def _stored(body: str) -> dict[str, list[str]]:
+    """The table of stored values in the last fold of a page that shows a conversation: each
+    row's cells as the reader sees them, by its row in the file."""
+    record = body.split("<summary>For the record</summary>", 1)[1]
+    table = record.split("<div class='pl-recs'>", 1)[1].split("</table>", 1)[0]
+    rows = [
+        [_text(cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        for row in table.split("<tr>")[2:]
+    ]
+    return {row[0]: row for row in rows}
 
 
 def _line(sender: str, direction: str, **kw: object) -> Line:
@@ -230,13 +242,17 @@ def test_an_attachments_fold_gives_its_messages_exported_time(app, conn) -> None
     assert records.CARRIED_TIME_NOTE not in records.table(
         [replace(row, local="time unknown")], records.Sources(conn)
     )
-    # on its evidence card, the fold under the attachment's own line carries it
+    # on the attachment's own page its message's time stands in view, in UTC and as printed,
+    # under the attachment's place in the file, and is named as the message's
     item = conn.execute("SELECT id FROM evidence_items WHERE record_id = ? LIMIT 1", (att,))
     item = item.fetchone()
     assert item is not None
     page = _get(app, "/evidence", id=item[0])
-    more = page.split("<details class='more'>", 1)[1].split("</details>", 1)[0]
-    assert record_line(conn, msg) in more and "UTC 20" in more
+    filed = page.split("<dt>In the file</dt>", 1)[1].split("</dd>", 1)[0]
+    utc, raw = conn.execute("SELECT ts_utc, ts_raw FROM messages WHERE id = ?", (msg,)).fetchone()
+    assert f"<small>Its message: {utc[:10]} {utc[11:19]} UTC</small>" in filed
+    assert f"<small>Printed {q(raw)}</small>" in filed
+    assert f"Its message's record id {msg}</small>" in filed
 
 
 def test_a_message_whose_stored_time_is_not_a_time_keeps_its_row(conn) -> None:
@@ -371,9 +387,11 @@ def test_a_table_row_says_only_what_the_messages_own_row_gives(app, conn) -> Non
     table = records.table(records.record_rows(conn, [M948, "msg:item1:Chats!949"]),
                           records.Sources(conn))  # fmt: skip
     assert "alex92" not in table and "Dan P" not in table and "account name" not in table
-    for page in (_get(app, "/claim", id="C04"), _get(app, "/selection/context", id=M948)):
-        rows = page.split("<table class='recs'>", 1)[1].split("</table>", 1)[0]
-        assert "alex92" not in rows and "Dan P" not in rows
+    rows = _get(app, "/claim", id="C04").split("<table class='recs'>", 1)[1].split("</table>", 1)[0]
+    assert "alex92" not in rows and "Dan P" not in rows
+    # nor does a conversation, in its rows or in the table of what the file holds for them
+    body = _get(app, "/selection/context", id=M948).split("<div class='pl pg-context'>", 1)[1]
+    assert "alex92" not in body and "Dan P" not in body
     # the one-line record names it as the account's name
     line = records.line(conn, "msg:item1:Chats!949", records.Sources(conn))
     assert 'account name <span class="q">@alex92</span>' in line
@@ -714,11 +732,22 @@ def test_an_irrelevant_row_is_short_and_opens_the_item_with_its_exported_values(
     assert _text(how).endswith(records.EXCEL_ROW_NOTE)
     assert f"Tier: observed, for every record. {how}" in rows  # the rows' tier, said once
     item = hidden[0]
+    # the item's own page gives its exported values in view: who sent it, its UTC time and the
+    # time as printed, its file and row, and its id
     page = _get(app, "/evidence", id=item.id)
-    assert record_line(conn, item.record_id) in page
-    # the item's own page says how to read its time and the times of the messages around it
-    card = page.split("<h2>Context</h2>", 1)[0]
-    assert records.note(records.record_rows(conn, [item.record_id]), sources) in card
+    filed = page.split("<dt>In the file</dt>", 1)[1].split("</dd>", 1)[0]
+    utc, raw = conn.execute(
+        "SELECT ts_utc, ts_raw FROM messages WHERE id = ?", (item.record_id,)
+    ).fetchone()
+    assert f"<small>{utc[:10]} {utc[11:19]} UTC</small>" in filed
+    assert f"<small>Printed {q(raw)}</small>" in filed
+    assert f"row {item.record_id.rsplit('!', 1)[1]}" in filed
+    assert f"Record id {item.record_id}</small>" in filed
+    # and says how to read its time and the times of the messages around it
+    talk = html.unescape(page.split("<section class='cv", 1)[1].split("</section>", 1)[0])
+    assert "Times: this phone's local time, <b>America/New_York</b>" in talk
+    assert "Local times are derived from UTC and the phone's time zone." in talk
+    assert "A row number is the spreadsheet's own, not the report's # column." in talk
 
 
 def test_a_page_with_no_time_in_view_prints_no_note_on_times(app, conn) -> None:
@@ -730,7 +759,8 @@ def test_a_page_with_no_time_in_view_prints_no_note_on_times(app, conn) -> None:
     conn.commit()
     try:
         page = html.unescape(_get(app, "/evidence", id=item.id))
-        assert "Times are" not in page and records.EXCEL_ROW_NOTE in page
+        assert "Times: " not in page and "Local times" not in page
+        assert "A row number is the spreadsheet's own" in page
         rows = _get(app, "/claim", id="C16").split("<details class='fold' id='irrelevant'>", 1)[1]
         assert "Times are" not in rows.split("</details>", 1)[0]
     finally:
@@ -764,18 +794,23 @@ def test_the_items_own_page_shows_a_forwarded_copys_caution_as_the_claim_page_do
     item = next(x for x in claim_state(conn, "C05").evidence if x.record_id == M948)
     monkeypatch.setattr(pages.forwarded, "affected", lambda _conn: {M948: "forwarded"})
     card = _card(_get(app, "/claim", id="C05"), item.id)
-    assert "<strong class='warn'>" in card.split("<details class='more'>", 1)[0]  # in view
+    in_view = card.split("<details class='more'>", 1)[0]
+    caution = in_view.split("<strong class='warn'>", 1)[1].split("</strong>", 1)[0].strip(". ")
+    assert caution.startswith("Forwarded: shown as sent by whoever forwarded it")
+    # on the item's own page it stands between the record and the form that decides
     page = _get(app, "/evidence", id=item.id)
-    card = page.split(f"<div class='item' id='{item.id}'>", 1)[1].split("<h2", 1)[0]
-    assert "<strong class='warn'>" in card.split("<details class='more'>", 1)[0]
+    record, rest = page.split("<div class='rc-msg'>", 1)[1].split("<div class='k-note'>", 1)
+    note, form = rest.split("</div>", 1)
+    assert "class='part'" not in record and caution in note and "class='part'" in form
 
 
-def test_the_match_page_leaves_the_times_to_the_note_above_the_rows(app, conn) -> None:
+def test_the_match_page_says_once_how_to_read_the_times(app, conn) -> None:
     (match,) = conn.execute("SELECT id FROM exhibit_matches LIMIT 1").fetchone()
     page = html.unescape(_get(app, "/exhibit/match", id=match))
-    assert "Messages are observed.</p>" in page
-    # how to read the times is said once, by the note that knows whether they are local or UTC
-    assert page.count("derived from UTC and the phone's time zone") == 1
+    # by the note that knows whether they are local or UTC, above the table of stored values
+    assert page.count("Read straight from the file (observed).") == 1
+    assert page.count("The phone's time is worked out from UTC and its time zone") == 1
+    assert page.index("Read straight from the file") < page.index("<th>As printed</th>")
 
 
 def test_a_cited_id_that_is_not_a_record_is_not_described_with_the_others(
@@ -800,12 +835,15 @@ def test_a_cited_id_that_is_not_a_record_is_not_described_with_the_others(
     assert "no date" not in table
 
 
-def test_one_message_in_a_conversation_table_is_said_in_the_singular(conn) -> None:
-    from ui import restore_pages
-
-    view = context_view(conn, M948)
-    _, table = restore_pages._table(conn, view.lines[:1], view.thread.app, records.Sources(conn))
-    assert "<summary>Exported values for this message (UTC" in table
+def test_one_message_in_a_fold_of_a_conversation_is_said_in_the_singular(conn) -> None:
+    convo = talk.Files(conn).talk(M948)
+    last = len(convo.ids) - 1
+    view = talk.View(convo, ((1, 1), (3, last - 1)), 0, last)  # one message in each fold
+    assert re.findall(r"<summary>(.*?)</summary>", talk.card([view], talk.PLAIN)) == [
+        "1 earlier message, February 20",
+        "1 message in between, 7:07 PM to 7:07 PM",
+        "1 later message, March 28",
+    ]
 
 
 def test_a_cited_account_or_thread_is_not_called_a_missing_record(app, conn, monkeypatch) -> None:
@@ -875,15 +913,10 @@ def test_a_list_of_accounts_and_threads_alone_is_not_called_records(app, conn, m
 
 
 def test_a_date_too_far_to_move_into_the_phones_zone_reads_as_time_unknown(conn) -> None:
-    from ui import restore_pages
-
     # year 1 parses, but New York is west of UTC: the local time would fall before year 1
     far = "0001-01-01T00:00:00Z"
     sources = records.Sources(conn)
     assert records.local_day(sources, far, "dev:item1") == ""
-    # the conversation's header reads the thread's first and last message
-    thread = replace(context_view(conn, M948).thread, first_utc=far)
-    assert restore_pages._span(conn, thread, sources) == ""
     call = conn.execute("SELECT id FROM calls LIMIT 1").fetchone()[0]
     conn.execute("UPDATE messages SET ts_utc = ? WHERE id = ?", (far, M948))
     conn.execute("UPDATE calls SET ts_utc = ? WHERE id = ?", (far, call))
@@ -891,6 +924,10 @@ def test_a_date_too_far_to_move_into_the_phones_zone_reads_as_time_unknown(conn)
         message, called = records.record_rows(conn, [M948, call], sources=sources)
         assert message.local.startswith("time unknown (source shows") and message.who
         assert called.local.startswith("time unknown")
+        # a conversation draws it with no time, and says what the file prints
+        (m,) = talk.Files(conn).messages([M948])
+        assert m.at is None and "is not a time Mabillon can read" in talk.untimed(m)
+        assert "<td class='t'>No time</td>" in talk.days([m])
     finally:
         conn.rollback()
 
@@ -941,39 +978,60 @@ def test_bubble_times_use_the_same_reading_format(app) -> None:
 # ---------------------------------------------------------------- the conversation table
 
 
-def test_the_conversation_is_five_columns_and_the_reports_table_folds_under_it(app, conn) -> None:
+def test_the_conversation_is_plain_rows_and_every_stored_value_is_in_the_last_fold(
+    app, conn
+) -> None:
     body = _get(app, "/selection/context", id=M948)
     view = context_view(conn, M948)
-    table = body.split("<table class='recs'>", 1)[1].split("</table>", 1)[0]
-    head = re.findall(r"<th>(.*?)</th>", table)
-    assert head == ["Date", "Phone's local time", "From", "Message", "Excel row"]
-    assert table.count("<tr") == len(view.lines) + 1
-    assert "<tr class='target'>" in table and "need 2 more by friday" in table
-    note = body.split("<table class='recs'>", 1)[0]
-    assert "Tier: observed, for every message" in note
-    head = note.split("<p class='conv-head'>", 1)[1].split("</p>", 1)[0]
-    assert "(UTC)" not in head  # the span is on the phone's calendar, as the date cells are
-    assert "derived from UTC and the phone's time zone" in html.unescape(note)
-    assert records.EXCEL_ROW_NOTE in html.unescape(note)  # in view, and still in the fold
-    fold = _folds(body, "exported")[0]
-    assert context_table(view.lines) in fold  # the report's own table, every column
-    t = view.thread  # and the thread's first and last message in UTC, as the report's header
-    assert f"{t.first_utc} to {t.last_utc} UTC" in fold
-    assert "not the report's # column" in html.unescape(fold)
+    card = body.split("<section class='pl-card'", 1)[1].split("</section>", 1)[0]
+    # when, by whom, what it says and a note: the messages of the whole conversation, once each
+    heads = "<tr><th>Time</th><th>From</th><th>Message</th><th>Note</th></tr>"
+    assert card.count(heads) == card.count("<table class='pl-talk'>")
+    assert card.count("<td class='w'>") == len(view.lines)
+    assert "<tr class='here' id='here'><td class='t'>8:03 PM</td>" in card
+    assert "need 2 more by friday" in card
+    # the values behind them: the row, the time on the phone's clock, in UTC and as printed, the
+    # account, the direction and the words
+    stored = _stored(body)
+    assert len(stored) == len(view.lines)
     for ln in view.lines:
-        assert ln.utc in fold and ln.direction in fold
+        row = stored[ln.locator.rsplit("!", 1)[1]]
+        assert row[2] == ln.utc.removesuffix(" UTC") and row[3] == ln.raw + ln.raw_note
+        account = ln.sender.removeprefix("Telegram ").removesuffix(" (this phone)")
+        way = {"outgoing": "Sent", "incoming": "Received"}[ln.direction]
+        assert row[4:7] == [account, way, ln.body]
+    assert stored["948"][1] == "Mar 12, 8:03:27 PM EDT"
+    record = html.unescape(body.split("<summary>For the record</summary>", 1)[1])
+    assert "Read straight from the file (observed)." in record
+    assert "The phone's time is worked out from UTC and its time zone" in record
+    assert "A row number is the spreadsheet's own." in record
 
 
-def test_related_threads_get_the_same_table_and_fold(app, conn) -> None:
+def test_related_threads_get_the_same_rows_and_their_stored_values(app, conn) -> None:
     rid = "msg:item1:Chats!1011"
-    view = context_view(conn, rid)
-    assert view.related
     body = _get(app, "/selection/context", id=rid)
-    related = body.split("<details class='related'>", 1)[1]
-    with_lines = [r for r in view.related if r.lines]
-    assert related.count("<table class='recs'>") == len(with_lines)
-    for r in with_lines:
-        assert context_table(r.lines) in related
+    # what was sent there at the time of the two messages in view, 1011 and the one after it
+    thread = context_view(conn, rid).thread
+    ends = ("2026-03-05T02:31:00Z", "2026-03-05T02:33:12Z")
+    related = related_threads(conn, thread.id, *ends)
+    title = "<summary>3 other conversations between the same two numbers</summary>"
+    assert len(related) == 3 and title in body
+    fold = body.split(title, 1)[1].split("<summary>For the record</summary>", 1)[0]
+    stored = _stored(body)
+    (here,) = [r for r in related if r.thread.source_id == thread.source_id]
+    assert here.nearest and len(here.lines) == 2 == fold.count("<td class='w'>")
+    assert "none from the same days. The nearest before and after:" in fold
+    for ln in here.lines:
+        assert ln.body in html.unescape(fold)
+        row = stored[ln.locator.rsplit("!", 1)[1]]
+        assert row[2] == ln.utc.removesuffix(" UTC") and row[7] == ln.body
+    # the other phone's own copies of this conversation are named and counted, not drawn again
+    there = [r for r in related if r is not here]
+    assert [r.thread.app for r in there] == ["SMS", "WhatsApp"]
+    for r, name in zip(there, ("15 {}", "10 {} messages"), strict=True):
+        app_name = f'<span class="q">{r.thread.app}</span>'
+        assert r.thread.messages == int(name.split()[0])
+        assert f">the same {name.format(app_name)}</a>" in fold
 
 
 # ---- claim page layout (2026-12-09): each line of "What has to be true" carries its evidence

@@ -10,6 +10,8 @@ sqlite3's own classes, because SQLCipher raises its own classes of the same name
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from core import encryption
@@ -23,14 +25,17 @@ except ImportError:  # pragma: no cover - a computer that only opens plain cases
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 __all__ = [
+    "CaseFileMissing",
     "CaseLocked",
     "Error",
     "IntegrityError",
     "OperationalError",
     "apply_schema",
     "connect",
+    "connect_existing",
     "ensure_side_tables",
     "is_encrypted",
+    "together",
     "upgrade_verdicts",
 ]
 
@@ -64,6 +69,26 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return open_encrypted(Path(path), dek)
 
 
+class CaseFileMissing(sqlite3.OperationalError):
+    """A case's database is not where the case was: moved, renamed, or on a drive that is not
+    connected. Among the errors `Error` and `OperationalError` name, so code that shows why a
+    case cannot be read shows this too."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"{path.name} is not in {path.parent}. The case folder may have been moved or renamed, "
+            "or be on a drive that is not connected. Put it back, then open the case again"
+        )
+
+
+def connect_existing(path: Path | str) -> sqlite3.Connection:
+    """`connect` for a case already made: a missing database raises CaseFileMissing. SQLite
+    itself would put a new empty file in its place."""
+    if not _special(path) and not Path(path).is_file():
+        raise CaseFileMissing(Path(path))
+    return connect(path)
+
+
 def open_encrypted(path: Path, dek: bytes) -> sqlite3.Connection:
     if _cipher is None:
         raise CaseLocked(
@@ -91,6 +116,39 @@ def open_encrypted(path: Path, dek: bytes) -> sqlite3.Connection:
 
 def is_encrypted(conn: sqlite3.Connection) -> bool:
     return _cipher is not None and isinstance(conn, _cipher.Connection)
+
+
+class _Joined:
+    """A case whose writes belong to the transaction its caller holds: a function it is given to
+    does not end that transaction, by its own `with conn` or by a commit."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def __enter__(self) -> _Joined:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        return None
+
+    def commit(self) -> None:
+        return None
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._conn, name)
+
+
+@contextmanager
+def together(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Several writes as one, all of them or none, through the connection it gives. The case is
+    taken for writing first: a busy one is refused before anything is done, and nothing changes
+    between what is read inside and what is written. Inside another one, it is part of that."""
+    if isinstance(conn, _Joined):
+        yield conn
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        yield _Joined(conn)  # type: ignore[misc]
 
 
 def apply_schema(conn: sqlite3.Connection) -> None:

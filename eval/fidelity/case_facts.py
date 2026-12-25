@@ -47,6 +47,7 @@ class Fact:
     sender_app: str = ""
     own: bool = False  # the sender is an account of the phone itself
     name: str = ""  # the sending account's display name
+    shown_as: str = ""  # the sender as the message's own row prints it, when the case keeps that
     receiver: str = ""
     seconds: int | None = None
     to: list[str] = field(default_factory=list)  # recipients: "app identifier"
@@ -188,6 +189,11 @@ class Facts:
             if snd in self.accounts:
                 f.sender_app, f.ident, f.name, f.own = self.accounts[snd]
             self.recs[i] = f
+        if "sender_raw" in {r[1] for r in c.execute("PRAGMA table_info(messages)")}:
+            for i, said in c.execute(
+                "SELECT id, sender_raw FROM messages WHERE sender_raw IS NOT NULL"
+            ):
+                self.recs[i].shown_as = said
         for i, src, loc, dev, app, a, b, way, ts, raw, dur in c.execute(
             "SELECT id, source_id, locator, device_id, app, from_account_id, to_account_id,"
             " direction, ts_utc, ts_raw, duration_s FROM calls"

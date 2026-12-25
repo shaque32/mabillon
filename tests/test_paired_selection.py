@@ -15,7 +15,9 @@ import shutil
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime
+from html import unescape
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -31,7 +33,9 @@ from core.selection.paired import Pair, Rec, match, near_claim, paired_check, pa
 from eval import run_pipeline
 from eval.synthetic import paired as planted
 from eval.synthetic.case01_story import eastern_offset_min
+from ui import larger
 from ui.app import App, Request
+from ui.talk import Files
 
 HOST = {"host": "127.0.0.1:8765"}
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
@@ -303,30 +307,168 @@ def test_the_check_reads_only_and_never_changes_a_verdict(db, conn) -> None:
 # ---------------------------------------------------------------- screen and report agree
 
 _ATTRS = re.compile(r"data-(pair|claim|rec|odd)='([^']*)'")
+_NEAR = re.compile(r"<details id='paired-1-(\w+)'><summary>(.*?)</summary>(.*?)</details>", re.S)
 
 
-def _paired_part(html: str) -> list[tuple[str, str]]:
-    start = html.index("<h3 id='paired-audit'>")
-    end = html.index("<h3 id='full-extraction-request'>") if "full-extraction-request" in html[
-        start:
-    ] else len(html)  # fmt: skip
-    return _ATTRS.findall(html[start:end])
+def _printed(report: str) -> tuple[dict[str, set[str]], list[str]]:
+    """What the report's part on the larger source lists: the records near each claim, and the
+    report's own records that were not found once. Each by its tag."""
+    start = report.index("<h3 id='paired-audit'>")
+    end = report.index("<h3 id='full-extraction-request'>", start)
+    near: dict[str, set[str]] = {}
+    odd, claim = [], ""
+    for kind, value in _ATTRS.findall(report[start:end]):
+        if kind == "claim":
+            near[claim := value] = set()
+        elif kind == "rec":
+            near[claim].add(value)
+        elif kind == "odd":
+            odd.append(value)
+    return near, odd
 
 
-def test_screen_and_report_list_the_same_records_in_the_same_order(db, conn) -> None:
+def _screen(db: Path) -> str:
+    page = App(db, expert="Test Expert", port=8765).handle(
+        Request("GET", "/selection", {}, dict(HOST))
+    )
+    assert page.status == 200
+    return page.text
+
+
+def test_screen_and_report_list_the_same_records(db, conn) -> None:
     report = render_report(conn)
     check_report_text(report)
-    app = App(db, expert="Test Expert", port=8765)
-    page = app.handle(Request("GET", "/selection", {}, dict(HOST)))
+    near, odd = _printed(report)
+    page = _screen(db)
+    check_report_text(page)
+    assert "<h2 id='paired-audit'>Left out of" in page  # where the report's own links lead
+    # the same records under each claim: a message by the link beside it, a call by its words
+    listed = 0
+    for claim, title, body in _NEAR.findall(page):
+        linked = {tag(unquote(i)) for i in re.findall(r"/selection/context\?id=([^']+)'", body)}
+        calls = body.count("Phone call to ")
+        assert linked <= near[claim] and len(linked) + calls == len(near[claim]), claim
+        assert title == f"Near {claim}: {len(near[claim])} records"
+        listed += len(near[claim])
+    assert listed == sum(map(len, near.values())) == 10  # C05 and C06: 4 each; C20: 2
+    # every claim the report names has its anchor here, the ones with nothing near them too
+    assert list(near) == ["C05", "C06", "C10", "C11", "C12", "C13", "C16", "C20"]
+    assert all(f"id='{anchor(claim)}'" in page for claim in near)
+    # and the report's records that were not found once are in the last fold, word for word
+    p = _the_pair(conn)
+    assert odd == [tag(m.record.id) for m in p.matches if m.state != "matched"]
+    fold = page.split("<summary>For the record</summary>", 1)[1]
+    assert '“<span class="q">friday hard. saturday</span>”: not found.</li>' in fold
+    assert '“<span class="q">fine</span>”: found 2 times, or another record' in fold
+
+
+def test_the_screen_counts_what_only_the_larger_source_holds(db, conn) -> None:
+    p, page = _the_pair(conn), _screen(db)
+    msgs, calls = (len(p.left_out(kind)) for kind in ("message", "call"))
+    assert (msgs, calls, len(p.missing_threads())) == (6, 1, 5)
+    assert (
+        '<span class="q">item1-full.ufdr</span> is a larger file of the same phone. It holds '
+        '6 messages in 5 conversations and 1 call that <span class="q">item1.xlsx</span> does '
+        'not. One of the conversations is not in <span class="q">item1.xlsx</span> at all.'
+    ) in page
+    assert "Nothing near <a id='paired-1-C10' href='/claim?id=C10'>C10</a>" in page
+    # its limits in view: what near means, what was not compared, what was never tried
+    view = page.split("<div class='pl-end'>", 1)[0]
+    assert "Near a claim means within an hour of a record it quotes or rests on." in view
+    assert 'no larger file of the phone in <span class="q">item2.xlsx</span>, so that' in view
+    assert "not yet checked on real Cellebrite or AXIOM exports: synthetic data only." in view
+    # how they were compared, with every count of the check, in the last fold
+    fold = page.split("<summary>For the record</summary>", 1)[1]
+    for kind, label in (("message", "Messages"), ("call", "Calls"), ("contact", "Contacts")):
+        cells = [p.total(kind), *(p.count(kind, s) for s in ("matched", "ambiguous", "unmatched"))]
+        cells.append(p.full_count(kind, "not_in_report"))
+        row = "".join(f"<td>{n:,}</td>" for n in cells)
+        assert f"<tr><td>{label}</td>{row}</tr>" in fold, kind
+    may = list(p.full_state.values()).count("may_be")
+    assert f"Not counted as left out: {may} records may be in the report in another form" in fold
+    # each record near a claim with what its file holds for it, a call among them
+    assert "Chat[7]/Messages[12]" in fold and "2026-03-13T00:06:30.000+00:00" in fold
+    assert "<p>1 call among them, from the call log:</p>" in fold and "Call[10]" in fold
+
+
+def test_records_near_a_claim_stand_in_time_order_each_with_how_far_it_is(db) -> None:
+    near = {claim: body for claim, _, body in _NEAR.findall(_screen(db))}
+    said = unescape(re.sub(r"<[^>]+>", " ", near["C05"]))
+    words = ("or sunday works too", "call me when ur close", "cant tonight, tmrw?", "to  Ilya")
+    assert sorted(words, key=said.index) == list(words)  # its own conversation first, calls last
+    for far in ("3 min after", "13 min after", "8 min before", "18 min after"):
+        assert far in said
+    assert "the claim's own conversation" in said
+    assert "at all" in unescape(near["C20"])  # with Kevin S, not in the report
+
+
+def test_a_pair_that_lists_nothing_says_why_on_the_screen(db, conn) -> None:
+    with conn:
+        conn.execute("UPDATE sources SET extracted_at_utc = NULL WHERE id = 'item1'")
+    page = _screen(db)
+    assert "The report's extraction time is not known" in unescape(page)
+    assert "does not.</p>" not in page.split("id='paired-audit'", 1)[1].split("<h2", 1)[0]
+    # nothing is listed, and nothing reads as if the larger file held nothing near a claim
+    assert not _NEAR.findall(page) and "Nothing near" not in page
+    assert "Claims that use records of these two files: <a id='paired-1-C05'" in page
+    fold = page.split("<summary>For the record</summary>", 1)[1]
+    assert "<td>not listed</td>" in fold and "Not counted as left out" not in fold
+
+
+def test_more_records_than_the_report_lists_are_counted_not_listed(db, monkeypatch) -> None:
+    monkeypatch.setattr(larger, "SHOW", 3)
+    near = {claim: body for claim, _, body in _NEAR.findall(_screen(db))}
+    assert near["C05"].count("<tr><td class='t'>") == 3  # the nearest, as the report picks them
+    assert "Phone call to" not in near["C05"]
+    assert "<p>1 more is not listed.</p>" in near["C05"] and "not listed" not in near["C20"]
+
+
+def test_a_quote_in_both_files_is_drawn_once_from_the_larger_one(db, conn) -> None:
+    unit = next(u for u in selection_audit(conn).units if u.label == "¶15")
+    page = App(db, expert="Test Expert", port=8765).handle(
+        Request(
+            "GET",
+            "/selection/context",
+            {"id": "msg:item1:Chats!670", "from": f"sel-{unit.id}"},
+            dict(HOST),
+        )
+    )
     assert page.status == 200
-    check_report_text(page.text)
-    shown, printed = _paired_part(page.text), _paired_part(report)
-    assert shown == printed
-    assert ("pair", tag("item1|item1full")) in shown
-    assert sum(1 for k, _ in shown if k == "rec") == 10  # C05 and C06: 4 each; C20: 2
-    assert [v for k, v in shown if k == "claim"] == [
-        "C05", "C06", "C10", "C11", "C12", "C13", "C16", "C20"
-    ]  # fmt: skip
+    view, fold = page.text.split("<summary>For the record</summary>", 1)
+    # the message the report leaves out stands among them, and the count takes it in
+    assert "6 messages sent around this quote are not quoted in the document." in view
+    assert view.count("<section class='pl-card'") == 1 and "which entrance" in view
+    plain = " ".join(unescape(re.sub(r"<[^>]+>", "", view)).split())
+    assert "SMS with Alex, on Apple iPhone 13 in item1-full.ufdr, New York time" in plain
+    # the report's copy of the quoted message keeps its own row and printed time
+    said = " ".join(unescape(re.sub(r"<[^>]+>", " ", fold)).split())
+    assert "The same message is also in item1.xlsx :" in said and "4:42:09 PM(UTC+0)" in said
+    assert "A message in two files is read as one when its words are the same" in said
+
+
+def test_the_screen_of_a_pair_no_claim_rests_on_and_no_document_quotes(small, tmp_path) -> None:
+    page = _screen(tmp_path / "small.db")
+    assert "The case holds no government document yet." in page
+    assert "<h2 id='paired-audit'>Left out of" in page
+    assert "<p>No claim uses a record of these two files.</p>" in page
+    assert "Near a claim means" not in page
+
+
+def test_the_screen_says_why_no_report_was_compared(db, conn) -> None:
+    states, audit = claim_states(conn), selection_audit(conn)
+    files = Files(conn)
+    chk = paired_check(conn, states, audit)
+    none = replace(chk, pairs=(), claims=(), unpaired=(chk.pairs[0].report, *chk.unpaired))
+    assert larger.section(files, none) == ""  # nothing in view: there is nothing to compare
+    assert "No larger file in the case lists an account of the phone in" in larger.record(
+        files, none
+    )
+    assert "holds no larger file, a UFDR or a full extraction, to compare" in larger.record(
+        files, replace(none, larger=())
+    )
+    assert "No phone file in the case is marked as a curated report" in larger.record(
+        files, replace(none, unpaired=())
+    )
 
 
 def test_claim_page_says_what_the_larger_source_holds_near_it(db, conn) -> None:

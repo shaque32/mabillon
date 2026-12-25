@@ -63,16 +63,17 @@ the scripted case).
   about 7:58 p.m. on March 9, 2026, Item 1 placed a call to +1 (212) 555-0122") waits on its
   claim page for you.
 - **One exhibit**, "Government Exhibit 4 (synthetic demo)" (eval/demo.py): two Item 1 messages
-  as an exhibit would print them next to paragraph 6, so the Exhibits tab shows what it does.
-  Both are found. An exhibit never changes a verdict.
-- **`mabillon demo --paired`** builds the same scripted case and then imports `item1-full.ufdr`, a
-  UFDR of Item 1 that holds records the curated report does not (eval/synthetic/paired.py). It
-  is imported after the audit, so every verdict is the same as in the plain demo. The Selection
-  tab then shows the paired selection audit (each report record found once, more than once or
-  not found in the UFDR, and the records left out near each claim), and C05's page says the UFDR
-  holds 4 records within an hour of its messages that the report does not, such as "or sunday
-  works too". It never changes a verdict. A plain `mabillon demo` goes back to the case without it;
-  a saved audit (`--from-case`) is kept but not used for a `--paired` run.
+  as an exhibit would print them next to paragraph 6, so the Exhibits page shows what it does:
+  both are found, and the next two messages are left out. An exhibit never changes a verdict.
+- **`mabillon demo --paired`** builds the same scripted case and then imports `item1-full.ufdr`,
+  a UFDR of Item 1 that holds records the curated report does not (eval/synthetic/paired.py). It
+  is imported after the audit, so every verdict is the same as in the plain demo. Quoted
+  messages (Selection in the menu) then shows the paired selection audit (each report record
+  found once, more than once or not found in the UFDR, and the records left out near each
+  claim), and C05's page says the UFDR holds 4 records within an hour of its messages that the
+  report does not, such as "or sunday works too". It never changes a verdict. A plain
+  `mabillon demo` goes back to the case without it; a saved audit (`--from-case`) is kept but not
+  used for a `--paired` run.
 
 ## The 10-minute flow
 
@@ -81,9 +82,10 @@ analyst or make any call for you. It does the searching and scrolling, hands you
 records, and nothing counts as supported unless its code checks carry it against the records
 or you accept it yourself. Every finding says which."
 
-1. **Cases, then the case.** One case, nothing else on the screen. Open it. The setup page
-   shows the three imported files, each with its SHA-256, and "curated report (examiner-selected;
-   cannot show absence)".
+1. **Cases, then the case.** One case, nothing else on the screen. Open it. Case overview says
+   3 of 23 claims need you, names the next one with its button, and shows the nine steps from the
+   files to the saved report. Its last fold lists the three imported files, each with its SHA-256,
+   the phone reports as "Curated report (examiner-selected; cannot show absence)".
 2. **Claims queue.** 20 claims from the affidavit plus the scripted demo's D01, D02 and D03:
    8 supported (all expert-confirmed), 6 contradicted, 9 unproven (C05 among them, "Support
    found: do you agree?"). Next up is D03: "Proposed by agent: the testability agent proposed
@@ -123,8 +125,10 @@ or you accept it yourself. Every finding says which."
 6. **The traps (pick three or four from the answer key below).** On each claim read the reasons
    under the verdict and the Checks table: the reason is written out, with the
    records it rests on.
-7. **Report.** The printable claims report: verdicts, cited records with their source rows,
-   limitations (the owner stipulations, curated reports), source hashes and the audit log.
+7. **Report.** The page in front of it says what still waits before the report goes out and what
+   it says now. Press **Read the report** for the printable claims report: verdicts, cited records
+   with their source rows, limitations (the owner stipulations, curated reports), source hashes
+   and the audit log.
 
 Mabillon itself never says guilty, innocent, leader or deleted. A reason or note you type is
 yours, so it shows exactly as you wrote it, those words included.

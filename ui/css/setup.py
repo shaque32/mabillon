@@ -1,448 +1,423 @@
-"""Set up and run (/setup, /run).
+"""Set up and run (/setup).
 
-This page's own CSS, scoped to its markup (see ui/css/__init__.py).
+This page's own CSS, scoped to its markup (see ui/css/__init__.py). The cards, folds, notes and
+fields are the shared parts (ui/css/parts.py).
 """
 
 CSS = """
-/* Set up's tables: words stay whole (a cell wraps only between words), controls sit on one
-   row, and the claims table's wording column takes the room. */
-table.tidy td { overflow-wrap: break-word; }
-table.tidy td.nowrap { white-space: nowrap; }
-table.tidy td .mono { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
-table.tidy td.controls { width: 1%; white-space: nowrap; }
-table.tidy .row-actions { display: flex; flex-wrap: nowrap; gap: var(--s2); align-items: center; }
-table.tidy .row-actions form.inline { display: flex; gap: var(--s2); align-items: center; }
-table.tidy .row-actions input[type=text] { min-width: 0; width: 170px; }
-table.tidy .row-actions button { margin: 0; }
-table.tidy td.controls details { margin: var(--s1) 0 0; }
-table.claim-order td.brief { white-space: nowrap; }
-table.claim-order td .where, table.claim-order td .kind { font-size: var(--t1);
-  line-height: var(--l1); color: var(--muted); }
-table.claim-order td .where::before { content: "\\A"; white-space: pre; }
-table.claim-order td .kind::before { content: " \\B7  "; white-space: pre; }
-table.claim-order td.brief:nth-child(3) { font-size: var(--t1); line-height: var(--l1);
-  color: var(--muted); white-space: normal; min-width: 96px; }
-table.claim-order p.unwritten { margin: var(--s1) 0 0; font-weight: 600; font-size: var(--t1);
-  line-height: var(--l1); }
-#left-out h3 { margin: var(--s4) 0 var(--s1); font: 600 var(--t2)/var(--l2) var(--sans); }
-#left-out blockquote { margin: var(--s1) 0 0; }
-#left-out li + li { margin-top: var(--s2); }
-#left-out p.unsaid { margin: var(--s1) 0 0; }
-table.claim-order details.claim-para { margin: var(--s1) 0 0; }
-table.claim-order details.claim-para > summary { color: var(--muted); font-size: var(--t1);
-  line-height: var(--l1); }
-table.claim-order details.claim-para blockquote { margin: var(--s1) 0 0; }
-table.claim-order td.decide { width: 1%; white-space: nowrap; overflow-wrap: normal; }
-table.claim-order .claim-actions { display: inline-flex; flex-wrap: nowrap; gap: var(--s1);
-  align-items: center; vertical-align: middle; }
-table.claim-order .claim-actions form.inline { display: flex; gap: var(--s1); }
-table.claim-order .claim-actions button { margin: 0; }
-/* Quiet controls on every row: the arrows and Remove show a fill only on hover or focus */
-table.claim-order .claim-actions button:not([value=accepted]) { background: transparent;
-  border-color: transparent; font-weight: 400; color: var(--muted); }
-table.claim-order .claim-actions button:not([value=accepted]):hover,
-table.claim-order .claim-actions button:not([value=accepted]):focus-visible {
-  background: var(--well); color: var(--ink); }
-table.claim-order .claim-actions button[name=delta] { padding: 0 var(--s2); }
-/* Remove stays apart from the reorder buttons, so a slip on Down does not land on it */
-table.claim-order .claim-actions form:last-child { margin-left: var(--s3); }
-table.claim-order td.decide details { display: inline-block; vertical-align: middle;
-  margin: 0 0 0 var(--s3); white-space: normal; }
-table.claim-order td.decide details[open] { display: block; margin: var(--s2) 0 0; }
-table.claim-order td.decide details > summary { white-space: nowrap; color: var(--muted);
-  font-size: var(--t1); line-height: var(--l1); }
-table.claim-order td.decide textarea { width: 100%; min-width: 260px; margin: var(--s1) 0; }
+/* ---- a case being set up: the five steps and what the examiner stated about AI at the left, the
+   open step at the right, and under it the case's own file */
+.pg-setup .su-cols { display: grid; grid-template-columns: 296px minmax(0, 1fr);
+  grid-template-rows: auto 1fr; gap: 0 var(--s6); align-items: start; }
+.pg-setup .su-side { grid-column: 1; grid-row: 1 / span 2; position: sticky;
+  top: calc(var(--top) + var(--s4)); display: grid; gap: var(--s5); }
+.pg-setup .su-do { grid-column: 2; min-width: 0; }
+.pg-setup .su-file { grid-column: 2; margin: var(--s5) 0 0; }
+.pg-setup .su-file > h2 { margin: 0 0 var(--s3); font: 600 var(--t2)/var(--l2) var(--sans); }
 
-/* Set up and run: the page's headline (what waits on the examiner), then a rail of five
-   steps. The rail shows how far the case is, so nothing over the headline repeats it. */
-.pg-setup .hero { margin: 0 0 var(--s5); }
-.pg-setup .hero h1 { margin: 0; }
-.pg-setup .flash.recovery { max-width: none; }
-.pg-setup .cols { display: grid; grid-template-columns: minmax(0, 1fr) 264px; gap: var(--s6);
-  align-items: start; }
-
-/* the rail: each step hangs on a node, and a line joins the nodes. A done step and a step still
-   to do are one row each, and rows that touch read as one card; the step that needs the
-   examiner is the one raised card; Run, until its turn, is a quiet dashed panel. */
-ol.steps { list-style: none; display: flex; flex-direction: column; margin: 0; padding: 0; }
-ol.steps > li.step { position: relative; max-width: none; margin: 0; padding-left: var(--s7); }
-ol.steps > li.step + li.step { margin-top: var(--s4); }
-ol.steps > li.row + li.row { margin-top: 0; }
-.step .node { position: absolute; left: 0; top: var(--s4); z-index: 1; display: grid;
-  place-items: center; width: 24px; height: 24px; margin-top: var(--s1); border-radius: 50%; }
-.step .node.ok { background: var(--ink); color: var(--surface); }
-.step .node.ok svg.i { width: 13px; height: 13px; stroke-width: 2.6; }
-.step .node.cur { background: var(--accent-wash); border: 2px solid var(--accent);
-  outline: 4px solid var(--accent-wash); }
-.step .node.cur::after { content: ""; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--accent); }
-.step .node.wait { background: var(--paper); border: 1px solid var(--line-strong);
-  color: var(--muted); }
-.step .node.wait svg.i { width: 12px; height: 12px; }
-.step.now .node { top: var(--s5); margin-top: 0; }
-.step.later .node { margin-top: 0; }
-ol.steps > li.step::before { content: ""; position: absolute; left: 0; top: var(--s7);
-  bottom: calc(-1 * var(--s4)); width: 13px; border-right: 2px solid var(--ink); }
-ol.steps > li.step:has(+ .now)::before { bottom: calc(-1 * var(--s6)); }
-ol.steps > li.step:has(+ .later)::before { bottom: calc(-1 * var(--s5)); }
-ol.steps > li.now::before { margin-top: var(--s1); bottom: calc(-1 * var(--s5)); }
-ol.steps > li.now::before, ol.steps > li.todo::before, ol.steps > li.idle::before {
-  border-right: 2px dashed var(--line-strong); }
-ol.steps > li.step:last-child::before { display: none; }
-
-.step .panel { display: block; margin: 0; background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius); }
-.step details.panel { overflow: hidden; }
-ol.steps > li.row:has(+ li.row) .panel { border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0; }
-ol.steps > li.row + li.row .panel { border-top: 0; border-top-left-radius: 0;
-  border-top-right-radius: 0; }
-.steps h2 { margin: 0; font: 600 var(--t2)/var(--l2) var(--sans); }
-.steps h2:target { outline: 0; }
-details.srow > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto 16px;
-  gap: 0 var(--s3); align-items: center; width: auto; margin: 0;
-  padding: var(--s3) var(--s4) var(--s3) var(--s5); border-radius: 0; }
-details.srow > summary::before { content: none; }
-details.srow[open] > summary { margin-bottom: 0; }
-details.srow > summary:hover { background: var(--paper); }
-details.srow > summary:focus-visible { outline-offset: -2px; }
-details.srow > summary h2 { grid-column: 1; }
-.srow .fact { grid-column: 1; grid-row: 2; font: 500 var(--t1)/var(--l1) var(--sans);
-  color: var(--muted); }
-.srow summary .chips { grid-column: 2; grid-row: 1 / span 2; justify-content: flex-end; }
-.pg-setup .chips { display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s1) var(--s4); }
-.pg-setup .chev { grid-column: 3; grid-row: 1 / span 2; display: grid; color: var(--muted);
-  transition: transform 0.2s var(--ease); }
-.pg-setup details[open] > summary .chev { transform: rotate(180deg); }
-.srow > .body { padding: var(--s1) var(--s5) var(--s5); }
-.srow > .body > :last-child, .step .panel > :last-child { margin-bottom: 0; }
-
-/* the step that needs you, and Run */
-.step.now .panel { padding: var(--s5); border-color: var(--accent-line); }
-/* a step that never shuts, outside its turn: an open card as quiet as a row (the model step,
-   whose two consent boxes stay in view once the choice is saved) */
-.step.card .panel { padding: var(--s3) var(--s5) var(--s5); }
-.step.card .phead { min-height: 40px; }
-.step.later .panel { padding: var(--s4) var(--s5); background: transparent;
-  border: 1px dashed var(--line-strong); }
-.phead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s4);
-  align-items: center; margin: 0 0 var(--s3); }
-.step.now .phead h2 { font: 600 var(--t3)/var(--l3) var(--sans); }
-.phead h2, .phead .fact { grid-column: 1; }
-.phead .fact { margin: 0; font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-.phead .chips { grid-column: 2; grid-row: 1 / span 2; }
-.step .panel form.plain, .step .panel form.box { margin: var(--s3) 0 var(--s4); }
-
-/* tables inside a step stack: each row is a short block, its cells one under another, and the
-   header row stays for screen readers only. A step's column is too narrow for five columns. */
-.steps table { margin: var(--s2) 0 var(--s4); }
-.steps table:not(.tidy) { display: block; overflow-x: auto; }
-table.tidy, table.tidy tbody { display: block; overflow: visible; }
-table.tidy thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip-path: inset(50%); }
-table.tidy tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--s1) var(--s3); padding: var(--s3) var(--s4);
-  border-bottom: 1px solid var(--line); }
-table.tidy tbody tr:last-child { border-bottom: 0; }
-table.tidy tbody td { display: block; grid-column: 1 / -1; width: auto; padding: 0;
-  border: 0; white-space: normal; overflow-wrap: anywhere; }
-table.tidy td .mono { white-space: normal; overflow-wrap: anywhere; }
-table.claim-order tbody td:nth-child(1) { grid-column: 1; }
-table.claim-order tbody td:nth-child(2) { grid-column: 2; }
-table.claim-order td .where::before { content: "  "; }
-table.claim-order td.brief:nth-child(3) { min-width: 0; }
-table.claim-order td.decide { width: auto; white-space: normal; }
-table.tidy .row-actions { flex-wrap: wrap; }
-table.tidy .row-actions input[type=text] { flex: 0 1 220px; width: auto; }
-/* a stacked cell says what it holds, since the header row is out of view */
-table.tidy td[data-label]::before { content: attr(data-label); display: block;
-  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-table.tidy td.mono[data-label]::before { display: inline; margin-right: var(--s2); }
-table.tidy td.dev { font-weight: 600; }
-table.tidy td.dev .mono { font-weight: 400; }
-table.tidy td.controls { margin-top: var(--s1); }
-table.tidy tr:target { border-radius: var(--radius); }
-
-/* the events form: each field under its label, two to a row */
-#events form.box { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s3) var(--s4); align-items: end; }
-#events form.box > label { display: grid; gap: var(--s1); margin: 0;
-  font: 600 var(--t1)/var(--l1) var(--sans); }
-#events form.box > label:has(> textarea) { grid-column: 1 / -1; }
-#events form.box > button { justify-self: start; margin: 0; }
-#events input[type=date] { height: var(--control); padding: 0 var(--s3);
-  font: 400 var(--t2)/var(--l2) var(--sans); color: var(--ink); background: var(--surface);
-  border: 1px solid var(--line-strong); border-radius: var(--radius); }
-#events .select { width: 100%; }
-
-/* the files of the case: one block per file, its limits in view, the rest in its Read more */
-ul.files { list-style: none; margin: 0 0 var(--s3); padding: 0; border: 1px solid var(--line);
+/* the five steps, one under the other, a line from mark to mark. The whole row opens its step */
+.pg-setup .su-steps { margin: 0; padding: 0; list-style: none; }
+.pg-setup .su-steps li { position: relative; display: grid;
+  grid-template-columns: 24px minmax(0, 1fr); gap: 0 var(--s3); max-width: none; margin: 0;
+  padding: var(--s2) var(--s3); border-radius: var(--radius); }
+.pg-setup .su-steps li:not(:last-child)::before { content: ""; position: absolute;
+  top: var(--s6); bottom: calc(-1 * var(--s1)); left: var(--s3); width: 12px;
+  margin-top: var(--s1); border-right: 1px solid var(--line-strong); }
+.pg-setup .su-steps li:hover { background: var(--well); }
+.pg-setup .su-steps li[aria-current] { background: var(--accent-wash); }
+.pg-setup .su-steps a { display: block; min-height: 24px; font: 600 var(--t2)/var(--l2) var(--sans);
+  color: var(--ink); text-decoration: none; translate: none; }
+.pg-setup .su-steps a::after { content: ""; position: absolute; inset: 0;
   border-radius: var(--radius); }
-ul.files > li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto;
-  gap: var(--s1) var(--s3); align-items: start; max-width: none; margin: 0;
-  padding: var(--s3) var(--s4); }
-ul.files > li + li { border-top: 1px solid var(--line); }
-ul.files > li > svg.i { margin-top: var(--s1); color: var(--muted); }
-ul.files b { overflow-wrap: anywhere; }
-ul.files .num { font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted);
-  white-space: nowrap; font-variant-numeric: tabular-nums; }
-ul.files .more { grid-column: 2 / -1; display: grid; gap: var(--s1); font-size: var(--t1);
+.pg-setup .su-steps small { display: block; }
+.pg-setup .su-steps li[aria-current] small { color: var(--ink); }
+/* what a file cannot show, and what still waits on the examiner: small, always in view */
+.pg-setup .su-lim, .pg-setup .su-you { display: flex; gap: var(--s1); max-width: none;
+  margin: var(--s1) 0 0; font-size: var(--t1); line-height: var(--l1); color: var(--ink); }
+.pg-setup .su-lim svg.i, .pg-setup .su-you svg.i { width: 14px; height: 14px;
+  color: var(--muted); translate: 0 2px; }
+.pg-setup .su-you svg.i { color: var(--accent); }
+
+/* what the examiner stated about AI, dated */
+.pg-setup .su-say { padding: var(--s4) 0 0 var(--s3); border-top: 1px solid var(--line);
+  font-size: var(--t1); line-height: var(--l1); }
+.pg-setup .su-say h2 { margin: 0 0 var(--s2); font: 600 var(--t2)/var(--l2) var(--sans); }
+.pg-setup .su-say h3 { display: flex; align-items: center; gap: var(--s1); margin: 0;
+  font: 600 var(--t1)/var(--l1) var(--sans); }
+.pg-setup .su-say h3 svg.i { width: 14px; height: 14px; }
+.pg-setup .su-say p { max-width: none; margin: 0 0 var(--s3); }
+.pg-setup .su-say p:last-child { margin: 0; }
+
+/* the app's own list of names it cannot print in a sentence, when it stands under the page */
+.pg-setup + .names-here { margin-top: var(--s5); }
+
+/* on a phone: the five marks over the open step */
+.pg-setup .su-dots { display: none; }
+
+/* ---- the open step */
+.pg-setup .su-step > p:first-child { margin: 0 0 var(--s5); }
+.pg-setup .su-step > p:only-child { margin: 0; }
+.pg-setup .su-step h2 { margin: 0 0 var(--s1); font: 600 var(--t2)/var(--l2) var(--sans); }
+.pg-setup .su-step > .k-note { margin: 0 0 var(--s4); }
+/* the document's words flow: a line of its page is no line here */
+.pg-setup .su-flow .q { white-space: normal; }
+.pg-setup .su-go { display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--s2) var(--s4); margin: var(--s5) 0 0; }
+.pg-setup .su-go :is(button, a.button) { margin: 0; }
+.pg-setup .su-foot { max-width: none; margin: var(--s4) 0 0; font-size: var(--t1);
   line-height: var(--l1); color: var(--muted); }
-ul.files .more > div:first-of-type { font-size: var(--t2); line-height: var(--l2);
-  color: var(--ink); }
-ul.files .more p { max-width: none; }
-
-/* where the case's AI runs: two cards to choose from, each with what it needs under it; then
-   the two consent boxes, whole; then Save */
-#cloud:target { outline: 0; }
-#cloud h3 { margin: 0 0 var(--s1); }
-#cloud .now { margin: 0 0 var(--s3); font-size: var(--t1); line-height: var(--l1);
+.pg-setup .su-foot + .su-para { margin-top: var(--s3); }
+/* what a job at work keeps shut, and until when */
+.pg-setup .su-wait { max-width: none; margin: var(--s2) 0 0; font-size: var(--t1);
+  line-height: var(--l1); color: var(--muted); }
+.pg-setup .su-go > .su-wait { margin: 0; }
+.pg-setup .su-count { display: inline-block; margin-left: var(--s2); }
+.pg-setup :is(.su-step, .su-know) ~ .k-folds { margin-top: var(--s4); }
+.pg-setup .su-more { margin: var(--s3) 0 0; }
+.pg-setup .su-more > summary { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
-#cloud .now strong { font-weight: 500; }
-.step.now #cloud .now strong { font-weight: 400; }
-fieldset.opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3);
-  align-items: start; margin: 0 0 var(--s3); }
-.pg-setup .opt { display: flex; flex-direction: column; min-width: 0;
+.pg-setup .su-more > p { margin: 0; }
+
+/* what comes before every step: the examiner's name, a new case's recovery key */
+.pg-setup .su-key:not(:last-child) { margin: 0 0 var(--s4); }
+.pg-setup .su-key .nameform { margin: 0; }
+.pg-setup .su-key .k-acts { margin: 0; }
+.pg-setup .su-key .su-code { max-width: none; margin: 0 0 var(--s4); padding: var(--s4);
+  background: var(--well); border-radius: var(--radius); font-size: var(--t4);
+  line-height: var(--l4); color: var(--ink); overflow-wrap: normal; user-select: all; }
+
+/* step 1: the files. A row that takes one, then one row for each that is in */
+.pg-setup .su-in { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 0 var(--s3);
+  padding: var(--s4) 0; border-top: 1px solid var(--line); }
+.pg-setup .su-in > svg.i, .pg-setup .su-got > svg.i { width: 20px; height: 20px;
+  color: var(--muted); translate: 0 1px; }
+.pg-setup .su-in h2 label { margin: 0; font: inherit; }
+.pg-setup .su-in p { max-width: none; margin: 0 0 var(--s3); }
+.pg-setup .su-files + .su-in { border-top: 0; }
+.pg-setup .su-another .su-in { padding-bottom: 0; border-top: 0; }
+.pg-setup .su-more .su-in { padding-bottom: 0; border-top: 0; }
+.pg-setup .su-pick { display: grid; grid-template-columns: minmax(0, 1fr) 192px;
+  gap: var(--s2) var(--s3); align-items: center; }
+.pg-setup .su-pick input { width: 100%; min-width: 0; margin: 0; }
+.pg-setup .su-pick button { min-width: 0; margin: 0; }
+/* a file that was not added: its field in red, then what was wrong and what to do */
+.pg-setup .su-bad input[type=file] { border-color: var(--signal); }
+.pg-setup .su-why { grid-column: 1 / -1; min-width: 0; }
+.pg-setup .su-why p { margin: 0 0 var(--s1); }
+.pg-setup .su-dates { margin: var(--s3) 0 0; }
+.pg-setup .su-dates > summary { font-size: var(--t1); line-height: var(--l1);
+  color: var(--muted); }
+.pg-setup .su-dates .k-field { margin: var(--s2) 0 0; }
+.pg-setup .su-files { margin: 0; padding: 0; list-style: none; }
+.pg-setup .su-got { display: grid; grid-template-columns: 24px minmax(0, 1fr);
+  gap: 0 var(--s3); max-width: none; margin: 0; padding: var(--s4) 0;
+  border-bottom: 1px solid var(--line); }
+.pg-setup .su-got:first-child { padding-top: 0; }
+.pg-setup .su-got p { max-width: none; margin: 0 0 var(--s1); overflow-wrap: anywhere; }
+.pg-setup .su-got .k-limit { margin: 0 0 var(--s1); }
+.pg-setup .su-got details { margin: var(--s2) 0 0; }
+.pg-setup .su-got details > summary { font-size: var(--t1); line-height: var(--l1);
+  color: var(--muted); }
+.pg-setup .su-got dl { grid-template-columns: 96px minmax(0, 1fr); gap: var(--s2) var(--s4);
+  margin: var(--s3) 0; font-size: var(--t1); line-height: var(--l1); }
+.pg-setup .su-got h3 { margin: 0; }
+.pg-setup .su-got .k-note { margin: var(--s2) 0; }
+.pg-setup .su-got .k-note ul { margin: 0 0 var(--s2); }
+.pg-setup .su-top { display: flex; align-items: baseline; justify-content: space-between;
+  gap: var(--s3); }
+.pg-setup .su-top h2 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.pg-setup .su-top .n { flex: none; font-variant-numeric: tabular-nums; }
+.pg-setup .su-gone { padding: var(--s3) 0 0; }
+/* a file's name in its button: a long one wraps */
+.pg-setup .su-gone .su-pick button { white-space: normal; overflow-wrap: anywhere; }
+
+/* step 2: where the AI runs. The place picked opens what it needs, with no script */
+.pg-setup .su-ai h2 { margin: var(--s5) 0 var(--s2); }
+.pg-setup .su-tick { display: grid; grid-template-columns: 18px minmax(0, 1fr);
+  gap: 0 var(--s3); max-width: none; margin: 0; padding: var(--s3) var(--s4);
+  background: var(--well); border-radius: var(--radius);
+  font: 400 var(--t2)/var(--l2) var(--sans); }
+.pg-setup .su-tick:has(input:checked) { background: var(--accent-wash); }
+.pg-setup .su-two { grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto repeat(4, auto); gap: 0 var(--s4); margin: var(--s5) 0 0; }
+.pg-setup .su-two label.su-way:has(> input) { grid-row: span 4; grid-template-rows: subgrid;
+  gap: var(--s2) var(--s3); cursor: pointer; }
+.pg-setup .su-way > :not(input) { grid-column: 2; }
+.pg-setup .su-way b small { font-weight: 400; }
+.pg-setup .su-est { max-width: none; margin: var(--s2) 0 0; font-size: var(--t1);
+  line-height: var(--l1); color: var(--muted); }
+.pg-setup .su-how { margin: var(--s1) 0 0; }
+.pg-setup .su-cloudy, .pg-setup .su-local, .pg-setup .su-stays { display: none; }
+.pg-setup .su-ai:has(input[value=fast]:checked) .su-cloudy,
+.pg-setup .su-ai:has(input[value=local]:checked) .su-local { display: block; }
+/* a case that concerns a minor stays on this computer: the cloud is not offered */
+.pg-setup .su-ai:has(#minor:checked) .su-stays { display: flex; gap: var(--s2);
+  max-width: none; margin: var(--s3) 0 0; }
+.pg-setup .su-ai:has(#minor:checked) .su-cloudy { display: none; }
+.pg-setup .su-ai:has(#minor:checked) .su-sign .su-tick { pointer-events: none;
+  color: var(--muted); }
+.pg-setup .su-ai:has(#minor:checked) .su-two .su-way.cloud { pointer-events: none;
+  background: var(--well); border-style: dashed; color: var(--muted); }
+.pg-setup .su-stays svg.i { translate: 0 3px; }
+.pg-setup .su-only { display: grid; grid-template-columns: 18px minmax(0, 1fr);
+  gap: 0 var(--s3); margin: var(--s1) 0 0; font: 400 var(--t2)/var(--l2) var(--sans); }
+.pg-setup .su-only small, .pg-setup .su-tick small { display: block; }
+.pg-setup .su-has { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 0 var(--s3); align-items: center; padding: var(--s3) var(--s4);
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.pg-setup .su-has p { max-width: none; margin: 0; }
+.pg-setup .su-has small { display: block; }
+.pg-setup .su-has b { font-weight: 500; }
+.pg-setup .su-has button { margin: 0; }
+.pg-setup .su-has svg.i { color: var(--muted); }
+.pg-setup .su-check { margin: var(--s3) 0 0; }
+
+/* step 3: one paragraph at a time, then its claims */
+.pg-setup .su-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1);
+  margin: 0 0 var(--s4); font: 500 var(--t1)/var(--l1) var(--sans);
+  font-variant-numeric: tabular-nums; }
+.pg-setup .su-strip > span { margin-right: var(--s1); color: var(--muted); }
+.pg-setup .su-strip a { display: inline-flex; align-items: center; justify-content: center;
+  gap: var(--s1); min-width: 36px; height: 32px; padding: 0 var(--s2); color: var(--ink);
   background: var(--surface); border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease); }
-.pg-setup .opt:has(> label input:checked) { background: var(--accent-wash);
-  border-color: var(--accent); }
-.pg-setup .opt > label { display: grid; grid-template-columns: 18px minmax(0, 1fr);
-  gap: 0 var(--s3); margin: 0; padding: var(--s3) var(--s4); cursor: pointer; }
-.pg-setup .opt .name { display: flex; flex-wrap: wrap; align-items: center;
-  gap: var(--s1) var(--s2); font-weight: 600; }
-.pg-setup .opt .desc { grid-column: 2; font: 500 var(--t1)/var(--l1) var(--sans);
-  color: var(--muted); }
-/* under a choice, what it needs (the key; the local model's check): a line that opens in place.
-   "recommended" sits at the line's right end; a long line, or the open form, takes the row
-   under it. */
-.pg-setup .opt .foot { display: flex; flex-direction: row-reverse; flex-wrap: wrap;
-  justify-content: space-between; align-items: flex-start; gap: 0 var(--s2);
-  padding: var(--s1) var(--s4); border-top: 1px solid var(--line); font-size: var(--t1);
-  line-height: var(--l1); }
-.pg-setup .opt .foot > details { flex: 0 1 auto; min-width: 0; }
-.pg-setup .opt .foot > details[open] { flex-basis: 100%; }
-.pg-setup .opt .foot > details:only-child { margin-right: auto; }
-.pg-setup .opt .foot > .chip { margin: var(--s1) 0; }
-.pg-setup .opt .foot > p { flex: 1 1 100%; }
-.pg-setup .opt:has(> label input:checked) .foot { border-color: var(--accent-line); }
-.pg-setup .opt .foot:empty { display: none; }
-.pg-setup .opt .foot details { margin: 0; }
-.pg-setup .opt .foot details > summary { display: flex; align-items: flex-start; gap: var(--s2);
-  font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-.pg-setup .opt .foot details > summary:hover { color: var(--ink); }
-.pg-setup .opt .foot details > summary::before { order: 9; margin: 0; }
-.pg-setup .opt .foot details > summary svg.i { width: 14px; height: 18px; }
-.pg-setup .opt .foot details > summary::before { margin-top: var(--s1); }
-.pg-setup .opt .foot details[open] { padding-bottom: var(--s3); }
-.pg-setup .opt .foot p { margin: var(--s2) 0; }
-.pg-setup .opt .foot .inline-actions input { flex: 1 1 140px; min-width: 0; }
-.pg-setup .opt .foot .checks label { padding: var(--s2) var(--s3); }
-.pg-setup .consent { display: grid; gap: var(--s2); margin: 0 0 var(--s4); }
-.pg-setup label.tick { display: grid; grid-template-columns: 18px minmax(0, 1fr);
-  gap: var(--s3); max-width: none; margin: 0; padding: var(--s3) var(--s4);
-  background: var(--well); border: 1px solid var(--well); border-radius: var(--radius);
-  cursor: pointer; text-wrap: pretty;
-  transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease); }
-.pg-setup label.tick:hover { border-color: var(--line-strong); }
-.pg-setup label.tick:has(input:checked) { background: var(--accent-wash);
-  border-color: var(--accent-line); }
-.pg-setup form.choice { margin: 0; }
-.pg-setup .pfoot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
-
-/* beside the rail: the case's facts and its last audit, as two plain lists with a hairline
-   between them */
-.pg-setup .side { position: sticky; top: calc(var(--top) + var(--s5)); display: grid;
-  gap: var(--s4); }
-.pg-setup .sidecard { display: block; color: var(--ink); text-decoration: none; }
-.pg-setup .sidecard + .sidecard { padding-top: var(--s4); border-top: 1px solid var(--line); }
-.pg-setup .side h2 { margin: 0; font: 600 var(--t2)/var(--l2) var(--sans); }
-.pg-setup dl.kv { margin: var(--s2) 0 0; }
-.pg-setup dl.kv > div { display: flex; align-items: center; gap: var(--s3);
-  padding: var(--s2) 0; }
-.pg-setup dl.kv > div + div { border-top: 1px solid var(--line); }
-.pg-setup dl.kv dt { flex: 1; font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-.pg-setup dl.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
-.pg-setup a.audit:hover .lbl { color: var(--ink); text-decoration: underline 1px var(--muted);
-  text-underline-offset: 0.2em; }
-.pg-setup .audit .hd { display: flex; align-items: baseline; justify-content: space-between;
-  gap: var(--s2); font-variant-numeric: tabular-nums; }
-.pg-setup .audit .lbl { font: 500 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
-/* one mark per claim, by verdict: against is the signal, unproven the neutral, not tested a
-   dashed ring. Supported is an ink ring until its verdict earned the green (v-earned, which only
-   _vcls writes): then a green ring for the code checks or counsel, solid for an expert. */
-.pg-setup .tally { display: flex; margin: var(--s3) 0 0; }
-.pg-setup .tally .s { flex: 1; min-width: 0; }
-.pg-setup .tally .s::before { content: ""; display: block; width: calc(100% - 2px);
-  height: 10px; border-radius: var(--radius-s); border: 1px solid var(--muted);
-  background: var(--muted); }
-.pg-setup .tally .s.first { margin-left: var(--s1); }
-.pg-setup .tally .s:first-child { margin-left: 0; }
-.pg-setup .tally .s.con::before { background: var(--signal); border-color: var(--signal); }
-.pg-setup .tally .s.unp::before { background: var(--neutral); border-color: var(--neutral); }
-.pg-setup .tally .s.v-nt::before { background: transparent; border-color: var(--muted);
-  border-style: dashed; }
-.pg-setup .tally .s.sup::before { background: transparent; border-color: var(--ink); }
-.pg-setup .tally .s.v-earned::before { background: var(--support-wash);
-  border-color: var(--support); }
-.pg-setup .tally .s.v-sup.v-earned::before { background: var(--support); }
-.pg-setup ul.legend { list-style: none; display: grid; gap: var(--s1);
-  margin: var(--s3) 0 0; padding: 0; font: 500 var(--t1)/var(--l1) var(--sans);
-  color: var(--muted); }
-.pg-setup ul.legend li { display: grid; grid-template-columns: 18px 16px minmax(0, 1fr);
-  gap: var(--s2); align-items: center; margin: 0; }
-.pg-setup ul.legend .n { text-align: right; font: 400 var(--t2)/var(--l2) var(--sans);
-  color: var(--ink); font-variant-numeric: tabular-nums; }
-.pg-setup ul.legend li.con svg.i { color: var(--signal); }
-
-/* the case file: housekeeping that is not a step (your name, encryption, backup), one card of
-   rows. A row's one line that must not be missed stays in view while it is closed. */
-.pg-setup h2.cf-head { margin: var(--s7) 0 var(--s3) var(--s7);
-  font: 600 var(--t2)/var(--l2) var(--sans); }
-.casefile { margin-left: var(--s7); background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius); overflow: hidden; }
-.casefile > * + * { border-top: 1px solid var(--line); }
-.casefile details.cfold { margin: 0; }
-.casefile details.cfold > summary, .casefile .cfrow { display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 var(--s3); align-items: center;
-  width: auto; margin: 0; padding: var(--s3) var(--s4); border-radius: 0; }
-.casefile details.cfold > summary::before { content: none; }
-.casefile details.cfold > summary:hover { background: var(--paper); }
-.casefile details.cfold > summary:focus-visible { outline-offset: -2px; }
-.casefile summary > svg.i, .casefile .cfrow > svg.i { grid-row: 1 / span 2;
-  color: var(--muted); }
-.casefile h2 { grid-column: 2; margin: 0; font: 400 var(--t2)/var(--l2) var(--sans); }
-.casefile h2:target { outline: 0; }
-.casefile .said { grid-column: 2; grid-row: 2; font: 500 var(--t1)/var(--l1) var(--sans);
-  color: var(--muted); }
-.casefile .said strong { color: var(--ink); }
-.casefile .cfold > .body { padding: 0 var(--s4) var(--s4) var(--s7); }
-.casefile .cfold > .body > :last-child { margin-bottom: 0; }
-.casefile .cfold > .body form.box { margin: var(--s3) 0 0; }
-.casefile .cfold > .body form.box input[type=password] { margin: 0 0 var(--s2); }
-.casefile .cfold > .body h3:first-child { margin-top: 0; }
-.casefile .cfrow > form.box { grid-column: 3; grid-row: 1 / span 2; margin: 0; }
-.casefile .cfrow > p { grid-column: 2 / -1; margin: var(--s1) 0 0; }
-.casefile .cfrow > form.nameform { grid-column: 2 / -1; grid-row: auto;
+  border-radius: var(--radius); text-decoration: none; }
+.pg-setup .su-strip a:hover { background: var(--well); }
+.pg-setup .su-strip a.ok { background: var(--sunk); border-color: var(--sunk); }
+.pg-setup .su-strip a[aria-current] { background: var(--accent); border-color: var(--accent);
+  color: var(--surface); font-weight: 600; }
+.pg-setup .su-strip svg.i { width: 12px; height: 12px; }
+.pg-setup .su-every-para { margin: 0 0 var(--s4); }
+.pg-setup .su-every-para .su-strip { margin: var(--s2) 0 0; }
+.pg-setup .su-para { margin: 0 0 var(--s5); padding: var(--s4); background: var(--paper);
+  border-radius: var(--radius); }
+.pg-setup .su-para h2 { margin: 0 0 var(--s2); }
+.pg-setup .su-claims .su-top { align-items: center; }
+.pg-setup .su-cl { margin: var(--s2) 0 0; padding: 0; list-style: none; }
+.pg-setup .su-cl li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: var(--s1) var(--s3); align-items: start; max-width: none; margin: 0;
+  padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.pg-setup .su-cl p { margin: 0; }
+.pg-setup .su-cl .id { font-variant-numeric: tabular-nums; }
+/* an id the examiner made up can be long */
+.pg-setup .su-cl .id, .pg-setup .su-all li > b { min-width: 0; overflow-wrap: anywhere; }
+.pg-setup .su-cl .id a { color: var(--ink); text-decoration: none; }
+.pg-setup .su-cl .id a:hover { text-decoration: underline 1px var(--muted); }
+.pg-setup .su-cl .tx { overflow-wrap: anywhere; }
+.pg-setup .su-cl .su-st { font-weight: 600; color: var(--ink); }
+.pg-setup .su-cl .su-out .tx { color: var(--muted); }
+.pg-setup .su-cl .su-you { margin: var(--s2) 0 0; }
+.pg-setup .su-alone { margin: var(--s2) 0 0; }
+.pg-setup :is(.su-cl, .su-user) .do { display: flex; align-items: center; gap: var(--s3);
+  font-size: var(--t1); line-height: var(--l1); }
+.pg-setup :is(.su-cl, .su-user) .do details { margin: 0; }
+.pg-setup :is(.su-cl, .su-user) .do summary { margin: 0; }
+.pg-setup :is(.su-cl, .su-user) .do .rm { min-height: 28px; margin: 0; padding: 0 var(--s2);
+  background: transparent; border-color: transparent;
+  font: 400 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
+.pg-setup :is(.su-cl, .su-user) .do .rm:hover { background: var(--well); color: var(--ink); }
+.pg-setup .su-cl li:has(details[open]) .do { grid-column: 2 / -1; }
+.pg-setup :is(.su-cl li, .su-user):has(details[open]) .do { align-items: flex-start;
   justify-content: space-between; }
-.casefile .cfrow > form.nameform p strong { font-weight: 400; }
-.casefile .cfrow > form.nameform .row { flex: 0 1 auto; }
-.casefile .cfrow.open { align-items: start; }
-.casefile .cfrow.open > .body { grid-column: 2 / -1; margin: var(--s2) 0 0; }
-.casefile .cfrow.open > .body form.box { margin: var(--s3) 0 0; }
+.pg-setup :is(.su-cl li, .su-user):has(details[open]) .do details { flex: 1; }
+.pg-setup :is(.su-cl, .su-user) .do .k-field { max-width: none; margin: var(--s2) 0; }
+.pg-setup .su-add { flex: none; font-size: var(--t1); line-height: var(--l1); }
+.pg-setup .su-add, .pg-setup .su-none a { display: inline-flex; align-items: center;
+  gap: var(--s1); }
+/* a paragraph no claim came from, whole */
+.pg-setup .su-none { margin: var(--s4) 0 0; padding: 0; list-style: none; }
+.pg-setup .su-none li { max-width: none; margin: 0; padding: var(--s3) 0;
+  border-top: 1px solid var(--line); }
+.pg-setup .su-none p { margin: 0 0 var(--s1); }
+.pg-setup .su-again-form { margin: var(--s3) 0 0; }
+/* a second look the page does not ask for: a button as quiet as Remove */
+.pg-setup .su-quiet { min-height: 28px; margin: 0 calc(-1 * var(--s2)); padding: 0 var(--s2);
+  background: transparent; border-color: transparent;
+  font: 400 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
+.pg-setup .su-quiet:hover { background: var(--well); color: var(--ink); }
+/* what the proposal left out */
+.pg-setup .su-left { margin: var(--s2) 0 var(--s4); }
+.pg-setup .su-left li { max-width: none; margin: 0 0 var(--s2); }
+.pg-setup .su-left blockquote { margin: var(--s1) 0 0; }
+.pg-setup .su-left p.unsaid { margin: var(--s1) 0 0; }
+/* every claim on a line, in the audit's order; the events the same way */
+.pg-setup .su-all { margin: var(--s3) 0 var(--s4); padding: 0; list-style: none; }
+.pg-setup .su-all li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto auto;
+  gap: 0 var(--s3); align-items: start; max-width: none; margin: 0; padding: var(--s2) 0;
+  border-top: 1px solid var(--line); }
+.pg-setup .su-all .su-out > .su-flow { color: var(--muted); }
+.pg-setup .su-all .mv { display: inline-flex; }
+.pg-setup .su-all .mv button { min-height: 28px; margin: 0; padding: 0 var(--s2);
+  background: transparent; border-color: transparent; color: var(--muted); }
+.pg-setup .su-all .mv button:hover { background: var(--well); color: var(--ink); }
+.pg-setup .su-events li { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
+.pg-setup .su-events b, .pg-setup .su-events .su-flow { overflow-wrap: anywhere; }
+.pg-setup .su-events small { display: block; }
+.pg-setup .su-ev { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--s4); }
+/* a field beside one that says what is wrong keeps its own height */
+.pg-setup .su-ev .k-field { align-content: start; }
+.pg-setup .su-ev .wide { grid-column: 1 / -1; max-width: none; }
+.pg-setup .su-ev input[type=date] { width: 100%; height: var(--control); margin: 0;
+  padding: 0 var(--s3); font: 400 var(--t2)/var(--l2) var(--sans); color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); }
+/* how far a job is. The page draws itself again; nothing moves in between */
+.pg-setup .su-bar { -webkit-appearance: none; appearance: none; display: block; width: 100%;
+  height: var(--s2); margin: 0 0 var(--s2); overflow: hidden; background: var(--sunk);
+  color: var(--accent); border: 0; border-radius: var(--radius-s); }
+.pg-setup .su-bar::-webkit-progress-bar { background: var(--sunk); }
+.pg-setup .su-bar::-webkit-progress-value { background: var(--accent); }
+.pg-setup .su-bar::-moz-progress-bar { background: var(--accent); }
+.pg-setup .su-at { display: flex; flex-wrap: wrap; gap: 0 var(--s4); margin: 0;
+  font-variant-numeric: tabular-nums; }
 
-@media (prefers-reduced-motion: reduce) {
-  .pg-setup .chev, .pg-setup .opt, .pg-setup label.tick { transition: none; }
-}
-@media (max-width: 1100px) {
-  .pg-setup .cols { grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
-  .pg-setup .side { position: static; grid-template-columns: 1fr 1fr; align-items: start;
-    margin-left: var(--s7); }
-}
-@media (max-width: 820px) {
-  /* the rail folds into the cards: each node sits in its row, and the line goes */
-  ol.steps > li.step { padding-left: 0; }
-  ol.steps > li.step::before { display: none; }
-  .step .node, .step.now .node, .step.later .node { position: static; margin: 0;
-    grid-row: 1 / span 2; align-self: start; }
-  .step .node.cur { margin: var(--s1); }
-  details.srow > summary { grid-template-columns: 24px minmax(0, 1fr) 16px; gap: 0 var(--s3);
-    padding: var(--s3) var(--s4); }
-  details.srow > summary h2, .srow .fact { grid-column: 2; }
-  .srow summary .chips { grid-column: 2; grid-row: 3; justify-content: flex-start;
-    margin-top: var(--s2); }
-  .srow > .body { padding: var(--s1) var(--s4) var(--s4); }
-  .step.now .panel, .step.later .panel, .step.card .panel { padding: var(--s4); }
-  .phead { grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--s3); }
-  .phead h2, .phead .fact { grid-column: 2; }
-  .phead .chips { grid-column: 2; grid-row: auto; justify-self: start; margin-top: var(--s2); }
-  fieldset.opts { grid-template-columns: minmax(0, 1fr); }
-  .pg-setup .pfoot button { flex: 1 1 100%; min-height: 44px; }
-  .pg-setup .chip { white-space: normal; }
-  .pg-setup .side { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
-  .pg-setup h2.cf-head { margin-left: 0; }
-  .casefile { margin-left: 0; }
-  .casefile .cfold > .body { padding-left: var(--s4); }
-  .casefile .cfrow > form.box { grid-column: 2 / -1; grid-row: auto; margin: var(--s2) 0 0; }
-  table.tidy .row-actions form.inline { flex-wrap: wrap; }
-  table.tidy .row-actions input[type=text] { flex: 1 1 160px; }
-  ul.files > li { grid-template-columns: 16px minmax(0, 1fr); }
-  ul.files .num { grid-column: 2; }
-}
-form.plain > p.muted { font-size: var(--t1); line-height: var(--l1); }
-ul.files .coverage ul { margin: var(--s1) 0 0; padding-left: var(--s4); }
-ul.files .rec-note { display: block; }
-/* a file's block: the untested format's short notice in view, the detail in its Read more */
-ul.files p.format-short { margin: 0; }
-ul.files p.format-short strong { font-weight: 600; color: var(--ink); }
-ul.files .coverage details.readmore { margin: var(--s1) 0 0; }
-ul.files .coverage details.readmore > p { margin: 0 0 var(--s1); }
-table.hashes td.hash { white-space: normal; overflow-wrap: anywhere; }
-details.add-files { margin: var(--s1) 0 var(--s2); }
-.uploads { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--s5); }
-.uploads form.box { margin: 0; }
-.uploads form.box input[type=file] { width: 100%; margin: 0 0 var(--s2); }
-.uploads form.box p .muted { display: block; margin-top: var(--s1); font-size: var(--t1);
-  line-height: var(--l1); }
-.removed ul { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s2);
-  margin: 0 0 var(--s3); padding: 0; }
-.removed li { display: inline-flex; align-items: center; gap: var(--s2); margin: 0; }
-ul.ready { list-style: none; margin: 0 0 var(--s3); padding: 0; }
-ul.ready li { margin: 0 0 var(--s1); padding-left: var(--s4);
-  text-indent: calc(-1 * var(--s4)); color: var(--muted); }
-ul.ready li::before { content: ""; display: inline-block; width: var(--dot);
-  height: var(--dot); margin-right: var(--s2); border-radius: 50%;
-  border: 2px solid var(--muted); }
-ul.ready li.ok::before { background: var(--muted); }
-ul.ready li.todo { color: var(--ink); }
-ul.ready li.todo::before { border-color: var(--accent); }
-.checks { display: grid; gap: var(--s2); margin: 0 0 var(--s3); }
-.checks label { display: flex; align-items: flex-start; gap: var(--s3); margin: 0;
-  max-width: 88ch; padding: var(--s3) var(--s4); background: var(--well);
-  border-radius: var(--radius); cursor: pointer; }
-details.options { margin: 0 0 var(--s3); }
-details.options > summary { color: var(--muted); }
-
-/* Audit progress: the share of claims finished, as a plain bar under the count. It moves when
-   the page refreshes itself; nothing runs between refreshes, and no bar pretends to. */
-/* the audit's progress (/run): the head and the claims table in one column */
-.pg-run .inline-actions { margin: var(--s4) 0; }
-.pg-run .inline-actions a.button { padding: 0 var(--s5); }
-.pg-run table.runlist td:nth-child(2) { font-weight: 600; }
-.pg-run table.runlist td:nth-child(2) a { text-decoration: none; }
-.pg-run table.runlist td:first-child, .pg-run table.runlist td:nth-child(3) {
+/* step 4: who used each phone */
+.pg-setup .su-phone { display: grid; grid-template-columns: 272px minmax(0, 1fr);
+  gap: var(--s3) var(--s5); padding: var(--s4) 0; border-top: 1px solid var(--line); }
+.pg-setup .su-phone > div:first-child { display: grid;
+  grid-template-columns: 24px minmax(0, 1fr); gap: 0 var(--s3); align-content: start; }
+.pg-setup .su-phone > div:first-child > svg.i { width: 20px; height: 20px;
+  color: var(--muted); translate: 0 1px; }
+.pg-setup .su-phone h2, .pg-setup .su-phone small { overflow-wrap: anywhere; }
+/* a name, or a maker's code, stays on one line where it fits */
+.pg-setup .su-nb, .pg-setup .su-names b { display: inline-block; max-width: 100%; }
+.pg-setup .su-phone .k-field { margin: 0; }
+.pg-setup .su-was { margin: var(--s2) 0 0; font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); }
-progress.run { display: block; width: 100%; max-width: var(--measure); height: var(--s2);
-  margin: 0 0 var(--s4); border: 0; border-radius: var(--radius-pill); background: var(--sunk);
-  color: var(--accent); -webkit-appearance: none; appearance: none; overflow: hidden; }
-progress.run::-webkit-progress-bar { background: var(--sunk); }
-progress.run::-webkit-progress-value { background: var(--accent); }
-progress.run::-moz-progress-bar { background: var(--accent); }
+.pg-setup .su-zone { margin: var(--s4) 0 0; }
+.pg-setup .su-zone button { margin: var(--s2) 0 0; }
+.pg-setup .su-more .su-zone { margin: var(--s2) 0 0; }
+.pg-setup .su-user p { margin: 0; }
+.pg-setup .su-user small { display: block; }
+.pg-setup .su-user b { font-weight: 500; }
+.pg-setup .su-user .do { margin: var(--s1) 0 0; }
+.pg-setup .su-names { max-width: none; margin: 0 0 var(--s4); }
+.pg-setup .su-names b { font-weight: 500; }
+.pg-setup .su-after { padding: var(--s4) 0 0; border-top: 1px solid var(--line); }
+.pg-setup .su-after > p { max-width: none; margin: 0; }
+.pg-setup :is(.su-after, .su-without) .su-you { gap: var(--s2); margin: var(--s2) 0 0;
+  font-size: var(--t2); line-height: var(--l2); }
+.pg-setup :is(.su-after, .su-without) .su-you svg.i { width: 16px; height: 16px; translate: 0 3px; }
 
-/* On a phone the audit's progress table stacks. */
+/* step 5: run the audit */
+.pg-setup .su-run small { display: block; }
+.pg-setup .su-run + .k-note { margin: var(--s4) 0 0; }
+/* starting without a phone's user: what that means, and the examiner's word for it */
+.pg-setup .su-without { margin: var(--s5) 0 0; }
+.pg-setup .su-without .su-you { margin: 0; }
+.pg-setup .su-without .su-only { margin: var(--s2) 0 0; }
+.pg-setup .su-todo a { color: var(--ink); }
+.pg-setup .su-todo svg.i { color: var(--accent); }
+.pg-setup .su-know { margin: var(--s5) 0 0; }
+.pg-setup .su-know h2 { margin: 0 0 var(--s2); font: 600 var(--t2)/var(--l2) var(--sans); }
+.pg-setup .su-know li { max-width: none; }
+.pg-setup .su-know svg.i { color: var(--muted); }
+.pg-setup .su-know .you svg.i { color: var(--accent); }
+.pg-setup .su-opts { display: grid; gap: var(--s2); }
+.pg-setup .su-opts label { display: grid; grid-template-columns: 18px minmax(0, 1fr);
+  gap: 0 var(--s3); margin: 0; font: 400 var(--t2)/var(--l2) var(--sans); }
+
+/* ---- the case file: encryption, keys and the backup, under every step */
+.pg-setup .su-lock { display: flex; align-items: center; gap: var(--s3);
+  padding: var(--s3) var(--s4); }
+.pg-setup .su-lock > span { flex: 1; }
+.pg-setup .su-lock button { flex: none; margin: 0; }
+.pg-setup .su-lock .su-wait { flex: 0 1 240px; margin: 0; color: var(--ink); }
+.pg-setup .su-lock + :is(details, .su-lock), .pg-setup details + .su-lock,
+.pg-setup .su-part + :is(details, .su-lock) { border-top: 1px solid var(--line); }
+/* why a form of passphrases was refused, over its button */
+.pg-setup :is(.su-forms, .su-part) form > .k-err { margin: 0 0 var(--s3); }
+.pg-setup .su-file .k-folds > details > summary { align-items: center; }
+.pg-setup .su-file summary b, .pg-setup .su-lock b { display: block; font-weight: 500; }
+.pg-setup .su-file summary small, .pg-setup .su-lock small { display: block; }
+.pg-setup .su-file summary > svg.i, .pg-setup .su-lock > svg.i { color: var(--muted); }
+.pg-setup .su-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--s4) var(--s6); }
+.pg-setup .su-forms h3 { margin: 0; }
+/* an encryption that did not finish: part of the case can still be read, so it never folds */
+.pg-setup .su-part { display: flex; gap: var(--s3); padding: var(--s4);
+  background: var(--signal-wash); border-radius: var(--radius) var(--radius) 0 0; }
+.pg-setup .su-part > svg.i { color: var(--signal); translate: 0 3px; }
+.pg-setup .su-part > div { flex: 1; min-width: 0; }
+
+/* ---- a case that is audited: the steps as rows, then what to run after a change */
+.pg-setup .su-rows .f p { color: var(--muted); }
+.pg-setup .su-rows .f .d { color: var(--ink); }
+.pg-setup .su-rows .f :is(.su-lim, .su-you) { margin-top: var(--s1); color: var(--ink); }
+.pg-setup .su-rows .go { align-items: center; gap: var(--s1);
+  font: 500 var(--t1)/var(--l1) var(--sans); }
+.pg-setup .su-rows .su-tally { display: flex; flex-wrap: wrap; gap: 0 var(--s4); }
+.pg-setup .su-tally > span { display: inline-flex; align-items: center; gap: var(--s1);
+  color: var(--ink); }
+.pg-setup .su-tally .m { display: inline-flex; color: var(--muted); }
+.pg-setup .su-tally .t-con .m { color: var(--signal); }
+.pg-setup .su-tally .t-unp svg.i { stroke-dasharray: 3.2 3.4; }
+.pg-setup .su-tally .t-sup .m { color: var(--ink); }
+/* the Supported mark is green only for a count _support_mark says has earned it (ui/pages.py) */
+.pg-setup .su-tally .sup-earned.t-sup .m, .pg-setup .su-tally .sup-confirmed.t-sup .m {
+  color: var(--support); }
+.pg-setup .su-again { margin: var(--s6) 0 0; }
+.pg-setup .su-again h2 { margin: 0 0 var(--s3); }
+.pg-setup .su-ch { display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr) 220px; gap: var(--s1) var(--s5);
+  align-items: center; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
+.pg-setup .su-ch:first-child { border-top: 0; }
+.pg-setup .su-ch p { max-width: none; margin: 0; }
+.pg-setup .su-ch p b { font-weight: 500; }
+.pg-setup .su-ch small { display: block; }
+.pg-setup .su-ch .r { justify-self: end; text-align: right; }
+.pg-setup .su-ch :is(button, a.button) { margin: 0; }
+.pg-setup.su-all-done .su-file { margin: var(--s6) 0 0; }
+.pg-setup.su-all-done .su-file > h2 { font: 600 var(--t3)/var(--l3) var(--sans); }
+
+/* a low window: the steps scroll with the page, so none of them hides under the edge */
+@media (max-height: 840px) {
+  .pg-setup .su-side { position: static; }
+}
+@media (max-width: 960px) {
+  .pg-setup .su-cols { grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
+  .pg-setup :is(.su-side, .su-do, .su-file) { grid-column: 1; grid-row: auto; margin: 0; }
+  .pg-setup .su-side { position: static; order: 2; }
+  .pg-setup .su-file { order: 3; }
+  .pg-setup .su-dots { display: flex; align-items: center; margin: 0 0 var(--s3); }
+  .pg-setup .su-dots a { display: grid; place-items: center; min-width: 40px; height: 44px;
+    text-decoration: none; }
+  .pg-setup .su-dots a.all { display: inline-flex; align-items: center; gap: var(--s1);
+    margin-left: auto; font: 500 var(--t1)/var(--l1) var(--sans); }
+  .pg-setup .su-dots a.all svg.i { width: 14px; height: 14px; }
+  .pg-setup .su-ch { grid-template-columns: minmax(0, 1fr); }
+  .pg-setup .su-ch .r { justify-self: start; text-align: left; }
+}
 @media (max-width: 600px) {
-  /* Audit progress: the claim and its finding first, so the finding is never off-screen;
-     the state and counts on a small line under it, each count named by its data-label. */
-  table.runlist, table.runlist tbody { display: block; }
-  table.runlist thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip-path: inset(50%); }
-  table.runlist tbody tr { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr);
-    gap: var(--s1) var(--s3); padding: var(--s3) var(--s4);
-    border-bottom: 1px solid var(--line); }
-  table.runlist tbody tr:last-child { border-bottom: 0; }
-  table.runlist tbody td { display: block; padding: 0; border: 0; grid-row: 2;
-    font-size: var(--t1); line-height: var(--l1); color: var(--muted); }
-  table.runlist tbody td:nth-child(1) { grid-column: 1; grid-row: 1 / span 2; }
-  table.runlist tbody td:nth-child(2) { grid-column: 2; grid-row: 1; }
-  table.runlist tbody td:nth-child(6) { grid-column: 3 / -1; grid-row: 1; }
-  table.runlist tbody td:nth-child(2), table.runlist tbody td:nth-child(6) {
-    font-size: var(--t2); line-height: var(--l2); color: var(--ink); }
-  /* a long claim id wraps instead of pushing the finding past the edge */
-  table.runlist tbody td:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
-  /* an empty cell (a claim not labeled yet) shows no label with nothing after it */
-  table.runlist tbody td[data-label]:not(:empty)::before { content: attr(data-label) " "; }
+  .pg-setup :is(button:not(.vh), a.button) { min-height: 44px; }
+  .pg-setup .su-two { display: block; }
+  .pg-setup .su-two label.su-way:has(> input) { grid-template-rows: none;
+    margin: 0 0 var(--s2); }
+  .pg-setup .su-go > :is(form, a.button), .pg-setup form.su-go > button:not(.vh) {
+    flex: 1 1 100%; }
+  .pg-setup :is(.su-go, .su-every, .su-again-form, .su-alone, .k-note)
+    :is(button:not(.vh), a.button) { min-width: 0; max-width: 100%; height: auto;
+    white-space: normal; text-align: center; }
+  .pg-setup .su-go > form > button:not(.vh) { width: 100%; }
+  .pg-setup .su-pick { grid-template-columns: minmax(0, 1fr); }
+  /* what is wrong stands right under its field, over the button */
+  .pg-setup .su-bad > button:not(.vh) { order: 9; }
+  .pg-setup .su-got dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .pg-setup .su-strip a { min-width: 44px; height: 40px; }
+  .pg-setup .su-strip > span { flex: 1 0 100%; margin: 0; }
+  .pg-setup .su-cl li { grid-template-columns: minmax(0, 1fr); }
+  .pg-setup .su-cl li:has(details[open]) .do { grid-column: 1; }
+  .pg-setup .su-para { margin-right: calc(-1 * var(--s4)); margin-left: calc(-1 * var(--s4));
+    border-radius: 0; }
+  .pg-setup :is(.su-phone, .su-ev) { grid-template-columns: minmax(0, 1fr); }
+  .pg-setup .su-has { grid-template-columns: 20px minmax(0, 1fr); gap: var(--s3); }
+  .pg-setup .su-has form { grid-column: 1 / -1; }
+  .pg-setup .su-has form button:not(.vh) { width: 100%; }
+  .pg-setup .su-all li { grid-template-columns: minmax(0, 1fr) auto; }
+  .pg-setup .su-all li > .su-flow { grid-column: 1 / -1; }
+  .pg-setup .su-lock { flex-wrap: wrap; }
+  .pg-setup .su-lock > :is(form, .su-wait) { flex: 1 0 100%; }
+  .pg-setup .su-lock > form button:not(.vh) { width: 100%; }
+  .pg-setup .su-key .su-code { font-size: var(--t3); line-height: var(--l3); }
 }
 """

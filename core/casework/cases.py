@@ -38,8 +38,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from core import encryption, paths, pipeline
-from core.db import OperationalError, apply_schema, connect
+from core import encryption, paths
+from core.db import OperationalError, apply_schema, connect, together
 from core.ingest.pick import REPORT_SUFFIXES
 from core.ingest.source_file import InputChanged, require_sha256, sha256_input
 from core.review import audit_log
@@ -194,13 +194,8 @@ def _logged(conn: sqlite3.Connection, at: datetime, actor: str, action: str, pay
     entry, so a concurrent writer cannot take the same seq)."""
     if conn.in_transaction:
         conn.commit()
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        audit_log.append(conn, at, actor, action, payload)
-    except BaseException:
-        conn.rollback()
-        raise
-    conn.commit()
+    with together(conn) as one:
+        audit_log.append(one, at, actor, action, payload)
 
 
 # ---------------------------------------------------------------- claim order
@@ -419,7 +414,7 @@ def import_upload(
             "SELECT id, file_name FROM sources WHERE sha256 = ?", (upload_sha256,)
         ).fetchone()
         if dup is not None:
-            raise ReviewError(f"this file is already in the case, as {dup[1]} ({dup[0]})")
+            raise ReviewError(f"this file is already in the case, as {dup[1]}")
     except BaseException:
         discard(upload)
         raise
@@ -650,55 +645,6 @@ def source_counts(conn: sqlite3.Connection) -> dict[str, int]:
         for sid, n in rows:
             out[sid] = out.get(sid, 0) + n
     return out
-
-
-def audited_on(conn: sqlite3.Connection, run: dict) -> str:
-    """The date of the audit a run's evidence came from (a verdict re-run reuses an earlier
-    audit's evidence, so its own date is not when the case was audited)."""
-    source = run.get("evidence_from_run")
-    if source:
-        row = conn.execute(
-            "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
-        ).fetchone()
-        if row is not None:
-            return str(row[0])[:10]
-    return str(run["started_at_utc"])[:10]
-
-
-def stage_line(
-    case: Case, conn: sqlite3.Connection, needs_you: int | None = None, stale: bool = False
-) -> str:
-    """Where a case is and what comes next, for the Cases list. needs_you: claims waiting on
-    the expert in the audit on screen (the caller counts them as the Claims page does)."""
-    run = pipeline.view_run(conn)
-    if run is None:
-        todo = [r for r in readiness(case, conn) if not r.ok]
-        if not todo:
-            return "Not audited. Next: start the audit on Set up and run."
-        return f"Not audited. Next: {todo[0].text}"
-    if run.get("partial"):
-        return (
-            f"Audit stopped after {len(run['manifest'])} of {len(run['claim_order'] or ())} "
-            "claims. Next: resume it on Set up and run."
-        )
-    line = f"Audited {audited_on(conn, run)}."
-    if needs_you:
-        many = needs_you != 1
-        line += f" {needs_you} claim{'s' if many else ''} need{'' if many else 's'} you."
-    elif needs_you == 0:
-        line += " Nothing waits on you."
-    if stale:
-        line += " Verdicts are out of date: re-run them."
-    return line
-
-
-def last_audit_line(conn: sqlite3.Connection) -> str:
-    run = pipeline.view_run(conn)
-    if run is None:
-        return "not audited"
-    if run.get("partial"):
-        return f"audit not finished ({len(run['manifest'])} of {len(run['claim_order'] or ())})"
-    return f"audited {run['started_at_utc'][:10]}"
 
 
 # ---------------------------------------------------------------- ready to audit?

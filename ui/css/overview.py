@@ -1,105 +1,67 @@
-"""Case overview (/).
-
-This page's own CSS, scoped to its markup (see ui/css/__init__.py): the notices (.ov-notices),
-then the page body (.pg-overview). One column, the width of every other page's, so the notices,
-the status, the set-up rows and the record line up on one left and one right edge. The set-up is
-one card of rows; the record is another, its one line on top and its two folds as the rows under
-it, so the run ids, versions and hashes stay present but quiet.
+"""Case overview (/): what to do next beside what the audit says so far, the nine steps, the other
+checks and the record. The cards, steps, rows and folds are the shared parts (ui/css/parts.py);
+this module holds only what no other page draws, scoped to .pg-overview.
 """
 
 CSS = """
-/* The case page: its name, what waits on you, then the set-up and the record as cards of
-   rows. The notices above are the shared one-line notices (ui/theme.py). */
-.ov-notices { margin: 0 0 var(--s4); }
-.ov-notices .banner details > p { margin-left: var(--s4); }
+/* what to do next, beside what the audit says so far */
+.pg-overview .ov-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s5); margin: var(--s5) 0 0; }
+.pg-overview .ov-top > .k-card { margin: 0; }
+.pg-overview .ov-claim { margin: 0 0 var(--s4); }
+.pg-overview .ov-then { margin: var(--s4) 0 0; font-size: var(--t1); line-height: var(--l1);
+  color: var(--muted); }
+.pg-overview .nameform { margin: 0; }
+.pg-overview .ov-rh { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: 0 var(--s4); margin: 0 0 var(--s3); }
+.pg-overview .ov-rh h2 { margin: 0; }
+.pg-overview .ov-rh a { font: 500 var(--t1)/var(--l1) var(--sans); }
 
-/* what waits on you: one card. The page's one solid button at the left, then each verdict's
-   count as on Claims: the number, the verdict's mark and its name. */
-.pg-overview .casestatus { display: flex; flex-wrap: wrap; align-items: center;
-  justify-content: space-between; gap: var(--s4) var(--s6); margin: 0 0 var(--s5);
-  padding: var(--s5); background: var(--surface); border: 1px solid var(--line);
+/* one verdict: its mark, its name, what it means, how many. The whole row opens that group */
+.pg-overview .ov-tally { margin: 0; padding: 0; list-style: none; }
+.pg-overview .ov-tally > li { position: relative; display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 var(--s2); margin: 0; max-width: none;
+  padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.pg-overview .ov-tally .m { color: var(--muted); }
+.pg-overview .ov-tally .m svg.i { display: block; width: 18px; height: 18px; translate: 0 2px; }
+.pg-overview .ov-tally .t-con .m { color: var(--signal); }
+.pg-overview .ov-tally .t-sup .m { color: var(--ink); }
+/* the Supported mark is green only for a row _support_mark says has earned it (ui/pages.py) */
+.pg-overview .ov-tally .sup-earned.t-sup .m, .pg-overview .ov-tally .sup-confirmed.t-sup .m {
+  color: var(--support); }
+.pg-overview .ov-tally .m.open svg.i { stroke-dasharray: 3.2 3.4; }
+.pg-overview .ov-tally b a { color: var(--ink); text-decoration: none; }
+.pg-overview .ov-tally b a::after { content: ""; position: absolute; inset: 0;
   border-radius: var(--radius); }
-.pg-overview .casestatus > a.button { padding: 0 var(--s5); }
-.pg-overview .casestatus .findings { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6);
-  list-style: none; padding: 0; margin: 0; }
-.pg-overview .casestatus .findings li { margin: 0; }
-.pg-overview .casestatus .findings a { display: inline-flex; align-items: baseline;
-  gap: var(--s3); color: var(--ink); text-decoration: none; }
-.pg-overview .casestatus .findings .name { display: inline-flex; align-items: center;
-  gap: var(--s2); font-weight: 600; }
-.pg-overview .casestatus .findings a:hover .name { text-decoration: underline 1px var(--muted);
+.pg-overview .ov-tally > li:hover b a { text-decoration: underline 1px var(--muted);
   text-underline-offset: 0.2em; }
-.pg-overview .casestatus .findings b { order: -1; font: 600 var(--t4)/var(--l4) var(--sans);
+.pg-overview .ov-tally .n { font: 600 var(--t3)/var(--l3) var(--sans);
   font-variant-numeric: tabular-nums; }
-.pg-overview .casestatus .findings .name::before { content: ""; width: 12px;
-  height: 12px; border-radius: 50%; border: 2px solid var(--muted); }
-.pg-overview .casestatus .findings .t-con::before { background: var(--signal);
-  border-color: var(--signal); }
-.pg-overview .casestatus .findings .t-sup::before { border-color: var(--ink); }
-/* the Supported mark follows the weakest supported claim, as on Claims (ui/css/claims.py):
-   an ink ring unless _case_status marks the list sup-earned (green ring) or sup-confirmed
-   (solid green, an expert confirmed every one). The counts on this page stay ink for every
-   finding, Contradicted included: only the marks carry color here. */
-.pg-overview .casestatus .findings.sup-earned .t-sup::before { border-color: var(--support); }
-.pg-overview .casestatus .findings.sup-confirmed .t-sup::before {
-  background: var(--support); border-color: var(--support); }
-.pg-overview .casestatus .verdict { margin: 0; }
-.pg-overview #withheld { margin: 0 0 var(--s4); }
+.pg-overview .ov-tally small { display: block; }
+/* the parts of a count the reader must not take for a result, each with its own mark */
+.pg-overview .ov-tally .of { grid-column: 2 / -1; display: grid; gap: var(--s1);
+  margin: var(--s2) 0 0; }
+.pg-overview .ov-tally .of .c { display: flex; align-items: center;
+  justify-content: space-between; gap: var(--s3); font: 500 var(--t1)/var(--l1) var(--sans);
+  font-variant-numeric: tabular-nums; }
+.pg-overview #withheld { margin: var(--s5) 0 0; }
 .pg-overview #withheld ul { margin: var(--s1) 0 0; }
 
-/* case setup and the record: rows with the label on the left */
-.pg-overview ul.setuplist li { display: grid; grid-template-columns: 240px minmax(0, 1fr);
-  gap: 0 var(--s5); align-items: baseline; }
-.pg-overview .ov-dev { min-width: 0; }
-.pg-overview .ov-dev:not(:has(b)) { font-weight: 600; }
-.pg-overview .ov-dev .src { display: block; font-size: var(--t1); line-height: var(--l1);
-  color: var(--muted); font-weight: 400; }
-.pg-overview .ov-who { min-width: 0; }
-.pg-overview .ov-none { color: var(--muted); }
-.pg-overview .ov-head { display: flex; align-items: baseline; justify-content: space-between;
-  margin: var(--s7) 0 var(--s3); }
-.pg-overview .ov-head a { font: 500 var(--t1)/var(--l1) var(--sans); }
-.pg-overview details.custody > summary { color: var(--muted); }
-.pg-overview details.custody > summary:hover, .pg-overview details.custody[open] > summary {
-  color: var(--ink); }
-.pg-overview .ov-head h2 { margin: 0; }
-.pg-overview dl.record { grid-template-columns: calc(240px + var(--s5)) minmax(0, 1fr); gap: 0;
-  margin: 0; border-top: 1px solid var(--line); }
-.pg-overview dl.record dt, .pg-overview dl.record dd { padding: var(--s2) 0; max-width: none;
-  border-bottom: 1px solid var(--line); }
+/* the other checks: rows on the same two edges as the steps above them */
+.pg-overview .ov-more { grid-template-columns: calc(24px + 200px + var(--s3)) minmax(0, 1fr) 16px;
+  gap: var(--s1) var(--s3); }
+.pg-overview .ov-more b { font-weight: 600; }
+.pg-overview .ov-more .f { color: var(--muted); }
+/* a time in UTC stays on one line */
+.pg-overview .ov-nb { white-space: nowrap; }
+/* one file under the other, so a hash stays on one line and can be compared */
+.pg-overview .ov-files { display: grid; gap: var(--s5); }
+.pg-overview .ov-files h3 { margin: 0 0 var(--s2); }
 
-/* the record in one line; the run id, its stored start and the versions are in the fold */
-.pg-overview .rec-line { margin: 0; padding: var(--s3) var(--s4); max-width: none;
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius) var(--radius) 0 0; }
-.pg-overview details.custody dl.record { border-top: 0; margin: var(--s1) 0 0; }
-.pg-overview details.custody dl.record dt:last-of-type,
-.pg-overview details.custody dl.record dd:last-of-type { border-bottom: 0; }
-
-/* the folds under the record: its details, chain of custody and the reviewer */
-.pg-overview details.custody { margin: 0; padding: var(--s2) var(--s4);
-  background: var(--surface); border: 1px solid var(--line); border-top: 0; }
-.pg-overview details.custody:last-child { border-radius: 0 0 var(--radius) var(--radius); }
-.pg-overview details.custody[open] { overflow-x: auto; }
-.pg-overview details.custody h2 { font: 600 var(--t2)/var(--l2) var(--sans);
-  margin: var(--s4) 0 var(--s1); }
-.pg-overview details.custody table { margin: 0 0 var(--s2); font-size: var(--t1);
-  line-height: var(--l1); }
-.pg-overview details.custody td { overflow-wrap: normal; }
-.pg-overview details.custody td:nth-child(2), .pg-overview details.custody td:nth-child(3),
-.pg-overview details.custody td:nth-child(4), .pg-overview details.custody td:nth-child(7) {
-  white-space: nowrap; }
-.pg-overview details.custody td.mono { min-width: 16ch; overflow-wrap: anywhere; }
-.pg-overview details.custody form.box { display: flex; flex-wrap: wrap; gap: var(--s2);
-  align-items: center; margin: var(--s2) 0 var(--s1); }
-.pg-overview details.custody form.box input[type=text] { max-width: 280px; }
-
-@media (max-width: 640px) {
-  .pg-overview .casestatus { padding: var(--s4); }
-  .pg-overview .casestatus > a.button { flex: 1 1 100%; min-height: 44px; }
-  .pg-overview ul.setuplist li { grid-template-columns: minmax(0, 1fr); }
-  .pg-overview dl.record { grid-template-columns: minmax(0, 1fr); }
-  .pg-overview dl.record dt { border-bottom: 0; padding-bottom: 0; }
-  .pg-overview dl.record dd { margin: 0; padding-top: 0; }
+@media (max-width: 960px) {
+  .pg-overview .ov-top { grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+}
+@media (max-width: 600px) {
+  .pg-overview .ov-more { grid-template-columns: minmax(0, 1fr); }
 }
 """

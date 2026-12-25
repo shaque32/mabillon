@@ -75,17 +75,18 @@ so it opens in seconds. Run it before you open anything real.
 1. Start it. Mac: open **Mabillon Demo** from Applications. Windows: **Mabillon demo** in the Start
    menu. It opens in its own window, which only your computer can open, and closing it stops
    Mabillon.
-2. Open the case. The setup page lists three imported files, each with its SHA-256, and the phone
-   reports marked "curated report", which means they cannot show that something did not happen.
-3. Open claim **C05** ("need 2 more by friday"). It reads **Supported by the records (code
-   checks)**: its sender and time checks passed against the records, with no model label used. No
-   expert has confirmed it yet.
+2. Open the case. Its first page says how many claims need you and names the next one. Its last
+   fold, "Files and their SHA-256 hashes", lists the three imported files, the phone reports as
+   "Curated report", which means they cannot show that something did not happen.
+3. Open claim **C05** ("need 2 more by friday"). It reads **Support found: do you agree?**: its
+   sender and time checks passed against the records, but only your statement of who used the
+   phone ties it to Petrov, so it stays unproven until you accept the records.
 4. Enter your name, type a short reason, click **Accept** on both items, then **Re-run verdicts**.
    C05 becomes "Supported (expert-confirmed)", with your name in the audit log.
 5. Open two contradicted claims (C10 and C04 are good ones) and read the reasons under the verdict
    and the Checks table.
-6. Open the **Report**. Look for the source hashes, the rule version, the model runs and the
-   audit-log result.
+6. Open **Report** and press **Read the report**. Look for the source hashes, the rule version, the
+   model runs and the audit-log result.
 
 `docs/demo.md` has the answer key for every planted trap. Running `mabillon demo` again resets the
 demo to a clean copy.
@@ -95,26 +96,27 @@ demo to a clean copy.
 1. Start Mabillon (Mac: **Mabillon** in Applications; Windows: **Mabillon** in the Start menu or on
    the desktop). It opens in its own window; in a browser, `mabillon serve --open` opens
    `http://127.0.0.1:8765`.
-2. **New case.** Leave **Encrypt this case with a passphrase** ticked. Mabillon shows a recovery key
+2. **New case.** Leave **Encrypt this case (recommended)** ticked. Mabillon shows a recovery key
    **once**: write it down and keep it away from the computer. If you lose both the passphrase and
    the recovery key, nobody can open the case, Mabillon included (`docs/encryption.md`).
 3. **Set up and run**, in order:
    1. **Files.** Upload the government document (PDF) and the phone reports. Each is copied into
-      the case, hashed and made read-only. Your originals are never touched. Check every source's
-      coverage line and record count.
-   2. **Claims.** Let the case's AI propose claims, then accept, edit or remove each one, and add
-      your own.
-   3. **Who used each phone.** Stipulate each device's user, or tick that you accept inconclusive
-      sender checks.
-   4. **The model.** Click **Check the model**.
+      the case, hashed and made read-only. Your originals are never touched. Check each file's
+      record count and what it says it cannot show.
+   2. **Where the AI runs.** In the cloud, if the protective order and your client allow it: make
+      the statement and save the AI key. Or on this computer: press **Check the model now**.
+   3. **Claims.** Let the case's AI propose claims, then accept, reword or remove them, one
+      paragraph at a time, and add your own.
+   4. **Who used each phone.** Stipulate each phone's user, or leave it empty and tick at step 5
+      that you accept inconclusive sender checks.
    5. **Run the audit.** It runs in the background and keeps the computer awake. Claims appear for
       review as each one finishes.
 4. **Review.** For each claim, accept or dismiss the evidence, then confirm or override the
    verdict. Each decision goes into the hash-chained audit log under your name, with an
    override's note. The reason you type for an evidence decision is stored with that decision but
    is not itself covered by the chain.
-5. **Report.** Download it from the case. The downloaded report is a plain, unencrypted file:
-   store it as you would any case work product.
+5. **Report.** Press **Save the report**. The saved report is a plain, unencrypted file: store it
+   as you would any case work product.
 
 ## 5. When an import is unverified
 
@@ -122,8 +124,8 @@ Mabillon's Cellebrite UFDR and Magnet AXIOM readers were built from documentatio
 samples and have **not been checked on a real export**. The screen and the report mark those
 sources "unverified".
 
-1. Read the source's coverage block on the setup page. Anything under "needs review" lists records
-   Mabillon skipped or values it could not read, with the location in the report.
+1. On **Set up and run**, open step 1. Under each file it lists the records Mabillon skipped and
+   the values it could not read, with the location in the report.
 2. For a UFDR, run `mabillon ufdr-check --package <file.ufdr> --out <new empty folder>`. It compares
    Mabillon's import with the UFDR's own `report.xml`, offline, and adds nothing to any case. It
    writes `ufdr-check.md` and `ufdr-check.json` (counts and differences, no message text, names

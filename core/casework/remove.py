@@ -116,7 +116,8 @@ def _blockers(conn: sqlite3.Connection, source_id: str) -> list[str]:
             paragraphs,
         ).fetchone()[0]
         if n:
-            out.append(f"{n} accepted claim(s) on its paragraphs (remove them first)")
+            claims, them = ("claim", "it") if n == 1 else ("claims", "them")
+            out.append(f"{n:,} accepted {claims} on its paragraphs (remove {them} first)")
         if conn.execute(
             f"SELECT 1 FROM case_events WHERE paragraph_id IN ({_in(paragraphs)})",  # noqa: S608
             paragraphs,

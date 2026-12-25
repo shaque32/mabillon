@@ -1,33 +1,41 @@
-"""The demo text trim on Set up and run (2026-12-09): each long paragraph shows one short line,
-and its full wording sits in a "Read more" fold on the same page. Nothing is cut: each test holds
-the whole earlier text to a fold, and the limits (an untested format, a report that cannot show
-absence, an unencrypted backup, a lost passphrase) to the visible page."""
+"""What Set up and run (/setup) keeps in view and what it folds (2026-12-09, for the five steps of
+2026-12-25). A long explanation may fold, whole and on the same page. A limit never does (an
+untested format, a report that cannot show absence, an unencrypted backup, a lost passphrase),
+nor does what the examiner states."""
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import re
-import types
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
+from core.casework import cloud as cloud_policy
 from core.casework import jobs
 from core.db import connect
 from core.ingest import coverage as import_coverage
 from core.ingest import tested
+from core.llm.cloud import CloudConfig
 from core.report.html import COVERAGE, format_notice
-from tests.test_read_more import app, folds, get  # noqa: F401
-from ui import pages
+from core.review.status import claim_states
+from tests.test_read_more import app as unnamed  # noqa: F401
+from tests.test_read_more import get
+from ui import cases_page, setup_files, setup_page
 from ui.app import App
+from ui.setup_case import OPEN, Model, Setup
+
+STEPS = tuple(OPEN.values())  # files, model, claims, owners, run
 
 
-def _files(page: str) -> str:
-    return page.split("<ul class='files'>", 1)[1].split("</ul><details class='fold'>", 1)[0]
-
-
-def _rows(page: str) -> list[str]:
-    """One block per file: each opens with its icon."""
-    return ["<li><svg" + r for r in _files(page).split("<li><svg")[1:]]
+@pytest.fixture(scope="module")
+def app(unnamed: App) -> App:  # noqa: F811
+    """The demo's audited case, and an examiner who has given a name."""
+    unnamed.set_expert("Sam Ortiz")
+    return unnamed
 
 
 def _words(markup: str) -> str:
@@ -35,19 +43,13 @@ def _words(markup: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup)).split())
 
 
-def _shown(markup: str) -> str:
-    """The words in view before any fold is opened, without tags."""
-    return _words(re.sub(r"<details\b.*?</details>", "", markup, flags=re.S))
-
-
 _DETAILS = re.compile(r"<details\b[^>]*>|</details>")
 
 
 def in_view(markup: str) -> str:
     """The words in view before anything is opened, counting what a closed fold keeps in view:
-    its own summary line. A step's closed row shows its name, its key fact and its limit chips
-    there. Everything else inside a closed fold is left out, whatever it holds; a fold the page
-    draws open counts whole."""
+    its own summary line. Everything else inside a closed fold is left out, whatever it holds; a
+    fold the page draws open counts whole."""
     out, depth_closed, pos = [], 0, 0
     stack: list[bool] = []
     for m in _DETAILS.finditer(markup):
@@ -70,25 +72,55 @@ def in_view(markup: str) -> str:
     return _words(" ".join(out))
 
 
-def step(page: str, name: str) -> str:
-    """One step of the rail, from its <li> to the next step's (or the end of the rail)."""
-    at = page.index(f"<h2 id='{name}'>")
-    start = page.rindex("<li class='step", 0, at)
-    ends = [
-        i
-        for i in (page.find("<li class='step", at), page.find("</ol><h2 class='cf-head'>", at))
-        if i >= 0
-    ]
-    return page[start : min(ends)]
+def drawn(
+    app: App, step: str = "", change: Callable[[Setup], Setup] | None = None, **query: str
+) -> str:
+    """Set up as the app draws it, with some of what it knows of the case changed."""
+    real = setup_page.setup_page
+    with pytest.MonkeyPatch.context() as mp:
+        if change is not None:
+            mp.setattr(setup_page, "setup_page", lambda c, pg, s: real(c, pg, change(s)))
+        return get(app, "/setup", open=step, **query)
 
 
-def step_kind(page: str, name: str) -> str:
-    """How the step is drawn: "now" (the raised card), "later" (Run, waiting), a row that
-    opens in place ("row done", "row todo", "row idle"), or a quiet card that never shuts (the
-    model step outside its turn: "card done", "card todo")."""
-    m = re.match(r"<li class='step ([a-z ]+)'>", step(page, name))
-    assert m is not None
-    return m[1]
+def having(**facts: object) -> Callable[[Setup], Setup]:
+    """The same case with these facts."""
+    return lambda s: dataclasses.replace(s, **facts)
+
+
+def chosen(
+    allowed: bool = False, csam: bool = False, by: str = "Dana Reyes", **facts: object
+) -> Callable[[Setup], Setup]:
+    """The same case once an examiner has said where its AI runs."""
+    choice: dict[str, object] = {"chosen": True, "allowed": allowed, "csam": csam}
+    if allowed:
+        choice |= {"attested_by": f"expert:{by}", "attested_at": "2026-12-25T18:00:00Z"}
+        facts.setdefault("cloud", cloud_policy.CloudChoice(True, "Fast", CloudConfig("no-key")))
+
+    def change(s: Setup) -> Setup:
+        ready = tuple(dataclasses.replace(r, ok=True) if r.step == "model" else r for r in s.ready)
+        return dataclasses.replace(s, **{"choice": choice, "ready": ready, **facts})
+
+    return change
+
+
+def at_work(kind: str, done: int = 5, total: int = 20) -> jobs.Job:
+    return jobs.Job(kind, Path("case.db"), done=done, total=total)
+
+
+def opened(page: str) -> str:
+    """The open step: its card, and what folds under it."""
+    return page.split("<div class='su-do'>", 1)[1].split("<section class='su-file'", 1)[0]
+
+
+def beside(page: str) -> str:
+    """The five steps at the side, each with its fact and its limits."""
+    return page.split("<div class='su-side'>", 1)[1].split("<div class='su-do'>", 1)[0]
+
+
+def step_row(page: str, step: str) -> str:
+    """One step of an audited case, as a row."""
+    return page.split(f"<li id='{step}'>", 1)[1].split("</li>", 1)[0]
 
 
 def test_in_view_keeps_a_closed_fold_s_summary_and_nothing_else_of_it():
@@ -101,17 +133,33 @@ def test_in_view_keeps_a_closed_fold_s_summary_and_nothing_else_of_it():
     assert in_view(page) == "a row chip s shown t z"
 
 
+@pytest.mark.parametrize("step", ["", *STEPS])  # "": the audited case, its steps as rows
+def test_each_fold_of_a_step_says_what_it_holds_and_no_two_read_the_same(app: App, step: str):
+    main = drawn(app, step).split("<main", 1)[1]
+    heads = [_words(head) for head in re.findall(r"<summary>(.*?)</summary>", main, re.S)]
+    assert heads and all(heads)
+    assert len(set(heads)) == len(heads)
+
+
 # ---------------------------------------------------------------- files
 
 
+def _files(page: str) -> list[str]:
+    """One block for each file of step 1."""
+    return [r.split("</div></li>", 1)[0] for r in page.split("<li class='su-got'>")[1:]]
+
+
 def test_the_untested_short_line_is_the_notice_s_own_words():
-    assert pages.UNTESTED_SHORT == "Untested export format. Check results against the source tool."
-    assert pages.UNTESTED_SHORT.split(".")[0] in tested.NOT_TESTED
-    assert tested.CHECK_STEP.strip() in pages.UNTESTED_SHORT
+    assert (
+        setup_files.UNTESTED_SHORT
+        == "Untested export format. Check results against the source tool."
+    )
+    assert setup_files.UNTESTED_SHORT.split(".")[0] in tested.NOT_TESTED
+    assert tested.CHECK_STEP.strip() in setup_files.UNTESTED_SHORT
 
 
-def test_a_phone_file_row_shows_its_limits_and_folds_the_rest(app: App):  # noqa: F811
-    page = get(app, "/setup")
+def test_a_phone_file_shows_its_limits_and_folds_the_rest(app: App):
+    page = get(app, "/setup", open="files")
     assert app.case is not None
     conn = connect(app.case.db)
     try:
@@ -119,40 +167,42 @@ def test_a_phone_file_row_shows_its_limits_and_folds_the_rest(app: App):  # noqa
             r for r in conn.execute("SELECT id FROM sources") if tested.for_source(conn, r[0])
         ]
         assert len(phones) == 2
-        rows = _rows(page)
         for (sid,) in phones:
-            (row,) = [r for r in rows if f"<span class='mono'>{sid}</span>" in r]
-            shown = _shown(row)
-            folded = " ".join(_words(f) for f in folds(row))
+            (file,) = [r for r in _files(page) if f">{sid}</span></span></dd>" in r]
+            shown, folded = in_view(file), file.split("</summary>", 1)[1]
             fc = tested.for_source(conn, sid)
             assert fc is not None and not fc.tested
             # in view: the untested notice in short and the curated report's limit
-            assert pages.UNTESTED_SHORT in shown
+            assert setup_files.UNTESTED_SHORT in shown
             assert COVERAGE["curated_report"] in shown
             assert "has not been tested with Mabillon" not in shown
             # in the fold: the whole notice, word for word, as the report prints it
-            assert format_notice(fc) in row.split("<details class='readmore'>", 1)[1]
-            assert _words(format_notice(fc)) in folded
+            assert format_notice(fc) in folded
             # the clean import's headline and the records note wait in the fold
             s = import_coverage.summary(conn, sid)
-            assert s is not None and s.headline in folded and s.headline not in shown
-            assert "account rows kept as accounts" in folded
+            assert s is not None and s.headline in _words(folded) and s.headline not in shown
+            assert "account rows kept as accounts" in _words(folded)
             assert "account rows kept" not in shown
     finally:
         conn.close()
-    # The step is done, so it is one closed row: the row keeps each limit in view as a chip, in
-    # the notice's and the coverage line's own words, and the rows above open under it.
-    assert step_kind(page, "files") == "row done"
-    row = in_view(step(page, "files"))
-    assert row.startswith("Files 2 phone reports, 1 government document")
-    assert pages.UNTESTED_CHIP == "Limit: untested export format" and pages.UNTESTED_CHIP in row
-    assert pages.UNTESTED_CHIP.removeprefix("Limit: ") in tested.NOT_TESTED.lower()
-    assert "Cannot show absence" in row and pages.NO_ABSENCE in COVERAGE["curated_report"]
-    assert pages.UNTESTED_SHORT not in row  # the sentence is the first line of each file, opened
-    assert f"title='{html.escape(COVERAGE['curated_report'], quote=True)}'" in step(page, "files")
     # the format notices on Set up still match the report's (tests/test_tested_formats.py):
     # one full notice per untested file, and the short line does not count as a notice
     assert len(re.findall(r"<p class='format-notice", page)) == 2
+
+
+def test_the_files_limits_stay_in_view_wherever_the_step_is_only_listed(app: App):
+    """Beside every other step, and on the audited case's own row of it."""
+    short = setup_files.UNTESTED_SHORT
+    curated = "Curated reports: they cannot show that something is absent."
+    for step in ("model", "claims", "owners", "run"):
+        shown = in_view(beside(get(app, "/setup", open=step)))
+        assert short in shown and curated in shown, step
+    shown = in_view(step_row(get(app, "/setup"), "files"))
+    assert short in shown and "Ask for the full extractions" in shown
+    assert (
+        "Curated reports: whoever made them chose which records went in, so they cannot show that "
+        "something is absent." in shown
+    )
 
 
 def test_an_import_with_something_to_say_keeps_its_headline_in_view(monkeypatch):
@@ -170,136 +220,131 @@ def test_an_import_with_something_to_say_keeps_its_headline_in_view(monkeypatch)
     ]  # fmt: skip
     for s in loud:
         monkeypatch.setattr(import_coverage, "summary", lambda _c, _s, s=s: s)
-        shown, folded = pages._import_coverage(None, "src:x")  # type: ignore[arg-type]
+        shown, folded = setup_files._import_says(None, "src:x")  # type: ignore[arg-type]
         assert s.headline in shown and folded == ""
     monkeypatch.setattr(import_coverage, "summary", lambda _c, _s: Summary(clean))
-    assert pages._import_coverage(None, "src:x") == ("", f"<p>{clean}</p>")  # type: ignore[arg-type]
+    assert setup_files._import_says(None, "src:x") == ("", clean)  # type: ignore[arg-type]
 
 
 def test_the_records_note_stays_beside_the_count_when_its_headline_is_in_view(
-    app: App,  # noqa: F811
+    app: App,
     monkeypatch,
 ):
-    """A note that explains why Records differs from the import headline folds only with that
+    """A note that explains why the records differ from the import headline folds only with that
     headline: where the headline shows (an unverified format, something to review), so does it."""
     monkeypatch.setattr(
-        pages, "_import_coverage", lambda conn, sid: ("<p>Unverified format. Imported.</p>", "")
+        setup_files,
+        "_import_says",
+        lambda conn, sid: ("<p>Unverified format. Imported.</p>", ""),
     )
-    page = get(app, "/setup")
-    rows = [r for r in _rows(page) if "account rows kept as accounts" in r]
-    assert len(rows) == 2
-    for row in rows:
-        assert "account rows kept as accounts" in _shown(row)
-        assert "<span class='muted rec-note'>" in row
-    # and the step's closed row says an import has something to read
-    assert pages.IMPORT_CHIP in in_view(step(page, "files"))
+    files = [r for r in _files(get(app, "/setup", open="files")) if "account rows" in r]
+    assert len(files) == 2
+    for file in files:
+        assert "Unverified format. Imported. 4 account rows kept as accounts" in in_view(file)
+    # and beside every other step, and on an audited case's row, an import has something to read
+    said = "2 imports have something to review."
+    assert said in in_view(beside(get(app, "/setup", open="owners")))
+    assert said in in_view(step_row(get(app, "/setup"), "files"))
     monkeypatch.undo()
-    assert pages.IMPORT_CHIP not in get(app, "/setup")  # a clean import: no such chip
+    assert "to review" not in in_view(beside(get(app, "/setup", open="owners")))  # a clean import
 
 
 # ---------------------------------------------------------------- the model, run the audit
 
 
-def test_not_checked_yet_shows_and_how_the_check_runs_folds(app: App):  # noqa: F811
+NOT_CHECKED = (
+    "Not checked yet. The audit checks the model before it starts, or check it now (the first "
+    "check reads the whole 9 GB file, a minute or two)."
+)
+
+
+def test_a_model_not_checked_yet_says_so_where_it_is_chosen_and_where_it_runs(app: App):
     saved, app.model_check = app.model_check, lambda *a, **k: None  # any check: not run yet
     try:
-        page = get(app, "/setup")
+        model = opened(get(app, "/setup", open="model"))
+        run = opened(drawn(app, "run", chosen()))
     finally:
         app.model_check = saved
-    model = step(page, "model")
-    assert step_kind(page, "model") == "now"  # the demo has not chosen where its AI runs
-    assert "Local model not checked yet" in in_view(model)
-    assert "9 GB" not in in_view(model)
-    fold = model.split("<details class='fold' id='local-model'>", 1)[1].split("</details>", 1)[0]
-    assert (
-        "Not checked yet. The audit checks the model before it starts, or check it now (the "
-        "first check reads the whole 9 GB file, a minute or two)." in html.unescape(fold)
+    local = model.split("id='local-model'>", 1)[1].split("</div>", 1)[0]
+    assert NOT_CHECKED in _words(local) and "Check the model now</button>" in local
+    assert model.count("Not checked yet") == 1
+    # step 5 says it again, and its words lead to the button
+    assert NOT_CHECKED in in_view(run)
+    assert "<a href='/setup?open=model'>check it now</a>" in run
+
+
+def test_a_failed_model_check_is_never_left_folded(app: App):
+    failed = Model(
+        note="The model failed its check, just now. The audit cannot run until it passes.",
+        lines=(("ok", "The model file is there."), ("fail", "The model file's SHA-256 is wrong.")),
+        ok=False,
     )
-    assert "Check the model now</button>" in fold
-
-
-def test_a_failed_model_check_is_never_left_folded(app: App, monkeypatch):  # noqa: F811
-    real = pages.setup_page
-    lines = [("ok", "The model file is there."), ("fail", "The model file's SHA-256 is wrong.")]
-    monkeypatch.setattr(
-        pages,
-        "setup_page",
-        lambda c, pg, **kw: real(
-            c,
-            pg,
-            **{
-                **kw,
-                "model_ok": False,
-                "model_lines": lines,
-                "model_note": "The model failed its check just now. The audit cannot run until "
-                "it passes.",
-            },
-        ),
+    page = drawn(app, "model", chosen(model=failed))
+    assert "Step 2 of 5: the model on this computer failed its check" in _words(page)
+    shown = in_view(opened(page))
+    assert failed.note in shown and "The model file's SHA-256 is wrong." in shown
+    assert "The model file is there." not in shown  # what passed may fold
+    assert "Check the model again</button>" in page
+    # beside every other step, on the audited case's row, and where the audit starts
+    side = in_view(beside(drawn(app, "claims", chosen(model=failed))))
+    assert "On this computer. The model failed its check." in side
+    assert "The model failed its check, just now" in in_view(
+        step_row(drawn(app, "", chosen(model=failed)), "model")
     )
-    page = get(app, "/setup")
-    shown = in_view(step(page, "model"))
-    assert "Local model failed its check" in shown
-    assert "The model file's SHA-256 is wrong." in shown
-    assert "The audit cannot run until it passes." in shown
-    assert "the model failed its check. See step 4." in in_view(step(page, "run"))
+    run = in_view(opened(drawn(app, "run", chosen(model=failed))))
+    assert failed.note in run and "See what it found, in step 2" in run
 
 
-def test_the_estimate_shows_its_total_and_folds_how_it_was_worked_out(app: App, monkeypatch):  # noqa: F811
+def _estimate(page: str) -> tuple[str, str]:
+    """The run step's rough estimate, in view, and the fold that says how it was made."""
+    step = opened(page)
+    shown = step.split("<dt>Rough estimate</dt><dd>", 1)[1].split("</dd>", 1)[0]
+    fold = re.search(r"<summary>How the [^<]* estimated</summary>(.*?)</details>", step, re.S)
+    assert fold is not None
+    assert "model calls" not in in_view(step)  # how it was worked out waits in the fold
+    return _words(shown), _words(fold[1])
+
+
+def test_the_estimate_shows_its_total_and_folds_how_it_was_worked_out(app: App, monkeypatch):
     # the wording depends on this computer's own speed file, so the test pins the source
     elsewhere = "measured on a 24 GB Mac with the 14B model; not this computer"
     monkeypatch.setattr(jobs, "seconds_per_call", lambda *a: (43.0, elsewhere))
-    run = get(app, "/setup").split("<h2 id='run'>", 1)[1]
-    shown = _shown(run)
-    m = re.search(
-        r"Rough estimate for 23 claims: ([^.,(]+), not measured on this computer\.", shown
-    )
-    assert m is not None  # a time measured elsewhere says so in view
-    assert "model calls per claim" not in shown
-    (full,) = [f for f in folds(run) if f.startswith("<p>Rough estimate")]
-    assert f"Rough estimate for 23 claims: {m[1]} (about" in full
+    shown, full = _estimate(drawn(app, "run", chosen()))
+    takes, _, caveat = shown.partition(", ")
+    assert takes.startswith("about ") and caveat == "not measured on this computer"
+    assert f"Rough estimate for 23 claims: {takes} (about" in full
     assert "not this computer)." in full
 
 
-def test_a_time_measured_on_this_computer_drops_the_caveat(app: App, monkeypatch):  # noqa: F811
+def test_a_time_measured_on_this_computer_drops_the_caveat(app: App, monkeypatch):
     here = "measured on this computer (45 calls, 2026-12-01)"
     monkeypatch.setattr(jobs, "seconds_per_call", lambda *a: (40.0, here))
-    shown = _shown(get(app, "/setup").split("<h2 id='run'>", 1)[1])
-    assert re.search(r"Rough estimate for 23 claims: [^.,(]+\.", shown)
-    assert "not measured on this computer" not in shown
+    shown, full = _estimate(drawn(app, "run", chosen()))
+    assert re.fullmatch(r"about [^.,(]+", shown) and here in full
 
 
-def test_a_cloud_estimate_never_borrows_the_local_models_source(app: App, monkeypatch):  # noqa: F811
+def test_a_cloud_estimate_never_borrows_the_local_models_source(app: App, monkeypatch):
     """The cloud rate is a constant from a test run: it is not credited to this computer's own
     speed file or to the Mac the local model was timed on."""
     here = "measured on this computer (45 calls, 2026-12-01)"
     monkeypatch.setattr(jobs, "seconds_per_call", lambda *a: (40.0, here))
-    monkeypatch.setattr(App, "_cloud_choice", lambda self, conn: types.SimpleNamespace(use=True))
-    run = get(app, "/setup").split("<h2 id='run'>", 1)[1]
-    assert re.search(
-        r"Rough estimate for 23 claims: [^.,(]+, not measured on this computer\.", _shown(run)
-    )
-    (full,) = [f for f in folds(run) if f.startswith("<p>Rough estimate")]
+    shown, full = _estimate(drawn(app, "run", chosen(allowed=True)))
+    assert shown.endswith(", not measured on this computer")
     assert "cloud model calls per claim" in full
     assert "measured in a test run on the cloud model; not this computer)." in full
     assert "24 GB Mac" not in full and here not in full
 
 
-def test_running_a_finished_audit_again_points_to_re_run_verdicts_and_folds_the_rest(app: App):  # noqa: F811
-    run = get(app, "/setup").split("<h2 id='run'>", 1)[1]
-    shown = _shown(run)
-    assert re.search(
-        r"This case was audited on \S+\. To apply decisions you made since, use Re-run "
-        r"verdicts instead\.",
-        shown,
-    )
-    assert "for hours" not in shown  # the rest waits in the fold
-    assert any(
-        "Running it again sends every claim through the model again, for hours; your evidence "
-        "decisions are kept. To apply decisions you made since, use Re-run verdicts in the "
-        "Verdicts are out of date banner instead (rules only, no model)." in f
-        for f in folds(run)
-    )
-    assert "Run the full audit again" in shown
+def test_running_a_finished_audit_again_says_what_it_costs_and_points_to_re_run_verdicts(app: App):
+    for choice, long in ((chosen(), ", for hours"), (chosen(allowed=True), "")):
+        shown = in_view(opened(drawn(app, "run", choice)))
+        assert re.search(
+            r"This case was audited on [A-Z][a-z]{2} \d+, \d{4}\. Running it again sends every "
+            rf"claim through the AI again{long}; your evidence decisions are kept\. To apply "
+            r"decisions you made since, use Re-run verdicts instead \(rules only, no AI runs\)\.",
+            shown,
+        )
+        assert "Run the full audit again" in shown
 
 
 # ---------------------------------------------------------------- backup, encryption, recovery
@@ -314,270 +359,237 @@ PLAIN_KEPT = "This case is not encrypted, so neither is its backup."
 SEALED_KEPT = "The backup stays encrypted and opens with the same passphrase or recovery key."
 
 
-def _row_and_body(out: str) -> tuple[str, str]:
-    """A case-file row that opens in place: what its closed row shows, and what it opens to."""
-    assert out.startswith("<details class='cfold'>") and out.endswith("</details>")
-    summary, body = out.split("</summary>", 1)
-    return _words(summary), html.unescape(body)
+def _case_file(page: str) -> str:
+    return page.split("<section class='su-file'", 1)[1].split("</section>", 1)[0]
 
 
-def test_backup_shows_one_line_and_keeps_the_unencrypted_warning_in_view(app: App):  # noqa: F811
-    page = get(app, "/setup")
-    backup = (
-        "<details class='cfold'>"
-        + page.split("<h2 id='backup'>", 1)[0].rsplit("<details class='cfold'>", 1)[1]
-        + "<h2 id='backup'>"
-        + page.split("<h2 id='backup'>", 1)[1].split("</details>", 1)[0]
-    )
-    row, body = _row_and_body(backup + "</details>")
-    assert f"A verified copy of this case in a new folder. {PLAIN_KEPT}" in row
-    assert "drive kept off this computer" not in row
-    assert BACKUP_FULL.format(kept=PLAIN_KEPT) in body
-    assert f"A verified copy of this case in a new folder. {PLAIN_KEPT}" in in_view(page)
-    assert 'action="/case/backup"' in body  # the form opens under the warning, not apart from it
+def _folds(page: str, id: str) -> tuple[str, str]:
+    """A row of the case file that opens in place: what it shows shut, and what it opens to."""
+    fold = _case_file(page).split(f"<details id='{id}'", 1)[1].split("</details>", 1)[0]
+    assert fold.startswith("><summary>")  # shut
+    summary, body = fold.split("</summary>", 1)
+    return _words(summary.split("<summary>", 1)[1]), html.unescape(body)
 
 
-def test_an_encrypted_backup_folds_its_reassurance_with_the_rest(app: App):  # noqa: F811
-    row, body = _row_and_body(pages.backup_section(app._page(), False, "backups", "encrypted"))
-    assert "A verified copy of this case in a new folder." in row
-    assert SEALED_KEPT not in row
+def test_backup_shows_one_line_and_keeps_the_unencrypted_warning_in_view(app: App):
+    for step in ("", "claims"):  # the audited case's own page, and any step's
+        shut, body = _folds(get(app, "/setup", open=step), "backup")
+        assert shut.endswith(f"A verified copy of this case in a new folder. {PLAIN_KEPT}")
+        assert "drive kept off this computer" not in shut
+        assert BACKUP_FULL.format(kept=PLAIN_KEPT) in body
+        assert 'action="/case/backup"' in body  # the form opens under the warning
+
+
+def test_an_encrypted_backup_folds_its_reassurance_with_the_rest(app: App):
+    shut, body = _folds(drawn(app, "", having(protection="encrypted")), "backup")
+    assert shut.endswith("A verified copy of this case in a new folder.")
     assert BACKUP_FULL.format(kept=SEALED_KEPT) in body
 
 
-def test_a_partly_encrypted_case_says_its_backup_is_not_all_encrypted(app: App):  # noqa: F811
-    row, body = _row_and_body(pages.backup_section(app._page(), False, "backups", "partial"))
+def test_a_partly_encrypted_case_says_its_backup_is_not_all_encrypted(app: App):
+    shut, body = _folds(drawn(app, "", having(protection="partial")), "backup")
     partial = (
         "Encryption of this case did not finish, so part of its backup is not encrypted either."
     )
-    assert partial in row
-    assert SEALED_KEPT not in row + body and BACKUP_FULL.format(kept=partial) in body
+    assert partial in shut
+    assert SEALED_KEPT not in shut + body and BACKUP_FULL.format(kept=partial) in body
 
 
 def test_an_unencrypted_case_says_so_and_warns_about_the_passphrase_on_its_closed_row(
-    app: App,  # noqa: F811
+    app: App,
 ):
-    row, body = _row_and_body(pages.encryption_section(app._page(), "plain", False))
-    assert row.startswith("Encrypt this case This case is not encrypted")
-    assert row.endswith("Mabillon cannot recover a lost passphrase.")
+    shut, body = _folds(get(app, "/setup"), "encryption")
+    assert shut.startswith("Encrypt this case This case is not encrypted")
+    assert shut.endswith("Mabillon cannot recover a lost passphrase.")
     # and again whole, beside the button, at the moment of acting
     form = body.split('action="/case/encrypt"', 1)[1].split("</form>", 1)[0]
-    assert pages.PASSPHRASE_HINT in form and "<details" not in form
-    assert form.index(pages.PASSPHRASE_HINT) < form.index("Encrypt this case</button>")
+    assert cases_page.PASSPHRASE_HINT in form and "<details" not in form
+    assert form.index(cases_page.PASSPHRASE_HINT) < form.index("Encrypt this case</button>")
 
 
-def test_warnings_about_the_passphrase_and_the_recovery_key_are_never_folded(app: App):  # noqa: F811
-    """A warning at the moment of acting stays whole and in view: no Read more inside it."""
-    page = app._page()
-    for out in (
-        pages.recovery_box(page, "AAAA-BBBB"),
-        pages.recovery_box(page, None, unconfirmed=True),
-        pages.encryption_section(page, "partial", False),
-    ):
-        assert "<details" not in out  # not a Read more, and not a row that opens
-    assert "it cannot be shown again" in _shown(pages.recovery_box(page, "AAAA-BBBB"))
-    assert "nothing is lost either way" in _shown(pages.encryption_section(page, "partial", False))
+KEY = "AAAA-BBBB"
+
+
+@pytest.mark.parametrize("step", ["", "claims"])
+def test_warnings_about_the_passphrase_and_the_recovery_key_are_never_folded(app: App, step):
+    """A warning at the moment of acting stays whole and in view, whatever step is open."""
+    key = drawn(app, step, having(protection="encrypted", recovery_key=KEY))
+    shown = in_view(key)
+    assert KEY in shown and "it cannot be shown again" in shown
+    assert "Write down this case's recovery key now." in shown
+    unsure = in_view(drawn(app, step, having(protection="encrypted", recovery_unsure=True)))
+    assert "This case may have no usable recovery key." in unsure
+    assert "without it, a lost passphrase loses the case" in unsure
+    partial = drawn(app, step, having(protection="partial"))
+    shown = in_view(_case_file(partial))
+    assert "Encryption did not finish. Part of this case is still not encrypted." in shown
+    assert "nothing is lost either way" in shown
+    before = _case_file(partial).split("Finish encrypting</button>", 1)[0]
+    assert "<details" not in before  # its form neither
 
 
 def test_an_encrypted_case_keeps_lock_in_view_and_opens_the_passphrase_forms_in_place(
-    app: App,  # noqa: F811
+    app: App,
 ):
-    page = app._page()
-    out = pages.encryption_section(page, "open", False)
-    shown = _shown(out)
+    page = drawn(app, "", having(protection="encrypted"))
+    shown = in_view(_case_file(page))
     assert "This case is encrypted . It stays unlocked until you lock it or stop Mabillon." in shown
     assert "Lock this case now" in shown  # one click, as before
-    fold = out.split("<details class='cfold'>", 1)[1]
+    shut, body = _folds(page, "passphrase")
+    assert shut.endswith("Mabillon cannot recover a lost passphrase.")
     for action in ("/case/passphrase", "/case/recovery/new"):
-        assert f'action="{action}"' in fold and f'action="{action}"' not in out.split("<details")[0]
-    assert "the old one stops opening the case" in fold  # beside its button, not folded again
-    assert "<details" not in fold
+        assert f'action="{action}"' in body and page.count(f'action="{action}"') == 1
+    assert "the old one stops opening the case" in body  # beside its button, not folded again
     # the notice about a recovery key never written down links to that row, drawn open
-    notice = pages.recovery_box(page, None, unconfirmed=True)
-    assert "href='/setup?open=encryption#encryption'" in notice
-    assert "<details class='cfold' open>" in pages.encryption_section(
-        page, "open", False, False, True
-    )
+    unsure = having(protection="encrypted", recovery_unsure=True)
+    assert "href='/setup?open=encryption#encryption'" in drawn(app, "", unsure)
+    assert "<details id='passphrase' open>" in drawn(app, "encryption", unsure)
     # while the key is on screen there is no Lock button, and the reason is in view
-    waiting = _shown(pages.encryption_section(page, "open", False, key_shown=True))
+    waiting = in_view(_case_file(drawn(app, "", having(protection="encrypted", recovery_key=KEY))))
     assert "Lock this case now" not in waiting and "Write down the recovery key" in waiting
 
 
-# ---------------------------------------------------------------- what stays as it was
+# ---------------------------------------------------------------- what the examiner states
 
 
-def test_a_stipulation_is_still_not_a_finding_in_view(app: App):  # noqa: F811
-    page = get(app, "/setup")
-    owners = step(page, "owners")
-    # done, so one closed row: the limit is its chip, in the words of the sentence it opens to
-    assert step_kind(page, "owners") == "row done"
-    assert pages.STIPULATED_CHIP == "Stipulated, not a finding"
-    assert "Daniel Petrov, Marcus Reyes Stipulated, not a finding" in in_view(owners)
-    body = owners.split("</summary>", 1)[1]
-    assert _shown(body).startswith("A stipulation you make, not a finding.")
-    # opened by a form that comes back to it, the sentence is in view whole
-    opened = get(app, "/setup", open="owners")
-    assert "A stipulation you make, not a finding." in in_view(step(opened, "owners"))
+def test_a_stipulation_is_still_not_a_finding_in_view(app: App):
+    said = "It is a stipulation you make, not a finding. Every report lists it as a limitation."
+    assert said in in_view(opened(get(app, "/setup", open="owners")))
+    # beside the other steps with the names, and on the audited case's row
+    for step in ("files", "claims", "run"):
+        side = in_view(beside(get(app, "/setup", open=step)))
+        assert "Daniel Petrov, Marcus Reyes Your stipulation, not a finding" in side, step
+    shown = in_view(step_row(get(app, "/setup"), "owners"))
+    assert re.search(
+        r"Stipulated by [^.]+, not a finding\. Every report lists it as a limitation\.", shown
+    )
 
 
-# ---------------------------------------------------------------- the rail
-
-
-def test_a_done_step_is_one_closed_row_and_the_step_that_needs_you_is_the_open_card(app: App):  # noqa: F811
-    page = get(app, "/setup")
-    kinds = {name: step_kind(page, name) for name, _ in pages.STEPS}
-    assert kinds == {
-        "files": "row done",
-        "claims": "row done",
-        "owners": "row done",
-        "model": "now",  # the demo has not chosen where its AI runs
-        "run": "later",
-    }
-    assert page.count("<li class='step now'>") == 1
-    assert "<h1>1 step needs you</h1>" in page
-    assert "<ol class='steps' aria-label='Steps: 3 of 5 done'>" in page
-    for name in ("files", "claims", "owners"):
-        assert step(page, name).startswith("<li class='step row done'><details class='panel srow'>")
-    for name in ("model", "run"):  # never a fold: the choice, the consent boxes, the run button
-        assert "<details class='panel" not in step(page, name)
-
-
-def test_the_consent_boxes_are_whole_and_in_view_wherever_the_choice_shows(app: App):  # noqa: F811
-    from core.casework import cloud as cloud_policy
-
-    attest = f"For Fast: {cloud_policy.ATTESTATION}"
+def test_the_statement_and_the_minor_box_are_whole_and_in_view_in_every_state(app: App):
+    """What the examiner states about AI is never cut or folded, and nothing folds between the
+    statement and the button that saves it, whatever was chosen and while a job runs."""
     stay = (
         f"{cloud_policy.CSAM_NOTE} This case then runs only on this computer. If unsure, tick it."
     )
-    page = get(app, "/setup")
-    shown = in_view(step(page, "model"))
-    assert attest in shown and stay in shown
-    assert "With Fast, Mabillon sends one question at a time to Anthropic." in shown
-    # Chosen and able to run, the step is done, and it still does not shut: it is a quiet open
-    # card, never a row, so the same two boxes stay in view, whole, with no fold between them
-    # and Save the choice. Every state of the choice, the page reloading itself, and another
-    # row asked open.
-    real = pages.setup_page
-    chosen = types.SimpleNamespace(
-        ok=True,
-        text="This case runs on this computer.",
-        step="model",
-        blocks=True,
-        acknowledge=None,
-    )
-    held = types.SimpleNamespace(**{**vars(chosen), "ok": False})
+    no_key = {"key_problem": "no Anthropic API key is set"}
     states = {
-        "saved local": ({"chosen": True, "allowed": False, "csam": False}, chosen, {}, "card done"),
-        "saved local, marked": (
-            {"chosen": True, "allowed": False, "csam": True}, chosen, {}, "card done",
-        ),
-        "saved Fast": ({"chosen": True, "allowed": True, "csam": False}, chosen, {}, "card done"),
-        "saved Fast, no key": (
-            {"chosen": True, "allowed": True, "csam": False}, held, {}, "now",
-        ),
-        "a job running": (
-            {"chosen": True, "allowed": False, "csam": False},
-            chosen,
-            {"job_kind": "audit"},
-            "card done",
-        ),
-    }  # fmt: skip
-    for name, (saved, check, more, kind) in states.items():
-
-        def patched(c, pg, saved=saved, check=check, more=more, **kw):  # noqa: ANN001, ANN003, ANN202
-            ready = [check if r.step == "model" else r for r in kw["ready"]]
-            return real(c, pg, **{**kw, "cloud_case": saved, "ready": ready, **more})
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(pages, "setup_page", patched)
-            for query in ({}, {"open": "model"}, {"open": "files"}):
-                page = get(app, "/setup", **query)
-                model = step(page, "model")
-                assert step_kind(page, "model") == kind, name
-                assert "<details class='panel" not in model, name  # the step itself never folds
-                shown = in_view(model)
-                assert attest in shown and stay in shown, name
-                # outside every fold, open or shut: the markup before the boxes closes each
-                # fold it opened, and none opens between the boxes and Save
-                before, choice = model.split("<div class='consent'>", 1)
-                assert before.count("<details") == before.count("</details>"), name
-                assert "<details" not in choice.split("Save the choice</button>", 1)[0], name
-                assert choice.count("type='checkbox'") == 2, name
-                # the attestation is never pre-ticked; the other box shows what was saved
-                boxes = re.findall(
-                    r"<input type='checkbox' name='(\w+)' value='1'( checked)?", choice
-                )
-                assert boxes == [("allowed", ""), ("csam", " checked" if saved["csam"] else "")]
+        "not chosen": having(),
+        "here": chosen(),
+        "here, marked": chosen(csam=True),
+        "cloud": chosen(allowed=True),
+        "cloud, no key": chosen(allowed=True, **no_key),
+        "an audit at work": chosen(job=at_work("audit")),
+    }
+    for name, change in states.items():
+        step = opened(drawn(app, "model", change))
+        shown = in_view(step)
+        assert cloud_policy.ATTESTATION in shown and stay in shown, name
+        for words in (cloud_policy.ATTESTATION, cloud_policy.CSAM_NOTE):
+            before = step.split(html.escape(words), 1)[0]
+            assert before.count("<details") == before.count("</details>"), name  # in no fold
+        after = step.split(html.escape(cloud_policy.ATTESTATION), 1)[1].split("AI key</", 1)[0]
+        assert "<details" not in after, name
+        ticks = re.findall(r"<input type='checkbox'(?: id='minor')? name='(\w+)' value='1'"
+                           r"( checked)?( disabled)?", step)  # fmt: skip
+        off = " disabled" if name == "an audit at work" else ""
+        minor = " checked" if name == "here, marked" else ""
+        assert ticks == [("csam", minor, off), ("allowed", "", off)], name
+    # the statement is the examiner's own: it stands ticked only for the one who made it
+    mine = opened(drawn(app, "model", chosen(allowed=True, by="Sam Ortiz")))
+    assert "name='allowed' value='1' checked" in mine
+    assert "Stated by Sam Ortiz" in in_view(mine)
+    assert "Stated by Dana Reyes" in in_view(opened(drawn(app, "model", chosen(allowed=True))))
 
 
-def test_the_model_step_is_never_a_row_while_it_holds_the_choice():
-    """`_step(fold=False)` draws an open card in every state; only a step with no choice on it
-    (no consent boxes) may be a row."""
-    for state in ("done", "todo", "idle"):
-        card = pages._step("model", "The model", state, "", "<p>body</p>", fold=False)
-        assert card.startswith(f"<li class='step card {state}'><div class='panel'>")
-        assert "<details" not in card and "<p>body</p>" in card
-    assert "<details class='panel srow'>" in pages._step("model", "The model", "done", "", "")
+def test_every_other_step_says_who_stated_the_case_may_use_the_cloud_and_when(app: App):
+    for step in ("files", "claims", "owners", "run"):
+        said = in_view(beside(drawn(app, step, chosen(allowed=True))))
+        assert re.search(r"Your statement on AI Stated by Dana Reyes, Dec 2[45], 2026", said), step
+        assert "Read it in full, or change it, in step 2" in said, step
+        said = in_view(beside(drawn(app, step, chosen(csam=True))))
+        assert "This case stays on this computer You said it concerns sexual material" in said, step
+        assert "The cloud is not offered." in said, step
 
 
-def test_a_form_in_a_row_that_opens_comes_back_to_the_row_open(app: App):  # noqa: F811
-    """The screen runs no scripts and the server never sees a fragment, so a form inside a
-    closed row names the row, and the page draws it open again."""
+# ---------------------------------------------------------------- one step at a time
+
+
+def test_a_form_comes_back_to_the_step_it_stands_on(app: App):
+    """The screen runs no scripts and the server never sees a fragment, so a form names its step,
+    and the page draws that step open again. The case file's rows are drawn open the same way."""
+    elsewhere = {"/audit/start": "/run", "/case/lock": "/cases"}
+    for step in STEPS:
+        page = drawn(app, step, chosen(protection="encrypted"))
+        assert f"<section class='pg-setup' id='{step}'>" in page
+        forms = re.findall(
+            r'<form [^>]*action="([^"]+)".*?name="next" value="([^"]*)"', opened(page), re.S
+        )
+        assert forms or step == "files"
+        for action, back in forms:
+            here = elsewhere.get(action, f"/setup?open={step}")
+            assert html.unescape(back).startswith(here), (step, action, back)
+    for name, row_ in (("encryption", "encryption"), ("backup", "backup")):
+        assert f"<details id='{row_}' open>" in get(app, "/setup", open=name)
+        assert f"<details id='{row_}' open>" not in get(app, "/setup")
+
+
+@pytest.mark.parametrize(
+    ("kind", "step"), [("audit", "run"), ("propose", "claims"), ("model_check", "model")]
+)
+def test_a_page_that_reloads_itself_holds_no_fold_and_no_field(app: App, kind: str, step: str):
+    """A reload would snap shut what the examiner opened and empty what is half typed. So the
+    step a job works on shows its progress and nothing to open or fill in, the case file says
+    when each thing can be done, and the other steps, which hold the rest, stand still."""
+    page = drawn(app, "", having(job=at_work(kind)))
+    main = page.split("<main", 1)[1]
+    assert "<meta http-equiv='refresh' content='10;url=/setup'>" in page
+    assert f"<section class='pg-setup' id='{step}'>" in page
+    assert "<progress " in opened(page) or kind == "model_check"
+    assert "<details" not in main.split("<section class='pg-setup'", 1)[1]
+    assert not re.search(r"<(?:textarea|select)|<input type='(?:text|password|file|date)", main)
+    file = _words(_case_file(page))
+    assert "This case is not encrypted . Mabillon cannot recover a lost passphrase." in file
+    assert PLAIN_KEPT in file
+    when = {"audit": "the audit is done", "model_check": "the model is checked"}
+    until = when.get(kind, "the AI is done")
+    for what in ("encrypt the case", "back it up"):
+        assert f"You can {what} when {until}." in file
+    for other in STEPS:
+        if other != step:
+            still = drawn(app, other, having(job=at_work(kind)))
+            assert "http-equiv='refresh'" not in still, other
+
+
+def test_the_last_audits_verdicts_are_counted_and_green_only_where_earned(app: App):
+    from ui.pages import _support_mark
+
     page = get(app, "/setup")
-    owners = step(page, "owners")
-    assert 'name="next" value="/setup?open=owners#dev-' in owners
-    assert 'name="next" value="/setup#dev-' not in owners
-    assert "<details class='panel srow' open>" not in page
-    opened = get(app, "/setup", open="owners")
-    assert step(opened, "owners").startswith(
-        "<li class='step row done'><details class='panel srow' open>"
-    )
-    assert opened.count("<details class='panel srow' open>") == 1
-    # the step that needs you is open anyway: its forms come straight back
-    assert 'name="next" value="/setup#cloud"' in step(page, "model")
-    # the claims table's own way back opens its row too
-    assert step(get(app, "/setup", claims="1"), "claims").startswith(
-        "<li class='step row done'><details class='panel srow' open>"
-    )
-    # and so do the case file's rows
-    assert "<details class='cfold' open>" in get(app, "/setup", open="encryption")
-    assert "<details class='cfold' open>" not in page
+    claims = step_row(page, "claims")
+    counts = {
+        name: int(n.replace(",", ""))
+        for n, name in re.findall(r"</span>([\d,]+) ([A-Z][a-z ]+)</span>", claims)
+    }
+    assert app.case is not None
+    conn = connect(app.case.db)
+    try:
+        states = claim_states(conn)
+    finally:
+        conn.close()
+    assert sum(counts.values()) == len(states) == 23
+    said = Counter(s.decision.verdict.value for s in states if s.decision is not None)
+    assert counts == {name.capitalize(): n for name, n in said.items()}
+    # the Supported count carries the mark the Claims page would give it, and nothing else does
+    mark = _support_mark(states)
+    assert f"<span class='t-sup{mark}'>" in claims
+    assert claims.count("sup-earned") + claims.count("sup-confirmed") <= 1
+    rows = page.split("<ol class='k-steps su-rows'>", 1)[1].split("</ol>", 1)[0]
+    assert "verified" not in _words(rows).lower()
+    # a case never audited shows its five steps, with no verdict to count
+    assert "class='su-tally'" in page
+    assert "class='su-tally'" not in drawn(app, "", having(audited=False))
 
 
-def test_rows_are_drawn_open_while_the_page_reloads_itself(app: App, monkeypatch):  # noqa: F811
-    real = pages.setup_page
-    monkeypatch.setattr(
-        pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "propose"})
-    )
-    page = get(app, "/setup")
-    assert "<meta http-equiv='refresh'" in page and "<h1>Proposing claims</h1>" in page
-    assert "<details class='panel srow'>" not in page and "<details class='cfold'>" not in page
-    assert page.count("<details class='panel srow' open>") == 3
-
-
-def test_the_last_audit_is_a_link_to_claims_and_green_only_where_earned(app: App):  # noqa: F811
-    page = get(app, "/setup")
-    card = page.split("<a class='sidecard audit' href='/claims'", 1)[1].split("</a>", 1)[0]
-    label = re.search(r"aria-label='(Audited \S+: [^']+)'", card)
-    assert label is not None
-    counts = dict((name, int(n)) for n, name in re.findall(r"(\d+) ([A-Z][a-z ]+)", label[1]))
-    marks = re.findall(r"<i class='s ([^']*)'></i>", card)
-    assert len(marks) == sum(counts.values()) == 23
-    assert sum(m.startswith("con") for m in marks) == counts["Contradicted"]
-    assert sum(m.startswith("unp") for m in marks) == counts["Unproven"]
-    sup = [m for m in marks if m.startswith("sup")]
-    assert len(sup) == counts["Supported"]
-    # each Supported mark carries its verdict's own classes (_vcls), so the green is the one the
-    # Claims page gives it and nothing else on the card is green
-    assert all("v-sup" in m for m in sup)
-    assert not any("v-earned" in m for m in marks if not m.startswith("sup"))
-    assert "verified" not in _words(page.split("<aside class='side'", 1)[1]).lower()
-    # a case never audited has no such card
-    real = pages.setup_page
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "audited": None}))
-        assert "sidecard audit" not in get(app, "/setup")
-
-
-def test_set_up_and_run_run_no_scripts(app: App):  # noqa: F811
-    for path in ("/setup", "/run"):
-        assert "<script" not in get(app, path)
+def test_set_up_and_run_run_no_scripts(app: App):
+    for step in ("", *STEPS, "encryption", "backup"):
+        assert "<script" not in get(app, "/setup", open=step)
+    assert "<script" not in get(app, "/run")

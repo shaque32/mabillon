@@ -1,24 +1,21 @@
-"""Timeline check and Gaps pages of the review screen. Pure functions of the case database and
-the case's timeline settings. The rows are the screen's own (ui/timeline_rows.py): the same
-findings the report prints (core/report/timeline.py), in reading words, with the report's values
-one fold away, so the screen and the report never disagree (a Gaps card's in-view Searched line
-is the screen's short form of the report's line, which is in the card's Read more). Changing a
-setting goes through core/timeline/settings.py, which writes the audit log.
+"""The Timeline page of the review screen (Gaps: ui/gaps_page.py). A pure function of the case
+database and the case's timeline settings. The rows are the screen's own (ui/timeline_rows.py):
+the same findings the report prints (core/report/timeline.py), in reading words, with the
+report's values one fold away, so the screen and the report never disagree. Changing a setting
+goes through core/timeline/settings.py, which writes the audit log.
 """
 
 from __future__ import annotations
 
 import sqlite3
 
-from core.report.timeline import NOT_FOUND, compute, timeline_summary
+from core.report.timeline import DATES_AS_WRITTEN, compute, timeline_summary
 from core.timeline.check import FLAGGED, STATUS_TEXT, TimelineRow
-from core.timeline.gaps import MIN_EXPECTED
 from core.timeline.settings import GAP_RANGE, TOLERANCE_RANGE, Settings
 from ui import records as screen_records
 from ui.pages import Page, e, read_more
 from ui.timeline_rows import (
     TIMELINE_TIERS,
-    gap_lists,
     reading_note,
     shown_records,
     timeline_rows,
@@ -50,9 +47,9 @@ def _settings_form(page: Page, s: Settings, back: str) -> str:
 
 def counts_line(rows: list[TimelineRow]) -> str:
     """The page's summary in one line: each status as its chip names it, with its count, so
-    the words read the same for one row and for many: "19 dates or times: Differs 1, Order
-    differs 1, Matches 6, No record tied 11." The full sentence (timeline_summary) is in the
-    Read more under it."""
+    the words read the same for one row and for many: "19 dates or times: Not at
+    the stated time 1, Order differs 1, At the stated time 6, No record tied 11." The full
+    sentence (timeline_summary) is in the Read more under it."""
     n = len(rows)
     each = [
         f"{STATUS_TEXT[status]} {k}"
@@ -102,6 +99,7 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
     out.append(
         f"<p class='tl-summary'>{e(counts_line(rows))}</p>"
         + read_more("", f"<p>{e(timeline_summary(rows, s))}</p>", "about the comparisons")
+        + f"<p class='muted'>{e(DATES_AS_WRITTEN)}</p>"
         + f"<p class='muted cited-note'>{note}</p>"
     )
     out.append(folds)
@@ -123,26 +121,3 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
         )
     out.append("</div>")
     return page.wrap("Timeline check", "".join(out), wide=True)
-
-
-def gaps_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
-    views = compute(conn, s, rows=False)
-    out = [
-        f"<div class='pg-gaps'><h1>Gaps</h1><p class='caveat'>{e(NOT_FOUND)}</p>",
-        _folds(
-            "<details class='more'><summary>When a stretch is listed</summary><p>A stretch is "
-            "listed when it lasts at least the shortest quiet stretch in the case settings "
-            f"({s.gap_hours} h) and the series' pace would put at least {MIN_EXPECTED} records "
-            "in it.</p></details>",
-            _settings_form(page, s, "/gaps"),
-        ),
-    ]
-    if not views.data.phones:
-        out.append(
-            "<p class='muted'>No extraction report is imported yet. Import one on "
-            "<a href='/setup'>Set up and run</a>.</p>"
-        )
-    else:
-        out.append(gap_lists(views, screen_records.Sources(conn)))
-    out.append("</div>")
-    return page.wrap("Gaps", "".join(out), wide=True)

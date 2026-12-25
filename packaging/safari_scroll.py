@@ -161,10 +161,10 @@ def main() -> int:
         d.s("POST", "/window/rect", {"width": 1440, "height": 900, "x": 0, "y": 0})
         print(json.dumps({"safari": d.js("return navigator.userAgent")}), flush=True)
         d.get(launch_link(demo))  # sets the screen key, then shows the screen
-        name = d.find("form.nameform input[type=text], form.nameform input:not([type])")
+        name = d.find("form[action='/expert'] input[name=name]")
         if name:
             d.type(name, "Safari Check")
-            d.click(d.find("form.nameform button"))
+            d.click(d.find("form[action='/expert'] button"))
         opener = d.find("form[action='/case/open'] button")
         if opener:
             d.click(opener)

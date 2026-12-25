@@ -1,20 +1,19 @@
-"""Timeline (/timeline) and Gaps (/gaps).
+"""Timeline (/timeline).
 
-This page's own CSS, scoped to its markup (see ui/css/__init__.py). Both pages draw the screen's
-own rows (ui/timeline_rows.py) in the report's class names, and the day strip is the report's
-fragment (core/report/timeline.py); the report keeps its look, and only the screen is styled
-here, under .pg-timeline and .pg-gaps. App pages do not load the report's stylesheet, so every
-rule these rows need on screen is in this module or in ui/theme.py.
+This page's own CSS, scoped to its markup (see ui/css/__init__.py). The page draws the screen's
+own rows (ui/timeline_rows.py) in the report's class names; the report keeps its look, and only
+the screen is styled here, under .pg-timeline. App pages do not load the report's stylesheet, so
+every rule these rows need on screen is in this module or in ui/theme.py.
 
-Timeline: the stated times read as one ledger, a single card whose rows are split by hairlines,
-each row the document's words, the phone records on a quiet rail, and one status.
-Gaps: per phone, the day strip in a card, then each quiet stretch as a card of its own.
+The stated times read as one ledger, a single card whose rows are split by hairlines, each row the
+document's words, the phone records on a quiet rail, and one status. A few rules name .pg-gaps and
+.strips too: Gaps in the records shared them until it had a style module of its own
+(ui/css/gaps.py), and nothing on that page meets them now.
 """
 
 CSS = """
 /* Timeline and Gaps. The page head is the lede, then the explanation and the settings folded
    side by side. */
-.pg-gaps > .caveat { margin: 0 0 var(--s1); font-weight: 600; }
 .pg-timeline > .tl-summary { margin: 0 0 var(--s1); color: var(--muted); }
 .pg-timeline > .cited-note, .pg-gaps > .cited-note { max-width: 96ch; }
 .pg-timeline > details.readmore { margin: 0 0 var(--s1); }
@@ -66,7 +65,7 @@ CSS = """
 .tl .recs details.exported li, .pg-gaps .gap details.exported li { border-left: 0;
   padding-left: 0; overflow-wrap: anywhere; }
 .tl .st { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s1); }
-/* the status: its drawing before its words, ink (Matches takes the support green,
+/* the status: its drawing before its words, ink (At the stated time takes the support green,
    ui/theme.py). A difference is this page's finding, so it alone is a pill, in the signal. */
 .tl .st .chip { gap: var(--s1); }
 .tl .st .chip:not(.ok) { color: var(--ink); }
@@ -87,56 +86,6 @@ CSS = """
 .tl > li:has(.chip.ok) .d-ok { color: var(--support); }
 .d-flag { color: var(--signal); font-weight: 600; }
 
-/* Gaps: per phone, the day strip in a card, then its quiet stretches, a card each */
-.strips { margin: 0 0 var(--s4); padding: var(--s4) var(--s5); overflow-x: auto;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-.strips > div:first-child { margin: 0 0 var(--s2); font-size: var(--t1); line-height: var(--l1);
-  color: var(--muted); }
-/* The phone's name is the heading just above; screen readers still hear it here. */
-.pg-gaps .strips > div:first-child > strong { position: absolute; width: 1px; height: 1px;
-  overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.strip { display: grid; grid-template-columns: 112px minmax(0, 1fr) 72px; gap: var(--s3);
-  align-items: end; margin: var(--s1) 0; min-width: 520px; font-size: var(--t1);
-  line-height: var(--l1); }
-.bars { display: flex; align-items: flex-end; gap: 0; height: 40px; }
-.bars span { flex: 1; min-height: 0; background: var(--muted);
-  border-left: 1px solid var(--surface); }
-.bars span.z { background: transparent; }
-.bars span.g { background: var(--sunk); }
-.axis { display: flex; justify-content: space-between; font-size: var(--t1);
-  line-height: var(--l1); color: var(--muted); }
-.pg-gaps .gap { margin: 0 0 var(--s3); padding: var(--s4) var(--s5); background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--radius); }
-.pg-gaps .gap .stmt { margin: 0; font: 600 var(--t3)/var(--l3) var(--sans); max-width: 84ch; }
-.pg-gaps .gap .span { margin: 0 0 var(--s3); color: var(--muted);
-  font-variant-numeric: tabular-nums; }
-/* the limits a card keeps in view (what was searched and its coverage, records with no usable
-   time): a quiet band across the card */
-.pg-gaps .gap dl.searched { padding: var(--s3) var(--s4); background: var(--well);
-  border-radius: var(--radius); }
-.pg-gaps .gap dl.searched dt { font-weight: 500; }
-.pg-gaps h2 { margin-top: var(--s7); }
-.pg-gaps > .caveat { font-size: var(--t3); line-height: var(--l3); }
-.pg-gaps .gap details.exported { margin: var(--s2) 0 0; }
-.pg-gaps .gap details.exported ul { list-style: none; margin: 0; padding: 0;
-  font-size: var(--t1); line-height: var(--l1); }
-/* a card's Read more: the rest of the card, and the exported values under a plain head, in
-   the small type they have in their own fold on a card in the threads fold */
-.pg-gaps .gap details.readmore { margin: var(--s2) 0 0; }
-.pg-gaps .gap details.readmore > dl { margin: 0 0 var(--s2); }
-.pg-gaps .gap details.readmore > p { font-size: var(--t1); line-height: var(--l1); }
-.pg-gaps .gap ul.exported { list-style: none; margin: 0; padding: 0; font-size: var(--t1);
-  line-height: var(--l1); overflow-wrap: anywhere; }
-.pg-gaps .gap dl { display: grid; grid-template-columns: 104px minmax(0, 1fr);
-  gap: var(--s1) var(--s5); margin: 0; }
-.pg-gaps .gap dt { color: var(--muted); }
-.pg-gaps .gap dd { margin: 0; max-width: 84ch; overflow-wrap: anywhere; }
-.pg-gaps .gap dd ul { margin: var(--s1) 0 0; padding-left: var(--s4); font-size: var(--t1);
-  line-height: var(--l1); color: var(--muted); }
-.pg-gaps .gap dd li { margin: 0; }
-.pg-gaps > details { margin: var(--s2) 0; }
-.pg-gaps > details > summary { color: var(--muted); }
-
 @media (max-width: 760px) {
   .tl > li { grid-template-columns: minmax(0, 1fr); }
   .tl-head { position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -147,9 +96,5 @@ CSS = """
 }
 @media (max-width: 600px) {
   .tl > li, .strips, .pg-gaps .gap { padding: var(--s4); }
-  .strip { grid-template-columns: 72px minmax(0, 1fr) 60px; gap: var(--s2); min-width: 0; }
-  .pg-gaps .gap dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .pg-gaps .gap dl.searched { padding: var(--s3); }
-  .pg-gaps .gap dd { margin-bottom: var(--s2); }
 }
 """

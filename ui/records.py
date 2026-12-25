@@ -15,6 +15,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core import db
@@ -46,6 +47,15 @@ UNTITLED = "(untitled)"  # a thread the source gives no title: the tool's own wo
 # what reading a stored time can raise: not an ISO time (ValueError), or a date so near year 1
 # or 9999 that moving it into the phone's zone leaves the calendar (OverflowError)
 UNREAD = (ValueError, OverflowError)
+
+
+def here(at: datetime) -> datetime | None:
+    """A time on this computer's own clock; None for one it has no place for: Windows raises
+    OSError for every time before 1970, which only a damaged entry holds."""
+    try:
+        return at.astimezone()
+    except (*UNREAD, OSError):
+        return None
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,1029 @@
+"""Step 3 of Set up and run (ui/setup_page.py): the claims.
+
+A claim is read against the words it came from, so the step shows one paragraph at a time, whole,
+with its claims under it. One button accepts them and opens the next paragraph that still needs a
+decision; a claim that is wrong is reworded or removed first. A claim that says too little to find
+its record, or writes a name or number its paragraph does not, is accepted on its own (the held
+claims of core/claims/left_out.py waits_alone).
+
+Under the open paragraph, folded: the paragraphs no claim came from, what the proposal left out,
+every claim in one list (their order, and those removed), and the events the document defines."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date
+from functools import cached_property
+
+from core import pipeline
+from core.audit import case_events
+from core.claims import guard
+from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
+from core.claims.propose import PROPOSE_ACTION
+from core.contracts import Claim, ClaimType
+from core.ingest.govdoc import WholeParagraph, whole_paragraphs
+from core.llm.cloud import is_cloud_sha
+from core.report.fmt import e, q, typed
+from core.review.status import claim_name, claim_sort_key
+from ui import parts as k
+from ui import standing as S
+from ui.icons import icon
+from ui.pages import Page, _select, link
+from ui.records import MONTHS
+from ui.setup_case import OPEN, Setup, Shown, at, first, on
+
+STRIP = 40  # paragraphs shown at once; more fold behind the ones around the open one
+IN_VIEW = 6  # paragraphs without a claim that stay in view on a finished step
+SHOWN_NUMBERS = 8  # the paragraph numbers a fold's title still lists
+_LOCKED = "<p class='su-foot'>Locked while the audit runs.</p>"
+# what a claim of each kind says, beside the kind's own name
+_SAYS = {
+    ClaimType.COMMUNICATION: "someone sent, received or said something",
+    ClaimType.IDENTITY: "who is behind an account, number or name",
+    ClaimType.TIMING: "when something happened, or in what order",
+    ClaimType.CONTENT_MEANING: "what words in a message mean",
+    ClaimType.COUNT: "how many messages, calls or contacts",
+    ClaimType.ABSENCE: "something did not happen, or no contact took place",
+    ClaimType.ROLE: "what part a person played",
+    ClaimType.EVENT: "an act or event outside the phone records",
+}
+
+
+@dataclass(frozen=True)
+class Claims:
+    """The document's paragraphs and the claims taken from each."""
+
+    conn: sqlite3.Connection
+    paras: tuple[WholeParagraph, ...]
+    each: dict[str, Claim]  # removed ones too
+    of: dict[str, tuple[str, ...]]  # a paragraph's claims, by its id: proposed ones, then added
+    titles: dict[str, str]  # the documents
+    clouded: frozenset[str]  # the model runs Claude did
+
+    @cached_property
+    def by_id(self) -> dict[str, WholeParagraph]:
+        return {part: p for p in self.paras for part in p.part_ids}
+
+    @cached_property
+    def waiting(self) -> frozenset[str]:
+        return frozenset(i for i, c in self.each.items() if c.status.value == "proposed")
+
+    @cached_property
+    def held(self) -> frozenset[str]:
+        """The claims an examiner accepts one by one, and never with others."""
+        return frozenset(
+            i
+            for i in self.waiting
+            if waits_alone(self.conn, (c := self.each[i]).paragraph_id, c.text, c.claim_type)
+        )
+
+    @property
+    def decided(self) -> int:
+        return len(self.each) - len(self.waiting)
+
+    @property
+    def removed(self) -> tuple[str, ...]:
+        return tuple(
+            i for ids in self.of.values() for i in ids if self.each[i].status.value == "removed"
+        )
+
+    def open_in(self, para: str) -> tuple[str, ...]:
+        """The paragraph's claims that still need a decision."""
+        return tuple(i for i in self.of.get(para, ()) if i in self.waiting)
+
+    def next_open(self, para: str) -> WholeParagraph | None:
+        """The next paragraph with a claim to decide, after this one and round to the start;
+        None when there is no other."""
+        ids = [p.first.id for p in self.paras]
+        here = ids.index(para) if para in ids else -1
+        return next(
+            (p for p in (*self.paras[here + 1 :], *self.paras[: max(here, 0)])
+             if self.open_in(p.first.id)),
+            None,
+        )  # fmt: skip
+
+    def name(self, claim: str) -> str:
+        """ "¶4.1", or the id the examiner typed. Plain text."""
+        return claim_name(self.conn, claim, self.each[claim].paragraph_id)
+
+
+def read(conn: sqlite3.Connection) -> Claims:
+    paras = tuple(p for p in whole_paragraphs(conn) if p.text.strip())
+    home = {part: p.first.id for p in paras for part in p.part_ids}
+    each = {c.id: c for c in pipeline.load_claims(conn, include_removed=True)}
+    of: dict[str, list[str]] = {}
+    for c in sorted(each.values(), key=lambda c: (c.model_run_id is None, claim_sort_key(c.id))):
+        of.setdefault(home.get(c.paragraph_id, c.paragraph_id), []).append(c.id)
+    return Claims(
+        conn,
+        paras,
+        each,
+        {pid: tuple(ids) for pid, ids in of.items()},
+        dict(conn.execute("SELECT id, title FROM govdocs")),
+        frozenset(
+            run
+            for run, sha in conn.execute(
+                "SELECT id, model_sha256 FROM model_runs WHERE purpose = 'claims'"
+            )
+            if is_cloud_sha(sha)
+        ),
+    )
+
+
+# ---------------------------------------------------------------- the step
+
+
+def step(page: Page, conn: sqlite3.Connection, s: Setup) -> Shown:
+    c = read(conn)
+    if not c.paras:
+        return Shown(
+            "import the government's document first",
+            "<section class='k-card su-step' aria-label='Claims'><p>Claims come from the "
+            "government's document, and this case has none yet.</p><div class='su-go'>"
+            + k.button(at(S.FILES), "Go to step 1: the files", not s.asks_first)
+            + "</div></section>",
+        )
+    proposing = s.job is not None and s.job.kind == "propose"
+    if proposing and not (c.each and (s.para or s.listed)):
+        return _working(s, c)
+    if not c.each:
+        return _start(page, s, c)
+    left = LeftOut() if proposing else left_out(conn)  # half a proposal is no measure of it
+    n = len(c.each)
+    gone = len(c.removed)
+    kept = n - gone
+    if c.waiting:
+        says, act = "check the claims", ""
+    elif not kept:
+        says, act = "no claim is left to audit", ""
+    else:
+        every = {1: "the claim is", 2: "both claims are"}.get(n, f"all {n:,} claims are")
+        says = (
+            f"{k.count(kept, 'claim')} {'is' if kept == 1 else 'are'} accepted, {gone:,} removed"
+            if gone
+            else f"{every} accepted"
+        )
+        act = s.onward(S.CLAIMS)
+    asked = c.by_id.get(s.para)
+    para = asked if asked is not None and asked.first.id in c.of else None
+    if para is None and c.waiting:
+        para = c.next_open("")
+    none, unread = _without(c, left)
+    if proposing:
+        read_ = _read(conn)
+        none = [p for p in none if not read_.isdisjoint(p.part_ids)]
+    if para is None:
+        card, folded = _finished(page, s, c, none, proposing or bool(unread)), ""
+    else:
+        card, folded = _paragraph(page, s, c, para), _none_fold(page, s, c, none)
+    return Shown(
+        says,
+        (_still_reading(s) if proposing else _unread_note(page, s, unread))
+        + card
+        + k.folds(folded, _left_fold(c, left), _list(page, s, c), events(page, s, c)),
+        act,
+        f"{c.decided:,} of {n:,} decided" if c.waiting else "",
+    )
+
+
+def fact(conn: sqlite3.Connection, s: Setup, now: bool) -> str:
+    """The step's one line in the list of steps."""
+    if s.job is not None and s.job.kind == "propose" and now:
+        return _progress(s)
+    by = dict(conn.execute("SELECT status, COUNT(*) FROM claims GROUP BY status"))
+    n = sum(by.values())
+    if not n:
+        return "The AI proposes them, you accept each one"
+    if now or by.get("proposed"):  # beside the open step, which says how many were accepted
+        return f"{n - by.get('proposed', 0):,} of {n:,} decided"
+    gone = by.get("removed", 0)
+    return f"{n - gone:,} accepted, {gone if gone else 'none'} removed"
+
+
+def still_to_do(conn: sqlite3.Connection) -> str:
+    """What this step still needs before an audit, in the words the step itself uses."""
+    by = dict(conn.execute("SELECT status, COUNT(*) FROM claims GROUP BY status"))
+    if n := by.get("proposed", 0):
+        return f"Check the claims: {n:,} still {'needs' if n == 1 else 'need'} your decision."
+    if by:
+        return "Every claim was removed: put one back, or add your own."
+    return "Find the claims: the AI proposes them, or you add your own."
+
+
+def _read(conn: sqlite3.Connection) -> set[str]:
+    """The paragraphs a proposal has read, as each one is logged (core/claims/propose.py)."""
+    logged = conn.execute("SELECT payload_json FROM audit_log WHERE action = ?", (PROPOSE_ACTION,))
+    return {id for (entry,) in logged for id in json.loads(entry).get("paragraphs", ())}
+
+
+def unread(conn: sqlite3.Connection) -> tuple[tuple[str, ...], int]:
+    """What the claims may not cover, because nobody has looked: the documents no claim came from
+    and no proposal has read, by file, and how many paragraphs of the others the last proposal did
+    not reach. Nothing while the case has no claim: this step then asks for the first."""
+    claimed = {id for (id,) in conn.execute("SELECT DISTINCT paragraph_id FROM claims")}
+    if not claimed:
+        return (), 0
+    read_ = _read(conn)
+    left: dict[str, list[WholeParagraph]] = {}
+    seen: set[str] = set()
+    for p in whole_paragraphs(conn):
+        if not (claimed | read_).isdisjoint(p.part_ids):
+            seen.add(p.first.govdoc_id)
+        elif p.text.strip():
+            left.setdefault(p.first.govdoc_id, []).append(p)
+    files = conn.execute(
+        "SELECT g.id, s.file_name FROM govdocs g JOIN sources s ON s.id = g.source_id ORDER BY g.id"
+    )
+    rest = [p for doc in seen for p in left.get(doc, ())]
+    return (
+        tuple(str(name) for doc, name in files if doc not in seen),
+        len(_counted(rest)[0]) if read_ else 0,
+    )
+
+
+def missed(s: Setup) -> list[str]:
+    """The same in words, a line for each. HTML."""
+    out = []
+    if s.bare:
+        which = q(s.bare[0]) if len(s.bare) == 1 else k.count(len(s.bare), "document")
+        out.append(f"No claim yet from {which}")
+    if s.unread:
+        out.append(f"{k.count(s.unread, 'paragraph')} not read yet")
+    return out
+
+
+# ---------------------------------------------------------------- before any claim
+
+
+def _start(page: Page, s: Setup, c: Claims) -> Shown:
+    left = left_out(c.conn)
+    none, unread = _without(c, left)
+    tried = bool(left.unread or left.unclaimed or left.dropped)
+    said = ""
+    if tried:
+        read_ = f"{len(none):,} of " if unread else ""  # it stopped before the last one
+        # whichever AI it was: the case may have been given another one since
+        said = k.note(
+            f"<p>The AI read {read_}{k.count(len(none) + len(unread), 'paragraph')} and proposed "
+            "no claim that passed its checks. Add one yourself, or propose claims again.</p>"
+        )
+    foot = (
+        f"<p class='su-foot'>{e(first(s.ai))} reads the document one paragraph at a time and "
+        "proposes the claims it finds. You then check each claim beside its paragraph. Write "
+        "your own afterwards: once a paragraph has a claim, Mabillon proposes no others from it."
+        "</p>"
+    )
+    return Shown(
+        "find the claims",
+        "<section class='k-card su-step' aria-label='Claims'><p>A claim is one statement from the "
+        "document, to check against the phone records. Nothing is audited until you accept it."
+        f"</p>{said}<div class='su-go'>"
+        + _propose(page, s, "Propose claims", lead=True)
+        + ("" if _shut(s, "audit", "propose") else "<a href='/claim/new'>Add a claim yourself</a>")
+        + f"</div>{foot}</section>"
+        + k.folds(
+            _none_fold(page, s, c, none) if tried else "",
+            _left_fold(c, left),
+            events(page, s, c),
+        ),
+    )
+
+
+def _shut(s: Setup, *kinds: str) -> bool:
+    """A job at work keeps this shut (ui/app.py NEEDS_NO_JOB)."""
+    return s.job is not None and s.job.kind in kinds
+
+
+def _propose(page: Page, s: Setup, words: str, lead: bool = False) -> str:
+    """The button that has the case's AI propose claims, or what it waits for."""
+    if s.job is not None:
+        return f"<p class='su-wait'>You can propose claims when {e(s.wait)}.</p>"
+    if not s.done(S.AI):
+        solid = lead and not s.asks_first
+        return k.button(at(S.AI), "Go to step 2: where the AI runs", solid) + (
+            "<p class='su-wait'>The AI proposes claims, and it is not ready yet.</p>"
+        )
+    solid = " class='primary'" if lead and not s.asks_first else ""
+    return page.form(
+        "/claims/propose",
+        f"<button type='submit'{solid}>{words} with {e(s.ai)}</button>",
+        "inline",
+        back=at(S.CLAIMS),
+    )
+
+
+def _progress(s: Setup) -> str:
+    """ "5 of 17 paragraphs read"."""
+    if s.job is None or not s.job.total:
+        return "Starting"
+    return f"{s.job.done:,} of {k.count(s.job.total, 'paragraph')} read"
+
+
+def _still_reading(s: Setup) -> str:
+    """Over the claims so far, while the proposal goes on."""
+    return k.note(
+        f"<p>{e(first(s.ai))} is still reading the document: {_progress(s)}. "
+        f"<a href='{e(at(S.CLAIMS))}'>See its progress</a></p>"
+    )
+
+
+def _working(s: Setup, c: Claims) -> Shown:
+    """The proposal at work. The page updates itself, so it holds no field and no fold."""
+    done, total = (s.job.done, s.job.total) if s.job is not None else (0, 0)
+    so_far = c.next_open("")
+    links = "" if s.done(S.PHONES) else k.button(at(S.PHONES), "Meanwhile, say who used each phone")
+    if so_far is not None:
+        see = link("/setup", open=OPEN[S.CLAIMS], para=so_far.first.id)
+        links += f"<a href='{e(see)}'>See the claims so far</a>"
+    return Shown(
+        f"{e(s.ai)} is reading the document",
+        "<section class='k-card su-step' aria-label='Claims'><p>It works one paragraph at a time. "
+        "You then check each claim beside its paragraph.</p>"
+        f"<progress class='su-bar' max='{total or 1}' value='{done}' aria-label='Paragraphs read'>"
+        f"{done} of {total}</progress><p class='su-at'><b>{_progress(s)}</b>"
+        "<span class='muted'>This page updates itself.</span></p>"
+        + (f"<div class='su-go'>{links}</div>" if links else "")
+        + "<p class='su-foot'>Until it is done, you cannot add a file or a claim, or change where "
+        "the AI runs.</p></section>",
+        waits=True,
+    )
+
+
+# ---------------------------------------------------------------- one paragraph and its claims
+
+
+def label(p: WholeParagraph) -> str:
+    """The paragraph's printed number, or its place in the document for one that has none."""
+    return p.first.label or f"#{p.first.para_no}"
+
+
+def _place(c: Claims, p: WholeParagraph) -> str:
+    """ "Page 1, paragraph 4", with the document's name when the case has several. HTML."""
+    pages = sorted(set(p.part_pages))
+    on_ = f"Pages {pages[0]} to {pages[-1]}" if len(pages) > 1 else f"Page {p.first.page}"
+    where = e(f"{on_}, paragraph {label(p)}")
+    title = c.titles.get(p.first.govdoc_id, "")
+    return f"{q(title)}, {where[0].lower()}{where[1:]}" if len(c.titles) > 1 and title else where
+
+
+def address(p: WholeParagraph) -> str:
+    return link("/setup", open=OPEN[S.CLAIMS], para=p.first.id)
+
+
+def _add(p: WholeParagraph) -> str:
+    return link("/claim/new", paragraph=p.first.id)
+
+
+def _strips(c: Claims, para: WholeParagraph | None) -> str:
+    """The paragraphs with claims, one strip for each document: which are decided, which is open."""
+    out: list[str] = []
+    open_ = para.first.id if para is not None else ""
+    for doc in dict.fromkeys(p.first.govdoc_id for p in c.paras):
+        with_ = [p for p in c.paras if p.first.govdoc_id == doc and p.first.id in c.of]
+        if not with_:
+            continue
+        several = len(c.titles) > 1
+        same = Counter(label(p) for p in with_)
+
+        def mark(p: WholeParagraph, same: Counter[str] = same) -> str:
+            here = p.first.id == open_
+            done = not c.open_in(p.first.id)
+            page_ = f", page {p.first.page}" if same[label(p)] > 1 else ""
+            name = f"Paragraph {label(p)}{page_}{', decided' if done else ''}"
+            cls = " class='ok'" if done and not here else ""
+            return (
+                f"<a href='{e(address(p))}'{cls}{' aria-current=page' if here else ''}"
+                f" aria-label='{e(name)}'>{icon('check') if done and not here else ''}"
+                f"{e(label(p))}</a>"
+            )
+
+        name = q(c.titles[doc]) + ", paragraph" if several else "Paragraph"
+        about = f"Paragraphs with claims{f' in document {len(out) + 1}' if several else ''}"
+        near = with_
+        rest = ""
+        if len(with_) > STRIP:
+            i = next((n for n, p in enumerate(with_) if p.first.id == open_), 0)
+            start = max(0, min(i - STRIP // 2, len(with_) - STRIP))
+            near = with_[start : start + STRIP]
+            left = sum(1 for p in with_ if c.open_in(p.first.id))
+            rest = (
+                f"<details class='su-more su-every-para'><summary>All {len(with_):,} paragraphs "
+                f"with claims, {left:,} still to decide</summary>"
+                f"<div class='su-strip'>{''.join(map(mark, with_))}</div></details>"
+            )
+        out.append(
+            f"<nav class='su-strip' aria-label='{about}'><span>{name}</span>"
+            f"{''.join(map(mark, near))}</nav>{rest}"
+        )
+    return "".join(out)
+
+
+def _paragraph(page: Page, s: Setup, c: Claims, p: WholeParagraph) -> str:
+    """One paragraph as printed, then what each claim from it says."""
+    ids = c.of[p.first.id]
+    scan = (
+        k.limit("Read from a scanned page. Check these words against the document itself.")
+        if p.first.ocr
+        else ""
+    )
+    add = (
+        ""
+        if _shut(s, "audit", "propose")
+        else f"<a class='su-add' href='{e(_add(p))}'>{icon('plus')}Add a claim<span class='vh'> "
+        f"from paragraph {e(label(p))}</span></a>"
+    )
+    said = "as read from a scan" if p.first.ocr else "as printed"
+    return (
+        "<section class='k-card su-step su-claims' aria-labelledby='pn'>"
+        "<p>Does each claim say what the paragraph says? If not, reword or remove it.</p>"
+        + _LOCKED * s.locked
+        + _strips(c, p)
+        + f"<div class='su-para'><h2 id='pn'>{_place(c, p)}, {said}</h2>"
+        f"<p class='k-doc su-flow'>{q(p.text)}</p>{scan}</div>"
+        f"<div class='su-top'><h2>{_who(c, ids)}</h2>{add}</div>"
+        f"<ol class='su-cl'>{''.join(_claim(page, s, c, p, i) for i in ids)}</ol>"
+        + _bar(page, s, c, p)
+        + "<p class='su-foot'>Nothing is audited until you accept it. Each acceptance is logged "
+        "under your name.</p></section>"
+    )
+
+
+def _who(c: Claims, ids: Iterable[str]) -> str:
+    """Who proposed these claims: "Claude proposed 2 claims, 1 added by hand"."""
+    runs = [r for i in ids if (r := c.each[i].model_run_id) is not None]
+    by_hand = len(list(ids)) - len(runs)
+    if not runs:
+        return f"{k.count(by_hand, 'claim')} added by hand"
+    who = "Claude" if all(r in c.clouded for r in runs) else "The AI"
+    more = f", {by_hand:,} added by hand" if by_hand else ""
+    return f"{who} proposed {k.count(len(runs), 'claim')}{more}"
+
+
+def _kind(claim: Claim) -> str:
+    """What kind of statement it is, and what that means."""
+    kind = claim.claim_type.value.replace("_", " ")
+    return e(f"{kind}: {_SAYS[claim.claim_type]}")
+
+
+def _status(claim: Claim) -> str:
+    return {
+        "accepted": "Accepted",
+        "edited": "Accepted in your words",
+        "removed": "Removed, not audited",
+    }.get(claim.status.value, "")
+
+
+def _decide(
+    page: Page, p: WholeParagraph, id: str, status: str, inside: str, cls: str = "inline"
+) -> str:
+    """A form that decides one claim. The status goes by a hidden field, so its button is drawn as
+    the plain one it is (the theme draws an "accepted" button solid)."""
+    return page.form(
+        "/claim/edit",
+        f"<input type='hidden' name='claim' value='{e(id)}'>"
+        f"<input type='hidden' name='status' value='{status}'>{inside}",
+        cls,
+        address(p),
+        f"claim-{id}",
+    )
+
+
+def _claim(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
+    """One claim: its words, what kind it is, and how to put it right."""
+    claim, name = c.each[id], typed(c.name(id))
+    gone = claim.status.value == "removed"
+    of = f"<span class='vh'> {name}</span>"
+    if s.locked:
+        do = ""
+    elif gone:
+        do = _decide(page, p, id, "accepted", f"<button type='submit'>Put back{of}</button>")
+    else:
+        words = k.field(
+            f"w-{id}",
+            f"Wording of {name}",
+            f"<textarea id='w-{e(id)}' name='text' rows='3' required>{e(claim.text)}</textarea>",
+            help="Saving accepts the claim in these words.",
+        )
+        save = "<button type='submit'>Save the wording</button>"
+        do = (
+            f"<details><summary>Reword{of}</summary>"
+            f"{_decide(page, p, id, 'edited', words + save, '')}</details>"
+        ) + _decide(page, p, id, "removed", f"<button type='submit' class='rm'>Remove{of}</button>")
+    stands = _status(claim)
+    return (
+        f"<li id='claim-{e(id)}'{' class=su-out' if gone else ''}><b class='id'>"
+        f"<a href='{e(link('/claim', id=id))}'>{name}</a></b>"
+        f"<div><p class='tx su-flow'>{q(claim.text)}</p><small>"
+        + (f"<span class='su-st'>{stands}.</span> " if stands else "")
+        + f"{_kind(claim)}</small>{_held(page, s, c, p, id) if id in c.held else ''}</div>"
+        f"<div class='do'>{do}</div></li>"
+    )
+
+
+def _claim_marks(c: Claims, id: str) -> str:
+    """What to check before this claim is accepted. A mark is not a finding: the claim may be
+    right."""
+    claim, why = c.each[id], []
+    if guard.names_no_record(claim.text, claim.claim_type):
+        why.append(
+            "This names no quote, clock time, phone number, account or file, so it does not say "
+            "which record it means. Reword it, or accept it as written."
+        )
+    if names := unwritten_names(c.conn, claim.paragraph_id, claim.text):
+        said = k.listed(f"\u201c{q(n)}\u201d" for n in names)
+        why.append(f"{said} {'is' if len(names) == 1 else 'are'} not in this paragraph as written.")
+    return f"<p class='su-you'>{icon('ring')}<span>{' '.join(why)}</span></p>"
+
+
+def _held(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
+    """Why this claim is accepted on its own, and the button that does it."""
+    say = _claim_marks(c, id)
+    if s.locked:
+        return say
+    words, to = _next(s, c, p) if c.open_in(p.first.id) == (id,) else ("", "")
+    press = f"<button type='submit'>Accept {typed(c.name(id))} as written{words}</button>"
+    return say + _decide(page, p, id, "accepted", to + press, "su-alone")
+
+
+def _next(s: Setup, c: Claims, p: WholeParagraph) -> tuple[str, str]:
+    """What follows the paragraph's last decision: the words on its button, and the field that
+    takes the examiner there."""
+    to = c.next_open(p.first.id)
+    if to is None:
+        return " and finish", on(at(S.CLAIMS))
+    return f", go to paragraph {e(label(to))}", on(address(to))
+
+
+def _bar(page: Page, s: Setup, c: Claims, p: WholeParagraph) -> str:
+    """The one button that accepts what is left in the paragraph, and the way on."""
+    if s.locked:
+        return ""
+    still, to = c.open_in(p.first.id), c.next_open(p.first.id)
+    if not still:
+        # decided: the way on, or back to the finished step
+        go = (
+            k.button(address(to), f"Go to paragraph {e(label(to))}", not s.asks_first)
+            if to is not None
+            else k.button(at(S.CLAIMS), "Done with this paragraph")
+        )
+        return f"<div class='su-go'>{go}</div>"
+    take = [i for i in still if i not in c.held]
+    later = f"<a href='{e(address(to))}'>Decide later</a>" if to is not None else ""
+    if not take:
+        return f"<div class='su-go'>{later}</div>" if later else ""
+    alone = len(take) == len(c.of[p.first.id])  # every claim of the paragraph is accepted here
+    which = (
+        ("this claim" if alone else "the other claim")
+        if len(take) == 1
+        else f"these {len(take):,}"
+        if alone
+        else f"the other {len(take):,}"
+    )
+    # one that is accepted on its own still waits here: the examiner stays with the paragraph
+    words, then = _next(s, c, p) if len(take) == len(still) else ("", "")
+    solid = "" if s.asks_first else " class='primary'"
+    return page.form(
+        "/claims/accept",
+        f"<input type='hidden' name='paragraph' value='{e(p.first.id)}'>"
+        f"<input type='hidden' name='claims' value='{e(','.join(take))}'>{then}"
+        f"<button type='submit'{solid}>Accept {which}{words}</button>{later}",
+        "su-go",
+        back=address(p),
+    )
+
+
+# ---------------------------------------------------------------- paragraphs without a claim
+
+
+def _without(c: Claims, left: LeftOut) -> tuple[list[WholeParagraph], list[WholeParagraph]]:
+    """The paragraphs no claim came from, and those a proposal has not reached yet."""
+    missed = {u.paragraph_id for u in left.unread if not u.has_claim}
+    bare = [p for p in c.paras if p.first.id not in c.of]
+    return (
+        [p for p in bare if p.first.id not in missed],
+        [p for p in bare if p.first.id in missed],
+    )
+
+
+def _counted(paras: list[WholeParagraph]) -> tuple[list[WholeParagraph], list[WholeParagraph]]:
+    """The ones a reader looks for by number, and the parts (a title, a heading) that the document
+    gives none. A document that numbers nothing has only the first kind, by place."""
+    numbered = [p for p in paras if p.first.label]
+    return (numbered, [p for p in paras if not p.first.label]) if numbered else (paras, [])
+
+
+def _title(paras: list[WholeParagraph]) -> str:
+    """ "No claim came from 4 paragraphs: 1, 2, 3 and 16"."""
+    main, _ = _counted(paras)
+    names = [e(label(p)) for p in main]
+    if len(names) == 1:
+        return f"No claim came from paragraph {names[0]}"
+    listed = f": {k.listed(names)}" if len(names) <= SHOWN_NUMBERS else ""
+    return f"No claim came from {k.count(len(names), 'paragraph')}{listed}"
+
+
+def _none_list(s: Setup, c: Claims, paras: list[WholeParagraph]) -> str:
+    """Each paragraph no claim came from, whole, with the way to add one from it."""
+    main, other = _counted(paras)
+
+    def row(p: WholeParagraph) -> str:
+        add = (
+            ""
+            if _shut(s, "audit", "propose")
+            else f"<a href='{e(_add(p))}'>{icon('plus')}Add a claim from it<span class='vh'>, "
+            f"paragraph {e(label(p))}</span></a>"
+        )
+        return f"<li><small>{_place(c, p)}</small><p class='su-flow'>{q(p.text)}</p>{add}</li>"
+
+    out = f"<ul class='su-none'>{''.join(map(row, main[:IN_VIEW]))}</ul>"
+    if more := main[IN_VIEW:]:
+        rest = "paragraph" if len(more) == 1 else k.count(len(more), "paragraph")
+        out += (
+            f"<details class='su-more'><summary>The other {rest}</summary>"
+            f"<ul class='su-none'>{''.join(map(row, more))}</ul></details>"
+        )
+    if other:
+        parts = k.count(len(other), "part")
+        out += (
+            f"<details class='su-more'><summary>{parts} the document gives no number"
+            f"</summary><ul class='su-none'>{''.join(map(row, other))}</ul></details>"
+        )
+    return out
+
+
+def _again(page: Page, s: Setup, c: Claims, paras: list[WholeParagraph]) -> str:
+    """The paragraphs without a claim can be read once more, by the AI the case uses now."""
+    if s.job is not None or not s.done(S.AI):
+        return ""
+    read_ = any(claim.model_run_id is not None for claim in c.each.values())
+    what = "that paragraph" if len(paras) == 1 else "those paragraphs"
+    words = f"Have {e(s.ai)} read {what}{' again' if read_ else ''}"
+    return page.form(
+        "/claims/propose",
+        f"<button type='submit' class='su-quiet'>{words}</button>",
+        "su-again-form",
+        back=at(S.CLAIMS),
+    )
+
+
+def _none_fold(page: Page, s: Setup, c: Claims, paras: list[WholeParagraph]) -> str:
+    if not paras:
+        return ""
+    return k.fold(_title(paras), _none_list(s, c, paras) + _again(page, s, c, paras), id="none")
+
+
+def _finished(page: Page, s: Setup, c: Claims, none: list[WholeParagraph], partly: bool) -> str:
+    """Every claim is decided: what the document says that no claim was taken from. partly: a
+    proposal has not read all of it."""
+    if len(c.removed) == len(c.each):
+        return (
+            "<section class='k-card su-step' aria-label='Claims'><p>Every claim was removed, so "
+            "there is nothing to audit. Put one back, or <a href='/claim/new'>add one yourself</a>."
+            f"</p>{_rows(page, s, c)}</section>"
+        )
+    if not none:
+        see = "" if s.locked else ", or to change one"
+        so_far = " read so far" if partly else ""
+        return (
+            "<section class='k-card su-step su-claims' aria-labelledby='no'><h2 id='no'>Every "
+            f"paragraph{so_far} gave a claim</h2><p>The audit tests only the claims you accept. "
+            f"Open a paragraph to see its claims{see}.</p>{_LOCKED * s.locked}{_strips(c, None)}"
+            "</section>"
+        )
+    main, _ = _counted(none)
+    one = len(main) == 1
+    n = f"paragraph {e(label(main[0]))}" if one else f"{len(main):,} paragraphs"
+    ask = "Does it say something" if one else "Does one of them say something"
+    wait = s.wait if _shut(s, "audit", "propose") else ""
+    when = f"you can add the claim when {e(wait)}" if wait else "add the claim yourself"
+    return (
+        "<section class='k-card su-step' aria-labelledby='no'>"
+        f"<h2 id='no'>No claim came from {n}. {ask} about the phones?</h2><p>If so, {when}. "
+        "The audit tests only the claims you accept.</p>"
+        f"{_none_list(s, c, none)}{_again(page, s, c, none)}</section>"
+    )
+
+
+def _unread_note(page: Page, s: Setup, unread: list[WholeParagraph]) -> str:
+    """A proposal that stopped early, or a document added since: what was never read."""
+    if not unread:
+        return ""
+    main, _ = _counted(unread)
+    names = [e(label(p)) for p in main]
+    one = len(names) == 1
+    listed = f": {k.listed(names)}" if len(names) <= SHOWN_NUMBERS else ""
+    which = f"paragraph {names[0]}" if one else f"{len(names):,} paragraphs{listed}"
+    it, has = ("it", "it has") if one else ("them", "they have")
+    return k.note(
+        f"<p><b>Not read yet: {which}.</b> The last proposal did not reach {it}, so {has} no "
+        "proposed claim.</p>"
+        f"<div class='k-acts'>{_propose(page, s, f'Propose claims from {it}')}</div>",
+        "you",
+    )
+
+
+# ---------------------------------------------------------------- what the proposal left out
+
+
+def _left_fold(c: Claims, left: LeftOut) -> str:
+    """What the claim proposal left out (core/claims/left_out.py): the paragraphs where a proposal
+    was dropped, the paragraphs never read, each sentence no proposed claim came from, and each
+    sentence whose claims leave part of it out. The dropped proposals' own words are not shown:
+    they failed their check against the document. A paragraph with no claim at all stands whole in
+    the list of those (_none_fold), so its sentences are not listed a second time."""
+    bare = {p.first.id for p in c.paras if p.first.id not in c.of}
+    unclaimed = [u for u in left.unclaimed if u.paragraph_id not in bare]
+    if not (left.dropped or unclaimed or left.partly or left.unread):
+        return ""
+
+    def place(paragraph_id: str) -> str:
+        p = c.by_id.get(paragraph_id)
+        if p is None:
+            return "Paragraph not found"
+        where = _place(c, p)
+        return f"<a href='{e(address(p))}'>{where}</a>" if p.first.id in c.of else where
+
+    n_drop = sum(len(d.why) for d in left.dropped)
+    n_said = sum(len(u.sentences) for u in unclaimed)
+    n_part = sum(len(p.sentences) for p in left.partly)
+    counts = [
+        *([f"{k.count(n_drop, 'proposed claim')} left out"] if n_drop else []),
+        *([f"{k.count(len(left.unread), 'paragraph')} not read"] if left.unread else []),
+        *([f"{k.count(n_said, 'sentence')} with no proposed claim"] if n_said else []),
+        *([f"{k.count(n_part, 'sentence')} claimed in part"] if n_part else []),
+    ]
+    out = ""
+    if left.dropped:
+        out += (
+            "<h3>Proposed claims left out</h3><p class='muted'>Each failed a check against the "
+            "document. Read the paragraph, and add the claim yourself if there is one.</p>"
+            "<ul class='su-left'>"
+            + "".join(
+                f"<li>{place(d.paragraph_id)}: "
+                + e("; ".join(f"{n} left out because {why}" for why, n in Counter(d.why).items()))
+                + ".</li>"
+                for d in left.dropped
+            )
+            + "</ul>"
+        )
+    if left.unread:
+        out += (
+            "<h3>Paragraphs not read</h3><ul class='su-left'>"
+            + "".join(
+                f"<li>{place(u.paragraph_id)}: "
+                + (
+                    "it already had a claim, so none was proposed."
+                    if u.has_claim
+                    else "the proposal did not reach it. Propose claims again to read it."
+                )
+                + "</li>"
+                for u in left.unread
+            )
+            + "</ul>"
+        )
+    if unclaimed:
+        out += (
+            "<h3>Sentences with no proposed claim</h3><p class='muted'>Many of these make no "
+            "claim about the phones. If one does, add it yourself.</p><ul class='su-left'>"
+            + "".join(
+                f"<li>{place(u.paragraph_id)}"
+                + "".join(f"<blockquote>{q(said)}</blockquote>" for said in u.sentences)
+                + "</li>"
+                for u in unclaimed
+            )
+            + "</ul>"
+        )
+    if left.partly:
+        out += (
+            "<h3>Sentences claimed in part</h3><p class='muted'>These gave a proposed claim, but "
+            "no claim from them says the words below each one. The comparison is of words, so a "
+            "claim that says them wrongly is not listed.</p><ul class='su-left'>"
+            + "".join(
+                f"<li>{place(p.paragraph_id)}"
+                + "".join(
+                    f"<blockquote>{q(said)}</blockquote><p class='unsaid'>Not in a proposed "
+                    "claim: " + "; ".join(f"\u201c{q(part)}\u201d" for part in parts) + "</p>"
+                    for said, parts in p.sentences
+                )
+                + "</li>"
+                for p in left.partly
+            )
+            + "</ul>"
+        )
+    return k.fold(f"Not covered: {e(', '.join(counts))}", out, id="left-out")
+
+
+# ---------------------------------------------------------------- every claim in one list
+
+
+_LISTED = link("/setup", open=OPEN[S.CLAIMS], claims="1")
+
+
+def _rows(page: Page, s: Setup, c: Claims) -> str:
+    """Each claim on a line: where it stands in the audit's order, or how to put it back."""
+
+    def row(id: str, i: int | None) -> str:
+        claim, name = c.each[id], typed(c.name(id))
+        hidden = f"<input type='hidden' name='claim' value='{e(id)}'>"
+        if s.locked:
+            do = ""
+        elif i is None:
+            do = page.form(
+                "/claim/edit",
+                f"{hidden}<input type='hidden' name='status' value='accepted'>"
+                f"<button type='submit'>Put back<span class='vh'> {name}</span></button>",
+                "mv",
+                _LISTED,
+                f"row-{id}",
+            )
+        else:
+            up, down = " disabled" * (i == 0), " disabled" * (i == len(s.order) - 1)
+            do = page.form(
+                "/claims/move",
+                f"{hidden}<button type='submit' name='delta' value='-1'{up}>{icon('arrow-up')}"
+                f"<span class='vh'>Move {name} up</span></button><button type='submit' "
+                f"name='delta' value='1'{down}>{icon('arrow-down')}<span class='vh'>Move {name} "
+                "down</span></button>",
+                "mv",
+                _LISTED,
+                f"row-{id}",
+            )
+        p = c.by_id.get(claim.paragraph_id)
+        named = f"<a href='{e(address(p))}'>{name}</a>" if p is not None else name
+        return (
+            f"<li id='row-{e(id)}'{' class=su-out' if i is None else ''}><b>{named}</b>"
+            f"<span class='su-flow'>{q(claim.text)}</span><small>{e(claim.status.value)}</small>"
+            f"{do}</li>"
+        )
+
+    rows = [row(id, i) for i, id in enumerate(s.order)] + [row(id, None) for id in c.removed]
+    return f"<ol class='su-all'>{''.join(rows)}</ol>"
+
+
+def _list(page: Page, s: Setup, c: Claims) -> str:
+    """Every claim: the order the audit runs them in, those removed, and one button for all that
+    are still proposed. One claim has no order, and claims all removed stand on the page itself."""
+    n = len(c.each)
+    if n == 1 or len(c.removed) == n:
+        return ""
+    wait = bool(c.waiting) and not s.locked
+    title = f"All {n:,} claims in one list" + ("" if s.locked else ": change the order")
+    if wait and not _shut(s, "propose"):
+        title += ", or accept every one"
+    who = _who(c, c.each)
+    if all(x.model_run_id is not None for x in c.each.values()):
+        who = who.replace(f"proposed {n:,} claims", f"proposed all {n:,}")
+    return k.fold(
+        title,
+        f"<p class='muted'>{who}. The audit runs them in this order. "
+        + ("" if s.locked else "A removed claim is listed here too, to put back.")
+        + f"</p>{_rows(page, s, c)}"
+        + (_accept_all(page, s, c) if wait else ""),
+        open=s.listed,
+        id="claims-table",
+    )
+
+
+def _accept_all(page: Page, s: Setup, c: Claims) -> str:
+    """Accept every proposed claim that says which record it means, and say which wait."""
+    if _shut(s, "propose"):
+        return f"<p class='su-wait'>You can accept them all at once when {e(s.wait)}.</p>"
+    waiting = [i for i in s.order if i in c.waiting]
+    held = [i for i in waiting if i in c.held]
+    vague = sum(guard.names_no_record(c.each[i].text, c.each[i].claim_type) for i in held)
+    notes = []
+    if vague:
+        one = vague == 1
+        notes.append(
+            f"{vague:,} name{'s' if one else ''} no record of {'its' if one else 'their'} own and "
+            f"wait{'s' if one else ''} for you one by one, beside "
+            f"{'its paragraph' if one else 'their paragraphs'}."
+        )
+    # a claim can wait for both reasons; it is counted once, under the first
+    if named := len(held) - vague:
+        one = named == 1
+        notes.append(
+            f"{named:,} write{'s' if one else ''} a name or number "
+            f"{'its' if one else 'their'} paragraph does not and wait{'s' if one else ''} for you "
+            "one by one."
+        )
+    n = len(waiting) - len(held)
+    if not n:
+        return f"<p class='su-wait'>{' '.join(notes)}</p>"
+    notes.insert(0, "Read them first. Each acceptance is logged under your name.")
+    press = (
+        f"<button type='submit'>Accept {f'all {n:,}' if n > 1 else 'the 1'} proposed "
+        f"claim{'s' if n > 1 else ''} as written</button>"
+    )
+    return page.form(
+        "/claims/accept_all",
+        f"<input type='hidden' name='claims' value='{e(','.join(waiting))}'>{press}"
+        f"<span class='muted'>{' '.join(notes)}</span>",
+        "k-acts su-every",
+        _LISTED,
+        "claims-table",
+    )
+
+
+# ---------------------------------------------------------------- events the document defines
+
+
+def _day(d: date) -> str:
+    return f"{MONTHS[d.month - 1]} {d.day}, {d.year}"
+
+
+def events(page: Page, s: Setup, c: Claims) -> str:
+    """The events the document defines and claims are dated by ("the SEARCH"), as the expert
+    entered them, with a form to add one (core/review/actions.add_event)."""
+    stored = case_events.stored(c.conn)
+    back = at(S.CLAIMS)
+
+    def row(ev: case_events.CaseEvent) -> str:
+        p = c.by_id.get(ev.paragraph_id)
+        where = _place(c, p) if p is not None else "Paragraph not found"
+        days = _day(ev.first_day) + ("" if ev.one_day else f" to {_day(ev.last_day)}")
+        gone = (
+            ""
+            if s.locked
+            else page.form(
+                "/event/remove",
+                f"<input type='hidden' name='name' value='{e(ev.name)}'><button type='submit'>"
+                "Remove</button>",
+                "mv",
+                back,
+                "events",
+            )
+        )
+        return (
+            f"<li><b>{q(ev.name)}</b><span class='su-flow'>{q(ev.defined_as)}<small>{days}. "
+            f"{where}</small></span>{gone}</li>"
+        )
+
+    kept = s.draft if s.draft.get("form") == "/event/add" else {}
+    options = "".join(
+        f"<option value='{e(p.first.id)}'"
+        f"{' selected' if kept.get('paragraph') == p.first.id else ''}>{_option(c, p)}</option>"
+        for p in c.paras
+    )
+
+    def text(id: str, name: str, field: str, more: str) -> str:
+        return k.field(
+            id,
+            name,
+            f"<input id='{id}' name='{field}' value='{e(kept.get(field, ''))}' {more}>",
+        )
+
+    form = (
+        _LOCKED
+        if s.locked
+        else page.form(
+            "/event/add",
+            "<div class='su-ev'>"
+            + text("ev", "Event, as the document writes it", "name",
+                   "type='text' maxlength='120' placeholder='SEARCH' required autocomplete='off'")
+            + text("d1", "First day", "first_day", "type='date' required")
+            + text("d2", "Last day", "last_day", "type='date'")
+            + k.field("pa", "Paragraph", _select("paragraph", options, " id='pa'"))
+            + k.field(
+                "df",
+                "Words that define it, as the paragraph writes them",
+                "<textarea id='df' name='defined_as' maxlength='2000' rows='2' required>"
+                f"{e(kept.get('defined_as', ''))}</textarea>",
+                error=e(kept.get("why", "")),
+            ).replace("k-field", "k-field wide", 1)
+            + "</div><button type='submit'>Add event</button>",
+            "",
+            back,
+            "events",
+        )
+    )  # fmt: skip
+    title = (
+        "Events the document defines"
+        if stored
+        else "Does the document date claims by an event it defines, like the SEARCH?"
+    )
+    rows = "".join(map(row, stored))
+    return k.fold(
+        title,
+        "<p>When the document defines an event and dates later claims by it (\u201ctwo days "
+        "before the SEARCH\u201d), enter the event, its day and the words that define it. The "
+        "audit reads only a whole day tied to a one-day event: the day of, the day before or "
+        "after, or a number of days before or after. Every report lists the events you entered."
+        "</p>" + (f"<ul class='su-all su-events'>{rows}</ul>" if rows else "") + form,
+        count=len(stored) or None,
+        open=bool(kept),
+        id="events",
+    )
+
+
+def _option(c: Claims, p: WholeParagraph) -> str:
+    """A paragraph in the list to choose from; an option holds words only."""
+    where = f"page {p.first.page}, paragraph {label(p)}"
+    if len(c.titles) > 1:
+        docs = list(dict.fromkeys(x.first.govdoc_id for x in c.paras))
+        where = f"document {docs.index(p.first.govdoc_id) + 1}, {where}"
+    return e(where)

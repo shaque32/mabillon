@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 from collections import Counter
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -274,7 +275,8 @@ def test_every_claim_page_and_the_report_render(root):
     for claim_id in _claim_ids():
         resp = app.handle(Request("GET", "/claim", {"id": claim_id}, dict(HOST)))
         assert resp.status == 200, (claim_id, resp.body[:200])
-    assert app.handle(Request("GET", "/report", {}, dict(HOST))).status == 200
+    for path in ("/report", "/report/read"):  # the page in front of the report, and the report
+        assert app.handle(Request("GET", path, {}, dict(HOST))).status == 200, path
 
 
 def test_screen_writes_sources_in_words_and_draws_a_shared_record_once(root):
@@ -303,14 +305,17 @@ def test_screen_writes_sources_in_words_and_draws_a_shared_record_once(root):
     assert claim.count("<span class='badge b-open'>supports</span>") == 2
     assert claim.count("<span class='badge b-todo'>Not reviewed</span>") == 2
     assert claim.count("<span class='badge b-open'>observed</span>") == 2  # each keeps its tier
-    selection = app.handle(Request("GET", "/selection", {}, dict(HOST))).body.decode()
-    assert "item1 · Chats, row 948" in selection and "Tier: derived" in selection
-    assert "item1 Chats!948</span>" not in selection
+    asked = {"id": "msg:item1:Chats!948"}
+    convo = app.handle(Request("GET", "/selection/context", asked, dict(HOST))).body.decode()
+    assert "<tr><td>948</td><td>Mar 12, 8:03:27 PM EDT</td>" in convo
+    assert '<span class="q">item1.xlsx</span>, <span class="q">Chats</span> sheet, from' in convo
+    assert "(observed)" in convo and "(derived)" in convo and "Chats!948<" not in convo
     overview = app.handle(Request("GET", "/", {}, dict(HOST))).body.decode()
-    assert "(dev:item1)" not in overview and "From item1" in overview
-    setup = app.handle(Request("GET", "/setup", {}, dict(HOST))).body.decode()
-    assert "Cellebrite Excel export, logical extraction" in setup
-    assert "<h2 id='files'>Files</h2>" in setup
+    assert "(dev:item1)" not in overview and "<dd><span class='mono'>item1</span></dd>" in overview
+    assert 'Stipulated: <span class="q">Daniel Petrov used Apple iPhone 13 (A2482).' in overview
+    files = app.handle(Request("GET", "/setup", {"open": "files"}, dict(HOST))).body.decode()
+    assert "Cellebrite Excel export, logical extraction" in files
+    assert '<h2><span class="q">item1.xlsx</span></h2>' in files
     report = render_report(connect(case.db))
     assert "tier derived" in report and "Chats!948" in report
 
@@ -322,24 +327,27 @@ def test_plain_locator_reads_a_sheet_row_and_leaves_other_shapes():
     assert plain_locator("item3", "chat[2]/message[5]") == "item3 · chat[2]/message[5]"
 
 
-def test_screen_names_a_sender_once_per_side(root):
-    """On the Selection screen a conversation names a sender again only when the account on
-    that side changes, without the app the header already gives, and the header carries the
-    messages' tier. In the claim page's evidence viewer every message carries its sender, its
-    direction in words and its time, and the record under review is marked. The exported
-    report keeps every line."""
+def test_screen_names_a_sender_without_the_app_and_its_side_in_words(root):
+    """Around a paragraph's quotes each message names its sender without the app, which the
+    conversation's heading gives once, and the messages' tier is said once. In the claim page's
+    evidence viewer every message carries its sender, its direction in words and its time, and
+    the record under review is marked. The exported report keeps every line."""
     case = _case(root)
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     selection = app.handle(Request("GET", "/selection", {}, dict(HOST))).body.decode()
-    assert "Tier: derived; each message observed" in selection
-    assert " · observed</div>" not in selection
-    convo = selection.split("<div class='sel-convo'>", 1)[1].split("</div></div></div>", 1)[0]
-    # the first conversation: two messages from 5551234, then this phone's reply
-    named = re.findall(r"<div class='who2' title='([a-z]+) · observed'>(.*?)</div>", convo)
-    assert named[0] == ("incoming", '<span class="q">5551234</span>')
-    assert named[1] == ("outgoing", '<span class="q">7001001</span> (this phone)')
-    assert "<div class='bub dim cont'>" in convo  # "new handle. same me", same sender
+    # the way to the page of paragraph 6, from its first quote
+    link = r"/selection/context\?id=msg%3Aitem1%3AChats%21948&amp;from=([^']+)'"
+    query = {"id": "msg:item1:Chats!948", "from": unquote(re.search(link, selection)[1])}
+    around = app.handle(Request("GET", "/selection/context", query, dict(HOST))).body.decode()
+    convo = around.split("<section class='pl-card'", 1)[1].split("</section>", 1)[0]
+    here = convo.split('<span class="q">Telegram</span> with <span class="q">@northstar</span>')[1]
+    named = re.findall(r"<td class='f'>(.*?)</td>", here.split("</table>", 1)[0])
+    # this phone, two messages from 5551234 around its reply
+    them = '<span class="q">5551234</span>'
+    assert named == ["This phone", them, "This phone", them]
+    assert "Telegram" not in "".join(re.findall(r"<td class='f'>(.*?)</td>", convo))
+    assert around.count("Read straight from the file (observed).") == 1
     claim = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
     thread = claim.split("<ol class='msgs'>", 1)[1].split("</ol>", 1)[0]
     assert '<b><span class="q">Telegram</span> thread ' in claim  # the header names the app
@@ -357,43 +365,6 @@ def test_screen_names_a_sender_once_per_side(root):
     assert " to <span" not in thread  # a one-to-one thread needs no "to"
     report = render_report(connect(case.db))
     assert "Telegram 5551234</span> · incoming · observed" in report
-
-
-def test_claim_page_keeps_recipients_when_more_than_one_account_answers():
-    from core.audit.context import ContextLine
-    from ui.pages import _msgs
-
-    def line(n: int, sender: str, direction: str, to: str = "") -> ContextLine:
-        return ContextLine(f"m{n}", f"Chats!{n}", sender, None, direction, "t", "x", False, to)
-
-    group = _msgs(
-        [
-            line(1, "Telegram 1", "incoming"),
-            line(2, "Telegram 2", "incoming"),
-            line(3, "Telegram 9 (this phone)", "outgoing", "Telegram 1"),
-            line(4, "Telegram 9 (this phone)", "outgoing", "Telegram 2"),
-        ]
-    )
-    assert ' to <span class="q">Telegram 1</span>' in group
-    assert ' to <span class="q">Telegram 2</span>' in group  # a new recipient is named again
-    pair = _msgs(
-        [line(1, "Telegram 1", "incoming"), line(2, "Telegram 9", "outgoing", "Telegram 1")]
-    )
-    assert " to <span" not in pair
-    # an unknown direction draws on the left with incoming messages, so it shares their side
-    mixed = _msgs(
-        [
-            line(1, "Telegram 1", "incoming"),
-            line(2, "Telegram 2", "unknown"),
-            line(3, "Telegram 1", "incoming"),
-        ]
-    )
-    assert mixed.count("<div class='who2'") == 3
-    # an unknown direction keeps its sender line and says so, even after the same sender
-    same = _msgs([line(1, "Telegram 1", "incoming"), line(2, "Telegram 1", "unknown")])
-    assert same.count("<div class='who2'") == 2 and same.count(" · direction unknown") == 1
-    twice = _msgs([line(1, "Telegram 1", "unknown"), line(2, "Telegram 1", "unknown")])
-    assert twice.count(" · direction unknown") == 2
 
 
 def test_sender_words_puts_the_printed_name_first_and_keeps_the_account():
@@ -479,7 +450,8 @@ def test_an_experts_own_reason_with_a_blocked_word_shows_as_written(root):
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     pages = [("/claim", {"id": c}) for c in _claim_ids()]
-    pages += [("/evidence", {"id": first}), ("/evidence", {"id": second}), ("/report", {})]
+    pages += [("/evidence", {"id": first}), ("/evidence", {"id": second})]
+    pages += [("/report", {}), ("/report/read", {})]
     shown = ""
     for path, query in pages:
         resp = app.handle(Request("GET", path, query, dict(HOST)))
@@ -525,7 +497,7 @@ def test_paired_demo_shows_what_the_curated_report_left_out_and_keeps_the_verdic
     app = App(home=demo.cases_dir(root), port=PORT, model_check=None)
     app.open_case(case)
     page = app.handle(Request("GET", "/selection", {}, dict(HOST))).body.decode()
-    assert "Curated report against a larger source of the same phone" in page
+    assert "item1-full.ufdr</span> is a larger file of the same phone. It holds" in page
     assert "or sunday works too" in page  # planted in the UFDR, left out of the curated report
     claim = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(HOST))).body.decode()
     assert "within an hour of this claim" in claim
@@ -622,7 +594,7 @@ def test_a_claim_supported_on_ai_review_or_with_ai_dismissed_support_waits_on_th
 
     from core.contracts import SupportedBasis
     from core.review.status import SUPPORTED_AI, claim_states
-    from ui import pages
+    from ui import overview_page, pages, standing
 
     case = _case(root)
     conn = connect(case.db)
@@ -654,9 +626,17 @@ def test_a_claim_supported_on_ai_review_or_with_ai_dismissed_support_waits_on_th
     assert "<span class='s s-sup v-supai you' title='C01 · Supported (AI-reviewed)" in bar
     assert "5 claims need you</h1>" in page  # C05 (rule 3c''), C16, D03 and these two
     # the Supported count and heading are green only when every supported claim earned it: one
-    # AI-reviewed claim leaves both pages without the class the green rules hang on
+    # AI-reviewed claim leaves Claims without the class the green rules hang on
     assert "<div class='pg-claims'>" in page
-    assert "<ul class='findings'>" in pages._case_status(states)
+    # the case page counts the AI-reviewed one apart, in its own row that takes no green, in words
+    # that say no expert accepted it; the expert's own claims keep their mark in theirs
+    case_page = overview_page._results(standing.Standing(run={}, states=tuple(states), decided=()))
+    rows = [r for r in case_page.split("<li ")[1:] if "<a href='/claims#sup'>" in r]
+    assert len(rows) == 2 and rows[0].startswith("class='t-sup sup-confirmed'>")
+    assert rows[1].startswith("class='t-sup'>")
+    assert f">{html.escape(SUPPORTED_AI)}</a>" in rows[1]
+    assert "The AI reviewer accepted the records. No expert has." in rows[1]
+    assert "<span class='n'>1</span>" in rows[1]
 
 
 def _as_checked(st):
@@ -676,7 +656,7 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     green only through classes this markup sets (tests/test_design_system.py holds the CSS to
     them). A verdict gets v-earned when an expert, counsel or the code checks stand behind it
     and nothing changed after the run; the group's class follows its weakest claim; and the
-    Selection page's pills, which are the report's own fragment, never carry it."""
+    Selection page, which is about the document's quotes, shows no verdict at all."""
     import dataclasses
     from datetime import UTC, datetime
 
@@ -722,10 +702,10 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
 
     # served from the case as audited: every Supported verdict there is expert-confirmed
     assert "<div class='pg-claims sup-confirmed'>" in get("/claims")
-    assert "<ul class='findings sup-confirmed'>" in get("/")
+    assert "<li class='t-sup sup-confirmed'>" in get("/")
     assert "<span class='verdict v-sup v-earned'>" in get("/claim", id="C01")
-    selection = get("/selection")
-    assert "class='verdict v-sup'" in selection and "v-earned'" not in selection
+    selection = get("/selection").split("<div class='pl pg-selection'>", 1)[1]
+    assert "verdict v-" not in selection and "v-earned" not in selection
     # the Timeline's green hangs on a row's Matches chip (ui/css/timeline.py). The records
     # around a moment no record is tied to carry the same d-ok words, and never sit in such a
     # row; each row's records come before its status chip
@@ -735,7 +715,9 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     assert any("class='d-ok'" in bodies[i] for i in around)
     assert all(chips[i].startswith("<span class='chip '>No record tied") for i in around)
     matched = [i for i, chip in enumerate(chips) if chip.startswith("<span class='chip ok'>")]
-    assert matched and all(chips[i].startswith("<span class='chip ok'>Matches") for i in matched)
+    assert matched and all(
+        chips[i].startswith("<span class='chip ok'>At the stated time") for i in matched
+    )
     assert any("class='d-ok'" in bodies[i] for i in matched)
     # an identity decision after the run: no verdict is current, so none is green
     with conn:
@@ -745,7 +727,7 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     assert c01.css == "v-sup" and c01.explain_lines() == [STALE]
     assert pages._vcls(c01) == "v-sup" and pages._support_mark(stale) == ""
     assert "<div class='pg-claims'>" in get("/claims")
-    assert "<ul class='findings'>" in get("/")
+    assert "<li class='t-sup'>" in get("/")
     for path, query in (("/claims", {}), ("/claim", {"id": "C01"}), ("/selection", {})):
         assert "v-earned'" not in get(path, **query), path
     # an expert's override is held to the same test: after a later change it is not green
@@ -993,23 +975,26 @@ def test_tabs_come_in_three_groups_and_the_case_page_leads_with_the_audit(root):
     assert hrefs[-len(tabs) :] == tabs
     assert "<a href='/help' class='help'>Help</a>" in home  # Help ends the top bar
     assert nav.count("class='sep'") >= 2 and "class=on aria-current=page>Case</a>" in nav
-    assert home.index("<div class='casestatus'>") < home.index("<details class='custody'>")
-    # the Record line's own fold (run, versions) comes first; the hashes are in the next one
-    custody = home.split("<details class='custody'><summary>Files and their SHA-256", 1)[1]
-    custody = custody.split("</details>", 1)[0]
-    assert "<h2>Sources</h2>" in custody and "SHA-256" in custody
-    assert "needs you</a>" in home or "need you</a>" in home
+    # what to do next, the results, the steps, then the record, with the hashes one fold away
+    folded = "<summary>Files and their SHA-256 hashes (chain of custody) <small>3</small>"
+    order = ("<section class='k-next'", "id='results'", "class='k-steps'", "id='record'", folded)
+    at = [home.index(part) for part in order]
+    assert at == sorted(at)
+    custody = home.split(folded, 1)[1].split("</details>", 1)[0]
+    conn = connect(case.db)
+    for name, sha in conn.execute("SELECT file_name, sha256 FROM sources"):
+        assert name in custody and f"<dt>SHA-256</dt><dd><span class='mono'>{sha}</span>" in custody
     from core.review.status import claim_states
 
-    status = home.split("<div class='casestatus'>", 1)[1].split("</div>", 1)[0]
-    states = claim_states(connect(case.db))
+    states = claim_states(conn)
     groups = Counter(pages._verdict_group(st) for st in states)  # every claim under its verdict
     you = sum(1 for st in states if pages.needs_you(st))
-    assert f"{you} claims need you</a>" in status  # the Claims screen's own count
-    for g, name in pages.GROUPS:
-        if g != "you" and groups[g]:
-            link = f"<a href='/claims#{g}'><span class='name t-{g}'>{name}</span> "
-            assert f"{link}<b>{groups[g]}</b>" in status, g
+    assert f"<p class=k-you>{you} of {len(states)} claims need you</p>" in home  # Claims' own count
+    tally = home.split("<ul class='ov-tally'>", 1)[1].split("</ul>", 1)[0]
+    for g, name in pages.VERDICT_GROUPS:
+        if groups[g]:
+            row = tally.split(f"<a href='/claims#{g}'>{name}", 1)[1].split("</li>", 1)[0]
+            assert f"<span class='n'>{groups[g]}</span>" in row, g
 
 
 def test_the_why_lines_lead_with_plain_words_and_keep_the_rules_text(root):

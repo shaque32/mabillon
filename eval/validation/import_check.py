@@ -40,9 +40,7 @@ own tables (SMS, MMS, iMessage, Google Messages, the call log and contacts;
 `i2.phone_tables_pass`) and the app chat and call tables the importer reads (their own seeded
 order; `i2.app_tables_pass`); and I6. Its verdict reads LEAPP_SCOPE and lists any other table
 that stored records, with their counts; while one is listed, I2's pass is None, never a plain
-pass. Service and call kind join FIELDS when
-contracts 0.10.0 (#289) is on main; the result names the importer and checker versions so a
-run says what it measured.
+pass. The result names the importer and checker versions so a run says what it measured.
 
 The plain side: report.xml is copied out of the package with zipfile and read by
 eval/validation/dump_ufdr.py in a process of its own started with `python -I` by path (any
@@ -84,9 +82,15 @@ from typing import Any
 from eval.validation import import_rules as rules
 from eval.validation import leapp_rules
 
-VERSION = "1.3.2"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
+VERSION = "1.4.3"  # 1.3.0: LEAPP app chat and call tables join I1 by locator and I2
 # 1.3.1: import_rules restated from the sides table (docs/ingest/sides.md)
 # 1.3.2: LEAPP raw times with nothing added, and texts with the spaces at their ends
+# 1.4.0: a message's service and a call's kind join I2, and a listed copy must not state another
+# service than the message kept
+# 1.4.1: an app's own notice with no stated direction is direction unknown (sides M11')
+# 1.4.2: a call's Status "Unknown" says nothing, as a blank one does, and every Direction, Type and
+# Status a call writes is read for its direction
+# 1.4.3: so is a further Direction or Type with a word not read; only a listed label is skipped
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -99,11 +103,10 @@ COMMON_MODE_LIMIT = (
     "(sample.json hand_read) are read by a person straight from report.xml, without it"
 )
 KINDS = ("message", "call", "contact")
-# What I2 compares, per kind, for either format (main d3acf22; service and call kind join after
-# #289).
+# What I2 compares, per kind, for either format.
 FIELDS = {
-    "message": ("party", "direction", "time", "text", "app", "source_ref"),
-    "call": ("party", "direction", "time", "duration", "app", "source_ref"),
+    "message": ("party", "direction", "time", "text", "app", "service", "source_ref"),
+    "call": ("party", "direction", "time", "duration", "app", "kind", "source_ref"),
     "contact": ("party", "source_ref"),
 }
 SOURCE_ID = "checked"
@@ -599,6 +602,8 @@ def held_twice_problems(
             # owner (file order can let the rules name it for one side only): the one stored
             # for the message kept must suit both
             why = "the two directions differ"
+        elif rules.service_said(c) != rules.service_said(k):
+            why = "the two do not say the same about their service"
         elif _attachment_names(c) != _attachment_names(k):
             why = "the attachments differ"
         elif rules.record_state(c) != rules.record_state(k):
@@ -922,7 +927,7 @@ def ufdr_written_so(
             if row is None:
                 continue
             f = row.get("fields") or {}
-            caller, callee = rules._call_sides(row, rules.call_direction(f), apps)
+            caller, callee = rules._call_sides(row, rules.call_direction(row), apps)
             if twice(caller, callee, stored, rules.text(f, "source") or "unknown"):
                 out.add(loc)
         return out
@@ -948,6 +953,16 @@ def _ident(conn: sqlite3.Connection, aid: str | None) -> str | None:
         return None
     r = conn.execute("SELECT identifier FROM accounts WHERE id = ?", (aid,)).fetchone()
     return r[0] if r else f"<no account {aid}>"
+
+
+def _side_value(conn: sqlite3.Connection, record: str, rid: str) -> str | None:
+    """The stored service of a message or kind of a call, None when none is stored."""
+    sql = {
+        "message": "SELECT service FROM message_services WHERE message_id = ?",
+        "call": "SELECT kind FROM call_kinds WHERE call_id = ?",
+    }[record]
+    r = conn.execute(sql, (rid,)).fetchone()
+    return r[0] if r else None
 
 
 def _compare(name: str, want: Any, got: Any, out: dict[str, Any]) -> None:
@@ -1052,6 +1067,7 @@ def check_message(
     _time_fields(want, {"ts_raw": ts_raw, "ts_utc": ts_utc, "ts_offset_min": off}, out)
     _compare("text", _Text(want["text"]), _Text(body), out)
     _compare("app", want["app"], app, out)
+    _compare("service", want["service"], _side_value(conn, "message", mid), out)
     return out
 
 
@@ -1082,6 +1098,7 @@ def check_call(
     # NULL and 0 stay two values: None == 0 is False
     _compare("duration", want["duration"], dur, out)
     _compare("app", want["app"], app, out)
+    _compare("kind", want["kind"], _side_value(conn, "call", cid), out)
     return out
 
 

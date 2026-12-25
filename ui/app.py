@@ -19,8 +19,8 @@ through core/review/redecide.py, which calls core/audit/rules.py and the invaria
 never sets a verdict itself. Nothing here makes a network call.
 
 Each case page the examiner opens is recorded in the same audit log as a `view` entry, with the
-time, the examiner's name, the page and the evidence it listed (core/review/activity.py). The
-Activity page shows that trail with time on each page; a view never changes a verdict.
+time, the examiner's name, the page and the evidence it listed (core/review/activity.py).
+Examiner activity adds them up, one person at a time; a view never changes a verdict.
 
 Local-server protections. Every request first needs this launch's screen key, which ui/server.py
 checks before handle() runs (ui/screen_key.py), so another account on the computer cannot read
@@ -35,20 +35,23 @@ the screen. Another web page open in the same browser can send requests to 127.0
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hmac
 import html
 import json
+import os
 import re
 import secrets
 import shutil
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from core import db, encryption, pipeline
 from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
@@ -65,33 +68,63 @@ from core.contracts import (
     IdentityLinkStatus,
     Verdict,
 )
-from core.db import CaseLocked, connect
+from core.db import CaseFileMissing, CaseLocked, connect_existing
 from core.encryption import EncryptionError
+from core.identity import set_aside
 from core.identity.links import propose_links
 from core.llm import cloud as cloud_llm
+from core.report.fmt import value
 from core.report.html import Header as ReportHeader
 from core.report.html import render_report
-from core.report.letter import request_letter
 from core.report.record_names import Labels, RecordNames
-from core.restore.store import ExhibitError, add_exhibit, match_exhibits, remove_exhibit
+from core.restore.store import (
+    ExhibitError,
+    add_exhibit,
+    load_exhibit,
+    match_exhibits,
+    remove_exhibit,
+)
 from core.review import actions, activity, audit_log, flags, withheld
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
 from core.review.status import claim_names, claim_state
 from core.review.status import claim_states as claim_states_now
 from core.support import bug_report
+from core.support import errors as support_errors
 from core.timeline import settings as timeline_settings
 from ui import (
+    account_page,
+    activity_page,
+    cases_page,
+    claim_new_page,
+    context_pages,
+    error_pages,
+    exhibits_page,
+    gaps_page,
     help_pages,
     identity_pages,
+    letter_file,
+    letter_page,
+    log_page,
+    overview_page,
     pages,
+    record_page,
+    report_page,
     restore_pages,
+    run_page,
     selection_pages,
+    setup_case,
+    setup_claims,
+    setup_forms,
+    setup_page,
+    standing,
     theme,
     timeline_pages,
     upload,
 )
-from ui.account_page import account_page
+from ui.identity_facts import account_label, linked_label
+from ui.identity_records import ANSWERED
+from ui.parts import count
 
 if TYPE_CHECKING:
     from account.session import SignIn
@@ -121,6 +154,9 @@ def report_said(flash: tuple[str, bool] | None) -> str:
     return f"<p class='{cls}' role='{role}'>{html.escape(message)}</p>"
 
 
+# The report itself: on screen, and as a file, as /report?download=1 also is. /report is the page
+# in front of it (ui/report_page.py).
+REPORT_ITSELF = ("/report/read", "/report.html")
 MAX_BODY = 1_000_000
 TEXTAREA = re.compile(r"<textarea([^>]*)>[^<]*</textarea>")
 # What opens the answer to the last form (`pages.Page.wrap`, `report_said`).
@@ -130,13 +166,17 @@ ANSWER = re.compile(
 )
 # The form fields the answer to a form may repeat (`App._keep_typed`), so never a passphrase, a key
 # or the token.
-TYPED = ("name", "alias", "label", "file", "aliases", "names", "text", "reason", "note")
+TYPED = ("name", "alias", "label", "file", "aliases", "names", "text", "reason", "note") + (
+    "claim",  # a claim added by hand has the id its examiner typed
+    "to",  # a backup's folder
+)
 MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 
 # What each action needs: an open case, and no background job of these kinds running.
 NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/claim/edit": ("audit",),
     "/claim/add": ("audit", "propose"),
+    "/claims/accept": ("audit",),
     "/claims/move": ("audit",),
     "/claims/accept_all": ("audit", "propose"),
     "/stipulate": ("audit",),
@@ -146,7 +186,6 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/person/add": ("audit",),
     "/person/remove": ("audit",),
     "/person/aliases": ("audit",),
-    "/person/alias/add": ("audit",),
     "/event/add": ("audit",),
     "/event/remove": ("audit",),
     "/identity/decide": ("audit",),
@@ -156,6 +195,7 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/evidence/confirm": ("audit",),
     "/testability/decide": ("audit",),
     "/testability/confirm": ("audit",),
+    "/near-miss/answer": ("audit",),
     "/claims/propose": ("audit", "propose", "model_check"),
     "/model/check": ("audit", "propose", "model_check"),
     "/audit/start": ("audit", "propose", "model_check"),
@@ -170,12 +210,19 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/case/lock": ("audit", "propose", "model_check"),
     "/case/backup": ("audit", "propose", "model_check"),
 }
-NO_CASE_GET = {"/cases"}
+# What a refused form says it did not do, where that is not "Not recorded"
+NOT_DONE = {"/case/open": "Not opened", "/case/new": "Not made yet", "/claim/add": "Not added yet"}
+# What the audit's two buttons answer. Both lead to Audit progress, which says it itself, so the
+# message shows only when the examiner opens another page first.
+AUDIT_STARTED = "The audit has started."
+AUDIT_STOPPING = "The audit stops after the claim it reads now. Finished claims are kept."
+NO_CASE_GET = {"/cases", account_page.HERE}
 HELP_GET = {"/help", "/help/bug-report.json"}  # with or without a case open
 NO_CASE_POST = {"/expert", "/case/new", "/case/open"}
 # Sign-in (account/session.py): answered with or without a case, and only while sign-in is on
-ACCOUNT_GET = {"/account"}
 ACCOUNT_POST = {"/signin/start", "/signout"}
+# The key's forms. Settings has them for every case on this computer, Set up for the open case
+KEY_POST = {"/cloud/key", "/cloud/key/remove"}
 # Posts that must not have the case database open while they run: encrypting replaces the
 # database file (Windows cannot replace an open file), and locking forgets its key.
 OWN_DB_POST = {"/case/encrypt", "/case/lock", "/case/recovery/done", "/case/backup"}
@@ -235,6 +282,7 @@ class Request:
     query: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)  # lower-case names
     form: dict[str, str] = field(default_factory=dict)
+    window: bool = False  # from Mabillon's own window, which saves downloads itself (ui/server.py)
 
 
 @dataclass
@@ -242,6 +290,9 @@ class Response:
     status: int
     body: bytes
     headers: list[tuple[str, str]] = field(default_factory=list)
+    # Mabillon's own window saves a download itself, then calls this with the file it wrote, or
+    # None when it could not (ui/server.py)
+    on_saved: Callable[[Path | None], None] | None = None
 
     @property
     def text(self) -> str:
@@ -249,6 +300,15 @@ class Response:
 
     def header(self, name: str) -> str | None:
         return next((v for k, v in self.headers if k.lower() == name.lower()), None)
+
+
+@dataclass(frozen=True)
+class _Gone:
+    """The case that was open, closed because its database was not where it was."""
+
+    case: cases.Case
+    name: str  # as it was: with its folder gone, its name cannot be read
+    job: str  # the kind of background work that was running on it, or ""
 
 
 class App:
@@ -283,28 +343,55 @@ class App:
             cases.tighten_home(self.home)
             backup.tighten_backups(cases.paths.user_folder(backup.BACKUPS_FOLDER))
         self.case: cases.Case | None = None
+        self._case_name = ""  # its name when it was opened
+        self._gone: _Gone | None = None  # set until it opens again, or another case does
         self.recovery: tuple[Path, str] | None = None  # a recovery key to show once
         self.token = secrets.token_urlsafe(32)
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
+        self.flash_link: tuple[str, str] | None = None  # its one link: the words, the address
+        # the flash and its link that this request's page took, for a page shown in its place
+        self._said: tuple[tuple[str, bool] | None, tuple[str, str] | None] = (None, None)
         self._typed: list[str] = []  # see `_keep_typed`
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
         self._stand_in = ""  # the open case's demo or test-run banner, set per request
         self._open_conn: sqlite3.Connection | None = None  # the case, while a request reads it
         self._added: str | None = None
+        self._correction: dict[str, str] | None = None  # a refused correction of an exhibit
         # the claims whose verdict the last re-run changed, for the next page only, so their
         # rows are marked once (ui/theme.py, .changed): (case database, claim ids)
         self._changed: tuple[str, frozenset[str]] | None = None
+        # Set up and run's last refused form, to refill, and the last file it did not add, each
+        # with the case it was sent for (ui/setup_forms.py)
+        self._setup_draft: dict[str, str] | None = None
+        self._not_added: tuple[Path, setup_case.Refused] | None = None
         self.jobs = jobs.Jobs()
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
+        self._at_work: jobs.Job | None = None  # the job that ran when the page being drawn began
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
+        self._exhibit_draft: exhibits_page.Draft | None = None  # the same for Add an exhibit
+        self._record_form: record_page.Draft | None = None  # the same for a form of One record
+        self._onward: str | None = None  # where a decision recorded on One record leads
+        self._refused: account_page.Refused | None = None  # what Settings just refused
+        # a refused form of the Cases page, said again at its field the next time only
+        self._not_opened: cases_page.NotOpened | None = None
+        self._not_made: cases_page.NotMade | None = None
+        # each case as the list last read it, by what `_stamp` said then
+        self._listed: dict[Path, tuple[tuple[object, ...] | None, cases_page.Row]] = {}
+        # a refused answer on People and accounts, to refill (ui/identity_pages.py KEPT)
+        self._people_draft: dict[str, str] | None = None
+        # a refused shortest gap, shown once more in its form: (case database, as typed)
+        self._gap_draft: tuple[str, str] | None = None
         self.components_for = components_for or _real_components
         self.extractor_for = extractor_for or self._case_extractor
         self.model_check = model_check
         self.last_check: ModelCheck | None = None
         self.session = secrets.token_hex(8)  # names this screen's page views in the trail
         self._last_view: tuple[tuple, datetime] | None = None  # the last page loaded, and when
+        # the last report Mabillon's own window was given to save: its case, when it was made, and
+        # whether it was saved. In a browser, nothing tells Mabillon (ui/report_page.py last_copy)
+        self._report_saved: tuple[str, datetime, bool] | None = None
         self._unrecorded: list[str] = []  # views that could not be written, not yet shown
         self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)
         self.signin: SignIn | None = None  # cli/main.py hands it over; None: no sign-in
@@ -342,13 +429,17 @@ class App:
     def open_case(self, case: cases.Case) -> None:
         if protect.is_locked(case):
             raise CaseLocked("this case is locked: open it with its passphrase or recovery key")
-        conn = connect(case.db)
+        conn = connect_existing(case.db)
         anchors = audit_log.anchors_path(case.db)
         try:
             # a broken or cut-short log fails closed: no review, no writes
             audit_log.require_intact(conn, anchors)
             audit_log.anchor(conn, anchors)  # first, so an unwritable anchor changes nothing
-            if pipeline.mark_stale_runs_stopped(conn):  # nothing in this process runs them
+            job = self.jobs.current
+            runs = job is not None and job.running and job.kind == "audit" and job.db == case.db
+            # nothing in this process runs them, unless an audit still ends on a case that was
+            # gone and is back (_look_again)
+            if not runs and pipeline.mark_stale_runs_stopped(conn):
                 audit_log.anchor(conn, anchors)
         except audit_log.ChainBroken:
             if self.case is not None and self.case.db == case.db:  # re-opened after tampering
@@ -362,7 +453,7 @@ class App:
             and case.folder.parent.resolve() == self.home.resolve()
         ):  # a case made before folders were owner-only, in Mabillon's own folder only
             cases.tighten_case_folder(case.folder)
-        self.case = case
+        self.case, self._case_name, self._gone = case, case.name, None
         self.last_check = None
 
     def _close_broken(self, case: cases.Case) -> None:
@@ -376,14 +467,88 @@ class App:
         self.last_check = None
         if protect.state(case) != "plain":
             protect.lock(case)
+            self._forget_typed()
+
+    def _forget_typed(self) -> None:
+        """Nothing typed into a case stays in memory once it is locked."""
+        self._claim_draft = self._exhibit_draft = self._correction = self._people_draft = None
+        self._setup_draft = self._record_form = self._gap_draft = self._not_added = None
+
+    def _close_missing(self) -> bool:
+        """Close the open case if its database is no longer where it was: the folder was moved, or
+        a drive was unplugged (_look_again answers from then on). An encrypted case is locked. True
+        when this closed it."""
+        if self.case is None or not _lost(self.case.db):
+            return False
+        case, recovery, job = self.case, self.recovery, self.jobs.current
+        on_it = job is not None and job.running and job.db == case.db
+        self._gone = _Gone(case, self._case_name, job.kind if on_it else "")
+        with contextlib.suppress(OSError):  # a drive that does not answer: closed all the same
+            self._close_broken(case)
+        with contextlib.suppress(OSError):
+            protect.lock(case)  # its key file may be gone too, so its state can read as plain
+        self.recovery = recovery  # not yet written down, it is the only copy: shown again there
+        return True
+
+    def _look_again(
+        self, req: Request, gone: _Gone, *, caseless: bool, told: bool
+    ) -> Response | None:
+        """While the case that was open is gone. A page or a button of the case looks for it
+        again: when it is back it opens, and the request goes on (None); else the page that says
+        where Mabillon looked. Cases (caseless) works, and says why the case was closed unless a
+        page has told it; on one case database it always does, with the only way back to it."""
+        if self.home is not None and req.path in ("/case/new", "/case/open"):
+            self._gone = None  # the examiner goes on with another case
+            return None
+        lost = _lost(gone.case.db)
+        if caseless and (lost or self.home is not None):
+            if lost and req.method == "GET" and (self.home is None or not told):
+                why = f"{CaseFileMissing(gone.case.db)}. Mabillon put no file in its place"
+                if lost == "shut":
+                    why = f"Mabillon cannot read the folder {gone.case.folder}"
+                self.flash = (f"Case closed: {why}.", True)
+                self.flash_link = ("Try again", "/")
+            return None
+        if lost:
+            return self._moved(req, gone.name, gone.case, lost, job=gone.job)
+        try:
+            self.open_case(gone.case)
+        except (CaseLocked, audit_log.ChainBroken) as err:
+            self._gone = None
+            if isinstance(err, audit_log.ChainBroken) and protect.state(gone.case) != "plain":
+                protect.lock(gone.case)  # not opened, so its key does not stay in memory
+            unsaved = "Nothing was saved. " if req.method == "POST" else ""
+            self.flash = (f"{unsaved}Not opened: {err}", True)
+            return self._redirect("/cases")
+        except db.Error as err:
+            return self._moved(req, gone.name, gone.case, "shut", said=str(err))
+        if self.flash is None:
+            self.flash = (f"Opened {self._case_name}.", False)
+        return None
+
+    def _moved(
+        self, req: Request, name: str, case: cases.Case, lost: str, *, job: str = "", said: str = ""
+    ) -> Response:
+        """The page about a case whose database is gone, or does not open (lost: _lost)."""
+        self._last_view = None  # not a view of the page asked for
+        step = req.method == "POST"
+        body = error_pages.moved(
+            self._page(),
+            name,
+            case.db,
+            lost,
+            self._again(req),
+            typed=error_pages.typed_in(req.path, req.form) if step else (),
+            step=step,
+            job=job,
+            said=said,
+        )
+        return self._html(body, 500 if lost == "shut" else 404)
 
     # -- identity
 
     def set_expert(self, name: str) -> None:
-        name = " ".join(name.split())
-        if not name or len(name) > 60 or any(not ch.isprintable() for ch in name):
-            raise ReviewError("enter your name (up to 60 characters)")
-        self.expert = name
+        self.expert = _person_name(name)
 
     @property
     def actor(self) -> str:
@@ -409,6 +574,7 @@ class App:
         self.path = req.path
         self._stand_in = ""
         self._open_conn = None
+        self._said = (None, None)
         if req.headers.get("host") not in self.allowed_hosts():
             return self._plain(400, "This screen only answers requests from this computer.")
         if req.method not in ("GET", "POST"):
@@ -416,20 +582,27 @@ class App:
         if req.method == "GET" and req.path.startswith(FONT_PREFIX):
             return self._font(req.path[len(FONT_PREFIX) :])
         if req.method == "POST" and not self._origin_ok(req):
-            return self._plain(403, "This form did not come from this review screen.")
+            return self._html(error_pages.not_ours(self._page()), 403)
         if req.method == "POST" and not hmac.compare_digest(req.form.get("token", ""), self.token):
-            return self._stale_page()
+            return self._stale_page(req)
         if req.method == "POST":
             self._last_view = None  # whatever the post did, the next page is a new view
             self._keep_typed(req.form)
-        if (req.method, req.path) in {("GET", p) for p in ACCOUNT_GET} | {
-            ("POST", p) for p in ACCOUNT_POST
-        }:
+            self._refused = None
+        if req.method == "POST" and req.path in ACCOUNT_POST:
             return self._account(req)
+        if req.method == "POST" and req.path in KEY_POST and _from_settings(req.form):
+            return self._post(None, req)  # no case is read or changed, whichever one is open
         if req.method == "GET" and req.path in HELP_GET:
             if self._opened_here(req):
                 self._last_view = None  # the examiner left the case pages
-            return self._help(req.path)
+            return self._help(req)
+        missing = self._close_missing()
+        caseless = req.path in (NO_CASE_GET if req.method == "GET" else NO_CASE_POST)
+        if self._gone is not None:
+            answer = self._look_again(req, self._gone, caseless=caseless, told=not missing)
+            if answer is not None:
+                return answer
         if self.case is None:
             if req.method == "GET" and req.path not in NO_CASE_GET:
                 return self._redirect("/cases")
@@ -437,7 +610,9 @@ class App:
                 self.flash = ("Open or make a case first.", True)
                 return self._redirect("/cases")
             if req.method == "GET":
-                return self._cases()
+                if req.path == account_page.HERE:
+                    return self._settings(None)
+                return self._cases(req.query.get("new") == "1")
             return self._post(None, req)
         if protect.is_locked(self.case):
             self.case = None
@@ -451,14 +626,18 @@ class App:
         if req.method == "POST" and req.path in OWN_DB_POST:
             return self._post(None, req)
         try:
-            conn = connect(self.case.db)
+            conn = connect_existing(self.case.db)
             conn.execute("PRAGMA busy_timeout = 10000")  # an audit may be saving a claim
         except CaseLocked as err:
             self.case = None
             self.flash = (str(err), True)
             return self._redirect("/cases")
         except db.Error as err:
-            return self._plain(500, f"cannot open the case database: {err}")
+            # It is there and does not open now. The case is not closed, so an audit on it goes
+            # on; Cases still works.
+            if caseless:
+                return self._cases() if req.method == "GET" else self._post(None, req)
+            return self._moved(req, self._case_name, self.case, "shut", said=str(err))
         self._open_conn = conn  # whose names a page may hold (`_html`)
         try:  # the log may have changed since the case opened: every page checks it again
             audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
@@ -466,7 +645,7 @@ class App:
             self._open_conn = None
             conn.close()
             self._close_broken(self.case)
-            what = "No report" if req.path in ("/report", "/report.html") else "Case closed"
+            what = "No report" if req.path in ("/report", *REPORT_ITSELF) else "Case closed"
             self.flash = (f"{what}: {err}", True)
             return self._redirect("/cases")
         try:
@@ -486,8 +665,9 @@ class App:
             return self._post(conn, req)
         except pipeline.StoredVerdictInvalid as err:  # a GET only: _post flashes it
             self._last_view = None  # not a view of the page asked for
-            back = pages.link(req.path, **req.query) if req.path in activity.PAGES else "/"
-            return self._html(pages.stored_verdict_page(self._page(), str(err), back), 409)
+            return self._html(
+                error_pages.stored_verdict_page(self._page_again(), str(err), self._again(req)), 409
+            )
         finally:
             self._open_conn = None
             conn.close()
@@ -497,19 +677,113 @@ class App:
         just added (or the reason it was not) is beside the form that sent it."""
         return "/setup?open=files#files"
 
-    def _stale_page(self) -> Response:
+    def _stale_page(self, req: Request | None = None) -> Response:
         """A post whose token this screen never issued: almost always a tab left open from
-        before Mabillon was restarted (each start makes a new token). Nothing was saved."""
+        before Mabillon was restarted (each start makes a new token). Nothing was saved, so the
+        page shows what was typed, to copy, and leads back to where it was pressed. req None: an
+        upload, which comes from the Files step."""
+        self._stand_in = self._read(pages.stand_in_note, "")
         page = self._page()
-        return self._html(
-            pages.error_page(
-                page,
-                403,
-                "This page is out of date: Mabillon was restarted after it opened, so nothing "
-                "was saved. Open the case again and make the change there.",
-            ),
-            403,
-        )
+        if req is None:
+            return self._html(error_pages.old(page, self._to_files()), 403)
+        drawn_for = "" if req.path in NO_CASE_POST | ACCOUNT_POST else req.form.get("for_case", "")
+        other = None  # that page's case, when it is not the open one
+        if drawn_for and (self.case is None or drawn_for != _case_key(self.case)):
+            other = self._case_named(drawn_for)
+        if other is None:
+            back = self._way_back(page, req)
+        else:
+            back = error_pages.to_cases(page) if self.home is not None else error_pages.home(page)
+        typed = error_pages.typed_in(req.path, req.form)
+        return self._html(error_pages.old(page, back, typed, other), 403)
+
+    def _came_from(self, req: Request) -> str:
+        """The page a form was on: the one the form goes back to, else the one the browser names;
+        "" when neither is a page of this screen."""
+        back = req.form.get("next", "")
+        if not back:
+            sent = req.headers.get("referer", "")
+            own = (f"http://{h}" for h in self.allowed_hosts())
+            back = next((sent[len(o) :] for o in own if sent.startswith(f"{o}/")), "")
+        return back if re.split("[?#]", back)[0] in error_pages.PAGES else ""
+
+    def _way_back(self, page: pages.Page, req: Request) -> error_pages.Way:
+        """The link back to the page a form was on, by its name; a claim by its own."""
+        back = self._came_from(req)
+        path = re.split("[?#]", back)[0]
+        if path == "/cases":
+            return error_pages.to_cases(page)
+        if not back or (self.case is None and path not in NO_CASE_GET | HELP_GET):
+            return error_pages.home(page)
+        name = error_pages.PAGES[path]
+        if path == "/claim":
+            claim = "".join(parse_qs(urlsplit(back).query).get("id", [])[:1])
+            name = value(self._read(lambda conn: _name_of(conn, claim), name))
+        return (back, f"Go back to {name}") if name else ("/claims", "Go to Claims")
+
+    def _to_files(self) -> error_pages.Way:
+        """The way back of an upload, which names no page to go back to."""
+        return self._setup_files(), f"Go back to {error_pages.PAGES['/setup']}"
+
+    def _again(self, req: Request) -> str:
+        """The address that asks for the same page again. A button is not pressed again, nor a
+        file saved: that is the page it was on, or is saved from."""
+        if req.method == "POST":
+            return self._came_from(req) or "/"
+        if req.path not in error_pages.PAGES:
+            return error_pages.FILES.get(req.path, "/")
+        return error_pages.address(req.path, {} if "download" in req.query else req.query)
+
+    def _read[T](self, ask: Callable[[sqlite3.Connection], T], unread: T) -> T:
+        """What `ask` reads of the open case, for a page drawn before the request opens it;
+        `unread` when the case cannot be read."""
+        if self.case is None:
+            return unread
+        try:
+            conn = connect_existing(self.case.db)
+        except (*db.Error, OSError, CaseLocked, EncryptionError):
+            return unread
+        try:
+            audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
+            return ask(conn)
+        except (*db.Error, OSError, audit_log.ChainBroken, InvariantViolation):
+            return unread
+        finally:
+            conn.close()
+
+    def failed(self, req: Request) -> Response:
+        """The page after an unexpected error, in Mabillon's own frame (ui/server.py keeps the
+        error for the bug report, and has a plain page for when this one fails too)."""
+        self._last_view = None
+        page = self._page_again()
+        if req.method == "POST":
+            back = self._setup_files() if req.path == "/case/import" else self._again(req)
+            body = error_pages.broken_step(page, back, error_pages.typed_in(req.path, req.form))
+        else:
+            saving = req.path == "/report" and "download" in req.query
+            path = "/report.html" if saving else req.path
+            body = error_pages.broken(page, path, self._again(req))
+        return self._html(body, 500)
+
+    def too_large(self, req: Request, stream: BinaryIO, length: int) -> Response:
+        """The page after a form of more than MAX_BODY, or a file of more than MAX_UPLOAD: nothing
+        of it is kept."""
+        _drain(stream, length)  # else the browser shows a reset, not this page
+        self.path = req.path
+        self._stand_in = self._read(pages.stand_in_note, "")
+        page = self._page()
+        file = req.path == "/case/import"
+        back = self._to_files() if file else self._way_back(page, req)
+        return self._html(error_pages.too_large(page, back, file=file), 413)
+
+    def _case_named(self, key: str) -> str:
+        """The name of the case that forms name by this key (_case_key); "" when none here is, or
+        when the cases folder cannot be read."""
+        try:
+            here = cases.list_cases(self.home) if self.home is not None else [self.single]
+        except OSError:
+            return ""
+        return next((c.name for c in here if c is not None and _case_key(c) == key), "")
 
     def _stale_case(self, form: dict[str, str]) -> str | None:
         """Why a post must be refused because its page was drawn for another case (a second tab
@@ -518,11 +792,7 @@ class App:
         sent = form.get("for_case", "")
         if not sent or self.case is None or sent == _case_key(self.case):
             return None
-        meant = sent
-        if self.home is not None:
-            meant = next(
-                (c.name for c in cases.list_cases(self.home) if _case_key(c) == sent), sent
-            )
+        meant = self._case_named(sent) or sent
         return (
             f"Nothing was saved: that page was for the case {meant}, but {self.case.name} is "
             "open now (it was opened in another tab or window). Open the right case from Cases "
@@ -547,11 +817,13 @@ class App:
         # the card a conversation was opened from is the screen's way back, not part of the
         # view: it is neither stored nor counted as a field the page does not read
         # the same holds for `claims` on Set up, which a form in the folded claims table comes
-        # back with so the table is drawn open: a view of /setup is stored as before
+        # back with so the table is drawn open: a view of /setup is stored as before; and for
+        # `open` on Audit progress, the folds its page keeps open
         query = {
             k: v
             for k, v in req.query.items()
-            if (req.path, k) not in (("/selection/context", "from"), ("/setup", "claims"))
+            if (req.path, k)
+            not in (("/selection/context", "from"), ("/setup", "claims"), ("/run", "open"))
         }
         key = (str(self.case.db), self.expert, req.path, tuple(sorted(query.items())))
         now = self.clock()
@@ -578,6 +850,15 @@ class App:
             self._last_view = None  # the examiner left the last recorded page all the same
             return
         self._last_view = (key, now)
+
+    def _linked_from(self, req: Request) -> str:
+        """The page of this screen the examiner followed a link on, as a path and its query; ""
+        when the browser named none, or one that is not of this screen."""
+        try:
+            at = urlsplit(req.headers.get("referer", ""))
+        except ValueError:  # not an address
+            return ""
+        return f"{at.path}?{at.query}" if at.netloc in self.allowed_hosts() else ""
 
     def _opened_here(self, req: Request) -> bool:
         """A page the examiner opened in this screen: a document load from this server, or one
@@ -620,6 +901,8 @@ class App:
 
     def _page(self) -> pages.Page:
         flash, self.flash = self.flash, None
+        flash_link, self.flash_link = self.flash_link, None
+        self._said = flash, flash_link
         marked, self._changed = self._changed, None
         changed = (
             marked[1]
@@ -628,16 +911,20 @@ class App:
         )
         notice, busy = "", False
         job = self._job()
-        if job is not None and job.running:
+        # asked once for a page, before it reads the case: the page then says one thing throughout,
+        # and a job that ends in between has stored how it ended
+        self._at_work = job if job is not None and job.running else None
+        if job is not None and self._at_work is not None:
             busy = job.kind == "audit"
             what = {
-                "audit": f"The audit is running: {job.done} of {job.total} claims finished."
-                + ("" if self.path == "/run" else " <a href='/run'>See its progress</a>."),
+                "audit": f"The audit is running: {job.done} of {job.total} claims finished. "
+                "<a href='/run'>See its progress</a>.",
                 "propose": f"The model is proposing claims: {job.done} of {job.total} "
                 "paragraphs. <a href='/setup'>See the claims</a>.",
                 "model_check": "Checking the model. <a href='/setup'>See the result</a>.",
             }
-            notice = what[job.kind]
+            # Audit progress is about the audit: it says all of this itself
+            notice = "" if busy and self.path == "/run" else what[job.kind]
         return pages.Page(
             self.token,
             self.expert,
@@ -652,21 +939,36 @@ class App:
             stand_in=self._stand_in if self.case is not None else "",
             account=self._signin_on(),
             changed=changed,
+            flash_link=flash_link,
         )
+
+    def _page_again(self) -> pages.Page:
+        """The frame for a page shown in place of one that failed: it still says what the last
+        form did."""
+        if self.flash is None:
+            self.flash, self.flash_link = self._said
+        return self._page()
 
     def _get(self, conn: sqlite3.Connection, req: Request) -> Response:
         p = req.path
         if p == "/cases":
-            return self._cases()
+            return self._cases(req.query.get("new") == "1")
+        if p == account_page.HERE:
+            return self._settings(conn)
         if p == "/setup":
-            return self._html(
-                self._setup(conn, req.query.get("claims") == "1", req.query.get("open", ""))
-            )
+            return self._html(self._setup(conn, req.query))
         if p == "/run":
-            return self._html(self._run(conn))
+            return self._html(self._run(conn, req.query.get("open", "")))
+        if p == "/evidence" and "to" in req.query:  # its pager: previous or next
+            there = record_page.neighbour(conn, req.query.get("id", ""), req.query["to"])
+            return self._redirect(pages.link("/evidence", id=there))
         page = self._page()
         if p == "/":
-            return self._html(pages.overview(conn, page))
+            cloud = self._cloud_choice(conn)
+            ready = cases.readiness(self._open(), conn, cloud)
+            return self._html(
+                overview_page.overview(conn, page, tuple(ready), cloud, self._timeline())
+            )
         if p == "/claims":
             return self._html(
                 pages.claims_queue(conn, page, self._next_step(conn), req.query.get("q", ""))
@@ -675,42 +977,59 @@ class App:
             body = pages.claim_page(conn, page, req.query.get("id", ""), req.query.get("item", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
-            # a refused add refills the form once; with no name yet it is kept, since saving
-            # the name reloads this page and the typed claim must still be there
-            draft = self._claim_draft
-            if draft is not None and draft.get("case") != str(self.case.db):
-                draft = self._claim_draft = None  # typed in another case: never shown here
-            if self.expert:
-                self._claim_draft = None
-            return self._html(pages.new_claim_page(conn, page, draft))
+            return self._new_claim(conn, page, req.query)
         if p == "/evidence":
-            body = pages.evidence_page(conn, page, req.query.get("id", ""))
+            draft, self._record_form = self._record_form, None  # a refused form refills once
+            if draft is not None and draft.case != str(self.case.db):
+                draft = None  # typed in another case: never shown here
+            body = record_page.evidence_page(conn, page, req.query.get("id", ""), draft)
             return self._html(body) if body else self._not_found(page, "no such evidence item")
         if p == "/identities":
-            return self._html(identity_pages.identities_page(conn, page))
+            # a refused answer opens its question again, once, with what was typed; while nothing
+            # can be recorded (no name yet, an audit running) it is kept for when it can
+            draft = self._people_draft
+            if draft is not None and draft.get("case") != str(self.case.db):
+                draft = self._people_draft = None  # typed in another case: never shown here
+            if self._takes_answers():
+                self._people_draft = None
+            return self._html(identity_pages.identities_page(conn, page, req.query, draft))
         if p == "/exhibits":
-            return self._html(restore_pages.exhibits_page(conn, page))
+            # an exhibit not saved refills the form as a claim does, above
+            back = self._exhibit_draft
+            back = back and back.now(str(self.case.db), self.expert)
+            self._exhibit_draft = None if self.expert else back
+            if back is not None and back.said:
+                page.flash = None  # the page says it, beside the field it is about
+            return self._html(exhibits_page.exhibits_page(conn, page, back))
         if p == "/exhibit":
-            body = restore_pages.exhibit_page(conn, page, req.query.get("id", ""))
+            ex_id = req.query.get("id", "")
+            body = restore_pages.exhibit_page(conn, page, ex_id, self._typed_for(ex_id))
             return self._html(body) if body else self._not_found(page, "no such exhibit")
         if p == "/exhibit/match":
             body = restore_pages.match_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such match")
         if p == "/selection":
-            return self._html(selection_pages.selection_page(conn, page, self._timeline()))
+            return self._html(selection_pages.selection_page(conn, page))
         if p == "/selection/context":
-            body = selection_pages.context_page(
-                conn, page, req.query.get("id", ""), req.query.get("from", "")
+            body = context_pages.context_page(
+                conn,
+                page,
+                req.query.get("id", ""),
+                req.query.get("from", ""),
+                self._timeline(),
+                self._linked_from(req),
             )
             return self._html(body) if body else self._not_found(page, "no such message")
         if p == "/request-letter":
-            return self._html(restore_pages.letter_page(conn, page))
+            return self._html(letter_page.letter_page(conn, page))
         if p == "/timeline":
             return self._html(timeline_pages.timeline_page(conn, page, self._timeline()))
         if p == "/gaps":
-            return self._html(timeline_pages.gaps_page(conn, page, self._timeline()))
-        if p == "/request-letter.txt":
-            return self._letter_text(conn, page)
+            draft, self._gap_draft = self._gap_draft, None
+            typed = draft[1] if draft and draft[0] == str(self.case.db) else None
+            return self._html(gaps_page.gaps_page(conn, page, self._timeline(), typed))
+        if p in letter_file.FILES:
+            return self._letter_file(conn, page, p)
         if p == "/flags/summary.json":
             body = flags.summary_json(conn, req.query.get("pilot", ""))
             return Response(
@@ -723,14 +1042,21 @@ class App:
                 ],
             )
         if p == "/log":
+            q, before = req.query, req.query.get("before", "")
+            body = log_page.log_page(
+                conn,
+                page,
+                q.get("all") == "1",
+                q.get("views") == "1",
+                q.get("q", ""),
+                int(before) if activity.entry_number(before) else 0,
+            )
+            return self._html(body)
+        if p == "/activity":
             q = req.query
             return self._html(
-                pages.log_page(conn, page, q.get("all") == "1", q.get("views") == "1")
-            )
-        if p == "/activity":
-            return self._html(
-                pages.activity_page(
-                    conn, page, req.query.get("claim", ""), req.query.get("all") == "1"
+                activity_page.activity_page(
+                    conn, page, q.get("claim", ""), q.get("who", ""), q.get("claims") == "1"
                 )
             )
         if p == "/activity.csv":
@@ -743,7 +1069,10 @@ class App:
                     *self._security_headers(),
                 ],
             )
-        if p in ("/report", "/report.html"):
+        download = p == "/report.html" or (p == "/report" and req.query.get("download") == "1")
+        if p == "/report" and not download:
+            return self._html(self._report_page(conn, page, req.window))
+        if p == "/report/read" or download:
             case = self._open()
             try:  # handle() checked the log; anchor its newest entry before the report goes out
                 audit_log.anchor(conn, audit_log.anchors_path(case.db))
@@ -755,9 +1084,8 @@ class App:
             header = ReportHeader(case.name, self.expert, made)
             try:
                 body = render_report(conn, timeline=self._timeline(), header=header)
-            except InvariantViolation as err:
-                return self._plain(500, f"page withheld: {err}")
-            download = req.query.get("download") == "1" or p == "/report.html"
+            except InvariantViolation as err:  # no report: the page it was asked from says why
+                return self._html(self._report_page(conn, page, req.window, str(err)), 500)
             if not download:  # on screen, the vendored fonts; a saved copy uses system fonts
                 body = body.replace("<style>", f"<style>{theme.FONT_CSS}{REPORT_SAID_CSS}", 1)
                 # On screen only: a way back into the app and a way to save it, at the top and
@@ -777,8 +1105,40 @@ class App:
             if download:
                 name = _report_file_name(case.name, made)
                 resp.headers.append(("Content-Disposition", f'attachment; filename="{name}"'))
+                resp.on_saved = functools.partial(self._note_saved, str(case.db), made)
             return resp
         return self._not_found(page, "no such page")
+
+    def _note_saved(self, db_path: str, made: datetime, path: Path | None) -> None:
+        """What Mabillon's own window did with a report it was given. The message names the file
+        and its folder; a file name with a word Mabillon never prints (the case's name is in it)
+        is left to the page, which cites it."""
+        from ui.downloads import downloads_folder  # it imports this module
+
+        self._report_saved = (db_path, made, path is not None)
+        if path is not None:
+            ours = path.parent == downloads_folder()
+            name = "the report" if FORBIDDEN_WORDS.search(path.name) else path.name
+            where = "your Downloads folder" if ours else str(path.parent)
+            self.flash = (f"Saved {name} in {where}.", False)
+        elif self.flash is not None and FORBIDDEN_WORDS.search(self.flash[0]):
+            self.flash = ("The report was not saved: Mabillon could not write the file.", True)
+
+    def _report_page(
+        self, conn: sqlite3.Connection, page: pages.Page, window: bool, refused: str = ""
+    ) -> str:
+        """The page in front of the report. refused: why the report just asked for was not made."""
+        case = self._open()
+        ours = self._report_saved
+        made, saved = ours[1:] if ours is not None and ours[0] == str(case.db) else (None, False)
+        save = report_page.Save(
+            _report_file_name(case.name, self.clock()),
+            window,
+            report_page.last_copy(conn, made, saved),
+        )
+        ready = cases.readiness(case, conn, self._cloud_choice(conn))
+        page.path = "/report"  # its place in the bar, also when a refused report brought it up
+        return report_page.report_page(conn, page, save, tuple(ready), self._timeline(), refused)
 
     # -- POST
 
@@ -787,8 +1147,14 @@ class App:
         back = f.get("next", "")
         if not back.startswith("/") or back.startswith("//"):
             back = "/"
+        settings = _from_settings(f)
+        # refused, these two come back to their own form, never to the case that is open
+        back = {"/case/open": "/cases", "/case/new": "/cases?new=1"}.get(req.path, back)
+        verb = NOT_DONE.get(req.path, "Not recorded")
+        if settings:
+            verb = "Not removed" if req.path == "/cloud/key/remove" else "Not saved"
         handlers: dict[str, Callable[[], str]] = {
-            "/expert": lambda: self._set_expert(conn, f),
+            "/expert": lambda: (self._save_name if settings else self._set_expert)(conn, f),
             "/case/new": lambda: self._new_case(f),
             "/case/open": lambda: self._open_case(f),
             "/case/encrypt": lambda: self._encrypt(f),
@@ -803,6 +1169,7 @@ class App:
             "/verdict": lambda: self._verdict(conn, f),  # type: ignore[arg-type]
             "/rationale/acknowledge": lambda: self._acknowledge(conn, f),  # type: ignore[arg-type]
             "/claim/edit": lambda: self._edit_claim(conn, f),  # type: ignore[arg-type]
+            "/claims/accept": lambda: self._accept_paragraph(conn, f),  # type: ignore[arg-type]
             "/claims/accept_all": lambda: self._accept_all(conn, f),  # type: ignore[arg-type]
             "/claim/add": lambda: self._add_claim(conn, f),  # type: ignore[arg-type]
             "/claims/move": lambda: self._move_claim(conn, f),  # type: ignore[arg-type]
@@ -814,7 +1181,6 @@ class App:
             "/person/add": lambda: self._add_person(conn, f),  # type: ignore[arg-type]
             "/person/remove": lambda: self._remove_person(conn, f),  # type: ignore[arg-type]
             "/person/aliases": lambda: self._set_aliases(conn, f),  # type: ignore[arg-type]
-            "/person/alias/add": lambda: self._add_alias(conn, f),  # type: ignore[arg-type]
             "/event/add": lambda: self._add_event(conn, f),  # type: ignore[arg-type]
             "/event/remove": lambda: self._remove_event(conn, f),  # type: ignore[arg-type]
             "/identity/decide": lambda: self._decide_link(conn, f),  # type: ignore[arg-type]
@@ -822,16 +1188,18 @@ class App:
             "/identity/look": lambda: self._look_for_links(conn),  # type: ignore[arg-type]
             "/redecide": lambda: self._redecide(conn),  # type: ignore[arg-type]
             "/testability/decide": lambda: self._decide_repair(conn, f),  # type: ignore[arg-type]
+            "/near-miss/answer": lambda: self._answer_near_miss(conn, f),  # type: ignore[arg-type]
             "/testability/confirm": lambda: self._confirm_agent_fail(conn, f),  # type: ignore[arg-type]
             "/model/check": lambda: self._check_model(),
             "/audit/start": lambda: self._start_audit(conn, f),  # type: ignore[arg-type]
             "/audit/stop": lambda: self._stop_audit(),
             "/cloud/case": lambda: self._cloud_case(conn, f),  # type: ignore[arg-type]
-            "/cloud/key": lambda: self._cloud_key(f),
-            "/cloud/key/remove": lambda: self._cloud_key_remove(),
+            "/cloud/key": lambda: (self._save_key if settings else self._cloud_key)(f),
+            "/cloud/key/remove": self._remove_key if settings else self._cloud_key_remove,
             "/exhibit/add": lambda: self._add_exhibit(conn, f),  # type: ignore[arg-type]
             "/exhibit/remove": lambda: self._remove_exhibit(conn, f),  # type: ignore[arg-type]
             "/exhibit/rematch": lambda: self._rematch(conn, f),  # type: ignore[arg-type]
+            "/exhibit/correct": lambda: self._correct_exhibit(conn, f),  # type: ignore[arg-type]
             "/timeline/settings": lambda: self._timeline_settings(conn, f),  # type: ignore[arg-type]
             "/flag/add": lambda: self._add_flag(conn, f),  # type: ignore[arg-type]
             "/flag/withdraw": lambda: self._withdraw_flag(conn, f),  # type: ignore[arg-type]
@@ -839,29 +1207,50 @@ class App:
         }
         handler = handlers.get(req.path)
         if handler is None:
-            return self._not_found(self._page(), "no such action")
+            page = self._page()
+            back, typed = self._way_back(page, req), error_pages.typed_in(req.path, f)
+            return self._html(error_pages.no_such_step(page, back, typed), 404)
         try:
+            if req.path == "/exhibit/correct" and self.case is not None:
+                self._correction = {k: f.get(k, "") for k in ("id", "label", "text")}
+                self._correction["case"] = str(self.case.db)
             if req.path == "/claim/add" and self.case is not None:
-                # What the expert typed is kept for the form if anything refuses it, a
-                # running job included. It belongs to this case and is shown in no other.
-                self._claim_draft = {k: f.get(k, "") for k in ("paragraph", "text", "id", "type")}
-                self._claim_draft["case"] = str(self.case.db)
+                back = self._keep_claim(conn, f, back)  # type: ignore[arg-type]
+            if req.path == "/exhibit/add" and self.case is not None:
+                self._exhibit_draft = exhibits_page.draft(f, str(self.case.db))
+            # a form of One record, kept the same way, but only until the next form is sent; a
+            # link left from a message nobody saw goes too, so no other message carries it
+            self._record_form = self._onward = self.flash_link = None
+            if "asks" in f and self.case is not None:
+                self._record_form = record_page.Draft(str(self.case.db), f)
+            if req.path in identity_pages.KEPT and self.case is not None:
+                kept = {k: v for k, v in f.items() if k not in ("token", "for_case", "next")}
+                self._people_draft = {**kept, "path": req.path, "case": str(self.case.db)}
             self._guard(req.path)
             msg = handler()
             self.flash = (msg, False)
-            if req.path == "/claim/add":
-                back = pages.link("/claim", id=f.get("id", ""))
+            if "asks" in f:
+                self._record_form = None
+            if req.path in identity_pages.KEPT:
+                self._people_draft = None
+            if self._onward:  # a decision there leads on, and its message leads back to it
+                self.flash_link = ("Change", back)
+                back = self._onward
             if req.path in ("/case/new", "/case/open"):
                 back = "/setup#recovery" if self._recovery_for_open() else self._landing()
             if req.path == "/case/encrypt":
                 back = "/setup#recovery"
             if req.path == "/case/lock":
                 back = "/cases"
-            if req.path == "/exhibit/add" and self._added:
+            if req.path in ("/exhibit/add", "/exhibit/correct") and self._added:
                 back = pages.link("/exhibit", id=self._added)
+            back = setup_forms.onward(f) or back
+            if not msg:  # the page it leads to says it
+                self.flash = None
         except (
             ReviewError,
             audit_log.ChainBroken,
+            CaseFileMissing,
             CaseLocked,
             EncryptionError,
             ExhibitError,
@@ -869,8 +1258,17 @@ class App:
             ValueError,
             *db.IntegrityError,
         ) as err:
-            verb = "Not opened" if req.path == "/case/open" else "Not recorded"
-            self.flash = (f"{verb}: {err}", True)
+            people = req.path.startswith(("/person/", "/identity/"))
+            said = identity_pages.plainly(str(err)) if people else str(err)
+            if req.path == "/case/new":
+                self._not_made, said = cases_page.not_made(f, err)
+            self.flash = (f"{verb}: {said}", True)
+            if req.path in identity_pages.KEPT and self._people_draft and self._takes_answers():
+                self._people_draft["error"] = said
+                if req.path != "/person/aliases":  # that one goes back to its person
+                    back = "/identities#answer"  # what was typed, and why it was refused
+            if req.path == "/timeline/settings" and "tolerance_min" not in f:
+                back = "/gaps#shortest"  # the form, open, with the number as it was typed
             if (
                 isinstance(err, audit_log.ChainBroken)
                 and self.case is not None
@@ -878,9 +1276,19 @@ class App:
             ):
                 self._close_broken(self.case)  # e.g. encrypting a case blocked since it opened
                 back = "/cases"
+            if isinstance(err, setup_forms.FieldError):
+                self.flash_link = err.link
+            draft = setup_forms.kept(req.path, f, err) if back.startswith("/setup") else None
+            if draft is not None and self.case is not None:
+                self._setup_draft = {**draft, "case": str(self.case.db)}
         except db.OperationalError as err:  # the audit held the database too long
-            self.flash = (f"Not recorded, the case database was busy ({err}). Try again.", True)
+            self.flash = (f"{verb}, the case database was busy ({err}). Try again.", True)
         return self._redirect(back)
+
+    def _takes_answers(self) -> bool:
+        """Whether an answer about a person or an account can be recorded now."""
+        job = self._job("audit")
+        return bool(self.expert) and not (job is not None and job.running)
 
     def _guard(self, path: str) -> None:
         job = self.jobs.current
@@ -892,7 +1300,7 @@ class App:
             }[job.kind]
             raise ReviewError(f"wait until {what} finishes (or stop it)")
         if path == "/redecide" and self.case is not None:
-            conn = connect(self.case.db)
+            conn = connect_existing(self.case.db)
             try:
                 if pipeline.view_run(conn) != pipeline.last_run(conn):
                     raise ReviewError(
@@ -906,9 +1314,15 @@ class App:
         return timeline_settings.from_case(self._open().settings)
 
     def _timeline_settings(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        s = timeline_settings.save(
-            self._open(), conn, self.actor, f.get("tolerance_min", ""), f.get("gap_hours", "")
-        )
+        """Both settings, from the Timeline; from Gaps in the records only the shortest gap, the
+        one number that page shows and sends, and the tolerance stays as it is."""
+        case, old, gap = self._open(), self._timeline(), f.get("gap_hours", "")
+        if "tolerance_min" not in f:
+            self._gap_draft = (str(case.db), gap)
+            s = timeline_settings.save(case, conn, self.actor, str(old.tolerance_min), gap)
+            self._gap_draft = None
+            return gaps_page.saved(old, s)
+        s = timeline_settings.save(case, conn, self.actor, f["tolerance_min"], gap)
         return (
             f"Saved: time tolerance {s.tolerance_min} min, shortest quiet stretch "
             f"{s.gap_hours} h. Findings only; no verdict changes."
@@ -930,30 +1344,44 @@ class App:
 
     def _set_expert(self, conn: sqlite3.Connection | None, f: dict[str, str]) -> str:
         before = self.expert
-        self.set_expert(f.get("name", ""))
-        if self.name_file is not None:
-            try:
-                self.name_file.parent.mkdir(parents=True, exist_ok=True)
-                self.name_file.write_text(json.dumps({"name": self.expert}), encoding="utf-8")
-            except OSError:
-                pass  # remembered for this launch only
+        self._take_name(conn, f.get("name", ""))
         if before is not None and before != self.expert and conn is not None:
-            # A change of name mid-case is on the record: decisions before and after it carry
-            # different names, and the log says they came from one screen.
-            cases._logged(
-                conn,
-                self.clock(),
-                self.actor,
-                "reviewer.rename",
-                {"from": f"expert:{before}", "to": self.actor, "session": self.session},
-            )
             return (
                 f"Reviewing as {self.expert} (was {before}). The change is in the audit log; "
                 "decisions from now on carry the new name."
             )
         return f"Reviewing as {self.expert}. Your name is recorded with every decision."
 
+    def _take_name(self, conn: sqlite3.Connection | None, typed: str) -> bool:
+        """The name decisions carry from now on, remembered on this computer. False when it could
+        not be written there, so it holds for this launch only."""
+        name, before = _person_name(typed), self.expert
+        if before is not None and before != name and conn is not None:
+            # A change of name mid-case is on the record: decisions before and after it carry
+            # different names, and the log says they came from one screen. It is logged first, so
+            # a name the log could not take is not used either.
+            who = f"expert:{name}"
+            cases._logged(
+                conn,
+                self.clock(),
+                who,
+                "reviewer.rename",
+                {"from": f"expert:{before}", "to": who, "session": self.session},
+            )
+        self.expert = name
+        if self.name_file is None:
+            return True
+        try:
+            self.name_file.parent.mkdir(parents=True, exist_ok=True)
+            self.name_file.write_text(json.dumps({"name": name}), encoding="utf-8")
+        except OSError:
+            return False
+        return True
+
     def _decide(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        if "asks" in f:
+            done = self._decide_record(conn, f)
+            return f"Recorded: {done.what}. {done.then}"
         status = EvidenceStatus(f.get("status", ""))
         if status == EvidenceStatus.AI_ACCEPTED:
             raise ReviewError("an expert accepts, dismisses or reopens")
@@ -962,6 +1390,12 @@ class App:
             f"Recorded: {status.value}. Re-run the verdicts when you are ready; the verdict does "
             "not change until then."
         )
+
+    def _decide_record(self, conn: sqlite3.Connection, f: dict[str, str]) -> record_page.Recorded:
+        """A form of One record: every part of the claim it asks about, or none."""
+        done = record_page.decide(conn, f, self.actor)
+        self._onward = done.onward
+        return done
 
     def _decide_repair(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """The claim page's card: accept or reject one testability proposal."""
@@ -1012,16 +1446,56 @@ class App:
         except Exception as err:  # noqa: BLE001 - the confirm is recorded either way
             return f"{done} and recorded. The verdicts were not re-run: {err}."
 
+    def _answer_near_miss(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Rule 1c's step (rules 0.9.0): the expert says whether the claim is about a near miss
+        and wrong about it, with the reason in the audit log, then the verdicts re-run so the
+        claim shows the result."""
+        answer = f.get("answer", "")
+        if answer not in ("yes", "no"):
+            raise ReviewError("answer yes or no")
+        if pipeline.view_run(conn) != pipeline.last_run(conn):
+            raise ReviewError("the latest audit has not finished; resume it before answering")
+        actions.answer_near_miss(
+            conn,
+            f.get("claim", ""),
+            f.get("check", ""),
+            answer == "yes",
+            self.actor,
+            f.get("reason", ""),
+            seen=f.get("seen", ""),
+        )
+        done = "Answer recorded"
+        try:
+            return f"{done}. {self._redecide(conn)}"
+        except audit_log.ChainBroken:
+            raise  # _post closes the case
+        except Exception as err:  # noqa: BLE001 - the answer is recorded either way
+            return f"{done}. The verdicts were not re-run: {err}."
+
     def _confirm(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Rule 1b's one-click step: decide a contradiction waiting for the expert, with the
         expert's reason in the audit log, then re-run the verdicts so the claim shows the result."""
-        status = EvidenceStatus(f.get("status", ""))
-        if status not in (EvidenceStatus.ACCEPTED, EvidenceStatus.DISMISSED):
-            raise ReviewError("confirm or dismiss the contradiction")
         if pipeline.view_run(conn) != pipeline.last_run(conn):
             raise ReviewError(
                 "the latest audit has not finished; resume it before confirming a contradiction"
             )
+        if "asks" in f:
+            what = self._decide_record(conn, f).what
+            done = f"{what[:1].upper()}{what[1:]}"
+        else:
+            done = self._confirm_item(conn, f)
+        try:
+            return f"{done}. {self._redecide(conn)}"
+        except audit_log.ChainBroken:
+            raise  # _post closes the case
+        except Exception as err:  # noqa: BLE001 - the decision is recorded either way (Codex on #98)
+            return f"{done} and recorded. The verdicts were not re-run: {err}."
+
+    def _confirm_item(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """The claim page's confirm, which asks about one item."""
+        status = EvidenceStatus(f.get("status", ""))
+        if status not in (EvidenceStatus.ACCEPTED, EvidenceStatus.DISMISSED):
+            raise ReviewError("confirm or dismiss the contradiction")
         eid = f.get("id", "")
         # A page left open across a later audit may post an item that is no longer the one
         # waiting on this claim (Codex on #98): only an item the latest run shows as waiting.
@@ -1037,13 +1511,7 @@ class App:
                 "this contradiction is not waiting for you in the latest audit; reload the claim"
             )
         actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""))
-        done = "Contradiction confirmed" if status == EvidenceStatus.ACCEPTED else "Dismissed"
-        try:
-            return f"{done}. {self._redecide(conn)}"
-        except audit_log.ChainBroken:
-            raise  # _post closes the case
-        except Exception as err:  # noqa: BLE001 - the decision is recorded either way (Codex on #98)
-            return f"{done} and recorded. The verdicts were not re-run: {err}."
+        return "Contradiction confirmed" if status == EvidenceStatus.ACCEPTED else "Dismissed"
 
     def _verdict(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         claim = f.get("claim", "")
@@ -1069,7 +1537,14 @@ class App:
             if not text:
                 raise ReviewError("the claim text is empty")
         actions.set_claim_status(conn, f.get("claim", ""), status, self.actor, text)
+        if setup_forms.onward(f):  # the last one of its paragraph: the page goes to the next
+            self.flash_link = ("Go back", f.get("next", ""))
         return f"Claim {_named(conn, f.get('claim', ''))} is {status.value}."
+
+    def _accept_paragraph(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        with db.together(conn) as one:
+            done, self.flash_link = setup_forms.accept_claims(one, f, self.actor)
+        return done
 
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
@@ -1122,26 +1597,77 @@ class App:
             out += f" {newer} more proposed since that page was drawn; decide on them below."
         return out
 
+    def _new_claim(
+        self, conn: sqlite3.Connection, page: pages.Page, query: dict[str, str]
+    ) -> Response:
+        """Add a claim, with a refused one back in its paragraph's form. It is kept while no form
+        can take it (a job is running) and until the examiner has given a name. Once a form has
+        shown it, it stays there for a reload or a way back, and goes when the examiner moves on
+        to the list or to another paragraph."""
+        here = query.get("paragraph", "")
+        job = self._at_work
+        if job is not None and job.kind not in ("audit", "propose"):
+            job = None
+        draft = self._claim_draft
+        if draft is not None and (
+            draft["case"] != str(self.case.db)  # type: ignore[union-attr]  # never shown here
+            or ("shown" in draft and draft["paragraph"] != here)
+        ):
+            draft = self._claim_draft = None
+        if draft is not None:
+            its = claim_new_page.paragraph(claim_new_page.document(conn), draft["paragraph"])
+            draft["paragraph"] = "" if its is None else its.id  # its document may be gone
+        body = claim_new_page.new_claim_page(
+            conn,
+            page,
+            draft,
+            paragraph_id=here,
+            find=query.get("q", ""),
+            unclaimed=query.get("show") == "unclaimed",
+            job=job,
+        )
+        if body is None:
+            return self._not_found(page, "no such paragraph")
+        in_a_form = here and job is None and self.expert
+        if draft is not None and in_a_form and draft["paragraph"] in ("", here):
+            draft.update(paragraph=here, shown="1")
+        return self._html(body)
+
+    def _keep_claim(self, conn: sqlite3.Connection, f: dict[str, str], back: str) -> str:
+        """Keep what the examiner typed for the form, in case anything refuses it, a running job
+        included. It belongs to this case and is shown in no other. Returns where the answer goes:
+        the page the claim was written on."""
+        x = claim_new_page.paragraph(claim_new_page.document(conn), f.get("paragraph", ""))
+        kept = {k: f.get(k, "") for k in ("text", "id", "type", "as_written", "name")}
+        here = "" if x is None else x.id
+        self._claim_draft = {**kept, "paragraph": here, "case": str(self.case.db)}  # type: ignore[union-attr]
+        return claim_new_page.address(here) if back == "/" or x is None else back
+
     def _add_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        cid = f.get("id", "").strip()
-        text = f.get("text", "").strip()
-        if not cid or not text:
-            raise ReviewError("a claim needs an id and its text")
-        para = f.get("paragraph", "")
-        if conn.execute("SELECT 1 FROM govdoc_paragraphs WHERE id = ?", (para,)).fetchone() is None:
-            raise ReviewError("pick the paragraph the claim comes from")
-        if conn.execute("SELECT 1 FROM claims WHERE id = ?", (cid,)).fetchone() is not None:
-            raise ReviewError(
-                f"the case already has a claim called {cid} (removed claims keep their id). "
-                "Give this one another id; your text is still in the form"
-            )
-        actions.add_claim(conn, cid, para, text, ClaimType(f.get("type", "")), self.actor)
+        """Add a claim the examiner wrote. A name typed in the same form is taken first: the claim
+        is recorded under it."""
+        x = claim_new_page.paragraph(claim_new_page.document(conn), f.get("paragraph", ""))
+        if x is None:
+            raise ReviewError("choose the paragraph the claim comes from.")
+        if self.expert is None:
+            with suppress(ReviewError):  # stops() says what is in the way, a name included
+                self._set_expert(conn, f)
+        found = claim_new_page.stops(conn, x, f, self.expert is not None)
+        if found:
+            if found[0].twin is not None:
+                self.flash_link = ("Open it", pages.link("/claim", id=found[0].twin[1].id))
+            raise ReviewError(found[0].says)
+        cid = f["id"].strip()
+        kind = ClaimType(f["type"])  # stops() has read it
+        actions.add_claim(conn, cid, x.id, f["text"].strip(), kind, self.actor)
         self._claim_draft = None
-        return f"Added {_named(conn, cid)}. It needs a full audit before it has a verdict."
+        return f"Added {_named(conn, cid)} from {x.where}."
 
     def _name_device(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        names = [n for n in f.get("names", "").split(",") if n.strip()]
-        kept = actions.name_device(conn, f.get("device", ""), names, self.actor)
+        with db.together(conn) as one:
+            kept = setup_forms.name_phones(one, f, self.actor)
+        if kept is None:
+            return "No name was changed."
         if not kept:
             return "Names cleared." + _applies(conn, " Run the audit again to apply it.")
         return f"Saved {', '.join(kept)}." + _applies(
@@ -1149,6 +1675,8 @@ class App:
         )
 
     def _set_zone(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        if f.get("zone", "").strip():  # an empty one clears the zone given before
+            setup_forms.check_zone(f.get("device", ""), f["zone"])
         zone = actions.set_device_zone(conn, f.get("device", ""), f.get("zone", ""), self.actor)
         if zone is None:
             return "Time zone cleared." + _applies(conn, " Run the audit again to apply it.")
@@ -1157,40 +1685,56 @@ class App:
         )
 
     def _stipulate(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        actions.stipulate_device_owner(conn, f.get("device", ""), f.get("person", ""), self.actor)
-        propose_links(conn)  # a renamed owner may carry other names now
-        return "Stipulation recorded." + _applies(conn, " Re-run the verdicts to apply it.")
+        with db.together(conn) as one:
+            said = setup_forms.say_of_phones(one, f, self.actor)
+            propose_links(one)  # a renamed owner may carry other names now
+        return said
 
-    # -- identities
+    # -- people and accounts
 
     def _add_person(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        pid = actions.add_person(conn, f.get("name", ""), self.actor)
-        found = propose_links(conn)
-        mine = [lid for lid in found.added if lid.endswith(f"|{pid}")]
-        return (
-            f"Added {f.get('name', '').strip()}. Mabillon proposed {len(mine)} link(s) to decide. "
-            "It applies on the next audit run."
+        """The answer to "Who is NAME?" (ui/identity_pages.py): a new person, another name for
+        somebody here, or a name to set aside or to take back. A form with none is refused."""
+        name, who = " ".join(f.get("name", "").split()), f.get("who", "")
+        if who == "other":
+            return self._same_person(conn, name, f.get("same_as", ""))
+        if who in ("none", "alike"):
+            why = set_aside.NOBODY if who == "none" else set_aside.ALIKE
+            name = set_aside.set_aside(conn, name, why, self.actor)
+            self.flash_link = ("Change", pages.link("/identities", name=name))
+            return f"Set aside: {name} is {why}."
+        if who == "back":
+            return f"{set_aside.take_back(conn, name, self.actor)} is a name to place again."
+        if who != "new":
+            raise ReviewError("choose an answer")
+        with db.together(conn) as one:
+            pid = actions.add_person(one, name, self.actor)
+            n = sum(lid.endswith(f"|{pid}") for lid in propose_links(one).added)
+        carry = f"{n:,} accounts carry" if n > 1 else f"{'1' if n else 'No'} account carries"
+        return f"Added {name}. {carry} a part of the name."
+
+    def _same_person(self, conn: sqlite3.Connection, name: str, person: str) -> str:
+        from core.identity import aliases
+
+        if not person:
+            raise ReviewError("choose who it is")
+        have = [a.alias for a in aliases.stored(conn) if a.person_id == person]
+        actions.set_aliases(conn, person, [*have, name], self.actor)
+        row = conn.execute("SELECT name FROM persons WHERE id = ?", (person,)).fetchone()
+        self.flash_link = ("Change", f"/identities#{quote(person, safe='')}")
+        return f"{name} is another name for {row[0]}." + _applies(
+            conn, " It counts from the next full audit."
         )
 
     def _remove_person(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         actions.remove_person(conn, f.get("id", ""), self.actor)
-        return "Person removed. It applies on the next audit run."
+        return "Person removed." + _applies(conn, " It counts from the next full audit.")
 
     def _set_aliases(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         names = [n for n in f.get("aliases", "").split(",") if n.strip()]
         kept = actions.set_aliases(conn, f.get("id", ""), names, self.actor)
         if not kept:
             return "Other names cleared." + _applies(conn, " It applies on the next audit run.")
-        return f"Saved {', '.join(kept)}." + _applies(
-            conn, " Run the audit again so claims that use them are tested."
-        )
-
-    def _add_alias(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        from core.identity import aliases
-
-        pid = f.get("id", "")
-        have = [a.alias for a in aliases.stored(conn) if a.person_id == pid]
-        kept = actions.set_aliases(conn, pid, [*have, f.get("alias", "")], self.actor)
         return f"Saved {', '.join(kept)}." + _applies(
             conn, " Run the audit again so claims that use them are tested."
         )
@@ -1215,27 +1759,43 @@ class App:
         return "Event removed. It applies on the next audit run."
 
     def _decide_link(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        status = IdentityLinkStatus(f.get("status", ""))
-        actions.decide_identity_link(conn, f.get("id", ""), status, self.actor, f.get("note", ""))
-        return (
-            f"Link {status.value}. It reaches the checks on the next audit run; re-running the "
-            "verdicts alone does not apply it."
+        """The answer to "Did NAME use ACCOUNT?" for a link the case holds. Only the answer the
+        expert chose is recorded: a form with none is refused."""
+        answer, lid = f.get("status", ""), f.get("id", "")
+        if answer not in ANSWERED:
+            raise ReviewError("choose an answer")
+        actions.decide_identity_link(
+            conn, lid, IdentityLinkStatus(answer), self.actor, f.get("note", "")
         )
+        self.flash_link = ("Change", pages.link("/identities", link=lid))
+        return f"Recorded for {linked_label(conn, lid)}: {ANSWERED[answer]}."
 
     def _link_account(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        actions.link_account(
-            conn, f.get("account", ""), f.get("person", ""), self.actor, f.get("note", "")
+        """The same answer for an account and a person the expert picked: a yes ties them, and
+        anything else records nothing."""
+        account, answer = f.get("account", ""), f.get("use", "")
+        if answer == "no":
+            return f"Nothing recorded for {account_label(conn, account)}."
+        if answer != "yes":
+            raise ReviewError("choose an answer")
+        lid = actions.link_account(
+            conn, account, f.get("person", ""), self.actor, f.get("note", "")
         )
-        return "Link recorded and confirmed. It reaches the checks on the next audit run."
+        self.flash_link = ("Change", pages.link("/identities", link=lid))
+        return f"Recorded for {account_label(conn, account)}: confirmed."
 
     def _look_for_links(self, conn: sqlite3.Connection) -> str:
         found = propose_links(conn)
-        return (
-            f"Looked again: {len(found.added)} new proposal(s), {len(found.removed)} withdrawn "
-            "because the names no longer match."
-        )
+        said = []
+        if n := len(found.added):
+            said.append(f"{count(n, 'new account')} to decide")
+        if n := len(found.removed):
+            said.append(f"{count(n, 'account')} no longer proposed: the names no longer match")
+        return f"Looked again: {'; '.join(said) or 'nothing new'}."
 
     def _add_flag(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        if "asks" in f:  # One record: a flag for each part that carries the label
+            return record_page.flag(conn, f, self.actor)
         flags.add_flag(
             conn,
             f.get("claim", ""),
@@ -1255,51 +1815,113 @@ class App:
 
     def _withdraw(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         actions.withdraw_stipulation(conn, f.get("id", ""), self.actor)
-        return "Stipulation withdrawn." + _applies(conn, " Re-run the verdicts to apply it.")
+        return "Stipulation withdrawn." + _applies(conn, setup_forms.to_apply(conn))
 
     # -- cases
 
-    def _cases(self) -> Response:
+    def _cases(self, new: bool = False) -> Response:
+        """The list of cases, or the form that makes one: asked for (`new`), or there is no case
+        yet."""
         page = self._page()
+        page.notice = page.stand_in = ""  # its case's own row says what runs and what is scripted
+        job = self.jobs.current if self.jobs.busy() else None
+        not_opened, self._not_opened = self._not_opened, None
+        not_made, self._not_made = self._not_made, None
         if self.home is None:
-            single = self.single
-            locked = single is not None and protect.is_locked(single)
-            blocked = None
-            if single is not None and not locked and self.case is None:
-                blocked = _chain_problem(single)
+            case = self.single or self._open()
+            row = self._row(case, job)
             return self._html(
-                pages.cases_page(page, None, [], str(single.db if single else ""), locked, blocked)
+                cases_page.single_page(
+                    page, case.db, row, open_now=self.case is not None, not_opened=not_opened
+                )
             )
-        rows = []
-        for c in cases.list_cases(self.home):
-            try:
-                lock = _lock_state(c)
-                if lock in ("locked", "partial-locked"):
-                    state = "locked"
-                else:
-                    conn = connect(c.db)
-                    try:
-                        try:
-                            audit_log.require_intact(conn, audit_log.anchors_path(c.db))
-                            state = _stage(c, conn)
-                        except audit_log.ChainBroken as err:
-                            state = f"Review blocked: {err.problem}"
-                    finally:
-                        conn.close()
-            except (*db.Error, InvariantViolation, CaseLocked, EncryptionError) as err:
-                lock, state = "plain", f"cannot read: {err}"
-            rows.append((c.folder.name, c.name, state, lock))
-        return self._html(pages.cases_page(page, self.home, rows, None))
+        listed = cases.list_cases(self.home)
+        waits = ""
+        if job is not None:
+            waits = cases_page.waits_for(job, next((c.name for c in listed if c.db == job.db), ""))
+        if new or not listed:
+            return self._html(
+                cases_page.new_case_page(
+                    page, self.home, first=not listed, waits=waits, refused=not_made
+                )
+            )
+        return self._html(
+            cases_page.cases_page(
+                page,
+                self.home,
+                [self._row(c, job) for c in listed],
+                open_now="" if self.case is None else self.case.folder.name,
+                waits=waits,
+                not_opened=not_opened,
+            )
+        )
+
+    def _row(self, case: cases.Case, job: jobs.Job | None = None) -> cases_page.Row:
+        """One case of the list. Reading a case goes through every claim it has, so one that is
+        not open is read again only when a file of it has changed. The list decides nothing:
+        opening a case checks its audit log again."""
+        here = self.case is not None and self.case.db == case.db
+        key_shown = self.recovery is not None and self.recovery[0] == case.db
+        job = job if job is not None and job.db == case.db else None
+        stamp = None if here or key_shown or job is not None else self._stamp(case)
+        seen = self._listed.get(case.db)
+        if stamp is not None and seen is not None and seen[0] == stamp:
+            return seen[1]
+        row = cases_page.read(
+            case,
+            lambda: cloud_llm.load_config(self.cloud_config, case_db=case.db),
+            here=here,
+            job=job,
+            key_shown=key_shown,
+        )
+        if row.opens or row.blocked:  # why another did not open can end with no file changed
+            self._listed[case.db] = (stamp, row)
+        return row
+
+    def _stamp(self, case: cases.Case) -> tuple[object, ...] | None:
+        """What a case's row rests on: each file of its folder and the cloud settings, by date
+        and size, and whether its key is in memory. None when they cannot be read."""
+        settings = self.cloud_config or cloud_llm.config_path()
+        try:
+            seen = {f.name: f.stat() for f in case.folder.iterdir()}
+            if settings.is_file():
+                seen["settings"] = settings.stat()
+        except OSError:
+            return None
+        files = sorted((name, st.st_mtime_ns, st.st_size) for name, st in seen.items())
+        return (*files, encryption.is_unlocked(case.db))
 
     def _new_case(self, f: dict[str, str]) -> str:
         if self.home is None:
             raise ReviewError("this screen was started on one case database")
-        passphrase = None
-        if f.get("encrypt") == "1":
-            passphrase = f.get("passphrase", "")
-            if passphrase != f.get("passphrase2", ""):
-                raise ReviewError("the two passphrases do not match")
-        case = cases.create_case(self.home, f.get("name", ""), self.actor, passphrase=passphrase)
+        before = self.expert
+        try:
+            if "expert" in f:  # the form asks for the examiner's name while none is given
+                try:
+                    self.set_expert(f["expert"])
+                except ReviewError as err:
+                    said = "Enter your name, in up to 60 characters."
+                    raise cases_page.FormRefused(str(err), "expert", said) from err
+            case = self._make_case(self.home, f)
+        except BaseException:
+            self.expert = before  # nothing was made, so the form asks for the name again
+            raise
+        if "expert" in f:
+            self._set_expert(None, {"name": f["expert"]})  # remembered on this computer
+        key = cases.recovery_key_for(case)
+        if key is not None:
+            self.recovery = (case.db, key)
+            return f"Made the encrypted case {case.name}."
+        return f"Made the case {case.name}. Import its files below."
+
+    def _make_case(self, home: Path, f: dict[str, str]) -> cases.Case:
+        """The new case, open, or nothing: a case that cannot be opened is not kept."""
+        passphrase = cases_page.check_new_case(f)
+        try:
+            case = cases.create_case(home, f.get("name", ""), self.actor, passphrase=passphrase)
+        except (OSError, *db.OperationalError) as err:  # no right to write there, a full disk
+            why = getattr(err, "strerror", None) or err
+            raise ReviewError(f"Mabillon cannot make a case in {home} ({why})") from err
         try:
             self.open_case(case)
         except audit_log.ChainBroken as err:  # e.g. its anchor file cannot be written
@@ -1307,15 +1929,8 @@ class App:
             if protect.state(case) != "plain":
                 protect.lock(case)
             shutil.rmtree(case.folder, ignore_errors=True)  # made just now; nothing else in it
-            raise ReviewError(f"the case was not made, because {err.problem}") from err
-        key = cases.recovery_key_for(case)
-        if key is not None:
-            self.recovery = (case.db, key)
-            return (
-                f"Made the encrypted case {case.name}. Write down its recovery key, shown at the "
-                "top of this page."
-            )
-        return f"Made the case {case.name}. Import its files below."
+            raise ReviewError(err.problem) from err
+        return case
 
     def _next_step(self, conn: sqlite3.Connection) -> str | None:
         """Before the first audit, the setup step that comes next, in its own words."""
@@ -1329,7 +1944,7 @@ class App:
         expert; a case still being set up on Set up and run."""
         if self.case is None:
             return "/setup"
-        conn = connect(self.case.db)
+        conn = connect_existing(self.case.db)
         try:
             return "/" if pipeline.view_run(conn) is not None else "/setup"
         finally:
@@ -1347,17 +1962,30 @@ class App:
                 raise ReviewError("no such case")
             target = match[0]
         unlocked = False
+        folder = target.folder.name
         if protect.is_locked(target):
+            secret = f.get("passphrase", "")
             try:
-                encryption.unlock(target.db, f.get("passphrase", ""))
+                encryption.unlock(target.db, secret)
             except encryption.WrongSecret as err:
-                raise ReviewError(str(err)) from err
+                if not secret.strip():
+                    said = "Type this case's passphrase or its recovery key."
+                    self._not_opened = cases_page.NotOpened(folder, said)
+                    raise ReviewError("enter the case's passphrase or recovery key") from err
+                self._not_opened = cases_page.NotOpened(folder, cases_page.WRONG_SECRET)
+                # no message holds a name with a word Mabillon never prints: the row shows it
+                name = "this case" if FORBIDDEN_WORDS.search(target.name) else target.name
+                raise ReviewError(f"that passphrase or recovery key does not open {name}.") from err
             unlocked = True
         try:
             self.open_case(target)
-        except audit_log.ChainBroken:
+        except audit_log.ChainBroken as err:
             if unlocked:
                 protect.lock(target)  # not opened, so its key does not stay in memory
+                if not isinstance(err, audit_log.AnchorUnwritable):
+                    # a locked case is not read for its row, which says this until a file changes
+                    row = cases_page.broken(self._row(target), err)
+                    self._listed[target.db] = (self._stamp(target), row)
             raise
         return f"Unlocked and opened {target.name}." if unlocked else f"Opened {target.name}."
 
@@ -1378,15 +2006,26 @@ class App:
             again=None if partial else f.get("passphrase2", ""),
         )
         self.recovery = (case.db, done.recovery_key)
+        n = done.files
+        what = f"the database and {n:,} copied file{'' if n == 1 else 's'}" if n else "the database"
         return (
-            f"Encrypted {case.name}: the database and {done.files} copied file(s). Write down "
-            "its recovery key, shown at the top of this page."
+            f"Encrypted {case.name}: {what}. Write down its recovery key, shown at the top of "
+            "this page."
         )
 
     def _backup(self, f: dict[str, str]) -> str:
         case = self._open()
         to = f.get("to", "").strip()
-        done = backup.back_up(case, self.actor, root=Path(to) if to else None)
+        try:
+            done = backup.back_up(case, self.actor, root=Path(to) if to else None)
+        except (OSError, RuntimeError) as err:  # RuntimeError: "~name" of nobody here
+            # a fault of that place, not of Mabillon; nothing of it is kept
+            if os.path.isdir(os.path.expanduser(to) if to else backup.default_root(case)):
+                why = "the backup did not finish, so nothing of it was kept. Check for free space"
+            else:
+                why = "Mabillon cannot make a folder there. Check that the drive is connected"
+            raise ReviewError(f"{why}, or choose another place") from err
+        self._keep_typed({"to": str(done.folder.parent)})  # the answer says where it went
         return (
             f"Backed up {case.name} to {done.folder} ({done.files} files, verified). Copy that "
             "folder to a drive kept off this computer."
@@ -1402,6 +2041,7 @@ class App:
                 'it down" first. Locking now would lose the only copy of it'
             )
         protect.lock(case)
+        self._forget_typed()
         self.case = None
         self.recovery = None
         self.last_check = None
@@ -1436,101 +2076,63 @@ class App:
 
     # -- set up and run
 
-    def _setup(
-        self, conn: sqlite3.Connection, open_claims: bool = False, open_step: str = ""
-    ) -> str:
-        case = self._open()
-        page = self._page()
-        job = self._job()
-        running = job.kind if job is not None and job.running else None
-        order = cases.claim_order(case, conn)
-        check = self.last_check
-        if job is not None and job.check is not None:
-            check = job.check
-        if check is not None:
-            model_lines = check.lines
-            when = _when(check.checked_at_utc)
-            note = (
-                f"The model passed its check {when}."
-                if check.ok
-                else f"The model failed its check {when}. The audit cannot run until it passes."
-            )
-        elif self.model_check is None:
-            model_lines, note = None, "The model check is off for this screen."
-        else:
-            model_lines, note = (
-                None,
-                "Not checked yet. The audit checks the model before it starts, or check it now "
-                "(the first check reads the whole 9 GB file, a minute or two).",
-            )
-        if job is not None and job.kind == "model_check" and job.running and job.hashed:
-            done, total = job.hashed
-            note = f"Checking: SHA-256 of the model file, {done * 100 // max(total, 1)}%."
-        spc, source = jobs.seconds_per_call()
-        cloud_spc = jobs.CLOUD_SECONDS_PER_CALL if self._cloud_choice(conn).use else None
-        if cloud_spc is not None:
-            # the cloud rate is a constant from a test run on the synthetic case, whatever this
-            # computer's own speed file says about the local model
-            source = "measured in a test run on the cloud model; not this computer"
-        n = len(order)
-        if cloud_spc is None:
-            calls = f"about {jobs.CALLS_PER_CLAIM} model calls per claim at {spc:.0f} s per call"
-        else:
-            calls = (
-                f"about {jobs.CALLS_PER_CLAIM} cloud model calls per claim"
-                f" at {cloud_spc:.0f} s per call"
-            )
-        estimate = (
-            f"Rough estimate for {n} claims: "
-            f"{jobs.duration(jobs.estimate_seconds(n, spc, cloud_spc))} ({calls}, {source})."
-            if n
-            else ""
-        )
-        attempt = pipeline.latest_attempt(conn)
-        resumable = None
-        if attempt is not None and attempt["status"] != "running" and running != "audit":
-            resumable = (
-                f"The last audit stopped after {len(attempt['manifest'])} of "
-                f"{len(attempt['claim_order'] or ())} claims ({attempt['note'] or 'no reason'})."
-                " Resume it: finished claims reuse their stored model outputs."
-            )
-        # A finished propose or model check reports once, even over the "updates itself" note
-        # from starting it (a fast failure ends before the page that started it is shown).
+    def _setup(self, conn: sqlite3.Connection, asked: dict[str, str]) -> str:
+        """Set up and run (ui/setup_page.py). asked: the address's fields, which name a step
+        (open), a paragraph of the document (para) or every claim in one list (claims)."""
+        case, page, job = self._open(), self._page(), self._job()
+        at_work = self._at_work
         if (
             job is not None
-            and not job.running
+            and at_work is None
             and job.kind in ("propose", "model_check")
             and self._reported is not job
-        ):
-            if page.flash is None or page.flash[0].endswith(UPDATES):
-                page.flash = (job.message, job.state != "done")
+            and page.flash is None
+        ):  # how it ended, said once, and never over the answer to a form
+            page.flash = (job.message, job.state != "done")
             self._reported = job
-        return pages.setup_page(
+        auditing = at_work is not None and at_work.kind == "audit"
+        attempt = pipeline.latest_attempt(conn)
+        if auditing or (attempt is not None and attempt["status"] == "running"):
+            attempt = None
+        check = self.last_check if job is None or job.check is None else job.check
+        cloud = self._cloud_choice(conn)
+        draft, refused = self._setup_draft, self._not_added
+        self._not_added = None
+        if self.expert:  # with no name yet a form is kept: the name is asked for first
+            self._setup_draft = None
+        audited = attempt is None and not auditing and _audited(conn)
+        proposing = at_work is not None and at_work.kind == "propose"  # it is still reading
+        bare, unread = ((), 0) if proposing else setup_claims.unread(conn)
+        return setup_page.setup_page(
             conn,
             page,
-            inputs_folder=str(case.inputs),
-            order=order,
-            ready=cases.readiness(case, conn, self._cloud_choice(conn)),
-            counts=cases.source_counts(conn),
-            model_lines=model_lines,
-            model_note=note,
-            estimate=estimate,
-            job_kind=running,
-            resumable=resumable,
-            protection=protect.state(case),
-            recovery_key=self._recovery_for_open(),
-            recovery_unconfirmed=protect.recovery_unconfirmed(case),
-            cloud=self._cloud_choice(conn),
-            cloud_case=cloud_policy.case_cloud(conn),
-            cloud_key=self._cloud_key_state(),
-            cloud_key_from=self._cloud_key_source(),
-            audited=_audited(conn),
-            open_claims=open_claims,
-            open_step=open_step,
-            backup_root=str(backup.default_root(case)) if case.db.name == cases.DB_NAME else None,
-            model_ok=None
-            if check is None or (job is not None and job.running and job.kind == "model_check")
-            else check.ok,
+            setup_case.Setup(
+                ready=tuple(cases.readiness(case, conn, cloud)),
+                order=tuple(cases.claim_order(case, conn)),
+                records=cases.source_counts(conn),
+                inputs=str(case.inputs),
+                cloud=cloud,
+                choice=cloud_policy.case_cloud(conn),
+                key_problem=self._cloud_key_state(),
+                key_from=self._cloud_key_source(),
+                model=setup_case.model(check, at_work, off=self.model_check is None),
+                job=at_work,
+                attempt=attempt,
+                audited=audited,
+                late=standing.came_after(conn, pipeline.last_run(conn) if audited else None),
+                bare=bare,
+                unread=unread,
+                protection=protect.state(case),
+                recovery_key=self._recovery_for_open(),
+                recovery_unsure=protect.recovery_unconfirmed(case),
+                backup_to=str(backup.default_root(case)) if case.db.name == cases.DB_NAME else None,
+                open=asked.get("open", ""),
+                para=asked.get("para", ""),
+                listed=asked.get("claims") == "1",
+                draft=draft if draft is not None and draft["case"] == str(case.db) else {},
+                refused=refused[1] if refused is not None and refused[0] == case.db else None,
+                named=bool(self.expert),
+            ),
         )
 
     def _move_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
@@ -1545,25 +2147,22 @@ class App:
     def _propose(self) -> str:
         _ = self.actor  # a named expert starts model work on the case
         case = self._open()
+        job = jobs.Job("propose", case.db)
         try:
-            conn = connect(case.db)
+            conn = connect_existing(case.db)
         except (*db.Error, CaseLocked, EncryptionError):
-            on_cloud = False
+            pass
         else:
             try:
                 choice = self._cloud_choice(conn)
                 where = cases.where_ai_runs(conn, choice)
-                on_cloud = choice.use
+                job.cloud = choice.use
             finally:
                 conn.close()
             if not where.ok:  # claims are proposed on the case's model, so it is chosen first
-                raise ReviewError(where.text[0].lower() + where.text[1:] + " See step 4.")
-        self.jobs.start(
-            jobs.Job("propose", case.db),
-            jobs.propose_job(extractor_for=self.extractor_for),
-        )
-        who = "The cloud model" if on_cloud else "The local model"
-        return f"{who} is proposing claims in the background. " + UPDATES
+                raise ReviewError(where.text[0].lower() + where.text[1:] + " See step 2.")
+        self.jobs.start(job, jobs.propose_job(extractor_for=self.extractor_for))
+        return ""  # step 3 says that it is at work, and how far it is
 
     def _check_model(self) -> str:
         if self.model_check is None:
@@ -1575,7 +2174,7 @@ class App:
             self.last_check = job.check
 
         self.jobs.start(jobs.Job("model_check", self._open().db), run)
-        return "Checking the model in the background. " + UPDATES
+        return ""  # step 2 says that it is at work, and how far it is
 
     # -- cloud
 
@@ -1594,8 +2193,8 @@ class App:
         if job is not None and job.running and job.cloud:
             return True  # the running audit keeps the choice it started with
         try:
-            conn = connect(self.case.db)
-        except (*db.Error, CaseLocked, EncryptionError):
+            conn = connect_existing(self.case.db)
+        except (*db.Error, OSError, CaseLocked, EncryptionError):
             return False
         try:
             return self._cloud_choice(conn).use
@@ -1618,38 +2217,45 @@ class App:
             return False
 
     def _cloud_case(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Where the case's AI runs, with the examiner's statement and, when the form has its
+        field (ui/setup_ai.py), the AI key. Refused, nothing of it is saved. A choice that stands
+        already is not recorded again, so a statement keeps the name and the day it was made; one
+        sent with another key is made anew, because it speaks of the key."""
         _ = self._open()
-        mode = f.get("mode", "")
-        csam = f.get("csam") == "1"
-        if mode not in ("fast", "local"):
-            raise ReviewError(
-                f"choose where this case's AI runs: {cloud_policy.FAST} or "
-                f"{cloud_policy.LOCAL.lower()}. Nothing was saved."
+        cloud = setup_forms.check_place(f)
+        key, said = f.get("api_key", "").strip() if cloud else "", ""
+        if key:
+            key = setup_forms.check_key(key)
+        elif cloud and "api_key" in f and self._cloud_key_source() is None:
+            raise setup_forms.FieldError(
+                "api_key",
+                "the cloud needs an AI key: paste it, or choose on this computer. Nothing was "
+                "saved.",
             )
-        if mode == "fast" and csam:
-            raise ReviewError(
-                f"a case that concerns {cloud_policy.MINOR_CONTENT} never uses cloud AI: choose "
-                f"{cloud_policy.LOCAL.lower()}. Nothing was saved."
-            )
-        if mode == "fast" and f.get("allowed") != "1":
-            raise ReviewError(
-                "Fast needs your statement about the protective order, the key's zero data "
-                "retention, your client's consent and that the case concerns no "
-                f"{cloud_policy.MINOR_CONTENT}: tick it, or choose "
-                f"{cloud_policy.LOCAL.lower()}. Nothing was saved."
-            )
-        entry = cloud_policy.set_cloud(conn, self.actor, allowed=mode == "fast", csam=csam)
-        if entry["csam"]:
+        minor, had = f.get("csam") == "1", cloud_policy.case_cloud(conn)
+        same = (had.get("chosen"), had.get("allowed"), had.get("csam")) == (True, cloud, minor)
+        same = same and (not cloud or had.get("attested_by") == self.actor)
+        if same and not key:
+            place = "Claude, in the cloud" if cloud else "the AI on this computer"
+            return f"No change: this case uses {place}."
+        with db.together(conn) as one:
+            cloud_policy.set_cloud(one, self.actor, allowed=cloud, csam=minor)
+            if key:  # last, so a case that cannot take the choice leaves no key behind
+                scope = "case" if f.get("scope") == "case" else "computer"
+                said = self._cloud_key({"api_key": key, "scope": scope})
+        if same:
+            return said
+        if minor:
             return (
                 f"Saved: this case concerns {cloud_policy.MINOR_CONTENT}, so every model step "
                 "runs on this computer."
             )
-        if entry["allowed"]:
+        if cloud:
             return (
-                f"Saved: {cloud_policy.FAST} for this case. If the cloud model stops answering,"
-                " the audit pauses."
+                "Saved: this case uses Claude, in the cloud. If it stops answering, the audit "
+                "pauses."
             )
-        return "Saved: every model step of this case runs on this computer."
+        return "Saved: this case uses the AI on this computer."
 
     def _cloud_key_remove(self) -> str:
         _ = self.actor
@@ -1671,9 +2277,10 @@ class App:
     def _cloud_key(self, f: dict[str, str]) -> str:
         _ = self.actor  # a named expert sets the key
         key = f.get("api_key", "").strip()
-        if not key.startswith("sk-ant-"):
+        fault = _key_fault(key)
+        if fault == "kind":
             raise ReviewError("that does not look like an Anthropic API key (it starts sk-ant-)")
-        if len(key) < 20 or any(c.isspace() for c in key):
+        if fault:
             raise ReviewError("that key is too short or has a space in it: paste the whole key")
         case_db = self.case.db if self.case is not None else None
         # An encrypted case asks where the key goes; every case on this computer is the default,
@@ -1700,6 +2307,119 @@ class App:
             " without a key of its own uses it."
         )
 
+    # -- settings: the name and the key for every case on this computer
+
+    def _settings(self, conn: sqlite3.Connection | None) -> Response:
+        """Settings (ui/account_page.py), with or without a case open."""
+        signin = None
+        if self.signin is not None and self.signin.on:
+            note = self.signin.renew_if_due()
+            signin = account_page.SignIn(self.signin.status(), self.signin.waiting, note)
+        key, case = self._computer_key(), None
+        if conn is not None:
+            choice, own_key = self._cloud_choice(conn), self._cloud_key_source() == "case"
+            unread = bool(key.problem) and not key.source and not own_key  # saving one mends it
+            case = account_page.open_case(
+                conn,
+                self.expert,
+                choice,
+                no_key=cloud_llm.NO_KEY in choice.why or unread,
+                own_key=own_key,
+            )
+        refused, self._refused = self._refused, None
+        place = self.home or (self.single.db if self.single is not None else "")
+        return self._html(
+            account_page.settings_page(self._page(), str(place), key, case, signin, refused)
+        )
+
+    def _computer_key(self) -> account_page.Key:
+        """The key for every case on this computer: where it is and why it cannot be used, never
+        the key. A key kept inside the open case is not this one."""
+        job, source, problem = self.jobs.current, None, ""
+        try:
+            source = cloud_llm.key_source(self.cloud_config)
+            cloud_llm.load_config(self.cloud_config)
+        except (cloud_llm.CloudConfigError, OSError) as err:
+            problem = "" if str(err).startswith(cloud_llm.NO_KEY) else str(err)
+        held = job is not None and job.running and job.kind in NEEDS_NO_JOB["/cloud/key"]
+        return account_page.Key(
+            source,
+            cloud_llm.key_env_in_use() if source == "environment" else "",
+            problem,
+            job.kind if job is not None and held else "",
+        )
+
+    def _refuse(self, field: str, why: str, mend: str, typed: str = "") -> ReviewError:
+        """Settings' answer to a form it refuses: why, in the message; under the field, why and
+        how to put it right. typed: the name as typed. A key is never handed over."""
+        self._refused = account_page.Refused(field, f"{why[:1].upper()}{why[1:]} {mend}", typed)
+        return ReviewError(why)
+
+    def _save_name(self, conn: sqlite3.Connection | None, f: dict[str, str]) -> str:
+        """The name decisions carry. A name refused is told apart by its fault and goes back in
+        the field as typed."""
+        typed = " ".join(f.get("name", "").split())
+        seen = "".join(ch for ch in typed if ch.isprintable())
+        if not typed:
+            raise self._refuse("name", "the name is empty.", "Type it in full.")
+        if seen != typed:  # copied along from another program; nobody can see it to remove it
+            mend = "It is left out here: check the name, then save it again."
+            raise self._refuse("name", "the name held a hidden character.", mend, seen)
+        if len(typed) > 60:
+            why = f"the name has {len(typed)} characters."
+            raise self._refuse("name", why, "Use 60 or fewer.", typed)
+        try:
+            kept = self._take_name(conn, typed)
+        except db.Error:  # an audit held the log too long, or the disk is full
+            why = "the case's audit log could not take the change."
+            self._refuse("name", why, "Press Save name again.", typed)
+            raise
+        said = f"Decisions from now on are recorded as {self.expert}."
+        if kept:
+            return f"Name saved. {said}"
+        return (
+            "Name saved until you close Mabillon: this computer did not let it write its settings "
+            f"file. {said}"
+        )
+
+    def _save_key(self, f: dict[str, str]) -> str:
+        """It needs no open case and no name: it is kept on this computer, not in a case, and no
+        audit log records a key. One kept inside the open case stays there."""
+        key = f.get("api_key", "").strip()
+        fault = _key_fault(key)
+        if fault:
+            why = (
+                "that is not an Anthropic key: one starts with sk-ant-."
+                if fault == "kind"
+                else "that key is too short, or has a space in it."
+            )
+            raise self._refuse("key", why, "Copy the whole key and paste it again.")
+        try:
+            cloud_llm.save_key(key, self.cloud_config)
+        except cloud_llm.CloudConfigError as err:
+            raise ReviewError(str(err)) from err
+        except OSError as err:
+            raise self._refuse("key", _not_written(err), "Then save the key again.") from err
+        return "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on."
+
+    def _remove_key(self) -> str:
+        """Remove the key saved on this computer. One kept inside the open case stays there."""
+        if cloud_llm.key_from_environment():
+            raise ReviewError(
+                f"the key in use comes from {cloud_llm.key_env_in_use()}. Unset it there."
+            )
+        try:
+            gone = cloud_llm.remove_key(self.cloud_config)
+        except OSError as err:
+            raise ReviewError(_not_written(err)) from err
+        if gone is None:
+            raise ReviewError("no AI key is saved on this computer.")
+        return (
+            "AI key removed from this computer. Cases that used it wait until you save a key again."
+        )
+
+    # -- the audit
+
     def _start_audit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         case = self._open()
         actor = self.actor
@@ -1714,12 +2434,9 @@ class App:
         if todo:
             raise ReviewError("not ready: " + " ".join(r.text for r in todo))
         order = cases.claim_order(case, conn)
-        spc, _ = jobs.seconds_per_call()
         job = jobs.Job("audit", case.db, total=len(order))
         choice = self._cloud_choice(conn)
         job.cloud = choice.use
-        cloud_spc = jobs.CLOUD_SECONDS_PER_CALL if choice.use else None
-        job.estimate_seconds = jobs.estimate_seconds(len(order), spc, cloud_spc)
         check = self.model_check
         components_for = self.components_for
         if components_for is _real_components:
@@ -1744,69 +2461,29 @@ class App:
                 challenge=f.get("no_challenge") != "1",
             ),
         )
-        where = (
-            f" Every model step runs on the cloud model ({choice.config.model}); if it stops "
-            "answering, the audit pauses."
-            if choice.use and choice.config is not None
-            else ""
-        )
-        attempt = pipeline.latest_attempt(conn)
-        reused = len(attempt["manifest"]) if attempt is not None else 0
-        what = f"{len(order)} claims"
-        if reused:
-            # A resume reuses finished claims' stored outputs; the estimate is for the rest.
-            left = max(len(order) - reused, 0)
-            job.estimate_seconds = jobs.estimate_seconds(left, spc, cloud_spc)
-            what = f"the {left} claims left ({reused} already finished are reused)"
-        first = (
-            f"Checking the model first; if it passes, the audit runs on {what}"
-            if check is not None and not choice.use
-            else f"The audit started on {what}"
-        )
-        return (
-            f"{first}, {jobs.duration(job.estimate_seconds)} by a rough estimate.{where} Each "
-            "claim appears for review as soon as it is labeled."
-        )
+        return AUDIT_STARTED
 
     def _stop_audit(self) -> str:
         job = self._job("audit")
         if job is None or not job.running:
             raise ReviewError("no audit is running")
         job.stop.set()
-        return "Stopping after the claim being labeled now. Finished claims are kept."
+        return AUDIT_STOPPING
 
-    def _run(self, conn: sqlite3.Connection) -> str:
-        page = self._page()
-        job = self._job("audit")
-        run = None
-        for r in conn.execute(
-            "SELECT id, started_at_utc, status, note, config_json FROM pipeline_runs"
-            " ORDER BY started_at_utc DESC, id DESC"
-        ):
-            if '"mode":"rules_only"' not in r[4]:
-                run = {"id": r[0], "started_at_utc": r[1], "status": r[2], "note": r[3]}
-                break
-        rows: list[tuple] = []
-        if run is not None:
-            rows = list(
-                conn.execute(
-                    "SELECT position, claim_id, state, candidates_total, candidates_labeled,"
-                    " model_calls FROM run_claims WHERE pipeline_run_id = ? ORDER BY position",
-                    (run["id"],),
-                )
-            )
-        left = ""
-        if job is not None and job.running:
-            spc = job.seconds_per_call() or jobs.seconds_per_call()[0]
-            remaining = max(job.total - job.done, 0)
-            elapsed = (datetime.now(UTC) - job.started_at).total_seconds()
-            togo = jobs.duration(jobs.estimate_seconds(remaining, spc))
-            left = (
-                f"Running for {jobs.duration(elapsed)}; {togo} left by a rough estimate "
-                f"({spc:.0f} s per model call"
-                + (", measured in this run)." if job.seconds_per_call() else ").")
-            )
-        return pages.run_page(conn, page, run=run, rows=rows, job=job, left=left)
+    def _run(self, conn: sqlite3.Connection, opened: str) -> str:
+        page, case, cloud = self._page(), self._open(), self._cloud_choice(conn)
+        if page.flash is not None and page.flash[0] in (AUDIT_STARTED, AUDIT_STOPPING):
+            page.flash = None  # the page says it, and how far that has come by now
+        return run_page.run_page(
+            conn,
+            page,
+            job=self._job("audit"),
+            order=cases.claim_order(case, conn),
+            cloud=cloud,
+            ready=cases.readiness(case, conn, cloud),
+            opened=opened,
+            now=self.clock(),
+        )
 
     # -- upload
 
@@ -1821,14 +2498,19 @@ class App:
         if length is None:
             return self._plain(411, "the upload has no length")
         if length > MAX_UPLOAD:
-            return self._plain(413, "the file is larger than this screen accepts")
+            return self.too_large(req, stream, length)
+        self._close_missing()
+        if self._gone is not None:
+            _drain(stream, length)
+            self.flash = ("Not imported: the case was closed.", True)
+            return self._redirect(self._setup_files())  # which says where Mabillon looked
         if self.case is None:
             self.flash = ("Open or make a case first.", True)
             return self._redirect("/cases")
         self._keep_typed({})
         case = self.case
         try:  # uploads skip handle(), so they check the log here, before a byte is written
-            conn = connect(case.db)
+            conn = connect_existing(case.db)
             try:
                 audit_log.require_intact(conn, audit_log.anchors_path(case.db))
             finally:
@@ -1839,7 +2521,7 @@ class App:
             else:
                 self.case = None
             _drain(stream, length)
-            self.flash = (f"Not imported: {err}", True)
+            self.flash = (f"Not added: {err}", True)
             return self._redirect("/cases")
         counted = _Counting(stream)
         written: list[Path] = []
@@ -1863,7 +2545,7 @@ class App:
         except CaseLocked as err:
             _drain(stream, length)
             self.case = None
-            self.flash = (f"Not imported: {err}", True)
+            self.flash = (f"Not added: {err}", True)
             return self._redirect("/cases")
         try:
             up = upload.parse(
@@ -1883,11 +2565,12 @@ class App:
             for p in written:
                 cases.discard(p)
             _drain(stream, length - counted.read_bytes)
-            self.flash = (f"Not imported: {err}", True)
+            self.flash = (f"Not added: {err}", True)
             return self._redirect(self._setup_files())
         _drain(stream, length - counted.read_bytes)
         self._keep_typed({"file": up.file_name or ""})
-        conn = connect(case.db)
+        kind = up.fields.get("kind", "")
+        conn = connect_existing(case.db)
         conn.execute("PRAGMA busy_timeout = 10000")
         try:
             got = cases.import_upload(
@@ -1896,17 +2579,17 @@ class App:
                 up.path,  # type: ignore[arg-type]
                 up.sha256,  # type: ignore[arg-type]
                 up.file_name or "",
-                up.fields.get("kind", ""),
+                kind,
                 self.actor,
                 date_order=up.fields.get("date_order") or None,
             )
-            self.flash = (
-                f"Imported {got.file_name} as {got.source_id}: {got.summary}. "
-                f"SHA-256 {got.sha256}.",
-                False,
-            )
+            self.flash = (setup_forms.imported(conn, got, kind), False)
         except Exception as err:  # noqa: BLE001 - any parser failure: nothing stored, say why
-            self.flash = (f"Not imported: {err}", True)
+            bad, why = setup_forms.refused(kind, up.file_name or "", err)
+            self._not_added = (case.db, bad)
+            self.flash = (f"Not added: {why}", True)
+            if bad.unread:
+                self.flash_link = ("See why", f"/setup?open=files#{bad.id}")
         finally:
             conn.close()
         return self._redirect(self._setup_files())
@@ -1914,43 +2597,83 @@ class App:
     # -- Context Restore
 
     def _add_exhibit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Save an exhibit and search for its messages. The form comes back instead when something
+        is missing in it, or when lines look like who sent a message and when: the examiner then
+        leaves out the lines the form showed, or has them all searched as typed."""
         self._added = None
-        ex = add_exhibit(
-            conn,
-            f.get("label", ""),
-            f.get("text", "").replace("\r\n", "\n"),
-            ExcerptSplit(f.get("split", "line")),
-            self.actor,
-            f.get("paragraph") or None,
-        )
-        self._added = ex.id
-        return f"Added {ex.label} and searched the extraction for each quoted message."
+        d = self._exhibit_draft or exhibits_page.draft(f, "")
+        text, split, go = d.text, ExcerptSplit(d.split), f.get("go", "")
+        odd = [] if go == "typed" else exhibits_page.not_messages(conn, text, split)
+        if go == "leave" and {o.key for o in odd} <= set(f.get("odd", "").split()):
+            text, odd = exhibits_page.without(text, odd), []
+        refused = exhibits_page.refusal(conn, self.expert, d.label, text, split)
+        if refused is not None or odd:
+            self._exhibit_draft = replace(d, refused=refused, check=bool(odd))
+            raise ReviewError("the exhibit is not saved yet: see its form on the Exhibits page")
+        ex = add_exhibit(conn, d.label, text, split, self.actor, d.paragraph or None)
+        self._exhibit_draft = None
+        if d.another:
+            self.flash_link = ("Open it", pages.link("/exhibit", id=ex.id))
+        else:
+            self._added = ex.id
+        return exhibits_page.added(conn, ex, d.text)
 
     def _remove_exhibit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         remove_exhibit(conn, f.get("id", ""), self.actor)
         return "Exhibit removed."
 
+    def _correct_exhibit(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Save an exhibit as corrected and take the old one out. A stored exhibit is never
+        edited, so the audit log shows both."""
+        self._added = None
+        old = load_exhibit(conn, f.get("id", ""))
+        if old is None:
+            raise ExhibitError("no such exhibit")
+        label = " ".join(f.get("label", "").split())
+        text = f.get("text", "").replace("\r\n", "\n")
+        if (label, text.strip()) == (old.label, old.text.strip()):
+            raise ExhibitError("nothing was changed")
+        with db.together(conn) as one:
+            new = add_exhibit(one, label, text, old.split, self.actor, old.paragraph_id)
+            remove_exhibit(one, old.id, self.actor)
+        self._correction, self._added = None, new.id
+        return "Corrected, and searched again."
+
+    def _typed_for(self, ex_id: str) -> dict[str, str] | None:
+        """A correction of this exhibit that was refused, shown once more as typed, as a refused
+        claim is: in the case it was typed in and in no other, and kept while no name is given."""
+        typed = self._correction
+        if typed is not None and self.case is not None and typed["case"] != str(self.case.db):
+            typed = self._correction = None
+        if typed is None or typed["id"] != ex_id:
+            return None
+        if self.expert:
+            self._correction = None
+        return typed
+
     def _rematch(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         n = match_exhibits(conn, [f["id"]] if f.get("id") else None)
-        return f"Searched {n} exhibit(s) again against the messages imported now."
+        return exhibits_page.searched_again(conn, n, f.get("id", ""))
 
-    def _letter_text(self, conn: sqlite3.Connection, page: pages.Page) -> Response:
-        text = request_letter(conn)
-        if text is None:
-            return self._not_found(page, "no request is needed for this case")
-        text, names = Labels(RecordNames(conn)).text(text)
+    def _letter_file(self, conn: sqlite3.Connection, page: pages.Page, path: str) -> Response:
+        """The request letter as a file, text or Word, from the one text the page draws."""
+        letter = letter_file.drafted(conn)
+        if letter is None:
+            return self._not_found(page, "no request is drafted for this case")
+        text, names = letter
         try:
             check_report_text(html.escape(text))
         except InvariantViolation as err:
-            return self._plain(500, f"letter withheld: {err}")
-        if names:
-            text += f"\n\n{names}"
+            back = "/request-letter", "Go back to Request letter"
+            return self._withheld("the letter", err, back)
+        kind, write = letter_file.FILES[path]
+        name = letter_file.NAME + path[path.rindex(".") :]
         return Response(
             200,
-            text.encode("utf-8"),
+            write(text, names),
             [
-                ("Content-Type", "text/plain; charset=utf-8"),
-                ("Content-Disposition", 'attachment; filename="mabillon-request-draft.txt"'),
+                ("Content-Type", kind),
+                ("Content-Disposition", f'attachment; filename="{name}"'),
                 *self._security_headers(),
             ],
         )
@@ -2000,7 +2723,7 @@ class App:
         conn = None
         if case is not None and case.db.exists():  # never create an empty database here
             try:
-                conn = connect(case.db)
+                conn = connect_existing(case.db)
                 conn.execute("PRAGMA busy_timeout = 10000")
             except (*db.Error, CaseLocked, EncryptionError):
                 conn = None
@@ -2030,49 +2753,101 @@ class App:
         return self.signin is not None and self.signin.on
 
     def _account(self, req: Request) -> Response:
-        """The Account page and its two buttons. Not there while sign-in is off. Nothing here
-        touches a case, so it works with or without one open."""
+        """Settings' two buttons while sign-in is on. Nothing here touches a case, so they work
+        with or without one open."""
         signin = self.signin
         if signin is None or not signin.on:
             return self._not_found(self._page(), "no such page")
-        if req.method == "GET":
-            note = signin.renew_if_due()
-            return self._html(account_page(self._page(), signin.status(), note))
         if req.path == "/signin/start":
-            self.flash = (signin.start(), False)
+            said = signin.start()
+            self.flash = (said, not signin.waiting)  # nothing waits when no browser opened
         else:
             self.flash = (signin.sign_out(), False)
-        return self._redirect("/account")
+        return self._redirect(account_page.HERE)
 
-    def _help(self, path: str) -> Response:
-        previewed = getattr(self, "_previewed_report", None)
-        if path == "/help/bug-report.json" and previewed and previewed[0] is self.case:
-            # save exactly the text the Help page showed, not a newer build of it
-            text, withheld = previewed[1], None
-        else:
+    def _help(self, req: Request) -> Response:
+        """Help, the words on one page, what Find found, and the bug report's file. Help opens
+        with or without a case, so what it says about one is left out when none can be read."""
+        if req.path == "/help/bug-report.json":
+            return self._bug_report_file()
+        conn = self._help_conn()
+        self._open_conn = conn  # whose names a page may hold (`_html`)
+        try:
+            if conn is not None:
+                try:
+                    self._stand_in = pages.stand_in_note(conn)
+                except (*db.Error, InvariantViolation):
+                    self._stand_in = ""  # as on every page (`handle`)
+            page = self._page()
+            if req.query.get("words") == "1":
+                return self._html(help_pages.words_page(page))
+            here = self._help_case(conn, page.busy) if conn is not None else None
+            typed = " ".join(req.query.get("q", "").split())[: help_pages.FIND_MAX]
+            if typed:
+                return self._html(help_pages.found_page(page, typed, here))
             try:
                 text, withheld = self._bug_report(), None
             except bug_report.NotClean as err:
                 text, withheld = None, str(err)
-        if path == "/help/bug-report.json":
-            if text is None:
-                return self._plain(500, f"Bug report withheld: {withheld}. Nothing was saved.")
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            return Response(
-                200,
-                text.encode("utf-8"),
-                [
-                    ("Content-Type", "application/json; charset=utf-8"),
-                    (
-                        "Content-Disposition",
-                        f'attachment; filename="mabillon-bug-report-{stamp}.json"',
-                    ),
-                    *self._security_headers(),
-                ],
+            self._previewed_report = (self.case, text) if text is not None else None
+            back = help_pages.way_back(req.headers.get("referer"), self.allowed_hosts(), here)
+            return self._html(
+                help_pages.help_page(page, text, withheld, self.case is not None, here, back)
             )
-        self._previewed_report = (self.case, text) if text is not None else None
-        page = self._page()
-        return self._html(help_pages.help_page(page, text, withheld, self.case is not None))
+        finally:
+            self._open_conn = None
+            if conn is not None:
+                conn.close()
+
+    def _help_conn(self) -> sqlite3.Connection | None:
+        """The open case for Help to read. None when no case is open, or when the one that is
+        cannot be read: its database is locked or gone, or its audit log does not check out. Every
+        other page says so; Help says nothing about such a case."""
+        if self.case is None or protect.is_locked(self.case):
+            return None
+        conn = None
+        try:
+            conn = connect_existing(self.case.db)
+            conn.execute("PRAGMA busy_timeout = 10000")  # an audit may be saving a claim
+            audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
+            return conn
+        except (*db.Error, CaseLocked, EncryptionError, audit_log.ChainBroken):
+            if conn is not None:
+                conn.close()
+            return None
+
+    def _help_case(self, conn: sqlite3.Connection, busy: bool) -> help_pages.Here | None:
+        """Where the open case stands, for Help; None when what it stores cannot be read."""
+        try:
+            ready = cases.readiness(self._open(), conn, self._cloud_choice(conn))
+            return help_pages.here(conn, ready, busy=busy)
+        except (*db.Error, InvariantViolation):
+            return None
+
+    def _bug_report_file(self) -> Response:
+        """The bug report to save: exactly the text Help showed last for this case, not a newer
+        build of it."""
+        previewed = getattr(self, "_previewed_report", None)
+        if previewed and previewed[0] is self.case:
+            text = previewed[1]
+        else:
+            try:
+                text = self._bug_report()
+            except bug_report.NotClean as err:
+                return self._plain(500, f"Bug report withheld: {err}. Nothing was saved.")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        return Response(
+            200,
+            text.encode("utf-8"),
+            [
+                ("Content-Type", "application/json; charset=utf-8"),
+                (
+                    "Content-Disposition",
+                    f'attachment; filename="mabillon-bug-report-{stamp}.json"',
+                ),
+                *self._security_headers(),
+            ],
+        )
 
     # -- responses
 
@@ -2090,8 +2865,16 @@ class App:
 
     def _keep_typed(self, form: dict[str, str]) -> None:
         """What this form typed that holds one of the four words, until the next form: whole, and
-        each name of a list."""
-        held = [form[k] for k in TYPED if FORBIDDEN_WORDS.search(form.get(k, ""))]
+        each name of a list. A field of several phones says which after a dot ("names.dev:1"). A
+        backup's folder also as the answer prints it, with its full path."""
+        held = [
+            said
+            for field in TYPED
+            for k, said in form.items()
+            if k.partition(".")[0] == field and FORBIDDEN_WORDS.search(said)
+        ]
+        if FORBIDDEN_WORDS.search(to := form.get("to", "").strip()):
+            held.append(os.path.realpath(os.path.expanduser(to.replace("\0", ""))))
         self._typed = [n for text in held for n in dict.fromkeys((text, *text.split(",")))]
 
     def _named(self) -> list[tuple[str, str]]:
@@ -2099,23 +2882,44 @@ class App:
         it is: the examiner's, and each case's with its place on this computer."""
         names = [(self.expert or "", "examiner"), (str(self.home or ""), "folder")]
         listed = cases.list_cases(self.home) if self.home is not None else []
-        for c in (*listed, *(x for x in (self.case, self.single) if x is not None)):
+        held = [self.case, self.single]
+        if self._gone is not None:  # no list holds it, and its own name can no longer be read
+            names.append((self._gone.name, "case name"))
+            held.append(self._gone.case)
+        for c in (*listed, *(x for x in held if x is not None)):
             names += [(c.name, "case name"), (c.folder.name, "folder")]
             names += [(str(c.folder), "folder"), (str(c.db), "file name")]
         return names
 
     def _html(self, body: str, status: int = 200) -> Response:
+        try:
+            return self._checked(body, status)
+        except InvariantViolation as err:
+            return self._withheld("this page", err)
+
+    def _withheld(
+        self, what: str, err: InvariantViolation, back: error_pages.Way | None = None
+    ) -> Response:
+        """A check stopped this page or the letter before it was shown: the page that says so, with
+        what the check found."""
+        support_errors.note("screen", err)
+        page = self._page_again()
+        body = error_pages.held_back(page, self.path, what, str(err), back)
+        try:
+            return self._checked(body, 500)
+        except InvariantViolation:
+            return self._plain(500, f"page withheld: {err}")
+
+    def _checked(self, body: str, status: int) -> Response:
+        """A page, once a check has read it for the four words (raises InvariantViolation)."""
         if FORBIDDEN_WORDS.search(body):  # a page with none of the four words is as it was
             names, answer = self._named(), None
             if self._typed and ANSWER.search(body):
                 answer = (ANSWER, RecordNames(self._open_conn, names, self._typed))
             body = Labels(RecordNames(self._open_conn, names), answer).page(body)
-        try:
-            # A textarea holds cited claim text for the expert to edit; it cannot carry the
-            # cited-text span, so its contents are left out of the check like any cited span.
-            check_report_text(TEXTAREA.sub("<textarea></textarea>", body))
-        except InvariantViolation as err:
-            return self._plain(500, f"page withheld: {err}")
+        # A textarea holds cited claim text for the expert to edit; it cannot carry the
+        # cited-text span, so its contents are left out of the check like any cited span.
+        check_report_text(TEXTAREA.sub("<textarea></textarea>", body))
         return Response(
             status,
             body.encode("utf-8"),
@@ -2137,7 +2941,7 @@ class App:
         return Response(303, b"", [("Location", location), *self._security_headers()])
 
     def _not_found(self, page: pages.Page, message: str) -> Response:
-        return self._html(pages.error_page(page, 404, message), 404)
+        return self._html(error_pages.not_found(page, self.path, message), 404)
 
     def _plain(self, status: int, message: str) -> Response:
         return Response(
@@ -2145,6 +2949,36 @@ class App:
             message.encode("utf-8"),
             [("Content-Type", "text/plain; charset=utf-8"), *self._security_headers()],
         )
+
+
+def _from_settings(form: dict[str, str]) -> bool:
+    """A name or a key sent from Settings. Other pages have the same two forms: there the name
+    is asked for before something else, and the key is for the open case."""
+    return form.get("next", "").partition("#")[0] == account_page.HERE
+
+
+def _not_written(err: OSError) -> str:
+    """Why the file that holds the key could not be written. It leaves out the file's path."""
+    return (
+        f"this computer did not let Mabillon write the file that holds the key ({err.strerror}). "
+        "Check the free disk space and who may write in your user folder."
+    )
+
+
+def _person_name(typed: str) -> str:
+    """An examiner's name as every decision carries it, or ReviewError."""
+    name = " ".join(typed.split())
+    if not name or len(name) > 60 or any(not ch.isprintable() for ch in name):
+        raise ReviewError("enter your name (up to 60 characters)")
+    return name
+
+
+def _key_fault(key: str) -> str:
+    """Why this is no Anthropic key: "kind" (another key or another text), "whole" (cut short, or
+    with a space in it), or "" when it can be one."""
+    if not key.startswith("sk-ant-"):
+        return "kind"
+    return "whole" if len(key) < 20 or any(c.isspace() for c in key) else ""
 
 
 def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
@@ -2158,27 +2992,15 @@ def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
         return None
 
 
-def _chain_problem(case: cases.Case) -> str | None:
-    """Why this (unlocked) case cannot be opened for review, or None when its chain verifies."""
-    try:
-        conn = connect(case.db)
-    except (*db.Error, CaseLocked) as err:
-        return f"cannot read: {err}"
-    try:
-        audit_log.require_intact(conn, audit_log.anchors_path(case.db))
-    except (audit_log.ChainBroken, *db.Error) as err:
-        return str(err)
-    finally:
-        conn.close()
-    return None
-
-
-UPDATES = "This page updates itself."
-
-
 def _named(conn: sqlite3.Connection, claim_id: str) -> str:
     """A claim as messages name it ("¶6.2", as on screen), not by its internal id."""
     return (claim_names(conn, [claim_id]) or [claim_id])[0]
+
+
+def _name_of(conn: sqlite3.Connection, claim_id: str) -> str:
+    """The same for a claim that may not be in the case: "" then."""
+    known = conn.execute("SELECT 1 FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    return _named(conn, claim_id) if known else ""
 
 
 def _of(n: int, total: int) -> str:
@@ -2186,25 +3008,10 @@ def _of(n: int, total: int) -> str:
     return "Each has" if n == total else f"{n} {'has' if n == 1 else 'have'}"
 
 
-def _when(iso_utc: str) -> str:
-    """A check's time in words on this computer's clock: "today at 14:05", "on 3 Nov at 09:12"."""
-    try:
-        at = datetime.fromisoformat(iso_utc.replace("Z", "+00:00")).astimezone()
-    except ValueError:
-        return f"at {iso_utc}"
-    now = datetime.now(at.tzinfo)
-    clock = at.strftime("%H:%M")
-    if at.date() == now.date():
-        return f"today at {clock}"
-    return f"on {at.day} {at.strftime('%b')} at {clock}"
-
-
-def _audited(conn: sqlite3.Connection) -> str | None:
-    """The date of the last finished audit, or None."""
+def _audited(conn: sqlite3.Connection) -> bool:
+    """Whether the case's last full audit finished."""
     run = pipeline.last_run(conn)
-    if run is None or run.get("partial") or run.get("status") not in (None, "completed"):
-        return None
-    return cases.audited_on(conn, run)
+    return run is not None and not run.get("partial") and run.get("status") in (None, "completed")
 
 
 def _applies(conn: sqlite3.Connection, after_a_run: str) -> str:
@@ -2222,31 +3029,9 @@ def _report_file_name(case_name: str, made: datetime) -> str:
     return f"mabillon-report-{slug}-{made.strftime('%Y-%m-%d')}.html"
 
 
-def _stage(case: cases.Case, conn: sqlite3.Connection) -> str:
-    """The Cases list's line for a case: its stage, what waits on the expert, what is next."""
-    if pipeline.view_run(conn) is None:
-        return cases.stage_line(case, conn)
-    states = claim_states_now(conn)
-    waiting = sum(1 for st in states if pages.needs_you(st))
-    stale = any(st.decision is not None and st.stale for st in states)
-    return cases.stage_line(case, conn, needs_you=waiting, stale=stale)
-
-
 def _case_key(case: cases.Case) -> str:
     """Names a case in its forms: its folder in a cases folder, else its database file."""
     return case.folder.name if case.db.name == cases.DB_NAME else case.db.name
-
-
-def _lock_state(case: cases.Case) -> str:
-    """plain, locked, open, or for an encryption that did not finish (part of the case still
-    readable on disk) partial-locked or partial."""
-    st = protect.state(case)
-    if st == "plain":
-        return "plain"
-    locked = protect.is_locked(case)
-    if st == "partial":
-        return "partial-locked" if locked else "partial"
-    return "locked" if locked else "open"
 
 
 def _drain(stream: BinaryIO, n: int) -> None:
@@ -2259,3 +3044,17 @@ def _drain(stream: BinaryIO, n: int) -> None:
             n -= len(chunk)
     except OSError:
         return  # the browser stopped sending (TimeoutError included): the answer still goes
+
+
+def _lost(database: Path) -> str:
+    """What is not where a case was: "" when its database is there, "file" when only that is
+    gone, "folder", or "shut" when the folder is there and does not let Mabillon look in it."""
+    try:
+        if database.is_file():
+            return ""
+        return "file" if database.parent.is_dir() else "folder"
+    except OSError:  # a drive that does not answer, or a folder that may not be read
+        try:
+            return "shut" if database.parent.is_dir() else "folder"
+        except OSError:
+            return "folder"

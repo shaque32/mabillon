@@ -26,6 +26,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 
+from core.audit.invariants import FORBIDDEN_WORDS
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -259,6 +260,73 @@ def confirm_agent_fail(
         )
 
 
+def answer_near_miss(
+    conn: sqlite3.Connection,
+    claim_id: str,
+    check_id: str,
+    confirm: bool,
+    actor: str,
+    reason: str,
+    clock: Clock | None = None,
+    *,
+    seen: str,
+) -> None:
+    """Answer one near miss from the claim page (rules 0.9.0, rule 1c; core/audit/near_miss.py):
+    yes, the claim is about this record, or this date, and is wrong about it, or no. It answers
+    every result that names the same thing the same way (near_miss.groups), an entry each. A yes
+    counts from the next verdict run; a later no takes it back. Only a near miss the audit on
+    screen shows can be answered, and only as the expert saw it: `seen` is the page's
+    near_miss.group_seen, so a page left open across a later audit or a claim edit records
+    nothing."""
+    from core import pipeline
+    from core.audit import near_miss, testability
+
+    _expert(actor)
+    if not reason.strip():
+        raise ReviewError("say why, in one sentence")
+    run = pipeline.view_run(conn)
+    items = (run or {}).get("manifest", {}).get(claim_id)
+    found = (
+        near_miss.shown(
+            conn,
+            claim_id,
+            pipeline.load_assumptions(conn, items["assumptions"]),
+            pipeline.load_checks(conn, items["checks"]),
+        )
+        if items
+        else []
+    )
+    group = next((g for g in near_miss.groups(found) if check_id in {n.check.id for n in g}), None)
+    if group is None:
+        raise ReviewError("the audit on screen shows no such near miss; reload the claim")
+    if near_miss.group_seen(group) != seen:
+        raise ReviewError(
+            "the claim or what Mabillon found changed after the page you read; reload the claim "
+            "and read it again"
+        )
+    now = _now(clock)
+    with conn:
+        for x in group:
+            audit_log.append(
+                conn,
+                now,
+                actor,
+                near_miss.CONFIRM_ACTION if confirm else near_miss.OPEN_ACTION,
+                {
+                    "claim_id": claim_id,
+                    "claim_sha256": near_miss.claim_sha256(conn, claim_id),
+                    "assumption_id": x.assumption.id,
+                    "check_id": x.check.id,
+                    "check_name": x.check.check_name,
+                    "check_sha256": testability.check_sha256(x.check),
+                    "seen_sha256": x.seen,
+                    "run_id": (run or {}).get("run_id"),
+                    "reason": reason.strip(),
+                    "via": "claim page",
+                },
+            )
+
+
 # ---------------------------------------------------------------- verdicts
 
 
@@ -442,8 +510,14 @@ def add_claim(
     actor: str,
     clock: Clock | None = None,
 ) -> None:
-    """A claim the expert wrote or entered. model_run_id stays NULL."""
+    """A claim the expert wrote or entered. model_run_id stays NULL. Its id is how every page and
+    the report call it, so an id that holds a word Mabillon never prints is refused here."""
     _expert(actor)
+    if FORBIDDEN_WORDS.search(claim_id):
+        raise ReviewError(
+            "that id holds a word Mabillon never prints as its own, and pages call a claim by its"
+            " id. Give the claim another one, such as a number"
+        )
     with conn:
         conn.execute(
             "INSERT INTO claims (id, paragraph_id, text, claim_type, status, model_run_id)"
@@ -604,41 +678,16 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
     it ("ALEXANDER SOKOLOV"). A person is only a name: nothing ties them to an account until an
     expert confirms a link. Refused when the name would make another person's name ambiguous
     for the assumption filler (same whole name or same surname). Returns the person id."""
-    from core.identity.aliases import forms, name_keys, person_names
     from core.identity.links import person_id_for, tokens
 
     _expert(actor)
     name = " ".join(name.split())
-    words = tokens(name)
-    if not words or len(name) > 120:
+    if not tokens(name) or len(name) > 120:
         raise ReviewError("enter the name as the document writes it (up to 120 characters)")
-    rows = list(conn.execute("SELECT id, name FROM persons ORDER BY id"))
-    for pid, other in rows:
-        theirs = tokens(other)
-        if not theirs:
-            continue
-        mine = {" ".join(words), words[-1]}
-        if mine & {" ".join(theirs), theirs[-1]}:
-            raise ReviewError(
-                f"{name} would also match {other} ({pid}); the audit could not tell them apart"
-            )
-    taken = name_keys(name)
-    for pid, (other, aliases) in person_names(conn).items():
-        for a in aliases:
-            if forms(a) & taken:
-                raise ReviewError(
-                    f"{name} would also match {other} ({pid}), whom the document also calls "
-                    f"{a}; the audit could not tell them apart"
-                )
-    from core.review import account_names
-
-    for f, what in account_names.forms(conn).items():
-        if f in taken:  # a number named first (Codex on #209)
-            raise ReviewError(
-                f"{name} would also match {what}, as the expert named it; the audit could not "
-                "tell them apart"
-            )
-    pid = person_id_for(name, (r[0] for r in rows))
+    clash = person_clash(conn, name)
+    if clash is not None:
+        raise ReviewError(clash[1])
+    pid = person_id_for(name, (r[0] for r in conn.execute("SELECT id FROM persons")))
     now = _now(clock)
     with conn:
         conn.execute(
@@ -646,6 +695,38 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
         )
         audit_log.append(conn, now, actor, "person.add", {"person_id": pid, "name": name})
     return pid
+
+
+def person_clash(conn: sqlite3.Connection, name: str) -> tuple[str, str] | None:
+    """What a new person of this name would also match, so that the audit could not tell the two
+    apart: what it is ("Daniel Petrov"), and the sentence that refuses the name. None when the
+    name can be added."""
+    from core.identity.aliases import forms, name_keys, person_names
+    from core.identity.links import tokens
+    from core.review import account_names
+
+    words = tokens(name)
+    for pid, other in conn.execute("SELECT id, name FROM persons ORDER BY id"):
+        theirs = tokens(other)
+        if words and theirs and {" ".join(words), words[-1]} & {" ".join(theirs), theirs[-1]}:
+            return other, (
+                f"{name} would also match {other} ({pid}); the audit could not tell them apart"
+            )
+    taken = name_keys(name)
+    for pid, (other, aliases) in person_names(conn).items():
+        for a in aliases:
+            if forms(a) & taken:
+                return other, (
+                    f"{name} would also match {other} ({pid}), whom the document also calls "
+                    f"{a}; the audit could not tell them apart"
+                )
+    for f, what in account_names.forms(conn).items():
+        if f in taken:  # a number named first (Codex on #209)
+            return what, (
+                f"{name} would also match {what}, as the expert named it; the audit could not "
+                "tell them apart"
+            )
+    return None
 
 
 def remove_person(

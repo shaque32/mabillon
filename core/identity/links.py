@@ -37,20 +37,20 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
+from functools import cached_property
 
 from core.audit.checks._common import CaseData, Key, key
-from core.contracts import Fidelity, short_hash
-from core.identity import aliases
-from core.review import audit_log
+from core.contracts import short_hash
+from core.identity import aliases, set_aside
+from core.review import account_names, audit_log, device_names
 
 PROPOSER_VERSION = "1.1.0"  # 1.1.0: name words keep a designation's number (SUBJECT-2)
 PROPOSER = f"system:identity-names@{PROPOSER_VERSION}"
 PROPOSE_ACTION = "identity.propose"
-MENTION_LIMIT = 12
 SHORT_MIN = 3  # letters in a short form ("Al" is too short to mean Alexander)
 
 Clock = Callable[[], datetime]
@@ -81,7 +81,7 @@ def level_phrase(level: Level, name: str) -> str:
     return f"{LEVEL_TEXT[level]} of {who}" if level is not Level.NAME else f"the name {who}"
 
 
-# Words that follow "its <name>" without being a surname.
+# Words that are no name: after "its <name>", or beside one on an account ("Mike from work").
 _NOT_SURNAME = frozenset(
     "btw here again now from bro man lol new too ok okay haha the and dont not just with at in "
     "on calling texting speaking again sorry hi hey yo".split()
@@ -120,14 +120,24 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
+_NAME_WORD = re.compile(r"[^\W\d_]+(?:-\d+(?![\w-]))?")
+
+
 def tokens(text: str | None) -> list[str]:
     """Name words: runs of letters, two or more, casefolded. '@alex92' -> ['alex']. A
     designation keeps its number, so 'SUBJECT-1' and 'SUBJECT-2', as affidavits name people,
     stay two names: 'SUBJECT-2' -> ['subject-2']."""
     if not text:
         return []
-    words = re.findall(r"[^\W\d_]+(?:-\d+(?![\w-]))?", _nfc(text).casefold())
-    return [t for t in words if len(t) >= 2]
+    return [t for t in _NAME_WORD.findall(_nfc(text).casefold()) if len(t) >= 2]
+
+
+def as_written(text: str, word: str) -> str:
+    """One of a text's name words (tokens) as the text writes it: 'sokolov' in 'ALEXANDER
+    SOKOLOV' is 'SOKOLOV'. The word itself when the text does not hold it."""
+    return next(
+        (m.group() for m in _NAME_WORD.finditer(_nfc(text)) if m.group().casefold() == word), word
+    )
 
 
 def _short(a: str, b: str) -> bool:
@@ -196,15 +206,24 @@ class Seen:
         return tokens(self.text)
 
 
+# What a signal is besides a name on the account (Seen.kind)
+INTRO = "introduction"  # the account's user names themselves in a message
+OWNER = "own account"  # an account of a phone stipulated to someone else
+RIVAL = "other account"  # another account that carries the name at least as well
+
+
 @dataclass(frozen=True)
 class Signal:
-    """One record for or against a link, or a message that uses the name."""
+    """One record for or against a link, in parts: the screen says it in words
+    (ui/identity_records.py)."""
 
     record_id: str
     source_id: str
     locator: str
     quote: str  # verbatim from the record
-    note: str
+    kind: str  # a Seen.kind, INTRO, OWNER or RIVAL
+    given: str = ""  # INTRO: the name the user gives, as the message writes it
+    about: str = ""  # OWNER: the phone's device id; RIVAL: the other account's id
 
 
 @dataclass
@@ -227,12 +246,32 @@ class AccountGroup:
 class Candidate:
     group: AccountGroup
     person: Person
-    level: Level
+    level: Level | None  # None: no record puts the name on the account (pair())
     account_id: str  # the representative account the link row points at
     support: list[Signal] = field(default_factory=list)
     against: list[Signal] = field(default_factory=list)
-    mentions: list[Signal] = field(default_factory=list)
     basis: str = ""
+
+
+@dataclass(frozen=True)
+class Claimed:
+    """A claim that is not removed, as this module reads it."""
+
+    id: str
+    text: str
+    claim_type: str
+    paragraph_id: str
+
+
+@dataclass(frozen=True)
+class Intro:
+    """A message whose sender may name themselves: every "its <name>" in it."""
+
+    at: tuple[str, str]  # the stored time and the message id, the order messages are read in
+    source_id: str
+    locator: str
+    body: str
+    said: tuple[re.Match[str], ...]  # in the body after NFC
 
 
 @dataclass
@@ -248,13 +287,57 @@ class Case:
     known_words: set[str]  # every word of every name in the case
     account_refs: dict[str, tuple[str, str]]  # account id -> (source id, locator)
 
-    def account_signal(self, account_id: str, quote: str, note: str) -> Signal:
+    @cached_property
+    def claims(self) -> list[Claimed]:
+        return [
+            Claimed(*r)
+            for r in self.conn.execute(
+                "SELECT id, text, claim_type, paragraph_id FROM claims WHERE status != 'removed'"
+                " ORDER BY id"
+            )
+        ]
+
+    @cached_property
+    def introductions(self) -> dict[str, list[Intro]]:
+        """Account id -> the messages it sent that may name their sender. Read in one pass over
+        the case's messages, so ten people cost no more than one."""
+        found: dict[str, list[Intro]] = defaultdict(list)
+        for mid, sid, loc, aid, ts, body in self.conn.execute(
+            "SELECT id, source_id, locator, sender_account_id, ts_utc, body FROM messages"
+            " WHERE sender_account_id IS NOT NULL"
+        ):
+            if said := tuple(_INTRO.finditer(_nfc(body))):
+                found[aid].append(Intro((ts or "", mid), sid, loc, body, said))
+        return found
+
+    def account_signal(self, account_id: str, quote: str, kind: str, about: str) -> Signal:
         sid, loc = self.account_refs.get(account_id, ("", ""))
-        return Signal(account_id, sid, loc, quote, note)
+        return Signal(account_id, sid, loc, quote, kind, about=about)
 
     def where(self, source_id: str) -> str:
         """How the screen names a source: its id, as record lines do ('item1')."""
         return source_id
+
+
+def load_persons(
+    conn: sqlite3.Connection, devices: Mapping[str, Sequence[str]] | None = None
+) -> list[Person]:
+    """The case's people with their other names, without reading its accounts. devices: person id
+    -> the phones stipulated to them, when the caller has them (load)."""
+    other_names = aliases.person_names(conn)
+    return [
+        Person(
+            pid,
+            name,
+            created_by,
+            tuple(tokens(name)),
+            tuple((devices or {}).get(pid, ())),
+            tuple(other_names.get(pid, (name, []))[1]),
+        )
+        for pid, name, created_by in conn.execute(
+            "SELECT id, name, created_by FROM persons ORDER BY id"
+        )
+    ]
 
 
 def load(conn: sqlite3.Connection) -> Case:
@@ -268,20 +351,7 @@ def load(conn: sqlite3.Connection) -> Case:
         if status != "rejected":
             stipulated[device_id] = pid
             by_person[pid].append(device_id)
-    other_names = aliases.person_names(conn)
-    persons = [
-        Person(
-            pid,
-            name,
-            created_by,
-            tuple(tokens(name)),
-            tuple(by_person.get(pid, ())),
-            tuple(other_names.get(pid, (name, []))[1]),
-        )
-        for pid, name, created_by in conn.execute(
-            "SELECT id, name, created_by FROM persons ORDER BY id"
-        )
-    ]
+    persons = load_persons(conn, by_person)
 
     groups: dict[Key, AccountGroup] = {}
     acc_rows = list(
@@ -365,8 +435,8 @@ def load(conn: sqlite3.Connection) -> Case:
 # ---------------------------------------------------------------- one candidate link
 
 
-def _sig(s: Seen, note: str) -> Signal:
-    return Signal(s.record_id, s.source_id, s.locator, s.text, note)
+def _sig(s: Seen) -> Signal:
+    return Signal(s.record_id, s.source_id, s.locator, s.text, s.kind)
 
 
 def _best(person: Person, group: AccountGroup) -> list[tuple[Level, Seen]]:
@@ -403,128 +473,89 @@ def _raw_length(run: str, n: int) -> int:
     return len(run)
 
 
-def _intros(case: Case, group: AccountGroup) -> list[tuple[str, str, str, str, str, str, str]]:
+def _intros(
+    case: Case, group: AccountGroup, also: Iterable[str] = ()
+) -> list[tuple[str, str, str, str, str, str, str]]:
     """Messages where the account's user names themselves: (id, source, locator, body, w1, w2,
-    the words as the message writes them). w1 and w2 are folded, only to match names."""
-    if not group.account_ids:
-        return []
-    marks = ",".join("?" * len(group.account_ids))
+    the words as the message writes them). w1 and w2 are folded, only to match names. A word is
+    a name when some name in the case holds it, or `also` does (a person not added yet)."""
     out = []
-    for mid, sid, loc, body in case.conn.execute(
-        f"SELECT id, source_id, locator, body FROM messages WHERE sender_account_id IN ({marks})"  # noqa: S608
-        " ORDER BY ts_utc, id",
-        group.account_ids,
-    ):
-        for m in _INTRO.finditer(_nfc(body)):
+    mine = [i for a in group.account_ids for i in case.introductions.get(a, ())]
+    for i in sorted(mine, key=lambda i: i.at):
+        for m in i.said:
             w1 = m.group(1).casefold()
             w2 = (m.group(2) or "").casefold()
-            if w1 in case.known_words:
+            if w1 in case.known_words or w1 in also:
                 w2 = w2 if w2 not in _NOT_SURNAME else ""
-                named = _verbatim(body, m.start(1), m.end(2 if w2 else 1))
-                out.append((mid, sid, loc, body, w1, w2, named))
+                named = _verbatim(i.body, m.start(1), m.end(2 if w2 else 1))
+                out.append((i.at[1], i.source_id, i.locator, i.body, w1, w2, named))
                 break
     return out
 
 
-def _intro_side(person: Person, w1: str, w2: str, written: str) -> tuple[str, str] | None:
-    """('for' | 'against', note) for a self-introduction, or None if it says nothing. The note
-    quotes the words as the message writes them (`written`), never the folded w1 and w2
-    (fidelity check, 2026-12-22)."""
-    words = list(person.words)
-    first, last = words[0], words[-1]
-    named = cite(written)
-    who = cite(person.name)
+def _intro_side(person: Person, w1: str, w2: str) -> str | None:
+    """'for' or 'against' the link, for a message in which the account's user gives the name w1
+    w2; None when it says nothing."""
+    first, last = person.words[0], person.words[-1]
     first_ok = w1 == first or _short(first, w1)
-    if len(words) > 1:
-        if first_ok and w2 and w2 == last:
-            return "for", f"The account's user gives the name {named}."
-        if first_ok and w2:
-            return (
-                "against",
-                f"The account's user gives the name {named}: the same first name, but a "
-                f"different surname from {who}.",
-            )
-        if w1 == last:
-            return "for", f"The account's user gives the name {named}."
-        if first_ok:
-            return None  # a first name alone is already counted from the account's names
-    elif first_ok:
-        return "for", f"The account's user gives the name {named}."
-    return (
-        "against",
-        f"The account's user gives the name {named}, which is not part of {who} as written.",
-    )
+    if len(person.words) == 1:
+        return "for" if first_ok else "against"
+    if first_ok and w2:
+        return "for" if w2 == last else "against"
+    if w1 == last:
+        return "for"
+    return None if first_ok else "against"  # a first name alone counts from the names already
 
 
-def _mentions(case: Case, group: AccountGroup, words: set[str], skip: set[str]) -> list[Signal]:
-    """Messages in the account's conversations that use one of these words. Context only."""
-    if not group.account_ids or not words:
-        return []
-    marks = ",".join("?" * len(group.account_ids))
-    threads = [
-        r[0]
-        for r in case.conn.execute(
-            f"SELECT DISTINCT thread_id FROM messages WHERE sender_account_id IN ({marks})"  # noqa: S608
-            " UNION SELECT DISTINCT m.thread_id FROM message_recipients r"
-            f" JOIN messages m ON m.id = r.message_id WHERE r.account_id IN ({marks})",
-            [*group.account_ids, *group.account_ids],
-        )
-    ]
-    sent = _sent_by(case, group)
-    out: list[Signal] = []
-    for tid in sorted(threads):
-        for mid, sid, loc, body in case.conn.execute(
-            "SELECT id, source_id, locator, body FROM messages WHERE thread_id = ?"
-            " ORDER BY ts_utc, id",
-            (tid,),
-        ):
-            if mid in skip or not (set(tokens(body)) & words):
-                continue
-            mine = mid in sent
-            out.append(
-                Signal(
-                    mid,
-                    sid,
-                    loc,
-                    body,
-                    "Sent by this account." if mine else "Sent to this account's conversation.",
-                )
-            )
-    return out[:MENTION_LIMIT]
-
-
-def _sent_by(case: Case, group: AccountGroup) -> set[str]:
-    marks = ",".join("?" * len(group.account_ids))
-    return {
-        r[0]
-        for r in case.conn.execute(
-            f"SELECT id FROM messages WHERE sender_account_id IN ({marks})",  # noqa: S608
-            group.account_ids,
-        )
-    }
-
-
-def _describe(case: Case, s: Seen, lvl: Level, person: Person) -> str:
-    where = case.where(s.source_id)
-    extra = f" ({s.note})" if s.note else ""
-    return f"{cite(where)} {s.kind} {cite(s.text)} matches {level_phrase(lvl, person.name)}{extra}."
+def name_words(person: Person, group: AccountGroup) -> set[str]:
+    """The words that make a message in the account's conversations worth reading for a link: the
+    person's name, and every word of a name on the account that could be one (a handle's letters
+    only where they match the person). Context: such a message is neither for nor against."""
+    words = set()
+    for s in group.names:
+        if s.kind != "user name" or match_level(list(person.words), s.words) is not None:
+            words |= {w for w in s.words if len(w) >= SHORT_MIN}
+    return (words - _NOT_SURNAME) | set(person.words)
 
 
 def candidate(case: Case, person: Person, group: AccountGroup) -> Candidate | None:
     """The proposal for one person and one account, or None if no record names them."""
     if not person.words or any(d in person.devices for d in group.owner_devices):
         return None
-    matched = _best(person, group)
-    intros = _intros(case, group)
-    intro_sides = [(i, _intro_side(person, *i[4:])) for i in intros]
-    if not matched and not any(side and side[0] == "for" for _, side in intro_sides):
-        return None
-    level = matched[0][0] if matched else Level.NAME
+    found = _names_found(case, person, group)
+    return _weigh(case, person, group, found) if found.level is not None else None
+
+
+@dataclass(frozen=True)
+class _Found:
+    """The person's name on one account, as the records hold it."""
+
+    matched: list[tuple[Level, Seen]]
+    intros: list[tuple[str, Signal]]  # 'for' or 'against', and the message
+
+    @property
+    def level(self) -> Level | None:
+        if self.matched:
+            return self.matched[0][0]
+        return Level.NAME if any(side == "for" for side, _ in self.intros) else None
+
+
+def _names_found(case: Case, person: Person, group: AccountGroup) -> _Found:
+    intros = []
+    for mid, sid, loc, body, w1, w2, given in _intros(case, group, person.words):
+        side = _intro_side(person, w1, w2) if person.words else None
+        if side is not None:
+            intros.append((side, Signal(mid, sid, loc, body, INTRO, given)))
+    return _Found(_best(person, group), intros)
+
+
+def _weigh(case: Case, person: Person, group: AccountGroup, found: _Found) -> Candidate:
+    """What the records hold for and against one person and one account."""
+    matched, level = found.matched, found.level
     rep = matched[0][1].record_id if matched else group.account_ids[0]
     rep = rep if rep in group.account_ids else sorted(group.account_ids)[0]
     c = Candidate(group, person, level, rep)
-    for lvl, s in matched:
-        c.support.append(_sig(s, _describe(case, s, lvl, person)))
+    c.support += [_sig(s) for _, s in matched]
     matched_ids = {s.record_id for _, s in matched}
     seen_other: set[str] = set()
     for s in group.names:
@@ -533,40 +564,17 @@ def candidate(case: Case, person: Person, group: AccountGroup) -> Candidate | No
         if _nfc(s.text).casefold() in seen_other:
             continue
         seen_other.add(_nfc(s.text).casefold())
-        if not s.words:
-            continue
-        extra = f" ({s.note})" if s.note else ""
-        c.against.append(
-            _sig(
-                s,
-                f"{cite(case.where(s.source_id))} {s.kind} {cite(s.text)} shares no part of "
-                f"{cite(person.name)}{extra}.",
-            )
-        )
-    for (mid, sid, loc, body, *_words), side in intro_sides:
-        if side is None:
-            continue
-        sig = Signal(mid, sid, loc, body, side[1])
-        (c.support if side[0] == "for" else c.against).append(sig)
+        if s.words:
+            c.against.append(_sig(s))
+    for side, message in found.intros:
+        (c.support if side == "for" else c.against).append(message)
     for dev in sorted(set(group.owner_devices)):
         owner = case.stipulated.get(dev)
         if owner and owner != person.id:
-            name = next((p.name for p in case.persons if p.id == owner), owner)
             owned = next(a for a in group.account_ids if case.data.accounts[a].device_id == dev)
-            c.against.append(
-                case.account_signal(
-                    owned,
-                    group.label,
-                    f"This is an owner account of {cite(case.device_labels.get(dev, dev))}, which "
-                    f"the expert stipulated as the phone of {cite(name)}.",
-                )
-            )
-    words = set(person.words)
-    for _lvl, s in matched:
-        words |= set(s.words)
-    words |= {w for s in group.names if s.kind != "user name" for w in s.words if len(w) >= 3}
-    shown = {s.record_id for s in [*c.support, *c.against]}
-    c.mentions = _mentions(case, group, words, shown)
+            c.against.append(case.account_signal(owned, group.label, OWNER, dev))
+    if level is None:
+        return c
     first = matched[0][1] if matched else None
     c.basis = (
         f"{cite(case.where(first.source_id))} {first.kind} {cite(first.text)} matches "
@@ -578,20 +586,29 @@ def candidate(case: Case, person: Person, group: AccountGroup) -> Candidate | No
 
 
 def candidates(case: Case, person: Person) -> list[Candidate]:
+    """Every account a record puts the person's name on, the closest match first."""
     out = [c for g in case.groups.values() if (c := candidate(case, person, g)) is not None]
-    out.sort(key=lambda c: (-c.level, c.group.label))
-    for c in out:  # other accounts that carry the name at least as well
-        rivals = [o for o in out if o is not c and o.level >= c.level]
-        for o in rivals:
-            c.against.append(
-                case.account_signal(
-                    o.account_id,
-                    o.group.label,
-                    f"Another account also matches {level_phrase(o.level, c.person.name)}: "
-                    f"{cite(o.group.label)}.",
-                )
-            )
+    out.sort(key=lambda c: (-(c.level or 0), c.group.label))
+    for c in out:
+        _add_rivals(case, c, out)
     return out
+
+
+def pair(case: Case, person: Person, group: AccountGroup) -> Candidate:
+    """The records for and against any account and any person, for an expert who picked the two
+    together: also where no record puts the person's name on the account (level None)."""
+    c = _weigh(case, person, group, _names_found(case, person, group))
+    _add_rivals(case, c, candidates(case, person))
+    return c
+
+
+def _add_rivals(case: Case, c: Candidate, others: list[Candidate]) -> None:
+    """Against a link: the other accounts that carry the name at least as well."""
+    c.against += [
+        case.account_signal(o.account_id, o.group.label, RIVAL, o.account_id)
+        for o in others
+        if o.group is not c.group and o.level is not None and o.level >= (c.level or 0)
+    ]
 
 
 # ---------------------------------------------------------------- storing proposals
@@ -656,41 +673,66 @@ def propose_links(conn: sqlite3.Connection, clock: Clock | None = None) -> Propo
 # ---------------------------------------------------------------- names in the document
 
 
-def claims_naming(conn: sqlite3.Connection, person: Person) -> list[tuple[str, str]]:
-    """Claims (not removed) that use the person's full name or surname, the way the assumption
-    filler resolves names, or one of their aliases, whole. (claim id, text)."""
-    if not person.words and not person.aliases:
-        return []
+def names_person(person: Person, text: str) -> bool:
+    """Whether a claim's text uses the person's full name or surname, the way the assumption
+    filler resolves names, or one of their aliases, whole."""
     names = {" ".join(person.words), person.words[-1]} if person.words else set()
-    out = []
-    for cid, text in conn.execute(
-        "SELECT id, text FROM claims WHERE status != 'removed' ORDER BY id"
-    ):
-        flat = " ".join(_nfc(text).casefold().split())
-        if any(_word_in(n, flat) for n in names) or any(
-            aliases.written(a, text) is not None for a in person.aliases
-        ):
-            out.append((cid, text))
-    return out
+    flat = " ".join(_nfc(text).casefold().split())
+    return any(_word_in(n, flat) for n in names) or any(
+        aliases.written(a, text) is not None for a in person.aliases
+    )
+
+
+def claims_naming(conn: sqlite3.Connection, person: Person) -> list[tuple[str, str]]:
+    """Claims (not removed) that use the person's name (names_person). (claim id, text)."""
+    return [
+        (cid, text)
+        for cid, text in conn.execute(
+            "SELECT id, text FROM claims WHERE status != 'removed' ORDER BY id"
+        )
+        if names_person(person, text)
+    ]
 
 
 def claims_stating(case: Case, c: Candidate) -> list[str]:
     """Identity claims that state this very link: they use the person's name and a name, user
     name or number the account carries."""
     names = {_nfc(s.text).casefold() for s in c.group.names} | {c.group.identifier.casefold()}
-    out = []
-    for cid, _text in claims_naming(case.conn, c.person):
-        row = case.conn.execute(
-            "SELECT text, claim_type FROM claims WHERE id = ?", (cid,)
-        ).fetchone()
-        text = _nfc(row[0]).casefold()
-        if row[1] == "identity" and any(n and _word_in(n, text) for n in names):
-            out.append(cid)
-    return out
+    return [
+        x.id
+        for x in case.claims
+        if x.claim_type == "identity"
+        and names_person(c.person, x.text)
+        and any(n and _word_in(n, _nfc(x.text).casefold()) for n in names)
+    ]
+
+
+# a run of digits a claim may write a phone number with: "+1 (212) 555-0182"
+_NUMBER = re.compile(r"\+?\(?\d[\d\s().-]{5,}\d")
+
+
+def written_in(group: AccountGroup, text: str) -> str:
+    """How a claim's text writes an account, as it writes it: its number or id, else a name on it
+    ("+1 (212) 555-0182", "@northstar"). "" when the text writes neither."""
+    text = _nfc(text)
+    for m in _NUMBER.finditer(text):
+        if account_names.holds(m.group(), group.identifier, group.app):
+            return m.group()
+    flat = text.casefold()
+    for name in [group.identifier, *(s.text for s in group.names)]:
+        found = _word(_nfc(name).strip().casefold(), flat) if len(name.strip()) >= 3 else None
+        if found is not None:
+            return text[found.start() : found.end()] if len(flat) == len(text) else name
+    return ""
+
+
+def _word(needle: str, hay: str) -> re.Match[str] | None:
+    """Where a text writes a name whole, never inside a longer word or a handle."""
+    return re.search(r"(?<![\w@])" + re.escape(needle) + r"(?!\w)", hay)
 
 
 def _word_in(needle: str, hay: str) -> bool:
-    return re.search(r"(?<![\w@])" + re.escape(needle) + r"(?!\w)", hay) is not None
+    return _word(needle, hay) is not None
 
 
 def resolves(persons: Iterable[Person], name: str) -> list[str]:
@@ -716,7 +758,9 @@ class UnplacedName:
 def unplaced_names(conn: sqlite3.Connection, persons: list[Person]) -> list[UnplacedName]:
     """Names the claims use that resolve to no person, or to several. Capitalised runs of words
     in the claim text, plus the names the assumption filler's model output proposed for a claim
-    and that appear verbatim in it. Suggestions for the expert; nothing is created."""
+    and that appear verbatim in it. Left out: a name the expert set aside
+    (core/identity/set_aside.py), or already gave to a phone, an account or an event.
+    Suggestions for the expert; nothing is created."""
     found: dict[str, set[str]] = defaultdict(set)
     shown: dict[str, str] = {}
     claims = dict(conn.execute("SELECT id, text FROM claims WHERE status != 'removed'"))
@@ -737,11 +781,23 @@ def unplaced_names(conn: sqlite3.Connection, persons: list[Person]) -> list[Unpl
         if cid in claims and _word_in(_nfc(name).casefold(), _nfc(claims[cid]).casefold()):
             add(name, cid)
     out = []
+    aside, taken = set_aside.names(conn), _names_of_things(conn)
     for k, cids in found.items():
         hits = resolves(persons, shown[k])
+        if not hits and (aliases.key(shown[k]) in aside or aliases.forms(shown[k]) & taken):
+            continue
         if len(hits) != 1:
             out.append(UnplacedName(shown[k], tuple(sorted(cids)), len(hits)))
     return sorted(out, key=lambda u: (-len(u.claim_ids), u.name.casefold()))
+
+
+def _names_of_things(conn: sqlite3.Connection) -> set[str]:
+    """Every form of a name the expert gave a phone, an account or an event, which is what a
+    claim that prints it means."""
+    names = [n for each in device_names.logged_names(conn).values() for n in each]
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'case_events'").fetchone():
+        names += [r[0] for r in conn.execute("SELECT name FROM case_events")]
+    return {f for n in names for f in aliases.forms(n)} | set(account_names.forms(conn))
 
 
 def _filler_people(conn: sqlite3.Connection) -> list[tuple[str, str]]:
@@ -767,20 +823,3 @@ def _filler_people(conn: sqlite3.Connection) -> list[tuple[str, str]]:
             people = p.get("people", []) if isinstance(p, dict) else []
             out += [(cid, n) for n in people if isinstance(n, str) and n.strip()]
     return out
-
-
-def searched_note(case: Case) -> str:
-    """What a search for a person's name on accounts covered, for a person with no candidate."""
-    parts = []
-    for sid, info in sorted(case.data.sources.items()):
-        cover = {
-            Fidelity.FULL_EXTRACTION: "a full extraction",
-            Fidelity.CURATED_REPORT: "an examiner-curated report, so names left out of it "
-            "were not searched",
-            Fidelity.UNKNOWN: "of unknown coverage",
-        }[info.fidelity]
-        parts.append(f"{cite(case.where(sid))}, {cover}")
-    return (
-        "Searched saved contacts, account names, one-to-one thread titles, printed senders, "
-        "user names and messages where the user names themselves, on " + "; ".join(parts) + "."
-    )

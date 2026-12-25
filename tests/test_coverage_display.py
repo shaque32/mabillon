@@ -126,7 +126,11 @@ def test_case_screen_refuses_an_unknown_date_order(ambiguous, tmp_path):
     app = _screen(tmp_path)
     _send(app, ambiguous, date_order="ymd")
     page = _setup(app)
-    assert "Not imported: the date order is month first or day first" in page
+    # at the top of the page, and at the field the file was chosen in
+    assert "Not added: the date order is month first or day first" in page
+    field = page.split("name='kind' value='report'", 1)[1].split("</section>", 1)[0]
+    why = field.split("id='why-report'", 1)[1].split("</div>", 1)[0]
+    assert "The date order is month first or day first" in why
     assert app.case is not None and not list(app.case.inputs.iterdir())
 
 
