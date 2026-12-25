@@ -214,7 +214,8 @@ def zone_of(claim: str, at: int, clocks: Sequence[int]) -> tzinfo | None:
     zones = {str(_zone(m)): _zone(m) for m in said}
     if len(zones) != 1 or _LOCAL.search(claim, a, b):
         return None
-    if any(_ANOTHER_WAY.search(claim, at, m.start()) for m in said if a <= m.start() < b):
+    undated = ca._undated(claim)
+    if any(_ANOTHER_WAY.search(undated, at, m.start()) for m in said if a <= m.start() < b):
         return None  # "11:00 p.m., when it was already April 1 in UTC"
     return next(iter(zones.values()))
 
@@ -513,7 +514,8 @@ _NO_THEN = re.compile(  # "the next call", "since then", "two minutes later": re
     r"|seconds?|moments?|'s) $"
 )
 _REPLIED = re.compile(
-    r"\b(?:replied|responded|wrote back|texted back|called (?:\w+ )?back|returned the call)\b"
+    r"\b(?:replied|responded|wrote back|texted back|called (?:\w+ )?back|returned the call"
+    r"|answered(?=[,:]? ?(?:\0|that\b|yes\b|no\b)))"
 )
 _PRECEDED = re.compile(  # "followed within seconds by"
     r"\b(?P<w>preceded|followed)\b(?:(?P<by>(?: [\w-]+){0,5}? by\b)"
@@ -752,6 +754,11 @@ class Days:
         n = self.clauses.index(c)
         return next((x for x in reversed(self.clauses[:n]) if x.rows), None)
 
+    def _uncited(self, c: Clause) -> Clause | None:
+        """The clause just before, when it tells of a message or a call and no record is cited."""
+        n = self.clauses.index(c)
+        return self.clauses[n - 1] if n and self._does(self.clauses[n - 1]) else None
+
     def _main(self, c: Clause) -> Clause | None:
         """The clause that an "after ..." or "before ..." belongs to."""
         n, a = self.clauses.index(c), c.spans[0][0]
@@ -760,17 +767,23 @@ class Days:
             r"\b(?:and|but|that),? $", head
         )
         others = self.clauses[n + 1 :] if opens else reversed(self.clauses[:n])
+        here = self._sentence(a)
         return next(
-            (x for x in others if not x.under and self._sentence(x.spans[-1][0])
-             == self._sentence(a)), None
+            (
+                x
+                for x in others
+                if not x.under and any(here in (self._sentence(i), self._sentence(j - 1))
+                                       for i, j in x.spans)
+            ),
+            None,
         )  # fmt: skip
 
     def _main_rows(self, main: Clause, sub: Clause) -> list[Any]:
         """The records of what stands before or after something else; "the message came two
         minutes after one that asked" speaks of the clause before."""
-        if {r.id for r in main.rows} <= {r.id for r in sub.rows} and len(main.rows) == 1:
-            if prior := self._before(main):
-                return prior.rows
+        ids, under = ({r.id for r in x.rows} for x in (main, sub))
+        if ids <= under and len(ids) == 1 and (prior := self._before(main)):
+            return [*prior.rows, *(main.rows if under - ids else [])]
         return main.rows
 
     # ------------------------------------------------------------------ order
@@ -812,7 +825,7 @@ class Days:
                     or self._told(m.start(), m.end())
                     or rx is _THEN
                     and _NO_THEN.search(t[: m.start()])
-                    or not (prior := self._before(c))
+                    or not (prior := self._before(c) or self._uncited(c))
                     or _NOT_SO.search(" ".join(t[a:b] for a, b in c.spans))
                     or rx is _REPLIED
                     and re.match(r" to\b", t[m.end() :])
@@ -862,8 +875,10 @@ class Days:
         pairs = [(b, a) if back else (a, b) for a in there for b in here if self._different(a, b)]
         return pairs, len(self.clauses) > 1 or len(self.every) > 1
 
-    def _gap(self, at: int, end: int, way: str, said: str, fits_: Callable[[float], bool],
-             near: Callable[[float], bool] | None = None) -> Reading | None:  # fmt: skip
+    def _gap(
+        self, at: int, end: int, way: str, said: str, fits_: Callable[[float], bool]
+    ) -> Reading | None:
+        """Whether two cited records stand as far apart as the claim's words say."""
         pairs, both = self._pairs(at, end, way)
         if not pairs:
             return Reading(at, end, f"{said!r} stands between two records: cite both") if both \
@@ -906,9 +921,15 @@ class Days:
             if any(a < m.end() and m.start() < b for a, b in taken) or self._told(*m.span()):
                 continue
             c = self._clause(m.start())
-            if c is None or c.under or not self._before(c):
+            if c is None or c.under:
                 continue
             most = 65 if "hour" in m[0] else 5 if "second" in m[0] else 30 if "min" in m[0] else 15
+            if not self._before(c):  # what came before is not told: all of them came that soon
+                times = sorted(r.ts for r in self._rows_at(m.start(), c))
+                if times and (times[-1] - times[0]).total_seconds() > (most + 1) * 60:
+                    why = f"the records it cites do not all stand {m[0]!r} of one another"
+                    out.append(Reading(m.start(), m.end(), why))
+                continue
             r = self._gap(m.start(), m.end(), "later", m[0], lambda g, n=most: -2 <= g <= n * 60)
             out += [r] if r else []
         for m in _CLOSE.finditer(t):
