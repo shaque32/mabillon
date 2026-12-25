@@ -101,9 +101,9 @@ def test_a_message_that_holds_a_file_or_stands_in_a_group_may_be_said_to():
     ("way", "claim", "why"),
     [
         ("missed", "QUILL missed a call from ADEYEMI.", ""),
-        ("missed", "ADEYEMI called QUILL, who answered.", "marks every call it cites as missed"),
+        ("missed", "ADEYEMI called QUILL, who answered.", "'answered': only an incoming call"),
         ("incoming", "ADEYEMI called QUILL, who answered.", ""),
-        ("incoming", "QUILL has a missed call.", "marks no call it cites as missed"),
+        ("incoming", "QUILL has a missed call.", "'missed': no call it cites is marked"),
         ("incoming", "ADEYEMI made a video call to QUILL.", "said to be a video one"),
     ],
 )

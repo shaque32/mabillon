@@ -25,6 +25,7 @@ from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_grounds import not_found, only_who, reaches, stranger, unnamed_side
+from core.audit.claim_phones import other_phone
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
@@ -667,10 +668,11 @@ class AnswerCheck:
             return out
         if not p.records and not p.searches:
             return ["it rests on no record and no search: cite what shows it, or it is open"]
-        if m := self._read_into(p) or self._how_it_went(claim, p, beside):
+        if m := self._read_into(p):
             return [m]
+        went = self._how_it_went(claim, p, beside)
         if p.finding == "differs":
-            return self._differs(claim, p, again)
+            return [went] if went else self._differs(claim, p, again)
         ids = {r.id for r in p.records} | {i for f in again for i in f.ids}
         if p.finding == "shown":
             for f in again:
@@ -683,7 +685,8 @@ class AnswerCheck:
             out += self._none_period(claim, p, again) + self._writer(p)
             if out or not ids:
                 return out
-        out += self._grounds(claim, p) + self._confirm(claim, p)
+        out += self._grounds(claim, p) or ([went] if went else [])
+        out += self._confirm(claim, p)
         return out or self._details(claim, p, ids)
 
     def _read_into(self, p: Part) -> str:
@@ -1145,6 +1148,9 @@ class AnswerCheck:
         if p.finding == "shown":
             out += self._miscounted(claim, p) + self._who_to_whom(claim, p)
             out += self._unlike(claim, p) + self._none_or_edge(claim, p) + self._apart(p)
+            cited = [self.search.row(c.id) for c in p.records]
+            if cited and all(cited) and (why := other_phone(self.counter, _flat(p.words), cited)):
+                out.append(why)
         meant = {r.id for r in self._meant(claim, p)}
         if meant and meant != {c.id for c in p.records if self.search.row(c.id)}:
             ids = meant

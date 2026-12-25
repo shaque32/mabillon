@@ -95,8 +95,8 @@ toll billing carrier network system
 """
 _WORDS = frozenset(" ".join((_GRAMMAR, _FRAMING, _TIME, _CALLS, _RECORD)).split())
 _DAYS = frozenset(
-    "monday tuesday wednesday thursday friday saturday sunday january february march april may june july"
-    " august september october november december jan feb mar apr jun jul aug sep sept oct nov dec"
+    "monday tuesday wednesday thursday friday saturday sunday january february march april"
+    " may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec"
     " weekday weekdays weekend spring summer fall autumn winter".split()
 )
 _COUNTING = re.compile(
@@ -110,7 +110,7 @@ _ONE_WORD = re.compile(r"(?<![\w@.])[^\W\d_]+(?:['’][^\W\d_]+)?(?![\w@]|\.\w)"
 # "her office line", "New York time"
 _WHOSE_LINE = re.compile(r"\b(?:home|office|work|business|desk|house|store|shop)$", re.I)
 _LINE = re.compile(r"\W+(?:tele)?(?:phone|number|line|cell|landline|account)s?\b", re.I)
-_HOUR_THERE = re.compile(
+_HOUR_THERE = re.compile(  # "a little after four in the morning in Chicago"
     r"\b(?:morning|afternoon|evening|night|noon|midnight|time)\b[^.;,]{0,40} in(?: New)?$"
 )
 _CITY_TIME = re.compile(r"(?:\W+[A-Z]\w+)?\W+(?:local )?[Tt]ime\b")
@@ -162,6 +162,14 @@ _ORDER = re.compile(r"\b(?:before|after|earlier|later|first|last|preced\w+|follo
 _AFTER = re.compile(r"\b(?:before|after|following|of|since|during|until)\b[^.;,]{0,40}$", re.I)
 
 
+# which way it went
+_WENT = re.compile(
+    r"\b(?:called|phoned|telephoned|dial(?:l?ed|s)|rang|made|placed|received|initiated|incoming"
+    r"|outgoing|inbound|outbound|(?:came|coming|went) (?:in|out|from|to))\b",
+    re.I,
+)
+
+
 class CallWords:
     """The words of a part that rests on call records alone, against those records."""
 
@@ -189,7 +197,7 @@ class CallWords:
                 continue
             if m[0][0].isupper() and (_CITY_TIME.match(after) or _HOUR_THERE.search(before)):
                 continue
-            starts = not before or before[-1] in ".!?"
+            starts = (not before or before[-1] in ".!?") and not m[0].isupper()
             # a name nobody in the case has: who it is, is asked elsewhere, but no log holds a place
             if m[0][0].isupper() and not starts and not _PLACE.search(before):
                 continue
@@ -227,6 +235,9 @@ class CallWords:
         """Why the words on how a call went are not shown by the calls a part cites, or "". `near`
         gives the calls that the words at a place speak of, `beside` every record the answer
         cites."""
+        for m in _WENT.finditer(said):
+            if all(r.direction == "unknown" and not all(r.sides) for r in near(m.start())):
+                return f"{m[0]!r}: the call it cites does not say which way it went"
         rest = said
         for m in _UNTAKEN.finditer(said):
             rest = rest[: m.start()] + " " * len(m[0]) + rest[m.end() :]

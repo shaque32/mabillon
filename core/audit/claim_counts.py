@@ -298,13 +298,18 @@ _NO_WAY = re.compile(
     r"|conversation|had|shared|or)\b",
     re.I,
 )
-_IN_FILE = re.compile(
-    r"@(?:'s? (?:[\w-]+ ){0,3}?(?:phone|report|log|logs|history|records|extraction|device))?"
-    r" (?:\w+ )?(?:logs?|logged|record(?:ed|s)?|shows?|showed|holds?|lists?|listed|contains?"
-    r"|registered|reflects?)\b"
-    r"|\b(?:recorded|logged|listed|stored|held|as shown|appear\w*|report for|report of"
-    r"|records? (?:of|on|from)|log (?:of|on|from)|logs (?:of|on|from)|extraction of)"
-    r" (?:on |in |by )?(?:the )?@",
+_MARK = "\x02[^\x03]*\x03"  # a name, as Counter.marked writes it
+# a record said to stand in the file of a phone or a person
+IN_FILE = re.compile(
+    (
+        r"@(?:'s? (?:[\w-]+ ){0,3}?(?:phone|report|log|logs|history|records|extraction|device))?"
+        r" (?:\w+ )?(?:logs?|logged|record(?:ed|s)?|shows?|showed|holds?|lists?|listed|contains?"
+        r"|registered|reflects?)\b"
+        r"|\b(?:recorded|logged|listed|stored|held|as shown|appear\w*|report for|report of"
+        r"|records? (?:of|on|from)|log (?:of|on|from)|logs (?:of|on|from)"
+        r"|extraction of|according to)"
+        r" (?:on |in |by )?(?:the )?@"
+    ).replace("@", _MARK),
     re.I,
 )
 _ENDING = re.compile(r"\bend(?:ing|s|ed)? (?:in |with )?(\d{3,4})\b", re.I)
@@ -454,7 +459,7 @@ class Counter:
             out.low = out.high = len(set(far_sides))
         ways = {r.direction.replace("missed", "incoming") for g in out.groups for r in g[:1]}
         if len({n[2] for n in far} | set(ending)) and {"incoming", "outgoing"} <= ways:
-            pair = "\x03 and \x02" in self._marked(whole, on)  # "ORLOV and DIAZ had three"
+            pair = "\x03 and \x02" in self.marked(whole, on)  # "ORLOV and DIAZ had three"
             out.unread = not pair and not _NO_WAY.search(whole) and not c.each_way
         return out
 
@@ -494,13 +499,13 @@ class Counter:
             return False
         if r.group and not apps and _OWN_TEXT.search(said) and not s.by_text(r):
             return False
-        for m in _IN_FILE.finditer(self._marked(whole, on)):
+        for m in IN_FILE.finditer(self.marked(whole, on)):
             n = next((x for x in re.findall(r"\x02([^\x03]*)\x03", m[0])), "")
             if n in s.phones and n not in self.sides(r)[2]:
                 return False
         return True
 
-    def _marked(self, said: str, on: set[str]) -> str:
+    def marked(self, said: str, on: set[str]) -> str:
         """The words with every name written as a mark, so that a form can stand around it."""
         out, at = [], 0
         for a, b, n in self._named(said, on):
@@ -518,7 +523,7 @@ class Counter:
         if not c.every:  # "ORLOV placed two and received one", "ORLOV sent two texts and a photo"
             who = [head[a:b] for a, b, _ in self._named(head, on)][:1]
             texts += [f"{x} {re.sub(_LEADS, '', said)}" for x in who] + [head + " " + said]
-        marked = self._marked(whole, on)
+        marked = self.marked(whole, on)
         names = [n for n in re.findall(r"\x02([^\x03]*)\x03", marked)]
         far = [n for n in dict.fromkeys(names) if n not in own]
         numbers = [x for x in (r.sides[0], *r.sides[1]) if x]
@@ -537,7 +542,7 @@ class Counter:
         if far and r.direction == "unknown" and not (r.sides[0] and r.sides[1]):
             return None
         for text in texts:
-            ways = _named_ways(self._marked(text, on))
+            ways = _named_ways(self.marked(text, on))
             for side, who in ((sent, ways[0]), (got, ways[1])) if ways else ():
                 if who and side and not any(n in side for n in who):
                     return False
@@ -584,7 +589,7 @@ def _named_ways(marked: str) -> tuple[list[str], list[str]] | None:
     for forms in (_FROM, _TO):
         hits: list[str] = []
         for f in forms:
-            for m in re.finditer(f.replace("@", "\x02[^\x03]*\x03"), text, re.I):
+            for m in re.finditer(f.replace("@", _MARK), text, re.I):
                 hits += re.findall(r"\x02([^\x03]*)\x03", m[0])[-1:]
                 # "from ORLOV and DIAZ": a list goes with its first name
                 rest = text[m.end() :]
