@@ -314,10 +314,17 @@ _BOTH_ENDS_RE = re.compile(
     r"\d{1,2}(?::\d{2}){0,2}\s*[ap]\.?m\b",
     re.IGNORECASE,
 )
-# "on March 12, 2026, two days after the seizure.": where the date falls
+# "on March 12, 2026, two days after the seizure.", "On March 21, 2026, the day after the raid,
+# REYES wrote": where the date falls, closed by a comma or the end of the sentence
 _FALLS_RE = re.compile(
-    r"^\s*,\s*(?:about\s+)?[\w-]+\s+(?:hours?|days?|weeks?|months?)\s+(?:after|before)\s+"
-    r"(?:the|his|her|their|[A-Z][\w-]*['\u2019]s)\s+[\w-]+\s*\.?\s*$"
+    r"^\s*,\s*(?:(?:about\s+)?[\w-]+\s+(?:hours?|days?|weeks?|months?)|the\s+(?:very\s+)?"
+    r"(?:day|night|morning|evening|afternoon))\s+(?:after|before|of)\s+"
+    r"(?:[Tt]he|his|her|their|[A-Z][\w-]*['\u2019]s)\s+[\w-]+\s*(?:,|\.?\s*$)"
+)
+# "On March 18, 2026, later that evening, PETROV called": never "that night" or "minutes later",
+# which may be past midnight
+_LATER_THAT_DAY_RE = re.compile(
+    r"^\s*,\s*later\s+that\s+(?:same\s+)?(?:day|morning|afternoon|evening)\s*,", re.IGNORECASE
 )
 _ONLY_THE_TIME_RE = re.compile(rf"\s*(?>(?:dated\b|{WHEN}|\.)\s*)*+", re.IGNORECASE)
 # "That day, June 2, 2026,", "On Thanksgiving morning, November 26, 2026,"
@@ -362,13 +369,17 @@ _NOTES_OF_RE = re.compile(
     rf"\s+(?:of|dated|from)\s+(?>{WHEN}\s*)*+$",
     re.IGNORECASE,
 )
+# "Notes for the day of June 2, 2026, REYES called"
+_NOTES_FOR_RE = re.compile(
+    rf"\w\s+(?:for|on|about)\s+the\s+(?:{_DAY_PART})\s+of\s+(?>{WHEN}\s*)*+$", re.IGNORECASE
+)
 _IN_ONE_RE = re.compile(
     rf"\s*in\s+(?:an?|the|one)\s+(?:[\w-]+\s+){{0,3}}?{_NOUN}\s+(?:of|dated|from)\b", re.IGNORECASE
 )
 # "During the period from June 2 to June 9, 2026, REYES called": nothing but the time
 _THE_PERIOD_RE = re.compile(
-    r"\s*(?:during|in|within|throughout|for)\s+the\s+(?:(?:entire|whole|same|time)\s+)*period\s+"
-    r"(?:of|from|between)\s+$",
+    r"\s*(?:during|in|within|throughout|for)\s+the\s+(?:(?:entire|whole|same|time)\s+)*"
+    r"(?:period\s+(?:of|from|between)|month\s+of)\s+$",
     re.IGNORECASE,
 )
 _A_LEAD_RE = re.compile(r"\b(?:on|at|in|of|from|between|during)\b", re.IGNORECASE)
@@ -394,6 +405,7 @@ def _of_a_heading(text: str, begin: int, start: int, end: int) -> str | None:
     # "Lab notes of June 2, 2026, REYES wrote", never "On the evening of June 2, 2026, REYES wrote"
     notes = re.match(r"\s*,", text[end:]) is not None and _NOTES_OF_RE.search(lead) is not None
     notes = notes and _IN_ONE_RE.match(lead) is None and _THE_PERIOD_RE.fullmatch(lead) is None
+    notes = notes or _NOTES_FOR_RE.search(lead) is not None
     if notes or _HEADS_RE.match(text, end) or _LED_TO_RE.search(lead) is None:
         return _short(lead) or "the date"
     return None
@@ -451,7 +463,8 @@ def another_acts_date(
         return _short(sentence)
     # "On June 2, 2026, the lab found that REYES wrote": the words up to the act, as those before
     between = sentence[end - begin : act]
-    between = _USED_TO_RE.sub(" ", between)
+    between = _FALLS_RE.sub(" ", _USED_TO_RE.sub(" ", between))
+    between = _LATER_THAT_DAY_RE.sub(" ", between)
     if (whose := _WHOSE_RE.search(between)) is not None:
         return whose.group(0)
     return _unread_word(between, starts=False)

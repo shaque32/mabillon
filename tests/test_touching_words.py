@@ -235,20 +235,40 @@ def test_words_after_a_date_that_widen_it_are_refused(rest, t):
         "The call of March 18, 2026 was answered.",
         "PETROV's March 18, 2026 call to REYES was answered.",
         'PETROV wrote to REYES on March 18, 2026, "on my way", from the TARGET PHONE.',
-        "Calls between PETROV and REYES (March 18, 2026).",
         "On March 18, 2026 (UTC), PETROV called REYES.",
         "PETROV called REYES on March 18, 2026, local time.",
-        "On March 18, 2026, moments later, PETROV called REYES.",
-        "On March 18, 2026, less than a minute later, PETROV called REYES.",
         "On March 18, 2026, later that evening, PETROV called REYES.",
         "On March 18, 2026, two days after the raid, PETROV called REYES.",
         "On March 18, 2026, the day after the raid, PETROV called REYES.",
         "PETROV and REYES had no contact at all on March 18, 2026.",
-        "Records show March 18, 2026 for the call from PETROV to REYES.",
     ],
 )
 def test_a_plain_date_is_still_read(text, t):
     check_window(datetime(2026, 3, 18), datetime(2026, 3, 19), "March 18, 2026", text, "", t)
+
+
+# own_date.py and own_length.py leave these unread since filler 38; these words alone do not
+@pytest.mark.usefixtures("any_date_or_length")
+@pytest.mark.parametrize("t", TESTED)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Calls between PETROV and REYES (March 18, 2026).",
+        "On March 18, 2026, moments later, PETROV called REYES.",
+        "On March 18, 2026, less than a minute later, PETROV called REYES.",
+        "Records show March 18, 2026 for the call from PETROV to REYES.",
+    ],
+)
+def test_the_words_beside_these_dates_are_plain(text, t):
+    check_window(datetime(2026, 3, 18), datetime(2026, 3, 19), "March 18, 2026", text, "", t)
+
+
+@pytest.mark.usefixtures("any_date_or_length")
+@pytest.mark.parametrize(
+    "text", ["A call (two minutes) to REYES.", "The call ended after two minutes."]
+)
+def test_the_words_beside_these_lengths_are_plain(text):
+    assert duration_range("two minutes", text) == (120, 179)
 
 
 @pytest.mark.parametrize("t", TESTED)
@@ -423,12 +443,10 @@ def test_words_after_a_length_that_code_does_not_read_are_refused(rest):
         "A call that lasted two minutes and ended at 9 p.m.",
         "The call lasted two minutes on March 18, 2026.",
         "Its duration was two minutes, according to the log.",
-        "A call (two minutes) to REYES.",
         "Both phones record the call, each two minutes long.",
         "The two minutes call at 9 p.m. was answered.",
         "The call lasted exactly two minutes.",
         "The call lasted a full two minutes.",
-        "The call ended after two minutes.",
         "The call lasted two minutes in the evening of March 18, 2026.",
     ],
 )

@@ -17,6 +17,12 @@
     minutes", "a two minute call with Y").
   - "During June 2", "throughout June" and "in the period from June 2 to June 9, inclusive" are
     read again. "During the trip of June 2" is not.
+  - "On March 21, the day after the raid, REYES wrote" is read: those words only say where the date
+    falls. "The day after DIAZ called" tells a second act and leaves the date unread. "Later that
+    evening" and "in the month of June" are read too; "moments later" and "later that night" are
+    not, since the act may fall past midnight.
+  - "Spoke for two minutes and hung up", "lasted two minutes and ended at 9 p.m.", "its duration
+    was two minutes" and "the two minute call was answered" are read as the call's length.
   - "Called for less than a minute" was Contradicted by a call logged at 0 seconds. It stays open.
 - Where: PR #394
 - Verified: `tests/test_own_date_and_length.py`, `tests/checks/test_unit.py`. The review's 154

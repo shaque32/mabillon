@@ -368,3 +368,58 @@ def test_notes_for_a_period_still_leave_its_dates_unread():
     at = text.index("June 2")
     end = text.index(", REYES")
     assert another_acts_date(text, at, end, ranged=True) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'On June 2, 2026, the day after the RAID, REYES wrote "need 2 more".',
+        "On June 2, 2026, the day of the search, REYES and DIAZ had no contact.",
+        'On June 2, 2026, two days before his arrest, REYES wrote "need 2 more".',
+        'REYES wrote "need 2 more" on June 2, 2026, the day after the raid.',
+        'REYES wrote "need 2 more" on June 2, 2026, the night of the raid, to DIAZ.',
+        'On June 2, 2026, later that evening, REYES wrote "need 2 more".',
+        "On June 2, 2026, 14 messages passed between them.",
+    ],
+)
+def test_words_for_where_the_date_falls_leave_it_the_acts(text):
+    assert other(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'On June 2, 2026, the day after DIAZ called, REYES wrote "need 2 more".',
+        'On June 2, 2026, the day after the raid REYES wrote "need 2 more".',
+        'On June 2, 2026, the day after, REYES wrote "need 2 more".',
+        'On June 2, 2026, later that night, REYES wrote "need 2 more".',
+        "The phone passed between them on June 2, 2026.",
+        "Notes for the day of June 2, 2026, REYES called DIAZ.",
+        "Notes for the month of June 2026, REYES called DIAZ.",
+        'On June 2, 2026, the day after the raid, DIAZ said that REYES wrote "need 2 more".',
+        'The day after the raid of June 2, 2026, REYES wrote "need 2 more".',
+        'REYES wrote "need 2 more" the day after the raid on June 2, 2026.',
+        'REYES wrote "need 2 more" on June 2, 2026, the day after the raid, and DIAZ was in Miami.',
+    ],
+)
+def test_words_for_another_day_beside_the_date_leave_it_unread(text):
+    assert other(text) is not None
+
+
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        ("Item 1 called REYES, and its duration was {}.", True),
+        ("Item 1 met REYES, and its duration was {}.", False),
+        ("REYES and DIAZ spoke for {} and hung up.", True),
+        ("Item 1 called REYES, waited for {} and hung up.", False),
+        ("The call lasted {} and ended at 9 p.m.", True),
+        ("The call lasted {} and ended at 9 p.m. and he called again.", False),
+        ("The {} call to REYES was answered.", True),
+        ("The call lasted {} in the evening of June 2, 2026.", True),
+        ("The call lasted {} in the morning and 10 in the afternoon.", False),
+        ("The call lasted {} on June 2 and 10 on June 3.", False),
+    ],
+)
+def test_a_length_that_closes_with_the_end_of_its_call(text, read):
+    assert (another_length(*text.split("{}")) is None) is read
