@@ -15,7 +15,7 @@
   - `testability.accept`: press Reject under "Change this decision" on the claim's page (only the
     evaluation and the scripted demo run the agent today).
   Then re-run the verdicts, and run the audit again if an identity link or an agent's proposal changed.
-- Where: PR #386
+- Where: main (#386 via #388, merged 2026-12-25)
 - Verified: `tests/test_enter_key.py` walks the pages of an audited synthetic case and fails on any
   form where Enter would reach a button that records something; it fails without the change. The
   scripted demo in Chromium (2026-12-25, Linux), before and after: Enter in every kind of box of
@@ -31,7 +31,4 @@
   `packaging/safari_scroll.py` now presses Enter in two reason boxes on the Mac CI job, which only
   reports. The build tagged `validation-v6` keeps the old behavior.
 - Affects: capabilities (how a decision is entered)
-- Status doc: pending: in the section on the review screen, add "Enter in a text box never records
-  a decision; the examiner clicks the button (since 2026-12-25). Cases reviewed before that can
-  hold an accepted evidence item, a confirmed identity link or an accepted agent proposal that was
-  entered by Enter."
+- Status doc: applied 2026-12-25

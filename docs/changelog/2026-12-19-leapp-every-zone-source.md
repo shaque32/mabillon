@@ -45,7 +45,7 @@
   (`leapp.names_one_clock`). Names that differ at any record still count as a change. Bug
   reports with an empty Source File no longer share one recorded zone property, and a Samsung
   log that agrees with the tables' one zone adds its rows and dates to that zone's line.
-- Where: PR #336 (merges after #369)
+- Where: main (#336 via #388, merged 2026-12-25)
 - Verified: tests/test_zone_sources.py (synthetic LAVA cases: each new source, disagreement,
   bug report with no zone, offset clash, runs, change logs, calendar-edge rows, tableless zone
   entries, and the Claude review cases); tests/test_zone_spans.py (two zones, two
@@ -82,15 +82,4 @@
   the examiner's workflow (no zone can be given for a phone the import found to have changed
   zone, and one given before is shown as set aside, not read); the report (0.48.0: one new
   Limitations item; a truer timeline note)
-- Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.4.3 to 0.4.4
-  (add "0.4.4 #336" to its version list) and after "the Android zone is read from ALEAPP battery
-  usage v4 and v9" add "; since 0.4.4 also from iLEAPP Biome Device.TimeZone, ALEAPP Device
-  Health Services battery tables and a bug report's zone, and a powerlog name whose stated
-  offset it lacks sets no zone; a phone with no one zone has its known zone spans recorded and
-  listed on the coverage page, not yet read by checks (#336)"; and in the paragraph "The
-  examiner can give a phone's time zone when its extraction records none", after "#253)" add
-  " Not for a phone the LEAPP import found to have changed zone: none can be given, and its timed
-  claims stay untested; a zone given before is listed as set aside (#336)." In "Report version",
-  change the number on main to "0.48.0 on main" and add "0.48.0 a zone the expert gave a phone the
-  import found to have changed zone is listed in Limitations as set aside, with who gave it and
-  when (#336)".
+- Status doc: applied 2026-12-25
