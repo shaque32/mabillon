@@ -101,6 +101,13 @@ def test_claim_with_invented_number_is_dropped():
     assert ex.drops[1].reason == "span not verbatim in paragraph"
 
 
+def test_a_number_in_digits_that_the_paragraph_writes_as_a_word_is_kept():
+    para = PARA.model_copy(update={"text": "REYES called DIAZ at 9:05 p.m. for six minutes."})
+    text = "REYES called DIAZ at 9:05 p.m. for 6 minutes."
+    ex, _ = extractor({"claims": [{"text": text, "claim_type": "timing", "span": para.text}]})
+    assert [c.text for c in ex.extract([para])] == [text]
+
+
 def test_span_across_a_pdf_line_break_is_kept():
     from core.claims.extract import span_in
 

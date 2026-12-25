@@ -1081,8 +1081,9 @@ class App:
         """Accept, as written, the proposed claims the page listed (only those: a claim
         proposed after the page was drawn was not read, so it waits), except each claim that
         does not say which record it means, leaves out or changes a limit its paragraph gives,
-        writes a name or number its paragraph does not, or takes a detail from the earlier place
-        sent with it (core/claims/left_out.py), which wait to be decided one by one."""
+        gives a date, time or count that may be another record's, writes a name or number its
+        paragraph does not, or takes a detail from the earlier place sent with it
+        (core/claims/left_out.py), which wait to be decided one by one."""
         shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
@@ -1092,7 +1093,7 @@ class App:
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
         held: list[str] = []  # to be decided one by one
-        vague = limited = unwritten = elsewhere = ended = 0
+        vague = limited = unwritten = elsewhere = ended = other = 0
         for cid in shown:
             if cid not in still:
                 continue
@@ -1103,6 +1104,7 @@ class App:
                 held.append(cid)
                 vague += why.unclear
                 limited += bool(why.limits)
+                other += bool(why.elsewhere)
                 unwritten += bool(why.names)
                 elsewhere += bool(why.places)
                 ended += bool(why.quote_ends)
@@ -1126,6 +1128,11 @@ class App:
                     limited,
                     "leaves out or changes a limit its paragraph gives",
                     "leave out or change a limit their paragraph gives",
+                ),
+                (
+                    other,
+                    "gives a date, time or count that may be another record's",
+                    "give a date, time or count that may be another record's",
                 ),
                 (
                     unwritten,

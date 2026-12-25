@@ -1010,6 +1010,36 @@ def test_a_claim_that_drops_its_paragraphs_limit_is_marked_and_waits(app, inputs
     assert left == ["claim:named"]
 
 
+def test_a_claim_with_a_fact_of_another_record_is_marked_and_waits(app, inputs):
+    """A 62-minute call claimed as 45 minutes, because a later call lasted 45."""
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    before = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    with conn:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = text || ' At 9:05 p.m. VOSS called MORA for 62"
+            " minutes. At 9:40 a.m. KELLER called MORA for 45 minutes.'"
+            " WHERE id = (SELECT paragraph_id FROM claims WHERE id = ?)",
+            (before[0],),
+        )
+    _propose_one_more(conn, "At 9:05 p.m. VOSS called MORA for 45 minutes.")
+    setup = html.unescape(re.sub(r"</?span[^>]*>|</?bdi[^>]*>", "", get(app, "/setup").text))
+    row = re.search(r"<tr id='claim-claim:named'>.*?</tr>", setup, re.S).group(0)
+    assert (
+        "This claim says \u201c45 minutes\u201d, which its paragraph may say of another record."
+        " Check that it belongs to this one." in row
+    )
+    assert "<details class='claim-para' open>" in row
+    held = "gives a date, time or count that may be another record's"
+    assert f"1 {held} and waits for you one by one." in setup
+    post(app, "/claims/accept_all", claims=",".join([*before, "claim:named"]), next="/setup")
+    assert f"Each {held}. Accept it as written" in html.unescape(flash(app))
+    left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    assert left == ["claim:named"]
+
+
 def test_a_claim_with_several_marks_lists_them_and_a_vague_one_says_so():
     """One mark is a line. Several are a list under one lead, so none reads as part of another."""
 

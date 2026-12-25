@@ -382,3 +382,176 @@ def test_a_quote_cut_from_a_message_that_says_not_or_if_is_named(text, paragraph
 )  # fmt: skip
 def test_a_quote_that_leaves_no_limit_out_is_not_named(text, paragraph) -> None:
     assert not [x for x in said(text, paragraph) if x[0] == "quote"]
+
+
+# a fact of another record: the paragraph gives it, but not of the claim's own
+
+TWO_CALLS = (
+    "On May 5, 2026, at 9:05 p.m., REYES called DIAZ, and the call lasted 62 minutes. On May 9, "
+    "2026, at 9:40 a.m., REYES called DIAZ, and the call lasted 45 minutes. REYES sent DIAZ 12 "
+    "texts between May 1 and May 9, 2026. MORA sent DIAZ 31 photos from (555) 555-0177."
+)
+FIRST = "On May 5, 2026, at 9:05 p.m., REYES called DIAZ, and the call lasted 62 minutes"
+TEXTS = "REYES sent DIAZ 12 texts between May 1 and May 9, 2026"
+CARRIED = (
+    "On May 5, 2026, REYES called DIAZ at 9:05 p.m. The call lasted 45 seconds. At 9:10 p.m. "
+    "REYES texted DIAZ. On May 6, 2026, MORA called DIAZ at 7:15 a.m. for 3 minutes."
+)
+LISTED = (
+    "On May 5, 2026, REYES called DIAZ at 9:05 p.m. for 45 seconds, at 9:10 p.m. for 62 seconds "
+    "and at 9:20 p.m. for 3 minutes."
+)
+HALVES = "MORA called DIAZ at 9:05 a.m. REYES called DIAZ at 9:05 p.m."
+
+
+def elsewhere(text: str, paragraph: str, span: str) -> list[str]:
+    return [w for k, w in said(text, paragraph, span=span) if k == "elsewhere"]
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph", "span", "words"),
+    [
+        (f"{FIRST[:-10]}45 minutes.", TWO_CALLS, FIRST, ["45 minutes"]),
+        ("At 9:05 p.m. on May 5, 2026, REYES called DIAZ for forty-five minutes.", TWO_CALLS,
+         FIRST, ["forty-five minutes"]),
+        ("REYES called DIAZ at 9:05 p.m. on May 9, 2026 for 62 minutes.", TWO_CALLS, FIRST,
+         ["May 9, 2026"]),
+        ("REYES called DIAZ at 9:40 a.m. on May 5, 2026.", TWO_CALLS, FIRST, ["9:40 a.m."]),
+        # the span names the words of both calls
+        ("REYES called DIAZ at 9:05 p.m. on May 5, 2026 for 45 minutes.", TWO_CALLS, TWO_CALLS,
+         ["45 minutes"]),
+        ("REYES sent DIAZ 31 texts between May 1 and May 9, 2026.", TWO_CALLS, TEXTS, ["31"]),
+        # the paragraph has the number, but of nothing that lasted
+        ("REYES called DIAZ at 9:05 p.m. on May 5, 2026 for 31 minutes.", TWO_CALLS, FIRST,
+         ["31 minutes"]),
+        ("REYES sent DIAZ 12 texts from (555) 555-0177 between May 1 and May 9, 2026.", TWO_CALLS,
+         TEXTS, ["(555) 555-0177"]),
+        # its own sentence gives no date, no length, no time
+        ("At 9:10 p.m. on May 6, 2026, REYES texted DIAZ.", CARRIED, "At 9:10 p.m. REYES texted",
+         ["May 6, 2026"]),
+        ("REYES called DIAZ at 9:05 p.m. on May 5, 2026 for 3 minutes.", CARRIED,
+         "REYES called DIAZ at 9:05 p.m.", ["3 minutes"]),
+        ("The 9:10 p.m. call from REYES to DIAZ on May 5, 2026 lasted 45 seconds.", CARRIED,
+         "The call lasted 45 seconds.", ["9:10 p.m."]),
+        # one sentence that lists several records
+        ("REYES called DIAZ at 9:05 p.m. on May 5, 2026 for 62 seconds.", LISTED, LISTED,
+         ["62 seconds"]),
+        # the same time in the other half of the day, and the same day of another year
+        ("REYES called DIAZ at 9:05 a.m.", HALVES, "REYES called DIAZ at 9:05 p.m.",
+         ["9:05 a.m."]),
+        ("REYES called DIAZ on May 4, 2025.",
+         "REYES called DIAZ on May 4, 2026. On May 4, 2025, he called MORA.",
+         "REYES called DIAZ on May 4, 2026.", ["May 4, 2025"]),
+    ],
+)  # fmt: skip
+def test_a_fact_of_another_record_is_named(text, paragraph, span, words) -> None:
+    assert elsewhere(text, paragraph, span) == words
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph", "span"),
+    [
+        (f"{FIRST}.", TWO_CALLS, FIRST),
+        ("At 21:05 on May 5, 2026, REYES called DIAZ for 62 minutes.", TWO_CALLS, FIRST),
+        ("REYES sent DIAZ twelve texts between May 1 and May 9, 2026.", TWO_CALLS, TEXTS),
+        # the date and the time of the sentence it goes on from
+        ("At 9:10 p.m. on May 5, 2026, REYES texted DIAZ.", CARRIED, "At 9:10 p.m. REYES texted"),
+        ("The 9:05 p.m. call from REYES to DIAZ on May 5, 2026 lasted 45 seconds.", CARRIED,
+         "The call lasted 45 seconds."),
+        ("REYES called DIAZ at 9:10 p.m. on May 5, 2026 for 62 seconds.", LISTED, LISTED),
+        # the claim is about both
+        ("REYES called DIAZ for 62 minutes on May 5, 2026 and 45 minutes on May 9, 2026.",
+         TWO_CALLS, TWO_CALLS),
+        # how long before is not how long it lasted
+        ("At 5:51 a.m. REYES called DIAZ, and the call lasted 3 minutes.",
+         "At 5:51 a.m., twelve minutes before the 6:03 a.m. text, REYES called DIAZ, and the call "
+         "lasted 3 minutes.", "REYES called DIAZ, and the call lasted 3 minutes"),
+    ],
+)  # fmt: skip
+def test_a_fact_of_the_claims_own_record_is_not_named(text, paragraph, span) -> None:
+    assert elsewhere(text, paragraph, span) == []
+
+
+AROUND = "ZELMAN did not call OSTREL on May 9, 2026. {} A later call lasted 45 seconds."
+SAME = {
+    "unanswered": [
+        "PELLIC called MARBIN at 9:05 p.m., but MARBIN did not answer.",
+        "MARBIN failed to answer the call PELLIC placed at 9:05 p.m.",
+        "PELLIC's 9:05 p.m. call to MARBIN went unanswered.",
+        "PELLIC called MARBIN at 9:05 p.m. and got no answer.",
+        "At 9:05 p.m., PELLIC called MARBIN without getting an answer.",
+    ],
+    "answered": [
+        "PELLIC called MARBIN at 9:05 p.m., and MARBIN answered.",
+        "At 9:05 p.m., PELLIC called MARBIN, who answered.",
+        "PELLIC's 9:05 p.m. call to MARBIN was answered.",
+    ],
+    "unread": [
+        "The message PELLIC sent MARBIN at 9:05 p.m. was not read.",
+        "The message PELLIC sent MARBIN at 9:05 p.m. remained unread.",
+        "MARBIN left the message PELLIC sent at 9:05 p.m. unread.",
+    ],
+    "read": [
+        "The message PELLIC sent MARBIN at 9:05 p.m. was read.",
+        "MARBIN read the message PELLIC sent at 9:05 p.m.",
+    ],
+    "no reply": [
+        "MARBIN did not reply to the text PELLIC sent at 9:05 p.m.",
+        "PELLIC texted MARBIN at 9:05 p.m. and received no response.",
+        "PELLIC's 9:05 p.m. text to MARBIN got no reply.",
+    ],
+    "no reply from the other": [
+        "PELLIC did not reply to the text MARBIN sent at 9:05 p.m.",
+        "MARBIN texted PELLIC at 9:05 p.m. and received no response.",
+    ],
+    "reply": ["MARBIN replied to the text PELLIC sent at 9:05 p.m."],
+}
+CALLED = "Item 1 lists {} calls from PELLIC to MARBIN on May 5, 2026."
+SAME |= {
+    kind: [CALLED.format(n) for n in numbers]
+    for kind, numbers in {
+        "least": ("at least 39", "not fewer than thirty-nine", "a minimum of 39", "39 or more"),
+        "about": ("about 39", "some 39", "approximately thirty-nine"),
+        "only": ("only 39", "just 39"),
+        "bare": ("39", "thirty-nine"),
+        "more": ("more than 39", "upwards of 39"),
+    }.items()
+}
+FAMILIES = (
+    ("unanswered", "answered"),
+    ("unread", "read"),
+    ("no reply", "no reply from the other", "reply"),
+    ("least", "about", "only", "bare", "more"),
+)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("around", ["{}", AROUND])
+def test_other_words_for_the_same_are_not_named_and_for_the_opposite_are(family, around) -> None:
+    wrong = []
+    for meant in family:
+        for sentence in SAME[meant]:
+            for claimed in family:
+                for text in SAME[claimed]:
+                    found = said(text, around.format(sentence), span=sentence)
+                    if bool(found) != (meant != claimed):
+                        wrong.append((sentence, text, found))
+    assert wrong == []
+
+
+@pytest.mark.parametrize(
+    ("text", "paragraph"),
+    [
+        ("The call lasted a minimum of 16 minutes.", "The call lasted 16 or more minutes."),
+        ("REYES texted DIAZ on or about March 5, 2026.",
+         "REYES texted DIAZ on or about Tuesday, March 5, 2026."),
+        ('DIAZ wrote "where are you".', '"where are you", DIAZ wrote. REYES is not PETROV.'),
+        ('DIAZ wrote "only 2 left".', 'REYES was not at home. "only 2 left", DIAZ wrote.'),
+        ("REYES sent no texts between May 5 and May 9, 2026.",
+         "Between May 5 and May 9, 2026, REYES sent no texts."),
+        ("There were no calls between March 5, 2026 and March 9, 2026.",
+         "There were no calls from Mar. 5, 2026 through Mar. 9, 2026."),
+    ],
+)  # fmt: skip
+def test_the_same_limit_in_other_words_is_not_named(text, paragraph) -> None:
+    assert said(text, paragraph, "absence", paragraph.split(". ")[0]) == []

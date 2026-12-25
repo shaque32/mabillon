@@ -9,8 +9,9 @@ model because the reader found only part of it, and each paragraph the model nev
 It also gathers why a proposed claim waits for the expert on its own (`why_alone`): a name or a
 number its paragraph does not write, a detail taken from the earlier place that was sent beside
 its paragraph (core/claims/places.py), a full stop or comma that code moved out of its quote
-(core/claims/extract.py, settle_quote_ends), a limit of its paragraph it leaves out
-(core/claims/limits.py), or no way to tell which record it means (core/claims/guard.py).
+(core/claims/extract.py, settle_quote_ends), a limit of its paragraph it leaves out, or a date,
+time, length or count its paragraph seems to give of another record (core/claims/limits.py), or no
+way to tell which record it means (core/claims/guard.py).
 
 Everything is worked out when the page opens, by code alone, from what the proposal stored: the
 model's answers (model_calls) and the drops in its audit-log entry (core/claims/propose.py). A
@@ -170,9 +171,13 @@ class Alone:
     names: tuple[str, ...] = ()  # words in capitals its paragraph does not write
     places: tuple[Place, ...] = ()  # the earlier places it took a date, a row or a name from
     quote_ends: tuple[str, ...] = ()  # its quotes whose closing full stop or comma code moved
+    # its dates, times, lengths, counts and numbers that seem to be of another record
+    elsewhere: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
-        return self.unclear or bool(self.limits or self.names or self.places or self.quote_ends)
+        return self.unclear or bool(
+            self.limits or self.names or self.places or self.quote_ends or self.elsewhere
+        )
 
 
 def why_alone(
@@ -190,13 +195,21 @@ def why_alone(
         span, model_type = _proposed_as(conn, paragraph_id, model_text)
         kinds = list(dict.fromkeys([ClaimType(model_type or claim_type), *kinds]))
         found = [x for k in kinds for x in limits.lost_limits(text, paragraph, k, span)]
+    names = tuple(unwritten_names(conn, paragraph_id, text))
     return Alone(
         unclear=guard.waits(text, kinds[0]),
         points=tuple(guard.points_elsewhere(text)),
-        limits=tuple(dict.fromkeys(found)),
-        names=tuple(unwritten_names(conn, paragraph_id, text)),
+        limits=tuple(dict.fromkeys(x for x in found if x.kind != "elsewhere")),
+        names=names,
         places=extract.takes_from(text, paragraph or "", sent),
         quote_ends=ended,
+        elsewhere=tuple(
+            dict.fromkeys(
+                x.words
+                for x in found
+                if x.kind == "elsewhere" and not {*names} & {*x.words.split(), x.words}
+            )
+        ),
     )
 
 

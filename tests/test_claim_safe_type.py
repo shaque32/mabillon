@@ -89,6 +89,13 @@ def test_the_types_read_are_the_ones_the_verdict_rules_let_code_settle() -> None
         # not said to be a call: people also speak face to face
         ("PETROV and REYES spoke for ten minutes on March 3, 2026.", T, "event"),
         ("PETROV kept watch on the shop in the hour before REYES's 9:05 p.m. text.", T, "event"),
+        # for whom, or on whose account or phone
+        ("PETROV called REYES at 9:05 p.m. on May 4, 2026 for Kessling Motors.", C, "event"),
+        ("For Kessling Motors, PETROV texted REYES at 9:05 p.m.", C, "event"),
+        ("At 1248 hours PETROV called REYES through a Kessling Motors account.", C, "event"),
+        ("PETROV called REYES at 9:05 p.m. from a Kessling Motors phone.", C, "event"),
+        # a place, at the end of a claim that opens on who sent it
+        ("PETROV sent a WhatsApp message to REYES at 16:48 from Cleveland.", C, "event"),
     ],
 )
 def test_a_claim_that_rests_on_something_off_the_phone_is_moved(text, kind, to) -> None:
@@ -138,6 +145,12 @@ def test_a_claim_that_rests_on_something_off_the_phone_is_moved(text, kind, to) 
         # a label the document gives a phone, whatever its words
         ("The PURCHASE PHONE sent the Seller Phone a text at 9:05 p.m. on May 4, 2026.", C),
         ("At 9:05 p.m. on May 4, 2026, PETROV texted the BROTHER PHONE.", C),
+        # "for" that says no more than who, when, how long or which phone
+        ("PETROV left 73 voicemails for REYES from May 1 through May 5, 2026.", N),
+        ("PETROV called REYES for 45 seconds at 9:05 p.m.", T),
+        ("PETROV called REYES at 9:05 p.m., as the log for Item 1 shows.", C),
+        ("PETROV called REYES at 9:05 p.m., as the log for REYES's phone shows.", C),
+        ("PETROV messaged REYES through a WhatsApp account at 9:05 p.m.", C),
     ],
 )
 def test_a_claim_about_the_phones_records_keeps_its_type(text, kind) -> None:

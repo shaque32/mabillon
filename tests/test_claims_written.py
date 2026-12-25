@@ -4,7 +4,7 @@ come through the claim checks without being dropped or marked (planting test of 
 import pytest
 
 from core.claims.extract import anchors_not_in, digit_runs, names_not_in, quotes_in
-from core.claims.written import only_a_title, without_row_numbers
+from core.claims.written import only_a_title, without_row_numbers, without_worded_numbers
 
 PARA = (
     "7. On March 5, 2026, at 9:05 p.m., PETROV called REYES from Item 1, and between 8 and 9 p.m."
@@ -320,3 +320,27 @@ def test_a_count_in_a_table_is_a_claim(text):
 )
 def test_a_number_that_counts_nothing_leaves_a_title(text):
     assert only_a_title(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "para", "kept"),
+    [
+        ("The call lasted 6 minutes.", "The call lasted six minutes.", True),
+        ("The 6-minute call was the last.", "The call lasted six minutes.", True),
+        ("REYES made 23 missed calls.", "REYES made twenty-three calls.", True),
+        # the word counts something else, or is a part of another number
+        ("The call lasted 6 minutes.", "REYES sent six photographs.", False),
+        ("REYES made 6 calls.", "REYES made sixty-six calls.", False),
+        # the same digits also stand in a date the paragraph does not have
+        ("On May 6 the call lasted 6 minutes.", "The call lasted six minutes.", False),
+    ],
+)
+def test_digits_for_a_number_written_as_a_word(text, para, kept):
+    shown = without_worded_numbers(text, para)
+    assert (not digit_runs(shown) - digit_runs(para)) is kept
+
+
+def test_a_month_written_the_other_way_is_the_same_month():
+    para = "REYES called PETROV on Mar. 11, 2024 and on December 2, 2024."
+    assert names_not_in("REYES called PETROV on March 11, 2024 and Dec. 2, 2024.", para) == []
+    assert names_not_in("REYES called PETROV on March 2, 2024.", para) == ["March 2"]

@@ -295,6 +295,14 @@ def _days(text: str) -> Iterator[tuple[str, str, int, str | None]]:
             yield m.group("mon"), m.group("mon")[:3].casefold(), int(d), m.group("year")
 
 
+def month_written(word: str, para: str) -> bool:
+    """True for a month the paragraph writes in a date the long or the short way: "March" for
+    "Mar. 11". Whether the day is right is `_dates`'s to say."""
+    if not re.fullmatch(rf"(?:{_MONTH})\.?", word):
+        return False
+    return word[:3].casefold() in {mon for _, mon, _, _ in _days(para)}
+
+
 def _dates(text: str, para: str) -> Iterator[str]:
     years: dict[tuple[str, int], set[str | None]] = {}
     for _, mon, d, y in _days(para):
@@ -340,6 +348,35 @@ def _apart(text: str) -> str:
     return LABEL.sub(" . ", text)
 
 
+_NO_THINGS = frozenset("the and were was had with from more fewer less than that which".split())
+_NEXT_WORDS = re.compile(r"(?:[\s-]+[A-Za-z][\w'’-]*){1,3}")
+
+
+def without_worded_numbers(text: str, para: str) -> str:
+    """The claim without each number in digits that the paragraph writes as a word, of the same
+    thing: "6 minutes" for "six minutes", but not for "six photographs". One is left out: "one"
+    is seldom a count."""
+
+    def counted(words: str, at: int) -> set[str]:
+        m = _NEXT_WORDS.match(words, at)
+        nouns = re.findall(r"[a-z]{3,}", m[0].casefold()) if m else []
+        return {w.removesuffix("s") for w in nouns} - _NO_THINGS
+
+    said: dict[int, set[str]] = {}
+    for m in _NUMBER_WORD.finditer(para):
+        for _, v, nth in _word_values(m.group(0)):
+            if v > 1 and not nth:
+                said.setdefault(v, set()).update(counted(para, m.end()))
+    apart = [m.span() for rx in (*_APART, LABEL) for m in rx.finditer(text)]
+
+    def drop(m: re.Match[str]) -> str:
+        t = m.group(0)
+        own = t.isdigit() and not any(a < m.end() and m.start() < b for a, b in apart)
+        return "_" if own and said.get(int(t), set()) & counted(text, m.end()) else t
+
+    return _NUMBER.sub(drop, text)
+
+
 def unwritten_values(text: str, para: str) -> list[str]:
     """Every number, date, time, telephone number and label the claim writes (its quotes set
     aside) and the paragraph does not write whole. Both already have their spacing folded, and
@@ -347,6 +384,7 @@ def unwritten_values(text: str, para: str) -> list[str]:
     if own := _OWN_NUMBER.match(para):
         para = para[own.end() :]
         text = re.sub(rf"\b(paragraph )0*{own.group(1)}(?!\d)", r"\1_", text)
+    text = without_worded_numbers(text, para)
     out = [*_telephones(text, para), *_dates(text, para), *_times(text, para)]
     out += _numbers(text, para)
     return list(dict.fromkeys(out))

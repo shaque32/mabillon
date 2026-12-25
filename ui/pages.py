@@ -4800,7 +4800,10 @@ def setup_page(
             # a claim can wait for several reasons; it is counted once, under the first
             unclear = sum(a.unclear for a in alone)
             limited = sum(bool(a.limits) and not a.unclear for a in alone)
-            named = sum(bool(a.names) and not (a.unclear or a.limits) for a in alone)
+            other = sum(bool(a.elsewhere) and not (a.unclear or a.limits) for a in alone)
+            alone = [a for a in alone if not (a.unclear or a.limits or a.elsewhere)]
+            named = sum(bool(a.names) for a in alone)
+            placed = sum(bool(a.places) and not a.names for a in alone)
             held_note = "".join(
                 f" {n} {(one if n == 1 else many)} and wait{'s' if n == 1 else ''} for you one by"
                 " one."
@@ -4816,14 +4819,24 @@ def setup_page(
                         "leave out or change a limit their paragraph gives",
                     ),
                     (
+                        other,
+                        "gives a date, time or count that may be another record's",
+                        "give a date, time or count that may be another record's",
+                    ),
+                    (
                         named,
                         "writes a name or number its paragraph does not",
                         "write a name or number their paragraph does not",
                     ),
                     (
-                        len(alone) - unclear - limited - named,
+                        placed,
                         "takes a detail from an earlier paragraph or a table",
                         "take a detail from an earlier paragraph or a table",
+                    ),
+                    (
+                        len(alone) - named - placed,
+                        "had a full stop or comma taken out of its quote",
+                        "had a full stop or comma taken out of their quote",
                     ),
                 )
                 if n
@@ -5644,6 +5657,12 @@ def _claim_marks(why: Alone | None) -> str:
         marks.append(
             f"This claim quotes part of {said(quote)}. The words it leaves out can change what the"
             " message says."
+        )
+    if other := why.elsewhere:
+        belongs = "it belongs" if len(other) == 1 else "they belong"
+        marks.append(
+            f"This claim says {said(other)}, which its paragraph may say of another record. Check"
+            f" that {belongs} to this one."
         )
     if ends := why.quote_ends:
         marks.append(

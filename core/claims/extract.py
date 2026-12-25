@@ -262,7 +262,8 @@ _OPENERS = frozenset(
     "but despite down except following given if inside into like more most fewer less near off "
     "onto or other others another out outside over past since so such still through throughout "
     "till toward towards under unless until up upon via what where whereas whether which who "
-    "whose why how not never however therefore thus and we our you your my".split()
+    "whose why how not never however therefore thus and we our you your my just roughly exactly "
+    "precisely".split()
 )
 # words for a kind of record, in the singular and the plural. A closed list: a name is never
 # matched by its plural ("William" is not "Williams")
@@ -461,6 +462,7 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
         for word, at in _capital_words(rest)
         if (len(word) > 1 or not word.isascii())
         and not (word.casefold() in _OPENERS and _SENTENCE_START.search(rest[:at]))
+        and not written.month_written(word, plain)
         and not _name_written(word, plain, para, _OPENS.search(rest[:at]) is not None)
     ]
     quoted = [m.group(1) for m in _SHORT_SINGLE.finditer(_unquoted(text))]
@@ -510,7 +512,7 @@ def quotable(paragraph: str, sent: Sequence[Place]) -> str:
 
 def _not_in(text: str, paragraph: str, quoted: str) -> set[str]:
     out = {*anchors_not_in(text, paragraph), *names_not_in(text, paragraph)}
-    out |= digit_runs(text) - digit_runs(paragraph)
+    out |= digit_runs(written.without_worded_numbers(text, paragraph)) - digit_runs(paragraph)
     return out if quotes_in(text, quoted) else out | {'"'}
 
 
@@ -726,7 +728,8 @@ class LocalClaimExtractor:
                 reason = f"name not in paragraph: {missing[:5]}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
                 continue
-            invented = digit_runs(written.without_row_numbers(text, paragraph.text))
+            shown = written.without_worded_numbers(text, written_in)
+            invented = digit_runs(written.without_row_numbers(shown, paragraph.text))
             invented -= digit_runs(written_in)
             if not invented and sent:
                 invented = set(places.stray_days(text, paragraph.text, sent))

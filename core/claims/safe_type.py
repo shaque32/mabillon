@@ -168,7 +168,7 @@ _BOTH_SIDES = re.compile(
     rf"(?:^|\s){_NAME_START}[^\s]*\s+(?:(?:then|also|later|next|first|again)\s+)?"
     r"(?:called|phoned|telephoned|dialed|rang|texted|messaged|emailed|contacted|reached|answered"
     rf"|told|asked|wrote\s+to|spoke\s+(?:to|with)|replied\s+to|sent)\s+{_NAME_START}"
-    rf"|(?:['\u2019]s?|\bfrom\s+{_NAME_START}\S*|\s{_NAME_START}\S*\s+(?:sent|placed|made|left|wrote))"
+    rf"|(?:['\u2019]s?|\bfrom\s+{_NAME_START}\S*|(?:^|\s){_NAME_START}\S*\s+(?:sent|placed|made|left|wrote))"
     rf"\s(?:[\w:.-]+\s+){{0,8}}?(?:to|with|for)\s+{_NAME_START}"
 )
 # apps, makes of phone, languages and parts of a report: capitals that are no place
@@ -1186,6 +1186,39 @@ def _somewhere(bare: str) -> str | None:
     return None
 
 
+# "called DIAZ for Kessling Motors", "through a Kessling Motors account": whose business it was,
+# once the claim has said who reached whom ("left a voicemail for DIAZ" is still saying that)
+_FOR_WHOM = re.compile(
+    rf"\b(?:(?P<for>[Ff]or)\s+(?:the\s+)?|(?:through|via|using|with|on|over|from|by)\s+(?:the|an?)\s+)"
+    rf"(?P<who>{_NAME}(?:\s+(?-i:[A-Z&])[\w.'\u2019-]*)*)(?(for)|(?:['\u2019]s?)?\s+(?:\w+\s+)?"
+    r"(?:accounts?|lines?|phones?|cellphones?|numbers?|devices?|handsets?|computers?|laptops?|tablets?"
+    r"|servers?|networks?|e-?mails?|address(?:es)?)\b)"
+)
+
+
+_RECORDS_OF = (_PAPERS - _CALENDAR) | _w(
+    "record records log logs entry entries history histories statement"
+)
+
+
+def _for_whom(bare: str) -> str | None:
+    """Whose business a record was, or whose phone or account carried it, which no record says."""
+    for m in _FOR_WHOM.finditer(bare):
+        who = m.group("who").split()
+        if any(w.casefold() in _NO_PLACE | _CALENDAR or _is_plain(w.casefold()) for w in who):
+            continue  # "for Item 1", "through a WhatsApp account", "for May 5"
+        if m.group("for"):
+            after = (bare[: m.start()].split() or [""])[-1].casefold()
+            if re.search(r"['\u2019]s?$", who[-1]) or after in _RECORDS_OF:
+                continue  # "the log for DIAZ's phone", "the records for REYES"
+        elif any(guard._labels_only(w) for w in who):
+            continue  # "from the REYES PHONE"
+        rest = bare[m.end() :] if not bare[: m.start()].strip() else bare[: m.start()]
+        if _BOTH_SIDES.search(rest):
+            return " ".join(m.group(0).split()).rstrip(".,")
+    return None
+
+
 def _to_someone(bare: str) -> str | None:
     """A party named only by who they are ("to his parole officer"): no record says that."""
     for m in _TO.finditer(bare):
@@ -1269,6 +1302,7 @@ def rests_outside(
         _outside_event(bare, labels, kind is ClaimType.TIMING)
         or _person_says(bare)
         or _somewhere(bare)
+        or _for_whom(bare)
         or _done(bare)
         or _aside(bare)
         or _shown(bare)
