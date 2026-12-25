@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from core.audit.claim_counts import NUMBER, number
 
-_SENTENCE = re.compile(
+SENTENCE = re.compile(
     r"(?<!\bM[rs])(?<!\bDr)(?<!\bMrs)(?<! [ap])(?<!\.[mM])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
 )
 
@@ -59,7 +59,7 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
     for x, y in times:
         if y <= a and _GOES_ON.fullmatch(claim[y:a]):
             return is_told(claim, x, y, others, times)
-    start = max((m.end() for m in _SENTENCE.finditer(claim, 0, a)), default=0)
+    start = max((m.end() for m in SENTENCE.finditer(claim, 0, a)), default=0)
     head = claim[start:a]
     if not (telling := _TELLING.search(head)):
         return False

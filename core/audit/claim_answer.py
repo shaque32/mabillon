@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit import claim_counts, claim_reach, claim_times
+from core.audit import claim_counts, claim_days, claim_reach, claim_times, claim_who
 from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
@@ -232,14 +232,6 @@ _WEEKDAY = re.compile(
     r"(?! (?:to|through|and|until)\b)",
     re.I,
 )
-_DAY_WORD = re.compile(
-    r"\b(?:(mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?"
-    r"|(tomorrow|tmrw|tmr|tomo)|(today|tonight|2nite))\b",
-    re.I,
-)
-_CLOCK_WORD = re.compile(
-    r"(?<![\d:.$])(\d{1,2})(?:[:.](\d\d))? ?(?:([ap])\.?m?\b)?(?![\d:]|\.\d)", re.I
-)
 # A zone the claim itself names for its times.
 _NAMED_ZONE = (
     (re.compile(r"\b(?:EST|EDT|ET|Eastern)\b"), "America/New_York"),
@@ -252,6 +244,10 @@ _OFFSET = re.compile(r"\b(?:UTC|GMT) ?([+-]\d{1,2})(?!\d)(?::?([0-5]\d))?", re.I
 _LABEL = re.compile(
     r",? ?\(?((?:UTC|GMT)(?: ?[+-]\d\d?(?!\d)(?::?[0-5]\d)?)?|[ECMP][SD]?T\b"
     r"|Eastern|Central|Mountain|Pacific)"
+)
+_HAD = re.compile(r"\b(?:had|has|have|was|were|did|last|since)\b[^.;]*$", re.I)
+_TO_DO_ON = re.compile(
+    r"\bto (?!the\b)[a-z]+(?: (?:him|her|them|up|it))? (?:on|for|by)(?: \w+day,)? $"
 )
 _EASTERN_TO_PACIFIC = ("America/New_York", "America/Los_Angeles")
 
@@ -560,6 +556,7 @@ class AnswerCheck:
             out.append(f"these words stand in two parts: {taken[0]!r}; leave them in one")
         beside = {r.id for p in answer.parts for r in p.records}
         reach = claim_reach.Reach(self, claim, answer.parts)
+        self.days = claim_days.Days(self, claim, answer.parts)
         for p in answer.parts:
             why = self._part(claim, p, beside)
             if p.finding != "open":
@@ -679,7 +676,7 @@ class AnswerCheck:
                 return out
         out += self._grounds(claim, p) or ([went] if went else [])
         out += self._confirm(claim, p)
-        return out or self._details(claim, p, ids, beside)
+        return out or [*self.days.problems(p), *self._details(claim, p, ids, beside)]
 
     def _read_into(self, p: Part) -> str:
         """Why a part that says what somebody meant, or whose an account is, stays open: no record
@@ -1180,7 +1177,8 @@ class AnswerCheck:
             told = self._told(p)
             if cited and p.finding == "shown":  # a search's days are not a cited record's
                 asked = ""
-            out += self._days(inside, moments, asked, at, days, told[0], blank)
+            out += self._days(inside, moments, asked, at, days, told, blank,
+                              self.who.reading(claim).told_at)  # fmt: skip
             held = [
                 r.duration_s for i in ids if (r := self.search.row(i)) and r.duration_s is not None
             ]
@@ -1189,7 +1187,9 @@ class AnswerCheck:
                 for k in (True, False):
                     mine = [r.id for r in cited if (not r.group) is k]
                     by_kind[k] = self._moments(mine, zone, claim)
-            out += self._clocks(claim, inside, moments, asked, at, clocks, told[1], held, by_kind)
+            out += self._clocks(
+                claim, inside, moments, asked, at, clocks, told.minutes, held, by_kind
+            )
         out += self._spans(claim, p, beside)
         if out and p.finding == "shown":
             out[-1] += (
@@ -1405,51 +1405,26 @@ class AnswerCheck:
                     out += [(t.astimezone(ZoneInfo(x)), False) for x in _EASTERN_TO_PACIFIC]
         return out
 
-    def _told(self, p: Part) -> tuple[set[tuple[int, int, int]], set[int]]:
+    def _told(self, p: Part) -> claim_days.Told:
         """The days and the minutes of the day that the words of the messages a part cites name
         themselves: "sunday 9pm" in a message of Friday, March 20 is March 22 and 21:00."""
-        days: set[tuple[int, int, int]] = set()
-        minutes: set[int] = set()
+        said = []
         for c in p.records:
-            r = self.search.row(c.id)
-            if r is None or not r.group:
-                continue
-            for m in _CLOCK_WORD.finditer(r.text):
-                hour, minute = int(m[1]), int(m[2] or 0)
-                if hour > 23 or minute > 59:
-                    continue
-                halves = {hour % 12, hour % 12 + 12} if hour < 13 else {hour}
-                if m[3]:
-                    halves = {hour % 12 + (12 if m[3].lower() == "p" else 0)}
-                minutes |= {h * 60 + minute for h in halves}
-            zone = self.search.zone(r.device_id)
-            if r.ts is None or zone is None:
-                continue
-            sent = r.ts.astimezone(zone).date()
-            for m in _DAY.finditer(r.text):  # "lands march 12"
-                if d := _date(m, sent.year):
-                    days.add(d)
-            for m in _DAY_WORD.finditer(r.text):
-                if m[1]:
-                    want = next(n for n, w in enumerate(_WEEKDAYS) if w[:3] == _lower(m[1][:3]))
-                    ahead = (want - sent.weekday()) % 7
-                    steps = (ahead, ahead + 7) if ahead == 0 else (ahead,)
-                else:
-                    steps = (1,) if m[2] else (0,)
-                for n in steps:
-                    d = sent + timedelta(days=n)
-                    days.add((d.year, d.month, d.day))
-        return days, minutes
+            if (r := self.search.row(c.id)) and r.group:
+                zone = self.search.zone(r.device_id)
+                said.append((r.text, r.ts.astimezone(zone) if r.ts and zone else None))
+        return claim_days.told(said)
 
     @staticmethod
-    def _days(
+    def _days(  # `said`: where the claim says what somebody told somebody
         words: str,
         moments: list[tuple[datetime, bool]],
         asked: str,
         at: int,
         ranges: list[_DayRange],
-        told: set[tuple[int, int, int]],
+        told: claim_days.Told,
         claim: str,
+        said: claim_who.Spans,
     ) -> list[str]:
         out = []
         own = [(t.year, t.month, t.day) for t, _ in moments]
@@ -1458,8 +1433,12 @@ class AnswerCheck:
 
         def may_be(m: re.Match[str]) -> list[tuple[int, int, int]]:
             a, b = at + m.start(), at + m.end()
-            there = told and claim_times.is_told(claim, a, b, places, _times_in(claim))
-            return [*told, *own] if there else own
+            if not claim_times.is_told(claim, a, b, places, _times_in(claim)):
+                return own
+            named = told.near(bool(_HAD.search(claim[max(0, a - 80) : a])))
+            # "asked to meet on March 7": the day the message names, never that of its sending
+            sure = told.days and (_TO_DO_ON.search(claim[:a]) or any(x <= a < y for x, y in said))
+            return [*named] if sure else [*named, *own]
 
         for m in _WEEKDAY.finditer(words):
             dated = may_be(m)
@@ -1486,11 +1465,12 @@ class AnswerCheck:
                 lo, hi = span[2][1:], span[3][1:]
                 if any(_inside((t.month, t.day), lo, hi) for t, _ in moments):
                     continue
-            if (
-                any((mo, d) == (month, day) and year in (0, y) for y, mo, d in told)
-                and may_be(m) is not own
-            ):
-                continue
+            if (dated := may_be(m)) is not own:
+                if any((mo, d) == (month, day) and year in (0, y) for y, mo, d in dated):
+                    continue
+                if not set(dated) & set(own):
+                    out.append(f"the message it cites names another day than {m[0]}")
+                    continue
             if edge := claim_times.bound(words[: m.start()]):
                 side, open_, _ = edge
                 gone = [((y or 0) - (year or y or 0), mo - month, d - day) for y, mo, d in own]
@@ -1557,7 +1537,9 @@ class AnswerCheck:
             if any(f"{w // 60:02}:{w % 60:02}" in asked for w in wanted):
                 continue
             label = _LABEL.match(words, m.end())  # a time in another zone than the claim says
-            here = _named_zones(label[1])[0] if label else None
+            here = _named_zones(label[1])[0] if label else claim_days.zone_of(
+                plain, at + m.end(), [c.end() for c in _CLOCK.finditer(_undated(plain))],
+            )  # fmt: skip
             times = [
                 _minute_of(t.astimezone(here) if here else t)
                 for t, known in moments
