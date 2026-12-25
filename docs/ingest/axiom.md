@@ -68,7 +68,9 @@ noted in coverage.
 ### Fields
 
 Field names are matched case-insensitively, with a time field's zone and format removed. The
-first name present wins; a second field for the same thing is listed in coverage.
+first name present wins; a second field for the same thing is listed in coverage, and for a message's
+or call's sender, text, direction, status, time and length it is read and compared, record by record
+(docs/ingest/sides.md, "Written twice").
 
 | Kind | Fields read |
 |---|---|

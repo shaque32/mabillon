@@ -89,6 +89,10 @@ _TIME_PROBLEM_WORDS = {
         "{have} a date in the Date column that is not the date in the Time column (or is not a "
         "date), so Mabillon cannot tell which is right; kept as written, with no time"
     ),
+    "written_twice": (
+        "{be} written twice in one record with two different times, so Mabillon cannot tell "
+        "which is right; both kept as written, with no time"
+    ),
     "no_offset": (
         "{have} no UTC offset in the value, the column name or the report settings; kept as "
         "written, with no UTC time"
@@ -152,6 +156,15 @@ _ATTENTION_COUNTERS = {
         "record and its chat, or in the record and the phone's own accounts), imported with no "
         "direction and no sender or receiver (the package contradicts itself, so no side is "
         "guessed)"
+    ),
+    "messages_sides_written_twice": (
+        "Messages that name two different senders, or write one party's identifier, role or owner "
+        "mark twice with two different values, imported with no direction and no sender or "
+        "receiver"
+    ),
+    "calls_sides_written_twice": (
+        "Calls that name two different callers, or write one party's identifier, role or owner "
+        "mark twice with two different values, imported with no direction and no caller or callee"
     ),
     "messages_not_owner_mark_without_known_owner": (
         "Messages whose sender is marked not the phone owner on an app where the package names "
@@ -620,6 +633,29 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "Status Sent on a message the owner did not send), so {they} {have} no direction and "
         "no sender or receiver; open each in {tool} before reading who sent {them}.",
     ),
+    "sides_written_twice": (
+        "attention",
+        "{n} name{s0} two different senders, or write{s0} one party's identifier, role or owner "
+        "mark twice with two different values, so {they} {have} no direction and no sender or "
+        "receiver; open each in {tool} before reading who sent {them}.",
+    ),
+    "body_written_twice": (
+        "attention",
+        "{n} {have} two different texts in one record. Both were kept, one under the other with a "
+        "line holding | between them; open each in {tool} before relying on what {they} say{s0}.",
+    ),
+    "duration_written_twice": (
+        "attention",
+        "{n} {have} two different lengths in one record, so no length was set; open each in "
+        "{tool}.",
+    ),
+    "field_written_twice": (
+        "attention",
+        "{n} {have} another field written twice with two different values (such as the app, the "
+        "status, the receiver, or a time whose second value has no offset or cannot be read). "
+        "Two receivers of a message were both kept; of any other field, one was read. Open each "
+        "in {tool} to see both.",
+    ),
     "sender_also_receiver": (
         "attention",
         "{n} {be} written with the sender also among the receivers, so {they} {have} no "
@@ -628,7 +664,8 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "call_sides_disagree": (
         "attention",
         "{n} {have} statements that disagree on who called whom (direction columns that "
-        "disagree, owner marks against the stated direction, the owner on both sides, or one "
+        "disagree, two callers, one party's identifier, role or mark written twice, "
+        "owner marks against the stated direction, the owner on both sides, or one "
         "party on both sides), so {they} {have} no direction and no caller or callee; open "
         "each in {tool}.",
     ),
@@ -1059,7 +1096,7 @@ def _table_items(t: dict, xml: bool = False, importer: str = "ufdr") -> list[Cov
     for d in t.get("duplicate_columns") or []:
         if not isinstance(d, dict):
             continue
-        key = d.get("field") in _KEY_DUPLICATE_FIELDS
+        key = d.get("field") in _KEY_DUPLICATE_FIELDS and d.get("read_for") != "compare"
         items.append(
             CoverageItem(
                 "attention" if key else "info",
@@ -1072,10 +1109,17 @@ def _table_items(t: dict, xml: bool = False, importer: str = "ufdr") -> list[Cov
                         " was read only for the message's service or the kind of call: an earlier "
                         "column, "
                         if d.get("read_for") == "kind"
+                        else " was compared, record by record, with an earlier column, "
+                        if d.get("read_for") == "compare"
                         else " was not read: an earlier column, "
                     ),
                     _q(d.get("used")),
-                    _t(", holds the same field."),
+                    _t(
+                        ", which holds the same field; a record where the two differ is listed "
+                        "apart."
+                        if d.get("read_for") == "compare"
+                        else ", holds the same field."
+                    ),
                 ),
             )  # fmt: skip
         )

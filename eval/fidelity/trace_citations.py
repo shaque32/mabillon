@@ -99,7 +99,7 @@ from eval.fidelity.claim_state import ClaimStates  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -190,6 +190,11 @@ def parse_ts(value: object) -> datetime | None:
 _TIME_COLUMN = re.compile(r"^(?!.*(?:zone|dur|elapsed|length|len_|update)).*(?:time|date)", re.I)
 
 
+# a UFDR record's text and its time, by the fields that may hold them
+_TEXT_FIELDS = frozenset({"body", "text", "message", "content"})
+_WHEN_FIELDS = frozenset({"timestamp", "datetime", "starttime"})
+
+
 @dataclass
 class Row:
     """One original row: every cell, as text."""
@@ -202,6 +207,17 @@ class Row:
 
     def texts(self) -> list[str]:
         return [v for v in self.cells.values() if v]
+
+    def twice(self, value: str, fields: frozenset[str], sep: str) -> bool:
+        """Whether a value is two or more cells of these fields joined by `sep`: a UFDR record that
+        writes its text or its time twice is stored with both (docs/ingest/sides.md, "Written
+        twice")."""
+        held = {v for k, v in self.cells.items() if v and k.split("#", 1)[0].casefold() in fields}
+        return any(
+            value.startswith(v + sep)
+            and (value[len(v + sep) :] in held or self.twice(value[len(v + sep) :], fields, sep))
+            for v in held
+        )
 
     def times(self) -> list[tuple[str, datetime]]:
         out = []
@@ -2848,6 +2864,8 @@ class Tracer:
                 )
             ):
                 rep.counts["attachments named by their file"] += 1
+            elif rec.body and any(row.twice(rec.body, _TEXT_FIELDS, "\n|\n") for row in rows):
+                rep.counts["texts a record writes twice"] += 1
             elif rec.body and rec.body not in texts and self._joined(rec):
                 rep.counts["texts joined from rows of one second"] += 1
             elif rec.body and rec.body not in texts:
@@ -2864,7 +2882,11 @@ class Tracer:
                     )
             if rec.ts_raw:
                 value = rec.ts_raw.split(" (")[0].strip()
-                if value not in texts:
+                if not rec.ts_utc and any(
+                    row.twice(rec.ts_raw, _WHEN_FIELDS, " | ") for row in rows
+                ):
+                    rep.counts["times a record writes twice"] += 1
+                elif value not in texts:
                     rep.add(
                         WRONG_VALUE, "records", f"{rid} raw {rec.ts_raw}", "not a cell of its row"
                     )

@@ -1304,7 +1304,7 @@ def test_direction_words_are_read_past_invisible_marks():
     assert import_rules.first_word("​Sent") == "sent"
     assert import_rules.first_word("﻿Incoming call") == "incoming"
     assert import_rules.first_word("​") == ""
-    assert import_rules.message_direction({"Folder": "​Sent"}) == "outgoing"
+    assert import_rules.message_direction({"fields": {"Folder": "​Sent"}}) == "outgoing"
 
 
 def test_a_copy_the_rules_can_name_the_owner_for_on_one_side_only_is_accepted(tmp_path):

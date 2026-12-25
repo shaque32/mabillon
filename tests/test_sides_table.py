@@ -524,6 +524,11 @@ COUNTERS = [
     # (counter, the flag that lists it, one record of its row)
     ("messages_direction_columns_disagree", "direction_columns_disagree",
      _one_message(*_FROM_TO, field("Direction", "Outgoing"), field("Folder", "Inbox"))),
+    ("messages_sides_written_twice", "sides_written_twice",
+     _one_message(many("From", [_p("a1"), _p("c1")]), many("To", [_p("b1")]))),
+    ("calls_sides_written_twice", "call_sides_disagree",
+     _one_call(field("Direction", "Incoming"),
+               many("Parties", [_p("a1", None, "From"), _p("c1", None, "From")]))),
     ("messages_owner_marks_disagree", "owner_marks_disagree",
      _one_message(one("From", _p("a1", True)), many("To", [_p("b1")]),
                   members=(_p("a1", False),))),
@@ -716,16 +721,17 @@ def test_a_top_level_sms_naming_no_app_compares_numbers_as_sms(tmp_path):
 def test_a_second_from_marked_the_owners_does_not_make_the_first_froms_message_outgoing(
     tmp_path,
 ):
-    """O reads the sender's own From: another From's mark is another identifier's."""
+    """Another From's mark is another identifier's. Two Froms naming two people: neither is taken
+    for the sender (row M1')."""
     models = _one_message(many("From", [_p("sam-id"), _p("me-id", True)]),
                           members=(_p("sam-id"), _p("me-id", True)))  # fmt: skip
     path = write_package(tmp_path / "two-from.ufdr", report_xml(models))
     conn, _payload = _import(path)
     (got,) = _messages(conn).values()
-    assert got[:2] == ("incoming", "sam-id")  # O "no": another id is marked the owner's
+    assert got[:2] == ("unknown", None)
     _check(path)
     plain = _plain_expectations(path, tmp_path / "plain")
-    assert plain["Chat[1]/Messages[1]"]["direction"] == "incoming"
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"
 
 
 @pytest.mark.parametrize(("direction", "status"), [("Incoming", "Outgoing"), ("In", "Sent")])
@@ -1678,3 +1684,15 @@ def test_ufdr_check_catches_a_second_status_left_unread(tmp_path, monkeypatch):
     monkeypatch.setattr(cellebrite_common, "_direction_values", first_only)
     path = _written_twice_package(tmp_path / "tw.ufdr")
     assert ufdr_check.run(path).shareable["differences"] > 0
+
+
+def test_a_received_status_beside_the_owner_among_the_chats_members_is_no_difference(tmp_path):
+    """No To written: the chat's other member, marked the owner's, receives it (row M8's other
+    side); ufdr-check reads the members too."""
+    msg = _one_message(one("From", _p("a1")), field("Status", "Received"),
+                       members=(_p("a1"), _p("me-1", True)))  # fmt: skip
+    path = write_package(tmp_path / "member.ufdr", report_xml(msg))
+    conn, _payload = _import(path)
+    (got,) = _messages(conn).values()
+    assert got == ("incoming", "a1", ["me-1"])
+    _check(path)

@@ -140,7 +140,11 @@ def _table(t: dict, xml: bool, tool: str, container: str) -> list[str]:
     for k, n in sorted((t.get("time_problems") or {}).items()):
         said = f"{many(n, 'time value')} {TIMES[k]}." if k in TIMES else NO_LINE.format(k)
         out.append(where + fill(said, n) + see((t.get("time_problem_locators") or {}).get(k) or []))
-    out += [where + NO_LINE.format("a second column") for _ in t.get("duplicate_columns") or []]
+    out += [
+        where + NO_LINE.format("a second column")
+        for d in t.get("duplicate_columns") or []
+        if d.get("read_for") != "compare"  # no item to review: the records that differ are listed
+    ]
     if t.get("merged_columns_not_filled"):
         out.append(where + NO_LINE.format("merged cells"))
     for k, places in sorted((t.get("flagged_locators") or {}).items()):

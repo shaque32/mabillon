@@ -1,0 +1,1521 @@
+"""A field a record writes twice with two values: the first is never kept in silence
+(docs/ingest/sides.md, "Written twice"). Each synthetic record is imported and compared with what
+the page says, and the UFDR ones also with ufdr-check and the import check's rules, which read
+the package on their own."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from openpyxl import Workbook
+
+from core.audit.checks._common import sentence_aligned
+from core.audit.quotes import verify_record_quote
+from core.ingest import coverage, ufdr_check
+from core.ingest.axiom import AxiomImporter
+from core.ingest.cellebrite_common import Row, _row_body, written_twice
+from core.ingest.cellebrite_excel import CellebriteExcelImporter
+from eval.fidelity import import_lines
+from eval.synthetic.axiom import report_xml as axiom_report_xml
+from eval.synthetic.axiom import write_xml
+from eval.synthetic.ufdr import field, many, model, one, report_xml, ts_field, write_package
+from tests.test_sides_table import _db, _import, _p, _plain_expectations
+
+T = "2026-03-05T21:31:00.000-05:00"
+SAME = "2026-03-06T02:31:00.000+00:00"  # T, written in UTC
+LATER = "2026-03-05T22:31:00.000-05:00"
+A, ME, B = "sam-id", "me-id", "bea-id"
+IN = field("Direction", "Incoming")
+FROM = one("From", _p(A, False))
+TO = many("To", [_p(ME, True)])
+
+
+def _party(*parts: str) -> str:
+    return model("Party", *parts)
+
+
+# name -> (parts of the message, what is stored: direction, sender, text, time kept or not, the
+# flag that lists it)
+STORED = ("incoming", A, "hello", True)
+NO_SIDES = ("unknown", None, "hello", True)
+BODY, TIME = field("Body", "hello"), ts_field("TimeStamp", T)
+MESSAGES: dict[str, tuple[list[str], tuple, str | None]] = {
+    "same direction": ([FROM, TO, IN, IN, BODY, TIME], STORED, None),
+    "two directions": (
+        [FROM, TO, IN, field("Direction", "Outgoing"), BODY, TIME],
+        NO_SIDES,
+        "direction_columns_disagree",
+    ),
+    "a further direction not known": (
+        [FROM, TO, IN, field("Direction", "Sideways"), BODY, TIME],
+        STORED,
+        "field_written_twice",
+    ),
+    "a blank direction, then one": (
+        [FROM, TO, field("Direction", ""), IN, BODY, TIME],
+        STORED,
+        None,
+    ),
+    "two folders": (
+        [FROM, TO, field("Folder", "Inbox"), field("Folder", "Sent"), BODY, TIME],
+        NO_SIDES,
+        "direction_columns_disagree",
+    ),
+    "a second status": (
+        [FROM, TO, IN, field("Status", "Read"), field("Status", "Sent"), BODY, TIME],
+        NO_SIDES,
+        "direction_columns_disagree",
+    ),
+    "one instant twice": ([FROM, TO, IN, BODY, TIME, ts_field("TimeStamp", SAME)], STORED, None),
+    "two times": (
+        [FROM, TO, IN, BODY, TIME, ts_field("TimeStamp", LATER)],
+        ("incoming", A, "hello", False),
+        None,
+    ),
+    "one text twice": ([FROM, TO, IN, BODY, BODY, TIME], STORED, None),
+    "a blank text, then one": ([FROM, TO, IN, field("Body", ""), BODY, TIME], STORED, None),
+    "two texts": (
+        [FROM, TO, IN, BODY, field("Body", "bye"), TIME],
+        ("incoming", A, "hello\n|\nbye", True),
+        "body_written_twice",
+    ),
+    "one sender twice": ([FROM, FROM, TO, IN, BODY, TIME], STORED, None),
+    "two senders": (
+        [FROM, one("From", _p(B, False)), TO, IN, BODY, TIME],
+        NO_SIDES,
+        "sides_written_twice",
+    ),
+    "two senders in one field": (
+        [many("From", [_p(A, False), _p(B, False)]), TO, IN, BODY, TIME],
+        NO_SIDES,
+        "sides_written_twice",
+    ),
+    "two owner marks": (
+        [
+            FROM,
+            many(
+                "To",
+                [
+                    _party(
+                        field("Identifier", ME),
+                        field("IsPhoneOwner", "True"),
+                        field("IsPhoneOwner", "False"),
+                    )
+                ],
+            ),
+            IN,
+            BODY,
+            TIME,
+        ],
+        NO_SIDES,
+        "sides_written_twice",
+    ),
+    "two identifiers": (
+        [
+            one("From", _party(field("Identifier", A), field("Identifier", B))),
+            TO,
+            IN,
+            BODY,
+            TIME,
+        ],
+        NO_SIDES,
+        "sides_written_twice",
+    ),
+    "a time, and one with no offset that can be it": (
+        [FROM, TO, IN, BODY, TIME, ts_field("TimeStamp", "2026-03-05T21:31:00.000")],
+        STORED,
+        "field_written_twice",
+    ),
+    "a time with no offset, then the time": (
+        [FROM, TO, IN, BODY, ts_field("TimeStamp", "2026-03-05T21:31:00.000"), TIME],
+        STORED,
+        "field_written_twice",
+    ),
+    "a time, and one with no offset that cannot be it": (
+        [FROM, TO, IN, BODY, TIME, ts_field("TimeStamp", "2026-03-05T21:36:07.000")],
+        ("incoming", A, "hello", False),
+        None,
+    ),
+    "one time with no offset, written two ways": (
+        [
+            FROM,
+            TO,
+            IN,
+            BODY,
+            ts_field("TimeStamp", "2026-03-05T21:31:00.000"),
+            ts_field("TimeStamp", "2026-03-05 21:31:00"),
+        ],
+        ("incoming", A, "hello", False),
+        None,
+    ),
+    "one phone number written two ways": (
+        [
+            field("Source", "Native Messages"),
+            TO,
+            IN,
+            BODY,
+            TIME,
+            one(
+                "From",
+                _party(field("Identifier", "+19195550100"), field("Identifier", "9195550100")),
+            ),
+        ],
+        ("incoming", "+19195550100", "hello", True),
+        None,
+    ),
+    "two ids that differ only in case": (
+        [
+            one("From", _party(field("Identifier", "AbC"), field("Identifier", "aBc"))),
+            TO,
+            IN,
+            BODY,
+            TIME,
+        ],
+        NO_SIDES,
+        "sides_written_twice",
+    ),
+    "an owner mark written two ways": (
+        [
+            FROM,
+            IN,
+            BODY,
+            TIME,
+            many(
+                "To",
+                [
+                    _party(
+                        field("Identifier", ME),
+                        field("IsPhoneOwner", "True"),
+                        field("IsPhoneOwner", "1"),
+                    )
+                ],
+            ),
+        ],
+        STORED,
+        None,
+    ),
+    "a name, then two other senders": (
+        [
+            one("From", _party(field("Name", "Sam"))),
+            FROM,
+            one("From", _p(B, False)),
+            TO,
+            IN,
+            BODY,
+            TIME,
+        ],
+        NO_SIDES,
+        "sides_written_twice",
+    ),
+    "two apps": (
+        [field("Source", "Signal"), field("Source", "Wire"), FROM, TO, IN, BODY, TIME],
+        STORED,
+        "field_written_twice",
+    ),
+}
+
+
+def _package(path: Path, parts: dict[str, list[str]]) -> Path:
+    chats = [
+        model(
+            "Chat",
+            field("Source", "Signal"),
+            field("Id", f"c{n}"),
+            many("Messages", [model("InstantMessage", *p, id=f"m{n}")], "InstantMessage"),
+            id=f"c{n}",
+        )
+        for n, p in enumerate(parts.values())
+    ]
+    return write_package(path, report_xml({"Chat": chats}))
+
+
+def _rows(conn: sqlite3.Connection) -> list[tuple]:
+    return conn.execute(
+        "SELECT m.direction, a.identifier, m.body, m.ts_utc, m.ts_raw FROM messages m"
+        " LEFT JOIN accounts a ON a.id = m.sender_account_id ORDER BY m.locator"
+    ).fetchall()
+
+
+def _flags(payload: dict) -> dict[str, list[str]]:
+    return {k: v for t in payload["tables"] for k, v in (t.get("flagged_locators") or {}).items()}
+
+
+@pytest.mark.parametrize("name", MESSAGES)
+def test_a_message_field_written_twice_is_read_in_full_by_all_three_readers(tmp_path, name):
+    parts, want, flag = MESSAGES[name]
+    path = _package(tmp_path / "m.ufdr", {name: parts})
+    conn, payload = _import(path)
+    (got,) = _rows(conn)
+    assert (*got[:3], got[3] is not None) == want
+    listed = set(_flags(payload)) & {
+        "direction_columns_disagree", "sides_written_twice", "body_written_twice",
+        "field_written_twice",
+    }  # fmt: skip
+    assert listed == ({flag} if flag else set())
+    expected = _plain_expectations(path, tmp_path / "plain")["Chat[1]/Messages[1]"]
+    assert expected["direction"] == want[0]
+    assert expected["party"]["sender"] == want[1]
+    assert expected["text"] == want[2]
+    assert (expected["ts_utc"] is not None) == want[3]
+    assert expected["ts_raw"] == got[4]
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_two_times_are_both_kept_as_written_and_listed(tmp_path):
+    conn, payload = _import(_package(tmp_path / "t.ufdr", {"t": MESSAGES["two times"][0]}))
+    ((*_x, utc, raw),) = _rows(conn)
+    assert utc is None and raw == f"{T} | {LATER}"
+    (table,) = [t for t in payload["tables"] if t.get("time_problems")]
+    assert table["time_problems"] == {"written_twice": 1}
+    assert "written_twice" in table["time_problem_locators"]
+    words = " ".join(i.plain for i in coverage.summaries(conn)[0].items)
+    assert "two different times" in words
+
+
+CALL = [field("Source", "Signal"), IN, many("Parties", [_p(A, False, "From"), _p(ME, True, "To")])]
+CALLS: dict[str, tuple[list[str], tuple, str | None]] = {
+    "one length twice": (
+        [TIME, field("Duration", "65"), field("Duration", "00:01:05")],
+        ("incoming", A, 65, True),
+        None,
+    ),
+    "two lengths": (
+        [TIME, field("Duration", "0"), field("Duration", "65")],
+        ("incoming", A, None, True),
+        "duration_written_twice",
+    ),
+    "a length not read": (
+        [TIME, field("Duration", "65"), field("Duration", "a while")],
+        ("incoming", A, None, True),
+        "duration_written_twice",
+    ),
+    "two times": (
+        [TIME, ts_field("TimeStamp", LATER), field("Duration", "65")],
+        ("incoming", A, 65, False),
+        None,
+    ),
+    "a start some seconds after the time": (
+        [TIME, ts_field("StartTime", "2026-03-05T21:31:07.000-05:00"), field("Duration", "65")],
+        ("incoming", A, 65, True),
+        None,
+    ),
+    "two starts and no other time": (
+        [ts_field("StartTime", T), ts_field("StartTime", LATER), field("Duration", "65")],
+        ("incoming", A, 65, False),
+        None,
+    ),
+    "two callers": (
+        [TIME, field("Duration", "65"), one("From", _p(B, False))],
+        ("unknown", None, 65, True),
+        "call_sides_disagree",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", CALLS)
+def test_a_call_field_written_twice_is_read_in_full_by_all_three_readers(tmp_path, name):
+    parts, want, flag = CALLS[name]
+    path = write_package(
+        tmp_path / "c.ufdr", report_xml({"Call": [model("Call", *CALL, *parts, id="k")]})
+    )
+    conn, payload = _import(path)
+    (got,) = conn.execute(
+        "SELECT c.direction, a.identifier, c.duration_s, c.ts_utc FROM calls c"
+        " LEFT JOIN accounts a ON a.id = c.from_account_id"
+    ).fetchall()
+    assert (*got[:3], got[3] is not None) == want
+    assert set(_flags(payload)) == ({flag} if flag else set())
+    expected = _plain_expectations(path, tmp_path / "plain")["Call[1]"]
+    assert expected["direction"] == want[0]
+    assert expected["party"]["caller"] == want[1]
+    assert expected["duration"] == want[2]
+    assert (expected["ts_utc"] is not None) == want[3]
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_message_with_two_texts_is_never_dropped_as_a_copy(tmp_path):
+    """Two rows of one message id, one of them writing a second text: both are kept."""
+    ident = field("Identifier", "content://sms/7")
+    twice = [FROM, TO, IN, BODY, field("Body", "bye"), TIME, ident]
+    path = _package(tmp_path / "copy.ufdr", {"a": twice, "b": list(twice)})
+    conn, payload = _import(path)
+    assert len(_rows(conn)) == 2 and not payload["ufdr"]["held_twice"]
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+# ---------------------------------------------------------------- Excel and AXIOM
+
+XL_HEAD = ["Chat #", "From", "To", "Body", "Timestamp", "Direction"]
+XL_ROW = ["1", "+15550001 Sam", "+15550002 Me (owner)", "hello", "2026-03-05 21:31:00(UTC-5)",
+          "Incoming"]  # fmt: skip
+SAM = "+15550001"
+XL: list[tuple[str, str, tuple, str | None]] = [
+    ("Message Direction", "Outgoing", ("unknown", None, "hello", True),
+     "direction_columns_disagree"),
+    ("Message Direction", "Incoming", ("incoming", SAM, "hello", True), None),
+    ("Timestamp", "2026-03-05 22:31:00(UTC-5)", ("incoming", SAM, "hello", False), None),
+    ("Date/Time", "2026-03-06 02:31:00(UTC+0)", ("incoming", SAM, "hello", True), None),
+    # a chat's own start, not a second time of the message
+    ("Start Time", "2026-03-01 02:31:00(UTC+0)", ("incoming", SAM, "hello", True), None),
+    ("Sender", "+15550009 Bea", ("unknown", None, "hello", True), "sides_written_twice"),
+    ("Sender", "Sam", ("incoming", SAM, "hello", True), None),
+    ("To", "+15550003", ("incoming", SAM, "hello", True), "field_written_twice"),
+    ("Message Text", "bye", ("incoming", SAM, "hello\n|\nbye", True), "body_written_twice"),
+    ("Chat #", "2", ("incoming", SAM, "hello", True), "field_written_twice"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("name", "value", "want", "flag"), XL)
+def test_a_second_excel_column_of_one_field_is_never_passed_over(tmp_path, name, value, want, flag):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Chats"
+    ws.append([*XL_HEAD, name])
+    ws.append([*XL_ROW, value])
+    path = tmp_path / "x.xlsx"
+    wb.save(path)
+    conn = _db()
+    CellebriteExcelImporter(source_id="x1").import_source(path, conn)
+    (got,) = _rows(conn)
+    assert (*got[:3], got[3] is not None) == want
+    assert set(_flags(_payload(conn))) == ({flag} if flag else set())
+
+
+def _payload(conn: sqlite3.Connection) -> dict:
+    import json
+
+    return json.loads(conn.execute("SELECT payload_json FROM source_coverage").fetchone()[0])
+
+
+def test_a_second_excel_call_duration_is_never_passed_over(tmp_path):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Call Log"
+    ws.append(["From", "To", "Timestamp", "Direction", "Duration", "Call Duration"])
+    ws.append([SAM, "+15550002", "2026-03-05 21:31:00(UTC-5)", "Incoming", "00:01:05", "65"])
+    ws.append([SAM, "+15550002", "2026-03-05 21:41:00(UTC-5)", "Incoming", "00:00:00", "65"])
+    path = tmp_path / "c.xlsx"
+    wb.save(path)
+    conn = _db()
+    CellebriteExcelImporter(source_id="x1").import_source(path, conn)
+    assert conn.execute("SELECT duration_s FROM calls ORDER BY ts_utc").fetchall() == [
+        (65,),
+        (None,),
+    ]
+    assert _flags(_payload(conn)) == {"duration_written_twice": ["Call Log!3"]}
+
+
+AX_TS = "Message Date/Time - UTC+00:00 (M/d/yyyy)"
+AX_HIT = [("Sender", SAM), ("Recipient", "+15550002"), ("Message", "hello"),
+          (AX_TS, "3/6/2026 2:31:00 AM"), ("Direction", "Incoming")]  # fmt: skip
+AX: list[tuple[str, str, tuple, str | None]] = [
+    ("Direction", "Outgoing", ("unknown", None, "hello", True), "direction_columns_disagree"),
+    (AX_TS, "3/6/2026 3:31:00 AM", ("incoming", SAM, "hello", False), None),
+    # the same instant in a field of the same name with another offset
+    ("Message Date/Time - UTC-05:00 (M/d/yyyy)", "3/5/2026 9:31:00 PM",
+     ("incoming", SAM, "hello", True), None),
+    ("Message Date/Time - UTC-05:00 (M/d/yyyy)", "3/5/2026 9:41:00 PM",
+     ("incoming", SAM, "hello", False), None),
+    ("Sender", "+15550009", ("unknown", None, "hello", True), "sides_written_twice"),
+    ("Message", "bye", ("incoming", SAM, "hello\n|\nbye", True), "body_written_twice"),
+    # another field's identifier: the app's own number of the account, or another person
+    ("Sender ID", "+15550009", ("incoming", SAM, "hello", True), "field_written_twice"),
+    ("Sender ID", SAM, ("incoming", SAM, "hello", True), None),
+]  # fmt: skip
+
+
+def _excel(tmp_path: Path, head: list[str], *rows: list[str]) -> sqlite3.Connection:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Chats"
+    ws.append(head)
+    for row in rows:
+        ws.append(row)
+    wb.save(tmp_path / "x.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x1").import_source(tmp_path / "x.xlsx", conn)
+    return conn
+
+
+def _axiom(tmp_path: Path, *hits: list[tuple[str, str]]) -> sqlite3.Connection:
+    path = write_xml(
+        tmp_path / "a.xml", axiom_report_xml([("Android WhatsApp Messages", list(hits))])
+    )
+    conn = _db()
+    AxiomImporter(source_id="ax1").import_source(path, conn)
+    return conn
+
+
+def _receivers(conn: sqlite3.Connection) -> list[str]:
+    return [r[0] for r in conn.execute(
+        "SELECT a.identifier FROM message_recipients r JOIN accounts a ON a.id = r.account_id"
+        " ORDER BY 1")]  # fmt: skip
+
+
+def test_a_device_local_column_beside_the_utc_one_keeps_the_utc_time(tmp_path):
+    head = [*XL_HEAD[:4], "Timestamp (UTC+0)", "Direction", "Timestamp (Device local)"]
+    row = [*XL_ROW[:4], "2026-03-06 02:31:00", "Incoming", "2026-03-05 21:31:00"]
+    other = [*row[:-1], "2026-03-05 21:36:07"]
+    conn = _excel(tmp_path, head, row, other)
+    (kept, not_kept) = _rows(conn)
+    assert kept[3] == "2026-03-06T02:31:00Z" and kept[4] == "2026-03-06 02:31:00"
+    assert not_kept[3] is None and " | " in not_kept[4]
+    # not shown to be the same moment, so the record is listed
+    assert _flags(_payload(conn)) == {"field_written_twice": ["Chats!2"]}
+
+
+def test_the_owners_mark_in_a_second_sender_column_counts(tmp_path):
+    row = [XL_ROW[0], SAM, "+15550002", *XL_ROW[3:], SAM + " (owner)"]
+    conn = _excel(tmp_path, [*XL_HEAD, "Sender"], row)
+    assert _rows(conn)[0][:2] == ("unknown", None)
+    assert set(_flags(_payload(conn))) == {"direction_disagrees_with_owner_marks"}
+
+
+def test_a_message_and_its_reply_share_a_thread_beside_a_second_sender_column(tmp_path):
+    head = ["From", "To", "Body", "Timestamp", "Direction", "Sender"]
+    one_way = [SAM, "+15550002", "hi", "2026-03-05 21:31:00(UTC-5)", "Incoming", SAM]
+    back = ["+15550002", SAM, "yo", "2026-03-05 21:32:00(UTC-5)", "Outgoing", "+15550002"]
+    conn = _excel(tmp_path, head, one_way, back)
+    assert conn.execute("SELECT count(DISTINCT thread_id) FROM messages").fetchone() == (1,)
+
+
+def _senders(conn: sqlite3.Connection) -> list[tuple]:
+    return conn.execute(
+        "SELECT a.identifier, a.display_name FROM messages m"
+        " JOIN accounts a ON a.id = m.sender_account_id"
+    ).fetchall()
+
+
+def test_a_senders_name_in_one_column_and_an_id_in_the_other_are_not_joined(tmp_path):
+    """The first is kept and the record listed: Mabillon links no identities itself."""
+    head = ["From", *XL_HEAD[2:], "Sender"]
+    conn = _excel(tmp_path, head, ["Sam", *XL_ROW[2:], SAM])
+    assert _senders(conn) == [("Sam", "Sam")]
+    assert set(_flags(_payload(conn))) == {"field_written_twice"}
+    # one of the two is marked the phone owner's: who sent it is not known
+    conn = _excel(tmp_path, head, ["Me (owner)", *XL_ROW[2:5], "", SAM])
+    assert _rows(conn)[0][:2] == ("unknown", None)
+    assert set(_flags(_payload(conn))) == {"sides_written_twice"}
+    owners = conn.execute("SELECT identifier FROM accounts WHERE device_id IS NOT NULL").fetchall()
+    assert (SAM,) not in owners
+
+
+def test_a_second_to_column_keeps_every_receiver_and_the_owners_mark(tmp_path):
+    row = [XL_ROW[0], SAM, "+15550003", *XL_ROW[3:5], "", "+15550002 (owner)"]
+    conn = _excel(tmp_path, [*XL_HEAD, "To"], row)
+    assert _receivers(conn) == ["+15550002", "+15550003"]
+    assert _rows(conn)[0][0] == "incoming"  # a receiver is marked the owner's
+    assert set(_flags(_payload(conn))) == {"field_written_twice"}
+
+
+def test_a_ufdr_sender_given_by_name_then_by_id_is_listed(tmp_path):
+    parts = [one("From", _party(field("Name", "Sam"))), one("From", _p(A)), TO, IN, BODY, TIME]
+    conn, payload = _import(_package(tmp_path / "n.ufdr", {"n": parts}))
+    assert _senders(conn) == [("Sam", "Sam")]
+    assert set(_flags(payload)) == {"field_written_twice"}
+
+
+@pytest.mark.parametrize(
+    ("name", "at", "value", "kept"),
+    [("To", 2, "+15550003 Bob", "+15550003"), ("Chat #", 0, "7", None)],
+)
+def test_a_blank_first_column_never_hides_the_filled_second(tmp_path, name, at, value, kept):
+    row = list(XL_ROW)
+    row[at] = ""
+    conn = _excel(tmp_path, [*XL_HEAD, name, "Participants"], [*row, value, "+15550008\n+15550009"])
+    if kept:
+        assert _receivers(conn) == [kept]
+    else:
+        assert "7" in conn.execute("SELECT id FROM threads").fetchone()[0]
+    assert not _flags(_payload(conn))
+
+
+def test_both_columns_of_a_second_date_or_time_stay_in_the_time_as_written(tmp_path):
+    head = ["From", "To", "Body", "Direction", "Date", "Time"]
+    row = [SAM, "+15550002", "hi", "Incoming", "2026-03-05", "21:31:00(UTC-5)"]
+    conn = _excel(tmp_path, [*head, "Time"], [*row, "21:32:00(UTC-5)"])
+    assert _rows(conn)[0][3:] == (
+        None,
+        "2026-03-05 21:31:00(UTC-5) | 2026-03-05 21:32:00(UTC-5)",
+    )
+    conn = _excel(tmp_path, [*head, "Date"], [*row[:4], "", row[5], "2026-03-05"])
+    assert _rows(conn)[0][3:] == ("2026-03-06T02:31:00Z", "2026-03-05 21:31:00(UTC-5)")
+
+
+def test_two_senders_both_stay_in_the_case_and_are_not_called_first_kept(tmp_path):
+    conn = _excel(tmp_path, [*XL_HEAD, "Sender"], [*XL_ROW, "+15550009 Bea"])
+    accounts = dict(conn.execute("SELECT identifier, display_name FROM accounts"))
+    assert accounts["+15550009"] == "Bea" and SAM in accounts
+    assert "messages_with_multiple_senders_first_kept" not in _payload(conn)["counts"]
+    # one sender written twice is one sender
+    conn = _excel(tmp_path, [*XL_HEAD, "Sender"], [*XL_ROW, SAM])
+    assert "messages_with_multiple_senders_first_kept" not in _payload(conn)["counts"]
+
+
+def test_one_caller_written_twice_is_not_an_extra_party(tmp_path):
+    parts = [*CALL, one("From", _p(A, False)), TIME]
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [model("Call", *parts, id="k")]}))
+    _conn, payload = _import(path)
+    assert "calls_with_extra_parties_dropped" not in payload["counts"]
+
+
+def test_an_axiom_time_is_read_in_its_own_fields_date_format(tmp_path):
+    day_first = "Message Date/Time - UTC+00:00 (d/M/yyyy)"
+    rest = [h for h in AX_HIT if h[0] != AX_TS]
+    only = [*rest, (AX_TS, ""), (day_first, "6/3/2026 2:31:00 AM")]
+    both = [*AX_HIT, (day_first, "6/3/2026 2:31:00 AM")]
+    conn = _axiom(tmp_path, only, both)
+    assert [r[3] for r in _rows(conn)] == ["2026-03-06T02:31:00Z"] * 2
+    assert not any(t.get("time_problems") for t in _payload(conn)["tables"])
+
+
+def test_an_axiom_sender_id_beside_a_name_adds_no_second_sender(tmp_path):
+    rest = [h for h in AX_HIT if h[0] != "Sender"]
+    conn = _axiom(tmp_path, [("Sender", "Sam Smith"), ("Sender ID", SAM), *rest])
+    assert [name for _ident, name in _senders(conn)] == ["Sam Smith"]
+    assert _rows(conn)[0][0] == "incoming"
+    assert not _flags(_payload(conn))
+
+
+def test_an_axiom_blank_recipient_never_hides_the_filled_one(tmp_path):
+    rest = [h for h in AX_HIT if h[0] != "Recipient"]
+    conn = _axiom(tmp_path, [*rest, ("Recipient", ""), ("Recipient", "+15550002")])
+    assert _receivers(conn) == ["+15550002"]
+    assert not _flags(_payload(conn))
+
+
+@pytest.mark.parametrize(("name", "value", "want", "flag"), AX)
+def test_an_axiom_field_written_twice_is_never_passed_over(tmp_path, name, value, want, flag):
+    path = write_xml(
+        tmp_path / "a.xml",
+        axiom_report_xml([("Android WhatsApp Messages", [[*AX_HIT, (name, value)]])]),
+    )
+    conn = _db()
+    AxiomImporter(source_id="ax1").import_source(path, conn)
+    (got,) = _rows(conn)
+    assert (*got[:3], got[3] is not None) == want
+    assert set(_flags(_payload(conn))) == ({flag} if flag else set())
+
+
+def test_ufdr_check_catches_a_second_direction_left_unread(tmp_path, monkeypatch):
+    from core.ingest import cellebrite_common
+
+    path = _package(tmp_path / "d.ufdr", {"d": MESSAGES["two directions"][0]})
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    monkeypatch.setattr(
+        cellebrite_common.Row, "texts", lambda row, *names: [v for n in names if (v := row.text(n))]
+    )
+    assert ufdr_check.run(path).shareable["differences"] > 0
+
+
+@pytest.mark.parametrize("name", ["two texts", "two times"])
+def test_ufdr_check_catches_a_second_text_or_time_left_unread(tmp_path, monkeypatch, name):
+    from core.ingest import ufdr
+
+    path = _package(tmp_path / "b.ufdr", {"b": MESSAGES[name][0]})
+    monkeypatch.setattr(ufdr._Model, "raws", lambda m, *names: [m.raw(*names) or ""])
+    assert ufdr_check.run(path).shareable["differences"] > 0
+
+
+@pytest.mark.parametrize("name", ["two owner marks", "two identifiers", "two senders"])
+def test_ufdr_check_catches_a_side_written_twice_and_kept(tmp_path, monkeypatch, name):
+    from core.ingest import cellebrite_common
+
+    path = _package(tmp_path / "s.ufdr", {"s": MESSAGES[name][0]})
+    monkeypatch.setattr(cellebrite_common, "sides_written_twice", lambda *_a: False)
+    assert ufdr_check.run(path).shareable["differences"] > 0
+
+
+def test_a_chat_member_marked_both_ways_leaves_the_chat_without_sides(tmp_path):
+    marks = (field("IsPhoneOwner", "True"), field("IsPhoneOwner", "False"))
+    chat = model(
+        "Chat",
+        field("Source", "Signal"),
+        field("Id", "c"),
+        many("Participants", [_p(A), _party(field("Identifier", ME), *marks)]),
+        many("Messages", [model("InstantMessage", FROM, IN, BODY, TIME, id="m")], "InstantMessage"),
+        id="c",
+    )
+    path = write_package(tmp_path / "member.ufdr", report_xml({"Chat": [chat]}))
+    conn, payload = _import(path)
+    assert _rows(conn)[0][:2] == ("unknown", None)
+    assert set(_flags(payload)) == {"sides_written_twice"}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize("ext", ["xml", "xlsx"])
+def test_an_axiom_call_written_twice_is_read_in_full(tmp_path, ext):
+    ts = "Call Date/Time - UTC+00:00 (M/d/yyyy)"
+    hit = [("Caller", SAM), ("Callee", "+15550002"), (ts, "3/6/2026 2:31:00 AM"),
+           ("Direction", "Incoming"), ("Duration", "00:00:00"), ("Duration", "65")]  # fmt: skip
+    arts = [("Android Call Logs", [hit])]
+    if ext == "xml":
+        path = write_xml(tmp_path / "a.xml", axiom_report_xml(arts))
+    else:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Android Call Logs"
+        ws.append([k for k, _v in hit])
+        ws.append([v for _k, v in hit])
+        path = tmp_path / "a.xlsx"
+        wb.save(path)
+    conn = _db()
+    AxiomImporter(source_id="ax1").import_source(path, conn)
+    assert conn.execute("SELECT direction, duration_s FROM calls").fetchall() == [
+        ("incoming", None)
+    ]
+    assert set(_flags(_payload(conn))) == {"duration_written_twice"}
+
+
+def test_a_column_compared_is_named_on_the_coverage_page(tmp_path):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Chats"
+    ws.append([*XL_HEAD, "Date/Time", "Start Time"])
+    ws.append([*XL_ROW, XL_ROW[4], "2026-03-01 02:31:00(UTC+0)"])
+    path = tmp_path / "x.xlsx"
+    wb.save(path)
+    conn = _db()
+    CellebriteExcelImporter(source_id="x1").import_source(path, conn)
+    items = [i for i in coverage.summaries(conn)[0].items if i.code == "duplicate_column"]
+    assert [i.level for i in items] == ["info", "attention"]
+    assert "was compared, record by record, with" in items[0].plain
+    assert "was not read" in items[1].plain
+
+
+@pytest.mark.parametrize(
+    ("head", "cells", "utc", "listed"),
+    [
+        # the second column's own offset, not the first's
+        (["Date", "Time (UTC+0)", "Time (UTC-5)"], ["2026-03-05", "", "21:31:00"], True, False),
+        # one moment in two zones
+        (["Date", "Time (UTC-5)", "Time (UTC-4)"], ["2026-03-05", "21:31:00", "22:31:00"],
+         True, False),
+        (["Date", "Time (UTC-5)", "Time (Device local)"],
+         ["2026-03-05", "21:31:00", "21:31:00"], True, True),
+        # one clock text under two offsets is two times
+        (["Date", "Time (UTC-5)", "Time (UTC+0)"], ["2026-03-05", "21:31:00", "21:31:00"],
+         False, False),
+        # a value that states no other time
+        (["Timestamp", "Date/Time"], ["2026-03-05 21:31:00(UTC-5)", "2026-03-05"], True, True),
+        (["Timestamp", "Date/Time"], ["2026-03-05 21:31:00(UTC-5)", "N/A"], True, True),
+        (["Timestamp", "Date/Time"], ["2026-03-05 21:31:00(UTC-5)", "2024-07-01"], False, False),
+        (["Timestamp", "Date/Time"],
+         ["2026-03-05 21:31:00(UTC-5)", "2026-03-05 9:31 PM EST"], True, True),
+        (["Timestamp", "Date/Time"],
+         ["2026-03-05 21:31:00(UTC-5)", "2024-07-01 3:00 PM EST"], False, False),
+    ],
+)  # fmt: skip
+def test_two_time_columns_are_each_read_as_their_header_says(tmp_path, head, cells, utc, listed):
+    names = ["From", "To", "Body", "Direction", *head]
+    conn = _excel(tmp_path, names, [SAM, "+15550002", "hi", "Incoming", *cells])
+    assert _rows(conn)[0][3] == ("2026-03-06T02:31:00Z" if utc else None)
+    assert set(_flags(_payload(conn))) == ({"field_written_twice"} if listed else set())
+
+
+def test_a_second_time_column_in_the_other_date_format_keeps_its_own_order(tmp_path):
+    row = [SAM, "+15550002", "hi", "Incoming"]
+    conn = _excel(
+        tmp_path,
+        ["From", "To", "Body", "Direction", "Timestamp", "Date/Time"],
+        [*row, "25/3/2026 21:31(UTC+0)", "3/25/2026 21:31(UTC+0)"],
+        [*row, "4/3/2026 21:31(UTC+0)", "3/4/2026 21:31(UTC+0)"],
+    )
+    assert [r[3] for r in _rows(conn)] == ["2026-03-25T21:31:00Z", "2026-03-04T21:31:00Z"]
+
+
+def test_a_reply_shares_the_thread_beside_a_second_to_column(tmp_path):
+    head = ["From", "To", "Body", "Timestamp", "To"]
+    at = "2026-03-05 21:31:00(UTC-5)"
+    there = [SAM, "+15550002", "hi", at, "+15550002"]
+    conn = _excel(tmp_path, head, there, ["+15550002", SAM, "yo", at, SAM])
+    assert conn.execute("SELECT count(DISTINCT thread_id) FROM messages").fetchone() == (1,)
+
+
+def test_the_same_parties_written_twice_leave_a_call_as_it_is(tmp_path):
+    listed = many("Parties", [_p(A), _p(ME, True)])
+    call = model("Call", field("Source", "Signal"), IN, TIME, listed, listed, id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    assert conn.execute(
+        "SELECT c.direction, a.identifier, b.identifier FROM calls c"
+        " JOIN accounts a ON a.id = c.from_account_id JOIN accounts b ON b.id = c.to_account_id"
+    ).fetchall() == [("incoming", A, ME)]
+    assert not _flags(payload)
+    expected = _plain_expectations(path, tmp_path / "plain")["Call[1]"]
+    assert (expected["direction"], expected["party"]["caller"]) == ("incoming", A)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_second_account_column_marks_no_one_as_the_owner(tmp_path):
+    head = [*XL_HEAD, "Account", "Account"]
+    conn = _excel(tmp_path, head, [XL_ROW[0], SAM, "+15550002", *XL_ROW[3:], "+15550002", SAM])
+    owners = conn.execute("SELECT identifier FROM accounts WHERE device_id IS NOT NULL").fetchall()
+    assert owners == [("+15550002",)]
+    assert set(_flags(_payload(conn))) == {"field_written_twice"}
+
+
+def test_a_related_copy_with_another_second_text_is_listed(tmp_path):
+    def said(second: str, *rest: str) -> str:
+        return model("InstantMessage", FROM, TO, IN, BODY, field("Content", second), TIME, *rest,
+                     id=f"m-{second}")  # fmt: skip
+
+    for n, second in enumerate(("bye", "something else")):
+        held = said("bye", f"<RelatedModels>{said(second)}</RelatedModels>")
+        path = write_package(tmp_path / f"{n}.ufdr", report_xml({"InstantMessage": [held]}))
+        _conn, payload = _import(path)
+        assert ("related_copy_unmatched" in _flags(payload)) == bool(n)
+        assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+# ---------------------------------------------------------------- found by the third review
+
+TWO_TS = ["Timestamp (UTC+0)", "Timestamp (Device local)"]
+
+
+def _two_columns(tmp_path: Path, head: tuple[str, str], cells: tuple[str, str], zone: str = ""):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Chats"
+    sheet.append(["Chat #", "From", "To", "Body", "Direction", "Source", *head])
+    sheet.append(["1", "+15550001", "+15550002", "hello", "Incoming", "Signal", *cells])
+    if zone:
+        summary = book.create_sheet("Summary", 0)
+        for row in (("Property", "Value"), ("Report time zone", zone)):
+            summary.append(row)
+    book.save(tmp_path / "t.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x").import_source(tmp_path / "t.xlsx", conn)
+    return conn
+
+
+@pytest.mark.parametrize(
+    ("cells", "utc", "raw", "flags"),
+    [
+        # two zone names, three hours apart: no time, and both kept
+        (("2026-03-05 21:31:00 EST", "2026-03-05 21:31:00 PST"), None,
+         "2026-03-05 21:31:00 EST | 2026-03-05 21:31:00 PST", set()),
+        # a zone name beside none: not shown to be one
+        (("2026-03-05 21:31:00 EST", "2026-03-05 21:31:00"), None,
+         "2026-03-05 21:31:00 EST", {"field_written_twice"}),
+        # one written without its seconds: the finer one is the time, in either order
+        (("2026-03-05 21:31:27(UTC-5)", "2026-03-05 21:31(UTC-5)"), "2026-03-06T02:31:27Z",
+         "2026-03-05 21:31:27(UTC-5)", set()),
+        (("2026-03-05 21:31(UTC-5)", "2026-03-05 21:31:27(UTC-5)"), "2026-03-06T02:31:27Z",
+         "2026-03-05 21:31:27(UTC-5)", set()),
+        (("2026-03-05 21:32(UTC-5)", "2026-03-05 21:31:27(UTC-5)"), None,
+         "2026-03-05 21:32(UTC-5) | 2026-03-05 21:31:27(UTC-5)", set()),
+    ],
+)  # fmt: skip
+def test_two_times_are_compared_with_their_zone_names_and_precision(
+    tmp_path, cells, utc, raw, flags
+):
+    conn = _two_columns(tmp_path, ("Timestamp", "Date/Time"), cells)
+    assert _rows(conn)[0][3:] == (utc, raw)
+    assert set(_flags(_payload(conn))) == flags
+    problems = _payload(conn)["tables"][0]["time_problems"]
+    assert ("written_twice" in problems) == (" | " in raw)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_the_reports_offset_is_not_given_to_a_device_local_column(tmp_path, turned):
+    head, cells = TWO_TS, ["2026-03-06 02:31:00", "2026-03-05 21:31:00"]
+    if turned:
+        head, cells = head[::-1], cells[::-1]
+    conn = _two_columns(tmp_path, head, cells, "UTC+0")
+    assert _rows(conn)[0][3:] == ("2026-03-06T02:31:00Z", "2026-03-06 02:31:00")
+    # with the UTC column blank there is no time to give it
+    conn = _two_columns(tmp_path, head, ["" if "02:31" in c else c for c in cells], "UTC+0")
+    assert _rows(conn)[0][3:] == (None, "2026-03-05 21:31:00")
+
+
+UFDR_TIMES = {
+    "a part of a second left out": (["21:31:00.412-05:00", "21:31:00-05:00"], 0),
+    "the seconds left out": (["21:31-05:00", "21:31:27-05:00"], 1),
+    "one time twice beside another": (
+        ["21:31:00-05:00", "22:31:00-05:00", "21:31:00-05:00"],
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", UFDR_TIMES)
+def test_ufdr_times_are_compared_at_the_precision_written(tmp_path, name):
+    values, kept = UFDR_TIMES[name]
+    times = [f"2026-03-05T{v}" for v in values]
+    parts = [FROM, TO, IN, BODY, *(ts_field("TimeStamp", v) for v in times)]
+    path = _package(tmp_path / "p.ufdr", {"p": parts})
+    conn, _payload_ = _import(path)
+    (row,) = _rows(conn)
+    assert row[4] == (" | ".join(times[:2]) if kept is None else times[kept])
+    assert (row[3] is None) == (kept is None)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    expected = _plain_expectations(path, tmp_path / "plain")["Chat[1]/Messages[1]"]
+    assert expected["ts_raw"] == row[4]
+    assert (expected["ts_utc"] is None) == (kept is None)
+
+
+@pytest.mark.parametrize("record", ["message", "call"])
+def test_a_ufdr_name_not_the_owners_beside_an_id_that_is_has_no_sides(tmp_path, record):
+    froms = [one("From", _party(field("Name", "Maria"), field("IsPhoneOwner", "False"))),
+             one("From", _p(ME, True))]  # fmt: skip
+    if record == "message":
+        path = _package(tmp_path / "o.ufdr", {"o": [*froms, BODY, TIME]})
+    else:
+        call = model("Call", field("Source", "Signal"), *froms, IN, TIME, id="k")
+        path = write_package(tmp_path / "o.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    table, sender = ("messages", "sender") if record == "message" else ("calls", "from")
+    assert conn.execute(f"SELECT direction, {sender}_account_id FROM {table}").fetchall() == [  # noqa: S608
+        ("unknown", None)
+    ]
+    assert set(_flags(payload)) & {"sides_written_twice", "call_sides_disagree"}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    expected = _plain_expectations(path, tmp_path / "plain")
+    assert next(iter(expected.values()))["direction"] == "unknown"
+
+
+def test_a_reply_shares_the_thread_beside_a_name_and_an_id(tmp_path):
+    head = ["From", "Sender", "To", "Body", "Direction", "Source", "Timestamp"]
+    when = "2026-03-05 21:31:00(UTC-5)"
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Chats"
+    for row in (
+        head,
+        ["Maria", "+15550001", "+15550002", "hello", "Incoming", "Signal", when],
+        ["+15550002", "", "Maria", "bye", "Outgoing", "Signal", when],
+    ):
+        sheet.append(row)
+    book.save(tmp_path / "t.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x").import_source(tmp_path / "t.xlsx", conn)
+    assert len(conn.execute("SELECT DISTINCT thread_id FROM messages").fetchall()) == 1
+
+
+def test_one_name_in_other_capitals_is_one_sender(tmp_path):
+    parts = [one("From", _party(field("Name", n))) for n in ("Maria Reyes", "maria  reyes")]
+    path = _package(tmp_path / "n.ufdr", {"n": [*parts, TO, IN, BODY, TIME]})
+    conn, payload = _import(path)
+    assert _rows(conn)[0][0] == "incoming"
+    assert not _flags(payload)
+    assert "messages_with_multiple_senders_first_kept" not in payload["counts"]
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    head = [*XL_HEAD, "Sender"]
+    conn = _excel(tmp_path, head, [XL_ROW[0], "+15550001 Maria Reyes", *XL_ROW[2:], "maria reyes"])
+    assert _rows(conn)[0][:2] == ("incoming", "+15550001")
+    assert not _flags(_payload(conn))
+
+
+@pytest.mark.parametrize("sender", ["Maria Reyes", "+15550001", "mreyes"])
+def test_the_owners_mark_on_an_axiom_sender_id_counts(tmp_path, sender):
+    rest = [h for h in AX_HIT if h[0] not in ("Sender", "Direction")]
+    conn = _axiom(tmp_path, [*rest, ("Sender", sender), ("Sender ID", "+15550001 (owner)"),
+                             ("Direction", "Incoming")])  # fmt: skip
+    assert _rows(conn)[0][:2] == ("unknown", None)
+
+
+def test_a_received_call_with_two_parties_is_not_one_written_twice(tmp_path):
+    call = model("Call", field("Source", "Signal"), IN, TIME, many("Parties", [_p(A), _p(B)]),
+                 id="k")  # fmt: skip
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    assert "field_written_twice" not in _flags(_import(path)[1])
+
+
+def test_another_field_written_twice_is_listed_beside_directions_that_disagree(tmp_path):
+    two_apps = [field("Source", "WhatsApp"), field("Source", "Telegram")]
+    out = field("Direction", "Outgoing")
+    path = _package(tmp_path / "m.ufdr", {"m": [FROM, TO, IN, out, BODY, TIME, *two_apps]})
+    assert set(_flags(_import(path)[1])) == {"direction_columns_disagree", "field_written_twice"}
+    call = model("Call", FROM, TO, IN, out, TIME, *two_apps, id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    assert set(_flags(_import(path)[1])) == {"call_sides_disagree", "field_written_twice"}
+
+
+@pytest.mark.parametrize("name", ["Id", "Source", "Name"])
+def test_a_chats_field_written_twice_lists_its_messages(tmp_path, name):
+    chat = model(
+        "Chat",
+        *([] if name == "Source" else [field("Source", "Signal")]),
+        *([] if name == "Id" else [field("Id", "c")]),
+        *(field(name, v) for v in ("WhatsApp", "Telegram")),
+        many("Messages", [model("InstantMessage", FROM, TO, IN, BODY, TIME, id="m")],
+             "InstantMessage"),
+        id="c",
+    )  # fmt: skip
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Chat": [chat]}))
+    assert set(_flags(_import(path)[1])) == {"field_written_twice"}
+
+
+def test_a_party_with_an_identifier_and_two_names_is_listed(tmp_path):
+    party = _party(field("Identifier", A), field("Name", "Sam"), field("Name", "Rosa"))
+    path = _package(tmp_path / "p.ufdr", {"p": [one("From", party), TO, IN, BODY, TIME]})
+    conn, payload = _import(path)
+    assert _rows(conn)[0][:2] == ("incoming", A)
+    assert set(_flags(payload)) == {"field_written_twice"}
+
+
+def test_an_axiom_field_not_read_is_not_said_to_be_compared(tmp_path):
+    other = "Message Received Date/Time - UTC+00:00 (M/d/yyyy)"
+    twice = [("Foo", "1"), ("Foo", "2"), (other, "3/6/2026 5:00:00 AM"),
+             (other, "3/6/2026 6:00:00 AM"), ("Message", "hello")]  # fmt: skip
+    (table,) = _payload(_axiom(tmp_path, [*AX_HIT, *twice]))["tables"]
+    said = {d["field"]: d.get("read_for") for d in table["duplicate_columns"]}
+    assert said["foo"] is None
+    assert [v for k, v in said.items() if "received" in k] == [None]
+    assert said["message"] == "compare"
+
+
+def test_a_chat_messages_own_participants_name_no_second_sender(tmp_path):
+    other = many("Participants", [_p(B, role="From")])
+    path = _package(tmp_path / "p.ufdr", {"p": [FROM, TO, IN, other, BODY, TIME]})
+    assert _rows(_import(path)[0])[0][:2] == ("incoming", A)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+# ---------------------------------------------------------------- found by the fourth review
+
+
+def test_the_reports_offset_is_not_given_to_a_device_local_time_beside_a_date(tmp_path):
+    head = ("Date", "Time (UTC+0)", "Time (Device local)")
+    conn = _two_columns(tmp_path, head, ("2026-03-05", "", "21:31:00"), "UTC+0")
+    assert _rows(conn)[0][3:] == (None, "2026-03-05 21:31:00")
+
+
+def test_two_times_in_compact_form_are_compared_to_the_second(tmp_path):
+    cells = ("20260305T213100Z", "20260305T213155Z")
+    conn = _two_columns(tmp_path, ("Timestamp", "Date/Time"), cells)
+    assert _rows(conn)[0][3:] == (None, " | ".join(cells))
+
+
+@pytest.mark.parametrize("name", ["again", "another zone"])
+def test_an_axiom_sent_time_after_a_blank_one_comes_before_the_received_time(tmp_path, name):
+    sent = "Message Sent Date/Time - UTC{} (M/d/yyyy)"
+    rest = [h for h in AX_HIT if h[0] != AX_TS]
+    second = {
+        "again": (sent.format("+00:00"), "3/6/2026 2:31:00 AM"),
+        "another zone": (sent.format("-05:00"), "3/5/2026 9:31:00 PM"),
+    }[name]
+    got = ("Message Received Date/Time - UTC+00:00 (M/d/yyyy)", "3/6/2026 5:00:00 AM")
+    conn = _axiom(tmp_path, [*rest, (sent.format("+00:00"), ""), second, got])
+    assert _rows(conn)[0][3] == "2026-03-06T02:31:00Z"
+
+
+@pytest.mark.parametrize("second", ["carl-id", None])
+def test_a_message_with_a_second_sender_is_never_dropped_as_a_copy(tmp_path, second):
+    def said(n: int, *senders: str) -> str:
+        return model("InstantMessage", field("Source", "Native Messages"), *senders, TO, IN, BODY,
+                     TIME, field("Identifier", "content://sms/7"), id=f"m{n}")  # fmt: skip
+
+    other = one("From", _p(second) if second else _party(field("Name", "Sam")))
+    first = [FROM, one("From", _p(B))] if second else [FROM]
+    path = write_package(
+        tmp_path / "c.ufdr",
+        report_xml({"InstantMessage": [said(1, *first), said(2, FROM, other)]}),
+    )
+    assert len(_rows(_import(path)[0])) == 2
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_the_owners_mark_on_one_name_in_other_capitals_counts(tmp_path):
+    marked = [one("From", _party(field("Name", n), field("IsPhoneOwner", o)))
+              for n, o in (("Dana Reyes", "False"), ("dana reyes", "True"))]  # fmt: skip
+    path = _package(tmp_path / "o.ufdr", {"o": [*marked, TO, IN, BODY, TIME]})
+    conn, payload = _import(path)
+    assert _rows(conn)[0][:2] == ("unknown", None)
+    assert set(_flags(payload)) == {"owner_marks_disagree"}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    expected = _plain_expectations(path, tmp_path / "plain")["Chat[1]/Messages[1]"]
+    assert expected["direction"] == "unknown"
+    row = [XL_ROW[0], "Dana Reyes", "+15550002", *XL_ROW[3:], "dana reyes (owner)"]
+    conn = _excel(tmp_path, [*XL_HEAD, "Sender"], row)
+    assert _rows(conn)[0][:2] == ("unknown", None)
+
+
+def test_an_axiom_reply_to_a_name_shares_the_thread_beside_a_sender_id(tmp_path):
+    rest = [h for h in AX_HIT if h[0] not in ("Sender", "Recipient")]
+    conn = _axiom(
+        tmp_path,
+        [*rest, ("Sender", "Maria Reyes"), ("Sender ID", SAM), ("Recipient", "+15550002")],
+        [*rest, ("Sender", "+15550002"), ("Recipient", "Maria Reyes")],
+    )
+    # one account of hers, whether she sends or receives
+    hers = (
+        "SELECT id FROM accounts WHERE identifier = 'Maria Reyes' OR display_name = 'Maria Reyes'"
+    )
+    assert len(conn.execute(hers).fetchall()) == 1
+    assert len(conn.execute("SELECT DISTINCT thread_id FROM messages").fetchall()) == 1
+
+
+# ---------------------------------------------------------------- found by the fifth review
+
+
+@pytest.mark.parametrize("owner", [" (owner)", ""])
+def test_an_axiom_sender_with_an_id_is_no_receiver_of_the_message(tmp_path, owner):
+    rest = [h for h in AX_HIT if h[0] not in ("Sender", "Recipient", "Direction")]
+    names = ("Participants", f"Al Smith{owner}\nBo Jones")
+    conn = _axiom(tmp_path, [*rest, ("Sender", "Al Smith"), ("Sender ID", SAM), names])
+    assert [name for _ident, name in _senders(conn)] == ["Al Smith"]
+    assert _receivers(conn) == ["Bo Jones"]
+    assert _rows(conn)[0][0] == ("outgoing" if owner else "unknown")
+
+
+def test_axiom_messages_with_only_ids_and_names_group_by_the_ids(tmp_path):
+    rest = [h for h in AX_HIT if h[0] not in ("Sender", "Recipient")]
+
+    def said(ident: str, name: str, to: str) -> list[tuple[str, str]]:
+        return [*rest, ("Sender ID", ident), ("Sender Name", name), ("Recipient", to)]
+
+    conn = _axiom(tmp_path, said("a1", "Al", "b1"), said("b1", "Bo", "a1"), said("c1", "Al", "b1"))
+    threads = [t for (t,) in conn.execute("SELECT thread_id FROM messages ORDER BY locator")]
+    assert threads[0] == threads[1] != threads[2]
+
+
+def test_a_date_format_in_a_columns_name_is_no_zone(tmp_path):
+    head, cells = ("Date (MM/DD/YYYY)", "Time"), ("3/13/2026", "18:05")
+    assert _rows(_two_columns(tmp_path, head, cells, "UTC+0"))[0][3] == "2026-03-13T18:05:00Z"
+    head = ("Timestamp (MM/DD/YYYY)", "Date/Time")
+    conn = _two_columns(tmp_path, head, ("3/13/2026 18:05", "3/13/2026 18:05"), "UTC+0")
+    assert _rows(conn)[0][3] == "2026-03-13T18:05:00Z"
+
+
+def test_a_second_date_column_is_read_in_its_own_order_beside_an_offset(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Chats"
+    for row in (
+        ["Chat #", "From", "To", "Body", "Direction", "Source", "Date", "Date", "Time (UTC+0)"],
+        ["1", "a", "b", "one", "Incoming", "Signal", "03/25/2026", "25/03/2026", "10:00:00"],
+        ["1", "a", "b", "two", "Incoming", "Signal", "03/04/2026", "03/04/2026", "10:00:00"],
+        ["1", "a", "b", "six", "Incoming", "Signal", "03/04/2026", "04/03/2026", "10:00:00"],
+    ):
+        sheet.append(row)
+    book.save(tmp_path / "t.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x").import_source(tmp_path / "t.xlsx", conn)
+    assert dict(conn.execute("SELECT body, ts_utc FROM messages")) == {
+        "one": "2026-03-25T10:00:00Z", "two": None, "six": "2026-03-04T10:00:00Z"}  # fmt: skip
+
+
+@pytest.mark.parametrize("edge", ["0001-01-01 00:00:00", "9999-12-31 23:59:59"])
+def test_a_placeholder_time_at_the_edge_of_the_calendar_stops_nothing(tmp_path, edge):
+    assert len(_rows(_two_columns(tmp_path, TWO_TS, (edge, edge)))) == 1
+    assert len(_rows(_two_columns(tmp_path, TWO_TS, (edge, edge[:10])))) == 1
+
+
+def test_the_owners_mark_beside_one_number_written_two_ways_is_the_senders(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "SMS Messages"
+    when = "2026-03-05 21:31:00(UTC-5)"
+    for row in (
+        ["From", "Sender", "To", "Body", "Timestamp"],
+        ["+19195550100", "9195550100 (owner)", "+15550002", "hello", when],
+        ["+19195550100", "", "+15550002", "bye", when],
+    ):
+        sheet.append(row)
+    book.save(tmp_path / "t.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x").import_source(tmp_path / "t.xlsx", conn)
+    assert [r[:2] for r in _rows(conn)] == [("outgoing", "+19195550100")] * 2
+
+
+def test_the_import_checks_rules_do_not_check_a_time_that_is_no_date(tmp_path):
+    times = [ts_field("TimeStamp", v) for v in ("0000-00-00T00:00:00", "2026-03-05T21:31:00")]
+    path = _package(tmp_path / "z.ufdr", {"z": [FROM, TO, IN, BODY, *times]})
+    expected = _plain_expectations(path, tmp_path / "plain")["Chat[1]/Messages[1]"]
+    assert expected["ts_utc"] == "not checked"
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize(
+    ("ident", "name", "want", "listed"),
+    [
+        (SAM, "Al", (SAM, "Al"), False),
+        (f"{SAM} Al", "al", (SAM, "Al"), False),
+        (f"{SAM} Al", "Bo", (SAM, "Al"), True),
+    ],
+)
+def test_an_axiom_sender_name_beside_a_sender_id_alone_is_read_as_before(
+    tmp_path, ident, name, want, listed
+):
+    rest = [h for h in AX_HIT if h[0] != "Sender"]
+    conn = _axiom(tmp_path, [*rest, ("Sender ID", ident), ("Sender Name", name)])
+    assert _senders(conn) == [want]
+    assert ("field_written_twice" in _flags(_payload(conn))) is listed
+
+
+# ---------------------------------------------------------------- found by the sixth review
+
+
+@pytest.mark.parametrize("record", ["message", "call"])
+def test_a_record_to_oneself_has_no_sides_whichever_from_names_the_person(tmp_path, record):
+    froms = [one("From", _party(field("Name", "Bob"))), one("From", _p(A))]
+    if record == "message":
+        path = _package(tmp_path / "o.ufdr", {"o": [*froms, one("To", _p(A)), IN, BODY, TIME]})
+    else:
+        call = model("Call", field("Source", "Signal"), *froms, one("To", _p(A)), IN, TIME, id="k")
+        path = write_package(tmp_path / "o.ufdr", report_xml({"Call": [call]}))
+    conn, _payload_ = _import(path)
+    table = "messages" if record == "message" else "calls"
+    assert conn.execute(f"SELECT direction FROM {table}").fetchall() == [("unknown",)]  # noqa: S608
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["direction"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "utc"),
+    [
+        ("2026-03-05 21:31:00(UTC-5)", datetime(2026, 3, 5), "2026-03-06T02:31:00Z"),
+        (datetime(2026, 3, 5), "2026-03-05 21:31:00(UTC-5)", "2026-03-06T02:31:00Z"),
+        ("2026-03-05 21:31:00(UTC-5)", datetime(2026, 3, 9), None),
+    ],
+)
+def test_an_excel_date_cell_with_no_time_is_a_day_alone(tmp_path, first, second, utc):
+    conn = _two_columns(tmp_path, ("Timestamp", "Date/Time"), (first, second))
+    assert _rows(conn)[0][3] == utc
+    assert ("field_written_twice" in _flags(_payload(conn))) is (utc is not None)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("name", ["Bob", "bob roy"])
+def test_no_name_of_the_sender_is_a_receiver_among_the_members(tmp_path, name, turned):
+    second = SAM if name == "Bob" else "Bob Roy"
+    pair = (second, name) if turned else (name, second)
+    head = ["Chat #", "From", "Sender", "Participants", "Body", "Timestamp"]
+    row = ["1", *pair, f"{second}\n+15550002", "hello", XL_ROW[4]]
+    assert _receivers(_excel(tmp_path, head, row)) == ["+15550002"]
+
+
+@pytest.mark.parametrize(
+    ("froms", "member", "direction"),
+    [
+        # one name in other capitals is one person, so the member's owner mark is the sender's
+        ([field("Name", "Sam")], [field("Name", "sam ")], "outgoing"),
+        ([field("Name", "Sam")], [field("Name", "Sam")], "outgoing"),
+        # an identifier in a second From is never joined to the name in the first
+        ([field("Name", "Bob"), field("Identifier", A)], [field("Identifier", A)], "unknown"),
+    ],
+)
+def test_a_members_owner_mark_is_the_senders_only_when_they_are_one(
+    tmp_path, froms, member, direction
+):
+    members = [_party(*member, field("IsPhoneOwner", "true")), _p(B)]
+    messages = [
+        model("InstantMessage", *(one("From", _party(f)) for f in froms), BODY, TIME, id="m")
+    ]
+    chat = model(
+        "Chat",
+        field("Source", "Signal"),
+        many("Participants", members),
+        many("Messages", messages, "InstantMessage"),
+        id="c",
+    )
+    path = write_package(tmp_path / "w.ufdr", report_xml({"Chat": [chat]}))
+    conn, _payload_ = _import(path)
+    assert conn.execute("SELECT direction FROM messages").fetchall() == [(direction,)]
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["direction"] == direction
+
+
+# ---------------------------------------------------------------- found by the seventh review
+
+PEER_CELL = "+15550002"
+
+
+def test_one_cell_of_an_identifier_and_the_owners_name_is_not_two_senders(tmp_path):
+    """One From cell with the number on one line and "Sam (owner)" on the next is one field: its
+    first line is the sender, as before, and a reply to it is in the same thread."""
+    head = [h for h in XL_HEAD if h != "Chat #"]
+    cell = f"{SAM}\nSam (owner)"
+    out = [cell, PEER_CELL, "hello", XL_ROW[4], "Outgoing"]
+    back = [PEER_CELL, cell, "hi", XL_ROW[4], "Incoming"]
+    conn = _excel(tmp_path, head, out, back)
+    assert conn.execute("SELECT direction FROM messages").fetchall() == [
+        ("outgoing",),
+        ("incoming",),
+    ]
+    sent = "SELECT a.identifier FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+    assert conn.execute(sent).fetchone() == (SAM,)
+    assert "sides_written_twice" not in _flags(_payload(conn))
+    assert conn.execute("SELECT count(DISTINCT thread_id) FROM messages").fetchone() == (1,)
+
+
+def _dated(tmp_path: Path, head: list[str], cells: list[str]) -> list[tuple]:
+    first = ["From", "To", "Body", "Direction"]
+    return _rows(_excel(tmp_path, first + head, [SAM, PEER_CELL, "hello", "Incoming", *cells]))
+
+
+@pytest.mark.parametrize(
+    ("times", "utc"),
+    [
+        # one instant that is the 15th in one zone and the 16th in the other
+        (("3/15/2026 11:00:00 PM(UTC-5)", "3/16/2026 4:00:00 AM(UTC+0)"), "2026-03-16T04:00:00Z"),
+        (("3/16/2026 4:00:00 AM(UTC+0)", "3/15/2026 11:00:00 PM(UTC-5)"), "2026-03-16T04:00:00Z"),
+        # neither on the date: the Date column still disagrees
+        (("3/17/2026 11:00:00 PM(UTC-5)", "3/18/2026 4:00:00 AM(UTC+0)"), None),
+        # two instants
+        (("3/15/2026 11:00:00 PM(UTC-5)", "3/16/2026 5:00:00 AM(UTC+0)"), None),
+    ],
+)
+def test_a_date_is_the_day_of_one_of_two_full_times(tmp_path, times, utc):
+    row = _dated(tmp_path, ["Date", "Time (UTC-5)", "Time (UTC)"], ["3/15/2026", *times])
+    assert row[0][3] == utc
+
+
+def test_a_date_beside_two_clocks_on_two_days_gives_no_time(tmp_path):
+    """Which of the two clocks the date belongs to is not written, so the day is not known."""
+    head = ["Date", "Time (UTC-5)", "Time (UTC)"]
+    (tmp_path / "night").mkdir()
+    assert _dated(tmp_path / "night", head, ["2026-03-15", "23:00:00", "04:00:00"])[0][3] is None
+    assert _dated(tmp_path, head, ["2026-03-15", "10:00:00", "15:00:00"])[0][3] == (
+        "2026-03-15T15:00:00Z"
+    )
+
+
+def test_an_offset_is_not_read_as_the_clock_of_a_compact_time(tmp_path):
+    cells = ("20260305T213155+05:30", "20260305T213110+05:30")
+    assert _rows(_two_columns(tmp_path, ("Timestamp", "Date/Time"), cells))[0][3] is None
+
+
+@pytest.mark.parametrize("zone", ["Addis Ababa", "Nairobi", "MST", "Device local"])
+def test_a_zone_name_with_date_letters_is_not_a_date_format(tmp_path, zone):
+    head = ("Timestamp (UTC)", f"Timestamp ({zone})")
+    cells = ("2026-03-05 21:31:55", "2026-03-06 00:31:55")
+    conn = _two_columns(tmp_path, head, cells, "UTC")
+    assert _rows(conn)[0][3] == "2026-03-05T21:31:55Z"
+
+
+@pytest.mark.parametrize(
+    "shape", ["MM/DD/YYYY", "yyyy-MM-dd HH:mm:ss", "d.M.yyyy", "DD-MMM-YYYY", "MMDDYYYY",
+              "M/d/yyyy h:mm:ss tt", "MMM d, yyyy"]
+)  # fmt: skip
+def test_a_date_format_in_a_time_columns_name_is_not_a_zone(shape):
+    from core.ingest.cellebrite_common import is_date_format
+
+    assert is_date_format(shape)
+    assert not any(map(is_date_format, ("Addis Ababa", "MST", "Day", "Sydney", "MYT", "my time")))
+
+
+@pytest.mark.parametrize(
+    ("again", "copies"),
+    [
+        ([TIME], 1),
+        ([field("DateTime", T)], 1),
+        ([field("Folder", "")], 1),
+        ([many("Parties", [_party(field("Identifier", A), field("Role", "From"))])], 1),
+        ([field("Body", "hello ")], 1),
+        ([field("Body", "bye")], 2),
+        ([field("DateTime", "2026-03-05T21:32:00.000-05:00")], 2),
+        ([many("Parties", [_party(field("Identifier", B), field("Role", "From"))])], 2),
+    ],
+)
+def test_a_copy_that_only_repeats_what_it_says_is_still_a_copy(tmp_path, again, copies):
+    one_row = [FROM, TO, IN, BODY, TIME, field("Identifier", "content://sms/7")]
+    path = _package(tmp_path / "copy.ufdr", {"a": [*one_row, *again], "b": [*one_row, *again]})
+    conn, payload = _import(path)
+    assert len(_rows(conn)) == copies
+    assert len(payload["ufdr"]["held_twice"]) == 2 - copies
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize("offset", ["+05:30", "+0530", "Z"])
+def test_two_compact_times_in_a_ufdr_are_two(tmp_path, offset):
+    times = [
+        ts_field(n, f"20260305T2131{s}{offset}") for n, s in (("TimeStamp", 55), ("DateTime", 10))
+    ]
+    path = _package(tmp_path / "t.ufdr", {"t": [FROM, TO, IN, BODY, *times]})
+    conn, _payload_ = _import(path)
+    assert _rows(conn)[0][3] is None
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["ts_utc"] == "not checked"  # it reads only a time written with colons
+
+
+# ---------------------------------------------------------------- found by the eighth review
+
+
+def test_an_axiom_notice_with_a_sender_id_is_still_sent_by_no_one(tmp_path):
+    rest = [h for h in AX_HIT if h[0] not in ("Sender", "Recipient", "Direction")]
+    notice = [("Sender", "System Message"), ("Sender ID", "0"), ("Recipient", "+15550002 (owner)")]
+    assert _rows(_axiom(tmp_path, [*rest, *notice]))[0][0] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("app", "direction"), [(None, "incoming"), ("Phone", "incoming"), ("Signal", "unknown")]
+)
+def test_a_phone_calls_caller_written_with_and_without_the_country_code_is_one(
+    tmp_path, app, direction
+):
+    froms = [one("From", _p("+19195550100")),
+             many("Parties", [_p("9195550100", role="From")])]  # fmt: skip
+    twice = _party(field("Identifier", "+19195550100"), field("Identifier", "9195550100"))
+    source = [field("Source", app)] if app else []
+    calls = [
+        model("Call", *source, *who, IN, TIME, id=f"k{n}")
+        for n, who in enumerate((froms, [one("From", twice)]))
+    ]
+    path = write_package(tmp_path / "k.ufdr", report_xml({"Call": calls}))
+    conn, _payload_ = _import(path)
+    assert conn.execute("SELECT direction FROM calls").fetchall() == [(direction,)] * 2
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    for expected in _plain_expectations(path, tmp_path / "plain").values():
+        assert expected["direction"] == direction
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_two_excel_date_cells_of_two_days_give_no_time(tmp_path, turned):
+    cells = (datetime(2026, 3, 6), datetime(2026, 3, 5))
+    head = ("Timestamp (UTC)", "Date/Time (UTC)")
+    conn = _two_columns(tmp_path, head, cells[::-1] if turned else cells)
+    assert _rows(conn)[0][3] is None
+
+
+@pytest.mark.parametrize("kind", ["Phone", "Cellular call"])
+def test_a_blank_type_beside_a_call_type_leaves_the_calls_direction(tmp_path, kind):
+    book = Workbook()
+    book.active.title = "Call Log"
+    book.active.append(["From", "To", "Direction", "Type", "Call Type", "Date/Time"])
+    book.active.append([SAM, "+15550002", "Incoming", "", kind, XL_ROW[4]])
+    book.save(tmp_path / "c.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x").import_source(tmp_path / "c.xlsx", conn)
+    assert conn.execute("SELECT direction FROM calls").fetchall() == [("incoming",)]
+
+
+# ---------------------------------------------------------------- found by the ninth review
+
+
+def test_words_that_run_over_two_texts_are_in_neither(tmp_path):
+    """No quotation, by a model or a claim, may match words that run from one text into the next."""
+    head, row = [*XL_HEAD, "Text"], [*XL_ROW[:3], "send the money", *XL_ROW[4:], "tomorrow"]
+    conn = _excel(tmp_path, head, row)
+    ((mid, body),) = conn.execute("SELECT id, body FROM messages").fetchall()
+    for own in ("send the money", "tomorrow"):
+        assert sentence_aligned(own, body)
+        assert verify_record_quote(conn, mid, own)
+    for over in ("send the money tomorrow", "send the money\ntomorrow", "money tomorrow"):
+        assert not sentence_aligned(over, body)
+        assert not verify_record_quote(conn, mid, over)
+
+
+def test_an_axiom_further_time_no_value_decides_is_read_in_the_first_ones_order(tmp_path):
+    rest = [h for h in AX_HIT if h[0] != AX_TS]
+    first, further = (f"Message Date/Time - UTC+0{n}:00" for n in (0, 2))
+    conn = _axiom(
+        tmp_path,
+        [*rest, (first, "02/13/2026 10:00:00 AM"), (further, "02/12/2026 12:00:00 PM")],
+        [*rest, (first, "03/05/2026 10:00:00 AM"), (further, "03/07/2026 12:00:00 PM")],
+    )
+    assert _rows(conn)[1][3] is None
+
+
+@pytest.mark.parametrize(
+    ("lengths", "flagged"), [(("3 min", "5 min"), True), (("3 min", "3 min"), False)]
+)
+def test_two_lengths_that_cannot_be_read_are_listed(tmp_path, lengths, flagged):
+    book = Workbook()
+    book.active.title = "Call Log"
+    book.active.append(["From", "To", "Direction", "Date/Time", "Duration", "Duration"])
+    book.active.append([SAM, "+15550002", "Incoming", XL_ROW[4], *lengths])
+    book.save(tmp_path / "c.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x").import_source(tmp_path / "c.xlsx", conn)
+    assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(None,)]
+    assert ("duration_written_twice" in _flags(_payload(conn))) is flagged
+
+
+def test_one_text_wrapped_two_ways_on_a_pdf_page_is_one():
+    fields = {"body": 0, "body#2": 1, "chat_id": 2, "chat_id#2": 3}
+    cells = ["send the money\ntomorrow", "send the\nmoney tomorrow", "thread\n12", "thread 12"]
+    page = Row("Chats!2", cells, fields, [], reflowed=True)
+    assert _row_body(page) == ("send the money\ntomorrow", False)
+    assert not written_twice(page, "Signal", [])
+    sheet = Row("Chats!2", cells, fields, [])
+    assert _row_body(sheet)[1] and written_twice(sheet, "Signal", [])
+
+
+# ---------------------------------------------------------------- found by the tenth review
+
+
+@pytest.mark.parametrize("second", ["N/A", "-", "3/18/2026 1:00:00 PM EST"])
+def test_a_date_that_no_time_bears_out_still_disagrees(tmp_path, second):
+    times = ["3/18/2026 1:00:00 PM(UTC+0)", second]
+    assert _dated(tmp_path, ["Date", "Time", "Time"], ["3/15/2026", *times])[0][3] is None
+
+
+@pytest.mark.parametrize("kind", ["Chats", "Call Log"])
+@pytest.mark.parametrize(
+    ("cell", "direction"),
+    [
+        (f"{SAM} Sam Smith\nSmith Plumbing", "incoming"),  # a name with a line break
+        ("Sam Smith\nSmith Plumbing", "incoming"),
+        (f"{SAM} Sam\n+15550009 Bea", "unknown"),  # two people
+    ],
+)
+def test_a_name_with_a_line_break_in_one_cell_is_one_sender(tmp_path, kind, cell, direction):
+    book = Workbook()
+    book.active.title = kind
+    book.active.append(["From", "To", "Direction", "Date/Time", "Body"])
+    book.active.append([cell, "+15550002", "Incoming", XL_ROW[4], "hello"])
+    book.save(tmp_path / "c.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x").import_source(tmp_path / "c.xlsx", conn)
+    table = "messages" if kind == "Chats" else "calls"
+    assert conn.execute(f"SELECT direction FROM {table}").fetchall() == [(direction,)]  # noqa: S608
+
+
+@pytest.mark.parametrize("second", ["hello", "bye"])
+def test_the_tracer_expects_the_lines_the_page_prints_for_a_field_written_twice(tmp_path, second):
+    path = _package(tmp_path / "t.ufdr", {"t": [FROM, TO, IN, BODY, field("Body", second), TIME]})
+    conn, payload = _import(path)
+    (page,) = coverage.summaries(conn)
+    drawn = [x for x in page.attention if x.code != "format_unverified"]
+    assert len(import_lines.lines(payload)) == len(drawn) == (second == "bye")
+
+
+# ---------------------------------------------------------------- found by the eleventh review
+
+
+@pytest.mark.parametrize("sender", ["(owner)", ";"])
+def test_an_axiom_sender_that_names_no_one_leaves_the_sender_id(tmp_path, sender):
+    rest = [h for h in AX_HIT if h[0] not in ("Sender", "Direction")]
+    conn = _axiom(tmp_path, [*rest, ("Sender", sender), ("Sender ID", SAM)])
+    assert _rows(conn)[0][:2] == ("outgoing" if "owner" in sender else "unknown", SAM)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("side", ["From", "To"])
+def test_the_owners_mark_on_either_writing_of_a_calls_party_counts(tmp_path, side, turned):
+    other = {"From": "Caller", "To": "To"}[side]
+    cells = [SAM, f"{SAM} Sam (owner)"]
+    way = "Outgoing" if side == "From" else "Incoming"
+    book = Workbook()
+    book.active.title = "Call Log"
+    book.active.append([side, other, "Direction", "Date/Time"])
+    book.active.append([*(cells[::-1] if turned else cells), way, XL_ROW[4]])
+    book.save(tmp_path / "c.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x").import_source(tmp_path / "c.xlsx", conn)
+    ((device, name),) = conn.execute("SELECT device_id, display_name FROM accounts").fetchall()
+    assert device is not None and name == "Sam"
+
+
+@pytest.mark.parametrize(
+    ("cells", "problem"),
+    [
+        (("03/04/2026 9:31 PM", "03/04/2026 21:31"), "ambiguous_day_month"),
+        (("2026-03-05", "05-Mar-2026"), "date_only"),
+        (("2026-03-05", "2026-03-06"), "written_twice"),
+    ],
+)
+def test_two_times_not_known_to_differ_keep_their_own_reason(tmp_path, cells, problem):
+    payload = _payload(_two_columns(tmp_path, ("Timestamp", "Date/Time"), cells))
+    (table,) = [t for t in payload["tables"] if t.get("time_problems")]
+    assert table["time_problems"] == {problem: 1}
+    assert ("field_written_twice" in _flags(payload)) is (problem != "written_twice")

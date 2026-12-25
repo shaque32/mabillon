@@ -71,51 +71,62 @@ def parties(m, name):
 
 def fields(m):
     """Every simple field, by name as written: its first value's text as written ("" for an
-    empty value, None for a field with no value). Of a field written twice, the first with a
-    value."""
+    empty value, None for a field with no value). Of a field written twice, the first that is not
+    blank (else the first with a value)."""
     out = {}
     for c in m:
         if t(c) != "field":
             continue
         name = c.get("name")
-        if name is None or out.get(name) is not None:
+        if name is None:
             continue
         v = c.find(NS + "value")
-        out[name] = None if v is None else (v.text or "")
+        value = None if v is None else (v.text or "")
+        if out.get(name) is None or (not out[name].strip() and (value or "").strip()):
+            out[name] = value
     return out
 
 
 def further(m):
-    """Name (lower case) -> the values after the first, of a simple field written twice: each
-    field's first value, as `fields` reads it."""
+    """Name (lower case) -> every value, in the order written, of a simple field written twice:
+    each field's first value, as `fields` reads it."""
     out = {}
     for c in m:
         v = c.find(NS + "value") if t(c) == "field" else None
         if v is not None:
             out.setdefault((c.get("name") or "").lower(), []).append(v.text or "")
-    return {n: vs[1:] for n, vs in out.items() if len(vs) > 1}
+    return {n: vs for n, vs in out.items() if len(vs) > 1}
 
 
 def models(m, skip=()):
     """Every model field but `skip` (lower case), by name as written: "many", the models of
-    its multiModelField (of one written twice, the last), and "one", the first model of its
-    modelField (of one written twice, the last that holds a model); each model with its type,
-    fields and model fields."""
-    out = {}
+    its multiModelFields, and "one", those of its modelFields, each in the order written, one
+    written twice included, and where a record has both, "all" of them in order; each model with
+    its type, fields (and any written twice) and model fields."""
+    out, written = {}, {}
     for c in m:
         tag = t(c)
         name = c.get("name") or ""
         if tag not in ("multiModelField", "modelField") or name.lower() in skip:
             continue
         ms = [
-            {"type": x.get("type"), "fields": fields(x), "models": models(x)}
+            {
+                "type": x.get("type"),
+                "fields": fields(x),
+                "models": models(x),
+                **({"further": again} if (again := further(x)) else {}),
+            }
             for x in c.findall(NS + "model")
         ]
         slot = out.setdefault(name, {"many": None, "one": None})
         if tag == "multiModelField":
-            slot["many"] = ms
+            slot["many"] = (slot["many"] or []) + ms
         elif ms:
-            slot["one"] = ms[0]
+            slot["one"] = (slot["one"] or []) + ms
+        written.setdefault(name, []).extend(ms)
+    for name, slot in out.items():
+        if slot["many"] and slot["one"]:
+            slot["all"] = written[name]  # both kinds of field: their models in order
     return out
 
 

@@ -1,0 +1,54 @@
+## 2026-12-25: A field a record writes twice is never settled by the first value (own PR after #394)
+- Changed: A UFDR, Cellebrite Excel or PDF, or AXIOM message that writes its Direction, Folder,
+  Status, time, sender or text twice was stored with one of them (a second From in a UFDR with the
+  last), and the record itself was not listed. Now every value is read (docs/ingest/sides.md,
+  "Written twice"), and each such record is listed on the coverage page:
+  - Sent beside received, two different senders, or one party written two ways (identifier, role,
+    owner mark): no direction and no sender or receiver. A call's two callers: the same.
+  - Two different times: no time, both kept as written. One written without its seconds is the same
+    time, and the finer is kept. A time with no offset, a date alone or a value that cannot be read
+    beside a time with an offset leaves that time where the two can be one.
+  - Two texts: both kept, one under the other with a line holding "|" between them, so no quotation
+    matches words that run from one into the next. A call's two lengths: no length. Two receivers of a
+    message: both kept.
+  - A name in one From column and an identifier in another are never joined: the first is kept, and
+    where one only is marked the phone owner's there is no direction and no side.
+  - Any other such field (app, chat id) keeps its first filled value.
+  A record that writes something twice is never dropped as a copy of another.
+  Also changed on the way:
+  - AXIOM's Sender ID beside a filled Sender is compared with it, where it was not read: the owner's mark
+    counts on either, and a record whose two identifiers differ is listed.
+  - A second time column is read with its own offset and its own order of day and month, where it was
+    not read. The report's time zone is not given to a "Device local" column beside another time column.
+  - The line "more than one sender, where only the first was kept" no longer counts one sender
+    written twice.
+  - `mabillon ufdr-check` and the import check read the same rule on their own. Four checker faults
+    are fixed: ufdr-check reported a difference for a Status "Received" with the phone's owner among
+    the chat's members and no To, for a receiver named only by a name, and for a chat message whose
+    own Participants give a role; the import check expected "outgoing" for a Status "Sent" whose
+    sender the record marks not the owner's.
+  - The citation tracer reads the coverage page's new lines word for word, and a text or a time kept
+    twice against the record's own fields.
+  Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
+  tracer 0.8.2.
+- Where: branch `claude/project-thread-jc9qvd` (its own PR once #394 is on main)
+- Verified: 2026-12-25, cloud container, on #394 at 12323e4d. tests/test_written_twice.py reads each case
+  (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
+  27,500 random UFDR messages and calls that write fields up to three times: the three readers agree on
+  all but one, where the import check does not know a sender named only by a name as the phone's owner
+  (it holds owners by identifier only, as before). 5,600 random rows in pairs of one message id: the
+  importer and ufdr-check agree on every copy. 12,000 random Excel and AXIOM rows: the order of the columns changes nothing. 10,000 random
+  Excel and AXIOM files that write nothing twice store the same as before. The Android 12, Android 13
+  and iOS 15 public UFDRs, imported before and after: no stored record differs, none writes any field
+  twice, and ufdr-check finds 0 differences. Android 13 and iOS 15 claims on a fresh import: 0 verdicts,
+  checks, labels or pieces of evidence moved (150 and 106 claims, stored answers only). `make eval`
+  prints the same numbers as before.
+- Open: No real export that writes a field twice was seen: the rule rests on synthetic files, in every
+  format. AXIOM's field names are assumed. A contact's or
+  account's field written twice is named on the coverage page by column only, first value kept. Import
+  check run 3 (45ffb96) does not cover this; the fresh import check does.
+- Affects: capabilities (such a record no longer supports or contradicts a claim about its direction,
+  sender, time or length on one of two values). Verdict rules, privacy, performance and
+  customer-facing claims none.
+- Status doc: pending: importer lines `cellebrite` 0.5.3 -> 0.5.4, `ufdr` 0.5.3 -> 0.5.4, `axiom` 0.4.3 ->
+  0.4.4 (a field written twice with two values is never settled by the first).

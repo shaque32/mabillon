@@ -935,3 +935,15 @@ def test_what_each_check_searched_and_found_stands_on_the_page(tracer, before, a
 
     assert not wrong(page)
     assert any(says in d for d in wrong(page.replace(before, after)))
+
+
+def test_a_text_or_a_time_a_ufdr_record_writes_twice_is_held_by_its_row():
+    cells = {"Body": "hello", "Body#2": "bye", "Name": "Sam"}
+    when = {"TimeStamp": "2026-03-05T21:31:00Z", "TimeStamp#2": "2026-03-05T22:31:00Z"}
+    row = tc.Row("Chat[1]/Messages[1]", cells | when)
+    both = " | ".join(when.values())
+    assert row.twice("hello\n|\nbye", tc._TEXT_FIELDS, "\n|\n")
+    assert row.twice(both, tc._WHEN_FIELDS, " | ")
+    for wrong in ("hello", "hello\n|\nbyes", "Sam\n|\nbye", "hello\n|\n", "hello\nbye", both):
+        assert not row.twice(wrong, tc._TEXT_FIELDS, "\n|\n")
+    assert not row.twice(both.replace("22", "23"), tc._WHEN_FIELDS, " | ")

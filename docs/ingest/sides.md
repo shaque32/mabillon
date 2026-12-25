@@ -21,7 +21,8 @@ decides.
 
 ## Inputs
 
-- **Stated direction (S):** Direction, Type, Folder and Status, each read alone, then together.
+- **Stated direction (S):** every Direction, Type, Folder and Status the record writes, one written
+  twice or in a second column included, each read alone, then together.
   - Direction, Type and Folder count when their first word (lower case) is incoming, received,
     inbox or in (received), or outgoing, sent, outbox or out (sent). (The import check's plain
     reader, like ufdr-check, does not read a message's Type: on a UFDR it names the kind, Sms or
@@ -56,7 +57,7 @@ decides.
   - An Excel or AXIOM row gives only Yes (an owner mark on its sender) or None.
 - **Receiver owner (R):** a written To (or a party with role To, Cc or Bcc) carries the owner's
   mark, even one that names no one.
-- **Sender also receiver:** the sender's identifier is the identifier of a written To party
+- **Sender also receiver:** an identifier a From names is the identifier of a written To party
   (compared as for O).
 - **Known owner:** an account the importer holds as the phone's own once every record is read:
   a UserAccount, or an owner mark on a side of any record whose statements agree (a copy
@@ -74,6 +75,7 @@ decides.
 | Row | S | O | R, other | Stored direction | Stored sides | Counter (attention line), flag |
 |---|---|---|---|---|---|---|
 | M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree` |
+| M1' | any | two senders that are not one, or a party written two ways ("Written twice") | any | unknown | none | `messages_sides_written_twice`, flag `sides_written_twice` |
 | M2 | any | Both; or, with S None, No while the sender is a known owner | any | unknown | none | `messages_owner_marks_disagree`, flag `owner_marks_disagree` |
 | M3 | any | any | sender also receiver | unknown | none | `messages_sender_also_receiver`, flag `sender_also_receiver` |
 | M4 | Sent | No with the owner known for the app, or Other | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
@@ -102,7 +104,7 @@ column (M9, M10) is still read as stated.
 - The sender is the first From (or Parties with role From).
 - The receivers are the To parties (and Parties with role To, Cc or Bcc). A To that names no one
   gives no receivers. With no To at all, the receivers are the chat's members other than the
-  sender.
+  sender, whichever From names them.
 - A top-level SMS or MMS adds its counterpart (a party with no role, not marked the owner's) on
   the side its direction gives: a receiver of an outgoing message, the sender of an incoming one
   that names none.
@@ -131,6 +133,62 @@ and the row that now decides each:
   tool may write false on every party it has not identified). ios `InstantMessage[1]` (From
   marked the owner, no id): M11, outgoing.
 
+## Written twice
+
+A record may write one field twice, or in two columns that mean the same. Two values that agree are
+one. Of two that differ, the first is never kept in silence (cellebrite 0.5.4; none of the three
+public test phones writes any field twice, so this rests on synthetic files):
+
+| Field | Agree when | Two that differ |
+|---|---|---|
+| Direction, Folder, Status (a message) | they state the same direction, or only one states any | sent and received: M1. A value that states nothing changes nothing; the record is listed (`field_written_twice`) |
+| Time | the same instant, the same text, or with no offset the same clock time; one written to the minute or second agrees with a finer one it cuts short, and the finer is the time | no UTC time; both kept as written, joined by " \| " (time problem `written_twice`) |
+| From, or a call's caller (every pair) | one identifier (as O compares them), or one name (capitals and spaces aside) | M1' or C1': no direction, no side; each one's account is recorded |
+| A party's Identifier, Role or owner mark (its Name, when it has no Identifier) | one identifier (as O compares them); the same role; both marks true or both false | M1' or C1' (a chat member's: every message of the chat) |
+| Text | the same but for spaces at the ends | both kept, one under the other with a line holding \\| between them, and listed (`body_written_twice`) |
+| Duration | the same length | no length, and listed (`duration_written_twice`) |
+| To | | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call stores its first callee and counts the others |
+| Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
+
+- **Two times of which neither can be read** (day and month unclear, a date with no time) keep that as the
+  reason; both are kept as written, and the record is listed.
+- A blank value says nothing, so the first filled one counts.
+- On a PDF page the line breaks inside a cell are set aside when two values are compared.
+- **A message held twice** (two rows of one message id) is still one when each row only repeats what
+  it says; one that writes a second value is never dropped, because the kept row might not show it.
+- **A time beside an instant that contradicts nothing** leaves the instant as the time, and the record
+  is listed (`field_written_twice`), because the two are not shown to be one: a time with no offset
+  that a zone in use (UTC-12 to UTC+14, in quarter hours) shows for that instant, a date alone near
+  it (an Excel date cell at 00:00:00 may be one), or a value that cannot be read.
+- **Zone names are not applied**, so two times with two zone names are two times, and one with a zone
+  name beside one with none is listed.
+- **Each time column is read as its own header says**, its offset and its order of day and month. The
+  report's time zone is not given to a column whose header names another ("Device local") in a table
+  with a further time column.
+  Where a sheet has a Date column and several Time columns, each is read with the date. Two clocks
+  whose zones put them on two days give no time: the date is the day of one, and which is not
+  written. Full values in the Time columns need the Date to be the day of one of them.
+- **A name in one From and an identifier in another** contradict nothing and are never joined: the first
+  is kept and the record is listed. Where one only of the two is marked the owner's, who sent it is
+  not known: M1' or C1'. Two lines of one Excel or AXIOM cell are one field, not two: a line with
+  no identifier may be the rest of the name above it, so the first line is the sender, as before, and
+  the record is listed; two identifiers are two senders.
+- **AXIOM's `Sender ID` beside a filled `Sender`** is only compared, never stored: beside a name it adds no
+  second sender, and one that is another identifier than Sender's lists the record. The owner's mark
+  counts on either.
+- **A phone call's numbers** (a call naming no app, or "Phone") are compared as O compares those of the
+  phone's own messages: +1 919 555 0100 and 919 555 0100 are one caller.
+- **The same party listed twice** in a call counts once, with the name and the owner's mark of either writing.
+- **A second Account column** (Excel, PDF): only the first filled value names the owner's account, and a
+  record where the two differ is listed.
+- **Which columns are compared.** In Excel and PDF a second time column only when its name means the
+  message's own time (Timestamp, Date/Time and the like); "Start Time", or a "Date" beside a Timestamp,
+  may be another time and is listed as a column not read. A UFDR call's StartTime is read only where it
+  writes no TimeStamp or DateTime. In AXIOM a time field of the same name with another zone or date
+  format is read in its own.
+- A record that writes anything twice is never dropped as a copy of another.
+- A contact's or account's field written twice is only named on the coverage page, first value kept.
+
 ## Calls
 
 The direction columns are read as in docs/ingest/ufdr.md (Direction, Type and Status together;
@@ -145,9 +203,10 @@ says only "not identified as the owner", as for messages (M12').
 | Row | Direction columns | Parties | Stored direction | Stored caller, callee | Counter, flag |
 |---|---|---|---|---|---|
 | C1 | disagree (Outgoing and Incoming, or missed and connected) | any | unknown | none | `calls_direction_columns_disagree` (info line, with the values), flag `call_sides_disagree` |
+| C1' | any | two callers that are not one, or a party written two ways ("Written twice") | unknown | none | `calls_sides_written_twice`, flag `call_sides_disagree` |
 | C2 | any | the owner's mark on a caller and on a callee | unknown | none | `calls_owner_marks_disagree`, flag `call_sides_disagree` |
 | C3 | any | no From or To role; the owner's mark on more than one party | unknown | none | same as C2 |
-| C4 | any | the first caller and first callee have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
+| C4 | any | a caller and the first callee have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
 | C5 | incoming or missed | the owner's mark on a caller, or every callee marked not (owner known) | unknown | none | `calls_direction_disagrees_with_owner_marks`, flag `call_sides_disagree` |
 | C6 | outgoing | the owner's mark on a callee, or every caller marked not (owner known) | unknown | none | same as C5 |
 | C7 | as read | From or To roles written | as read | the first of each, as written | |
