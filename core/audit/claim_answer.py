@@ -27,6 +27,7 @@ from core.audit import (
     claim_counts,
     claim_days,
     claim_events,
+    claim_other,
     claim_periods,
     claim_quotes,
     claim_reach,
@@ -38,7 +39,7 @@ from core.audit.claim_content import Content, figure_not_held, no_message_shows
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_phones import other_phone
-from core.audit.claim_who import WhoCheck
+from core.audit.claim_who import CAME_BACK, WhoCheck
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
@@ -594,6 +595,7 @@ class AnswerCheck:
         self._places: dict[str, int] = {}  # where the parts of the claim being checked stand
         self._opened: list[tuple[int, int]] = []  # and those of them that are not called shown
         self._left_open: list[tuple[int, int]] = []  # and that are called open
+        self.parts: list[Part] = []  # all of them
         self.counter = claim_counts.Counter(self.search)
         self.calls = CallWords(self.counter)
         self.content = Content(self.search)
@@ -603,6 +605,7 @@ class AnswerCheck:
         """Why an answer is refused; empty when every check passed."""
         out: list[str] = []
         self._places, _, _ = _placed(claim, [p.words for p in answer.parts])
+        self.parts = list(answer.parts)
         self._opened = [self._span(claim, p) for p in answer.parts if p.finding != "shown"]
         self._left_open = [self._span(claim, p) for p in answer.parts if p.finding == "open"]
         for p in answer.parts:
@@ -666,7 +669,8 @@ class AnswerCheck:
             return [
                 f"parts of one clause rest on two records, {two[0]} and {two[1]}: who it was, the"
                 " words, the time and the length are shown together only by one record that has"
-                " them all; what that record does not hold is open"
+                " them all. Cite that one in every part of the clause, and make what it does not"
+                " hold a part of its own, open"
             ]
         return []
 
@@ -769,7 +773,8 @@ class AnswerCheck:
         if p.finding == "shown" and all(_SAID_OUT.fullmatch(m[0]) for m in said):
             rows = [r for c in p.records if (r := self.search.row(c.id)) and r.group]
             if len({r.id for r in rows}) > 1 and len({r.direction for r in rows}) > 1:
-                return ""
+                if claim_other.says_meaning(p, rows):
+                    return ""
             return (
                 f"{said[0][0]!r} says what a person meant. That is shown only when the chat says it"
                 " outright, with the message that asks or explains and the other side's message"
@@ -777,7 +782,8 @@ class AnswerCheck:
             )
         return (
             f"{said[0][0]!r} says what a person meant or whose an account is, which no record"
-            " holds: that part is open, and what a record does show can be a part of its own"
+            f" holds: that part is open. Put {said[0][0]!r} alone in a part of its own, open; the"
+            " words, the sides and the time around it can be shown, in parts without it"
         )
 
     def _how_it_went(self, claim: str, p: Part, beside: Iterable[str]) -> str:
@@ -1001,6 +1007,8 @@ class AnswerCheck:
                 if ids := self.search.run(
                     "messages", {"text": q.strip(" .,").replace("|", " ")}
                 ).ids:
+                    if claim_other.by_quote(self, claim, p, q, ids):
+                        break
                     return (
                         f"{min(ids)} holds the very words the claim quotes: judge its details by it"
                     )
@@ -1022,6 +1030,8 @@ class AnswerCheck:
         if day is None or not rows or any(there(r) for r in rows):
             return ""
         if o := next((o for r in rows for o in self.search.between_same(r) if there(o)), None):
+            if claim_other.by_clock(self, claim, p, clocks[0].start(), o):
+                return ""
             return (
                 f"{o.id} stands between the same two sides at the day and minute the claim gives,"
                 " so the claim means that record: judge its details by it"
@@ -1032,7 +1042,7 @@ class AnswerCheck:
         """Why a part does not differ: it holds nothing but days, times, lengths, numbers and
         quoted words, and the records it cites hold them as the claim gives them."""
         so, rest = self.days.all_so(p)
-        if so is False:
+        if so is False or claim_other.days_of_denial(self, claim, p):
             return ""
         timed = so or _LENGTH.search(_blank(p.words))
         if timed and not set(re.findall(r"[^\W_]+", _timeless(rest))) - _FILLERS - _OF_TIME:
@@ -1046,7 +1056,10 @@ class AnswerCheck:
                 )
                 for x in sets
             ):
-                return "the records it cites stand in time as this part says, so it does not differ"
+                return (
+                    "the records it cites stand in time as this part says, so it does not differ:"
+                    " call it shown, and differ only in the words that a record contradicts"
+                )
         rest = _QUOTED.sub(" \0 ", p.words)
         rest = _TEN_DIGITS.sub(" \0 ", rest)
         for detail in (_DAY, _CLOCK, _LENGTH):
@@ -1361,6 +1374,8 @@ class AnswerCheck:
         out: list[str] = []
         if p.finding == "shown":
             out += self._miscounted(claim, p)
+            out += [x] if (x := claim_other.not_between(self, claim, p)) else []
+            out += [x] if (x := claim_other.another_until(p, self._rows(p))) else []
             out += self._unlike(claim, p) + self._none_longer(claim, p) + self._content(claim, p)
             cited = [self.search.row(c.id) for c in p.records]
             if cited and all(cited) and (why := other_phone(self.counter, _flat(p.words), cited)):
@@ -1396,6 +1411,7 @@ class AnswerCheck:
                 f" {word} " not in held
                 and not label
                 and not _marked_in(q, (self.search.line(i) for i in ids))
+                and not claim_other.term_meant(self, p, q, beside)
             ):
                 out.append(f"the quoted words {q!r} are not in the records it cites")
         plain = _QUOTED.sub(" ", p.words)
@@ -1485,13 +1501,13 @@ class AnswerCheck:
                 far = 10 if _HEDGED.search(claim[: times[0].start()][-20:]) else 2
                 if any(abs(_minute_of(t) - w) <= far for t, _ in near for w in _minutes(times[0])):
                     same.append(r)
-        return same or rows
+        return claim_other.own_rows(p, same, rows) or same or rows
 
     def _unlike(self, claim: str, p: Part) -> list[str]:
         """What a record says of itself and the part says otherwise: its app or kind, its way,
         whether a call was taken, a file it holds."""
-        said = self._own_words(claim, p, " ")
         rows = self._meant(claim, p)
+        said = claim_other.link_named(self._own_words(claim, p, " "), rows)
         if not rows or any(not self.search.row(c.id) for c in p.records):
             return []
         texts = [r for r in rows if r.group]
@@ -1549,7 +1565,7 @@ class AnswerCheck:
             said, flat = (re.sub(re.escape(title), lambda m: " " * len(m[0]), x, flags=re.I)
                           for x in (said, flat))  # fmt: skip
         why = (
-            self.content.file_unlike(said, texts)
+            self.content.file_unlike(claim_other.link_named(said, texts), texts)
             or self.content.saved_unlike(p.words, contacts, rows)
             or self.content.number_unlike(flat[at:end], texts, True)
         )
@@ -1992,7 +2008,11 @@ class AnswerCheck:
         out = [y for f in (claim_times.unequal, claim_times.out_of_turn) if (y := f(blank, cited))]
         # "about an hour ago" in a message's own words
         told = {x.seconds for r in cited if r.group for x in claim_times.amounts(r.text)}
+        used = {y.at: y.use for y in claim_times.amounts(_blank(claim))}
         for x in claim_times.amounts(blank):
+            if not x.use or used.get(at + x.at) == "length":
+                # "a call | of two minutes", cut in two: the claim says what it is
+                x = replace(x, use=used.get(at + x.at, x.use))
             if (
                 x.beyond
                 or x.seconds in told
@@ -2031,7 +2051,10 @@ class AnswerCheck:
                 x = replace(x, side="most")  # "three calls over a 20-minute period"
             spans = whole_gap if whole and x.side == "most" and not x.apart else gaps
             if x.use == "gap" or not calls:
-                if not (x.apart or x.side == "most" or calls):
+                back = any(
+                    m.start() <= at + x.at < m.end() for m in CAME_BACK.finditer(_blank(claim))
+                )
+                if not (x.apart or x.side == "most" or calls or back):
                     continue  # minutes that a message is about
                 if spans and not claim_times.fits_gap(x, spans):
                     out.append(f"no two records it cites stand {x.said!r} apart")

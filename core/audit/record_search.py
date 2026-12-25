@@ -473,6 +473,16 @@ class RecordSearch:
                 out.setdefault(_ident_key(ident), []).append((did, name))
         return out
 
+    def saved_for(self, name: str, beside: str) -> bool:
+        """Whether a phone saved a name for a full number that stands in the words beside it."""
+        ends = {re.sub(r"\D", "", x)[-10:] for x in re.findall(r"\+?\d[\d() .-]{8,}\d", beside)}
+        return any(
+            _fold(n) == _fold(name)
+            for ident, names in self._saved.items()
+            if ident.isdigit() and len(ident) > 9 and ident[-10:] in ends
+            for _, n in names
+        )
+
     def _matches_who(self, who: str) -> frozenset[str]:
         """The accounts `who` may mean: a person's name (accounts an expert tied to them), a
         number or part of one, a handle, a display name or a saved contact's name."""

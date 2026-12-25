@@ -924,6 +924,8 @@ def miscounted(
             continue
         if re.search(r"\b(?:those|these) $", claim[: c.at], re.I):
             continue  # "between those two messages": no count, but the ones just told of
+        if BETWEEN_THOSE.search(claim[: c.at]):
+            continue  # "between those two messages": they are told of before, not counted here
         if _FILES.search(c.said) and _IN_ONE.search(claim[: c.at]):
             held = {len(counter.search.files_of(r)) for r in cited}
             if finding == "shown" and c.n not in held:
@@ -973,6 +975,7 @@ def miscounted(
     return said[0] if said else ""
 
 
+BETWEEN_THOSE = re.compile(r"\bbetween (?:those|these|the) $", re.I)
 # somebody or something the words leave to be known from elsewhere
 _WHO_ELSE = re.compile(
     r"\b(?:he|she|they|him|her|his|hers|them|their|theirs|users?|callers?|senders?|recipients?|men"

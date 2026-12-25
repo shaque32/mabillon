@@ -355,6 +355,13 @@ def _plain(text: str) -> str:
     return f" {' '.join(re.findall(r'[^\W_]+', text.casefold()))} "
 
 
+def _as_printed(text: str) -> str:
+    """What a search printed, in words: a line break stands there as \\n, which is no letter of the
+    word behind it, and a link's %20 is also read as the space it stands for."""
+    text = re.sub(r"\\+[nrt]", " ", text)
+    return _plain(text) + (_plain(claim_answer._unescaped(text)) if "%" in text else "")
+
+
 def _own_words(part: claim_answer.Part) -> list[str]:
     """What a part says in the model's own words."""
     return [part.why, *([part.confirm.because] if part.confirm else [])]
@@ -383,21 +390,24 @@ def problems(
     use no word Mabillon never uses."""
     out = check.problems(claim, answer)
     printed = tuple(printed)
-    held = _plain(" ".join((claim, *printed)))
+    held = _as_printed(" ".join((claim, *printed)))
 
     def lines(p: claim_answer.Part) -> list[str]:
         read = [x for text in printed for x in text.splitlines()]
         return [claim, *(check.search.line(r.id) for r in p.records), *read]
 
     for p in answer.parts:
-        cited = _plain(" ".join(check.search.line(r.id) for r in p.records))
+        cited = _as_printed(" ".join(check.search.line(r.id) for r in p.records))
         for text in _own_words(p):
             for w in _QUOTED.findall(text):
                 marks = not _plain(w).strip()  # marks alone, such as "?", stand as they are
                 if marks and any(w in x for x in (claim, *printed)):
                     continue
                 if marks or not (
-                    _plain(w) in held or _plain(w) in cited or claim_answer._marked_in(w, lines(p))
+                    _plain(w) in held
+                    or _plain(w) in cited
+                    or claim_answer._marked_in(w, lines(p))
+                    or check.search.saved_for(w, text)
                 ):
                     out.append(
                         f"part {p.words[:60]!r}: the reason quotes words no record it read"
@@ -601,7 +611,7 @@ class ClaimSearch:
                 ]
             else:
                 if isinstance(reply, ClaimAnswer):
-                    read = (document, *(a.text for a in out.asked))
+                    read = (document, overview, *(a.text for a in out.asked))
                     check.who.document = document
                     why = _refusals(check, claim.text, reply, read)
                     this.kind = "refused" if why else "answer"
