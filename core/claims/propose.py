@@ -20,6 +20,7 @@ days code did not keep.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -66,6 +67,75 @@ class ProposeResult:
     links_failed: bool = False  # the call for what they point back to failed (core/claims/links.py)
 
 
+# Abbreviations that _stop_in_doubt cannot tell by their letters: parts of a document, streets,
+# offices, states and days as printed, and the words that shorten in lower case.
+_CUT_SHORT = frozenset(
+    "Acad Agcy Agts Am Apr Ariz Assoc Asst App Apps Art Arts Att Attach Attn Atty Aug Ave Bldg"
+    " Bur Cal Calif Chap Cir Civ Cl Colo Com Comm Conn Cos Cust Dec Def Del Dep Dept Dets Dir"
+    " Dist Div Doc Ed Est Ex Exec Exh Exhs Ext Exs Feb Fed Fig Figs Fla Fri Ga Gov Ill Inc Ind"
+    " Inst Inv Invest Jan Jul Jun Kan La Lic Mar Mass Me Mem Messrs Mich Minn Misc Miss Mo Mon"
+    " Mont Mot Neb Nev Nov Oct Off Okla Op Ops Ore Pa Par Para Paras Pen Pol Pres Proc Reg Regs"
+    " Rep Req Res Resp Rte Sat Sec Secs Sen Sep Sept Ste Sun Sup Supp Tab Tel Tenn Ter Thu Thur"
+    " Thurs Treas Tue Tues Univ Va Veh Ver Vol Vols Wash Wed Wis Wyo Yds al approx apt art"
+    " attach av ave avg chap cir dept dist enc encl esp est etc ex excl exh ext fig figs gov"
+    " ibid id incl inst int lic max mem min mins misc mos op orig oz par para paras pos prox rec"
+    " ref reg rep req sec secs seq ste sup supp tel temp univ veh ver viz vol vols yds".split()
+)
+_LAST_WORD = re.compile(r"(?<![^\W\d_])([^\W\d_]+(?:['’][^\W\d_]{1,2})?)\.[\"'”’)\]]*\s*$")
+_DEP_T = re.compile(r"[A-Z]\w*(?<!n)['’](?:t|l|n|y|rs?)")  # "Dep't", "Int'l", not "didn't"
+_VOWEL = re.compile(r"[aeiouy]|[^\x00-\x7f]", re.IGNORECASE)
+# '4 only after', 'B-2', 'IV', '§ 5': what follows 'Ex.', but 'A' and 'I' may open a sentence
+_NUMBER_NEXT = re.compile(
+    r"[\"“'‘(\[]*(?:\d|[§¶#]|(?![AI]\s+[a-z])[A-Z](?![^\W\d_])|[IVXLC]{2,}\b)"
+)
+
+
+def _stop_in_doubt(before: str, after: str) -> bool:
+    """The full stop between two pieces of a paragraph may be an abbreviation's: a known one, a
+    word with no vowel ('Blvd.', but not 'SMS.'), a short word with a number or a letter after it
+    ('Annx. B'), or one with too little before it for a sentence ('10.', 'The Encyc.')."""
+    if ends_in_abbreviation(before) or len(before.split()) <= 2:
+        return True
+    m = _LAST_WORD.search(before)
+    if m is None:
+        return False
+    word = m[1]
+    capitals = len(word) > 1 and word.isupper()
+    return bool(
+        word in _CUT_SHORT
+        or (capitals and word.title() in _CUT_SHORT)
+        or _DEP_T.fullmatch(word)
+        or (not capitals and not _VOWEL.search(word))
+        or (len(word) <= 5 and _NUMBER_NEXT.match(after))
+    )
+
+
+def _open_quotes(text: str, cut: CutEnds) -> list[tuple[int, int]]:
+    """Where a quotation runs over the paragraph's cut end or cut start. sentences() keeps a whole
+    quotation in one sentence, and cannot know one that lacks its other mark: 'DOE wrote "Come
+    now. Bring it' is one half of a sentence, not a sentence and a half."""
+    opened: int | None = None
+    closed: int | None = None
+    for i, c in enumerate(text):
+        if c not in '"“”':
+            continue
+        before, after = text[i - 1 : i], text[i + 1 : i + 2]
+        if c == "“" or (c == '"' and (not before or before in " \t\n([—–-") and after.strip()):
+            opened = i if opened is None else opened
+        elif c == '"' and before.isdigit() and opened is None:
+            continue  # inches
+        elif opened is not None:
+            opened = None
+        elif closed is None:
+            closed = i
+    out = []
+    if cut.opens and closed is not None:
+        out.append((-1, closed))
+    if cut.ends and opened is not None:
+        out.append((opened, len(text)))
+    return out
+
+
 def load_paragraphs(
     conn: sqlite3.Connection, ids: Sequence[str] | None = None
 ) -> list[GovDocParagraph]:
@@ -91,14 +161,17 @@ def without_cut_sentences(
     those sentences. What is left is still the document's own words, in one piece; it is empty
     when nothing but the cut sentence and a printed number was there."""
     text = paragraph.text
-    # a stop after "Det." or "10." ends no sentence, so what stands before it goes too
+    if not (cut.opens or cut.ends):
+        return paragraph, []
+    # a stop after "Det.", "Ex." or "10." may end no sentence, so what stands before it goes too
+    held = _open_quotes(text, cut)
     spans: list[tuple[int, int]] = []
     for s, e in sentences(text):
-        if spans and ends_in_abbreviation(text[slice(*spans[-1])]):
+        if spans and (
+            _stop_in_doubt(text[slice(*spans[-1])], text[s:e]) or any(a < s <= b for a, b in held)
+        ):
             s = spans.pop()[0]
         spans.append((s, e))
-    if len(spans) > 1 and text[slice(*spans[0])].strip().rstrip(".").isdigit():
-        spans[:2] = [(spans[0][0], spans[1][1])]
     out: list[CutSentence] = []
     if cut.opens and spans:
         out.append(CutSentence(paragraph.id, *spans.pop(0)))

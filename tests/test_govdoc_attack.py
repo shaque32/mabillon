@@ -344,6 +344,148 @@ def test_table_rows_in_small_type_at_the_top_of_two_pages_stay(tmp_path):
     assert "3/1/2026" in texts and "3/2/2026" in texts
 
 
+# ---------------------------------------------------------------- text near the page's edge
+
+
+SEEN = "The phone was seized on March 3, 2026, and was sealed in a bag at the scene."
+
+
+def _placed(*lines: tuple[float, str, float]) -> Callable[[Page], None]:
+    """Lines at (height, words, type size)."""
+
+    def on(p: Page) -> None:
+        for y, text, size in lines:
+            p.y = y
+            p.put(LEFT, text, size=size)
+
+    return on
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [
+            "2. The records show that each of the calls to ROE, which are on the sheet at",
+            "page 2 of the exhibit, was not answered, and that none of the messages there",
+            "was sent from the phone.",
+        ],
+        ["2. The photograph on page 2 of the report was never sent from the phone", "to DOE."],
+        ["2. The officer counted the texts that DOE did not answer on May 1 - 2", "and May 3."],
+        ["2. None of the photographs was sent to the number that is printed on", "page 2"],
+        ["2. The call is listed in the row that the report prints as", "HCSO_0004312"],
+        ["2. The calls were made in January and February of", "2026"],
+    ],
+)
+@pytest.mark.parametrize("foot", [False, True])
+def test_a_line_of_a_sentence_that_names_its_page_is_no_header(tmp_path, lines, foot):
+    """'page 2 of the exhibit, was not answered ...' stands in the margin of page 2: it was left
+    out of the sentence as a header, and nothing said so."""
+    top = 780 - 13 * len(lines) if foot else 48
+    at = _placed(*((top + 13 * i, t, 11.0) for i, t in enumerate(lines)))
+    r = draw(tmp_path / "a.pdf", _placed((100, f"1. {SEEN}", 11.0)), at)
+    assert r.furniture == ()
+    assert " ".join(t for _, t in read(r)[1:]) == " ".join(lines)
+
+
+def test_a_numbered_line_with_space_below_that_names_its_page_is_no_header(tmp_path):
+    item = "2. The photograph is on page 2"
+    page = _placed((50, item, 11.0), (80, f"3. {SEEN}", 11.0))
+    r = draw(tmp_path / "a.pdf", _placed((100, f"1. {SEEN}", 11.0)), page)
+    assert (r.furniture, read(r)[1]) == ((), ("2", item))
+
+
+@pytest.mark.parametrize(
+    "said", ["Do not bring the money tonight", "Page 2 is gone", "The list is on page 2"]
+)
+@pytest.mark.parametrize("top", [48, 80])
+def test_a_quoted_message_at_the_top_of_a_page_is_no_header(tmp_path, said, top):
+    """In smaller type, a gap below, after a page that stopped inside its sentence: it was left
+    out as a header printed on one page only."""
+    first = _placed(
+        (top, f"1. {SEEN}", 11.0),
+        (top + 14, "2. At 9:14 the user of the phone sent DIAZ a message that reads", 11.0),
+    )
+    page = _placed(
+        (top, said, 9.0), (top + 28, "and DIAZ did not answer it.", 11.0), (200, f"3. {SEEN}", 11.0)
+    )
+    r = draw(tmp_path / "a.pdf", first, page)
+    assert r.furniture == ()
+    assert said in " ".join(t for _, t in read(r))
+
+
+def test_a_one_line_paragraph_in_the_margin_shows_that_the_margin_holds_text(tmp_path):
+    """Page 1 opens as high as the message on page 2, with a paragraph of one line."""
+    end = "2. At 9:14 the user of the phone sent DIAZ a message that reads"
+    first = _placed((40, "1. DOE was home.", 11.0), (74, end, 11.0))
+    page = _placed(
+        (40, "Do not bring the money", 8.0),
+        (74, "and DIAZ did not answer it.", 11.0),
+        (108, f"3. {SEEN}", 11.0),
+    )
+    assert draw(tmp_path / "a.pdf", first, page).furniture == ()
+
+
+def test_two_quoted_messages_at_the_top_of_two_pages_are_no_headers(tmp_path):
+    def page(n: int, said: str) -> Callable[[Page], None]:
+        return _placed((80, said, 9.0), (108, f"{n}. {SEEN}", 11.0))
+
+    first = _placed((80, f"1. {SEEN}", 11.0))
+    r = draw(tmp_path / "a.pdf", first, page(2, "Do not bring it"), page(3, "Call me"))
+    assert r.furniture == ()
+
+
+def test_numbered_headings_at_the_top_of_two_pages_are_no_headers(tmp_path):
+    pages = [_placed((90, f"Count {n}", 11.0), (118, f"{n}. {SEEN}", 11.0)) for n in (1, 2)]
+    r = draw(tmp_path / "a.pdf", *pages)
+    assert [t for _, t in read(r)][::2] == ["Count 1", "Count 2"]
+
+
+def test_a_header_that_names_its_page_on_one_page_only_is_still_left_out(tmp_path):
+    for i, header in enumerate(["Affidavit of J. Doe, Page 2", "AFFIDAVIT OF J. DOE - 2"]):
+        page = _placed((40, header, 9.0), (100, f"2. {SEEN}", 11.0))
+        r = draw(tmp_path / f"{i}.pdf", _placed((100, f"1. {SEEN}", 11.0)), page)
+        assert r.furniture == ((2, header),)
+
+
+# ---------------------------------------------------------------- odd marks and numbers
+
+
+def test_a_raised_number_and_symbol_together_can_be_imported(tmp_path):
+    """'2,*' was read as two numbers, and the import stopped with an error."""
+
+    def page(p: Page) -> None:
+        a = "1. The log shows four calls"
+        p.put(LEFT, a)
+        p.put(LEFT + stringWidth(a, ROMAN, 12) + 0.5, "2,*", size=7, rise=4.5)
+        p.put(LEFT + stringWidth(a, ROMAN, 12) + 12, " on that day.")
+
+    r = draw(tmp_path / "a.pdf", page)
+    assert read(r)[0][1] == "1. The log shows four calls 2,* on that day."
+    assert r.raised == ((1, 1, "2,*"),)
+
+
+@pytest.mark.parametrize(
+    "at_the_edge",
+    [
+        ("Exhibit #", "Exhibit 4"),  # both have the shape 'exhibit #'
+        ("# 2 of 3", "1 2 of #"),
+        ("\u00b2", "\u00b3"),  # digits to str.isdigit, but no number to int()
+        ("1\u00b2", "2"),
+        ("9" * 4400, "9" * 4400),
+        ("Page " + "9" * 4400, "Page 2"),
+    ],
+)
+@pytest.mark.parametrize("y", [40, 80, 740])
+def test_odd_numbers_at_the_edge_of_two_pages_can_be_imported(tmp_path, at_the_edge, y):
+    pages = [
+        _placed((y, edge, 9.0), (120, f"{n}. {SEEN}", 11.0))
+        for n, edge in enumerate(at_the_edge, 1)
+    ]
+    r = draw(tmp_path / "a.pdf", *pages)
+    texts = " ".join(t for _, t in read(r))
+    assert all(f"{n}. {SEEN}" in texts for n in (1, 2))
+
+
 # ---------------------------------------------------------------- the characters themselves
 
 

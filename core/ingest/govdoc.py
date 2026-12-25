@@ -31,9 +31,11 @@ The definitions below are what an expert would need to reproduce a citation by h
   paragraphs. So is a line at the edge of the page's text, printed at one height on two or more
   pages, whose words stay the same and whose numbers stay the same or count the pages (a footer
   set higher than the margin, a header on every other page), and the rule drawn in underscores
-  above a footnote block. A Bates stamp in the margin, a bare page number in one place that counts
-  the pages, and a small line above a gap on a page that goes on with a sentence are furniture
-  too. They are listed in GovDocIngestResult.furniture so nothing is dropped
+  above a footnote block. So are a Bates stamp and a line that names its page, in the margin where
+  no other page has text, a bare page number in one place that counts the pages, and a small line
+  there above a gap on a page that goes on with a sentence. A line is left out only when it runs
+  on other pages or stands apart from the text; when unsure it stays.
+  They are listed in GovDocIngestResult.furniture so nothing is dropped
   silently; the case import counts them on screen and lists them in its audit-log entry.
 - Footnote marks. A number or symbol set smaller and raised right after text, or a superscript
   digit character (²) after a word or its punctuation, is left out of the line only when a
@@ -99,6 +101,7 @@ MARGIN_FRAC = 0.08  # top and bottom band where headers, footers and Bates stamp
 EDGE_FRAC = 0.125  # the wider band where a line must also keep its place and words to be one
 SAME_PLACE_PT = 3.0  # a running line's height on the page varies by at most this much
 HEADER_GAP_RATIO = 1.8  # a header stands this many times its type size above the text
+LONE_GAP_RATIO = 2.6  # the same on a page with one other line, whose line pitch is not known
 REPEAT_FRAC = 0.6  # a margin line on at least this share of pages is furniture
 PARA_GAP_RATIO = 1.35  # line pitch above this multiple of the page's usual pitch
 FULL_LINE_FRAC = 0.9  # a line this share of the text width shows where the page's lines end
@@ -112,7 +115,8 @@ LINE_NUMBER_RUN = 10  # pleading paper: a left-edge column numbered 1, 2, 3 ... 
 # a printed paragraph number: '12. ', '12) ', '¶ 12. ', '¶ 12 '
 _MARKER = re.compile(r"^\s*(?:(\d{1,3})[.)]|¶\s*(\d{1,3})[.)]?)\s")
 _PAGE_NUMBER = re.compile(
-    r"^\s*(page\s+\d+(\s+of\s+\d+)?|-?\s*\d{1,4}\s*-?|\d+\s*/\s*\d+)\s*$", re.IGNORECASE
+    r"^\s*(page\s+\d{1,6}(\s+of\s+\d{1,6})?|-?\s*\d{1,4}\s*-?|\d{1,6}\s*/\s*\d{1,6})\s*$",
+    re.IGNORECASE,
 )
 _SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹"  # all of them, though Unicode keeps ¹ ² ³ apart from the rest
 _PLAIN_DIGITS = str.maketrans(_SUPERSCRIPTS, "0123456789")
@@ -196,6 +200,12 @@ _UNITS = frozenset("mm cm dm km in ft yd mi sq".split())  # 'm' and 'x' are sing
 _NUMBER_OPENS = re.compile(r"(?:(?<![\w'’])(?:No|Nos)\.|§|(?P<area>\(\d{3}\)))\s*$")
 _NUMBER_ENDS = re.compile(r"^\s*(?P<phone>\d{3}[-.\s]\d{4}\b)|^\s*(?=\S*\d)[\w:-]+(?![\w.)])")
 _RULE = re.compile(r"^\s*[_\u2014\u2015\u2500-]{5,}\s*$")  # the line over a footnote block
+_SURE_NUMBER = re.compile(r"\s*(?:-.*-|page.* of )", re.IGNORECASE)  # '- 2 -', 'Page 2 of 7'
+_PAGE_NAMED = re.compile(  # but not 'on page 2'
+    r"(?<!\b(?:on|at|in|of|to) )(?<!\b(?:see|the|and) )(?<!\b(?:from|this) )"
+    r"\bpage\s+(\d{1,6})(?:\s+of\s+(\d{1,6}))?\b",
+    re.IGNORECASE,
+)
 _BATES = re.compile(r"^\s*[A-Z][A-Z&.]*(?:[ _-][A-Z]+)*[ _-]*\d{5,10}\s*$")  # 'HCSO_0004312'
 _BARE_NUMBER = re.compile(r"^\s*(\d{1,2})\s*$")
 # '12.', '(a)', 'IV.' or a bullet: what stands before the blank at the start of an item
@@ -205,6 +215,7 @@ _LABEL_ALONE = re.compile(
 _BOLD_NAME = re.compile(r"bold|black|heavy", re.IGNORECASE)
 TOUCH = 0.05  # letters of one word stand closer than this share of their height
 CELL_BLANK = 1.5  # a blank this many type sizes wide between two words parts two columns
+ASIDE_FRAC = 0.25  # a line that starts this far into the text's width stands aside from it
 RULE_PT = (60.0, 220.0)  # how long the line drawn over footnotes is
 
 
@@ -804,7 +815,8 @@ def _far_marks(
     # every mark in reading order: a number left out already, or a raised one that could be a mark
     order: list[tuple[int, RaisedNumber | None, list[int]]] = []
     for i, p in enumerate(pages):
-        kept = [n for n in p.raised if n.in_body]
+        # '2,*' holds a symbol, which no count of numbers has
+        kept = [n for n in p.raised if n.in_body and all(m.isdecimal() for m in _marks_in(n.text))]
         for at in range(len(p.marks) + 1):
             order += [(i, n, [int(m) for m in _marks_in(n.text)]) for n in kept if n.after == at]
             order += [
@@ -839,6 +851,9 @@ def _far_marks(
 
 
 # ---------------------------------------------------------------- page furniture
+
+
+_Edges = dict[int, float]  # page -> how far from the page's edge its text begins
 
 
 def _in_margin(line: Line, height: float, share: float = MARGIN_FRAC) -> bool:
@@ -881,26 +896,28 @@ def _line_numbers(page: PageText) -> set[int]:
     return set(run) if len(run) >= LINE_NUMBER_RUN else set()
 
 
-def _is_page_number(text: str, page: int) -> bool:
-    """'Page 2', '- 2 -' or '2/7' on page 2: a page number wherever near the edge it stands. A
-    bare '2' may be text there."""
-    return (
-        bool(_PAGE_NUMBER.match(text))
-        and not text.strip().isdigit()
-        and int(re.findall(r"\d+", text)[0]) == page
-    )
+def _is_page_number(text: str, page: int, pages: int) -> bool:
+    """'Page 2', '- 2 -' or '2/7' on page 2 (of 7 pages): a page number wherever near the edge it
+    stands. A bare '2' may be text there, and '2/7' a day."""
+    if not _PAGE_NUMBER.match(text) or text.strip().isdecimal():
+        return False
+    numbers = [int(n) for n in re.findall(r"\d+", text)]
+    return numbers[0] == page and ("/" not in text or numbers[1] == pages)
 
 
 def _names_its_page(text: str, page: int, pages: int) -> bool:
     """'Affidavit of J. Doe, Page 2' or 'AFFIDAVIT OF J. DOE - 2' on page 2, 'Page 2 of 7 (Doe)'
-    of 7 pages; or a Bates stamp ('HCSO_0004312') by itself."""
+    of 7 pages; or a Bates stamp ('HCSO_0004312') by itself. Not the words of a sentence: 'the list
+    on page 2', 'Page 2 is missing'."""
     if _BATES.match(text):
         return True
-    m = re.search(r"\w.*\s[-\u2013\u2014]\s*(\d+)\s*$", text)
+    m = re.search(r"\w.*\s[-\u2013\u2014]\s*(\d{1,6})\s*$", text)
     if m and int(m[1]) == page:
         return True
-    m = re.search(r"\bpage\s+(\d+)(?:\s+of\s+(\d+))?\b", text, re.IGNORECASE)
-    return m is not None and (int(m.group(1)) == page or m.group(2) == str(pages))
+    m = _PAGE_NAMED.search(text)
+    if m is None or not (m[2] or text[m.end() :].strip(" .)|-\u2013\u2014") == ""):
+        return False
+    return int(m[1]) == page or m[2] == str(pages)
 
 
 def _running(a: tuple[int, Line], b: tuple[int, Line]) -> bool:
@@ -908,10 +925,12 @@ def _running(a: tuple[int, Line], b: tuple[int, Line]) -> bool:
     number either the same or counting the pages (a Bates stamp, a page number). The rows of a
     call log share their words and their place too, but not their numbers."""
     (p1, l1), (p2, l2) = a, b
-    if _shape(l1.text) != _shape(l2.text) or abs(l1.y0 - l2.y0) > SAME_PLACE_PT:
+    if abs(l1.y0 - l2.y0) > SAME_PLACE_PT or _shape(l1.text) != _shape(l2.text):
         return False
-    numbers = zip(re.findall(r"\d+", l1.text), re.findall(r"\d+", l2.text), strict=True)
-    return all(x == y or int(y) - int(x) == p2 - p1 for x, y in numbers)
+    n1, n2 = re.findall(r"\d+", l1.text), re.findall(r"\d+", l2.text)
+    if len(n1) != len(n2) or max(map(len, n1 + n2), default=0) > 40:
+        return False  # one prints a '#' of its own ('Exhibit #' and 'Exhibit 4'), or no page number
+    return all(x == y or int(y) - int(x) == p2 - p1 for x, y in zip(n1, n2, strict=True))
 
 
 def _page_counters(pages: tuple[PageText, ...]) -> set[tuple[int, int]]:
@@ -927,7 +946,7 @@ def _page_counters(pages: tuple[PageText, ...]) -> set[tuple[int, int]]:
                 k = pick(range(len(p.lines)), key=lambda i: p.lines[i].y0)
                 if _in_margin(p.lines[k], p.height, EDGE_FRAC):
                     ends.append((p.page, k, p.lines[k]))
-        bare = [(n, k, ln) for n, k, ln in ends if ln.text.strip().isdigit()]
+        bare = [(n, k, ln) for n, k, ln in ends if re.fullmatch(r"\s*\d{1,6}\s*", ln.text)]
         if len(bare) < 2 or len(bare) < REPEAT_FRAC * len(pages):
             continue
         first = bare[0]
@@ -959,17 +978,74 @@ def _set_off(line: Line, rest: list[Line], top: bool) -> bool:
     ):
         return True
     gap = abs(line.y0 - nearest.y0)
-    return gap > PARA_GAP_RATIO * _usual_pitch(sorted(rest, key=lambda ln: ln.y0))
+    pitch = _usual_pitch(sorted(rest, key=lambda ln: ln.y0))
+    if not pitch:  # one line, so its type size has to tell, and it may be double-spaced
+        return gap > LONE_GAP_RATIO * max(nearest.size or nearest.height, line.size or line.height)
+    return gap > PARA_GAP_RATIO * pitch
+
+
+def _set_aside(line: Line, rest: list[Line]) -> bool:
+    """The line starts well inside the page's text, as a number in the middle of the foot or a
+    stamp at the right does and no line of a sentence."""
+    if not rest:
+        return False
+    left, right = min(ln.x0 for ln in rest), max(ln.x1 for ln in rest)
+    return line.x0 > left + ASIDE_FRAC * (right - left)
+
+
+def _reads_as_text(line: Line) -> bool:
+    """The line opens or ends as a line of the page's text does, and no header: with a paragraph's
+    or an item's number, in lower case, or with the end of a sentence."""
+    text = line.text
+    return bool(
+        _marker(text) is not None
+        or _ITEM.match(text)
+        or _BRACKET_ITEM.match(text)
+        or _opens_lower(text)
+        or _SENTENCE_END.search(text)
+    )
+
+
+def _text_edges(pages: tuple[PageText, ...], out: set[tuple[int, int]], top: bool) -> _Edges:
+    """How far from the top (or the foot) of each page its text begins. A line in the margin that
+    stands apart and does not read as text is passed over, as it may be a header."""
+    edges: _Edges = {}
+    for p in pages:
+        body = [ln for k, ln in enumerate(p.lines) if (p.page, k) not in out]
+        body.sort(key=lambda ln: ln.y0, reverse=not top)
+        while (
+            len(body) > 1
+            and _in_margin(body[0], p.height)
+            and not _reads_as_text(body[0])
+            and _set_off(body[0], body[1:], top)
+        ):
+            body.pop(0)
+        if body:
+            edges[p.page] = body[0].y0 if top else p.height - body[0].y1
+    return edges
+
+
+def _beyond_text(
+    line: Line, page: PageText, edges: _Edges, top: bool, but: frozenset[int] = frozenset()
+) -> bool:
+    """The line stands nearer the page's edge than the text of any other page does, those in `but`
+    aside: where the document prints its headers or footers and no text. With no other page to
+    tell, it stands in the margin."""
+    others = [edge for n, edge in edges.items() if n != page.page and n not in but]
+    if not others:
+        return _in_margin(line, page.height)
+    return (line.y1 if top else page.height - line.y0) <= min(others)
 
 
 def _running_lines(pages: tuple[PageText, ...], out: set[tuple[int, int]]) -> set[tuple[int, int]]:
     """Running lines the margin rule misses, working in from the page's edges: in the margin,
     or for the same words in smaller type than the text, two pages are enough; else most pages
     must carry the line. Each is set off from the text, so a sentence that two pages happen to
-    open with stays. Where such a line stands in small type, a line of that type on another page
-    is one too (left and right pages, or a first page, with a header of their own), and at the
-    top two such lines in one place are enough, whatever they say, if they are no table row
-    and no end of a sentence."""
+    open with stays. Lines that are not the same to the letter ('Count 1' and 'Count 2') must
+    name their pages, run on three pages in smaller type, or stand where no page has text
+    (_beyond_text), as two headings at the top of two pages do not. Where such a line stands in
+    small type, a line of that type on another page is one too (left and right pages, or a first
+    page, with a header of their own)."""
     found: set[tuple[int, int]] = set()
     most = max(2, math.ceil(REPEAT_FRAC * len(pages)))
     for top in (True, False):
@@ -993,22 +1069,25 @@ def _running_lines(pages: tuple[PageText, ...], out: set[tuple[int, int]]) -> se
                     edge.append((p.page, k, ln, _in_margin(ln, p.height), less))
             more = set()
             small: list[Line] = []
+            edges = _text_edges(pages, out | found, top)
             for page, k, ln, margin, less in edge:
-                same = sum(_running((page, ln), (n, other)) for n, _, other, _, _ in edge)
-                twice = less and 2 <= sum(
-                    ln.text == other.text
-                    or (
-                        top
-                        and ln.size == other.size
-                        and abs(ln.y0 - other.y0) <= SAME_PLACE_PT
-                        and not any(
-                            x.cells or _SENTENCE_END.search(x.text) or _opens_lower(x.text)
-                            for x in (ln, other)
-                        )
+                same = [(n, o) for n, _, o, _, _ in edge if _running((page, ln), (n, o))]
+                alike = sum(o.text == ln.text for _, _, o, _, _ in edge) >= 2
+                # in small type at the top, and no table row or end of a sentence
+                typed = top and 2 <= sum(
+                    ln.size == o.size
+                    and not any(
+                        x.cells or _SENTENCE_END.search(x.text) or _opens_lower(x.text)
+                        for x in (ln, o)
                     )
-                    for _, _, other, _, _ in edge
+                    for _, o in same
                 )
-                if same >= (2 if margin or twice else most):
+                if len(same) >= (2 if margin or (less and (alike or typed)) else most) and (
+                    alike
+                    or (less and len(same) >= 3)
+                    or _names_its_page(ln.text, page, len(pages))
+                    or _beyond_text(ln, pages[page - 1], edges, top, frozenset(n for n, _ in same))
+                ):
                     more.add((page, k))
                     small += [ln] if less else []
             for page, k, ln, _, less in edge:
@@ -1024,35 +1103,64 @@ def _running_lines(pages: tuple[PageText, ...], out: set[tuple[int, int]]) -> se
 
 def find_furniture(pages: tuple[PageText, ...]) -> set[tuple[int, int]]:
     """(page, line index) of headers, footers, page numbers, Bates stamps, pleading-paper line
-    numbers and the rule above a footnote block."""
-    seen: dict[str, set[int]] = {}
-    margins = [(p.page, ln) for p in pages for ln in p.lines if _in_margin(ln, p.height)]
+    numbers and the rule above a footnote block. A line is one only when it runs on other pages or
+    stands apart from the text: 'page 2 of the exhibit, was not answered' may be the first line of
+    page 2."""
+    seen: dict[str, list[tuple[int, Line]]] = {}
     for p in pages:
         for line in p.lines:
-            if _in_margin(line, p.height):
-                seen.setdefault(_shape(line.text), set()).add(p.page)
+            if _in_margin(line, p.height, EDGE_FRAC):
+                seen.setdefault(_shape(line.text), []).append((p.page, line))
     need = max(2, math.ceil(REPEAT_FRAC * len(pages)))
+    many = {
+        shape
+        for shape, found in seen.items()
+        if len({n for n, ln in found if _in_margin(ln, pages[n - 1].height)}) >= need
+    }
     out: set[tuple[int, int]] = set()
+    lone: list[tuple[PageText, int]] = []  # lines that name their page, on no other page
     for p in pages:
         for k, line in enumerate(p.lines):
-            if _in_margin(line, p.height, EDGE_FRAC) and _is_page_number(line.text, p.page):
-                out.add((p.page, k))
-            if not _in_margin(line, p.height):
+            if not _in_margin(line, p.height, EDGE_FRAC):
                 continue
-            if (
-                _PAGE_NUMBER.match(line.text)
-                or (
-                    len(seen[_shape(line.text)]) >= need
-                    # a table row that several pages open with has numbers of its own
-                    and (
-                        not line.cells
-                        or any(n != p.page and _running((p.page, line), (n, o)) for n, o in margins)
+            margin, shape = _in_margin(line, p.height), _shape(line.text)
+            itself = _is_page_number(line.text, p.page, len(pages))
+            number = itself or (margin and _PAGE_NUMBER.match(line.text) is not None)
+            names = margin and _names_its_page(line.text, p.page, len(pages))
+            if not (number or names or (margin and shape in many)):
+                continue
+            if any(n != p.page and _running((p.page, line), (n, ln)) for n, ln in seen[shape]):
+                out.add((p.page, k))
+                continue
+            top = line.y0 < p.height / 2
+            rest = [ln for j, ln in enumerate(p.lines) if j != k]
+            apart = not rest or _set_off(line, rest, top)
+            # a table row that several pages open with has numbers of its own
+            if (margin and shape in many and apart and not line.cells) or (
+                number
+                and (
+                    apart
+                    or _set_aside(line, rest)
+                    # no words of a sentence, as 'page 2' may be
+                    or (
+                        itself and (margin or _SURE_NUMBER.match(line.text)) and line.text[0] != "p"
                     )
                 )
-                or _names_its_page(line.text, p.page, len(pages))
             ):
                 out.add((p.page, k))
+            elif (
+                names
+                and not _reads_as_text(line)
+                and (apart or (_BATES.match(line.text) and _set_aside(line, rest)))
+            ):
+                lone.append((p, k))
         out.update((p.page, k) for k in _line_numbers(p))
+    if lone:
+        edges = {top: _text_edges(pages, out, top) for top in (True, False)}
+        for p, k in lone:
+            top = p.lines[k].y0 < p.height / 2
+            if _beyond_text(p.lines[k], p, edges[top], top):
+                out.add((p.page, k))
     out |= _page_counters(pages)
     out |= _running_lines(pages, out)
     for p in pages:
@@ -1067,8 +1175,10 @@ def find_furniture(pages: tuple[PageText, ...]) -> set[tuple[int, int]]:
 def _lone_headers(pages: tuple[PageText, ...], out: set[tuple[int, int]]) -> set[tuple[int, int]]:
     """A header printed on one page only ('Affidavit, continued'): up to three lines in smaller
     type at the top of a page, set off from the text by a gap, where the page before stops inside
-    a sentence that they do not go on with."""
+    a sentence that they do not go on with. A quoted message can look the same, so they must stand
+    above the text of every other page, with this page's text starting where another's does."""
     found: set[tuple[int, int]] = set()
+    edges = _text_edges(pages, out, True)
     before: Line | None = None
     for p in pages:
         body = [k for k in range(len(p.lines)) if (p.page, k) not in out]
@@ -1089,6 +1199,10 @@ def _lone_headers(pages: tuple[PageText, ...], out: set[tuple[int, int]]) -> set
                 and not ln.cells
                 and ln.text.lstrip()[:1].isupper()
                 for ln in head
+            )
+            and _beyond_text(head[-1], p, edges, True)
+            and any(
+                abs(rest[0].y0 - edge) <= SAME_PLACE_PT for m, edge in edges.items() if m != p.page
             )
         ):
             found.update((p.page, k) for k in body[:n])

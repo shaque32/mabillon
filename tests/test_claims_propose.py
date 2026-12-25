@@ -10,9 +10,15 @@ import pytest
 from cli.main import main as cli_main
 from core.audit._local_model import MODEL_CONFIG_ENV
 from core.claims import extract
-from core.claims.propose import PROPOSE_ACTION, load_paragraphs, propose_claims
-from core.contracts import ClaimStatus, ClaimType
+from core.claims.propose import (
+    PROPOSE_ACTION,
+    load_paragraphs,
+    propose_claims,
+    without_cut_sentences,
+)
+from core.contracts import ClaimStatus, ClaimType, GovDocParagraph
 from core.db import apply_schema, connect
+from core.ingest.govdoc import CutEnds
 from core.llm.runtime import FakeModel
 from core.review import actions, audit_log
 
@@ -151,6 +157,57 @@ def test_half_a_sentence_never_goes_to_the_model(tmp_path):
         text[c["paragraph_id"]][c["start"] : c["end"]] for c in json.loads(payload)["cut_sentences"]
     ] == cut
     assert audit_log.verify_chain(conn)
+
+
+def _paragraph(text: str) -> GovDocParagraph:
+    where = {"page": 1, "para_no": 1, "label": None, "char_start": 0, "char_end": len(text)}
+    return GovDocParagraph(id="p", govdoc_id="g", text=text, **where)
+
+
+@pytest.mark.parametrize(
+    "half",
+    [
+        "DOE admitted sending the messages listed in Ex. B only after",
+        "He sent the photographs attached as Exh. 4 only when",
+        "None of the photographs in Fig. 3 was sent by",
+        "DOE lived at 12 Oak Blvd. Apartment 3 was not",
+        "Under Sec. IV of the order no",
+        "The Dept. Homeland office did not",
+        "The Dep't. Of Justice never",
+        "DOE bought the pills from Roe et al. None of",
+        "Annx. B does not list",
+        'DOE wrote "Come now. Bring the money and',
+        "DOE wrote “I am out. Do not",
+    ],
+)
+def test_no_piece_of_a_cut_sentence_is_sent(half):
+    """The stop after 'Ex.' ends no sentence: 'DOE admitted sending the messages listed in Ex.'
+    went to the model, and only 'B only after' was held back."""
+    p = _paragraph(f"5. The phone was seized. {half}")
+    kept, cut = without_cut_sentences(p, CutEnds(ends=True))
+    assert kept.text == "5. The phone was seized."
+    assert [p.text[c.start : c.end] for c in cut] == [half]
+
+
+def test_the_end_of_a_quotation_cut_at_its_start_is_held_back_whole():
+    p = _paragraph('now. Bring it," and he left. The phone was off.')
+    assert without_cut_sentences(p, CutEnds(opens=True))[0].text == "The phone was off."
+
+
+@pytest.mark.parametrize(
+    "whole",
+    [
+        "Det. Ruiz called DIAZ.",
+        "He sent an SMS.",
+        "I spoke with Diaz.",
+        "DOE deleted the app.",
+        'The screen is 6.1" wide.',
+        'He wrote "ok" twice.',
+    ],
+)
+def test_a_whole_sentence_before_the_cut_one_is_still_sent(whole):
+    p = _paragraph(f"5. {whole} Nothing in the log")
+    assert without_cut_sentences(p, CutEnds(ends=True))[0].text == f"5. {whole}"
 
 
 def test_a_paragraph_with_no_cut_sentence_is_sent_as_stored(tmp_path):
