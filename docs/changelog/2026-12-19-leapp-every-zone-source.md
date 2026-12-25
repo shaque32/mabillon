@@ -18,7 +18,7 @@
   case screen offers none and says why, `set_device_zone` refuses it, a zone given before is not
   read (`core.zones.given_zones`) but named: the case screen says "The zone <zone> that <who>
   gave on <when> is set aside and not read" and the report's Limitations lists it with who gave
-  it, when and why (`core.zones.set_aside_zones`, report 0.45.3; Claude duet on #336). The
+  it, when and why (`core.zones.set_aside_zones`, report 0.48.0; Claude duet on #336). The
   timeline, on the screen and in the report, says such a phone "recorded more than one time
   zone or a change of zone, so its times are not placed in one zone and its records are not compared here" instead
   of the untrue "does not state its time zone" (fidelity thread on #336). A claim
@@ -73,7 +73,7 @@
 - Affects: capabilities (more phones get their recorded zone; a phone with a clash, a logged
   zone change or an unreadable zone table gets none, which a phone that got one before may now);
   the examiner's workflow (no zone can be given for a phone the import found to have changed
-  zone, and one given before is shown as set aside, not read); the report (0.45.3: one new
+  zone, and one given before is shown as set aside, not read); the report (0.48.0: one new
   Limitations item; a truer timeline note)
 - Status doc: pending: section "Importers (main)", LEAPP entry: change `leapp` 0.4.3 to 0.4.4
   (add "0.4.4 #336" to its version list) and after "the Android zone is read from ALEAPP battery
@@ -84,6 +84,6 @@
   examiner can give a phone's time zone when its extraction records none", after "#253)" add
   " Not for a phone the LEAPP import found to have changed zone: none can be given, and its timed
   claims stay untested; a zone given before is listed as set aside (#336)." In "Report version",
-  change "0.45.2 on main" to "0.45.3 on main" and add "0.45.3 a zone the expert gave a phone the
+  change the number on main to "0.48.0 on main" and add "0.48.0 a zone the expert gave a phone the
   import found to have changed zone is listed in Limitations as set aside, with who gave it and
-  when (#336)" (renumber if another report version lands first).
+  when (#336)".

@@ -12,8 +12,8 @@
     and why, each paragraph the model did not read, and each sentence, or part of one, that no
     proposed claim came from. Before, the app gave one total and pointed to the audit log.
   - Sentence splitting no longer ends a sentence at "Feb. 20" or "Det. Smith". The report's
-    Timeline prints that sentence, so it is report 0.50.0 (#369, #380 and #336 take the numbers
-    before it): a bundle made by an older build is told apart by its version.
+    Timeline prints that sentence, so it is report 0.48.0, one number
+    for the pull requests that merged with it: a bundle made by an older build is told apart by its version.
 - Where: PR #379
 - Verified: replay of stored model answers, no new model calls. In the re-test's two passes the old
   checks dropped 37 of 816 proposals; 21 come through and 16 are still dropped, each for a full stop
@@ -35,9 +35,9 @@
   left in an earlier paragraph, claim types, lost limits, vague claims) are separate changes. The
   extraction bars have not been re-measured on new documents.
 - Affects: capabilities (Set up page, claim proposal, the sentence shown in the report's Timeline;
-  report 0.50.0); no verdict path, no network use, no
+  report 0.48.0); no verdict path, no network use, no
   customer-facing claim
-- Status doc: pending: in the Report version line, add "0.50.0 a Timeline sentence no longer ends
+- Status doc: pending: in the Report version line, add "0.48.0 a Timeline sentence no longer ends
   at a short month before its day or at a rank (#379)"; in row 4 (Claims), add that Accept all
   also leaves out claims that write a name or number their paragraph does not; in the Claim
   proposal paragraph, replace what it says about names with "a claim

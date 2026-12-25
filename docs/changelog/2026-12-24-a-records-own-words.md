@@ -30,7 +30,7 @@
     there was no report at all. The command line says so and ends with an error, also for a bundle
     it exported; `make eval` and the validation run still stop on it.
   - A bundle that leaves records out carries, in `withheld.jsonl`, the names of left-out records its
-    report has to list, so it renders the same report on its own (`docs/bundle.md`). Report 0.46.0.
+    report has to list, so it renders the same report on its own (`docs/bundle.md`). Report 0.48.0.
 - Where: PR #380
 - Verified: `tests/test_record_words.py`, on synthetic case01. The four words in 36 text fields, and
   six names in every name field and as the examiner's: no page and no bundle refused, no claim left
@@ -55,4 +55,4 @@
 - Status doc: pending: in the report's description, add "a name that holds a word Mabillon never
   prints is listed under the claim as a record's value and never stands in one of Mabillon's
   sentences; if one of Mabillon's own lines ever held such a word, that claim is named as not shown
-  and the rest is written (report 0.46.0)."
+  and the rest is written (report 0.48.0)."
