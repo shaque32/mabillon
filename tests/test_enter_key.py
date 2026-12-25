@@ -30,7 +30,6 @@ UI = Path(__file__).resolve().parents[1] / "ui"
 # The only pages that write a <form> themselves instead of calling Page.form, and how many.
 OWN_FORMS = {
     "identity_pages.py": 2,  # they only read: a name to look up, an account with a person
-    "log_page.py": 1,  # it only reads: the flags download
     "pages.py": 2,  # Page.form, and one that only reads (search)
     "help_pages.py": 1,  # it only reads: the flags download
     "parts.py": 1,  # it only reads: the box that finds

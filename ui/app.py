@@ -1026,10 +1026,16 @@ class App:
                 ],
             )
         if p == "/log":
-            q = req.query
-            return self._html(
-                log_page.log_page(conn, page, q.get("all") == "1", q.get("views") == "1")
+            q, before = req.query, req.query.get("before", "")
+            body = log_page.log_page(
+                conn,
+                page,
+                q.get("all") == "1",
+                q.get("views") == "1",
+                q.get("q", ""),
+                int(before) if activity.entry_number(before) else 0,
             )
+            return self._html(body)
         if p == "/activity":
             return self._html(
                 activity_page.activity_page(

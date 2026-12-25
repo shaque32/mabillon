@@ -172,8 +172,9 @@ def test_flags_from_the_claim_page(db, conn):
     case_page = get(app, "/").text
     flags_row = "<dt>Flags</dt><dd><a href='/log#flags'>1</a> label or verdict marked as wrong</dd>"
     assert flags_row in case_page
+    # the row's link lands on the log's line that leads to the tool, which is on Help
     log_page = get(app, "/log").text
-    assert "<h2 id='flags'>Flags</h2>" in log_page and "Download the redacted summary" in log_page
+    assert "<p id='flags'>" in log_page and "<a href='/help#flags'>Help</a>" in log_page
     r = get(app, "/flags/summary.json", pilot="P1")
     assert r.status == 200 and "attachment" in r.header("Content-Disposition")
     assert ("Referrer-Policy", "same-origin") in r.headers

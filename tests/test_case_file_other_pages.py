@@ -92,11 +92,13 @@ def test_timeline_and_gaps_keep_every_limit_in_view(app):  # noqa: F811
         assert "That is a rate, not a count of missing records." in row
 
 
-def test_the_log_says_the_chain_is_verified_in_one_card_and_never_in_green(app):  # noqa: F811
+def test_the_log_says_the_chain_is_verified_in_one_line_and_never_in_green(app):  # noqa: F811
     page = get(app, "/log")
-    card = page.split("<div class='chaincard'>", 1)[1].split("</div>", 1)[0]
-    assert f"<p class='chain ok'>{icon('check-ring')}Hash chain verified</p>" in card
-    assert "<p class='chainmeta'>" in card and "last hash" in card
+    assert page.count("The log is intact") == 1
+    assert f"<span class='lg-ok'>{icon('check-ring')}The log is intact</span>" in page
+    # how many entries were checked beside it, and the newest hash in the fold under it
+    assert re.search(r"no changed, missing or moved entry found among its \d+ entries\.", page)
+    assert re.search(r"Newest entry: \d+, hash <span class='mono'>[0-9a-f]{64}</span>", page)
     assert "--support" not in "".join(re.findall(r"\.pg-log[^{]*\{[^}]*\}", PAGE_CSS))
 
 

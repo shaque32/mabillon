@@ -15,6 +15,7 @@ import pytest
 
 from cli.main import main as cli_main
 from core.contracts import EvidenceStatus
+from core.report.fmt import q
 from core.report.html import render_report
 from core.review import activity, audit_log
 from core.review.actions import ReviewError
@@ -302,12 +303,13 @@ def test_activity_page_csv_and_log_page(db, conn):
     hashes = dict(conn.execute("SELECT seq, hash FROM audit_log").fetchall())
     assert all(hashes[int(x["seq"])] == x["entry_hash"] for x in rows)
     log = get(app, "/log").text
-    # page views are hidden by default; shown, each reads as a sentence with its stored action
-    # id in the row's fold
-    stored = "<div class='mono'>view · "
-    assert "Shown (" in log and stored not in log and "Opened the page" not in log
+    # page views are hidden by default, and counted; shown, they read as sentences with each
+    # stored entry in the row's fold
+    stored = f"<dt>Action</dt><dd class='mono'>{q('view')}</dd>"
+    assert "With pages opened " in log and stored not in log and "Opened " not in log
     shown = get(app, "/log", views="1").text
-    assert stored in shown and "<td>Opened the page " in shown
+    views = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'view'").fetchone()[0]
+    assert shown.count(stored) == views and "Opened " in shown
 
 
 def test_csv_cells_a_spreadsheet_would_run_are_neutralised():
@@ -418,6 +420,12 @@ def test_item_ids_are_kept_whole_and_only_the_pages_own_switches_are_kept(conn):
     assert p["query"] == {"all": "1"} and p["query_left_out"] == 2
     p = activity.view_payload(conn, "/activity", session="s", query={"claim": "Smith and Jones"})
     assert "query" not in p and p["query_left_out"] == 1
+    # the log's older pages start before an entry: its number is kept, and nothing else there is
+    p = activity.view_payload(conn, "/log", session="s", query={"before": "1200", "q": "Smith"})
+    assert p["query"] == {"before": "1200"} and p["query_left_out"] == 1
+    for typed in ("Smith", "-5", "1200 Smith", "\u0661\u0662", "9" * 40, ""):
+        p = activity.view_payload(conn, "/log", session="s", query={"before": typed})
+        assert "query" not in p and p["query_left_out"] == 1, typed
 
 
 def test_free_text_in_the_address_is_counted_not_kept(db, conn):

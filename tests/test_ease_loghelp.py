@@ -11,32 +11,27 @@ from tests.test_read_more import app, get, visible  # noqa: F401
 from ui import log_page
 
 
-def test_the_log_comes_before_the_flags_tool_and_its_count_links_down_to_it(app):  # noqa: F811
+def test_the_log_comes_first_and_its_flags_address_leads_to_the_tool_on_help(app):  # noqa: F811
     page = get(app, "/log")
-    # what someone came for, the entries, comes before the flags tool
-    assert page.index("<h2>Entries</h2>") < page.index("<h2 id='flags'>Flags</h2>")
-    assert page.index("<table class='logtable'>") < page.index("class='flagform'")
-    # the count under the chain status links down to the tool, so it is one click away
-    meta = page.split("<p class='chainmeta'>", 1)[1].split("</p>", 1)[0]
-    assert "<a href='#flags'>0 flags</a>" in meta and "entries" in meta and "last hash" in meta
-    # the tool itself is whole: what a flag is, the download and its privacy note
-    tool = page.split("<section class='logflags'>", 1)[1].split("</section>", 1)[0]
-    assert "Download the redacted summary" in tool
-    assert "Counts, labels and versions only: no case text, names or ids." in visible(tool)
+    # what someone came for, the entries, comes before the way to the flags tool
+    assert page.index("class='lg-card'") < page.index("id='flags'")
+    # One claim and saved links point at /log#flags: one line there says where the tool now is
+    assert page.count("id='flags'") == 1
+    line = page.split("<p id='flags'>", 1)[1].split("</p>", 1)[0]
+    assert "To share your flags as counts" in line and "<a href='/help#flags'>Help</a>" in line
 
 
-def test_newest_200_or_all_shows_only_when_there_are_more_than_200(app, monkeypatch):  # noqa: F811
-    # the demo log holds fewer than 200 entries other than page views: both choices are the same
+def test_the_way_to_every_step_shows_only_when_some_are_left_out(app, monkeypatch):  # noqa: F811
+    # the demo log is printed whole, so there is nothing to choose
     page = get(app, "/log")
-    assert "aria-label='Show'" not in page and ">Newest 200<" not in page
-    assert "aria-label='Page views'" in page  # the page-view filter still shows
-    # a longer log offers the choice, with the count All would show
-    real = log_page.audit_log_summary
-    monkeypatch.setattr(log_page, "audit_log_summary", lambda conn: {**real(conn), "entries": 900})
-    longer = get(app, "/log")
-    bar = longer.split("<div class='logbar'>", 1)[1].split("</div>", 1)[0]
-    assert "<span class='on' aria-current='true'>Newest 200</span>" in bar
-    assert "All " in bar and "?all=1'>All " in bar
+    assert "on one page" not in page and "Older steps" not in page
+    assert "aria-label='What to list'" in page  # with the pages opened or without, still there
+    # a longer log says how much of it this page holds, and offers the older steps and all of them
+    monkeypatch.setattr(log_page, "NEWEST", 40)
+    longer = visible(get(app, "/log"))
+    under = longer.split("<div class='lg-older'>", 1)[1].split("</div>", 1)[0]
+    assert ">Older steps</a>" in under and "steps are on this page" in under
+    assert "<a href='/log?all=1'>Show all " in under
 
 
 def test_a_long_evidence_id_in_the_trail_wraps_on_a_phone():

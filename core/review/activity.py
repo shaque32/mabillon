@@ -46,12 +46,13 @@ MAX_LISTED = 500  # evidence ids kept per view; a longer list says how many were
 # The address fields a view keeps, per page: the item id on the pages that open one item, and
 # the page switches each page reads ("1" only; what names a claim, a paragraph, an account link,
 # an account or a person only when the case holds it; on Add a claim, the list narrowed to the
-# paragraphs with no claim). Anything else, such as a flag summary's pilot name, the words of a
-# search or a name the examiner typed, is counted, never stored.
+# paragraphs with no claim; on the log, the number of the entry an older page starts before).
+# Anything else, such as a flag summary's pilot name, the words of a search or a name the examiner
+# typed, is counted, never stored.
 ID_PAGES = frozenset({"/claim", "/evidence", "/exhibit", "/exhibit/match", "/selection/context"})
 SWITCHES = {
     "/claim/new": frozenset({"paragraph", "show"}),
-    "/log": frozenset({"all", "views"}),
+    "/log": frozenset({"all", "views", "before"}),
     "/activity": frozenset({"all", "claim"}),
     "/report": frozenset({"download"}),
     "/identities": frozenset({"link", "account", "person"}),
@@ -143,7 +144,14 @@ def _switch(conn: sqlite3.Connection, page: str, key: str, value: str) -> bool:
     if key in _IN_CASE:
         held = conn.execute(f"SELECT 1 FROM {_IN_CASE[key]} WHERE id = ?", (value,))  # noqa: S608
         return held.fetchone() is not None
+    if key == "before":
+        return entry_number(value)
     return value == ("unclaimed" if key == "show" else "1")
+
+
+def entry_number(value: str) -> bool:
+    """Whether an address field holds an audit-log entry's number."""
+    return value.isascii() and value.isdecimal() and len(value) < 10
 
 
 def record_view(
