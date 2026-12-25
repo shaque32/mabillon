@@ -35,6 +35,7 @@ _EMPTY = frozenset(
     " some any all one ones both each who whom which what when where how why because while until"
     " till before after".split()
 )
+_HOLLOW = {"think", "know", "gonna", "got", "get", "want", "even", "belie", "go", "reall"}
 _NO = re.compile(
     r"\b(?:not|never|no|nobody|noone|none|nothing|neither|nor|without|hardly|cannot|nope|nah|nowhere"
     r"|(?:ai|are|ca|could|did|do|does|had|has|have|is|might|must|need|should|was|were|wo|would)"
@@ -106,6 +107,16 @@ def _clauses(text: str) -> list[_Said]:
             if re.search(r"\w", x or ""):
                 out.append(_Said(x.strip(), _content(x), bool(_NO.search(x)), asks))
     return out
+
+
+def _denies(h: _Said, stems: set[str]) -> bool:
+    """Whether the first word of weight after a "not" is one of these: "teresa owes me 80 still
+    hasnt paid" does not deny that she owes it."""
+    for m in _NO.finditer(h.text):
+        after = map(_content, re.findall(r"[^\W\d_]+", h.text[m.end() :]))
+        if next((x for x in after if x - _HOLLOW), {""}) <= stems:
+            return True
+    return False
 
 
 class _Report(NamedTuple):
@@ -180,6 +191,9 @@ def _beside(text: str, a: int, b: int) -> tuple[str, str]:
 
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _DAY_NAME = re.compile(rf"\b({'|'.join(_WEEKDAYS)})s?\b", re.I)
+_A_WEEKDAY = re.compile(
+    r"\b(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|satur|sun)day\b|\b(?:tues|thurs?)\b", re.I
+)
 _MONTH_NAME = re.compile(
     r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\b"
     r"(?! \d)"
@@ -440,6 +454,8 @@ class Said:
         sent = [(r, x) for r in t.mine if r.ts for x in self._sent(r)]
         own = [x.date() for _, x in sent]
         told = {date(*d) for r, x in sent for d in claim_days.told([(r.text, x)]).near(True)}
+        if any(_A_WEEKDAY.search(r.text) for r in t.mine):
+            own = []  # it names a day, so its own is not meant
         for m in _DAY_NAME.finditer(t.text):
             n = _WEEKDAYS.index(m[1].casefold())
             if re.search(rf"\b{m[1][:3]}(?:s|r|rs|nes|ur)?(?:days?)?\b", low, re.I):
@@ -536,13 +552,14 @@ class Said:
             here = [h for h in held if c.stems <= h.stems]
             if not here:
                 continue
-            if not c.denied and all(h.denied for h in here):
+            if not c.denied and all(_denies(h, c.stems) for h in here):
                 return f"the message it cites denies it: {here[0].text!r}"
             if c.denied and not (_NO.search(_plain(whole)) or _LESS.search(whole)):
                 return f"the message it cites denies nothing: {here[0].text!r}"
             if not t.asked and not _ASKS.match(t.verb) and all(h.asked for h in here):
                 return f"the message it cites only asks it: {here[0].text!r}"
-        if not t.quotes and (m := _ONLY_THAT.fullmatch(t.text.strip())):
+        m = None if t.quotes else _ONLY_THAT.fullmatch(t.text.strip())
+        if m and len(m["who"].split()) < 4 and not _NO.search(m["who"]):
             denied = bool(held) and all(h.denied for h in held)
             bare = not any(  # "isn't it?" "no"
                 _NO.search(_plain(r.text)) for r in near if r.group and r not in t.mine

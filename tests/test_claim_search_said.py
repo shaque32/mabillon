@@ -41,6 +41,12 @@ def _said(claim: str, *texts: str, finding: str = "shown", p: Phone | None = Non
         # days, hours and halves
         ("to move it to Tuesday", "to move it to Monday", "push it to monday"),
         ("that she was away until Friday", "that she was away until Monday", "away till mon"),
+        ("to come on Wednesday", "to come on Thursday", "come thursday"),  # sent on a Wednesday
+        (
+            "that the lamp was fixed",
+            "that she did not think it was",
+            "dont think the lamp is fixed",
+        ),
         ("that the lease ended in June", "that the lease ended in July", "lease ends in july"),
         ("to come before noon", "to come after noon", "come after noon"),
         (
@@ -71,6 +77,7 @@ def test_reported_words_are_compared_with_the_message(wrong: str, right: str, te
         ("that the lamp was in Alder Court", "lamp is at alder ct"),
         ("that she would come on Thursday", "ill come tomorrow"),  # sent on a Wednesday
         ("that she did not know and had lost the lamp", "i dont know  i lost the lamp"),
+        ("that Teresa owed her 80", "teresa owes me 80 still hasnt paid"),
         ("to bring the lamp", "dont forget to bring the lamp"),
         ("to bring the lamp", "why dont you bring the lamp"),
         ("that the lamp was fixed", "the lamp is fixed, right?"),
