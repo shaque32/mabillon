@@ -822,9 +822,15 @@ def test_the_command_line_names_a_claim_it_could_not_show(
     monkeypatch.setattr(export, "changed_rows", lambda conn, run: ([], 0))
     bundle = ["export-bundle", "--db", str(path), "--out", str(tmp_path / "b.zip")]
     bundle += ["--by", EXPERT, "--include", "all", "--confirm-counsel-reviewed"]
-    assert cli_main(bundle) == 1
-    assert "1 claim not shown in full: C" in capsys.readouterr().err
+    # its own code: 1 says that nothing was written, and this bundle was, and is logged
+    assert cli_main(bundle) == 3
+    err = capsys.readouterr().err
+    assert "1 claim not shown in full: C" in err and "The bundle was written" in err
     assert (tmp_path / "b.zip").exists()
+    # the same command again: the file is there, so nothing is written
+    with pytest.raises(SystemExit, match="already exists") as none:
+        cli_main(bundle)
+    assert none.value.code not in (0, 3)
 
 
 def test_a_bundle_whose_report_mabillon_would_not_print_fails_verification(
@@ -1022,6 +1028,13 @@ def test_a_left_out_name_and_a_left_out_quote_may_say_the_same(
 
     monkeypatch.setattr(ContactCheck, "run", names_them)
     _audit(conn)
+    # counsel confirms the export from this text, so it holds every name and quote that goes out
+    log = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()
+    text = export.preview(conn, ())
+    assert f'account name "{name}"' in text
+    assert all(f'quoted words "{b}"' in text for b in bodies)
+    assert "records left out" not in export.preview(conn, export.PARTS)
+    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone() == log
     scoped = _exports(conn, tmp_path)[2]
     conn.close()
     found = {f.check: f for f in verify_bundle(tmp_path / "scoped.zip") if f.level == FAIL}
@@ -1033,6 +1046,25 @@ def test_a_left_out_name_and_a_left_out_quote_may_say_the_same(
     assert sorted(listed) == sorted(want)  # each once
     assert "[account name of a record this bundle leaves out 1] sent it" in scoped
     assert not FORBIDDEN_WORDS.search(_own(scoped))
+
+
+def test_a_line_this_mabillon_does_not_know_names_the_commit_of_another_format():
+    """A bundle of a later format may list what this one does not know, as 1.4.0's names are to a
+    check from before it (CodeRabbit on PR 380)."""
+    line = json.dumps({"kind": "from a later format"}) + "\n"
+    said = []
+    for version in ("9.9.9", export.BUNDLE_VERSION):
+        held, out = io.BytesIO(), verify._Out()
+        with zipfile.ZipFile(held, "w") as z:
+            z.writestr(export.WITHHELD, line)
+        manifest = {"bundle_version": version, "exported_with": {"build": {"commit": "abc123"}}}
+        with sqlite3.connect(":memory:") as none, zipfile.ZipFile(held) as z:
+            assert verify._withheld(none, z, manifest, out) is None
+        (f,) = out.items
+        assert (f.level, f.check) == (FAIL, "scope")
+        said.append(f.detail)
+    assert "format 9.9.9" in said[0] and "commit abc123" in said[0]
+    assert said[1] == "withheld.jsonl line 1 is not a withheld item or entry"
 
 
 def test_a_left_out_names_kind_is_one_an_export_writes_and_is_never_markup(conn):

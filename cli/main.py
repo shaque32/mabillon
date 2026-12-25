@@ -83,9 +83,11 @@ entries about them stay as hashes, so it still verifies. Producing one is the ex
 choice on counsel's advice: it lists what the bundle would hold and writes nothing until run
 with --confirm-counsel-reviewed. An encrypted case's bundle is encrypted under a bundle passphrase
 typed in the terminal. The export is logged, with the bundle's SHA-256, once the file is
-written. `verify-bundle` checks a bundle offline, without the case, and re-derives every verdict
-from the recorded labels and decisions. It exits 0 only when every check ran and passed, 2 when
-nothing failed but something could not be checked, and 1 on any failure.
+written. It exits 3 when the bundle was written and its report could not show a claim, which it
+names; 1 means nothing was written. `verify-bundle` checks a bundle offline, without the case,
+and re-derives every verdict from the recorded labels and decisions. It exits 0 only when every
+check ran and passed, 2 when nothing failed but something could not be checked, and 1 on any
+failure.
 `ufdr-check` compares what Mabillon imports from a UFDR with the package's own report.xml, record
 by record, without touching any case (docs/ingest/ufdr.md, "Before calling it verified"). It
 writes ufdr-check.md and .json, which hold no case content and can be sent back, and
@@ -479,6 +481,11 @@ def cmd_report(a: argparse.Namespace) -> int:
     return _say_left_out(left_out)
 
 
+# `export-bundle` wrote and logged the bundle, and its report could not show a claim. Never 1,
+# which says that nothing was written.
+WRITTEN_WITH_A_CLAIM_LEFT_OUT = 3
+
+
 def _say_left_out(left_out: dict[str, str]) -> int:
     """Name the claims a written report could not show; the command's exit code."""
     if not left_out:
@@ -555,7 +562,10 @@ def cmd_export_bundle(a: argparse.Namespace) -> int:
     print(f"wrote {r.path}{' (encrypted)' if r.encrypted else ''}")
     print(f"bundle SHA-256 {r.sha256}")
     print(f"audit run {r.run_id}; audit log {r.audit_entries} entries, last hash {r.last_hash}")
-    return _say_left_out(r.left_out)
+    if not _say_left_out(r.left_out):
+        return 0
+    print("The bundle was written, with that said in its report.", file=sys.stderr)
+    return WRITTEN_WITH_A_CLAIM_LEFT_OUT
 
 
 def cmd_verify_bundle(a: argparse.Namespace) -> int:

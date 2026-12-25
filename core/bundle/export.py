@@ -86,8 +86,11 @@ FORMAT = "baker-reproducibility-bundle"  # a format id: keeps the development na
 # `mabillon verify-bundle` command. 1.3.0: METHOD.md says verify also checks each import's rows
 # against the digest its import logged (import.rows), and verify binds every other field
 # (verify.NOT_BOUND lists what it does not). A minor version changes only text the exporter
-# writes, which only that version's code gives again; the tables read the same.
-BUNDLE_VERSION = "1.3.0"
+# writes, which only that version's code gives again; the tables read the same. 1.4.0:
+# withheld.jsonl may list a name or quoted words of a left-out record (kind "name"). A
+# verify-bundle from before 1.4.0 fails on that line; from 1.4.0 on, one that meets a line it
+# does not know in a bundle of another format names the commit to verify with (verify._withheld).
+BUNDLE_VERSION = "1.4.0"
 EXPORT_ACTION = "bundle.export"
 MANIFEST = "bundle.json"
 METHOD = "METHOD.md"
@@ -732,7 +735,36 @@ def preview(conn: sqlite3.Connection, include: tuple[str, ...]) -> str:
     run = pipeline.view_run(conn)
     if run is None or run.get("partial"):
         return describe(contents(conn))
-    return describe(contents(conn), plan(conn, run, include))
+    scope = plan(conn, run, include)
+    return describe(contents(conn), scope) + _names_added(conn, run, scope)
+
+
+def _names_added(conn: sqlite3.Connection, run: dict[str, Any], scope: Plan) -> str:
+    """What the report has to list of records the scope leaves out (`_report`), in the names' own
+    words: counsel confirms the export from this list, so it holds everything that goes out."""
+    if scope.full or not RecordNames(conn).any():
+        return ""
+    try:
+        files = {
+            f"{TABLES}{table}.jsonl": _dump(conn, table, cols, scope.keep[table])
+            for table, cols in schema_tables()
+        }
+    except ReviewError as e:  # the export refuses this case for the same reason
+        return f" The names of records left out cannot be listed: {e}."
+    mem = load(files)
+    try:
+        derived(mem, run, scope.withheld)
+        _report(conn, mem, logged_timeline(conn), scope, None)
+    finally:
+        mem.close()
+    names = withheld_names(scope.withheld)
+    if not names:
+        return ""
+    said = "; ".join(f'{n["of"]} "{n["before"]}{n["name"]}{n["after"]}"' for n in names)
+    return (
+        f" The report has to list {len(names)} name(s) or quoted words of records left out, "
+        f"because a line of it says them, so the bundle holds these too: {said}."
+    )
 
 
 def _build(

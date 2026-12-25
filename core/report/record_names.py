@@ -348,6 +348,10 @@ class RecordNames:
                 self._put(before, name, "." if n == len(listed) - 1 else ", ")
                 before += f"{name}, "
 
+    def any(self) -> bool:
+        """Whether the case holds any name, id or text with one of the words."""
+        return bool(self._forms or self._texts)
+
     def missing(self, have: RecordNames) -> list[dict[str, str]]:
         """The names and quotes of this case that a report held and `have` does not know: for a
         scoped bundle, whose report says them again with only the bundle to read."""

@@ -484,6 +484,21 @@ def _withheld_line(w: Any) -> bool:
     return False
 
 
+def _other_format(manifest: dict[str, Any]) -> str:
+    """Which Mabillon reads a bundle of another format, for a part this one does not know; empty
+    for a bundle of this format."""
+    made = manifest.get("bundle_version")
+    if made == export.BUNDLE_VERSION:
+        return ""
+    build = (manifest.get("exported_with") or {}).get("build")
+    commit = build.get("commit") if isinstance(build, dict) else None
+    return (
+        f" this Mabillon knows: the bundle is of format {made}, and this Mabillon writes "
+        f"{export.BUNDLE_VERSION}. Verify with Mabillon at commit "
+        f"{commit or 'the one in bundle.json'}."
+    )
+
+
 def _withheld(
     conn: sqlite3.Connection, zf: zipfile.ZipFile, manifest: dict[str, Any], out: _Out
 ) -> list[dict[str, Any]] | None:
@@ -498,7 +513,12 @@ def _withheld(
         return None
     bad = next((n for n, w in enumerate(lines, 1) if not _withheld_line(w)), None)
     if bad is not None:
-        out.add(FAIL, "scope", f"{export.WITHHELD} line {bad} is not a withheld item or entry")
+        out.add(
+            FAIL,
+            "scope",
+            f"{export.WITHHELD} line {bad} is not a withheld item or entry"
+            + _other_format(manifest),
+        )
         return None
     scope = manifest.get("scope")
     if scope == export.FULL:
