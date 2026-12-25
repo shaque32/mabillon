@@ -190,6 +190,7 @@ def test_an_absence_on_or_about_a_day_is_not_read():
     assert not [a for a in made if a.template_id == "no_contact"]
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "text",
     [

@@ -1627,8 +1627,15 @@ _WRITTEN_TWICE = [
     ("Type", "Missed", "missed"),
     ("Type", "Blocked", "unknown"),
     ("Type", "Phone", "incoming"),  # no word about direction
+    ("Type", "Cellular call", "incoming"),
+    ("Type", "Cancelled", "unknown"),  # a word not read counts in a second Type too
+    ("Type", "Busy", "unknown"),
+    ("Type", "Failed", "unknown"),
+    ("Type", "Hung up", "unknown"),
+    ("Type", "Unknown", "unknown"),  # as in a first Type
     ("Direction", "Outgoing", "unknown"),
     ("Direction", "Missed", "missed"),
+    ("Direction", "Cancelled", "unknown"),
 ]
 
 

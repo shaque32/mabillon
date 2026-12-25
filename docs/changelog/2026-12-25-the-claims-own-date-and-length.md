@@ -16,6 +16,8 @@
   - "June 2, 2026, Pacific time" (after a comma, or "in Pacific time") was read in the phone's own
     zone. The zone is read now. "At 9:07 p.m., CT called" names a person, not a zone, and "9:07 p.m.,
     CT," may be either, so that time is not read; nor is one "UTC+3" or "BST" follows after a comma.
+    Filler 39 reads or refuses the zone after a time without dots too ("9:07pm, UTC+3", "9:07pm CT"):
+    it was passed over, and the time read in the phone's own zone.
   - "Just over ten seconds" contradicted a call of 13 seconds. The room beside a short length is
     now at least 10 seconds.
   - "On June 2 and until his arrest", "June 2 as well as June 5" were read as June 2 alone.

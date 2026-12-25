@@ -574,9 +574,22 @@ def test_a_zone_after_a_comma_is_never_a_persons_initials(claim, zone):
 
 
 @pytest.mark.parametrize(
+    ("time", "zone"),
+    [("9:07pm CT", "CT"), ("9:07pm, EDT", "EDT"), ("9pm EDT", "EDT"), ("9:07PM (UTC)", "UTC")],
+)
+def test_a_zone_is_read_after_a_time_without_dots(time, zone):
+    claim = f"REYES called DIAZ on June 2, 2026 at {time}."
+    assert written_zone(re.split(r"[ ,]", time)[0], claim) == zone
+    assert written_zone(time, claim) == zone
+
+
+@pytest.mark.parametrize(
     "claim",
     [
         "REYES called DIAZ on June 2, 2026 at 9:07 p.m., UTC+3.",
+        "REYES called DIAZ on June 2, 2026 at 9:07pm, UTC+3.",
+        "REYES called DIAZ on June 2, 2026 at 9:07pm, CT.",
+        "REYES called DIAZ on June 2, 2026 at 9:07pm BST.",
         "REYES called DIAZ on June 2, 2026 at 9:07 p.m. in UTC+3.",
         "REYES called DIAZ on June 2, 2026 at 9:07 p.m., BST.",
         "REYES called DIAZ on June 2, 2026 at 9:07 p.m., CT.",  # a zone, or a person's initials
@@ -585,6 +598,7 @@ def test_a_zone_after_a_comma_is_never_a_persons_initials(claim, zone):
     ],
 )
 def test_a_zone_after_a_comma_that_code_does_not_read_is_refused(claim):
-    words = "9:07 p.m." if "2026, in" not in claim else "June 2, 2026"
+    words = next(w for w in ("2026, in", "9:07pm", "9:07 p.m.") if w in claim)
+    words = "June 2, 2026" if words == "2026, in" else words
     with pytest.raises(Reject):
         written_zone(words, claim)

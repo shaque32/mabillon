@@ -224,6 +224,7 @@ def test_a_characterized_quote_stays_for_the_expert(conn, verb):
     assert decision.verdict is Verdict.UNPROVEN
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_fragment_that_reverses_the_message_stays_unproven(conn):
     # The record reads "dont text me about it, use telegram"; the claim quotes a fragment that
     # says the opposite. The words sit inside a longer sentence, so who sent it and when are
@@ -270,6 +271,7 @@ def test_two_quoted_messages_get_no_meaning_from_code(conn):
     assert "quotes 2 messages" in reasons(filler)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_words_in_messages_from_different_senders_are_not_settled(conn):
     # "ok" is in messages from several accounts: the sender check does not pass or fail on it.
     text = 'On March 12, 2026, PETROV wrote to @northstar on Telegram "ok", agreeing.'
@@ -541,6 +543,7 @@ def _timed(made):
             if getattr(a.params, "window", None) is not None]  # fmt: skip
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "rest",
     [
@@ -624,6 +627,7 @@ def test_a_window_with_an_offset_is_refused_not_a_crash(conn):
     assert not _timed(made), _timed(made)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "question",
     [
@@ -656,6 +660,7 @@ def test_an_answer_does_not_date_the_question(conn, question):
     assert "record_time" not in {a.template_id for a in made}, reasons(filler)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "rest",
     [
@@ -714,6 +719,7 @@ def test_an_open_range_after_a_time_is_still_read(conn):
     assert [t for t, _ in _timed(made)] == ["record_time"], reasons(filler)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_reply_in_response_to_a_quoted_question_does_not_date_the_question(conn):
     # Claude review on #283: "in response to X's question "..."" is an answer too
     quote = "are you close?"
@@ -782,6 +788,7 @@ def test_a_quote_inside_a_word_of_the_first_act_is_not_the_first_act_s(conn):
         assert not _timed(made), (quote, _timed(made))
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "text",
     [
@@ -808,6 +815,7 @@ def test_more_answer_wordings_do_not_date_the_question(conn, text):
     assert not _timed(made), _timed(made)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_when_clause_after_the_reply_keeps_its_time(conn):
     # fourth Claude review on #283: the time and the quote come before "when"
     text = f'{AT_910} PETROV replied "{MY_WAY}" when he received the address.'

@@ -250,6 +250,7 @@ def test_an_approximate_range_is_read_in_the_zone_the_examiner_gives(tmp_path):
     db = tmp_path / "case01.db"
     generate(tmp_path, db)
     c = sqlite3.connect(db)
+    stipulate(c, PETROV, "Daniel Petrov", "dev:item1")
     c.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item1'")
     c.commit()
     text = "On July 9, 2026, between approximately 9:10 and 9:40 p.m. CDT, PETROV called."
@@ -517,6 +518,7 @@ def test_the_fallback_on_the_meetings_day_never_takes_the_meeting(conn):
         filler(conn)._resolve(claim(MEET), "", proposal(window=w, quoted_text=""))
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     ("text", "words"),
     [

@@ -92,7 +92,8 @@ IMPORTER_NAME = "ufdr"
 # cellebrite 0.5.1).
 # 0.5.2: a call's Status "Unknown" no longer clears the direction it states, and every
 # Direction, Type and Status is read for one (shared mapper, cellebrite 0.5.2).
-IMPORTER_VERSION = "0.5.2"
+# 0.5.3: a second Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
+IMPORTER_VERSION = "0.5.3"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -2385,7 +2386,7 @@ class _RecordMapper:
             "type": m.text("type"),
             **_numbered("status", m.every("status")),
             "deleted": state,
-            **_numbered("kind", m.every(*_CALL_KIND_NAMES)),
+            **_numbered("kind", m.every("direction", "type")),  # every Status is above
             **_numbered("video_call", video),
         }
         parties = {

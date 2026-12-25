@@ -531,8 +531,8 @@ def test_an_axiom_calls_type_gives_its_kind_and_only_a_call_word_changes_its_dir
         "Artifact[1]/Hit[5]": ("voicemail", "Voicemail"),
     }
     dirs = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
-    # Incoming beside Voicemail was not put through, as in a UFDR or Excel call; a kind or a word
-    # not read ("Phone") leaves the direction as it is
+    # Incoming beside Voicemail was not put through, as in a UFDR or Excel call; a kind or a label
+    # ("Phone") leaves the direction as it is
     assert dirs == ["incoming", "outgoing", "incoming", "unknown", "unknown", "incoming"]
     assert _codes(conn)["call_kind_not_read"] == ("Artifact[1]/Hit[6]",)
 
@@ -547,22 +547,36 @@ FURTHER = [
     ("Voicemail", "unknown"),
     ("Incoming", "incoming"),
     ("Phone", "incoming"),
+    ("Cellular call", "incoming"),
     ("Voice", "incoming"),
     (None, "incoming"),
+    # words not read, as in a first Type or a Status (duet review of #394)
+    ("Cancelled", "unknown"),
+    ("Busy", "unknown"),
+    ("Failed", "unknown"),
+    ("Hung up", "unknown"),
+    ("Unknown", "unknown"),
 ]
 
 
 @pytest.mark.parametrize("status", ["Unknown", None])
-def test_no_excel_column_hides_another_ones_direction(tmp_path, status):
-    head = ["#", "Source", "Parties", "Direction", "Type", "Call Type", "Status", "Timestamp"]
+@pytest.mark.parametrize("types", [("Type", "Call Type"), ("Call Type", "Type")])
+@pytest.mark.parametrize("kind", ["Voice", "Phone"])
+def test_no_excel_column_hides_another_ones_direction(tmp_path, status, types, kind):
+    """The word in the second Type column, then in the first: the order says nothing."""
+    head = ["#", "Source", "Parties", "Direction", *types, "Status", "Timestamp"]
     when = "3/15/2026 9:31:00 PM(UTC-5)"
+    cells = {"Type": kind}
     rows = [
-        [i, "Signal", "+15550100002", "Incoming", "Voice", further, status, when]
+        [i, "Signal", "+15550100002", "Incoming",
+         *(cells.get(t, further) for t in types), status, when]
         for i, (further, _w) in enumerate(FURTHER, 1)
-    ]
-    conn, _p = _import(_xlsx(tmp_path, {"Call Log": [head, *rows]}), CellebriteExcelImporter)
+    ]  # fmt: skip
+    conn, payload = _import(_xlsx(tmp_path, {"Call Log": [head, *rows]}), CellebriteExcelImporter)
     got = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY rowid")]
     assert got == [w for _f, w in FURTHER]
+    unread = {"Cancelled", "Busy", "Failed", "Hung up", "Unknown"}
+    assert unread <= set(payload["unmapped_direction_values"])
 
 
 @pytest.mark.parametrize("status", ["Unknown", None])

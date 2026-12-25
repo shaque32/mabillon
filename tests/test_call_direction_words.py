@@ -350,6 +350,7 @@ def test_who_placed_the_call_said_anywhere_in_the_claim_holds_it(case03, claim_i
     assert decision.verdict is Verdict.UNPROVEN
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(PROBE_4))
 def test_a_word_beside_a_side_that_is_no_neutral_link_holds_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH)
@@ -373,6 +374,7 @@ def test_a_direction_free_form_stands_beside_its_time_row(case03, claim_id):
     assert decision.verdict is Verdict.SUPPORTED
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(SHAPE))
 def test_a_call_sentence_of_no_listed_shape_holds_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH)
@@ -380,6 +382,7 @@ def test_a_call_sentence_of_no_listed_shape_holds_the_claim(case03, claim_id):
     assert decision.verdict is Verdict.UNPROVEN
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(QUOTED))
 def test_quoted_words_beside_a_call_row_alone_hold_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH)
@@ -387,6 +390,7 @@ def test_quoted_words_beside_a_call_row_alone_hold_the_claim(case03, claim_id):
     assert decision.verdict is Verdict.UNPROVEN
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(PART_QUOTED))
 def test_a_quote_a_row_reads_only_in_part_holds_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH_AND_SENDER)
@@ -394,6 +398,7 @@ def test_a_quote_a_row_reads_only_in_part_holds_the_claim(case03, claim_id):
     assert decision.verdict is Verdict.UNPROVEN
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", ["WHOLE_QUOTED", "WHOLE_COMMA"])
 def test_a_quote_a_row_reads_whole_stands_beside_the_call_row(case03, claim_id):
     # the claim's own comma inside the closing mark is its punctuation, not unread words
@@ -402,6 +407,7 @@ def test_a_quote_a_row_reads_whole_stands_beside_the_call_row(case03, claim_id):
     assert decision.verdict is Verdict.SUPPORTED
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(SYMBOL_ALONE))
 def test_a_quoted_symbol_no_row_reads_holds_the_claim(case03, claim_id):
     # held at 3ef246f, SUPPORTED at 1d93e2b on the time row alone (Claude duet on 1d93e2b)
@@ -410,6 +416,7 @@ def test_a_quoted_symbol_no_row_reads_holds_the_claim(case03, claim_id):
     assert decision.verdict is Verdict.UNPROVEN
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(SYMBOL_AFTER))
 def test_a_symbol_beside_the_words_a_row_reads_holds_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, BOTH_AND_SENDER)
@@ -722,6 +729,7 @@ def case03_parts(tmp_path_factory):
     conn.close()
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("phrase_rule", ["on", "off"])
 @pytest.mark.parametrize("claim_id", sorted(POSSESSIVE_PARTS))
 def test_a_sides_own_call_built_from_parts_is_held(
