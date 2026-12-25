@@ -475,7 +475,8 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
     r = get(App(tmp_path / "case01.db", by, 8765, model_check=None), "/claim", id=claim)
     assert (r.status == 500) is bool(left_out)
     if left_out:
-        assert list(left_out) == [claim_state(conn, claim).name] and b"page withheld" in r.body
+        assert list(left_out) == [claim_state(conn, claim).name]
+        assert b"Mabillon held this page back" in r.body
     else:
         pages.append(r.body.decode("utf-8"))
         assert any(re.search(r"(PETROV|REYES).*\[[a-z ]+ 1\]|\[[a-z ]+ 1\]", p) for p in pages)

@@ -35,10 +35,12 @@ the screen. Another web page open in the same browser can send requests to 127.0
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hmac
 import html
 import json
+import os
 import re
 import secrets
 import shutil
@@ -69,6 +71,7 @@ from core.db import CaseFileMissing, CaseLocked, connect_existing
 from core.encryption import EncryptionError
 from core.identity.links import propose_links
 from core.llm import cloud as cloud_llm
+from core.report.fmt import value
 from core.report.html import Header as ReportHeader
 from core.report.html import render_report
 from core.report.letter import request_letter
@@ -80,6 +83,7 @@ from core.review.redecide import redecide
 from core.review.status import claim_names, claim_state
 from core.review.status import claim_states as claim_states_now
 from core.support import bug_report
+from core.support import errors as support_errors
 from core.timeline import settings as timeline_settings
 from ui import (
     activity_page,
@@ -142,7 +146,10 @@ ANSWER = re.compile(
 )
 # The form fields the answer to a form may repeat (`App._keep_typed`), so never a passphrase, a key
 # or the token.
-TYPED = ("name", "alias", "label", "file", "aliases", "names", "text", "reason", "note")
+TYPED = ("name", "alias", "label", "file", "aliases", "names", "text", "reason", "note") + (
+    "claim",  # a claim added by hand has the id its examiner typed
+    "to",  # a backup's folder
+)
 MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 
 # What each action needs: an open case, and no background job of these kinds running.
@@ -263,6 +270,15 @@ class Response:
         return next((v for k, v in self.headers if k.lower() == name.lower()), None)
 
 
+@dataclass(frozen=True)
+class _Gone:
+    """The case that was open, closed because its database was not where it was."""
+
+    case: cases.Case
+    name: str  # as it was: with its folder gone, its name cannot be read
+    job: str  # the kind of background work that was running on it, or ""
+
+
 class App:
     """One screen. Either on one case database (`db_path`, as `mabillon serve --db`) or on a cases
     folder (`home`), where the expert makes and opens cases.
@@ -295,11 +311,15 @@ class App:
             cases.tighten_home(self.home)
             backup.tighten_backups(cases.paths.user_folder(backup.BACKUPS_FOLDER))
         self.case: cases.Case | None = None
+        self._case_name = ""  # its name when it was opened
+        self._gone: _Gone | None = None  # set until it opens again, or another case does
         self.recovery: tuple[Path, str] | None = None  # a recovery key to show once
         self.token = secrets.token_urlsafe(32)
         self.expert: str | None = None
         self.flash: tuple[str, bool] | None = None
         self.flash_link: tuple[str, str] | None = None  # its one link: the words, the address
+        # the flash and its link that this request's page took, for a page shown in its place
+        self._said: tuple[tuple[str, bool] | None, tuple[str, str] | None] = (None, None)
         self._typed: list[str] = []  # see `_keep_typed`
         self.port = port
         self.path = ""  # the request being answered, so a page can mark its tab
@@ -361,7 +381,11 @@ class App:
             # a broken or cut-short log fails closed: no review, no writes
             audit_log.require_intact(conn, anchors)
             audit_log.anchor(conn, anchors)  # first, so an unwritable anchor changes nothing
-            if pipeline.mark_stale_runs_stopped(conn):  # nothing in this process runs them
+            job = self.jobs.current
+            runs = job is not None and job.running and job.kind == "audit" and job.db == case.db
+            # nothing in this process runs them, unless an audit still ends on a case that was
+            # gone and is back (_look_again)
+            if not runs and pipeline.mark_stale_runs_stopped(conn):
                 audit_log.anchor(conn, anchors)
         except audit_log.ChainBroken:
             if self.case is not None and self.case.db == case.db:  # re-opened after tampering
@@ -375,7 +399,7 @@ class App:
             and case.folder.parent.resolve() == self.home.resolve()
         ):  # a case made before folders were owner-only, in Mabillon's own folder only
             cases.tighten_case_folder(case.folder)
-        self.case = case
+        self.case, self._case_name, self._gone = case, case.name, None
         self.last_check = None
 
     def _close_broken(self, case: cases.Case) -> None:
@@ -390,14 +414,72 @@ class App:
         if protect.state(case) != "plain":
             protect.lock(case)
 
-    def _close_missing(self) -> str | None:
-        """Close the open case if its database is no longer where it was (the folder was moved,
-        a drive was unplugged), and say so; None when it is there."""
-        if self.case is None or self.case.db.is_file():
+    def _close_missing(self) -> bool:
+        """Close the open case if its database is no longer where it was: the folder was moved, or
+        a drive was unplugged (_look_again answers from then on). True when this closed it."""
+        if self.case is None or not _lost(self.case.db):
+            return False
+        job = self.jobs.current
+        on_it = job is not None and job.running and job.db == self.case.db
+        self._gone = _Gone(self.case, self._case_name, job.kind if on_it else "")
+        with contextlib.suppress(OSError):  # a drive that does not answer: closed all the same
+            self._close_broken(self.case)
+        return True
+
+    def _look_again(
+        self, req: Request, gone: _Gone, *, caseless: bool, told: bool
+    ) -> Response | None:
+        """While the case that was open is gone. A page or a button of the case looks for it
+        again: when it is back it opens, and the request goes on (None); else the page that says
+        where Mabillon looked. Cases (caseless) works, and says why the case was closed unless a
+        page has told it; on one case database it always does, with the only way back to it."""
+        if self.home is not None and req.path in ("/case/new", "/case/open"):
+            self._gone = None  # the examiner goes on with another case
             return None
-        why = str(CaseFileMissing(self.case.db))
-        self._close_broken(self.case)
-        return f"Case closed: {why}. Mabillon put no file in its place."
+        lost = _lost(gone.case.db)
+        if caseless and (lost or self.home is not None):
+            if lost and req.method == "GET" and (self.home is None or not told):
+                why = f"{CaseFileMissing(gone.case.db)}. Mabillon put no file in its place"
+                if lost == "shut":
+                    why = f"Mabillon cannot read the folder {gone.case.folder}"
+                self.flash = (f"Case closed: {why}.", True)
+                self.flash_link = ("Try again", "/")
+            return None
+        if lost:
+            return self._moved(req, gone.name, gone.case, lost, job=gone.job)
+        try:
+            self.open_case(gone.case)
+        except (CaseLocked, audit_log.ChainBroken) as err:
+            self._gone = None
+            if isinstance(err, audit_log.ChainBroken) and protect.state(gone.case) != "plain":
+                protect.lock(gone.case)  # not opened, so its key does not stay in memory
+            unsaved = "Nothing was saved. " if req.method == "POST" else ""
+            self.flash = (f"{unsaved}Not opened: {err}", True)
+            return self._redirect("/cases")
+        except db.Error as err:
+            return self._moved(req, gone.name, gone.case, "shut", said=str(err))
+        if self.flash is None:
+            self.flash = (f"Opened {self._case_name}.", False)
+        return None
+
+    def _moved(
+        self, req: Request, name: str, case: cases.Case, lost: str, *, job: str = "", said: str = ""
+    ) -> Response:
+        """The page about a case whose database is gone, or does not open (lost: _lost)."""
+        self._last_view = None  # not a view of the page asked for
+        step = req.method == "POST"
+        body = error_pages.moved(
+            self._page(),
+            name,
+            case.db,
+            lost,
+            self._again(req),
+            typed=error_pages.typed_in(req.path, req.form) if step else (),
+            step=step,
+            job=job,
+            said=said,
+        )
+        return self._html(body, 500 if lost == "shut" else 404)
 
     # -- identity
 
@@ -431,6 +513,7 @@ class App:
         self.path = req.path
         self._stand_in = ""
         self._open_conn = None
+        self._said = (None, None)
         if req.headers.get("host") not in self.allowed_hosts():
             return self._plain(400, "This screen only answers requests from this computer.")
         if req.method not in ("GET", "POST"):
@@ -438,9 +521,9 @@ class App:
         if req.method == "GET" and req.path.startswith(FONT_PREFIX):
             return self._font(req.path[len(FONT_PREFIX) :])
         if req.method == "POST" and not self._origin_ok(req):
-            return self._plain(403, "This form did not come from this review screen.")
+            return self._html(error_pages.not_ours(self._page()), 403)
         if req.method == "POST" and not hmac.compare_digest(req.form.get("token", ""), self.token):
-            return self._stale_page()
+            return self._stale_page(req)
         if req.method == "POST":
             self._last_view = None  # whatever the post did, the next page is a new view
             self._keep_typed(req.form)
@@ -453,10 +536,11 @@ class App:
                 self._last_view = None  # the examiner left the case pages
             return self._help(req.path)
         missing = self._close_missing()
-        if missing is not None:
-            self.flash = (missing, True)
-            if req.path not in (NO_CASE_GET if req.method == "GET" else NO_CASE_POST):
-                return self._redirect("/cases")
+        caseless = req.path in (NO_CASE_GET if req.method == "GET" else NO_CASE_POST)
+        if self._gone is not None:
+            answer = self._look_again(req, self._gone, caseless=caseless, told=not missing)
+            if answer is not None:
+                return answer
         if self.case is None:
             if req.method == "GET" and req.path not in NO_CASE_GET:
                 return self._redirect("/cases")
@@ -485,7 +569,11 @@ class App:
             self.flash = (str(err), True)
             return self._redirect("/cases")
         except db.Error as err:
-            return self._plain(500, f"cannot open the case database: {err}")
+            # It is there and does not open now. The case is not closed, so an audit on it goes
+            # on; Cases still works.
+            if caseless:
+                return self._cases() if req.method == "GET" else self._post(None, req)
+            return self._moved(req, self._case_name, self.case, "shut", said=str(err))
         self._open_conn = conn  # whose names a page may hold (`_html`)
         try:  # the log may have changed since the case opened: every page checks it again
             audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
@@ -513,8 +601,9 @@ class App:
             return self._post(conn, req)
         except pipeline.StoredVerdictInvalid as err:  # a GET only: _post flashes it
             self._last_view = None  # not a view of the page asked for
-            back = pages.link(req.path, **req.query) if req.path in activity.PAGES else "/"
-            return self._html(error_pages.stored_verdict_page(self._page(), str(err), back), 409)
+            return self._html(
+                error_pages.stored_verdict_page(self._page_again(), str(err), self._again(req)), 409
+            )
         finally:
             self._open_conn = None
             conn.close()
@@ -524,19 +613,113 @@ class App:
         just added (or the reason it was not) is beside the form that sent it."""
         return "/setup?open=files#files"
 
-    def _stale_page(self) -> Response:
+    def _stale_page(self, req: Request | None = None) -> Response:
         """A post whose token this screen never issued: almost always a tab left open from
-        before Mabillon was restarted (each start makes a new token). Nothing was saved."""
+        before Mabillon was restarted (each start makes a new token). Nothing was saved, so the
+        page shows what was typed, to copy, and leads back to where it was pressed. req None: an
+        upload, which comes from the Files step."""
+        self._stand_in = self._read(pages.stand_in_note, "")
         page = self._page()
-        return self._html(
-            error_pages.error_page(
-                page,
-                403,
-                "This page is out of date: Mabillon was restarted after it opened, so nothing "
-                "was saved. Open the case again and make the change there.",
-            ),
-            403,
-        )
+        if req is None:
+            return self._html(error_pages.old(page, self._to_files()), 403)
+        drawn_for = "" if req.path in NO_CASE_POST | ACCOUNT_POST else req.form.get("for_case", "")
+        other = None  # that page's case, when it is not the open one
+        if drawn_for and (self.case is None or drawn_for != _case_key(self.case)):
+            other = self._case_named(drawn_for)
+        if other is None:
+            back = self._way_back(page, req)
+        else:
+            back = error_pages.to_cases(page) if self.home is not None else error_pages.home(page)
+        typed = error_pages.typed_in(req.path, req.form)
+        return self._html(error_pages.old(page, back, typed, other), 403)
+
+    def _came_from(self, req: Request) -> str:
+        """The page a form was on: the one the form goes back to, else the one the browser names;
+        "" when neither is a page of this screen."""
+        back = req.form.get("next", "")
+        if not back:
+            sent = req.headers.get("referer", "")
+            own = (f"http://{h}" for h in self.allowed_hosts())
+            back = next((sent[len(o) :] for o in own if sent.startswith(f"{o}/")), "")
+        return back if re.split("[?#]", back)[0] in error_pages.PAGES else ""
+
+    def _way_back(self, page: pages.Page, req: Request) -> error_pages.Way:
+        """The link back to the page a form was on, by its name; a claim by its own."""
+        back = self._came_from(req)
+        path = re.split("[?#]", back)[0]
+        if path in NO_CASE_GET:
+            return error_pages.to_cases(page)
+        if not back or (self.case is None and path not in ACCOUNT_GET | HELP_GET):
+            return error_pages.home(page)
+        name = error_pages.PAGES[path]
+        if path == "/claim":
+            claim = "".join(parse_qs(urlsplit(back).query).get("id", [])[:1])
+            name = value(self._read(lambda conn: _name_of(conn, claim), name))
+        return (back, f"Go back to {name}") if name else ("/claims", "Go to Claims")
+
+    def _to_files(self) -> error_pages.Way:
+        """The way back of an upload, which names no page to go back to."""
+        return self._setup_files(), f"Go back to {error_pages.PAGES['/setup']}"
+
+    def _again(self, req: Request) -> str:
+        """The address that asks for the same page again. A button is not pressed again, nor a
+        file saved: that is the page it was on, or is saved from."""
+        if req.method == "POST":
+            return self._came_from(req) or "/"
+        if req.path not in error_pages.PAGES:
+            return error_pages.FILES.get(req.path, "/")
+        return error_pages.address(req.path, {} if "download" in req.query else req.query)
+
+    def _read[T](self, ask: Callable[[sqlite3.Connection], T], unread: T) -> T:
+        """What `ask` reads of the open case, for a page drawn before the request opens it;
+        `unread` when the case cannot be read."""
+        if self.case is None:
+            return unread
+        try:
+            conn = connect_existing(self.case.db)
+        except (*db.Error, OSError, CaseLocked, EncryptionError):
+            return unread
+        try:
+            audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
+            return ask(conn)
+        except (*db.Error, OSError, audit_log.ChainBroken, InvariantViolation):
+            return unread
+        finally:
+            conn.close()
+
+    def failed(self, req: Request) -> Response:
+        """The page after an unexpected error, in Mabillon's own frame (ui/server.py keeps the
+        error for the bug report, and has a plain page for when this one fails too)."""
+        self._last_view = None
+        page = self._page_again()
+        if req.method == "POST":
+            back = self._setup_files() if req.path == "/case/import" else self._again(req)
+            body = error_pages.broken_step(page, back, error_pages.typed_in(req.path, req.form))
+        else:
+            saving = req.path == "/report" and "download" in req.query
+            path = "/report.html" if saving else req.path
+            body = error_pages.broken(page, path, self._again(req))
+        return self._html(body, 500)
+
+    def too_large(self, req: Request, stream: BinaryIO, length: int) -> Response:
+        """The page after a form of more than MAX_BODY, or a file of more than MAX_UPLOAD: nothing
+        of it is kept."""
+        _drain(stream, length)  # else the browser shows a reset, not this page
+        self.path = req.path
+        self._stand_in = self._read(pages.stand_in_note, "")
+        page = self._page()
+        file = req.path == "/case/import"
+        back = self._to_files() if file else self._way_back(page, req)
+        return self._html(error_pages.too_large(page, back, file=file), 413)
+
+    def _case_named(self, key: str) -> str:
+        """The name of the case that forms name by this key (_case_key); "" when none here is, or
+        when the cases folder cannot be read."""
+        try:
+            here = cases.list_cases(self.home) if self.home is not None else [self.single]
+        except OSError:
+            return ""
+        return next((c.name for c in here if c is not None and _case_key(c) == key), "")
 
     def _stale_case(self, form: dict[str, str]) -> str | None:
         """Why a post must be refused because its page was drawn for another case (a second tab
@@ -545,11 +728,7 @@ class App:
         sent = form.get("for_case", "")
         if not sent or self.case is None or sent == _case_key(self.case):
             return None
-        meant = sent
-        if self.home is not None:
-            meant = next(
-                (c.name for c in cases.list_cases(self.home) if _case_key(c) == sent), sent
-            )
+        meant = self._case_named(sent) or sent
         return (
             f"Nothing was saved: that page was for the case {meant}, but {self.case.name} is "
             "open now (it was opened in another tab or window). Open the right case from Cases "
@@ -648,6 +827,7 @@ class App:
     def _page(self) -> pages.Page:
         flash, self.flash = self.flash, None
         flash_link, self.flash_link = self.flash_link, None
+        self._said = flash, flash_link
         marked, self._changed = self._changed, None
         changed = (
             marked[1]
@@ -682,6 +862,13 @@ class App:
             changed=changed,
             flash_link=flash_link,
         )
+
+    def _page_again(self) -> pages.Page:
+        """The frame for a page shown in place of one that failed: it still says what the last
+        form did."""
+        if self.flash is None:
+            self.flash, self.flash_link = self._said
+        return self._page()
 
     def _get(self, conn: sqlite3.Connection, req: Request) -> Response:
         p = req.path
@@ -872,7 +1059,9 @@ class App:
         }
         handler = handlers.get(req.path)
         if handler is None:
-            return self._not_found(self._page(), "no such action")
+            page = self._page()
+            back, typed = self._way_back(page, req), error_pages.typed_in(req.path, f)
+            return self._html(error_pages.no_such_step(page, back, typed), 404)
         try:
             if req.path == "/claim/add" and self.case is not None:
                 # What the expert typed is kept for the form if anything refuses it, a
@@ -1422,7 +1611,16 @@ class App:
     def _backup(self, f: dict[str, str]) -> str:
         case = self._open()
         to = f.get("to", "").strip()
-        done = backup.back_up(case, self.actor, root=Path(to) if to else None)
+        try:
+            done = backup.back_up(case, self.actor, root=Path(to) if to else None)
+        except (OSError, RuntimeError) as err:  # RuntimeError: "~name" of nobody here
+            # a fault of that place, not of Mabillon; nothing of it is kept
+            if os.path.isdir(os.path.expanduser(to) if to else backup.default_root(case)):
+                why = "the backup did not finish, so nothing of it was kept. Check for free space"
+            else:
+                why = "Mabillon cannot make a folder there. Check that the drive is connected"
+            raise ReviewError(f"{why}, or choose another place") from err
+        self._keep_typed({"to": str(done.folder.parent)})  # the answer says where it went
         return (
             f"Backed up {case.name} to {done.folder} ({done.files} files, verified). Copy that "
             "folder to a drive kept off this computer."
@@ -1631,7 +1829,7 @@ class App:
             return True  # the running audit keeps the choice it started with
         try:
             conn = connect_existing(self.case.db)
-        except (*db.Error, CaseLocked, EncryptionError):
+        except (*db.Error, OSError, CaseLocked, EncryptionError):
             return False
         try:
             return self._cloud_choice(conn).use
@@ -1857,12 +2055,12 @@ class App:
         if length is None:
             return self._plain(411, "the upload has no length")
         if length > MAX_UPLOAD:
-            return self._plain(413, "the file is larger than this screen accepts")
-        missing = self._close_missing()
-        if missing is not None:
+            return self.too_large(req, stream, length)
+        self._close_missing()
+        if self._gone is not None:
             _drain(stream, length)
-            self.flash = (missing, True)
-            return self._redirect("/cases")
+            self.flash = ("Not imported: the case was closed.", True)
+            return self._redirect(self._setup_files())  # which says where Mabillon looked
         if self.case is None:
             self.flash = ("Open or make a case first.", True)
             return self._redirect("/cases")
@@ -1983,7 +2181,8 @@ class App:
         try:
             check_report_text(html.escape(text))
         except InvariantViolation as err:
-            return self._plain(500, f"letter withheld: {err}")
+            back = "/request-letter", "Go back to Request letter"
+            return self._withheld("the letter", err, back)
         if names:
             text += f"\n\n{names}"
         return Response(
@@ -2148,17 +2347,34 @@ class App:
         return names
 
     def _html(self, body: str, status: int = 200) -> Response:
+        try:
+            return self._checked(body, status)
+        except InvariantViolation as err:
+            return self._withheld("this page", err)
+
+    def _withheld(
+        self, what: str, err: InvariantViolation, back: error_pages.Way | None = None
+    ) -> Response:
+        """A check stopped this page or the letter before it was shown: the page that says so, with
+        what the check found."""
+        support_errors.note("screen", err)
+        page = self._page_again()
+        body = error_pages.held_back(page, self.path, what, str(err), back)
+        try:
+            return self._checked(body, 500)
+        except InvariantViolation:
+            return self._plain(500, f"page withheld: {err}")
+
+    def _checked(self, body: str, status: int) -> Response:
+        """A page, once a check has read it for the four words (raises InvariantViolation)."""
         if FORBIDDEN_WORDS.search(body):  # a page with none of the four words is as it was
             names, answer = self._named(), None
             if self._typed and ANSWER.search(body):
                 answer = (ANSWER, RecordNames(self._open_conn, names, self._typed))
             body = Labels(RecordNames(self._open_conn, names), answer).page(body)
-        try:
-            # A textarea holds cited claim text for the expert to edit; it cannot carry the
-            # cited-text span, so its contents are left out of the check like any cited span.
-            check_report_text(TEXTAREA.sub("<textarea></textarea>", body))
-        except InvariantViolation as err:
-            return self._plain(500, f"page withheld: {err}")
+        # A textarea holds cited claim text for the expert to edit; it cannot carry the
+        # cited-text span, so its contents are left out of the check like any cited span.
+        check_report_text(TEXTAREA.sub("<textarea></textarea>", body))
         return Response(
             status,
             body.encode("utf-8"),
@@ -2180,7 +2396,7 @@ class App:
         return Response(303, b"", [("Location", location), *self._security_headers()])
 
     def _not_found(self, page: pages.Page, message: str) -> Response:
-        return self._html(error_pages.error_page(page, 404, message), 404)
+        return self._html(error_pages.not_found(page, self.path, message), 404)
 
     def _plain(self, status: int, message: str) -> Response:
         return Response(
@@ -2222,6 +2438,12 @@ UPDATES = "This page updates itself."
 def _named(conn: sqlite3.Connection, claim_id: str) -> str:
     """A claim as messages name it ("¶6.2", as on screen), not by its internal id."""
     return (claim_names(conn, [claim_id]) or [claim_id])[0]
+
+
+def _name_of(conn: sqlite3.Connection, claim_id: str) -> str:
+    """The same for a claim that may not be in the case: "" then."""
+    known = conn.execute("SELECT 1 FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    return _named(conn, claim_id) if known else ""
 
 
 def _of(n: int, total: int) -> str:
@@ -2302,3 +2524,17 @@ def _drain(stream: BinaryIO, n: int) -> None:
             n -= len(chunk)
     except OSError:
         return  # the browser stopped sending (TimeoutError included): the answer still goes
+
+
+def _lost(database: Path) -> str:
+    """What is not where a case was: "" when its database is there, "file" when only that is
+    gone, "folder", or "shut" when the folder is there and does not let Mabillon look in it."""
+    try:
+        if database.is_file():
+            return ""
+        return "file" if database.parent.is_dir() else "folder"
+    except OSError:  # a drive that does not answer, or a folder that may not be read
+        try:
+            return "shut" if database.parent.is_dir() else "folder"
+        except OSError:
+            return "folder"

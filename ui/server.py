@@ -65,6 +65,8 @@ class _Handler(BaseHTTPRequestHandler):
     header_deadline = 60.0
     refused_body_deadline = 10.0
     refused_body_max = 64 * 1024
+    # The request in hand, once it is let in and read: what the page about an error is drawn from.
+    asked: Request | None = None
 
     def handle_one_request(self) -> None:
         self._was_cut_off = False
@@ -110,7 +112,10 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "POST":
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BODY:
-                self._send(Response(413, b"too large"))
+                self.close_connection = True
+                headers = {k.lower(): v for k, v in self.headers.items()}
+                req = Request(method, parts.path, headers=headers)
+                self._send(self.app.too_large(req, self.rfile, length))
                 return None
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             form = dict(parse_qsl(raw, keep_blank_values=True))
@@ -148,7 +153,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _guarded(self, answer: Callable[[], None], where: str) -> None:
         """Answer; an unexpected error is kept for the bug report (type and Mabillon's file and
-        line, never its message) and the browser gets a plain 500 that says where to go."""
+        line, never its message) and the browser gets a 500 that says where to go."""
+        self.asked = None
         try:
             answer()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
@@ -165,11 +171,20 @@ class _Handler(BaseHTTPRequestHandler):
                 file=sys.stderr,
             )
             try:
-                headers = [("Content-Type", "text/html; charset=utf-8")]
-                body = _UNEXPECTED_PAGE.encode("utf-8")
-                self._send(Response(500, body, headers + _SECURITY))
+                self._send(self._failed())
             except OSError:
                 pass  # the browser went away
+
+    def _failed(self) -> Response:
+        """The page after an unexpected error, in Mabillon's own frame (ui/app.py failed()); the
+        plain page when the request was never read, or when the frame cannot be drawn either."""
+        if self.asked is not None:
+            try:
+                return self.app.failed(self.asked)
+            except Exception:  # noqa: BLE001, S110 - the first error is the one kept
+                pass
+        headers = [("Content-Type", "text/html; charset=utf-8")]
+        return Response(500, _UNEXPECTED_PAGE.encode("utf-8"), headers + _SECURITY)
 
     def _deliver(self, resp: Response) -> Response:
         """In the window (download_folder set), the screen saves a download into that folder and
@@ -247,7 +262,7 @@ class _Handler(BaseHTTPRequestHandler):
         if refused is not None:
             self._refuse(refused)
             return
-        req = self._request("GET")
+        req = self.asked = self._request("GET")
         if req is not None:
             self._send(self._deliver(self.app.handle(req)))
 
@@ -261,14 +276,14 @@ class _Handler(BaseHTTPRequestHandler):
             parts = urlsplit(self.path)
             raw = self.headers.get("Content-Length")
             length = int(raw) if raw and raw.isdigit() else None
-            req = Request(
+            req = self.asked = Request(
                 method="POST",
                 path=parts.path,
                 headers={k.lower(): v for k, v in self.headers.items()},
             )
             self._send(self.app.handle_upload(req, self.rfile, length))
             return
-        req = self._request("POST")
+        req = self.asked = self._request("POST")
         if req is not None:
             self._send(self._deliver(self.app.handle(req)))
 

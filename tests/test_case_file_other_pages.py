@@ -164,17 +164,20 @@ def test_the_account_page_draws_as_cards_with_its_state_and_actions():
     assert "shadow" not in card
 
 
-def test_the_error_pages_are_one_card_with_one_way_back():
-    lost = error_pages.error_page(_page(case_name="Synthetic case"), 404, "no such page")
-    assert "<div class='pg-error'><h1>404</h1><p class='lede'>no such page</p>" in lost
-    assert "<a class='button' href='/'>Go to the case</a>" in lost
-    none_open = error_pages.error_page(_page(many_cases=True), 404, "no such page")
-    assert "<a class='button' href='/cases'>Go to the case list</a>" in none_open
+def test_the_error_pages_say_what_happened_and_have_one_solid_way_back():
+    lost = error_pages.not_found(_page(case_name="Synthetic case"), "/x", "no such page")
+    assert "<div class='pg-errors'><header class='k-head'>" in lost
+    assert "<h1>Page not found</h1>" in lost and "404" not in lost
+    assert "<a class='button primary' href='/'>Go to Case overview</a>" in lost
+    none_open = error_pages.not_found(_page(many_cases=True), "/x", "no such page")
+    assert "<a class='button primary' href='/cases'>Go to Cases</a>" in none_open
     stored = error_pages.stored_verdict_page(
         _page(case_name="Synthetic case"), "a verdict", "/claims"
     )
     assert 'action="/redecide"' in stored and ">Re-run the verdicts</button>" in stored
-    card = _rule(PAGE_CSS, ".pg-error")
+    for drawn in (lost, none_open, stored):
+        assert len(re.findall(r"<(?:a|button)\b[^>]*class='(?:button )?primary'", drawn)) == 1
+    card = " ".join(_rule(PAGE_CSS, ".pg-errors .er-rows, .pg-errors .er-steps").split())
     assert "border: 1px solid var(--line); border-radius: var(--radius)" in card
     assert "shadow" not in card
 
