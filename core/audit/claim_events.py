@@ -90,7 +90,8 @@ _AFTER = re.compile(_HOW_SOON + r"(?:after|following|once)\b")
 _BEFORE = re.compile(_HOW_SOON + r"(?:before|prior to)\b")
 _NO_CLAUSE = re.compile(  # "after March 6", "before 9:20 a.m.", "shortly after,", "after that"
     r"\W*(?:the )?(?:about |around |approximately )?"
-    r"(?:\d|\W*$|(?:which|that|this|it|them|noon|midnight)\b)|,"
+    r"(?:\d|\W*$|(?:which|(?:that|this)\b(?! (?:text|message|call|voicemail|reply)\b)"
+    r"|it|them|noon|midnight)\b)|,"
 )
 _LATER = re.compile(
     r"\b(?:then|(?<!the )later|afterwards?|subsequently|thereafter"
@@ -98,6 +99,7 @@ _LATER = re.compile(
     r"|in turn|followed(?: up)?(?: by| with)?)\b"
 )
 _EARLIER = re.compile(r"\bbefore(?: that| this| it|(?=,))\b")
+_THAT_ONE = re.compile(r"(?:after|before|following|prior to) (?:that|this) ")
 _ANEW = re.compile(r"\b(?:again|another|once more|a second|a third)\b")
 _ANSWERS = re.compile(r"repl(?:ied|ies|ying|y)|respond(?:ed|s|ing)|response|answer(?:ed|s|ing)?")
 _BACK = re.compile(r" (?:(?!and\b|to\b)[\w-]+ ){0,2}?back\b")
@@ -363,7 +365,9 @@ class Events:
             if v.kind == "call" and _CALLED.fullmatch(v.word) and self._part_at(v.start):
                 if not self.read._inside(v.start):
                     yield Detail("call", v.start, v.end, lambda r: not r.group)
-        for act in self._acts:  # "after a call between the two"
+        for act in self._acts:  # "after a call between the two"; "after that call" is one told of
+            if _THAT_ONE.match(text, act.start):
+                continue
             if act.placed and self._part_at(act.start) and (m := _BESIDE.match(text, act.start)):
                 what = re.search(r"(voicemail|call)|(text|message|note|post|picture|photo)", m[0])
                 if what:

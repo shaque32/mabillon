@@ -67,6 +67,8 @@ def _lamp(p: Phone) -> tuple[str, str]:
         ('QUILL wrote "is the lamp done" after ADEYEMI wrote "ya come by."', ORDER),
         ('QUILL wrote "is the lamp done" before ADEYEMI wrote "ya come by."', ""),
         ('ADEYEMI wrote "ya come by." QUILL then wrote "is the lamp done."', ORDER),
+        ('QUILL wrote "is the lamp done." Minutes after that text, ADEYEMI wrote "ya come by."',
+         ""),
         ('ADEYEMI wrote "ya come by." Minutes after that text, QUILL wrote "is the lamp done."',
          ORDER),
     ],
