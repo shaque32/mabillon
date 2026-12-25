@@ -359,20 +359,21 @@ class CallerCheck(TemplateCheck):
             named = _in_the_minute(minute, {i: when_at[i] for i in every})
             shown = ", ".join(sorted(named or ()))
             # someone else's call, or one of another length, may have begun then too
+            clock = f"{minute.astimezone(ZoneInfo(p.window.tz)):%H:%M}"
             of_length = "of that length " if p.duration_s is not None else ""
             if named and named <= set(agree):
                 rest = len(every - named)
                 agree, against, unread = sorted(named), [], []
                 record_ids = [*agree]
                 lines.append(
-                    f"The claim states {minute:%H:%M}. Of the calls {of_length}that are or may be "
+                    f"The claim states {clock}. Of the calls {of_length}that are or may be "
                     f"between them, only {shown} began in that minute and none in the minute "
                     f"before or after it, so {rest} other call(s) in the window are not the one "
                     "the claim names"
                 )
             elif named and named <= set(against):
                 lines.append(
-                    f"The claim states {minute:%H:%M}. {shown} began in that minute, placed by the "
+                    f"The claim states {clock}. {shown} began in that minute, placed by the "
                     "other side"
                 )
                 unsettled = every - named - set(agree) - set(against)
@@ -412,19 +413,23 @@ class CallerCheck(TemplateCheck):
 
 
 def _stated_minute(w: TimeWindow) -> datetime | None:
-    """The one minute an approximate time states ("at about 11:54 a.m."), in the claim's zone:
-    the middle of the window built around it. None when the words state no single time of day
-    with "about", or a minute that ends in 0 or 5, which may be rounded further than a minute."""
+    """The one minute an approximate time states ("at about 11:54 a.m."), in UTC: the middle of
+    the window built around it, read on the claim's own clock. None when the words state no single
+    time of day with "about", or a minute that ends in 0 or 5, which may be rounded further than
+    a minute."""
     clocks = list(_CLOCK_RE.finditer(w.raw))
     if len(clocks) != 1 or clocks[0].group(2) is None or not _ABOUT_RE.search(w.raw):
         return None
     m = clocks[0]
-    t = (w.start_utc + (w.end_utc - w.start_utc) / 2).astimezone(ZoneInfo(w.tz))
-    t = (t + timedelta(seconds=1)).replace(second=0, microsecond=0)
+    # added up in UTC: on a local clock, adding a second to the second 1:54 a.m. of the night the
+    # clocks go back gives the first one
+    at = w.start_utc + (w.end_utc - w.start_utc) / 2 + timedelta(seconds=1)
+    at = at.replace(second=0, microsecond=0)
+    t = at.astimezone(ZoneInfo(w.tz))
     hour = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "p" else 0)
     if (t.hour, t.minute) != (hour, int(m.group(2))) or t.minute % 5 == 0:
         return None
-    return t
+    return at
 
 
 def _in_the_minute(minute: datetime, times: dict[str, datetime | None]) -> set[str] | None:

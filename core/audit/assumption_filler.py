@@ -1397,6 +1397,7 @@ def wrong_dates(claim: str) -> list[tuple[str, date]]:
         got = written_date(raw)
         if (
             got is not None
+            and got[1] < date.max  # its range ends on the next day, and there is none
             and wrong_weekday(raw)
             and _DATE_LEAD_RE.search(text[: wd.start()])
             and not re.search(rf"\b{got[1]:%A}s?\b", text, re.IGNORECASE)

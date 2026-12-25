@@ -10,6 +10,7 @@ Synthetic case01 only, its claims edited here to be nearly right; no model.
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import json
 from datetime import date, datetime
@@ -25,7 +26,7 @@ from core.audit.checks.claim_date import wrong_weekday
 from core.audit.invariants import check_report_text
 from core.bundle import verify as verify_mod
 from core.bundle.verify import FAIL, PASS
-from core.contracts import CheckOutcome, ClaimStatus, Verdict
+from core.contracts import CheckOutcome, ClaimStatus, ProvenanceTier, Verdict
 from core.report.html import render_report
 from core.review.actions import (
     ReviewError,
@@ -37,6 +38,7 @@ from core.review.redecide import redecide
 from core.review.status import NEAR_DATE_STEP, NEAR_RECORD_STEP, NOT_TESTED, claim_state
 from eval.pipeline_fakes import FAKE_REVIEW_RUN, FAKE_STANCE_RUN, FakeReviewer, PhraseLabeler
 from tests.test_testability import _copy
+from ui import pages
 
 EXAMINER = "expert:Dana Reyes"
 PETROV, REYES = "person:dev:item1:owner", "person:dev:item2:owner"
@@ -318,6 +320,24 @@ def test_a_confirmed_date_says_what_it_does_not_mean_under_the_verdict(dated):
     assert said in body  # the rules' own reason stays in the list of reasons
 
 
+def test_a_confirmed_near_miss_is_never_shown_as_records_found(dated):
+    # rule 2 keeps the coverage an accepted record gave, and the verdict rests on the near miss
+    _answer(dated)
+    redecide(dated, EXAMINER)
+    st = _state(dated)
+    (row,) = {n.assumption.id for n in st.near}
+    held = tuple(
+        c.model_copy(update={"covered": True, "tier": ProvenanceTier.CONFIRMED})
+        if c.assumption_id == row
+        else c
+        for c in st.decision.coverage
+    )
+    st = dataclasses.replace(st, decision=st.decision.model_copy(update={"coverage": held}))
+    page = pages._must_be_true(dated, st)
+    assert "Wrong, as an expert confirmed" in page
+    assert "Records found (confirmed)" not in page
+
+
 @pytest.mark.parametrize(
     ("text", "found"),
     [
@@ -331,6 +351,9 @@ def test_a_confirmed_date_says_what_it_does_not_mean_under_the_verdict(dated):
         ("On Tuesday, March 12 to March 14, 2026, X called.", []),  # a range
         ('X wrote "see you on Tuesday, March 12, 2026".', []),  # the message's date
         ("On Tuesday, February 30, 2026, X called.", []),  # no such day
+        # the last day there is: no day after it to end its range on, and it stopped the audit
+        ("On Monday, December 31, 9999, X called.", []),
+        ("On Monday, December 30, 9999, X called.", ["Monday, December 30, 9999"]),
     ],
 )
 def test_only_a_plain_date_with_its_own_year_is_read(text, found):

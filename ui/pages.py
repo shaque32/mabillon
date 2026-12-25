@@ -3587,6 +3587,8 @@ def _must_be_true(
         mark_icon = ""
         if cv is None:
             mark, said_ = "na", "Not current" if d is not None and st.stale else "Not computed"
+        elif a.id in near:  # before the coverage: rule 2 keeps it, and the verdict rests on this
+            mark, said_ = "con", "Wrong, as an expert confirmed"
         elif cv.covered:
             tier = cv.tier.value if cv.tier else "?"
             mark, said_ = "ok", f"Records found ({tier.replace('_', ' ')})"
@@ -3599,8 +3601,6 @@ def _must_be_true(
                     mark_icon = "check-ring"
         elif a.id in failed:
             mark, said_ = "con", "Contradicted by the records"
-        elif a.id in near:
-            mark, said_ = "con", "Wrong, as an expert confirmed"
         elif a.id in awaiting:
             mark, said_ = "no", "A check failed: waiting for you to confirm"
         else:

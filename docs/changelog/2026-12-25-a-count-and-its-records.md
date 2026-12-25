@@ -11,7 +11,7 @@
   - Rule 2d. When the count check did not pass, accepted records carry the number only when they
     make it, not one of them alone. "Exchanged messages" with no number stays as rule 3e' has it.
   - A claim contradicted by its count alone is now labeled, so its records can be reviewed. That is
-    up to 20 more model calls for such a claim.
+    up to 20 more model calls for each assumption of such a claim.
   - When such a claim's items to review do not show every record that was counted, the claim page
     lists the counted records under the verdict. The page gives a failed count as the reason only
     when the verdict rests on it, not when rule 3g set it aside or an expert overrode the verdict.
@@ -31,6 +31,11 @@
   read again. A record the count includes but the claim page never shows can't be accepted or
   dismissed, so one true claim of the 663 waits for an expert's override. How a real model labels
   the records of a wrong count is unverified (no model was run).
+  Known limit (CodeRabbit on #391), kept as signed: the rules' own history says 0.11.0 never turns
+  an Unproven into a Supported, and in one corner it does. An expert or counsel accepted a record
+  the count does not name, every check passed, and the model left an open "complicates" label on the
+  time. The claim is then Supported by the checks, the verdict it gets with nobody reviewing (30 of
+  28,800 review choices tried). The next rules version is to correct it.
 - Affects: capabilities (a verdict path), performance (a few more model calls)
 - Status doc: pending: rules 0.11.0 with rules 2d and 3g; report 0.51.0; a claim whose only failed
   core check is its count is sent to the stance model
