@@ -464,34 +464,52 @@ def _labels(rest: str, plain: str) -> tuple[list[str], list[str], str]:
     return drop, mark, judged
 
 
-# a word that may name an account, for the examiner to look at: marks only, so it reads widely
-_NEAR_ACCOUNT = re.compile(
-    r"@|\b(?i:accounts?|users?|user\s?names?|handles?|(?:screen|display|user|nick)[\s-]?names?"
-    r"|alias(?:es)?|profiles?|pages?|channels?|log[\s-]?ins?|contacts?|e-?mails?|named"
-    r"|known\s+as|a\.?k\.?a)\b"
-    # the app it was on, whatever its name: "to lena-ost on Signal"
-    r"|\bon\s+(?!(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
-    r"[a-z]*\b)[A-Z]\w"
+# a word the page breaks is taken for plain English only when it is built like one ("counter-" /
+# "feit", "infor-" / "mation"): a list of the words that stand near an account name never ends
+_PLAIN_ENGLISH = re.compile(
+    r"(?:co|non|ex|self|well|pre|post|anti|multi|inter|under|over|counter|trans|tele|photo|sub"
+    r"|con|com|dis|text|follow|check|long|short|high|low|full|part)[a-z]{3,}"
+    r"|[a-z]{3,}(?:ing|ings|ed|ly|tions?|sions?|ments?|ness|able|ible|ity|ies|ences?|ances?|ous"
+    r"|ive|ful|less|ages?|ures?|ates?|ators?|graphs?|phones?|ical)"
 )
+# ... and not even then near a word that may name an account, or an app
+_ACCOUNTS = (
+    r"(?:accounts?|users?|user\s?names?|handles?|(?:screen|display|user|nick)[\s-]?names?"
+    r"|alias(?:es)?|monikers?|profiles?|pages?|channels?|log[\s-]?ins?|contacts?|e-?mails?)"
+)
+_NEAR_ACCOUNT = re.compile(
+    rf"@|\b(?i:{_ACCOUNTS}|apps?|named|known\s+as|a\.?k\.?a|{written.APP_NAMES})\b"
+)
+_BEFORE_ACCOUNT = re.compile(rf"(?:\b{_ACCOUNTS}\b[^.;!?]{{0,25}}|\"|(?<!\w)')$", re.IGNORECASE)
+_AFTER_ACCOUNT = re.compile(rf"(?:'s)?\"?\s+{_ACCOUNTS}\b", re.IGNORECASE)
 _BREAK_IN_WORD = re.compile(r"(?<=\w)[-\x02][ \t]*\n\s*(?=\w)")
 _BROKEN = "\ue000"  # stands for such a break
 _TOKEN = re.compile(rf"[@$#]?[^\W_](?:[\w.@+'{_BROKEN}-]*\w)?|[@$#]?_+\w[\w.@+'{_BROKEN}-]*")
-_BEFORE_ACCOUNT = re.compile(rf"(?:{_ACCOUNT_WORD}|[\"“‘]|(?<!\w)')\W{{0,2}}$", re.IGNORECASE)
 
 
 def _tokens(text: str) -> list[tuple[str, int]]:
     """The text's words and where each stands, a possessive "'s" cut off."""
-    return [(re.sub(r"'s$", "", m.group(0)), m.start()) for m in _TOKEN.finditer(text)]
+    return [(re.sub(r"'[sS]$", "", m.group(0)), m.start()) for m in _TOKEN.finditer(text)]
 
 
 def _broken_marked(text: str) -> str:
     text = _quote_marks(text.translate(_SUPERSCRIPTS).translate(_APOSTROPHES))
-    return _BREAK_IN_WORD.sub(_BROKEN, text)
+    # a dash typed as two hyphens parts two words
+    return re.sub(r"--+", " \u2014 ", _BREAK_IN_WORD.sub(_BROKEN, text))
 
 
 def whole_words(text: str) -> frozenset[str]:
     """Each word the text writes whole, not broken across a line, as it is written."""
     return frozenset(w for w, _ in _tokens(_broken_marked(text)) if _BROKEN not in w)
+
+
+def _names_account(text: str, word: str, at: int) -> bool:
+    """True if the word at that place of the text is given as an account."""
+    return (
+        word[0] in "@$#"
+        or _BEFORE_ACCOUNT.search(text[max(0, at - 60) : at]) is not None
+        or _AFTER_ACCOUNT.match(text, at + len(word)) is not None
+    )
 
 
 def broken_words(
@@ -502,41 +520,53 @@ def broken_words(
     name is "lena-ost" or "lenaost", and "lena" or "ost" alone is neither.
 
     A word is let through when it also stands whole elsewhere in the document (`whole_words`) in
-    just that form (one of its parts: in the paragraph itself), or when its parts are plain
-    lower-case letters ("counter-" / "feit") and nothing near speaks of an account or an app."""
+    just that form (one of its parts: in the paragraph itself), or when it is built like a plain
+    English word and nothing near speaks of an account or an app."""
 
     def key(s: str) -> str:
         return re.sub(r"[\W_]", "", s).casefold()
 
-    def account(word: str, words: str, at: int) -> bool:
-        return word[0] in "@$#" or bool(_BEFORE_ACCOUNT.search(words[max(0, at - 60) : at]))
-
-    text = _quote_marks(_plain(text))
+    text = _broken_marked(_plain(text))
     said = _tokens(text)
     out: list[str] = []
     for source_text in given:
         read = _broken_marked(source_text)
-        tokens = _tokens(read) if _BROKEN in read else []
+        if _BROKEN not in read:
+            continue
+        stands: dict[str, list[int]] = {}
         breaks: dict[str, list[tuple[str, int, bool]]] = {}  # by form: the word, where, if whole
-        for token, at in tokens:
+        for token, at in _tokens(read):
             parts = token.split(_BROKEN)
-            if len(parts) == 1 or not re.search(r"[^\W\d_]", token):
-                continue  # digits are given with their hyphen alone
-            breaks.setdefault(key(token), []).append((token, at, True))
-            for i in range(1, min(len(parts), 5)):  # no real word is broken more often
-                for part in ("".join(parts[:i]), "".join(parts[i:])):
-                    breaks.setdefault(key(part), []).append((token, at, False))
+            if len(parts) == 1:
+                stands.setdefault(token, []).append(at)
+            elif re.search(r"[^\W\d_]", token):  # digits are given with their hyphen alone
+                # "ost.He" is the end of a sentence with no space after it
+                bare = re.sub(r"^.*\.(?=[^.]*\ue000)|(?<=\w)\.[^\ue000]*$", "", token)
+                for form in {key(token), key(bare)}:
+                    breaks.setdefault(form, []).append((token, at, True))
+                halves = [
+                    half
+                    for i in range(1, min(len(parts), 5))  # no real word is broken more often
+                    for half in ("".join(parts[:i]), "".join(parts[i:]))
+                ]
+                for half in {*map(key, halves)}:
+                    breaks.setdefault(half, []).append((token, at, False))
         for word, where in said:
-            for token, at, whole in breaks.get(key(word), ()):
-                named = account(word, text, where)
-                here = [i for w, i in tokens if w == word]
-                if whole and (here or word in in_document()):
+            if not (found := breaks.get(key(word))):
+                continue
+            named = _names_account(text, word, where)
+            here = stands.get(word, [])
+            half_known = bool(here) and (
+                not named or any(_names_account(read, word, i) for i in here)
+            )
+            for token, at, whole in found:
+                if (here or word in in_document()) if whole else half_known:
                     continue
-                if not whole and any(not named or account(word, read, i) for i in here):
+                plain = _PLAIN_ENGLISH.fullmatch(re.sub(rf"[{_BROKEN}-]", "", token))
+                if not named and not whole and (plain or word.casefold() in _OPENERS):
                     continue
                 near = read[max(0, at - 200) : at + len(token) + 200]
-                plain = re.fullmatch(rf"[a-z{_BROKEN}-]+", token)
-                if named or not plain or _NEAR_ACCOUNT.search(near) or written.names_app(near):
+                if named or not plain or _NEAR_ACCOUNT.search(near):
                     out.append(word)
                     break
     return list(dict.fromkeys(out))

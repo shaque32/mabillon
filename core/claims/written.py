@@ -108,18 +108,15 @@ def without_row_numbers(text: str, paragraph: str) -> str:
 
 # ---------------------------------------------------------------- apps
 
-_APP = re.compile(
-    r"\b(?:WhatsApp|Signal|Telegram|iMessage|Instagram|Snapchat|Facebook|Messenger|Wickr|WeChat"
-    r"|Viber|Threema|Kik|Discord|FaceTime|Skype|TikTok)(?=s?\b)"
+APP_NAMES = (
+    r"(?:WhatsApp|Signal|Telegram|iMessage|Instagram|Snapchat|Facebook|Messenger|Wickr|WeChat"
+    r"|Viber|Threema|Kik|Discord|FaceTime|Skype|TikTok)"
 )
+_APP = re.compile(rf"\b{APP_NAMES}(?=s?\b)")
 
 
 # short names of an app; "TG" and "WA" are left out, since they are other things too
 _SHORT = {"facebook": "fb", "instagram": "ig|insta", "snapchat": "snap"}
-
-
-def names_app(text: str) -> bool:
-    return _APP.search(text) is not None
 
 
 def apps_not_in(text: str, paragraph: str) -> list[str]:
@@ -266,15 +263,16 @@ _MONTH = (
 )
 _MONTHS_AT = {m[:3]: n for n, m in enumerate(_MONTHS, 1)}
 _D = r"\d{1,2}(?:st|nd|rd|th)?(?![\w:/])"
+_YEAR_4 = r"(?P<year>\d{4})(?!\d|\s*(?:hours|hrs?)\b)"  # "March 5, 2130 hours" gives no year
 _DATE = re.compile(
     rf"(?<!\w)(?P<mon>{_MONTH})\.?\s+(?P<days>{_D}"
-    rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:(?:\s*,\s*|\s+)(?P<year>\d{{4}})(?!\d))?",
+    rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:(?:\s*,\s*|\s+){_YEAR_4})?",
     re.IGNORECASE,
 )
 # "11 November 2025", "3 and 4 May"
 _DAY_FIRST = re.compile(
     rf"(?<![\w:/.,-])(?P<days>{_D}(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D}){{0,30}})"
-    rf"\s+(?:of\s+)?(?P<mon>{_MONTH})(?!\w)\.?(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
+    rf"\s+(?:of\s+)?(?P<mon>{_MONTH})(?!\w)\.?(?:,?\s+{_YEAR_4})?",
     re.IGNORECASE,
 )
 # words that name a day, an hour or a part, whatever their case; "may" and "march" are also plain
@@ -296,13 +294,13 @@ def _days_at(text: str) -> Iterator[tuple[re.Match[str], str, int, str | None]]:
         if m.re is _DAY_FIRST and m.group("mon") in ("may", "march") and not m.group("year"):
             continue  # "Item 2 may have called ROSS"
         for d in re.findall(r"\d+", m.group("days")):
-            if 1 <= int(d) <= 31:
-                yield m, m.group("mon"), int(d), m.group("year")
+            yield m, m.group("mon"), int(d), m.group("year")
 
 
 _TO_THE_NEXT = re.compile(
-    r"\s*(?:,\s*(?:and|or)?|,?\s*(?:to|through|until)|and|or|&|-|–|—)"
-    r"(?:\s*\b(?:again|on|or|about|from|around|approximately)\b)*\s*",
+    r"\s*(?:,\s*(?:and|or)?|,?\s*(?:to|through|until)|and|or|as\s+well\s+as|&|/|-|–|—)"
+    r"(?:\s*\b(?:again|continuing|to|through|until|on|or|about|from|around|approximately"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b,?)*\s*",
     re.IGNORECASE,
 )
 

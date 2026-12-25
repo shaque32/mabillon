@@ -27,8 +27,8 @@
     read. The fifth, "starting March 5" and its like, was already refused. "2400 hours" and later is
     read as no time, and `verify-bundle` uses only the last proposal's type changes.
   - A word the document breaks across a line ("lena-" / "ost") is marked in a claim in any form,
-    unless that form also stands whole in the document or it is a plain lower-case word with no
-    account, handle, profile or app named near it. "Accept all" leaves the claim.
+    unless that form also stands whole in the document or it is built like a plain English word
+    and no account, profile or app is named near it. "Accept all" leaves the claim.
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
@@ -39,11 +39,11 @@
   only by meaning (another person's event); there the model decides, not this code, and the
   examiner sees every day taken. After the last two
   groups of fixes above, 5,040 more on a new seed: 0 in every row that must be 0, 860 of 961 days
-  found, 53 wrong only by meaning; the reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
+  found, 41 wrong only by meaning; the reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
   are no pass rates on real documents. Replay of 1,842 stored proposals: 0 dropped. Cloud
   container, 2026-12-25. No model was run.
-- Open: a broken name in lower case is not marked when nothing near it speaks of an account or an
-  app; in a document that breaks many plain words, those near an app's name are marked too. An unusual wording can still pass the day check. Swapped people, "respectively" lists and
+- Open: a document set with many words broken across lines gets many such marks, plain words among
+  them. An unusual wording can still pass the day check. Swapped people, "respectively" lists and
   a table whose date stands only in its heading are not marked. Paragraphs with no number and
   hardly any space between them are joined without a note, as on main. A long log reads about five
   times slower than on main (8 seconds for 421 pages).

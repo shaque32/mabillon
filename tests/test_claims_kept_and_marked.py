@@ -482,6 +482,12 @@ def test_a_day_that_also_stands_in_the_message_is_still_taken_from_the_earlier_p
         ("ROSS texted SMITH March 5\u2014April 9, 2026.", "March 5, 2026", False),
         ("ROSS texted SMITH on March 5 and again on March 6, 2026.", "March 5, 2026", False),
         ("From March 5, 2026, through April 9, ROSS texted SMITH.", "April 9, 2026", False),
+        ("On March 5 at 2130 hours, ROSS texted SMITH.", "March 5, 2130 hours", False),
+        (
+            "Monday, March 2, through Friday, March 6, 2026, ROSS texted SMITH.",
+            "March 2, 2026",
+            False,
+        ),
         ("On March 5,2026, ROSS texted SMITH.", "March 5, 2026", False),
         ("From December 30 through January 2, 2026, he called.", "December 30, 2026", True),
         ("From December 30, 2025 through January 2, he called.", "January 2, 2025", True),
@@ -495,7 +501,8 @@ def test_a_year_the_document_does_not_give_the_day_is_marked(paragraph, claim, m
 def test_a_number_before_may_is_no_date():
     para = "Item 2 may have called ROSS. Calls 3 and 4 may have been missed."
     assert names_not_in("On May 2, ROSS was called.", para)
-    assert not list(written._days(para + " On 32 May 2026."))
+    assert not list(written._days(para))
+    assert names_not_in("On March 45, 2026, ROSS was called.", "On March 5, 2026, he sent 45.")
     assert [d[2] for d in written._days("On 2 May 2026 and 3 MAY 2026")] == [2, 3]
 
 
@@ -544,6 +551,17 @@ BROKEN = "wrote to lena-\nost, an account on Signal, and to DIAZ."
         ("wrote to the user lena-\u200b\nost.", "wrote to lenaost.", ["lenaost"]),
         ("wrote to lena-\nost via Signal.", "wrote to lenaost via Signal.", ["lenaost"]),
         ("sent a WhatsApp message to lena-\nost.", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to lena-\nost through an encrypted service.", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to lena-\nost--an account.", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to lena-\nost.He called.", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to lena-\nost.3 He called.", "wrote to lena-ost.", ["lena-ost"]),
+        ("MET MARKO-\nVICH'S BROTHER.", "met MARKOVICH.", ["MARKOVICH"]),
+        ("saw the account lena-\nost. He met lena.", "saw the profile lena.", ["lena"]),
+        ("saw the account lena-\nost. He met lena.", "saw lena's account.", ["lena"]),
+        ("saw the account lena-\nost. He met lena.", "met lena.", []),
+        ("sent infor-\nmation on Signal.", "sent information on Signal.", ["information"]),
+        ("sent in-\nformation on Signal.", "met DIAZ in the park.", []),
+        ("sent a text-\nmessage on Signal.", "sent a message on Signal.", []),
     ],
 )
 def test_a_word_broken_across_a_line_is_marked(paragraph, claim, marked):
@@ -589,3 +607,13 @@ def test_a_page_of_claims_that_use_broken_words_is_drawn_fast(tmp_path):
     for _ in range(200):
         assert left_out.why_alone(conn, pid, AT + "wrote to lena-ost.", "communication", log).broken
     assert time.perf_counter() - start < 10
+
+
+def test_a_long_table_that_breaks_the_same_name_in_each_row_is_read_fast():
+    table = "REYES  lena-\nost  9:14 p.m.\n" * 7_000
+    start = time.perf_counter()
+    assert not extract.broken_words(
+        AT + "wrote to lena-ost.", [table], lambda: frozenset({"lena-ost"})
+    )
+    assert extract.broken_words(AT + "wrote to lenaost.", [table], frozenset) == ["lenaost"]
+    assert time.perf_counter() - start < 5
