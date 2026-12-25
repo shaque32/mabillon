@@ -533,10 +533,12 @@ class Counter:
             if not any(self.search.holds_number(x, d) for x in numbers):
                 if not any(o.endswith(d) for o in self.search.own_numbers({r.device_id})):
                     return None if blank else False
+        if far and blank:  # whoever else its chat has, the record leaves that side blank
+            return None
         sides = sent | got
         there = [n in sides for n in far]
         if far and not any(there):
-            return None if blank else False
+            return False
         if len(far) > 1 and not all(there) and not any(n in own for n in names):
             # "ADEYEMI called LIND" on a third phone: both must be there, unless they are a list
             if not re.search(r"\x03(?:'s)?,? (?:and|or) \x02|\x03, \x02", marked):

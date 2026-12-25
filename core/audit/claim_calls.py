@@ -34,6 +34,7 @@ our your multiple numerous various occasion occasions excess upwards maximum min
 women
 """
 _FRAMING = """
+above below aforementioned said foregoing
 activity affiant co confirm confirmed confirms confirming corroborated corroborates learned obtained
 retrieved determined established establishes
 """
