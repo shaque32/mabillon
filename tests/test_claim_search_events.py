@@ -67,6 +67,8 @@ def _lamp(p: Phone) -> tuple[str, str]:
         ('QUILL wrote "is the lamp done" after ADEYEMI wrote "ya come by."', ORDER),
         ('QUILL wrote "is the lamp done" before ADEYEMI wrote "ya come by."', ""),
         ('ADEYEMI wrote "ya come by." QUILL then wrote "is the lamp done."', ORDER),
+        ('ADEYEMI wrote "ya come by." Minutes after that text, QUILL wrote "is the lamp done."',
+         ORDER),
     ],
 )  # fmt: skip
 def test_the_words_the_time_and_who_come_from_one_message(claim: str, why: str):

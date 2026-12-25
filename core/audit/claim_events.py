@@ -83,7 +83,7 @@ _THE_REPLY = re.compile(
 # ---------------------------------------------------------------- how two statements stand
 
 _HOW_SOON = (
-    r"\W*(?:(?:and|but|only|then|shortly|just|soon|right|moments|(?:[\w-]+ ){1,4}?"
+    r"\W*(?:(?:and|but|only|then|shortly|just|soon|right|moments|(?:[\w-]+ ){0,4}?"
     r"(?:seconds?|minutes?|hours?|days?)) )*"
 )
 _AFTER = re.compile(_HOW_SOON + r"(?:after|following|once)\b")
@@ -603,20 +603,22 @@ class Events:
         if not told:
             return
         x, left = told[-1]
-        same = not any(x.end <= e <= y.start or x.start < e <= y.start for e in self._ends)
+        # what stands right before it, which may say nothing else: "minutes after that text, he ..."
+        just = next((a for a, b in self._spans if b == y.start), x.start)
+        same = not any(just < e <= y.start for e in self._ends)
 
         def turned(o: Any, r: Any) -> bool:
             return self._then(r, o)
 
         if act.placed and (m := _IN_ORDER.match(text, act.start)):
             yield act.word, turned if m["back"] else self._then, left
-        elif m := self._opens(_AFTER, y):
+        elif m := self._opens(_AFTER, y.start):
             yield m, turned, left
-        elif m := self._opens(_BEFORE, y):
+        elif m := self._opens(_BEFORE, y.start):
             yield m, self._then, left
-        elif same and (m := self._opens(_AFTER, x)):
+        elif same and (m := self._opens(_AFTER, just)):
             yield m, self._then, left
-        elif same and (m := self._opens(_BEFORE, x)):
+        elif same and (m := self._opens(_BEFORE, just)):
             yield m, turned, left
         elif x.act and x.act.word == "to" and re.search(r"\b(?:response|reply|answer) $",
                                                         text[: x.start]):  # fmt: skip
@@ -628,9 +630,9 @@ class Events:
         elif not answers and said and (w := _BACK.match(text, act.end)):
             yield act.word + w[0], self._then, left
 
-    def _opens(self, rx: re.Pattern[str], s: Statement) -> str:
+    def _opens(self, rx: re.Pattern[str], at: int) -> str:
         """The "after" or "before" that a statement opens with, when an act follows it."""
-        m = rx.match(self.read.text, s.start) or rx.match(self.read.text, self._dated(s.start))
+        m = rx.match(self.read.text, at) or rx.match(self.read.text, self._dated(at))
         if not m or not self._part_at(m.end() - 1) or _NO_CLAUSE.match(self.read.text, m.end()):
             return ""
         return m[0].strip(" ,.")
