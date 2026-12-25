@@ -32,6 +32,8 @@
   Any column order, 2026-12-25: 40,000 random calls with up to three Types and two Directions and
   Statuses: the importer's mapper, ufdr-check and the import check's rules agree on every one, and
   shuffling the columns changes none.
+  The practice phones imported again with it store the same 3,100 call rows (four phones), and the
+  three public UFDRs the same rows of every kind (cloud container, 2026-12-25).
 - Open: A Type that names the network or the device in a word not on the list (an app's name) leaves an
   incoming call's direction unknown, and is listed. A message's second Direction, Folder or Status is still not read, only its first (none of the three
   public phones writes one twice). No real Excel or AXIOM export with such a call was seen; both are tested on synthetic files. Import
