@@ -257,16 +257,9 @@ def test_every_kind_of_entry_the_code_can_write_has_a_sentence() -> None:
 # ---------------------------------------------------------------- every entry, whole
 
 
-def test_a_log_of_every_kind_prints_each_entry_once_whole(made) -> None:
-    """Whatever an entry holds, and however it is put together with others."""
-    for action in log_words.SENTENCES:
-        if action != "evidence.decide":  # each needs its row in the case; the demo holds many
-            made.add(action, {"run_id": "none"}, PAT if made.at.minute % 2 else "system")
-    made.add("a.kind.of.later", {"claim_id": "C01", "note": "deleted <b>leader</b>"})
-    made.add("claim.add", ["not", "an", "object"])
-    made.add("claim.add", None)
-    page = made.page(all="1", views="1")
-    printed, log = entries(page), stored(made.conn)
+def prints_all(page: str, conn: sqlite3.Connection) -> dict[int, tuple[str, ...]]:
+    """The page holds every entry of the log, each once and as it is stored."""
+    printed, log = entries(page), stored(conn)
     assert set(printed) == set(log)
     for seq, (at, actor, action, payload, before, own) in log.items():
         fold = printed[seq].split("<dl class='lg-raw'>", 1)[1].split("</dl>", 1)[0]
@@ -276,12 +269,49 @@ def test_a_log_of_every_kind_prints_each_entry_once_whole(made) -> None:
         assert f"<dt>Time</dt><dd class='mono'>{at}</dd>" in fold
         assert f"<dt>Hash</dt><dd class='mono'>{own}</dd>" in fold
         assert (before or "None: this is the first entry.") in fold
+    return log
+
+
+def test_a_log_of_every_kind_prints_each_entry_once_whole(made) -> None:
+    """Whatever an entry holds, and however it is put together with others."""
+    for action in log_words.SENTENCES:
+        if action != "evidence.decide":  # each needs its row in the case; the demo holds many
+            made.add(action, {"run_id": "none"}, PAT if made.at.minute % 2 else "system")
+    made.add("a.kind.of.later", {"claim_id": "C01", "note": "deleted <b>leader</b>"})
+    made.add("claim.add", ["not", "an", "object"])
+    made.add("claim.add", None)
+    page = made.page(all="1", views="1")
+    last = max(prints_all(page, made.conn))
     # one of a kind nobody knows, or that holds no fields, shows its data in the row
-    last = max(log)
     said = {seq: shut(row) for seq, row in rows(page).items()}
     assert 'a.kind.of.later {"claim_id": "C01", "note": "deleted <b>leader</b>"}' in said[last - 3]
     assert 'claim.add ["not", "an", "object"]' in said[last - 2]
     assert "claim.add null" in said[last - 1]
+
+
+def _fields() -> set[str]:
+    """Every name under which the page's modules read an entry's data."""
+    read = set()
+    for module in (log_words, log_steps, log_rows):
+        for call in ast.walk(ast.parse(Path(module.__file__).read_text(encoding="utf-8"))):
+            words = call.args if isinstance(call, ast.Call) else []
+            read |= {str(w.value) for w in words if isinstance(w, ast.Constant)}
+    return {name for name in read if name.isidentifier()}
+
+
+def test_data_of_another_shape_never_keeps_the_log_from_opening(made) -> None:
+    """What an entry holds may be older or odder than the sentences expect: it is on the page
+    all the same, in its step, by itself, and in a search."""
+    fields = _fields()
+    assert {"claims", "evidence_id", "finished_at_utc", "left_out", "total"} <= fields
+    odd = (None, True, 7, 1.5, "", "the leader", "0001-01-01T00:00:00Z", [7], [["a"]], {"a": 7})
+    for value in odd:
+        for action in log_words.SENTENCES:
+            made.add(action, dict.fromkeys(fields, value), PAT)
+    page = made.app._page()  # drawn without the app, which wants a row for every decision
+    log = prints_all(log_page.log_page(made.conn, page, True, True), made.conn)
+    for find in (f"1-{max(log)}", "the leader", "C16"):
+        assert "<section class='lg-card'" in log_page.log_page(made.conn, page, True, True, find)
 
 
 def test_the_older_steps_follow_until_every_entry_was_shown(app, conn, monkeypatch) -> None:
@@ -455,6 +485,7 @@ def test_a_broken_chain_is_an_alert_with_what_to_do_and_nothing_says_intact(made
     ("typed", "says"),
     [
         *[(t, "are about C16") for t in ("C16", "c16", "claim C16", "Claim c16")],
+        *[(t, "are about C05 ") for t in ("C5", "c005", "claim C5")],
         *[(t, "Entry 100") for t in ("100", "#100", "entry 100", "Entry #100")],
         *[(t, "Entries 98 to 101") for t in ("98-101", "101 to 98", "entries 98–101")],
         ("98 and 99", "Entries 98 and 99"),
@@ -463,8 +494,11 @@ def test_a_broken_chain_is_an_alert_with_what_to_do_and_nothing_says_intact(made
         ("ab" * 32, "No entry has this hash Check that all 64 characters were pasted."),
         ("ab" * 6, "To look for a hash, paste all 64 characters of it."),
         ("no such words", "No step holds “no such words” Looked in what the "),
-        ('"100"', "hold “"),
-        ("dismissed demo expert", "steps hold “dismissed demo expert”"),
+        ('"100"', "hold “100”"),
+        ("“signed  answer key”", "steps hold “signed answer key” Show all steps Looked in what "),
+        ("dismissed demo expert", "steps hold the words “dismissed demo expert” "),
+        ("dismissed demo expert", "No step holds them side by side. Looked in what each step"),
+        ('"', 'No step holds “"”'),
     ],
 )
 def test_a_search_says_how_it_was_read(app, typed, says) -> None:
@@ -513,7 +547,8 @@ def test_a_hash_from_a_saved_report_finds_its_entry_open(app, conn) -> None:
     log = stored(conn)
     file_sha = conn.execute("SELECT sha256 FROM sources WHERE id = 'item1'").fetchone()[0]
     own = log[50][5]
-    for typed in (own, own.upper(), f" {own[:32]} {own[32:]}\n"):
+    # as it is copied from the report: with its full stop, or broken over two lines
+    for typed in (own, own.upper(), f" {own[:32]} {own[32:]}\n", f"Last hash {own}."):
         page = get(app, "/log", q=typed)
         assert "This is the hash of entry 50" in found(page)
         assert "nothing up to entry 50 has changed since that hash was printed." in found(page)
@@ -648,16 +683,24 @@ def test_reading_the_document_for_claims_is_one_step_and_uses_nothing(made) -> N
         (SHA, made.at.isoformat()),
     )
     first = max(stored(made.conn)) + 1
-    for part, claims in (("p1", ["X01", "X02"]), ("p2", []), ("p3", ["X03", "Y01"])):
-        read = {"model_run_id": "mr:p", "paragraphs": [part], "claims": claims, "drops": [{}]}
-        made.add("claims.proposed", read)
+    title, _, two, *_ = [
+        pid for (pid,) in made.conn.execute("SELECT id FROM govdoc_paragraphs ORDER BY para_no")
+    ]
+    read = ((title, []), (two, ["X03", "Y01"]), ("para:gone", ["X01", "X02"]))
+    for part, claims in read:
+        held = {"model_run_id": "mr:p", "paragraphs": [part], "claims": claims, "drops": [{}]}
+        made.add("claims.proposed", held)
     told = shut(rows(made.page())[first])
-    assert (
+    assert (  # the claims in the document's order, whatever order they were proposed in
         "Mabillon Read 3 paragraphs of the government's document and proposed 4 claims: X01 to X03 "
         "and Y01. Nothing is used until a person accepts it. Model: model-m, on this computer."
     ) in told
+    # each entry says which paragraph it is about, and names what came of it
     inside = text(rows(made.page())[first])
-    assert "Read 1 paragraph of the government's document and proposed no claim." in inside
+    of = "of the government's document and proposed"
+    assert f"Read unnumbered text 1 {of} no claim." in inside
+    assert f"Read ¶2 {of} 2 claims: X03 and Y01. Nothing is used until a person " in inside
+    assert f"Read 1 paragraph {of} 2 claims: X01 and X02." in inside  # no longer in the case
     assert inside.count("1 answer left out. The stored entry says why.") == 3
 
 
@@ -747,7 +790,10 @@ def test_an_audit_cut_off_with_mabillon_ends_with_its_last_entry(made) -> None:
     assert "Audited 1 of 5 claims: C01. The audit did not finish." in told
     assert "2027-01-04 15:00:00 to 15:01:01 UTC" in told
     assert "Model: claude-m, in the cloud, through Anthropic." in told
-    assert "1 request to the cloud model, with no answer in the log." in text(drawn[first])
+    assert (
+        "1 request to the cloud model, stored word for word. The request has no answer in the log."
+        in text(drawn[first])
+    )
     assert "Found an audit that had not finished when Mabillon last closed" in shut(
         drawn[first + 2]
     )
@@ -764,7 +810,8 @@ def test_the_requests_of_an_audit_are_told_by_number_and_all_one_link_away(made)
         made.claim(n)
     page = made.page()
     row = rows(page)[first]
-    assert text(row).count("2 requests to the cloud model and 2 answers, each stored whole.") == 2
+    both = "2 requests to the cloud model, each stored word for word, and 2 answers. List them."
+    assert text(row).count(both) == 2 and "no answer" not in text(row)
     assert entries_in(row) == {first + 4, first + 9}  # the claims, not the requests
     assert "The wire goes." not in page
     listed = made.page(q=f"{first}-{first + 3}")
@@ -779,18 +826,60 @@ def test_the_requests_of_an_audit_are_told_by_number_and_all_one_link_away(made)
     assert inside.count("Did not use the answer from claude-m: the answer was cut off.") == 1
 
 
+def test_a_request_is_matched_with_its_answer_whatever_stands_between_them(made) -> None:
+    """The examiner opens pages while the cloud model answers: a request whose answer came after
+    one is never said to have none."""
+    made.audit("running", cloud=True)
+    first = max(stored(made.conn)) + 1
+    made.cloud(answered=False)  # the answer to it is the entry after the page opened
+    made.add("view", {"page": "/claims", "session": "s"}, PAT, after=1)
+    answer = {"model": "claude-m", "input_tokens": 9, "output_tokens": 1, "refused": None}
+    made.add("cloud.received", answer, after=1)
+    made.cloud(answered=False)  # tried again: this one has no answer
+    made.cloud()
+    made.claim(1)
+    inside = text(rows(made.page())[first])
+    assert "C01 1 request to the cloud model, stored word for word. Show it." in inside
+    assert (
+        "2 requests to the cloud model, each stored word for word, and 2 answers, 1 of them to an "
+        "earlier request. 1 request has no answer in the log." in inside
+    )
+    assert inside.count("no answer") == 1
+    made.add("cloud.sent", {"attempt": 1, "request": {}, "request_sha256": SHA})
+    made.add("view", {"page": "/claims", "session": "s"}, PAT, after=1)
+    made.add("cloud.received", answer, after=1)
+    made.cloud(answered=False)  # the network went, and the audit with it
+    made.claim(2)
+    assert (
+        "1 request to the cloud model, stored word for word, and 1 answer, to an earlier request. "
+        "The request has no answer in the log." in text(made.page())
+    )
+
+
 def test_a_search_counts_the_requests_it_does_not_list(made) -> None:
     made.audit("running", cloud=True)
+    made.cloud(refused="the wire goes nowhere")
     made.cloud()
     made.claim(1)
     page = made.page(q="wire goes")
-    assert "Not listed here: 1 request to the cloud model, or answer from it, that holds it." in (
-        found(page)
+    assert (
+        "No step holds “wire goes”" in found(page)
+        and "Not listed here: 2 requests to the cloud model and 1 answer from it that hold it. "
+        "List the requests or the answer."
+        in found(page)
     )
-    link = re.search(r"<a href='([^']+)'>List the requests</a>", page)
-    assert link and link[1] == "/log?q=cloud.sent%20wire%20goes"
-    listed = made.page(q="cloud.sent wire goes")
-    assert len(entries(listed)) == 1 and "The wire goes." in listed
+    for action, n in (("cloud.sent", 2), ("cloud.received", 1)):
+        assert f"<a href='/log?q={action}%20wire%20goes'>the " in page
+        listed = made.page(q=f"{action} wire goes")
+        assert len(entries(listed)) == n and "he wire goes" in listed
+    # words that no request holds side by side are not said to be in one
+    assert "Not listed here" not in found(made.page(q="goes nowhere, wire"))
+    assert "1 answer from the cloud model that holds the words. List the answer." in found(
+        made.page(q="nowhere wire")
+    )
+    assert "2 requests to the cloud model that hold it. List the requests." in found(
+        made.page(q='"The wire goes."')
+    )
 
 
 def test_requests_with_no_job_to_name_are_still_a_step(made) -> None:
@@ -822,8 +911,10 @@ def test_a_new_case_holds_one_step_and_an_empty_log_says_what_will_come(tmp_path
     # a log with nothing in it, which only another program could make
     bare = sqlite3.connect(":memory:")
     bare.executescript((ROOT / "core" / "schema.sql").read_text(encoding="utf-8"))
-    empty = text(log_page.log_page(bare, app._page(), False))
-    assert "No step has been taken in this case yet" in empty and "among its 0 entries" in empty
+    for find, before in (("", 0), ("5", 0), ("C16", 9)):
+        empty = text(log_page.log_page(bare, app._page(), False, False, find, before))
+        assert "No step has been taken in this case yet" in empty
+        assert "among its 0 entries" in empty
     bare.close()
 
 
@@ -850,11 +941,21 @@ def test_a_long_log_is_read_with_as_many_queries_as_a_short_one(made) -> None:
 
     short = queries()
     items = [i for (i,) in made.conn.execute("SELECT id FROM evidence_items ORDER BY id")]
-    for n in range(600):
-        entry = {"evidence_id": items[n % len(items)], "status": "open", "reason": f"Again, {n}."}
-        audit_log.append(made.conn, made.at + timedelta(seconds=n), PAT, "evidence.decide", entry)
+    part, account, person = made.conn.execute(
+        "SELECT g.id, a.id, p.id FROM govdoc_paragraphs g, accounts a, persons p LIMIT 1"
+    ).fetchone()
+    for n in range(200):
+        for action, entry in (
+            ("evidence.decide", {"evidence_id": items[n % len(items)], "reason": f"Again, {n}."}),
+            ("evidence.decide", {"evidence_id": f"ev:asm:C05:t:h|msg:file{n}:Chats!{n}|h"}),
+            ("claims.proposed", {"paragraphs": [part], "claims": ["C05", "C16"]}),
+            ("import.rows", {"source_id": f"file{n}"}),
+            ("identity.decide", {"link_id": f"link:{account}|{person}", "note": f"{n}"}),
+            ("view", {"page": "/evidence", "record_id": f"msg:file{n}:Chats!{n}"}),
+        ):
+            audit_log.append(made.conn, made.at + timedelta(seconds=n), PAT, action, entry)
     made.conn.commit()
-    assert queries() <= short + 10
+    assert queries() <= short + 16  # the entries and the decisions are read 500 at a time
 
 
 def test_the_page_that_holds_every_step_of_a_long_log_says_it_is_long(app, monkeypatch) -> None:
@@ -896,14 +997,14 @@ def test_a_step_says_when_on_this_computers_clock_and_in_utc() -> None:
 
 def test_claims_are_named_in_runs() -> None:
     def said(*names: str) -> list[str]:
-        return [text(x) for x in log_rows._runs(names)]
+        return [text(x) for x in log_steps._runs(names)]
 
     assert said("C01", "C02", "C03", "C05", "C06") == ["C01 to C03", "C05", "C06"]
     assert said("¶7.1", "¶7.2", "¶7.3", "¶8.1") == ["¶7.1 to ¶7.3", "¶8.1"]
     assert said("first", "second") == ["first", "second"] and said() == []
     assert said("C03", "C02", "C01") == ["C03", "C02", "C01"]  # in the order given
     many = said(*(f"C{n}" for n in range(0, 100, 2)))
-    assert len(many) == log_rows.NAMED + 1 and many[-1] == "30 more"
+    assert len(many) == log_steps.NAMED + 1 and many[-1] == "30 more"
 
 
 def test_steps_hold_every_entry_once_in_the_logs_own_order(conn) -> None:

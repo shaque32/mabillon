@@ -569,7 +569,20 @@ def test_an_entry_reads_as_one_sentence(action, payload, words) -> None:
                 "Left out as footnote marks, 1 mark: page 2, “1”.",
             ],
         ),
-        ("case.remove_file", {"claims_removed": ["C01"]}, ["1 claim from it went with it."]),
+        ("case.remove_file", {"claims_removed": ["C01"]}, ["Gone with it: 1 claim."]),
+        (
+            "case.remove_file",
+            {
+                "claims_removed": ["C01", "C02"],
+                "links_removed": ["l1"],
+                "persons_removed": ["p1"],
+                "stipulations_removed": ["s1", "s2"],
+            },
+            [
+                "Gone with it: 2 claims, 1 link to an account, 1 person and 2 withdrawn "
+                "stipulations."
+            ],
+        ),
         (
             "case.remove_file",
             {"reason": "refused on import: a.pdf holds no report tables"},
@@ -585,6 +598,14 @@ def test_an_entry_reads_as_one_sentence(action, payload, words) -> None:
             {"allowed": True, "attestation": "It may."},
             ["The statement made then: “It may.”"],
         ),
+        *[
+            (
+                "cloud.received",
+                {"model": "m-1", "raw_sha256": "ab" * 32, "refused": refused},
+                ["The stored entry holds the hash of its text, not the text."],
+            )
+            for refused in (None, "the answer was cut off")
+        ],
         (
             "claims.proposed",
             {"paragraphs": ["p1"], "claims": ["c1"], "drops": [{"index": 0}, {"index": 1}]},

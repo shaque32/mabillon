@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import sqlite3
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from datetime import UTC, datetime
-from itertools import groupby
+from itertools import groupby, pairwise
 from typing import NamedTuple
 
 from core import pipeline
@@ -30,7 +30,6 @@ from ui.pages import link
 
 ROOM = 200  # the entries of one step a page prints before the rest of them is a link
 LONG = 1500  # characters of data before they get a frame that scrolls
-NAMED = 20  # claims, or runs of them ("C01 to C20"), named in one line
 LINKED = 12  # claims in a sentence that are each a link; more are told by their runs
 JOBS = ("audit", "proposed", "cloud")  # the entries of others stand between a job's own
 
@@ -60,30 +59,6 @@ def _quiet(*lines: str) -> str:
 def _why(reason: str) -> str:
     """The reason a person typed, in quotation marks."""
     return f"“{said(reason.strip())}”" if reason.strip() else ""
-
-
-def _runs(names: Iterable[str]) -> list[str]:
-    """Claims by name, in the order given: "C01 to C20", "D01 to D03"; a long list ends with how
-    many more there are."""
-    runs: list[list[str]] = []
-    before = ("", 0)
-    for name in names:
-        stem = name.rstrip("0123456789")
-        number = int(name[len(stem) :][-9:] or -2)  # a name without a number never runs on
-        if before == (stem, number - 1):
-            runs[-1].append(name)
-        else:
-            runs.append([name])
-        before = (stem, number)
-    out: list[tuple[str, int]] = []  # what each piece says, and the claims it stands for
-    for run in runs:
-        if len(run) > 2:
-            out.append((f"{value(run[0])} to {value(run[-1])}", len(run)))
-        else:
-            out += [(value(name), 1) for name in run]
-    if len(out) > NAMED + 1:
-        out[NAMED:] = [(f"{sum(n for _, n in out[NAMED:]):,} more", 0)]
-    return [words for words, _ in out]
 
 
 def _named(actor: str) -> str:
@@ -156,11 +131,11 @@ def _read_from_document(rows: dict, added: dict) -> str:
     """What was read from the government's document, and the lines left out of it."""
     tables = rows.get("tables")
     table = tables.get("govdoc_paragraphs") if isinstance(tables, dict) else None
-    n = table.get("rows") if isinstance(table, dict) else None
+    n = W.number(table, "rows") if isinstance(table, dict) else None
     lines, marks = W.left_out(added)
     cut = [k.count(len(lines), "header or footer line", "header and footer lines")] if lines else []
     cut += [k.count(len(marks), "footnote mark")] if marks else []
-    did = [f"read {k.count(n, 'paragraph')} from it"] if isinstance(n, int) else []
+    did = [f"read {k.count(n, 'paragraph')} from it"] if n is not None else []
     did += [f"left out {k.listed(cut)}"] if cut else []
     return f"Mabillon {' and '.join(did)}." if did else ""
 
@@ -174,6 +149,23 @@ def _models(job: L.Job | None) -> str:
     places = {"cloud": "in the cloud, through Anthropic", "local": "on this computer"}
     named = [f"{q(name)}, {places[where]}" for name, where in job.models if where in places]
     return f"Model: {'; '.join(named)}."
+
+
+def _asked_and_answered(some: list[Entry], silent: set[int]) -> str:
+    """Requests to the cloud model and its answers, counted. silent: those that got no answer."""
+    sent = sum(x.action == L.CLOUD[0] for x in some)
+    came, none = len(some) - sent, sum(x.seq in silent for x in some)
+    said = []
+    if sent:
+        each = "each " if sent > 1 else ""
+        said.append(f"{k.count(sent, 'request')} to the cloud model, {each}stored word for word")
+    if came:
+        said.append(k.count(came, "answer") + ("" if sent else " from the cloud model"))
+    if none and some[0].action == L.CLOUD[1]:  # or as many answers as requests would read as all
+        said[-1] += f", {'' if came == 1 else '1 of them '}to an earlier request"
+    has = "has" if none == 1 else "have"
+    which = "The request" if sent == 1 else k.count(none, "request")
+    return f"{', and '.join(said)}.{f' {which} {has} no answer in the log.' if none else ''}"
 
 
 # ---------------------------------------------------------------- the rows
@@ -297,14 +289,14 @@ class Rows:
     def model(self, x: Entry) -> str:
         """Which model did the work an entry closes."""
         if x.action == PROPOSE_ACTION:
-            return _models(self.jobs.get(str(x.p.get("model_run_id"))))
-        if x.action != pipeline.RUN_ACTION or x.p.get("mode") == "rules_only":
+            return _models(self.jobs.get(x.text("model_run_id")))
+        if x.action != pipeline.RUN_ACTION or x.text("mode") == "rules_only":
             return ""  # a re-run says itself that no model ran
         if pipeline.scripted_demo(x.p):
             return "No model ran: this demo's labels were scripted."
         if x.p.get("fake"):
             return "No model ran: the labels came from a stand-in, for testing."
-        return _models(self.jobs.get(str(x.p.get("run_id"))))
+        return _models(self.jobs.get(x.text("run_id")))
 
     def one(self, x: Entry) -> _Told:
         told = self.tell(x)
@@ -354,30 +346,25 @@ class Rows:
     def claim(self, x: Entry) -> str:
         return self.names.claim(W.claim_of(x.p))
 
-    def called(self, claim_ids: Iterable[str]) -> str:
-        """Claims by name, each once: "C01 to C20 and D01 to D03"."""
-        named = [self.names.called(cid) for cid in dict.fromkeys(claim_ids) if cid]
-        runs = _runs(name for name in named if name)
-        gone = named.count("")
-        return k.listed([*runs, f"{gone:,} no longer in this case"] if gone else runs)
-
     def claims(self, some: list[Entry]) -> str:
         """The claims of some entries, in a sentence: each a link, unless they are many."""
         ids = list(dict.fromkeys(W.claim_of(x.p) for x in some))
-        return k.listed(map(self.names.claim, ids)) if len(ids) <= LINKED else self.called(ids)
+        return (
+            k.listed(map(self.names.claim, ids)) if len(ids) <= LINKED else self.names.claims(ids)
+        )
 
     def decisions(self, s: Step) -> _Told:
         """Decisions on one claim for one reason: how many records, and inside, each record with
         the part of the claim it was judged for."""
         x, n = s.entries[0], len(s.entries)
-        items = {y.seq: str(y.p.get("evidence_id") or "") for y in s.entries}
+        items = {y.seq: y.text("evidence_id") for y in s.entries}
         judged = {y.seq: self.names.of(y).judged(items[y.seq]) for y in self.lines(s)}
         # an item's id ends with its record and the hash of what the model saw of it
         records = len({i.rpartition("|")[0].rpartition("|")[2] for i in items.values()})
         more = "" if records == n else f", in {n:,} decisions"
         if records == 1 < n == len({part for _, part in judged.values()}):
             more = f", for {n} parts of the claim"
-        status = str(x.p.get("status") or "no status")
+        status = x.text("status") or "no status"
         verb = W.DECIDED.get(status) or f"Set to {q(status)}"
         on = f" on {self.claim(x)}" if W.claim_of(x.p) else ""
         columns = (
@@ -386,43 +373,43 @@ class Rows:
         )
         return _Told(
             f"<p>{verb} {k.count(records, 'record')}{on}{more}.</p>"
-            + _quiet(_why(str(x.p.get("reason") or ""))),
+            + _quiet(_why(x.text("reason"))),
             self.inside(s, lambda y: judged[y.seq][0], lambda y: judged[y.seq][1], head=columns),
         )
 
     def claims_added(self, s: Step) -> _Told:
-        named = self.called(W.claim_of(x.p) for x in s.entries)
+        named = self.names.claims(W.claim_of(x.p) for x in s.entries)
         return _Told(
             f"<p>Added {k.count(len(s.entries), 'claim')}: {named}.</p>",
-            self.inside(s, self.claim, lambda x: q(x.p.get("text") or "")),
+            self.inside(s, self.claim, lambda x: q(x.text("text"))),
         )
 
     def claims_moved(self, s: Step) -> _Told:
         ids = dict.fromkeys(W.claim_of(x.p) for x in s.entries)
-        words = f"<p>Moved {k.count(len(ids), 'claim')} in the list: {self.called(ids)}.</p>"
+        words = f"<p>Moved {k.count(len(ids), 'claim')} in the list: {self.names.claims(ids)}.</p>"
         return _Told(words, self.inside(s, self.claim))
 
     def claims_changed(self, s: Step) -> _Told:
         """Claims accepted, taken out or put back, their words as they were."""
-        p, n = s.entries[0].p, len(s.entries)
-        was, now = str(p.get("was") or ""), str(p.get("status") or "")
+        x, n = s.entries[0], len(s.entries)
+        was, now = x.text("was"), x.text("status")
         did = f"Changed {k.count(n, 'claim')} from {q(was)} to {q(now)}"
         if (was, now) == ("proposed", "accepted"):
             did = f"Accepted {k.count(n, 'proposed claim')}"
         elif now == "removed":
             did = f"Took {k.count(n, 'claim')} out of the case"
-        named = self.called(W.claim_of(x.p) for x in s.entries)
+        named = self.names.claims(W.claim_of(x.p) for x in s.entries)
         return _Told(
             f"<p>{did}: {named}.</p>",
             self.inside(s, self.claim, lambda x: q(self.names.words(W.claim_of(x.p)))),
         )
 
     def stipulations(self, s: Step) -> _Told:
-        words = [q(W.without_id(str(x.p.get("statement") or ""))) for x in s.entries]
+        words = [q(W.without_id(x.text("statement"))) for x in s.entries]
         return _Told(
             f"<p>Confirmed who used each phone, {k.count(len(words), 'stipulation')}.</p>"
             + _quiet(*words),
-            self.inside(s, lambda x: q(x.p.get("person") or "")),
+            self.inside(s, lambda x: q(x.text("person"))),
         )
 
     def pages(self, s: Step) -> _Told:
@@ -431,7 +418,7 @@ class Rows:
         opened: dict[str, list[str]] = {}  # a kind of page -> the name of each one opened
         for x in s.entries:
             name = W.page_name(x.p, self.names.of(x))
-            kind = {"/claim": "claim", "/evidence": "record"}.get(str(x.p.get("page")), name)
+            kind = {"/claim": "claim", "/evidence": "record"}.get(x.text("page"), name)
             opened.setdefault(kind, []).append(name)
         total, told = len(s.entries), []
         for kind, each in opened.items():
@@ -455,7 +442,7 @@ class Rows:
         counts = f"Mabillon read {k.listed(W.read_from(read.p))} from it." if read else ""
         if back is not None:  # Mabillon could not use it: why is all there is to say of it
             words, counts, form = self.one(back).words, "", None
-        elif added is not None and added.p.get("kind") == "govdoc":
+        elif added is not None and added.text("kind") == "govdoc":
             words = f"<p>Added the government's document, {name}.</p>"
             counts = _read_from_document(rows.p if rows else {}, added.p)
         else:
@@ -469,12 +456,12 @@ class Rows:
     def proposed(self, s: Step) -> _Told:
         """One reading of the document for claims, an entry for each part of it."""
         read = [x for x in s.entries if x.action == PROPOSE_ACTION]
-        claims = [str(c) for x in read for c in x.p.get("claims") or []]
-        n = sum(len(x.p.get("paragraphs") or []) for x in read)
+        claims = [c for x in read for c in W.strings(x.p, "claims")]
+        n = sum(len(W.strings(x.p, "paragraphs")) for x in read)
         made = f"proposed {k.count(len(claims), 'claim')}: " if claims else "proposed no claim"
         return _Told(
             f"<p>Read {k.count(n, 'paragraph')} of the government's document and {made}"
-            f"{self.called(claims)}.</p>"
+            f"{self.names.claims(claims)}.</p>"
             + _quiet(
                 "Nothing is used until a person accepts it." if claims else "", self.model(read[-1])
             ),
@@ -492,11 +479,11 @@ class Rows:
     def matched(self, s: Step) -> _Told:
         """Exhibits looked for again, after a file was added or taken out."""
         p, names = s.entries[0].p, self.names.of(s.entries[0])
-        files = k.listed(names.file(str(x)) for x in p.get("source_ids") or [])
+        files = k.listed(map(names.file, W.strings(p, "source_ids")))
         words = f"Searched {files or 'the files'} again for the messages in "
         return _Told(
             f"<p>{words}{k.count(len(s.entries), 'exhibit')}.</p>",
-            self.inside(s, lambda x: names.exhibit(str(x.p.get("exhibit_id"))) or "An exhibit"),
+            self.inside(s, lambda x: names.exhibit(x.text("exhibit_id")) or "An exhibit"),
         )
 
     # ------------------------------------------------ the audit, and the other jobs
@@ -504,7 +491,7 @@ class Rows:
     def rerun(self, s: Step) -> _Told:
         """The verdicts re-run by the rules, with the ones a person had set, which it kept."""
         run, kept = s.entries[-1], [x for x in s.entries if x.action == CARRY_ACTION]
-        named = self.called(W.claim_of(x.p) for x in kept)
+        named = self.names.claims(W.claim_of(x.p) for x in kept)
         kept_ = (
             f"Kept {k.count(len(kept), 'verdict')} a person had confirmed or overridden: {named}."
         )
@@ -535,8 +522,8 @@ class Rows:
         run = next((x for x in s.entries if x.action == pipeline.RUN_ACTION), None)
         halt = next((x for x in s.entries if x.action == pipeline.HALT_ACTION), None)
         done = [x for x in s.entries if x.action == pipeline.CLAIM_ACTION]
-        named = f": {self.called(W.claim_of(x.p) for x in done)}" if done else ""
-        total = max((x.p.get("total") or 0 for x in done), default=0)
+        named = f": {self.names.claims(W.claim_of(x.p) for x in done)}" if done else ""
+        total = max((W.number(x.p, "total") or 0 for x in done), default=0)
         stopped = ""
         if run is None:
             stopped = "The audit did not finish."
@@ -554,7 +541,7 @@ class Rows:
         # never closed is given, as its end, the time Mabillon next opened the case
         closes = run or halt
         start = closes.at if closes else job.started or s.entries[0].at
-        end = str(run.p.get("finished_at_utc") or "") if run else job.ended if halt else ""
+        end = run.text("finished_at_utc") if run else job.ended if halt else ""
         return _Told(words, self.job(s), "system", start, end or max(x.at for x in s.entries))
 
     def left_undone(self, s: Step, done: list[Entry]) -> list[str]:
@@ -599,6 +586,13 @@ class Rows:
                 return "cut", ""
             return ("cloud", about[x.seq]) if x.seq in about else ("other", "")
 
+        # an answer is the next of them after its request, whatever others wrote in between
+        cloud = [x for x in s.entries if x.action in L.CLOUD]
+        silent = {
+            x.seq
+            for x, after in pairwise((*cloud, None))
+            if x.action == L.CLOUD[0] and (after is None or after.action == L.CLOUD[0])
+        }
         out, last = [], ""
         between = self.log[
             bisect_left(self.seqs, s.entries[0].seq) : bisect_right(self.seqs, s.last)
@@ -616,14 +610,7 @@ class Rows:
                 out.append(self.line(x, None if two else first, self.words(x), True, same))
                 last = cid
             elif kind == "cloud":
-                sent = sum(y.action == L.CLOUD[0] for y in some)
-                came = len(some) - sent
-                words = f"{k.count(sent, 'request')} to the cloud model"
-                words += (
-                    f" and {k.count(came, 'answer')}, each stored whole."
-                    if came
-                    else ", with no answer in the log."
-                )
+                words = _asked_and_answered(some, silent)
                 out.append(_others(some, None if two else first, words, same))
                 last = cid
             elif kind == "cut":

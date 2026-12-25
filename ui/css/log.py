@@ -107,7 +107,7 @@ CSS = """
 .pg-log .lg-foot { margin: var(--s4) 0 0; }
 
 /* what stands on the row's first line makes room for the control at its end: as much as the
-   entry numbers it names need (mid, far: ui/log_page.py) */
+   entry numbers it names need (mid, far: ui/log_rows.py) */
 @media (min-width: 721px) {
   .pg-log .lg-row > .lg-x > p:first-child { max-width: calc(100% - 152px); }
   .pg-log .lg-row.mid > .lg-x > p:first-child { max-width: calc(100% - 184px); }

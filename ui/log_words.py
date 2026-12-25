@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from typing import NamedTuple, Self
 
@@ -97,6 +97,14 @@ class Ids:
     def claim(self, claim_id: str) -> str:
         return f"claim {q(claim_id)}"
 
+    def claims(self, claim_ids: Iterable[str]) -> str:
+        """Several claims, by their names alone."""
+        return ""
+
+    def paragraph(self, paragraph_id: str) -> str:
+        """A paragraph of the government's document, by the number printed beside it."""
+        return ""
+
     def file(self, source_id: str) -> str:
         return q(source_id)
 
@@ -137,12 +145,12 @@ def _s(p: dict, key: str) -> str:
     return v if isinstance(v, str) else ""
 
 
-def _n(p: dict, key: str) -> int | None:
+def number(p: dict, key: str) -> int | None:
     v = p.get(key)
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
-def _strings(p: dict, key: str) -> list[str]:
+def strings(p: dict, key: str) -> list[str]:
     v = p.get(key)
     return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
 
@@ -232,7 +240,7 @@ def _days(first: str, last: str) -> str:
 
 
 def _case_encrypt(p: dict, n: Ids) -> Said:
-    files = _n(p, "inputs_encrypted")
+    files = number(p, "inputs_encrypted")
     if _s(p, "database") == "already encrypted":
         held = f": {k.count(files, 'more file', 'more files')}" if files is not None else ""
         return Said(f"Finished encrypting the case{held}. Its database was encrypted before.")
@@ -241,7 +249,7 @@ def _case_encrypt(p: dict, n: Ids) -> Said:
 
 
 def _case_backup(p: dict, n: Ids) -> Said:
-    files, to = _n(p, "files"), _s(p, "to")
+    files, to = number(p, "files"), _s(p, "to")
     held = f": {k.count(files, 'file')}" if files is not None else ""
     return Said(f"Backed up the case{held}.", more=(f"To {q(to)}",) if to else ())
 
@@ -249,7 +257,8 @@ def _case_backup(p: dict, n: Ids) -> Said:
 def left_out(p: dict) -> tuple[list[dict], list[dict]]:
     """What the reader left out of a document (core/casework/cases.py _left_out): its header and
     footer lines, and its footnote marks."""
-    cut = [x for x in p.get("left_out") or [] if isinstance(x, dict)]
+    cut = p.get("left_out") if isinstance(p.get("left_out"), list) else []
+    cut = [x for x in cut if isinstance(x, dict)]
     marks = [x for x in cut if x.get("why") == "footnote mark"]
     return [x for x in cut if x.get("why") != "footnote mark"], marks
 
@@ -267,24 +276,40 @@ def _case_import(p: dict, n: Ids) -> Said:
         if len(cut) > LEFT_OUT:
             words.append(f"{len(cut) - LEFT_OUT:,} more in the stored entry")
         more.append(f"Left out as {what}, {k.count(len(cut), one)}: {'; '.join(words)}.")
-    return Said(f"Added the file {q(_s(p, 'original_name'))} to the case.", more=tuple(more))
+    name = _s(p, "original_name") or _s(p, "source_id")
+    return Said(f"Added the file {q(name)} to the case.", more=tuple(more))
+
+
+# what goes with a file or a person that is removed: one, and several
+GONE = {
+    "claims_removed": ("claim", "claims"),
+    "links_removed": ("link to an account", "links to accounts"),
+    "persons_removed": ("person", "people"),
+    "stipulations_removed": ("withdrawn stipulation", "withdrawn stipulations"),
+    "aliases_removed": ("other name", "other names"),
+}
+
+
+def _gone(p: dict, *fields: str) -> tuple[str, ...]:
+    """What went with it, in one quieter line; none when nothing did."""
+    gone = [k.count(some, *GONE[field]) for field in fields if (some := len(strings(p, field)))]
+    return (f"Gone with it: {k.listed(gone)}.",) if gone else ()
 
 
 def _remove_file(p: dict, n: Ids) -> Said:
-    name, why = q(_s(p, "file_name")), _s(p, "reason")
+    name, why = q(_s(p, "file_name") or _s(p, "source_id")), _s(p, "reason")
     if why.startswith(REFUSED_IMPORT):
         # Mabillon's own words, which name the file: cited whole, never left as a typed reason
         words = q(why.removeprefix(REFUSED_IMPORT))
         return Said(f"Took the file {name} back out: Mabillon could not use it.", more=(words,))
-    claims = len(_strings(p, "claims_removed"))
-    more = (f"{k.count(claims, 'claim')} from it went with it.",) if claims else ()
-    return Said(f"Removed the file {name} from the case.", more=more, reason=why)
+    gone = _gone(p, "claims_removed", "links_removed", "persons_removed", "stipulations_removed")
+    return Said(f"Removed the file {name} from the case.", more=gone, reason=why)
 
 
 def read_from(p: dict) -> list[str]:
     """What an import read: "1,031 messages", "18 calls", "8 contacts"."""
     counts = p.get("counts") if isinstance(p.get("counts"), dict) else {}
-    return [k.count(counts[key], one) for key, one in COUNTED if _n(counts, key) is not None]
+    return [k.count(counts[key], one) for key, one in COUNTED if number(counts, key) is not None]
 
 
 def _import(p: dict, n: Ids) -> Said:
@@ -298,7 +323,7 @@ def _import_rows(p: dict, n: Ids) -> Said:
     table a row count and one SHA-256. The sentence gives the counts; the hashes, which
     verify-bundle recomputes, are in the stored entry."""
     tables = p.get("tables") if isinstance(p.get("tables"), dict) else {}
-    counts = [c for t in tables.values() if isinstance(t, dict) and (c := _n(t, "rows"))]
+    counts = [c for t in tables.values() if isinstance(t, dict) and (c := number(t, "rows"))]
     held = f": {k.count(sum(counts), 'row')} in {k.count(len(counts), 'table')}" if counts else ""
     return Said(f"Logged hashes of the rows stored from {n.file(_s(p, 'source_id'))}{held}.")
 
@@ -391,11 +416,13 @@ def _claim_add(p: dict, n: Ids) -> Said:
 
 
 def _claims_proposed(p: dict, n: Ids) -> Said:
-    read, made = len(_strings(p, "paragraphs")), len(_strings(p, "claims"))
+    read, made = strings(p, "paragraphs"), strings(p, "claims")
     dropped = len(p["drops"]) if isinstance(p.get("drops"), list) else 0
-    found = f"proposed {k.count(made, 'claim')}" if made else "proposed no claim"
+    what = (n.paragraph(read[0]) if len(read) == 1 else "") or k.count(len(read), "paragraph")
+    found = f"proposed {k.count(len(made), 'claim')}" if made else "proposed no claim"
+    named = f": {names}" if made and (names := n.claims(made)) else ""
     return Said(
-        f"Read {k.count(read, 'paragraph')} of the government's document and {found}.",
+        f"Read {what} of the government's document and {found}{named}.",
         ("Nothing is used until a person accepts it.",) if made else (),
         (f"{k.count(dropped, 'answer')} left out. The stored entry says why.",) if dropped else (),
     )
@@ -414,7 +441,7 @@ def _claim_status(p: dict, n: Ids) -> Said:
 
 
 def _claim_move(p: dict, n: Ids) -> Said:
-    was, now = _n(p, "from"), _n(p, "to")
+    was, now = number(p, "from"), number(p, "to")
     places = f" from place {was} to place {now}" if was is not None and now is not None else ""
     return Said(f"Moved {_which(p, n)}{places} in the list.")
 
@@ -434,7 +461,7 @@ def _pipeline_run(p: dict, n: Ids) -> Said:
         beside = "From the decisions so far; no model ran."
         more = ()
         if isinstance(skipped, dict) and skipped:
-            names = k.listed(n.claim(c) for c in skipped)
+            names = n.claims(skipped) or k.listed(map(n.claim, skipped))
             more = (f"Not included: {names}, added or edited since the audit.",)
         return Said(
             "Re-ran the verdicts by the rules.",
@@ -470,7 +497,7 @@ def contradicted_first(p: dict) -> bool:
 
 
 def _pipeline_claim(p: dict, n: Ids) -> Said:
-    done, total = _n(p, "done"), _n(p, "total")
+    done, total = number(p, "done"), number(p, "total")
     of = f"{done} of {total}" if done is not None and total is not None else ""
     if n.under:
         head = f"Audited{f', {of}' if of else ''}."
@@ -494,7 +521,7 @@ def _pipeline_claim(p: dict, n: Ids) -> Said:
 
 
 def _challenge(p: dict, n: Ids) -> Said:
-    c, kind, total = _which(p, n), _s(p, "kind"), _n(p, "total")
+    c, kind, total = _which(p, n), _s(p, "kind"), number(p, "total")
     if kind == "none":
         return Said(
             f"No search for records against {c} applies to this kind of claim, so nothing was "
@@ -545,18 +572,19 @@ def _model(p: dict) -> str:
 
 
 def _cloud_sent(p: dict, n: Ids) -> Said:
-    request, attempt = p.get("request"), _n(p, "attempt") or 1
+    request, attempt = p.get("request"), number(p, "attempt") or 1
     what = f"the request again, try {attempt}," if attempt > 1 else "a request"
     to = _model(request if isinstance(request, dict) else {})
     return Said(f"Sent {what} to {to}.", ("The stored entry holds it word for word.",))
 
 
 def _cloud_received(p: dict, n: Ids) -> Said:
+    more = ("The stored entry holds the hash of its text, not the text.",)
     if refused := _s(p, "refused"):
-        return Said(f"Did not use the answer from {_model(p)}: {q(refused)}.")
-    read, wrote = _n(p, "input_tokens"), _n(p, "output_tokens")
+        return Said(f"Did not use the answer from {_model(p)}: {q(refused)}.", more=more)
+    read, wrote = number(p, "input_tokens"), number(p, "output_tokens")
     size = f": {read:,} tokens read, {wrote:,} written" if None not in (read, wrote) else ""
-    return Said(f"Received the answer from {_model(p)}{size}.")
+    return Said(f"Received the answer from {_model(p)}{size}.", more=more)
 
 
 # ---------------------------------------------------------------- decisions
@@ -642,7 +670,7 @@ def _identity_decide(p: dict, n: Ids) -> Said:
 
 
 def _identity_propose(p: dict, n: Ids) -> Said:
-    added, removed = _strings(p, "added"), _strings(p, "removed")
+    added, removed = strings(p, "added"), strings(p, "removed")
     names = "a name behind it" if len(removed) == 1 else "the names behind them"
     back = f"Took back {k.count(len(removed), 'proposed link')}: {names} changed."
     if not added:
@@ -656,18 +684,15 @@ def _identity_propose(p: dict, n: Ids) -> Said:
 
 
 def _person_remove(p: dict, n: Ids) -> Said:
-    links, names = len(_strings(p, "links_removed")), len(_strings(p, "aliases_removed"))
-    gone = [k.count(links, "link to an account", "links to accounts")] if links else []
-    gone += [k.count(names, "other name")] if names else []
-    more = (f"Gone with it: {k.listed(gone)}.",) if gone else ()
-    return Said(f"Removed the person {q(_s(p, 'name'))}.", more=more)
+    gone = _gone(p, "links_removed", "aliases_removed")
+    return Said(f"Removed the person {q(_s(p, 'name'))}.", more=gone)
 
 
 def _document_names(what: str) -> Callable[[dict, Ids], Said]:
     """The names the document gives a phone or a number; an empty list takes them back."""
 
     def make(p: dict, n: Ids) -> Said:
-        of, names = q(_s(p, what)), k.listed(q(x) for x in _strings(p, "names"))
+        of, names = q(_s(p, what)), k.listed(q(x) for x in strings(p, "names"))
         if not names:
             return Said(f"Took back what the document calls {of}.")
         return Said(f"Recorded what the document calls {of}: {names}.")
@@ -693,8 +718,8 @@ def _rename(p: dict, n: Ids) -> Said:
 def exhibit_searched(p: dict, n: Ids, whose: str) -> str:
     """The end of "Searched ..." and "Mabillon searched ...": the files, and how many of the
     exhibit's messages were found. "not found" is said only against files named here."""
-    files = k.listed(n.file(s) for s in _strings(p, "source_ids"))
-    found, missing = _n(p, "excerpts_found"), _n(p, "excerpts_not_found")
+    files = k.listed(n.file(s) for s in strings(p, "source_ids"))
+    found, missing = number(p, "excerpts_found"), number(p, "excerpts_not_found")
     counts = ""
     if found is not None and missing is not None:
         counts = f": {found} of {found + missing} found"

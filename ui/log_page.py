@@ -62,9 +62,9 @@ def log_page(
     before: int = 0,
 ) -> str:
     """The page for one address (_Asked)."""
-    asked = _Asked(find.strip(), show_views, before, show_all)
     summary = audit_log_summary(conn)
     log, jobs = L.entries(conn), L.jobs(conn)
+    asked = _Asked(find.strip() if log else "", show_views, before, show_all)
     names = L.CaseNames(conn, log)
     found = L.find(conn, log, names, asked.find) if asked.find else None
     # an entry asked for by its number or its hash is shown, a page opened or not
@@ -207,7 +207,8 @@ def _found(
     """The heading over what a search found: how it was read, and the way back to the list."""
     every = "Show all" if asked.views else "Show all steps"
     back = f"<a href='{_Asked(views=asked.views).link()}'>{every}</a>"
-    words = f"“{typed(' '.join(asked.find.split()))}”"
+    words = " ".join(asked.find.split())
+    words = f"“{typed(words.strip(L.QUOTES) or words)}”"
     if not n:
         return _nothing(f, asked, names, log, words, back)
     one, first, last = n == 1, f.hits[0].seq, f.hits[-1].seq
@@ -217,10 +218,11 @@ def _found(
         title = f"{of} {'is' if one else 'are'} about {names.claim(f.claim)}"
         line = q(text) if (text := names.words(f.claim)) else ""
     elif f.kind == "words":
-        title = f"{of} {'holds' if one else 'hold'} {words}"
+        title = f"{of} {'holds' if one else 'hold'} {'the words ' if f.apart else ''}{words}"
+        apart = f"No {'entry' if asked.views else 'step'} holds them side by side. "
         line = (
-            f"{_not_a_name(asked.find, log)}Looked in what each step says, the reasons given and "
-            "the data stored with it."
+            f"{_not_a_name(asked.find, log)}{apart if f.apart else ''}Looked in what each step "
+            "says, the reasons given and the data stored with it."
         )
     elif f.kind == "hash":
         title = f"This is the hash of entry {first}"
@@ -249,16 +251,24 @@ def _found(
 
 
 def _in_requests(f: L.Found, asked: _Asked) -> str:
-    """Requests to the cloud model that hold the words: counted, with the way to list them."""
-    if not f.cloud:
+    """The requests to the cloud model that hold the words, and its answers: how many, with the
+    way to list them."""
+    held, ways = [], []
+    for n, one, of, action in (
+        (f.sent, "request", " to the cloud model", L.CLOUD[0]),
+        (f.received, "answer", " from it" if f.sent else " from the cloud model", L.CLOUD[1]),
+    ):
+        if n:
+            held.append(k.count(n, one) + of)
+            listed = _Asked(f"{action} {asked.find}", asked.views).link()
+            ways.append(f"<a href='{listed}'>the {one if n == 1 else one + 's'}</a>")
+    if not held:
         return ""
-    held = k.count(
-        f.cloud,
-        "request to the cloud model, or answer from it, that holds",
-        "requests to the cloud model, and answers from it, that hold",
+    hold = "holds" if f.sent + f.received == 1 else "hold"
+    return (
+        f" Not listed here: {k.listed(held)} that {hold} {'the words' if f.apart else 'it'}. "
+        f"List {' or '.join(ways)}."
     )
-    listed = _Asked(f"{L.CLOUD[0]} {asked.find}", asked.views).link()
-    return f" Not listed here: {held} it. <a href='{listed}'>List the requests</a>."
 
 
 def _not_a_name(find: str, log: list[Entry]) -> str:
