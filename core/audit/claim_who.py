@@ -1415,9 +1415,11 @@ class WhoCheck:
         confirm: tuple[str, str] | None = None,
         why: str = "",
         ids: Sequence[str] = (),
+        labels: bool = False,
     ) -> str:
         """Why a part does not show who, or "". `confirm` is the account and the person an
-        examiner is asked about, `ids` what the part cites, contacts too."""
+        examiner is asked about, `ids` what the part cites, contacts too. With `labels`, a person
+        the case knows may also stand for the number that the document gives them."""
         read, on = self.reading(claim), self.on(rows)
         for x in self._people(claim, span, on, opened) if ids and not on else ():
             mine = x.side == HOLDS and [p.text for p in x.named if p.kind == "name"]
@@ -1426,7 +1428,8 @@ class WhoCheck:
         people = self._people(claim, span, on, opened)
         known = self.search.known
         people = [
-            x if any(p.kind == "name" or p.text.casefold() in known for p in x.pieces)
+            self._named_by(x, claim, why, on, True) if labels and x.has("name")
+            else x if any(p.kind == "name" or p.text.casefold() in known for p in x.pieces)
             else self._named_by(x, claim, why, on) for x in people
         ]  # fmt: skip
         if confirm:

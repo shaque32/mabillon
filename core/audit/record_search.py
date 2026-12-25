@@ -1117,6 +1117,35 @@ class RecordSearch:
         empty when it would."""
         return self._absence_gaps(search, filters)
 
+    def joined(self, rows: Iterable[_Row]) -> list[list[_Row]]:
+        """Rows in order, each with the copies of it that other phones hold."""
+        return self._joined(rows)
+
+    def names_for(self, who: str) -> set[str]:
+        """Every name and number the case has for the accounts a filter's value may mean."""
+        before = self._asides
+        self._asides = []
+        hits = self._matches_who(who)
+        self._asides = before
+        return set().union(*(self._account_called(x) for x in hits))
+
+    def phones_of(self, said: str) -> list[str]:
+        """The phones some words speak of: those they name, else those of the people they name,
+        else every phone."""
+        plain = _fold(said)
+
+        def named(names: Iterable[str]) -> bool:
+            return any(
+                re.search(rf"(?<![\w.@-]){re.escape(_fold(n))}(?![\w-]|\.\w)", plain) for n in names
+            )
+
+        called = self._phone_called
+        return (
+            [d for d, names in called.items() if named(names & self.phones)]
+            or [d for d, names in called.items() if named(names)]
+            or list(called)
+        )
+
     def who(self, r: _Row) -> tuple[set[str], set[str]]:
         """Every name and number the case has for who sent a record, and for who got it: empty
         when the record does not say. A phone's name stands for its user, and the other way."""

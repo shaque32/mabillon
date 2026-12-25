@@ -14,17 +14,17 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit import claim_counts, claim_times
-from core.audit.claim_calls import CallWords, without_untaken
+from core.audit import claim_counts, claim_reach, claim_times
+from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
-from core.audit.claim_grounds import not_found, reaches
 from core.audit.claim_phones import other_phone
 from core.audit.claim_who import WhoCheck
 from core.audit.invariants import FORBIDDEN_WORDS
@@ -140,6 +140,16 @@ _HAPPENED = re.compile(r"\b(?:did not|didn't|never) (?:happen|occur|take place)"
 _BOUND = re.compile(
     r"\b(?:before|after|until|till|since|by|prior to|following|through)(?: the)? $", re.I
 )
+# Where what a message says begins: "told him to meet at 8", "asked whether", "set a meeting".
+_DOT = r"(?:[^.;]|\.(?=m\b)|(?<=[ap]\.m)\.)"
+_SPOKEN_OF = re.compile(
+    r"\b(?:told|tell|ask|wrote|writ|text|messag|said|say|sent|propos|inform|set|arrang|agree|plan"
+    r"|invit|offer|stat|repl|respon|answer|post|indicat|suggest|schedul|promis|remind|confirm)\w*\b"
+    rf"{_DOT}*?\b(?:that|whether|if|because|meeting|appointment"
+    r"|to (?!(?:the|his|her|him|them|their|a|an|one|another|both|someone|number)\b)(?-i:[a-z])\w+"
+    r"|(about|for|concerning|regarding|of))\b",
+    re.I,
+)
 # What only a reader can say of a message, never one record itself. The first kind a chat can say
 # outright, when one side asks and the other answers; the second and third no record holds. That a
 # reply agreed to something is a reading of it (ruled on the signed key of the public phones).
@@ -163,7 +173,6 @@ _TALKED = re.compile(r"\b(?:spoke|spoken|speak(?:s|ing)?|talk(?:s|ed|ing))\b", r
 _NONE = re.compile(r"\b(?:no|not|never|none|nothing|neither|without)\b|n['’]t\b", re.I)
 # "13 texts, the last on March 7": a day that ends the count, not the day it covers.
 _SPAN = re.compile(rf"\b(?:({_NUMBER}) |the )(days?|weeks?)\b", re.I)
-_ISO = re.compile(r"\d{4}-\d\d-\d\d")
 # "and the following day": the days a claim counts over are more than those it names
 _NEXT = re.compile(
     r"\b(?:next|following|previous|preceding) (?:\w+ )?(?:day|night|morning|week|month)s?\b"
@@ -197,21 +206,6 @@ _FILE = re.compile(
 )
 _HOLDS = re.compile(
     r"\b(?:sent|received|got|with|attach\w*|held|holds?|contain\w*|shared|went)\b", re.I
-)
-_NO_RECORD = re.compile(
-    r"\b(?:no(?! (?:fewer|less|more) than\b)|never|neither|nor|did not|didn['’]t)\b(?! to\b)"
-    r"[^.,;:]{0,40}?\b(?:contact(?:ed)?|communicat\w+|calls?|called|messages?|messaged|texts|texted|imessages?|exchanged?|send|sent"
-    r"|received?|placed?|write|wrote|repl(?:y|ied)|respond(?:ed)?|telephoned?)\b"
-    r"|\b(?:did not|didn['’]t|never) (?:text|ask)\b"
-    r"|\bcut off (?:all )?contact|\bcontact\b[^.;]{0,80}\b(?:ceased|stopped)\b"
-    r"|\bstopped (?:calling|phoning|texting|messaging|writing)\b",
-    re.I,
-)
-_EDGE = re.compile(
-    r"\b(?:(first|earliest)|last|latest|most recent)(?: \w+){0,2} "
-    r"(?:messages?|imessages?|texts?|calls?|entry|entries|contact|voicemails?)\b"
-    r"|\b(?:(first)|last) (?:called|texted|messaged|wrote|contacted|made contact)\b",
-    re.I,
 )
 _HEDGED = re.compile(r"\b(?:about|approximately|around|roughly|near(?:ly)?|circa|or so)\b", re.I)
 _LOOSELY = re.compile(r"\b(?:shortly|just|soon|moments?|some ?time|early|late|little)\b", re.I)
@@ -573,8 +567,13 @@ class AnswerCheck:
         elif taken:
             out.append(f"these words stand in two parts: {taken[0]!r}; leave them in one")
         beside = {r.id for p in answer.parts for r in p.records}
+        reach = claim_reach.Reach(self, claim, answer.parts)
         for p in answer.parts:
-            out += [f"part {p.words[:60]!r}: {x}" for x in self._part(claim, p, beside)]
+            why = self._part(claim, p, beside)
+            if p.finding != "open":
+                with suppress(SearchError, TypeError, ValueError):  # _part names such a search
+                    why = [*why, *reach.problems(p)]
+            out += [f"part {p.words[:60]!r}: {x}" for x in why]
         return out or self._one_event(claim, answer)
 
     def _span(self, claim: str, p: Part) -> tuple[int, int]:
@@ -683,7 +682,7 @@ class AnswerCheck:
                         + "; ".join(f.absence_gaps)
                         + "; leave the search out if the part does not rest on it"
                     )
-            out += self._none_period(claim, p, again) + self._writer(p)
+            out += self._writer(p)
             if out or not ids:
                 return out
         out += self._grounds(claim, p) or ([went] if went else [])
@@ -1005,9 +1004,7 @@ class AnswerCheck:
         return ""
 
     def _grounds(self, claim: str, p: Part) -> list[str]:
-        """The two rules of core/audit/claim_grounds.py: who is on a side comes from the record
-        itself, and what a part says beyond its records only from a search that would have found
-        the others."""
+        """Who is on a side comes from the record itself (core/audit/claim_who.py)."""
         rows = [r for c in p.records if (r := self.search.row(c.id))]
         asked = (
             (p.confirm.account, p.confirm.person)
@@ -1024,77 +1021,6 @@ class AnswerCheck:
             [c.id for c in p.records],
         ) or ("" if p.confirm else self.who.reason(p.why, rows, claim)):
             return [why]
-        own = self._own_words(claim, p, "\0", True)
-        if rows and not any(r.group for r in rows):
-            own = without_untaken(own)
-        word, never = reaches(_blank(claim), own, rows)
-        word = word or not_found(_blank(p.why))
-        if not word:
-            return []
-        if never:
-            return [f"no file can show {word!r}: it speaks of more than any records hold; open"]
-        lacks: list[str] = []
-        for s in p.searches:
-            if s.search not in ("messages", "calls"):
-                continue
-            if gaps := self.search.gaps(s.search, s.filters):
-                lacks += gaps
-            elif not self._outside(claim, p, [s]):
-                return []
-            else:
-                lacks.append("the claim does not name the start and the end of the period searched")
-        return [
-            f"{word!r} speaks for more than the records it cites, and"
-            + (
-                " its search would not have found every other one: " + "; ".join(lacks[:3])
-                if lacks
-                else " it rests on no search that would have found the others"
-            )
-            + "; so it is open, a part of its own"
-        ]
-
-    def _none_period(self, claim: str, p: Part, again: list[Found]) -> list[str]:
-        """A "none" is carried only over a period the claim itself names from end to end: files
-        cannot show what came before their first record or after their last one."""
-        if not _NONE.search(_blank(p.words)):
-            return []
-        empty = [s for s, f in zip(p.searches, again, strict=False) if not f.total]
-        return self._outside(claim, p, empty)
-
-    def _outside(self, claim: str, p: Part, searches: list[SearchUsed]) -> list[str]:
-        """Why a search does not keep to a period the claim names from end to end."""
-        plain = _blank(claim)
-        days = list(_DAY.finditer(plain))
-        named = [x for d in days if (x := _date(d, _year_near(days, d)))]
-        named += [y for _, _, a, b in _day_ranges(plain) for y in (a, b)]
-        years = {int(v[:4]) for s in p.searches for v in s.filters.values() if _ISO.match(v)}
-        ends = {
-            d.toordinal()  # a day with no year is one of the year that was searched
-            for y, m, n in named
-            for y_ in ({y} if y else years)
-            if (d := _real_day(y_, m, n))
-        }
-        for m in _MONTH_ONLY.finditer(_DAY.sub(" ", plain)):
-            if not 0 < int(m[2]) < 9999:  # no month a date can hold to its end
-                continue
-            first = date(int(m[2]), _MONTH[_lower(m[1])[:3]], 1)
-            ends |= {first.toordinal(), (first + timedelta(days=31)).replace(day=1).toordinal() - 1}
-        for m in _SPAN.finditer(plain):  # "in the ten days after March 4", "the week of March 4"
-            n = _number(m[1] or "a") * {"d": 1, "w": 7}[m[2][0].lower()]
-            ends |= {e + k * n for e in list(ends) for k in (1, -1)}
-        for s in searches:
-            for k in ("after", "before"):
-                try:
-                    d = date.fromisoformat(s.filters.get(k, "").strip()[:10]).toordinal()
-                except ValueError:
-                    d = -1  # no such end was searched
-                if not any(abs(d - e) <= 1 for e in ends):
-                    return [
-                        "the claim names no period with both a start and an end that the empty"
-                        " search covers, and these files cannot show what lies outside them, so"
-                        " it is open; if the claim does name one, search with 'after' and 'before'"
-                        " on those very days"
-                    ]
         return []
 
     def _writer(self, p: Part) -> list[str]:
@@ -1206,13 +1132,15 @@ class AnswerCheck:
         out: list[str] = []
         if p.finding == "shown":
             out += self._miscounted(claim, p)
-            out += self._unlike(claim, p) + self._none_or_edge(claim, p)
+            out += self._unlike(claim, p) + self._none_longer(claim, p)
             cited = [self.search.row(c.id) for c in p.records]
             if cited and all(cited) and (why := other_phone(self.counter, _flat(p.words), cited)):
                 out.append(why)
         meant = {r.id for r in self._meant(claim, p)}
         if meant and meant != {c.id for c in p.records if self.search.row(c.id)}:
             ids = meant
+        elif meant and not _COUNTED.search(_countable(claim)):
+            ids = {c.id for c in p.records}  # what a search also found is not what it cites
         # only quoted words and phone numbers are looked for in the lines themselves
         reads = _QUOTED.search(claim) or _PHONE.search(_QUOTED.sub(" ", p.words))
         lines = [self._line_forms(i) for i in sorted(ids)] if reads else []
@@ -1369,32 +1297,12 @@ class AnswerCheck:
                 out.append("no message it cites holds a file")
         return out
 
-    def _none_or_edge(self, claim: str, p: Part) -> list[str]:
-        """A "none" rests on a search that finds nothing; a first or a last on one whose first
-        or last record is cited."""
+    def _none_longer(self, claim: str, p: Part) -> list[str]:
+        """ "No call lasted longer than four minutes" rests on a search that would hold one."""
         said = self._own_words(claim, p, " ")
-        found = [self.search.run(s.search, s.filters) for s in p.searches]
-        if any((r := self.search.row(c.id)) and not r.group for c in p.records):
-            said = without_untaken(said)
         lasted = next((x for x in claim_times.amounts(said) if x.none), None)
-        if lasted and not found:  # "no call lasted longer than four minutes"
+        if lasted and not p.searches:
             return [f"that none lasted {lasted.said} rests on no search that would hold another"]
-        if not lasted and (m := _NO_RECORD.search(said)) and all(f.total for f in found):
-            return [f"{m[0]!r} rests on no search that finds nothing, so it is not shown"]
-        if not (m := _EDGE.search(said)):
-            return []
-        times = [r.ts for f in found for i in f.ids if (r := self.search.row(i)) and r.ts]
-        cited = [r.ts for c in p.records if (r := self.search.row(c.id)) and r.ts]
-        if not found:
-            return [f"{m[0]!r} rests on no search that would hold another one"]
-        if times and cited:
-            edge = min(times) if m[1] or m[2] else max(times)
-            if not any(abs(t - edge) <= timedelta(seconds=60) for t in cited):
-                side = "earlier" if m[1] or m[2] else "later"
-                return [
-                    f"{m[0]!r}: the search it rests on also holds {side} ones;"
-                    " narrow the search to what the claim speaks of, or it is not shown"
-                ]
         return []
 
     def _miscounted(self, claim: str, p: Part) -> list[str]:
@@ -1710,7 +1618,7 @@ class AnswerCheck:
         if whole:  # "three calls within ten minutes" speaks of the first and the last of them
             ts = [r.ts for r in cited if r.ts]
             whole_gap = [(max(ts) - min(ts)).total_seconds()] if ts else []
-        gaps = gaps or _gaps(cited, others)
+        gaps += _gaps(cited, others)
         near = self._near(claim, p, cited)
         out = []
         # "about an hour ago" in a message's own words

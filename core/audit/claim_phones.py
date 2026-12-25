@@ -73,6 +73,8 @@ def other_phone(counter: Counter, said: str, rows: Sequence[Any]) -> str:
     on = _names_on(counter, rows)
     for m in IN_FILE.finditer(counter.marked(named, on)):
         n = next(iter(re.findall(r"\x02([^\x03]*)\x03", m[0])), "")
+        if n in {a.casefold() for a in search.apps}:  # "Telegram recorded that ..."
+            continue
         if n and not any(n in counter.sides(r)[2] | _users(counter, r) for r in rows):
             return f"no record it cites stands in the file of {n!r}"
     return ""

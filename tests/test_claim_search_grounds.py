@@ -1,6 +1,6 @@
-"""What a part called "shown" may rest on (core/audit/claim_grounds.py): who is on a side only from
-the record itself, and a first, an only or a never only from a search that would have found the
-others. Every name, number and text is made up."""
+"""What a part called "shown" may rest on (core/audit/claim_who.py and claim_reach.py): who is on
+a side only from the record itself, and a first, an only or a never only from a search that would
+have found the others. Every name, number and text is made up."""
 
 from __future__ import annotations
 

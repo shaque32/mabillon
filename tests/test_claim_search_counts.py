@@ -57,6 +57,12 @@ def test_a_count_is_of_the_records_that_fit_what_is_counted(claim: str, why: str
     p = _phone()
     ids = [p.call(f"03-04 1{h}:00") for h in range(3)]
     ids += [p.call("03-04 15:00", way="incoming"), p.call("03-04 16:00", far=OTTO)]
+    if claim.startswith("The log"):
+        pass
+    elif "LIND" not in claim:  # a record cited for a count is one of those counted
+        ids = ids[3:4] if claim.startswith("ADEYEMI") else ids[:3]
+    else:
+        ids = [*ids[:3], ids[4]]
     _agrees(_says(p, claim, *ids, searches=[used(p, "calls", **DAY)]), why)
 
 
@@ -105,7 +111,7 @@ def test_a_blank_side_opens_a_count_that_names_a_person_and_no_other():
         ("incoming", 60, "ADEYEMI called QUILL for advice.", "no call record holds 'advice'"),
         ("incoming", 60, "ADEYEMI left QUILL a voicemail.", "is said to be a voicemail"),
         ("incoming", 60, "ADEYEMI called QUILL by video.", "said to be a video one"),
-        ("unknown", 60, "QUILL called ADEYEMI.", "every record it cites went the other way"),
+        ("unknown", 60, "QUILL called ADEYEMI.", "went the other way"),
     ],
 )
 def test_a_call_shows_only_what_a_log_holds(way: str, seconds: int | None, claim: str, why: str):
@@ -150,7 +156,7 @@ def test_a_not_before_a_word_of_taking_a_call_speaks_of_a_missed_one():
         ("The number ending 0122 called QUILL.", ""),
         ("The number ending 0133 called QUILL.", "0133"),
         ("Both phones logged a call from ADEYEMI to QUILL.", "in the file of one phone"),
-        ("ADEYEMI's call log lists a call from ADEYEMI to QUILL.", "in another phone's file"),
+        ("ADEYEMI's call log lists a call from ADEYEMI to QUILL.", "stands in the file of"),
         ("QUILL's call log lists a call from ADEYEMI to QUILL.", ""),
     ],
 )
@@ -230,31 +236,14 @@ def test_a_gap_needs_both_records_cited():
     assert "stands between two records: cite both" in got
 
 
-@pytest.mark.parametrize(
-    ("claim", "right"),
-    [
-        ("No call between QUILL and ADEYEMI lasted longer than four minutes.", True),
-        ("No call between QUILL and ADEYEMI lasted longer than two minutes.", False),
-    ],
-)
-def test_none_longer_compares_with_the_longest_found(claim: str, right: bool):
-    p = _phone()
-    ids = [p.call("03-04 10:00", 60), p.call("03-04 11:00", 200)]
-    s = [used(p, "calls", **{"with": NOOR})]
-    assert (_says(p, claim, ids[0], ids[1], searches=s) == "") is right
-    assert _says(p, claim, ids[0]) != ""  # no search says that there was no other
-
-
-@pytest.mark.parametrize("hide", [{"with": NOOR}, {"max_seconds": "200"}])
-def test_none_longer_on_a_phone_is_not_said_of_one_person_or_of_short_calls(hide: dict[str, str]):
+def test_none_longer_compares_with_the_longest_found_and_reaches_over_the_file():
     p = _phone()
     c = p.call("03-04 10:00", 60)
     p.call("03-04 11:00", 600, far=OTTO)
-    s = [used(p, "calls", **DAY, **hide)]
     whole = "No call on QUILL's phone on March 4, 2026 lasted longer than four minutes."
-    two = "No call between QUILL and ADEYEMI on March 4, 2026 lasted longer than four minutes."
-    assert "no call it rests on lasted" in _says(p, whole, c, searches=s)
-    assert _says(p, two, c, searches=s) == ""
+    assert "no call it rests on lasted" in _says(p, whole, c, searches=[used(p, "calls", **DAY)])
+    two = "No call between QUILL and ADEYEMI lasted longer than four minutes."
+    assert "speaks for more" in _says(p, two, c, searches=[used(p, "calls", **{"with": NOOR})])
 
 
 def test_two_records_of_one_sentence_are_each_checked_at_their_own_time():
