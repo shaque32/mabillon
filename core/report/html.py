@@ -286,7 +286,7 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   changed". Reader govdoc-pdf/6: a paragraph that opens mid-sentence, or that may be the rest of
 #   the numbered paragraph on the page before, says so beside its place, and so does one with a
 #   raised number in a sentence, which may be a footnote's mark (govdoc.page_break_note).
-REPORT_VERSION = "0.49.0"
+REPORT_VERSION = "0.54.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
