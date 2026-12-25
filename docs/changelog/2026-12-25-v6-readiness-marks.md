@@ -1,4 +1,4 @@
-## 2026-12-25: Validation scorer prints v6's readiness marks (#PR)
+## 2026-12-25: Validation scorer prints v6's readiness marks (#390)
 - Changed: with `--plan v6` the scorer (1.9.0, `eval/validation/score_examiner.py`) prints three marks
   beside the bars, from plan amendment 7. They answer "is this build ready for a supervised pilot".
   - M1: a reviewer accepts every labeled item. At most 1 claim may end up wrongly Supported or
@@ -8,7 +8,7 @@
     of its 95% interval at least 60%. This is a ceiling, never an accuracy.
   - A careless reviewer (5% and 10% of decisions wrong, three fixed seeds each) is shown and is no mark.
   - No bar changes, and no other plan's score changes.
-- Where: local only; it waits for Arsh's signature on amendment 7
+- Where: PR #390; it waits for Arsh's signature on amendment 7
 - Verified: `tests/test_validation_examiner.py` (synthetic data) and the scorer's other tests, 383 passed.
   Scored on the stored practice run of v5's two phones (development data, build `906655e`, 2026-12-24, no
   model call): M1 4 of 150 wrong, M2 4 of 150, M3 25 of 99, so all three fail there. Every other line of
