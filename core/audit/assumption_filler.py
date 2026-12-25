@@ -112,7 +112,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
-from core.audit import call_tally, case_events, no_contact, saved_contact
+from core.audit import call_tally, case_events, no_contact, saved_contact, touching_words
 from core.audit._llm_json import (
     PROMPTS_DIR,
     BadModelOutput,
@@ -319,7 +319,10 @@ MAX_PROPOSALS = 8
 #      check supports one alone.
 #  34: a display name on one Skype id written with and without Skype's own "8:" before it is
 #      one account (`checks/_common.norm_identifier`), so a caller row is made for it.
-FILLER_VERSION = "34"
+#  35: two days are one range only where the claim writes one ("between March 17 and March 24"),
+#      and a date, a month or a call length is read only when the words beside it are on a short
+#      list (`touching_words.py`): never "every day but", "the week of", "a maximum of".
+FILLER_VERSION = "35"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1607,7 +1610,6 @@ def check_window(
         template_id == "no_contact" and _has_word(low, "first")
     )
     open_end = any(_has_word(low, w) for w in OPEN_END)
-    last = end - timedelta(microseconds=1)
 
     for rm in _RANGE_TIME_RE.finditer(as_written):
         # "between 9 and 11 p.m.": the start is near 9 p.m. and the end near 11 p.m., not
@@ -1642,14 +1644,41 @@ def check_window(
         plain_claim = _unquoted(flat_claim)
         at = flat_claim.find(words) if words else -1
         while at >= 0:
+            begin, stop = at, at + len(words)
             for run in _MONTH_RUN_RE.finditer(plain_claim):
                 if run.start() < at + len(words) and at < run.end():
                     if months_stated(run.group(0)) != months:
                         raise Reject(
                             "the words are cut from a longer run of months the claim states"
                         )
+                    stop = max(stop, run.end())
+                    begin = min(begin, run.start())
+            month = _MONTH_WORD_RE.search(plain_claim, begin)
+            if _tested(template_id) and month is not None:
+                other = touching_words.before_a_month(plain_claim, month.start())
+                other = other or touching_words.after_a_date(plain_claim, stop)
+                if other is not None:
+                    raise Reject(f"code does not read {other!r} beside the month")
             at = flat_claim.find(words, at + 1)
         return
+    _check_ends(start, end, as_written, template_id, years, times, mentions, open_start, open_end)
+    if _tested(template_id):
+        _check_days(start, end, raw_written, claim, years, template_id, open_start, open_end)
+
+
+def _check_ends(
+    start: datetime,
+    end: datetime,
+    as_written: str,
+    template_id: str,
+    years: set[int],
+    times: list[time],
+    mentions: list[_DateMention],
+    open_start: bool,
+    open_end: bool,
+) -> None:
+    """check_window's rules on a range of dates and times: each end is one the claim states."""
+    last = end - timedelta(microseconds=1)
     after = []
     for m in _DATE_RE.finditer(as_written):
         head = as_written[: m.start()]
@@ -1727,6 +1756,156 @@ def check_window(
     if open_start and _date_stated(end.date(), mentions, years):
         return  # "before March 12": ends at the start of March 12
     raise Reject(f"window end {last.date()} is not a date the claim states")
+
+
+# after the second number of "March 18, 2026 and 2 a.m.": an hour or a count, not a day
+_NOT_THAT_DAY_RE = re.compile(
+    rf"\s*(?:[ap]\.?m\b|o'clock\b|(?:{_ZONE}))|\s+(?:[\w-]+\s+)?"
+    r"(?:calls?|i?messages?|texts?|times|minutes?|seconds?|hours?|people|photos?|e-?mails?)\b",
+    re.IGNORECASE,
+)
+
+
+def _days_written(plain: str, years: set[int]) -> list[touching_words.Day]:
+    """Every day a text writes with its month, in order; a range's two ends are two days."""
+    out: list[touching_words.Day] = []
+    for m in _DATE_RE.finditer(plain):
+        month = _MONTHS[m.group(1).lower()]
+        y_end = int(m.group(6)) if m.group(6) else None
+        y = int(m.group(3)) if m.group(3) else y_end
+        first_end = m.end(3) if m.group(3) else m.end(2)
+        if m.group(5) is None or _NOT_THAT_DAY_RE.match(plain, m.end()):
+            out.append(touching_words.Day(m.start(), first_end, month, int(m.group(2)), y))
+            continue
+        month_2 = _MONTHS[m.group(4).lower()] if m.group(4) else month
+        at = m.start(4) if m.group(4) else m.start(5)
+        out.append(touching_words.Day(m.start(), first_end, month, int(m.group(2)), y))
+        out.append(touching_words.Day(at, m.end(), month_2, int(m.group(5)), y_end or y))
+    for m in _NUM_DATE_RE.finditer(plain):
+        month, day, year = (int(x) for x in m.groups())
+        out.append(touching_words.Day(m.start(), m.end(), month, day, year))
+    return sorted(out, key=lambda d: d.start)
+
+
+def _more_days_after(plain: str, day: touching_words.Day) -> bool:
+    """Whether day numbers with no month follow a day: "March 18 & 22", "March 18, 2026 or the
+    22nd". Never a number of something ("March 18, 2026, 14 messages", "the SECOND PHONE")."""
+    m = _MORE_DAYS_RE.match(plain, day.end)
+    if m is None or re.match(rf"\s+(?:{_NOT_A_DAY_NOUNS})\b", plain[m.end() :], re.IGNORECASE):
+        return False
+    # after a written year a comma alone starts the sentence: "March 18, 2026, 14 WhatsApp calls"
+    return day.year is None or not re.match(r"\s*,(?!\s*(?:and|or|&|/))", plain[day.end :])
+
+
+def _check_days(
+    start: datetime,
+    end: datetime,
+    as_written: str,
+    claim: str,
+    years: set[int],
+    template_id: str,
+    open_start: bool,
+    open_end: bool,
+) -> None:
+    """Hold a range a check tests to the days the claim writes and the words that touch them.
+
+    - Two days are one range only where the claim writes one: "from March 17 to March 24",
+      "between March 17 and March 24", never "on March 17 and March 24", whose days between are
+      no part of the claim. Days in a row ("on March 18 and 19") are one range for a count or
+      an absence.
+    - A day joined to another ("March 18 or 22", "March 18 & 22") is never read alone where the
+      other would then be left out: for a count or an absence always, for a record when the
+      claim leaves the day open.
+    - The words touching a day are on a short list that leaves it that day
+      (`touching_words.before_a_date`): not "every day but", "the week of", "around".
+    """
+    flat, words = _flat(_nfc(claim)), _flat(_nfc(as_written.strip()))
+    plain = _unquoted(flat)
+    days = _days_written(plain, years)
+
+    def on(d: date) -> list[int]:
+        return [
+            i
+            for i, w in enumerate(days)
+            if (w.month, w.day) == (d.month, d.day)
+            and (w.year == d.year if w.year is not None else d.year in years)
+        ]
+
+    spans = []
+    at = flat.find(words) if words else -1
+    while at >= 0:
+        spans.append((at, at + len(words)))
+        at = flat.find(words, at + 1)
+    inside = [i for i, w in enumerate(days) if any(a < w.end and w.start < b for a, b in spans)]
+    two_sided = template_id in TWO_SIDED_TEMPLATES
+    if two_sided and any(touching_words.turned_round(plain, w.start) for w in days):
+        # "between March 1 and March 31, 2026, except on March 21"
+        raise Reject("the claim takes a day out of its range, or names one of several")
+    first_day, last_day = start.date(), (end - timedelta(microseconds=1)).date()
+    pair: tuple[int, int] | None = None
+    if open_start or open_end:
+        singles = inside
+        if end - start == _DAY and start.time() == time(0, 0) and on(first_day):
+            # "on or before March 18" is not March 18 alone
+            raise Reject("the claim leaves the range open; one day of it is not the range")
+        if len(inside) == 2 and touching_words.one_range(plain, *(days[i] for i in inside)):
+            pair = (inside[0], inside[1])  # "from March 10, 2026 until March 12, 2026"
+            singles = [pair[0]]
+    else:
+        whole = start.time() == time(0, 0) and end.time() == time(0, 0)
+        near = [timedelta(0)] if whole else [timedelta(0), _DAY, -_DAY]
+        firsts = sorted({i for n in near for i in on(first_day + n)})
+        lasts = sorted({i for n in near for i in on(last_day + n)})
+        singles = [i for i in inside if i in firsts or i in lasts] or firsts or lasts
+        if len({(days[i].month, days[i].day) for i in singles}) > 1 or (
+            whole and first_day != last_day
+        ):
+            pairs = [
+                (i, j)
+                for i in firsts
+                for j in lasts
+                if i < j
+                and (
+                    (j == i + 1 and touching_words.one_range(plain, days[i], days[j]))
+                    or (
+                        two_sided
+                        and whole
+                        and j - i == (last_day - first_day).days
+                        and all(k in on(first_day + (k - i) * _DAY) for k in range(i, j + 1))
+                        and touching_words.day_list(plain, days[i : j + 1])
+                    )
+                )
+            ]
+            if pairs:
+                pair = pairs[0]
+                singles = [pair[0]]
+            elif first_day != last_day:
+                raise Reject("the claim writes separate days, not one range")
+    for i in singles:
+        if (
+            before := touching_words.before_a_date(
+                plain,
+                days[i].start,
+                open_end=open_start or open_end,
+                spoken_of=template_id == "weekday_date",
+            )
+        ) is not None:
+            raise Reject(f"code does not read {before!r} before the date")
+    for i in [pair[1]] if pair else singles:
+        if (after := touching_words.after_a_date(plain, days[i].end)) is not None:
+            raise Reject(f"code does not read {after!r} after the date")
+        if _more_days_after(plain, days[i]):
+            raise Reject("the claim writes another day beside the one read")
+    ends = (pair[0], pair[1]) if pair else None
+    for i in singles if ends is None else ends:
+        for j in (i - 1, i + 1):
+            if not 0 <= j < len(days) or (ends is not None and j in ends):
+                continue
+            if (days[i].month, days[i].day) == (days[j].month, days[j].day):
+                continue
+            joined = touching_words.joined_day(plain, days[i], days[j])
+            if joined is not None and (two_sided or joined in ("or", "nor", "/")):
+                raise Reject("the claim writes another day beside the one read")
 
 
 ABOUT_MINUTES = 8  # "at about 7:58 p.m." is 7:50 to 8:05 (the signed case01 sheet, C09)
@@ -4620,6 +4799,7 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
     lead, rest = (m.group("lead"), m.group("rest")) if m else (None, words)
     if claim:
         text, leads = " ".join(_plain_apostrophes(claim).split()), set()
+        unread: str | None = None
         # Found case-insensitively in the text itself: a lower-cased copy can be longer
         # ("İ" is two characters lower-cased), and its index would point elsewhere.
         at = re.compile(re.escape(words), re.I)
@@ -4647,6 +4827,11 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
                 )
             if _BOUND_AFTER_RE.match(text[i + len(words) :]):
                 raise Reject(f"the claim writes a bound after the duration {as_written!r}")
+            unread = (
+                unread
+                or touching_words.before_a_length(head)
+                or touching_words.after_a_length(text[i + len(words) :])
+            )
             leads.add(" ".join(before.group("lead").lower().split()) if before else None)
             found = at.search(text, i + 1)
             i = found.start() if found else -1
@@ -4654,6 +4839,9 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
             raise Reject(
                 f"the claim writes {as_written!r} more than once, with other words before it"
             )
+        # the short lists last: any other word beside the length is one code does not read
+        if unread is not None:
+            raise Reject(f"code does not read {unread!r} beside the duration {as_written!r}")
         if leads:
             lead = leads.pop()
     v, step = _length(rest)
@@ -8075,6 +8263,11 @@ class LocalAssumptionFiller:
                 raise Reject(
                     "the claim states a time to the second, which a range in minutes does not test"
                 )
+            text = _unquoted(_flat(_nfc(claim.text)))
+            at = text.find(_flat(_nfc(w.raw)))
+            if _tested(template_id) and (at < 0 or touching_words.turned_round(text, at)):
+                # "on any day but the day after the RAID"
+                raise Reject("the claim takes the event's day out, or names one of several")
             # A day code reads from the expert's event, not from words the claim writes, so it
             # is not a date check_window can find in the claim (case_events, schema 0.7.0).
             return self._zoned_window(None, w.start, w.end, device_ids, w.raw)

@@ -5362,8 +5362,8 @@ def test_coderabbit_on_22b0736_a_count_on_an_app_the_claim_does_not_name_is_refu
 
 
 def test_coderabbit_on_22b0736_a_second_date_no_range_covers_is_read(conn):
-    # the range covers March 12 alone, so March 13 goes to an expert-only event; a range over
-    # both dates reads them both
+    # the range covers March 12 alone, so March 13 goes to an expert-only event. So does a range
+    # over both dates: a message on one of the days alone would pass it (filler 35).
     text = (
         "On March 12, 2026 and on March 13, 2026, PETROV wrote to @northstar: "
         '"need 2 more by friday".'
@@ -5374,14 +5374,12 @@ def test_coderabbit_on_22b0736_a_second_date_no_range_covers_is_read(conn):
     both = "On March 12, 2026 and on March 13, 2026"
     for start, end, event in (
         ("2026-03-12T00:00", "2026-03-13T00:00", True),
-        ("2026-03-12T00:00", "2026-03-14T00:00", False),
+        ("2026-03-12T00:00", "2026-03-14T00:00", True),
     ):
         answer = [C05_ANSWER[0], {**C05_ANSWER[1], "window": W(both, start, end)}]
         made, filler = build_text(conn, text, ClaimType.COMMUNICATION, answer)
         rows = {a.template_id for a in made}
         assert ("event" in rows) is event, (start, end, rows, filler.drops)
-        if not event:
-            assert "record_time" in rows, filler.drops
     made, _ = build_text(conn, C05_TEXT, ClaimType.COMMUNICATION, C05_ANSWER)
     assert sorted(a.template_id for a in made) == ["record_time", "sender"]
 

@@ -498,7 +498,7 @@ def test_a_length_no_row_tests_keeps_the_event(conn, text, kind):
             ["a thirty second"],
         ),  # fmt: skip
         # a comma after a unit never leads into a bare "a second" (CodeRabbit on #279)
-        ("after one minute, a second call", (60, 119), ["one minute"], []),
+        ("ended after one minute, a second call", (60, 119), ["one minute"], []),
         ("placed a second, telephone call", (1, 1), [], []),
         ("for a second time", (1, 1), [], []),
         ("over a second line", (1, 1), [], []),
