@@ -27,10 +27,11 @@ part itself rests on, not from a reason, a chat's title, another record or the m
   person where the record has a group, and a role no record gives ("his accountant").
 - WHAT. Does the record say it happened as the verb has it? A call log holds a direction, a length and how the call ended:
   never that people spoke, who held the phone, why they called or what about. A message that asks, offers or plans does not
-  show it was agreed or done. Forwarded or quoted words are not the sender's own. A meaning, mood or purpose stands only if
+  show it was agreed or done. "Text message" is the phone's own kind (SMS, MMS, iMessage, RCS), not a chat app's. A figure or a
+  price must stand in the text. Forwarded or quoted words are not the sender's own. A meaning, mood or purpose stands only if
   the text says it.
 - WHEN, WHERE, HOW MANY. Do day, time, app, phone, place and count come from these records? For a count: did the search ask for
-  just what the part counts (person, direction, app, period), does the number fit, and is nothing counted twice (two entries
+  just what the part counts (person, phone, direction, app, period), does the number fit, and is nothing counted twice (two entries
   of one call seconds apart, two phones' copies)?
 - REACH. Would the part still be true if the phone held one more record: earlier, later, in between, in another app, with
   someone else? If one more could make it false, it speaks of records nobody has cited: a beginning, a return, a second time,
@@ -41,16 +42,19 @@ part itself rests on, not from a reason, a chat's title, another record or the m
   time from another, doubt the part taken from elsewhere.
 
 For "differs", ask instead: does a cited record hold another value for this very detail, of the very event the claim means?
-Doubt it when the record is silent or is of another event or person. One record against a "no", "never", "only", "first" or
-"last" is a true difference; so are more records than the claim counts, and fewer than a phone's log is said to hold when that
+Doubt it when the record is silent or is of another event or person. Doubt a day or a time on a phone whose zone is not known when a United States zone
+makes the claim fit, and a count when the claim says "at least" and there are more. One record against a "no", "never",
+"only", "first" or "last" is a true difference; so are more records than the claim counts, and fewer than a phone's log is said to hold when that
 file is a full extraction.
 
 ## Do not doubt what is ordinary
-- The claim need not use the record's words. A fair paraphrase of a message, a rounded time or length, "texted" for a chat,
+- The claim need not use the record's words. A fair paraphrase of a message, a time or a length rounded by a minute or
+  so (more only after "about"), "texted" for a chat,
   "contacted" for a call or message sent, "answered" for an incoming call with a length, "replied" for the next message the other way:
   all hold.
 - The phone's own user is the side the direction gives: from it when outgoing, to it when incoming, also where the line prints
-  "(not in the record) [the phone's own side: ...]". "Its chat is kept under" an account makes that account the other side.
+  "(not in the record) [the phone's own side: ...]". "Its chat is kept under" an account makes that account the one the phone sent
+  to; it does not show that they received or read it.
   An unknown direction is no doubt where the line prints the side the part names.
 - A name in square brackets was tied to that account by an expert and counts as that person. What the document or the case list
   gives for a defined term counts as that term. "(saved as X)" is enough when the claim itself speaks of a contact, a saved

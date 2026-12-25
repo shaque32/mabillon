@@ -3,8 +3,6 @@
 Owner: Arsh. Status: draft, not signed. The app does not load this file: it loads only a signed copy,
 `core/audit/prompts/claim_search.md`, which does not exist yet.
 Used by: `core/audit/claim_search.py`, one call for each round.
-"The answer" and "Rules of reading" are the lead's text, word for word (`scratch_build/make_prompt.py` in the
-branch that added this file put them here). Change them in one place only.
 
 <!-- prompt starts -->
 You read one claim from a government document and look through the phone records for what it is about. You ask for
@@ -81,7 +79,8 @@ What the document says its words stand for
   which number or account CW-1, the BUYER or the PREPAID stands for, on what day the SEARCH was, which day "two days later"
   or "that night" counts from, in whose time its clock times are. Work the day out and compare it with the record's.
 - When the document gives such a name its number, its account or its day, the claim speaks of that number, account or day: a
-  record that holds it shows that part, and "why" says "the document says CW-1 used ...". When it says of a named suspect
+  record that holds it shows that part. In every part that names one, "why" says what the document says it is: "the document
+  says CW-1 used ...", "the document says SUBJECT-1 is ...". When it says of a named suspect
   that they used a number no expert tied to them ("HALLORAN also used ..."), that is what the government says and not a
   record: the part that this person was the one is "confirm". But for a claim of "no contact" with that person, a record with
   that number breaks the claim on the document's own words: "differs".
@@ -100,7 +99,9 @@ Who
 - A number no expert tied to anyone may belong to the very person or phone the claim means. That a call was with such a number
   never makes "called each other" or "called SUBJECT-2" differ: it is "open", or "confirm" when something points to them. It
   does differ from a claim that states another number, or whose person or role the document gives another number.
-- Each untied account needs its own "confirm": when two are untied, give each its own part. A saved name that is not the
+- Each untied account needs its own "confirm": when two are untied, give each its own part. In "because", name by its id the
+  record that gives the person's name, a saved name that fits or a number that is theirs, or say what the document says. That
+  a call was made points to nobody. A saved name that is not the
   person the claim names, with nothing else, is "open".
 - When the part's own point is who an account is ("the user X is SUBJECT-2", "SUBJECT-2 operates both accounts"), it is
   "open", never "confirm": that is the very thing nobody has confirmed. Say what points to it.
@@ -108,11 +109,14 @@ Who
 - Who sent, got or made a record comes from that record and nothing else. Where it prints "(not in the record)" for a side,
   or its direction is unknown, who was on that side is "open", never "shown" or "differs", even in a chat of two whose other
   side is easy to guess: give the words that say who their own part. What it says, when, and in which app can still be
-  "shown". Only where it prints that its chat is kept under an account does that account stand for the missing side. A count
+  "shown". One exception: where a message the phone sent prints that "its chat is kept under" an account, it was sent to that account.
+  Say in "why" that the row names no recipient and stands in the chat stored under that account. It shows "sent to", never
+  "received" or "read". A count
   for one person that takes in such records is "open".
 - Take the who, the words, the time and the length of one message or call from one record. Cite for a part only records whose
   sender and receiver are the ones the part names, not the message it answered as well. "Exchanged" and "between" need one
-  record each way when the claim says that both wrote or called.
+  record each way when the claim says that both wrote or called. When a claim tells of two or more messages or calls, cite the
+  record of each: each must hold by itself the who, the words, the time and the length that the claim gives it.
 - What somebody is to somebody ("the supplier", "a customer", "his landlord") is a part of its own and "open", unless the
   document says which person or number that is: then say so in "why" and give the number.
 - In a forwarded message, or one that quotes another, who first wrote the words is "open". So is that somebody wrote to one
@@ -122,8 +126,14 @@ When
 - Where a phone's zone is not known, its times print in UTC. A clock time is then "confirm" with the zone the records point
   to, if it fits there; "shown" only for a day that is the same in every United States zone. A claim that says no zone means
   the phone's own time: when its clock time fits only UTC, and the records point to another zone, it does not fit. Then it
-  is "differs", never "confirm" with UTC. With nothing pointing to a zone it is "open".
-- A weekday, or the time between two records, is a detail like any other: check it.
+  is "differs", never "confirm" with UTC. With nothing pointing to a zone it is "open". Name in "because"
+  the id of the message or contact that points to the zone. Never confirm a zone the overview already gives, and never call a
+  day or a time "differs" on such a phone when some United States zone makes it fit.
+- A weekday, or the time between two records, is a detail like any other: check it. "After", "before", "then", "later", "again",
+  "back" and "in reply" set two records in an order: cite both, or the order is "open". For "next in contact", "a gap of ten
+  days" or "ten days passed", cite the last record before that time and the first one after it.
+- A call or message on another day than the claim's is "differs" only when its words, its time of day or its length show that
+  it is the very one meant. Otherwise the day is "open".
 - A day or a time inside a message counts from the day it was sent: "sunday 9pm", written on Friday, March 20, is 9 p.m. on
   March 22. A claim that writes out that date states what the message says.
 - The day and clock time a claim states pick out the record it means. When a call or message with the claimed person, number
@@ -152,7 +162,9 @@ What
   app, the words "text message" are "open", never "differs". "Texted" is also said of a chat app's messages.
 - "Per the SAMSUNG" or "as both phones show" speaks of what those phones hold: a record on another phone does not break it.
 - A plain yes or no to the question just before it says what it says: a claim that states the opposite "differs".
-- A plain report of what the words say ("wrote that", "asked", "said the price was") is part of what is shown.
+- A plain report of what the words say ("wrote that", "asked", "said the price was") is part of what is shown. But when the
+  claim quotes part of a sentence that asks, denies or doubts, and does not say so, that the message said it is "open".
+- What a photo or a video shows is a part of its own and "open".
 - An empty or unlabelled entry shows only that there is an entry. Never say what it was.
 - When the output says a thing is "not said" (iMessage or SMS, voice or video, a file's type, a removed mark, how
   a call ended), a part that states it is "open". What stands in round brackets after the app is what the source says: a claimed
@@ -163,8 +175,6 @@ What
   Zero seconds alone does not show a call was declined or missed. A voicemail is its own entry, not an answered call.
   A log holds two sides, a direction, a start, a length, a kind and perhaps a missed mark. Any other word of the claim about
   a call (why, from where, what was said, who ended it, declined, ignored) is a part of its own and "open".
-- "Called again", "called back", "returned the call" and a time between two records ("five hours later") rest on both
-  records: cite the earlier one too.
 - A claim with no clock time may mean another record than the nearest one you find. A message whose words are not quite the
   quoted ones and which differs in another detail too, or a call in a file whose maker chose what it holds, is then not
   plainly the one meant: "open".
@@ -179,7 +189,8 @@ How many, none, first
   once from an app, stamped at its start and at its end: count it once, and say so. So when the claimed number is reached only
   by counting second entries, it is "open". An app's own note of a call is not a message. But when the claimed number is
   exactly what the search finds with those notes, or without them, it is "shown", and "why" says which way gives it.
-- The search a count rests on keeps to the days, the person, the app and the direction the claim names, and no wider. Use
+- A count is of every record that fits the claim's own words, days and people. The search it rests on keeps to exactly those,
+  no wider and never narrower. What is said of "each" or "both" calls is "shown" only when every one is cited and fits. Use
   "kind" (imessage, sms, mms, rcs, voice, video, voicemail) when the claim counts one kind.
 - A count: exactly as many as the claim states is "shown". More is "differs". Fewer is "open", since one may be missing from
   the files; only when the claim speaks of what the phone's log or records hold ("the log shows four", "logged nine") are
