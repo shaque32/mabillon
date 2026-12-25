@@ -137,7 +137,7 @@ or is only reported in a changelog entry or project record, it says so.
   `govdoc-pdf/5` (`core/ingest/govdoc.py`, #300, #365); challenge step 1.0.0
   (`core/audit/challenge.py`); testability step 0.3.0 (`core/audit/testability.py`, #265);
   pipeline 0.2.1 (`core/pipeline.py`; 0.2.0 #104, 0.2.1 #299); reproducibility bundle format
-  1.4.0 (`core/bundle/export.py`, #299; 1.4.0 #388); validation scorer 1.8.0
+  1.4.0 (`core/bundle/export.py`; 1.3.0 #299, 1.4.0 #388); validation scorer 1.8.0
   (`eval/validation/score_hickman.py`; 1.4.0 #259, 1.4.1 #262, 1.5.0 #263, 1.6.0 #271, 1.7.0
   decided recall and the always-Unproven baseline on the card, `--plan v5|v6` bars, #294; 1.8.0 #367);
   import check 1.3.2 (`eval/validation/import_check.py`, eval only; #319, #321, #322, #324,
@@ -460,11 +460,12 @@ name for one-by-one decisions (`core/claims/guard.py`), and the Claims table sho
 claim's paragraph in a fold, open for those claims. Since #305 (claims.md v1.1, unmeasured: the
 check above was on v1.0), a proposed claim is dropped when a double-quoted span in it, or a single-quoted span of three
 or more words, is not in its paragraph as whole words ("quote not verbatim in paragraph"), and the length limit is
-1,500 characters (`core/claims/extract.py`). Since #379, a claim with a name, number, date or time
-its paragraph does not write is marked and left out of Accept all; handles, accounts, files, labels
-and quotes that do not match still drop it. Set up lists each paragraph where a proposal was left
+1,500 characters (`core/claims/extract.py`). Since #379, a claim with a name, or a number, date or time whose
+digits all appear in its paragraph but not as the claim writes them, is marked and left out of Accept
+all; a claim with digits found nowhere in its paragraph is still dropped ("numbers not in
+paragraph"), and handles, accounts, files, labels and quotes that do not match still drop it. Set up lists each paragraph where a proposal was left
 out and each sentence with no proposed claim (#379). A claim extraction re-test on 2026-12-24
-failed 6 of 8 bars (reported in #379's changelog entry; not re-run here, and the bars have not been
+failed six of eight bars (reported in the description of #379; not re-run here, and the bars have not been
 re-measured on new documents since #379).
 
 **Local 14B speed (one timed case01 run on 2026-12-07; the other figures are per call or projected)**
