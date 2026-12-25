@@ -25,7 +25,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 
 
 class _Strict(BaseModel):
@@ -76,8 +76,9 @@ _MON = (
 _DAY = re.compile(
     rf"\b{_MON}\.? (\d{{1,2}})(?:st|nd|rd|th)?\b(?:,? (\d{{4}})\b)?"
     r"|\b(\d{1,2})([/-])(\d{1,2})\5(\d{4}|\d\d)\b(?![/-])|\b(\d{4})-(\d\d)-(\d\d)\b"
-    # "4 March 2026", "the 4th of March"
-    rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?(?:(?: day)? of|(?= [a-z]+\.?,? \d{{4}}\b)) {_MON}\b\.?"
+    # "4 March 2026", "the 4th of March", "18 March", but not "3 may"
+    r"|\b(\d{1,2})(?:st|nd|rd|th)?(?:(?: day)? of|(?= [a-z]+\.?,? \d{4}\b)|(?= (?-i:[A-Z])))"
+    rf" {_MON}\b\.?"
     r"(?:,? (\d{4})\b)?",
     re.I,
 )
@@ -109,10 +110,12 @@ _NUMBER = (
     + "))?)"
 )
 _LENGTH = re.compile(
+    # a time that several calls fall in is no call's length
+    r"(?<!\bspan of )(?<!\bperiod of )(?<!\bwindow of )(?<!\bspace of )"
     rf"(?<!\bwithin )(?<!\d[.:])\b(?:(?:({_NUMBER}|an?)[ -]hours?,? (?:and )?)?"
     rf"(\d+\.\d+|{_NUMBER}|an?)[ -]minutes?(?:(?:,? (?:and )?|-)({_NUMBER})[ -]seconds?)?"
     rf"|({_NUMBER})[ -]seconds?)\b"
-    r"(?! (?:later|after|before|earlier|apart|of|past|to|from))",
+    r"(?! (?:later|after|before|earlier|apart|of|past|to|from|spans?|periods?|windows?))",
     re.I,
 )
 # "less than three minutes", "over a minute": a bound on a length, not the length
@@ -162,7 +165,8 @@ _BOUND = re.compile(
 # What only a reader can say of a message, never one record itself. The first kind a chat can say
 # outright, when one side asks and the other answers; the second and third no record holds. That a
 # reply agreed to something is a reading of it (ruled on the signed key of the public phones).
-_MEANT = r"means?|meant|meaning"
+# "by any means" and "by means of" say how, not what
+_MEANT = r"mean|(?<!by )(?<!any )(?<!other )means(?! of\b)|meant|meaning"
 _MOOD = (
     r"slang|refer(?:s|red|ring)? to|refer(?:ence|ring)|impl(?:y|ies|ied|ying)"
     r"|suggest(?:s|ed|ing)?|intend(?:s|ed|ing)?|hint(?:s|ed|ing)?|agree[sd]?|agreeing"

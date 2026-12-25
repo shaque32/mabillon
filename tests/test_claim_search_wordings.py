@@ -246,3 +246,37 @@ def test_a_refusal_says_what_to_do_next():
     assert "make that detail a part of its own" in _shown(p, "QUILL called for 9 minutes.", c)
     count = "QUILL placed 4 calls on March 4, 2026."
     assert "if more are there it differs" in _shown(p, count, c, searches=[used(p, "calls")])
+
+
+def test_a_span_that_several_calls_fall_in_is_no_calls_length():
+    p = Phone()
+    ids = [p.call(f"03-04 10:0{n}", 60) for n in (1, 4, 8)]
+    claim = "Three calls with that number were made within a span of ten minutes on March 4, 2026."
+    s = used(p, "calls", **{"with": NOOR, "after": "2026-03-04", "before": "2026-03-04"})
+    assert p.refused(claim, part(claim, "shown", *((i, "") for i in ids), searches=[s])) == ""
+    one = "That call on March 4, 2026 lasted ten minutes."
+    assert "no call it rests on lasted" in p.refused(one, part(one, "shown", (ids[0], "")))
+
+
+def test_a_day_written_before_its_month_needs_no_year():
+    p = Phone()
+    ids = [p.message(when, "hi") for when in ("03-18 23:32", "03-19 00:05")]
+    days = {"after": "2026-03-18 23:30", "before": "2026-03-19 00:40"}
+    claim = "Between 2330 hours on {} March and 0040 hours on 19 March 2026, NOOR sent two texts."
+    for first, said in (("18", ""), ("19", "outside the days")):
+        c = claim.format(first)
+        s = used(p, "messages", **{"from": NOOR, **days})
+        got = p.refused(c, part(c, "shown", *((i, "hi") for i in ids), searches=[s]))
+        assert said in got if said else got == ""
+    wrong = "NOOR wrote to the phone on 17 March."
+    assert "is dated 17 March" in p.refused(wrong, part(wrong, "shown", (ids[0], "hi")))
+
+
+@pytest.mark.parametrize("words", ["by any means", "by means of a chat app"])
+def test_means_of_doing_a_thing_is_not_a_meaning(words):
+    p = Phone()
+    m = p.message("03-04 10:00", "hi")
+    claim = f"NOOR and the phone were not in contact on March 4, 2026 {words}."
+    assert p.refused(claim, part(claim, "differs", (m, "hi"))) == ""
+    meant = "By that NOOR means the lamps."
+    assert "what a person meant" in p.refused(meant, part(meant, "shown", (m, "hi")))
