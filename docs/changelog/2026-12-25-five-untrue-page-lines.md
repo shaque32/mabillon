@@ -30,15 +30,25 @@
     short message ("Meet 7:30?") reads like a printed label. The Selection audit says of such a
     part that messages hold words from it, no longer that they "are just these words".
   - Related threads printed a person's internal id ("person:subject-2"); they print the name.
+    Only punctuation may differ: a line whose emoji, currency or number differs ("$500" and
+    "€500", "2.5" and "2, 5") is counted as not located, and the Selection audit says a message
+    holds the same words "with other symbols or numbers".
   - An exhibit an examiner named with a word Mabillon never prints ("Deleted messages") made its
     own page fail and could refuse the whole report. It now prints by the rule of
     `core/report/record_names.py`: "[exhibit name 1]" in a sentence, with the name listed under it.
     A claim id holding such a word is refused when it is typed, since every page calls a claim by
     its id. A file so named no longer stops the line saying it is not a full extraction. A
     backup saved to a folder so named, and a missing case so named, no longer end in an error page.
+  - Once an examiner linked a phone's owner to a person, every thread on the phone was listed as
+    related, and one account with its person counted as two shared identifiers. Neither holds now.
+  - "Found in 25 messages. Each is shown" was printed when more held the text; it says how many are
+    shown and how many were found.
+  - A single word of a contact's name in front of a quote ("gym:" for "Jake gym") was taken for a
+    sender with no warning; part of a name now counts only where both write it with a capital.
 - Where: PR #389
 - Verified: tests/test_typed_words.py (11 names typed in 20 forms, 4 as a removal
-  reason and a backup folder: no page, report, letter or bundle refused); tests/test_page_faults.py (each fault, on synthetic data; 600 generated lines read the
+  reason and a backup folder: no page, report, letter or bundle refused); tests/test_page_faults.py
+  (each fault, on synthetic data; 600 generated lines read the
   same in the exhibit's section, the Selection audit and the letter).
 - Open: a contact's name that the case does not hold, alone on its line, still counts as a quoted
   message not found. An exhibit added before this change asks to be searched again once.
