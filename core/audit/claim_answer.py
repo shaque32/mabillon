@@ -1021,6 +1021,8 @@ class AnswerCheck:
                     return (
                         f"{min(ids)} holds the very words the claim quotes: judge its details by it"
                     )
+        if len(clocks) != 1:  # the one time of the sentence that the part stands in
+            clocks, days = claim_agrees.in_sentence(claim, self._span(claim, p), clocks, days)
         if len(clocks) != 1 or len(days) != 1:
             return ""
         day, minutes = _date(days[0], None), _minutes(clocks[0])
