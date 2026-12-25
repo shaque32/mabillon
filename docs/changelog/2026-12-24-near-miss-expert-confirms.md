@@ -50,6 +50,7 @@
   Known limit, kept as it is on Arsh's decision (2026-12-25): if a true claim's own message is
   missing from the phone data, the same words on another day, or from another sender, can make the
   claim read Contradicted.
+  A wrong weekday beside December 31, 9999, the last date there is, is not named.
 - Affects: capabilities (a new verdict path that needs an expert)
 - Status doc: pending: rules 0.9.0 with rule 1c (a near miss an expert confirms contradicts); checks
   nearest_record 1.0.0 and claim_weekday 1.0.0; template claim_date; filler 27; report 0.49.0

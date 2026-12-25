@@ -305,10 +305,12 @@ class _Writer:
         """Links to the records, the first `most` of them, then how many more."""
         recs = [self.case.record(r) for r in rids]
         plain = [self._label(r, False) for r in recs]
-        labels = [self._label(r, plain.count(p) > 1) for r, p in zip(recs, plain, strict=True)]
+        alike = Counter(plain)  # counted once: a claim's count can cite thousands of records
+        labels = [self._label(r, alike[p] > 1) for r, p in zip(recs, plain, strict=True)]
+        same = Counter(labels)
         shown = []
         for r, label in list(zip(recs, labels, strict=True))[:most]:
-            if labels.count(label) > 1:  # still alike (no time): number them
+            if same[label] > 1:  # still alike (no time): number them
                 label += e(f" ({labels[: recs.index(r) + 1].count(label)})")
             target = self.href(r.id, assumption, stance) if self.href else None
             shown.append(

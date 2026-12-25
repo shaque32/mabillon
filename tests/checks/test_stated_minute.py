@@ -3,6 +3,7 @@ draft 3, Arsh, 2026-12-24), on small logs. Every value is invented."""
 
 from __future__ import annotations
 
+from datetime import UTC
 from datetime import datetime as D
 from typing import Any
 
@@ -12,7 +13,7 @@ from core.audit.assumptions import instantiate
 from core.audit.checks import run_checks
 from core.audit.checks.nearest import NearestRecordCheck
 from core.contracts import CheckOutcome as O
-from core.contracts import CheckResult
+from core.contracts import CheckResult, TimeWindow
 from tests.checks.helpers import window
 from tests.checks.test_reason_lines import LINKED, OTHER, OWN, OWNER, PLAIN, Y, case
 
@@ -55,6 +56,26 @@ def test_the_call_placed_as_claimed_in_the_stated_minute_passes():
     assert r.outcome is O.PASS and r.record_ids == ("c:1",) and near is None
     assert "that are or may be between them, only c:1 began in that minute" in r.detail
     assert "so 1 other call(s) in the window are not the one the claim names" in r.detail
+
+
+@pytest.mark.parametrize(("clock", "hour"), [("EDT", 5), ("EST", 6)])
+def test_the_minute_is_read_in_both_1_a_m_hours_of_the_night_the_clocks_go_back(clock, hour):
+    # CodeRabbit on #391: a second added on the local clock moved the second hour to the first
+    w = TimeWindow(
+        start_utc=D(2026, 11, 1, hour, 46, tzinfo=UTC),
+        end_utc=D(2026, 11, 1, hour + 1, 2, tzinfo=UTC),
+        tz="America/New_York",
+        raw=f"On November 1, 2026, at about 1:54 a.m. {clock}",
+    )
+    r, near = read(
+        [
+            by_y(1, f"2026-11-01T0{hour}:54:30Z"),
+            by_owner(2, f"2026-11-01T0{hour}:57:30Z"),
+        ],
+        window=w,
+    )
+    assert r.outcome is O.PASS and r.record_ids == ("c:1",) and near is None
+    assert "The claim states 01:54." in r.detail
 
 
 def test_the_call_placed_the_other_way_is_named_and_decides_nothing():

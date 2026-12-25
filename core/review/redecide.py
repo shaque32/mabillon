@@ -260,6 +260,10 @@ def redecide(
     priors = _priors(conn, src["run_id"])
     try:
         with conn:
+            # an answer given while this runs waits for it, so no claim is decided on the answers
+            # before it and stored after it
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
             stipulations = pipeline.load_stipulations(conn)
             for claim in pipeline.load_claims(conn):
                 items = manifest_in.get(claim.id)
