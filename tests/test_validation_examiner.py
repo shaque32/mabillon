@@ -8,6 +8,7 @@ import sqlite3
 import zipfile
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,7 @@ from core.pipeline import last_run, load_evidence
 from core.review import actions
 from core.review.redecide import redecide
 from eval.validation import score_examiner, score_hickman
+from eval.validation.card import rate
 from tests.test_validation_score import scored  # noqa: F401  # the shared synthetic run
 
 EXAMINER = "expert:Blind Examiner"
@@ -31,6 +33,14 @@ def case(scored, tmp_path) -> Path:
     with zipfile.ZipFile(run / "results.zip") as z:
         out.write_bytes(z.read("case.db"))
     return out
+
+
+def _gold(claim: str, verdict: str) -> SimpleNamespace:
+    return SimpleNamespace(claim_id=claim, gold_verdict=Verdict(verdict))
+
+
+def _said(claim: str, verdict: str) -> SimpleNamespace:
+    return SimpleNamespace(claim_id=claim, verdict=Verdict(verdict))
 
 
 def _review(case: Path, claim: str, status: EvidenceStatus, stance: Stance | None = None) -> int:
@@ -97,6 +107,93 @@ def test_the_accept_everything_bound_is_scored_with_no_reviewed_case(
     assert "Not scored: no reviewed case was given (--examiner-case)." in md
     # nothing about the bars or R1 moves with it
     assert s["r1_card"]["card"]["decided_recall"]["k"] == 0
+
+
+def test_the_readiness_marks_are_printed_beside_the_bars(scored, tmp_path, monkeypatch) -> None:
+    s = _score(scored, tmp_path, None, monkeypatch)
+    ready = s["readiness"]
+    assert [m["mark"] for m in ready["marks"]] == ["M1", "M2", "M3"]
+    # the second reviewer accepts only the support, and dismisses the rest
+    every, support = s["after_review"]["accept_everything"], ready["support_only"]
+    assert 0 < support["review"]["accepted"] <= every["review"]["accepted"]
+    assert ready["marks"][2]["result"] == s["r2"]["card"]["decided_recall"]
+    drawn = [(c["rate"], c["seed"]) for c in ready["careless"]]
+    assert drawn == [(r, n) for r in (0.05, 0.10) for n in (0, 1, 2)]
+    assert all(c["review"]["error_rate"] == c["rate"] for c in ready["careless"])
+    md = (tmp_path / "out" / "score.md").read_text("utf-8")
+    assert "## Readiness marks (plan amendment 7; beside the bars, never one of them)" in md
+    # the marks never enter the plan's bars, and no other plan prints them
+    assert not any("M1" in str(b) for b in s["bars"])
+    assert "readiness" not in _score(scored, tmp_path, None, monkeypatch, plan="v5")
+
+
+def test_accepting_only_the_support_dismisses_every_other_labeled_item(case, tmp_path) -> None:
+    from datetime import UTC, datetime
+
+    from eval.simulated_expert import rubber_stamp_review
+
+    with closing(connect(case)) as conn:
+        run = last_run(conn)
+        items = [
+            e for c in run["manifest"].values() for e in load_evidence(conn, c["evidence"])
+            if e.stance is not Stance.IRRELEVANT
+        ]  # fmt: skip
+        conn.execute(
+            "UPDATE evidence_items SET stance = 'contradicts' WHERE id = ?", (items[0].id,)
+        )
+        done = rubber_stamp_review(
+            conn, run["manifest"], lambda: datetime.now(UTC), Stance.SUPPORTS
+        )
+        accepted = {i for ids in done.accepted.values() for i in ids}
+        now = {
+            e.id: e for c in run["manifest"].values() for e in load_evidence(conn, c["evidence"])
+        }
+    assert now[items[0].id].status is EvidenceStatus.DISMISSED
+    assert sum(done.dismissed.values()) == 1
+    assert accepted == {i for i, e in now.items() if e.stance is Stance.SUPPORTS}
+
+
+def _after(n: int, supported: int = 0, contradicted: int = 0, missing: int = 0) -> dict:
+    return {
+        "wrong": {
+            "supported": [f"S{i}" for i in range(supported)],
+            "contradicted": [f"C{i}" for i in range(contradicted)],
+        },
+        "card": {"claims": n, "not_predicted": [f"X{i}" for i in range(missing)]},
+    }
+
+
+def _ceiling(k: int, n: int, missing: int = 0) -> dict:
+    return {"decided_recall": rate(k, n), "not_predicted": ["X"] * missing}
+
+
+@pytest.mark.parametrize(
+    ("everything", "support", "ceiling", "want"),
+    [
+        (_after(150), _after(150), _ceiling(70, 99), [True, True, True]),
+        (_after(150, 1), _after(150, 0, 1), _ceiling(70, 99), [True, True, True]),
+        # one of each is two wrong claims
+        (_after(150, 1, 1), _after(150, 2), _ceiling(69, 99), [False, False, False]),
+        # 70% on few claims is not enough: the interval's lower end is under 60%
+        (_after(150), _after(150), _ceiling(7, 10), [True, True, False]),
+        (_after(150), _after(150), _ceiling(0, 0), [True, True, False]),
+        # a claim with no verdict can't show that nothing went wrong
+        (_after(150, missing=1), _after(150), _ceiling(99, 99, 1), [False, True, False]),
+    ],
+)
+def test_a_mark_passes_only_inside_its_limit(everything, support, ceiling, want) -> None:  # noqa: ANN001
+    got = score_examiner.marks(everything, support, ceiling)
+    assert [m["pass"] for m in got] == want
+    text = "\n".join(score_examiner.mark_lines(got, []))
+    assert text.count("| FAIL |") == want.count(False)
+    for i in everything["wrong"]["supported"] + support["wrong"]["contradicted"]:
+        assert i in text
+
+
+def test_a_wrong_claim_is_named_by_the_verdict_it_got() -> None:
+    gold = [_gold("C1", "supported"), _gold("C2", "unproven"), _gold("C3", "contradicted")]
+    got = [_said("C1", "contradicted"), _said("C2", "supported"), _said("C3", "contradicted")]
+    assert score_examiner._wrong(gold, got) == {"supported": ["C2"], "contradicted": ["C1"]}
 
 
 def test_a_run_under_other_rules_is_not_re_decided(scored, tmp_path, monkeypatch) -> None:
