@@ -368,6 +368,7 @@ class App:
         self._not_added: tuple[Path, setup_case.Refused] | None = None
         self.jobs = jobs.Jobs()
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
+        self._at_work: jobs.Job | None = None  # the job that ran when the page being drawn began
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
         self._exhibit_draft: exhibits_page.Draft | None = None  # the same for Add an exhibit
         self._record_form: record_page.Draft | None = None  # the same for a form of One record
@@ -910,7 +911,10 @@ class App:
         )
         notice, busy = "", False
         job = self._job()
-        if job is not None and job.running:
+        # asked once for a page, before it reads the case: the page then says one thing throughout,
+        # and a job that ends in between has stored how it ended
+        self._at_work = job if job is not None and job.running else None
+        if job is not None and self._at_work is not None:
             busy = job.kind == "audit"
             what = {
                 "audit": f"The audit is running: {job.done} of {job.total} claims finished. "
@@ -1601,8 +1605,8 @@ class App:
         shown it, it stays there for a reload or a way back, and goes when the examiner moves on
         to the list or to another paragraph."""
         here = query.get("paragraph", "")
-        job = self._job("audit", "propose")
-        if job is not None and not job.running:
+        job = self._at_work
+        if job is not None and job.kind not in ("audit", "propose"):
             job = None
         draft = self._claim_draft
         if draft is not None and (
@@ -2076,7 +2080,7 @@ class App:
         """Set up and run (ui/setup_page.py). asked: the address's fields, which name a step
         (open), a paragraph of the document (para) or every claim in one list (claims)."""
         case, page, job = self._open(), self._page(), self._job()
-        at_work = job if job is not None and job.running else None  # asked once, before the case
+        at_work = self._at_work
         if (
             job is not None
             and at_work is None

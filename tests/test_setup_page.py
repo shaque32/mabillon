@@ -1021,6 +1021,24 @@ def audited(app: App, conn: sqlite3.Connection) -> str:
     return one
 
 
+def test_a_job_that_ends_while_the_page_is_drawn_leaves_it_saying_one_thing(app, conn):
+    """Asked twice, a page could say that the audit runs over a step that is finished, and stay."""
+    audited(app, conn)
+
+    class Ends(jobs.Job):
+        asked = 0
+
+        @property
+        def running(self) -> bool:
+            self.asked += 1
+            return self.asked == 1
+
+    app.jobs.current = Ends("audit", app.case.db, done=1, total=1)
+    page = get(app, "/setup").text
+    assert "Running: 1 of 1 claim finished" in words(page) and "http-equiv='refresh'" in page
+    assert "This case is audited" not in page and "The audit is running" not in page
+
+
 def test_an_audited_case_whose_claims_were_all_removed_says_so_and_leads_to_them(app, conn):
     one = audited(app, conn)
     page = step(app)
