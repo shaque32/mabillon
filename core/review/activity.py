@@ -45,9 +45,12 @@ IDLE = timedelta(minutes=30)
 MAX_LISTED = 500  # evidence ids kept per view; a longer list says how many were left out
 # The address fields a view keeps, per page: the item id on the pages that open one item, and
 # the page switches each page reads ("1" only; a claim filter only when it names a claim of the
-# case). Anything else, such as a flag summary's pilot name, is counted, never stored.
+# case; on Add a claim, the paragraph open and the list narrowed to those with no claim).
+# Anything else, such as a flag summary's pilot name or the words of a search, is counted, never
+# stored.
 ID_PAGES = frozenset({"/claim", "/evidence", "/exhibit", "/exhibit/match", "/selection/context"})
 SWITCHES = {
+    "/claim/new": frozenset({"paragraph", "show"}),
     "/log": frozenset({"all", "views"}),
     "/activity": frozenset({"all", "claim"}),
     "/report": frozenset({"download"}),
@@ -128,7 +131,10 @@ def _switch(conn: sqlite3.Connection, page: str, key: str, value: str) -> bool:
         return False
     if key == "claim":
         return conn.execute("SELECT 1 FROM claims WHERE id = ?", (value,)).fetchone() is not None
-    return value == "1"
+    if key == "paragraph":
+        row = conn.execute("SELECT 1 FROM govdoc_paragraphs WHERE id = ?", (value,)).fetchone()
+        return row is not None
+    return value == ("unclaimed" if key == "show" else "1")
 
 
 def record_view(

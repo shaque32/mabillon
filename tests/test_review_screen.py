@@ -276,7 +276,10 @@ def test_claims_and_stipulations_from_the_screen(db, conn):
     app = App(db, expert="Test Expert", port=PORT)
     para = conn.execute("SELECT paragraph_id FROM claims WHERE id = 'C01'").fetchone()[0]
     r = post(app, "/claim/add", id="C21", paragraph=para, type="event", text='Sent "ok".')
-    assert r.header("Location") == "/claim?id=C21"
+    # the paragraph stays open for the next claim, with the new one in its list and a way to it
+    assert r.header("Location") == f"/claim/new?paragraph={quote(para, safe='')}"
+    page = get(app, "/claim/new", paragraph=para).text
+    assert "<a href='/claim?id=C21'>C21</a>" in page and "Added C21 from page " in page
     assert "Not audited" in get(app, "/claim", id="C21").text
     post(app, "/claim/edit", claim="C02", status="edited", text="New wording.")
     post(app, "/claim/edit", claim="C03", status="removed")
@@ -393,7 +396,8 @@ PAGES = [("/", {}), ("/claims", {}), ("/claim", {"id": "C05"}), ("/claim/new", {
 def test_pages_load_nothing_from_outside_and_run_no_script(db, conn):
     app = App(db, expert="Test Expert", port=PORT)
     eid = key_items(conn, "C05")[0]
-    for path, query in [*PAGES, ("/evidence", {"id": eid})]:
+    para = conn.execute("SELECT paragraph_id FROM claims WHERE id = 'C05'").fetchone()[0]
+    for path, query in [*PAGES, ("/claim/new", {"paragraph": para}), ("/evidence", {"id": eid})]:
         r = get(app, path, **query)
         assert r.status == 200, path
         csp = r.header("Content-Security-Policy")

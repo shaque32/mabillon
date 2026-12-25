@@ -63,13 +63,22 @@ def test_a_used_claim_id_is_refused_plainly_and_the_text_kept(app, tmp_path):
     post(app, "/claim/add", id="C01", paragraph=para, type="event", text="First claim.")
     r = post(app, "/claim/add", id="C01", paragraph=para, type="event", text="My long text.")
     assert r.status == 303
-    form = html.unescape(get(app, "/claim/new").text)
-    assert "already has a claim called C01" in form and "UNIQUE" not in form
-    assert "My long text.</textarea>" in form and "value='C01'" in form
-    # Each paragraph is shown in full to pick from, the one picked still picked.
-    assert f"value='{para}' checked" in form
-    again = html.unescape(get(app, "/claim/new").text)
-    assert "My long text." not in again  # the draft refills once
+    form = html.unescape(get(app, "/claim/new", paragraph=para).text)
+    assert "Not added yet: C01 is taken." in form and "UNIQUE" not in form
+    assert "My long text.</textarea>" in form
+    # The field says which number was refused, and holds the next one that is free.
+    assert "C01 is taken (a removed claim keeps its number)." in form
+    assert "name='id' required maxlength='20' size='5' value='C02'" in form
+    # The paragraph is still the one it was written from, shown in full beside the form, and so
+    # is the kind that was chosen.
+    assert f"<input type='hidden' name='paragraph' value='{para}'>" in form
+    conn = connect(app.case.db)  # type: ignore[union-attr]
+    words = conn.execute("SELECT text FROM govdoc_paragraphs WHERE id = ?", (para,)).fetchone()[0]
+    assert words in form.split("<div class='k-doc'>", 1)[1].split("</div>", 1)[0]
+    assert "value='event' required checked" in form
+    # It goes once the examiner has moved on.
+    assert "My long text." not in get(app, "/claim/new").text
+    assert "My long text." not in get(app, "/claim/new", paragraph=para).text
 
 
 def test_a_name_change_is_logged_and_the_name_is_remembered(app, tmp_path):

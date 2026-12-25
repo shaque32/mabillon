@@ -101,10 +101,13 @@ def test_the_log_says_the_chain_is_verified_in_one_card_and_never_in_green(app):
 
 
 def test_forms_on_cards_post_what_they_posted(app):  # noqa: F811
-    new_claim = get(app, "/claim/new")
-    assert '<form method="post" action="/claim/add" class="box sheet">' in new_claim
+    from urllib.parse import unquote
+
+    opened = unquote(re.search(r"/claim/new\?paragraph=([^'&]+)", get(app, "/claim/new"))[1])
+    new_claim = get(app, "/claim/new", paragraph=opened)
+    form = new_claim.split('<form method="post" action="/claim/add" class="nc-form">', 1)[1]
     for field in ("name='paragraph'", "name='text'", "name='id'", "name='type'"):
-        assert field in new_claim
+        assert field in form.split("</form>", 1)[0]
     exhibits = get(app, "/exhibits")
     assert '<form method="post" action="/exhibit/add" class="box sheet">' in exhibits
     for field in ("name='label'", "name='paragraph'", "name='text'", "name='split'"):

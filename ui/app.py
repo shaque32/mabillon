@@ -46,6 +46,7 @@ import secrets
 import shutil
 import sqlite3
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -194,7 +195,7 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/case/backup": ("audit", "propose", "model_check"),
 }
 # What a refused form says it did not do, where that is not "Not recorded"
-NOT_DONE = {"/case/open": "Not opened", "/case/new": "Not made yet"}
+NOT_DONE = {"/case/open": "Not opened", "/case/new": "Not made yet", "/claim/add": "Not added yet"}
 # What the audit's two buttons answer. Both lead to Audit progress, which says it itself, so the
 # message shows only when the examiner opens another page first.
 AUDIT_STARTED = "The audit has started."
@@ -919,14 +920,7 @@ class App:
             body = pages.claim_page(conn, page, req.query.get("id", ""), req.query.get("item", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
-            # a refused add refills the form once; with no name yet it is kept, since saving
-            # the name reloads this page and the typed claim must still be there
-            draft = self._claim_draft
-            if draft is not None and draft.get("case") != str(self.case.db):
-                draft = self._claim_draft = None  # typed in another case: never shown here
-            if self.expert:
-                self._claim_draft = None
-            return self._html(claim_new_page.new_claim_page(conn, page, draft))
+            return self._new_claim(conn, page, req.query)
         if p == "/evidence":
             body = record_page.evidence_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such evidence item")
@@ -1095,15 +1089,10 @@ class App:
             return self._html(error_pages.no_such_step(page, back, typed), 404)
         try:
             if req.path == "/claim/add" and self.case is not None:
-                # What the expert typed is kept for the form if anything refuses it, a
-                # running job included. It belongs to this case and is shown in no other.
-                self._claim_draft = {k: f.get(k, "") for k in ("paragraph", "text", "id", "type")}
-                self._claim_draft["case"] = str(self.case.db)
+                back = self._keep_claim(conn, f, back)  # type: ignore[arg-type]
             self._guard(req.path)
             msg = handler()
             self.flash = (msg, False)
-            if req.path == "/claim/add":
-                back = pages.link("/claim", id=f.get("id", ""))
             if req.path in ("/case/new", "/case/open"):
                 back = "/setup#recovery" if self._recovery_for_open() else self._landing()
             if req.path == "/case/encrypt":
@@ -1403,22 +1392,71 @@ class App:
             out += f" {newer} more proposed since that page was drawn; decide on them below."
         return out
 
+    def _new_claim(
+        self, conn: sqlite3.Connection, page: pages.Page, query: dict[str, str]
+    ) -> Response:
+        """Add a claim, with a refused one back in its paragraph's form. It is kept while no form
+        can take it (a job is running) and until the examiner has given a name. Once a form has
+        shown it, it stays there for a reload or a way back, and goes when the examiner moves on
+        to the list or to another paragraph."""
+        here = query.get("paragraph", "")
+        job = self._job("audit", "propose")
+        if job is not None and not job.running:
+            job = None
+        draft = self._claim_draft
+        if draft is not None and (
+            draft["case"] != str(self.case.db)  # type: ignore[union-attr]  # never shown here
+            or ("shown" in draft and draft["paragraph"] != here)
+        ):
+            draft = self._claim_draft = None
+        if draft is not None:
+            its = claim_new_page.paragraph(claim_new_page.document(conn), draft["paragraph"])
+            draft["paragraph"] = "" if its is None else its.id  # its document may be gone
+        body = claim_new_page.new_claim_page(
+            conn,
+            page,
+            draft,
+            paragraph_id=here,
+            find=query.get("q", ""),
+            unclaimed=query.get("show") == "unclaimed",
+            job=job,
+        )
+        if body is None:
+            return self._not_found(page, "no such paragraph")
+        in_a_form = here and job is None and self.expert
+        if draft is not None and in_a_form and draft["paragraph"] in ("", here):
+            draft.update(paragraph=here, shown="1")
+        return self._html(body)
+
+    def _keep_claim(self, conn: sqlite3.Connection, f: dict[str, str], back: str) -> str:
+        """Keep what the examiner typed for the form, in case anything refuses it, a running job
+        included. It belongs to this case and is shown in no other. Returns where the answer goes:
+        the page the claim was written on."""
+        x = claim_new_page.paragraph(claim_new_page.document(conn), f.get("paragraph", ""))
+        kept = {k: f.get(k, "") for k in ("text", "id", "type", "as_written", "name")}
+        here = "" if x is None else x.id
+        self._claim_draft = {**kept, "paragraph": here, "case": str(self.case.db)}  # type: ignore[union-attr]
+        return claim_new_page.address(here) if back == "/" or x is None else back
+
     def _add_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        cid = f.get("id", "").strip()
-        text = f.get("text", "").strip()
-        if not cid or not text:
-            raise ReviewError("a claim needs an id and its text")
-        para = f.get("paragraph", "")
-        if conn.execute("SELECT 1 FROM govdoc_paragraphs WHERE id = ?", (para,)).fetchone() is None:
-            raise ReviewError("pick the paragraph the claim comes from")
-        if conn.execute("SELECT 1 FROM claims WHERE id = ?", (cid,)).fetchone() is not None:
-            raise ReviewError(
-                f"the case already has a claim called {cid} (removed claims keep their id). "
-                "Give this one another id; your text is still in the form"
-            )
-        actions.add_claim(conn, cid, para, text, ClaimType(f.get("type", "")), self.actor)
+        """Add a claim the examiner wrote. A name typed in the same form is taken first: the claim
+        is recorded under it."""
+        x = claim_new_page.paragraph(claim_new_page.document(conn), f.get("paragraph", ""))
+        if x is None:
+            raise ReviewError("choose the paragraph the claim comes from.")
+        if self.expert is None:
+            with suppress(ReviewError):  # stops() says what is in the way, a name included
+                self._set_expert(conn, f)
+        found = claim_new_page.stops(conn, x, f, self.expert is not None)
+        if found:
+            if found[0].twin is not None:
+                self.flash_link = ("Open it", pages.link("/claim", id=found[0].twin[1].id))
+            raise ReviewError(found[0].says)
+        cid = f["id"].strip()
+        kind = ClaimType(f["type"])  # stops() has read it
+        actions.add_claim(conn, cid, x.id, f["text"].strip(), kind, self.actor)
         self._claim_draft = None
-        return f"Added {_named(conn, cid)}. It needs a full audit before it has a verdict."
+        return f"Added {_named(conn, cid)} from {x.where}."
 
     def _name_device(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         kept = setup_forms.name_phones(conn, f, self.actor)
