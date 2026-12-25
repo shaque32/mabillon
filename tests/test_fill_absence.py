@@ -470,7 +470,7 @@ def test_a_second_period_after_throughout_is_refused(conn):
     [
         ("any iMessages", None),
         ('any "urgent" iMessages', "quotes words"),
-        ("any iMessages about the car", "says more than plain contact"),
+        ("any iMessages about the car", "does not read 'car'"),
     ],
 )
 def test_a_service_absence_with_no_app_given_reads_only_plain_words(conn, words, refused):

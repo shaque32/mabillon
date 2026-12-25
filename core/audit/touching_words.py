@@ -16,7 +16,7 @@ import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
-_WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
 _ZONE = (
     r"(?:UTC|GMT|AK[SD]T|[ECMP][SD]?T|HST|"
     r"(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time|"
@@ -24,11 +24,11 @@ _ZONE = (
 )
 # The parts of a stated time that may stand between its date and the words that lead it: "at
 # about 9 p.m. on Friday, March 6". None of them joins two times or two days.
-_WHEN = (
+WHEN = (
     rf"(?:\b(?:at|on|of|the|about|approximately|around|between|from|noon|midnight|hours|hrs|"
-    rf"o'clock|early|late|{_WEEKDAY}|{_ZONE})\b|\b[ap]\.?m\b\.?|\b\d{{1,2}}(?::\d\d){{0,2}}(?!\d)|[,()])"
+    rf"o'clock|early|late|{WEEKDAY}|{_ZONE})\b|\b[ap]\.?m\b\.?|\b\d{{1,2}}(?::\d\d){{0,2}}(?!\d)|[,()])"
 )
-_WHEN_TAIL_RE = re.compile(rf"(?:(?:{_WHEN}|\band\b|\bto\b|[-\u2013\u2014])\s*)+$", re.IGNORECASE)
+WHEN_TAIL_RE = re.compile(rf"(?:(?:{WHEN}|\band\b|\bto\b|[-\u2013\u2014])\s*)+$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -47,19 +47,19 @@ _RANGE_WORD = (
     r"(?:and\s+)?(?:ending|concluding|continuing)(?:\s+(?:to|through|until))?)"
 )
 _RANGE_GAP_RE = re.compile(
-    rf"\s*(?:{_WHEN}\s*)*(?:and\s+)?{_RANGE_WORD}\s*(?:{_WHEN}\s*)*", re.IGNORECASE
+    rf"\s*(?:{WHEN}\s*)*(?:and\s+)?{_RANGE_WORD}\s*(?:{WHEN}\s*)*", re.IGNORECASE
 )
-_AND_GAP_RE = re.compile(rf"\s*(?:{_WHEN}\s*)*and\s*(?:{_WHEN}\s*)*", re.IGNORECASE)
-_BETWEEN_LEAD_RE = re.compile(rf"\b(?:between|from)\s+(?:{_WHEN}\s*)*$", re.IGNORECASE)
+_AND_GAP_RE = re.compile(rf"\s*(?:{WHEN}\s*)*and\s*(?:{WHEN}\s*)*", re.IGNORECASE)
+_BETWEEN_LEAD_RE = re.compile(rf"\b(?:between|from)\s+(?:{WHEN}\s*)*$", re.IGNORECASE)
 # "March 18, 19 and 20", "March 18 and on March 19"
 _LIST_GAP_RE = re.compile(
-    rf"\s*(?:,|&|,?\s*and)\s*(?:on\s+)?(?:the\s+)?(?:{_WEEKDAY},?\s*)?", re.IGNORECASE
+    rf"\s*(?:,|&|,?\s*and)\s*(?:on\s+)?(?:the\s+)?(?:{WEEKDAY},?\s*)?", re.IGNORECASE
 )
 # A day joined to the one before it, so that a range on one of them leaves the other out.
 _JOINED_GAP_RE = re.compile(
     r"\s*,?\s*(?P<join>and|or|nor|&|/|,|plus|then|as\s+well\s+as|along\s+with|together\s+with)"
     rf"\s*(?:(?:and|then|again|also|later|once|twice|more|either|maybe|possibly)\s*,?\s*)*"
-    rf"(?:{_WHEN}\s*)*",
+    rf"(?:{WHEN}\s*)*",
     re.IGNORECASE,
 )
 
@@ -119,15 +119,15 @@ _TURNED_RE = re.compile(
     r"roughly|(?<!,\s)but(?:\s+for)?)"
     r"|\b(?:every|each|any|all|most|some|other|certain|several|alternate|\d+|two|three|four|five|"
     r"six|seven)\s+(?:\w+\s+)?(?:days?|dates?|nights?|evenings?|mornings?|afternoons?|weeks?|"
-    rf"weekends?|weekdays?|hours?|{_WEEKDAY}s?|times?)"
+    rf"weekends?|weekdays?|hours?|{WEEKDAY}s?|times?)"
     rf"|\b(?:days|dates|nights|evenings|mornings|afternoons|weeks?|weekends?|weekdays?|months?|"
-    rf"years?|{_WEEKDAY}s|anniversary|wake|run-?up|aftermath|vicinity|neighbou?rhood|eve))\s*,?\s*$",
+    rf"years?|{WEEKDAY}s|anniversary|wake|run-?up|aftermath|vicinity|neighbou?rhood|eve))\s*,?\s*$",
     re.IGNORECASE,
 )
 
 
 # "within a day of March 21", "within an hour of 9 p.m. on March 21"
-_WITHIN_RE = re.compile(rf"\bwithin\s+(?:[\w-]+\s+){{0,3}}of\s+(?:{_WHEN}\s*)*$", re.IGNORECASE)
+_WITHIN_RE = re.compile(rf"\bwithin\s+(?:[\w-]+\s+){{0,3}}of\s+(?:{WHEN}\s*)*$", re.IGNORECASE)
 
 
 def before_a_date(
@@ -136,7 +136,7 @@ def before_a_date(
     """The words before the date at `at` that stop code from reading it, or None. `at` is where
     the date starts, a weekday before it left out. `spoken_of` is for the date a message speaks
     of ('"sunday 9pm", for Sunday, March 22'), which an act's own date never is."""
-    head = re.sub(rf"\b{_WEEKDAY},?\s*(?:the\s+)?$", "", text[:at], flags=re.IGNORECASE)
+    head = re.sub(rf"\b{WEEKDAY},?\s*(?:the\s+)?$", "", text[:at], flags=re.IGNORECASE)
     if re.search(r"\bof\s+(?:the\s+)?$", head, re.IGNORECASE):
         reads = _OF_A_DATE_RE.search(head)
     else:
@@ -172,7 +172,7 @@ def before_a_month(text: str, at: int) -> str | None:
 def turned_round(text: str, at: int) -> bool:
     """Whether the words before the date at `at`, past the words of its own time, take the date
     out ("every day but March 21") or make it one of several."""
-    tail = _WHEN_TAIL_RE.search(text[:at])
+    tail = WHEN_TAIL_RE.search(text[:at])
     head = text[: tail.start()] if tail else text[:at]
     return bool(
         _TURNED_RE.search(head) or _TURNED_RE.search(text[:at]) or _WITHIN_RE.search(text[:at])
@@ -206,7 +206,7 @@ _AFTER_A_DATE_RE = re.compile(
 )
 _DAYISH = (
     r"(?:days?|dates?|nights?|evenings?|mornings?|afternoons?|weeks?|weekends?|weekdays?|months?|"
-    rf"years?|hours?|later|since|onwards?|beyond|after(?:wards?)?|then\s+on|surrounding|{_WEEKDAY}s?|present|"
+    rf"years?|hours?|later|since|onwards?|beyond|after(?:wards?)?|then\s+on|surrounding|{WEEKDAY}s?|present|"
     r"earliest|latest|sooner|others?|more|again|some)"
 )
 # "On March 14, 2026, two days after the raid": the date, and where it falls
@@ -219,6 +219,15 @@ _WIDENED_AFTER_RE = re.compile(
     # "and the next two days", "and every day since", "to the present", "at the latest"
     rf"\s*[,(]?\s*(?:and|to|at)\s+(?:(?!(?-i:[A-Z@+\"\u201c]))[\w'-]+\s+){{0,4}}?{_DAYISH}\b|"
     r"\s*[,(]?\s*(?:to|and)\s+(?:date|counting|so)\b|"
+    # a second period or an open end: "and until his arrest", "and in the summer", "as well as
+    # June 5"
+    r"\s*[,(]?\s*and\s+(?:(?:again|also|then|even)\s+)?(?:until|till|through(?:out)?|into|up\s+to|in|"
+    r"during|subsequently|continu\w+|thereafter|for|over|beyond|after|before|since|beginning|starting)\b|"
+    r"\s*[,(]?\s*(?:as\s+well\s+as|along\s+with|together\s+with|in\s+addition\s+to)\s+(?:(?:on|in|the)\s+)*"
+    r"(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\b|\w+\s+(?:days?|weeks?|months?))|"
+    # "to" goes on to a party or a clock time, never to another end of the time
+    r"\s*[,(]?\s*to\s+(?!(?-i:[A-Z@+\"\u201c(])|\d|(?:the|a|an|his|her|their|its|both|one|another|"
+    r"noon|midnight)\b)|"
     r"\s*[,(]?\s*(?:(?:the|a|an|this|that|these|those|his|her|their|its|both|one|two|three|four|"
     r"five|six|seven|eight|nine|ten|several|there|after|before|as|for|\d+)\s+){1,3}"
     rf"(?:\w+\s+)?(?:(?:days?|weeks?|months?|weekends?|nights?)\b)|"

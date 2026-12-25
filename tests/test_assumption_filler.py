@@ -1364,9 +1364,9 @@ def _near(lead_is_above: bool, n: int, minutes: bool) -> tuple[int, int]:
     the other side of the number."""
     slack = max(5, round(n * 0.05))
     if lead_is_above:
-        far = max(round(n * 1.25), n + 59 if minutes else 0, n + 1)
+        far = max(round(n * 1.25), n + 59 if minutes else 0, n + 10)
         return max(1, n - slack), far
-    return min(round(n * 0.75), n - 1), n + slack
+    return max(1, min(round(n * 0.75), n - 10)), n + slack
 
 
 @pytest.mark.parametrize("model", ["whole", "bound", "length"])

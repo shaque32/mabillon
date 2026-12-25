@@ -117,6 +117,8 @@ from core.audit import (
     call_tally,
     case_events,
     no_contact,
+    own_date,
+    own_length,
     saved_contact,
     touching_words,
 )
@@ -333,7 +335,12 @@ MAX_PROPOSALS = 8
 #      aside before the claim is read and put back in the words of each time range on that date:
 #      the checks pass on the date as written and stay open on every other day
 #      (`about_a_day.py`). An absence and "a message about March 13" are not read so.
-FILLER_VERSION = "36"
+#  37: a date is read as the act's only when it is the claim's own (`own_date.py`: never "after the
+#      date of June 2", "on the phone seized on June 2"), and a length only when it is the call's
+#      (`own_length.py`: never "which rang for two minutes"). A zone's name after a comma or "in"
+#      is read ("June 2, 2026, Pacific time"). "Just over ten seconds" reaches 20 seconds. "On and
+#      before June 2" takes in June 2.
+FILLER_VERSION = "37"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -901,7 +908,9 @@ _ZONE = (
     r"|(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time)\b"
 )
 _CLOCK_END = r"(?:\b[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
-_TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}\s*\(?(?P<z>{_ZONE})", re.IGNORECASE)
+# "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time"
+_BEFORE_A_ZONE = r"\s*,?\s*(?:in\s+)?\(?"
+_TIMED_ZONE_RE = re.compile(rf"{_CLOCK_END}{_BEFORE_A_ZONE}(?P<z>{_ZONE})", re.IGNORECASE)
 # A zone that code does not read, so the range is never put in the phone's zone instead: an
 # abbreviation not in capitals ("pdt", or "pt" all in lowercase, since "Pt." after a time may
 # be a place), an offset ("UTC+3"), a zone outside the US and UTC
@@ -978,7 +987,7 @@ _ENDS_DATE_RE = re.compile(r"\b(?:19|20)\d\d\s*$")
 
 def _zone_opt(name: str) -> str:
     """An optional zone right after a time: "11:11 a.m. EDT", "11:11 a.m. (EDT)"."""
-    return rf"(?:\s*\(?(?P<{name}>{_ZONE})\)?)?"
+    return rf"(?:{_BEFORE_A_ZONE}(?P<{name}>{_ZONE})\)?)?"
 
 
 def _hm(off: timedelta | None) -> str:
@@ -1055,7 +1064,7 @@ def written_zone(as_written: str, claim: str = "") -> str | None:
         zm = None
         if reads_on:
             zm = (
-                re.match(rf"\s*\(?(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE})", rest, re.IGNORECASE)
                 if timed
                 else _DATE_ZONE_RE.match(rest)
             )
@@ -1090,7 +1099,7 @@ def _written_zone_spans(as_written: str, claim: str) -> list[tuple[int, int]]:
         if reads_on:
             rest = text[i + len(words) :]
             zm = (
-                re.match(rf"\s*\(?(?P<z>{_ZONE})", rest, re.IGNORECASE)
+                re.match(rf"{_BEFORE_A_ZONE}(?P<z>{_ZONE})", rest, re.IGNORECASE)
                 if timed
                 else _DATE_ZONE_RE.match(rest)
             )
@@ -1668,6 +1677,7 @@ def check_window(
             if _tested(template_id) and month is not None:
                 other = touching_words.before_a_month(plain_claim, month.start())
                 other = other or touching_words.after_a_date(plain_claim, stop)
+                other = other or own_date.another_acts_date(plain_claim, month.start(), stop)
                 if other is not None:
                     raise Reject(f"code does not read {other!r} beside the month")
             at = flat_claim.find(words, at + 1)
@@ -1700,7 +1710,7 @@ def _check_ends(
             continue
         if _OFFSET_AFTER_RE.search(head):
             raise Reject("a range offset from a date ('two days after') is not read")
-        if re.search(r"\bon\s+or\s+after\s+$", head, re.IGNORECASE):
+        if re.search(r"\bon\s+(?:or|and)\s+after\s+$", head, re.IGNORECASE):
             continue
         y = int(m.group(3) or m.group(6) or 0) or None
         after.append(_DateMention(_MONTHS[m.group(1).lower()], int(m.group(2)), y))
@@ -1925,6 +1935,20 @@ def _check_days(
             )
         ) is not None:
             raise Reject(f"code does not read {before!r} before the date")
+        if (
+            template_id != "weekday_date"
+            and (
+                other := own_date.another_acts_date(
+                    plain,
+                    days[i].start,
+                    days[pair[1]].end if pair else days[i].end,
+                    open_end=open_start or open_end,
+                    ranged=pair is not None,
+                )
+            )
+            is not None
+        ):
+            raise Reject(f"code does not read {other!r} beside the date: it may be another act's")
     for i in [pair[1]] if pair else singles:
         if (after := touching_words.after_a_date(plain, days[i].end)) is not None:
             raise Reject(f"code does not read {after!r} after the date")
@@ -2019,7 +2043,8 @@ _LEAD_RE = re.compile(rf"\b(?:on|between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
 # after a plain date, a zone in brackets, or an abbreviation that is never initials ("ET" or
 # "PT" after a date may be a person)
 _DATE_ZONE_RE = re.compile(
-    rf"\s*(?:\((?P<z>{_ZONE})\)|,?\s*(?P<z2>(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST))\b)",
+    rf"\s*,?\s*(?:in\s+)?(?:\((?P<z>{_ZONE})\)|(?P<z2>(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST)\b|"
+    r"(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time\b))",
     re.IGNORECASE,
 )
 _FROM_RE = re.compile(rf"\b(?:between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
@@ -4672,6 +4697,8 @@ _JUDGED_LEADS = (
     - {*_ABOUT, *_ABOVE, *_BELOW}
     - {w for w, kind in _LENGTH_LEADS.items() if kind in ("at least", "at most")}
 )
+# "just over ten seconds" reaches at least this far past the number: a 13 s call does not contradict
+NEAR_FAR_S = 10
 LONGEST_CALL_S = 86_400  # the open end of "more than" and "at least": one day
 _LEAD_ALT = "|".join(w.replace(" ", r"\s+") for w in sorted(_LENGTH_LEADS, key=len, reverse=True))
 _LENGTH_LEAD_RE = re.compile(rf"^(?P<lead>{_LEAD_ALT})\s+(?P<rest>.+)$", re.IGNORECASE)
@@ -4809,12 +4836,13 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
     - "two minutes" is 120 to 179, to the precision the words state; "a minute and a half" is
       90 to 119; "two minutes and 30 seconds" is 150.
     - "about two minutes" (or "approximately", "around", ...) is 90 to 150 (25% either side).
-    - A word near the number has a far end on its own side (25%) and a small allowance on the
-      number's other side (5%, at least 5 seconds), since a call outside the range contradicts
-      the claim: "just over ten minutes" (or "a little more than", "slightly over", ...) is 570
-      to 750 seconds, "just under ten minutes" (or "nearly", "almost", ...) 450 to 630. Above a
-      length in minutes the far end is never before the end of the minute stated: "just over a
-      minute" is 55 to 119, since "a minute" is 60 to 119. Whether a call that fits is "just"
+    - A word near the number has a far end on its own side (25%, at least 10 seconds) and a small
+      allowance on the number's other side (5%, at least 5 seconds), since a call outside the
+      range contradicts the claim: "just over ten minutes" (or "a little more than", "slightly
+      over", ...) is 570 to 750 seconds, "just under ten minutes" (or "nearly", "almost", ...)
+      450 to 630. Above a length in minutes the far end is never before the end of the minute
+      stated: "just over a minute" is 55 to 119, since "a minute" is 60 to 119. Whether a call
+      that fits is "just"
       over is for the examiner: the word keeps a core event (`_judged_leads`).
     - A bound is an open range: "more than a minute and a half" is 91 seconds to a day,
       "at least two minutes" 120 to a day, "under two minutes" 1 to 119, "at most two minutes"
@@ -4865,6 +4893,10 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
                 unread
                 or touching_words.before_a_length(head)
                 or touching_words.after_a_length(text[i + len(words) :])
+                or own_length.another_length(
+                    re.sub(r"\b(?:exactly|a\s+full)\s*$", "", head, flags=re.IGNORECASE),
+                    text[i + len(words) :],
+                )
             )
             leads.add(" ".join(before.group("lead").lower().split()) if before else None)
             found = at.search(text, i + 1)
@@ -4891,10 +4923,10 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
         return round(v * 0.75), round(v * 1.25)
     slack = max(5, round(v * 0.05))
     if kind == "just over":
-        far = max(v + 1, round(v * 1.25), v + min(step, 60) - 1)
+        far = max(v + NEAR_FAR_S, round(v * 1.25), v + min(step, 60) - 1)
         return max(1, v - slack), min(far, LONGEST_CALL_S)
     if kind == "just under":
-        return min(round(v * 0.75), v - 1), min(v + slack, LONGEST_CALL_S)
+        return max(1, min(round(v * 0.75), v - NEAR_FAR_S)), min(v + slack, LONGEST_CALL_S)
     if kind == "over":
         return v + 1, LONGEST_CALL_S
     if kind == "at least":
@@ -11660,12 +11692,12 @@ class LocalAssumptionFiller:
             raise Reject("the open range's date is not a date") from None
         head = text[max(0, m.start() - 16) : m.start()]
         said = text[m.start() : m.end()].strip(" ,")
-        if re.search(r"\bon\s+or\s+before\s+$", head, re.IGNORECASE):
+        if re.search(r"\bon\s+(?:or|and)\s+before\s+$", head, re.IGNORECASE):
             # "on or before March 12" takes in all of March 12 (Codex on #169)
             return window(None, day + timedelta(days=1), f"on or before {said}: from {span}")
         if re.search(r"\b(?:before|prior\s+to|until)\s+$", head, re.IGNORECASE):
             return window(None, day, f"before {said}: from {span}")
-        if re.search(r"\bon\s+or\s+after\s+$|\bsince\s+$", head, re.IGNORECASE):
+        if re.search(r"\bon\s+(?:or|and)\s+after\s+$|\bsince\s+$", head, re.IGNORECASE):
             return window(day, None, f"since {said}: to {end_span}")
         if re.search(r"\bafter\s+$", head, re.IGNORECASE):
             return window(day + timedelta(days=1), None, f"after {said}: to {end_span}")
