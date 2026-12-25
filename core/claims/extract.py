@@ -7,9 +7,13 @@ span of the paragraph verbatim (line breaks aside, see span_in), every double-qu
 text is in the paragraph as written (quotes_in), and every handle, account, file, label and number
 in its text appears in the paragraph as written (anchors_not_in). Any other word in capitals the
 paragraph never writes, and any number, date or time it does not write whole (names_not_in), does
-not drop the claim: the Set up page marks it and Accept all leaves it to the expert. A paragraph
-whose whole output is unusable yields no claims and a ClaimDrop, so the CLI can tell the expert
-that paragraph needs claims by hand.
+not drop the claim: the Set up page marks it and Accept all leaves it to the expert. The model's
+type is only a proposal: a claim that rests on something off the phone never keeps a type code
+checks alone may settle (core/claims/safe_type.py). When the prompt has a slot for it, the one
+earlier place the paragraph points to (core/claims/places.py; for its day, core/claims/days.py)
+goes beside it, and a claim may take dates, names and numbers from there exactly as written
+(`source`). A paragraph whose whole output is unusable yields no claims and a ClaimDrop, so the CLI
+can tell the expert that paragraph needs claims by hand.
 """
 
 from __future__ import annotations
@@ -17,9 +21,11 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from dataclasses import dataclass
+from bisect import bisect_left
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
@@ -37,11 +43,18 @@ from core.audit._llm_json import (
     run_json_call,
 )
 from core.audit._local_model import LocalModel, open_job_run
-from core.claims import guard, written
+from core.claims import guard, places, safe_type, written
+from core.claims.places import Place
 from core.contracts import Claim, ClaimStatus, ClaimType, GovDocParagraph, ModelRun
+
+if TYPE_CHECKING:
+    from core.claims.days import DayFinder
+    from core.claims.links import LinkFinder
 
 PROMPT_FILE = "claims.md"
 PLACEHOLDERS = frozenset({"paragraph"})
+PLACE = "place"  # an optional placeholder: the signed v1.1 has none, and no place is then picked
+NO_PLACE = "none"
 MAX_CLAIMS_PER_PARAGRAPH = 20
 MAX_CLAIM_CHARS = 1500  # v1.1 keeps a message's quote with its parties, app and time
 
@@ -67,8 +80,76 @@ _ODD_MARKS = str.maketrans(dict.fromkeys("«»„‟‹›「」『』＂", '"')
 _TWO_SINGLES = re.compile(r"(?<!\w)(?:``|''|‘‘)([^'`‘’]+)(?:''|’’)")
 
 
+# double primes in a pair around words (″meet at 9″): the second closes the quote even after a
+# digit. One after a digit that stands before the closing mark is inches (″a 24″ screen came″).
+_TWO_PRIMES = re.compile(
+    r"(?<!\w)″(?=[^\s″])(?:((?:[^″]|(?<=\d)″)*?(?<![\d\s(]))″(?!\w)|([^″]*\d)″(?!\w))"
+)
+
+
+# a word the page parts at a line's end: "counter-" / "feit" ("\x02" is that hyphen as reader
+# versions up to govdoc-pdf/5 stored it). No word is longer than about 60 letters, and an
+# apostrophe that ends one is a closing quote mark.
+_HYPHEN = r"[-\x02\u00ad\u2010\u2011]"
+_PARTED = re.compile(
+    rf"(?<![^\W_])([^\W_](?:[\w'’-]{{0,60}}\w)?)({_HYPHEN})[ \t]*\n\s*([^\W_](?:[\w'’]*\w)?)"
+)
+
+
+_PART = "\u2060"  # stands for the line break inside a parted word, so the word is one token
+
+
+def _whole_words(paragraph: str) -> str:
+    """The plain paragraph with each word parted at a line's end in one piece."""
+    return _plain(_PARTED.sub(rf"\1\2{_PART}\3", paragraph))
+
+
+def _as_printed(text: str, paragraph: str) -> str:
+    """The text with each word the paragraph parts at a line's end parted the same way, however
+    the model joined it: "counterfeit" and "counter-feit" are both "counter-" / "feit". Only
+    letters are ever joined without the hyphen, never digits."""
+    for left, mark, right in dict.fromkeys(_PARTED.findall(paragraph)):
+        digits = left[-1].isdigit() or right[0].isdigit()
+        joint = rf"{_HYPHEN}\s*" if digits else rf"(?:{_HYPHEN}\s*)?"
+        word = rf"(?<![\w-]){re.escape(left)}{joint}{re.escape(right)}(?!\w)"
+        text = re.sub(word, lambda _, w=f"{left}{mark}{_PART}{right}": w, text)
+    return text
+
+
+def _with_whole_words(paragraph: str) -> str:
+    """The paragraph, and after it each word it parts at a line's end in one piece, with the hyphen
+    and, between letters, without: a claim that writes "Snapchat" or "@lena-ost" writes a name the
+    paragraph has. An account, an address or a file is given with the hyphen alone: without it
+    "@lenaost" is another account, and the page can't say which is meant."""
+    out = [paragraph]
+    for m in _PARTED.finditer(paragraph):
+        left, _, right = m.groups()
+        before = re.search(r"\S*$", paragraph[max(0, m.start() - 60) : m.start()])
+        after = re.match(r"\S*", paragraph[m.end() : m.end() + 60])
+        digits = left[-1].isdigit() or right[0].isdigit()
+        head = f"{before[0] if before else ''}{left}"
+        tail = f"{right}{after[0] if after else ''}"
+        named = _NAMES_ACCOUNT.search(paragraph[max(0, m.start() - 60) : m.start()])
+        exact = digits or named or re.search(r"[@_/$#]|\w[.:]\w", f"{head}-{tail}")
+        out += [f"{head}{joint}{tail}" for joint in (("-",) if exact else ("-", ""))]
+    return "\n.\n".join(dict.fromkeys(out))
+
+
+def span_pattern(span: str, paragraph: str) -> str:
+    """A regular expression for the span's words in the paragraph, any run of white space for
+    any other, a word parted at a line's end joined or not. It matches nothing for no words."""
+
+    def words(s: str) -> str:
+        return r"\s+".join(map(re.escape, s.split())).replace(_PART, r"[ \t]*\n\s*")
+
+    if not span.split():
+        return r"(?!)"
+    return "|".join(dict.fromkeys((words(span), words(_as_printed(span, paragraph)))))
+
+
 def _quote_marks(s: str) -> str:
     s = _TWO_SINGLES.sub(r'"\1"', s.translate(_ODD_MARKS))
+    s = _TWO_PRIMES.sub(lambda m: f'"{m[1] or m[2]}"', s)
     return re.sub(r"(?<!\d)″", '"', s).replace("`", "'")
 
 
@@ -76,8 +157,10 @@ def _quote_marks(s: str) -> str:
 # not a quote mark, so a mark counts only with no letter or digit on its outer side
 # an apostrophe between two letters inside the span ("don’t") is part of a word, not a mark
 _IN_QUOTE = r"(?:[^'‘’\n]|(?<=\w)['’](?=\w))"
-_SINGLE_QUOTE = re.compile(
-    rf"(?<![\w])['‘]({_IN_QUOTE}*?\s{_IN_QUOTE}*?\s{_IN_QUOTE}*?)['’](?![\w])"
+_NO_SPACE = r"(?:[^'‘’\s]|(?<=\w)['’](?=\w))"
+_SINGLE_QUOTE = re.compile(  # over two line ends at most, and never tried twice from one mark
+    rf"(?<![\w])['‘](?={_NO_SPACE}*\s{_NO_SPACE}*\s)"
+    rf"({_IN_QUOTE}*(?:\n{_IN_QUOTE}*){{0,2}})['’](?![\w])"
 )
 _SHORT_SINGLE = re.compile(rf"(?<![\w])['‘]({_IN_QUOTE}+?)['’](?![\w])")
 _DOUBLE_MARKS = re.compile(r"[\"“”]")
@@ -109,6 +192,13 @@ def _token_bounds(para: str) -> tuple[set[int], set[int]]:
     return starts, ends
 
 
+def _quoted_ends(q: str, paragraph: str) -> list[int]:
+    """Where a claim's quote ends in the plain paragraph, a word the page parts at a line's end
+    read either way (`_as_printed`)."""
+    para = _whole_words(paragraph)
+    return _quote_ends(_plain(q), para) or _quote_ends(_plain(_as_printed(q, paragraph)), para)
+
+
 def _quote_ends(q: str, para: str) -> list[int]:
     """Where the quote ends in the (plain) paragraph, each place it stands there whole."""
     starts, ends = _token_bounds(para)
@@ -120,6 +210,40 @@ def _quote_ends(q: str, para: str) -> list[int]:
     ]
 
 
+def settle_quote_ends(text: str, paragraph: str) -> tuple[str, tuple[str, ...]]:
+    """The claim with a full stop or comma that stands just inside a closing quote mark, and is
+    not the document's, moved outside it, and the quotes so changed. American typesetting puts
+    the claim's own full stop there ('used "lena.ost."'); left in, the quote is not the
+    document's words. In the middle of a sentence, or before a mark of the sentence's own, it is
+    taken out instead. A quote with any other difference is left as it is, for quotes_in to
+    refuse.
+
+    Nothing here can tell a whole message from the start of one ("I did." from "I did not take
+    it"), so a claim changed here always waits for the examiner (core/claims/left_out.py)."""
+    moved: list[str] = []
+
+    def settle(m: re.Match[str]) -> str:
+        whole, words = m.group(0), m.group(1)
+        core, mark = words[:-1], words[-1:]
+        if mark not in (".", ",") or not core[-1:].isalnum() or _quoted_ends(words, paragraph):
+            return whole
+        if not _quoted_ends(core, paragraph):
+            return whole
+        moved.append(core)
+        after = m.string[m.end() :]
+        if after[:1] in tuple(".,;:!?") or (mark == "." and after.lstrip()[:1].islower()):
+            mark = ""  # the sentence has its own mark, or runs on
+        return whole[: 1 + len(core)] + whole[-1] + mark
+
+    text = _CLAIM_QUOTE.sub(settle, text)
+    # single quotes are looked for outside the double-quoted spans, as quotes_in does
+    out, at = [], 0
+    for m in _CLAIM_QUOTE.finditer(text):
+        out += [_SINGLE_QUOTE.sub(settle, text[at : m.start()]), m.group(0)]
+        at = m.end()
+    return "".join([*out, _SINGLE_QUOTE.sub(settle, text[at:])]), tuple(moved)
+
+
 def quotes_in(text: str, paragraph: str) -> bool:
     """True if every quoted span in the claim appears in the paragraph character for character
     and by token boundaries, never cut from inside a white-space-delimited token such as a
@@ -128,13 +252,13 @@ def quotes_in(text: str, paragraph: str) -> bool:
     quote capitalizes): a claim never quotes words the document did not write. Double quotes
     must pair up (an unclosed quote fails), and a single-quoted span of three or more words is
     checked too (a shorter one may be no quote at all: names_not_in marks it)."""
-    para = _plain(_quote_marks(paragraph))
+    paragraph = _quote_marks(paragraph)
     text = " ".join(_quote_marks(text).split())
     if len(_DOUBLE_MARKS.findall(text)) % 2:
         return False
     spans = [m.group(1) for m in _CLAIM_QUOTE.finditer(text)]
     spans += [m.group(1) for m in _SINGLE_QUOTE.finditer(_CLAIM_QUOTE.sub(" ", text))]
-    return all(_quote_ends(_plain(q), para) for q in spans)
+    return all(_quoted_ends(q, paragraph) for q in spans)
 
 
 # "@lena.ost", "@north-star", an email address, "$GRaff77", "#general", "u/lena"
@@ -152,10 +276,12 @@ _WORD = re.compile(r"(?<!\w)(?=\d*[^\W\d_])\w[\w-]*(?:[.'’][^\W\d_][\w-]*)*")
 _CLOCK_WORD = re.compile(r"\d*[AP]M")  # "9PM" is a time (core/claims/written.py), not a name
 # an account or user name written without "@": "the account zorbax". The word after it is checked
 # like a name, unless the claim goes on with a word of its own ("the account that", "belongs")
-_ACCOUNT_NAMED = re.compile(
+_ACCOUNT_WORD = (
     r"\b(?:account|username|user name|user|handle|screen name|display name|nickname|alias)"
-    r"(?: (?:named|called|name|is|was))? ([^\W\d_][\w-]*[^\W_])(?=[.,;:)]| and\b|$)"
+    r"(?:\s(?:named|called|name|is|was))?\s"
 )
+_NAMES_ACCOUNT = re.compile(rf"{_ACCOUNT_WORD}\s*[\"“'‘]?$")
+_ACCOUNT_NAMED = re.compile(rf"{_ACCOUNT_WORD}([^\W\d_][\w-]*[^\W_])(?=[.,;:)]| and\b|$)")
 _OPENS = re.compile(r"(?:^|[.!?:;]\s+)$")
 _SENTENCE_START = re.compile(r"(?:^|[.!?:;]\s+|\(\s*)$")
 # words a claim may open a sentence with in capitals though its paragraph never writes them;
@@ -172,7 +298,8 @@ _OPENERS = frozenset(
     "but despite down except following given if inside into like more most fewer less near off "
     "onto or other others another out outside over past since so such still through throughout "
     "till toward towards under unless until up upon via what where whereas whether which who "
-    "whose why how not never however therefore thus and we our you your my".split()
+    "whose why how not never however therefore thus and we our you your my just roughly exactly "
+    "precisely".split()
 )
 # words for a kind of record, in the singular and the plural. A closed list: a name is never
 # matched by its plural ("William" is not "Williams")
@@ -207,7 +334,9 @@ def _unquoted(text: str) -> str:
 
 def _name_texts(text: str, paragraph: str) -> tuple[str, str, str]:
     """Both texts NFKC-normalized with footnote marks set aside: the claim outside its quotes
-    (quoted words are left to quotes_in), the paragraph with spacing folded, and that casefolded."""
+    (quoted words are left to quotes_in), the paragraph with spacing folded and its parted words in
+    one piece beside it, and that casefolded."""
+    paragraph = _with_whole_words(paragraph)
     plain = _plain(unicodedata.normalize("NFKC", paragraph.translate(_SUPERSCRIPTS)))
     return _SINGLE_QUOTE.sub(" ", _unquoted(text)), plain, plain.casefold()
 
@@ -336,6 +465,135 @@ def _labels(rest: str, plain: str) -> tuple[list[str], list[str], str]:
     return drop, mark, judged
 
 
+# a word the page breaks is taken for plain English only when it is built like one ("infor-" /
+# "mation"), or is broken right after a word that makes compounds ("co-" / "conspirator"): a list
+# of the words that stand near an account name never ends
+_COMPOUND = re.compile(
+    r"(?:co|non|ex|self|well|pre|post|anti|multi|inter|under|over|counter|trans|tele|photo|sub"
+    r"|text|follow|check|long|short|high|low|full|part)-?\ue000[a-z\ue000-]{2,}"
+)
+_NO_ENDING = re.compile(r"(?:[kwr]ings?|b?red|fred|ted|ned|reed|ly)$")  # "dark-" / "king"
+_ENGLISH_END = re.compile(
+    r"[a-z]{3,}(?:ing|ings|ed|ly|tions?|sions?|ments?|ness|able|ible|ity|ies|ences?|ances?|ous"
+    r"|ive|ful|less|ages?|ures?|ates?|ators?|graphs?|phones?|ical)"
+)
+# ... and not even then near a word that may name an account, or an app
+_ACCOUNTS = (
+    r"(?:accounts?|users?|user\s?names?|handles?|(?:screen|display|user|nick)[\s-]?names?"
+    r"|alias(?:es)?|monikers?|profiles?|pages?|channels?|log[\s-]?ins?|contacts?|e-?mails?)"
+)
+_NEAR_ACCOUNT = re.compile(
+    rf"@|\b(?i:{_ACCOUNTS}|apps?|named|known\s+as|a\.?k\.?a|{written.APP_NAMES})\b"
+    # an app of any other name: "on Venmo", "via Google Voice"
+    r"|\b(?i:on|via|over|through|using|used|by)\s+"
+    r"(?!(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\b)"
+    r"[A-Z]\w"
+)
+_BEFORE_ACCOUNT = re.compile(rf"(?:\b{_ACCOUNTS}\b[^.;!?]{{0,25}}|\"|(?<!\w)')$", re.IGNORECASE)
+_AFTER_ACCOUNT = re.compile(rf"(?:'s)?\"?\s+{_ACCOUNTS}\b", re.IGNORECASE)
+_BREAK_IN_WORD = re.compile(r"(?<=\w)[-\x02][ \t]*\n\s*(?=\w)")
+_BROKEN = "\ue000"  # stands for such a break
+_TOKEN = re.compile(rf"[@$#]?[^\W_](?:[\w.@+'{_BROKEN}-]*\w)?|[@$#]?_+\w[\w.@+'{_BROKEN}-]*")
+
+
+def _tokens(text: str) -> list[tuple[str, int]]:
+    """The text's words and where each stands, a possessive "'s" cut off."""
+    return [(re.sub(r"'[sS]$", "", m.group(0)), m.start()) for m in _TOKEN.finditer(text)]
+
+
+def _broken_marked(text: str) -> str:
+    text = _quote_marks(text.translate(_SUPERSCRIPTS).translate(_APOSTROPHES))
+    # a dash typed as two hyphens parts two words
+    return re.sub(r"--+", " \u2014 ", _BREAK_IN_WORD.sub(_BROKEN, text))
+
+
+def whole_words(text: str) -> frozenset[str]:
+    """Each word the text writes whole, not broken across a line, as it is written."""
+    return frozenset(w for w, _ in _tokens(_broken_marked(text)) if _BROKEN not in w)
+
+
+def _names_account(text: str, word: str, at: int) -> bool:
+    """True if the word at that place of the text is given as an account."""
+    return (
+        word[0] in "@$#"
+        or _BEFORE_ACCOUNT.search(text[max(0, at - 60) : at]) is not None
+        or _AFTER_ACCOUNT.match(text, at + len(word)) is not None
+    )
+
+
+def broken_words(
+    text: str, given: Sequence[str], in_document: Callable[[], frozenset[str]]
+) -> list[str]:
+    """The claim's words that its paragraph (or a place sent with it, `given`) breaks across a
+    line, for the examiner to check on the page: from "lena-" / "ost" nobody can say whether the
+    name is "lena-ost" or "lenaost", and "lena" or "ost" alone is neither.
+
+    A word is let through when it also stands whole elsewhere in the document (`whole_words`) in
+    just that form (one of its parts: in the paragraph itself), or when it is built like a plain
+    English word and nothing near speaks of an account or an app."""
+
+    def key(s: str) -> str:
+        return re.sub(r"[\W_]", "", s).casefold()
+
+    text = _broken_marked(_plain(text))
+    said = _tokens(text)
+    out: list[str] = []
+    for source_text in given:
+        read = _broken_marked(source_text)
+        if _BROKEN not in read:
+            continue
+        stands: dict[str, list[int]] = {}
+        # by form: the word, the name in it, where it stands, and if the form is the whole name
+        breaks: dict[str, list[tuple[str, str, int, bool]]] = {}
+        for token, at in _tokens(read):
+            parts = token.split(_BROKEN)
+            if len(parts) == 1:
+                stands.setdefault(token, []).append(at)
+            elif re.search(r"[^\W\d_]", token):  # digits are given with their hyphen alone
+                # "ost.He" is the end of a sentence with no space after it, "ost3" may hold a
+                # footnote's number, and "ost-registered" goes on after the name
+                bare = re.sub(r"^.*\.(?=[^.]*\ue000)|(?<=\w)\.[^\ue000]*$", "", token)
+                unnumbered = re.sub(r"(?<=[^\W\d_])\d{1,2}$", "", bare)
+                core = re.sub(r"^[^\ue000]*-(?=[^-\ue000]+\ue000)|-[^\ue000]*$", "", unnumbered)
+                for form in {*map(key, (token, bare, unnumbered, core))}:
+                    breaks.setdefault(form, []).append((token, core, at, True))
+                halves = [
+                    half
+                    for i in range(1, min(len(parts), 5))  # no real word is broken more often
+                    for half in ("".join(parts[:i]), "".join(parts[i:]))
+                ]
+                for half in {*map(key, halves)}:
+                    breaks.setdefault(half, []).append((token, core, at, False))
+        near: list[int] | None = None  # where the text speaks of an account or an app
+        for word, where in dict.fromkeys(said):
+            if not (found := breaks.get(key(word))):
+                continue
+            if near is None:
+                near = [m.start() for m in _NEAR_ACCOUNT.finditer(read)]
+            named = _names_account(text, word, where)
+            here = stands.get(word, [])
+            known = {
+                True: bool(here) or word in in_document(),
+                False: bool(here)
+                and (not named or any(_names_account(read, word, i) for i in here)),
+            }
+            for token, core, at, whole in found:
+                compound = _COMPOUND.fullmatch(core)
+                if known[whole] or (
+                    not whole and not named and (compound or word.casefold() in _OPENERS)
+                ):
+                    continue
+                english = compound or (
+                    _ENGLISH_END.fullmatch(core.replace(_BROKEN, ""))
+                    and not _NO_ENDING.match(core.split(_BROKEN)[-1])
+                )
+                i = bisect_left(near, at - 200)
+                if named or not english or (i < len(near) and near[i] < at + len(token) + 200):
+                    out.append(word)
+                    break
+    return list(dict.fromkeys(out))
+
+
 def anchors_not_in(text: str, paragraph: str) -> list[str]:
     """What a claim names a record, account or phone by that its paragraph never writes:
     handles, email and web addresses, underscore accounts and file names (every account or file
@@ -345,7 +603,8 @@ def anchors_not_in(text: str, paragraph: str) -> list[str]:
     an invented one passed extraction and the Accept all guard)."""
     text, plain, para = _name_texts(text, paragraph)
     out, rest = _anchors_and_rest(text, para)
-    return list(dict.fromkeys([*out, *_labels(rest, plain)[0]]))
+    defined = written.defined_labels(unicodedata.normalize("NFKC", paragraph))
+    return list(dict.fromkeys([*out, *(x for x in _labels(rest, plain)[0] if x not in defined)]))
 
 
 def names_not_in(text: str, paragraph: str) -> list[str]:
@@ -365,12 +624,12 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
     text_out, plain, para = _name_texts(text, paragraph)
     _, rest = _anchors_and_rest(text_out, para)
     _, weak, rest = _labels(rest, plain)
-    whole = _plain(_quote_marks(paragraph))
     names = [
         word
         for word, at in _capital_words(rest)
         if (len(word) > 1 or not word.isascii())
         and not (word.casefold() in _OPENERS and _SENTENCE_START.search(rest[:at]))
+        and not written.month_written(word, plain)
         and not _name_written(word, plain, para, _OPENS.search(rest[:at]) is not None)
     ]
     quoted = [m.group(1) for m in _SHORT_SINGLE.finditer(_unquoted(text))]
@@ -386,7 +645,7 @@ def names_not_in(text: str, paragraph: str) -> list[str]:
                     if not _account_written(m[1], para)
                 ),
                 *written.unwritten_values(rest, plain),
-                *(q for q in quoted if not _quote_ends(_plain(q), whole)),
+                *(q for q in quoted if not _quoted_ends(q, _quote_marks(paragraph))),
                 *raised,
             ]
         )
@@ -397,11 +656,65 @@ def span_in(span: str, paragraph: str) -> bool:
     """True if the span's words appear in the paragraph in order, character for character,
     with any run of whitespace in one matching any run in the other. A paragraph read from a PDF
     keeps the page's line breaks, and a model copying a span across one writes a space. The
-    span only locates the claim; it is never stored or cited as evidence."""
-    words = span.split()
-    if not words:
+    span only locates the claim; it is never stored or cited as evidence. A word the page parts at
+    a line's end may be joined (`span_pattern`)."""
+    return re.search(span_pattern(span, paragraph), paragraph) is not None
+
+
+_BREAK = "\n\u241e\n"  # no quote or number runs across it
+
+
+def source(paragraph: str, sent: Sequence[Place]) -> str:
+    """The document's words a claim's names, numbers and dates may come from."""
+    return _BREAK.join([paragraph, *(p.words for p in sent)])
+
+
+def quotable(paragraph: str, sent: Sequence[Place]) -> str:
+    """The document's words a claim may quote: the paragraph's and those of each place sent, but of
+    a sentence sent for its date only when the paragraph names its record by the time ("the
+    9:15 p.m. message")."""
+    ok = [p for p in sent if p.kind != "date" or places.names_a_record_of(paragraph, p.words)]
+    return source(paragraph, ok)
+
+
+def day_only(paragraph: str, sent: Sequence[Place]) -> str:
+    """As `source`, but of a sentence sent for its day the day alone, unless the paragraph names
+    its record: what else it says is of another record, and a claim that takes it is marked."""
+    said = [
+        p.words if p.kind != "date" or places.names_a_record_of(paragraph, p.words) else p.day
+        for p in sent
+    ]
+    return _BREAK.join([paragraph, *said])
+
+
+def _day_from(text: str, paragraph: str, p: Place) -> bool:
+    """True when a date the claim gives as its own is the place's and no date of the paragraph's
+    own, though it may stand there in a quoted message."""
+    if p.kind != "date":
         return False
-    return re.search(r"\s+".join(map(re.escape, words)), paragraph) is not None
+    own, given = places._days(paragraph), places._days(p.day)
+    mine = [d for d in places._days(text) if not any(places._same(d.key, k.key) for k in own)]
+    return any(places._same(d.key, g.key) for d in mine for g in given)
+
+
+def _not_in(text: str, paragraph: str, quoted: str) -> set[str]:
+    out = {*anchors_not_in(text, paragraph), *names_not_in(text, paragraph)}
+    out |= digit_runs(written.without_worded_numbers(text, paragraph)) - digit_runs(paragraph)
+    return out if quotes_in(text, quoted) else out | {'"'}
+
+
+def takes_from(text: str, paragraph: str, sent: Sequence[Place]) -> tuple[Place, ...]:
+    """Each place that writes something the claim says and its paragraph does not; a sentence sent
+    twice, for its date and for a record, once."""
+    own = _not_in(text, paragraph, paragraph) if sent else set()
+    used = [
+        p
+        for p in sent
+        if own - _not_in(text, source(paragraph, [p]), quotable(paragraph, [p]))
+        or _day_from(text, paragraph, p)
+    ]
+    linked = {(p.paragraph_id, p.spans) for p in used if p.kind != "date"}
+    return tuple(p for p in used if p.kind != "date" or (p.paragraph_id, p.spans) not in linked)
 
 
 CLAIMS_SCHEMA: dict[str, object] = {
@@ -465,6 +778,27 @@ class ClaimDrop:
     model_call_id: str | None  # the recorded call holding the raw output
 
 
+@dataclass(frozen=True)
+class Retype:
+    """A claim whose type code changed, away from the types checks alone may settle."""
+
+    claim_id: str
+    was: ClaimType  # the model's
+    now: ClaimType
+    words: str  # the claim's own words that no phone record settles
+
+
+@dataclass(frozen=True)
+class QuoteEnd:
+    """A claim whose quote ended in a full stop or comma the document does not have there, which
+    code moved out of the quote (settle_quote_ends)."""
+
+    paragraph_id: str
+    text: str  # the claim as kept
+    model_text: str  # as the model wrote it
+    quotes: tuple[str, ...]  # the words of each quote changed
+
+
 class LocalClaimExtractor:
     """Implements core.contracts.ClaimExtractor on a local JsonModel."""
 
@@ -483,23 +817,60 @@ class LocalClaimExtractor:
             raise ValueError(f"claims prompt lacks placeholders: {sorted(missing)}")
         self.prompt_version = prompt_version(self.template)
         self.drops: list[ClaimDrop] = []
+        self.retypes: list[Retype] = []
+        self.quote_ends: list[QuoteEnd] = []
+        self.takes_place = PLACE in required_placeholders(self.template)
+        self.places: dict[str, tuple[Place, ...]] = {}  # by paragraph id: what was sent beside it
+        # names a paragraph's day when an earlier one writes it (core/claims/days.py)
+        self.day_finder: DayFinder | None = None
+        self.link_finder: LinkFinder | None = None
+        # the labels the whole document defines (safe_type.defined_labels); propose_claims sets them
+        self.labels: frozenset[str] = frozenset()
         self.recorder = recorder if recorder is not None else CallRecorder()
         self.model_runs: tuple[ModelRun, ...] = ()  # set by create(); propose stores them
 
     def extract(self, paragraphs: list[GovDocParagraph]) -> list[Claim]:
+        self.labels = safe_type.defined_labels(p.text for p in paragraphs)
         claims: list[Claim] = []
         for p in paragraphs:
-            claims.extend(self.extract_paragraph(p))
+            claims.extend(self.extract_paragraph(p, paragraphs))
         return claims
 
-    def extract_paragraph(self, paragraph: GovDocParagraph) -> list[Claim]:
+    def _sent(self, own: GovDocParagraph, doc: Sequence[GovDocParagraph]) -> tuple[Place, ...]:
+        """The earlier places that go beside the paragraph: at most one that code picked or that
+        gives its day, then those its words point back to."""
+        day = self.day_finder.day(own, doc) if self.day_finder else None
+        first = places.pick(own, doc, day)
+        out = [first] if first else []
+        for link in self.link_finder.places(own, doc) if self.link_finder else ():
+            out.append(link)
+            if link.kind == "record" and self.day_finder and not places._days(link.words):
+                # the record's own paragraph has its day from an earlier one
+                there = next(p for p in doc if p.id == link.paragraph_id)
+                if its := self.day_finder.day(there, doc):
+                    out.append(replace(its, kind="record", said=link.said))
+        return tuple(out)
+
+    def extract_paragraph(
+        self, paragraph: GovDocParagraph, doc: Sequence[GovDocParagraph] = ()
+    ) -> list[Claim]:
+        """The claims the model proposes for one paragraph that pass the checks. `doc` is the
+        whole document, where the earlier place is looked for."""
         if not paragraph.text.strip():
             return []
         run_id = model_run_id(self.model)
         if run_id is None:
             self.drops.append(ClaimDrop(paragraph.id, None, "model has no run id", None))
             return []
-        prompt = fill_prompt(self.template, {"paragraph": paragraph.text})
+        values = {"paragraph": paragraph.text}
+        sent: tuple[Place, ...] = ()
+        if self.takes_place:
+            sent = self._sent(paragraph, doc)
+            values[PLACE] = places.shown(sent) if sent else NO_PLACE
+        if sent:
+            self.places[paragraph.id] = sent
+        written_in, may_quote = source(paragraph.text, sent), quotable(paragraph.text, sent)
+        prompt = fill_prompt(self.template, values)
         try:
             items, call = run_json_call(
                 self.model,
@@ -534,17 +905,24 @@ class LocalClaimExtractor:
                     ClaimDrop(paragraph.id, i, "span not verbatim in paragraph", call.id)
                 )
                 continue
-            if not quotes_in(text, paragraph.text):
+            text, ended = settle_quote_ends(model_text := text, may_quote)
+            if not quotes_in(text, may_quote):
                 self.drops.append(
                     ClaimDrop(paragraph.id, i, "quote not verbatim in paragraph", call.id)
                 )
                 continue
-            missing = anchors_not_in(text, paragraph.text)
+            missing = anchors_not_in(text, written_in)
+            if self.takes_place:
+                missing += written.apps_not_in(_unquoted(text), _with_whole_words(written_in))
             if missing:
                 reason = f"name not in paragraph: {missing[:5]}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
                 continue
-            invented = digit_runs(text) - digit_runs(paragraph.text)
+            shown = written.without_worded_numbers(text, written_in)
+            invented = digit_runs(written.without_row_numbers(shown, paragraph.text))
+            invented -= digit_runs(written_in)
+            if not invented and sent:
+                invented = set(places.stray_days(text, paragraph.text, sent))
             if invented:
                 reason = f"numbers not in paragraph: {sorted(invented)}"
                 self.drops.append(ClaimDrop(paragraph.id, i, reason, call.id))
@@ -553,12 +931,18 @@ class LocalClaimExtractor:
                 self.drops.append(ClaimDrop(paragraph.id, i, "duplicate claim", call.id))
                 continue
             seen.add(text)
+            if ended:
+                self.quote_ends.append(QuoteEnd(paragraph.id, text, model_text, ended))
+            claim_id, kind = f"claim:{paragraph.id}:{len(out) + 1}", ClaimType(c.claim_type)
+            if (moved := safe_type.rests_outside(text, kind, self.labels)) is not None:
+                self.retypes.append(Retype(claim_id, kind, *moved))
+                kind = moved[0]
             out.append(
                 Claim(
-                    id=f"claim:{paragraph.id}:{len(out) + 1}",
+                    id=claim_id,
                     paragraph_id=paragraph.id,
                     text=text,
-                    claim_type=ClaimType(c.claim_type),
+                    claim_type=kind,
                     status=ClaimStatus.PROPOSED,
                     model_run_id=run_id,
                 )
@@ -592,4 +976,8 @@ def create(
     )
     extractor = LocalClaimExtractor(opened.port, template=template, recorder=opened.recorder)
     extractor.model_runs = (opened.run,)
+    if extractor.takes_place:
+        from core.claims import days  # noqa: PLC0415 - it reads this module
+
+        extractor.day_finder = days.create(conn, reuse=reuse, cloud=cloud, cloud_model=cloud_model)
     return extractor

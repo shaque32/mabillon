@@ -130,7 +130,7 @@ def ask(st: ClaimState) -> str:
     if near:
         return near
     if st.edited_after_run:
-        return "Its words changed: run the audit again"
+        return f"Its {'type' if st.type_changed else 'words'} changed: run the audit again"
     if st.stale:
         return "Re-run the verdicts"
     return "Check who used the phone" if st.owner_only and needs_you(st) else ""

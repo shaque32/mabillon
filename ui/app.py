@@ -58,8 +58,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_rep
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
 from core.casework.model_check import ModelCheck, check_model
-from core.claims import guard as claim_guard
-from core.claims.left_out import unwritten_names, waits_alone
+from core.claims.left_out import Proposals, why_alone
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -175,6 +174,7 @@ MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 # What each action needs: an open case, and no background job of these kinds running.
 NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/claim/edit": ("audit",),
+    "/claim/type": ("audit", "propose"),
     "/claim/add": ("audit", "propose"),
     "/claims/accept": ("audit",),
     "/claims/move": ("audit",),
@@ -1166,6 +1166,7 @@ class App:
             "/rationale/acknowledge": lambda: self._acknowledge(conn, f),  # type: ignore[arg-type]
             "/claim/edit": lambda: self._edit_claim(conn, f),  # type: ignore[arg-type]
             "/claims/accept": lambda: self._accept_paragraph(conn, f),  # type: ignore[arg-type]
+            "/claim/type": lambda: self._set_type_back(conn, f),  # type: ignore[arg-type]
             "/claims/accept_all": lambda: self._accept_all(conn, f),  # type: ignore[arg-type]
             "/claim/add": lambda: self._add_claim(conn, f),  # type: ignore[arg-type]
             "/claims/move": lambda: self._move_claim(conn, f),  # type: ignore[arg-type]
@@ -1542,12 +1543,19 @@ class App:
             done, self.flash_link = setup_forms.accept_claims(one, f, self.actor)
         return done
 
+    def _set_type_back(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        cid = f.get("claim", "")
+        back = actions.set_type_back(conn, cid, self.actor).value.replace("_", " ")
+        return f"{_named(conn, cid)} is listed as {back} again. Its words are unchanged."
+
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
-        proposed after the page was drawn was not read, so it waits), except a communication
-        or timing claim that names no record of its own (core/claims/guard.py) and a claim that
-        writes a name or number its paragraph does not (core/claims/left_out.py), which wait to
-        be decided one by one."""
+        proposed after the page was drawn was not read, so it waits), except each claim that
+        does not say which record it means, leaves out or changes a limit its paragraph gives,
+        gives a date, time or count that may be another record's, writes a name or number its
+        paragraph does not, or takes a detail from the earlier place sent with it
+        (core/claims/left_out.py), which wait to be decided one by one. Each of those says why
+        beside its paragraph, so the answer leads to the first."""
         shown = list(dict.fromkeys(c for c in f.get("claims", "").split(",") if c))
         still = {
             r[0]
@@ -1557,38 +1565,30 @@ class App:
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
         held: list[str] = []  # to be decided one by one
-        vague = unwritten = 0
-        for cid in shown:
-            if cid not in still:
-                continue
-            text, kind, para = conn.execute(
-                "SELECT text, claim_type, paragraph_id FROM claims WHERE id = ?", (cid,)
-            ).fetchone()
-            if waits_alone(conn, para, text, kind):
-                held.append(cid)
-                vague += claim_guard.names_no_record(text, kind)
-                unwritten += bool(unwritten_names(conn, para, text))
-                continue
-            actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
+        log = Proposals(conn)
+        with db.together(conn) as one:
+            for cid in (c for c in shown if c in still):
+                text, kind, para = one.execute(
+                    "SELECT text, claim_type, paragraph_id FROM claims WHERE id = ?", (cid,)
+                ).fetchone()
+                if why_alone(one, para, text, kind, log):
+                    held.append(cid)
+                else:
+                    actions.set_claim_status(one, cid, ClaimStatus.ACCEPTED, self.actor)
         done = len(still) - len(held)
         left = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'proposed'").fetchone()[0]
-        out = f"Accepted {done} claim{'s' if done != 1 else ''} as written."
+        out = "No claim was accepted."
+        if done:
+            out = f"Accepted {done} claim{'s' if done != 1 else ''} as written."
         if held:
+            it = len(held) == 1
             out += (
                 f" {len(held)} left for you to decide one by one:"
                 f" {', '.join(_named(conn, c) for c in held)}."
+                f" {'Its paragraph shows' if it else 'Their paragraphs show'} why."
             )
-            if vague:
-                out += (
-                    f" {_of(vague, len(held))} no quote,"
-                    " clock time, telephone number, account or file name of its own to say which"
-                    " record it means."
-                )
-            if unwritten:
-                out += (
-                    f" {_of(unwritten, len(held))} a name or number its paragraph does not write."
-                )
-            out += " Accept it as written, edit it, or remove it."
+            if where := setup_claims.beside(conn, held[0]):
+                self.flash_link = ("Go to it" if it else "Go to the first", where)
         if (newer := left - len(held)) > 0:
             out += f" {newer} more proposed since that page was drawn; decide on them below."
         return out
@@ -2997,11 +2997,6 @@ def _name_of(conn: sqlite3.Connection, claim_id: str) -> str:
     """The same for a claim that may not be in the case: "" then."""
     known = conn.execute("SELECT 1 FROM claims WHERE id = ?", (claim_id,)).fetchone()
     return _named(conn, claim_id) if known else ""
-
-
-def _of(n: int, total: int) -> str:
-    """How many of the claims just listed a reason holds for: "Each has", "1 has", "2 have"."""
-    return "Each has" if n == total else f"{n} {'has' if n == 1 else 'have'}"
 
 
 def _audited(conn: sqlite3.Connection) -> bool:

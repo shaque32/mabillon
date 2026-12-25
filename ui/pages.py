@@ -692,7 +692,8 @@ def _need_chips(st: ClaimState) -> str:
     todo: list[str] = []
     note = ""
     if st.edited_after_run:
-        todo.append("Claim text changed: run the full audit again")
+        what = "type" if st.type_changed else "text"
+        todo.append(f"Claim {what} changed: run the full audit again")
     if st.css == "v-supai":
         todo.append("Rests on AI review, not an expert's acceptance")
     if st.untested and st.agent_waiting:
@@ -3028,9 +3029,10 @@ def _alternatives(conn: sqlite3.Connection, st: ClaimState) -> str:
     if st.incomplete or not st.assumptions:
         return ""
     if st.edited_after_run:
+        what = "type" if st.type_changed else "text"
         return (
             "<p class='muted'>Other explanations are worked out from the audited claim. The claim "
-            "text changed after this audit, so they show again after a re-run.</p>"
+            f"{what} changed after this audit, so they show again after a re-run.</p>"
         )
     alts = explain.alternatives(explain.load(conn), st.assumptions)
     if not alts:

@@ -396,11 +396,15 @@ def _claims_row(s: Setup, st: S.Standing) -> str:
             "add one yourself.</p>",
             "Change",
         )
-    reworded = sum(1 for x in st.judged if x.edited_after_run)
+    changed = [x for x in st.judged if x.edited_after_run]
+    retyped = sum(1 for x in changed if x.type_changed)
+    reworded = len(changed) - retyped
     said = k.count(n, "claim")
     said += f", {new:,} not audited yet" if new else ""
     said += f", {reworded:,} reworded since the audit" if reworded else ""
-    if not new and not reworded:
+    its = "its" if retyped == 1 else "their"
+    said += f", {retyped:,} with {its} type set back since the audit" if retyped else ""
+    if not new and not changed:
         said += ", in the last audit" if n == 1 else ", all in the last audit"
     by = {g: [x for x in st.states if _verdict_group(x) == g] for g, _ in VERDICT_GROUPS}
     tally = "".join(

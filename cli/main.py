@@ -300,6 +300,7 @@ def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None)
     from core.audit._llm_json import ModelUnavailable, PromptMissingError
     from core.audit._local_model import ModelConfigError
     from core.casework import cloud as cloud_policy
+    from core.casework.jobs import LONG_DAYS, NO_DAYS, NO_LINKS
     from core.claims import extract
     from core.claims.propose import load_paragraphs, propose_claims
     from core.llm import cloud as cloud_llm
@@ -330,6 +331,16 @@ def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None)
     for d in r.drops:
         where = "whole answer" if d.index is None else f"item {d.index}"
         print(f"dropped {d.paragraph_id} ({where}): {d.reason}", file=sys.stderr)
+    for c in r.cut:
+        print(
+            f"not read {c.paragraph_id}: characters {c.start} to {c.end} are a sentence that starts"
+            " or ends as if words are missing; read it in the document",
+            file=sys.stderr,
+        )
+    if r.days_failed:
+        print(f"note:{LONG_DAYS if r.days_too_long else NO_DAYS}", file=sys.stderr)
+    if r.links_failed:
+        print(f"note:{NO_LINKS}", file=sys.stderr)
     print(
         f"{len(r.claims)} claims proposed; {len(r.skipped)} paragraphs skipped (already have"
         f" claims); {len(r.drops)} proposals dropped. Accept, edit or remove each with"

@@ -99,13 +99,39 @@ view on its closed rows.
    (a stop keeps what is done; proposing again skips paragraphs that have claims). The step then
    shows one paragraph as printed, with its claims under it. One button accepts them and opens the
    next paragraph that waits; reword or remove a claim that is wrong first, or add one. A claim
-   that names no record of its own, or writes a name or number its paragraph does not, is accepted
-   on its own. Under the paragraph, folded: the paragraphs no claim came from; "Not covered", which
-   names each paragraph where the checks left a proposal out, each one that was not read, each
-   sentence no proposed claim came from, and each sentence whose claims leave part of it out, with
-   that part; every claim in one list, to move (the audit runs them in that order), accept
-   together or put back; and the events the document defines. The audit cannot start while a
-   proposal is undecided.
+   with something to check is accepted on its own, with a line under it that says what (a short
+   list when there are several things):
+   - it does not say on its own which message, call or other record it means: it points to
+     something it does not hold ("the message described in paragraph 4", "later that night"), or
+     it gives no quote, file name, or date with a time, number or account;
+   - it leaves out a limit its paragraph gives ("about", "at least", "only", "not", "none of",
+     "during the review period"), or says "not", "only", "at least", "exactly" or "at most" where
+     its paragraph does not;
+   - it writes a name, number, date or time its paragraph does not, or one the paragraph gives for
+     another record or only inside a quoted message;
+   - it puts a quoted message in its own words, or quotes only part of one whose rest says "not",
+     "only" or "if";
+   - it takes a date, a row or a name from an earlier paragraph or a table (shown with the words);
+   - code took a full stop or comma out of its quote;
+   - it uses a word the document breaks across a line ("lena-" / "ost").
+
+   These marks are reading aids, not findings: the claim may be right, and a claim with no mark can
+   still be wrong. When a claim typed as a communication, timing or count rests on something the
+   phone's records cannot settle ("before the raid", "at the shop", who a person is), code lists it
+   under a type that the records alone can never support, and a fold under the claim names the AI's
+   type and the words behind the change. A time counted from an event the document names as a label
+   (`the "SEARCH"`) keeps the claim's type: the audit leaves that event to a person. "List it as
+   timing again" in that fold sets the AI's type back in one step, logged under the expert's name
+   (`claim.type`); it is refused while an audit runs, and after an audit the page asks for a new
+   one. The claim's own words are never changed. A claim with no date says so, and where the
+   document gives one.
+
+   Under the paragraph, folded: the paragraphs no claim came from; "Not covered", which names each
+   paragraph where the checks left a proposal out, each one that was not read, each half sentence
+   the AI was not sent, each claim that points back without a name, each sentence no proposed claim
+   came from, and each sentence whose claims leave part of it out, with that part; every claim in
+   one list, to move (the audit runs them in that order), accept together or put back; and the
+   events the document defines. The audit cannot start while a proposal is undecided.
 4. **Who used each phone.** Stipulate each phone's user before the audit, so the sender checks
    decide instead of coming back inconclusive. The document's own paragraph about the phones and
    the way the claims write each name stand beside the fields. A phone may be left without a user,

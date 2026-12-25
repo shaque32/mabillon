@@ -2,9 +2,10 @@
 
 A claim is read against the words it came from, so the step shows one paragraph at a time, whole,
 with its claims under it. One button accepts them and opens the next paragraph that still needs a
-decision; a claim that is wrong is reworded or removed first. A claim that says too little to find
-its record, or writes a name or number its paragraph does not, is accepted on its own (the held
-claims of core/claims/left_out.py waits_alone).
+decision; a claim that is wrong is reworded or removed first. A claim code found something to check
+in (it says too little to find its record, leaves out a limit its paragraph gives, writes a name
+the paragraph does not, ...) is accepted on its own, with what to check under it (the held claims
+of core/claims/left_out.py why_alone).
 
 Under the open paragraph, folded: the paragraphs no claim came from, what the proposal left out,
 every claim in one list (their order, and those removed), and the events the document defines."""
@@ -15,15 +16,23 @@ import json
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import cached_property
 
 from core import pipeline
 from core.audit import case_events
-from core.claims import guard
-from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
-from core.claims.propose import PROPOSE_ACTION
+from core.claims.left_out import (
+    Alone,
+    LeftOut,
+    Proposals,
+    Retyped,
+    left_out,
+    retyped,
+    why_alone,
+)
+from core.claims.pointers import Pointer, pointers
+from core.claims.propose import PROPOSE_ACTION, load_paragraphs
 from core.contracts import Claim, ClaimType
 from core.ingest.govdoc import WholeParagraph, whole_paragraphs
 from core.llm.cloud import is_cloud_sha
@@ -73,13 +82,37 @@ class Claims:
         return frozenset(i for i, c in self.each.items() if c.status.value == "proposed")
 
     @cached_property
+    def why(self) -> dict[str, Alone]:
+        """What to check in each proposed claim that is accepted one by one, and never with
+        others."""
+        log = Proposals(self.conn)
+        each = ((i, self.each[i]) for i in self.waiting)
+        found = {
+            i: why_alone(self.conn, c.paragraph_id, c.text, c.claim_type, log) for i, c in each
+        }
+        return {i: why for i, why in found.items() if why}
+
+    @property
     def held(self) -> frozenset[str]:
-        """The claims an examiner accepts one by one, and never with others."""
-        return frozenset(
-            i
-            for i in self.waiting
-            if waits_alone(self.conn, (c := self.each[i]).paragraph_id, c.text, c.claim_type)
-        )
+        return frozenset(self.why)
+
+    @cached_property
+    def moved(self) -> dict[str, Retyped]:
+        """The claims whose type code changed (core/claims/safe_type.py)."""
+        return retyped(self.conn)
+
+    def open_ends(self, id: str) -> tuple[Pointer, ...]:
+        """Where the document gives what the claim leaves open (core/claims/pointers.py)."""
+        sent = {x.paragraph_id for x in self.why[id].places} if id in self.why else set()
+        claim = self.each[id]
+        found = pointers(claim.text, claim.paragraph_id, *self._pointed)
+        return tuple(p for p in found if p.paragraph_id not in sent)  # shown already
+
+    @cached_property
+    def _pointed(self) -> tuple:
+        """The document, and the events the examiner entered: read once for a page."""
+        entered = [ev.name for ev in case_events.stored(self.conn)]
+        return load_paragraphs(self.conn), entered, {}
 
     @property
     def decided(self) -> int:
@@ -519,29 +552,181 @@ def _claim(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
         f"<a href='{e(link('/claim', id=id))}'>{name}</a></b>"
         f"<div><p class='tx su-flow'>{q(claim.text)}</p><small>"
         + (f"<span class='su-st'>{stands}.</span> " if stands else "")
-        + f"{_kind(claim)}</small>{_held(page, s, c, p, id) if id in c.held else ''}</div>"
+        + f"{_kind(claim)}</small>{'' if gone else _type_note(page, s, c, p, id)}"
+        f"{_held(page, s, c, p, id) if id in c.held else ''}"
+        f"{'' if gone else _open_ends(c, id)}</div>"
         f"<div class='do'>{do}</div></li>"
     )
 
 
-def _claim_marks(c: Claims, id: str) -> str:
-    """What to check before this claim is accepted. A mark is not a finding: the claim may be
-    right."""
-    claim, why = c.each[id], []
-    if guard.names_no_record(claim.text, claim.claim_type):
-        why.append(
-            "This names no quote, clock time, phone number, account or file, so it does not say "
-            "which record it means. Reword it, or accept it as written."
+def _type_note(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
+    """Under a claim whose type code changed (core/claims/safe_type.py): both types, the words
+    behind the change, and one button that gives the claim the AI's type again."""
+    moved = c.moved.get(id)
+    if moved is None:
+        return ""
+    claim = c.each[id]
+    was, now = (e(name.replace("_", " ")) for name in (moved.model, moved.code))
+    if moved.back_by:
+        return (
+            f"<p class='su-fine'>Listed as {was}, the type the AI gave it. "
+            f"{typed(moved.back_by.removeprefix('expert:'))} set it back from {now}.</p>"
         )
-    if names := unwritten_names(c.conn, claim.paragraph_id, claim.text):
-        said = k.listed(f"\u201c{q(n)}\u201d" for n in names)
-        why.append(f"{said} {'is' if len(names) == 1 else 'are'} not in this paragraph as written.")
-    return f"<p class='su-you'>{icon('ring')}<span>{' '.join(why)}</span></p>"
+    folded = (" ".join(x.split()).casefold() for x in (moved.words, claim.text))
+    edited = claim.status.value == "edited" and next(folded) not in next(folded)
+    back = "" if s.locked or _shut(s, "propose") else page.form(
+        "/claim/type",
+        f"<input type='hidden' name='claim' value='{e(id)}'>"
+        f"<button type='submit'>List it as {was} again</button>",
+        "inline",
+        address(p),
+        f"claim-{id}",
+    )  # fmt: skip
+    return (
+        f"<details class='su-more'><summary>Listed as {now}, not {was} as the AI had it</summary>"
+        f"<p>{'Before you reworded it, it said' if edited else 'It says'} "
+        f"\u201c{q(moved.words)}\u201d, which the phone's records alone cannot settle. As {now}, "
+        "it needs a person to accept its evidence before it can be supported."
+        + (" If nothing left in it needs a person, set the type back." if edited else "")
+        + f"</p>{back}</details>"
+    )
+
+
+def _claim_marks(why: Alone) -> str:
+    """What to check before a claim is accepted, each thing code found (core/claims/left_out.py
+    why_alone). A mark is not a finding: the claim may be right."""
+
+    def said(words: Iterable[str]) -> str:
+        return k.listed(f"\u201c{q(w)}\u201d" for w in words)
+
+    def of(kind: str) -> list[str]:
+        return [x.words for x in why.limits if x.kind == kind]
+
+    marks: list[str] = []
+    if lost := of("lost"):
+        marks.append(f"Its paragraph says {said(lost)}, and this claim does not.")
+    if added := of("added"):
+        marks.append(f"This claim says {said(added)}, and its paragraph does not.")
+    if cut := of("cut"):
+        marks.append(
+            f"Its paragraph starts in the middle of a sentence ({said(cut)} \u2026). Read the "
+            "printed page: the missing words can change what it says."
+        )
+    if quote := of("quote"):
+        marks.append(
+            f"This claim quotes part of {said(quote)}. The words it leaves out can change what the "
+            "message says."
+        )
+    if told := of("reworded"):
+        marks.append(f"This claim puts {said(told)} in its own words. Check that it says the same.")
+    if inside := of("quoted"):
+        them = "it" if len(inside) == 1 else "them"
+        marks.append(
+            f"Its paragraph writes {said(inside)} only inside quoted words. Check that this claim "
+            f"does not give {them} as the record's own."
+        )
+    if other := why.elsewhere:
+        belongs = "it belongs" if len(other) == 1 else "they belong"
+        marks.append(
+            f"This claim says {said(other)}, which its paragraph may say of another record. Check "
+            f"that {belongs} to this one."
+        )
+    if ends := why.quote_ends:
+        marks.append(
+            f"The AI ended the quote{'s' if len(ends) > 1 else ''} {said(ends)} with a full stop "
+            "or comma that is not there in the paragraph, so Mabillon took it out of the quote. "
+            "Check that the quote is the whole message."
+        )
+    if why.points:
+        marks.append(
+            f"{said(why.points)} point{'s' if len(why.points) == 1 else ''} to something this "
+            "claim does not say."
+        )
+    if why.names:
+        marks.append(
+            f"{said(why.names)} {'is' if len(why.names) == 1 else 'are'} not in this paragraph "
+            "as written."
+        )
+    if why.broken:
+        marks.append(
+            f"The document breaks {said(why.broken)} across a line, so "
+            f"{'it' if len(why.broken) == 1 else 'each'} may or may not have a hyphen. Check the "
+            "page."
+        )
+    if why.unclear and not why.points:
+        marks.append(
+            "It does not say which message, call or other record it means. Find it in the "
+            "paragraph, or reword the claim to give the date with the time, number, account or "
+            "exact words."
+        )
+    lines = [f"<span>{m}</span>" for m in marks]
+    for place in why.places:  # last, each with its words right under it
+        what = {"date": "Date", "row": "Row"}.get(place.kind, "Detail")
+        lines.append(
+            f"<span>{what} taken from {q(place.name)}:</span>"
+            f"<blockquote>{'<br>'.join(map(q, place.parts))}</blockquote>"
+        )
+    if len(lines) == 1:
+        return f"<div class='su-you'>{icon('ring')}<div>{lines[0]}</div></div>"
+    return (
+        f"<div class='su-you'>{icon('ring')}<div><span>Check {len(lines)} things against the "
+        f"paragraph:</span><ul>{''.join(f'<li>{x}</li>' for x in lines)}</ul></div></div>"
+    )
+
+
+def _open_ends(c: Claims, id: str) -> str:
+    """Where the document gives what a claim leaves open, under the claim until it is reworded. A
+    date is shown only as the document's words, never as the claim's date: the examiner reads the
+    place and decides."""
+    out = []
+    for x in c.open_ends(id):
+        at_ = c.by_id.get(x.paragraph_id or "")
+        place = _place(c, at_) if at_ is not None else ""
+        said, words = f"\u201c{q(x.said)}\u201d", x.words
+        line = fold = ""
+        if x.kind == "date_here":
+            dates = k.listed(f"\u201c{q(w)}\u201d" for w in x.words)
+            line = (
+                f"No date in this claim. Its paragraph writes {dates}: check the day, then reword."
+            )
+        elif x.kind == "date_before":
+            line = (
+                "No date in this claim or its paragraph. The last date before it may be another "
+                "day: check, then reword."
+            )
+            fold = f"The last date before it ({place})"
+        elif x.kind == "event":
+            line = (
+                f"No date in this claim. Its paragraph gives the day only as {said}: find that day "
+                "in the document, then reword."
+            )
+        elif x.kind == "no_date":
+            line = "No date in this claim, and the document writes none before it."
+        elif x.kind == "defined":
+            line = (
+                f"This claim is dated only by {said}. <a href='#events'>Enter that event</a>, or "
+                "reword the claim."
+            )
+            fold = f"Where the document defines it ({place})"
+        elif x.kind == "table" and not x.words:
+            line = f"{said} was not found in the table at {place}."
+        else:  # a table's row, a cited paragraph, or "the same records"
+            fold = f"{q(x.said)} ({place})"
+            if x.kind != "table" and at_ is not None:
+                words = (at_.text,)
+        if line:
+            out.append(f"<p class='su-fine'>{line}</p>")
+        if fold:
+            out.append(
+                f"<details class='su-more'><summary>{fold}</summary><blockquote>"
+                f"{'<br>'.join(q(w) for w in words)}</blockquote></details>"
+            )
+    return "".join(out)
 
 
 def _held(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
     """Why this claim is accepted on its own, and the button that does it."""
-    say = _claim_marks(c, id)
+    say = _claim_marks(c.why[id])
     if s.locked:
         return say
     words, to = _next(s, c, p) if c.open_in(p.first.id) == (id,) else ("", "")
@@ -731,13 +916,14 @@ def _unread_note(page: Page, s: Setup, unread: list[WholeParagraph]) -> str:
 
 def _left_fold(c: Claims, left: LeftOut) -> str:
     """What the claim proposal left out (core/claims/left_out.py): the paragraphs where a proposal
-    was dropped, the paragraphs never read, each sentence no proposed claim came from, and each
-    sentence whose claims leave part of it out. The dropped proposals' own words are not shown:
+    was dropped, the paragraphs never read, each half sentence the AI was not sent, the words of a
+    claim that stand for something said earlier, each sentence no proposed claim came from, and
+    each sentence whose claims leave part of it out. The dropped proposals' own words are not shown:
     they failed their check against the document. A paragraph with no claim at all stands whole in
     the list of those (_none_fold), so its sentences are not listed a second time."""
     bare = {p.first.id for p in c.paras if p.first.id not in c.of}
     unclaimed = [u for u in left.unclaimed if u.paragraph_id not in bare]
-    if not (left.dropped or unclaimed or left.partly or left.unread):
+    if replace(left, unclaimed=tuple(unclaimed)) == LeftOut():
         return ""
 
     def place(paragraph_id: str) -> str:
@@ -750,9 +936,12 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
     n_drop = sum(len(d.why) for d in left.dropped)
     n_said = sum(len(u.sentences) for u in unclaimed)
     n_part = sum(len(p.sentences) for p in left.partly)
+    n_half = sum(len(w.sentences) for w in left.withheld)
     counts = [
         *([f"{k.count(n_drop, 'proposed claim')} left out"] if n_drop else []),
         *([f"{k.count(len(left.unread), 'paragraph')} not read"] if left.unread else []),
+        *([f"{k.count(n_half, 'half sentence')} not sent to the AI"] if n_half else []),
+        *([f"{k.count(len(left.back), 'paragraph')} pointing back"] if left.back else []),
         *([f"{k.count(n_said, 'sentence')} with no proposed claim"] if n_said else []),
         *([f"{k.count(n_part, 'sentence')} claimed in part"] if n_part else []),
     ]
@@ -782,6 +971,34 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
                 )
                 + "</li>"
                 for u in left.unread
+            )
+            + "</ul>"
+        )
+    if left.withheld:
+        out += (
+            "<h3>Half sentences not sent to the AI</h3><p class='muted'>Each one starts or ends in "
+            "its paragraph as if words are missing. The page's layout or a page break can do that, "
+            "or the document leaves out a full stop. Half a sentence can say what the whole one "
+            "does not, so the AI was not given it. Read the whole sentence in the document, and "
+            "add the claim yourself if there is one.</p><ul class='su-left'>"
+            + "".join(
+                f"<li>{place(w.paragraph_id)}"
+                + "".join(f"<blockquote>{q(half)}</blockquote>" for half in w.sentences)
+                + "</li>"
+                for w in left.withheld
+            )
+            + "</ul>"
+        )
+    if left.back:
+        out += (
+            "<h3>Claims that point back without a name</h3><p class='muted'>A proposed claim uses "
+            "these words, and the number, day or message they stand for is not in it. The document "
+            "may give it earlier. Look there, and add it to the claim.</p><ul class='su-left'>"
+            + "".join(
+                f"<li>{place(b.paragraph_id)}: "
+                + ", ".join(f"\u201c{q(w)}\u201d" for w in b.words)
+                + "</li>"
+                for b in left.back
             )
             + "</ul>"
         )
@@ -888,28 +1105,27 @@ def _list(page: Page, s: Setup, c: Claims) -> str:
     )
 
 
+def beside(conn: sqlite3.Connection, claim: str) -> str:
+    """The claim beside its paragraph, where the step says what to check in it; "" for one whose
+    paragraph is not in the case."""
+    c = read(conn)
+    p = c.by_id.get(c.each[claim].paragraph_id) if claim in c.each else None
+    return f"{address(p)}#claim-{claim}" if p is not None else ""
+
+
 def _accept_all(page: Page, s: Setup, c: Claims) -> str:
-    """Accept every proposed claim that says which record it means, and say which wait."""
+    """Accept every proposed claim with nothing to check in it, and say how many wait."""
     if _shut(s, "propose"):
         return f"<p class='su-wait'>You can accept them all at once when {e(s.wait)}.</p>"
     waiting = [i for i in s.order if i in c.waiting]
     held = [i for i in waiting if i in c.held]
-    vague = sum(guard.names_no_record(c.each[i].text, c.each[i].claim_type) for i in held)
     notes = []
-    if vague:
-        one = vague == 1
+    if n := len(held):
+        one = n == 1
         notes.append(
-            f"{vague:,} name{'s' if one else ''} no record of {'its' if one else 'their'} own and "
-            f"wait{'s' if one else ''} for you one by one, beside "
-            f"{'its paragraph' if one else 'their paragraphs'}."
-        )
-    # a claim can wait for both reasons; it is counted once, under the first
-    if named := len(held) - vague:
-        one = named == 1
-        notes.append(
-            f"{named:,} write{'s' if one else ''} a name or number "
-            f"{'its' if one else 'their'} paragraph does not and wait{'s' if one else ''} for you "
-            "one by one."
+            f"{n:,} wait{'s' if one else ''} for you one by one, beside "
+            f"{'its paragraph' if one else 'their paragraphs'}: Mabillon found something to check "
+            f"in {'it' if one else 'each'}."
         )
     n = len(waiting) - len(held)
     if not n:

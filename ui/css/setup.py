@@ -193,7 +193,7 @@ CSS = """
 .pg-setup .su-para h2 { margin: 0 0 var(--s2); }
 .pg-setup .su-claims .su-top { align-items: center; }
 .pg-setup .su-cl { margin: var(--s2) 0 0; padding: 0; list-style: none; }
-.pg-setup .su-cl li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto;
+.pg-setup .su-cl > li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto;
   gap: var(--s1) var(--s3); align-items: start; max-width: none; margin: 0;
   padding: var(--s3) 0; border-top: 1px solid var(--line); }
 .pg-setup .su-cl p { margin: 0; }
@@ -207,6 +207,14 @@ CSS = """
 .pg-setup .su-cl .su-out .tx { color: var(--muted); }
 .pg-setup .su-cl .su-you { margin: var(--s2) 0 0; }
 .pg-setup .su-alone { margin: var(--s2) 0 0; }
+/* what to check in a claim, and where the document says what it leaves open */
+.pg-setup .su-you ul { margin: var(--s1) 0 0; padding: 0 0 0 var(--s4); }
+.pg-setup .su-you ul li { max-width: none; margin: 0 0 var(--s1); }
+.pg-setup .su-cl blockquote { max-width: none; margin: var(--s1) 0 0; overflow-wrap: anywhere; }
+.pg-setup .su-cl .su-fine { max-width: none; margin: var(--s2) 0 0; font-size: var(--t1);
+  line-height: var(--l1); }
+.pg-setup .su-cl .su-more { margin: var(--s2) 0 0; font-size: var(--t1); line-height: var(--l1); }
+.pg-setup .su-cl .su-more form { margin: var(--s2) 0 0; }
 .pg-setup :is(.su-cl, .su-user) .do { display: flex; align-items: center; gap: var(--s3);
   font-size: var(--t1); line-height: var(--l1); }
 .pg-setup :is(.su-cl, .su-user) .do details { margin: 0; }
@@ -215,10 +223,10 @@ CSS = """
   background: transparent; border-color: transparent;
   font: 400 var(--t1)/var(--l1) var(--sans); color: var(--muted); }
 .pg-setup :is(.su-cl, .su-user) .do .rm:hover { background: var(--well); color: var(--ink); }
-.pg-setup .su-cl li:has(details[open]) .do { grid-column: 2 / -1; }
-.pg-setup :is(.su-cl li, .su-user):has(details[open]) .do { align-items: flex-start;
+.pg-setup .su-cl > li:has(> .do details[open]) .do { grid-column: 2 / -1; }
+.pg-setup :is(.su-cl > li, .su-user):has(.do details[open]) .do { align-items: flex-start;
   justify-content: space-between; }
-.pg-setup :is(.su-cl li, .su-user):has(details[open]) .do details { flex: 1; }
+.pg-setup :is(.su-cl > li, .su-user):has(.do details[open]) .do details { flex: 1; }
 .pg-setup :is(.su-cl, .su-user) .do .k-field { max-width: none; margin: var(--s2) 0; }
 .pg-setup .su-add { flex: none; font-size: var(--t1); line-height: var(--l1); }
 .pg-setup .su-add, .pg-setup .su-none a { display: inline-flex; align-items: center;
@@ -405,8 +413,8 @@ CSS = """
   .pg-setup .su-got dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .pg-setup .su-strip a { min-width: 44px; height: 40px; }
   .pg-setup .su-strip > span { flex: 1 0 100%; margin: 0; }
-  .pg-setup .su-cl li { grid-template-columns: minmax(0, 1fr); }
-  .pg-setup .su-cl li:has(details[open]) .do { grid-column: 1; }
+  .pg-setup .su-cl > li { grid-template-columns: minmax(0, 1fr); }
+  .pg-setup .su-cl > li:has(> .do details[open]) .do { grid-column: 1; }
   .pg-setup .su-para { margin-right: calc(-1 * var(--s4)); margin-left: calc(-1 * var(--s4));
     border-radius: 0; }
   .pg-setup :is(.su-phone, .su-ev) { grid-template-columns: minmax(0, 1fr); }

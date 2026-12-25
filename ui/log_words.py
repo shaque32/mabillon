@@ -442,6 +442,12 @@ def _claim_status(p: dict, n: Ids) -> Said:
     return Said(f"{'Reworded' if reworded else 'Changed'} {_which(p, n)}.", more=more)
 
 
+def _claim_type(p: dict, n: Ids) -> Said:
+    was, now = (_s(p, field).replace("_", " ") for field in ("was", "claim_type"))
+    back = f" from {q(was)} back to {q(now)}" if was and now else " back"
+    return Said(f"Set the type of {_which(p, n)}{back}, the type the AI gave it.")
+
+
 def _claim_move(p: dict, n: Ids) -> Said:
     was, now = number(p, "from"), number(p, "to")
     places = f" from place {was} to place {now}" if was is not None and now is not None else ""
@@ -799,6 +805,7 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     "import.rows": _import_rows,
     "claim.add": _claim_add,
     "claim.status": _claim_status,
+    "claim.type": _claim_type,
     "claim.move": _claim_move,
     "claims.proposed": _claims_proposed,
     "stipulation.confirm": lambda p, n: Said(

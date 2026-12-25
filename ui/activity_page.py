@@ -964,6 +964,7 @@ def _sent(raw: str, tz: str) -> str:
 KINDS = {
     "claim.add": "added the claim",
     "claim.move": "moved the claim in the list",
+    "claim.type": "set the claim's type back",
     "verdict.carry": "kept the verdict of the earlier run",
     "testability.accept": "accepted a proposed check",
     "testability.reject": "rejected a proposed check",

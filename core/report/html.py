@@ -310,7 +310,12 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
 #   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
 #   or words about time Mabillon does not read says so and how far it is.
-REPORT_VERSION = "0.53.0"
+# 0.54.0 (the claim-reading pull request, in place of #383 to #385):
+#   A claim whose type the examiner set back after the audit says so, in place of "The claim text
+#   changed". Reader govdoc-pdf/6: a paragraph that opens mid-sentence, or that may be the rest of
+#   the numbered paragraph on the page before, says so beside its place, and so does one with a
+#   raised number in a sentence, which may be a footnote's mark (govdoc.page_break_note).
+REPORT_VERSION = "0.54.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1364,7 +1369,8 @@ def _claim_block(
         f"<p>{e(step)}</p>" for step in (*st.confirm_steps(), *st.near_steps(), *st.open_steps())
     ]
     if st.edited_after_run:
-        out.append("<p><strong>The claim text changed after this audit.</strong> Re-run it.</p>")
+        what = "type" if st.type_changed else "text"
+        out.append(f"<p><strong>The claim {what} changed after this audit.</strong> Re-run it.</p>")
     if decision is not None:
         # plain lines here, as on the claim page; the rules' exact words, with every id, and the
         # verdict trace are in the appendix (claim_appendix), one link away

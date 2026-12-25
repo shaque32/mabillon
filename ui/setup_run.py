@@ -16,7 +16,7 @@ from typing import Any
 from core import pipeline
 from core.casework import cases
 from core.report.fmt import e, typed
-from core.review.status import edited_after
+from core.review.status import edited_after, type_changed_after
 from ui import parts as k
 from ui import records as screen_records
 from ui import setup_ai, setup_claims
@@ -207,7 +207,8 @@ def _left(conn: sqlite3.Connection, s: Setup) -> int:
                 "SELECT claim_id FROM run_claims WHERE pipeline_run_id = ? AND state = 'done'",
                 (id,),
             )
-            kept |= {claim for (claim,) in done} - edited_after(conn, started)
+            changed = edited_after(conn, started) | type_changed_after(conn, started)
+            kept |= {claim for (claim,) in done} - changed
     return sum(claim not in kept for claim in s.order)
 
 

@@ -290,10 +290,9 @@ def step_claims(w: Walk) -> None:
     if w.claims is not None:
         need(total == w.claims, f"{total} claims proposed, wanted {w.claims}")
     # One button accepts what a paragraph's claims say and opens the next paragraph. It leaves
-    # some for the examiner, each with a button of its own: a communication or timing claim that
-    # names no record of its own (no quote, clock time, number, account or file name;
-    # core/claims/guard.py) and one that writes a name its paragraph does not
-    # (core/claims/left_out.py).
+    # some for the examiner, each with a button of its own: a claim that does not say which record
+    # it means (core/claims/guard.py), leaves out a limit its paragraph gives
+    # (core/claims/limits.py) or writes a name its paragraph does not (core/claims/left_out.py).
     together = w.page.locator("form[action='/claims/accept']")
     alone = w.page.locator("form[action='/claim/edit']:has(input[name=status][value=accepted])")
     presses = one_by_one = 0

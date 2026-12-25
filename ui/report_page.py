@@ -580,13 +580,14 @@ def _later(conn: sqlite3.Connection, st: S.Standing) -> dict[str, tuple[str, str
 
 
 def _behind(page: Page, each: list[ClaimState], later: dict[str, tuple[str, str]]) -> str:
-    """The claims of one row whose verdict is not current: reworded, or decided on since. A
+    """The claims of one row whose verdict is not current: changed, or decided on since. A
     change to the whole case marks every claim, and the steps say that once."""
     out = []
     new = [x for x in each if x.edited_after_run]
     if new:
         its = "its" if len(new) == 1 else "their"
-        out.append(f"{_which(new)} not current: {its} words changed after the last audit.")
+        what = " or ".join(sorted({"type" if x.type_changed else "words" for x in new}))
+        out.append(f"{_which(new)} not current: {its} {what} changed after the last audit.")
     old = [x for x in each if x.decided_after_run and not x.edited_after_run]
     if old:
         its, it = ("its", "it") if len(old) == 1 else ("their", "them")

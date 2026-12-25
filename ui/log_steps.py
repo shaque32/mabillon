@@ -41,7 +41,7 @@ CLOUD = (SENT_ACTION, RECEIVED_ACTION)
 DECIDE = "evidence.decide"
 STATUS = "claim.status"
 FILE = ("import", "import.format", "import.rows", "case.import")
-CLAIM = ("claim.add", "claim.move", STATUS)
+CLAIM = ("claim.add", "claim.move", "claim.type", STATUS)
 # the steps a person repeats one after another: they join when the same person took them
 REPEATED = ("claim.add", "claim.move", "stipulation.confirm", VIEW)
 NO_PART = "a part no longer in this case"
