@@ -67,6 +67,8 @@ TYPED_IN = {
     },
     "/exhibit/add": {"label": "Exhibit name", "text": "Text of the exhibit"},
     "/expert": {"name": "Your name"},
+    "/identity/decide": {"note": "Your reason"},
+    "/identity/link": {"note": "Your reason"},
     "/flag/add": {"record": "Where the record is", "note": "Note"},
     "/person/add": {"name": "Person"},
     "/person/aliases": {"aliases": "Other names"},

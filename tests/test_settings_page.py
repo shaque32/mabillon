@@ -306,7 +306,7 @@ def test_the_page_says_whether_the_name_is_on_a_decision_here_and_how_one_reads(
         # The next name is on an entry, but on no decision: the report names it among the
         # experts, so the page says neither.
         demo.expert = "Bo Helper"
-        added = {"name": "Synthetic Person"}
+        added = {"who": "new", "name": "Synthetic Person"}
         assert send(demo, "POST", "/person/add", {}, added).status == 303
         conn = connect(demo.case.db)  # type: ignore[union-attr]
         (entries,) = conn.execute(

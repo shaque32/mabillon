@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import pytest
 
@@ -576,10 +577,36 @@ def test_every_box_a_person_types_in_is_shown_back_and_no_secret_is(demo) -> Non
     """A box these pages do not know would lose what was typed in it without a word."""
     demo.set_expert("Test Expert")
     boxes = _Boxes()
-    boxes.feed(demo_page(demo, "/claim", id="C05"))
-    boxes.feed(demo_page(demo, "/cases", new="1"))
-    for path in ("/", "/claim/new", "/exhibits", "/identities", "/gaps", "/setup", "/log"):
-        boxes.feed(demo_page(demo, path))
+
+    def shown(address: str) -> str:
+        path, _, query = address.partition("?")
+        return demo_page(demo, path, **dict(parse_qsl(query)))
+
+    def first(address: str, link: str) -> str:
+        """The first link of that kind on a page: a page that opens one thing at a time."""
+        found = re.search(rf"href=['\"]({re.escape(link)}[^'\"#]+)", shown(address))
+        assert found, (address, link)
+        return html.unescape(found[1])
+
+    paths = [
+        "/cases?new=1",
+        "/claim?id=C05",
+        "/exhibits",
+        "/gaps",
+        "/timeline",
+        "/log",
+        "/activity",
+    ]
+    paths += ["/", "/identities", "/report", "/request-letter", "/account", "/help", "/setup"]
+    paths += [f"/setup?open={step}" for step in ("files", "model", "claims", "owners", "run")]
+    paths += [
+        first("/claim/new", "/claim/new?paragraph="),
+        first("/claim?id=C05", "/evidence?id="),
+        first("/exhibits", "/exhibit?id="),
+        "/identities?account=acct:item1:Telegram:5551234&person=person:dev:item2:owner",
+    ]
+    for address in paths:
+        boxes.feed(shown(address))
     decisions = {("/evidence/decide", "reason"), ("/verdict", "note"), ("/flag/add", "record")}
     assert decisions < boxes.typed and len(boxes.typed) > 15 and boxes.secret
     filled_in = {("/claim/add", "id")}  # by Mabillon, with the next free number

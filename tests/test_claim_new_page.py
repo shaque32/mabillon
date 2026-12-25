@@ -266,7 +266,8 @@ def test_when_every_paragraph_has_a_claim_nothing_is_left_to_propose(app):
 def test_the_time_a_full_audit_takes_is_the_time_set_up_prints(app):
     """The same numbers and the same words, for the claims there will be with the new one."""
     setup = re.search(
-        r"Rough estimate for 23 claims: (about [\w ]+?) \(", _words(_get(app, "/setup"))
+        r"Rough estimate for 23 claims: .*?(about [\w ]+?) on this computer",
+        _words(_get(app, "/setup")),
     )
     assert setup is not None
     post = {"token": app.token, "claim": "C01", "status": "removed"}
@@ -446,7 +447,7 @@ def test_a_long_document_is_one_list_read_as_often_as_a_short_one(tmp_path):
 
 def test_an_unknown_paragraph_is_not_found(app):
     r = app.handle(Request("GET", "/claim/new", {"paragraph": "para:none"}, dict(HOST)))
-    assert r.status == 404 and "no such paragraph" in r.body.decode()
+    assert r.status == 404 and "This link does not open a paragraph" in r.body.decode()
 
 
 # ---------------------------------------------------------------- step 2: write the claim

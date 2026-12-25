@@ -901,7 +901,7 @@ def test_every_page_of_a_case_an_examiner_of_that_name_decided_opens(conn, tmp_p
     app = App(path, "Dana Reyes", 8765, model_check=None)
     assert not _pages(app, each=1)[1]
     text = "".join(_open_everywhere(sqlite3.connect(path), tmp_path, name))
-    for line in ("nothing it rests on changed) by", "Confirmed by the expert by", "Pasted by"):
+    for line in ("nothing it rests on changed) by", "<b>confirmed</b> by", "Pasted by"):
         assert line in text
 
 
@@ -916,6 +916,9 @@ IN_WORDS = {
         "earlier run: nothing it rests on changed) by {}, 2026-12-24 10:00 UTC."
     ),
     ("ui/records.py", "by"): "",  # the name for the pages that call it, which mark it
+    # the browser's title, which cannot cite: a name that holds a word Mabillon never prints of its
+    # own stays out of it (`_wrap`)
+    ("ui/activity_page.py", "_whole_case"): "",
 }
 
 

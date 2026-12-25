@@ -1147,7 +1147,7 @@ def test_an_item_the_audit_no_longer_uses_changes_nothing(app, conn, monkeypatch
 def test_an_unknown_record_is_not_found(demo_app) -> None:
     for eid in ("ev:none", "", "'; DROP TABLE messages"):
         resp = _get(demo_app, "/evidence", id=eid)
-        assert resp.status == 404 and "no such evidence item" in resp.body.decode()
+        assert resp.status == 404 and "This link does not open a record" in resp.body.decode()
 
 
 # ---------------------------------------------------------------- previous, next, and the log
