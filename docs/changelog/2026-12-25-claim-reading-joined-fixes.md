@@ -37,13 +37,13 @@
   step): 0 crashes, 0 days wrong by the document's words, 1,720 of 1,911 days found, 0 wrong rows, 0
   of 2,160 planted errors unmarked, 0 of 2,000 faithful claims marked or dropped. 92 days were wrong
   only by meaning (another person's event); there the model decides, not this code, and the
-  examiner sees every day taken. After the last two groups of fixes above, 7,560 more on two new
-  seeds: 0 in every row that must be 0, 1,290 of 1,439 days found, 62 wrong only by meaning; the
-  reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
+  examiner sees every day taken. After the last two
+  groups of fixes above, 5,040 more on a new seed: 0 in every row that must be 0, 860 of 961 days
+  found, 53 wrong only by meaning; the reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
   are no pass rates on real documents. Replay of 1,842 stored proposals: 0 dropped. Cloud
   container, 2026-12-25. No model was run.
 - Open: a broken name in lower case is not marked when nothing near it speaks of an account or an
-  app. An unusual wording can still pass the day check. Swapped people, "respectively" lists and
+  app; in a document that breaks many plain words, those near an app's name are marked too. An unusual wording can still pass the day check. Swapped people, "respectively" lists and
   a table whose date stands only in its heading are not marked. Paragraphs with no number and
   hardly any space between them are joined without a note, as on main. A long log reads about five
   times slower than on main (8 seconds for 421 pages).

@@ -136,7 +136,7 @@ class Proposals:
         self.entries: dict[str, list[dict]] = {}  # by paragraph, the latest first
         self.answers: dict[str, str] = {}  # by paragraph: the model's latest
         self.of_run: dict[tuple[str, str], str] = {}  # by paragraph and model run
-        self._documents: dict[str, str] = {}  # the whole text of each document asked for
+        self._words: dict[str, frozenset[str]] = {}  # by document
         sql, of = "SELECT payload_json FROM audit_log WHERE action = ?", [PROPOSE_ACTION]
         if paragraph_id is not None:
             sql, of = f"{sql} AND instr(payload_json, ?) > 0", [*of, canonical_json(paragraph_id)]
@@ -158,21 +158,21 @@ class Proposals:
             for pid in json.loads(subject):
                 self.answers[pid] = self.of_run[pid, run] = raw
 
-    def document(self, conn: sqlite3.Connection, paragraph_id: str) -> str:
-        """The whole text of the paragraph's document."""
+    def words(self, conn: sqlite3.Connection, paragraph_id: str) -> frozenset[str]:
+        """Each word the paragraph's document writes whole (extract.whole_words)."""
         found = conn.execute(
             "SELECT govdoc_id FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
         ).fetchone()
         if found is None:
-            return ""
-        if found[0] not in self._documents:
+            return frozenset()
+        if found[0] not in self._words:
             rows = conn.execute(
                 "SELECT text FROM govdoc_paragraphs WHERE govdoc_id = ?"
                 " ORDER BY para_no, page, char_start, id",
                 (found[0],),
             )
-            self._documents[found[0]] = "\n".join(r[0] for r in rows)
-        return self._documents[found[0]]
+            self._words[found[0]] = extract.whole_words("\n".join(r[0] for r in rows))
+        return self._words[found[0]]
 
 
 def places_sent(
@@ -263,7 +263,7 @@ def why_alone(
     broken = extract.broken_words(
         text,
         [paragraph or "", *(p.words for p in sent)],
-        lambda: log.document(conn, paragraph_id),
+        lambda: log.words(conn, paragraph_id),
     )
     return Alone(
         unclear=guard.waits(text, kinds[0]),

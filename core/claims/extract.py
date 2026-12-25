@@ -473,61 +473,73 @@ _NEAR_ACCOUNT = re.compile(
     r"|\bon\s+(?!(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
     r"[a-z]*\b)[A-Z]\w"
 )
-_CLAIM_WORD = re.compile(r"[@$#]?\w(?:[\w.@+/'-]*\w)?")
+_BREAK_IN_WORD = re.compile(r"(?<=\w)[-\x02][ \t]*\n\s*(?=\w)")
+_BROKEN = "\ue000"  # stands for such a break
+_TOKEN = re.compile(rf"[@$#]?[^\W_](?:[\w.@+'{_BROKEN}-]*\w)?|[@$#]?_+\w[\w.@+'{_BROKEN}-]*")
 _BEFORE_ACCOUNT = re.compile(rf"(?:{_ACCOUNT_WORD}|[\"“‘]|(?<!\w)')\W{{0,2}}$", re.IGNORECASE)
 
 
-def broken_words(text: str, given: Sequence[str], document: Callable[[], str]) -> list[str]:
+def _tokens(text: str) -> list[tuple[str, int]]:
+    """The text's words and where each stands, a possessive "'s" cut off."""
+    return [(re.sub(r"'s$", "", m.group(0)), m.start()) for m in _TOKEN.finditer(text)]
+
+
+def _broken_marked(text: str) -> str:
+    text = _quote_marks(text.translate(_SUPERSCRIPTS).translate(_APOSTROPHES))
+    return _BREAK_IN_WORD.sub(_BROKEN, text)
+
+
+def whole_words(text: str) -> frozenset[str]:
+    """Each word the text writes whole, not broken across a line, as it is written."""
+    return frozenset(w for w, _ in _tokens(_broken_marked(text)) if _BROKEN not in w)
+
+
+def broken_words(
+    text: str, given: Sequence[str], in_document: Callable[[], frozenset[str]]
+) -> list[str]:
     """The claim's words that its paragraph (or a place sent with it, `given`) breaks across a
     line, for the examiner to check on the page: from "lena-" / "ost" nobody can say whether the
     name is "lena-ost" or "lenaost", and "lena" or "ost" alone is neither.
 
-    A word is let through when it also stands whole elsewhere in the document in just that form
-    (one of its two parts: in the paragraph itself), or when both parts are plain lower-case
-    letters ("counter-" / "feit") and nothing near speaks of an account."""
+    A word is let through when it also stands whole elsewhere in the document (`whole_words`) in
+    just that form (one of its parts: in the paragraph itself), or when its parts are plain
+    lower-case letters ("counter-" / "feit") and nothing near speaks of an account or an app."""
 
     def key(s: str) -> str:
         return re.sub(r"[\W_]", "", s).casefold()
 
-    text = re.sub(r"['’]s\b", "", _quote_marks(_plain(text)))
-    words = [(m.group(0), m.start()) for m in _CLAIM_WORD.finditer(text)]
+    def account(word: str, words: str, at: int) -> bool:
+        return word[0] in "@$#" or bool(_BEFORE_ACCOUNT.search(words[max(0, at - 60) : at]))
+
+    text = _quote_marks(_plain(text))
+    said = _tokens(text)
     out: list[str] = []
     for source_text in given:
-        breaks, whole_here = [], source_text
-        for m in reversed([*_PARTED.finditer(source_text)]):
-            start = m.start() - len(re.search(r"\S*$", source_text[: m.start()][-60:])[0])
-            end = m.end() + len(re.match(r"\S*", source_text[m.end() :][:60])[0])
-            breaks.append((m, start, end))
-            whole_here = f"{whole_here[:start]}\n{whole_here[end:]}"
-        for m, start, end in reversed(breaks):
-            left, right = source_text[start : m.end(1)], source_text[m.start(3) : end]
-            if not re.search(r"[^\W\d_]", m[1] + m[3]):
+        read = _broken_marked(source_text)
+        tokens = _tokens(read) if _BROKEN in read else []
+        breaks: dict[str, list[tuple[str, int, bool]]] = {}  # by form: the word, where, if whole
+        for token, at in tokens:
+            parts = token.split(_BROKEN)
+            if len(parts) == 1 or not re.search(r"[^\W\d_]", token):
                 continue  # digits are given with their hyphen alone
-            near = _NEAR_ACCOUNT.search(source_text[max(0, start - 200) : end + 200])
-            plain = re.fullmatch(r"[a-z]+", m[1] + m[3]) and not re.search(
-                r"[@$#_/\d]|\w\.\w", left + right
-            )
-            for word, at in words:
-                named = word[0] in "@$#" or _BEFORE_ACCOUNT.search(text[:at])
-                if key(word) == key(left + right):
-                    known = _stands_whole(word, whole_here) or _stands_whole(word, document())
-                elif key(word) in (key(left), key(right)):
-                    known = _stands_whole(word, whole_here, bool(named))
-                else:
+            breaks.setdefault(key(token), []).append((token, at, True))
+            for i in range(1, min(len(parts), 5)):  # no real word is broken more often
+                for part in ("".join(parts[:i]), "".join(parts[i:])):
+                    breaks.setdefault(key(part), []).append((token, at, False))
+        for word, where in said:
+            for token, at, whole in breaks.get(key(word), ()):
+                named = account(word, text, where)
+                here = [i for w, i in tokens if w == word]
+                if whole and (here or word in in_document()):
                     continue
-                if not known and not (plain and not near and not named):
+                if not whole and any(not named or account(word, read, i) for i in here):
+                    continue
+                near = read[max(0, at - 200) : at + len(token) + 200]
+                plain = re.fullmatch(rf"[a-z{_BROKEN}-]+", token)
+                if named or not plain or _NEAR_ACCOUNT.search(near) or written.names_app(near):
                     out.append(word)
+                    break
     return list(dict.fromkeys(out))
-
-
-def _stands_whole(word: str, text: str, as_account: bool = False) -> bool:
-    """True if the text writes the word in just this form, not as part of a word it breaks across
-    a line; with `as_account`, where it names an account."""
-    text = _quote_marks(_PARTED.sub("\n", text).translate(_APOSTROPHES))
-    return any(
-        not as_account or word[0] in "@$#" or _BEFORE_ACCOUNT.search(text[: m.start()])
-        for m in re.finditer(rf"(?<![\w@+$#])(?<!\w[.-]){re.escape(word)}(?![\w@]|[.-]\w)", text)
-    )
 
 
 def anchors_not_in(text: str, paragraph: str) -> list[str]:

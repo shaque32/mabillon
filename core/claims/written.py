@@ -88,7 +88,11 @@ def without_row_numbers(text: str, paragraph: str) -> str:
     """The claim without each "row 3" that is right: counted from under the line of column names,
     that line of the table holds every time the claim gives. A table seldom numbers its rows."""
     rows = [line for line in paragraph.splitlines() if line.strip()]
-    if rows and re.match(r"\s*Table\s+[\dA-Z]", rows[0]) and not _ROW_TIME.search(rows[0]):
+    if (
+        rows
+        and re.match(r"\s*(?:Table|TABLE)\s+[\dA-Z]", rows[0])
+        and not _ROW_TIME.search(rows[0])
+    ):
         rows = rows[1:]  # its title
     if rows and not re.search(r"\d", rows[0]):
         rows = rows[1:]
@@ -112,6 +116,10 @@ _APP = re.compile(
 
 # short names of an app; "TG" and "WA" are left out, since they are other things too
 _SHORT = {"facebook": "fb", "instagram": "ig|insta", "snapchat": "snap"}
+
+
+def names_app(text: str) -> bool:
+    return _APP.search(text) is not None
 
 
 def apps_not_in(text: str, paragraph: str) -> list[str]:
@@ -260,7 +268,7 @@ _MONTHS_AT = {m[:3]: n for n, m in enumerate(_MONTHS, 1)}
 _D = r"\d{1,2}(?:st|nd|rd|th)?(?![\w:/])"
 _DATE = re.compile(
     rf"(?<!\w)(?P<mon>{_MONTH})\.?\s+(?P<days>{_D}"
-    rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
+    rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:(?:\s*,\s*|\s+)(?P<year>\d{{4}})(?!\d))?",
     re.IGNORECASE,
 )
 # "11 November 2025", "3 and 4 May"
@@ -292,18 +300,27 @@ def _days_at(text: str) -> Iterator[tuple[re.Match[str], str, int, str | None]]:
                 yield m, m.group("mon"), int(d), m.group("year")
 
 
-_TO_THE_NEXT = re.compile(r"\s*(?:,\s*(?:and|or)?|and|or|to|through|until|&|-|–)\s*", re.IGNORECASE)
+_TO_THE_NEXT = re.compile(
+    r"\s*(?:,\s*(?:and|or)?|,?\s*(?:to|through|until)|and|or|&|-|–|—)"
+    r"(?:\s*\b(?:again|on|or|about|from|around|approximately)\b)*\s*",
+    re.IGNORECASE,
+)
 
 
 def _years(para: str) -> dict[tuple[str, int], set[str | None]]:
     """The years the paragraph gives each of its days. In "March 5 through April 9, 2026" the year
-    is both days'; any other day without one gets none."""
-    given: dict[tuple[int, int], str | None] = {m.span(): y for m, _, _, y in _days_at(para)}
-    after, year = -1, None  # where the next date starts, and its year
-    for start, end in sorted(given, reverse=True):
-        if given[start, end] is None and after >= 0 and _TO_THE_NEXT.fullmatch(para[end:after]):
-            given[start, end] = year
-        after, year = start, given[start, end]
+    is both days', and in "March 5, 2026, through April 9"; not in "December 30 through January
+    2, 2026", where a new year lies between. Any other day without one gets none."""
+    dates = [[m, _MONTHS_AT[mon[:3].casefold()], year] for m, mon, _, year in _days_at(para)]
+    dates.sort(key=lambda x: x[0].start())
+    pairs = list(zip(dates, dates[1:], strict=False))
+    for (a, b), of, to in (*((p, 1, 0) for p in reversed(pairs)), *((p, 0, 1) for p in pairs)):
+        same = a[0] is b[0] or (
+            a[1] <= b[1] and _TO_THE_NEXT.fullmatch(para[a[0].end() : b[0].start()])
+        )
+        if (a, b)[to][2] is None and same:
+            (a, b)[to][2] = (a, b)[of][2]
+    given = {m.span(): year for m, _, year in dates}
     out: dict[tuple[str, int], set[str | None]] = {}
     for m, mon, d, _ in _days_at(para):
         out.setdefault((mon[:3].casefold(), d), set()).add(given[m.span()])

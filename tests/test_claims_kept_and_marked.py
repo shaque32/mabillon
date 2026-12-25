@@ -10,7 +10,7 @@ import pytest
 
 from core.audit._llm_json import CloudPaused
 from core.claims import extract, left_out, limits, places, written
-from core.claims.extract import names_not_in, quotes_in
+from core.claims.extract import names_not_in, quotes_in, whole_words
 from core.claims.places import Place, stray_days
 from core.claims.propose import load_paragraphs, propose_claims
 from core.claims.safe_type import rests_outside
@@ -474,6 +474,17 @@ def test_a_day_that_also_stands_in_the_message_is_still_taken_from_the_earlier_p
         ("From March 5 through March 9, 2026, ROSS texted SMITH.", "March 5, 2026", False),
         ("In March 2026 ROSS texted SMITH. On March 5 he called.", "March 5, 2026", True),
         ("On March 5, 2026, ROSS texted SMITH.", "March 5", False),
+        (
+            "Between on or about March 5 and on or about April 9, 2026, ROSS texted SMITH.",
+            "March 5, 2026",
+            False,
+        ),
+        ("ROSS texted SMITH March 5\u2014April 9, 2026.", "March 5, 2026", False),
+        ("ROSS texted SMITH on March 5 and again on March 6, 2026.", "March 5, 2026", False),
+        ("From March 5, 2026, through April 9, ROSS texted SMITH.", "April 9, 2026", False),
+        ("On March 5,2026, ROSS texted SMITH.", "March 5, 2026", False),
+        ("From December 30 through January 2, 2026, he called.", "December 30, 2026", True),
+        ("From December 30, 2025 through January 2, he called.", "January 2, 2025", True),
         ("On March 5, April 6 and May 7, 2026, ROSS texted SMITH.", "March 5, 2026", False),
     ],
 )
@@ -521,20 +532,30 @@ BROKEN = "wrote to lena-\nost, an account on Signal, and to DIAZ."
         ("sent DIAZ a counter-\nfeit bill.", "sent DIAZ a counterfeit bill.", []),
         ("called DIAZ, a co-\nconspirator.", "called DIAZ, a co-conspirator.", []),
         ("called 555-\n0142.", "called 555-0142.", []),
+        ("saw lena-\nost's account.", "saw lenaost's account.", ["lenaost"]),
+        ("saw @lena-\nost's account.", "wrote to @lena-ost.", ["@lena-ost"]),
+        ("wrote to lena-\nost\u2014an account.", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to lena-\nost/ros2 on Signal.", "wrote to lenaost.", ["lenaost"]),
+        ("used Mar-\nVell's phone.", "used MarVell's phone.", ["MarVell"]),
+        ("wrote to Signal/lena-\nost.", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to the user lena-\nost[3].", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to the user lena-\nost.\u00b3", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to the user lena-\nost-\nops.", "wrote to lenaostops.", ["lenaostops"]),
+        ("wrote to the user lena-\u200b\nost.", "wrote to lenaost.", ["lenaost"]),
+        ("wrote to lena-\nost via Signal.", "wrote to lenaost via Signal.", ["lenaost"]),
+        ("sent a WhatsApp message to lena-\nost.", "wrote to lenaost.", ["lenaost"]),
     ],
 )
 def test_a_word_broken_across_a_line_is_marked(paragraph, claim, marked):
-    assert extract.broken_words(AT + claim, [AT + paragraph], lambda: AT + paragraph) == marked
+    assert extract.broken_words(AT + claim, [AT + paragraph], frozenset) == marked
 
 
 def test_a_broken_word_that_stands_whole_elsewhere_in_just_that_form_is_not_marked():
     para = AT + BROKEN
     for form, other in (("lena-ost", "lenaost"), ("lenaost", "lena-ost")):
-        document = f"DIAZ used the account {form}.\n{para}"
-        assert extract.broken_words(AT + f"wrote to {form}.", [para], lambda d=document: d) == []
-        assert extract.broken_words(AT + f"wrote to {other}.", [para], lambda d=document: d) == [
-            other
-        ]
+        words = whole_words(f"DIAZ used the account {form}.\n{para}")
+        assert extract.broken_words(AT + f"wrote to {form}.", [para], lambda w=words: w) == []
+        assert extract.broken_words(AT + f"wrote to {other}.", [para], lambda w=words: w) == [other]
 
 
 def test_a_claim_with_a_broken_word_waits_and_the_page_says_why(tmp_path):
@@ -548,3 +569,23 @@ def test_a_tables_numbered_title_is_no_row():
     assert written.without_row_numbers("Row 1 shows a call at 9:14 p.m.", table).startswith("row ")
     said = "Row 2 shows a call at 9:14 p.m."
     assert written.without_row_numbers(said, table) == said
+
+
+def test_a_page_of_claims_that_use_broken_words_is_drawn_fast(tmp_path):
+    text = AT + "wrote to lena-\nost on Signal."
+    conn, _ = _case(tmp_path, [_claim(AT + "wrote to lena-ost on Signal.", AT[:20])], [])
+    pid = conn.execute("SELECT id FROM govdoc_paragraphs").fetchone()[0]
+    filler = "The phone was read on that day and nothing else was seen in it. " * 40_000
+    with conn:
+        conn.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = ?", (text, pid))
+        conn.execute(
+            "INSERT INTO govdoc_paragraphs (id, govdoc_id, page, para_no, char_start, char_end,"
+            " text) SELECT 'para:more', govdoc_id, 9, 9999, 0, ?, ? FROM govdoc_paragraphs"
+            " WHERE id = ?",
+            (len(filler), filler, pid),
+        )
+    log = left_out.Proposals(conn)
+    start = time.perf_counter()
+    for _ in range(200):
+        assert left_out.why_alone(conn, pid, AT + "wrote to lena-ost.", "communication", log).broken
+    assert time.perf_counter() - start < 10
