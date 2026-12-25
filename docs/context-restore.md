@@ -4,8 +4,10 @@ The expert pastes the messages a government exhibit quotes. Mabillon finds each 
 extraction and shows it in its own conversation. Code finds and verifies every match; no model
 decides one. Screenshot OCR is not part of this version: the expert types or pastes the text.
 
-On the review screen: **Exhibits** (`/exhibits`) to add one, then open it to see each quoted
-message, and **Open in context** for the conversation around a match.
+On the review screen: **Exhibits** (`/exhibits`) to add one. A typed line that is only a name or a
+time is asked about before the exhibit is saved. Open an exhibit (`/exhibit`) to see its messages
+in their conversations, with the ones it leaves out, and the lines that need a look first; open a
+line (`/exhibit/match`) for that line alone. The text can be corrected there, which searches again.
 
 ## How a quoted message is found (`core/restore/match.py`, matcher 1.1.0)
 
@@ -57,15 +59,18 @@ is too common to place on its own.
 
 ## What is shown
 
-- The matched message with about 20 messages either side in the same thread. Each line has the
-  UTC time (observed), the phone's local time (derived from UTC and the phone's time zone, never
-  from the offset a report printed), the time exactly as the report printed it, the sender, the
-  direction and the tier. The match itself is tier derived.
+- The matched message in its conversation: in view the messages sent close together around it (no
+  pause longer than an hour, at most 20 on either side), older and newer ones in folds. The
+  conversation reads in the phone's local time (derived from UTC and the phone's time zone, never
+  from the offset a report printed). "For the record" at the end has each message's row, its UTC
+  time (observed), the time exactly as the report printed it, the sender, the direction and the
+  tier. The match itself is tier derived.
 - Related threads between the same participants, on any phone: identifiers compared as the
   sources show them (phone numbers by their digits), plus identity links an expert confirmed. A
   thread on another phone needs two shared identifiers (the page says so when it lists none), so
   the other phone's owner alone does not make every thread there related, and an account and the
-  person confirmed behind it count as one. Their messages from the same period are shown.
+  person confirmed behind it count as one. "For the record" shows their messages from the same
+  days.
 
 ## Not found
 
@@ -80,7 +85,8 @@ The selection audit ([selection-audit.md](selection-audit.md)) shows each quoted
 exhibit in its own exchange, with the messages around it the exhibit left out.
 
 When any evidence source is a curated report or of unknown coverage, the report's Selection audit
-section ends with, and the screen's **Request letter** page carries, a draft request for each
+section ends with, and the screen's **Request letter** page carries (to save as a Word document or
+as text), a draft request for each
 phone's full extraction, the extraction summary, how the report was produced from it, and the
 examiner's notes. It lists each report with its device, extraction type, tool, extraction date
 and SHA-256, and any exhibit whose quoted messages were not located. Only a curated report is said

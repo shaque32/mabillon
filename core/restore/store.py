@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -487,29 +487,25 @@ class _Names:
     and the other names the expert gave them."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
-        # a word -> each name holding it: its words, and those of them written with a capital
-        self.by_word: dict[str, list[tuple[frozenset[str], frozenset[str]]]] = {}
-        for sql in (
-            "SELECT identifier FROM accounts UNION SELECT display_name FROM accounts",
-            "SELECT identifier FROM contacts UNION SELECT name FROM contacts",
-            "SELECT name FROM persons",
-        ):
-            self._add(r[0] for r in conn.execute(sql) if r[0])
-        self._add(a.alias for a in aliases.stored(conn))
-
-    def _add(self, names: Iterable[str]) -> None:
-        for name in names:
+        self.by_word: dict[str, list[tuple[frozenset[str], str]]] = {}  # word -> names holding it
+        stored = conn.execute(
+            "SELECT identifier FROM accounts UNION SELECT display_name FROM accounts"
+            " UNION SELECT identifier FROM contacts UNION SELECT name FROM contacts"
+            " UNION SELECT name FROM persons"
+        )
+        # each once: a large phone holds thousands, and an account's name is often a contact's too
+        for name in {r[0] for r in stored if r[0]} | {a.alias for a in aliases.stored(conn)}:
             words = _words(name)
             for w in words:
-                self.by_word.setdefault(w, []).append((words, _capitals(name)))
+                self.by_word.setdefault(w, []).append((words, name))
 
     def holds(self, text: str, sure: bool = False) -> bool:
         """The text is a name, or words of one ("Petrov" for "Daniel Petrov"). With sure, words of
         one count only where both write them with a capital: "gym" of "Jake gym" may be a word."""
         words = _words(text)
         return bool(words) and any(
-            words == n or (words <= n and (not sure or words <= caps & _capitals(text)))
-            for n, caps in self.by_word.get(min(words), ())
+            words == n or (words <= n and (not sure or words <= _capitals(name) & _capitals(text)))
+            for n, name in self.by_word.get(min(words), ())
         )
 
 

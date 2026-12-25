@@ -1,0 +1,85 @@
+## 2026-12-25: Twenty screens redrawn: one next step on each page (#397)
+- Changed: every page of the app but Claims, one claim, Timeline and the top bar, which are as
+  they were. Arsh picked the pages from before and after drawings (2026-12-25); he asked for "the
+  best possible user experience", with nothing needed left out. Each page now says in one line how
+  things stand and shows the next thing to do as its one solid button (two in two states: on the
+  report page while the verdicts are out of date, and on Add a claim after one was added), then
+  plain rows, with the exact values, versions and rules in folds at the end. What to do next is
+  read in one place (`ui/standing.py`), so no two pages name another step or claim. No verdict
+  rule, prompt, schema, contract or word of the exported report changes. What works differently:
+  (1) `/report` is a page in front of the report: what still waits, what it says, its main limits,
+  and when the last copy was made. The report itself is at `/report/read`; the saved file keeps
+  its addresses (`/report?download=1`, `/report.html`).
+  (2) Set up and run asks where the AI runs before the claims, shows one step at a time, accepts
+  the claims of one paragraph in one press (each logged on its own) and records who used each
+  phone in one press. A claim that names no record, or writes a name or number its paragraph does
+  not, is still decided on its own.
+  (3) One record (`/evidence`) asks about every part of a claim the record is judged for at once: a
+  choice for each part, one reason, one button. All decisions are stored, or none, and only while
+  the page still shows what is stored.
+  (4) People and accounts asks one question at a time, with the records for and against beside the
+  answer. A name in the claims can be set aside as nobody to place, and taken back
+  (`core/identity/set_aside.py`: `name.set_aside`, `name.take_back` in the audit log; it ties
+  nothing and changes no verdict).
+  (5) Exhibits asks about a typed line that is only a name or a time before it saves. An exhibit's
+  text can be corrected: the corrected exhibit is added and searched and the old one removed, so
+  the audit log shows both.
+  (6) The request letter can be saved as a Word document, from the same text as the text file.
+  (7) Gaps gives each gap words the defense can use to ask about it, for the lawyer to review.
+  (8) The Audit log groups the entries of one step in a row that opens to each stored entry, and
+  finds a claim, an entry number, a hash or words. Examiner activity counts one person at a time,
+  by the same time rule as before.
+  (9) Settings (`/account`) is always there: name, the AI key for every case on this computer, cases
+  folder, version. Help answers questions and explains every word, with a Find box, and holds the
+  flags summary that was on the Audit log page.
+  (10) A page that cannot be shown says what happened, what is kept and the way on, and shows what
+  was typed in a form that was not saved, never a passphrase or a key.
+  Fixed on the way: after a phone report was added to an audited case, no page said that no
+  verdict rests on it; while Claude read the claims, the time left was worked out at this
+  computer's speed; a claim number holding a word Mabillon never prints was taken, and Claims and
+  the report were then withheld; a name whose change the audit log could not take was used all the
+  same.
+- Where: PR #397
+- Verified: the 20 pages drawn in Chromium at 1440 and 390 px on synthetic case01 and compared with
+  the accepted drawings, state by state. Claims, 400 claim pages and Timeline give the same HTML
+  as without this change, and the top bar is the same on 975 pages but one (`/report`, now a page
+  of its own). `packaging/first_case_ui.py`, from no case to a saved report with a stand-in for
+  the AI: 10 steps, 47 clicks, no page or console error. From that audit on, pressing only the
+  solid button of each page: 50 records decided, the 19 verdicts still open confirmed and the
+  report saved, no error.
+  New tests for every page, `ui/standing.py`, `ui/visits.py` and `core/identity/set_aside.py`.
+  Speed on a phone of 200,000 messages (`eval/large_phone.py`'s case, a Linux container with 4
+  cores, 2026-12-25), first opening and again: `/report` 0.1 and 0.1 s, was 27 and 22 s, which the
+  report itself still takes at `/report/read`; Quoted messages about 4 and 1 s, was 8.7 and 4.1 s;
+  opened after a claim's page, one record 1.1 and 0.2 s, was 0.1 s, and one exhibit 1.7 and
+  1.5 s, was 0.8 s; Claims, one claim, Timeline, Gaps and People as before. The names an exhibit
+  may print are read once each (`core/restore/store.py`), with the same answers on 44,002 texts.
+  The whole suite, lint and eval: CI on the PR.
+- Open: looked at in Chromium only; Safari, the Mac and Windows windows and a printed page
+  are unverified until the CI jobs and a person have looked. No examiner has used the new pages.
+  The citation tracer (`eval/fidelity/`) reads the old pages and has to learn the new ones. The
+  report still says the full trail is on the Activity page: every entry is on the Audit log page
+  and in the CSV; that sentence needs a report version of its own.
+- Affects: capabilities (a name set aside, an exhibit corrected, the letter as a Word document),
+  performance (pages only, numbers above). Not verdicts, privacy, network use, the exported report
+  or customer-facing claims.
+- Status doc: pending: §5 "Sign-in, built and off": replace "no Account page" with "the Settings
+  page (`/account`) says this version has no accounts". §8 item 3: replace "a redacted summary
+  download (on the Audit log page since #177)" with "a redacted summary download (on Help since
+  #397)"; replace "the case page shows them and the flags summary read-only (#177)" with "Case
+  overview shows them and counts the flags (#397)"; replace the sentence that starts "Set up and
+  run (#350) is a rail of five steps" with "Set up and run (#397) has five steps (files, where the
+  AI runs, claims, who used each phone, run) and shows one at a time until the case is audited;
+  the choice of where the case's AI runs stands on its own step with its statement and the box
+  about sexual material involving a minor, whole and never folded"; replace "and the case page
+  leads with the claims that need the expert and a verdict count" with "and Case overview leads
+  with the next step, the results so far and the nine steps from files to report (#397)"; replace
+  "An Activity tab lists the examiner's page views" with "Examiner activity counts one person's
+  visits, time and decisions from the logged page views (#397)"; add "`/report` is a page in front
+  of the report, which is at `/report/read` (#397). Every page that names the next step reads it
+  from `ui/standing.py`." §8 item 4: add "a name in the claims can be set aside as nobody to place
+  (audit log only), an exhibit's text can be corrected, the request letter can be saved as a Word
+  document, and Gaps gives words that ask about each gap (#397)". §8 item 7: replace "a Help tab
+  on every screen page with the support contact, a short what-Mabillon-does, and a bug report"
+  with "Help on every page with or without a case: the next step, answers to common questions,
+  what every word means, Find, the support contact, and a bug report".

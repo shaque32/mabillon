@@ -50,7 +50,7 @@ the same PR that changes a gate's state, along with `docs/PRODUCT_STATUS.md` sec
 Analyzer version, AXIOM) must show "not tested" on the case screen and in the report.
 On main `d478705` this banner does not exist yet, so it is an open item, not a claim:
 - UFDR and AXIOM imports carry a "not yet verified" notice on the case screen (import coverage,
-  `ui/setup_page.py` `_import_coverage`) and in the report's Limitations (`core/report/html.py`), from
+  `ui/setup_files.py` `_import_says`) and in the report's Limitations (`core/report/html.py`), from
   `FORMAT_SUPPORT = "unverified"` (`core/ingest/ufdr.py`, `core/ingest/axiom.py`;
   `core/ingest/coverage.py` `FORMAT_UNVERIFIED`).
 - Cellebrite Excel and PDF imports carry no such notice.

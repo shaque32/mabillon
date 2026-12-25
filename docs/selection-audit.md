@@ -9,11 +9,13 @@ Code does all of it; no model is involved. It never sets or changes a verdict, a
 why a message was not picked. Nothing is stored: it is derived from the case database each time
 it is shown.
 
-On the review screen: the **Selection** tab (`/selection`), "Open in the conversation" for 20
-messages either side and related threads (`/selection/context?id=...`), a link to the **Gaps** tab
-from each passage whose pauses hold a quiet stretch, and a line on each claim page whose paragraph
-quotes messages. The report prints it as its **Selection audit** section, which ends with the
-draft request for the full extraction (`core/report/letter.py`).
+On the review screen: **Quoted messages** (`/selection`, Selection in the menu), one row for each
+paragraph that quotes messages, with how many messages around the quotes are not quoted; a quote
+opens its conversation (`/selection/context`), with related threads and the quiet stretches the
+Gaps page lists beside it in the last fold; and a line on each claim page whose paragraph
+quotes messages. The report prints every exchange as its **Selection audit** section, which ends
+with the draft request for the full extraction (`core/report/letter.py`). The counts are the same
+in both (`core/selection/audit.py`).
 
 ## What counts as picked (`core/selection/picks.py`)
 
@@ -69,8 +71,8 @@ A thread's messages, in the order Context Restore and the claim pages use (UTC t
 source's order, untimed messages last), fall into **exchanges**: a pause longer than an hour
 starts a new one. A message with no usable time is an exchange of its own.
 
-For each paragraph, exhibit or the tags, and each exchange holding messages it picked, the page
-shows a **passage**:
+For each paragraph, exhibit or the tags, and each exchange holding messages it picked, the report
+prints a **passage** (the screen draws the same exchange as a conversation):
 
 - the picked messages, the quoted words marked;
 - every other message of the exchange: **not quoted** (the selection picked it nowhere: no
@@ -124,9 +126,9 @@ message without quoting it, and such a paragraph is not placed.
 
 When the case holds an examiner-curated report and a larger source of the same phone (a UFDR, or
 any source not marked curated), every record of the report is looked for in the larger source,
-and what the larger source holds that the report does not is listed near each claim. The
-Selection tab and the report's Selection audit section show it with the same renderer
-(`core/report/paired.py`), and each claim page has one line linking to its list. Code does all
+and what the larger source holds that the report does not is listed near each claim. Quoted
+messages (`ui/larger.py`) and the report's Selection audit section (`core/report/paired.py`) show
+it, and each claim page has one line linking to its list. Code does all
 of it; no model ranks anything; it never sets or changes a verdict, and nothing is stored.
 
 **Not checked on real exports.** It is built and tested on synthetic data only: a UFDR of case01's
