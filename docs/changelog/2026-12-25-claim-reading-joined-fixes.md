@@ -23,7 +23,8 @@
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
-  header inside a paragraph 557 on main, 3 here. 10,080 claims, days and table rows (main has no day
+  header inside a paragraph 557 on main, 3 here. After the last fixes, 1,400 more PDFs: 0 crashes,
+  no text lost, 4 such documents, all but one noted on the claim page. 10,080 claims, days and table rows (main has no day
   step): 0 crashes, 0 days wrong by the document's words, 1,720 of 1,911 days found, 0 wrong rows, 0
   of 2,160 planted errors unmarked, 0 of 2,000 faithful claims marked or dropped. 92 days were wrong
   only by meaning (another person's event); there the model decides, not this code, and the
