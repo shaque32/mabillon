@@ -64,8 +64,8 @@ _YES = re.compile(
 )
 _CLAUSE = re.compile(
     # and before a new subject: "i dont know i lost count"
-    r"[.!;,\n:()]+|(?<=\?)|\s{2,}|(?<=\w) (?=(?:i|i'?m|i'?ve|i'?ll|u|we) )|\b(?:but|and|so|cuz|cause|bc|because|if|when|unless|until|till|while"
-    r"|before|after|than|or|then)\b",
+    r"[.!;,\n:()]+|(?<=\?)|\s{2,}|(?<=\w) (?=(?:i|i'?m|i'?ve|i'?ll|u|we) )"
+    r"|\b(?:but|and|so|cuz|cause|bc|because|if|when|unless|until|till|while|before|after|than|or|then)\b",
     re.I,
 )
 _TAG = re.compile(r"\b(?:right|ok(?:ay)?|k|yeah|yes|huh|no|correct|true|aint it|lol|deal)\W*\?$",
@@ -160,8 +160,11 @@ def _near(a: str, b: str) -> bool:
     if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 1:
         return False
     i = next((n for n, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
-    return a[i + 1 :] == b[i + 1 :] or a[i:] == b[i + 1 :] or a[i + 1 :] == b[i:] or (
-        a[i : i + 2] == b[i : i + 2][::-1] and a[i + 2 :] == b[i + 2 :]
+    return (
+        a[i + 1 :] == b[i + 1 :]
+        or a[i:] == b[i + 1 :]
+        or a[i + 1 :] == b[i:]
+        or (a[i : i + 2] == b[i : i + 2][::-1] and a[i + 2 :] == b[i + 2 :])
     )
 
 
@@ -182,8 +185,8 @@ _MONTH_NAME = re.compile(
     r"(?! \d)"
 )
 _SIDE_OF = re.compile(
-    r"\b(?P<w>before|b4|by|until|till|til|after|past)\b,? (?P<x>(?:the |my |his |her |their |your |ur"
-    r" )?(?:\d{1,2}(?::\d\d)?|[^\W\d_]{3,}))",
+    r"\b(?P<w>before|b4|by|until|till|til|after|past)\b,? "
+    r"(?P<x>(?:the |my |his |her |their |your |ur )?(?:\d{1,2}(?::\d\d)?|[^\W\d_]{3,}))",
     re.I,
 )
 _LATE = ("after", "past")
@@ -221,7 +224,9 @@ _ASKS = re.compile(r"ask|request|wonder|propos|suggest|offer|invit|urg|react|beg
 
 _EACH_ABOUT = re.compile(
     r"\b(?:each|all|both)(?: of (?:them|which))? (?:about|concerning|regarding|mentioning"
-    r"|(?:asking|saying|telling)(?: \w+)? (?:for|about|that)) (?P<what>[^,.;]*)", re.I)  # fmt: skip
+    r"|(?:asking|saying|telling)(?: \w+)? (?:for|about|that)) (?P<what>[^,.;]*)"
+    r"|\b(?:asked|wrote|told|texted)(?: \w+)? (?:twice|(?:two|three|four) times)"
+    r" (?:for|about|that|if|whether|to) (?P<of>[^,.;]*)", re.I)  # fmt: skip
 _TIMES = re.compile(r"\b(?:each|twice|both times|(?:two|three|four|five) times)\b", re.I)
 _POINTS = re.compile(r"\b(?:it|its|that|this|them|those|these|one|ones|please|pls)\b", re.I)
 # a small word that turns what is said: with one of these a reader must judge
@@ -275,14 +280,18 @@ class Said:
             said = [r.text for r in t.mine]
             named = [r.text for r in near if r.group] + said
             foreign = any(c.isalpha() and c > "\u024f" for x in said for c in x)
-            why = self._numbers(claim, t, said) or "" if foreign else (
-                self._numbers(claim, t, said)
-                or self._names(t, texts, named)
-                or self._days(t, named)
-                or self._turned(t, said)
-                or self._roles(claim, t)
-                or self._denied(t, said, near)
-                or self._others_words(t, texts)
+            why = (
+                self._numbers(claim, t, said) or ""
+                if foreign
+                else (
+                    self._numbers(claim, t, said)
+                    or self._names(t, texts, named)
+                    or self._days(t, named)
+                    or self._turned(t, said)
+                    or self._roles(claim, t)
+                    or self._denied(t, said, near)
+                    or self._others_words(t, texts)
+                )
             )
             if why:
                 return why
@@ -310,13 +319,22 @@ class Said:
                 or not (stems & held or figures)
                 or figures - set().union(*map(figures_in, texts))
                 or bool(_NO.search(t.text)) != bool(_NO.search(whole))
-                or not t.asked and any(c.asked for c in clauses)
+                or not t.asked
+                and any(c.asked for c in clauses)
                 or re.search(rf"\b(?:{_YOU}|{_ME}|ur|your|will|ill|gonna|going|if|maybe)\b", whole)
                 and not re.search(r"\bwould\b", t.text)
                 or re.search(rf"\b{_YOU}\b", whole)
             ):
                 return None
             rest = rest[: t.start] + " " * len(t.text) + rest[t.start + len(t.text) :]
+            rest = (
+                re.sub(  # and the "told" that brings them
+                    rf"\b{re.escape(t.verb)}\b(?=[^;]*$)",
+                    lambda m: " " * len(m[0]),
+                    rest[: t.start],
+                )
+                + rest[t.start :]
+            )
         at, end = self.check._span(claim, p)
         return rest[at:end]
 
@@ -324,17 +342,24 @@ class Said:
         """What is said of each of several messages, "each about the lamp", "asked twice for it":
         one that shares no word with it, while another does, is not one of them."""
         flat = ca._flat(p.words)
-        told = [(m["what"], list(texts)) for m in _EACH_ABOUT.finditer(flat)]
-        if not told and len(reports) == 1 and not reports[0].quotes and _TIMES.search(flat):
-            told = [(reports[0].text, reports[0].mine)]
-        for what, rows in told if not ca._QUOTED.search(p.words) else ():
+        told = [m["what"] or m["of"] for m in _EACH_ABOUT.finditer(flat)]
+        of_each = not told and len(reports) == 1 and not reports[0].quotes and _TIMES.search(flat)
+        if of_each:
+            told = [reports[0].text]
+        for what in told if not ca._QUOTED.search(p.words) else ():
             words = _content(what)
-            held = [(r, _content(r.text)) for r in rows]
-            if not any(words & h for _, h in held):
-                continue
-            for r, h in held:
-                if h and not words & h and not _POINTS.search(r.text):
+            held = [(r, _clauses(r.text)) for r in texts]
+            stems = {r.id: _content(r.text) for r in texts}
+            first = next((r for r in texts if words & stems[r.id]), None)
+            for r, said in held:
+                if first and r.direction != first.direction:
+                    continue  # what it answers, cited beside it
+                if first and stems[r.id] and not words & stems[r.id] and not _POINTS.search(r.text):
                     return f"{r.id} says nothing of {what.strip()!r}, and the part says so of each"
+                denied = [bool(x) and all(c.denied for c in x) for _, x in held]
+                if of_each and not _NO.search(what) and said and all(c.denied for c in said):
+                    if not all(denied) and len({o.direction for o, _ in held}) == 1:
+                        return f"{r.id} denies {what.strip()!r}, and the part says so of each"
         return ""
 
     # ------------------------------------------------------------------ numbers
@@ -346,10 +371,14 @@ class Said:
         for m in _CODE.finditer(text):
             code = re.sub(r"\W", "", m[0].casefold())
             if not _NO_CODE.fullmatch(m[0]) and code not in run:
-                return f"{m[0]!r} stands in no message it cites of whoever is said to have written it"
+                return (
+                    f"{m[0]!r} stands in no message it cites of whoever is said to have written it"
+                )
         for m in _PLACE.finditer(text):
             if float(number(m["n"])) not in held:
-                return f"{m[0]!r} stands in no message it cites of whoever is said to have written it"
+                return (
+                    f"{m[0]!r} stands in no message it cites of whoever is said to have written it"
+                )
         for m in _NUMBER.finditer(ca._flat(text)):
             n = float(number(m["n"]))
             if n in held:
@@ -381,7 +410,8 @@ class Said:
             words = [w.casefold() for w in re.findall(r"[^\W\d_]+", re.sub(r"['’]s\b", "", m[0]))]
             if (
                 not words
-                or m[0].isupper() and len(m[0]) > 1
+                or m[0].isupper()
+                and len(m[0]) > 1
                 or any(w in apps | sides for w in words)
                 or all(w in _PLAIN_CAPITALS | _CALENDAR | _FEASTS | _THINGS for w in words)
                 or re.search(rf"\b{_TITLE} $", t.text[: m.start()], re.I)
@@ -401,7 +431,7 @@ class Said:
     # ------------------------------------------------------------------ days
 
     def _sent(self, r: Any) -> list[datetime]:
-        """The local time a message was sent, in every zone of the United States if none is known."""
+        """The local time a message was sent, in every US zone when its own is not known."""
         zone = self.search.zone(r.device_id)
         return [r.ts.astimezone(z) for z in ([zone] if zone else claim_days.US_ZONES)]
 
@@ -447,9 +477,9 @@ class Said:
                 return f"the message it cites gives the other half of the day than {m[0]!r}"
         low = " ".join(mine)
         for part, like in _PARTS.items():
-            if re.search(rf"\b(?:in the|the next|this|that) {part}\b", text, re.I) and not re.search(
-                rf"\b(?:{like})\b|\d ?(?:{like})\b", low, re.I
-            ):
+            if re.search(
+                rf"\b(?:in the|the next|this|that) {part}\b", text, re.I
+            ) and not re.search(rf"\b(?:{like})\b|\d ?(?:{like})\b", low, re.I):
                 other = re.search(r"\b(morning|afternoon|evening|night|tonight)\b", low, re.I)
                 if other:
                     return f"the message it cites speaks of the {other[0]}, not the {part}"
@@ -520,8 +550,10 @@ class Said:
             if m["no"]:
                 if bare and all(_STARTS_YES.search(x) for x in said) and not denied:
                     return f"the message it cites says {whole[:20]!r}, which denies nothing"
-            elif denied and (bare or not _STARTS_NO.search(whole)) or (
-                bare and _STARTS_NO.search(whole) and len(whole.split()) < 5
+            elif (
+                denied
+                and (bare or not _STARTS_NO.search(whole))
+                or (bare and _STARTS_NO.search(whole) and len(whole.split()) < 5)
             ):
                 return f"the message it cites denies it: {whole[:40]!r}"
         return ""
@@ -541,13 +573,17 @@ class Said:
         if before and held and not held & before:
             whole = " ".join(_plain(r.text) for r in mine)
             if not _YES.search(whole):
-                return f"the message it cites names another number and agrees to none: {whole[:40]!r}"
+                return (
+                    f"the message it cites names another number and agrees to none: {whole[:40]!r}"
+                )
         return ""
 
     def _others_words(self, t: _Report, texts: Sequence[Any]) -> str:
         """A word of the report that only a later message of the other side holds."""
         others = [r for r in texts if r not in t.mine]
-        if not others or not all(r.ts and all(m.ts and m.ts < r.ts for m in t.mine) for r in others):
+        if not others or not all(
+            r.ts and all(m.ts and m.ts < r.ts for m in t.mine) for r in others
+        ):
             return ""
         mine = set().union(*(_content(r.text) for r in t.mine))
         for w in _content(t.text) - mine:

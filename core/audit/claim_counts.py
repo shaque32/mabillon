@@ -367,8 +367,8 @@ _MARK = "\x02[^\x03]*\x03"  # a name, as Counter.marked writes it
 IN_FILE = re.compile(
     (
         r"@(?:'s? (?:[\w-]+ ){0,3}?(?:phone|report|log|logs|history|records|extraction|device))?"
-        r" (?:(?!to\b)\w+ )?(?:logs?|logged|record(?:ed|s)?|shows?|showed|holds?|lists?|listed|contains?"
-        r"|registered|reflects?)\b"
+        r" (?:(?!to\b)\w+ )?(?:logs?|logged|record(?:ed|s)?|shows?|showed|holds?|lists?|listed"
+        r"|contains?|registered|reflects?)\b"
         r"|\b(?:recorded|logged|listed|stored|held|as shown|appear\w*|report for|report of"
         r"|records? (?:of|on|from)|log (?:of|on|from)|logs (?:of|on|from)"
         r"|extraction of|according to)"

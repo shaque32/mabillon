@@ -122,6 +122,7 @@ _UNTIL = re.compile(
 )
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _NEAR_WRITER = timedelta(days=3)  # how long such a message counts when it gives no end itself
+_FOR_A_DAY = timedelta(days=1)  # and one of somebody who only picked the owner's phone up
 
 
 @dataclass(frozen=True)
@@ -342,6 +343,8 @@ class RecordSearch:
             out.append(f"Event {name}: {first}" + (f" to {last}" if last != first else ""))
         return "\n".join(out)
 
+    _for_a_day: set[str]  # those of `_writers` that only answer the phone for its owner
+
     @cached_property
     def _writers(self) -> list[_Row]:
         """Outgoing messages whose words say that somebody other than the owner may be writing:
@@ -360,7 +363,7 @@ class RecordSearch:
         ):
             full, aliases = people.get(pid, ("", []))
             own[did] = set(re.findall(r"[^\W\d_]{3,}", _fold(" ".join((full, *aliases)))))
-        out = []
+        out, self._for_a_day = [], set()
         for r in self._messages:
             if r.direction != "outgoing" or len(r.text) > MAX_BODY:
                 continue
@@ -369,7 +372,9 @@ class RecordSearch:
             if uses and _NEVER_USED.search(r.text[: uses.start()]):
                 uses = None
             given = any(n in saved and n not in own.get(r.device_id, ()) for n in names)
-            uses = uses or self._owner_away(r.text, own.get(r.device_id, set()), saved)
+            if not (given or uses):
+                uses = self._owner_away(r.text, own.get(r.device_id, set()), saved)
+                self._for_a_day |= {r.id} if uses else set()
             if (given or uses) and not _CALL_NOTICE.search(r.text):
                 out.append(r)
         return out
@@ -399,7 +404,7 @@ class RecordSearch:
         m = _UNTIL.search(w.text)
         zone = self._zones.get(w.device_id) if w.device_id else None
         if not m or zone is None:
-            return w.ts + _NEAR_WRITER
+            return w.ts + (_FOR_A_DAY if w.id in self._for_a_day else _NEAR_WRITER)
         sent = w.ts.astimezone(zone)
         day = "sun" if m[3] else (m[1] or "").lower()
         ahead = (_WEEKDAYS.index(day) - sent.weekday()) % 7 if day else 1 if m[2] else 0

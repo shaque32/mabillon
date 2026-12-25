@@ -331,8 +331,9 @@ _TO_KEEP = re.compile(  # "asked him to hold two": what somebody is to do, not w
     r"(?<!appear )(?<!appears )(?<!appeared )(?<!seem )(?<!seems )(?<!seemed )(?<!found )\bto $"
 )
 _WAS_ASKED = re.compile(  # ", asked how much it was, wrote": it was asked of whoever wrote
-    r"asked(?: again)?(?: by (?P<by>[^,;.\0]{1,40}?))? (?:how|what|when|where|which|who|why|whether|if"
-    rf"|for|about)\b[^.;,\0]{{0,70}}, (?:[\w'.-]+ ){{0,3}}?(?:{_VERBS['write']}|answered|told)\b"
+    r"asked(?: again)?(?: by (?P<by>[^,;.\0]{1,40}?))? (?:how|what|when|where|which|who|why"
+    rf"|whether|if|for|about)\b[^.;,\0]{{0,70}}, (?:[\w'.-]+ ){{0,3}}?"
+    rf"(?:{_VERBS['write']}|answered|told)\b"
 )
 _SINCE_ASKED = re.compile(r"(?:^|[,;.] ?|\b(?:and|but|when|once|being|after being),? )$")
 _AND_THEN = re.compile(  # "to bring it and answered": what follows a "to" is no past tense
@@ -631,7 +632,9 @@ class Reading:
         dated = [m.span() for m in _DATED.finditer(t)]
         gone = [*self.titled]  # names of chats and of phones that keep somebody's name
         for a, b in self.titled:
-            member = re.search(r"\b(?:an?other|an?|one) (?:member|participant) (?:of|in) the $", t[:a])
+            member = re.search(
+                r"\b(?:an?other|an?|one) (?:member|participant) (?:of|in) the $", t[:a]
+            )
             crowd = re.search(rf"\b(?:to|with|by|{_VERBS['tell']}) (the )$", t[:a])
             end = b + re.match(r" (?:group|chat)(?: chat)?", t[b:]).end()  # type: ignore[union-attr]
             if member or crowd:

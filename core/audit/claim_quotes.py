@@ -62,7 +62,11 @@ def marked(claim: str, words_of_part: str, rows: Iterable[Any]) -> str:
             continue
         rx, at = r"(?<!\S)", 0
         for m in marks:
-            before = re.findall(r"\S+", ca._words(q[at : m.start()])) if q[at : m.start()].strip() else []
+            before = (
+                re.findall(r"\S+", ca._words(q[at : m.start()]))
+                if q[at : m.start()].strip()
+                else []
+            )
             rx += "".join(rf"{re.escape(w)} " for w in before)
             rx += rf"((?:\S+ ){{0,{40 if m['gap'] else 3}}}?)" if rx != r"(?<!\S)" else ""
             at = m.end()
@@ -77,8 +81,8 @@ def marked(claim: str, words_of_part: str, rows: Iterable[Any]) -> str:
         ]
         if rest and held and all(hides) and not _SHOWN_NO.search(said):
             return (
-                f"the mark in {q[:40]!r} stands for {hides[0][0]!r}, which denies or doubts what the"  # type: ignore[index]
-                " quote then says: that the message said so is open"
+                f"the mark in {q[:40]!r} stands for {hides[0][0]!r}, which denies or doubts"  # type: ignore[index]
+                " what the quote then says: that the message said so is open"
             )
         for m in marks:
             name = (m["put"] or "").strip()

@@ -45,7 +45,8 @@ def _shown(p: Phone, claim: str, *ids: str, **kw: object) -> str:
 )
 def test_who_wrote_to_whom_is_as_the_cited_record_says(claim: str, why: str):
     p = _phone()
-    got = _shown(p, claim, p.message("03-04 10:00", HI))
+    text = "lind called me" if "Lind" in claim else HI  # a name told of stands in the message
+    got = _shown(p, claim, p.message("03-04 10:00", text))
     assert why in got if why else got == ""
 
 
