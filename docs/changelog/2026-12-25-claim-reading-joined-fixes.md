@@ -38,8 +38,8 @@
   of 2,160 planted errors unmarked, 0 of 2,000 faithful claims marked or dropped. 92 days were wrong
   only by meaning (another person's event); there the model decides, not this code, and the
   examiner sees every day taken. After the last two
-  groups of fixes above, 5,040 more on a new seed: 0 in every row that must be 0, 860 of 961 days
-  found, 41 wrong only by meaning; the reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
+  groups of fixes above, 5,040 more on a new seed: 0 in every row that must be 0, 860 of 963 days
+  found, 51 wrong only by meaning; the reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
   are no pass rates on real documents. Replay of 1,842 stored proposals: 0 dropped. Cloud
   container, 2026-12-25. No model was run.
 - Open: a document set with many words broken across lines gets many such marks, plain words among

@@ -263,7 +263,8 @@ _MONTH = (
 )
 _MONTHS_AT = {m[:3]: n for n, m in enumerate(_MONTHS, 1)}
 _D = r"\d{1,2}(?:st|nd|rd|th)?(?![\w:/])"
-_YEAR_4 = r"(?P<year>\d{4})(?!\d|\s*(?:hours|hrs?)\b)"  # "March 5, 2130 hours" gives no year
+# "March 5, 2130 hours" and "March 5, 2015-2030 hours" give no year
+_YEAR_4 = r"(?P<year>\d{4})(?!\d|(?:\s*(?:-|–|to|and)\s*\d{4})?\s*(?:hours|hrs?)\b)"
 _DATE = re.compile(
     rf"(?<!\w)(?P<mon>{_MONTH})\.?\s+(?P<days>{_D}"
     rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:(?:\s*,\s*|\s+){_YEAR_4})?",
@@ -298,9 +299,8 @@ def _days_at(text: str) -> Iterator[tuple[re.Match[str], str, int, str | None]]:
 
 
 _TO_THE_NEXT = re.compile(
-    r"\s*(?:,\s*(?:and|or)?|,?\s*(?:to|through|until)|and|or|as\s+well\s+as|&|/|-|–|—)"
-    r"(?:\s*\b(?:again|continuing|to|through|until|on|or|about|from|around|approximately"
-    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b,?)*\s*",
+    r"(?:[\s,&/–—-]|\b(?:and|or|to|through|until|as|well|up|including|ending|continuing|then|again"
+    r"|on|about|from|around|approximately|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)+",
     re.IGNORECASE,
 )
 

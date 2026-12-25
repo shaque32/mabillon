@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -464,12 +465,15 @@ def _labels(rest: str, plain: str) -> tuple[list[str], list[str], str]:
     return drop, mark, judged
 
 
-# a word the page breaks is taken for plain English only when it is built like one ("counter-" /
-# "feit", "infor-" / "mation"): a list of the words that stand near an account name never ends
-_PLAIN_ENGLISH = re.compile(
+# a word the page breaks is taken for plain English only when it is built like one ("infor-" /
+# "mation"), or is broken right after a word that makes compounds ("co-" / "conspirator"): a list
+# of the words that stand near an account name never ends
+_COMPOUND = re.compile(
     r"(?:co|non|ex|self|well|pre|post|anti|multi|inter|under|over|counter|trans|tele|photo|sub"
-    r"|con|com|dis|text|follow|check|long|short|high|low|full|part)[a-z]{3,}"
-    r"|[a-z]{3,}(?:ing|ings|ed|ly|tions?|sions?|ments?|ness|able|ible|ity|ies|ences?|ances?|ous"
+    r"|text|follow|check|long|short|high|low|full|part)-?\ue000[a-z\ue000-]{2,}"
+)
+_ENGLISH_END = re.compile(
+    r"[a-z]{3,}(?:ing|ings|ed|ly|tions?|sions?|ments?|ness|able|ible|ity|ies|ences?|ances?|ous"
     r"|ive|ful|less|ages?|ures?|ates?|ators?|graphs?|phones?|ical)"
 )
 # ... and not even then near a word that may name an account, or an app
@@ -479,6 +483,10 @@ _ACCOUNTS = (
 )
 _NEAR_ACCOUNT = re.compile(
     rf"@|\b(?i:{_ACCOUNTS}|apps?|named|known\s+as|a\.?k\.?a|{written.APP_NAMES})\b"
+    # an app of any other name: "on Venmo", "via Google Voice"
+    r"|\b(?i:on|via|over|through|using|used|by)\s+"
+    r"(?!(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*\b)"
+    r"[A-Z]\w"
 )
 _BEFORE_ACCOUNT = re.compile(rf"(?:\b{_ACCOUNTS}\b[^.;!?]{{0,25}}|\"|(?<!\w)')$", re.IGNORECASE)
 _AFTER_ACCOUNT = re.compile(rf"(?:'s)?\"?\s+{_ACCOUNTS}\b", re.IGNORECASE)
@@ -534,39 +542,49 @@ def broken_words(
         if _BROKEN not in read:
             continue
         stands: dict[str, list[int]] = {}
-        breaks: dict[str, list[tuple[str, int, bool]]] = {}  # by form: the word, where, if whole
+        # by form: the word, the name in it, where it stands, and if the form is the whole name
+        breaks: dict[str, list[tuple[str, str, int, bool]]] = {}
         for token, at in _tokens(read):
             parts = token.split(_BROKEN)
             if len(parts) == 1:
                 stands.setdefault(token, []).append(at)
             elif re.search(r"[^\W\d_]", token):  # digits are given with their hyphen alone
-                # "ost.He" is the end of a sentence with no space after it
+                # "ost.He" is the end of a sentence with no space after it, "ost3" may hold a
+                # footnote's number, and "ost-registered" goes on after the name
                 bare = re.sub(r"^.*\.(?=[^.]*\ue000)|(?<=\w)\.[^\ue000]*$", "", token)
-                for form in {key(token), key(bare)}:
-                    breaks.setdefault(form, []).append((token, at, True))
+                unnumbered = re.sub(r"(?<=[^\W\d_])\d{1,2}$", "", bare)
+                core = re.sub(r"^[^\ue000]*-(?=[^-\ue000]+\ue000)|-[^\ue000]*$", "", unnumbered)
+                for form in {*map(key, (token, bare, unnumbered, core))}:
+                    breaks.setdefault(form, []).append((token, core, at, True))
                 halves = [
                     half
                     for i in range(1, min(len(parts), 5))  # no real word is broken more often
                     for half in ("".join(parts[:i]), "".join(parts[i:]))
                 ]
                 for half in {*map(key, halves)}:
-                    breaks.setdefault(half, []).append((token, at, False))
-        for word, where in said:
+                    breaks.setdefault(half, []).append((token, core, at, False))
+        near: list[int] | None = None  # where the text speaks of an account or an app
+        for word, where in dict.fromkeys(said):
             if not (found := breaks.get(key(word))):
                 continue
+            if near is None:
+                near = [m.start() for m in _NEAR_ACCOUNT.finditer(read)]
             named = _names_account(text, word, where)
             here = stands.get(word, [])
-            half_known = bool(here) and (
-                not named or any(_names_account(read, word, i) for i in here)
-            )
-            for token, at, whole in found:
-                if (here or word in in_document()) if whole else half_known:
+            known = {
+                True: bool(here) or word in in_document(),
+                False: bool(here)
+                and (not named or any(_names_account(read, word, i) for i in here)),
+            }
+            for token, core, at, whole in found:
+                compound = _COMPOUND.fullmatch(core)
+                if known[whole] or (
+                    not whole and not named and (compound or word.casefold() in _OPENERS)
+                ):
                     continue
-                plain = _PLAIN_ENGLISH.fullmatch(re.sub(rf"[{_BROKEN}-]", "", token))
-                if not named and not whole and (plain or word.casefold() in _OPENERS):
-                    continue
-                near = read[max(0, at - 200) : at + len(token) + 200]
-                if named or not plain or _NEAR_ACCOUNT.search(near):
+                english = compound or _ENGLISH_END.fullmatch(core.replace(_BROKEN, ""))
+                i = bisect_left(near, at - 200)
+                if named or not english or (i < len(near) and near[i] < at + len(token) + 200):
                     out.append(word)
                     break
     return list(dict.fromkeys(out))

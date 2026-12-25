@@ -488,6 +488,9 @@ def test_a_day_that_also_stands_in_the_message_is_still_taken_from_the_earlier_p
             "March 2, 2026",
             False,
         ),
+        ("On March 5, 2015-2030 hours, ROSS texted SMITH.", "March 5, 2015", True),
+        ("On March 5 continuing through April 7, 2026, ROSS texted SMITH.", "March 5, 2026", False),
+        ("On March 5 up to and including April 7, 2026, ROSS wrote SMITH.", "March 5, 2026", False),
         ("On March 5,2026, ROSS texted SMITH.", "March 5, 2026", False),
         ("From December 30 through January 2, 2026, he called.", "December 30, 2026", True),
         ("From December 30, 2025 through January 2, he called.", "January 2, 2025", True),
@@ -560,6 +563,12 @@ BROKEN = "wrote to lena-\nost, an account on Signal, and to DIAZ."
         ("saw the account lena-\nost. He met lena.", "saw lena's account.", ["lena"]),
         ("saw the account lena-\nost. He met lena.", "met lena.", []),
         ("sent infor-\nmation on Signal.", "sent information on Signal.", ["information"]),
+        ("messaged trap-\nking on Venmo.", "messaged trapking on Venmo.", ["trapking"]),
+        ("messaged conrad-\nbell on X.", "messaged conradbell.", ["conradbell"]),
+        ("messaged dark-\nking via Google Voice.", "messaged dark.", ["dark"]),
+        ("saw the lena-\nost-registered phone.", "saw lenaost's phone.", ["lenaost"]),
+        ("saw the phone, MARTI-\nNEZ-controlled.", "met MARTINEZ.", ["MARTINEZ"]),
+        ("wrote to lena-\nost3 again.", "wrote to lena-ost again.", ["lena-ost"]),
         ("sent in-\nformation on Signal.", "met DIAZ in the park.", []),
         ("sent a text-\nmessage on Signal.", "sent a message on Signal.", []),
     ],
@@ -616,4 +625,7 @@ def test_a_long_table_that_breaks_the_same_name_in_each_row_is_read_fast():
         AT + "wrote to lena-ost.", [table], lambda: frozenset({"lena-ost"})
     )
     assert extract.broken_words(AT + "wrote to lenaost.", [table], frozenset) == ["lenaost"]
+    calls = "REYES  out-\ngoing on Signal  9:14 p.m.\n" * 6_000
+    said = AT + "made outgoing calls." + " It was outgoing." * 10
+    assert not extract.broken_words(said, [calls], lambda: whole_words("outgoing " * 50_000))
     assert time.perf_counter() - start < 5
