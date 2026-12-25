@@ -45,8 +45,8 @@ def pages(tmp_path: Path):
         CREATE TABLE evidence_items (id TEXT, assumption_id TEXT, stance TEXT, rationale TEXT);
         CREATE TABLE evidence_reviews (evidence_id TEXT, seq INTEGER, reviewer_kind TEXT,
             status TEXT);
-        CREATE TABLE check_results (assumption_id TEXT, check_name TEXT, outcome TEXT,
-            searched TEXT, detail TEXT, record_ids_json TEXT);
+        CREATE TABLE check_results (id TEXT, assumption_id TEXT, check_name TEXT,
+            outcome TEXT, searched TEXT, detail TEXT, record_ids_json TEXT);
         CREATE TABLE source_coverage (source_id TEXT, payload_json TEXT);
         CREATE TABLE pipeline_runs (id TEXT, status TEXT);
         CREATE TABLE audit_log (seq INTEGER, at_utc TEXT, actor TEXT, action TEXT,
@@ -70,7 +70,7 @@ def pages(tmp_path: Path):
             ('ev1', 'asm1', 'supports', ''), ('ev2', 'asm1', 'supports', ''),
             ('ev3', 'asm2', 'complicates', ''), ('ev4', 'asm2', 'irrelevant', '');
         INSERT INTO check_results VALUES
-            ('asm2', 'absence', 'fail', '', '', '["msg:p:1", "msg:p:2", "msg:p:3"]');
+            ('chk1', 'asm2', 'absence', 'fail', '', '', '["msg:p:1", "msg:p:2", "msg:p:3"]');
         INSERT INTO pipeline_runs VALUES ('r1', 'complete');
         INSERT INTO source_coverage VALUES ('p', '{"counts": {"messages": 3,
             "calls_with_no_party": 6}, "format_support": "unverified", "tables":
