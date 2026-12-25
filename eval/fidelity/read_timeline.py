@@ -11,7 +11,17 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
 from eval.fidelity.case_facts import CALLS, Fact
-from eval.fidelity.case_timeline import FLAGGED, STATUSES, Beside, Row, Tied, far
+from eval.fidelity.case_timeline import (
+    ABSENT,
+    APART,
+    FLAGGED,
+    STATUSES,
+    UNREAD,
+    Beside,
+    Row,
+    Tied,
+    far,
+)
 from eval.fidelity.check_counts import Stretch
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, rule
@@ -68,7 +78,8 @@ def summary(r: PageReader) -> str:
     k = len(rows)
     s = "" if k == 1 else "s"
     out = [
-        f"The document states {k} date{s} or time{s}; {k - of['Not compared']} could be compared."
+        f"The document states {k} date{s} or time{s}; {k - of['Not compared'] - of[ABSENT]}"
+        " could be compared."
     ]
 
     def verb(status: str, one: str, many: str) -> str:
@@ -82,6 +93,21 @@ def summary(r: PageReader) -> str:
     if of["Order differs"]:
         out.append(
             f"{verb('Order differs', 'puts', 'put')} a record on the other side of the stated time."
+        )
+    if of[APART]:
+        out.append(
+            f"{verb(APART, 'names', 'name')} a record that is not at the stated time, in an order"
+            " the sentence gives or with a distance it gives."
+        )
+    if of[UNREAD]:
+        out.append(
+            f"{verb(UNREAD, 'names', 'name')} a record within the stated time, in a sentence that"
+            " gives a distance or an order Mabillon does not read."
+        )
+    if of[ABSENT]:
+        out.append(
+            f"{verb(ABSENT, 'speaks', 'speak')} of records that are absent; Mabillon lists the"
+            " records named and does not check an absence."
         )
     if of["Weekday differs"]:
         out.append(
@@ -227,6 +253,8 @@ def _tied(r: PageReader, row: Row, t: Tied) -> tuple[str, list[Fact]]:
         "after": " (the document says this came after the stated time)",
         "before": " (the document says this came before the stated time)",
         "sequence": " (the sentence orders events; not compared for closeness)",
+        "unclear": " (the sentence uses an order word with the stated time; not compared for"
+        " order)",
     }[t.order]
     head = (f"Quoted words “{t.words}”" if t.quote else f"Calls with {t.words}") + order
     if not t.total:

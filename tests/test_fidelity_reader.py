@@ -770,3 +770,114 @@ def test_a_name_that_shares_a_word_is_not_said_to_share_none(reader, monkeypatch
 def test_a_number_is_no_part_of_a_name():
     assert not _name_words("DFIR Part 2") & _name_words("SUBJECT-2")
     assert _name_words("Alice O'Neil") & _name_words("O\u2019NEIL, Pat")
+
+
+@pytest.mark.parametrize(
+    ("sentence", "status", "said"),
+    [
+        ("On March 1, 2026, PETROV then told REYES {q}.", "Differs", "is 16 days 16 h after it"),
+        (
+            "On March 1, 2026, before he drove home, PETROV told REYES {q}.",
+            "Not at the time",
+            'uses the word "before" with the date, so Mabillon cannot tell whether the date is the'
+            " message's own. The record is 16 days 16 h after it",
+        ),
+        (
+            "On March 1, 2026, two weeks later PETROV told REYES {q}.",
+            "Not at the time",
+            "after the stated time by a distance Mabillon does not read; the record is 16 days",
+        ),
+        (
+            "Two days after March 16, 2026, PETROV told REYES {q}.",
+            "Distance not read",
+            "gives a distance from the stated time that Mabillon does not read; the record is"
+            " within the stated time",
+        ),
+        (
+            "At 2:40 p.m. on March 18, 2026, PETROV left; after that PETROV told REYES {q}.",
+            "Not at the time",
+            "after the stated time, and the record is 2 h 59 min after it",
+        ),
+        (
+            "At 2:40 p.m. on March 18, 2026, then, before he left, PETROV told REYES {q}.",
+            "Not at the time",
+            "both before and after the stated time, so Mabillon reads no order; the record is 2 h",
+        ),
+        (
+            "On March 18, 2026, two days later, before he left, PETROV told REYES {q}.",
+            "Distance not read",
+            "is within the stated time (\ufdd6msg:item1:Chats!1028\ufdd7). The sentence also gives"
+            " a distance Mabillon does not read.",
+        ),
+        (
+            "At 2:40 p.m. on March 18, 2026, before he drove home, PETROV told REYES {q}.",
+            "Not at the time",
+            'uses the word "before" with the time, so Mabillon cannot tell whether the time is',
+        ),
+        (
+            'PETROV wrote "see you after work" on March 1, 2026 and told REYES {q}.',
+            "Differs",
+            "is 16 days 16 h after it",
+        ),
+        (
+            "On March 18, 2026, the man who had met PETROV two weeks earlier told REYES {q}.",
+            "Matches",
+            "Records the sentence names are at the stated time (within 5 min).",
+        ),
+        (
+            "The phone holds no message {q} before March 18, 2026.",
+            "Absence not checked",
+            "speaks of records that are absent",
+        ),
+        (
+            "No message was sent to REYES saying {q} on March 18, 2026.",
+            "Absence not checked",
+            "speaks of records that are absent",
+        ),
+        (
+            "PETROV had no answer to his calls and told REYES {q} on March 1, 2026.",
+            "Differs",
+            "is 16 days 16 h after it",
+        ),
+        (
+            "On March 18, 2026, PETROV told REYES {q}, and no other message was sent.",
+            "Matches",
+            "Records the sentence names are at the stated time (within 5 min).",
+        ),
+        (
+            "On March 1, 2026, PETROV met the man who two weeks later sent {q}.",
+            "Not at the time",
+            'uses the word "later" with the date',
+        ),
+        (
+            "On March 18, 2026 at 5:40 p.m., after that call PETROV told REYES {q}.",
+            "Matches",
+            "Records the sentence names are at the stated time (within 5 min).",
+        ),
+        (
+            "PETROV wrote {q} and then, on March 1, 2026, met REYES.",
+            "Order differs",
+            "before the stated time; the record is 16 days 16 h after it",
+        ),
+        (
+            "Following March 20, 2026, PETROV told REYES {q}.",
+            "Order differs",
+            "after the stated time; the record is 1 day 6 h before it",
+        ),
+    ],
+)
+def test_an_order_word_is_read_as_the_timeline_reads_it(case, tmp_path, sentence, status, said):
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    (paragraph,) = c.execute(
+        "SELECT id FROM govdoc_paragraphs WHERE text LIKE '%Instagram%'"
+    ).fetchone()
+    text = sentence.format(q='"got the money, come get it"')
+    c.execute("UPDATE govdoc_paragraphs SET text = ? WHERE id = ?", (text, paragraph))
+    c.commit()
+    c.close()
+    r = tc.page_reader(db, ZONES)
+    assert r is not None
+    (row,) = [x for x in r.timeline.rows if x.said.paragraph == paragraph]
+    assert (row.status, said in row.summary) == (status, True), row.summary

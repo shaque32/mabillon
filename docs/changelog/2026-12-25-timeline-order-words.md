@@ -1,4 +1,4 @@
-## 2026-12-25: An order word never makes a far record "Matches" on the timeline (#PR)
+## 2026-12-25: An order word never makes a far record "Matches" on the timeline (#394)
 - Changed: on the timeline, on the screen and in the report (`core/timeline/check.py`, report
   0.53.0), a row whose sentence orders its record against the stated time ("after that call",
   "then", "later", "before that") now prints "Matches" only when the record is also at the stated
@@ -37,7 +37,6 @@
   names are in the order it states.", however far away. Why: the page review found it on case01
   (overseer check, baker/validation/overseer-checks/page-review-bugs-2026-12-25/).
 - Where: PR #394
-  Arsh: "Don't push anything though")
 - Verified: tests/test_timeline_order_words.py (95 made sentences on case01's paragraph 12: then,
   later, afterwards, subsequently, earlier, after that call, before that, shortly after, two
   weeks later, ten minutes later, both ways and none; the record on the stated date, 17 days
@@ -60,9 +59,9 @@
   absence: the row lists the record and does not check it, and a wrong date there is not
   flagged. A passive absence ("No calls were received from ...") is read rightly that way. A distance is recognised only as a
   number or count word with a unit ("two weeks later"). No verdict reads the timeline check. The
-  fidelity tracer's patch for the new chips and sentences lands with this change.
+  citation tracer's part for the new chips and sentences (0.7.0) is in the same pull request.
 - Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (a
   "Matches" on the timeline now always means the record is at the stated time)
-- Status doc: pending: in "Report version", change the report version to 0.53.0 (renumber at
-  landing) and add "0.53.0 an order word never makes a timeline record outside the stated time
+- Status doc: pending: in "Report version", change the report version to 0.53.0
+  and add "0.53.0 an order word never makes a timeline record outside the stated time
   Matches; such a row is Not at the time (dates-order)".

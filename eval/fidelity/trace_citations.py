@@ -98,7 +98,7 @@ from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 

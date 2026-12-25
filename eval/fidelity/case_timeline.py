@@ -26,8 +26,39 @@ _NUMBER = re.compile(
     r"(?:\(\d{3}\)[\s.\-]*\d[\d ().\-]{4,}"
     r"|(?<![\w])(?:(?<=\()(?!\d{3}\))|(?<!\())\+?\d[\d ().\-]{7,})\d(?![\w])"
 )
-_LATER = re.compile(r"\b(?:after|afterwards?|later|then|following|subsequently)\b", re.I)
-_EARLIER = re.compile(r"\b(?:before|earlier|prior|previously)\b", re.I)
+_LATER = re.compile(r"\b(?:after|afterwards?|later|then|following|subsequently|thereafter)\b", re.I)
+_EARLIER = re.compile(r"\b(?:before|earlier|prior\s+to|previously)\b", re.I)
+# beside a date, these order the record among that day's events; a preposition takes an event
+_ADVERB = re.compile(
+    r"\b(?:then|later|afterwards?|subsequently|earlier|previously|thereafter)\b", re.I
+)
+_PREPOSITION = re.compile(r"\b(?:after|before|following|prior\s+to)\b", re.I)
+_THIS_TIME = re.compile(r"\s+(?:that|this|those|these|which|it|then)\b", re.I)  # "after that"
+_OTHER_EVENT = re.compile(r"\b(?<!after )(?<!before )(?:who|whom|whose|which)\b[^,;]*", re.I)
+_RECORD_NOUN = r"(?:calls?|messages?|texts?|chats?|communications?|contacts?|records?)\b"
+# the words that deny the record they stand before ("no message", "did not send", "is missing a")
+_DENIED = re.compile(
+    r"\b(?:no|missing|lacks?|lacked)\s+(?!other\b|one\b)(?:(?!to\b)[\w'’-]+\s+){0,2}?"
+    + _RECORD_NOUN
+    + r"|\b(?:(?:did|does|do|has|have|had|was|were|is|are)(?:\s+not|n['’]t)|never)\s+"
+    r"(?:[\w'’-]+\s+)?(?:tell|told|send|sent|call|called|text|texted|message|messaged|write|wrote"
+    r"|written|say|said|receive|received|log|logged|hold|held|show|shown|contain|contained"
+    r"|include|included)\b",
+    re.I,
+)
+_CLAUSE_END = re.compile(r"[.;:,]|\b(?:and|but|while|whereas|although|though)\b", re.I)
+NONE_HELD = (
+    "The sentence speaks of records that are absent; Mabillon lists the records it names and does"
+    " not check an absence."
+)
+_FOLLOWING = re.compile(r"\bfollowing\s+$", re.I)
+_OPEN_END = re.compile(r"(?:on or )?(?:after|before|prior to)\b", re.I)
+_SPAN = (
+    r"\b(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|few|some"
+    r"|many)\s+(?:minute|hour|day|week|month|year)s?"
+)
+_FAR = re.compile(_SPAN + r"\s+(?:later|earlier|after(?:wards?)?|before|prior)\b", re.I)
+_FAR_END = re.compile(_SPAN + r"\s+$", re.I)
 _QUOTES = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 
 
@@ -62,9 +93,16 @@ class Beside:
 class Tied:
     words: str
     quote: bool  # quoted words, else a call's number
-    order: str  # at, after, before, sequence
+    order: str  # at, after, before, sequence (words of both orders), unclear
     shown: list[Beside]
     total: int
+    far: bool = False  # the sentence gives a distance from the time ("two weeks later")
+    word: str = ""  # for "unclear", the order word of the sentence
+    denied: bool = False  # the clause it stands in says there is no such record
+
+    @property
+    def timed(self) -> bool:
+        return self.total > 0 and any(x.off is not None for x in self.shown)
 
     @property
     def ok(self) -> bool:
@@ -86,7 +124,8 @@ class Row:
 
 
 FLAGGED = ("Differs", "Order differs", "Weekday differs")
-STATUSES = (*FLAGGED, "Matches", "No record tied", "Not compared")
+APART, UNREAD, ABSENT = "Not at the time", "Distance not read", "Absence not checked"
+STATUSES = (*FLAGGED, APART, UNREAD, ABSENT, "Matches", "No record tied", "Not compared")
 
 
 def moved(import_: dict) -> bool:
@@ -200,6 +239,7 @@ class CaseTimeline:
                 by[s.paragraph, s.sentence[0]].append(s)
         for (pid, a), group in by.items():
             text = self.text[pid]
+            plain = _unquoted(text)
             b = group[0].sentence[1]
             quoted = [(m.start(1 if m[1] is not None else 2), m) for m in _QUOTES.finditer(text)]
             for i, m in quoted:
@@ -209,7 +249,7 @@ class CaseTimeline:
                     found = [
                         r.id for r in self.counts.messages if words in r.text and rx.search(r.text)
                     ]
-                    self._add(out, group, i, text, words, True, found)
+                    self._add(out, group, (i, m.end() - 1), plain, words, True, found)
             if not _CALLED.search(text[a:b]):
                 continue
             for m in _NUMBER.finditer(text, a, b):
@@ -221,20 +261,30 @@ class CaseTimeline:
                     for r in self.counts.recs.values()
                     if any(p.endswith(digits[-10:]) for p in r.parties)
                 ]
-                self._add(out, group, m.start(), text, " ".join(m[0].split()), False, found)
+                self._add(out, group, m.span(), plain, " ".join(m[0].split()), False, found)
         return out
 
-    def _add(self, out: dict[str, list[Tied]], group: list[Said], i: int, text: str,
-             words: str, quote: bool, found: list[str]) -> None:  # fmt: skip
+    def _add(self, out: dict[str, list[Tied]], group: list[Said], span: tuple[int, int],
+             text: str, words: str, quote: bool, found: list[str]) -> None:  # fmt: skip
+        i, end = span
         s = min(group, key=lambda s: min(abs(i - s.a), abs(i - s.b)))
-        between = text[min(s.b, i) : max(s.b, i)]
-        later, earlier = bool(_LATER.search(between)), bool(_EARLIER.search(between))
-        order = "sequence" if later else "at"
-        if later != earlier:
-            order = "after" if later == (i > s.a) else "before"
+        between = text[s.b : i] if i > s.a else text[end : s.a]
+        order, distance, word = _order(s, text[s.sentence[0] : s.a], between, i > s.a)
         near = [self.beside(s, self.facts.recs[x], order) for x in found]
         near.sort(key=lambda x: (x.off is None, abs(x.off or 0), x.fact.source, x.fact.id))
-        out[s.id].append(Tied(words, quote, order, near[:NEAREST], len(found)))
+        # its clause, up to it; the comma of a date ends no clause
+        lead = _QUOTES.sub(lambda m: " " * len(m[0]), text)
+        for x in group:
+            lead = lead[: x.a] + " " * (x.b - x.a) + lead[x.b :]
+        lead = lead[s.sentence[0] : i - quote]
+        # the "and" of "between A and B" and the comma just before the record end none either
+        lead = re.sub(r"(\bbetween\b[^.;:]*?)\band\b", r"\1", lead, flags=re.I)
+        lead = re.sub(r",(\s*(?:(?:saying|reading|stating|that\s+said)\s+)?\(?\s*)$", r"\1", lead)
+        clause = _CLAUSE_END.split(lead)[-1]
+        denied = bool(_DENIED.search(clause))
+        out[s.id].append(
+            Tied(words, quote, order, near[:NEAREST], len(found), distance, word, denied)
+        )
 
     # ---- one row
 
@@ -260,7 +310,14 @@ class CaseTimeline:
             row.notes.append("One end of this range is open; only the stated end is compared.")
         a, b = s.utc(self.shared or "UTC")
         row.at = a or b
-        self._judge(row)
+        absent = bool(tied) and all(t.denied for t in tied)
+        if absent and s.weekday_wrong:
+            row.status, row.summary = "Weekday differs", row.notes[0]
+            row.notes.append(NONE_HELD)
+        elif absent:
+            row.status, row.summary = ABSENT, NONE_HELD
+        else:
+            self._judge(row)
         if row.status == "No record tied":
             self._loose(row)
         for x in (x for t in tied for x in t.shown if x.printed):
@@ -273,15 +330,19 @@ class CaseTimeline:
     def _judge(self, row: Row) -> None:
         tol = f"{self.minutes} min"
         at = [t for t in row.tied if t.order == "at"]
-        wrong = [t for t in at if t.total and not t.ok and any(x.off is not None for x in t.shown)]
+        wrong = [t for t in at if t.timed and not t.ok]
+        apart = [t for t in row.tied if t.timed and (t.far or (t.order != "at" and not t.ok))]
         clash = [(t, x) for t in row.tied for x in t.shown if x.clash]
         if wrong:
             t = wrong[0]
             x = next(x for x in t.shown if x.off is not None)
             row.status = "Differs"
             row.summary = (
-                f"No record the sentence names is within {tol} of the stated time. The nearest,"
-                f" {_named(t)}, is {_side(x)} it ({_at(x.fact)})."
+                f"Of the records the sentence names, {_named(t)} is not within {tol} of the stated"
+                f" time: the nearest is {_side(x)} it ({_at(x.fact)})."
+                if any(o.ok for o in row.tied)
+                else f"No record the sentence names is within {tol} of the stated time. The"
+                f" nearest, {_named(t)}, is {_side(x)} it ({_at(x.fact)})."
             )
         elif clash:
             t, x = clash[0]
@@ -292,11 +353,12 @@ class CaseTimeline:
             )
         elif row.said.weekday_wrong:
             row.status, row.summary = "Weekday differs", row.notes[0]
-        elif any(t.ok for t in at) or (row.tied and not at and any(t.total for t in row.tied)):
+        elif apart:
+            t = apart[0]
+            row.status, row.summary = UNREAD if t.ok else APART, _apart(row.said, t)
+        elif any(t.ok for t in row.tied):
             row.status = "Matches"
             row.summary = f"Records the sentence names are at the stated time (within {tol})."
-            if all(t.order != "at" for t in row.tied if t.total):
-                row.summary = "The records the sentence names are in the order it states."
         else:
             row.status = "No record tied"
             kinds = {t.quote for t in row.tied}
@@ -374,6 +436,78 @@ class CaseTimeline:
             if (t0 is None or t0 < b) and (t1 is None or t1 > a):
                 out.append(s)
         return out
+
+
+def _unquoted(text: str) -> str:
+    """The text with the words of each quote blanked: a quoted "after work" orders nothing."""
+    return _QUOTES.sub(lambda m: m[0][0] + " " * (len(m[0]) - 2) + m[0][-1], text)
+
+
+def _order(s: Said, lead: str, between: str, record_last: bool) -> tuple[str, bool, str]:
+    """How a sentence orders a record against its time: the order, whether it gives a distance
+    from the time, and the word that leaves the order open. `lead` holds the sentence's words
+    before the time, `between` those between the time and the record."""
+    # the clause the record stands in ("the man who two weeks later sent") may be of its event
+    of_record = next(
+        (
+            w[0]
+            for m in _OTHER_EVENT.finditer(between)
+            if m.end() == len(between)
+            for w in [_LATER.search(m[0]) or _EARLIER.search(m[0])]
+            if w
+        ),
+        "",
+    )
+    lead, between = _OTHER_EVENT.sub(" ", lead), _OTHER_EVENT.sub(" ", between)
+    opened, moment = _OPEN_END.match(s.text) is not None, s.kind == "moment"
+    if opened and _FAR_END.search(lead):
+        return "at", True, ""  # "two days after March 16": the open end is read
+    later, earlier = bool(_LATER.search(between)), bool(_EARLIER.search(between))
+    if not later and not earlier:
+        if _FOLLOWING.search(lead) and not opened:
+            return "after", True, ""
+        word = _PREPOSITION.search(lead) if record_last and not moment else None
+        open_ = word[0] if word else of_record
+        return ("unclear", False, open_) if open_ else ("at", False, "")
+    distance = bool(_FAR.search(between))
+    if later and earlier:
+        return "sequence", distance, ""
+    word = _PREPOSITION.search(between)
+    if word and not (moment and _THIS_TIME.match(between, word.end())):
+        return "unclear", distance, word[0]
+    if record_last and not moment and not distance and _ADVERB.search(between):
+        # "On March 1, PETROV then told REYES": still that day
+        return ("unclear", False, of_record) if of_record else ("at", False, "")
+    return "after" if later == record_last else "before", distance, ""
+
+
+def _apart(s: Said, t: Tied) -> str:
+    """What a row says of a record the sentence orders, or places at a distance, when it is not
+    at the stated time or its distance is not read."""
+    x = next(x for x in t.shown if x.off is not None)
+    off, at = f"{_side(x)} it", _at(x.fact)
+    held = f"the record is {'within the stated time' if x.near else off} ({at})."
+    also = " The sentence also gives a distance Mabillon does not read." if t.far else ""
+    if t.order == "unclear":
+        own, what = "message" if t.quote else "call", "time" if s.kind == "moment" else "date"
+        return (
+            f'The sentence uses the word "{t.word}" with the {what}, so Mabillon cannot tell'
+            f" whether the {what} is the {own}'s own. T{held[1:]}{also}"
+        )
+    if t.order == "sequence":
+        return (
+            f"The sentence orders {_named(t)} both before and after the stated time, so Mabillon"
+            f" reads no order; {held}{also}"
+        )
+    if t.order == "at":
+        return (
+            "The sentence gives a distance from the stated time that Mabillon does not read;"
+            f" {held}"
+        )
+    places = f"The document places {_named(t)} {t.order} the stated time"
+    if t.far:
+        return f"{places} by a distance Mabillon does not read; {held}"
+    return f"{places}, and the record is {off} ({at}): in that order, but not at the stated time."
 
 
 def _off(t: datetime, a: datetime | None, b: datetime | None) -> float:

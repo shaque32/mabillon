@@ -700,7 +700,7 @@ class Counts:
             if m := re.match(r"<h2>([^<]*) <span class='n'>([\d,]+)</span></h2>", sec):
                 k = len(re.findall(r"<li(?: class='[^']*')? id='st:", sec))
                 self.same(page, "dates in a section", number(m[2]), k, m[1])
-        compared = len(rows) - chips["Not compared"]
+        compared = len(rows) - chips["Not compared"] - chips["Absence not checked"]
         for m in re.finditer(
             r"document states ([\d,]+) dates? or times?; ([\d,]+) could be compared", flat
         ):
@@ -710,6 +710,9 @@ class Counts:
             (r"([\d,]+) differs? from the records", "Differs"),
             (r"([\d,]+) names? a weekday the", "Weekday differs"),
             (r"([\d,]+) puts? a record on the other side", "Order differs"),
+            (r"([\d,]+) names? a record that is not at", "Not at the time"),
+            (r"([\d,]+) names? a record within the stated time", "Distance not read"),
+            (r"([\d,]+) speaks? of records that are absent", "Absence not checked"),
             (r"([\d,]+) match(?:es)?, and", "Matches"),
             (r", and ([\d,]+) names? no record", "No record tied"),
         ):
