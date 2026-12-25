@@ -37,7 +37,7 @@
   A message whose service the phone does not store is not called "on another app" when the claim
   names iMessage or SMS: it may be the one the claim names.
   After the review of #391: 12,000 more random logs, with other senders, lengths, unknown callers and
-  times given to other parts of the claim. All 2,115 near misses named agree with the raw rows (before
+  times given to other parts of the claim. All 2,155 near misses named agree with the raw rows (before
   the fixes, 154 of 417 did not), and the verdicts on the development claims stay the same.
 - Open: the shapes were chosen on the development phones, so how often a near miss is shown wrongly
   on a new phone is unverified. Left out because they did badly: a call of another length, fewer
