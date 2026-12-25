@@ -507,8 +507,8 @@ class Events:
         at = here[0].start()
         if self.read.text[:at].endswith("for "):
             at = b
-        if any(d.start < at for d in details if d.kind in ("clock", "day", "quote", "length")):
-            return []  # "on June 1 and June 5, the last at 8:32"
+        before = [d for d in details if d.kind in ("clock", "day", "quote", "length")
+                  and d.start < at]  # fmt: skip
         what = here[0]["what"] or ""
         rows = {
             r.id: r for (x, _), _, rs in self.cited if x < b for r in rs
@@ -516,6 +516,8 @@ class Events:
         }  # fmt: skip
         if len({bool(r.group) for r in rows.values()}) != 1 or not all(r.ts for r in rows.values()):
             return []
+        if not all(d.fits(r) for d in before for r in rows.values()):
+            return []  # "on June 1 and June 5, the last at 8:32"
         told = self.search.joined(sorted(rows.values(), key=lambda r: (r.ts, r.id)))
         said = {ca._number(m[1]) for m in _COUNTS.finditer(ca._countable(self.blank))}
         said |= {2 for _ in re.finditer(r"\b(?:twice|both|two)\b", self.read.text)}

@@ -26,7 +26,8 @@ _N = (
     r"|many)(?: (?:full|whole|more|long|entire))? (?P<unit{0}>hour|day|week|month)s?"
 )
 GAP = re.compile(
-    r"\bnext (?:in (?:contact|touch)|(?:contact|communicat|call|text|messag|exchang|reach|phon)\w*"
+    r"\b(?:not )?next in (?:contact|touch)\b(?:(?: again)? (?:until|till)\b)?"
+    r"|\bnext (?:(?:contact|communicat|call|text|messag|exchang|reach|phon)\w*"
     r"|heard|spoke|wrote|conversation|exchange)\b"
     r"|\b(?:gap|silence|break|lull|pause|hiatus|interval|stretch) (?:of|lasting) "
     + _N.format(0)

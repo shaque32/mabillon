@@ -482,7 +482,11 @@ class Reach:
             r for q in self.parts if self.claim.find(q.words) < at
             for r in self._rows(c.id for c in q.records)
         ]  # fmt: skip
-        days = [s.first for s in self._single_days(t, *t.sentence(m.start()), {})]
+        a, b = t.sentence(m.start())
+        days = [s.first for s in self._single_days(t, a, b, {})]
+        for d in ca._DAY.finditer(" " * a + t.all[a:b]):  # "not next in contact until March 20"
+            if re.search(r"\b(?:until|till) $", t.all[: d.start()], re.I):
+                days = [x] if (x := self._day(d, t.all, t.years)) else days
         kinds = _kinds(t.all[m.start() : m.end()] + re.split(r"[.;,]", t.all[m.end() :][:16])[0])
         return claim_gaps.Gaps(self.check).problem(m, kinds, days, told, rows)
 

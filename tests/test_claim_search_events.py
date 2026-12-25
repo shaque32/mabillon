@@ -87,6 +87,8 @@ def test_the_words_the_time_and_who_come_from_one_message(claim: str, why: str):
         ("On March 4, 2026, before QUILL called ADEYEMI, ADEYEMI called QUILL.", ORDER),
         ("There were two calls: the first lasted one minute, the second ten minutes.", ""),
         ("There were two calls: the first lasted ten minutes, the second one minute.", NO_ONE),
+        ("Of the two calls on March 4, 2026, the first lasted ten minutes and the second one"
+         " minute.", NO_ONE),
         ("The two had two calls on March 4, 2026, the first from QUILL and the second from"
          " ADEYEMI.", ""),
         ("The two had two calls on March 4, 2026, the first from ADEYEMI and the second from"
@@ -192,6 +194,7 @@ def _apart(**kw: str) -> tuple[Phone, str, str]:
     "claim",
     [
         "QUILL and ADEYEMI were next in contact on March 16, 2026.",
+        "QUILL and ADEYEMI were not next in contact until March 16, 2026.",
         "Ten days passed before QUILL heard from ADEYEMI, on March 16, 2026.",
         "A gap of ten days in contact between QUILL and ADEYEMI followed.",
     ],
@@ -270,7 +273,7 @@ def test_a_name_of_the_document_reaches_a_record_through_its_own_number():
     # another name's number, whatever the reason says
     wrong = "The document says CW-1 used 646-555-0144."
     got = _shown(p, "QUILL called CW-1.", c, why=wrong, **of)
-    assert "the document says CW-1 is or used (646) 555-0155" in got
+    assert "the document says CW-1 used (646) 555-0155" in got
 
 
 def test_two_names_mapped_in_one_sentence_of_the_reason():

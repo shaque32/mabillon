@@ -1712,8 +1712,9 @@ class WhoCheck:
             return ""
         given = claim_terms.given(self.document, label, self.search.known)
         if given and not self._by_name(label, self.document, o):
+            does = "used" if re.search(r"\d{4}", given[0]) else "is"
             return (
-                f"the document says {label} is or used {given[0]}, and no side of {o.row.id} is"
+                f"the document says {label} {does} {given[0]}, and no side of {o.row.id} is"
                 " that: if it is the record the claim means, this differs; else it is open, a part"
                 " of its own"
             )
