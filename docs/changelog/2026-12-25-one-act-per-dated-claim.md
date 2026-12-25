@@ -23,6 +23,10 @@
     not, since the act may fall past midnight.
   - "Spoke for two minutes and hung up", "lasted two minutes and ended at 9 p.m.", "its duration
     was two minutes" and "the two minute call was answered" are read as the call's length.
+  - The date of a thing sent, received or answered is not the act's ("sent DIAZ the photo of
+    June 2", "ORLOV's June 2 message", "a picture he took on June 2"), nor is a topic's with a capital ("called DIAZ about Court
+    on June 2"). "Called DIAZ and spoke to ORLOV for two minutes" gives no length for the call to
+    DIAZ. "Used WhatsApp to send" and "on June 2 to phone number ..." are read.
   - "Called for less than a minute" was Contradicted by a call logged at 0 seconds. It stays open.
 - Where: PR #394
 - Verified: `tests/test_own_date_and_length.py`, `tests/checks/test_unit.py`. The review's 154

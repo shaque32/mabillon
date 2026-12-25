@@ -226,7 +226,7 @@ _WIDENED_AFTER_RE = re.compile(
     r"\s*[,(]?\s*(?:as\s+well\s+as|along\s+with|together\s+with|in\s+addition\s+to)\s+(?:(?:on|in|the)\s+)*"
     r"(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\b|\w+\s+(?:days?|weeks?|months?))|"
     # "to" goes on to a party or a clock time, never to another end of the time
-    r"\s*[,(]?\s*to\s+(?!(?-i:[A-Z@+\"\u201c(])|\d|(?:the|a|an|his|her|their|its|both|one|another|"
+    r"\s*[,(]?\s*to\s+(?!(?-i:[A-Z@+\"\u201c(])|\d|(?:the|a|an|his|her|their|its|both|one|another|phone|telephone|cell|"
     r"noon|midnight)\b)|"
     r"\s*[,(]?\s*(?:(?:the|a|an|this|that|these|those|his|her|their|its|both|one|two|three|four|"
     r"five|six|seven|eight|nine|ten|several|there|after|before|as|for|\d+)\s+){1,3}"

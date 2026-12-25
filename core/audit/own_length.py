@@ -166,6 +166,34 @@ def _the_call(said: str) -> bool:
     return _HAS_THE_CALL_RE.search(before) is not None
 
 
+# whom a call or a talk was with, by name: "called DIAZ", "spoke to ORLOV", "the call with ORLOV"
+_NAME = (
+    r"(?-i:(?!(?:WhatsApp|Signal|Telegram|Viber|Skype|FaceTime|Instagram|Snapchat|Messenger|Facebook|"
+    r"Wickr|Discord|Threema)\b)[A-Z][\w-]*(?:\s+[A-Z][\w-]*)*)"
+)
+_WITH_WHOM_RE = re.compile(
+    rf"\b(?:called|phoned|telephoned|dialed)\s+(?:back\s+)?(?P<called>{_NAME}|[(+@\d])|"
+    rf"\b(?:spoke|talked|conversed|calls?|conversation)\s+(?:(?:briefly|then)\s+)?(?:to|with|from)\s+"
+    rf"(?P<spoke>{_NAME}|[(+@\d])|"
+    # "called DIAZ and ORLOV spoke for"
+    rf"(?:,|\b(?:and|then|while|but))\s+(?P<who>{_NAME}(?:\s+and\s+{_NAME})*)\s+(?:(?:then|briefly|both)\s+)?(?:spoke|talked|"
+    r"conversed)\b",
+    re.IGNORECASE,
+)
+
+
+def _with_another(head: str) -> str | None:
+    """The one a later call or talk was with, when the claim's first was with somebody else:
+    "called DIAZ and spoke to ORLOV for", "called DIAZ, and the call with ORLOV lasted"."""
+    for m in list(_WITH_WHOM_RE.finditer(head))[1:]:
+        name = m["called"] or m["spoke"] or m["who"]
+        words = {w.casefold() for w in name.split() if w[0].isalpha()} - {"and"}
+        known = words & set(re.findall(r"[\w-]+", head[: m.start()].casefold()))
+        if words and (known != words if m["who"] else not known):
+            return name
+    return None
+
+
 def another_length(head: str, rest: str) -> str | None:
     """The words that make the length after `head` and before `rest` one that code does not read
     as the call's, or None. `head` ends where the length and its own bound ("about", "more
@@ -179,6 +207,8 @@ def another_length(head: str, rest: str) -> str | None:
         rest = rest[long.end() :]
     elif not _is_the_calls(clause):
         return " ".join(clause.split()[-4:]) or "the length"
+    if (another := _with_another(head)) is not None:
+        return another
     if (more := _AND_ANOTHER_RE.search(rest)) is not None:
         return more.group(0)
     if (evening := _IN_THE_EVENING_RE.match(rest)) is not None:

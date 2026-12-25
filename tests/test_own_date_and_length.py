@@ -423,3 +423,77 @@ def test_words_for_another_day_beside_the_date_leave_it_unread(text):
 )
 def test_a_length_that_closes_with_the_end_of_its_call(text, read):
     assert (another_length(*text.split("{}")) is None) is read
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the date of what was sent (review of 5720a384)
+        "REYES sent DIAZ the photo of June 2, 2026.",
+        "REYES sent DIAZ a picture he took on June 2, 2026.",
+        "REYES sent DIAZ a message he received on June 2, 2026.",
+        "REYES forwarded DIAZ the text that ORLOV had received on June 2, 2026.",
+        "REYES sent DIAZ the June 2, 2026 photo.",
+        "REYES sent DIAZ ORLOV's June 2, 2026 message.",
+        "REYES sent DIAZ June 2, 2026 photos.",
+        "REYES sent DIAZ a photo from June 2, 2026.",
+        "REYES sent DIAZ a photo dated June 2, 2026.",
+        "REYES received the photo of June 2, 2026 from DIAZ.",
+        "REYES answered the message of June 2, 2026.",
+        "REYES forwarded DIAZ a message dated June 2, 2026.",
+        "REYES sent DIAZ a photo of a text dated June 2, 2026.",
+        "REYES sent DIAZ a message with a photo dated June 2, 2026.",
+        "REYES told DIAZ of June 2, 2026.",
+        # a topic, whatever its first letter
+        "REYES called DIAZ about Court on June 2, 2026.",
+        'REYES texted DIAZ "need 2 more" about Trial on June 2.',
+        "REYES called DIAZ regarding Court on June 2, 2026.",
+        'REYES texted DIAZ "need 2 more" for Trial on June 2.',
+        "REYES called DIAZ over Court on June 2, 2026.",
+        "REYES called DIAZ for June 2, 2026.",
+    ],
+)
+def test_the_date_of_a_thing_sent_or_of_a_topic_is_not_the_acts(text):
+    assert other(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "REYES sent DIAZ the photo on June 2, 2026.",
+        "REYES sent DIAZ a WhatsApp message dated June 2, 2026.",
+        'REYES said "need 2 more" in a WhatsApp message to DIAZ dated June 2, 2026.',
+        "REYES placed the call of June 2, 2026 to DIAZ.",
+        "REYES made the June 2, 2026 call to DIAZ.",
+        "REYES called DIAZ for two minutes on June 2, 2026.",
+        "REYES left a voicemail for DIAZ on June 2, 2026.",
+        "REYES called DIAZ in the early morning hours of June 2, 2026.",
+        'On June 2, 2026, REYES used WhatsApp to send DIAZ "need 2 more".',
+        "On June 2, 2026, REYES used Item 1 to call DIAZ.",
+        "REYES used Signal to text DIAZ on June 2, 2026.",
+    ],
+)
+def test_the_date_of_the_act_beside_what_was_sent_is_read(text):
+    assert other(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        ("REYES called DIAZ and spoke to ORLOV for {}.", False),
+        ("REYES called DIAZ, and he spoke with ORLOV for {}.", False),
+        ("REYES called DIAZ and ORLOV spoke for {}.", False),
+        ("REYES called DIAZ, and the call with ORLOV lasted {}.", False),
+        ("REYES called DIAZ. REYES called ORLOV for {}.", False),
+        ("REYES called DIAZ and spoke to him for {}.", True),
+        ("REYES called DIAZ and spoke with DIAZ for {}.", True),
+        ("REYES called DIAZ, and REYES and DIAZ spoke for {}.", True),
+        ("REYES called DIAZ on Viber, and the call lasted {}.", True),
+        (
+            "Item 1 shows a call to (212) 555-0144, and Item 2 shows the call from it lasting {}.",
+            True,
+        ),
+    ],
+)
+def test_a_length_of_a_talk_with_somebody_else_is_not_read(text, read):
+    assert (another_length(*text.split("{}")) is None) is read
