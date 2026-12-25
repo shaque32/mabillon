@@ -86,7 +86,9 @@ IMPORTER_NAME = "axiom"
 # (shared mapper, cellebrite 0.5.0).
 # 0.4.1: an app notice with no stated direction is no longer incoming (shared mapper,
 # cellebrite 0.5.1).
-IMPORTER_VERSION = "0.4.1"
+# 0.4.2: a call's Status "Unknown" no longer clears the direction it states (shared mapper,
+# cellebrite 0.5.2).
+IMPORTER_VERSION = "0.4.2"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"

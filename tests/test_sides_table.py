@@ -384,7 +384,7 @@ def _shapes_package(path: Path) -> Path:
         model("Call", field("Source", "Discord"), ts_field("TimeStamp", T),
               field("Direction", "Incoming"),
               many("Parties", [_p("dc-1", False, "From"), _p("dc-1", False, "To")]), id="b2"),
-        # D: Instagram, Direction Incoming with Status Unknown (#297's call rule)
+        # D: Instagram, Direction Incoming with Status Unknown, which says nothing
         model("Call", field("Source", "Instagram"), ts_field("TimeStamp", T),
               field("Direction", "Incoming"), field("Status", "Unknown"),
               many("Parties", [_p("ig-x", False, "From"), _p("ig-me", True, "To")]), id="d4"),
@@ -407,7 +407,7 @@ def test_the_shapes_the_scored_check_found_store_what_the_table_says(tmp_path):
     assert calls["Call[1]"] == ("outgoing", "ig-me", "ig-other")  # G1: C8, was callee = owner
     assert calls["Call[2]"] == ("unknown", None, None)  # B Wickr: C5, was incoming
     assert calls["Call[3]"] == ("unknown", None, None)  # B Discord: C4, was incoming
-    assert calls["Call[4]"][0] == "unknown"  # D: #297, Status Unknown is not "connected"
+    assert calls["Call[4]"] == ("incoming", "ig-x", "ig-me")  # D: C7, was unknown
     counts = payload["counts"]
     assert counts["messages_direction_disagrees_with_owner_marks"] == 1
     assert counts["messages_direction_only_in_status"] == 1
@@ -1538,3 +1538,76 @@ def test_an_axiom_sms_from_the_system_has_no_direction(tmp_path):
     AxiomImporter(source_id="a1").import_source(path, conn)
     got = dict(conn.execute("SELECT body, direction FROM messages"))
     assert got == {"n": "unknown", "p": "incoming"}
+
+
+# ---------------------------------------------------------------- a call's Status "Unknown"
+
+ME, OTHER = "ig-me", "ig-x"
+_STATUS_UNKNOWN = [
+    # Direction, Type, Status, length, the owner is the caller -> direction, caller, callee
+    ("Incoming", None, "Unknown", "00:01:38", False, ("incoming", OTHER, ME)),
+    ("Incoming", None, "Unknown", "00:00:00", False, ("incoming", OTHER, ME)),  # any length
+    ("Incoming", None, "Unknown", None, False, ("incoming", OTHER, ME)),
+    ("Incoming", None, None, None, False, ("incoming", OTHER, ME)),  # a blank one: the same
+    ("Outgoing", None, "Unknown", None, True, ("outgoing", ME, OTHER)),
+    ("Missed", None, "Unknown", None, False, ("missed", OTHER, ME)),
+    (None, "Incoming", "Unknown", None, False, ("incoming", OTHER, ME)),
+    # the marks still have their say: the owner as the caller of an incoming call (C5), and as
+    # the callee of an outgoing one (C6)
+    ("Incoming", None, "Unknown", "00:01:38", True, ("unknown", None, None)),
+    ("Outgoing", None, "Unknown", None, False, ("unknown", None, None)),
+    # nothing states a direction: the caller and callee as written, no direction
+    (None, None, "Unknown", None, False, ("unknown", OTHER, ME)),
+    ("Unknown", None, "Unknown", None, False, ("unknown", OTHER, ME)),
+    # every other Status keeps its say
+    ("Incoming", None, "Missed", None, False, ("missed", OTHER, ME)),
+    ("Incoming", None, "Rejected", None, False, ("missed", OTHER, ME)),
+    ("Incoming", None, "Blocked", None, False, ("unknown", OTHER, ME)),
+    ("Incoming", None, "Voicemail", None, False, ("unknown", OTHER, ME)),
+    ("Incoming", None, "Cancelled", None, False, ("unknown", OTHER, ME)),
+    ("Incoming", None, "Unknown error", None, False, ("unknown", OTHER, ME)),
+    ("Incoming", None, "Outgoing", None, False, ("unknown", None, None)),  # C1
+    ("Incoming", "Outgoing", "Unknown", None, False, ("unknown", None, None)),  # C1
+    ("Incoming", "Missed", "Unknown", None, False, ("missed", OTHER, ME)),
+    ("Incoming", "Unknown", "Unknown", None, False, ("unknown", OTHER, ME)),  # a Type: as before
+]
+
+
+def _status_unknown_package(path: Path) -> Path:
+    calls = []
+    for n, (direction, kind, status, length, mine, _want) in enumerate(_STATUS_UNKNOWN):
+        caller, callee = ((ME, True), (OTHER, False)) if mine else ((OTHER, False), (ME, True))
+        calls.append(
+            model(
+                "Call",
+                field("Source", "Instagram"),
+                ts_field("TimeStamp", T),
+                field("Direction", direction),
+                field("Type", kind),
+                field("Status", status),
+                field("Duration", length, "TimeSpan"),
+                many("Parties", [_p(*caller, "From"), _p(*callee, "To")]),
+                id=f"su{n}",
+            )
+        )
+    return write_package(path, report_xml({"Call": calls}))
+
+
+def test_a_status_of_unknown_leaves_the_stated_direction_in_all_three_readers(tmp_path):
+    path = _status_unknown_package(tmp_path / "su.ufdr")
+    conn, payload = _import(path)
+    want = {f"Call[{n}]": row[-1] for n, row in enumerate(_STATUS_UNKNOWN, 1)}
+    assert _calls(conn) == want
+    assert "Unknown error" in payload["unmapped_direction_values"]
+    assert payload["counts"]["incoming_calls_status_not_read"] == 3
+    expected = _plain_expectations(path, tmp_path / "plain")
+    assert {k: expected[k]["direction"] for k in want} == {k: v[0] for k, v in want.items()}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_ufdr_check_catches_a_status_of_unknown_that_clears_the_direction(tmp_path, monkeypatch):
+    from core.ingest import cellebrite_common
+
+    monkeypatch.setattr(cellebrite_common, "_says_nothing", lambda field, value: False)
+    path = _status_unknown_package(tmp_path / "su.ufdr")
+    assert ufdr_check.run(path).shareable["differences"] > 0

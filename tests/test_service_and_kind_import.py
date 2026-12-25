@@ -417,6 +417,28 @@ def test_an_excel_call_log_gives_the_kind_its_columns_state(tmp_path):
     assert dirs == ["incoming"] * 4 + ["outgoing"]
 
 
+CALL_STATUSES = [  # Direction, Status -> direction stored
+    ("Incoming", "Unknown", "incoming"),
+    ("Outgoing", "Unknown", "outgoing"),
+    ("Incoming", None, "incoming"),
+    ("Incoming", "Missed", "missed"),
+    ("Incoming", "Cancelled", "unknown"),
+    (None, "Unknown", "unknown"),
+]
+
+
+def test_a_call_status_of_unknown_leaves_the_stated_direction_in_excel(tmp_path):
+    head = ["#", "Source", "Parties", "Direction", "Status", "Timestamp", "Duration"]
+    when = "3/15/2026 9:31:00 PM(UTC-5)"
+    rows = [
+        [i, "Signal", "+15550100002", d, s, when, "00:00:00"]
+        for i, (d, s, _w) in enumerate(CALL_STATUSES, 1)
+    ]
+    conn, _p = _import(_xlsx(tmp_path, {"Call Log": [head, *rows]}), CellebriteExcelImporter)
+    got = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
+    assert got == [w for _d, _s, w in CALL_STATUSES]
+
+
 def test_a_second_type_column_is_read_for_the_service_and_the_kind(tmp_path):
     """'Type' beside 'Message Type' or 'Call Type': a disagreement is never stored as either
     (Claude review on #364)."""
@@ -511,6 +533,18 @@ def test_an_axiom_calls_kind_never_changes_its_direction(tmp_path):
     dirs = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
     assert dirs == ["incoming", "outgoing", "incoming", "incoming", "unknown", "incoming"]
     assert _codes(conn)["call_kind_not_read"] == ("Artifact[1]/Hit[6]",)
+
+
+@pytest.mark.parametrize("column", ["Call Status", "Status"])
+def test_a_call_status_of_unknown_leaves_the_stated_direction_in_axiom(tmp_path, column):
+    hits = [
+        [("Partner", JO[0]), ("Call Date/Time", "3/5/2026 9:31:00 PM"),
+         *([("Direction", d)] if d else []), *([(column, s)] if s else [])]
+        for d, s, _w in CALL_STATUSES
+    ]  # fmt: skip
+    conn, _p = _axiom(tmp_path, "iOS Call Logs", hits)
+    got = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
+    assert got == [w for _d, _s, w in CALL_STATUSES]
 
 
 def test_every_axiom_field_that_may_state_a_service_or_kind_is_read(tmp_path):

@@ -55,7 +55,8 @@ from core.ingest.cellebrite_common import is_forwarded_label
 # 0.6.0: the message service a Type states and the call kind VideoCall, Type and Status state,
 # read apart from the importer (package_service, package_call_kind).
 # 0.6.1: an app notice with no stated direction is checked as direction unknown (row M11').
-CHECK_VERSION = "0.6.1"
+# 0.6.2: a call's Status "Unknown" is read as a blank one.
+CHECK_VERSION = "0.6.2"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -995,14 +996,18 @@ _CONNECTED_PREFIXES = ("established", "answered", "connected", "accepted")
 
 def call_direction(x: CallRec) -> str | None:
     """The direction a call's Direction, Type and Status state together, read separately from
-    the importer and whatever column holds which value; a call kind (Voice, Video) is skipped.
+    the importer and whatever column holds which value; a call kind (Voice, Video) is skipped,
+    and so is a Status that is only "Unknown".
     Outgoing beside Incoming or Received states none (they disagree); Outgoing otherwise is
     outgoing whatever its status. Missed, or Incoming with a status saying missed, declined or
     never connected, is missed, unless a value says it connected (established, answered,
     connected or accepted, not answered elsewhere): then none. Incoming blocked, sent to
     voicemail or answered elsewhere, or with any value not in `_CONNECTED_WORDS`, states none.
     None when nothing states one."""
-    written = [x.direction, *x.answered]
+    kind, status = x.answered
+    if status is not None and _squeeze(status) == "unknown":
+        status = None  # it says nothing, like a blank one
+    written = [x.direction, kind, status]
     values = [v for v in written if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
     said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in values]
     squeezed = [_squeeze(v) for v in values]

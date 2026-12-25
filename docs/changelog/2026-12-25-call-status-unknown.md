@@ -1,0 +1,24 @@
+## 2026-12-25: A call's Status "Unknown" no longer clears the direction the export states (#394)
+- Changed: A UFDR, Cellebrite Excel or PDF, or AXIOM call with Direction "Incoming" and Status "Unknown"
+  was stored with direction unknown, so nobody was shown to have placed it. A Status of only "Unknown"
+  is now read as a blank one: the stated direction stands, whatever the call's length. An outgoing or
+  missed call was already read that way. Every other Status keeps its effect (missed, blocked,
+  voicemail, cancelled), so does a Type or Direction of "Unknown", and a call whose parties
+  contradict its direction still has none (rows C1 to C6 of docs/ingest/sides.md). `mabillon
+  ufdr-check` and the import check read the same rule on their own. Versions: Cellebrite 0.5.2,
+  `ufdr` 0.5.2, AXIOM 0.4.2, ufdr-check 0.6.2, import check 1.4.2.
+- Where: PR #394
+- Verified: 2026-12-25, cloud container, on #394 at 4f36bc29: full tests pass (19,423) and make eval prints
+  the same numbers with and without it. The three public UFDRs imported before and after: exactly five
+  calls change, all Instagram, from unknown to incoming (Android 12 `Call[32]`; Android 13 `Call[38]`,
+  `[40]`, `[42]`, `[44]`), and in each the export marks the called party as the phone's owner; no other
+  record changes. ufdr-check 0 differences on all three. Free replays of the Android 13 and iOS 15
+  claims, imported again: no verdict moves; claim D130 stays unproven and its check now names the
+  incoming call in the minute the claim states.
+- Open: No real Excel or AXIOM export with such a call was seen; both are tested on synthetic files. Import
+  check run 3 (45ffb96) does not cover this; the fresh import check does. "Incoming" says who placed the
+  call, not that it was answered: a call with no length still does not end a "no contact" claim.
+- Affects: capabilities (such a call can support or contradict a claim about who called). Verdict
+  rules, privacy, performance and customer-facing claims none.
+- Status doc: pending: importer lines `cellebrite` 0.5.1 -> 0.5.2, `ufdr` 0.5.1 -> 0.5.2, `axiom` 0.4.1 ->
+  0.4.2 (a call's Status "Unknown" leaves its stated direction as it is).

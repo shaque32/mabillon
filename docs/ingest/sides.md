@@ -134,7 +134,7 @@ and the row that now decides each:
 ## Calls
 
 The direction columns are read as in docs/ingest/ufdr.md (Direction, Type and Status together;
-a call kind such as Voice is skipped). "Owner's mark" is IsPhoneOwner true; "marked not" is
+a call kind such as Voice is skipped, and so is a Status that is only "Unknown"). "Owner's mark" is IsPhoneOwner true; "marked not" is
 IsPhoneOwner false. "Owner known": a party of the call carries the owner's mark, or a
 UserAccount names the owner on the call's app (read before any call); without it, "marked not"
 says only "not identified as the owner", as for messages (M12').
@@ -170,9 +170,11 @@ Shapes from the scored import check and the row that now decides each:
 - **Discord** (ios `Call[96]`, `[98]`, `[99]`, `[101]`: Incoming, one id on both sides, To marked
   not the owner's): C4 (they were stored incoming with one account on both sides).
 - **Instagram Status Unknown** (a12 `Call[32]`; a13 `Call[38]`, `[40]`, `[42]`, `[44]`: Direction
-  Incoming with Status Unknown): unknown by the call-column rule of #297 (an Incoming call whose
-  other column is not one read as connected: `incoming_calls_status_not_read`). The package does
-  not say it connected, so "incoming" (answered) is not stored.
+  Incoming with Status Unknown): incoming, C5 to C11 by their parties (overseer, 2026-12-25). A
+  Status "Unknown" says no more than a blank one, so the stated Direction stands, whatever the
+  call's length. "Incoming" says who placed the call, not that it was answered: the checks read
+  that from its length. They were unknown by the rule of #297, which still holds for every other
+  Status the importer does not read (Cancelled, Busy: `incoming_calls_status_not_read`).
 
 ## What it does to a verdict
 

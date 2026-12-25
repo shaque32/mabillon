@@ -52,7 +52,8 @@ Rules, field by field:
     mark allows is accepted, and the record counted as weakly checked. Without `owners`, a
     direction only other records could settle is not checked.
   - Call direction columns: Direction, Type and Status read together; a call kind (Voice,
-    Video, FaceTime Audio...: CALL_KINDS) is skipped. A first word incoming or received states
+    Video, FaceTime Audio...: CALL_KINDS) is skipped, and so is a Status that is only
+    "Unknown". A first word incoming or received states
     incoming, outgoing, dialed or dialled outgoing, missed missed. Outgoing beside incoming:
     the columns disagree (C1). Outgoing: outgoing. Missed, or incoming beside a value starting
     (spaces, dashes and underscores removed) missed, rejected, declined, notestablished,
@@ -370,6 +371,8 @@ def _connected(v: str) -> bool:
 def call_reading(fields: dict[str, Any]) -> tuple[str, bool]:
     """(direction, whether the columns disagree: row C1 of docs/ingest/sides.md)."""
     values = [v for n in ("direction", "type", "status") if (v := text(fields, n)) is not None]
+    if (status := text(fields, "status")) is not None and squeezed(status) == "unknown":
+        values.pop()  # the last one read: a Status of "Unknown" says nothing
     values = [v for v in values if squeezed(v) not in CALL_KINDS]
     said = {v: CALL_WORDS.get(first_word(v)) for v in values}
     ins = [v for v in values if said[v] == "incoming"]

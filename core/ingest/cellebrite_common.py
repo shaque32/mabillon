@@ -55,7 +55,9 @@ from core.review import audit_log
 # (`stated_service`, `stated_call_kind`; contracts and schema 0.10.0).
 # 0.5.1: an app notice (its sender is the tool's "System Message", no one's account) with no
 # stated direction has direction unknown, no longer incoming (`app_notice`).
-IMPORTER_VERSION = "0.5.1"
+# 0.5.2: a call's Status "Unknown" says nothing, as a blank one does, so it no longer clears the
+# direction another column states (`_says_nothing`).
+IMPORTER_VERSION = "0.5.2"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -822,12 +824,12 @@ _NOT_ANSWERED = (
 _NOT_PUT_THROUGH = ("blocked", "voicemail", "answeredelsewhere", "answeredexternally")
 
 
-# What an Incoming call's other columns may say for it to stay an answered incoming call: the
-# same direction again, or a status that it connected (UFDR 7.48 writes 'Established'). Any
-# other value (Cancelled, Busy, Failed, Unknown, Hung up, an Outgoing type...) leaves the call's
-# direction UNKNOWN and listed as unread: an allow-list, so a status Mabillon does not know never
-# reads as a connected call (Grok review on #297). Compared with spaces, dashes and underscores
-# removed.
+# What an Incoming call's other columns may say for it to stay an incoming call: the same
+# direction again, or a status that it connected (UFDR 7.48 writes 'Established'); a status of
+# "Unknown" says nothing (`_says_nothing`). Any other value (Cancelled, Busy, Failed, Hung up, an
+# Outgoing type...) leaves the call's direction UNKNOWN and listed as unread: an allow-list, so a
+# status Mabillon does not know never reads as a connected call (Grok review on #297). Compared
+# with spaces, dashes and underscores removed.
 _CONNECTED = frozenset({"incoming", "received", "established", "answered", "connected", "accepted"})
 # A status saying the call connected, matched by prefix ('Established (Wi-Fi)', 'Answered on
 # this device'), never one in _NOT_PUT_THROUGH ('Answered elsewhere'): beside a Missed column it
@@ -930,6 +932,13 @@ def call_kind_unread(row: Row) -> bool:
     )
 
 
+def _says_nothing(field: str, value: str) -> bool:
+    """A Status of "Unknown", whole: the tool did not know how the call went, which says no more
+    than a blank Status (overseer, 2026-12-25). Only the Status: a Direction or Type of "Unknown"
+    is read as before."""
+    return field == "status" and _squeezed(value) == "unknown"
+
+
 def _not_answered(value: str) -> bool:
     return _squeezed(value).startswith(_NOT_ANSWERED)
 
@@ -945,7 +954,8 @@ def not_put_through(row: Row) -> bool:
 def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
     """A call's direction from its Direction, Type and Status columns, read together so the
     result never depends on which column holds which value. A call kind such as Voice or Video
-    (`_CALL_KINDS`) is skipped: it neither states nor contradicts a direction.
+    (`_CALL_KINDS`) is skipped: it neither states nor contradicts a direction. So is a Status of
+    "Unknown" (`_says_nothing`), whatever the call's length.
     - Columns saying both Outgoing and Incoming (or Received) disagree: UNKNOWN.
     - Outgoing: OUTGOING whatever its status (the phone placed it; 'Missed' then means the other
       side did not answer).
@@ -960,8 +970,9 @@ def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
       so the coverage page still names it). 'Rejected' or 'Declined' alone stays unread: an
       export could use it for an outgoing call the other side declined.
     Returns (direction, an unread or disagreeing raw value)."""
-    every = [v for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
-    values = [v for v in every if _squeezed(v) not in _CALL_KINDS]
+    said = [(f, v) for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
+    every = [v for _f, v in said]
+    values = [v for f, v in said if _squeezed(v) not in _CALL_KINDS and not _says_nothing(f, v)]
     stated = {v: _CALL_DIR.get(_first_word(v)) for v in values}
     ins = [v for v in values if stated[v] is CallDirection.INCOMING]
     outs = [v for v in values if stated[v] is CallDirection.OUTGOING]
