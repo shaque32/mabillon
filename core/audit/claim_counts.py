@@ -217,7 +217,7 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
         b = _cut(flat, c.at + len(c.said), after[0].at) if after else hi
         b = max(b, c.at + len(c.said)) if after else b
         if m := _ONE_OF.search(flat, c.at + len(c.said), b):
-            b = m.start()
+            b = m.start() + len(m[0]) - len(m[0].lstrip())  # a day before it is this count's own
         if m := _LIST.search(flat, c.at + len(c.said), b):
             b = m.start()
         above = next((x for x in reversed(out) if not x.short), None)
@@ -286,13 +286,19 @@ _FROM = (
     rf"@{_ITS}(?: \([^)]*\))? {_ADVERB}(?:{_SENT})\b",
     r"\b(?:sent|placed|made|written|left|dialed|initiated|posted) by (?:the )?@",
     r"\bfrom (?:the (?:user of |number |account |contact )?)?@",
-    r"@'s? (?:[\w-]+ ){0,3}?(?:calls?|messages?|texts?|voicemails?)\b(?! (?:log|history|records?))",
+    r"@'s? (?:[\w-]+ ){0,3}?(?:calls?|messages?|texts?|voicemails?)\b"
+    r"(?! (?:log|history|records?|with|between))",
 )
 _TO = (
     rf"@{_ITS}(?: \([^)]*\))? {_ADVERB}(?:{_GOT})\b",
     r"\b(?:to|(?:received|missed) by) (?:the (?:user of |number |account |contact )?)?@"
     r"(?! (?:sent|placed|wrote))",
     rf"\b(?:{_SENT}) (?:the (?:user of |number |account |contact )?)?@",
+)
+_SHORT_WAY = re.compile(
+    rf"^\W*(?:and |but )?{NUMBER} (?:was |were |of (?:them|which) )?"
+    r"(placed|made|dialed|sent|received)\b(?! by)",
+    re.I,
 )
 _LEADS = re.compile(r"^[\s,:(]*(?:and|but|then)\s+", re.I)
 _NO_WAY = re.compile(
@@ -474,6 +480,14 @@ class Counter:
             )
             way = r.direction.replace("missed", "incoming")
             if not both and way not in (m[1].casefold(), "unknown"):
+                return False
+        if m := _SHORT_WAY.match(said):  # "one placed and one received", from the phone's own log
+            out = m[1].casefold() in ("placed", "made", "dialed", "sent")
+            if (
+                r.direction == ("incoming" if out else "outgoing")
+                or out
+                and r.direction == "missed"
+            ):
                 return False
         kind = s.kind_of(r)
         if r.group:

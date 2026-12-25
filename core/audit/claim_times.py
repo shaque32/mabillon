@@ -73,7 +73,7 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
         return True
     if _A_SUCH.search(head) and _A_THING.match(claim[b:]):
         return True
-    return any(not start + telling.start() < x < a for x in others)
+    return any(x != a and not start + telling.start() < x < a for x in others)
 
 
 # ---------------------------------------------------------------- a bound
@@ -151,7 +151,9 @@ _GAP_AFTER = re.compile(
 _STANDS_APART = re.compile(r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior)\b", re.I)
 _NO_AMOUNT = re.compile(r"^ (?:of|past|to (?:\d|the hour)|late)\b", re.I)  # "ten past nine"
 _MORE_THAN = re.compile(r"^ (?:longer|shorter|more|less) than\b", re.I)
-_FROM_WHAT = re.compile(r"^ (?:after|before) ([^,.;]*)", re.I)
+# "an hour after the theft", and not "after she had called him"
+# the hour in "one minute before 1 p.m." is blanked
+_FROM_WHAT = re.compile(r"^ (?:after|before) (?=(?:the|a|an|his|her|their) |\s)([^,.;]*)", re.I)
 _AN_EVENT = re.compile(
     r"\b(?:call\w*|text\w*|messag\w*|wrote|writ\w+|sent|send\w*|repl\w+|respon\w+|that|this|it"
     r"|which|voicemails?|phon\w+|photo\w*|post\w*|last|first|one)\b",
@@ -188,6 +190,7 @@ class Amount:
     side: str = ""  # "most", "least", or "" for about that much
     none: bool = False  # "no call lasted longer": what is said is that none did
     apart: bool = False  # "four minutes later": it stands between two records and nothing else
+    longest: str = ""  # "longest" or "shortest": what is said is said of that one
     beyond: bool = False  # "an hour after the theft": it counts from what no record is
 
 
@@ -233,14 +236,21 @@ def amounts(words: str) -> list[Amount]:
         least = bool(_AT_LEAST.search(before))
         none = bool(least and _NONE.search(before))  # "no call lasted longer than four minutes"
         side = "most" if none or _AT_MOST.search(before) else "least" if least else ""
-        beyond = bool((x := _FROM_WHAT.match(after)) and not _AN_EVENT.search(x[1]))
-        out.append(Amount(_said(m), m.start(), m.end(), n, slack, use, side, none, apart, beyond))
+        ends = re.findall(r"\b(longest|shortest)\b", before, re.I)[-1:]
+        longest = ends[0].casefold() if ends and use == "length" else ""
+        x = _FROM_WHAT.match(after)
+        beyond = bool(x and (x[1][:1] == " " or not _AN_EVENT.search(x[1])))
+        out.append(
+            Amount(_said(m), m.start(), m.end(), n, slack, use, side, none, apart, longest, beyond)
+        )
     return out
 
 
 def fits_length(x: Amount, held: Sequence[float]) -> bool:
     """Whether a call of one of these lengths is what a claim says; all of them when it says that
     none was longer."""
+    if x.longest and held:
+        held = [max(held) if x.longest == "longest" else min(held)]
     if x.none:
         return all(h <= x.seconds for h in held)
     if x.side:

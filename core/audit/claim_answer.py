@@ -300,7 +300,7 @@ _DAY_WORD = re.compile(
     re.I,
 )
 _CLOCK_WORD = re.compile(
-    r"(?<![\d:.$])(\d{1,2})(?::(\d\d))? ?(?:([ap])\.?m?\b)?(?![\d:]|\.\d)", re.I
+    r"(?<![\d:.$])(\d{1,2})(?:[:.](\d\d))? ?(?:([ap])\.?m?\b)?(?![\d:]|\.\d)", re.I
 )
 # A zone the claim itself names for its times.
 _NAMED_ZONE = (
@@ -1518,6 +1518,9 @@ class AnswerCheck:
                 return True
         night = timedelta(hours=7 if re.search(r"\b(?:over)?night\b", said, re.I) else 0)
         spans = [c for c in _clock_ranges(plain) if lo <= c[0] < hi]
+        # "twice before 9 a.m.", next to the count alone: another time is another record's
+        hours = [m for m in _CLOCK.finditer(_undated(plain)) if a <= m.start() < b]
+        edge = claim_times.bound(plain[: hours[0].start()]) if len(hours) == 1 else None
         zones = [z for z in (self.search.zone(r.device_id), *_named_zones(plain)) if z]
         if not zones:
             return True
@@ -1528,6 +1531,12 @@ class AnswerCheck:
                 <= last[bool(not first[0]) :]
                 for u in (t, t - night)
             ):  # fmt: skip
+                continue
+            if (
+                edge
+                and not spans
+                and not claim_times.within(edge, _minute_of(t), _minutes(hours[0]))
+            ):
                 continue
             if spans and len({c[2:] for c in spans}) == 1:
                 if not _inside(int(_minute_of(t)), spans[0][2] - 2, spans[0][3] + 2):
@@ -1763,7 +1772,10 @@ class AnswerCheck:
                 or claim_times.is_told(_blank(claim), at + x.at, at + x.end, ())
             ):
                 continue  # "an hour after the theft", "that he would be ten minutes late"
-            rows = (found or cited) if x.none else near(x.at) or found
+            rows = (found or cited) if x.none or x.longest else near(x.at) or found
+            if x.longest and not found:  # the longest of those of its days, not of those cited
+                more = {o.id: o for r in cited for o in (r, *self.search.between_same(r))}
+                rows = [o for o in more.values() if self._in_period(claim, o, at, at) is not False]
             held = [float(r.duration_s) for r in rows if r.duration_s is not None]
             if re.search(r"\btotal(?:l?ing|l?ed)|\bcombined\b", blank, re.I):
                 every = {r.id: r.duration_s or 0 for r in (*cited, *found)}
