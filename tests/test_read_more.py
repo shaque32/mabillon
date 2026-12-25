@@ -12,7 +12,7 @@ import pytest
 from core.casework import cases
 from core.casework import cloud as cloud_policy
 from eval import demo
-from ui import pages
+from ui import pages, setup_page
 from ui.app import App, Request
 
 PORT = 8766
@@ -66,7 +66,7 @@ def test_a_fold_says_what_it_holds_to_a_screen_reader(app):
 
 
 def test_the_short_fast_line_is_the_signed_text_word_for_word():
-    for sentence in pages.FAST_SHORT:
+    for sentence in setup_page.FAST_SHORT:
         assert sentence in cloud_policy.FAST_EXPLAINED
 
 
@@ -91,12 +91,12 @@ def test_folds_are_drawn_open_on_a_page_that_reloads_itself(app, monkeypatch):
     each reload, so while it reloads the folds are open and the long text shows."""
     still = get(app, "/setup")
     assert "<details class='readmore'>" in still and "http-equiv='refresh'" not in still
-    real = pages.setup_page
+    real = setup_page.setup_page
 
     def while_a_job_runs(conn, page, **kw):  # the same page, as drawn during a model check
         return real(conn, page, **{**kw, "job_kind": "model_check"})
 
-    monkeypatch.setattr(pages, "setup_page", while_a_job_runs)
+    monkeypatch.setattr(setup_page, "setup_page", while_a_job_runs)
     busy = get(app, "/setup")
     assert "http-equiv='refresh'" in busy
     assert "<details class='readmore'>" not in busy
@@ -104,7 +104,7 @@ def test_folds_are_drawn_open_on_a_page_that_reloads_itself(app, monkeypatch):
         "<details class='readmore'>"
     )
     # the open text is not said twice: a short line the fold repeats is left out
-    first = html.escape(pages.FAST_SHORT[0])
+    first = html.escape(setup_page.FAST_SHORT[0])
     assert still.count(first) == 2 and busy.count(first) == 1
 
 

@@ -21,7 +21,7 @@ from core.ingest import tested
 from core.report import fmt
 from core.report.fmt import e, q
 from eval import demo
-from ui import log_words, pages, records
+from ui import log_words, records, setup_page
 from ui.app import App, Request
 
 PORT = 8766
@@ -556,9 +556,11 @@ def test_after_an_audit_the_claims_table_folds_and_a_form_reopens_it(app, conn) 
 
 def test_the_claims_table_stays_in_view_while_the_page_reloads_itself(app, monkeypatch) -> None:
     """While a job runs the page reloads itself, which would close a fold opened by hand."""
-    real = pages.setup_page
+    real = setup_page.setup_page
     monkeypatch.setattr(
-        pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "model_check"})
+        setup_page,
+        "setup_page",
+        lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "model_check"}),
     )
     section = _claims_section(_get(app, "/setup"))
     assert "id='claims-table'" not in section and "<tr id='claim-" in section

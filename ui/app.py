@@ -82,11 +82,21 @@ from core.review.status import claim_states as claim_states_now
 from core.support import bug_report
 from core.timeline import settings as timeline_settings
 from ui import (
+    activity_page,
+    cases_page,
+    claim_new_page,
+    error_pages,
+    gaps_page,
     help_pages,
     identity_pages,
+    log_page,
+    overview_page,
     pages,
+    record_page,
     restore_pages,
+    run_page,
     selection_pages,
+    setup_page,
     theme,
     timeline_pages,
     upload,
@@ -501,7 +511,7 @@ class App:
         except pipeline.StoredVerdictInvalid as err:  # a GET only: _post flashes it
             self._last_view = None  # not a view of the page asked for
             back = pages.link(req.path, **req.query) if req.path in activity.PAGES else "/"
-            return self._html(pages.stored_verdict_page(self._page(), str(err), back), 409)
+            return self._html(error_pages.stored_verdict_page(self._page(), str(err), back), 409)
         finally:
             self._open_conn = None
             conn.close()
@@ -516,7 +526,7 @@ class App:
         before Mabillon was restarted (each start makes a new token). Nothing was saved."""
         page = self._page()
         return self._html(
-            pages.error_page(
+            error_pages.error_page(
                 page,
                 403,
                 "This page is out of date: Mabillon was restarted after it opened, so nothing "
@@ -680,7 +690,7 @@ class App:
             return self._html(self._run(conn))
         page = self._page()
         if p == "/":
-            return self._html(pages.overview(conn, page))
+            return self._html(overview_page.overview(conn, page))
         if p == "/claims":
             return self._html(
                 pages.claims_queue(conn, page, self._next_step(conn), req.query.get("q", ""))
@@ -696,9 +706,9 @@ class App:
                 draft = self._claim_draft = None  # typed in another case: never shown here
             if self.expert:
                 self._claim_draft = None
-            return self._html(pages.new_claim_page(conn, page, draft))
+            return self._html(claim_new_page.new_claim_page(conn, page, draft))
         if p == "/evidence":
-            body = pages.evidence_page(conn, page, req.query.get("id", ""))
+            body = record_page.evidence_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such evidence item")
         if p == "/identities":
             return self._html(identity_pages.identities_page(conn, page))
@@ -722,7 +732,7 @@ class App:
         if p == "/timeline":
             return self._html(timeline_pages.timeline_page(conn, page, self._timeline()))
         if p == "/gaps":
-            return self._html(timeline_pages.gaps_page(conn, page, self._timeline()))
+            return self._html(gaps_page.gaps_page(conn, page, self._timeline()))
         if p == "/request-letter.txt":
             return self._letter_text(conn, page)
         if p == "/flags/summary.json":
@@ -739,11 +749,11 @@ class App:
         if p == "/log":
             q = req.query
             return self._html(
-                pages.log_page(conn, page, q.get("all") == "1", q.get("views") == "1")
+                log_page.log_page(conn, page, q.get("all") == "1", q.get("views") == "1")
             )
         if p == "/activity":
             return self._html(
-                pages.activity_page(
+                activity_page.activity_page(
                     conn, page, req.query.get("claim", ""), req.query.get("all") == "1"
                 )
             )
@@ -1283,7 +1293,9 @@ class App:
             if single is not None and not locked and self.case is None:
                 blocked = _chain_problem(single)
             return self._html(
-                pages.cases_page(page, None, [], str(single.db if single else ""), locked, blocked)
+                cases_page.cases_page(
+                    page, None, [], str(single.db if single else ""), locked, blocked
+                )
             )
         rows = []
         for c in cases.list_cases(self.home):
@@ -1304,7 +1316,7 @@ class App:
             except (*db.Error, InvariantViolation, CaseLocked, EncryptionError) as err:
                 lock, state = "plain", f"cannot read: {err}"
             rows.append((c.folder.name, c.name, state, lock))
-        return self._html(pages.cases_page(page, self.home, rows, None))
+        return self._html(cases_page.cases_page(page, self.home, rows, None))
 
     def _new_case(self, f: dict[str, str]) -> str:
         if self.home is None:
@@ -1520,7 +1532,7 @@ class App:
             if page.flash is None or page.flash[0].endswith(UPDATES):
                 page.flash = (job.message, job.state != "done")
             self._reported = job
-        return pages.setup_page(
+        return setup_page.setup_page(
             conn,
             page,
             inputs_folder=str(case.inputs),
@@ -1821,7 +1833,7 @@ class App:
                 f"({spc:.0f} s per model call"
                 + (", measured in this run)." if job.seconds_per_call() else ").")
             )
-        return pages.run_page(conn, page, run=run, rows=rows, job=job, left=left)
+        return run_page.run_page(conn, page, run=run, rows=rows, job=job, left=left)
 
     # -- upload
 
@@ -2157,7 +2169,7 @@ class App:
         return Response(303, b"", [("Location", location), *self._security_headers()])
 
     def _not_found(self, page: pages.Page, message: str) -> Response:
-        return self._html(pages.error_page(page, 404, message), 404)
+        return self._html(error_pages.error_page(page, 404, message), 404)
 
     def _plain(self, status: int, message: str) -> Response:
         return Response(

@@ -174,7 +174,8 @@ def test_a_rejection_after_the_verdicts_used_a_confirm_marks_them_not_current(tm
 def test_the_case_page_offers_the_re_run_a_testability_decision_needs(tmp_path, failing):
     """The case page has no always-on re-run, so the out-of-date banner counts a rejection that
     undoes a confirm the verdicts used (Codex on #177)."""
-    from ui.pages import Page, overview
+    from ui.overview_page import overview
+    from ui.pages import Page
 
     conn, first = _audit(tmp_path, signed=False)
     try:
@@ -194,7 +195,8 @@ def test_the_case_page_offers_the_re_run_a_testability_decision_needs(tmp_path, 
 def test_the_case_page_cites_the_case_name(tmp_path, failing):
     """A case may be named with a word Mabillon never says itself: its heading is the expert's
     own text, cited, so the page still renders (Codex on #177)."""
-    from ui.pages import Page, overview
+    from ui.overview_page import overview
+    from ui.pages import Page
 
     conn, _first = _audit(tmp_path, signed=False)
     try:

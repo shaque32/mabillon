@@ -17,7 +17,7 @@ from core.ingest import coverage as import_coverage
 from core.ingest import tested
 from core.report.html import COVERAGE, format_notice
 from tests.test_read_more import app, folds, get  # noqa: F401
-from ui import pages
+from ui import cases_page, setup_page
 from ui.app import App
 
 
@@ -105,9 +105,12 @@ def test_in_view_keeps_a_closed_fold_s_summary_and_nothing_else_of_it():
 
 
 def test_the_untested_short_line_is_the_notice_s_own_words():
-    assert pages.UNTESTED_SHORT == "Untested export format. Check results against the source tool."
-    assert pages.UNTESTED_SHORT.split(".")[0] in tested.NOT_TESTED
-    assert tested.CHECK_STEP.strip() in pages.UNTESTED_SHORT
+    assert (
+        setup_page.UNTESTED_SHORT
+        == "Untested export format. Check results against the source tool."
+    )
+    assert setup_page.UNTESTED_SHORT.split(".")[0] in tested.NOT_TESTED
+    assert tested.CHECK_STEP.strip() in setup_page.UNTESTED_SHORT
 
 
 def test_a_phone_file_row_shows_its_limits_and_folds_the_rest(app: App):  # noqa: F811
@@ -127,7 +130,7 @@ def test_a_phone_file_row_shows_its_limits_and_folds_the_rest(app: App):  # noqa
             fc = tested.for_source(conn, sid)
             assert fc is not None and not fc.tested
             # in view: the untested notice in short and the curated report's limit
-            assert pages.UNTESTED_SHORT in shown
+            assert setup_page.UNTESTED_SHORT in shown
             assert COVERAGE["curated_report"] in shown
             assert "has not been tested with Mabillon" not in shown
             # in the fold: the whole notice, word for word, as the report prints it
@@ -145,10 +148,15 @@ def test_a_phone_file_row_shows_its_limits_and_folds_the_rest(app: App):  # noqa
     assert step_kind(page, "files") == "row done"
     row = in_view(step(page, "files"))
     assert row.startswith("Files 2 phone reports, 1 government document")
-    assert pages.UNTESTED_CHIP == "Limit: untested export format" and pages.UNTESTED_CHIP in row
-    assert pages.UNTESTED_CHIP.removeprefix("Limit: ") in tested.NOT_TESTED.lower()
-    assert "Cannot show absence" in row and pages.NO_ABSENCE in COVERAGE["curated_report"]
-    assert pages.UNTESTED_SHORT not in row  # the sentence is the first line of each file, opened
+    assert (
+        setup_page.UNTESTED_CHIP == "Limit: untested export format"
+        and setup_page.UNTESTED_CHIP in row
+    )
+    assert setup_page.UNTESTED_CHIP.removeprefix("Limit: ") in tested.NOT_TESTED.lower()
+    assert "Cannot show absence" in row and setup_page.NO_ABSENCE in COVERAGE["curated_report"]
+    assert (
+        setup_page.UNTESTED_SHORT not in row
+    )  # the sentence is the first line of each file, opened
     assert f"title='{html.escape(COVERAGE['curated_report'], quote=True)}'" in step(page, "files")
     # the format notices on Set up still match the report's (tests/test_tested_formats.py):
     # one full notice per untested file, and the short line does not count as a notice
@@ -170,10 +178,10 @@ def test_an_import_with_something_to_say_keeps_its_headline_in_view(monkeypatch)
     ]  # fmt: skip
     for s in loud:
         monkeypatch.setattr(import_coverage, "summary", lambda _c, _s, s=s: s)
-        shown, folded = pages._import_coverage(None, "src:x")  # type: ignore[arg-type]
+        shown, folded = setup_page._import_coverage(None, "src:x")  # type: ignore[arg-type]
         assert s.headline in shown and folded == ""
     monkeypatch.setattr(import_coverage, "summary", lambda _c, _s: Summary(clean))
-    assert pages._import_coverage(None, "src:x") == ("", f"<p>{clean}</p>")  # type: ignore[arg-type]
+    assert setup_page._import_coverage(None, "src:x") == ("", f"<p>{clean}</p>")  # type: ignore[arg-type]
 
 
 def test_the_records_note_stays_beside_the_count_when_its_headline_is_in_view(
@@ -183,7 +191,9 @@ def test_the_records_note_stays_beside_the_count_when_its_headline_is_in_view(
     """A note that explains why Records differs from the import headline folds only with that
     headline: where the headline shows (an unverified format, something to review), so does it."""
     monkeypatch.setattr(
-        pages, "_import_coverage", lambda conn, sid: ("<p>Unverified format. Imported.</p>", "")
+        setup_page,
+        "_import_coverage",
+        lambda conn, sid: ("<p>Unverified format. Imported.</p>", ""),
     )
     page = get(app, "/setup")
     rows = [r for r in _rows(page) if "account rows kept as accounts" in r]
@@ -192,9 +202,9 @@ def test_the_records_note_stays_beside_the_count_when_its_headline_is_in_view(
         assert "account rows kept as accounts" in _shown(row)
         assert "<span class='muted rec-note'>" in row
     # and the step's closed row says an import has something to read
-    assert pages.IMPORT_CHIP in in_view(step(page, "files"))
+    assert setup_page.IMPORT_CHIP in in_view(step(page, "files"))
     monkeypatch.undo()
-    assert pages.IMPORT_CHIP not in get(app, "/setup")  # a clean import: no such chip
+    assert setup_page.IMPORT_CHIP not in get(app, "/setup")  # a clean import: no such chip
 
 
 # ---------------------------------------------------------------- the model, run the audit
@@ -219,10 +229,10 @@ def test_not_checked_yet_shows_and_how_the_check_runs_folds(app: App):  # noqa: 
 
 
 def test_a_failed_model_check_is_never_left_folded(app: App, monkeypatch):  # noqa: F811
-    real = pages.setup_page
+    real = setup_page.setup_page
     lines = [("ok", "The model file is there."), ("fail", "The model file's SHA-256 is wrong.")]
     monkeypatch.setattr(
-        pages,
+        setup_page,
         "setup_page",
         lambda c, pg, **kw: real(
             c,
@@ -338,14 +348,14 @@ def test_backup_shows_one_line_and_keeps_the_unencrypted_warning_in_view(app: Ap
 
 
 def test_an_encrypted_backup_folds_its_reassurance_with_the_rest(app: App):  # noqa: F811
-    row, body = _row_and_body(pages.backup_section(app._page(), False, "backups", "encrypted"))
+    row, body = _row_and_body(setup_page.backup_section(app._page(), False, "backups", "encrypted"))
     assert "A verified copy of this case in a new folder." in row
     assert SEALED_KEPT not in row
     assert BACKUP_FULL.format(kept=SEALED_KEPT) in body
 
 
 def test_a_partly_encrypted_case_says_its_backup_is_not_all_encrypted(app: App):  # noqa: F811
-    row, body = _row_and_body(pages.backup_section(app._page(), False, "backups", "partial"))
+    row, body = _row_and_body(setup_page.backup_section(app._page(), False, "backups", "partial"))
     partial = (
         "Encryption of this case did not finish, so part of its backup is not encrypted either."
     )
@@ -356,33 +366,35 @@ def test_a_partly_encrypted_case_says_its_backup_is_not_all_encrypted(app: App):
 def test_an_unencrypted_case_says_so_and_warns_about_the_passphrase_on_its_closed_row(
     app: App,  # noqa: F811
 ):
-    row, body = _row_and_body(pages.encryption_section(app._page(), "plain", False))
+    row, body = _row_and_body(setup_page.encryption_section(app._page(), "plain", False))
     assert row.startswith("Encrypt this case This case is not encrypted")
     assert row.endswith("Mabillon cannot recover a lost passphrase.")
     # and again whole, beside the button, at the moment of acting
     form = body.split('action="/case/encrypt"', 1)[1].split("</form>", 1)[0]
-    assert pages.PASSPHRASE_HINT in form and "<details" not in form
-    assert form.index(pages.PASSPHRASE_HINT) < form.index("Encrypt this case</button>")
+    assert cases_page.PASSPHRASE_HINT in form and "<details" not in form
+    assert form.index(cases_page.PASSPHRASE_HINT) < form.index("Encrypt this case</button>")
 
 
 def test_warnings_about_the_passphrase_and_the_recovery_key_are_never_folded(app: App):  # noqa: F811
     """A warning at the moment of acting stays whole and in view: no Read more inside it."""
     page = app._page()
     for out in (
-        pages.recovery_box(page, "AAAA-BBBB"),
-        pages.recovery_box(page, None, unconfirmed=True),
-        pages.encryption_section(page, "partial", False),
+        setup_page.recovery_box(page, "AAAA-BBBB"),
+        setup_page.recovery_box(page, None, unconfirmed=True),
+        setup_page.encryption_section(page, "partial", False),
     ):
         assert "<details" not in out  # not a Read more, and not a row that opens
-    assert "it cannot be shown again" in _shown(pages.recovery_box(page, "AAAA-BBBB"))
-    assert "nothing is lost either way" in _shown(pages.encryption_section(page, "partial", False))
+    assert "it cannot be shown again" in _shown(setup_page.recovery_box(page, "AAAA-BBBB"))
+    assert "nothing is lost either way" in _shown(
+        setup_page.encryption_section(page, "partial", False)
+    )
 
 
 def test_an_encrypted_case_keeps_lock_in_view_and_opens_the_passphrase_forms_in_place(
     app: App,  # noqa: F811
 ):
     page = app._page()
-    out = pages.encryption_section(page, "open", False)
+    out = setup_page.encryption_section(page, "open", False)
     shown = _shown(out)
     assert "This case is encrypted . It stays unlocked until you lock it or stop Mabillon." in shown
     assert "Lock this case now" in shown  # one click, as before
@@ -392,13 +404,13 @@ def test_an_encrypted_case_keeps_lock_in_view_and_opens_the_passphrase_forms_in_
     assert "the old one stops opening the case" in fold  # beside its button, not folded again
     assert "<details" not in fold
     # the notice about a recovery key never written down links to that row, drawn open
-    notice = pages.recovery_box(page, None, unconfirmed=True)
+    notice = setup_page.recovery_box(page, None, unconfirmed=True)
     assert "href='/setup?open=encryption#encryption'" in notice
-    assert "<details class='cfold' open>" in pages.encryption_section(
+    assert "<details class='cfold' open>" in setup_page.encryption_section(
         page, "open", False, False, True
     )
     # while the key is on screen there is no Lock button, and the reason is in view
-    waiting = _shown(pages.encryption_section(page, "open", False, key_shown=True))
+    waiting = _shown(setup_page.encryption_section(page, "open", False, key_shown=True))
     assert "Lock this case now" not in waiting and "Write down the recovery key" in waiting
 
 
@@ -410,7 +422,7 @@ def test_a_stipulation_is_still_not_a_finding_in_view(app: App):  # noqa: F811
     owners = step(page, "owners")
     # done, so one closed row: the limit is its chip, in the words of the sentence it opens to
     assert step_kind(page, "owners") == "row done"
-    assert pages.STIPULATED_CHIP == "Stipulated, not a finding"
+    assert setup_page.STIPULATED_CHIP == "Stipulated, not a finding"
     assert "Daniel Petrov, Marcus Reyes Stipulated, not a finding" in in_view(owners)
     body = owners.split("</summary>", 1)[1]
     assert _shown(body).startswith("A stipulation you make, not a finding.")
@@ -424,7 +436,7 @@ def test_a_stipulation_is_still_not_a_finding_in_view(app: App):  # noqa: F811
 
 def test_a_done_step_is_one_closed_row_and_the_step_that_needs_you_is_the_open_card(app: App):  # noqa: F811
     page = get(app, "/setup")
-    kinds = {name: step_kind(page, name) for name, _ in pages.STEPS}
+    kinds = {name: step_kind(page, name) for name, _ in setup_page.STEPS}
     assert kinds == {
         "files": "row done",
         "claims": "row done",
@@ -456,7 +468,7 @@ def test_the_consent_boxes_are_whole_and_in_view_wherever_the_choice_shows(app: 
     # card, never a row, so the same two boxes stay in view, whole, with no fold between them
     # and Save the choice. Every state of the choice, the page reloading itself, and another
     # row asked open.
-    real = pages.setup_page
+    real = setup_page.setup_page
     chosen = types.SimpleNamespace(
         ok=True,
         text="This case runs on this computer.",
@@ -488,7 +500,7 @@ def test_the_consent_boxes_are_whole_and_in_view_wherever_the_choice_shows(app: 
             return real(c, pg, **{**kw, "cloud_case": saved, "ready": ready, **more})
 
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(pages, "setup_page", patched)
+            mp.setattr(setup_page, "setup_page", patched)
             for query in ({}, {"open": "model"}, {"open": "files"}):
                 page = get(app, "/setup", **query)
                 model = step(page, "model")
@@ -513,10 +525,10 @@ def test_the_model_step_is_never_a_row_while_it_holds_the_choice():
     """`_step(fold=False)` draws an open card in every state; only a step with no choice on it
     (no consent boxes) may be a row."""
     for state in ("done", "todo", "idle"):
-        card = pages._step("model", "The model", state, "", "<p>body</p>", fold=False)
+        card = setup_page._step("model", "The model", state, "", "<p>body</p>", fold=False)
         assert card.startswith(f"<li class='step card {state}'><div class='panel'>")
         assert "<details" not in card and "<p>body</p>" in card
-    assert "<details class='panel srow'>" in pages._step("model", "The model", "done", "", "")
+    assert "<details class='panel srow'>" in setup_page._step("model", "The model", "done", "", "")
 
 
 def test_a_form_in_a_row_that_opens_comes_back_to_the_row_open(app: App):  # noqa: F811
@@ -544,9 +556,9 @@ def test_a_form_in_a_row_that_opens_comes_back_to_the_row_open(app: App):  # noq
 
 
 def test_rows_are_drawn_open_while_the_page_reloads_itself(app: App, monkeypatch):  # noqa: F811
-    real = pages.setup_page
+    real = setup_page.setup_page
     monkeypatch.setattr(
-        pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "propose"})
+        setup_page, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "propose"})
     )
     page = get(app, "/setup")
     assert "<meta http-equiv='refresh'" in page and "<h1>Proposing claims</h1>" in page
@@ -572,9 +584,11 @@ def test_the_last_audit_is_a_link_to_claims_and_green_only_where_earned(app: App
     assert not any("v-earned" in m for m in marks if not m.startswith("sup"))
     assert "verified" not in _words(page.split("<aside class='side'", 1)[1]).lower()
     # a case never audited has no such card
-    real = pages.setup_page
+    real = setup_page.setup_page
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "audited": None}))
+        mp.setattr(
+            setup_page, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "audited": None})
+        )
         assert "sidecard audit" not in get(app, "/setup")
 
 

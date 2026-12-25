@@ -20,7 +20,7 @@ from core.db import apply_schema, connect
 from core.review import audit_log
 from core.review.status import claim_sort_key
 from eval import run_pipeline
-from ui import pages
+from ui import run_page
 from ui.app import App, Request
 
 HOST = {"host": "127.0.0.1:8765"}
@@ -108,12 +108,12 @@ def test_the_run_page_never_says_no_audit_under_a_running_one(app):
     conn = connect(app.case.db)  # type: ignore[union-attr]
     page = app._page()
     job = SimpleNamespace(running=True, done=0, total=3, message="", hashed=None, awake="")
-    text = pages.run_page(conn, page, run=None, rows=[], job=job, left="")
+    text = run_page.run_page(conn, page, run=None, rows=[], job=job, left="")
     assert "No audit has run" not in text
     check = SimpleNamespace(ok=False, lines=[("fail", "No usable model is set up. To fix it.")])
     failed = SimpleNamespace(running=False, state="failed", message="The audit did not start. "
                              "No usable model is set up. To fix it.", check=check)  # fmt: skip
-    text = pages.run_page(conn, page, run=None, rows=[], job=failed, left="")
+    text = run_page.run_page(conn, page, run=None, rows=[], job=failed, left="")
     assert text.count("No usable model is set up") == 1 and "No audit has run" not in text
 
 
@@ -123,12 +123,12 @@ def test_the_run_page_shows_a_running_audit_as_a_bar(app):
     conn = connect(app.case.db)  # type: ignore[union-attr]
     page = app._page()
     job = SimpleNamespace(running=True, done=2, total=3, message="", hashed=None, awake="")
-    text = pages.run_page(conn, page, run=None, rows=[], job=job, left="")
+    text = run_page.run_page(conn, page, run=None, rows=[], job=job, left="")
     assert "<progress class='run' max='3' value='2' aria-label='Claims finished'>" in text
     job.total = 0
-    assert "<progress" not in pages.run_page(conn, page, run=None, rows=[], job=job, left="")
+    assert "<progress" not in run_page.run_page(conn, page, run=None, rows=[], job=job, left="")
     over = SimpleNamespace(running=False, state="done", message="Finished.", check=None)
-    assert "<progress" not in pages.run_page(conn, page, run=None, rows=[], job=over, left="")
+    assert "<progress" not in run_page.run_page(conn, page, run=None, rows=[], job=over, left="")
 
 
 def _db(tmp_path: Path):  # noqa: ANN202

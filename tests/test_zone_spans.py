@@ -415,7 +415,8 @@ def test_a_claim_on_a_phone_that_crossed_zones_on_its_day_stays_untested(tmp_pat
 
 
 def test_the_case_screen_offers_no_zone_for_a_phone_that_changed_zone(tmp_path: Path) -> None:
-    from ui.pages import Page, _devices
+    from ui.pages import Page
+    from ui.setup_page import _devices
 
     conn, _ = _import(tmp_path / "moved", _crossing_phone((NY, LA)))
     html = _devices(conn, Page("t", "expert:test"), "/case")
@@ -435,7 +436,8 @@ def test_a_zone_given_before_the_phone_showed_a_change_is_named_as_set_aside(
     from core.report.html import _limitations, sources
     from core.review import actions
     from core.zones import device_zones, given_zones, set_aside_zones
-    from ui.pages import Page, _devices
+    from ui.pages import Page
+    from ui.setup_page import _devices
 
     (tmp_path / "first").mkdir()
     (tmp_path / "again").mkdir()

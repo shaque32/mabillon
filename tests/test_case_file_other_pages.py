@@ -9,7 +9,7 @@ import re
 
 from account import license as lic
 from tests.test_read_more import app, get, visible  # noqa: F401
-from ui import account_page, pages, timeline_rows
+from ui import account_page, cases_page, error_pages, pages, timeline_rows
 from ui.css import PAGE_CSS, claims, setup
 from ui.icons import icon
 from ui.theme import THEME_CSS
@@ -122,14 +122,16 @@ def test_the_case_list_draws_an_open_padlock_while_any_of_a_case_is_readable():
         ("gamma", "Synthetic case gamma", "Not audited yet.", "open"),
         ("delta", "Synthetic case delta", "Not audited yet.", "partial"),
     ]
-    page = pages.cases_page(_page(many_cases=True, path="/cases"), "/synthetic/cases", rows, None)
+    page = cases_page.cases_page(
+        _page(many_cases=True, path="/cases"), "/synthetic/cases", rows, None
+    )
     for lock, drawing in (
         ("plain", "unlock"),
         ("locked", "lock"),
         ("open", "lock"),
         ("partial", "unlock"),
     ):
-        cell = f"<td class='lock lock-{lock}'>{icon(drawing)}{pages.LOCK_LABEL[lock]}</td>"
+        cell = f"<td class='lock lock-{lock}'>{icon(drawing)}{cases_page.LOCK_LABEL[lock]}</td>"
         assert cell in page
     # the locked case still asks for its passphrase in its own row, and the new case form is
     # one card that posts as before
@@ -163,12 +165,14 @@ def test_the_account_page_draws_as_cards_with_its_state_and_actions():
 
 
 def test_the_error_pages_are_one_card_with_one_way_back():
-    lost = pages.error_page(_page(case_name="Synthetic case"), 404, "no such page")
+    lost = error_pages.error_page(_page(case_name="Synthetic case"), 404, "no such page")
     assert "<div class='pg-error'><h1>404</h1><p class='lede'>no such page</p>" in lost
     assert "<a class='button' href='/'>Go to the case</a>" in lost
-    none_open = pages.error_page(_page(many_cases=True), 404, "no such page")
+    none_open = error_pages.error_page(_page(many_cases=True), 404, "no such page")
     assert "<a class='button' href='/cases'>Go to the case list</a>" in none_open
-    stored = pages.stored_verdict_page(_page(case_name="Synthetic case"), "a verdict", "/claims")
+    stored = error_pages.stored_verdict_page(
+        _page(case_name="Synthetic case"), "a verdict", "/claims"
+    )
     assert 'action="/redecide"' in stored and ">Re-run the verdicts</button>" in stored
     card = _rule(PAGE_CSS, ".pg-error")
     assert "border: 1px solid var(--line); border-radius: var(--radius)" in card

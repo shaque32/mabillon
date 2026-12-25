@@ -13,7 +13,7 @@ from core.llm import cloud
 from eval import demo
 from tests.test_read_more import HOST, PORT, app, get, visible  # noqa: F401
 from tests.test_read_more_setup import in_view, step, step_kind
-from ui import pages
+from ui import cases_page, pages, run_page, setup_page
 from ui.app import App, Request
 
 KEY = "sk-ant-test-0123456789abcdef"
@@ -133,9 +133,11 @@ def test_the_local_model_folds_while_the_case_runs_on_fast(own: App, monkeypatch
     assert "Needed only for a case that runs on this computer." not in fold
     assert "Check the model now" in fold and "Check the model now" not in visible(page)
     # while a check runs the page reloads itself, so the fold is drawn open to be read
-    real = pages.setup_page
+    real = setup_page.setup_page
     monkeypatch.setattr(
-        pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "model_check"})
+        setup_page,
+        "setup_page",
+        lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "model_check"}),
     )
     assert "<details class='fold' id='local-model' open>" in get(own, "/setup")
     monkeypatch.undo()
@@ -183,8 +185,10 @@ def test_a_start_that_failed_its_model_check_does_not_lead_on_to_the_claims(app:
         state="failed",
         check=SimpleNamespace(ok=False, lines=[("fail", "The model file is missing.")]),
     )
-    real = pages.run_page
-    monkeypatch.setattr(pages, "run_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job": failed}))
+    real = run_page.run_page
+    monkeypatch.setattr(
+        run_page, "run_page", lambda c, pg, **kw: real(c, pg, **{**kw, "job": failed})
+    )
     page = get(app, "/run")
     assert "The audit did not start: the model failed its check." in page
     assert "Review the claims" not in page
@@ -203,15 +207,15 @@ def test_a_start_that_failed_its_model_check_does_not_lead_on_to_the_claims(app:
 def test_the_cases_page_makes_its_likely_next_click_the_solid_one(app: App, tmp_path):  # noqa: F811
 
     page = pages.Page("t", "Dana Reyes")
-    one = pages.cases_page(page, tmp_path, [("demo", "Demo", "Audited.", "plain")], None)
+    one = cases_page.cases_page(page, tmp_path, [("demo", "Demo", "Audited.", "plain")], None)
     assert one.count("class='primary'") == 1
     assert "<button type='submit' class='primary'>Open</button>" in one  # the demo's first click
     assert "<button type='submit'>Make the case</button>" in one
-    none = pages.cases_page(page, tmp_path, [], None)
+    none = cases_page.cases_page(page, tmp_path, [], None)
     assert "<button type='submit' class='primary'>Make the case</button>" in none
     two = [("a", "A", "Audited.", "plain"), ("b", "B", "New.", "plain")]
-    assert "class='primary'" not in pages.cases_page(page, tmp_path, two, None)
-    locked = pages.cases_page(page, tmp_path, [("a", "A", "Locked.", "locked")], None)
+    assert "class='primary'" not in cases_page.cases_page(page, tmp_path, two, None)
+    locked = cases_page.cases_page(page, tmp_path, [("a", "A", "Locked.", "locked")], None)
     assert "class='primary'" not in locked  # its button unlocks: the passphrase comes first
     assert "Mabillon cannot recover a lost passphrase" in visible(one)  # the warning stays
     assert get(app, "/cases").count("class='primary'") == 1
@@ -244,10 +248,12 @@ def test_the_step_still_to_do_is_the_one_open_card(app: App):  # noqa: F811
 
 
 def test_the_headline_says_what_the_page_waits_for(app: App, monkeypatch):  # noqa: F811
-    real = pages.setup_page
+    real = setup_page.setup_page
 
     def with_(**over: object) -> str:
-        monkeypatch.setattr(pages, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, **over}))
+        monkeypatch.setattr(
+            setup_page, "setup_page", lambda c, pg, **kw: real(c, pg, **{**kw, **over})
+        )
         page = get(app, "/setup")
         monkeypatch.undo()
         return page.split("<header class='hero'>", 1)[1].split("</header>", 1)[0]

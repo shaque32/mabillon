@@ -361,7 +361,7 @@ def test_screen_names_a_sender_once_per_side(root):
 
 def test_claim_page_keeps_recipients_when_more_than_one_account_answers():
     from core.audit.context import ContextLine
-    from ui.pages import _msgs
+    from ui.record_page import _msgs
 
     def line(n: int, sender: str, direction: str, to: str = "") -> ContextLine:
         return ContextLine(f"m{n}", f"Chats!{n}", sender, None, direction, "t", "x", False, to)
@@ -622,7 +622,7 @@ def test_a_claim_supported_on_ai_review_or_with_ai_dismissed_support_waits_on_th
 
     from core.contracts import SupportedBasis
     from core.review.status import SUPPORTED_AI, claim_states
-    from ui import pages
+    from ui import overview_page, pages
 
     case = _case(root)
     conn = connect(case.db)
@@ -656,7 +656,7 @@ def test_a_claim_supported_on_ai_review_or_with_ai_dismissed_support_waits_on_th
     # the Supported count and heading are green only when every supported claim earned it: one
     # AI-reviewed claim leaves both pages without the class the green rules hang on
     assert "<div class='pg-claims'>" in page
-    assert "<ul class='findings'>" in pages._case_status(states)
+    assert "<ul class='findings'>" in overview_page._case_status(states)
 
 
 def _as_checked(st):

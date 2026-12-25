@@ -6,7 +6,7 @@ in view to the visible page."""
 from __future__ import annotations
 
 from tests.test_read_more import app, folds, get, visible  # noqa: F401
-from ui import pages
+from ui import log_page, pages
 
 LOG_INTRO = (
     "Every step taken in this case, by Mabillon and by you, in order. Each entry is chained to "
@@ -21,8 +21,8 @@ FLAGS_INTRO = (
 
 
 def test_the_folded_wording_is_the_earlier_text_word_for_word():
-    assert pages.LOG_EXPLAINED == LOG_INTRO
-    assert pages.FLAGS_EXPLAINED == FLAGS_INTRO
+    assert log_page.LOG_EXPLAINED == LOG_INTRO
+    assert log_page.FLAGS_EXPLAINED == FLAGS_INTRO
 
 
 def test_the_log_shows_first_sentences_and_folds_both_explanations(app):  # noqa: F811
