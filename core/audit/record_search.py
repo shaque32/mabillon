@@ -95,6 +95,18 @@ _USES_PHONE = re.compile(
     r"\b(?:phone|fone|cell|handset|ipad|tablet|laptop|account|acct|insta)\b",
     re.I,
 )
+# Somebody else on the phone, whether or not it saves their name: "its Jo on Kofis phone",
+# "this is Marta, vera is driving", "vera forgot her phone". `@` is the owner's name.
+_ON_PHONE = re.compile(
+    r"\b(?:th?is is|it['’]?s|i['’]?m) (?P<who>[^\W\d_]{2,}) (?:here )?(?:on|from|using|with)"
+    r" (?P<whose>[^\W\d_]+)(?:['’]?s)? (?:phone|fone|cell|handset)\b",
+    re.I,
+)
+_OWNER_AWAY = (
+    r"^\W*(?:(?i:hi|hey|hello|yo)\W+(?:\w+\W+)?)?(?i:this is|it['’]?s) (?P<who>[A-Z][a-z]+)\b"
+    r"[^?]*\b(?i:@)(?:['’]?s)? (?:is|was|left|forgot|has|had|ca|went|asked|said|told|will|wo|phone)"
+    r"|\b(?i:@) (?:left|forgot|gave me|lent me|handed me)\b[^.?!]{0,20}\bphone\b"
+)
 _NOT_NAMES = frozenset(
     "the not all just one that what this your you her his our for from and but too out only very"
     " good bad fine here there about been going".split()
@@ -110,6 +122,7 @@ _UNTIL = re.compile(
 )
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _NEAR_WRITER = timedelta(days=3)  # how long such a message counts when it gives no end itself
+_FOR_A_DAY = timedelta(days=1)  # and one of somebody who only picked the owner's phone up
 
 
 @dataclass(frozen=True)
@@ -330,6 +343,8 @@ class RecordSearch:
             out.append(f"Event {name}: {first}" + (f" to {last}" if last != first else ""))
         return "\n".join(out)
 
+    _for_a_day: set[str]  # those of `_writers` that only answer the phone for its owner
+
     @cached_property
     def _writers(self) -> list[_Row]:
         """Outgoing messages whose words say that somebody other than the owner may be writing:
@@ -348,7 +363,7 @@ class RecordSearch:
         ):
             full, aliases = people.get(pid, ("", []))
             own[did] = set(re.findall(r"[^\W\d_]{3,}", _fold(" ".join((full, *aliases)))))
-        out = []
+        out, self._for_a_day = [], set()
         for r in self._messages:
             if r.direction != "outgoing" or len(r.text) > MAX_BODY:
                 continue
@@ -357,9 +372,30 @@ class RecordSearch:
             if uses and _NEVER_USED.search(r.text[: uses.start()]):
                 uses = None
             given = any(n in saved and n not in own.get(r.device_id, ()) for n in names)
+            if not (given or uses):
+                uses = self._owner_away(r.text, own.get(r.device_id, set()), saved)
+                self._for_a_day |= {r.id} if uses else set()
             if (given or uses) and not _CALL_NOTICE.search(r.text):
                 out.append(r)
         return out
+
+    @staticmethod
+    def _owner_away(text: str, own: set[str], saved: set[str]) -> re.Match[str] | None:
+        """Where a message names somebody else as being on the phone of its owner."""
+        m = _ON_PHONE.search(text)
+        if m and (who := _fold(m["who"])) not in own | _NOT_NAMES | {"me", "my"}:
+            whose = _fold(m["whose"])
+            if whose in own or whose.removesuffix("s") in own:
+                return m
+            if whose not in ("my", "ur", "your", "the", "this", "a") and (
+                who in saved or m["who"][0].isupper()
+            ):
+                return m
+        if not own:
+            return None
+        names = "|".join(sorted(re.escape(n) for n in own))
+        m = re.search(_OWNER_AWAY.replace("@", names), text)
+        return None if m and m["who"] and _fold(m["who"]) in own | _NOT_NAMES else m
 
     def _writer_until(self, w: _Row) -> datetime:
         """Until when a message of `_writers` counts: the end it states ("til sunday", "today",
@@ -368,7 +404,7 @@ class RecordSearch:
         m = _UNTIL.search(w.text)
         zone = self._zones.get(w.device_id) if w.device_id else None
         if not m or zone is None:
-            return w.ts + _NEAR_WRITER
+            return w.ts + (_FOR_A_DAY if w.id in self._for_a_day else _NEAR_WRITER)
         sent = w.ts.astimezone(zone)
         day = "sun" if m[3] else (m[1] or "").lower()
         ahead = (_WEEKDAYS.index(day) - sent.weekday()) % 7 if day else 1 if m[2] else 0
