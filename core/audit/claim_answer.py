@@ -21,7 +21,16 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit import claim_counts, claim_days, claim_reach, claim_times, claim_who
+from core.audit import (
+    claim_confirm,
+    claim_counts,
+    claim_days,
+    claim_events,
+    claim_quotes,
+    claim_reach,
+    claim_times,
+    claim_who,
+)
 from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
@@ -582,8 +591,15 @@ class AnswerCheck:
             if p.finding != "open":
                 with suppress(SearchError, TypeError, ValueError):  # _part names such a search
                     why = [*why, *reach.problems(p)]
+            if not why and p.finding == "shown":
+                cut = claim_quotes.cut_short(claim, p.words, self._rows(p))
+                cut = cut or claim_confirm.saved_as(self, p)
+                why = [cut] if cut else []
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
-        return out or self._one_event(claim, answer)
+        out = out or self._one_event(claim, answer)
+        if not out and (why := claim_events.Events(self, claim, answer.parts).problem()):
+            out = [why]
+        return out
 
     def _span(self, claim: str, p: Part) -> tuple[int, int]:
         """Where a part stands in the claim."""
@@ -850,6 +866,7 @@ class AnswerCheck:
             said := self._read_as_utc(claim, p)
             or self._another_length(claim, p, rows)
             or self._another_fits(claim, p)
+            or claim_events.another_day(self, claim, p)
             or self._same(claim, p)
             or self._in_another_zone(claim, p)
         ):
@@ -1133,7 +1150,8 @@ class AnswerCheck:
                 ]
             if _WHO_IS.search(p.words):
                 return ["who the account belongs to is what this part itself claims, so it is open"]
-            return []
+            why = claim_confirm.points_nowhere(self, p)
+            return [why] if why else []
         if c.zone not in available_timezones():
             return [f"{c.zone!r} is not a time zone name such as America/New_York"]
         for r in filter(None, (self.search.row(x.id) for x in p.records)):

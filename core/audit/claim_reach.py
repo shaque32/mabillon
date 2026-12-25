@@ -27,6 +27,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from core.audit import claim_answer as ca
+from core.audit import claim_gaps
 from core.audit.claim_calls import without_untaken
 
 if TYPE_CHECKING:
@@ -464,13 +465,30 @@ class Reach:
                     f"no file can show {m[0].strip()!r}: it speaks of more than any records hold;"
                     " open"
                 )
-            if why := self._carried(p, t, m, kind, rows):
+            if why := (
+                self._apart(p, t, m, rows) if kind == "gap" else self._carried(p, t, m, kind, rows)
+            ):
                 return self._refusal(m[0].strip(), why)
 
         why_ = _REASON_OF_ELSE.sub(" , ", ca._blank(p.why))
         if (m_ := _REASON.search(why_)) and not self._reason_carried(p, t, rows):
             return self._refusal(m_[0].strip(), "it rests on no search that would have found them")
         return ""
+
+    def _apart(self, p: Part, t: _Text, m: re.Match[str], rows: list[Any]) -> str:
+        """Why the records do not carry a time without contact."""
+        at = self.claim.find(p.words)
+        told = [
+            r for q in self.parts if self.claim.find(q.words) < at
+            for r in self._rows(c.id for c in q.records)
+        ]  # fmt: skip
+        a, b = t.sentence(m.start())
+        days = [s.first for s in self._single_days(t, a, b, {})]
+        for d in ca._DAY.finditer(" " * a + t.all[a:b]):  # "not next in contact until March 20"
+            if re.search(r"\b(?:until|till) $", t.all[: d.start()], re.I):
+                days = [x] if (x := self._day(d, t.all, t.years)) else days
+        kinds = _kinds(t.all[m.start() : m.end()] + re.split(r"[.;,]", t.all[m.end() :][:16])[0])
+        return claim_gaps.Gaps(self.check).problem(m, kinds, days, told, rows)
 
     @staticmethod
     def _refusal(word: str, why: str) -> str:
@@ -486,6 +504,11 @@ class Reach:
         text = self._quotes_whole(p, text, rows)
         if any(r.direction == "missed" for r in rows):  # the mark itself says that nobody took it
             text = without_untaken(text)
+
+        for m in claim_gaps.GAP.finditer(text):
+            if t.start <= m.start() < t.end:
+                yield m, "gap"
+        text = claim_gaps.GAP.sub(_spaces, text)  # what is let through is read
 
         def here(rx: re.Pattern[str]) -> Iterator[re.Match[str]]:
             return (m for m in rx.finditer(text) if t.start <= m.start() < t.end)
@@ -756,6 +779,11 @@ class Reach:
                 r"\w", rest
             ):
                 return False
+        # "two calls, the first from X and the second from Y", with those two cited and no others
+        if kind in ("first", "last") and re.match(r"(?:,? (?:was|came))? (?:from|to|by)\b", said):
+            mine = len(self._events(rows))
+            if any(n == mine > 1 for n, _ in self._sets(p, t, m.start())):
+                return True
         if _ALL_THEY_MADE.match(rest) or (
             _OF_ALL.match(rest) and (kind != "all" or named and named[0])
         ):

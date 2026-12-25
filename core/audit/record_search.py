@@ -863,6 +863,10 @@ class RecordSearch:
         """A message's or a call's stored row."""
         return self._by_id.get(record_id)
 
+    def over(self, first: datetime, last: datetime) -> list[_Row]:
+        """Every message and call from one moment to another, in every app and on every phone."""
+        return [r for r in (*self._messages, *self._calls) if r.ts and first <= r.ts <= last]
+
     def zone(self, device_id: str | None) -> ZoneInfo | None:
         return self._zones.get(device_id) if device_id else None
 
@@ -1208,6 +1212,17 @@ class RecordSearch:
         saved = (n for rows in self._saved.values() for _, n in rows)
         names = (*self._shown.values(), *saved, *self.known)
         return {"".join(re.findall(r"[^\W_]+", _fold(n))) for n in names if n} - {""}
+
+    def chat(self, r: _Row) -> list[_Row]:
+        """The messages of the chat that a message stands in, in the order of their times."""
+        return [self._messages[n] for n in self._chats.get(r.group, ())]
+
+    @cached_property
+    def _chats(self) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for n, r in enumerate(self._messages):
+            out.setdefault(r.group, []).append(n)
+        return out
 
     def title(self, r: _Row) -> str:
         """What the phone calls the chat a message stands in."""
