@@ -147,7 +147,9 @@ def conversation(conn: sqlite3.Connection, view: ContextView) -> str:
     return "".join(out)
 
 
-def _found_cell(conn: sqlite3.Connection, ex_id: str) -> str:
+def _found_cell(conn: sqlite3.Connection, ex_id: str, stale: str | None) -> str:
+    if stale:
+        return "Search again"
     t = tally(conn, ex_id)
     return f"{t.found} of {t.quoted}" if t.searched else "Not searched yet"
 
@@ -180,7 +182,8 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
             "<a href='/request-letter'>Draft request for the full extraction</a></p>"
         )
     if exhibits:
-        rows = [(ex, _found_cell(conn, ex.id), stale_reason(conn, ex.id)) for ex in exhibits]
+        due = [(ex, stale_reason(conn, ex.id)) for ex in exhibits]
+        rows = [(ex, _found_cell(conn, ex.id, stale), stale) for ex, stale in due]
         # the Status column shows only when an exhibit needs searching again; when every one
         # is current it would say "Current" on every row
         stale_any = any(stale is not None for _, _, stale in rows)
@@ -287,13 +290,14 @@ def match_page(conn: sqlite3.Connection, page: Page, match_id: str) -> str | Non
     body_row = conn.execute("SELECT body FROM messages WHERE id = ?", (m.record_id,)).fetchone()
     if ex is None or body_row is None:
         return None
+    unsure = excerpt.id in tally(conn, ex.id).unsure
     out = [
         f"<div class='pg-match'><p class='back'><a href='{e(link('/exhibit', id=ex.id))}'>"
         f"{icon('back')}Back to {e(ex.label)}</a></p>",
         f"<h1>Quoted message {excerpt.seq} in context</h1>",
         f"<p class='prints'>The exhibit prints:</p><blockquote>{q(excerpt.text)}</blockquote>",
         "<ul class='notes'>"
-        + "".join(f"<li>{n}</li>" for n in match_notes(excerpt, m, body_row[0]))
+        + "".join(f"<li>{n}</li>" for n in match_notes(excerpt, m, body_row[0], unsure))
         + "</ul>",
         f"<p class='muted tiers'>Match tier derived: found and verified by code (matcher "
         f"{e(m.matcher_version)}). Messages are observed.</p>",

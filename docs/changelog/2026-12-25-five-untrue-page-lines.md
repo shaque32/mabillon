@@ -4,7 +4,9 @@
      read "0 of 2 quoted messages found", and the draft letter repeated it. The matcher (1.1.0)
      sets such a name and time aside; a line that is only a name in the case, a time, or one word
      beside them is listed but not counted; and the Exhibits page, the report, the Selection audit
-     and the letter use one count. An exhibit added before any phone file reads "Not searched yet".
+     and the letter use one count. An exhibit added before any phone file reads "Not searched yet",
+     and one to be searched again shows no count. Where the text beside a match may belong to the
+     message ("meet me at 8:03 PM" against "meet me at"), the count and the match say so.
   2. The request letter (1.2.0) said the evidence "consists of" the files it lists, called a file
      of unknown coverage an examiner's selection, asked again for what was already produced, and
      counted exhibits whose search was out of date. With no phone file in the case, its page said
@@ -13,12 +15,14 @@
      phone that shares one. The line now says what counts as related and what is not listed.
   4. Opening a case whose `case.db` was gone made an empty one in its place and then said the case
      was changed outside Mabillon. `connect_existing` (`core/db.py`) refuses; the screen closes the
-     case and says where the file should be.
+     case and says where the file should be. An encrypted case closed this way is locked, and a
+     recovery key not yet written down is shown again when the case is back.
   5. The page after an unexpected error said nothing in the case had changed, which it cannot know.
      It now says to check whether the last step was saved.
 - Where: PR #389
 - Verified: tests/test_page_faults.py (each fault, on synthetic data).
-- Open: a contact's name that the case does not hold, alone on its line, still counts as a quoted
+- Open: the request letter lists only messages not located, so it does not name text a match does
+  not cover. A contact's name that the case does not hold, alone on its line, still counts as a quoted
   message not found. An exhibit added before this change asks to be searched again once.
 - Affects: capabilities (exhibit matching); customer-facing claims: none. No verdict reads any of it.
 - Status doc: pending: in the versions list, Context Restore matcher 1.1.0 and request letter 1.2.0

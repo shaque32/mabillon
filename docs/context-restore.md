@@ -34,6 +34,12 @@ as a quoted message, unless it is the whole text of a message found. Each is sti
 counted". A name the case does not hold, alone on its line, still counts as a quoted message not
 found.
 
+Text beside a match that is more than a time and a known name in front of it (a time after the
+words, or a name or words the case does not hold) may be part of what the exhibit quotes: "meet me
+at 8:03 PM" matches a message "meet me at". The match counts as found, and the count and the match
+both say that the match does not cover that text and that Mabillon cannot tell which it is. An
+exhibit whose search is out of date shows no count until it is searched again.
+
 Every match shows how it was found, what the tolerant step set aside, the exhibit text that was
 not compared (a printed time or sender), the words the exhibit left out, and whether the message
 continues past the quoted words. All matches are listed, up to 25; text found more often than that

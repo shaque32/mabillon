@@ -299,15 +299,16 @@ def document_lookups(
 
 def exhibit_lookups(conn: sqlite3.Connection, exhibit_id: str, index: Index) -> list[Lookup]:
     """Each quoted message of a pasted exhibit, as Context Restore split it, looked up again; a
-    name or a time printed beside one, which Context Restore does not count, is not. Empty when
-    Context Restore has not searched the exhibit yet."""
+    name or a time printed beside one, which Context Restore does not count, is not placed, but
+    every message holding it may be one the exhibit quotes. Empty when Context Restore has not
+    searched the exhibit yet."""
     aside = tally(conn, exhibit_id).aside
     return [
         Lookup(
             " ".join(x.text.split()),
             x.seq,
             skipped="only a name, a time, or one word printed beside them",
-            hits=whole_messages(x.text, index),
+            hits=look_up(conn, x.text, x.seq, index).hits,
         )
         if x.id in aside
         else look_up(conn, x.text, x.seq, index)

@@ -7,12 +7,15 @@ from __future__ import annotations
 import io
 import shutil
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from core import encryption
 from core.audit.invariants import check_report_text
+from core.casework import protect
 from core.contracts import ExcerptSplit, MatchMethod
 from core.db import CaseFileMissing, apply_schema, connect, connect_existing
 from core.report.html import render_report
@@ -27,6 +30,7 @@ from tests.test_restore_match import _found, _index
 from ui.app import App, Request
 
 EXPERT = "expert:Test Expert"
+PASS = "correct horse battery staple"
 NOW = datetime(2026, 12, 25, tzinfo=UTC)
 HOST = {"host": "127.0.0.1:8765"}
 
@@ -84,6 +88,9 @@ OWN_LINES = "Petrov\n8:03 PM\nneed 2 more by friday\n5551234\n8:09 PM\nfriday ha
         "need 2 more by friday (Mar 12, 8:03 PM)",
         '"need 2 more by friday." 20:03',
         "Petrov: need 2 more by friday 8:03 PM",
+        "need 2 more by friday 8:03 PM 3/12/2026",
+        "need 2 more by friday 8:03 PM, Mar 12",
+        "need 2 more by friday 3/12/2026 8:03 PM",
     ],
 )
 def test_a_name_and_time_beside_a_message_are_set_aside(excerpt: str) -> None:
@@ -173,7 +180,121 @@ def test_an_exhibit_not_searched_is_not_counted_as_not_found(tmp_path) -> None:
         assert page.status == 200 and "Not searched yet" in page.text and "0 of 2" not in page.text
 
 
+@pytest.mark.parametrize("line", ["Friday confirmed", "today paid", "paid today 8:03 PM"])
+def test_a_day_that_is_a_word_of_the_message_is_not_a_printed_time(conn, line: str) -> None:
+    ex = _add(conn, line)
+    assert (tally(conn, ex.id).found, tally(conn, ex.id).quoted) == (0, 1)
+    assert "Exhibit 4: 1 of 1 quoted message not located" in request_letter(conn)
+
+
+@pytest.mark.parametrize("line", ["Today", "Today 8:03 PM", "Petrov today 8:03 PM", "Thu, Mar 12"])
+def test_a_day_printed_with_a_time_or_alone_is_not_counted(conn, line: str) -> None:
+    ex = _add(conn, line + "\nneed 2 more by friday")
+    assert (tally(conn, ex.id).found, tally(conn, ex.id).quoted) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "line", ["(212) 555-0111", "+1 (212) 555-0111: ok", "212.555.0111:", "+1 212 555 0111 8:03 PM"]
+)
+def test_a_number_as_a_phone_shows_it_is_a_name(conn, line: str) -> None:
+    held = "SELECT 1 FROM accounts WHERE identifier = '+12125550111'"
+    assert conn.execute(held).fetchone()
+    ex = _add(conn, line + "\nneed 2 more by friday")
+    assert (tally(conn, ex.id).found, tally(conn, ex.id).quoted) == (1, 1)
+
+
+def test_a_phrase_said_twice_is_found_at_the_messages_end() -> None:
+    assert _found("call me 8:03 PM", "call me. please call me")
+    assert _found("call me 8:03 PM", "call me. please call me back") == []
+    (f,) = find("call me 8:03 PM", _index("call me. please call me")).found
+    assert f.spans == ((16, 23),)
+
+
+@pytest.mark.parametrize(
+    ("excerpt", "body"),
+    [
+        ("meet me at 8:03 PM", "meet me at"),  # the time may be the message's own last word
+        ("call at 9:00", "call at"),
+        ("MEET ME AT 8:00 PM\nneed 2 more by friday", "need 2 more by friday"),  # no name
+        ("Danny 8:00 PM\nneed 2 more by friday", "need 2 more by friday"),  # not in this case
+    ],
+)
+def test_words_or_a_time_the_match_does_not_cover_are_said(conn, db, excerpt, body) -> None:
+    rid = conn.execute("SELECT id FROM messages WHERE body = 'its done' LIMIT 1").fetchone()[0]
+    with conn:
+        conn.execute("UPDATE messages SET body = ? WHERE id = ?", (body, rid))
+    ex = _add(conn, excerpt, "block")
+    t = tally(conn, ex.id)
+    assert t.found == 1 and len(t.unsure) == 1
+    said = "In 1 of those found, the exhibit prints words or a time beside the message that the"
+    cannot = "Mabillon cannot tell whether it is a name or time printed beside the message or part"
+    m = load_matches(conn, load_excerpts(conn, ex.id)[0].id)[0]
+    app = _app(db)
+    for page in (render_report(conn), _get(app, "/exhibit", id=ex.id).text):
+        assert said in page and cannot in page
+    assert cannot in _get(app, "/exhibit/match", id=m.id).text
+
+
+def test_a_known_name_and_time_in_front_need_no_warning(conn) -> None:
+    ex = _add(conn, "Petrov 8:03 PM\nneed 2 more by friday\n\n3/12/2026 PETROV: its done", "block")
+    t = tally(conn, ex.id)
+    assert (t.found, t.unsure) == (2, frozenset())
+    assert "the match does not cover" not in render_report(conn)
+
+
+def test_an_exhibit_searched_before_the_change_shows_no_count(conn, db) -> None:
+    ex = _add(conn, "Petrov 8:03 PM\nneed 2 more by friday", "block")
+    excerpt = load_excerpts(conn, ex.id)[0]
+    with conn:  # as matcher 1.0.0 left it: nothing found
+        conn.execute("DELETE FROM exhibit_matches WHERE excerpt_id = ?", (excerpt.id,))
+        conn.execute(
+            "UPDATE exhibit_excerpts SET matcher_version = '1.0.0' WHERE id = ?", (excerpt.id,)
+        )
+    html = render_report(conn)
+    check_report_text(html)
+    app = _app(db)
+    for page in (html, _get(app, "/exhibits").text, _get(app, "/exhibit", id=ex.id).text):
+        assert "0 of 1" not in page and "earch again" in page
+        assert "older matcher version" in page
+
+
+def test_a_long_exhibit_is_counted_in_time(conn) -> None:
+    ex = _add(conn, "Danny: we - go (now) 8:03 PM\n" * 2000, "block")
+    start = time.perf_counter()
+    tally(conn, ex.id)
+    assert time.perf_counter() - start < 5  # it took 50 s at this length
+
+
+def test_a_message_a_part_not_counted_was_found_in_is_not_called_left_out(conn) -> None:
+    ex = _add(conn, "need 2 more by friday\nfriday")
+    lk = exhibit_lookups(conn, ex.id, Index.from_db(conn))[1]
+    held = conn.execute("SELECT id FROM messages WHERE body LIKE 'friday hard%'").fetchone()[0]
+    assert lk.skipped and not lk.places and held in lk.hits
+
+
 # ---------------------------------------------------------------- 2. the request letter
+
+
+def test_an_exhibit_with_no_message_to_search_is_not_called_not_located(tmp_path, conn) -> None:
+    c = connect(tmp_path / "empty.db")
+    apply_schema(c)
+    row = conn.execute("SELECT * FROM sources WHERE id = 'item1'").fetchone()
+    with c:
+        c.execute(f"INSERT INTO sources VALUES ({', '.join('?' * len(row))})", tuple(row))
+    ex = _add(c, "we never talked about this")
+    assert not tally(c, ex.id).searched
+    text = request_letter(c)
+    assert "not located" not in text and "the messages in 1 exhibit were located" in text
+    c.close()
+
+
+def test_an_exhibits_name_cannot_stop_the_report_when_it_is_due_a_search(conn) -> None:
+    ex = _add(conn, "need 2 more by friday", label="Deleted messages")
+    with conn:
+        conn.execute(
+            "UPDATE exhibit_excerpts SET matcher_version = '1.0.0' WHERE exhibit_id = ?", (ex.id,)
+        )
+    check_report_text(render_report(conn))
 
 
 def _fidelity(conn: sqlite3.Connection, **by_source: str) -> str:
@@ -213,7 +334,7 @@ def test_the_letter_does_not_report_an_unknown_extraction_type_as_stated(conn) -
     assert "as reported: unknown" not in text
 
 
-def test_an_exhibit_to_search_again_is_named_not_counted(conn) -> None:
+def test_an_exhibit_to_search_again_is_not_counted_in_the_letter(conn) -> None:
     ex = _add(conn, "we never talked about this")
     assert "1 of 1 quoted message not located" in request_letter(conn)
     with conn:
@@ -222,7 +343,8 @@ def test_an_exhibit_to_search_again_is_named_not_counted(conn) -> None:
         )
     text = request_letter(conn)
     assert "not located" not in text
-    assert "Search them again on the Exhibits page: Exhibit 4]" in text
+    assert "does not say whether the messages in 1 exhibit were located" in text
+    assert "Exhibit 4" not in text  # a name such as "Deleted messages" would stop the report
 
 
 def test_a_case_with_no_phone_file_is_not_called_a_full_extraction(tmp_path) -> None:
@@ -310,3 +432,24 @@ def test_the_error_page_does_not_say_nothing_changed() -> None:
 
     assert "Nothing in the case changed" not in _UNEXPECTED_PAGE
     assert "check whether it was saved" in _UNEXPECTED_PAGE
+
+
+# ---------------------------------------------------------------- an encrypted case that is gone
+
+
+def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery_key(
+    tmp_path,
+) -> None:
+    app = App(home=tmp_path / "cases", port=8765, model_check=None)
+    form = {"name": "Synthetic", "encrypt": "1", "passphrase": PASS, "passphrase2": PASS}
+    for path, fields in (("/expert", {"name": "Test Expert"}), ("/case/new", form)):
+        app.handle(Request("POST", path, {}, dict(HOST), {"token": app.token} | fields))
+    assert app.recovery is not None and app.case is not None
+    case, key = app.case, app.recovery[1]
+    away = case.folder.rename(tmp_path / "unplugged")
+    assert _get(app, "/setup").status == 303 and app.case is None
+    away.rename(case.folder)  # plugged in again
+    assert protect.is_locked(case)
+    encryption.unlock(case.db, PASS)
+    app.open_case(case)
+    assert key in _get(app, "/setup").text

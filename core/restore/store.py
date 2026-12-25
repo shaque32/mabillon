@@ -31,7 +31,9 @@ from core.contracts import (
 from core.identity import aliases
 from core.restore.fold import fold
 from core.restore.match import (
+    DAY_RE,
     LABEL_END_RE,
+    LABEL_SCAN,
     MATCHER_VERSION,
     WORD_RE,
     Found,
@@ -471,6 +473,9 @@ class Tally:
     quoted: int  # the excerpts counted as quoted messages
     aside: frozenset[str]  # excerpt ids not counted: what an exhibit prints beside a message
     searched: bool  # False when no message was in the case to search
+    # found excerpts where the exhibit prints, beside the words matched, more than a time and a
+    # name the case holds in front of them: the rest may belong to the message quoted
+    unsure: frozenset[str] = frozenset()
 
     @property
     def missing(self) -> int:
@@ -504,23 +509,36 @@ class _Names:
 
 
 def _words(text: str) -> frozenset[str]:
-    """A name's words; a telephone number is one word, however it is spaced."""
-    digits = re.sub(r"[\s().+-]", "", text.split("@", 1)[0] or text)
+    """A name's words; a telephone number is one word, however it is spaced or marked and with or
+    without its country code (only to read what an exhibit prints, never to link accounts)."""
+    digits = re.sub(r"[\W_]", "", text.split("@", 1)[0] or text)
     if digits.isdigit():
-        return frozenset({digits})
+        return frozenset({digits[-10:]})
     return frozenset(WORD_RE.findall(fold(text).text))
 
 
 def _beside_a_message(text: str, names: _Names) -> bool:
     """The text is only a name, a time, or one word printed beside them ("Petrov", "8:03 PM",
     "Petrov: ok"), so the search cannot say whether a quoted message is in the records."""
+    if names.holds(without_times(text, days=True)) or not WORD_RE.search(DAY_RE.sub(" ", text)):
+        return True
     rest = without_times(text)
     label = rest != text
-    for m in (*LABEL_END_RE.finditer(rest), *re.finditer(r"\n", rest)):
+    stop = min(len(rest), LABEL_SCAN)
+    for m in (*LABEL_END_RE.finditer(rest, 0, stop), *re.finditer(r"\n", rest[:stop])):
         if names.holds(rest[: m.end()]):
             rest, label = rest[m.end() :], True
             break
-    return (label and len(WORD_RE.findall(rest)) <= 1) or names.holds(rest)
+    return label and len(WORD_RE.findall(rest)) <= 1
+
+
+def _more_beside(text: str, m: ExhibitMatch, names: _Names) -> bool:
+    """The exhibit prints more beside the words matched than a time and a known name in front of
+    them. A time after them may be the message's own last word ("meet me at 8:03 PM")."""
+    before = without_times(text[: m.excerpt_spans[0][0]], days=True)
+    return bool(WORD_RE.search(text, m.excerpt_spans[-1][1])) or (
+        bool(WORD_RE.search(before)) and not names.holds(before)
+    )
 
 
 def tally(conn: sqlite3.Connection, ex_id: str) -> Tally:
@@ -528,7 +546,7 @@ def tally(conn: sqlite3.Connection, ex_id: str) -> Tally:
     one word beside them is no quoted message, unless it is the whole text of a message found."""
     excerpts = load_excerpts(conn, ex_id)
     names = _Names(conn) if excerpts else None
-    found, aside = 0, set()
+    found, aside, unsure = 0, set(), set()
     for x in excerpts:
         matches = load_matches(conn, x.id)
         if names is not None and _beside_a_message(x.text, names):
@@ -536,8 +554,14 @@ def tally(conn: sqlite3.Connection, ex_id: str) -> Tally:
                 aside.add(x.id)
                 continue
         found += bool(matches)
+        if names is not None and any(_more_beside(x.text, m, names) for m in matches):
+            unsure.add(x.id)
     return Tally(
-        found, len(excerpts) - len(aside), frozenset(aside), any(x.source_ids for x in excerpts)
+        found,
+        len(excerpts) - len(aside),
+        frozenset(aside),
+        any(x.source_ids for x in excerpts),
+        frozenset(unsure),
     )
 
 

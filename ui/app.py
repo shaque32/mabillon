@@ -367,11 +367,16 @@ class App:
 
     def _close_missing(self) -> str | None:
         """Close the open case if its database is no longer where it was (the folder was moved,
-        a drive was unplugged), and say so; None when it is there."""
+        a drive was unplugged), and say so; None when it is there. An encrypted case is locked. A
+        recovery key not yet written down is kept: it is the only copy, shown again when the case
+        is back."""
         if self.case is None or self.case.db.is_file():
             return None
-        why = str(CaseFileMissing(self.case.db))
-        self._close_broken(self.case)
+        case, recovery = self.case, self.recovery
+        why = str(CaseFileMissing(case.db))
+        self._close_broken(case)
+        protect.lock(case)  # its key file may be gone too, so its state can read as plain
+        self.recovery = recovery
         return f"Case closed: {why}. Mabillon put no file in its place."
 
     # -- identity

@@ -92,8 +92,11 @@ def body_of(conn: sqlite3.Connection, record_id: str) -> str:
     return r[0] if r else ""
 
 
-def match_notes(excerpt: ExhibitExcerpt, m: ExhibitMatch, body: str) -> list[str]:
-    """Plain statements about how the exhibit's words relate to the message, all from code."""
+def match_notes(
+    excerpt: ExhibitExcerpt, m: ExhibitMatch, body: str, unsure: bool = False
+) -> list[str]:
+    """Plain statements about how the exhibit's words relate to the message, all from code.
+    unsure: what the exhibit prints beside them may be part of the message (Tally.unsure)."""
     notes = [METHOD_WORDS[m.method] + "."]
     if m.method is not MatchMethod.EXACT:
         diffs: list[str] = []
@@ -110,9 +113,22 @@ def match_notes(excerpt: ExhibitExcerpt, m: ExhibitMatch, body: str) -> list[str
             [f"after them {shown(after)}"] if after else []
         )
         notes.append(
-            "Exhibit text set aside, not compared (a label, time or punctuation the exhibit "
-            "prints around the message): " + "; ".join(parts) + "."
+            "Exhibit text set aside, not compared"
+            + (
+                ""
+                if unsure
+                else " (a label, time or punctuation the exhibit prints around the message)"
+            )
+            + ": "
+            + "; ".join(parts)
+            + "."
         )
+        if unsure:
+            notes.append(
+                "<strong>The match does not cover that text.</strong> Mabillon cannot tell whether "
+                "it is a name or time printed beside the message or part of what the exhibit "
+                "quotes."
+            )
     gaps = [g for g in omitted(body, m.spans) if g.strip()]
     if gaps:
         notes.append(
@@ -234,6 +250,11 @@ def found_sentence(t: Tally, split: ExcerptSplit) -> str:
             else f" {n} {part}s are not counted: each is only a name, a time, or one word printed "
             "beside them."
         )
+    if n := len(t.unsure):
+        said += (
+            f" In {n} of those found, the exhibit prints words or a time beside the message that "
+            "the match does not cover."
+        )
     return said
 
 
@@ -256,9 +277,10 @@ def exhibit_section(
         f"{'line' if ex.split.value == 'line' else 'paragraph'}.</p>"
     )
     counted = tally(conn, ex.id)
-    out.append(f"<p>{found_sentence(counted, ex.split)}</p>")
     stale = stale_reason(conn, ex.id)
-    if stale:
+    if not stale:  # an old count would read as the result of the search that is due
+        out.append(f"<p>{found_sentence(counted, ex.split)}</p>")
+    else:
         out.append(f"<div class='banner'><strong>Search again.</strong> {e(stale)}</div>")
     for x in load_excerpts(conn, ex.id):
         matches = load_matches(conn, x.id)
@@ -293,7 +315,7 @@ def exhibit_section(
                 f"{e(m.record_id)}</span> · tier derived (found and verified by code, matcher "
                 f"{e(m.matcher_version)}){link}</p>"
                 f"<blockquote>{highlighted(body, m.spans)}</blockquote><ul>"
-                + "".join(f"<li>{n}</li>" for n in match_notes(x, m, body))
+                + "".join(f"<li>{n}</li>" for n in match_notes(x, m, body, x.id in counted.unsure))
                 + "</ul>"
             )
             if full_context and match_link is None and len(matches) <= REPORT_CONTEXT_MAX_MATCHES:

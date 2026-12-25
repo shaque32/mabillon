@@ -21,8 +21,8 @@ from core.restore.store import load_exhibits, stale_reason, tally
 # 1.2.0: says only what the case shows. The files listed are part of the evidence produced, not
 # all of it; only a curated report is said to hold what an examiner chose; a file that does not
 # state its coverage is said to not state it; the request leaves out what was already produced;
-# an exhibit's names and times are not counted as messages, and an exhibit to search again is
-# named for counsel instead of counted.
+# an exhibit's names and times are not counted as messages, and counsel is told of an
+# exhibit still to be searched, which is not counted.
 LETTER_VERSION = "1.2.0"
 
 
@@ -63,16 +63,16 @@ def has_evidence(conn: sqlite3.Connection) -> bool:
 
 def _exhibits_not_found(
     conn: sqlite3.Connection,
-) -> tuple[list[tuple[str, int, int]], list[str]]:
+) -> tuple[list[tuple[str, int, int]], int]:
     """(exhibit label, quoted messages not found, quoted messages) for each exhibit with a miss,
-    and the label of each exhibit whose search is out of date, which says nothing of a miss."""
-    missing, stale = [], []
+    and how many exhibits have no current search, which says nothing of a miss."""
+    missing, due = [], 0
     for ex in load_exhibits(conn):
-        if stale_reason(conn, ex.id):
-            stale.append(ex.label)
-        elif (t := tally(conn, ex.id)).missing:
+        if stale_reason(conn, ex.id) or not (t := tally(conn, ex.id)).searched:
+            due += 1
+        elif t.missing:
             missing.append((ex.label, t.missing, t.quoted))
-    return missing, stale
+    return missing, due
 
 
 def _items(ns: list[int], total: int) -> str:
@@ -166,7 +166,7 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
             + (" (UTC)" if s.extracted_at_utc else ""),
             f"     SHA-256 of the file received: {s.sha256}",
         ]
-    missing, stale = _exhibits_not_found(conn)
+    missing, due = _exhibits_not_found(conn)
     if missing:
         lines += [
             "",
@@ -184,12 +184,13 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
             "Please produce the native records for those messages with their surrounding "
             "conversations, or identify where they appear in the material already produced.",
         ]
-    if stale:
+    if due:  # no names: the Exhibits page marks each one
         lines += [
             "",
-            "[Before sending: the files in the case, or Mabillon's search, changed after these "
-            "exhibits were last searched, so this draft does not say whether their messages were "
-            "located. Search them again on the Exhibits page: " + "; ".join(stale) + "]",
+            f"[Before sending: this draft does not say whether the messages in {due} "
+            f"exhibit{'' if due == 1 else 's'} were located. The files in the case, or Mabillon's "
+            "search, changed after the last search, or the case held no message to search. The "
+            f"Exhibits page marks {'it' if due == 1 else 'each one'}.]",
         ]
     if full:
         lines += [
