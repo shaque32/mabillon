@@ -200,6 +200,7 @@ _APP_NAMED = re.compile(
 _ANSWERED = re.compile(r"\b(?:answer|repl[iy]|respon[ds]|exchang)\w*", re.I)
 _TEN_DIGITS = re.compile(r"(?:\+?1[ .-]?)?\(?\b(\d{3})\)?[ .-]*(\d{3})[ .-]*(\d{4})\b")
 _NOT_SAID = re.compile(r"\((?:iMessage|voice), [^()]* not said\)")
+_NO_TEXT = "a text message is the phone's own, and every message it cites is an app's"
 _BY_TEXT = re.compile(r"\btext messages?\b", re.I)
 _FILE = re.compile(
     r"\b(?:attach\w*|photos?|photographs?|pictures?|pics?|images?|screenshots?)\b", re.I
@@ -225,6 +226,12 @@ _OPENS = ("between", "beginning", "starting", "commencing")
 _NIGHT = re.compile(r"\b(?:night|overnight)\b[^.;]{0,30}$", re.I)
 _STOP = re.compile(
     r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bMrs)(?<! [ap])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
+)
+# an order of events that no check reads: "after those messages", "first"; not "after 12:28 a.m."
+_IN_ORDER = re.compile(
+    r"\b(?:after|before|following|followed|then|next|first|last|earlier|later|prior|again)\b"
+    r"(?!  | ?(?:noon|midnight)\b)",
+    re.I,
 )
 _NEXT_CLAUSE = re.compile(r"[,;:]\s|\b(?:and|but|then|while|when|after|before)\b", re.I)
 _ONE_ON = re.compile(r"\b(?:first|second|third|last|latter|former|longest|other)\b"
@@ -585,6 +592,8 @@ class AnswerCheck:
             if p.finding != "open":
                 with suppress(SearchError, TypeError, ValueError):  # _part names such a search
                     why = [*why, *reach.problems(p)]
+                    if not why and p.finding == "differs":
+                        why = self._as_claimed(claim, p, beside, reach)
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
         return out or self._one_event(claim, answer)
 
@@ -982,6 +991,73 @@ class AnswerCheck:
                 return ""
         return "the records it cites hold this part as the claim states it, so it does not differ"
 
+    def _as_claimed(
+        self, claim: str, p: Part, beside: set[str], reach: claim_reach.Reach
+    ) -> list[str]:
+        """Why a part does not differ: each of its words is one that a record can answer, it names
+        a detail of its own (a time, a length, a gap, how a call went, who called whom), and the
+        records it cites pass every check that the same part would have to pass as shown."""
+        rows = [self.search.row(c.id) for c in p.records]
+        if not rows or not all(rows) or len({bool(r.group) for r in rows}) > 1:
+            return []
+        said = _flat(p.words)
+        text = bool(rows[0].group and _BY_TEXT.search(said))
+        long = [x for x in claim_times.amounts(said) if x.use]
+        apart = any(x.use == "gap" for x in long)
+        timed = long or _CLOCK.search(_blank(p.words)) or re.search(r"\b(?:noon|midnight)\b", said)
+        if not (
+            text
+            or timed
+            or not rows[0].group
+            and self.calls.tells(said)
+            or self.counter.went_so(claim, self._span(claim, p), rows)
+        ) or (_IN_ORDER.search(said) and not apart):
+            return []
+        read = self.calls.unread if rows[0].group else self.calls.not_held
+        if read(_LENGTH.sub(" ", said), rows):
+            return []
+        each = (
+            [[c] for c in p.records]
+            if len(p.records) > 1 and not apart and not _COUNTED.search(p.words)
+            else []
+        )
+        opened, span = self._opened, self._span(claim, p)
+        self._opened = [x for x in opened if x != span]
+        why = []
+        for some in (p.records, *each):  # one that is cited to compare with does not fit it
+            shown = p.model_copy(update={"finding": "shown", "records": some})
+            went = self._how_it_went(claim, shown, beside)
+            why += [went] if went else self._grounds(claim, shown) + reach.problems(shown)
+            why += self._details(claim, shown, {c.id for c in some}, beside)
+        self._opened = opened
+        if not why and self._close(claim, p, rows, beside):
+            return ["the records it cites fit this part as the claim states it: it does not differ"]
+        if text and all(x.startswith(_NO_TEXT) for x in why):
+            return [f"{_NO_TEXT}, so whether it is one is open and never differs"]
+        return []
+
+    def _close(self, claim: str, p: Part, rows: list[Any], beside: Iterable[str]) -> bool:
+        """Whether every length, gap and time of day of a part is so near that of the records that
+        nobody would call it another: closer than what a part called shown may be off."""
+        said, blank = _flat(p.words), _blank(p.words)
+        others = [r for i in beside if (r := self.search.row(i))]
+        held = [float(r.duration_s) for r in rows if r.duration_s is not None]
+        held += _gaps(rows, others)
+        for x in claim_times.amounts(said):
+            near = 60 if _HEDGED.search(said) or _LOOSELY.search(said) else 30
+            if not x.side and not any(abs(h - x.seconds) <= near for h in held):
+                return False
+        times = [_minute_of(t) for t, _ in self._moments([r.id for r in rows], None, claim)]
+        if _clock_ranges(blank):
+            return True
+        near = 10 if _HEDGED.search(said) or _LOOSELY.search(said) else 3
+        clocks = [m for m in _CLOCK.finditer(_undated(blank)) if not _RAN.match(blank, m.start())]
+        return all(
+            claim_times.bound(blank[: m.start()])
+            or any(abs(t - w) <= near for t in times for w in _minutes(m))
+            for m in clocks
+        )
+
     def _read_as_utc(self, claim: str, p: Part) -> str:
         """Why a detail other than the time stays open: the claimed clock time, read as UTC, is
         that of another record between the same two sides, so the claim may mean that one."""
@@ -1290,10 +1366,7 @@ class AnswerCheck:
             and texts
             and not any(map(self.search.by_text, texts))
         ):
-            out.append(
-                "a text message is the phone's own, and every message it cites is an app's, so"
-                " whether it is a text message is open"
-            )
+            out.append(f"{_NO_TEXT}, so whether it is a text message is open")
         ways = {r.direction.replace("missed", "incoming") for r in rows}
         for way in ("incoming", "outgoing"):
             # the other phone's "outgoing" call is one its receiver "received an incoming call" by

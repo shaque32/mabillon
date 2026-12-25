@@ -334,6 +334,7 @@ _FROM = (
     rf"@{_ITS}(?: \([^)]*\))? {_ADVERB}(?:{_SENT})\b",
     r"\b(?:sent|placed|made|written|left|dialed|initiated|posted) by (?:the )?@",
     r"\b(?:\d+|" + "|".join(_ONES[1:]) + r") by (?:the )?@",  # "12 sent by ORLOV and 11 by DIAZ"
+    r"@ left (?:an? )?(?:\w+ )?(?:voice ?mails?|messages?)\b",
     r"\bfrom (?:the (?:user of |number |account |contact )?)?@",
     r"@'s? (?:[\w-]+ ){0,3}?(?:calls?|messages?|texts?|voicemails?)\b"
     r"(?! (?:log|history|records?|with|between))",
@@ -342,6 +343,7 @@ _TO = (
     rf"@{_ITS}(?: \([^)]*\))? {_ADVERB}(?:{_GOT})\b",
     r"\b(?:to|(?:received|missed) by) (?:the (?:user of |number |account |contact )?)?@"
     r"(?! (?:sent|placed|wrote))",
+    r"\bleft (?:an? )?(?:\w+ )?(?:voice ?mails?|messages?) for (?:the )?@",
     rf"\b(?:{_SENT}) (?:the (?:user of |number |account |contact )?)?@",
 )
 _SHORT_WAY = re.compile(
@@ -483,6 +485,21 @@ class Counter:
     def _is_name(said: str, x: tuple[int, int, str]) -> bool:
         first = said[x[0]]
         return bool(_CAPITALISED.match(first) or re.search(r"[\d_@]", x[2]) or first in "\"'")
+
+    def went_so(self, claim: str, span: tuple[int, int], rows: Sequence[Any]) -> bool:
+        """Whether some words of a claim name nobody but a sender and a receiver, read from the
+        sentence they stand in, and each record went from that one to that one."""
+        on = self.names_on(rows)
+        a = max(claim.rfind(". ", 0, span[0]) + 1, 0)
+        b = claim.find(". ", span[1])
+        own = {n for _, _, n in self._named(claim[slice(*span)], on)}
+        ways = _named_ways(self.marked(claim[a : b if b >= 0 else None], on))
+        if not own or not ways or not all(ways) or not own <= {*ways[0], *ways[1]}:
+            return False
+        return all(
+            set(ways[0]) <= sent and set(ways[1]) <= got
+            for sent, got, _, _ in map(self.sides, rows)
+        )
 
     def names_on(self, rows: Iterable[Any]) -> set[str]:
         """What the sides and the phones of some records are called."""

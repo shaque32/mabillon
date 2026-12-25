@@ -94,6 +94,12 @@ includes included including originally respect regard regards regarding related 
 toll billing carrier network system
 """
 _WORDS = frozenset(" ".join((_GRAMMAR, _FRAMING, _TIME, _CALLS, _RECORD)).split())
+_WRITING = frozenset(
+    "text texts texted texting sms mms message messages messaged messaging wrote write writes"
+    " writing written send sends sent sending sender forward forwarded group photo photos picture"
+    " pictures image images video videos voice note notes file files document documents attachment"
+    " attached pdf audio".split()
+)
 _DAYS = frozenset(
     "monday tuesday wednesday thursday friday saturday sunday january february march april"
     " may june july august september october november december jan feb mar apr jun jul"
@@ -215,8 +221,17 @@ class CallWords:
         """The first word that tells what no call record holds, or "". `said` is the part with its
         quotes, days and times blanked. A word that stands in a cited record's own line, such as
         the name a number is saved under, is held."""
-        held: set[str] = set()
         lines = [self.search.line(r.id).split(" | ", 2)[-1] for r in rows]
+        return self._unread(said, lines, frozenset())
+
+    def unread(self, said: str, rows: Sequence[Any]) -> str:
+        """The same for a part on messages: the first word that tells more than who wrote to whom,
+        when, how and by which app. What a message says is held by no word of this list."""
+        lines = [self.search.line(r.id).split(" | text: ")[0].split(" | ", 2)[-1] for r in rows]
+        return self._unread(said, lines, _WRITING)
+
+    def _unread(self, said: str, lines: Sequence[str], more: frozenset[str]) -> str:
+        held: set[str] = set()
         for name in (*lines, *self.search.apps):
             held |= {w.casefold() for w in re.findall(r"[^\W\d_]+", name)}
         plain = self.search.without_names(said).replace("’", "'")
@@ -224,7 +239,7 @@ class CallWords:
             w = m[0].casefold().removesuffix("'s")
             if w.removesuffix("d") in held:  # "FaceTimed"
                 continue
-            if w in _WORDS or w in _DAYS or w in held or _COUNTING.fullmatch(w):
+            if w in _WORDS or w in more or w in _DAYS or w in held or _COUNTING.fullmatch(w):
                 continue
             before, after = plain[: m.start()].rstrip(), plain[m.end() :]
             if _WHOSE_LINE.search(m[0]) and _LINE.match(after):
@@ -345,6 +360,10 @@ class CallWords:
             ),
             None,
         )
+
+    def tells(self, said: str) -> bool:
+        """Whether some words tell how a call went or of what kind it was."""
+        return any(x.search(said) for x in (_UNTAKEN, _TAKEN, _LEFT, _KIND))
 
     def open_either_way(self, said: str, near: Near) -> str:
         """The word a part cannot differ on, because the calls it cites say neither that it is so
