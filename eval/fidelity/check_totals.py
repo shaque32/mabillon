@@ -23,6 +23,7 @@ from itertools import combinations
 from zoneinfo import ZoneInfo
 
 from eval.fidelity.check_counts import Counts, Rec, number, plain, when, words
+from eval.fidelity.near_misses import CLAIM_DATE, is_date, near
 
 N = r"(\d[\d,]*)"
 ABOUT_MINUTES = 8  # how a time the document calls approximate is read (case01's signed sheet)
@@ -99,7 +100,8 @@ READ = re.compile(
             rf"; and {N} more\.",
             rf"[A-Z][a-z]+ the failed check cites \({N}\)",
             rf"and {N} more, listed under Rules' working",
-            rf"\bholds (?:exactly|at least|at most|eq|ge|le) {N} (?:messages?|calls?) between",
+            rf"\bholds (?:exactly|at least|at most|eq|ge|le) {N} (?:[a-z ]*?)(?:messages?|calls?)"
+            r" between",
             # other explanations: Totals.others
             rf"{N} record\(s\) (?:point to someone|give (?:the|an) account's)",
             rf"Each is listed once, {N} record\(s\) in all",
@@ -112,6 +114,7 @@ READ = re.compile(
             rf"^\W*{N} claims\W*$",
             rf"{N} claim\(s\): (?:support|Contradiction) found",
             rf"{N} (?:rationales? withheld|items? not reviewed|to confirm)",
+            rf"{N} near miss(?:es)? to answer",
             rf"{N} accepted by the AI reviewer|{N} dismissed by the AI",
             rf"{N} code checks, not confirmed|Show {N} claims?",
             rf"{N} model rationales? withheld|{N} acknowledged by the expert, {N} not yet",
@@ -156,6 +159,8 @@ READ = re.compile(
             rf"holds {N} records? of any app",
             rf"The document states {N} dates or times; {N} could be compared",
             rf"{N} differs? from the records the sentence names by more than {N} min",
+            rf"{N} speaks? of records that are absent",
+            rf"{N} names? a record (?:that is not at|within) the stated time",
             rf"{N} names? a weekday the calendar|{N} match(?:es)?, and {N} names? no record",
             rf"{N} puts? a record on the other side",
             rf"^\W*{N} dates or times: .*",
@@ -204,6 +209,19 @@ _SUPPORTED = {
 }
 
 
+@dataclass(frozen=True)
+class Named:
+    """A stored check, as near_misses.py reads one."""
+
+    id: str
+    assumption: str
+    name: str
+    outcome: str
+    records: list[str]
+    detail: str
+    searched: str = ""
+
+
 @dataclass
 class Tally:
     """One claim's evidence, by what a reviewer has decided on it."""
@@ -221,6 +239,8 @@ class Tally:
     shown: int = 0
     withheld: int = 0
     untested: bool = True
+    near: int = 0  # near misses that wait for an answer (rule 1c)
+    near_records: int = 0  # the records those name
     owner_only: bool = False  # only the rule on phone owners holds it unproven
     by_part: Counter[str] = field(default_factory=Counter)
 
@@ -240,6 +260,7 @@ class Tally:
             or self.withheld
             or self.open_against
             or self.to_confirm
+            or self.near
             or self.ai_dismissed
             or (self.verdict != "supported" and (waiting or self.owner_only))
         )
@@ -308,13 +329,17 @@ class Totals:
                 t.verdict, t.basis, t.override = verdict, basis, note is not None
                 rules = {r.split(":", 1)[0] for r in json.loads(why)}
                 t.owner_only = {"Rule 3c''"} <= rules <= {"Rule 3c''", "Rule 3c"}
-        for aid, cid, is_core, kind in c.execute(
-            "SELECT id, claim_id, is_core, kind FROM assumptions"
+        asked: dict[str, dict[str, tuple[str, dict | None]]] = defaultdict(dict)
+        for aid, cid, is_core, kind, form, params in c.execute(
+            "SELECT id, claim_id, is_core, kind, template_id, params_json FROM assumptions"
         ):
             core[aid] = bool(is_core)
             self.parts[cid][aid] = kind
             if is_core and cid in self.claims:
-                self.claims[cid].untested = False
+                asked[cid][aid] = (form, json.loads(params).get("window"))
+                # the calendar, about the date the claim writes, tests no record
+                self.claims[cid].untested &= form == CLAIM_DATE
+        self._near(asked)
         acked = {
             json.loads(p or "{}").get("evidence_id")
             for (p,) in c.execute(
@@ -360,6 +385,22 @@ class Totals:
         self.log = [
             (when(t), a) for t, a in c.execute("SELECT at_utc, action FROM audit_log ORDER BY seq")
         ]
+
+    def _near(self, asked: dict[str, dict[str, tuple[str, dict | None]]]) -> None:
+        """What each claim's checks almost matched and nobody has answered."""
+        checks = [
+            Named(*r[:4], json.loads(r[4]), r[5])
+            for r in self.k.c.execute(
+                "SELECT id, assumption_id, check_name, outcome, record_ids_json, detail"
+                " FROM check_results"
+            )
+        ]
+        for cid, core in asked.items():
+            t = self.claims[cid]
+            if t.held:
+                groups = near([k for k in checks if k.assumption in core], core)
+                t.near = len(groups)
+                t.near_records = len({tuple(g[0].records) for g in groups if not is_date(g)})
 
     # ---- a page
 
@@ -416,20 +457,22 @@ class Totals:
         )
         flat = _FLAT.sub(lambda m: " " * len(m[0]), text)
         for m in re.finditer(
-            rf"\bholds (exactly|at least|at most|eq|ge|le) {N} (message|call)s? between", flat
+            rf"\bholds (exactly|at least|at most|eq|ge|le) {N} ([a-z ]*?)(message|call)s? between",
+            flat,
         ):
             cid = next((c for k, c in reversed(at) if k < m.start()), "")
             true = {
                 (
                     p["count_op"],
                     p["expected_count"],
+                    " or ".join(p.get("call_kinds") or ()),
                     "call" if "call" in self._apps(p) else "message",
                 )
                 for _, p in self._statements(cid)
                 if p.get("expected_count") is not None
             }
             op = {"exactly": "eq", "at least": "ge", "at most": "le"}.get(m[1], m[1])
-            says = (op, number(m[2]), m[3])
+            says = (op, number(m[2]), m[3].strip(), m[4])
             self.k.same(page, "a claim's own count", says in true, True, f"{cid} {m[0]} {true}")
         for m in re.finditer(rf"\blasting {N} to {N} s\b", flat):
             cid = next((c for k, c in reversed(at) if k < m.start()), "")
@@ -529,6 +572,7 @@ class Totals:
             (t.ai_accepted, t.open_support),
         )
         say("rationales withheld", rf"{N} model rationale\(s\) withheld", t.withheld)
+        say("near misses", rf"Mabillon found {N} records? close to what the claim", t.near_records)
         waits = r"Contradiction found, confirm to finalize \((\d+)\):"
         self.each(page, "contradictions to confirm", waits, x, lambda _: t.to_confirm)
 
@@ -974,6 +1018,7 @@ class Totals:
             true = {
                 "rationale withheld": t.withheld,
                 "to confirm": confirm,
+                "near miss to answer" if t.near == 1 else "near misses to answer": t.near,
                 "item not reviewed": t.undecided - confirm,
                 "accepted by the AI reviewer, not by you": t.ai_accepted,
                 "dismissed by the AI reviewer, not by you": t.ai_dismissed,

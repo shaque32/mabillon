@@ -98,7 +98,7 @@ from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -488,6 +488,12 @@ class Rec:
     direction: str | None = None
     # the names the case shows beside its parties, by identifier
     names: dict[str, str] = field(default_factory=dict)
+
+
+def _utc_said(r: Rec) -> str:
+    """A record's stored time as a check words it, to the second."""
+    t = parse_ts(r.ts_utc)
+    return f"{t.astimezone(UTC):%Y-%m-%d %H:%M:%S}" if t is not None else ""
 
 
 def case_records(case_db: Path) -> dict[str, Rec]:
@@ -956,6 +962,10 @@ _NEAREST = re.compile(
     re.S,
 )
 # a record under "Other explanations to check": its words, what was read, then its own line
+_AS_STORED = re.compile(
+    r"Time as stored: (?:<[^>]*>)?(?P<raw>[^<]*?)(?:<[^>]*>)?"
+    r" \((?P<utc>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\)"
+)
 _ALTERNATIVE = re.compile(
     r"<li>(?P<said>(?:(?!</li>|<li>).)*?)<span class='meta'>(?P<local>" + _LOCAL + r") \(printed "
     r"(?P<raw>[^<;:()]+(?: \([^<()]*\))?|[^<()]+(?: \([^<()]*\))?)\) · [^<]*?· (?P<id>"
@@ -1216,6 +1226,7 @@ class Tracer:
             self.searched,
             self.dated_records,
             self.nearest,
+            self.stored_time,
             self.alternatives,
             self.irrelevant,
             self.claim_page,
@@ -2630,6 +2641,16 @@ class Tracer:
                     f"{words[:80]!r} at {m.group('local')}",
                     f"no {m.group('what')} of the case is that one",
                 )
+
+    def stored_time(self, page: str, text: str, rep: Report) -> None:
+        """The time a near miss gives as its record stores it: as exported, and in UTC."""
+        for m in _AS_STORED.finditer(text):
+            rep.counts["times given as stored"] += 1
+            self._read.append(m.span())
+            raw = html.unescape(m["raw"])
+            at = {x.ts_raw or "not kept" for x in self.recs.values() if _utc_said(x) == m["utc"]}
+            if raw not in at:
+                rep.add(WRONG_TIME, page, _text(m[0]), "no record of the case stores that")
 
     def alternatives(self, page: str, text: str, rep: Report) -> None:
         """A record under "Other explanations to check": its own line, and each time in the

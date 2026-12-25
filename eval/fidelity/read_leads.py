@@ -179,6 +179,12 @@ def alike(a: str, b: str) -> bool:
     return x == y or (len(digits(x)) == 10 and digits(x) == digits(y)) or x in y or y in x
 
 
+def _skype_id(r: PageReader, account: str) -> str | None:
+    """A Skype account's id. Skype writes one id with its own "8:" before it, and without."""
+    app, ident = r.facts.accounts[account][:2]
+    return ident.casefold().removeprefix("8:") if app.casefold() == "skype" else None
+
+
 def _people(r: PageReader, c: Claim) -> set[str]:
     """The people a claim's assumptions name, as the page names them."""
     ids = {
@@ -321,7 +327,7 @@ def _no_part(r: PageReader, c: Claim, rid: str, told: str, m: re.Match[str]) -> 
         app, ident = r.facts.accounts[ids[0]][:2]
         return m["entry"] == bare(f.ident) and m["app"] == app and alike(f.ident, ident)
     if kind == "account name":
-        return rid in ids
+        return rid in ids or _skype_id(r, rid) in {_skype_id(r, i) for i in ids} - {None}
     ident = r.facts.accounts[ids[0]][1]
     held = r.facts.threads[rid][1] + " " + rid
     members = {a for x in r.facts.in_thread(rid) for a in (x.sender, *x.to) if a}

@@ -30,6 +30,7 @@ from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.case_words import Assumption, CaseWords, Claim, Item, shown
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.claim_state import R0, R1, ClaimStates
+from eval.fidelity.near_misses import day_note
 from eval.fidelity.page_tree import (
     GAP,
     INLINE,
@@ -721,6 +722,11 @@ class PageReader:
 
     def assumption_text(self, aid: str) -> str:
         return shown(self.words.assumptions[aid].text)
+
+    def day_note(self, it: Item) -> str:
+        """What stands beside a record from another day than an approximate date writes."""
+        window = self.words.assumptions[it.assumption].params.get("window")
+        return day_note(window, self.facts.recs[it.record].utc) or ""
 
     def label_note(self, it: Item) -> str:
         """Which model labeled an item, and its words."""

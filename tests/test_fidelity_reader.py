@@ -836,8 +836,8 @@ def test_a_number_is_no_part_of_a_name():
         ),
         (
             "PETROV had no answer to his calls and told REYES {q} on March 1, 2026.",
-            "Differs",
-            "is 16 days 16 h after it",
+            "Negation not read",
+            'the word "no"',
         ),
         (
             "On March 18, 2026, PETROV told REYES {q}, and no other message was sent.",
@@ -858,6 +858,41 @@ def test_a_number_is_no_part_of_a_name():
             "PETROV wrote {q} and then, on March 1, 2026, met REYES.",
             "Order differs",
             "before the stated time; the record is 16 days 16 h after it",
+        ),
+        (
+            "On March 1, 2026, PETROV did not say who the money was for when he texted REYES {q}.",
+            "Negation not read",
+            'uses the word "not", and Mabillon does not read what it denies, so the message',
+        ),
+        (
+            "On March 18, 2026, no message was sent after lunch saying {q}.",
+            "Negation not read",
+            "The record is within the stated time",
+        ),
+        (
+            "On March 1, 2026, the message {q} was never sent.",
+            "Negation not read",
+            'the word "never"',
+        ),
+        (
+            "On March 1, 2026, there is no record that PETROV texted {q}.",
+            "Absence not checked",
+            "speaks of records that are absent",
+        ),
+        (
+            "PETROV was arrested on March 1, 2026, and the same month he told REYES {q}.",
+            "Not at the time",
+            "gives a distance from the stated time that Mabillon does not read; the record is 16",
+        ),
+        (
+            "On March 1, 2026, PETROV was away, and later that month he told REYES {q}.",
+            "Not at the time",
+            "after the stated time by a distance Mabillon does not read; the record is 16 days",
+        ),
+        (
+            "On March 1, 2026, PETROV was away, and later that day he told REYES {q}.",
+            "Differs",
+            "is 16 days 16 h after it",
         ),
         (
             "Following March 20, 2026, PETROV told REYES {q}.",

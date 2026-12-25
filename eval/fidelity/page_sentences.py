@@ -288,6 +288,9 @@ say(
     "A check on the phone records failed on a core part of this claim, so the verdict rules"
     " contradict it whatever the evidence says. The records that check cites, below, are the"
     " evidence; the model was not asked to label any.",
+    "The count of the phone's records does not match the number the claim states, so the verdict"
+    " rules contradict it. These are the records that were counted. The items to review do not show"
+    " them all.",
     "Add the name on Identities; the next audit can then test the claim.",
     "{n#} retrieved records were labeled irrelevant",
     "Mabillon found {n#} record(s|) it reads as support. Check each one: accept the ones you"

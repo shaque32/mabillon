@@ -15,6 +15,7 @@ from eval.fidelity.case_timeline import (
     ABSENT,
     APART,
     FLAGGED,
+    NEGATION,
     STATUSES,
     UNREAD,
     Beside,
@@ -77,10 +78,8 @@ def summary(r: PageReader) -> str:
     of = Counter(x.status for x in rows)
     k = len(rows)
     s = "" if k == 1 else "s"
-    out = [
-        f"The document states {k} date{s} or time{s}; {k - of['Not compared'] - of[ABSENT]}"
-        " could be compared."
-    ]
+    compared = k - of["Not compared"] - of[ABSENT] - of[NEGATION]
+    out = [f"The document states {k} date{s} or time{s}; {compared} could be compared."]
 
     def verb(status: str, one: str, many: str) -> str:
         return f"{of[status]} {one if of[status] == 1 else many}"
@@ -108,6 +107,11 @@ def summary(r: PageReader) -> str:
         out.append(
             f"{verb(ABSENT, 'speaks', 'speak')} of records that are absent; Mabillon lists the"
             " records named and does not check an absence."
+        )
+    if of[NEGATION]:
+        out.append(
+            f"{verb(NEGATION, 'names', 'name')} a record beside a negation Mabillon does not read;"
+            " it says how far the record is from the stated time, and no more."
         )
     if of["Weekday differs"]:
         out.append(

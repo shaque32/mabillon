@@ -18,6 +18,7 @@ from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
 from eval.fidelity.import_lines import headline, lines
+from eval.fidelity.near_misses import steps
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_selection import unplaced
 from eval.fidelity.read_timeline import NOT_FOUND, summary
@@ -479,6 +480,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         )
     if s.to_confirm(c):
         out += [t.removeprefix(f"{CONFIRM}. ") for _, t in s.needs(c) if t.startswith(CONFIRM)]
+    out += steps(s.near_waiting(c))
     out.append(s.why(c))
     out.append(
         "The rules' exact words, the rule version and run, and how each core assumption was"
@@ -525,7 +527,7 @@ def _item(r: PageReader, it: Item) -> list[str]:
     if held := r.withheld(it):
         note = f"{note.split('. ')[0]}. {held.partition(' Acknowledge the withheld')[0]}"
     return [
-        f"{it.quote} {r.facts.exported(f)} {note}",
+        f"{it.quote} {r.facts.exported(f)}{r.day_note(it)} {note}",
         it.stance,
         it.tier,
         "Not reviewed",
