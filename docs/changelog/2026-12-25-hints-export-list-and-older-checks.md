@@ -1,11 +1,13 @@
 ## 2026-12-25: Four small fixes from CodeRabbit's review of #391: hints, the export list, older checks
-- Changed: four things its review of the signed rules' PR found outside the rules:
+- Changed: what its review of the signed rules' PR found outside the rules:
   - The hint that names the nearest record (check 1.1.1 to 1.1.2) took two stored copies for one
     message when their sender matched and any one recipient did. Now everybody on either copy must
     be matched on the other. It also finds the closest words of a very long message without
     slowing down with the square of its length.
   - A call whose row names neither side now keeps such a hint silent at any length and in any app,
     since it could be the call the claim means.
+  - Of one message stored on both sides of midnight, the hint names the copy inside the claim's
+    time, whatever order the rows are stored in.
   - The list an examiner reads before an export says how many dismissed evidence items stay in the
     bundle when "dismissed" is left out, and why: the verdict on a count rests on them.
   - Re-running the verdicts of an audit made under older rules now says that the checks are that

@@ -344,6 +344,11 @@ def test_two_messages_that_may_differ_are_not_one_stored_twice():
             ]
             assert beside(pair[0], 2, body=QUOTE, **more) is not None
             assert beside(pair, 2, body=QUOTE, **more) is None
+    # and of two copies on another app, the one inside the claim's day is named, in either order
+    for a, b in ((1, 2), (2, 1)):
+        pair = [msg(a, QUOTE, "2026-06-02T03:59:40Z"), msg(b, QUOTE, "2026-06-02T04:00:20Z")]
+        got = quoted(pair, channels=["Signal"])
+        assert got is not None and got.record_ids == (f"msg:{b}",)
     # the owner sends one text to two people: two messages
     rows = [msg(1, near, frm=OWN, to=OTHER), msg(2, near, later, frm=OWN, to=LINKED)]
     assert found(rows, quoted_text=QUOTE, person_ids=[OWNER]) is None
@@ -440,3 +445,7 @@ def test_a_near_record_on_another_persons_phone_is_not_between_the_two():
         instantiate("C1", "record_time", {**both, "channels": ["call"], "window": NOON}),
     ):
         assert not NearestRecordCheck().after([a], run_checks(a, conn), conn)
+
+
+def test_the_check_has_its_own_number_since_what_it_names_changed():
+    assert NearestRecordCheck.version == "1.1.2"

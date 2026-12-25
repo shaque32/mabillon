@@ -199,6 +199,11 @@ def _one_message(data: CaseData, rows: list[Row]) -> bool:
     return bool(rows) and all(same(a, b) for a, b in combinations(rows, 2))
 
 
+def _stored_first(row: Row) -> tuple[bool, str, str]:
+    """Which copy of one message is named: the earlier, whatever order they are stored in."""
+    return row.ts_utc is None, row.ts_utc.isoformat() if row.ts_utc else "", row.id
+
+
 def _closest_words(quote: list[_Word], text: str) -> list[_Change] | None:
     """The smallest difference between the quote and a run of whole sentences of the message
     (the whole message included), when it is small enough; None otherwise."""
@@ -299,7 +304,7 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
             near.append((r, changes))
     if not _one_message(data, [r for r, _ in near]):
         return None
-    row, changes = near[0]
+    row, changes = min(near, key=lambda x: _stored_first(x[0]))
     if (windows or borrowed) and not all(_in_range(r, [*windows, *borrowed]) for r, _ in near):
         return None
     other = _whose(data, a, claim, row)
@@ -447,7 +452,8 @@ def _elsewhere(
     p = a.params
     if not _one_message(data, exact) or len(quote) < LEAST_EXACT:
         return None
-    row = exact[0]
+    # of a message stored on both sides of midnight, the copy inside the claim's own time
+    row = min(exact, key=lambda r: (not _in_range(r, windows), *_stored_first(r)))
     if _folded(row.text or "") != [w.folded for w in quote]:
         return None  # the words stand inside a longer message
     channels = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
@@ -780,6 +786,8 @@ class NearestRecordCheck:
     name: ClassVar[str] = "nearest_record"
     # 1.1.0: shape 4, a call in the stated minute that the other side placed (rules draft 3)
     # 1.1.1: another time is no near miss when the claim's date is approximate (`about_a_day`)
+    # 1.1.2: two stored copies are one message only when everybody on either is matched, the copy
+    # inside the claim's time is the one named, and a call that names neither side keeps it silent
     version: ClassVar[str] = "1.1.2"
 
     def applies_to(self, assumption: Assumption) -> bool:
