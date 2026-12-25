@@ -11,7 +11,7 @@
     evidence that none existed. It no longer reads a contact the source files under another phone.
   - A claim that one entry holds several values keeps a core event for the examiner, as the case
     keeps one row for each value.
-- Where: local only (until the v6 tag); built on the "no contact of any kind" change of the same date
+- Where: PR #394
 - Verified: tests/test_fill_saved_contact.py. 1,500 random contact lists (two phones, doubled rows,
   blank names and values, other spellings): 0 answers differ from a separate count of the raw rows.
   Free replay (no model call, cloud container, 2026-12-22) on 663 claims: 5 more claims tested, 4

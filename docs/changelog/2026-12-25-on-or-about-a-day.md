@@ -17,7 +17,7 @@
     its day, its time or who placed a call at that time (nearest record 1.1.1).
   - Not read: an absence, two separate days, a month, a part of a day ("on or about the evening of
     June 2"), and "a message about June 2", which may be its subject.
-- Where: local only; goes on top of the change of the same date on the words beside a date
+- Where: PR #394
 - Verified: `tests/test_about_a_day.py`. In a cloud container, 2026-12-25, with no model call:
   - "On or about" put before every plain date of the 663 stored and 181 signed practice claims (396 and
     151 have one): the same rows are read, no Supported or Unproven changes, and each Contradicted

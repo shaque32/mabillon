@@ -7,7 +7,7 @@
   (`core/report/record_names.py`) now keeps such a name only for a place that holds more than spaces
   and brackets. Found by the Claude duet after #388. No importer read so far stores a blank app:
   each writes "unknown".
-- Where: the second merge group (branch claude/project-thread-a4rxor)
+- Where: PR #394
 - Verified: `tests/test_record_words.py`, on synthetic case01: three names, four kinds of blank and
   seven pairs of fields, a bundle's list, and a report whose claim is left out. The new tests fail
   without the change.

@@ -12,7 +12,7 @@
     claimed caller may have placed, now holds a fail open, as it does for the time check. It may be
     the call the claim means. `tests/checks/test_sideless_calls.py` expected Contradicted there, and now
     expects it only once a link says whose number it is.
-- Where: local only (until the v6 tag); built on the "minutes later" change of the same date
+- Where: PR #394
 - Verified: tests/test_fill_caller_no_app.py. 1,200 random call logs (unknown and contradicting
   directions, missing sides, lengths and kinds, doubled rows, links to one, two or three apps): every
   pass and fail agrees with a separate reading of the raw rows. Free replay (no model call, cloud

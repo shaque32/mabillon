@@ -15,7 +15,7 @@
     the words that may stand beside a date, a month or a call length and leave it as it is. Any other
     word there and code does not read it: the claim stays Unproven, and the reason names the word. The model's
     own time range is held to the same rule.
-- Where: local only; goes on top of rules 0.11.0 and the change of the same date set
+- Where: PR #394
 - Verified: `tests/test_touching_words.py`. The second reader's scripts that found the faults: no
   such claim is decided. Free replay (no model call, cloud container, 2026-12-25): 663 claims, no
   verdict changes, and 181 signed claims, the same. These claims shaped the change, so this is

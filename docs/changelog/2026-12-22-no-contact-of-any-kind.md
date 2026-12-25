@@ -11,7 +11,7 @@
     whole month or year with its year written.
   - Code alone never supports such a claim. A core event no check reads stands beside the absence, so a
     record between the two sides contradicts the claim and finding none waits for an examiner.
-- Where: local only (until the v6 tag); built on the "caller on no app" change of the same date
+- Where: PR #394
 - Verified: tests/test_fill_no_contact.py, tests/test_fill_absence.py. 600 random logs of calls and
   texts (missing sides, senders, receivers and times, doubled rows): the check fails exactly when a
   record names both sides in the time stated, and passes only when none does or may. Free replay (no

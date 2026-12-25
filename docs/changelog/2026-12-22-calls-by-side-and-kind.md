@@ -15,7 +15,7 @@
     stored as from the phone's own account (2 Wickr calls on the Android 13 phone), holds the claim
     open. A call whose kind the source did not store does too. Found by random call logs before
     release: without it such a call decided the claim.
-- Where: local only (until the v6 tag); built on the "Mms" change of the same date
+- Where: PR #394
 - Verified: tests/test_call_tally.py, tests/test_fill_absence.py, tests/checks. 500 random call logs, 3 absences and 1 split
   count each: every pass and fail agrees with the calls stored. Free replay (no model call, cloud
   container, 2026-12-22) on 663 claims against main: 2 more claims decided, both Contradicted as

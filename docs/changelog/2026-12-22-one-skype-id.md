@@ -9,7 +9,7 @@
   - Only "8:" right before "live:", on Skype alone. "8:alice", group ids ("19:") and Teams ids are
     compared whole, as before. No account rows are merged, no identity link is made, and the
     check's detail names both stored spellings.
-- Where: local only (until the v6 tag); built on the "saved contact" change of the same date
+- Where: PR #394
 - Verified: tests/checks/test_skype_ids.py. 1,500 random call logs (both spellings, calls kept twice,
   missing sides, directions and times): each check answers as it does when every row has one
   spelling, and none is wrong against a separate count of the raw rows. Free replay (no model call,

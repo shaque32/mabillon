@@ -7,7 +7,7 @@
   - A message, or a call stored with a length above 0, contradicts such a claim as before, and the
     unanswered calls are shown beside it.
   - A claim about calls ("never called", "logged no calls from") still fails on an unanswered call.
-- Where: local only (until the v6 tag); built on the "caller on no app" change of the same date
+- Where: PR #394
 - Verified: tests/checks/test_unanswered_contact.py. 600 random logs of calls and texts (missed, 0 s
   and unknown-length calls, missing sides and times, doubled rows): the check fails exactly when a
   message or a call with a length names both sides in the time stated; the version before got 80 of

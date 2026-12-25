@@ -12,7 +12,7 @@
     minutes later, at 12:05 a.m."), since the date may be that act's.
   - No check knows the act before, so "six minutes later" stays a part only an examiner carries: the
     claim is never supported by the records alone.
-- Where: local only (until the v6 tag); built on the call counts change of the same date
+- Where: PR #394
 - Verified: tests/test_fill_later_at.py. 400 random call logs (doubled rows, unknown directions,
   missing sides and kinds): the time check passes only when a call with the number is in the time
   range, never fails, and answers the same as for the claim without the phrase. Free replay (no model
