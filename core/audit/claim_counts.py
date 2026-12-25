@@ -843,7 +843,9 @@ def _named_ways(marked: str) -> tuple[list[str], list[str]] | None:
                 hits += re.findall(r"\x02([^\x03]*)\x03", m[0])[-1:]
                 # "from ORLOV and DIAZ": a list goes with its first name
                 rest = text[m.end() :]
-                while x := re.match(r",? (?:and |or )?\x02([^\x03]*)\x03(?! \w+ed\b)", rest):
+                while m[0].endswith("\x03") and (
+                    x := re.match(r",? (?:and |or )?\x02([^\x03]*)\x03(?! \w+ed\b)", rest)
+                ):
                     hits.append(x[1])
                     rest = rest[x.end() :]
         out.append(list(dict.fromkeys(hits)))

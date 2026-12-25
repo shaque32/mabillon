@@ -25,20 +25,25 @@ SENTENCE = re.compile(
 _TELLING = re.compile(
     r"\b(?:told|tell\w*|ask\w*|wr[io]t\w*|text\w*|messag\w*|said|say\w*|sen[dt]\w*|propos\w*|suggest\w*"
     r"|inform\w*|arrang\w*|indicat\w*|repl\w*|respon\w*|answer\w*|stat(?:ed|es|ing)|offer\w*"
-    r"|agree\w*|confirm\w*|promis\w*|plan\w*|mention\w*|not(?:ed|ing)|warn\w*|announc\w*"
+    r"|agree\w*|settled|confirm\w*|promis\w*|plan\w*|mention\w*|not(?:ed|ing)|warn\w*|announc\w*"
     r"|invit\w*|explain\w*|remind\w*|claim\w*|request\w*|want\w*|let|set|schedul\w*)\b",
     re.I,
 )
 # what opens the words that were told: "that", "to meet", "the van would"
 _OPENS = re.compile(
-    r"(?<!\bmessage )(?<!\btext )(?<!\bcall )(?<!\bafter )(?<!\breply )(?<!\bphoto )\bthat\b"
+    r"(?<!\bmessage )(?<!\btext )(?<!\bcall )(?<!\bmessages )(?<!\btexts )"
+    r"(?<!\bcalls )(?<!\bafter )(?<!\breply )(?<!\bphoto )\bthat\b"
     r"|\b(?:whether|if|would|will|could|might|should|was going to|were going to)\b"
     r"|\bto (?!(?:the|a|an|him|her|his|them|their|it|its|one|both|each|another|someone|somebody"
     r"|messages?|texts?|calls?|which|that|this|and|or)\b)(?-i:[a-z]+)\b",
     re.I,
 )
 # "proposed coffee at 9:00": the hour is the coffee's
-_PROPOSED = re.compile(r"\b(?:propos|suggest|offer|request)\w* (?:[a-z]+ ){1,3}(?:at|for) $", re.I)
+_PROPOSED = re.compile(
+    r"\b(?:propos|suggest|offer|request|arrang|schedul)\w* (?:[a-z]+ ){1,3}(?:at|for|of) $",
+    re.I,
+)
+_SETTLED = re.compile(r"\b(?:agreed|settled) (?:up)?on $", re.I)  # "settled on Monday, June 8"
 _AN_HOUR = re.compile(r"\d{1,2}(?::\d\d| ?[ap]\.? ?m\b)", re.I)
 _ABOUT = re.compile(
     r"\b(?:about(?! (?:\d|noon|midnight))|concerning|regarding|on the subject of|for)\b", re.I
@@ -75,7 +80,7 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
     opened = list(_OPENS.finditer(since))
     if opened and not _BACK.search(since, opened[-1].end()):
         return True
-    if _PROPOSED.search(head) and _AN_HOUR.match(claim, a):
+    if _SETTLED.search(head) or _PROPOSED.search(head) and _AN_HOUR.match(claim, a):
         return True
     if not (about := list(_ABOUT.finditer(since))) or _BACK.search(since, about[-1].end()):
         return False

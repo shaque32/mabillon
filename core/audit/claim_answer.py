@@ -27,6 +27,7 @@ from core.audit import (
     claim_counts,
     claim_days,
     claim_events,
+    claim_named,
     claim_other,
     claim_periods,
     claim_quotes,
@@ -635,7 +636,8 @@ class AnswerCheck:
                     why = [*why, *reach.problems(p)]
                     if not why and p.finding == "differs":
                         why = self._as_claimed(claim, p, beside, reach)
-            if not why and p.finding == "shown":
+                        why = why or claim_named.copy_fits(self, claim, p, beside, reach)
+            if not why and p.finding in ("shown", "confirm"):
                 cut = claim_quotes.cut_short(claim, p.words, self._rows(p))
                 cut = cut or claim_confirm.saved_as(self, p)
                 why = [cut] if cut else []
@@ -789,7 +791,7 @@ class AnswerCheck:
     def _how_it_went(self, claim: str, p: Part, beside: Iterable[str]) -> str:
         """What core/audit/claim_calls.py says of a part that rests on call records alone."""
         rows = [self.search.row(c.id) for c in p.records]
-        if p.finding not in ("shown", "differs") or not rows or any(not r or r.group for r in rows):
+        if p.finding == "open" or not rows or any(not r or r.group for r in rows):
             return ""
         said, near = _flat(p.words), self._near(claim, p, rows)
         if p.finding == "differs":
@@ -1133,6 +1135,8 @@ class AnswerCheck:
         if not (
             text
             or timed
+            or claim_named.only_an_app(p.words)
+            or claim_named.both_named(self, claim, p, rows)
             or not texts
             and self.calls.tells(said)
             or self.counter.went_so(claim, self._span(claim, p), rows)
@@ -1152,7 +1156,8 @@ class AnswerCheck:
         for some in (p.records, *each):  # one that is cited to compare with does not fit it
             shown = p.model_copy(update={"finding": "shown", "records": some})
             went = self._how_it_went(claim, shown, beside)
-            why += [went] if went else self._grounds(claim, shown) + reach.problems(shown)
+            bare = shown.model_copy(update={"why": ""})  # its reason says why it would differ
+            why += [went] if went else self._grounds(claim, shown) + reach.problems(bare)
             why += self._details(claim, shown, {c.id for c in some}, beside)
         self._opened = opened
         if not why and self._close(claim, p, rows, beside):
@@ -1308,7 +1313,7 @@ class AnswerCheck:
                     f"the zone of {r.source_id} is known, {known.key}: compare the time with that,"
                     " and leave 'confirm' out"
                 ]
-        if not self._points_to_a_zone(c.because):
+        if not self._points_to_a_zone(c.because, c.zone or ""):
             return [
                 "'because' names nothing in the records that points to that zone: give the message"
                 " or the contact that does, with its id or its words, or it is open"
@@ -1319,12 +1324,13 @@ class AnswerCheck:
             return ["the claim does not say its time is in UTC, so fitting only UTC is not a match"]
         return []
 
-    def _points_to_a_zone(self, because: str) -> bool:
+    def _points_to_a_zone(self, because: str, zone: str) -> bool:
         """Whether a reason names a message or a contact of the case, by its id or its words, or a
         place that a message names. A call says nothing of where the phone was."""
         ids = [i.rstrip(".") for i in claim_who.AN_ID.findall(because)]
-        if any(not i.startswith("call:") and get_record(self.conn, i) for i in ids):
-            return True
+        ids = [i for i in ids if not i.startswith("call:") and get_record(self.conn, i)]
+        if ids:
+            return claim_named.points_to_zone(self, because, ids, zone)
         places = re.findall(r"(?<![.!?] )(?<!^)\b[A-Z][a-z]{3,}(?: [A-Z][a-z]+)*", _blank(because))
         said = [q.strip(" .,") for q in _QUOTED.findall(because)] + [
             x for x in places if _lower(x[:3]) not in _MONTH and not _WEEKDAY.search(x)
@@ -1372,11 +1378,12 @@ class AnswerCheck:
         """Clock times, days, numbers, lengths and quoted words of a part, each against the
         records it rests on."""
         out: list[str] = []
-        if p.finding == "shown":
+        if p.finding in ("shown", "confirm"):
             out += self._miscounted(claim, p)
             out += [x] if (x := claim_other.not_between(self, claim, p)) else []
             out += [x] if (x := claim_other.another_until(p, self._rows(p))) else []
             out += self._unlike(claim, p) + self._none_longer(claim, p) + self._content(claim, p)
+            out += claim_named.problems(self, claim, p)
             cited = [self.search.row(c.id) for c in p.records]
             if cited and all(cited) and (why := other_phone(self.counter, _flat(p.words), cited)):
                 out.append(why)
@@ -2041,6 +2048,10 @@ class AnswerCheck:
                 if len(held) > 1 and not all(claim_times.fits_length(x, [h]) for h in held):
                     out.append(f"not every call it cites lasted {x.said}")
                     continue
+            slow = claim_named.slow_answer(self, blank, x, cited, others)
+            if slow is not None:
+                out += [slow] if slow else []
+                continue
             calls = any(not r.group for r in (*cited, *found))
             if x.use == "difference":
                 long = [r.duration_s for r in (*cited, *others) if r.duration_s is not None]

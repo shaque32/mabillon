@@ -45,7 +45,8 @@ _VERBS = {
     r"|explain(?:ed|ing)|offer(?:ed|ing)|mention(?:ed|ing)|announc(?:ed|ing)|suggest(?:ed|ing)"
     r"|propos(?:ed|ing)|admitt(?:ed|ing)|confirm(?:ed|ing)|insist(?:ed|ing)"
     r"|acknowledg(?:ed|ing)|quipped|wondered|agreed|demand(?:ed|ing)|threaten(?:ed|ing)"
-    r"|quot(?:ed|ing)|not(?:ed|ing)|reported|reporting|observ(?:ed|ing)|claimed|claiming|sp(?:oke"
+    r"|quot(?:ed|ing)|named(?= an? (?:\w+ )?price\b)"
+    r"|not(?:ed|ing)|reported|reporting|observ(?:ed|ing)|claimed|claiming|sp(?:oke"
     r"|eaks?)(?= of)",
     "send": r"sent|sends?|sending|forward(?:ed|ing)|shar(?:ed|es|ing)|text(?:ed|ing)"
     r"|messag(?:ed|ing)(?! (?:app|service|platform|program))|e-?mail(?:ed|ing)|relay(?:ed|ing)"
@@ -80,6 +81,7 @@ _ADVERB = re.compile(
 _NO_NOUN = re.compile(
     r"\w+(?:ed|ing)|came|went|ran|began|kept|through|per|upon|than|like|out|up|ever|always|often|yet|instead|rather|almost|anymore"
 )
+_WHO = re.compile(r"[\s,;]*(?:and )?who (?:[a-z]+ ){0,2}")
 _BE = re.compile(r"(?:was|were|is|are|been|being|be)")
 
 _THINGS = frozenset(  # what may say, reach or show something and is nobody
@@ -1418,12 +1420,15 @@ class WhoCheck:
                     for a, b in opened
                 ):  # fmt: skip
                     x = replace(x, side=EITHER if x.side else NO_SIDE)
+                elif x.side and x.at >= span[1] and _WHO.fullmatch(read.text, x.end, x.at):
+                    # "X texted Y, | who answered": the side Y answers from is the next part's
+                    x = replace(x, side=EITHER)
                 out.append(x)
         for v in read.verbs:
             who = v.subject
             if (
                 isinstance(who, Someone)
-                and v.elided
+                and (v.elided or who.end <= span[0] and _WHO.fullmatch(read.text, who.end, v.start))
                 and v.kind in _ACTS
                 and not v.passive
                 and span[0] <= v.start < span[1]

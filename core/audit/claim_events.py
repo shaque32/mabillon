@@ -103,7 +103,7 @@ _LATER = re.compile(
     r"|after(?: which| that| this| it|(?=,))"
     r"|in turn|followed(?: up)?(?: by| with)?)\b"
 )
-_EARLIER = re.compile(r"\bbefore(?: that| this| it|(?=,))\b")
+_EARLIER = re.compile(r"\bbefore(?: that| this| it| which|(?=,))\b")
 _THAT_ONE = re.compile(r"(?:after|before|following|prior to) (?:that|this) ")
 _ANEW = re.compile(r"\b(?:again|another|once more|a second|a third)\b")
 _ANSWERS = re.compile(r"repl(?:ied|ies|ying|y)|respond(?:ed|s|ing)|response|answer(?:ed|s|ing)?")
@@ -658,6 +658,8 @@ class Events:
     def _opens(self, rx: re.Pattern[str], at: int) -> str:
         """The "after" or "before" that a statement opens with, when an act follows it."""
         m = rx.match(self.read.text, at) or rx.match(self.read.text, self._dated(at))
+        if m and self.check.days._event_name(self.claim[m.end() :]):
+            return ""  # "the day before the MEETING, ...": an event of the document, no record
         if not m or not self._part_at(m.end() - 1) or _NO_CLAUSE.match(self.read.text, m.end()):
             return ""
         return m[0].strip(" ,.")

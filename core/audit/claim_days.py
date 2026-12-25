@@ -766,7 +766,9 @@ class Days:
         n, a = self.clauses.index(c), c.spans[0][0]
         head = self.text[self._sentence(a)[0] : a]
         opens = not self._acts(self._sentence(a)[0], a) or re.search(
-            r"\b(?:and|but|that),? $", head
+            r"\b(?:and|but|that),? (?:(?:[\w-]+ ){0,4}?(?:seconds?|minutes?|hours?|days?) "
+            r"|(?:shortly|just|soon) )?$",
+            head,
         )
         others = self.clauses[n + 1 :] if opens else reversed(self.clauses[:n])
         here = self._sentence(a)
@@ -1105,10 +1107,12 @@ class Days:
             fits_ = self._event_test(e, m["w"], head)
             if fits_ is None or (_NOT_SO.search(" ".join(t[a:b] for a, b in c.spans))):
                 continue
-            at = fits_[0]
-            ok = any(fits_[1](r) for r in self._rows_at(m.start(), c))
+            at, holds = fits_
+            ok = holds and any(holds(r) for r in self._rows_at(m.start(), c))
             said = " ".join(self.claim[at:end].split())
             why = "" if ok else (
+                f"the document gives no hour of the {name.upper()}, so {said!r} is open"
+            ) if holds is None else (
                 f"no record it rests on stands at {said!r}: by the document the {name.upper()} was"
                 f" on {e.first:%B} {e.first.day}, {e.first.year}"
             )  # fmt: skip
@@ -1117,9 +1121,10 @@ class Days:
 
     def _event_test(
         self, e: Event, way: str, head: str
-    ) -> tuple[int, Callable[[Any], bool]] | None:
+    ) -> tuple[int, Callable[[Any], bool] | None] | None:
         """Where what is counted from an event begins, by the words before its name, and how a
-        record is told to stand there; None for words that say no more than its name."""
+        record is told to stand there, which nothing tells when the document gives no hour of it;
+        None for words that say no more than its name."""
         head = re.sub(r" to the day $", " ", head)  # "two weeks to the day after"
         back = way in ("before", "prior to")
         sign = -1 if back else 1
@@ -1129,6 +1134,10 @@ class Days:
                 lo <= sign * (d - x).days <= hi for d in self._day_of(r) for x in (e.first, e.last)
             )
 
+        def eve(r: Any) -> bool:  # of the event's own day, only what stands late on it
+            return bool(days(1, 1)(r)) or any(x.hour >= 17 and x.date() == e.first
+                                              for x in self._local(r))  # fmt: skip
+
         def gap(test: Callable[[float], bool]) -> Callable[[Any], bool]:
             start = datetime.combine(e.first, time(0)) + timedelta(minutes=e.minute or 0)
             return lambda r: any(
@@ -1136,11 +1145,16 @@ class Days:
                 for x in self._local(r)
             )
 
+        if way == "during" and e.first == e.last and e.minute is None:
+            return len(head), None  # nobody knows when that day it began or ended
         if way == "during" or way == "of" and (m := _THE_DAY.search(head)):
             at = len(head) if way == "during" else m.start()
             return at, lambda r: any(e.first <= d <= e.last for d in self._day_of(r))
         if way in ("following", "since"):
             return len(head), days(0, 10**6)
+        if way == "of" and re.search(r"\bwithin (?:[\w-]+ ){1,4}$", head) and e.minute is None:
+            if soon := next((x for x in claim_times.amounts(head) if x.end >= len(head) - 1), None):
+                return soon.at, None  # "within an hour of the STOP"
         if way not in ("after", "before", "prior to"):
             return None
         if m := _DAYS_TO.search(head):
@@ -1152,18 +1166,20 @@ class Days:
             return m.start(), days(*((0, n[1]) if m["the"] else n))
         if m := _THE_DAY.search(head):
             # the evening before a night's theft may be that very day's
+            if back and m["part"] in ("night", "evening") and e.first == e.last:
+                return m.start(), eve
             same = back and m["part"] or e.first != e.last
             return m.start(), days(*((1, 7) if m["wd"] else (0 if same else 1, 1)))
         # "within an hour after": only when the document says at what time it was
         many = next((x for x in claim_times.amounts(head) if x.end >= len(head) - 1), None)
         for rx, _, hi in _WORDY:
             if many is None and (m := re.search(rf"(?:{rx.pattern}) $", head)):
-                if e.minute is None:
-                    return None
+                if e.minute is None:  # "in the hours before" may still be told by the day
+                    return (m.start(), None) if hi <= 3600 else None
                 return m.start(), gap(lambda g, hi=hi: -300 <= g <= hi + 300)
         if many:
             if e.minute is None:
-                return None
+                return many.at, None
             return many.at, gap(lambda g: g >= -300 and claim_times.fits_gap(many, [max(g, 0)]))
         return len(head), days(0, 10**6)
 
