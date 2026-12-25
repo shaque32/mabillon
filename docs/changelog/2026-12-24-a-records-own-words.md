@@ -30,7 +30,10 @@
     there was no report at all. The command line says so and ends with an error, also for a bundle
     it exported; `make eval` and the validation run still stop on it.
   - A bundle that leaves records out carries, in `withheld.jsonl`, the names of left-out records its
-    report has to list, so it renders the same report on its own (`docs/bundle.md`). Report 0.48.0.
+    report has to list, so it renders the same report on its own (`docs/bundle.md`). A
+    left-out name and left-out quoted words that say the same are two items in it. The check takes
+    only the kinds of name an export writes, and the report prints a kind as text, never as markup.
+    Report 0.48.0.
 - Where: PR #380
 - Verified: `tests/test_record_words.py`, on synthetic case01. The four words in 36 text fields, and
   six names in every name field and as the examiner's: no page and no bundle refused, no claim left
