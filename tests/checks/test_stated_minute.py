@@ -1,0 +1,147 @@
+"""The call that began in the minute a claim states (caller 1.2.0, nearest_record shape 4; rules
+draft 3, Arsh, 2026-12-24), on small logs. Every value is invented."""
+
+from __future__ import annotations
+
+from datetime import datetime as D
+from typing import Any
+
+import pytest
+
+from core.audit.assumptions import instantiate
+from core.audit.checks import run_checks
+from core.audit.checks.nearest import NearestRecordCheck
+from core.contracts import CheckOutcome as O
+from core.contracts import CheckResult
+from tests.checks.helpers import window
+from tests.checks.test_reason_lines import LINKED, OTHER, OWN, OWNER, PLAIN, Y, case
+
+START, END = D(2026, 6, 2, 11, 46), D(2026, 6, 2, 12, 2)
+SAID = "On June 2, 2026, at about 11:54 a.m."
+
+
+def at(minute: int, second: int = 30) -> str:
+    return f"2026-06-02T{15 + minute // 60}:{minute % 60:02}:{second:02}Z"  # 11:MM in New York
+
+
+def by_y(k: int, ts: str | None, **more: Any) -> dict[str, Any]:
+    return {"id": f"c:{k}", "kind": "c", "from": LINKED, "to": OWN, "ts": ts,
+            "way": "incoming", **more}  # fmt: skip
+
+
+def by_owner(k: int, ts: str | None, **more: Any) -> dict[str, Any]:
+    return {"id": f"c:{k}", "kind": "c", "from": OWN, "to": LINKED, "ts": ts,
+            "way": "outgoing", **more}  # fmt: skip
+
+
+def read(
+    rows: list[dict[str, Any]], raw: str = SAID, start: D = START, end: D = END, **p: Any
+) -> tuple[CheckResult, CheckResult | None]:
+    """The caller check on "Y called the owner ..." and the near miss beside it, if any."""
+    conn = case(rows)
+    a = instantiate(
+        "C1",
+        "caller",
+        {"person_ids": [OWNER, Y], "device_ids": ["dev:p1"], "channels": ["call"],
+         "sent_by": [Y], "window": window(start, end, raw), **p},
+    )  # fmt: skip
+    (r,) = run_checks(a, conn)
+    near = NearestRecordCheck().after([a], [r], conn)
+    return r, near[0] if near else None
+
+
+def test_the_call_placed_as_claimed_in_the_stated_minute_passes():
+    r, near = read([by_y(1, at(54)), by_owner(2, at(57))])
+    assert r.outcome is O.PASS and r.record_ids == ("c:1",) and near is None
+    assert "that are or may be between them, only c:1 began in that minute" in r.detail
+    assert "so 1 other call(s) in the window are not the one the claim names" in r.detail
+
+
+def test_the_call_placed_the_other_way_is_named_and_decides_nothing():
+    r, near = read([by_y(1, at(57)), by_owner(2, at(54))])
+    assert r.outcome is O.INCONCLUSIVE
+    assert near is not None and near.outcome is O.INCONCLUSIVE and near.record_ids == ("c:2",)
+    assert "c:2 at 2026-06-02 11:54:30 EDT" in near.detail
+    assert "It was placed by the other side" in near.detail
+    # the claim may mean the call Y did place at 11:57, so the expert is told of it
+    assert "1 other call in the claim's time range was placed as the claim says" in near.detail
+    assert "c:1 at 2026-06-02 11:57:30 EDT" in near.detail
+
+
+def test_one_call_logged_twice_in_the_minute_is_one_near_miss():
+    _, near = read([by_y(1, at(57)), by_owner(2, at(54, 5)), by_owner(3, at(54, 9))])
+    assert near is not None and near.record_ids == ("c:2",)
+    assert "c:3" in near.detail and "may be this call stored twice" in near.detail
+
+
+@pytest.mark.parametrize("ts", [at(53, 0), at(53, 59), at(55, 0), at(55, 59), None])
+@pytest.mark.parametrize(
+    "other",
+    [
+        by_owner(9, None),
+        by_y(9, None),
+        by_y(9, None, way="unknown"),
+        by_y(9, None, **{"from": None, "to": None}),  # names neither side
+        by_owner(9, None, to=None),  # names the phone's own side only
+        by_y(9, None, **{"from": PLAIN}),  # Y's number in another spelling, perhaps
+        by_y(9, None, to=PLAIN),  # may name Y's line twice
+    ],
+)
+@pytest.mark.parametrize("way", ["as claimed", "the other way"])
+def test_nothing_is_read_when_another_call_is_beside_the_minute_or_undated(way, other, ts):
+    one, far = (by_y, by_owner) if way == "as claimed" else (by_owner, by_y)
+    r, near = read([one(1, at(54)), far(2, at(59)), {**other, "ts": ts}])
+    assert r.outcome is O.INCONCLUSIVE and near is None
+
+
+@pytest.mark.parametrize("ts", [at(52, 59), at(56, 0)])
+def test_a_call_more_than_a_minute_away_does_not_stop_it(ts):
+    r, _ = read([by_y(1, at(54)), by_y(9, ts, **{"from": PLAIN})])
+    assert r.outcome is O.PASS and r.record_ids == ("c:1",)
+
+
+def test_a_call_with_somebody_else_in_the_minute_is_not_between_them():
+    r, _ = read([by_y(1, at(54)), by_owner(2, at(57)), by_y(3, at(54), **{"from": OTHER})])
+    assert r.outcome is O.PASS and r.record_ids == ("c:1",)
+    # and the line does not say that no other call began then
+    assert "Of the calls that are or may be between them, only c:1 began" in r.detail
+
+
+def test_the_line_says_when_only_calls_of_the_stated_length_were_read():
+    rows = [by_y(1, at(54), s=60), by_owner(2, at(57), s=60), by_owner(3, at(55), s=900)]
+    r, _ = read(rows, duration_s=(45, 75))
+    assert r.outcome is O.PASS and r.record_ids == ("c:1",)
+    assert "Of the calls of that length that are or may be between them, only c:1" in r.detail
+
+
+@pytest.mark.parametrize(
+    ("raw", "start", "end", "minute"),
+    [
+        ("On June 2, 2026, at 11:54 a.m.", START, END, 54),  # no "about"
+        ("between about 11:46 a.m. and 12:02 p.m.", START, END, 54),  # a range
+        ("at about 11:55 a.m.", D(2026, 6, 2, 11, 47), D(2026, 6, 2, 12, 3), 55),  # rounded
+        ("at about 11:50 a.m.", D(2026, 6, 2, 11, 42), D(2026, 6, 2, 11, 58), 50),
+        ("at about noon", D(2026, 6, 2, 11, 52), D(2026, 6, 2, 12, 8), 60),
+        ("at about 11:54 p.m.", START, END, 54),  # not the window's middle
+    ],
+)
+def test_other_ways_to_state_a_time_are_not_read_to_the_minute(raw, start, end, minute):
+    rows = [by_y(1, at(minute)), by_owner(2, at(minute + 3))]
+    r, near = read(rows, raw, start, end)
+    assert r.outcome is O.INCONCLUSIVE and near is None
+    rows = [by_owner(1, at(minute)), by_y(2, at(minute + 3))]
+    assert read(rows, raw, start, end)[1] is None
+
+
+def test_a_missed_call_or_an_unknown_direction_is_never_a_near_miss():
+    for way in ("unknown", "missed"):
+        rows = [by_owner(1, at(54), way=way), by_y(2, at(57))]
+        r, near = read(rows)
+        assert r.outcome is O.INCONCLUSIVE and near is None, way
+
+
+def test_calls_all_one_way_read_as_before():
+    r, near = read([by_owner(1, at(54)), by_owner(2, at(57))])
+    assert r.outcome is O.FAIL and near is None
+    r, near = read([by_y(1, at(54)), by_y(2, at(57))])
+    assert r.outcome is O.PASS and r.record_ids == ("c:1", "c:2") and near is None

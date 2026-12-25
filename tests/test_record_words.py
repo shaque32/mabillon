@@ -824,6 +824,24 @@ def test_the_line_about_another_tab_names_two_cases_by_label(name):
     assert "[case name" in labels.write(line.format("Leader 2", name))[0].split(", but ")[1]
 
 
+@pytest.mark.parametrize(
+    ("field", "name", "line"),
+    [
+        ("messages.ts_raw", "Deleted", "Time as stored: {} (2026-03-05 07:31:00 UTC)"),
+        ("calls.ts_raw", "Deleted", "Time as stored: {} (2026-03-05 07:31:00 UTC)"),
+        ("threads.app", "not guilty", "It is on {}, and the claim says SMS"),
+        ("threads.app", "not guilty", "It is on {}, stored as"),
+    ],
+)
+def test_a_near_miss_names_a_stored_time_or_app_by_its_label(conn, field, name, line):
+    page = f"<p>{line.format(name)}</p>"
+    assert _written(page, conn) == page
+    _name(conn, field, name)
+    new = _written(page, conn)
+    check_report_text(new)
+    assert name not in new and " 1]" in new
+
+
 def test_a_word_in_a_tag_is_read_the_same_way(conn):
     _name(conn, "accounts.display_name", "Deleted Account")
     _name(conn, "contacts.name", "the leader")

@@ -112,9 +112,10 @@ ID_FIELDS = (
 _BESIDE = (
     ("accounts", "identifier", ("for the number {}", "tel {}")),
     ("calls", "app", ("(call on {})", "A call on {}")),
-    ("calls", "ts_raw", ("(printed {})", "as printed {}")),
-    ("messages", "ts_raw", ("(printed {})", "as printed {}")),
+    ("calls", "ts_raw", ("(printed {})", "as printed {}", "Time as stored: {}")),
+    ("messages", "ts_raw", ("(printed {})", "as printed {}", "Time as stored: {}")),
     ("threads", "app", ("{} message from", "(message on {})")),
+    ("threads", "app", ("It is on {}, and the claim says", "It is on {}, stored as")),
     ("devices", "label", ("Device: {}", "by stipulation ({})")),
     ("sources", "file_name", ("{} (curated_report)", "{} (full_extraction)", "{} (unknown)")),
     ("sources", "file_name", ("{} (examiner-curated report)", "{} (full extraction)")),

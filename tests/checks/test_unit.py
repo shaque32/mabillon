@@ -542,7 +542,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # spellings are read as one), and a recipient writing the sender's number in another
     # spelling leaves a row with no receiver (import check F1)
     assert CHECKS["absence"].version == "1.3.1"
-    assert CHECKS["caller"].version == "1.1.1"
+    assert CHECKS["caller"].version == "1.2.0"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
     # keeps them from passing or failing as if it were not there (#264).

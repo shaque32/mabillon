@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+import re
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
@@ -29,10 +31,14 @@ from core.audit.checks._common import (
 )
 from core.audit.checks.base import TemplateCheck
 from core.audit.checks.count import DUPLICATE_S, _sending_side
-from core.contracts import AssumptionParams, CheckOutcome, CheckResult
+from core.contracts import AssumptionParams, CheckOutcome, CheckResult, TimeWindow
 
 _PLACED_BY_PHONE = frozenset({"outgoing"})
 _PLACED_BY_OTHER = frozenset({"incoming", "missed"})
+_ABOUT_RE = re.compile(r"\b(?:about|approximately|around)\b", re.IGNORECASE)
+_CLOCK_RE = re.compile(
+    r"\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|\b(?:noon|midnight)\b", re.IGNORECASE
+)
 
 
 class CallerCheck(TemplateCheck):
@@ -66,9 +72,25 @@ class CallerCheck(TemplateCheck):
     # 1.1.1: wording only: the line on another spelling of a number names the spellings on
     # its calls, those of a call that may name one line twice too
     # (fidelity check, 2026-12-22).
-    version = "1.1.1"
+    # 1.2.0: a claim that states its minute passes on the call that began in it, when that call
+    # was placed as claimed; placed the other way, it is named and the check stays open (Arsh,
+    # 2026-12-24). Calls held since 1.1.0 (another spelling, one line named twice) count among
+    # the others.
+    version = "1.2.0"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
+        return self._read(assumption_id, p, data)[0]
+
+    def other_way(self, p: AssumptionParams, data: CaseData) -> tuple[list[str], list[str]] | None:
+        """The call that began in the minute the claim states and was placed by the other side
+        (its rows, when the phone and an app both log it), with the calls in the window placed
+        as claimed; None when there is no such call.
+        Its near miss is `nearest_record`'s to store, for an expert to confirm."""
+        return self._read("", p, data)[1]
+
+    def _read(
+        self, assumption_id: str, p: AssumptionParams, data: CaseData
+    ) -> tuple[CheckResult, tuple[list[str], list[str]] | None]:
         if p.window is None:
             raise ValueError("the caller check needs a window")
         sources = data.sources_for(p.device_ids)
@@ -85,8 +107,8 @@ class CallerCheck(TemplateCheck):
         )
         notes = [n for x in found for n in x.notes] + zone_notes(data, p.window, sources)
 
-        def inconclusive(why: str) -> CheckResult:
-            return self.done(
+        def inconclusive(why: str) -> tuple[CheckResult, None]:
+            open_result = self.done(
                 assumption_id,
                 CheckOutcome.INCONCLUSIVE,
                 searched,
@@ -94,6 +116,7 @@ class CallerCheck(TemplateCheck):
                 [],
                 sources,
             )
+            return open_result, None
 
         if side is None:
             return inconclusive("Cannot read a caller: the assumption does not name one side")
@@ -109,6 +132,8 @@ class CallerCheck(TemplateCheck):
             )
 
         rows = _calls(data, ids[0] | ids[1])
+        minute = _stated_minute(p.window)
+        when_at: dict[str, datetime | None] = {}
         wanted_devices = set(p.device_ids)
         agree: list[str] = []
         against: list[str] = []
@@ -132,6 +157,7 @@ class CallerCheck(TemplateCheck):
                     continue
             phone_at = phone_side(data, r["device_id"], pids)
             ts = r["ts"]
+            when_at[r["id"]] = ts
             if r["twice"]:
                 # a call that names one line twice: who was on it is not known (`_sides`)
                 if ts is None or in_window(ts, p.window):
@@ -202,9 +228,11 @@ class CallerCheck(TemplateCheck):
                 against.append(r["id"])
         # A call that names neither side (an Android voicemail row) may be this call or one
         # placed the other way: it holds a pass and a fail open (overseer, 2026-12-15).
+        no_side = calls_with_no_side(data, sources, wanted_devices, pids)
+        when_at |= {r.id: r.ts_utc for r in no_side}
         sideless = [
             r.id
-            for r in calls_with_no_side(data, sources, wanted_devices, pids)
+            for r in no_side
             # the phone's own call log ("unknown") too: LEAPP stores another app's call placed
             # through telecom there, with no sides (Claude duet on 9d1718d)
             if (not apps or r.app.strip().lower() in apps | {"unknown"})
@@ -284,6 +312,7 @@ class CallerCheck(TemplateCheck):
             or p.duration_s[0] <= r.duration_s <= p.duration_s[1]
         ]
         held_forms = [r.id for r in held]
+        when_at |= {r.id: r.ts_utc for r in held}
         # A call both sides are on was read above unless it is on another phone than the claim's:
         # said so, or the verdict line would deny it (Claude review on #372).
         elsewhere = [r for r in held if involves_all(r, ids)]
@@ -314,6 +343,36 @@ class CallerCheck(TemplateCheck):
             <= set(sideless) | set(own_only) | set(one_side) | set(held_forms) | set(twice)
         )
         record_ids = [*agree, *against, *unread]
+        # The claim states its minute ("about 11:54 a.m."), and calls went both ways in the
+        # window. A call placed as claimed in that minute settles it. One placed the other way
+        # does not: another call in the window, placed as claimed, fits "about 11:54" too, so the
+        # check stays open and names it (nearest_record, for an expert to confirm).
+        other_way = None
+        if minute is not None and (agree or against) and (unread or (agree and against)):
+            every = {
+                *(*agree, *against, *unread, *sideless, *own_only, *one_side),
+                *(*twice, *held_forms),  # all of them, not only the first few `unread` shows
+            }
+            named = _in_the_minute(minute, {i: when_at[i] for i in every})
+            shown = ", ".join(sorted(named or ()))
+            # someone else's call, or one of another length, may have begun then too
+            of_length = "of that length " if p.duration_s is not None else ""
+            if named and named <= set(agree):
+                rest = len(every - named)
+                agree, against, unread = sorted(named), [], []
+                record_ids = [*agree]
+                lines.append(
+                    f"The claim states {minute:%H:%M}. Of the calls {of_length}that are or may be "
+                    f"between them, only {shown} began in that minute and none in the minute "
+                    f"before or after it, so {rest} other call(s) in the window are not the one "
+                    "the claim names"
+                )
+            elif named and named <= set(against):
+                lines.append(
+                    f"The claim states {minute:%H:%M}. {shown} began in that minute, placed by the "
+                    "other side"
+                )
+                other_way = (sorted(named), list(agree))
         if not record_ids:
             return inconclusive(
                 "No call between them in the window. Not found does not mean it did not happen"
@@ -342,9 +401,38 @@ class CallerCheck(TemplateCheck):
                 else "The calls in the window do not all say the same caller, or some do not say"
                 " who placed them"
             )
-        return self.done(
+        done = self.done(
             assumption_id, outcome, searched, sentences(lines, verdict, notes), record_ids, sources
         )
+        return done, other_way
+
+
+def _stated_minute(w: TimeWindow) -> datetime | None:
+    """The one minute an approximate time states ("at about 11:54 a.m."), in the claim's zone:
+    the middle of the window built around it. None when the words state no single time of day
+    with "about", or a minute that ends in 0 or 5, which may be rounded further than a minute."""
+    clocks = list(_CLOCK_RE.finditer(w.raw))
+    if len(clocks) != 1 or clocks[0].group(2) is None or not _ABOUT_RE.search(w.raw):
+        return None
+    m = clocks[0]
+    t = (w.start_utc + (w.end_utc - w.start_utc) / 2).astimezone(ZoneInfo(w.tz))
+    t = (t + timedelta(seconds=1)).replace(second=0, microsecond=0)
+    hour = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "p" else 0)
+    if (t.hour, t.minute) != (hour, int(m.group(2))) or t.minute % 5 == 0:
+        return None
+    return t
+
+
+def _in_the_minute(minute: datetime, times: dict[str, datetime | None]) -> set[str] | None:
+    """The calls that began in the stated minute, when some did and every other one began more
+    than a minute away from it: outside the minute before and the minute after, so a time
+    rounded up or down still names the same call. None otherwise, or with an undated call."""
+    if any(t is None for t in times.values()):
+        return None
+    one = timedelta(minutes=1)
+    near = {i for i, t in times.items() if t is not None and minute - one <= t < minute + 2 * one}
+    named = {i for i in near if minute <= times[i] < minute + one}  # type: ignore[operator]
+    return named if named and near == named else None
 
 
 def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:

@@ -47,7 +47,9 @@ include it:
 | `history` | Earlier audit runs' assumptions, checks, evidence, reviews and verdicts |
 | `feedback` | The expert's flags about Mabillon (`flag.add`, `flag.withdraw`) |
 
-No verdict rests on what is left out: the rules skip dismissed and irrelevant items. Mabillon runs
+No verdict rests on what is left out: the rules skip dismissed and irrelevant items. The one
+exception, a dismissed record that a claim's count includes (rules 2d and 3g), always ships.
+Mabillon runs
 `verify-bundle` on every bundle before writing it and refuses one that fails, so a scope that
 left out a row a verdict needs is never written.
 
