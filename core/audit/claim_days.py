@@ -201,9 +201,9 @@ def _zone(m: re.Match[str]) -> tzinfo:
 
 
 def zone_of(claim: str, at: int, clocks: Sequence[int]) -> tzinfo | None:
-    """The zone that its sentence, or "all times are in ..." elsewhere, gives the clock time that
-    ends at a place and has none written right after it. None when it names none, two, or the
-    phone's own as well. `claim` has its quotes blanked; `clocks` are the ends of its clock times."""
+    """The zone that its sentence, or "all times are in ..." elsewhere, gives the clock time
+    that ends at a place and has none written right after it. None when it names none, two, or
+    the phone's own as well. `claim` has its quotes blanked, `clocks` are where its times end."""
     a, b = sentence(claim, at)
     said: list[re.Match[str]] = [
         m for m in _ZONE_SAID.finditer(claim, a, b)
@@ -428,9 +428,11 @@ _HAPPENED = re.compile(
 _THE_DAY = re.compile(
     rf"\b(?:the|that) (?:(?P<wd>{_WEEKDAY})(?: (?:{_PART}))?|day|date|(?P<part>{_PART})) $"
 )
-_KIND_OF_EVENT = (
-    r"(?: (?:theft|burglary|robbery|shooting|stop|search|arrest|seizure|raid|fire|meeting"
-    r"|surveillance))?"
+_EVENTS = (
+    r"(?:thefts?|burglary|burglaries|robbery|robberies|shooting|stabbing|homicide|murder|assault"
+    r"|stop|search|arrest|seizure|raid|fire|meeting|surveillance|transfer|recovery|delivery"
+    r"|purchase|buy|sale|deal|crash|collision|accident|incident|kidnapping|abduction|visit|trip"
+    r"|interview|encounter|pursuit|chase|exchange|operation|drop|pickup|break-in|event)"
 )
 
 
@@ -512,6 +514,10 @@ _NO_THEN = re.compile(  # "the next call", "since then", "two minutes later": re
 )
 _REPLIED = re.compile(
     r"\b(?:replied|responded|wrote back|texted back|called (?:\w+ )?back|returned the call)\b"
+)
+_PRECEDED = re.compile(  # "followed within seconds by"
+    r"\b(?P<w>preceded|followed)\b(?:(?P<by>(?: [\w-]+){0,5}? by\b)"
+    r"|(?= (?:the|an?|his|her|their|that|this|[\w-]+['’]s)\b))"
 )
 _NOT_SO = re.compile(
     r"\b(?:no|not|never|none|nothing|neither|without|nobody|last|first|only|until|ever|every|each"
@@ -633,7 +639,8 @@ class Days:
                 under.append((m.start(), b))
         if not self._acts(0, len(t)):
             return [Clause([(0, len(t))])]
-        cuts = {0, len(t)} | {a for a, _ in self.read.events} | {x for s in under for x in s}
+        events = {a for a, _ in self.read.events if not any(x < a < y for x, y in under)}
+        cuts = {0, len(t)} | events | {x for s in under for x in s}
         out: list[Clause] = []
         lead: list[tuple[int, int]] = []
         for a, b in pairwise(sorted(cuts)):
@@ -815,6 +822,24 @@ class Days:
                 out.append(Reading(m.start(), m.end(), self._in_order(prior.rows, rows, m[0])))
         return out
 
+    def _precedes(self) -> list[Reading]:
+        """ "His call preceded her text", "the call was followed by a text"."""
+        t, out = self.text, []
+        for m in _PRECEDED.finditer(t):
+            a, b = self._sentence(m.start())
+            left, right = Clause([(a, m.start())]), Clause([(m.end(), b)])
+            if self._told(*m.span()) or _NOT_SO.search(t[a:b]):
+                continue
+            if not (self._acts(a, m.start()) and self._acts(m.end(), b)):
+                continue
+            for c in (left, right):
+                self._find_rows(c)
+            pair = (left.rows, right.rows)
+            if (m["w"] == "preceded") == bool(m["by"]):
+                pair = pair[::-1]
+            out.append(Reading(m.start(), m.end(), self._in_order(*pair, m[0])))
+        return out
+
     # ------------------------------------------------------------------ gaps
 
     def _pairs(self, at: int, end: int, way: str) -> tuple[list[tuple[Any, Any]], bool]:
@@ -883,7 +908,7 @@ class Days:
             c = self._clause(m.start())
             if c is None or c.under or not self._before(c):
                 continue
-            most = 65 if "hour" in m[0] else 5 if "second" in m[0] else 30
+            most = 65 if "hour" in m[0] else 5 if "second" in m[0] else 30 if "min" in m[0] else 15
             r = self._gap(m.start(), m.end(), "later", m[0], lambda g, n=most: -2 <= g <= n * 60)
             out += [r] if r else []
         for m in _CLOSE.finditer(t):
@@ -989,7 +1014,9 @@ class Days:
     def _event_name(self, text: str) -> str:
         """The name of an event of the document that opens a text, "the STOP", or ""."""
         for name in sorted(self.events, key=len, reverse=True):
-            if re.match(rf"\W*the {re.escape(name)}{_KIND_OF_EVENT}\b", text, re.I):
+            m = re.match(rf"\W*the {re.escape(name)}\b(?: ({_EVENTS})\b)?", text, re.I)
+            # "the BIKE SHOP" is a place, and only its theft is an event
+            if m and (m[1] or re.search(rf"\b{_EVENTS}$", name)):
                 return name
         return ""
 
@@ -1026,6 +1053,8 @@ class Days:
             e = self.events[name]
             end = self.claim.casefold().index(name, m.end()) + len(name)
             head = t[: m.start()]
+            if re.search(r"\b(?:starting|beginning|from|since|until|by)(?: \w+){1,3} $", head):
+                continue  # the start or the end of a period
             fits_ = self._event_test(e, m["w"], head)
             if fits_ is None or (_NOT_SO.search(" ".join(t[a:b] for a, b in c.spans))):
                 continue
@@ -1067,7 +1096,9 @@ class Days:
         if way not in ("after", "before", "prior to"):
             return None
         if m := _DAYS_TO.search(head):
-            n = days_said(m)
+            # "during the week before": any day of it
+            n = (0, 8 if m["unit"] == "week" else 32) if m["the"] else None
+            n = days_said(m) if n is None or m["n"] or m["few"] else n
             if n is None:
                 return None
             return m.start(), days(*((0, n[1]) if m["the"] else n))
@@ -1235,8 +1266,8 @@ class Days:
     def readings(self) -> list[Reading]:
         if self._readings is None:
             self._readings = [
-                *self._orders(), *self._gaps(), *self._day_counts(), *self._by_event(),
-                *self._parts_of_day(), *self._months(), *self._nexts(),
+                *self._orders(), *self._precedes(), *self._gaps(), *self._day_counts(),
+                *self._by_event(), *self._parts_of_day(), *self._months(), *self._nexts(),
             ]  # fmt: skip
         return self._readings
 

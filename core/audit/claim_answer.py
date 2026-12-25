@@ -959,8 +959,15 @@ class AnswerCheck:
             return ""
         timed = so or _LENGTH.search(_blank(p.words))
         if timed and not set(re.findall(r"[^\W_]+", _timeless(rest))) - _FILLERS - _OF_TIME:
-            shown = p.model_copy(update={"finding": "shown", "searches": []})
-            if not self._details(claim, shown, {c.id for c in p.records}):
+            # a time between records is that of them all; a length is each one's own
+            sets = [p.records] if so else [[c] for c in p.records]
+            shown = {"finding": "shown", "searches": []}
+            if not any(
+                self._details(
+                    claim, p.model_copy(update={**shown, "records": x}), {c.id for c in x}
+                )
+                for x in sets
+            ):
                 return "the records it cites stand in time as this part says, so it does not differ"
         rest = _QUOTED.sub(" \0 ", p.words)
         rest = _TEN_DIGITS.sub(" \0 ", rest)

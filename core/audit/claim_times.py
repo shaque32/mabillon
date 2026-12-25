@@ -120,7 +120,8 @@ def within(bounds: tuple[str, bool, bool], minute: float, wanted: Iterable[int])
 
 _AMOUNT = re.compile(
     rf"(?<![\d.:$])\b(?:"
-    rf"(?P<h>half an?|{NUMBER}|an?)(?:\s+|-)hours?(?P<hh> and a half)?"
+    rf"(?P<h>(?:half|(?:a |three[- ])?quarters?) (?:of )?an?|{NUMBER}|an?)(?:\s+|-)hours?"
+    r"(?P<hh> and a half)?"
     rf"(?:,? (?:and )?(?P<hm>{NUMBER})(?:\s+|-)minutes?)?"
     rf"|(?P<m>\d+\.\d+|{NUMBER}|an?|half a)(?P<mh1> and a half)?(?:\s+|-)minutes?"
     r"(?P<mh2> and a half)?"
@@ -224,8 +225,13 @@ def amounts(words: str) -> list[Amount]:
         if _NO_AMOUNT.match(after):
             continue
         if m["h"]:
-            half = m["h"].casefold().startswith("half")
-            n = 1800.0 if half else number(m["h"]) * 3600 + (1800 if m["hh"] else 0)
+            part = m["h"].casefold()
+            n = (
+                1800.0 if part.startswith("half")
+                else 2700.0 if part.startswith("three") and "quarter" in part
+                else 900.0 if "quarter" in part
+                else number(part) * 3600 + (1800 if m["hh"] else 0)
+            )  # fmt: skip
             n += number(m["hm"]) * 60 if m["hm"] else 0
             slack = 60 if m["hm"] else _slack(n, before, after, 900)
         elif m["m"]:
