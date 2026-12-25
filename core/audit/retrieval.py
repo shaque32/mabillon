@@ -30,23 +30,28 @@ All of these count within k.
 
 Keyword matching folds case and ё/е and lets words of 4+ letters match as a prefix. It also looks
 in stored translations, but a candidate's text is always the original record text.
-No FTS5 for the alpha (decided in the Wave 2 plan); case databases are small enough to scan.
+No FTS5 for the alpha (decided in the Wave 2 plan): the records are read once and kept in memory for
+an audit (record_index.py), with nothing written to disk or to the case.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from heapq import merge
+from itertools import islice
 
 from pydantic import BaseModel, ConfigDict
 
 from core.audit.checks._common import SERVICE_CHANNELS, phone_message_app
 from core.audit.context import DEFAULT_WINDOW, context_ids
+from core.audit.record_index import Entry, Records, parse_ts
 from core.contracts import Assumption, EvidenceCandidate, ProvenanceTier, SourceRef
 from core.enrich.records import call_text
-from core.enrich.text import digits, extract_terms, normalize, quoted, term_matches, tokens
+from core.enrich.text import digits, extract_terms, normalize, quoted
 
 RETRIEVER_VERSION = "0.3.0"
 ALL_KINDS = ("message", "call", "contact", "attachment")
@@ -330,31 +335,14 @@ class _Hit:
     quote_hit: bool = False
 
 
-def _ts(ts_utc: str) -> datetime:
-    return datetime.fromisoformat(ts_utc.replace("Z", "+00:00"))
-
-
-def _in_window(q: RetrievalQuery, ts_utc: str | None) -> bool:
+def _in_window(q: RetrievalQuery, ts: datetime | None) -> bool:
     if not q.has_window:
         return True
-    if ts_utc is None:
+    if ts is None:
         return False  # an unknown time is never inside a window
-    ts = _ts(ts_utc)
     if q.start_utc is not None and ts < q.start_utc:
         return False
     return q.end_utc is None or ts <= q.end_utc
-
-
-def _matches(term: str, texts: Iterable[str]) -> bool:
-    norm = [normalize(t) for t in texts if t]
-    return any(term_matches(term, tokens(n), n) for n in norm)
-
-
-def _kw_score(q: RetrievalQuery, texts: Iterable[str]) -> float:
-    if not q.keywords:
-        return 0.0
-    texts = list(texts)
-    return sum(1 for kw in q.keywords if _matches(kw, texts)) / len(q.keywords)
 
 
 def _tier(q: RetrievalQuery, involved: set[str], party_hit: bool) -> int:
@@ -369,166 +357,185 @@ def _tier(q: RetrievalQuery, involved: set[str], party_hit: bool) -> int:
     return PARTY
 
 
-def _keep(q: RetrievalQuery, party_hit: bool, kw: float) -> bool:
-    if q.has_party_filter:
-        return party_hit
-    return kw > 0
+class _Matches:
+    """The records one query keeps, as positions in the case's records (record_index.py), which
+    are in rank order. A message, call or contact is kept when it names a filtered party, or,
+    when the query filters by none, when it holds a keyword; an attachment, when its file name
+    holds one."""
 
+    def __init__(self, records: Records, q: RetrievalQuery) -> None:
+        self.records, self.q = records, q
+        entries = records.entries
+        kinds = set(q.kinds)
+        self._accounts, self._threads = frozenset(q.account_ids), frozenset(q.thread_ids)
+        if q.has_window or q.apps:
+            kinds.discard("contact")  # contacts carry no time and belong to no channel
+        self._apps: dict[tuple[str | None, bool], bool] = {}
+        # position -> how many of the query's keywords it holds, for each record holding one
+        held: Counter[int] = Counter()
+        for kw in q.keywords:
+            held.update(records.holding(kw))
+        self.held = held
+        self._cards = self._party_cards() if "contact" in kinds else set()
 
-def _translations(conn: sqlite3.Connection) -> dict[str, list[str]]:
-    out: dict[str, list[str]] = {}
-    for mid, text in conn.execute("SELECT message_id, text FROM translations"):
-        out.setdefault(mid, []).append(text)
-    return out
+        def scoped(i: int) -> bool:
+            e = entries[i]
+            if e.kind not in kinds or (q.source_ids and e.source_id not in q.source_ids):
+                return False
+            return e.kind == "contact" or self._channel_ok(e)
 
+        self.scoped = scoped
+        # Records of the filtered parties, whatever they hold. Most name one side and no keyword,
+        # so they are walked in rank order only as far as a search needs.
+        self.party = self._party_positions()
+        between = self._between() if q.sides else set()
+        # The kept records that rank above, or beside, a plain record of one party: those that
+        # hold a keyword or join two sides, with the side they are kept on.
+        self.tiers: dict[int, int] = {}
+        for i in {*held, *between}:
+            if scoped(i):
+                hit = self._is_party(i)
+                if hit or entries[i].kind == "attachment" or not q.has_party_filter:
+                    self.tiers[i] = BETWEEN if i in between else PARTY if hit else 0
 
-def _messages(conn: sqlite3.Connection, q: RetrievalQuery) -> list[_Hit]:
-    recips: dict[str, set[str]] = {}
-    for mid, aid in conn.execute("SELECT message_id, account_id FROM message_recipients"):
-        recips.setdefault(mid, set()).add(aid)
-    trans = _translations(conn)
-    accs, thrs = set(q.account_ids), set(q.thread_ids)
-    out = []
-    rows = conn.execute(
-        "SELECT m.id, m.source_id, m.locator, m.thread_id, m.sender_account_id, m.ts_utc, m.body,"
-        " t.app FROM messages m JOIN threads t ON t.id = m.thread_id"
-    )
-    for mid, src, loc, thread, sender, ts, body, app in rows:
-        if q.source_ids and src not in q.source_ids or not q.channel_ok(app):
-            continue
-        involved = recips.get(mid, set()) | ({sender} if sender else set())
-        party = thread in thrs or bool(involved & accs)
-        texts = [body, *trans.get(mid, [])]
-        kw = _kw_score(q, texts)
-        if _keep(q, party, kw):
-            quote_hit = bool(q.quote) and _matches(q.quote, texts)  # type: ignore[arg-type]
-            ref = SourceRef(source_id=src, locator=loc)
-            out.append(_Hit(mid, ref, body, ts, kw, _tier(q, involved, party), quote_hit))
-    return out
+    def _channel_ok(self, e: Entry) -> bool:
+        key = (e.app, e.kind == "call")
+        if key not in self._apps:
+            self._apps[key] = self.q.channel_ok(*key)
+        return self._apps[key]
 
+    def _is_party(self, i: int) -> bool:
+        e = self.records.entries[i]
+        if e.kind == "contact":
+            return (e.source_id, e.locator) in self._cards
+        return e.thread in self._threads or not self._accounts.isdisjoint(e.involved)
 
-def _calls(conn: sqlite3.Connection, q: RetrievalQuery) -> list[_Hit]:
-    accs = set(q.account_ids)
-    out = []
-    rows = conn.execute(
-        "SELECT id, source_id, locator, app, direction, from_account_id, to_account_id,"
-        " duration_s, ts_utc FROM calls"
-    )
-    for cid, src, loc, app, direction, frm, to, dur, ts in rows:
-        if q.source_ids and src not in q.source_ids or not q.channel_ok(app, is_call=True):
-            continue
-        text = call_text(conn, app, direction, frm, to, dur)
-        involved = {a for a in (frm, to) if a}
-        party = bool(involved & accs)
-        kw = _kw_score(q, [text])
-        if _keep(q, party, kw):
-            ref = SourceRef(source_id=src, locator=loc)
-            out.append(_Hit(cid, ref, text, ts, kw, _tier(q, involved, party)))
-    return out
-
-
-def _contacts(conn: sqlite3.Connection, q: RetrievalQuery) -> list[_Hit]:
-    """Contact entries matched by id, by keyword, or by the identifier of a filtered account.
-
-    A contact card can hold several entries (a number and a messenger id); when one entry
-    matches, the whole card is returned.
-    """
-    if q.has_window or q.apps:
-        return []  # contacts carry no time and belong to no channel
-    con = set(q.contact_ids)
-    idents: list[str] = []
-    if q.account_ids:
-        marks = ",".join("?" * len(q.account_ids))
-        idents = [
-            r[0]
-            for r in conn.execute(
-                f"SELECT identifier FROM accounts WHERE id IN ({marks})",  # noqa: S608
-                q.account_ids,
-            )
+    def _party_cards(self) -> set[tuple[str, str]]:
+        """Contact cards matched by id or by the identifier of a filtered account. A card can
+        hold several entries (a number and a messenger id); when one matches, all are kept."""
+        records, q = self.records, self.q
+        if not (q.contact_ids or q.account_ids):
+            return set()
+        wanted = [
+            (normalize(ident), digits(ident))
+            for a in q.account_ids
+            if (ident := records.identifiers.get(a)) is not None
         ]
-    rows = conn.execute(
-        "SELECT id, source_id, locator, name, identifier FROM contacts ORDER BY id"
-    ).fetchall()
-    party_cards = {
-        (src, loc)
-        for cid, src, loc, _, ident in rows
-        if cid in con or any(_same_identifier(ident, a) for a in idents)
-    }
-    out = []
-    for cid, src, loc, name, ident in rows:
-        if q.source_ids and src not in q.source_ids:
-            continue
-        text = f"{name or '(no name)'}: {ident}"
-        party = (src, loc) in party_cards
-        kw = _kw_score(q, [text])
-        if _keep(q, party, kw):
-            ref = SourceRef(source_id=src, locator=loc)
-            out.append(_Hit(cid, ref, text, None, kw, PARTY if party else 0))
-    return out
+        cards = set()
+        for i, form, number in records.contact_forms:
+            e = records.entries[i]
+            if e.id in q.contact_ids or any(
+                form == f or _same_number(number, n) for f, n in wanted
+            ):
+                cards.add((e.source_id, e.locator))
+        return cards
+
+    def _party_positions(self) -> list[int]:
+        records, q = self.records, self.q
+        lists = [records.by_account.get(a, []) for a in dict.fromkeys(q.account_ids)]
+        lists += [records.by_thread.get(t, []) for t in dict.fromkeys(q.thread_ids)]
+        if self._cards:
+            lists.append([i for i in records.by_kind.get("contact", ()) if self._is_party(i)])
+        lists = [x for x in lists if x]
+        if len(lists) < 2:
+            return lists[0] if lists else []
+        return sorted(set().union(*lists))
+
+    def _between(self) -> set[int]:
+        """Records that join two sides. Such a record touches a side besides the one with the
+        most records (the phone owner's, as a rule), so that side's need no reading."""
+        records, q = self.records, self.q
+        sizes = [sum(len(records.by_account.get(a, ())) for a in side) for side in q.sides]
+        most = sizes.index(max(sizes))
+        near = {
+            i
+            for n, side in enumerate(q.sides)
+            if n != most
+            for a in side
+            for i in records.by_account.get(a, ())
+        }
+        return {
+            i
+            for i in near
+            if _tier(q, set(records.entries[i].involved), self._is_party(i)) == BETWEEN
+        }
+
+    def _plain(self, positions: Iterable[int]) -> Iterator[int]:
+        """Those of a party's records that hold no keyword and join no two sides."""
+        return (i for i in positions if i not in self.tiers and self.scoped(i))
+
+    def inside(self) -> Iterator[_Hit]:
+        """The kept records inside the window, best first: by side, then the share of keywords,
+        then rank order. Yielded one at a time, because a search stops at k."""
+        q, times = self.q, self.records.times if self.q.has_window else None
+
+        def fits(i: int) -> bool:
+            return times is None or _in_window(q, times[i])
+
+        ranked = sorted((-t, -self.held[i], i) for i, t in self.tiers.items() if fits(i))
+        plain = ((-PARTY, 0, i) for i in self._plain(self.party) if fits(i))
+        for _, _, i in merge(ranked, plain):
+            yield self.hit(i)
+
+    def hit(self, i: int) -> _Hit:
+        e, q = self.records.entries[i], self.q
+        kw = self.held[i] / len(q.keywords) if q.keywords else 0.0
+        quote = e.kind == "message" and bool(q.quote) and i in self.records.holding(q.quote or "")
+        return _Hit(e.id, e.ref, e.text, e.ts, kw, self.tiers.get(i, PARTY), quote)
+
+    def edges(self) -> list[_Hit]:
+        """Records just outside the window: the nearest before and after, and the quoted text."""
+        q, records = self.q, self.records
+        entries, times = records.entries, records.times
+        start, end = q.start_utc, q.end_utc
+        out: list[int] = []
+
+        def timed(i: int) -> bool:
+            return times[i] is not None and not entries[i].id.startswith("att:")
+
+        if q.has_party_filter:
+            # Rank order is time order for the records that have a time, so the nearest before
+            # is the last of the pool and the nearest after its first.
+            if q.sides:
+                pool = sorted(i for i, t in self.tiers.items() if t == BETWEEN)
+                scoped = timed
+            else:
+                pool = self.party
+
+                def scoped(i: int) -> bool:
+                    return timed(i) and self.scoped(i)
+
+            if start is not None:
+                out += islice((i for i in reversed(pool) if scoped(i) and times[i] < start), 1)
+            if end is not None:
+                out += islice((i for i in pool if scoped(i) and times[i] > end), 1)
+        if q.quote:
+
+            def gap(i: int) -> timedelta:
+                ts: datetime = times[i]  # type: ignore[assignment]
+                if start is not None and ts < start:
+                    return start - ts
+                return ts - end if end is not None else timedelta(0)
+
+            near = sorted(
+                (gap(i), entries[i].id, i)
+                for i in records.holding(q.quote)
+                if entries[i].kind == "message"
+                and timed(i)
+                and not _in_window(q, times[i])
+                and gap(i) <= QUOTE_EDGE
+                and self.kept(i)
+            )
+            out += [i for _, _, i in near[:MAX_QUOTE_EDGES] if i not in out]
+        return [self.hit(i) for i in out]
+
+    def kept(self, i: int) -> bool:
+        return i in self.tiers or (self.q.has_party_filter and self.scoped(i) and self._is_party(i))
 
 
-def _attachments(conn: sqlite3.Connection, q: RetrievalQuery) -> list[_Hit]:
-    """Attachments found by file name. Any attachment also comes with its message."""
-    if not q.keywords:
-        return []
-    out = []
-    rows = conn.execute(
-        "SELECT a.id, a.source_id, a.locator, a.file_name, m.ts_utc, t.app FROM attachments a"
-        " LEFT JOIN messages m ON m.id = a.message_id LEFT JOIN threads t ON t.id = m.thread_id"
-    )
-    for aid, src, loc, fname, ts, app in rows:
-        if not fname or q.source_ids and src not in q.source_ids or not q.channel_ok(app):
-            continue
-        kw = _kw_score(q, [fname])
-        if kw > 0:
-            out.append(_Hit(aid, SourceRef(source_id=src, locator=loc), fname, ts, kw, 0))
-    return out
-
-
-FINDERS = {
-    "message": _messages,
-    "call": _calls,
-    "contact": _contacts,
-    "attachment": _attachments,
-}
-
-
-def _rank_key(h: _Hit) -> tuple[object, ...]:
-    # Between sides, then keyword share; contacts (few, and about the account itself) before
-    # timed records; then time, then id, so ties are stable.
-    return (-h.tier, -h.kw, not h.id.startswith("contact:"), h.ts is None, h.ts or "", h.id)
-
-
-def _edges(q: RetrievalQuery, outside: list[_Hit]) -> list[_Hit]:
-    """Records just outside the window: the nearest before and after, and the quoted text."""
-    timed = [h for h in outside if h.ts is not None and not h.id.startswith("att:")]
-    out: list[_Hit] = []
-    if q.has_party_filter:
-        top = BETWEEN if q.sides else PARTY
-        pool = [h for h in timed if h.tier >= top]
-        before = [h for h in pool if q.start_utc is not None and _ts(h.ts) < q.start_utc]  # type: ignore[arg-type]
-        after = [h for h in pool if q.end_utc is not None and _ts(h.ts) > q.end_utc]  # type: ignore[arg-type]
-        if before:
-            out.append(max(before, key=lambda h: (h.ts, h.id)))
-        if after:
-            out.append(min(after, key=lambda h: (h.ts, h.id)))
-    if q.quote:
-
-        def gap(h: _Hit) -> timedelta:
-            ts = _ts(h.ts)  # type: ignore[arg-type]
-            if q.start_utc is not None and ts < q.start_utc:
-                return q.start_utc - ts
-            return ts - q.end_utc if q.end_utc is not None else timedelta(0)
-
-        near = sorted(
-            (h for h in timed if h.quote_hit and gap(h) <= QUOTE_EDGE),
-            key=lambda h: (gap(h), h.id),
-        )
-        out += [h for h in near[:MAX_QUOTE_EDGES] if h not in out]
-    return out
-
-
-def _companions(conn: sqlite3.Connection, q: RetrievalQuery, h: _Hit) -> list[_Hit]:
+def _companions(
+    conn: sqlite3.Connection, records: Records, q: RetrievalQuery, h: _Hit
+) -> list[_Hit]:
     """Records that come with a hit: its attachments, its copy on another phone, and the
     messages either side of a quoted message."""
     out: list[_Hit] = []
@@ -544,9 +551,10 @@ def _companions(conn: sqlite3.Connection, q: RetrievalQuery, h: _Hit) -> list[_H
                         aid, SourceRef(source_id=src, locator=loc), fname or "", h.ts, h.kw, h.tier
                     )
                 )
-        out += [_message_hit(conn, mid, h) for mid in _message_mirrors(conn, h.id)]
+        out += [_message_hit(conn, mid, h) for mid in _message_mirrors(records, h.id, h.ts, h.text)]
         if h.quote_hit:
-            out += [_message_hit(conn, mid, h) for mid in context_ids(conn, h.id, window=1)]
+            near = context_ids(conn, h.id, window=1, threads=records.threads)
+            out += [_message_hit(conn, mid, h) for mid in near]
     elif h.id.startswith("call:"):
         out += [_call_hit(conn, cid, h) for cid in _call_mirrors(conn, h.id)]
     return out
@@ -570,29 +578,28 @@ def _call_hit(conn: sqlite3.Connection, cid: str, anchor: _Hit) -> _Hit:
 
 
 def _near(ts_utc: str) -> tuple[str, str]:
-    ts = _ts(ts_utc)
+    ts = parse_ts(ts_utc)
     span = timedelta(seconds=MIRROR_SECONDS)
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     return (ts - span).astimezone(UTC).strftime(fmt), (ts + span).astimezone(UTC).strftime(fmt)
 
 
-def _message_mirrors(conn: sqlite3.Connection, mid: str) -> list[str]:
+def _message_mirrors(records: Records, mid: str, ts: str | None, body: str) -> list[str]:
     """The same message on another phone: same app, same non-empty text, within two minutes."""
-    row = conn.execute(
-        "SELECT m.source_id, m.ts_utc, m.body, t.app FROM messages m"
-        " JOIN threads t ON t.id = m.thread_id WHERE m.id = ?",
-        (mid,),
-    ).fetchone()
-    if row is None or row[1] is None or not (row[2] or "").strip():
+    same = records.by_text.get(body, ())
+    if ts is None or not body.strip() or len(same) < 2:
         return []
-    src, ts, body, app = row
+    rows = [records.entries[i] for i in same]
+    own = next(e for e in rows if e.id == mid)
     lo, hi = _near(ts)
-    rows = conn.execute(
-        "SELECT m.id, t.app FROM messages m JOIN threads t ON t.id = m.thread_id"
-        " WHERE m.source_id != ? AND m.body = ? AND m.ts_utc BETWEEN ? AND ? ORDER BY m.id",
-        (src, body, lo, hi),
-    ).fetchall()
-    return [r[0] for r in rows if (r[1] or "").casefold() == (app or "").casefold()]
+    return sorted(
+        e.id
+        for e in rows
+        if e.source_id != own.source_id
+        and e.ts is not None
+        and lo <= e.ts <= hi
+        and (e.app or "").casefold() == (own.app or "").casefold()
+    )
 
 
 def _call_mirrors(conn: sqlite3.Connection, cid: str) -> list[str]:
@@ -636,21 +643,27 @@ def _score(q: RetrievalQuery, h: _Hit) -> float:
 
 
 def search(
-    conn: sqlite3.Connection, q: RetrievalQuery, k: int, window: int = DEFAULT_WINDOW
+    conn: sqlite3.Connection,
+    q: RetrievalQuery,
+    k: int,
+    window: int = DEFAULT_WINDOW,
+    records: Records | None = None,
 ) -> list[EvidenceCandidate]:
     """Top-k candidates: in-window records ranked by side, keyword share, then time and id;
-    the window's edge records; and the records that come with each (see the module notes)."""
+    the window's edge records; and the records that come with each (see the module notes).
+    records: the case's records when the caller already holds them, as an audit does."""
     if k <= 0 or not (q.has_party_filter or q.keywords):
         return []
-    hits = [h for kind in q.kinds for h in FINDERS[kind](conn, q)]
-    inside = sorted((h for h in hits if _in_window(q, h.ts)), key=_rank_key)
-    edges = _edges(q, [h for h in hits if not _in_window(q, h.ts)]) if q.has_window else []
+    if records is None:
+        records = Records.read(conn)
+    found = _Matches(records, q)
+    edges = found.edges() if q.has_window else []
     allowed = {_PREFIX_BY_KIND[kind] for kind in q.kinds}
     picked: list[_Hit] = []
     seen: set[str] = set()
 
     def take(h: _Hit, limit: int) -> None:
-        for r in [h, *(_companions(conn, q, h) if h.id not in seen else [])]:
+        for r in [h, *(_companions(conn, records, q, h) if h.id not in seen else [])]:
             if len(picked) >= limit:
                 return
             if r.id not in seen and r.id.split(":", 1)[0] in allowed:
@@ -658,7 +671,7 @@ def search(
                 picked.append(r)
 
     budget = k - min(len(edges), k // 2)
-    for h in inside:
+    for h in found.inside():
         if len(picked) >= budget:
             break
         take(h, budget)
@@ -670,7 +683,7 @@ def search(
             ref=h.ref,
             text=h.text,
             tier=ProvenanceTier.OBSERVED,
-            context_ids=context_ids(conn, h.id, window),
+            context_ids=context_ids(conn, h.id, window, threads=records.threads),
             retrieval_score=_score(q, h),
         )
         for h in picked
@@ -678,17 +691,29 @@ def search(
 
 
 class SqlRetriever:
-    """Retriever contract implementation: structured + keyword, no semantic stage yet."""
+    """Retriever contract implementation: structured + keyword, no semantic stage yet.
+
+    An audit asks many questions of one case, so the records are read once and kept until they
+    change (Records.current: an import, a removed file, another case) or the audit is over
+    (`release`, called by core.pipeline.run_audit)."""
 
     version = RETRIEVER_VERSION
 
     def __init__(self, window: int = DEFAULT_WINDOW) -> None:
         self.window = window
+        self._records: Records | None = None
 
     def retrieve(
         self, assumption: Assumption, conn: sqlite3.Connection, k: int
     ) -> list[EvidenceCandidate]:
-        return search(conn, query_for(assumption, conn), k, self.window)
+        if self._records is None or not self._records.current(conn):
+            self._records = None  # let go of the old ones before reading the new
+            self._records = Records.read(conn)
+        return search(conn, query_for(assumption, conn), k, self.window, self._records)
+
+    def release(self) -> None:
+        """Let go of the case's text."""
+        self._records = None
 
 
 def create(conn: sqlite3.Connection) -> SqlRetriever:
