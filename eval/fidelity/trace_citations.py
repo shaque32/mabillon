@@ -98,7 +98,7 @@ from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -740,6 +740,7 @@ def unbalanced(span: str) -> bool:
 _Q_RE = re.compile(r'<span class="q">(.*?)</span>', re.S)
 _JOIN_RE = re.compile(r'</span>(\s*|(?:</?mark>)+)<span class="q">')
 _OPTION_RE = re.compile(r"<option\b.*?</option>", re.S)
+_WORDS_BLOCK = "<details class='why-tech claim-words'>"
 _Q_OPEN = '<span class="q">'
 
 
@@ -3020,6 +3021,13 @@ def floor(tracer: Tracer, pages: dict[str, str], rep: Report) -> None:
         if n.startswith("evidence_")
         for x in re.findall(r"id='(ev:[^']+)'", t)
     }
+    if tracer.reader is not None:
+        # since #377 an untested claim's page lists the claim's own words (read_claim_words.py)
+        bare_claims = [c.id for c in tracer.reader.words.claims.values() if not c.assumptions]
+        shown = [i for i in bare_claims if _WORDS_BLOCK in pages.get(f"claim_{i}.html", "")]
+        rep.counts["untested claims whose words are listed"] = len(shown)
+        for i in sorted(set(bare_claims) - set(shown)) if shown else []:
+            rep.add(MISSING_TEXT, f"claim_{i}.html", "nothing", "the lists of the claim's words")
     items = {e for by in tracer.items.values() for e in by}
     rep.counts["evidence pages expected"] = len(items)
     for e in sorted(items - own):

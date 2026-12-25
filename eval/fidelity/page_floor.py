@@ -214,9 +214,10 @@ def _claim(r: PageReader) -> Iterator[Want]:
             yield x, n
     elif c.assumptions:
         yield "No evidence item to decide.", 1
-    n = _formats(r, c)
-    yield "{notice}", n
-    yield "{n#} of {m#} files come from an untested export format", int(n > 1)
+    files = _formats(r, c)
+    yield "{notice}", len(files)
+    odd = any(said.startswith("Untested") for said in files.values())
+    yield "{n#} of {m#} files come from an untested export format", int(odd and len(files) > 1)
     if _mixed(r, c):
         yield "Native Messages holds iMessages and SMS together", 1
     if any(q.sure for q in r.quotes.quotes.get(c.paragraph, ())):
@@ -231,12 +232,12 @@ def _records(c: Claim) -> list[str]:
     return [*(x.record for x in c.items), *(i for k in c.checks for i in k.records)]
 
 
-def _formats(r: PageReader, c: Claim) -> int:
-    """How many of the files the claim rests on the import had a notice for: where its evidence
+def _formats(r: PageReader, c: Claim) -> dict[str, str]:
+    """The notice the import had for each of the files the claim rests on: where its evidence
     comes from, what its checks searched, where the records they cite are."""
     on = {x.source for x in c.items} | {s for k in c.checks for s in k.sources}
     on |= {f.source for i in _records(c) if (f := r.facts.recs.get(i)) is not None}
-    return len({d["source_id"] for d in r.words.notices if d["source_id"] in on})
+    return {d["source_id"]: str(d["notice"]) for d in r.words.notices if d["source_id"] in on}
 
 
 def _mixed(r: PageReader, c: Claim) -> bool:
@@ -322,7 +323,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
     elif r.kind == "gaps":
         yield "_gaps", 1
     elif r.kind == "report":
-        yield from (("_report", 1), ("_claim", len(r.words.order)))
+        yield from (("_report", 1), *((x, len(r.words.order)) for x in ("_claim", "_ids")))
         phones = [s for s in r.facts.sources.values() if s.kind != "govdoc"]
         yield "_letter", int(any(s.fidelity != "full_extraction" for s in phones))
 

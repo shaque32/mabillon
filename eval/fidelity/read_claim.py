@@ -138,6 +138,14 @@ def _pick(r: PageReader, n: Node) -> object:
         r.fault("wrong text", n, r.said(n), "an item of this claim")
         return None
     it = r.words.items.get(cards[int(m[1]) - 1].attrs.get("id", ""))
+    # each card's own control stands right before it
+    picks = [x.attrs.get("id", "") for x in r.root.find("input", "vpick")]
+    if (
+        n.attrs.get("for") != f"pick-{m[1]}"
+        or picks.count(f"pick-{m[1]}") != 1
+        or (picks.index(f"pick-{m[1]}") != int(m[1]) - 1)
+    ):
+        r.fault("wrong text", n, f"opens {n.attrs.get('for')}", r.said(n))
     if a is None or it is None or it.assumption != a.id:
         r.fault("wrong text", n, r.said(n), "an item judged for this line")
     return None
@@ -370,7 +378,7 @@ def _crumbs(r: PageReader, n: Node) -> object:
         out += f"Next needing you: {waits[0]}"
         links.append((waits[0], waits[0]))
     for a, (text, cid) in zip(n.find("a"), links, strict=False):
-        if cid is not None and f"id={cid}" not in a.attrs.get("href", ""):
+        if cid is not None and r.opens(a) != [cid]:
             r.fault("wrong text", a, a.attrs.get("href", ""), f"the page of {text}")
     return r.same(n, out)
 
@@ -382,7 +390,7 @@ def _next_up(r: PageReader, n: Node) -> object:
     waits = r.states.waiting
     k = waits.index(r.claim.id) + 1 if r.claim.id in waits else 0
     first = (waits[k:] + waits[:k])[0] if waits else ""
-    if f"id={first}" not in n.attrs.get("href", ""):
+    if r.opens(n) != ([first] if first else []):
         r.fault("wrong text", n, n.attrs.get("href", ""), f"the page of {first}")
     return r.same(n, f"Next needing you: {first}")
 
