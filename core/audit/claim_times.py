@@ -33,6 +33,10 @@ _TELLING = re.compile(
 _OPENS = re.compile(
     r"(?<!\bmessage )(?<!\btext )(?<!\bcall )(?<!\bmessages )(?<!\btexts )"
     r"(?<!\bcalls )(?<!\bafter )(?<!\breply )(?<!\bphoto )\bthat\b"
+    # "told her by text message that he needed it by Friday"
+    r"|(?:(?<=\bby text )|(?<=\bin a text )|(?<=\bby message )|(?<=\bin a message )"
+    r"|(?<=\b(?:by|in) text message )|(?<=\bover text message )|(?<=\bvia text message )"
+    r"|(?<=\bin a text message ))that (?=he\b|she\b|they\b|it\b|the\b|his\b|her\b|there\b)"
     r"|\b(?:whether|if|would|will|could|might|should|was going to|were going to)\b"
     r"|\bto (?!(?:the|a|an|him|her|his|them|their|it|its|one|both|each|another|someone|somebody"
     r"|messages?|texts?|calls?|which|that|this|and|or)\b)(?-i:[a-z]+)\b",

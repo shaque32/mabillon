@@ -38,8 +38,18 @@ _SHOWN_ASKED = re.compile(
 _A_TERM = re.compile(r"\b(?:words?|phrases?|terms?|expressions?) $", re.I)  # of what it means
 
 
+_REMINDS = re.compile(r"\b(?:don'?t|do not|never|can'?t) forget(?: that)?\b", re.I)
+
+
 def _turns(left: str, right: str) -> re.Pattern[str] | None:
     """How a claim must show what the words left out on either side of a quote do to it."""
+    left = _REMINDS.sub("", left)
+    # "i got the van, can haul tables": the subject stands before the comma
+    goes_on = re.search(
+        r"\b(?:i|im|i'm|ive|i've|we)\b.*[,;]\s*(?:can|could|will|would) $", left, re.I
+    )
+    if goes_on and "?" not in right:
+        return None
     left = re.split(r"[,;:]", left)[-1]
     if _DENIES.search(left) or _DENIES_AFTER.search(right):
         return _SHOWN_NO
@@ -103,14 +113,32 @@ _NO_PERSON = frozenset(
 )
 
 
+def _unmarked(quote: str) -> str:
+    """A quote without the writer's own brackets: "want[ed]" is "want", "[W]ant" is "Want", and a
+    word in brackets or three dots leave a gap."""
+    quote = re.sub(r"(?<=\w)\[[^\]]*\]", "", quote)
+    quote = re.sub(r"\[(\w)\](?=\w)", r"\1", quote)
+    quote = re.sub(r"\s*\[sic\.?\]", "", quote, flags=re.I)
+    return re.sub(r"\[[^\]]*\]|\.\.\.+|…", "\0", quote)
+
+
 def cut_short(claim: str, words_of_part: str, rows: Iterable[Any]) -> str:
     """Why a quote is not what its message says, or ""."""
     rows = [r for r in rows if r.group]
     for quote in ca._QUOTED.finditer(words_of_part):
-        q, words = quote[1], ca._words(quote[1]).split()
+        q, plain = quote[1], _unmarked(quote[1])
+        words = ca._words(plain).split()
         if len(words) < 2 or _A_TERM.search(words_of_part[: quote.start()]):
             continue
-        rx = re.compile(r"(?<!\w)" + r"[^\w.!?\n]+".join(map(re.escape, words)) + r"(?!\w)", re.I)
+        runs = [ca._words(x).split() for x in plain.split("\0")]
+        rx = re.compile(  # over a gap other words of the same sentence may stand
+            r"(?<!\w)"
+            + r"\b[^.!?\n]*?\b".join(
+                r"[^\w.!?\n]+".join(map(re.escape, run)) for run in runs if run
+            )
+            + r"(?!\w)",
+            re.I,
+        )
         said = f"{ca._blank(claim)} {q}"
         turned = []
         for r in rows:

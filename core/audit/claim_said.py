@@ -15,8 +15,8 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from core.audit import claim_against, claim_days
 from core.audit import claim_answer as ca
-from core.audit import claim_days
 from core.audit.claim_content import figures_in
 from core.audit.claim_counts import NUMBER, number
 from core.audit.claim_who import _CALENDAR, _PLAIN_CAPITALS, _THINGS, _TITLE, GOT, SENT, fits
@@ -44,7 +44,8 @@ _NO = re.compile(
 )
 # a "not" that denies nothing: "why dont you", "dont forget to", "no problem"
 _NO_DENIAL = re.compile(
-    r"\b(?:no (?:problem|prob|worries|doubt|later than|matter|rush|biggie)|not (?:a problem|only"
+    r"\b(?:no (?:problem|prob|worries|doubt|later than|(?:more|less|fewer) than|matter|rush"
+    r"|biggie)|not (?:a problem|only"
     r"|later than|bad|just)|why (?:not|don'?t)|(?:don'?t|do not|never|didn'?t) (?:worry|forget"
     r"|mind|think twice)|can'?t (?:wait|you|u|we)|can'?t (?:help|go wrong)"
     r"|(?:would|do|did|could|is|are|was|have|wo|should)n'?t (?:you|u|we|it|he|she|they|that|mind))"
@@ -77,8 +78,25 @@ def _plain(text: str) -> str:
     return unicodedata.normalize("NFKC", text).replace("’", "'").replace("‘", "'")
 
 
+_PAST = {  # past forms that do not start like their verb
+    past: verb
+    for verb, pasts in {
+        "bring": "brought", "buy": "bought", "break": "broke broken", "catch": "caught",
+        "come": "came", "drive": "drove driven", "fall": "fell fallen", "find": "found",
+        "forget": "forgot forgotten", "give": "gave given", "go": "went gone", "keep": "kept",
+        "know": "knew known", "leave": "left", "lose": "lost", "make": "made", "meet": "met",
+        "pay": "paid", "run": "ran", "say": "said says", "see": "saw seen", "sell": "sold",
+        "send": "sent", "speak": "spoke spoken", "spend": "spent", "steal": "stole stolen",
+        "take": "took taken", "tell": "told", "think": "thought", "throw": "threw thrown",
+        "write": "wrote written", "hold": "held", "feel": "felt", "hear": "heard",
+    }.items()
+    for past in pasts.split()
+}  # fmt: skip
+
+
 def _stem(w: str) -> str:
     w = w.casefold().replace("'", "")
+    w = _PAST.get(w, w)
     return re.sub(r"(?<=\w\w)(?:ing|ed|es|s|e)$", "", w)[:5]
 
 
@@ -113,7 +131,9 @@ def _denies(h: _Said, stems: set[str]) -> bool:
     """Whether the first word of weight after a "not" is one of these: "teresa owes me 80 still
     hasnt paid" does not deny that she owes it."""
     for m in _NO.finditer(h.text):
-        after = map(_content, re.findall(r"[^\W\d_]+", h.text[m.end() :]))
+        after = [_content(x) for x in re.findall(r"[^\W\d_]+", h.text[m.end() :])]
+        if next((x for x in after if x), {""}) <= stems:
+            return True
         if next((x for x in after if x - _HOLLOW), {""}) <= stems:
             return True
     return False
@@ -267,7 +287,8 @@ class Said:
         on = self.check.who.on(rows)
         texts = [(r, o) for r, o in zip(rows, on, strict=True) if r.group and r.text.strip()]
         out = []
-        for t in read.told:
+        # "offered 50, and HALE wrote that it was fine": the nearer verb tells it
+        for t in {t.start: t for t in read.told}.values():
             a, b = max(at, t.start), min(end, t.end)
             if a >= b or not texts:
                 continue
@@ -279,6 +300,10 @@ class Said:
             if not mine:
                 continue
             v = next((v.word for v in reversed(read.verbs) if v.end <= t.start), "")
+            named = hasattr(t.teller, "pieces") and t.teller.named  # type: ignore[union-attr]
+            if not named and re.match(r"repl|answer|respond", v) and all(r.ts for r in mine):
+                last = max(mine, key=lambda r: r.ts)  # "he replied": the later side of the two
+                mine = [r for r in mine if r.direction == last.direction]
             quotes = bool(re.search(r"[\"“”]", claim[a:b]))
             out.append(_Report(ca._blank(claim)[a:b], a, v, t.asked, quotes, mine))
         return out
@@ -288,7 +313,11 @@ class Said:
         messages the answer cites."""
         texts = [r for r in rows if r.group]
         reports = self.reports(claim, p, rows)
-        if why := self._agreed(claim, p, texts) or self._each(p, texts, reports):
+        if why := (
+            self._agreed(claim, p, texts)
+            or self._each(p, texts, reports)
+            or claim_against.beside_report(claim, p.words, rows, near)
+        ):
             return why
         for t in reports:
             said = [r.text for r in t.mine]
@@ -305,11 +334,12 @@ class Said:
                     or self._roles(claim, t)
                     or self._denied(t, said, near)
                     or self._others_words(t, texts)
+                    or claim_against.problem(t, [r for r in near if r.group and r not in t.mine])
                 )
             )
             if why:
                 return why
-        return ""
+        return "" if reports else claim_against.problem_of_part(p.words, texts)
 
     def rest_of(self, claim: str, p: Part, rows: Sequence[Any]) -> str | None:
         """What a part says beside the words it reports, when the message holds those just as they
@@ -322,7 +352,8 @@ class Said:
             texts = [_plain(r.text) for r in t.mine]
             whole = " ".join(texts)
             clauses = [c for x in texts for c in _clauses(x)]
-            stems, held = _content(t.text), _content(whole)
+            asked = re.match(r"\W*whether ", t.text)  # "asked whether it was fixed": "is it fixed?"
+            stems, held = _content(t.text[asked.end() :] if asked else t.text), _content(whole)
             figures = {
                 float(number(m["n"])) for m in _NUMBER.finditer(ca._flat(t.text)) if m[0] != "one"
             }
@@ -334,7 +365,7 @@ class Said:
                 or figures - set().union(*map(figures_in, texts))
                 or bool(_NO.search(t.text)) != bool(_NO.search(whole))
                 or not t.asked
-                and any(c.asked for c in clauses)
+                and any(c.asked for c in clauses) != bool(asked)
                 or re.search(rf"\b(?:{_YOU}|{_ME}|ur|your|will|ill|gonna|going|if|maybe)\b", whole)
                 and not re.search(r"\bwould\b", t.text)
                 or re.search(rf"\b{_YOU}\b", whole)
