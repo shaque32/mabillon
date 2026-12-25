@@ -86,6 +86,23 @@ display name. A lone token with a dot, underscore or digit (an Instagram usernam
 separated by new lines, `;`, or `, ` when the next party starts with an identifier (so `Smith, John`
 stays one name).
 
+### Message service and call kind (importer 0.5.0)
+
+A message's service is stored when a `Type`, `Message Type`, `Service` or `Message Service` cell
+reads `iMessage`, `SMS`, `MMS` or `RCS`, in any case or spacing (`Service` still gives the app too,
+and an app's own name there, `GO SMS Pro`, or a package id, `com.android.mms`, is no service). A call is a voicemail when a `Direction`,
+`Call Direction`, `Type`, `Call Type` or `Status` cell reads `Voicemail` and the others are blank,
+`Unknown` or a word for a kind of call; else voice or video when one of them says so or a `Video
+call` column says yes or no. Every such column is read, a second one for this alone, never for
+direction. Any doubt stores nothing and lists the row (attention): columns that disagree, or where
+one names another service or kind inside other words (`SMS/MMS` beside `iMessage`), are
+`service_columns_disagree` or `call_kind_columns_disagree`; a service or kind named only inside
+other words, and any other `Type` on the phone's own messaging that is no direction, is
+`service_not_read` or `call_kind_not_read`. A sheet or table title (`SMS Messages`) is never read
+for either, and no stored value means the report did not say. A row holding only a `Video call`
+value is no call. The `Video call` column name is assumed from the UFDR field, not seen on a real
+Excel report.
+
 ### Times
 
 Accepted: `M/D/YYYY h:mm:ss AM(UTC-5)`, `DD/MM/YYYY HH:MM:SS(UTC+3)`, `DD.MM.YYYY`, ISO 8601 with

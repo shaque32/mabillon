@@ -63,6 +63,16 @@ Rules, field by field:
     connected or accepted: unknown. Incoming: incoming. Nothing stated: unknown.
 - duration (call): Duration stripped; blank or absent is None (never 0); whole seconds; or
   [d.]hh:mm:ss[.fff] with the fraction dropped; anything else None.
+- service (message): its Type or MessageType, with case, spaces, dashes and underscores set
+  aside, when it is imessage, sms, mms or rcs; None when neither is, when between them they name
+  two, even inside other words ('SMS/MMS'). A field written twice counts with both values. Never
+  from the app or the record's shape.
+- kind (call): voicemail when Direction, Type or Status is voicemail and each other one is blank,
+  Unknown or a word for a kind of call or its network; none when another word stands beside it;
+  else video or voice, by VideoCall (True or Yes, False or No; False says nothing on
+  an 'Unspecified App Call') and a Direction, Type or Status that is one's word; None when nothing
+  says, when any of them names a second kind, even inside other words ('Missed Video Call',
+  'Visual Voicemail'). A field written twice counts with both values.
 - contact: its Name (stripped), and one row per identifier: each Entries model's first non-blank
   Value, Identifier, Number or Address (stripped), first seen first, skipping an entry whose
   model type names a picture or photo; a contact with none has one row with "".
@@ -101,6 +111,13 @@ CALL_KINDS = frozenset(
         "facetimeaudio", "facetimevideo", "cellular", "voip", "wificall", "vowifi", "volte",
     }
 )  # fmt: skip
+VOICE_WORDS = {"voice", "voicecall", "audio", "audiocall", "facetimeaudio"}
+VIDEO_WORDS = {"video", "videocall", "facetimevideo"}
+# what may stand beside Voicemail: nothing said, or a word for a kind of call or its network
+BESIDE_VOICEMAIL = VOICE_WORDS | VIDEO_WORDS | {
+    "voicemail", "unknown", "facetime", "cellular", "voip", "wificall", "vowifi", "volte",
+}  # fmt: skip
+SERVICES = {"imessage", "sms", "mms", "rcs"}
 NOT_ANSWERED = (
     "missed", "rejected", "declined", "notestablished", "unanswered", "notanswered", "noanswer",
 )  # fmt: skip
@@ -249,6 +266,71 @@ def duration(fields: dict[str, Any]) -> int | None:
         return None
     d, h, mi, s = m.groups()
     return int(d or 0) * 86400 + int(h) * 3600 + int(mi) * 60 + int(s)
+
+
+def written(row: dict[str, Any], *names: str) -> list[str]:
+    """Each filled value of these fields as written, one written twice included."""
+    f, further = row.get("fields") or {}, row.get("further") or {}
+    values = [v for n in names for v in (raw(f, n), *further.get(n, ()))]
+    return [v for v in values if v and squeezed(v)]
+
+
+def every(row: dict[str, Any], *names: str) -> list[str]:
+    """The same, as compared for a service or a call kind (`squeezed`)."""
+    return [squeezed(v) for v in written(row, *names)]
+
+
+def named_in(value: str) -> set[str]:
+    """The services a value names, whole or inside other words. The i of iMessage must start a
+    word: 'Emoji Message' names none."""
+    v = value.lower()
+    out = {s for s in SERVICES if s != "imessage" and s in v} | ({squeezed(value)} & set(SERVICES))
+    return out | ({"imessage"} if re.search(r"(?<![a-z])i[-_\s]*message", v) else set())
+
+
+def service(row: dict[str, Any]) -> str | None:
+    # an app's package id ('com.android.mms') names no service
+    values = [
+        v
+        for v in written(row, "type", "messagetype")
+        if not re.fullmatch(r"\w[\w-]*(\.[\w-]+)+", v.strip())
+    ]
+    named = set().union(*(named_in(v) for v in values))
+    stated = any(squeezed(v) in SERVICES for v in values)
+    return next(iter(named)) if len(named) == 1 and stated else None
+
+
+def service_said(row: dict[str, Any]) -> set[str]:
+    """All a message says about its service, read or not, as two copies are compared."""
+    return set(every(row, "type", "messagetype"))
+
+
+def call_kind(row: dict[str, Any]) -> str | None:
+    named, video = every(row, "direction", "type", "status"), every(row, "videocall")
+    kinds = {"voice" for w in named if w in VOICE_WORDS}
+    kinds |= {"video" for w in named if w in VIDEO_WORDS}
+    if "true" in video or "yes" in video:
+        kinds.add("video")
+    f = row.get("fields") or {}
+    app = (text(f, "source") or "").lower()
+    no_app = app == "unspecified app call" or (not app and bool(text(f, "serviceidentifier")))
+    if ("false" in video or "no" in video) and not no_app:
+        kinds.add("voice")
+    mail = "voicemail" in named
+    if not kinds and not mail:
+        return None
+    for w in (*named, *video):  # a kind named inside other words
+        rest = w.replace("voicemail", "")
+        if rest != w:
+            kinds.add("voicemail")
+        if "video" in rest:
+            kinds.add("video")
+        if "voice" in rest or "audio" in rest:
+            kinds.add("voice")
+    if mail:
+        plain = all(w in BESIDE_VOICEMAIL for w in named)
+        return "voicemail" if plain and "video" not in kinds else None
+    return kinds.pop() if len(kinds) == 1 else None
 
 
 def message_direction(fields: dict[str, Any]) -> str | None:
@@ -724,6 +806,7 @@ def message(
         if (
             m["direction"] == "unknown"
             and sender_owner(row, chat) not in ("no", "yes")
+            and not app_notice(sender)  # M8': whoever received it, unknown
             and any(own.possible(p) for p in recips)
         ):
             m["alternatives"] = {
@@ -749,12 +832,20 @@ def message(
         and not marked_not  # M12' or M2: unknown whatever else the importer meets
         and m["direction"] == "unknown"
         and sender
+        and not app_notice(sender)  # M11': no person sent it
         and any(own.possible(p) for p in recips)
     ):
         alts["incoming"] = _message(row, chat, own, force="incoming")["party"]
     if len(alts) > 1:
         m["alternatives"] = alts
     return m
+
+
+def app_notice(sender: dict[str, Any] | None) -> bool:
+    """Rows M8' and M11': the sender is the app itself, no person: "System Message" or
+    "system", as its identifier or, with none, its name."""
+    said = (sender["ident"] or sender["name"] or "") if sender else ""
+    return said.lower().split() in (["system", "message"], ["system"])
 
 
 def _withheld(
@@ -790,7 +881,12 @@ def _message(
         return own is not None and own.known((slug(app), p["ident"]))
 
     body = raw(f, *BODY)
-    common = {"app": app, "text": body if body is not None else "", **time(f, TS)}
+    common = {
+        "app": app,
+        "text": body if body is not None else "",
+        "service": service(row),
+        **time(f, TS),
+    }
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
     if force is None and sides_disagree(row, chat, apps):
         # M1-M6: the record contradicts itself, so no direction and no side
@@ -808,6 +904,10 @@ def _message(
         if stated == "outgoing":  # M7 unless the owner is said or known to have sent it
             known = o == "yes" or bool(sender and is_owner(sender))
             direction = "outgoing" if known else unsettled
+        elif app_notice(sender) and not (
+            sender and _withheld(own, app, sender, row, chat, is_owner)
+        ):  # M8': a notice's marks are no second word for its Status
+            direction = "unknown"
         elif o == "no":  # M8 unless marked not the owner's where the owner is known (M12)
             known_for_app = owner_named(row, chat) or (
                 own is not None and any(a == slug(app) for a, _i in own.accounts)
@@ -838,6 +938,8 @@ def _message(
         return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}
     elif o == "yes" or (sender and is_owner(sender)):
         direction = "outgoing"  # M11
+    elif app_notice(sender):
+        direction = "unknown" if own is not None else NOT_CHECKED  # M11'
     elif o == "no":
         # M12; without the owner's accounts, a sender that may be a known owner is M11's
         direction = "incoming" if own is not None or not sender else NOT_CHECKED
@@ -970,6 +1072,7 @@ def call(row: dict[str, Any], own: Owners | None = None) -> dict[str, Any]:
             "callee": account(callee) if callee else None,
         },
         "duration": duration(f),
+        "kind": call_kind(row),
         **time(f, CALL_TS),
     }
 

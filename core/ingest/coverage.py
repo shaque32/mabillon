@@ -158,6 +158,11 @@ _ATTENTION_COUNTERS = {
         "no owner (no account of the phone's and no party marked as the owner's), imported with "
         "no direction: a tool may mark every party it has not identified that way"
     ),
+    "messages_app_notice_without_direction": (
+        "Notices an app put in a chat itself (the tool names the sender 'System Message'), "
+        "imported with no direction: no person sent them and the source does not say which way "
+        "they went"
+    ),
     "messages_direction_columns_disagree": (
         "Messages whose direction columns disagree (one says sent, another received), imported "
         "with no direction and no sender or receiver"
@@ -591,6 +596,12 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "owner, so {they} {have} no direction; open each in {tool} before reading which way "
         "{they} went.",
     ),
+    "app_notice_without_direction": (
+        "attention",
+        "{n} {be} {a}notice{s} the app put in the chat itself, with no person as the sender and "
+        "no stated direction, so {they} {have} no direction; open each in {tool} before reading "
+        "which way a call or message it tells of went.",
+    ),
     "owner_marks_disagree": (
         "attention",
         "{n} {be} marked by the package as sent by the phone's owner and as not (the sender's "
@@ -747,9 +758,25 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     ),
     "service_not_read": (
         "attention",
-        "{n} {have} a message service Mabillon does not read (not iMessage, SMS or RCS), so "
+        "{n} {have} a message service Mabillon does not read (not iMessage, SMS, MMS or RCS), so "
         "{they} {be} imported with no service and no check counts {them} toward a service a "
         "claim names.",
+    ),
+    "service_columns_disagree": (
+        "attention",
+        "{n} {have} two columns stating different message services, so {they} {be} imported "
+        "with no service and no check counts {them} toward a service a claim names.",
+    ),
+    "call_kind_not_read": (
+        "attention",
+        "{n} {have} a value about whether {they} {be} a voice or a video call that Mabillon does "
+        "not read, so no kind was recorded and no check counts {them} toward one a claim names.",
+    ),
+    "call_kind_columns_disagree": (
+        "attention",
+        "{n} {have} columns that disagree on whether {they} {be} a voice call, a video call or "
+        "a voicemail, so no kind was recorded and no check counts {them} toward one a claim "
+        "names.",
     ),
     "sent_without_own_account": (
         "attention",
@@ -1041,7 +1068,12 @@ def _table_items(t: dict, xml: bool = False, importer: str = "ufdr") -> list[Cov
                     *where,
                     _t("column "),
                     _q(d.get("column")),
-                    _t(" was not read: an earlier column, "),
+                    _t(
+                        " was read only for the message's service or the kind of call: an earlier "
+                        "column, "
+                        if d.get("read_for") == "kind"
+                        else " was not read: an earlier column, "
+                    ),
                     _q(d.get("used")),
                     _t(", holds the same field."),
                 ),

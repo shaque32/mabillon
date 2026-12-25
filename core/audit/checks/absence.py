@@ -61,7 +61,9 @@ class AbsenceCheck(TemplateCheck):
     # 1.3.1: wording only: the lines about held rows name only numbers on those rows, and a
     # row between the two that may be on another service, or does not say its kind, is never
     # said to lack a party or a time (fidelity check, 2026-12-22).
-    version = "1.3.1"
+    # 1.3.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # services apart (`_common.py`).
+    version = "1.3.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
