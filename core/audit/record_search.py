@@ -125,6 +125,8 @@ class Found:
     least: int = 0
     # Records of the same phone, app and days that name no other side, when one was asked for.
     unnamed: int = 0
+    # The text without the records it lists: what was searched, how many there are, and the notes.
+    head: str = ""
 
 
 class SearchError(ValueError):
@@ -250,8 +252,11 @@ class RecordSearch:
         ]
         return _in_order(out)
 
-    def overview(self) -> str:
-        """The phones, people, accounts and apps, and what each file covers."""
+    def overview(self, brief: bool = False) -> str:
+        """The phones, people, accounts and apps, and what each file covers. `brief`, for the
+        second reading: the phones and what each file is, and who the people are. A record's own
+        line prints whose account it is, and that somebody else may have written stands with the
+        record it is about."""
         out = ["Phones:"]
         logged = device_names.logged_names(self.conn)
         zones, given = device_zones(self.conn), given_zones(self.conn)
@@ -270,12 +275,14 @@ class RecordSearch:
             if not tz:
                 out.append("  Its times print in UTC, because its time zone is not known.")
             out.append(f"  File {payload.get('file_name') or sid}: {self._fidelity(sid)[1]}.")
+            if brief:
+                continue
             for what, rows in (("messages", self._messages), ("calls", self._calls)):
-                apps: dict[str, list[_Row]] = {}
+                held: dict[str, list[_Row]] = {}
                 for r in rows:
                     if r.device_id == did:
-                        apps.setdefault(r.app, []).append(r)
-                for app, rs in sorted(apps.items(), key=lambda x: -len(x[1])):
+                        held.setdefault(r.app, []).append(r)
+                for app, rs in sorted(held.items(), key=lambda x: -len(x[1])):
                     ts = [r.ts for r in rs if r.ts]
                     span = (
                         f", {self._local(min(ts), did)[:16]} to {self._local(max(ts), did)[:16]}"
@@ -288,7 +295,11 @@ class RecordSearch:
                         + (", read in full" if app in whole else "")
                         + (f", {marked} with the source's own removed mark" if marked else "")
                     )
-        out.append("People (as the case names them) and the accounts an expert tied to them:")
+        out.append(
+            "People, as the case names them:"
+            if brief
+            else "People (as the case names them) and the accounts an expert tied to them:"
+        )
         for pid, (full, aliases) in person_names(self.conn).items():
             theirs = self.names.accounts(
                 a for a, n in self.names.account_names.items() if pid in self._people_of_key(n.key)
@@ -297,9 +308,11 @@ class RecordSearch:
             out.append(
                 f"- {self.names.person(pid)}"
                 + (f", also {', '.join(also)}" if also else "")
-                + f": {'; '.join(theirs) or 'no account tied to this person'}"
+                + ("" if brief and theirs else ": ")
+                + ("" if brief else "; ".join(theirs))
+                + ("" if theirs else "no account tied to this person")
             )
-        if self._writers:
+        if self._writers and not brief:
             out.append(
                 "Messages sent from these phones in which the writer gives a name or speaks of"
                 " using a phone or an account, so its owner may not have been the one writing:"
@@ -1597,12 +1610,16 @@ class RecordSearch:
                     "The files are full extractions and hold records of this kind from before and"
                     " after the period, so they can carry a statement that none is in them."
                 )
-            return Found("\n".join(out), 0, frozenset(), gaps)
+            return Found("\n".join(out), 0, frozenset(), gaps, head="\n".join(out))
         out = [f"{head}: {len(lines)} found" + (f" ({note})" if note else "") + "."]
         if len(lines) > PAGE:
             out[0] += f" Page {page} of {-(-len(lines) // PAGE)}."
         return Found(
-            "\n".join((*out, *asides, *part)), len(lines), frozenset(ids), least=len(lines)
+            "\n".join((*out, *asides, *part)),
+            len(lines),
+            frozenset(ids),
+            least=len(lines),
+            head="\n".join((*out, *asides)),
         )
 
 

@@ -30,8 +30,9 @@ examiner includes it (PARTS; "all" is the whole case):
     prompts      model calls no shipped item or AI review rests on, and every cloud.sent entry
                  (they hold the prompts sent)
     records      the rest of the phone: every record, thread and account no shipped row cites,
-                 and what the claim search asked and proposed (claim_search.round and
-                 claim_search.answer entries: they quote records no verdict rests on)
+                 and what the claim search asked and proposed (claim_search.round,
+                 claim_search.second_reading and claim_search.answer entries: they quote
+                 records no verdict rests on)
     history      earlier audit runs' assumptions, checks, evidence, reviews and verdicts
     feedback     the expert's flags about Mabillon (flag.add, flag.withdraw entries)
     activity     the examiner's page views (view entries, core/review/activity.py), which name
@@ -437,7 +438,7 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             cid
             for _s, _a, _c, act, p in log
             if act == pipeline.CLAIM_ACTION
-            or (act == claim_search.ROUND_ACTION and "records" in inc)
+            or (act in claim_search.CALL_ACTIONS and "records" in inc)
             for cid in entry_calls(p)
         }
         lines += [
@@ -672,7 +673,8 @@ def claim_entries(conn: sqlite3.Connection, run: dict[str, Any]) -> dict[str, di
 
 
 def entry_calls(entry: dict[str, Any]) -> list[str]:
-    """The model calls an entry names (pipeline.claim's and claim_search.round's model_calls)."""
+    """The model calls an entry names in its model_calls (pipeline.claim's, claim_search.round's
+    and claim_search.second_reading's)."""
     digest = entry.get("model_calls")
     ids = digest.get("ids") if isinstance(digest, dict) else None
     return [str(i) for i in ids] if isinstance(ids, list) else []
