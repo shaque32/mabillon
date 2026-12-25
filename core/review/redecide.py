@@ -88,6 +88,7 @@ class RedecideResult:
     skipped: dict[str, str] = field(default_factory=dict)  # claim id -> why
     carried: list[str] = field(default_factory=list)  # expert verdict decisions kept
     lapsed: list[str] = field(default_factory=list)  # ...and those whose verdict changed
+    older_checks: str = ""  # said when the reused checks were made under older rules
 
 
 CARRY_ACTION = "verdict.carry"
@@ -222,6 +223,14 @@ def redecide(
         run_id=_new_run_id(conn, now), from_run=src["run_id"], fake=bool(src.get("fake"))
     )
     evidence_from = src.get("evidence_from_run", src["run_id"])
+    made = conn.execute(
+        "SELECT rule_version FROM pipeline_runs WHERE id = ?", (evidence_from,)
+    ).fetchone()
+    if made is not None and made[0] != rules.RULE_VERSION:
+        result.older_checks = (
+            f"The checks are those of the audit made under rules {made[0]}. A check added since "
+            f"has not run: only the full audit runs it."
+        )
     cfg = {
         "mode": MODE,
         "from_run": src["run_id"],

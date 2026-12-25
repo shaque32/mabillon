@@ -344,6 +344,9 @@ def test_the_extra_records_dismissed_reach_the_report_and_the_bundle(tmp_path):
     write_report(conn, tmp_path / "report.html")
     page = (tmp_path / "report.html").read_text("utf-8")
     assert "3 are left, so the count no longer contradicts exactly 3." in page
+    # counsel confirms the export from this list, so it names what stays in all the same
+    said = "2 dismissed evidence items stay in all the same, with the expert's reasons"
+    assert said in export.preview(conn, ()) and said not in export.preview(conn, export.PARTS)
     for include in ("all", None):
         out = tmp_path / f"{include}.zip"
         export.export_bundle(conn, out, WHO, counsel_confirmed=True, include=include)

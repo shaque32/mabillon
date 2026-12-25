@@ -130,6 +130,17 @@ def test_the_near_miss_says_the_length_and_app_it_was_read_for():
     assert read(rows, duration_s=(270, 330))[1] is not None
 
 
+def test_a_call_that_names_no_one_in_the_minute_may_be_the_claims_whatever_its_length():
+    # CodeRabbit on #391: the caller check leaves out a call of another length or app
+    rows = [by_owner(2, at(54), s=300), by_y(3, at(57), s=300)]
+    said = {"duration_s": (270, 330)}
+    assert read(rows, **said)[1] is not None
+    nobody = {"s": 600, "from": None, "to": None}
+    assert read([*rows, by_y(9, at(54, 50), **nobody)], **said)[1] is None
+    # one that began at another time is not it
+    assert read([*rows, by_y(9, at(20), **nobody)], **said)[1] is not None
+
+
 def test_two_lengths_in_the_minute_are_not_one_call_logged_twice():
     rows = [by_owner(2, at(54, 5), s=1), by_owner(3, at(54, 40), s=300), by_y(1, at(58))]
     assert read(rows)[1] is None

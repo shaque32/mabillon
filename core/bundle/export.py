@@ -25,7 +25,8 @@ every audit-log entry but the ones listed below. Each part below is left out unl
 examiner includes it (PARTS; "all" is the whole case):
 
     dismissed    evidence items dismissed when their verdict was decided and still dismissed,
-                 with their reviews and the expert's evidence.decide entries for them
+                 with their reviews and the expert's evidence.decide entries for them. One whose
+                 record a count check counted stays in: the count's verdict rests on it
     irrelevant   evidence items the model labelled irrelevant, likewise
     prompts      model calls no shipped item or AI review rests on, and every cloud.sent entry
                  (they hold the prompts sent)
@@ -185,6 +186,7 @@ class Plan:
     withheld: list[dict[str, Any]]  # the lines of withheld.jsonl
     log: dict[int, dict[str, str]]  # withheld audit-log entries, by seq
     left_out: dict[str, int]  # rows left out, by table
+    dismissed_kept: int = 0  # dismissed evidence items a count's verdict still rests on
 
     @property
     def full(self) -> bool:
@@ -277,6 +279,7 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
     # Evidence: the audit's items, less those no verdict rests on.
     positions = verify._positions(log, run)
     left: dict[str, str] = {}
+    dismissed_kept: set[str] = set()
     # Support an override to Supported cites stays in, with its reviews, so the verifier can
     # check it was accepted when the override was made, whatever happened to it since.
     vids = {
@@ -305,10 +308,12 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                 and e.id not in override_cited
                 and at[e.id][0] is EvidenceStatus.DISMISSED
                 and e.status is EvidenceStatus.DISMISSED
-                # rules 2d and 3g read a dismissed record of a count, so the verdict rests on it
-                and not (e.stance is Stance.SUPPORTS and (e.assumption_id, e.record_id) in counted)
             ):
-                left[e.id] = "dismissed"
+                # rules 2d and 3g read a dismissed record of a count, so the verdict rests on it
+                if e.stance is Stance.SUPPORTS and (e.assumption_id, e.record_id) in counted:
+                    dismissed_kept.add(e.id)
+                else:
+                    left[e.id] = "dismissed"
     named = {
         key: {i for items in manifest.values() for i in items[key]}
         for key in ("assumptions", "checks", "evidence")
@@ -479,7 +484,9 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             total = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
             if total - len(keep[table]):
                 left_out[table] = total - len(keep[table])
-    return Plan(tuple(include), keep, lines, withheld_log, left_out)
+    return Plan(
+        tuple(include), keep, lines, withheld_log, left_out, len(dismissed_kept - set(left))
+    )
 
 
 def _inputs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -734,7 +741,15 @@ def describe(counts: dict[str, int], scope: Plan | None = None) -> str:
         "audit log (entries about rows left out are kept as hashes only), the report and a "
         "method note. Left out unless you include them (--include): "
         + "; ".join(f"{p}: {report_html.SCOPE_PARTS[p]}" for p in out)
-        + ". The prompts shipped still quote the nearby messages the model was shown."
+        + "."
+        + (
+            f" {n} dismissed evidence item{'s' if n > 1 else ''} stay{'' if n > 1 else 's'} in all "
+            f"the same, with the expert's reasons and the model's prompts and answers behind "
+            f"{'them' if n > 1 else 'it'}: a count's verdict rests on {'them' if n > 1 else 'it'}."
+            if (n := scope.dismissed_kept)
+            else ""
+        )
+        + " The prompts shipped still quote the nearby messages the model was shown."
     )
 
 
