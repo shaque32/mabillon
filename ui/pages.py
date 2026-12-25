@@ -5680,6 +5680,8 @@ def _claim_marks(why: Alone | None) -> str:
             f"This claim quotes part of {said(quote)}. The words it leaves out can change what the"
             " message says."
         )
+    if told := [x.words for x in why.limits if x.kind == "reworded"]:
+        marks.append(f"This claim puts {said(told)} in its own words. Check that it says the same.")
     if inside := [x.words for x in why.limits if x.kind == "quoted"]:
         them = "it" if len(inside) == 1 else "them"
         marks.append(

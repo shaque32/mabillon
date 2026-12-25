@@ -563,6 +563,10 @@ BROKEN = "wrote to lena-\nost, an account on Signal, and to DIAZ."
         ("saw the account lena-\nost. He met lena.", "saw lena's account.", ["lena"]),
         ("saw the account lena-\nost. He met lena.", "met lena.", []),
         ("sent infor-\nmation on Signal.", "sent information on Signal.", ["information"]),
+        ("messaged dark-\nking again.", "messaged darkking again.", ["darkking"]),
+        ("messaged big-\nred again.", "messaged bigred again.", ["bigred"]),
+        ("met DIAZ, who was sha-\nking.", "met DIAZ, who was shaking.", ["shaking"]),
+        ("was work-\ning with DIAZ.", "was working with DIAZ.", []),
         ("messaged trap-\nking on Venmo.", "messaged trapking on Venmo.", ["trapking"]),
         ("messaged conrad-\nbell on X.", "messaged conradbell.", ["conradbell"]),
         ("messaged dark-\nking via Google Voice.", "messaged dark.", ["dark"]),
@@ -629,3 +633,52 @@ def test_a_long_table_that_breaks_the_same_name_in_each_row_is_read_fast():
     said = AT + "made outgoing calls." + " It was outgoing." * 10
     assert not extract.broken_words(said, [calls], lambda: whole_words("outgoing " * 50_000))
     assert time.perf_counter() - start < 5
+
+
+SENT = 'On March 3, 2026, ROSS wrote VANN: "I did not send the money."'
+IF = 'On March 3, 2026, ROSS wrote VANN: "If you pay I will bring the car."'
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "claim", "marks"),
+    [
+        (SENT, "ROSS wrote VANN on March 3, 2026 that he sent the money.", ["reworded", "lost"]),
+        (SENT, "ROSS admitted to VANN on March 3, 2026 that he did.", ["reworded", "lost"]),
+        (SENT, "ROSS wrote VANN on March 3, 2026 that he did not send the money.", ["reworded"]),
+        (SENT, "ROSS wrote VANN on March 3, 2026 that he never sent the money.", ["reworded"]),
+        (SENT, 'ROSS wrote VANN on March 3, 2026: "I did not send the money."', []),
+        (SENT, "ROSS wrote VANN on March 3, 2026.", []),
+        (IF, "ROSS told VANN on March 3, 2026 that he would bring the car.", ["reworded", "lost"]),
+        (
+            'On March 3, 2026, ROSS wrote VANN: "I sent the money."',
+            "ROSS wrote VANN on March 3, 2026 that he did not send the money.",
+            ["reworded", "added"],
+        ),
+    ],
+)
+def test_a_message_told_in_the_claims_own_words_is_marked(paragraph, claim, marks):
+    """Review of #396: the claim that he sent the money passed, and the true one was marked."""
+    assert [x.kind for x in limits.lost_limits(claim, paragraph, "event")] == marks
+
+
+@pytest.mark.parametrize(
+    ("said", "lost"),
+    [
+        ("planned to send money to VANN", "planned to"),
+        ("tried to send money to VANN", "tried to"),
+        ("allegedly sent money to VANN", "allegedly"),
+        ("would have sent money to VANN", "would"),
+        ("sent money to VANN if DIAZ agreed", "if"),
+        ("sent money to VANN unless DIAZ paid", "unless"),
+        ("asked if VANN was home and sent money to VANN", None),
+    ],
+)
+def test_a_lost_plan_or_condition_is_marked(said, lost):
+    claim = "ROSS sent money to VANN on March 3, 2026."
+    found = limits.lost_limits(claim, f"On March 3, 2026, ROSS {said}.", "event")
+    assert [x.words for x in found] == ([lost] if lost else [])
+
+
+def test_the_page_names_a_message_told_in_other_words(tmp_path):
+    why = _proposed(tmp_path, SENT, "ROSS wrote VANN on March 3, 2026 that he did not send it.")
+    assert "in its own words. Check that it says the same." in pages._claim_marks(why)

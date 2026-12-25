@@ -83,7 +83,7 @@ unencrypted-backup warning stay on the closed rows.
    of where the AI runs) runs `claims propose` in the background, one
    paragraph at a time (a stop keeps what is done; proposing again skips paragraphs that have
    claims). The expert accepts, edits or removes each proposal, adds their own, and moves claims
-   up or down: the audit runs them in that order. "Accept all" leaves three kinds of proposal
+   up or down: the audit runs them in that order. "Accept all" leaves these proposals
    to be decided one by one, each with its paragraph open and a line saying why (a short list
    when there are several reasons):
    - it does not say on its own which message, call or other record it means: it points to
@@ -92,7 +92,13 @@ unencrypted-backup warning stay on the closed rows.
    - it leaves out a limit its paragraph gives ("about", "at least", "only", "not", "none of",
      "during the review period"), or says "not", "only", "at least", "exactly" or "at most" where
      its paragraph does not;
-   - it writes a name, number, date or time its paragraph does not.
+   - it writes a name, number, date or time its paragraph does not, or one the paragraph gives for
+     another record or only inside a quoted message;
+   - it puts a quoted message in its own words, or quotes only part of one whose rest says "not",
+     "only" or "if";
+   - it takes a date, a row or a name from an earlier paragraph or a table (shown with the words);
+   - code took a full stop or comma out of its quote;
+   - it uses a word the document breaks across a line ("lena-" / "ost").
 
    These marks are reading aids, not findings: the claim may be right, and a claim with no mark can
    still be wrong. When a claim typed as a communication, timing or count rests on something the

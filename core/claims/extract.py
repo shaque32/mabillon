@@ -472,6 +472,7 @@ _COMPOUND = re.compile(
     r"(?:co|non|ex|self|well|pre|post|anti|multi|inter|under|over|counter|trans|tele|photo|sub"
     r"|text|follow|check|long|short|high|low|full|part)-?\ue000[a-z\ue000-]{2,}"
 )
+_NO_ENDING = re.compile(r"(?:[kwr]ings?|b?red|fred|ted|ned|reed|ly)$")  # "dark-" / "king"
 _ENGLISH_END = re.compile(
     r"[a-z]{3,}(?:ing|ings|ed|ly|tions?|sions?|ments?|ness|able|ible|ity|ies|ences?|ances?|ous"
     r"|ive|ful|less|ages?|ures?|ates?|ators?|graphs?|phones?|ical)"
@@ -582,7 +583,10 @@ def broken_words(
                     not whole and not named and (compound or word.casefold() in _OPENERS)
                 ):
                     continue
-                english = compound or _ENGLISH_END.fullmatch(core.replace(_BROKEN, ""))
+                english = compound or (
+                    _ENGLISH_END.fullmatch(core.replace(_BROKEN, ""))
+                    and not _NO_ENDING.match(core.split(_BROKEN)[-1])
+                )
                 i = bisect_left(near, at - 200)
                 if named or not english or (i < len(near) and near[i] < at + len(token) + 200):
                     out.append(word)

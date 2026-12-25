@@ -7,7 +7,8 @@ and names the words the claim left out: a "not" or "none of", an "about" or "at 
 number (however either writes it), "only", whose belief or statement it is, and, for a count or an
 absence, the period, the app, the phone and what the data covers. It names a "not" of the claim's
 own unless the paragraph denies the same act of the same people. It also names a message the claim
-quotes only part of when the rest says "not", "only" or "if", and a date, time, length, count or
+quotes only part of when the rest says "not", "only" or "if", a message it tells in its own words,
+and a date, time, length, count or
 telephone number that the paragraph seems to give of another record (`_elsewhere`).
 
 Nothing is dropped and no text is changed. The Set up page marks the claim with the words, and
@@ -31,11 +32,12 @@ from core.timeline.stated import sentences
 
 @dataclass(frozen=True)
 class Limit:
-    kind: Literal["lost", "added", "cut", "quote", "elsewhere", "quoted"]
+    kind: Literal["lost", "added", "cut", "quote", "elsewhere", "quoted", "reworded"]
     # lost: the paragraph's words; added: the claim's; cut: how the sentence starts; quote: the
     # whole message the claim quotes a part of; elsewhere: the claim's date, time, length, count
     # or number that the paragraph gives, but not where the claim came from; quoted: one that the
-    # paragraph gives only inside quoted words, and the claim gives outside them
+    # paragraph gives only inside quoted words, and the claim gives outside them; reworded: a
+    # message the claim tells in its own words
     words: str
 
 
@@ -424,12 +426,24 @@ _BELIEF_KEPT = re.compile(
 )
 _HEDGE = re.compile(
     r"\b(?:appear(?:s|ed)?\s+to|it\s+appears|apparently|likely|probably|possibly|may|might|could"
-    r"|consistent\s+with|purportedly|reportedly|seem(?:s|ed)?\s+to|suggest(?:s|ed)?)\b"
+    r"|consistent\s+with|purportedly|reportedly|allegedly|supposedly|seem(?:s|ed)?\s+to"
+    r"|suggest(?:s|ed)?|would|going\s+to|(?:plan(?:s|ned)|tri(?:es|ed)|attempt(?:s|ed)|inten(?:ds|ded)"
+    r"|want(?:s|ed)|hope(?:s|d)|agree(?:s|d)|offer(?:s|ed)|promise(?:s|d)|threaten(?:s|ed)"
+    r"|arrange(?:s|d)|prepare(?:s|d)|asked)\s+to)\b"
 )  # lower case only: "May" is a month
 _HEDGE_KEPT = re.compile(
     r"\b(?:appear\w*|apparent\w*|likely|probabl\w+|possibl\w+|may|might|could|consistent|purported\w*"
-    r"|reported\w*|seem\w*|suggest\w*|believ\w+)\b"
+    r"|reported\w*|alleged\w*|supposed\w*|seem\w*|suggest\w*|believ\w+|would|will|going\s+to"
+    r"|plan\w*|tr(?:y|ied|ies|ying)|attempt\w*|inten\w+|want\w*|hop(?:e|es|ed|ing)|agree\w*|offer\w*"
+    r"|promis\w+|threat\w*|arrang\w+|prepar\w+|ask\w*|unable|fail\w*|not|never|\w+n['\u2019]t)\b"
 )
+# "if" and "unless", but not "asked if he was home"
+_CONDITION = re.compile(
+    r"(?<!\bas )\b(?:unless|provided\s+that|in\s+case|on\s+condition\s+that"
+    r"|(?<!ask )(?<!asked )(?<!asking )(?<!asks )(?<!know )(?<!see )(?<!determine )(?<!him )"
+    r"(?<!her )(?<!them )(?<!me )(?<!even )if)\b"
+)
+_CONDITION_KEPT = re.compile(r"\b(?:if|unless|provided|case|condition\w*|would)\b", re.I)
 _ATTRIBUTED = re.compile(
     r"\baccording\s+to\s+(?:[\w'\u2019-]+\s*){1,4}"
     r"|(?<![\w'\u2019-])[\w'\u2019-]{1,60}\s+(?:said|stated|claimed|advised|told\s+(?:me|us|agents?|officers?|detectives?"
@@ -525,6 +539,13 @@ _TURNS = re.compile(
     _NOT.pattern
     + r"|\b(?:(?:did|do|does|ca|wo|is|are|was|were|ai|have|has|had|would|could|should)nt|nah|nope"
     r"|only|just|if|unless|until|till?|except|but|maybe|might|jk|kidding)\b",
+    re.I,
+)
+# ... and one that turns the whole message
+_TURNS_WHOLE = re.compile(
+    _NOT.pattern
+    + r"|\b(?:(?:did|do|does|ca|wo|is|are|was|were|ai|have|has|had|would|could|should)nt|nah|nope"
+    r"|if|unless|until|maybe|might|jk|kidding)\b",
     re.I,
 )
 _SCOPED = frozenset({ClaimType.ABSENCE, ClaimType.COUNT})
@@ -658,6 +679,42 @@ def _quote_cut(text: str, paragraph: str) -> list[Limit]:
             rest = rest.replace(part, "  ")
         if rest != whole and _TURNS.search(rest):
             out.append(Limit("quote", q))
+    return out
+
+
+_TELLS = re.compile(
+    r"\bthat\s+(?!(?:day|night|evening|morning|afternoon|date|time|number|phone)\b)"
+    r"|\b(?:admit|agree|den(?:y|ie)|confirm|tell|told|say|said|ask|offer|promis|refus|threaten"
+    r"|instruct|warn|claim|explain|arrang|confess)\w*\b",
+    re.I,
+)
+
+
+def _reworded(text: str, claim: str, paragraph: str, from_: Sequence[str]) -> list[Limit]:
+    """Each message the claim tells in its own words, where the paragraph quotes it. Whether "he
+    sent the money" is what "I did not send the money" says is for the examiner to read, so the
+    claim is marked however close it is; a "not" or an "if" of the message that the claim has
+    nothing like is named too. A message it quotes from is left to `_quote_cut`."""
+
+    def stems(s: str) -> set[str]:
+        return {_stem(w) for w in _content(s) if not re.fullmatch(_NUM, w)}  # `_facts` has them
+
+    mine = [" ".join(q.casefold().split()).strip(" .,!?") for q in _quotes(text)]
+    said = stems(claim)
+    out: list[Limit] = []
+    for part in dict.fromkeys([*from_, *(paragraph[s:e] for s, e in _statements(paragraph))]):
+        outside = stems(_bare(part))
+        for q in _quotes(part):
+            turn = _TURNS_WHOLE.search(q)
+            if len(q.split()) < 2 and not turn:
+                continue  # a name or an account
+            if any(m and (m in q.casefold() or q.casefold() in m) for m in mine):
+                continue
+            shared = (said & stems(q)) - outside
+            if part in from_ and (shared or (not mine and _TELLS.search(claim))) or len(shared) > 1:
+                out.append(Limit("reworded", q))
+                if turn and not (_TURNS.search(claim) or _DENIAL.search(claim)):
+                    out.append(Limit("lost", _said(turn)))
     return out
 
 
@@ -1471,13 +1528,19 @@ def lost_limits(
     out += _quote_cut(text, paragraph)
     parts = [paragraph[s:e] for s, e in _statements(paragraph)]
     others = [_bare(p) for p in parts if p not in from_]
-    out += _negation(claim, source, others, bool(span.split()))
+    told = _reworded(text, claim, paragraph, from_)
+    denied = _negation(claim, source, others, bool(span.split()))
+    if any(_DENIAL.search(x.words) for x in told):  # the "not" may be the message's own
+        denied = [x for x in denied if x.kind != "added"]
+    out += [*told, *denied]
     out += _added(claim, source)
     out += _bounds(claim, source, others)
     out += _only_quoted(text, paragraph)
     out += _elsewhere(text, paragraph, from_, span)
     out += _only(claim, source)
     out += _framed(claim, source)
+    if (m := _CONDITION.search(source)) and not _CONDITION_KEPT.search(claim):
+        out.append(Limit("lost", _said(m)))
     kind = ClaimType(claim_type)
     if kind in _SCOPED or _EVERY.search(claim) or _DENIES.search(claim):
         out += _scope(claim, source)
