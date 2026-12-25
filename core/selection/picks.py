@@ -58,7 +58,7 @@ _NUMBER = (
     rf"(?:\s?(?:{_CUR}|[%\u2030])(?!\d))?"
 )
 _FACE = r"(?<!\w)[:;=][-']?[()]"  # ":)" and ":("
-_PART_RE = re.compile(rf"{_NUMBER}|[^\W_]+(?:[.,:/]\d[^\W_]*)*|{_FACE}|[^\w\s]")
+_PART_RE = re.compile(rf"{_NUMBER}|[^\W_]+(?:[.,:/\u2044]\d[^\W_]*)*|{_FACE}|[^\w\s]")
 
 QUOTE_RE = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 
@@ -90,6 +90,7 @@ class Lookup:
     part: bool = False  # only the words after a colon or dash were found, not the whole quote
     span: tuple[int, int] | None = None  # in the paragraph text, quotation marks excluded
     hits: tuple[str, ...] = ()  # every message the words were found in, placed or not
+    reworded: tuple[str, ...] = ()  # those of them that differ only in punctuation (loose)
 
 
 @dataclass(frozen=True)
@@ -343,6 +344,7 @@ def look_up(
         len(near),
         part=part,
         hits=hits,
+        reworded=tuple(sorted(loose)),
         before=before,
     )
 

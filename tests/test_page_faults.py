@@ -23,7 +23,7 @@ from core.db import CaseFileMissing, apply_schema, connect, connect_existing
 from core.report.html import render_report
 from core.report.letter import letter_body, request_letter
 from core.report.record_names import Labels, RecordNames
-from core.report.restore import NO_RELATED
+from core.report.restore import NO_RELATED, exhibit_section
 from core.restore.fold import fold
 from core.restore.match import WORD_RE, Index, find, find_every, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
@@ -431,6 +431,7 @@ def test_another_symbol_or_number_is_never_called_other_punctuation(conn, quoted
         ("be there 5 - 6 pm, ok", "be there 5–6 pm ok"),
         ("got 2.5 kilos, for him", "got 2.5 kilos for him"),
         ("half, so ½ kilo", "half so 1/2 kilo"),
+        ("half, so a½ kilo", "half so a1/2 kilo"),
         ("he paid 500 €, all of it", "he paid 500€ all of it"),
     ],
 )
@@ -440,6 +441,14 @@ def test_the_same_symbols_and_numbers_leave_only_punctuation(conn, quoted, held)
     (lk,) = exhibit_lookups(conn, ex.id, Index.from_db(conn))
     assert (lk.found, lk.loose, lk.near) == (0, 1, 0)
     assert len(reworded(conn, ex.id)) == 1
+
+
+def test_an_exhibit_lists_only_the_messages_with_other_punctuation(conn) -> None:
+    _say(conn, "bring $500 to the lot", "bring €500 to the lot")
+    ex = _add(conn, "bring $500, to the lot")
+    section = exhibit_section(conn, ex)
+    assert "The same words with different punctuation are in 1 message, so" in section
+    assert "bring $500 to the lot" in section and "€500" not in section
 
 
 def test_both_kinds_are_counted_apart(conn) -> None:
