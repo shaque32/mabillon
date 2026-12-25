@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -1154,7 +1155,10 @@ def test_a_refused_passphrase_form_says_why_and_comes_back_empty(app, form, type
 def test_a_backup_that_cannot_be_made_there_says_so_and_keeps_the_folder(app, tmp_path):
     a_file = tmp_path / "a file"
     a_file.write_text("not a folder")
-    for to in (f"{a_file}/backups", "~nobody-has-this-name/backups"):
+    places = [f"{a_file}/backups"]
+    if os.name != "nt":  # Windows reads ~name as a folder beside your own, whoever it names
+        places.append("~nobody-has-this-name/backups")
+    for to in places:
         page = step(app, "backup")
         assert press(app, page, "/case/backup", to=to) == "/setup?open=backup#backup"
         page = step(app, "backup")

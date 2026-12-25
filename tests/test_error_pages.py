@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import io
+import os
 import re
 import shutil
 import sqlite3
@@ -248,7 +249,10 @@ def test_a_backup_that_cannot_be_written_is_no_fault_of_mabillons(
 ) -> None:
     (tmp_path / "a-file").write_text("x")
     support_errors.clear()
-    for to in (str(tmp_path / "a-file" / "b"), "~nobody-has-this-name/b"):
+    places = [str(tmp_path / "a-file" / "b")]
+    if os.name != "nt":  # Windows reads ~name as a folder beside your own, whoever it names
+        places.append("~nobody-has-this-name/b")
+    for to in places:
         r = post(app, "/case/backup", next="/setup?open=backup", to=to)
         assert (r.status, r.header("Location")) == (303, "/setup?open=backup")
         assert app.flash == (

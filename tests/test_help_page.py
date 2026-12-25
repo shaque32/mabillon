@@ -63,10 +63,10 @@ def demo_db(tmp_path_factory) -> Path:
 def db(demo_db: Path, tmp_path: Path) -> Path:
     """A copy of it, which a test may change."""
     copy = tmp_path / "case.db"
-    source = connect(demo_db)
-    with sqlite3.connect(copy) as target:
-        source.backup(target)
+    source, target = connect(demo_db), sqlite3.connect(copy)
+    source.backup(target)
     source.close()
+    target.close()  # Windows does not let a test take away a file that is still open
     return copy
 
 
