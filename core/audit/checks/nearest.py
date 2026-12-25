@@ -53,13 +53,16 @@ from core.audit.checks._common import (
     Row,
     _message_row,
     _ts,
+    call_devices,
     calls_for_accounts,
     channel_maybe,
     channel_ok,
+    fmt_key,
     fold_text,
     in_window,
     local_str,
     messages_with_text,
+    names_line_twice,
     other_form_rows,
     parties,
     result,
@@ -148,28 +151,42 @@ def _said(changes: list[_Change], quote: str, text: str) -> list[str]:
     return out
 
 
+def _folded(text: str) -> list[str]:
+    return [w.folded for w in _words(text)]
+
+
 def _once(data: CaseData, rows: list[Row]) -> list[Row]:
-    """One row per message: the same words within a minute of each other, from one sender as far
-    as the rows say, are one message the phone or the tool stored twice."""
+    """One row per message: the same words within a minute of each other, on one app and between
+    the same people, are one message a phone or the tool stored twice, or each side's phone holds.
+    Rows that differ in any of these, or may, are kept apart."""
     tied = tied_people(data)
 
-    def one_sender(a: Row, b: Row) -> bool:
-        if a.sender not in data.accounts or b.sender not in data.accounts:
-            return True  # one of the two does not say
-        x, y = data.accounts[a.sender].key, data.accounts[b.sender].key
-        return x == y or bool(tied.get(x, set()) & tied.get(y, set()))
+    def known(ids: Iterable[str]) -> set[object]:
+        keys = {data.accounts[x].key for x in ids if x in data.accounts}
+        return keys | {pid for k in keys for pid in tied.get(k, set())}
+
+    def ends(r: Row) -> tuple[set[object], set[object]]:
+        """Who sent it and who got it: the phone's own side, when the row leaves it out."""
+        info = data.sources.get(r.source_id)
+        phones = set(info.device_ids) if info else set()
+        own = {x.id for x in data.accounts.values() if x.is_owner and x.device_id in phones}
+        sent = {r.sender} if r.sender else own if r.direction == "outgoing" else set()
+        got = r.recipients or (own if r.direction == "incoming" else ())
+        return known(sent), known(got)
+
+    def one_message(a: Row, b: Row) -> bool:
+        return (
+            _folded(a.text or "") == _folded(b.text or "")
+            and a.app.strip().lower() == b.app.strip().lower()
+            and a.ts_utc is not None
+            and b.ts_utc is not None
+            and abs(a.ts_utc - b.ts_utc) <= SAME_MESSAGE
+            and all(x & y for x, y in zip(ends(a), ends(b), strict=True))
+        )
 
     out: list[Row] = []
     for r in rows:
-        words = [w.folded for w in _words(r.text or "")]
-        if not any(
-            words == [w.folded for w in _words(o.text or "")]
-            and r.ts_utc is not None
-            and o.ts_utc is not None
-            and abs(r.ts_utc - o.ts_utc) <= SAME_MESSAGE
-            and one_sender(r, o)
-            for o in out
-        ):
+        if not any(one_message(r, o) for o in out):
             out.append(r)
     return out
 
@@ -245,13 +262,12 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
         return None
     windows, borrowed = ranges
     exact = [r for r in messages_with_text(data, p.quoted_text or "") if r.source_id in sources]
-    # the same words in other capitals are the claim's words too, so they count beside them
+    # the same words in other capitals are the claim's words too, in a longer message as well
     held = {r.id for r in exact}
-    folded = [w.folded for w in quote]
     others = [
         r
         for r in _messages(data, sources)
-        if r.id not in held and [w.folded for w in _words(r.text or "")] == folded
+        if r.id not in held and _holds(_folded(r.text or ""), [w.folded for w in quote])
     ]
     if exact and not others:
         return _elsewhere(data, a, claim, quote, exact, windows, borrowed)
@@ -290,13 +306,24 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
     )
 
 
+def _holds(words: list[str], quote: list[str]) -> bool:
+    n = len(quote)
+    return any(words[i : i + n] == quote for i in range(len(words) - n + 1))
+
+
 def _when(when: str, borrowed: list[TimeWindow]) -> str:
     if when:
         return f"; window {when}"
     return f"; the claim states no time{' for these words' if borrowed else ''}"
 
 
+def _no_app(row: Row) -> bool:
+    return row.app.strip().lower() in ("", "unknown")
+
+
 def _on_app(row: Row, channels: list[str]) -> str:
+    if _no_app(row):
+        return f"The record does not name its app, and the claim says {', '.join(channels)}"
     stored = f", stored as {row.service.upper()}" if row.service else ""
     if channel_maybe(row, channels):  # a phone's own message may be the iMessage or SMS claimed
         return (
@@ -342,9 +369,26 @@ def _who(data: CaseData, same: Sequence[Assumption], row: Row) -> list[str] | No
     senders = {
         p.label: p for x in same if x.template_id == "sender" for p in parties(data, x.params)
     }
+    if names_line_twice(row):
+        return None  # who was on it is not known
+    info = data.sources.get(row.source_id)
+    phones = set(info.device_ids) if info else set()
+
+    def of_phone(ids: set[str]) -> bool:
+        return any(data.accounts[x].device_id in phones for x in ids if data.accounts[x].is_owner)
+
     for party in senders.values():
         if row.sender not in data.accounts:
-            out.append("Who sent it is not recorded")
+            # the phone may still say whether its owner sent it
+            sent = {"outgoing": True, "incoming": False}.get(row.direction or "")
+            if sent is not None and sent != of_phone(data.account_ids(party.keys)):
+                return None
+            out.append(
+                f"{row.source_id} recorded it as {'sent' if sent else 'received'}, and names no "
+                "sender"
+                if sent is not None
+                else "Who sent it is not recorded"
+            )
         elif row.sender not in data.account_ids(party.keys):
             if someone_else(data, row, party.keys, tied):
                 return None
@@ -356,6 +400,8 @@ def _who(data: CaseData, same: Sequence[Assumption], row: Row) -> list[str] | No
         others = [data.accounts[x] for x in row.accounts if x in data.accounts]
         theirs = [x for x in others if not x.is_owner]
         if any(data.accounts[x].is_owner for x in ids) and len(theirs) == len(others):
+            if not of_phone(ids):
+                return None  # on another person's phone, whose own side is the one left out
             continue  # the phone's own side, which its log leaves out
         if any((who := tied.get(x.key, set())) and not who & people for x in theirs):
             return None
@@ -364,6 +410,10 @@ def _who(data: CaseData, same: Sequence[Assumption], row: Row) -> list[str] | No
             if theirs
             else f"It does not record {party.label} on it"
         )
+    if not senders and row.sender in data.accounts:
+        ours = {y for x in same for p in parties(data, x.params) for y in data.account_ids(p.keys)}
+        if row.sender not in ours:
+            out.append(f"It was sent by {fmt_key(data.accounts[row.sender].key)}")
     return list(dict.fromkeys(out))
 
 
@@ -386,13 +436,13 @@ def _elsewhere(
     if len(rows) != 1 or len(quote) < LEAST_EXACT:
         return None
     row = rows[0]
-    if [w.folded for w in _words(row.text or "")] != [w.folded for w in quote]:
+    if _folded(row.text or "") != [w.folded for w in quote]:
         return None  # the words stand inside a longer message
     channels = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
-    # a phone's own message with no service stored may be the iMessage or SMS the claim names
-    other_app = (
-        bool(channels) and not channel_ok(row, channels) and not channel_maybe(row, channels)
-    )
+    not_ok = bool(channels) and not channel_ok(row, channels)
+    # a phone's own message with no service stored may be the iMessage or SMS the claim names,
+    # and one whose app is not named may be on any
+    other_app = not_ok and not channel_maybe(row, channels) and not _no_app(row)
     if windows and row.ts_utc is None:
         return None
     # nor one outside the times the claim gives to its other parts, as for near words
@@ -400,7 +450,7 @@ def _elsewhere(
         return None
     # a claim may give the same words two times: a message at either is not at another time
     given = [x.params.window for x in _same_words(a, claim) if x.params.window is not None]
-    other_time = bool(windows) and not any(_in_range(row, [w]) for w in given)
+    other_time = bool(windows) and not any(_in_range(r, [w]) for w in given for r in exact)
     if not other_app and not other_time:
         return None
     found = [data.account_ids(x.keys) for x in parties(data, p)]
@@ -412,7 +462,7 @@ def _elsewhere(
     if other_time and recorded_zone(data, p, windows) is None:
         return None
     said = ["One message has these exact words: " + _at(data, row)]
-    if other_app:
+    if not_ok:
         said.append(_on_app(row, channels))
     if other_time:
         said.append("Its time is outside the claim's time range")
@@ -459,13 +509,25 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
         if len(p.device_ids) != 1 or own:
             return None
         others = sides
+        ours = {x.id for x in data.accounts.values() if x.device_id in p.device_ids}
     else:
         others = [s for i, s in enumerate(sides) if i not in own[:1]]
+        ours = sides[own[0]] if own else set()
+    phones = {data.accounts[x].device_id for x in ours}
+    device = call_devices(data, [r.id for r in calls_for_accounts(data, set().union(*sides))])
+
+    def theirs(r: Row) -> bool:
+        """Between the two: the owner's side is on the row, or left off on the owner's phone."""
+        if not all(r.accounts & s for s in others):
+            return False
+        left_off = r.accounts <= set().union(*others) and device[r.id] in phones
+        return not own and len(sides) > 1 or bool(r.accounts & ours) or left_off
+
     between = [
         r
         for r in calls_for_accounts(data, set().union(*sides))
         if r.source_id in sources
-        and all(r.accounts & s for s in others)
+        and theirs(r)
         and (not apps or r.app.strip().lower() in apps | {"unknown"})
     ]
     if any(r.ts_utc is None for r in between):
@@ -524,8 +586,7 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
         return None
     row, step = close[0]
     more = list({r.id: r for r, _ in close if r.id != row.id}.values())
-    # placed by both sides, or not known by which: two calls, and either may be the claim's
-    if more and len({_placed(data, r) for r in (row, *more)}) + (_placed(data, row) is None) > 1:
+    if not _one_call(data, [row, *more]):
         return None
     return _Found(
         row,
@@ -534,11 +595,7 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
             "None is in the window",
             f"One call is close: {_at(data, row)}, {step}",
             _logged(data, row),
-            *(
-                [f"The log does not name its app, and the claim says {', '.join(sorted(apps))}"]
-                if apps and row.app.strip().lower() not in apps
-                else []
-            ),
+            *([_on_app(row, sorted(apps))] if apps and row.app.strip().lower() not in apps else []),
             *_twice(data, more),
         ],
         timed=w,
@@ -552,41 +609,64 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     if read is None or p.window is None:
         return None
     named, as_claimed, unsettled = read
-    ids = {x for side in parties(data, p) for x in data.account_ids(side.keys)}
-    calls = {r.id: r for r in calls_for_accounts(data, ids)}
+    sources = data.sources_for(p.device_ids)
+    sides = [data.account_ids(side.keys) for side in parties(data, p)]
+    calls = {r.id: r for r in calls_for_accounts(data, set().union(*sides))}
     calls |= {r.id: r for r in _calls_by_id(data, set(unsettled) - set(calls))}
-    if not set(named) <= set(calls):
+    if not set(named) <= set(calls) or not _one_call(data, [calls[i] for i in named]):
         return None
     first, *more = (calls[i] for i in named)
-    said = [
-        f"One call began in the minute the claim states: {_at(data, first)}",
-        "It was placed by the other side",
+    # That reading leaves out calls of another length or on another app, and the claim may be
+    # wrong about either: with one of theirs beside it, which call the claim means is open.
+    beside = [
+        r
+        for r in calls.values()
+        if r.source_id in sources
+        and r.id not in named
+        and r.ts_utc is not None
+        and first.ts_utc is not None
+        and abs(_minute(r) - _minute(first)) <= _ONE
+        and not any(
+            x in data.accounts and not data.accounts[x].is_owner and not any(x in s for s in sides)
+            for x in r.accounts
+        )
     ]
-    said += _twice(data, more)
+    if beside:
+        return None
+    channels = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
+    length = p.duration_s
+    kind = (f" lasting {length[0]} to {length[1]} s" if length else "") + (
+        f" on {', '.join(channels)}" if channels else ""
+    )
+
+    def listed(ids: list[str]) -> str:
+        return ", ".join(
+            _at(data, calls[i])
+            + (" (no recorded length)" if length and calls[i].duration_s is None else "")
+            for i in ids
+        )
+
+    said = [
+        f"One call{kind} began in the minute the claim states: {listed([first.id])}",
+        "It was placed by the other side",
+        *_twice(data, more),
+    ]
     if as_claimed:
         n = len(as_claimed)
         said.append(
-            f"{n} other call{'' if n == 1 else 's'} in the claim's time range "
-            f"{'was' if n == 1 else 'were'} placed as the claim says, so the claim may mean "
-            f"{'that one' if n == 1 else 'one of those'}: "
-            + ", ".join(_at(data, calls[i]) for i in as_claimed)
+            f"{n} other {'such ' if kind else ''}call{'' if n == 1 else 's'} in the claim's time "
+            f"range {'was' if n == 1 else 'were'} placed as the claim says, so the claim may mean "
+            f"{'that one' if n == 1 else 'one of those'}: " + listed(as_claimed)
         )
     if unsettled:
         n = len(unsettled)
-        if a.params.duration_s is not None:  # the claim gives a length, and a call may have none
-            unsettled = {
-                i: f"{why} and has no recorded length" if calls[i].duration_s is None else why
-                for i, why in unsettled.items()
-            }
         said.append(
-            f"{n} other call{'' if n == 1 else 's'} in the claim's time range may be the one it "
-            "means too, since the log leaves something open: "
-            + "; ".join(f"{_at(data, calls[i])} {why}" for i, why in unsettled.items())
+            f"The caller check says why it does not rule out {n} other call{'' if n == 1 else 's'} "
+            f"in the claim's time range: {listed(unsettled)}"
         )
     return _Found(
         first,
-        f"Calls between the two sides in {', '.join(data.sources_for(p.device_ids))}; "
-        f"window {window_str(p.window)}",
+        f"Calls between the two sides{kind} in {', '.join(sources)}; window {window_str(p.window)}",
         said,
     )
 
@@ -603,17 +683,33 @@ def _calls_by_id(data: CaseData, ids: set[str]) -> list[Row]:
     ]
 
 
-def _placed(data: CaseData, r: Row) -> bool | None:
-    """True when the phone placed the call, False when the other side did; None if not known."""
-    return data.accounts[r.sender].is_owner if r.sender in data.accounts else None
+def _way(data: CaseData, r: Row) -> str:
+    """Which way the log has the call, as it writes it."""
+    (way,) = data.conn.execute("SELECT direction FROM calls WHERE id = ?", (r.id,)).fetchone()
+    return way
+
+
+def _one_call(data: CaseData, rows: list[Row]) -> bool:
+    """Whether calls that began in one minute may be one call stored twice: the log says of each
+    that the same side placed it, and none has another length."""
+
+    def placed(r: Row) -> bool | None:  # by the phone, as far as the row says
+        way = {"outgoing": True, "incoming": False, "missed": False}.get(_way(data, r))
+        return data.accounts[r.sender].is_owner if r.sender in data.accounts else way
+
+    if len(rows) == 1:
+        return True
+    sides, lengths = {placed(r) for r in rows}, {r.duration_s for r in rows} - {None}
+    same = len(sides) == 1 and None not in sides and len({_way(data, r) for r in rows}) == 1
+    return same and len(lengths) < 2
 
 
 def _logged(data: CaseData, r: Row) -> str:
-    """Which way the log has the call, as it writes it: the claim may say who placed it."""
-    (way,) = data.conn.execute("SELECT direction FROM calls WHERE id = ?", (r.id,)).fetchone()
+    """Which way the log has the call, and its kind when stated: the claim may say either."""
+    way, kind = _way(data, r), f" ({r.call_kind})" if r.call_kind else ""
     if way in ("outgoing", "incoming", "missed"):
-        return f"The phone logged it as {way}"
-    return "The log does not say who placed it"
+        return f"{r.source_id} logged it as {way}{kind}"
+    return f"The log{kind and f' has it as {r.call_kind}, and'} does not say who placed it"
 
 
 def _twice(data: CaseData, more: list[Row]) -> list[str]:
