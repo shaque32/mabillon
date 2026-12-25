@@ -795,7 +795,8 @@ def test_the_fast_explanation_names_what_each_step_sends(tmp_path, monkeypatch):
     assert stance_mod.PLACEHOLDERS == {"assumption", "record", "context", "claim"}
     assert review.PLACEHOLDERS == {"assumption", "quote", "context"}
     explained = cloud_policy.FAST_EXPLAINED
-    for words in ("each paragraph of the government's document", "the claim and its paragraph",
+    for words in ("the whole text of the government's document once",
+                  "each paragraph on its own", "the claim and its paragraph",
                   "the assumption being tested", "one record and the messages around it",
                   "the names of the case's apps", "its member list"):  # fmt: skip
         assert words in explained

@@ -9,8 +9,10 @@
     nowhere in the paragraph still drop it, and accounts, files, labels, dates and times are now
     read whole ("@lena" is not written by "@lena.ost", nor "9:05 a.m." by "9:05 p.m.").
   - "Not covered", under the claims on Set up, names each paragraph where a proposal was left out
-    and why, each paragraph the model did not read, and each sentence, or part of one, that no
-    proposed claim came from. Before, the app gave one total and pointed to the audit log.
+    and why, each paragraph the model did not read, and each sentence that no proposed claim came
+    from. A part of a sentence is named only when a number, a "not" or an "only" in it is in no
+    claim, or at least two of its telling words and half of them are: one lost word ("outgoing")
+    is not named. Before, the app gave one total and pointed to the audit log.
   - Sentence splitting no longer ends a sentence at "Feb. 20" or "Det. Smith". The report's
     Timeline prints that sentence, so it is report 0.48.0, one number
     for the pull requests that merged with it: a bundle made by an older build is told apart by its version.

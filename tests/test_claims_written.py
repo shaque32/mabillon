@@ -4,6 +4,7 @@ come through the claim checks without being dropped or marked (planting test of 
 import pytest
 
 from core.claims.extract import anchors_not_in, digit_runs, names_not_in, quotes_in
+from core.claims.written import without_row_numbers, without_worded_numbers
 
 PARA = (
     "7. On March 5, 2026, at 9:05 p.m., PETROV called REYES from Item 1, and between 8 and 9 p.m."
@@ -21,6 +22,12 @@ def flagged(text: str, para: str = PARA) -> bool:
         or digit_runs(text) - digit_runs(para)
         or names_not_in(text, para)
     )
+
+
+def drops(text: str, para: str) -> bool:
+    """The checks that drop a claim, not those that only mark it."""
+    lost = digit_runs(text) - digit_runs(para)
+    return bool(not quotes_in(text, para) or anchors_not_in(text, para) or lost)
 
 
 @pytest.mark.parametrize(
@@ -207,3 +214,130 @@ def test_a_count_after_a_label_is_checked():
 def test_a_claim_may_cite_its_own_paragraph_by_number():
     assert names_not_in("The texts described in paragraph 7 were sent to PETROV.", PARA) == []
     assert names_not_in("PETROV sent 7 texts.", PARA) == ["7"]
+
+
+def test_a_label_may_be_put_together_from_the_words_that_define_it():
+    para = "There are three phones in this case and I will call them A, B and C. A was old."
+    assert anchors_not_in("Phone A and Phone B are old.", para) == []
+    assert anchors_not_in("Phone D is old.", para) == ["Phone D"]
+    assert anchors_not_in("Phone A is old.", "Two phones were found. A and B are sectors.") == [
+        "Phone A"
+    ]  # noqa: E501
+    table = "Exhibit  Device  Received from\n3A  Apple iPhone 15  VANN\n3B  Galaxy A54  ROSS"
+    assert anchors_not_in("Exhibit 3A and Exhibit 3B are phones.", table) == []
+    assert anchors_not_in("Exhibit 3C is a phone.", table) == ["Exhibit 3C"]
+    assert anchors_not_in("Device 3A is a phone.", table) == ["Device 3A"]
+    prose = "Exhibit list of the court.\n3A was the room number."
+    assert anchors_not_in("Exhibit 3A is a phone.", prose) == ["Exhibit 3A"]
+
+
+def test_a_claim_may_count_the_row_it_tells_of():
+    table = 'Date  From  Message\nJan. 22  9:15 p.m.  tk  "got 30"\nJan. 29  1:02 a.m.  pp  "bad"'
+    right = "Row 2 of the table shows that pp wrote at 1:02 a.m."
+    assert without_row_numbers(right, table) == right.replace("Row 2", "row")
+    for wrong in (
+        "Row 1 of the table shows that pp wrote at 1:02 a.m.",
+        "Row 3 of the table shows that pp wrote at 1:02 a.m.",
+        "Row 2 of the table shows that pp wrote.",  # nothing to check the count by
+    ):
+        assert without_row_numbers(wrong, table) == wrong
+
+
+HALF = "REYES called DIAZ {} on March 3, 2026."
+
+
+@pytest.mark.parametrize(
+    ("when", "right", "wrong"),
+    [
+        ("between 9:05 and 10:15 p.m.", "9:05 p.m.", "9:05 a.m."),
+        ("from 9 to 11 AM", "9 AM", "9 PM"),
+        ("at 9:05-10:15 p.m.", "9:05 p.m.", "9:05 a.m."),
+        ("at 9:05-10:15 p.m.", "10:15 p.m.", "10:15 a.m."),
+        ("at 9:05 \u2013 10:15 p.m.", "9:05 p.m.", "9:05 a.m."),
+        ("at 9:05 or 9:11 p.m.", "9:05 p.m.", "9:05 a.m."),
+        # the first hour is the later one on the clock: the half before
+        ("between 11:30 and 1:15 a.m.", "11:30 p.m.", "11:30 a.m."),
+        ("from 9 until 5 p.m.", "9 a.m.", "9 p.m."),
+        ("from 12:10 to 1:15 a.m.", "12:10 a.m.", "12:10 p.m."),
+        ("from 11 to 12 p.m.", "11 a.m.", "11 p.m."),
+        # each has its own
+        ("between 9:05 a.m. and 10:15 p.m.", "9:05 a.m.", "9:05 p.m."),
+    ],
+)
+def test_the_first_time_of_a_range_takes_its_half_of_the_day_from_the_second(when, right, wrong):
+    para = HALF.format(when)
+    assert names_not_in(HALF.format("at " + right), para) == []
+    assert names_not_in(HALF.format("at " + wrong), para) == [wrong]
+    assert names_not_in(para, para) == []
+
+
+@pytest.mark.parametrize(
+    ("para", "claim", "marked"),
+    [
+        # no half of the day is written for either
+        ("between 9:05 and 10:15", "at 9:05 p.m.", ["9:05 p.m."]),
+        ("between 9:05 and 10:15", "between 9:05 and 10:15", []),
+        # a list out of order says nothing for certain about the first
+        ("at 11:58 and 12:03 a.m.", "at 11:58 a.m.", ["11:58 a.m."]),
+        ("at 11:58 and 12:03 a.m.", "at 11:58 and 12:03 a.m.", []),
+        # the claim's own range changes the half of the first
+        ("from 9:05 a.m. to 10:15 p.m.", "between 9:05 and 10:15 p.m.", ["9:05 and 10:15 p.m."]),
+        ("from 9:05 p.m. to 10:15 p.m.", "between 9:05 and 10:15 p.m.", []),
+    ],
+)
+def test_a_half_of_the_day_the_paragraph_does_not_settle_is_marked(para, claim, marked):
+    assert names_not_in(HALF.format(claim), HALF.format(para)) == marked
+
+
+@pytest.mark.parametrize(
+    ("text", "para", "kept"),
+    [
+        ("The call lasted 6 minutes.", "The call lasted six minutes.", True),
+        ("The 6-minute call was the last.", "The call lasted six minutes.", True),
+        ("REYES made 23 missed calls.", "REYES made twenty-three calls.", True),
+        # the word counts something else, or is a part of another number
+        ("The call lasted 6 minutes.", "REYES sent six photographs.", False),
+        ("REYES made 6 calls.", "REYES made sixty-six calls.", False),
+        # the same digits also stand in a date the paragraph does not have
+        ("On May 6 the call lasted 6 minutes.", "The call lasted six minutes.", False),
+    ],
+)
+def test_digits_for_a_number_written_as_a_word(text, para, kept):
+    shown = without_worded_numbers(text, para)
+    assert (not digit_runs(shown) - digit_runs(para)) is kept
+
+
+def test_a_month_written_the_other_way_is_the_same_month():
+    para = "REYES called PETROV on Mar. 11, 2024 and on December 2, 2024."
+    assert names_not_in("REYES called PETROV on March 11, 2024 and Dec. 2, 2024.", para) == []
+    assert names_not_in("REYES called PETROV on March 2, 2024.", para) == ["March 2"]
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "text"),
+    [
+        ("PETROV wrote ″meet at 9″.", "PETROV wrote ″meet at 9″."),
+        ("PETROV wrote ″meet at 9″.", 'PETROV wrote "meet at 9".'),
+        ("PETROV wrote ″ok″ and ″at 9″ to REYES.", "PETROV wrote ″at 9″ to REYES."),
+        ("PETROV wrote ″at 9″, then ″ok″.", "PETROV wrote ″at 9″, then ″ok″."),
+        ("PETROV wrote ″a 24″ screen came″.", 'PETROV wrote "a 24″ screen came".'),
+        ("PETROV sold REYES a 24″ screen.", "PETROV sold REYES a 24″ screen."),
+        ("Items 01 through 03 were seized.", "Items 01 and 03 were seized."),
+        ("Items 08 through 12 were seized.", "Items 08 and 12 were seized."),
+        ("Items 1 through 3 were seized.", "Item 1 and Item 3 were seized."),
+    ],
+)
+def test_double_primes_in_pairs_and_padded_ranges_keep_the_claim(paragraph, text):
+    assert not drops(text, paragraph)
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "text"),
+    [
+        ("PETROV wrote ″meet at 9″.", "PETROV wrote ″meet at 8″."),
+        ("PETROV wrote to REYES.", "PETROV wrote ″meet at 9″ to REYES."),
+        ("Items 01 through 03 were seized.", "Item 04 was seized."),
+    ],
+)
+def test_double_primes_in_pairs_and_padded_ranges_let_no_made_up_one_in(paragraph, text):
+    assert drops(text, paragraph)

@@ -63,7 +63,8 @@ LOCAL = "On this computer"
 # case's app names (assumptions.md), which docs/SECURITY_PRIVACY.md section 5 already lists.
 FAST_EXPLAINED = (
     "With Fast, Mabillon sends one question at a time to Anthropic. To propose claims, it sends "
-    "each paragraph of the government's document. To test a claim, it sends the claim and its "
+    "the whole text of the government's document once, then each paragraph on its own with the "
+    "earlier sentences it needs. To test a claim, it sends the claim and its "
     "paragraph, the assumption being tested, one record and the messages around it, the names "
     "of the case's apps, and for a group chat its member list. The phone extractions themselves "
     "and the case database never leave this computer. Under a zero-retention account Anthropic "

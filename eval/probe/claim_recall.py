@@ -115,12 +115,25 @@ def build_doc(case: str, db_path: Path):  # noqa: ANN201 - sqlite3.Connection
     return conn
 
 
+def days_job(extractor: extract.LocalClaimExtractor) -> str:
+    """What the days job (core/claims/days.py) did in a run, so that a reader of the numbers knows
+    whether they include it: "off" is a local model, or no signed prompt."""
+    job = extractor.day_finder
+    if job is None:
+        return "off"
+    if job.failed:
+        return "failed"
+    return "ran" if job.recorder.calls else "not needed"
+
+
 def recall_for(model: Any, case: str, out: Path) -> dict[str, Any]:
     gold = load_jsonl(Path("eval/gold") / case / "gold.jsonl", GoldClaim)
     conn = build_doc(case, out / f"{case}.db")
     try:
         paragraphs = load_paragraphs(conn)
-        extractor = extract.create(conn, model=model)
+        # a cloud model proposes as in a cloud case of the product, the days job included
+        on = "cloud_model" if getattr(model, "where", "local") == "cloud" else "model"
+        extractor = extract.create(conn, **{on: model})
         start = time.perf_counter()
         result = propose_claims(conn, extractor, paragraphs, clock=rp._clock)
         wall = time.perf_counter() - start
@@ -140,6 +153,7 @@ def recall_for(model: Any, case: str, out: Path) -> dict[str, Any]:
         "type_agrees": sum(r["gold_type"] == r["proposal_type"] for r in matched),
         "wall_seconds": round(wall, 1),
         "model_calls": len(extractor.recorder.calls),
+        "days": days_job(extractor),
         "rows": rows,
         "unmatched_proposals": [
             {"id": c.id, "type": c.claim_type.value, "text": c.text}

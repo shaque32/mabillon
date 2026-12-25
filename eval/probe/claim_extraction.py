@@ -27,6 +27,7 @@ proposal is graded against its paragraph alone, on a sheet that does not show go
 Usage (from the repo root):
   env -u ANTHROPIC_BASE_URL BAKER_ANTHROPIC_API_KEY="$BAKER_BENCH_API_KEY" \\
       python -m eval.probe.claim_extraction run --out DIR [--cases case01,case03] [--max-usd 2.5]
+      (a run that stopped goes on with the same words and --resume)
   python -m eval.probe.claim_extraction score --out DIR [--grades grades.jsonl]
   python -m eval.probe.claim_extraction json --result result.json --out DIR
 """
@@ -50,7 +51,7 @@ from eval.bench.fair_steps import has_clause
 from eval.probe.claim_recall import MATCH_AT, words
 from eval.run_eval import load_jsonl
 
-VERSION = "1.0.5"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
+VERSION = "1.1.0"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
 # 1.0.2 (Claude review of #298): names compared case-insensitively; "n't" negation flag fires;
 # bars report missing bar cases; a document without gold is refused; unknown-price models and
 # cut-off cases are refused.
@@ -62,6 +63,11 @@ VERSION = "1.0.5"  # 1.0.1: one paragraph per page-split or unlabeled paragraph 
 # included) is cut off, matched on the outcome, not the wording; --cases takes only the eval's
 # cases; a fresh PDF is hashed once and the same bytes are ingested.
 # 1.0.5: the sealed re-measure set's six PDFs (d1-d6) are pinned in FRESH_DOCS, by hash only.
+# 1.1.0: a fresh document is proposed as a cloud case, so the days job runs once its prompt is
+# signed; run.json names each prompt by sha256; --links-from runs a second arm with links
+# (core/claims/links.py, off in the app), for information only.
+# Signed for the second arm only, and kept here, not beside the app's prompts.
+LINKS_PROMPT = "claim_links.md"
 CASES = ("case01", "case03", "case04", "case05", "case06")
 # case01's stored Opus outputs were read while the bars were set: development data, reported only.
 BAR_CASES = ("case03", "case04", "case05", "case06")
@@ -85,6 +91,16 @@ FRESH_DOCS: dict[str, str] = {
     "d4": "4eb3ba99e84f35a6c033d7cf38d3136add18c17884121f723452fc42bb22f5da",
     "d5": "5196a75076f0d8fb26251e279a5ae2bbc7d153ce5a62edcdc73ad422a2ad95f0",
     "d6": "f9cf19d550c0d9ff56f5b836d4c2a7f0a0f772ec482b4ad04603778cdd56417f",
+    # the next re-measure: four of sealed set 2 (drawn by seed) and sealed set 3, hashes as their
+    # writers recorded them, 2026-12-24; no session that works on claims has opened them
+    "n2": "34628c33efb2bd9031c4b1ba7deeb72dc0d60ae4c7d09951907ba84d75d734e0",
+    "n4": "0de5e588a16023b7991d8931daa70167c13bc4eda7052da18b37dc492811d272",
+    "n5": "09d5d9bcc4b3ddd4395e6b0d5a04857b96bc415170a4f7f82220a5ccc448cc99",
+    "n7": "b2d5063e4df4b1ff7e19a59418773fac640f86398209ded37cb3faaf16a896a9",
+    "p1": "7aa513709891c7d2e9eaac6a6822bf6b3ba03aa79f88c2b0235e07a851e9201f",
+    "p2": "406b1eee4a1d04f05f4440baa730154548edb961f6bd7e407277681f69d96ffc",
+    "p3": "311714d183d0a8f261c8c5caebaefb8f5dd53646bdc2beb5b3c50f547a154779",
+    "p4": "15c338b997879994286b1a8a059323f265ab355e768ef19371b4247036d72d18",
 }
 # Types whose claims code checks alone may mark SUPPORTED (core/audit/rules.py _CODE_MAY_SUPPORT).
 CODE_SUPPORT_TYPES = frozenset({"communication", "timing", "count"})
@@ -521,37 +537,159 @@ class SpendCapReached(ModelUnavailable):
     case as if the model had proposed nothing)."""
 
 
+class PerJob:
+    """The product's cloud model for each job: a call that reads the whole document may take as
+    long as the app allows it (core/claims/days.py), a paragraph's call the usual limit."""
+
+    def __init__(self, cc: Any) -> None:
+        from core.claims.days import TIMEOUT_SECONDS
+        from core.llm import cloud
+
+        self._usual = cloud.ClaudeModel(cc)
+        self._long = cloud.ClaudeModel(cc, timeout=TIMEOUT_SECONDS)
+        self.name, self.sha256, self.params, self.where = (
+            self._usual.name, self._usual.sha256, self._usual.params, self._usual.where
+        )  # fmt: skip
+
+    def for_job(self, schema: Any) -> Any:
+        from core.claims.extract import CLAIMS_SCHEMA
+
+        return self._usual if schema == CLAIMS_SCHEMA else self._long
+
+    def prepare(self) -> None:
+        """Both clients, or CloudError before anything is sent or counted."""
+        self._usual.prepare()
+        self._long.prepare()
+
+    def request(self, prompt: str, schema: Any) -> Any:
+        return self.for_job(schema).request(prompt, schema)
+
+    def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
+        return self.for_job(schema).generate_json(prompt, schema, params)
+
+
+def _surely_free(e: BaseException) -> bool:
+    """Whether a failed send can have cost nothing: it never reached the API, or the API refused
+    it before any model ran (a bad key, no credit, too large, too many requests, overloaded)."""
+    from eval.validation.hickman_run import _never_sent
+
+    status = getattr(e.__cause__, "status_code", None)
+    if isinstance(status, int):
+        return status == 529 or (400 <= status < 500 and status != 408)
+    return _never_sent(e)
+
+
 class Capped:
-    """A metered cloud model that refuses a call once spend could pass the cap."""
+    """A metered cloud model that sends nothing once the spend could pass the cap.
 
-    PER_CALL_HEADROOM_USD = 0.10
+    Every send counts, so each of the up to three sends of one call (SentLog) comes through here.
+    Before a send, the most it can cost must still fit. After it, the tokens the API reported
+    count; a send that reported none (a timeout, a dropped connection) may have been charged all
+    the same, so it counts at that most and is never given back. `ledger` is a file that holds the
+    spend, written before each send with that send at its most: a run killed part way leaves at
+    least what it was charged."""
 
-    def __init__(self, model: Any, max_usd: float) -> None:
+    def __init__(
+        self, model: Any, max_usd: float, ledger: Path | None = None, spent_before: float = 0.0
+    ) -> None:
         from eval.bench.claude_bench import PRICES_PER_MTOK
 
         if model.name not in PRICES_PER_MTOK:  # unpriced tokens cost $0, so no cap would hold
             raise SystemExit(f"no price for {model.name!r}; add it to PRICES_PER_MTOK first")
-        self._m, self.max_usd = model, max_usd
+        self._m, self.max_usd, self._ledger = model, max_usd, ledger
+        self._price = PRICES_PER_MTOK[model.name]
+        # what the meter below does not count: sends with no usable answer, and what a stopped run
+        # that this one goes on with had spent
+        self.unmetered_usd = spent_before
+        self.unreported = 0  # how many of them reported no tokens and count at their most
         self.name, self.sha256, self.params, self.where = (
             model.name, model.sha256, model.params, model.where
         )  # fmt: skip
+        self._save(spent_before)
+
+    def _cost(self, tokens_in: int, tokens_out: int) -> float:
+        return (tokens_in * self._price[0] + tokens_out * self._price[1]) / 1_000_000
+
+    def _most(self, prompt: str, schema: Any) -> float:
+        """The most one send can cost: a token for every byte of the request, a margin for what
+        the API adds around it, and the longest answer."""
+        from core.llm.cloud import CloudParams
+        from eval.validation.hickman_run import FRAMING_TOKENS
+
+        body = json.dumps(self._m.request(prompt, schema)).encode("utf-8")
+        longest = getattr(self.params, "max_tokens", None) or CloudParams.max_tokens
+        return self._cost(len(body) + FRAMING_TOKENS, longest)
+
+    def spent(self) -> float:
+        """Never less than was spent: the meter rounds to a cent."""
+        metered = self._m.usage()
+        return self.unmetered_usd + (metered["cost_usd"] + 0.005 if metered["calls"] else 0.0)
+
+    def _save(self, usd: float) -> None:
+        if self._ledger is not None:
+            new = self._ledger.with_name(self._ledger.name + ".new")
+            new.write_text(f"{usd:.6f}", encoding="utf-8")
+            new.replace(self._ledger)
 
     def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
-        spent = self._m.usage()["cost_usd"]
-        if spent + self.PER_CALL_HEADROOM_USD > self.max_usd:
-            raise SpendCapReached(f"spend cap: ${spent:.2f} of ${self.max_usd:.2f} used")
-        return self._m.generate_json(prompt, schema, params)
+        spent, most = self.spent(), self._most(prompt, schema)
+        if spent + most > self.max_usd:
+            raise SpendCapReached(
+                f"spend cap: ${spent:.2f} of ${self.max_usd:.2f} used, and the next send could "
+                f"cost ${most:.2f}"
+            )
+        self._save(spent + most)
+        try:
+            out = self._m.generate_json(prompt, schema, params)
+        except BaseException as e:
+            told = self._told(getattr(e, "response", None))  # an answer Mabillon refused
+            if any(told):
+                self.unmetered_usd += self._cost(*told)
+            elif not _surely_free(e):
+                self._count_at_most(most)
+            self._save(self.spent())
+            raise
+        if not any(self._told(out)):
+            self._count_at_most(most)
+        self._save(self.spent())
+        return out
+
+    @staticmethod
+    def _told(answer: Any) -> tuple[int, int]:
+        """The tokens the API reported for an answer: in, out."""
+        return (
+            int(getattr(answer, "prompt_tokens", 0) or 0),
+            int(getattr(answer, "completion_tokens", 0) or 0),
+        )
+
+    def _count_at_most(self, most: float) -> None:
+        self.unmetered_usd += most
+        self.unreported += 1
+
+    def request(self, prompt: str, schema: Any) -> Any:
+        return self._m.request(prompt, schema)
 
     def usage(self) -> dict[str, Any]:
-        return self._m.usage()
+        """The meter's counts, with what failed sends cost or can have cost in cost_usd."""
+        u = self._m.usage()
+        return {
+            **u,
+            "cost_usd": round(u["cost_usd"] + self.unmetered_usd, 2),
+            "sends_counted_at_most": self.unreported,
+        }
 
 
 def _set_aside(db: Path) -> None:
     """A case cut off by the spend cap or a model error is renamed out of score's sight, so it is
-    never scored as if the model had proposed nothing."""
+    never scored as if the model had proposed nothing. Its paid answers stay there for `--resume`,
+    so a second one takes another name."""
     if db.exists():
-        db.replace(db.with_name(db.name + ".aborted"))
-        print(f"{db.stem}: stopped part way; set aside as {db.name}.aborted", file=sys.stderr)
+        aside, n = db.with_name(db.name + ".aborted"), 1
+        while aside.exists():
+            n += 1
+            aside = db.with_name(f"{db.name}.aborted{n}")
+        db.replace(aside)
+        print(f"{db.stem}: stopped part way; set aside as {aside.name}", file=sys.stderr)
 
 
 class CaseCutOff(RuntimeError):
@@ -607,7 +745,11 @@ def record(out: Path, header: dict[str, Any], name: str, entry: dict[str, Any]) 
 
 
 def run(
-    cases: list[str], model: Any, out: Path, header: dict[str, Any] | None = None
+    cases: list[str],
+    model: Any,
+    out: Path,
+    header: dict[str, Any] | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     from eval.probe.claim_recall import recall_for
 
@@ -616,8 +758,9 @@ def run(
         if case.startswith("case02"):
             raise SystemExit("case02 is the hidden held-out case")
         before = model.usage()
+        its = _paid_before(model, out, case) if resume else model
         try:
-            r = recall_for(model, case, out)
+            r = recall_for(its, case, out)
         except BaseException:
             _set_aside(out / f"{case}.db")
             raise
@@ -627,7 +770,9 @@ def run(
             "one_to_one_recall": r["recall"],
             "proposed": r["proposed"],
             "dropped": r["dropped"],
+            "days": r["days"],
             "usage": {k: round(after[k] - before[k], 2) for k in after},
+            **({"reused_answers": its.reused} if resume else {}),
         }
         record(out, header or {}, case, res[case])
         print(f"{case}: {r['proposed']} proposed, ${after['cost_usd']:.2f} so far", file=sys.stderr,
@@ -654,15 +799,115 @@ def check_fresh_doc(name: str, pdf: Path) -> bytes:
     return data
 
 
-def propose_pdf(model: Any, name: str, data: bytes, out: Path) -> dict[str, Any]:
+class Reused:
+    """The model of a second arm: a prompt the first arm sent for this document gets the first
+    arm's stored answer, at no cost, so the arms differ only where links change a prompt. For a
+    run that goes on after a stop (`_paid_before`) the first is what it had stored, an answer that
+    could not be used among them: asked again, it would be a second try the other documents
+    do not get."""
+
+    def __init__(self, model: Any, *first: Path, unusable: bool = False) -> None:
+        self._m, self.reused = model, 0
+        self._answers: dict[str, str] = {}
+        self.name, self.sha256, self.params, self.where = (
+            model.name, model.sha256, model.params, model.where
+        )  # fmt: skip
+        for db in first:
+            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            try:
+                for prompt, raw, sha256, params in conn.execute(
+                    "SELECT c.prompt, c.raw_output, r.model_sha256, r.params_json"
+                    " FROM model_calls c JOIN model_runs r ON r.id = c.model_run_id"
+                    " WHERE c.outcome IN ('ok', ?)",
+                    ("invalid_output" if unusable else "ok",),
+                ):
+                    effort = json.loads(params).get("effort")
+                    if unusable and (sha256, effort) != (
+                        model.sha256,
+                        getattr(model.params, "effort", None),
+                    ):
+                        raise SystemExit(f"{db}: answers of another model or effort")
+                    self._answers.setdefault(prompt, raw)
+            finally:
+                conn.close()
+
+    def request(self, prompt: str, schema: Any) -> Any:
+        return self._m.request(prompt, schema)
+
+    def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
+        from core.llm.runtime import ModelOutput, parse_json_output
+
+        if prompt in self._answers:
+            self.reused += 1
+            raw = self._answers[prompt]
+            return ModelOutput(raw, *parse_json_output(raw, schema))
+        return self._m.generate_json(prompt, schema, params)
+
+    def usage(self) -> dict[str, Any]:
+        return self._m.usage()
+
+
+def _paid_before(model: Any, out: Path, name: str) -> Reused:
+    """The model, with the answers a stopped run had paid for this case or document."""
+    _set_aside(out / f"{name}.db")  # left by a run that was killed
+    return Reused(model, *sorted(out.glob(f"{name}.db.aborted*")), unusable=True)
+
+
+def _alone(spend: Path) -> Any:
+    """Holds the run's --spend for as long as the returned file is open, also past a crash: two runs
+    counting in one file would each have the whole cap."""
+    held = spend.with_name(spend.name + ".lock").open("w")
+    try:
+        import fcntl
+    except ImportError:  # Windows, where no paid run is done
+        return held
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        held.close()
+        raise SystemExit(f"{spend}: another run is still going on with it") from None
+    return held
+
+
+def _spent_before(out: Path, spend: Path | None, header: dict[str, Any]) -> float:
+    """What the stopped run in `out` had spent, by its --spend file. Refused when it ran with
+    another model or other prompts."""
+    if spend is None or not spend.is_file():
+        raise SystemExit("--resume: give the --spend FILE of the run that stopped")
+    path = out / "run.json"
+    was = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    for k in ("model", "effort", "prompts", "links_from"):
+        if was and was.get(k) != header.get(k):
+            raise SystemExit(f"--resume: {out} ran with another {k}")
+    return float(spend.read_text(encoding="utf-8"))
+
+
+def prompts(links: str | None = None) -> dict[str, str | None]:
+    """The sha256 of each prompt text a run sends, None for one that is not there."""
+    from core.audit._llm_json import PROMPTS_DIR, load_prompt
+    from core.claims import days, extract
+
+    out: dict[str, str | None] = {}
+    for name in (extract.PROMPT_FILE, days.PROMPT_FILE):
+        there = (PROMPTS_DIR / name).is_file()
+        out[name] = hashlib.sha256(load_prompt(name).encode()).hexdigest() if there else None
+    out[LINKS_PROMPT] = hashlib.sha256(links.encode()).hexdigest() if links else None
+    return out
+
+
+def propose_pdf(
+    model: Any, name: str, data: bytes, out: Path, links_prompt: str | None = None
+) -> dict[str, Any]:
     """Claim proposal on a fresh document's PDF (the bytes check_fresh_doc hashed, written to
-    the run folder as <name>.pdf), ingested as the product ingests one."""
-    from core.claims import extract
+    the run folder as <name>.pdf), ingested as the product ingests one and proposed as in a cloud
+    case; with `links_prompt`, also with links, which the app never runs."""
+    from core.claims import extract, links
     from core.claims.propose import load_paragraphs, propose_claims
     from core.contracts import DocKind
     from core.db import apply_schema, connect
     from core.ingest.govdoc import PdfGovDocIngester
     from eval import run_pipeline as rp
+    from eval.probe.claim_recall import days_job
 
     pdf = out / f"{name}.pdf"
     pdf.write_bytes(data)
@@ -673,9 +918,12 @@ def propose_pdf(model: Any, name: str, data: bytes, out: Path) -> dict[str, Any]
         apply_schema(conn)
         PdfGovDocIngester(DocKind.AFFIDAVIT, clock=rp._clock).ingest(pdf, conn)
         before = model.usage()
-        result = propose_claims(
-            conn, extract.create(conn, model=model), load_paragraphs(conn), clock=rp._clock
-        )
+        extractor = extract.create(conn, cloud_model=model)
+        if links_prompt is not None:
+            if not extractor.takes_place:
+                raise SystemExit("the signed claims prompt has no slot for a linked sentence")
+            extractor.link_finder = links.create(conn, links_prompt, cloud_model=model)
+        result = propose_claims(conn, extractor, load_paragraphs(conn), clock=rp._clock)
         after = model.usage()
     except BaseException:
         conn.close()
@@ -687,6 +935,7 @@ def propose_pdf(model: Any, name: str, data: bytes, out: Path) -> dict[str, Any]
     return {
         "proposed": len(result.claims),
         "dropped": len(result.drops),
+        "days": days_job(extractor),
         "usage": {k: round(after[k] - before[k], 2) for k in after},
     }
 
@@ -725,7 +974,22 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--cases", default=",".join(CASES))
     r.add_argument("--max-usd", type=float, required=True)
+    r.add_argument("--spend", type=Path, default=None, metavar="FILE",
+                   help="keep the spend here in dollars, never less than was charged")  # fmt: skip
     r.add_argument("--doc", action="append", default=[], help="NAME=PDF, a fresh document")
+    r.add_argument(
+        "--links-from",
+        type=Path,
+        default=None,
+        metavar="RUN",
+        help="second arm, with links: the first arm's --out, whose answers are reused",
+    )
+    r.add_argument(
+        "--resume",
+        action="store_true",
+        help="go on with the run in --out that stopped: its cases stay, its paid answers are"
+        " reused, and --max-usd holds for both together",
+    )
     r.add_argument("--model", default=None)
     r.add_argument("--effort", default=None)
     s = sub.add_parser("score")
@@ -754,22 +1018,54 @@ def main(argv: list[str] | None = None) -> int:
         unknown = [c for c in cases if c not in CASES]
         if unknown:
             raise SystemExit(f"--cases {','.join(unknown)}: only {', '.join(CASES)}")
-        if (args.out / "run.json").exists():
+        links_prompt = None
+        if args.links_from is not None:
+            from core.audit._llm_json import load_prompt
+
+            if cases or set(listed_dbs(args.links_from)) != {n for n, _ in docs_in}:
+                raise SystemExit(f"--links-from {args.links_from}: give --cases '' and its --doc's")
+            links_prompt = load_prompt(LINKS_PROMPT, Path(__file__).parent)
+        if (args.out / "run.json").exists() and not args.resume:
             raise SystemExit(f"{args.out}: already holds a run; give an empty --out")
+        if args.spend is not None and args.spend.exists() and not args.resume:
+            raise SystemExit(f"{args.spend}: already holds a run's spend; give a new --spend")
         cfg = cloud.load_config()
         cc = cloud.CloudConfig(api_key=cfg.api_key, model=args.model or cloud.DEFAULT_MODEL,
                                effort=args.effort or cloud.DEFAULT_EFFORT)  # fmt: skip
-        model = Capped(Metered(cloud.ClaudeModel(cc)), args.max_usd)
+        api = PerJob(cc)
+        api.prepare()
         args.out.mkdir(parents=True, exist_ok=True)
         header = {"model": cc.model, "effort": cc.effort, "scorer_version": VERSION,
-                  "max_usd": args.max_usd}  # fmt: skip
+                  "max_usd": args.max_usd, "prompts": prompts(links_prompt)}  # fmt: skip
+        if args.links_from is not None:
+            header["links_from"] = str(args.links_from)
+        held = _alone(args.spend) if args.spend is not None else None
+        spent, done = 0.0, set()
+        if args.resume:
+            spent = _spent_before(args.out, args.spend, header)
+            if (args.out / "run.json").exists():
+                done = set(json.loads((args.out / "run.json").read_text("utf-8")).get("cases", {}))
+        model = Capped(Metered(api), args.max_usd, args.spend, spent)
         try:
-            run(cases, model, args.out, header)
+            run([c for c in cases if c not in done], model, args.out, header, args.resume)
             for name, data in docs_in:
-                entry = propose_pdf(model, name, data, args.out)
+                if name in done:
+                    continue
+                its = _paid_before(model, args.out, name) if args.resume else model
+                before = [its] if args.resume else []
+                if links_prompt:
+                    its = Reused(its, args.links_from / f"{name}.db")
+                    before.append(its)
+                entry = propose_pdf(its, name, data, args.out, links_prompt)
+                if before:
+                    entry["reused_answers"] = sum(x.reused for x in before)
                 record(args.out, header, name, {**entry, "pdf_sha256": FRESH_DOCS[name]})
         finally:
             usage = model.usage()
+            if args.resume:  # the cost is the whole run's, the counts only this part's
+                usage["counts_since"] = "the last --resume"
+            if held is not None:
+                held.close()
             print(json.dumps(usage), file=sys.stderr)
         path = args.out / "run.json"
         res = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

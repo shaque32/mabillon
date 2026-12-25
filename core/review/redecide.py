@@ -15,9 +15,9 @@ reviews evidence, so this re-decides instead:
   exactly as in a full run. A violation rolls back and marks the run failed.
 - A run audited under rules older than one in INPUTS_CHANGED_AT is refused: its assumptions
   were built the old way, so only a full audit can give a verdict under the current rules.
-- Claims removed since the run are skipped. Claims whose text the expert edited since the run,
-  and claims added since, are left out with a reason: their assumptions were built from other
-  text, or never built, so only a full audit can check them.
+- Claims removed since the run are skipped. Claims whose text or type the expert changed since
+  the run, and claims added since, are left out with a reason: their assumptions were built from
+  another text or type, or never built, so only a full audit can check them.
 - An expert's confirmation or override of a claim's verdict carries to the new run when the
   rules give that claim exactly the verdict they gave before (same verdict, reasons, coverage
   and cited records): nothing the expert signed off on changed. It is logged as verdict.carry,
@@ -51,7 +51,7 @@ from core.contracts import (
 )
 from core.review import audit_log
 from core.review.actions import ReviewError, _expert
-from core.review.status import edited_after
+from core.review.status import edited_after, type_changed_after
 
 Clock = Callable[[], datetime]
 MODE = "rules_only"
@@ -255,6 +255,7 @@ def redecide(
         )
     manifest_in: dict[str, dict[str, list[str]]] = src["manifest"]
     edited = edited_after(conn, src["started_at_utc"])
+    retyped = type_changed_after(conn, src["started_at_utc"])
     manifest: dict[str, dict[str, list[str]]] = {}
     accepted = testability.accepted_in(conn, src)  # the step's proposals the audit used
     priors = _priors(conn, src["run_id"])
@@ -268,6 +269,9 @@ def redecide(
                     continue
                 if claim.id in edited:
                     result.skipped[claim.id] = "text edited after the audit; run the full audit"
+                    continue
+                if claim.id in retyped:  # another type asks for other assumptions
+                    result.skipped[claim.id] = "type changed after the audit; run the full audit"
                     continue
                 assumptions = pipeline.load_assumptions(conn, items["assumptions"])
                 checks = pipeline.load_checks(conn, items["checks"])

@@ -45,11 +45,93 @@ def labels(text: str) -> Iterator[tuple[str, str, str]]:
             marks = marks[:1]
         elif re.search(r"\bthrough\b|\bto\b|-|–", m.group("marks")) and len(marks) == 2:
             if all(k.isdigit() for k in marks) and int(marks[0]) < int(marks[1]):
-                marks = [str(n) for n in range(int(marks[0]), int(marks[1]) + 1)]
+                # the ends as written, and those between padded as the first is ("01 through 12")
+                wide = len(marks[0]) if marks[0].startswith("0") else 0
+                between = range(int(marks[0]) + 1, int(marks[1]))
+                marks = [marks[0], *(str(n).zfill(wide) for n in between), marks[1]]
             elif all(len(k) == 1 and k.isupper() for k in marks):
                 marks = [chr(n) for n in range(ord(marks[0]), ord(marks[1]) + 1)]
         for k in marks:
             yield noun, k, f"{noun.casefold()} {k.casefold()}"
+
+
+_NAMES_THEM = re.compile(
+    rf"\b(?P<noun>(?i:{LABEL_NOUNS}))s\b[^.;]{{0,300}}?\b(?:call|name|label|mark|refer\s+to)(?:ed|led|s)?\s+"
+    rf"(?:them|these|those)\s+(?:as\s+)?(?P<marks>(?:{_MARK})(?:{_JOIN}(?:{_MARK}))+)(?!\w)"
+)
+_COLUMNS = re.compile(rf"[ \t]*(?P<noun>(?i:{LABEL_NOUNS}))[ \t]{{2,}}\S.*[ \t]{{2,}}\S")
+
+
+def defined_labels(paragraph: str) -> set[str]:
+    """Labels the paragraph defines without writing the noun beside each mark: "three phones ...
+    I will call them A, B and C", and the first column of a table under its heading ("Exhibit",
+    then "3A"). Written as a claim writes them ("Phone A", "Exhibit 3A")."""
+    out = {
+        f"{m.group('noun').capitalize()} {k}"
+        for m in _NAMES_THEM.finditer(paragraph)
+        for k in _ONE_MARK.findall(m.group("marks"))
+    }
+    lines = paragraph.splitlines()
+    for i, line in enumerate(lines):
+        if head := _COLUMNS.match(line):
+            for row in lines[i + 1 :]:
+                if cell := re.match(rf"[ \t]*({_MARK})[ \t]{{2,}}\S", row):
+                    out.add(f"{head.group('noun').capitalize()} {cell.group(1)}")
+    return out
+
+
+_ROW = re.compile(r"\brow\s+(\d{1,3})(?!\w)", re.IGNORECASE)
+_ROW_TIME = re.compile(r"(?<![\d:])\d{1,2}:\d{2}(?!\d)")
+
+
+def without_row_numbers(text: str, paragraph: str) -> str:
+    """The claim without each "row 3" that is right: counted from under the line of column names,
+    that line of the table holds every time the claim gives. A table seldom numbers its rows."""
+    rows = [line for line in paragraph.splitlines() if line.strip()]
+    if (
+        rows
+        and re.match(r"\s*(?:Table|TABLE)\s+[\dA-Z]", rows[0])
+        and not _ROW_TIME.search(rows[0])
+    ):
+        rows = rows[1:]  # its title
+    if rows and not re.search(r"\d", rows[0]):
+        rows = rows[1:]
+    times = _ROW_TIME.findall(text)
+
+    def right(m: re.Match[str]) -> str:
+        n = int(m.group(1))
+        fits = times and 1 <= n <= len(rows) and set(times) <= set(_ROW_TIME.findall(rows[n - 1]))
+        return "row" if fits else m.group(0)
+
+    return _ROW.sub(right, text)
+
+
+# ---------------------------------------------------------------- apps
+
+APP_NAMES = (
+    r"(?:WhatsApp|Signal|Telegram|iMessage|Instagram|Snapchat|Facebook|Messenger|Wickr|WeChat"
+    r"|Viber|Threema|Kik|Discord|FaceTime|Skype|TikTok)"
+)
+_APP = re.compile(rf"\b{APP_NAMES}(?=s?\b)")
+
+
+# short names of an app; "TG" and "WA" are left out, since they are other things too
+_SHORT = {"facebook": "fb", "instagram": "ig|insta", "snapchat": "snap"}
+
+
+def apps_not_in(text: str, paragraph: str) -> list[str]:
+    """Each app the claim names and the document's words it was given do not have in any form. One
+    they write another way ("Face Time", "What's App", "i-Message", "FB") is not here:
+    extract.names_not_in marks it for the examiner."""
+    have = paragraph.casefold()
+
+    def written(app: str) -> bool:
+        low = app.casefold()
+        loose = r"[\s'’\x02\u00ad\u2010-]{0,3}".join(low)
+        short = f"|{_SHORT[low]}" if low in _SHORT else ""
+        return re.search(rf"\b{low}|(?<!\w)(?:{loose}{short})s?(?!\w)", have) is not None
+
+    return [a for a in dict.fromkeys(_APP.findall(text)) if not written(a)]
 
 
 # ---------------------------------------------------------------- numbers
@@ -70,7 +152,7 @@ _ORDINAL = {
     **{"second": 2, "third": 3, "fifth": 5, "eighth": 8, "ninth": 9, "twelfth": 12},
     **{f"{w}th": i for i, w in enumerate(_ONES) if i in (4, 6, 7, 10, 11) or i > 12},
 }
-_NTH = re.compile(r"(?<![\w.,:/-])(\d+)(?:st|nd|rd|th)(?!\w)")
+_NTH = re.compile(r"(?<![\w.,:/-])(\d{1,9})(?:st|nd|rd|th)(?!\w)")
 _NUMBER_WORD = re.compile(r"(?<![\w])[a-z]+(?:-[a-z]+)*(?![\w])", re.IGNORECASE)
 _UNSAID = frozenset({"one", "once"})  # "one of the messages": a word before it is a count
 
@@ -111,7 +193,7 @@ def _numbers(text: str, para: str) -> Iterator[str]:
     have = _tokens(_apart(para)) | set(_YEAR.findall(para))
     have |= {re.sub(r"\D", "", t)[-4:] for t in _TEL.findall(para)}
     values = {(v, nth) for _, v, nth in _word_values(para)}
-    values |= {(int(t), False) for t in have if t.isdigit()}
+    values |= {(int(t), False) for t in have if t.isdigit() and len(t) < 20}  # int() has a limit
     values |= {(int(t), True) for t in _NTH.findall(para)}
     text = _apart(text)
     for t in _NUMBER.findall(text):
@@ -130,19 +212,45 @@ _TIME = re.compile(
 )
 
 
+# two times that share the one a.m. or p.m. written after the second
+_SHARED = re.compile(
+    r"(?<![\d:.,/-])(?P<first>\d{1,2}(?::\d{2}){0,2})\s*"
+    r"(?P<join>and|or|to|until|till|through|-|–|—)\s*"
+    r"(?P<at>\d{1,2}(?::\d{2}){0,2})\s?(?P<ap>[ap])\.?\s?m\b",
+    re.IGNORECASE,
+)
+_BETWEEN = re.compile(r"\bbetween\s*$", re.IGNORECASE)
+
+
+def _on_the_clock(at: str) -> tuple[int, ...]:
+    """A time's place in its half of the day, where twelve comes first."""
+    hour, *rest = (int(n) for n in at.split(":"))
+    return (hour % 12, *rest, *(0 for _ in range(2 - len(rest))))
+
+
+def _halves(text: str) -> Iterator[tuple[str, str, str]]:
+    """Each time the text gives a half of the day: the time, "a", "p" or "?", and the words that
+    give it. In "between 9:05 and 10:15 p.m." the first is p.m. too, and in "from 9 to 5 p.m." it
+    is a.m., since a range runs forward. A list need not ("11:58 and 12:03 a.m."): where the first
+    is the later one on the clock, its half is not known."""
+    for m in _TIME.finditer(text):
+        yield m.group("at"), m.group("ap").casefold(), m.group(0)
+    for m in _SHARED.finditer(text):
+        first, half = m.group("first"), m.group("ap").casefold()
+        yield m.group("at"), half, m.group(0)
+        if _on_the_clock(first) > _on_the_clock(m.group("at")):
+            runs = m.group("join").casefold() not in ("and", "or")
+            runs = runs or _BETWEEN.search(text[: m.start()]) is not None
+            half = {"a": "p", "p": "a"}[half] if runs else "?"
+        yield first, half, m.group(0)
+
+
 def _times(text: str, para: str) -> Iterator[str]:
     """A time whose a.m. or p.m. the paragraph does not give it."""
-    have = {(m.group("at"), m.group("ap").casefold()) for m in _TIME.finditer(para)}
-    # "between 8 and 9 p.m.": the 8 has no half of the day of its own
-    bare = set(
-        re.findall(
-            r"(?<![\d:.,/-])(\d{1,2}(?::\d{2}){0,2})(?=\s*(?:and|or|to|until|through|-|–)\s*\d)",
-            para,
-        )
-    )
-    for m in _TIME.finditer(text):
-        if (m.group("at"), m.group("ap").casefold()) not in have and m.group("at") not in bare:
-            yield " ".join(m.group(0).split()) + ("." if "." in m.group(0) else "")
+    have = {(at, half) for at, half, _ in _halves(para)}
+    for at, half, words in _halves(text):
+        if (at, half) not in have:
+            yield " ".join(words.split()) + ("." if "." in words else "")
 
 
 # ---------------------------------------------------------------- dates
@@ -153,10 +261,19 @@ _MONTH = (
     r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
     r"Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
 )
+_MONTHS_AT = {m[:3]: n for n, m in enumerate(_MONTHS, 1)}
 _D = r"\d{1,2}(?:st|nd|rd|th)?(?![\w:/])"
+# "March 5, 2130 hours" and "March 5, 2015-2030 hours" give no year
+_YEAR_4 = r"(?P<year>\d{4})(?!\d|(?:\s*(?:-|–|to|and)\s*\d{4})?\s*(?:hours|hrs?)\b)"
 _DATE = re.compile(
     rf"(?<!\w)(?P<mon>{_MONTH})\.?\s+(?P<days>{_D}"
-    rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
+    rf"(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D})*)(?:(?:\s*,\s*|\s+){_YEAR_4})?",
+    re.IGNORECASE,
+)
+# "11 November 2025", "3 and 4 May"
+_DAY_FIRST = re.compile(
+    rf"(?<![\w:/.,-])(?P<days>{_D}(?:\s*(?:,\s*and|,|and|or|to|through|until|-|–|&)\s*{_D}){{0,30}})"
+    rf"\s+(?:of\s+)?(?P<mon>{_MONTH})(?!\w)\.?(?:,?\s+{_YEAR_4})?",
     re.IGNORECASE,
 )
 # words that name a day, an hour or a part, whatever their case; "may" and "march" are also plain
@@ -169,20 +286,60 @@ _DAY_WORDS = re.compile(
 
 
 def _days(text: str) -> Iterator[tuple[str, str, int, str | None]]:
-    for m in _DATE.finditer(text):
+    for _, mon, d, year in _days_at(text):
+        yield mon, mon[:3].casefold(), d, year
+
+
+def _days_at(text: str) -> Iterator[tuple[re.Match[str], str, int, str | None]]:
+    for m in (*_DATE.finditer(text), *_DAY_FIRST.finditer(text)):
+        if m.re is _DAY_FIRST and m.group("mon") in ("may", "march") and not m.group("year"):
+            continue  # "Item 2 may have called ROSS"
         for d in re.findall(r"\d+", m.group("days")):
-            yield m.group("mon"), m.group("mon")[:3].casefold(), int(d), m.group("year")
+            yield m, m.group("mon"), int(d), m.group("year")
+
+
+_TO_THE_NEXT = re.compile(
+    r"(?:[\s,&/–—-]|\b(?:and|or|to|through|until|as|well|up|including|ending|continuing|then|again"
+    r"|on|about|from|around|approximately|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)+",
+    re.IGNORECASE,
+)
+
+
+def _years(para: str) -> dict[tuple[str, int], set[str | None]]:
+    """The years the paragraph gives each of its days. In "March 5 through April 9, 2026" the year
+    is both days', and in "March 5, 2026, through April 9"; not in "December 30 through January
+    2, 2026", where a new year lies between. Any other day without one gets none."""
+    dates = [[m, _MONTHS_AT[mon[:3].casefold()], year] for m, mon, _, year in _days_at(para)]
+    dates.sort(key=lambda x: x[0].start())
+    pairs = list(zip(dates, dates[1:], strict=False))
+    for (a, b), of, to in (*((p, 1, 0) for p in reversed(pairs)), *((p, 0, 1) for p in pairs)):
+        same = a[0] is b[0] or (
+            a[1] <= b[1] and _TO_THE_NEXT.fullmatch(para[a[0].end() : b[0].start()])
+        )
+        if (a, b)[to][2] is None and same:
+            (a, b)[to][2] = (a, b)[of][2]
+    given = {m.span(): year for m, _, year in dates}
+    out: dict[tuple[str, int], set[str | None]] = {}
+    for m, mon, d, _ in _days_at(para):
+        out.setdefault((mon[:3].casefold(), d), set()).add(given[m.span()])
+    return out
+
+
+def month_written(word: str, para: str) -> bool:
+    """True for a month the paragraph writes in a date the long or the short way: "March" for
+    "Mar. 11". Whether the day is right is `_dates`'s to say."""
+    if not re.fullmatch(rf"(?:{_MONTH})\.?", word):
+        return False
+    return word[:3].casefold() in {mon for _, mon, _, _ in _days(para)}
 
 
 def _dates(text: str, para: str) -> Iterator[str]:
-    years: dict[tuple[str, int], set[str | None]] = {}
-    for _, mon, d, y in _days(para):
-        years.setdefault((mon, d), set()).add(y)
+    years = _years(para)
     for written, mon, d, y in _days(text):
         have = years.get((mon, d))
         if have is None:
             yield f"{written} {d}"
-        elif y is not None and None not in have and y not in have:
+        elif y is not None and y not in have:
             yield f"{written} {d}, {y}"
     low = para.casefold()
     for m in _DAY_WORDS.finditer(text):
@@ -219,6 +376,36 @@ def _apart(text: str) -> str:
     return LABEL.sub(" . ", text)
 
 
+_NO_THINGS = frozenset("the and were was had with from more fewer less than that which".split())
+_NEXT_WORDS = re.compile(r"(?:[\s-]+[A-Za-z][\w'’-]*){1,3}")
+
+
+def without_worded_numbers(text: str, para: str) -> str:
+    """The claim without each number in digits that the paragraph writes as a word, of the same
+    thing: "6 minutes" for "six minutes", but not for "six photographs". One is left out: "one"
+    is seldom a count."""
+
+    def counted(words: str, at: int) -> set[str]:
+        m = _NEXT_WORDS.match(words, at)
+        nouns = re.findall(r"[a-z]{3,}", m[0].casefold()) if m else []
+        return {w.removesuffix("s") for w in nouns} - _NO_THINGS
+
+    said: dict[int, set[str]] = {}
+    for m in _NUMBER_WORD.finditer(para):
+        for _, v, nth in _word_values(m.group(0)):
+            if v > 1 and not nth:
+                said.setdefault(v, set()).update(counted(para, m.end()))
+    apart = [m.span() for rx in (*_APART, LABEL) for m in rx.finditer(text)]
+
+    def drop(m: re.Match[str]) -> str:
+        t = m.group(0)
+        own = t.isdigit() and len(t) < 20  # int() has a limit
+        own = own and not any(a < m.end() and m.start() < b for a, b in apart)
+        return "_" if own and said.get(int(t), set()) & counted(text, m.end()) else t
+
+    return _NUMBER.sub(drop, text)
+
+
 def unwritten_values(text: str, para: str) -> list[str]:
     """Every number, date, time, telephone number and label the claim writes (its quotes set
     aside) and the paragraph does not write whole. Both already have their spacing folded, and
@@ -226,6 +413,7 @@ def unwritten_values(text: str, para: str) -> list[str]:
     if own := _OWN_NUMBER.match(para):
         para = para[own.end() :]
         text = re.sub(rf"\b(paragraph )0*{own.group(1)}(?!\d)", r"\1_", text)
+    text = without_worded_numbers(text, para)
     out = [*_telephones(text, para), *_dates(text, para), *_times(text, para)]
     out += _numbers(text, para)
     return list(dict.fromkeys(out))
