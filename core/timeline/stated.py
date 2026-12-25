@@ -207,17 +207,20 @@ def quotes(text: str) -> list[Quote]:
 
 
 _NO_END = re.compile(
-    r"(?:\b[ap]\.\s?m\.|\b(?:Mr|Mrs|Ms|Dr|No|St|Jr|Sr|Inc|Co|Ave|approx)\.|\b[A-Z]\.)[\"”]?\s*$",
+    r"(?:\b[ap]\.\s?m\.|\b(?:Mr|Mrs|Ms|Dr|Det|Sgt|Lt|Capt|Cpl|Ofc|Insp|Prof|No|Nos|St|Jr|Sr|Inc"
+    r"|Co|Ave|approx)\.|\b[A-Z]\.)[\"”]?\s*$",
     re.IGNORECASE,
 )
+# "On Feb. 20, 2026": a short month ends no sentence when its day follows
+_SHORT_MONTH = re.compile(r"\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.$")
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
-    """Sentence spans. A full stop after 'a.m.', a title or an initial ("R. Calder") does not
-    end a sentence, and neither does one inside a quoted message ('"It depends. Lol.", SMITH
-    meant ...'): the screen cites the sentence, so a split there would cite part of the
-    document's sentence as if it were all of it. A stray split only narrows what a quote is
-    tied to."""
+    """Sentence spans. A full stop after 'a.m.', a title, an initial ("R. Calder") or a short
+    month before its day ("Feb. 20") does not end a sentence, and neither does one inside a
+    quoted message ('"It depends. Lol.", SMITH meant ...'): the screen cites the sentence, so a
+    split there would cite part of the document's sentence as if it were all of it. A stray split
+    only narrows what a quote is tied to."""
     # Only a quote that opens after a space or bracket (or at the start) and closes before a
     # space, punctuation or the end counts: an inch mark ('55" wide') or a quote never closed
     # would otherwise pair with the next mark and hold sentences together (review of #299).
@@ -230,6 +233,8 @@ def sentences(text: str) -> list[tuple[int, int]]:
     spans, start = [], 0
     for m in _SENTENCE_END.finditer(text):
         if _NO_END.search(text[max(start, m.start() - 8) : m.start() + 1]):
+            continue
+        if text[m.end()].isdigit() and _SHORT_MONTH.search(text[start : m.start()]):
             continue
         if any(a <= m.start() < b for a, b in inside):
             continue

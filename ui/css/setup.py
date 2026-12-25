@@ -22,6 +22,12 @@ table.claim-order td .where::before { content: "\\A"; white-space: pre; }
 table.claim-order td .kind::before { content: " \\B7  "; white-space: pre; }
 table.claim-order td.brief:nth-child(3) { font-size: var(--t1); line-height: var(--l1);
   color: var(--muted); white-space: normal; min-width: 96px; }
+table.claim-order p.unwritten { margin: var(--s1) 0 0; font-weight: 600; font-size: var(--t1);
+  line-height: var(--l1); }
+#left-out h3 { margin: var(--s4) 0 var(--s1); font: 600 var(--t2)/var(--l2) var(--sans); }
+#left-out blockquote { margin: var(--s1) 0 0; }
+#left-out li + li { margin-top: var(--s2); }
+#left-out p.unsaid { margin: var(--s1) 0 0; }
 table.claim-order details.claim-para { margin: var(--s1) 0 0; }
 table.claim-order details.claim-para > summary { color: var(--muted); font-size: var(--t1);
   line-height: var(--l1); }

@@ -408,3 +408,15 @@ def test_a_number_in_brackets_is_cited_with_its_opening_bracket():
         ("919) 928-2177", ["919) 928-2177"]),
     ):
         assert [m.group(0) for m in _NUMBER.finditer(text)] == want, text
+
+
+def test_the_reports_timeline_keeps_a_sentence_whole_past_a_short_month_and_a_rank(conn):
+    # the split changed what the report prints, so report 0.50.0 (Claude duet review of #379)
+    said = "On Feb. 20, 2026, at 9:05 p.m., Det. Smith saw the phone."
+    para = conn.execute("SELECT id FROM govdoc_paragraphs WHERE label = '8'")
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET text = ?, char_end = char_start + ? WHERE id = ?",
+        (said, len(said), para.fetchone()[0]),
+    )
+    shown = re.findall(r"<summary>The sentence</summary>(.*?)</details>", render_report(conn))
+    assert said in {re.sub("<[^>]+>", "", s).strip('“”"') for s in shown}

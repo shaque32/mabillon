@@ -275,6 +275,8 @@ from core.zones import given_zones
 #   it stopped the whole report. A record's name that holds one of them ("Deleted Account", as
 #   Telegram names a closed one) stands only in cited spans, cells and rows; a sentence says
 #   "[account name 1]", and the name is listed under the claim (core/report/record_names.py).
+#   #379: a Timeline sentence no longer ends at a short month before its day ("Feb. 20") or at a
+#   rank ("Det. Smith").
 REPORT_VERSION = "0.48.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
