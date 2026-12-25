@@ -89,6 +89,25 @@ HEADERS: dict[str, tuple[Header, ...]] = {
         "Battery Health (existing interpretation)", "Drain Type",
     ),
     "usagestatsVersion": ("Property", "Property Value"),
+    # iLEAPP biomeDevTimeZone.py at fb05694
+    "get_biomeDevTimeZone": (("SEGB Timestamp", "datetime"), "Timezone", "Filename"),
+    # iLEAPP Ph087UFEDdevcievaluesplist.py and diagnosticLogd.py at fb05694
+    "Ph087UFEDdevcievaluesplist": ("Property", "Property Value", "Source File"),
+    "diagnosticLogdEvents": (
+        ("Timestamp (UTC)", "datetime"), "Recorded UTC Offset", "Event", "Process", "PID",
+        "Log Message", "Line Number",
+    ),
+    # ALEAPP deviceHealthServices_Battery.py at ed1b63d
+    "Turbo_Battery": (
+        ("Timestamp", "datetime"), "Battery Level", "Charge Type (as stored)",
+        "Battery Saver (as stored)", "Timezone", "Source",
+    ),
+    "Turbo_Bluetooth": (
+        ("Timestamp", "datetime"), "BT Device MAC Address", "BT Device ID", "Battery Level",
+        "Volume Level", "Timezone", "Source",
+    ),
+    # ALEAPP bugreportDevice.py at ed1b63d (facts as text rows)
+    "bugreport_device_facts": ("Fact", "Value", "Origin", "Source Line", "Source File"),
     # ALEAPP swellbeing.py at ed1b63d: Samsung Digital Wellbeing's zone change log
     "samsung_wellbeing_timezone": (("Timestamp", "datetime"), "Previous Timezone", "New Timezone"),
     # chat apps, read through LEAPP's conversation view
@@ -185,6 +204,15 @@ NAMES = {
         "Settings Services - Battery Usages v9 - Battery States",
     ),
     "usagestatsVersion": ("Device Information", "OS Version"),
+    "get_biomeDevTimeZone": ("Biome", "Biome - Device TimeZone"),
+    "Ph087UFEDdevcievaluesplist": ("Photos", "Ph087-UFED-device-values-Plist"),
+    "diagnosticLogdEvents": ("System Activity", "Diagnostic Logd Time Zone and Shutdown Events"),
+    "Turbo_Battery": ("Device Health Services", "Turbo - Phone Battery"),
+    "Turbo_Bluetooth": ("Device Health Services", "Turbo - Bluetooth Device Info"),
+    "bugreport_device_facts": (
+        "Android Bug Report - Device and Build",
+        "Bug Report - Device Facts",
+    ),  # fmt: skip
     "samsung_wellbeing_timezone": (
         "Digital Wellbeing",
         "Samsung Digital Wellbeing - Timezone Changes",

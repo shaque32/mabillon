@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from core.zones import device_zones, resolve_zone
+from core.zones import device_zones, recorded_spans, resolve_zone
 
 
 def zone(name: str | None) -> ZoneInfo | None:
@@ -44,6 +44,9 @@ class Phone:
     label: str  # the device as the report named it; the file name if it named none
     tz: str | None  # the phone's own zone, if the source said
     fidelity: str  # sources.fidelity
+    # the import found the phone recorded more than one zone or a change (core.zones
+    # recorded_spans): it states zones, but no one zone places its records
+    changed_zone: bool = False
 
     @property
     def name(self) -> str:
@@ -89,16 +92,22 @@ class CaseRecords:
         self.conn = conn
         labels: dict[str, tuple[str, str | None]] = {}
         zones = device_zones(conn)
+        spans = recorded_spans(conn)
+        moved: set[str] = set()
         for did, sid, label in conn.execute("SELECT id, source_id, label FROM devices ORDER BY id"):
             tz = zones.get(did)
             if sid not in labels:
                 labels[sid] = (label, resolve_zone(tz))
+                if did in spans:
+                    moved.add(sid)
         self.phones: dict[str, Phone] = {}
         for sid, file_name, fidelity in conn.execute(
             "SELECT id, file_name, fidelity FROM sources WHERE kind != 'govdoc' ORDER BY id"
         ):
             label, tz = labels.get(sid, (file_name, None))
-            self.phones[sid] = Phone(sid, file_name, label or file_name, tz, fidelity)
+            self.phones[sid] = Phone(
+                sid, file_name, label or file_name, tz, fidelity, tz is None and sid in moved
+            )
         self.records: list[Record] = []
         for r in conn.execute(
             "SELECT m.id, m.source_id, m.locator, t.app, m.thread_id, t.title, m.body, m.ts_utc,"

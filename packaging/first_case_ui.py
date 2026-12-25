@@ -288,13 +288,14 @@ def step_claims(w: Walk) -> None:
     need(proposed.count() == 1, "no 'Accept all' after claim proposal: " + w.text()[:400])
     # Every proposed claim, including any Accept all leaves for the examiner: a communication
     # or timing claim that names no record of its own (no quote, clock time, number, account
-    # or file name) waits to be decided one by one (core/claims/guard.py).
+    # or file name) waits to be decided one by one (core/claims/guard.py), and so does a claim
+    # that writes a name its paragraph does not (core/claims/left_out.py).
     listed = proposed.locator("input[name=claims]").get_attribute("value") or ""
     total = len([c for c in listed.split(",") if c])
     if w.claims is not None:
         need(total == w.claims, f"{total} claims proposed, wanted {w.claims}")
     one_by_one = total
-    if proposed.locator("[type=submit]").count():
+    if proposed.locator("[type=submit]:not([formmethod='dialog'])").count():
         m = re.search(r"Accept all (\d+) proposed claims?", w.text())
         need(m, "the Accept all button does not say how many claims it accepts")
         w.submit(proposed)
@@ -304,7 +305,7 @@ def step_claims(w: Walk) -> None:
             w.says("Accept it as written, edit it, or remove it.")
         need(int(m.group(1)) + one_by_one == total, "Accept all and the held claims miscount")
     else:  # every one is held: there is no Accept all button, only the note
-        w.says("no record of")
+        w.says("for you one by one")
     for _ in range(one_by_one):
         accept = w.page.locator(
             "form[action='/claim/edit']:has(button[name=status][value=accepted])"
