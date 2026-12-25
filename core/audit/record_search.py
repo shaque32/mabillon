@@ -1142,6 +1142,18 @@ class RecordSearch:
         """What the source says a message went by or a call was; "" when it says nothing."""
         return _fold(self._kinds.get(r.id) or "")
 
+    @cached_property
+    def _services(self) -> set[str]:
+        """The messages whose source itself says which service each went by; of any other the store
+        only says that it is one of the phone's own, under the name "SMS"."""
+        if "message_services" not in _tables(self.conn):
+            return set()
+        return {i for (i,) in self.conn.execute("SELECT message_id FROM message_services")}
+
+    def service_of(self, r: _Row) -> str:
+        """What the source says a message of the phone's own went by; "" when it does not say."""
+        return self.kind_of(r) if r.id in self._services or _fold(r.app) != "sms" else ""
+
     def different(self, rows: Iterable[_Row]) -> tuple[list[list[_Row]], int, int]:
         """The different events among some records, each with its copies; how many of them may be a
         second entry of another; and how many are an app's own note of a call."""
@@ -1870,6 +1882,10 @@ def _called(names: set[str]) -> set[str]:
 
 
 # Sources whose report names a text's kind as its app.
+def _tables(conn: sqlite3.Connection) -> set[str]:
+    return {n for (n,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
 _TEXT_KINDS = frozenset({"imessage", "sms", "mms", "rcs"})
 _WAYS = {"in": "incoming", "received": "incoming", "out": "outgoing", "sent": "outgoing"}
 

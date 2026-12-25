@@ -220,6 +220,7 @@ _APP_NAMED = re.compile(
     r"\b(WhatsApp|Telegram|Signal|Instagram|Skype|Viber|(?<![A-Z] )LINE|Kik|Threema|GroupMe"
     r"|Discord|Snapchat|FaceTime|Wickr|Twitter|TikTok|Messenger|iMessage|SMS|MMS|RCS)s?\b"
 )
+_SERVICE = re.compile(r"\b(?:SMS|MMS|RCS|iMessage)(?: (?:text )?messages?| texts?)?\b", re.I)
 _ANSWERED = re.compile(r"\b(?:answer|repl[iy]|respon[ds]|exchang)\w*", re.I)
 _TEN_DIGITS = re.compile(r"(?:\+?1[ .-]?)?\(?\b(\d{3})\)?[ .-]*(\d{3})[ .-]*(\d{4})\b")
 _NOT_SAID = re.compile(r"\((?:iMessage|voice), [^()]* not said\)")
@@ -942,6 +943,7 @@ class AnswerCheck:
             or self._second_entry(claim, rows)
             or self._another_fits(claim, p)
             or claim_events.another_day(self, claim, p)
+            or self._service_alone(claim, p, rows)
             or self._same(claim, p)
             or self._in_another_zone(claim, p)
         ):
@@ -1112,6 +1114,19 @@ class AnswerCheck:
             if any(not any(abs(t - w) <= 2 for t in held for w in ws) for ws in wanted):
                 return ""
         return "the records it cites hold this part as the claim states it, so it does not differ"
+
+    def _service_alone(self, claim: str, p: Part, rows: list[Any]) -> str:
+        """Why a part that would differ by nothing but "SMS" or "iMessage" is open instead."""
+        texts = [r for r in rows if r.group and self.search.by_text(r)]
+        if not texts or len(texts) != len(rows):
+            return ""
+        why = claim_other.service_unsaid(self.search, _blank(p.words), texts)
+        bare = p.model_copy(update={"words": _SERVICE.sub("message", p.words), "why": ""})
+        shown = bare.model_copy(update={"finding": "shown"})
+        if not why or self._details(claim, shown, {r.id for r in rows}):
+            return ""
+        who = [x for x in self._grounds(claim, shown) if not x.startswith("say in the reason")]
+        return "" if who else why
 
     def _in_another_zone(self, claim: str, p: Part) -> str:
         """Why a day or a time does not differ on a phone whose zone nobody knows: in one zone of
@@ -1566,6 +1581,8 @@ class AnswerCheck:
             for line in every
         ):
             out.append(f"no record it cites is said to be of {', '.join(dict.fromkeys(apps))}")
+        elif texts == rows and (why := claim_other.other_service(self.search, apps, texts)):
+            out.append(why)
         if (
             _BY_TEXT.search(said)
             and not apps

@@ -20,6 +20,7 @@ from core.audit.claim_who import _SAME_ONE, clocks_of
 if TYPE_CHECKING:
     from core.audit.claim_answer import AnswerCheck, Part
     from core.audit.claim_reach import Reach
+    from core.audit.record_search import RecordSearch
 
 _ENDS = re.compile(r"[.!?][\"”')]*\s+(?=[\"“'(]?[A-Z\d])(?<!\b[ap]\.m\. )")
 _A_NUMBER = re.compile(r"\bending (?:in|with) \d{3,}|\d{3}[ .)-]*\d{3}[ .-]?\d{4}\b", re.I)
@@ -61,6 +62,37 @@ _MOVES_THE_DAY = re.compile(
     r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
     re.I,
 )
+
+
+def other_service(search: RecordSearch, named: Collection[str], texts: Sequence[Any]) -> str:
+    """Why messages are not by the service a claim names, "by SMS", when their source says which
+    one each went by, "SMS (imessage)": the first name is the store's, for all of the phone's own
+    messages. Each service named must be that of one of them, and each of them one of those named."""
+    said = {n.casefold() for n in named} & _SERVICES
+    held = {search.kind_of(r) for r in texts} & _SERVICES
+    if not said or len(held) == 0 or said & held:
+        return ""
+    return (
+        f"the source says {', '.join(sorted(held))} of what it cites, not {', '.join(sorted(said))}"
+    )
+
+
+def service_unsaid(search: RecordSearch, words: str, texts: Sequence[Any]) -> str:
+    """Why messages do not differ from the service a claim names: their source says none, or says
+    SMS, which an iPhone also writes of an MMS."""
+    said = {m.casefold() for m in re.findall(r"\b(?:SMS|MMS|RCS|iMessage)\b", words, re.I)}
+    if not said or not texts:
+        return ""
+    held = {search.service_of(r) for r in texts}
+    if "" in held and said != {"sms"} or "mms" in said and "sms" in held or "sms" in said and "mms" in held:
+        return (
+            f"the source of {texts[0].id} does not say for sure which service it went by, so it"
+            f" cannot differ from {' or '.join(sorted(said))!r}: open"
+        )
+    return ""
+
+
+_SERVICES = frozenset("sms mms imessage rcs".split())
 
 
 def stop_outside(claim: str) -> str:
