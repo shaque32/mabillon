@@ -26,6 +26,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 
+from core.audit.invariants import FORBIDDEN_WORDS
 from core.contracts import (
     ClaimStatus,
     ClaimType,
@@ -442,8 +443,14 @@ def add_claim(
     actor: str,
     clock: Clock | None = None,
 ) -> None:
-    """A claim the expert wrote or entered. model_run_id stays NULL."""
+    """A claim the expert wrote or entered. model_run_id stays NULL. Its id is how every page and
+    the report call it, so an id that holds a word Mabillon never prints is refused here."""
     _expert(actor)
+    if FORBIDDEN_WORDS.search(claim_id):
+        raise ReviewError(
+            "that id holds a word Mabillon never prints as its own, and pages call a claim by its"
+            " id. Give the claim another one, such as a number"
+        )
     with conn:
         conn.execute(
             "INSERT INTO claims (id, paragraph_id, text, claim_type, status, model_run_id)"

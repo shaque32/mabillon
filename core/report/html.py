@@ -281,7 +281,10 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   Limitations as set aside and not read, with who gave it and when (core.zones.set_aside_zones);
 #   the timeline says such a phone recorded more than one time zone or a change of zone, not that
 #   it states none.
-REPORT_VERSION = "0.48.0"
+# 0.49.0 (after 0.48.0 of #388): an exhibit's count of quoted messages leaves out the names and
+#   times it prints beside them and says how many; where no related thread is listed, what that
+#   means; the draft request (letter 1.2.0) says only what the case shows.
+REPORT_VERSION = "0.49.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

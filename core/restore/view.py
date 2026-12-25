@@ -60,7 +60,9 @@ class ThreadInfo:
 @dataclass(frozen=True)
 class Related:
     thread: ThreadInfo
-    shared: tuple[str, ...]  # identifiers (or confirmed persons) the two threads share
+    # what the two threads share, each after its kind and a colon: identifiers, and the names of
+    # confirmed persons
+    shared: tuple[str, ...]
     lines: tuple[Line, ...]  # messages in the same period as the main context
     nearest: bool  # True if no message fell in that period and the nearest ones are shown
     more: int  # messages in the period beyond RELATED_CAP
@@ -153,15 +155,17 @@ def identifier_key(identifier: str) -> str:
     return "id:" + identifier.strip().lstrip("@").casefold()
 
 
+def _people(conn: sqlite3.Connection) -> dict[str, str]:
+    """Account id -> the person an expert linked it to."""
+    return dict(
+        conn.execute("SELECT account_id, person_id FROM identity_links WHERE status = 'confirmed'")
+    )
+
+
 def _participants(conn: sqlite3.Connection) -> dict[str, set[str]]:
     """Thread id -> identifier keys of everyone who sent or received a message in it, plus
     'person:<id>' for accounts an expert linked to a person."""
-    people: dict[str, str] = {
-        a: p
-        for a, p in conn.execute(
-            "SELECT account_id, person_id FROM identity_links WHERE status = 'confirmed'"
-        )
-    }
+    people = _people(conn)
     keys: dict[str, set[str]] = {}
     rows = conn.execute(
         "SELECT m.thread_id, a.id, a.identifier FROM messages m"
@@ -178,14 +182,30 @@ def _participants(conn: sqlite3.Connection) -> dict[str, set[str]]:
 
 
 def _own_keys(conn: sqlite3.Connection, device_id: str | None) -> set[str]:
+    """The phone's own accounts, and the persons an expert linked them to."""
     if device_id is None:
         return set()
-    return {
-        identifier_key(i)
-        for (i,) in conn.execute(
-            "SELECT identifier FROM accounts WHERE device_id = ?", (device_id,)
-        )
+    people = _people(conn)
+    own = set()
+    for account_id, identifier in conn.execute(
+        "SELECT id, identifier FROM accounts WHERE device_id = ?", (device_id,)
+    ):
+        own.add(identifier_key(identifier))
+        if account_id in people:
+            own.add(f"person:{people[account_id]}")
+    return own
+
+
+def _shared_identifiers(conn: sqlite3.Connection, shared: set[str]) -> int:
+    """How many identifiers two threads share. A person counts only where the threads name them by
+    different accounts: one account and the person behind it are one."""
+    people = _people(conn)
+    behind = {
+        f"person:{people[a]}"
+        for a, i in conn.execute("SELECT id, identifier FROM accounts")
+        if a in people and identifier_key(i) in shared
     }
+    return len(shared - behind)
 
 
 def related_threads(
@@ -203,6 +223,8 @@ def related_threads(
     devices = dict(conn.execute("SELECT id, device_id FROM threads"))
     own = _own_keys(conn, devices.get(thread_id))
     counterparts = mine - own
+    # an account is keyed to a person only by a link an expert confirmed, so the name may stand
+    names = {f"person:{i}": f"person:{n}" for i, n in conn.execute("SELECT id, name FROM persons")}
     out: list[Related] = []
     for other, theirs in sorted(keys.items()):
         if other == thread_id:
@@ -212,13 +234,14 @@ def related_threads(
             continue
         here = devices.get(thread_id)
         same_device = here is not None and devices.get(other) == here
-        if not same_device and len(shared) < 2:
+        if not same_device and _shared_identifiers(conn, shared) < 2:
             continue
         info = thread_info(conn, other)
         if info is None:
             continue
         lines, nearest, more = _period(conn, other, first_utc, last_utc)
-        out.append(Related(info, tuple(sorted(shared)), tuple(lines), nearest, more))
+        said = tuple(sorted({names.get(k, k) for k in shared}))
+        out.append(Related(info, said, tuple(lines), nearest, more))
     return out
 
 
