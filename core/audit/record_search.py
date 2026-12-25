@@ -95,6 +95,18 @@ _USES_PHONE = re.compile(
     r"\b(?:phone|fone|cell|handset|ipad|tablet|laptop|account|acct|insta)\b",
     re.I,
 )
+# Somebody else on the phone, whether or not it saves their name: "its Jo on Kofis phone",
+# "this is Marta, vera is driving", "vera forgot her phone". `@` is the owner's name.
+_ON_PHONE = re.compile(
+    r"\b(?:th?is is|it['’]?s|i['’]?m) (?P<who>[^\W\d_]{2,}) (?:here )?(?:on|from|using|with)"
+    r" (?P<whose>[^\W\d_]+)(?:['’]?s)? (?:phone|fone|cell|handset)\b",
+    re.I,
+)
+_OWNER_AWAY = (
+    r"^\W*(?:(?i:hi|hey|hello|yo)\W+(?:\w+\W+)?)?(?i:this is|it['’]?s) (?P<who>[A-Z][a-z]+)\b"
+    r"[^?]*\b(?i:@)(?:['’]?s)? (?:is|was|left|forgot|has|had|ca|went|asked|said|told|will|wo|phone)"
+    r"|\b(?i:@) (?:left|forgot|gave me|lent me|handed me)\b[^.?!]{0,20}\bphone\b"
+)
 _NOT_NAMES = frozenset(
     "the not all just one that what this your you her his our for from and but too out only very"
     " good bad fine here there about been going".split()
@@ -357,9 +369,28 @@ class RecordSearch:
             if uses and _NEVER_USED.search(r.text[: uses.start()]):
                 uses = None
             given = any(n in saved and n not in own.get(r.device_id, ()) for n in names)
+            uses = uses or self._owner_away(r.text, own.get(r.device_id, set()), saved)
             if (given or uses) and not _CALL_NOTICE.search(r.text):
                 out.append(r)
         return out
+
+    @staticmethod
+    def _owner_away(text: str, own: set[str], saved: set[str]) -> re.Match[str] | None:
+        """Where a message names somebody else as being on the phone of its owner."""
+        m = _ON_PHONE.search(text)
+        if m and (who := _fold(m["who"])) not in own | _NOT_NAMES | {"me", "my"}:
+            whose = _fold(m["whose"])
+            if whose in own or whose.removesuffix("s") in own:
+                return m
+            if whose not in ("my", "ur", "your", "the", "this", "a") and (
+                who in saved or m["who"][0].isupper()
+            ):
+                return m
+        if not own:
+            return None
+        names = "|".join(sorted(re.escape(n) for n in own))
+        m = re.search(_OWNER_AWAY.replace("@", names), text)
+        return None if m and m["who"] and _fold(m["who"]) in own | _NOT_NAMES else m
 
     def _writer_until(self, w: _Row) -> datetime:
         """Until when a message of `_writers` counts: the end it states ("til sunday", "today",

@@ -327,6 +327,17 @@ _ADDED = re.compile(  # "ADEYEMI, using Line, told"
 # Where, between two verbs, the second begins to tell of another message or call.
 _JOIN = r"(?:and|but|while|when|after|before|whereas|which|who)"
 _JOINT = re.compile(rf"(?:[,;]|:(?!\d)|\b{_JOIN}\b)(?:\s*(?:{_JOIN}|then|that)\b)*")
+_TO_KEEP = re.compile(  # "asked him to hold two": what somebody is to do, not what a phone holds
+    r"(?<!appear )(?<!appears )(?<!appeared )(?<!seem )(?<!seems )(?<!seemed )(?<!found )\bto $"
+)
+_WAS_ASKED = re.compile(  # ", asked how much it was, wrote": it was asked of whoever wrote
+    r"asked(?: again)?(?: by (?P<by>[^,;.\0]{1,40}?))? (?:how|what|when|where|which|who|why|whether|if"
+    rf"|for|about)\b[^.;,\0]{{0,70}}, (?:[\w'.-]+ ){{0,3}}?(?:{_VERBS['write']}|answered|told)\b"
+)
+_SINCE_ASKED = re.compile(r"(?:^|[,;.] ?|\b(?:and|but|when|once|being|after being),? )$")
+_AND_THEN = re.compile(  # "to bring it and answered": what follows a "to" is no past tense
+    r" and (?:then |later |also )?(?:answered|replied|responded|wrote|said|told|sent|texted)\b"
+)
 _STOP = re.compile(r";|:(?!\d)|(?<!\.m)(?<!\bno)\.(?=\W|$)")  # not the end of "10:00 p.m."
 
 
@@ -554,10 +565,17 @@ def fits(who: Someone, on: Sides) -> bool:
 class Reading:
     """One claim, read for everybody it puts on a side and for what it says they said."""
 
-    def __init__(self, search: RecordSearch, claim: str) -> None:
+    def __init__(self, search: RecordSearch, claim: str, titles: Iterable[str] = ()) -> None:
         self.search, self.claim, self.even = search, claim, _even(claim)
         self._asking: set[int] = set()
+        self.was_asked = False  # it says that whoever wrote was asked before
         self.text = re.sub(r'"([^"]*)"', self._quote, self.even)
+        self.titled = [  # what a cited group chat is called is nobody: "the Saturday Crew group"
+            m.span() for x in titles
+            for m in re.finditer(rf"(?<!\w){re.escape(_even(x))}(?= (?:group|chat)\b)", self.text)
+        ]  # fmt: skip
+        for a, b in self.titled:
+            self.text = self.text[:a] + re.sub(r"\W", "_", self.text[a:b]) + self.text[b:]
         self.people = self._merged(sorted(self._pieces()))
         self.verbs: list[Verb] = []
         for m in _VERB.finditer(self.text):
@@ -611,7 +629,14 @@ class Reading:
     def _pieces(self) -> list[Piece]:
         t, claim, out = self.text, self.claim, []
         dated = [m.span() for m in _DATED.finditer(t)]
-        gone: list[tuple[int, int]] = []  # names of chats and of phones that keep somebody's name
+        gone = [*self.titled]  # names of chats and of phones that keep somebody's name
+        for a, b in self.titled:
+            member = re.search(r"\b(?:an?other|an?|one) (?:member|participant) (?:of|in) the $", t[:a])
+            crowd = re.search(rf"\b(?:to|with|by|{_VERBS['tell']}) (the )$", t[:a])
+            end = b + re.match(r" (?:group|chat)(?: chat)?", t[b:]).end()  # type: ignore[union-attr]
+            if member or crowd:
+                at = member.start() if member else crowd.start(1)  # type: ignore[union-attr]
+                out.append(Piece(at, end, "somebody" if member else "crowd", t[at:end]))
 
         def add(start: int, end: int, kind: str, text: str) -> None:
             taken = any(a < end and start < b for a, b in (*(p[:2] for p in out), *gone))
@@ -745,6 +770,8 @@ class Reading:
         first = max((x.end() for x in _STOP.finditer(t, 0, m.start())), default=0)
         if m[0] == "called" and _NAMES_A_THING.search(t[: m.start()]):
             return
+        if kind == "keep" and _TO_KEEP.search(t[: m.start()]):
+            return
         prior = next((v for v in reversed(self.verbs) if v.start >= first), None)
         if (
             m[0].endswith("ing")
@@ -756,6 +783,8 @@ class Reading:
             self.verbs.append(Verb(m.start(), m.end(), kind, m[0], False, subject, True))
             return
         back, passive, elided, joined = t[first : m.start()], False, False, False
+        if _WAS_ASKED.match(t, m.start()) and _SINCE_ASKED.search(t[: m.start()]):
+            self.was_asked, passive = True, True
         subject: Someone | str | None = None
         who_did = False  # "one that asked": the word before "that" is whose act it is
         for _ in range(40):
@@ -856,7 +885,8 @@ class Reading:
                 who_did = True
             back = back[: word.start()]
         if elided:
-            subject = prior.subject if prior and not prior.passive else None
+            told = prior and prior.kind == "tell"  # "was asked by QUILL to come and answered"
+            subject = prior.subject if prior and (told or not prior.passive) else None
             if prior is None and (
                 joined or m[0].endswith("ing")
             ):  # "QUILL deferred to him, addressing him as sir"
@@ -1098,6 +1128,8 @@ class Reading:
         ).finditer(t, start):  # fmt: skip
             if not re.match(r" (?:and|but|while|then|when|as) ", m[0]):
                 return m.start()
+            if t.startswith(("to ", "not to "), start) and _AND_THEN.match(t, m.start()):
+                return m.start()
             who = self._at(m.end())
             if who and any(
                 x.start < w.start < x.start + 200 and w.kind in _ACTS
@@ -1335,14 +1367,15 @@ class WhoCheck:
 
     def __init__(self, search: RecordSearch) -> None:
         self.search = search
-        self._read: tuple[str, Reading] | None = None
+        self._read: tuple[str, frozenset[str], Reading] | None = None
+        self.titles: frozenset[str] = frozenset()  # of the group chats that the answer cites
         self._sides: dict[str, Sides] = {}
         self.document: str | None = None  # what the claim was taken from
 
     def reading(self, claim: str) -> Reading:
-        if self._read is None or self._read[0] != claim:
-            self._read = claim, Reading(self.search, claim)
-        return self._read[1]
+        if self._read is None or self._read[:2] != (claim, self.titles):
+            self._read = claim, self.titles, Reading(self.search, claim, self.titles)
+        return self._read[2]
 
     def on(self, rows: Iterable[Any]) -> list[Sides]:
         out = []
@@ -1447,7 +1480,8 @@ class WhoCheck:
             if any(self.search.same_event(o.row, p.row) and own_event(p) for p in on):
                 continue
             # the message or call that was answered, cited beside the answer
-            if _ANSWERS.search(read.text) and all(fits(replace(x, side=EITHER), o) for x in named):
+            answers = read.was_asked or _ANSWERS.search(read.text)
+            if answers and all(fits(replace(x, side=EITHER), o) for x in named):
                 continue
             return next(x for x in people if not fits(x, o)), o
         return None

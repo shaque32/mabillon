@@ -47,6 +47,58 @@ def _turns(left: str, right: str) -> re.Pattern[str] | None:
     return _SHOWN_ASKED if whole or _ASKS.search(left) or _ASKS_AFTER.search(right) else None
 
 
+_GAP = re.compile(r"(?P<gap>\[?(?:\. ?){3,}\]?|…)|(?<!\w)\[(?!sic\b)(?P<put>[^\]]*)\](?![\w'])")
+_A_NAME = re.compile(r"(?:the )?[A-Z][\w'.-]*(?: [A-Z][\w'.-]*)*")
+
+
+def marked(claim: str, words_of_part: str, rows: Iterable[Any]) -> str:
+    """Why an editor's mark in a quote changes what the message says, or "": "the lamp is ... fixed"
+    and "is [now] fixed" of "is not fixed", and "[LIND] owes me" of a message that names nobody."""
+    rows = [r for r in rows if r.group]
+    for quote in ca._QUOTED.finditer(words_of_part):
+        q = quote[1]
+        marks = [*_GAP.finditer(q)]
+        if not marks or not rows:
+            continue
+        rx, at = r"(?<!\S)", 0
+        for m in marks:
+            before = re.findall(r"\S+", ca._words(q[at : m.start()])) if q[at : m.start()].strip() else []
+            rx += "".join(rf"{re.escape(w)} " for w in before)
+            rx += rf"((?:\S+ ){{0,{40 if m['gap'] else 3}}}?)" if rx != r"(?<!\S)" else ""
+            at = m.end()
+        rest = q[at:].strip()
+        if not re.search(r"\w", rest):
+            rest = ""
+        rx += "".join(rf"{re.escape(w)} " for w in ca._words(rest).split()) if rest else ""
+        said = f"{ca._blank(claim)} {q}"
+        held = [m for r in rows if (m := re.search(rx, ca._words(r.text) + " "))]
+        hides = [
+            re.search(rf"\b(?:{_NO}|{_DOUBT})\b", " ".join(filter(None, m.groups()))) for m in held
+        ]
+        if rest and held and all(hides) and not _SHOWN_NO.search(said):
+            return (
+                f"the mark in {q[:40]!r} stands for {hides[0][0]!r}, which denies or doubts what the"  # type: ignore[index]
+                " quote then says: that the message said so is open"
+            )
+        for m in marks:
+            name = (m["put"] or "").strip()
+            if not _A_NAME.fullmatch(name) or name.casefold() in _NO_PERSON:
+                continue
+            if not any(re.search(re.escape(ca._words(name)), ca._words(r.text)) for r in rows):
+                return (
+                    f"the claim puts {name!r} into the quote, and no message it cites names them:"
+                    " who was meant is open"
+                )
+    return ""
+
+
+_NO_PERSON = frozenset(
+    "monday tuesday wednesday thursday friday saturday sunday january february march april may june"
+    " july august september october november december i the redacted unintelligible illegible"
+    " emoji image inaudible laughs".split()
+)
+
+
 def cut_short(claim: str, words_of_part: str, rows: Iterable[Any]) -> str:
     """Why a quote is not what its message says, or ""."""
     rows = [r for r in rows if r.group]

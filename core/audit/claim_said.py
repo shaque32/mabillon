@@ -133,6 +133,7 @@ _PLACE = re.compile(
 _NUMBER = re.compile(rf"(?<![\w$€£.,:/-])(?P<n>\d+|{NUMBER})(?![\w:/-]|[.,]\d)", re.I)
 _NAME = re.compile(r"(?<![\w@.'’-])[A-Z][\w'’&-]*(?: (?:[A-Z][\w'’&-]*|\d+\b))*")
 _SOMEBODY = re.compile(r"\b(?:he|she|him|her|hers|his|they|them|their|theirs|hes|shes)\b", re.I)
+_BY_MEANS = re.compile(r"\b(?:through|via|using|at|in|near|on) $")  # "through Zelle", "at Walmart"
 _FEASTS = frozenset("christmas easter thanksgiving god lord internet tv wifi ok".split())
 
 
@@ -218,6 +219,22 @@ _U = r"(?:you|u|ya|ur|youre|you're|you'll|youll|you've|youve)"
 _ASKS = re.compile(r"ask|request|wonder|propos|suggest|offer|invit|urg|react|begg|direct|instruct")
 
 
+_EACH_ABOUT = re.compile(
+    r"\b(?:each|all|both)(?: of (?:them|which))? (?:about|concerning|regarding|mentioning"
+    r"|(?:asking|saying|telling)(?: \w+)? (?:for|about|that)) (?P<what>[^,.;]*)", re.I)  # fmt: skip
+_TIMES = re.compile(r"\b(?:each|twice|both times|(?:two|three|four|five) times)\b", re.I)
+_POINTS = re.compile(r"\b(?:it|its|that|this|them|those|these|one|ones|please|pls)\b", re.I)
+# a small word that turns what is said: with one of these a reader must judge
+_WEIGHS = re.compile(
+    r"\b(?:before|after|until|by|all|only|both|still|again|never|every|had|if|unless|more|less|most"
+    r"|least|about|almost|than|he|they|him|them|his|their)\b",
+    re.I,
+)
+_OF_A_FIGURE = frozenset(
+    _stem(w) for w in "price cost costs amount number room total sum lot".split()
+)
+
+
 class Said:
     """The checks on reported words, over one answer."""
 
@@ -251,9 +268,10 @@ class Said:
         """Why what a part reports is not what its messages say, or "". `near` are all the
         messages the answer cites."""
         texts = [r for r in rows if r.group]
-        if why := self._agreed(claim, p, texts):
+        reports = self.reports(claim, p, rows)
+        if why := self._agreed(claim, p, texts) or self._each(p, texts, reports):
             return why
-        for t in self.reports(claim, p, rows):
+        for t in reports:
             said = [r.text for r in t.mine]
             named = [r.text for r in near if r.group] + said
             foreign = any(c.isalpha() and c > "\u024f" for x in said for c in x)
@@ -268,6 +286,55 @@ class Said:
             )
             if why:
                 return why
+        return ""
+
+    def rest_of(self, claim: str, p: Part, rows: Sequence[Any]) -> str | None:
+        """What a part says beside the words it reports, when the message holds those just as they
+        are: its figures, its days and every word of weight, said by whoever is said to say it."""
+        reports = self.reports(claim, p, rows)
+        if not reports or self.unlike(claim, p, rows, rows):
+            return None
+        rest = ca._flat(claim)
+        for t in reports:
+            texts = [_plain(r.text) for r in t.mine]
+            whole = " ".join(texts)
+            clauses = [c for x in texts for c in _clauses(x)]
+            stems, held = _content(t.text), _content(whole)
+            figures = {
+                float(number(m["n"])) for m in _NUMBER.finditer(ca._flat(t.text)) if m[0] != "one"
+            }
+            if (
+                t.quotes
+                or _WEIGHS.search(t.text)
+                or stems - held - _OF_A_FIGURE
+                or not (stems & held or figures)
+                or figures - set().union(*map(figures_in, texts))
+                or bool(_NO.search(t.text)) != bool(_NO.search(whole))
+                or not t.asked and any(c.asked for c in clauses)
+                or re.search(rf"\b(?:{_YOU}|{_ME}|ur|your|will|ill|gonna|going|if|maybe)\b", whole)
+                and not re.search(r"\bwould\b", t.text)
+                or re.search(rf"\b{_YOU}\b", whole)
+            ):
+                return None
+            rest = rest[: t.start] + " " * len(t.text) + rest[t.start + len(t.text) :]
+        at, end = self.check._span(claim, p)
+        return rest[at:end]
+
+    def _each(self, p: Part, texts: Sequence[Any], reports: Sequence[_Report]) -> str:
+        """What is said of each of several messages, "each about the lamp", "asked twice for it":
+        one that shares no word with it, while another does, is not one of them."""
+        flat = ca._flat(p.words)
+        told = [(m["what"], list(texts)) for m in _EACH_ABOUT.finditer(flat)]
+        if not told and len(reports) == 1 and not reports[0].quotes and _TIMES.search(flat):
+            told = [(reports[0].text, reports[0].mine)]
+        for what, rows in told if not ca._QUOTED.search(p.words) else ():
+            words = _content(what)
+            held = [(r, _content(r.text)) for r in rows]
+            if not any(words & h for _, h in held):
+                continue
+            for r, h in held:
+                if h and not words & h and not _POINTS.search(r.text):
+                    return f"{r.id} says nothing of {what.strip()!r}, and the part says so of each"
         return ""
 
     # ------------------------------------------------------------------ numbers
@@ -299,8 +366,8 @@ class Said:
     # ------------------------------------------------------------------ names
 
     def _names(self, t: _Report, rows: Sequence[Any], named: list[str]) -> str:
-        if _SOMEBODY.search(" ".join(named)):
-            return ""  # "she has it": whom it means is read from the chat
+        # "she has it": whom it means is read from the chat
+        somebody = _SOMEBODY.search(" ".join(named))
         apps = {w for a in self.search.apps for w in _words(a)}
         sides = set()
         for r in rows:
@@ -321,7 +388,8 @@ class Said:
                 or self._defined(m[0])
             ):
                 continue
-            if not _like(m[0], named):
+            thing = _BY_MEANS.search(t.text[: m.start()]) and m[0][-2:] not in ("'s", "’s")
+            if (thing or not somebody) and not _like(m[0], named):
                 return f"no message it cites names {m[0]!r}"
         return ""
 
@@ -445,13 +513,16 @@ class Said:
             if not t.asked and not _ASKS.match(t.verb) and all(h.asked for h in here):
                 return f"the message it cites only asks it: {here[0].text!r}"
         if not t.quotes and (m := _ONLY_THAT.fullmatch(t.text.strip())):
-            asked = [r for r in near if r.group and r not in t.mine]
-            if any(_NO.search(_plain(r.text)) for r in asked):
-                return ""  # "isn't it?" "no"
+            denied = bool(held) and all(h.denied for h in held)
+            bare = not any(  # "isn't it?" "no"
+                _NO.search(_plain(r.text)) for r in near if r.group and r not in t.mine
+            )
             if m["no"]:
-                if all(_STARTS_YES.search(x) for x in said) and not _NO.search(_plain(whole)):
+                if bare and all(_STARTS_YES.search(x) for x in said) and not denied:
                     return f"the message it cites says {whole[:20]!r}, which denies nothing"
-            elif _STARTS_NO.search(whole) and len(whole.split()) < 5 or held and all(h.denied for h in held):
+            elif denied and (bare or not _STARTS_NO.search(whole)) or (
+                bare and _STARTS_NO.search(whole) and len(whole.split()) < 5
+            ):
                 return f"the message it cites denies it: {whole[:40]!r}"
         return ""
 

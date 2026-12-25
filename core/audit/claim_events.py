@@ -290,7 +290,7 @@ class Events:
 
     def _holds(self, r: Any, q: str) -> bool:
         held, word = self.check._line_forms(r.id)[1], re.sub(r"^the (?=.)", "", ca._words(q))
-        label = " " not in word and word.isalpha() and f" {word}" in held
+        label = " " not in word and word.isalpha() and len(word) > 2 and f" {word}" in held
         return (
             f" {word} " in held or label or ca._marked_in(q, (self.search.line(i) for i in (r.id,)))
         )
@@ -554,7 +554,7 @@ class Events:
         lead = max(many.values(), key=lambda ds: (len(ds), -ds[0].start))
         cuts = [a]
         for x, y in zip(lead, lead[1:], strict=False):
-            joints = [*_JOINT.finditer(self._text, x.end, y.start)]
+            joints = [*_JOINT.finditer(self._text, self._past(x), y.start)]
             worded = [m for m in joints if re.search(r"\w|;", m[0])]
             cuts.append(worded[0].start() if worded else joints[-1].start())
         spans = [*zip(cuts, [*cuts[1:], b], strict=True)]
@@ -587,8 +587,13 @@ class Events:
     def _apart(self, ds: list[Detail]) -> bool:
         """Whether details of one kind may be of several records: a word joins each to the next."""
         return ds[0].kind not in ("call", "app", "between") and all(
-            _JOINT.search(self._text, x.end, y.start) for x, y in zip(ds, ds[1:], strict=False)
+            _JOINT.search(self._text, self._past(x), y.start)
+            for x, y in zip(ds, ds[1:], strict=False)
         )
+
+    def _past(self, d: Detail) -> int:
+        """Where a detail ends, before the comma that stands inside a quote's own marks."""
+        return d.end - (d.kind == "quote" and self._text[d.end - 1] == ",")
 
     # ------------------------------------------------------------------ one beside another
 

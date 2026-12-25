@@ -612,6 +612,10 @@ class AnswerCheck:
         elif taken:
             out.append(f"these words stand in two parts: {taken[0]!r}; leave them in one")
         beside = {r.id for p in answer.parts for r in p.records}
+        chats = [r for i in beside if (r := self.search.row(i)) and r.group]
+        self.who.titles = frozenset(
+            t for r in chats if self.search.is_group(r) and len(t := self.search.title(r)) > 3
+        )
         reach = claim_reach.Reach(self, claim, answer.parts)
         self.days = claim_days.Days(self, claim, answer.parts)
         for p in answer.parts:
@@ -623,6 +627,7 @@ class AnswerCheck:
                         why = self._as_claimed(claim, p, beside, reach)
             if not why and p.finding == "shown":
                 cut = claim_quotes.cut_short(claim, p.words, self._rows(p))
+                cut = cut or claim_quotes.marked(claim, p.words, self._rows(p))
                 cut = cut or claim_confirm.saved_as(self, p)
                 why = [cut] if cut else []
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
@@ -1077,7 +1082,9 @@ class AnswerCheck:
         if not rows or not all(rows):
             return []
         texts = any(r.group for r in rows)
-        said = _flat(p.words)
+        # reported words that the message holds as they are: what else the part says is read here
+        same = claim_said.Said(self).rest_of(claim, p, rows) if texts else None
+        said = _flat(p.words) if same is None else same
         text = bool(texts and _BY_TEXT.search(said))
         long = [x for x in claim_times.amounts(said) if x.use]
         apart = any(x.use == "gap" for x in long)
@@ -1085,6 +1092,7 @@ class AnswerCheck:
         if not (
             text
             or timed
+            or same is not None
             or not texts
             and self.calls.tells(said)
             or self.counter.went_so(claim, self._span(claim, p), rows)
@@ -1360,7 +1368,8 @@ class AnswerCheck:
                     out.append(f"the quoted words {q!r} are not in the records it cites")
                 continue
             word = re.sub(r"^the (?=.)", "", word)  # "the coils": a message says "coils"
-            label = " " not in word and word.isalpha() and f" {word}" in held  # "like": "Liked"
+            # "like": "Liked", and not "k": "keep"
+            label = " " not in word and word.isalpha() and len(word) > 2 and f" {word}" in held
             if (
                 f" {word} " not in held
                 and not label
@@ -1381,6 +1390,8 @@ class AnswerCheck:
         moments = self._moments(those or ids, zone, claim)
         if moments:
             blank = _blank(claim)
+            for a, b in self.who.reading(claim).titled:  # "the Saturday Crew group" names no day
+                blank = blank[:a] + " " * (b - a) + blank[b:]
             days, clocks = _day_ranges(blank), _clock_ranges(blank)
             inside = blank[at : at + len(p.words)] if p.words in claim else _blank(p.words)
             told = self._told(p)
@@ -1683,7 +1694,16 @@ class AnswerCheck:
             if (r := self.search.row(c.id)) and r.group:
                 zone = self.search.zone(r.device_id)
                 said.append((r.text, r.ts.astimezone(zone) if r.ts and zone else None))
-        return claim_days.told(said)
+        out = claim_days.told(said)
+        for c in p.records:  # with no zone known, a day that is one in every US zone still counts
+            r = self.search.row(c.id)
+            if r and r.group and r.ts and not self.search.zone(r.device_id):
+                sent = [r.ts.astimezone(z) for z in claim_days.US_ZONES]
+                if len({x.date() for x in sent}) == 1:
+                    more = claim_days.told([(r.text, sent[0])])
+                    out.days.update(more.days)
+                    out.past.update(more.past)
+        return out
 
     @staticmethod
     def _days(  # `said`: where the claim says what somebody told somebody
