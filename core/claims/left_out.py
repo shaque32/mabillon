@@ -136,6 +136,7 @@ class Proposals:
         self.entries: dict[str, list[dict]] = {}  # by paragraph, the latest first
         self.answers: dict[str, str] = {}  # by paragraph: the model's latest
         self.of_run: dict[tuple[str, str], str] = {}  # by paragraph and model run
+        self._documents: dict[str, str] = {}  # the whole text of each document asked for
         sql, of = "SELECT payload_json FROM audit_log WHERE action = ?", [PROPOSE_ACTION]
         if paragraph_id is not None:
             sql, of = f"{sql} AND instr(payload_json, ?) > 0", [*of, canonical_json(paragraph_id)]
@@ -156,6 +157,22 @@ class Proposals:
         for subject, raw, run in conn.execute(f"{sql} ORDER BY c.rowid", of):
             for pid in json.loads(subject):
                 self.answers[pid] = self.of_run[pid, run] = raw
+
+    def document(self, conn: sqlite3.Connection, paragraph_id: str) -> str:
+        """The whole text of the paragraph's document."""
+        found = conn.execute(
+            "SELECT govdoc_id FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
+        ).fetchone()
+        if found is None:
+            return ""
+        if found[0] not in self._documents:
+            rows = conn.execute(
+                "SELECT text FROM govdoc_paragraphs WHERE govdoc_id = ?"
+                " ORDER BY para_no, page, char_start, id",
+                (found[0],),
+            )
+            self._documents[found[0]] = "\n".join(r[0] for r in rows)
+        return self._documents[found[0]]
 
 
 def places_sent(
@@ -183,12 +200,15 @@ def unwritten_names(
     conn: sqlite3.Connection, paragraph_id: str, text: str, sent: tuple[Place, ...] | None = None
 ) -> list[str]:
     """The words in capitals and numbers the claim writes and neither its whole paragraph nor the
-    places sent beside it do (extract.names_not_in); empty for a paragraph that is not there."""
+    places sent beside it do (extract.names_not_in), with the accounts, files and labels of a
+    sentence that was sent for its day alone; empty for a paragraph that is not there."""
     paragraph = whole_text(conn, paragraph_id)
     if paragraph is None:
         return []
     sent = places_sent(conn, paragraph_id) if sent is None else sent
-    return extract.names_not_in(text, extract.source(paragraph, sent))
+    given = extract.day_only(paragraph, sent)
+    more = extract.anchors_not_in(text, given) if given != extract.source(paragraph, sent) else []
+    return list(dict.fromkeys([*more, *extract.names_not_in(text, given)]))
 
 
 @dataclass(frozen=True)
@@ -204,10 +224,16 @@ class Alone:
     quote_ends: tuple[str, ...] = ()  # its quotes whose closing full stop or comma code moved
     # its dates, times, lengths, counts and numbers that seem to be of another record
     elsewhere: tuple[str, ...] = ()
+    broken: tuple[str, ...] = ()  # its words that the document breaks across a line
 
     def __bool__(self) -> bool:
         return self.unclear or bool(
-            self.limits or self.names or self.places or self.quote_ends or self.elsewhere
+            self.limits
+            or self.names
+            or self.places
+            or self.quote_ends
+            or self.elsewhere
+            or self.broken
         )
 
 
@@ -234,6 +260,11 @@ def why_alone(
         found = [x for k in kinds for x in limits.lost_limits(text, paragraph, k, span)]
     names = tuple(unwritten_names(conn, paragraph_id, text, sent))
     quoted = {x.words for x in found if x.kind == "quoted"}
+    broken = extract.broken_words(
+        text,
+        [paragraph or "", *(p.words for p in sent)],
+        lambda: log.document(conn, paragraph_id),
+    )
     return Alone(
         unclear=guard.waits(text, kinds[0]),
         points=tuple(guard.points_elsewhere(text)),
@@ -250,6 +281,7 @@ def why_alone(
                 and not {*names} & {*x.words.split(), x.words}
             )
         ),
+        broken=tuple(w for w in broken if w not in names),
     )
 
 

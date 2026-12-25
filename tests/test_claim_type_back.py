@@ -159,3 +159,28 @@ def test_what_is_refused(case):
     ).fetchall()
     assert len(entry) == 1
     assert json.loads(entry[0][0])["claim_type"] == "timing"
+
+
+def test_a_claim_stored_again_without_a_change_forgets_the_old_one(case, tmp_path):
+    """Its file was removed and added again: the later proposal gives the same id, and its type
+    was the model's own that time."""
+    cid = _retype(case, "timing", "event", audited=False)
+    with case:
+        audit_log.append(
+            case, AT, "system:claim-extractor", PROPOSE_ACTION,
+            {"claims": [cid], "claim_sha256": {cid: claim_digest(case, cid)}, "retyped": []},
+        )  # fmt: skip
+        case.execute("UPDATE claims SET claim_type = 'timing' WHERE id = ?", (cid,))
+        audit_log.append(
+            case, AT, EXPERT, "claim.type",
+            {"claim_id": cid, "claim_type": "timing", "was": "event", "words": "before the raid"},
+        )  # fmt: skip
+    path = tmp_path / "b.zip"
+    try:
+        export.export_bundle(
+            case, path, EXPERT, counsel_confirmed=True, clock=lambda: AT, include="all"
+        )
+    except ReviewError as err:
+        assert cid in str(err)
+    else:
+        assert FAIL in _levels(verify_bundle(path), "claims")

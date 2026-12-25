@@ -4815,6 +4815,7 @@ def setup_page(
             alone = [a for a in alone if not (a.unclear or a.limits or a.elsewhere)]
             named = sum(bool(a.names) for a in alone)
             placed = sum(bool(a.places) and not a.names for a in alone)
+            broken = sum(bool(a.broken) and not (a.names or a.places) for a in alone)
             held_note = "".join(
                 f" {n} {(one if n == 1 else many)} and wait{'s' if n == 1 else ''} for you one by"
                 " one."
@@ -4845,7 +4846,12 @@ def setup_page(
                         "take a detail from an earlier paragraph or a table",
                     ),
                     (
-                        len(alone) - named - placed,
+                        broken,
+                        "uses a word the document breaks across a line",
+                        "use a word the document breaks across a line",
+                    ),
+                    (
+                        len(alone) - named - placed - broken,
                         "had a full stop or comma taken out of its quote",
                         "had a full stop or comma taken out of their quote",
                     ),
@@ -5701,6 +5707,12 @@ def _claim_marks(why: Alone | None) -> str:
         marks.append(
             f"{said(why.names)} {'is' if len(why.names) == 1 else 'are'} not in this paragraph"
             " as written."
+        )
+    if why.broken:
+        them = "this word" if len(why.broken) == 1 else "these words"
+        marks.append(
+            f"{said(why.broken)}: the document breaks {them}"
+            " across a line, so it may or may not have a hyphen. Check the page."
         )
     if why.unclear and not why.points:
         marks.append(

@@ -88,13 +88,15 @@ def without_row_numbers(text: str, paragraph: str) -> str:
     """The claim without each "row 3" that is right: counted from under the line of column names,
     that line of the table holds every time the claim gives. A table seldom numbers its rows."""
     rows = [line for line in paragraph.splitlines() if line.strip()]
+    if rows and re.match(r"\s*Table\s+[\dA-Z]", rows[0]) and not _ROW_TIME.search(rows[0]):
+        rows = rows[1:]  # its title
     if rows and not re.search(r"\d", rows[0]):
         rows = rows[1:]
     times = _ROW_TIME.findall(text)
 
     def right(m: re.Match[str]) -> str:
         n = int(m.group(1))
-        fits = times and 1 <= n <= len(rows) and all(t in rows[n - 1] for t in times)
+        fits = times and 1 <= n <= len(rows) and set(times) <= set(_ROW_TIME.findall(rows[n - 1]))
         return "row" if fits else m.group(0)
 
     return _ROW.sub(right, text)
@@ -277,9 +279,35 @@ _DAY_WORDS = re.compile(
 
 
 def _days(text: str) -> Iterator[tuple[str, str, int, str | None]]:
+    for _, mon, d, year in _days_at(text):
+        yield mon, mon[:3].casefold(), d, year
+
+
+def _days_at(text: str) -> Iterator[tuple[re.Match[str], str, int, str | None]]:
     for m in (*_DATE.finditer(text), *_DAY_FIRST.finditer(text)):
+        if m.re is _DAY_FIRST and m.group("mon") in ("may", "march") and not m.group("year"):
+            continue  # "Item 2 may have called ROSS"
         for d in re.findall(r"\d+", m.group("days")):
-            yield m.group("mon"), m.group("mon")[:3].casefold(), int(d), m.group("year")
+            if 1 <= int(d) <= 31:
+                yield m, m.group("mon"), int(d), m.group("year")
+
+
+_TO_THE_NEXT = re.compile(r"\s*(?:,\s*(?:and|or)?|and|or|to|through|until|&|-|–)\s*", re.IGNORECASE)
+
+
+def _years(para: str) -> dict[tuple[str, int], set[str | None]]:
+    """The years the paragraph gives each of its days. In "March 5 through April 9, 2026" the year
+    is both days'; any other day without one gets none."""
+    given: dict[tuple[int, int], str | None] = {m.span(): y for m, _, _, y in _days_at(para)}
+    after, year = -1, None  # where the next date starts, and its year
+    for start, end in sorted(given, reverse=True):
+        if given[start, end] is None and after >= 0 and _TO_THE_NEXT.fullmatch(para[end:after]):
+            given[start, end] = year
+        after, year = start, given[start, end]
+    out: dict[tuple[str, int], set[str | None]] = {}
+    for m, mon, d, _ in _days_at(para):
+        out.setdefault((mon[:3].casefold(), d), set()).add(given[m.span()])
+    return out
 
 
 def month_written(word: str, para: str) -> bool:
@@ -291,14 +319,12 @@ def month_written(word: str, para: str) -> bool:
 
 
 def _dates(text: str, para: str) -> Iterator[str]:
-    years: dict[tuple[str, int], set[str | None]] = {}
-    for _, mon, d, y in _days(para):
-        years.setdefault((mon, d), set()).add(y)
+    years = _years(para)
     for written, mon, d, y in _days(text):
         have = years.get((mon, d))
         if have is None:
             yield f"{written} {d}"
-        elif y is not None and None not in have and y not in have:
+        elif y is not None and y not in have:
             yield f"{written} {d}, {y}"
     low = para.casefold()
     for m in _DAY_WORDS.finditer(text):

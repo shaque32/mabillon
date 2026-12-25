@@ -91,6 +91,8 @@ def _clocks(text: str) -> list[_Clock] | None:
         if m.group("word"):
             at = 12 * 60 if m.group("word").lower() == "noon" else 0
         elif m.group("mil"):
+            if int(m.group("mil")) >= 2400:  # which day's midnight, or no hour at all
+                return None
             at = int(m.group("mil")[:2]) * 60 + int(m.group("mil")[2:])
         else:
             h, half = int(m.group("h") or m.group("h2")), m.group("ap") or m.group("ap2")

@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -464,6 +464,72 @@ def _labels(rest: str, plain: str) -> tuple[list[str], list[str], str]:
     return drop, mark, judged
 
 
+# a word that may name an account, for the examiner to look at: marks only, so it reads widely
+_NEAR_ACCOUNT = re.compile(
+    r"@|\b(?i:accounts?|users?|user\s?names?|handles?|(?:screen|display|user|nick)[\s-]?names?"
+    r"|alias(?:es)?|profiles?|pages?|channels?|log[\s-]?ins?|contacts?|e-?mails?|named"
+    r"|known\s+as|a\.?k\.?a)\b"
+    # the app it was on, whatever its name: "to lena-ost on Signal"
+    r"|\bon\s+(?!(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+    r"[a-z]*\b)[A-Z]\w"
+)
+_CLAIM_WORD = re.compile(r"[@$#]?\w(?:[\w.@+/'-]*\w)?")
+_BEFORE_ACCOUNT = re.compile(rf"(?:{_ACCOUNT_WORD}|[\"“‘]|(?<!\w)')\W{{0,2}}$", re.IGNORECASE)
+
+
+def broken_words(text: str, given: Sequence[str], document: Callable[[], str]) -> list[str]:
+    """The claim's words that its paragraph (or a place sent with it, `given`) breaks across a
+    line, for the examiner to check on the page: from "lena-" / "ost" nobody can say whether the
+    name is "lena-ost" or "lenaost", and "lena" or "ost" alone is neither.
+
+    A word is let through when it also stands whole elsewhere in the document in just that form
+    (one of its two parts: in the paragraph itself), or when both parts are plain lower-case
+    letters ("counter-" / "feit") and nothing near speaks of an account."""
+
+    def key(s: str) -> str:
+        return re.sub(r"[\W_]", "", s).casefold()
+
+    text = re.sub(r"['’]s\b", "", _quote_marks(_plain(text)))
+    words = [(m.group(0), m.start()) for m in _CLAIM_WORD.finditer(text)]
+    out: list[str] = []
+    for source_text in given:
+        breaks, whole_here = [], source_text
+        for m in reversed([*_PARTED.finditer(source_text)]):
+            start = m.start() - len(re.search(r"\S*$", source_text[: m.start()][-60:])[0])
+            end = m.end() + len(re.match(r"\S*", source_text[m.end() :][:60])[0])
+            breaks.append((m, start, end))
+            whole_here = f"{whole_here[:start]}\n{whole_here[end:]}"
+        for m, start, end in reversed(breaks):
+            left, right = source_text[start : m.end(1)], source_text[m.start(3) : end]
+            if not re.search(r"[^\W\d_]", m[1] + m[3]):
+                continue  # digits are given with their hyphen alone
+            near = _NEAR_ACCOUNT.search(source_text[max(0, start - 200) : end + 200])
+            plain = re.fullmatch(r"[a-z]+", m[1] + m[3]) and not re.search(
+                r"[@$#_/\d]|\w\.\w", left + right
+            )
+            for word, at in words:
+                named = word[0] in "@$#" or _BEFORE_ACCOUNT.search(text[:at])
+                if key(word) == key(left + right):
+                    known = _stands_whole(word, whole_here) or _stands_whole(word, document())
+                elif key(word) in (key(left), key(right)):
+                    known = _stands_whole(word, whole_here, bool(named))
+                else:
+                    continue
+                if not known and not (plain and not near and not named):
+                    out.append(word)
+    return list(dict.fromkeys(out))
+
+
+def _stands_whole(word: str, text: str, as_account: bool = False) -> bool:
+    """True if the text writes the word in just this form, not as part of a word it breaks across
+    a line; with `as_account`, where it names an account."""
+    text = _quote_marks(_PARTED.sub("\n", text).translate(_APOSTROPHES))
+    return any(
+        not as_account or word[0] in "@$#" or _BEFORE_ACCOUNT.search(text[: m.start()])
+        for m in re.finditer(rf"(?<![\w@+$#])(?<!\w[.-]){re.escape(word)}(?![\w@]|[.-]\w)", text)
+    )
+
+
 def anchors_not_in(text: str, paragraph: str) -> list[str]:
     """What a claim names a record, account or phone by that its paragraph never writes:
     handles, email and web addresses, underscore accounts and file names (every account or file
@@ -547,6 +613,26 @@ def quotable(paragraph: str, sent: Sequence[Place]) -> str:
     return source(paragraph, ok)
 
 
+def day_only(paragraph: str, sent: Sequence[Place]) -> str:
+    """As `source`, but of a sentence sent for its day the day alone, unless the paragraph names
+    its record: what else it says is of another record, and a claim that takes it is marked."""
+    said = [
+        p.words if p.kind != "date" or places.names_a_record_of(paragraph, p.words) else p.day
+        for p in sent
+    ]
+    return _BREAK.join([paragraph, *said])
+
+
+def _day_from(text: str, paragraph: str, p: Place) -> bool:
+    """True when a date the claim gives as its own is the place's and no date of the paragraph's
+    own, though it may stand there in a quoted message."""
+    if p.kind != "date":
+        return False
+    own, given = places._days(paragraph), places._days(p.day)
+    mine = [d for d in places._days(text) if not any(places._same(d.key, k.key) for k in own)]
+    return any(places._same(d.key, g.key) for d in mine for g in given)
+
+
 def _not_in(text: str, paragraph: str, quoted: str) -> set[str]:
     out = {*anchors_not_in(text, paragraph), *names_not_in(text, paragraph)}
     out |= digit_runs(written.without_worded_numbers(text, paragraph)) - digit_runs(paragraph)
@@ -558,7 +644,10 @@ def takes_from(text: str, paragraph: str, sent: Sequence[Place]) -> tuple[Place,
     twice, for its date and for a record, once."""
     own = _not_in(text, paragraph, paragraph) if sent else set()
     used = [
-        p for p in sent if own - _not_in(text, source(paragraph, [p]), quotable(paragraph, [p]))
+        p
+        for p in sent
+        if own - _not_in(text, source(paragraph, [p]), quotable(paragraph, [p]))
+        or _day_from(text, paragraph, p)
     ]
     linked = {(p.paragraph_id, p.spans) for p in used if p.kind != "date"}
     return tuple(p for p in used if p.kind != "date" or (p.paragraph_id, p.spans) not in linked)

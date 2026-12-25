@@ -1352,12 +1352,16 @@ def _claims(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
                 if origins.get(cid, (-1,))[0] < seq:
                     origins.pop(cid, None)
                     logged.discard(cid)
-    code_types = {
-        str(r.get("claim_id")): (r.get("to"), r.get("from"))
-        for _s, _a, _c, act, p in log
-        if act == claims_propose.PROPOSE_ACTION
-        for r in p.get("retyped") or []
-    }
+    code_types: dict[str, tuple[object, object]] = {}
+    for _s, _a, _c, act, p in log:  # what the entry that last stored the claim says
+        if act == "case.remove_file":
+            for cid in p.get("claims_removed") or []:
+                code_types.pop(str(cid), None)
+        if act == claims_propose.PROPOSE_ACTION:
+            for cid in p.get("claims") or []:
+                code_types.pop(str(cid), None)
+            for r in p.get("retyped") or []:
+                code_types[str(r.get("claim_id"))] = (r.get("to"), r.get("from"))
     bad = unbound = edited = 0
     stored = pipeline._stored(conn, "claims", "1 = 1 ORDER BY id", ())
     for row in (dict(r) for r in stored):

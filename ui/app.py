@@ -1094,7 +1094,7 @@ class App:
             raise ReviewError("no proposed claim from that list is still waiting")
         held: list[str] = []  # to be decided one by one
         log = Proposals(conn)
-        vague = limited = unwritten = elsewhere = ended = other = 0
+        vague = limited = unwritten = elsewhere = ended = other = broken = 0
         for cid in shown:
             if cid not in still:
                 continue
@@ -1109,6 +1109,7 @@ class App:
                 unwritten += bool(why.names)
                 elsewhere += bool(why.places)
                 ended += bool(why.quote_ends)
+                broken += bool(why.broken)
                 continue
             actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
         done = len(still) - len(held)
@@ -1149,6 +1150,11 @@ class App:
                     ended,
                     "had a full stop or comma taken out of its quote",
                     "had a full stop or comma taken out of their quote",
+                ),
+                (
+                    broken,
+                    "uses a word the document breaks across a line",
+                    "use a word the document breaks across a line",
                 ),
             ):
                 if n:

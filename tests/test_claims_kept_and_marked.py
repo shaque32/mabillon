@@ -9,7 +9,7 @@ import time
 import pytest
 
 from core.audit._llm_json import CloudPaused
-from core.claims import extract, left_out, limits
+from core.claims import extract, left_out, limits, places, written
 from core.claims.extract import names_not_in, quotes_in
 from core.claims.places import Place, stray_days
 from core.claims.propose import load_paragraphs, propose_claims
@@ -22,6 +22,7 @@ from tests.test_claim_days_paused import DOWN
 from tests.test_claims_left_out import NOW, _case, _claim
 from tests.test_claims_propose import _db
 from tests.test_cloud import FakeCloud
+from ui import pages
 
 
 def _proposed(tmp_path, paragraph: str, text: str, kind: str = "communication", span: str = ""):
@@ -351,7 +352,6 @@ class _Page:
 
 def test_the_note_on_a_claims_type_is_true_after_an_edit(tmp_path):
     from core import pipeline
-    from ui import pages
 
     text = "REYES called PETROV at 9:05 p.m. from the garage."
     conn, ex = _case(tmp_path, [_claim(text, "REYES called PETROV")], [])
@@ -434,3 +434,117 @@ def test_a_stopped_proposal_does_not_hide_what_has_no_claim(tmp_path):
     with pytest.raises(CloudPaused):
         propose_claims(conn, ex, paras, lambda: NOW)
     assert left_out.left_out(conn).unclaimed == before
+
+
+def _sent(words: str, day: str) -> Place:
+    return Place("date", "para:gd1:1", "paragraph 1", ((0, len(words)),), words, day)
+
+
+def test_only_the_day_comes_from_a_sentence_sent_for_its_day(monkeypatch, tmp_path):
+    """Review of #385: the rest of that sentence is another record's."""
+    words = "On March 5, 2026, Det. Smith read Phone B (@smith_ops) and 14 WhatsApp messages."
+    para = "At 9:14 p.m., ROSS texted VANCE."
+    monkeypatch.setattr(left_out, "places_sent", lambda *_a, **_k: (_sent(words, "March 5, 2026"),))
+    monkeypatch.setattr(left_out, "whole_text", lambda *_a: para)
+    text = (
+        "On March 5, 2026, at 9:14 p.m., ROSS sent 14 WhatsApp messages to @smith_ops on Phone B."
+    )
+    conn = _db(tmp_path)
+    names = left_out.unwritten_names(conn, "para:gd1:2", text)
+    assert {"14", "WhatsApp", "@smith_ops", "Phone B"} <= set(names)
+    right = "On March 5, 2026, at 9:14 p.m., ROSS texted VANCE."
+    assert left_out.unwritten_names(conn, "para:gd1:2", right) == []
+
+
+def test_a_day_that_also_stands_in_the_message_is_still_taken_from_the_earlier_paragraph():
+    sent = _sent("On March 5, 2026, ROSS met VANCE.", "March 5, 2026")
+    para = 'At 9:14 p.m., ROSS texted VANCE: "See you March 5, 2026."'
+    assert extract.takes_from("On March 5, 2026, at 9:14 p.m., " + para[14:], para, [sent]) == (
+        sent,
+    )
+    assert extract.takes_from(para, para, [sent]) == ()
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "claim", "marked"),
+    [
+        ("On March 5, ROSS texted SMITH from the phone he bought in 2020.", "March 5, 2020", True),
+        ("On March 5, ROSS wrote SMITH of the arrest of May 1, 2019.", "March 5, 2019", True),
+        ("On March 5, 2026, ROSS texted SMITH, and on March 5 he called.", "March 5, 2026", False),
+        ("From March 5 through March 9, 2026, ROSS texted SMITH.", "March 5, 2026", False),
+        ("In March 2026 ROSS texted SMITH. On March 5 he called.", "March 5, 2026", True),
+        ("On March 5, 2026, ROSS texted SMITH.", "March 5", False),
+        ("On March 5, April 6 and May 7, 2026, ROSS texted SMITH.", "March 5, 2026", False),
+    ],
+)
+def test_a_year_the_document_does_not_give_the_day_is_marked(paragraph, claim, marked):
+    assert bool(names_not_in(f"On {claim}, ROSS texted SMITH.", paragraph)) is marked
+
+
+def test_a_number_before_may_is_no_date():
+    para = "Item 2 may have called ROSS. Calls 3 and 4 may have been missed."
+    assert names_not_in("On May 2, ROSS was called.", para)
+    assert not list(written._days(para + " On 32 May 2026."))
+    assert [d[2] for d in written._days("On 2 May 2026 and 3 MAY 2026")] == [2, 3]
+
+
+@pytest.mark.parametrize("hour", ["2400", "2430", "2959"])
+def test_an_hour_no_clock_shows_is_not_read(hour):
+    assert places._clocks(f"At {hour} hours ROSS called VANN.") is None
+
+
+def test_a_row_holds_a_time_only_whole():
+    table = "Row  Time\nA  11:14 p.m.\nB  1:14 p.m."
+    said = "Row 1 shows a call at 1:14 p.m."
+    assert written.without_row_numbers(said, table) == said
+
+
+BROKEN = "wrote to lena-\nost, an account on Signal, and to DIAZ."
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "claim", "marked"),
+    [
+        (BROKEN, "wrote to lenaost.", ["lenaost"]),
+        (BROKEN, "wrote to lena-ost.", ["lena-ost"]),
+        (BROKEN, 'wrote to the handle "lenaost".', ["lenaost"]),
+        (BROKEN, "wrote to the account ost.", ["ost"]),
+        (BROKEN, "wrote to DIAZ.", []),
+        ("wrote to @lena-\nost.", "wrote to @lena.", ["@lena"]),
+        ("wrote to an account whose name was lena-\nost.", "wrote to lenaost.", ["lenaost"]),
+        ("saw the profile lena-\nost.", "saw the profile lenaost.", ["lenaost"]),
+        ("saw the page lena-\nost.", "saw the page lena-ost.", ["lena-ost"]),
+        ("wrote to lena-\nost on Signal.", "wrote to lenaost on Signal.", ["lenaost"]),
+        # the part is a person's name here, and no account's
+        ("told Lena of the account lena-\nost.", "told Lena.", []),
+        ("told Lena of the account Lena-\nost.", "wrote to the account Lena.", ["Lena"]),
+        ("sent DIAZ a counter-\nfeit bill.", "sent DIAZ a counterfeit bill.", []),
+        ("called DIAZ, a co-\nconspirator.", "called DIAZ, a co-conspirator.", []),
+        ("called 555-\n0142.", "called 555-0142.", []),
+    ],
+)
+def test_a_word_broken_across_a_line_is_marked(paragraph, claim, marked):
+    assert extract.broken_words(AT + claim, [AT + paragraph], lambda: AT + paragraph) == marked
+
+
+def test_a_broken_word_that_stands_whole_elsewhere_in_just_that_form_is_not_marked():
+    para = AT + BROKEN
+    for form, other in (("lena-ost", "lenaost"), ("lenaost", "lena-ost")):
+        document = f"DIAZ used the account {form}.\n{para}"
+        assert extract.broken_words(AT + f"wrote to {form}.", [para], lambda d=document: d) == []
+        assert extract.broken_words(AT + f"wrote to {other}.", [para], lambda d=document: d) == [
+            other
+        ]
+
+
+def test_a_claim_with_a_broken_word_waits_and_the_page_says_why(tmp_path):
+    why = _proposed(tmp_path, AT + BROKEN, AT + "wrote to lena-ost.")
+    assert why.broken == ("lena-ost",)
+    assert "the document breaks this word across a line" in pages._claim_marks(why)
+
+
+def test_a_tables_numbered_title_is_no_row():
+    table = "Table 1: Calls of March 5, 2026\nFrom  Time\nREYES  9:14 p.m.\nDIAZ  9:20 p.m."
+    assert written.without_row_numbers("Row 1 shows a call at 9:14 p.m.", table).startswith("row ")
+    said = "Row 2 shows a call at 9:14 p.m."
+    assert written.without_row_numbers(said, table) == said

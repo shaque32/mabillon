@@ -20,6 +20,15 @@
   - Each paid answer is stored as it comes, so a proposal that stops goes on without paying again.
     The re-test tool gets `--resume`; its spend cap counts every send at the product's 600 seconds,
     and two runs cannot share one cap.
+  - Found late, in a review of #385 that nobody had read (five faults that block): a claim could take an
+    account, phone label, app or count from a sentence sent only for its day; a day that also stands
+    in the quoted message hid that it came from an earlier paragraph; a claim could add a year its
+    paragraph never gives the day; "Item 2 may have called" read as May 2. Each is now marked or not
+    read. The fifth, "starting March 5" and its like, was already refused. "2400 hours" and later is
+    read as no time, and `verify-bundle` uses only the last proposal's type changes.
+  - A word the document breaks across a line ("lena-" / "ost") is marked in a claim in any form,
+    unless that form also stands whole in the document or it is a plain lower-case word with no
+    account, handle, profile or app named near it. "Accept all" leaves the claim.
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
@@ -28,15 +37,18 @@
   step): 0 crashes, 0 days wrong by the document's words, 1,720 of 1,911 days found, 0 wrong rows, 0
   of 2,160 planted errors unmarked, 0 of 2,000 faithful claims marked or dropped. 92 days were wrong
   only by meaning (another person's event); there the model decides, not this code, and the
-  examiner sees every day taken. The shapes were known to the fixers from other seeds, so these
+  examiner sees every day taken. After the last two groups of fixes above, 7,560 more on two new
+  seeds: 0 in every row that must be 0, 1,290 of 1,439 days found, 62 wrong only by meaning; the
+  reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
   are no pass rates on real documents. Replay of 1,842 stored proposals: 0 dropped. Cloud
   container, 2026-12-25. No model was run.
-- Open: an unusual wording can still pass the day check. Swapped people, "respectively" lists and
+- Open: a broken name in lower case is not marked when nothing near it speaks of an account or an
+  app. An unusual wording can still pass the day check. Swapped people, "respectively" lists and
   a table whose date stands only in its heading are not marked. Paragraphs with no number and
   hardly any space between them are joined without a note, as on main. A long log reads about five
   times slower than on main (8 seconds for 421 pages).
 - Affects: capabilities (claim proposal, Set up, the affidavit reader). No verdict path. Privacy:
   as in the entry for #385.
-- Status doc: pending: in the claim proposal entry add "Set up marks a date, time, length, count or
+- Status doc: pending: in the claim proposal entry add "Set up marks a word the document breaks across a line, and a date, time, length, count or
   number that the paragraph gives for another record or only inside a quoted message, and a stopped
   proposal goes on without paying again (#396)".
