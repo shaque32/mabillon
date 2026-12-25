@@ -62,6 +62,9 @@
   with a part called differs; 268 of 316 answerable claims right. That set is development data now. The new
   checks refuse both wrong answers, and 45 of 1,080 stored right answers (the model
   has one more try at each).
+  A second reading of each checked answer by the same model, which could only turn a part to open,
+  was tried on 1,227 stored answers on 2026-12-25 (Opus 5.5, session readers, no API): it turned
+  43 right answers to open and stopped no wrong one, so it was left out.
 - Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and a second
   blind run on 400 unseen claims comes first. No real model has run the step in the app, so its quality
   there is unverified. A cloud request would carry search results: names, numbers, record ids (which

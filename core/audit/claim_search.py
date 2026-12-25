@@ -20,13 +20,11 @@ answer, and code's checks read that answer as they read any other. The checks on
 never repair. They cannot tell a careless "shown" with a real quote from a careful one: that is
 why nothing here counts until an examiner reads the records.
 
-A refused answer gets one more try with the reasons; after that the claim has no answer. An
-answer that passed the checks is read once more by the same model in a call of its own
-(core/audit/second_reading.py), which can only turn a part to open. The step writes audit-log
-entries and its model calls, and nothing else: no evidence item, no assumption, no verdict. An
-examiner's Accept or Reject on a part (decide_claim_part in core/review/actions.py) is logged
-against a hash of the part and the records it cites, so it does not carry over to a changed
-answer, and it does not change the verdict.
+A refused answer gets one more try with the reasons; after that the claim has no answer. The
+step writes audit-log entries and its model calls, and nothing else: no evidence item, no
+assumption, no verdict. An examiner's Accept or Reject on a part (decide_claim_part in
+core/review/actions.py) is logged against a hash of the part and the records it cites, so it
+does not carry over to a changed answer, and it does not change the verdict.
 
 `mabillon verify-bundle` runs the logged searches and code's checks again on the stored replies
 with no model (core/bundle/verify.py).
@@ -48,28 +46,24 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from core.audit import claim_answer, record_search, second_reading
+from core.audit import claim_answer, record_search
 from core.audit._llm_json import (
+    MAX_OUTPUT_CHARS,
     PROMPTS_DIR,
+    TOO_LONG,
     BadModelOutput,
     CallRecorder,
     JsonModel,
     fill_prompt,
     load_prompt,
     model_run_id,
+    parse_json_object,
     prompt_body,
     prompt_version,
-    read_stored,
     required_placeholders,
     run_json_call,
 )
-from core.audit._local_model import (
-    LocalModel,
-    OpenedRun,
-    load_config,
-    load_model,
-    open_job_run,
-)
+from core.audit._local_model import LocalModel, load_config, load_model, open_job_run
 from core.audit.claim_answer import AnswerCheck, ClaimAnswer
 from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation
 from core.audit.record_search import FILTERS, PAGE, RecordSearch, SearchError
@@ -84,9 +78,7 @@ ROUND_ACTION = "claim_search.round"
 ANSWER_ACTION = "claim_search.answer"
 ACCEPT_ACTION = "claim_search.accept"
 REJECT_ACTION = "claim_search.reject"
-# the entries that hold what the model wrote, and of those the ones that name a model call
-PROPOSALS = frozenset({ROUND_ACTION, second_reading.ACTION, ANSWER_ACTION})
-CALL_ACTIONS = frozenset({ROUND_ACTION, second_reading.ACTION})
+PROPOSALS = frozenset({ROUND_ACTION, ANSWER_ACTION})  # entries that hold what the model wrote
 
 MAX_ROUNDS = 8  # calls per claim; a refused answer in the last one gets one call more
 MAX_CHECKED = 6_000  # characters of a claim or a reason that code checks
@@ -475,8 +467,7 @@ class Outcome:
     """What the search of one claim ended with. `answered`: an answer that passed code's checks.
     `refused`: two replies did not pass. `unfinished`: the search has not ended, or the model
     stopped answering part way. `no room`: the claim and the case's overview leave the model
-    no room to read a search. `answer` is what stands: with a second reading, each part it did not
-    find to hold is open there, and `second` keeps the first findings and its reasons."""
+    no room to read a search."""
 
     claim_id: str
     claim_sha256: str
@@ -484,7 +475,6 @@ class Outcome:
     outcome: Literal["answered", "refused", "unfinished", "no room"] = "unfinished"
     rounds: list[Round] = field(default_factory=list)
     answer: ClaimAnswer | None = None
-    second: second_reading.Reading | None = None
 
     @property
     def asked(self) -> list[Asked]:
@@ -497,7 +487,6 @@ def versions() -> dict[str, str]:
         "claim_search": VERSION,
         "record_search": record_search.VERSION,
         "claim_answer": claim_answer.VERSION,
-        "second_reading": second_reading.VERSION,
     }
 
 
@@ -521,8 +510,7 @@ def _marker(conn: sqlite3.Connection, claim_id: str, claim_sha: str, *texts: str
 
 class ClaimSearch:
     """The step. `max_prompt_tokens` is the most one prompt may hold (a local model's window less
-    the room for its answer); None leaves only the limit on search answers. `second` reads each
-    answer that passed once more; the app never runs without it (`create`)."""
+    the room for its answer); None leaves only the limit on search answers."""
 
     def __init__(
         self,
@@ -533,11 +521,9 @@ class ClaimSearch:
         prompts_dir: Path = PROMPTS_DIR,
         max_prompt_tokens: int | None = None,
         recorder: CallRecorder | None = None,
-        second: second_reading.SecondReader | None = None,
     ) -> None:
         self.model = model
         self.conn = conn
-        self.second = second
         self.template = template if template is not None else load_prompt(PROMPT_FILE, prompts_dir)
         missing = PLACEHOLDERS - required_placeholders(self.template)
         if missing:
@@ -563,10 +549,8 @@ class ClaimSearch:
         claim: Claim,
         on_round: Callable[[Outcome, Round], None] | None = None,
         marker: str | None = None,
-        on_second: Callable[[Outcome, second_reading.Try], None] | None = None,
     ) -> Outcome:
-        """One claim's search. on_round gets each round as soon as it is done, on_second each call
-        of the second reading. Writes nothing."""
+        """One claim's search. on_round gets each round as soon as it is done. Writes nothing."""
         from core.audit.testability import row_sha256
 
         records, check = self._open()
@@ -637,15 +621,6 @@ class ClaimSearch:
             if tries > 1:
                 out.outcome = "refused"
                 break
-        if out.answer is not None and self.second is not None:
-            out.second = self.second.start(records, claim.text, document, out.answer, out.marker)
-        if out.second is not None and self.second is not None:
-            # nothing stands until it is read, also when the model stops here
-            out.answer, out.outcome = None, "unfinished"
-            self.second.read(
-                out.second, claim.id, lambda t: on_second(out, t) if on_second else None
-            )
-            out.answer, out.outcome = out.second.standing(), "answered"
         return out
 
     def _ask(self, claim_id: str, prompt: str) -> tuple[list[Ask] | ClaimAnswer | str, Any]:
@@ -701,25 +676,9 @@ class ClaimSearch:
                 }
                 audit_log.append(conn, now(), "system", ROUND_ACTION, payload)
 
-        def log_second(out: Outcome, t: second_reading.Try) -> None:
-            assert self.second is not None  # noqa: S101  it made the call
-            with conn:
-                if t.call is not None:
-                    conn.execute(pipeline.CALL_SQL, pipeline.call_row(t.call))
-                ids = [t.call.id] if t.call is not None else []
-                payload = {
-                    "run_id": run_id,
-                    **second_entry(out, t),
-                    "prompt_version": self.second.prompt_version,
-                    "prompt_sha256": t.prompt_sha256,
-                    "model_call_id": ids[0] if ids else None,
-                    "model_calls": pipeline.calls_digest(conn, ids),
-                }
-                audit_log.append(conn, now(), "system", second_reading.ACTION, payload)
-
         done: dict[str, Outcome] = {}
         for claim in claims:
-            out = done[claim.id] = self.search(claim, log_round, on_second=log_second)
+            out = done[claim.id] = self.search(claim, log_round)
             if claim_sha256(conn, claim.id) != out.claim_sha256:
                 raise InvariantViolation(f"{claim.id}: the claim changed while it was searched")
             with conn:
@@ -743,25 +702,10 @@ def round_entry(out: Outcome, r: Round) -> dict[str, Any]:
     }
 
 
-def second_entry(out: Outcome, t: second_reading.Try) -> dict[str, Any]:
-    """The same for a claim_search.second_reading entry."""
-    assert out.second is not None  # noqa: S101
-    return {
-        "claim_id": out.claim_id,
-        "claim_sha256": out.claim_sha256,
-        "versions": versions(),
-        **second_reading.entry(out.second, t),
-    }
-
-
 def answer_entry(conn: sqlite3.Connection, out: Outcome) -> dict[str, Any]:
     """The claim_search.answer entry: the parts that passed code's checks with the hash a
-    decision on each names, or why there is none. A part's finding is the one that stands; its
-    "second" holds the first finding and what the second reading said of it."""
-    parts = [
-        {**p.model_dump(), "second": out.second.payload(n) if out.second else None}
-        for n, p in enumerate(out.answer.parts if out.answer else (), 1)
-    ]
+    decision on each names, or why there is none."""
+    parts = [p.model_dump() for p in out.answer.parts] if out.answer else []
     return {
         "claim_id": out.claim_id,
         "claim_sha256": out.claim_sha256,
@@ -777,9 +721,6 @@ def answer_entry(conn: sqlite3.Connection, out: Outcome) -> dict[str, Any]:
     }
 
 
-Reply = tuple[str, str, str | None]  # a stored call's raw text, outcome and error
-
-
 class _NoMoreReplies(Exception):
     pass
 
@@ -788,16 +729,12 @@ class _Replay(ClaimSearch):
     """The step with a claim's stored replies (raw text, outcome, error) in place of a model."""
 
     def __init__(
-        self,
-        conn: sqlite3.Connection,
-        replies: Iterable[Reply],
-        second: Sequence[Reply] | None,
+        self, conn: sqlite3.Connection, replies: Iterable[tuple[str, str, str | None]]
     ) -> None:
         super().__init__(
             None,  # type: ignore[arg-type]
             conn,
             template=" ".join(f"{{{p}}}" for p in sorted(PLACEHOLDERS)),
-            second=None if second is None else second_reading.StoredReader(second, _NoMoreReplies),
         )
         self._replies = iter(replies)
 
@@ -805,8 +742,13 @@ class _Replay(ClaimSearch):
         reply = next(self._replies, None)
         if reply is None:
             raise _NoMoreReplies
+        raw, outcome, error = reply
+        if outcome == "error":  # the model gave nothing: what it failed with is all there is
+            return error or "", None
+        if error == TOO_LONG and len(raw) == MAX_OUTPUT_CHARS:  # stored cut, so not to be read
+            return error, None
         try:
-            return read_stored(*reply, read_reply), None
+            return read_reply(parse_json_object(raw)), None
         except BadModelOutput as err:
             return err.reason, None
 
@@ -815,15 +757,14 @@ def replay(
     conn: sqlite3.Connection,
     claim: Claim,
     marker: str,
-    replies: Sequence[Reply],
-    second: Sequence[Reply] | None = None,
+    replies: Sequence[tuple[str, str, str | None]],
 ) -> tuple[Outcome, bool]:
-    """The same search again with no model: each stored reply goes through the code a live one
-    goes through. `second` holds the second reading's; None for a search made without that step.
-    With it, whether the search came to an end; it does not when the replies run out first."""
+    """The same search again with no model: each stored reply (raw text, outcome, error) goes
+    through the code a live one goes through. With it, whether the search came to an end; it
+    does not when the replies run out first."""
     from core.audit.testability import row_sha256
 
-    step = _Replay(conn, replies, second)
+    step = _Replay(conn, replies)
     seen: list[Outcome] = []
     try:
         return step.search(claim, lambda out, _r: seen.append(out), marker), True
@@ -888,17 +829,12 @@ def create(
     *,
     model: LocalModel | None = None,
     template: str | None = None,
-    second_template: str | None = None,
     cloud: Any = None,
     cloud_model: Any = None,
 ) -> ClaimSearch:
     """The step on the case's model, with its own model run: the local model, or with `cloud`
-    (or a stand-in `cloud_model`) the cloud model of a case that opted in. The second reading
-    has a run of its own on the same model. The app gives no template, so it needs both signed
-    prompts; only a development run that gives one for the search can leave the second out."""
+    (or a stand-in `cloud_model`) the cloud model of a case that opted in."""
     text = template if template is not None else load_prompt(PROMPT_FILE)
-    if template is None and second_template is None:
-        second_template = load_prompt(second_reading.PROMPT_FILE)
     window: int | None = None
     if cloud is None and cloud_model is None:
         model = model or load_model(load_config())
@@ -906,35 +842,20 @@ def create(
         if dataclasses.is_dataclass(params) and hasattr(params, "n_ctx"):
             window = params.n_ctx - LOCAL_ANSWER_TOKENS
             model = _WithRoom(model, params)
-
-    def opened(purpose: str, prompt: str, schema: dict[str, Any], version: str) -> OpenedRun:
-        return open_job_run(
-            conn,
-            purpose,
-            prompt,
-            model=model,
-            cloud=cloud,
-            cloud_model=cloud_model,
-            schema=schema,
-            code_version=version,
-        )
-
-    first = opened(PURPOSE, text, reply_schema(), VERSION)
-    runs, second = (first.run,), None
-    if second_template is not None:
-        sr = second_reading
-        again = opened(sr.PURPOSE, second_template, sr.reply_schema(), sr.VERSION)
-        runs = (first.run, again.run)
-        second = sr.SecondReader(again.port, template=second_template, recorder=again.recorder)
-    step = ClaimSearch(
-        first.port,
+    opened = open_job_run(
         conn,
-        template=text,
-        max_prompt_tokens=window,
-        recorder=first.recorder,
-        second=second,
+        PURPOSE,
+        text,
+        model=model,
+        cloud=cloud,
+        cloud_model=cloud_model,
+        schema=reply_schema(),
+        code_version=VERSION,
     )
-    step.model_runs = runs
+    step = ClaimSearch(
+        opened.port, conn, template=text, max_prompt_tokens=window, recorder=opened.recorder
+    )
+    step.model_runs = (opened.run,)
     return step
 
 
@@ -956,8 +877,6 @@ class ShownPart:
     part: claim_answer.Part
     current: bool  # the claim and the cited records are as they were when code checked the part
     decided: Decided | None  # an expert's latest decision on exactly this part
-    # the first finding ("first") and what the second reading said of it ("says", "about", "why")
-    second: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -1019,8 +938,7 @@ def shown(conn: sqlite3.Connection, run: Mapping[str, Any] | None, claim_id: str
     parts = []
     for n, (p, want) in enumerate(zip(last["parts"], last["part_sha256"], strict=True), 1):
         same = sha == last["claim_sha256"] and part_sha256(conn, claim_id, sha, n, p) == want
-        held = claim_answer.Part.model_validate({k: v for k, v in p.items() if k != "second"})
-        parts.append(ShownPart(n, want, held, same, made.get(want), p.get("second")))
+        parts.append(ShownPart(n, want, claim_answer.Part.model_validate(p), same, made.get(want)))
     model = conn.execute(
         "SELECT model_name FROM model_runs WHERE pipeline_run_id = ? AND purpose = ?",
         (source, PURPOSE),

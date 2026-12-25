@@ -30,8 +30,8 @@ memory, built from core/schema.sql, and checked in this order; any failure fails
    item, by the expert, at the time its evidence.decide entry names; each claim is the one the
    latest entry recording it logged or what logged claim.status changes made of it.
 9. Model calls: compared with the digests the audit log recorded for them (pipeline.claim's
-   claim_search.round's and claim_search.second_reading's model_calls; cloud.received's
-   raw_sha256 for the hosted answers those digests name).
+   and claim_search.round's model_calls; cloud.received's raw_sha256 for the hosted answers
+   those digests name).
 10. Stipulations and identity links: each is what the logged actions left. The challenge
    step's searches (core/audit/challenge.py), when the run made them: each item one stored is
    a contradicts or complicates item of its claim, and, in a bundle that holds every record,
@@ -43,8 +43,7 @@ memory, built from core/schema.sql, and checked in this order; any failure fails
    model. The claim search's rounds (core/audit/claim_search.py), when the run made them: every
    decision on a part is an expert's, and, in a bundle that holds every record and prompt, each
    search gives again the output its claim_search.round entry recorded, and code's checks on
-   each stored reply, and the second reading's stored replies (core/audit/second_reading.py),
-   give the claim_search.second_reading and claim_search.answer entries again, with no model.
+   each stored reply give the claim_search.answer entry again, with no model.
 11. Verdicts: the verdict rules, re-applied to the recorded labels, checks, stipulations and the
    expert decisions as they stood when each verdict was decided (with rules 0.4.0, the
    assumptions the testability step proposed and the expert's confirms of their failed checks,
@@ -79,7 +78,6 @@ from core.audit import (
     invariants,
     quotes,
     rules,
-    second_reading,
     stance,
     testability,
 )
@@ -1429,7 +1427,7 @@ def _calls(conn: sqlite3.Connection, out: _Out, known: dict[str, str]) -> None:
     bad = False
     log = _log(conn)
     for seq, _at, _actor, action, p in log:
-        if action != pipeline.CLAIM_ACTION and action not in claim_search.CALL_ACTIONS:
+        if action not in (pipeline.CLAIM_ACTION, claim_search.ROUND_ACTION):
             continue
         digest = p.get("model_calls")
         if not isinstance(digest, dict) or not isinstance(digest.get("ids"), list):
@@ -2174,7 +2172,6 @@ def _claim_search(
     source = _evidence_run(conn, log, run)
     rid = source["run_id"]
     rounds: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    second: dict[str, list[dict[str, Any]]] = defaultdict(list)
     answers: dict[str, dict[str, Any]] = {}
     first: dict[str, int] = {}
     bad = 0
@@ -2193,10 +2190,6 @@ def _claim_search(
             fail(f"{claim_id}: the log goes on searching this claim after its answer")
         if act == claim_search.ROUND_ACTION:
             rounds[claim_id].append(p)
-            if claim_id in second:
-                fail(f"{claim_id}: the log goes on searching this claim after its second reading")
-        elif act == second_reading.ACTION:
-            second[claim_id].append(p)
         else:
             answers[claim_id] = p
     decided = [
@@ -2231,8 +2224,8 @@ def _claim_search(
             and seq > min(first.values(), default=0)
         }
     )
-    entries = (p for ps in (*rounds.values(), *second.values()) for p in ps)
-    versions = [p.get("versions") for p in (*entries, *answers.values())]
+    versions = [p.get("versions") for p in (*(p for r in rounds.values() for p in r),
+                                            *answers.values())]  # fmt: skip
     if not whole:
         out.add(
             NOTE,
@@ -2251,15 +2244,8 @@ def _claim_search(
             if claim is None:
                 fail(f"{claim_id}: a searched claim is not in the bundle")
                 continue
-            if second[claim_id] and "claim_second_reading" not in source["config"]:
-                fail(f"{claim_id}: a second reading is logged that the run did not set up")
-                continue
             why = _claim_search_again(
-                conn,
-                _claim_as_tried(claim, log, seq),
-                rounds[claim_id],
-                second[claim_id] if "claim_second_reading" in source["config"] else None,
-                answers.get(claim_id),
+                conn, _claim_as_tried(claim, log, seq), rounds[claim_id], answers.get(claim_id)
             )
             if why:
                 fail(f"{claim_id}: the claim search, re-run with its stored replies, {why}")
@@ -2279,51 +2265,33 @@ def _claim_search_again(
     conn: sqlite3.Connection,
     claim: Claim,
     rounds: list[dict[str, Any]],
-    second: list[dict[str, Any]] | None,
     answer: dict[str, Any] | None,
 ) -> str | None:
-    """What one claim's logged search does not give again; None when it all does. `second` is its
-    second reading, None when the run had none. A search the log holds no answer for stopped part
-    way (the model went away) and claims nothing."""
+    """What one claim's logged search does not give again; None when it all does. A search the
+    log holds no answer for stopped part way (the model went away) and claims nothing."""
     replies, prompts = [], []
-    for p in (*rounds, *(second or ())):
+    for p in rounds:
         row = conn.execute(
             "SELECT raw_output, outcome, error, prompt FROM model_calls WHERE id = ?",
             (p.get("model_call_id"),),
         ).fetchone()
         if row is None:
-            return "has a round or a second reading whose model call is not in the bundle"
+            return "has a round whose model call is not in the bundle"
         replies.append(tuple(row[:3]))
         prompts.append(row[3])
     marker = str(rounds[0].get("marker")) if rounds else ""
-    n = len(rounds)
-    got, ended = claim_search.replay(
-        conn, claim, marker, replies[:n], None if second is None else replies[n:]
-    )
+    got, ended = claim_search.replay(conn, claim, marker, replies)
     want = [claim_search.round_entry(got, r) for r in got.rounds]
     if [{k: p.get(k) for k in w} for p, w in zip(rounds, want, strict=False)] != want or len(
         want
     ) != len(rounds):
         return "does not give the searches, results or refusals its log entries recorded"
     before: list[claim_search.Asked] = []
-    for p, r, prompt in zip(rounds, got.rounds, prompts[:n], strict=True):
+    for p, r, prompt in zip(rounds, got.rounds, prompts, strict=True):
         gone = claim_search.missing_from_prompt(conn, prompt, claim, before, p.get("cut") or [])
         if gone:
             return f"does not match round {r.n}'s stored prompt, which lacks {gone[0]}"
         before += r.asked
-    tries = got.second.tries if got.second else []
-    want = [claim_search.second_entry(got, t) for t in tries]
-    if len(want) != len(second or ()) or any(
-        {k: p.get(k) for k in w} != w for p, w in zip(second or (), want, strict=True)
-    ):
-        return "does not give the second reading its log entries recorded"
-    for p, prompt in zip(second or (), prompts[n:], strict=True):
-        assert got.second is not None  # noqa: S101  it made these entries
-        if hashlib.sha256(prompt.encode("utf-8")).hexdigest() != p.get("prompt_sha256"):
-            return "has a second reading whose stored prompt is not the one its entry names"
-        gone = second_reading.missing_from_prompt(got.second, prompt)
-        if gone:
-            return f"does not match its second reading's stored prompt, which lacks {gone[0]}"
     if answer is None:
         return None
     if not ended and answer.get("outcome") == "no room":

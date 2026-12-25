@@ -155,18 +155,6 @@ def parse_json_object(raw: object) -> dict[str, Any]:
     return obj
 
 
-def read_stored(
-    raw: str, outcome: str, error: str | None, validate: Callable[[dict[str, Any]], Any]
-) -> Any:
-    """A stored call read again as `run_json_call` read it, with no model. BadModelOutput gives the
-    same reason it gave then."""
-    if outcome == ModelCallOutcome.ERROR:  # the model gave nothing: its failure is all there is
-        raise BadModelOutput(error or "", None, kind="error")
-    if error == TOO_LONG and len(raw) == MAX_OUTPUT_CHARS:  # stored cut, so not to be read
-        raise BadModelOutput(error, raw)
-    return validate(parse_json_object(raw))
-
-
 def call_model(
     model: JsonModel, prompt: str, schema: Mapping[str, Any]
 ) -> tuple[str, dict[str, Any]]:

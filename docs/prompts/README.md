@@ -16,7 +16,6 @@ frozen-files thread puts them there, in a PR Arsh merges.
 | `reviewer-notes.md` | `core/audit/prompts/reviewer.md` (exists) | `core/audit/review.py` | `{assumption}`, `{quote}`, `{context}` |
 | `agent_testability.md` | `core/audit/prompts/agent_testability.md` (v1.0, signed 2026-10-28) | `core/audit/testability.py` (eval only) | `{claim}`, `{paragraph}`, `{templates}`, `{channels}`, `{lookups}`, `{refused}` |
 | `claim_search_v1.md` | `core/audit/prompts/claim_search.md` (not signed, does not exist yet) | `core/audit/claim_search.py` (off) | `{marker}`, `{claim}`, `{document}`, `{overview}`, `{searches}`, `{refused}`, `{turn}` |
-| `claim_second_reading_v1.md` | `core/audit/prompts/claim_second_reading.md` (not signed, does not exist yet) | `core/audit/second_reading.py` (off) | `{marker}`, `{claim}`, `{document}`, `{case}`, `{parts}`, `{records}`, `{searches}`, `{turn}` |
 
 `core/audit/prompts/stance_cloud.md` has no draft here: it is stance v1.2 (v1.1 plus the told-frame
 sentences, signed 2026-10-15), which only a cloud model reads (`core/audit/stance.py`, `prompt_file`).
