@@ -360,6 +360,7 @@ _WORDY = tuple(
     )
 )
 _WAY = re.compile(r" (?P<w>later|after(?:wards?)?|thereafter|earlier|before(?:hand)?|prior)\b")
+_OF = re.compile(r" (?P<w>of)\b")  # "within ten minutes of her call": on either side of it
 _ADVERBS = re.compile(
     r"\b(?P<w>promptly|immediately|at once|right away|straight away|without delay|within the hour"
     r"|within minutes|within seconds|within a few minutes)\b(?! (?:after|before|of)\b)"
@@ -375,12 +376,12 @@ _FEW = {"few": (2, 7), "several": (2, 14), "couple": (2, 3), "couple of": (2, 3)
 _COUNT = (
     r"\b(?P<hedge>about |around |approximately |roughly |some |nearly |almost |just over "
     r"|a little over |over |more than |less than |under |within |in |inside )?"
-    rf"(?:(?:the |a )?(?P<few>few|several|couple of|couple) |(?P<n>{NUMBER}|an?|the) )?"
+    rf"(?:(?:the |a )?(?P<few>few|several|couple of|couple) |(?P<n>{NUMBER}|an?|(?<!to )the) )?"
     r"(?P<unit>days?|weeks?|months?)"
 )
 _DAYS = re.compile(
-    rf"{_COUNT} (?P<w>later|after(?:wards?)?|thereafter|earlier|before(?:hand)?|prior(?: to)?"
-    r"|of|apart)\b"
+    rf"{_COUNT}(?: to the day)? (?P<w>later|after(?:wards?)?|thereafter|earlier|before(?:hand)?"
+    r"|prior(?: to)?|of|apart)\b"
 )
 _DAYS_TO = re.compile(rf"(?P<the>\b(?:in|during|over|on) the (?:last |first )?)?{_COUNT} $")
 _NEXT_DAY = re.compile(
@@ -880,6 +881,8 @@ class Days:
     ) -> Reading | None:
         """Whether two cited records stand as far apart as the claim's words say."""
         pairs, both = self._pairs(at, end, way)
+        if way == "of":
+            pairs += [(b, a) for a, b in pairs]
         if not pairs:
             return Reading(at, end, f"{said!r} stands between two records: cite both") if both \
                 else None  # fmt: skip
@@ -890,7 +893,7 @@ class Days:
     def _gaps(self) -> list[Reading]:
         t, out = self.text, []
         for x in claim_times.amounts(ca._flat(self.claim).casefold()):
-            way = _WAY.match(t, x.end)
+            way = _WAY.match(t, x.end) or (_OF.match(t, x.end) if x.side == "most" else None)
             if x.use != "gap" or not way or x.beyond or self._told(x.at, x.end):
                 continue
             if _TO_A_CLOCK.match(t, way.end()) or self._outside(way):
@@ -901,7 +904,9 @@ class Days:
         taken: list[tuple[int, int]] = [(r.at, r.end) for r in out]
         for rx, lo, hi in _WORDY:
             for m in rx.finditer(t):
-                way = _WAY.match(t, m.end())
+                way = _WAY.match(t, m.end()) or (
+                    _OF.match(t, m.end()) if m[0].startswith("within") else None
+                )
                 if way is None or any(a < way.end() and m.start() < b for a, b in taken):
                     continue
                 if self._told(m.start(), m.end()) or _TO_A_CLOCK.match(t, way.end()):
@@ -941,7 +946,7 @@ class Days:
 
     def _outside(self, way: re.Match[str]) -> bool:
         """Whether what "after" or "before" counts from is no record: "minutes after the theft"."""
-        if way["w"] not in ("after", "before", "prior"):
+        if way["w"] not in ("after", "before", "prior", "of"):
             return False
         rest = self.text[way.end() : self._sentence(way.start())[1]]
         rest = re.split(r"[,;.]", rest)[0]
@@ -992,6 +997,8 @@ class Days:
         days, rows = self._anchors(at, end, way)
         if not days or not rows:
             return None
+        if way == "of":  # "wrote again within a week of March 6" is not met by March 6 itself
+            rows = [r for r in rows if not self._day_of(r) & set(days)] or rows
         sign = -1 if way.startswith(("before", "earlier", "prior", "prev", "prec")) else 1
         apart = {(d - x).days for r in rows for d in self._day_of(r) for x in days}
         said = self.claim[at:end].strip()
@@ -1013,13 +1020,17 @@ class Days:
             r = self._count(m.start(), m.end(), m["w"], *n)
             out += [r] if r else []
         for m in _NEXT_DAY.finditer(t):
-            if self._told(*m.span()):
-                continue
             back = m["which"][:4] in ("prev", "prec", "prio")
+            if self._told(*m.span()):
+                out += self._told_day(m, -1 if back else 1)
+                continue
             r = self._count(m.start(), m.end(), "before" if back else "later", 1, 1)
             out += [r] if r else []
         for m in _SAME_DAY.finditer(t):
-            if self._told(*m.span()) or not (m["same"] or m["w"] or t[m.start() :][:4] == "that"):
+            if not (m["same"] or m["w"] or t[m.start() :][:4] == "that"):
+                continue
+            if self._told(*m.span()):
+                out += self._told_day(m, 0)
                 continue
             c = self._clause(m.start())
             r = self._count(m.start(), m.end(), "later", 0, 0)
@@ -1029,6 +1040,18 @@ class Days:
                 r = Reading(r.at, r.end, self._in_order(*pair, m[0]))
             out += [r] if r else []
         return out
+
+    def _told_day(self, m: re.Match[str], n: int) -> list[Reading]:
+        """ "Asked her to come the next day": a day that the message names, if it names any,
+        counted from its sending or from another day it names."""
+        c = self._clause(m.start())
+        for r in self._rows_at(m.start(), c) if c else []:
+            sent = self._local(r)[0]
+            days = {date(*d) for d in told([(r.text, sent)]).near(True)} if r.group else set()
+            if not days or any(d + timedelta(days=n) in days for d in (sent.date(), *days) if n
+                               or d == sent.date()):  # fmt: skip
+                return []
+        return [Reading(*m.span(), f"the message it cites names another day than {m[0]!r}")]
 
     # ------------------------------------------------------------------ the document's events
 
@@ -1094,6 +1117,7 @@ class Days:
     ) -> tuple[int, Callable[[Any], bool]] | None:
         """Where what is counted from an event begins, by the words before its name, and how a
         record is told to stand there; None for words that say no more than its name."""
+        head = re.sub(r" to the day $", " ", head)  # "two weeks to the day after"
         back = way in ("before", "prior to")
         sign = -1 if back else 1
 
@@ -1227,6 +1251,31 @@ class Days:
             out.append(Reading(*m.span(), "" if ok else f"no record it rests on is of {said!r}"))
         return out
 
+    def _hours_of_days(self) -> list[Reading]:
+        """ "At 9:12 a.m. on August 20": one record stands at that hour of that very day, not one
+        at the hour and another on the day."""
+        out = []
+        for m in ca._CLOCK.finditer(ca._undated(self.plain)):
+            days = [
+                d for a, b, d in self.dates
+                if re.fullmatch(r",? on (?:\w+day, )?", self.plain[m.end() : a])
+                or re.fullmatch(r",? at ", self.plain[b : m.start()])
+            ]  # fmt: skip
+            head = self.plain[: m.start()]
+            if len(days) != 1 or self._told(*m.span()) or claim_times.bound(head):
+                continue
+            if re.search(r"\bbetween\b|\bfrom\b|\b(?:to|until|through) $", head[-60:]):
+                continue
+            minutes = ca._minutes(m)
+            here = [x for r in self._own(m.start()) for x in self._local(r)]
+            stands = [x for x in here if any(abs(x.hour * 60 + x.minute - w) <= 3 for w in minutes)]
+            # none of that day at all: the day itself is what differs, and its part says so
+            mixed = stands and any(x.date() == days[0] for x in here)
+            if mixed and not any(x.date() == days[0] for x in stands):
+                why = f"what it cites at {m[0]} is of another day than {days[0]:%B} {days[0].day}"
+                out.append(Reading(*m.span(), why))
+        return out
+
     # ------------------------------------------------------------------ the next one
 
     def _nexts(self) -> list[Reading]:
@@ -1288,7 +1337,8 @@ class Days:
         if self._readings is None:
             self._readings = [
                 *self._orders(), *self._precedes(), *self._gaps(), *self._day_counts(),
-                *self._by_event(), *self._parts_of_day(), *self._months(), *self._nexts(),
+                *self._by_event(), *self._parts_of_day(), *self._months(), *self._hours_of_days(),
+                *self._nexts(),
             ]  # fmt: skip
         return self._readings
 

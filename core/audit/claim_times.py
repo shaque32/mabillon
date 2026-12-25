@@ -34,6 +34,9 @@ _OPENS = re.compile(
     r"|messages?|texts?|calls?|which|that|this|and|or)\b)(?-i:[a-z]+)\b",
     re.I,
 )
+# "proposed coffee at 9:00": the hour is the coffee's
+_PROPOSED = re.compile(r"\b(?:propos|suggest|offer|request)\w* (?:[a-z]+ ){1,3}(?:at|for) $", re.I)
+_AN_HOUR = re.compile(r"\d{1,2}(?::\d\d| ?[ap]\.? ?m\b)", re.I)
 _ABOUT = re.compile(r"\b(?:about|concerning|regarding|on the subject of|for)\b", re.I)
 # "for Sunday", "a shipment expected on March 12"
 _FOR = re.compile(r"\b(?:for|to|until) (?:the |this |next )?$", re.I)
@@ -66,6 +69,8 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
     since = head[telling.end() :]
     opened = list(_OPENS.finditer(since))
     if opened and not _BACK.search(since, opened[-1].end()):
+        return True
+    if _PROPOSED.search(head) and _AN_HOUR.match(claim, a):
         return True
     if not (about := list(_ABOUT.finditer(since))) or _BACK.search(since, about[-1].end()):
         return False
@@ -151,6 +156,8 @@ _GAP_AFTER = re.compile(
 )
 _STANDS_APART = re.compile(r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior)\b", re.I)
 _NO_AMOUNT = re.compile(r"^ (?:of|past|to (?:\d|the hour)|late)\b", re.I)  # "ten past nine"
+_WITHIN = re.compile(r"\b(?:within|inside)(?: \w+)? $", re.I)  # "within ten minutes of that call"
+_OF_THAT = re.compile(r"^ of (?!\d|(?:noon|midnight|midday)\b)", re.I)
 _MORE_THAN = re.compile(r"^ (?:longer|shorter|more|less) than\b", re.I)
 # "an hour after the theft", and not "after she had called him"
 # the hour in "one minute before 1 p.m." is blanked
@@ -222,7 +229,7 @@ def amounts(words: str) -> list[Amount]:
     out = []
     for m in _AMOUNT.finditer(words):
         before, after = words[: m.start()], words[m.end() :]
-        if _NO_AMOUNT.match(after):
+        if _NO_AMOUNT.match(after) and not (_WITHIN.search(before) and _OF_THAT.match(after)):
             continue
         if m["h"]:
             part = m["h"].casefold()

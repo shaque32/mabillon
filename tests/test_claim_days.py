@@ -57,6 +57,10 @@ def refused(world: tuple[Phone, dict[str, str]], *parts: tuple, document: str = 
     [
         ("On March 2, 2026, QUILL called ADAIR after ADAIR texted her.", ("ask", "call"), ""),
         ("On March 2, 2026, QUILL called ADAIR before ADAIR texted her.", ("ask", "call"), "after"),
+        ("On March 2, 2026, QUILL called ADAIR within 15 minutes of ADAIR's text.",
+         ("ask", "call"), ""),
+        ("On March 2, 2026, QUILL called ADAIR within 5 minutes of ADAIR's text.",
+         ("ask", "call"), "apart"),
         ("ADAIR's text to QUILL on March 2, 2026 preceded her call to ADAIR.", ("ask", "call"), ""),
         ("ADAIR's text to QUILL on March 2, 2026 followed her call to ADAIR.",
          ("ask", "call"), "came after"),
@@ -99,6 +103,7 @@ def test_the_next_call_has_none_of_its_kind_before_it(phone) -> None:  # noqa: A
         ("Two days later, QUILL texted ADAIR.", "next", False),
         ("A week later, QUILL called ADAIR.", "week", True),
         ("The next day, QUILL called ADAIR.", "week", False),
+        ("Two weeks to the day later, QUILL called ADAIR.", "week", False),
         ("That same night, ADAIR texted QUILL.", "late", True),
         ("That same day, QUILL called ADAIR.", "week", False),
     ],
@@ -167,6 +172,7 @@ def test_days_count_from_an_event_of_the_document(phone) -> None:  # noqa: ANN00
         ("In March 2026, QUILL called ADAIR.", "week", True),
         ("In April 2026, QUILL called ADAIR.", "week", False),
         ("In 2025, QUILL called ADAIR.", "week", False),
+        ("At 12:00 p.m. on March 9, 2026, QUILL called ADAIR.", "week", True),
         ("In early March 2026, QUILL called ADAIR.", "week", True),
         ("In late March 2026, QUILL called ADAIR.", "week", False),
         ("On the ninth of March, QUILL called ADAIR.", "week", True),
@@ -176,6 +182,12 @@ def test_days_count_from_an_event_of_the_document(phone) -> None:  # noqa: ANN00
 def test_the_part_of_the_day_and_the_month(phone, claim: str, key: str, ok: bool) -> None:  # noqa: ANN001
     got = refused(phone, (claim, S, key))
     assert bool(got) is not ok, got
+
+
+def test_an_hour_and_its_day_are_of_one_record(phone) -> None:  # noqa: ANN001
+    said = "QUILL called ADAIR at 6:41 p.m. on March {}, 2026 and at 12:00 p.m. on March {}, 2026."
+    assert not refused(phone, (said.format(2, 9), S, "call", "week"))
+    assert "of another day" in refused(phone, (said.format(9, 2), S, "call", "week"))
 
 
 def test_a_time_written_in_words() -> None:
@@ -247,6 +259,8 @@ def test_told_days_and_hours() -> None:
         ("On March 14, 2026, ADAIR asked QUILL to come on March 15, 2026, at 9:30 a.m.", True),
         ("On March 14, 2026, ADAIR asked QUILL to come on March 14, 2026, at 9:30 a.m.", False),
         ("On March 14, 2026, ADAIR asked QUILL to come on March 15, 2026, at 8:30 a.m.", False),
+        ("On March 14, 2026, ADAIR asked QUILL to come the next day.", True),
+        ("On March 14, 2026, ADAIR asked QUILL to come that same day.", False),
     ],
 )
 def test_a_told_day_is_not_the_day_of_sending(phone, claim: str, ok: bool) -> None:  # noqa: ANN001
