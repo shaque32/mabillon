@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.audit import claim_counts, claim_reach, claim_times
 from core.audit.claim_calls import CallWords, of_each
-from core.audit.claim_content import Content, figure_not_held
+from core.audit.claim_content import Content, figure_not_held, no_message_shows
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_phones import other_phone
@@ -1416,6 +1416,14 @@ class AnswerCheck:
                 not texts,
             )  # fmt: skip
             why = figure and f"the figure {figure!r} stands in no message it cites"
+        if not why and texts:
+            on = self.counter.names_on(rows)
+            told = no_message_shows(
+                self.counter.marked(self._own_words(claim, p, " ", True), on),
+                self.counter.marked(said, on),
+                [r.text for r in texts],
+            )
+            why = told and f"no message it cites says {told!r}, and no record shows it: open"
         return [why] if why else []
 
     def _none_longer(self, claim: str, p: Part) -> list[str]:
