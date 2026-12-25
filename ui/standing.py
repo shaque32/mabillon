@@ -1,5 +1,6 @@
 """Where the open case stands, read once for a page: the claims that wait on the examiner in the
-Claims page's own order, whether the verdicts are up to date, and which of the nine steps is next.
+Claims page's own order, whether the verdicts are up to date, which of the nine steps is next, and
+what the case holds.
 
 Case overview, Set up and run, Audit progress, Report and Help all say what to do next. They read
 it here, so they never name two different next steps, and the next claim is always the first one
@@ -15,8 +16,24 @@ from functools import cached_property
 
 from core import pipeline
 from core.casework.cases import Ready
-from core.review.status import STALE, ClaimState, claim_sort_key, claim_states
-from ui.pages import decided_since, link, needs_you
+from core.contracts import EvidenceItem, EvidenceStatus, Stance
+from core.ingest import tested
+from core.review.status import (
+    AGAINST,
+    ClaimState,
+    claim_sort_key,
+    claim_states,
+    needs_full_audit,
+)
+from ui.pages import (
+    NEEDS_YOU,
+    VERDICT_GROUPS,
+    _verdict_group,
+    decided_since,
+    link,
+    needs_you,
+)
+from ui.parts import count
 
 # the nine steps of a case, named the same wherever they are listed
 FILES, AI, CLAIMS, PHONES, AUDIT, REVIEW, RERUN, CONFIRM, SAVE = range(1, 10)
@@ -31,8 +48,84 @@ STEPS = {
     CONFIRM: "Confirm each verdict",
     SAVE: "Save the report",
 }
+# where each step is done. Set up opens the step its address names (`open`)
+HREF = {
+    FILES: "/setup?open=files#files",
+    AI: "/setup?open=model#model",
+    CLAIMS: "/setup?open=claims#claims",
+    PHONES: "/setup?open=owners#owners",
+    AUDIT: "/setup?open=run#run",
+    REVIEW: "/claims",
+    RERUN: "/claims",
+    CONFIRM: "/claims",
+    SAVE: "/report",
+}
 # the setup step each readiness line belongs to (core/casework/cases.py Ready.step)
 _READY = {"files": FILES, "model": AI, "claims": CLAIMS, "owners": PHONES}
+
+
+# ---------------------------------------------------------------- one claim
+
+
+def open_items(st: ClaimState) -> list[EvidenceItem]:
+    """The claim's evidence that no expert has decided, as ClaimState counts it."""
+    return [
+        x
+        for x in st.evidence
+        if x.stance != Stance.IRRELEVANT
+        and (st.last_reviewer.get(x.id) != "expert" or x.status == EvidenceStatus.OPEN)
+        and not (x.stance in AGAINST and x.status == EvidenceStatus.DISMISSED)
+    ]
+
+
+def to_review(st: ClaimState) -> bool:
+    """The claim waits on the examiner for more than a new run of the rules or of the audit: a
+    record to decide, a proposed check, a withheld rationale, or a claim nothing could test. That
+    last one is done once its verdict is confirmed, although Claims keeps it under "Needs you"."""
+    if not needs_you(st):
+        return False
+    asks = sum(1 for p, _ in st.needs() if 0 < p < NEEDS_YOU)
+    if st.untested and st.verdict_reviewed:
+        asks -= 1
+    return asks > 0 or st.css == "v-supai" or st.ai_dismissed > 0
+
+
+_NOUN = {"msg": "message", "call": "call", "contact": "contact"}
+
+
+def ask(st: ClaimState) -> str:
+    """What waits on the examiner on this claim, in a few words ("2 records to decide"); "" when
+    nothing does. Plain text."""
+    items = open_items(st)
+    if st.contradiction_found and st.open_contradicts:
+        return f"{count(len(items), 'record')} to confirm or dismiss"
+    if st.contradiction_found:
+        return f"{count(len(st.agent_fails), 'failed check')} to confirm"
+    if st.agent_waiting:
+        return "A proposed check waits for your decision"
+    if st.untested and not st.verdict_reviewed:
+        return "Not tested: check it yourself"
+    if st.withheld_waiting:
+        return f"{count(st.withheld_waiting, 'withheld rationale')} to acknowledge"
+    if items and needs_you(st):
+        records = {x.record_id for x in items}
+        kinds = {r.split(":", 1)[0] for r in records}
+        noun = _NOUN.get(next(iter(kinds)), "record") if len(kinds) == 1 else "record"
+        parts = len({x.assumption_id for x in items})
+        said = f"{count(len(records), noun)} to decide"
+        return f"{said}, for {parts} parts of the claim" if len(items) > len(records) else said
+    if st.edited_after_run:
+        return "Its words changed: run the audit again"
+    if st.stale:
+        return "Re-run the verdicts"
+    return "Check who used the phone" if st.owner_only and needs_you(st) else ""
+
+
+def claim_href(st: ClaimState) -> str:
+    return link("/claim", id=st.claim.id)
+
+
+# ---------------------------------------------------------------- the case
 
 
 @dataclass(frozen=True)
@@ -45,28 +138,34 @@ class Standing:
     decided: tuple[str, ...]  # what was decided after the run, in words (pages.decided_since)
     ready: tuple[Ready, ...] = ()
     busy: bool = False  # an audit is running now
+    rebuild: bool = False  # a change only a new full audit takes in (status.needs_full_audit)
 
     @cached_property
     def waiting(self) -> tuple[ClaimState, ...]:
-        """The claims that need the examiner, the next one first, as Claims lists them."""
+        """The claims Claims lists under "Needs you", the next one first."""
         return tuple(st for st in self.states if needs_you(st))
 
     @cached_property
     def to_review(self) -> tuple[ClaimState, ...]:
-        """The waiting claims with something to look at or decide, beyond a re-run."""
-        return tuple(st for st in self.waiting if st.explain_lines() != [STALE])
+        return tuple(st for st in self.waiting if to_review(st))
 
     @cached_property
     def judged(self) -> tuple[ClaimState, ...]:
-        """The claims the run on screen gave a verdict, in the Claims page's order."""
+        """The claims the run on screen gave a verdict."""
         return tuple(st for st in self.states if st.decision is not None and not st.incomplete)
 
     @cached_property
     def to_confirm(self) -> tuple[ClaimState, ...]:
-        """The claims whose verdict the examiner has neither confirmed nor set, in the order of
-        the document."""
+        """The claims whose verdict the examiner has neither confirmed nor set, in the order
+        Claims lists the verdicts (Contradicted, Unproven, Supported), then the document's."""
+        groups = [g for g, _ in VERDICT_GROUPS]
         left = [st for st in self.judged if not st.verdict_reviewed]
-        return tuple(sorted(left, key=lambda st: claim_sort_key(st.claim.id)))
+        return tuple(
+            sorted(
+                left,
+                key=lambda st: (groups.index(_verdict_group(st)), claim_sort_key(st.claim.id)),
+            )
+        )
 
     @property
     def partial(self) -> bool:
@@ -79,8 +178,16 @@ class Standing:
         return self.run is not None and not self.partial and len(self.judged) == len(self.states)
 
     @cached_property
+    def again(self) -> bool:
+        """Only a new full audit brings the verdicts up to date: a claim was added or reworded, or
+        a name, an account link, a phone's zone or an event changed after the audit."""
+        if self.run is None or self.partial:
+            return False
+        return self.rebuild or not self.audited or any(st.edited_after_run for st in self.judged)
+
+    @cached_property
     def stale(self) -> bool:
-        """The verdicts on screen do not hold something the examiner changed since."""
+        """The verdicts on screen do not hold something the examiner decided since."""
         if self.run is None or self.partial:
             return False
         return bool(self.decided) or any(st.stale for st in self.judged)
@@ -93,25 +200,26 @@ class Standing:
     def done(self, step: int) -> bool:
         if step in (FILES, AI, CLAIMS, PHONES):
             return self.is_ready(step)
+        settled = self.audited and not self.again and not self.busy
         if step == AUDIT:
-            return self.audited
-        reviewed = self.audited and not self.to_review
+            return settled
         if step == REVIEW:
-            return reviewed
+            return settled and not self.to_review
         if step == RERUN:
-            return reviewed and not self.stale
+            return settled and not self.to_review and not self.stale
         if step == CONFIRM:
-            return reviewed and not self.stale and bool(self.judged) and not self.to_confirm
+            return self.done(RERUN) and bool(self.judged) and not self.to_confirm
         return False  # a report can always be saved again
 
     @cached_property
     def next_step(self) -> int:
-        """The one step to do now. Before an audit, the first set-up step that is not done; an
-        audit that ran without a step (the demo never chose where the AI runs) does not go back
-        to it. After it, a re-run comes before more records, as today's screens put it."""
+        """The one step to do now. Before an audit, the first set-up step that is not done; a
+        finished audit does not go back to one (the demo never chose where the AI runs). After it,
+        whatever makes the verdicts current comes first, as the screen's banners put it, then the
+        records, then the verdicts."""
         if self.run is None and not self.busy:
             return next((s for s in (FILES, AI, CLAIMS, PHONES) if not self.done(s)), AUDIT)
-        if self.busy or not self.audited:
+        if self.busy or not self.done(AUDIT):
             return AUDIT
         if self.stale:
             return RERUN
@@ -124,13 +232,18 @@ class Standing:
             return self.to_review[0]
         return self.to_confirm[0] if self.to_confirm else None
 
+    @property
+    def decisions(self) -> int:
+        """How many decisions on records are left, over the claims that wait."""
+        return sum(len(open_items(st)) for st in self.to_review)
+
 
 def standing(
     conn: sqlite3.Connection, ready: Iterable[Ready] = (), *, busy: bool = False
 ) -> Standing:
     """Read it once for a page: it goes through every claim of the case."""
     run = pipeline.view_run(conn)
-    states = [] if run is None else claim_states(conn, run=run)
+    states = claim_states(conn, run=run)
     order = sorted(states, key=lambda st: (st.priority, claim_sort_key(st.claim.id)))
     return Standing(
         run=run,
@@ -138,8 +251,77 @@ def standing(
         decided=tuple(decided_since(conn, run)) if run is not None else (),
         ready=tuple(ready),
         busy=busy,
+        rebuild=run is not None and needs_full_audit(conn, run),
     )
 
 
-def claim_href(st: ClaimState) -> str:
-    return link("/claim", id=st.claim.id)
+# ---------------------------------------------------------------- what the case holds
+
+
+@dataclass(frozen=True)
+class Held:
+    """The files a case holds, in numbers."""
+
+    documents: tuple[tuple[str, int], ...]  # each government document's title, pages with text
+    reports: int  # phone reports, whatever tool made them
+    messages: int
+    calls: int
+    curated: int  # of the reports: made by someone who chose what went in
+    unknown: int  # of the reports: nothing says whether they hold everything
+    untested: int  # of the reports: from an export format Mabillon was not tested with
+
+
+def held(conn: sqlite3.Connection) -> Held:
+    def one(sql: str) -> int:
+        return int(conn.execute(sql).fetchone()[0])
+
+    kinds = [
+        r[0] for r in conn.execute("SELECT fidelity FROM sources WHERE kind != 'govdoc'").fetchall()
+    ]
+    return Held(
+        documents=tuple(
+            (str(title), int(pages))
+            for title, pages in conn.execute(
+                "SELECT d.title, COUNT(DISTINCT p.page) FROM govdocs d LEFT JOIN"
+                " govdoc_paragraphs p ON p.govdoc_id = d.id GROUP BY d.id ORDER BY d.id"
+            )
+        ),
+        reports=len(kinds),
+        messages=one("SELECT COUNT(*) FROM messages"),
+        calls=one("SELECT COUNT(*) FROM calls"),
+        curated=kinds.count("curated_report"),
+        unknown=kinds.count("unknown"),
+        untested=sum(1 for c in tested.all_sources(conn) if not c.tested),
+    )
+
+
+def coverage_limit(h: Held) -> str:
+    """Why the phone reports cannot show that something is absent; "" when every one is a full
+    extraction. Plain text."""
+    if h.curated:
+        which = (
+            "The phone report is"
+            if h.reports == 1
+            else "Both phone reports are"
+            if h.curated == h.reports == 2
+            else f"All {h.reports} phone reports are"
+            if h.curated == h.reports
+            else f"{h.curated} of {h.reports} phone reports {'is' if h.curated == 1 else 'are'}"
+        )
+        one = h.curated == 1
+        return (
+            f"{which} curated: whoever made {'it' if one else 'them'} chose which records went in, "
+            f"so {'it' if one else 'they'} cannot show that something is absent."
+        )
+    if h.unknown:
+        which = (
+            "the phone report holds"
+            if h.reports == 1
+            else f"{h.unknown} of {h.reports} phone reports {'holds' if h.unknown == 1 else 'hold'}"
+        )
+        one = h.unknown == 1
+        return (
+            f"Mabillon cannot tell whether {which} every record, so {'it' if one else 'they'} "
+            "cannot show that something is absent."
+        )
+    return ""

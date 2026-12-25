@@ -17,26 +17,31 @@ def _solid(page: str) -> list[str]:
 
 def test_without_a_name_the_case_page_has_one_solid_button_start_reviewing(app):  # noqa: F811
     """Nothing can be decided before the reviewer gives a name, so the name form's button is the
-    page's one solid button; the claims link stays, drawn plain, with its count."""
+    page's one solid button; how the case stands is still said, with its count."""
     before, app.expert = app.expert, None
     try:
         page = get(app, "/")
     finally:
         app.expert = before
     assert _solid(page) == ["Start reviewing"]
-    status = page.split("<div class='casestatus'>", 1)[1].split("</div>", 1)[0]
-    assert re.search(r"<a class='button' href='/claims'>\d+ claims need you</a>", status)
-    assert "goes with every decision you make" in visible(page)
+    assert re.search(r"<p class=k-you>\d+ of \d+ claims need you</p>", page)
+    assert "Your name goes with every decision you make" in visible(page)
 
 
-def test_with_a_name_the_claims_waiting_are_the_one_solid_button(app):  # noqa: F811
+def test_with_a_name_the_next_claim_is_the_one_solid_button(app):  # noqa: F811
+    """The button opens the first claim under "Needs you" on Claims, so the two pages never name
+    two different next claims; the page cites that claim's own words."""
     before, app.expert = app.expert, "Test Examiner"
     try:
-        page = get(app, "/")
+        page, claims = get(app, "/"), get(app, "/claims")
     finally:
         app.expert = before
     assert "name='name' required maxlength='60' placeholder='Your name' aria-label" not in page
-    assert len(_solid(page)) == 1 and _solid(page)[0].endswith("need you")
+    assert _solid(page) == ["Review the next claim"]
+    first = re.search(r"<li class='ncard[^']*' id='need-([^']+)'>", claims)[1]  # type: ignore[index]
+    assert f"<a class='button primary' href='/claim?id={first}'>Review the next claim</a>" in page
+    words = page.split("<div class='k-doc'>", 1)[1].split("</div>", 1)[0]
+    assert words in claims
 
 
 def test_the_case_pages_notices_are_one_stack_with_both_first_lines_in_view(app):  # noqa: F811
@@ -46,8 +51,8 @@ def test_the_case_pages_notices_are_one_stack_with_both_first_lines_in_view(app)
 
     page = get(app, "/")
     main = page.split("<main", 1)[1]
-    assert main.split(">", 1)[1].startswith("<div class='ov-notices'><div class='banner'><details>")
-    stack = main.split("<div class='ov-notices'>", 1)[1].split("<div class='pg-overview'>", 1)[0]
+    assert main.split(">", 1)[1].startswith("<div class='banner'><details>")
+    stack = main.split("<div class='pg-overview'>", 1)[0]
     assert stack.index("Demo case: synthetic data") < stack.index("untested export format")
     assert page.count("Demo case: synthetic data") == 1
     assert ".banner:has(+ .banner) { margin-bottom: var(--s1); }" in THEME_CSS
@@ -167,30 +172,30 @@ def test_the_request_letter_sits_beside_the_report_in_the_menu(app):  # noqa: F8
     assert nav.index(">Report<") < nav.index(">Request letter<") < nav.index("class='sep'")
 
 
-def test_on_the_case_page_a_banner_with_an_action_follows_the_folded_lines(app, monkeypatch):  # noqa: F811
-    """The demo line and the format line stay together at the top; "Verdicts are out of date",
-    with its button, comes after them, next to the page."""
-    from ui import pages
+def test_an_unfinished_audit_is_said_under_the_folded_lines(app, monkeypatch):  # noqa: F811
+    """The demo line and the format line stay together at the top; the notice that an audit has
+    not finished comes after them, next to the page."""
+    from ui import overview_page
 
-    stale = "<div class='banner'><strong>Verdicts are out of date.</strong> marker</div>"
-    monkeypatch.setattr(pages, "run_banner", lambda conn, page, back: stale)
+    part = "<div class='banner'><strong>Labeling incomplete</strong> marker</div>"
+    monkeypatch.setattr(overview_page, "partial_banner", lambda conn, run: part)
+    monkeypatch.setattr(overview_page.S.Standing, "partial", True)
     page = get(app, "/")
-    stack = page.split("<div class='ov-notices'>", 1)[1].split("<div class='pg-overview'>", 1)[0]
+    stack = page.split("<main", 1)[1].split("<div class='pg-overview'>", 1)[0]
     demo_at, formats_at = stack.index("Demo case"), stack.index("untested export format")
-    assert demo_at < formats_at < stack.index("Verdicts are out of date")
+    assert demo_at < formats_at < stack.index("Labeling incomplete")
 
 
 def test_while_verdicts_are_out_of_date_re_run_is_the_one_solid_button(app, monkeypatch):  # noqa: F811
-    from ui import pages
+    """The page says what was decided since, and its one solid button applies it."""
+    from ui import standing
 
-    stale = (
-        "<div class='banner'><strong>Verdicts are out of date.</strong>"
-        "<form method='post' action='/redecide' class=''>"
-        "<button type='submit' class='primary'>Re-run verdicts</button></form></div>"
-    )
-    monkeypatch.setattr(pages, "run_banner", lambda conn, page, back: stale)
+    monkeypatch.setattr(standing, "decided_since", lambda conn, run: ["2 evidence decisions"])
     monkeypatch.setattr(app, "expert", "Test Examiner")
-    assert _solid(get(app, "/")) == ["Re-run verdicts"]
+    page = get(app, "/")
+    assert _solid(page) == ["Re-run verdicts"] and page.count('action="/redecide"') == 1
+    assert "You made 2 evidence decisions after the last update." in visible(page)
+    assert "<p>Waiting: 2 evidence decisions</p>" in page
 
 
 def test_without_a_name_re_run_verdicts_is_not_a_second_solid_button(app, monkeypatch):  # noqa: F811

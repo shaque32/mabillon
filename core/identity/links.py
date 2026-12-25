@@ -37,7 +37,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
@@ -257,6 +257,27 @@ class Case:
         return source_id
 
 
+def load_persons(
+    conn: sqlite3.Connection, devices: Mapping[str, Sequence[str]] | None = None
+) -> list[Person]:
+    """The case's people with their other names, without reading its accounts. devices: person id
+    -> the phones stipulated to them, when the caller has them (load)."""
+    other_names = aliases.person_names(conn)
+    return [
+        Person(
+            pid,
+            name,
+            created_by,
+            tuple(tokens(name)),
+            tuple((devices or {}).get(pid, ())),
+            tuple(other_names.get(pid, (name, []))[1]),
+        )
+        for pid, name, created_by in conn.execute(
+            "SELECT id, name, created_by FROM persons ORDER BY id"
+        )
+    ]
+
+
 def load(conn: sqlite3.Connection) -> Case:
     data = CaseData(conn)
     device_labels = {
@@ -268,20 +289,7 @@ def load(conn: sqlite3.Connection) -> Case:
         if status != "rejected":
             stipulated[device_id] = pid
             by_person[pid].append(device_id)
-    other_names = aliases.person_names(conn)
-    persons = [
-        Person(
-            pid,
-            name,
-            created_by,
-            tuple(tokens(name)),
-            tuple(by_person.get(pid, ())),
-            tuple(other_names.get(pid, (name, []))[1]),
-        )
-        for pid, name, created_by in conn.execute(
-            "SELECT id, name, created_by FROM persons ORDER BY id"
-        )
-    ]
+    persons = load_persons(conn, by_person)
 
     groups: dict[Key, AccountGroup] = {}
     acc_rows = list(

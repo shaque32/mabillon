@@ -32,6 +32,7 @@ OWN_FORMS = {
     "account_page.py": 1,  # sign in or out: one button and no box, so nothing takes an Enter
     "log_page.py": 1,  # it only reads: the flags download
     "pages.py": 2,  # Page.form, and one that only reads (search)
+    "parts.py": 1,  # it only reads: the box that finds
     "setup_page.py": 1,  # the file import
 }
 

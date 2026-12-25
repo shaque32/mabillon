@@ -1,36 +1,28 @@
-"""Context Restore pages of the review screen: paste an exhibit, see each quoted message found in
-the extraction and opened in its own conversation, and the draft request for the full extraction.
+"""One exhibit (/exhibit) and one of its messages (/exhibit/match): each quoted message found in the
+extraction and opened in its own conversation.
 
 Pure functions of the case database, like ui/pages.py, and rendered with the same HTML fragments
-as the report (core/report/restore.py), so the screen and the report never disagree. Adding and
-removing an exhibit go through core/restore/store.py, which writes the audit log.
+as the report (core/report/restore.py), so the screen and the report never disagree. Searching
+again and removing an exhibit go through core/restore/store.py, which writes the audit log.
 
-Each page's body sits in its own wrapper (pg-exhibits, pg-exhibit, pg-match, pg-letter) so its
-look lives in ui/css/exhibits.py, scoped to that page, without restyling the report's fragments
-anywhere else.
+Each page's body sits in its own wrapper (pg-exhibit, pg-match) so its look is scoped to that
+page, without restyling the report's fragments anywhere else.
 """
 
 from __future__ import annotations
 
-import html
 import sqlite3
 
-from core.report.fmt import typed, value
-from core.report.letter import has_evidence, needs_request, request_letter
 from core.report.restore import NO_RELATED, context_table, exhibit_section, match_notes
 from core.restore.store import (
-    MAX_EXHIBIT_CHARS,
     load_excerpt,
     load_exhibit,
-    load_exhibits,
     load_match,
-    stale_reason,
-    tally,
 )
 from core.restore.view import ContextView, Line, ThreadInfo, match_view
 from ui import records as screen_records
 from ui.icons import icon
-from ui.pages import Page, _select, e, link, q
+from ui.pages import Page, e, link, q
 
 
 def _table(
@@ -148,101 +140,6 @@ def conversation(conn: sqlite3.Connection, view: ContextView) -> str:
     return "".join(out)
 
 
-def _found_cell(conn: sqlite3.Connection, ex_id: str) -> str:
-    t = tally(conn, ex_id)
-    return f"{t.found} of {t.quoted}" if t.searched else "Not searched yet"
-
-
-def _option_text(text: str, label: str, limit: int = 80) -> str:
-    """A paragraph's opening words for a select option: without its own leading number, which
-    the option already shows, and cut at a word with an ellipsis."""
-    text = " ".join(text.split())
-    for lead in (f"{label}.", f"{label})", f"¶{label}"):
-        if text.startswith(lead):
-            text = text[len(lead) :].lstrip()
-            break
-    if len(text) <= limit:
-        return text
-    cut = text[:limit].rsplit(" ", 1)[0]
-    return cut.rstrip(" ,;:") + "…"
-
-
-def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
-    exhibits = load_exhibits(conn)
-    out = [
-        "<div class='pg-exhibits'><h1>Exhibits</h1>"
-        "<p class='lede'>Paste the messages a government exhibit quotes. Mabillon finds each "
-        "one in the phone records and shows it in its conversation.</p>"
-    ]
-    if needs_request(conn):
-        out.append(
-            "<p class='warn'>Only curated reports (or sources of unknown coverage) are imported, "
-            "so an exhibit's message may be missing from them. "
-            "<a href='/request-letter'>Draft request for the full extraction</a></p>"
-        )
-    if exhibits:
-        rows = [(ex, _found_cell(conn, ex.id), stale_reason(conn, ex.id)) for ex in exhibits]
-        # the Status column shows only when an exhibit needs searching again; when every one
-        # is current it would say "Current" on every row
-        stale_any = any(stale is not None for _, _, stale in rows)
-        out.append(
-            "<table class='exhibits'><thead><tr><th>Exhibit</th><th>Quoted messages found</th>"
-            "<th>Added</th>" + ("<th>Status</th>" if stale_any else "") + "</tr></thead>"
-        )
-        for ex, found, stale in rows:
-            out.append(
-                f"<tr><td><a href='{e(link('/exhibit', id=ex.id))}'>{q(ex.label)}</a></td>"
-                f"<td class='n'>{found}</td>"
-                f"<td class='meta'>{typed(screen_records.by(ex.added_by))}, "
-                f"{e(ex.added_at_utc.strftime('%Y-%m-%d %H:%M UTC'))}</td>"
-                + (f"<td class='meta'>{e(stale or 'Current')}</td>" if stale_any else "")
-                + "</tr>"
-            )
-        out.append("</table>")
-        if stale_any:
-            out.append(
-                page.form(
-                    "/exhibit/rematch",
-                    "Some exhibits were searched before the latest import or matcher change. "
-                    "<button type='submit'>Search all exhibits again</button>",
-                    back="/exhibits",
-                )
-            )
-    else:
-        out.append("<p class='muted'>No exhibits yet.</p>")
-
-    paragraphs = list(
-        conn.execute(
-            "SELECT p.id, p.page, coalesce(p.label, p.para_no), p.text"
-            " FROM govdoc_paragraphs p ORDER BY p.govdoc_id, p.para_no"
-        )
-    )
-    options = "<option value=''>(none)</option>" + "".join(
-        f"<option value='{e(pid)}'>Page {pg}, paragraph {value(lbl)}: "
-        f"{value(_option_text(txt, str(lbl)))}</option>"
-        for pid, pg, lbl, txt in paragraphs
-    )
-    out.append(
-        "<h2 id='add'>Add an exhibit</h2>"
-        + page.form(
-            "/exhibit/add",
-            "<div class='fields'><p><label>Exhibit name <input type='text' name='label' "
-            "required maxlength='120' class='wide' placeholder='Government Exhibit 4'></label>"
-            f"</p><p><label>Cited in (optional) {_select('paragraph', options)}"
-            "</label></p></div><p><label>Quoted messages, as the exhibit prints them"
-            f"<textarea name='text' rows='8' required maxlength='{MAX_EXHIBIT_CHARS}'>"
-            "</textarea></label></p><fieldset class='msgsplit'><legend>One message per</legend>"
-            "<label><input type='radio' name='split' value='line' checked> line</label>"
-            "<label><input type='radio' name='split' value='block'> paragraph</label></fieldset>"
-            "<button type='submit' class='primary'>Add and search</button>",
-            "box sheet",
-            back="/exhibits",
-        )
-        + "</div>"
-    )
-    return page.wrap("Exhibits", "".join(out))
-
-
 def exhibit_page(conn: sqlite3.Connection, page: Page, ex_id: str) -> str | None:
     ex = load_exhibit(conn, ex_id)
     if ex is None:
@@ -303,28 +200,3 @@ def match_page(conn: sqlite3.Connection, page: Page, match_id: str) -> str | Non
         f"{e(ex.label)}</a></p></div>",
     ]
     return page.wrap(f"{ex.label}, message {excerpt.seq}", "".join(out), wide=True)
-
-
-def letter_page(conn: sqlite3.Connection, page: Page) -> str:
-    text = request_letter(conn)
-    if not has_evidence(conn):
-        body = (
-            "<div class='pg-letter'><h1>Request for the full extraction</h1><p>No phone file is in "
-            "this case yet, so no request is drafted.</p></div>"
-        )
-    elif text is None:
-        body = (
-            "<div class='pg-letter'><h1>Request for the full extraction</h1><p>Every evidence "
-            "source in this case is recorded as a full extraction, so no request is drafted.</p>"
-            "</div>"
-        )
-    else:
-        body = (
-            "<div class='pg-letter'><div class='letter-head'><div><h1>Request for the full "
-            "extraction (draft)</h1><p>Built from the imported sources for counsel to review "
-            "and complete. Not legal advice. Mabillon does not send it anywhere.</p></div>"
-            f"<a class='button' href='/request-letter.txt'>{icon('arrow-down')}Download as text"
-            "</a></div>"
-            f"<pre class='letter'>{html.escape(text)}</pre></div>"
-        )
-    return page.wrap("Request letter", body)

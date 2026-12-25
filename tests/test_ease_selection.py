@@ -212,9 +212,9 @@ def test_the_exhibit_list_drops_its_status_column_while_every_exhibit_is_current
 
 
 def test_a_stale_exhibit_brings_the_status_column_back(app, monkeypatch):  # noqa: F811
-    from ui import restore_pages
+    from ui import exhibits_page
 
-    monkeypatch.setattr(restore_pages, "stale_reason", lambda conn, ex_id: "Searched before X")
+    monkeypatch.setattr(exhibits_page, "stale_reason", lambda conn, ex_id: "Searched before X")
     table = get(app, "/exhibits").split("<table class='exhibits'>", 1)[1]
     assert "<th>Status</th>" in table and ">Searched before X<" in table
 

@@ -176,6 +176,15 @@ def mark(number: int, state: str = "") -> str:
     return f"<span class='k-mark{f' {state}' if state else ''}'>{inside}</span>"
 
 
+def step(number: int, state: str, name: str, body: str, href: str = "") -> str:
+    """One row of a list of steps (.k-steps): its mark (mark()), its name as the link that spans
+    the row, and what it holds now. No href: the step has no page to open yet."""
+    now = " aria-current='step'" if state == "now" else ""
+    title = f"<a href='{e(href)}'>{name}</a>" if href else name
+    go = f"<span class='go'>{icon('right')}</span>" if href else ""
+    return f"<li{now}>{mark(number, state)}<b>{title}</b><div class='f'>{body}</div>{go}</li>"
+
+
 # ---------------------------------------------------------------- forms
 
 

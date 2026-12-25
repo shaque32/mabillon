@@ -53,6 +53,23 @@ def account_page(page: Page, status: lic.Status, renew_note: str | None) -> str:
     return page.wrap("Account", body)
 
 
+def settings_page(page: Page) -> str:
+    """While sign-in is off: the name every decision carries, and the form that changes it."""
+    return page.wrap(
+        "Settings",
+        "<div class='pg-account'><h1>Settings</h1>"
+        + page.form(
+            "/expert",
+            "<p><strong>Your name</strong></p><div class='row'><input type='text' name='name' "
+            f"required maxlength='60' value='{e(page.expert or '')}' aria-label='Your name'> "
+            "<button type='submit' class='primary'>Save</button></div>",
+            "box",
+            "/account",
+        )
+        + "</div>",
+    )
+
+
 def done_page(signed_in: bool, message: str) -> str:
     """The browser tab the sign-in link comes back to. It is not the review screen: it holds no
     form token and nothing from a case."""

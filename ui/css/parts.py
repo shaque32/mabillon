@@ -444,14 +444,13 @@ main .pl h1 { margin: 0; overflow-wrap: anywhere; }
   .k-aside { grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 }
 @media (max-width: 600px) {
-  .k-head button, .k-head a.button, .k-next button, .k-next a.button, .k-ask button,
-  .k-empty button, .k-empty a.button { min-height: 44px; }
-  .k-state a.button, .k-state button, .k-state form { flex: 1 0 100%; }
-  .k-state form button { width: 100%; }
+  :is(.k-head, .k-next, .k-ask, .k-empty) :is(button:not(.vh), a.button) { min-height: 44px; }
+  .k-state :is(a.button, form, button:not(.vh)), .k-next .k-acts form { flex: 1 0 100%; }
+  .k-state form button:not(.vh) { width: 100%; }
   .k-tabs { gap: var(--s4); overflow-x: auto; }
   .k-tabs a { padding-bottom: var(--s3); white-space: nowrap; }
   .k-next, .k-card { padding: var(--s4); }
-  .k-next a.button, .k-next button { width: 100%; }
+  :is(.k-next, .k-empty) :is(button:not(.vh), a.button) { width: 100%; }
   .k-steps li { grid-template-columns: 24px minmax(0, 1fr) auto; }
   .k-steps .f { grid-column: 2 / 4; }
   .k-steps .go { grid-column: 3; grid-row: 1; }
@@ -467,7 +466,6 @@ main .pl h1 { margin: 0; overflow-wrap: anywhere; }
   .k-pick label:has(> input[type=radio]) { min-height: 44px; }
   .k-ask .why { grid-template-columns: minmax(0, 1fr); gap: var(--s2) var(--s3); }
   .k-ask .why textarea { height: auto; min-height: 66px; }
-  .k-empty a.button, .k-empty button { width: 100%; }
   .k-filter .end { margin-left: 0; }
   .k-find { flex: 1 0 100%; height: 44px; }
   .k-find label { flex: 1; }

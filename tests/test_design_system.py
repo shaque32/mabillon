@@ -87,7 +87,7 @@ AA = 4.5
 # A new use is a decision about what may look supported: add it here on purpose.
 SUPPORT_HOOKS = re.compile(
     r"(?:\.v-earned"
-    r"|\.t-sup(?: \.name| \.n)?"
+    r"|\.t-sup(?: \.name| \.n| \.m)?"
     r"|#sup \.ghead h2"
     r"|li\.ok\.unopposed\[data-tier=[a-z_]+\] (?:> )?\.said"
     r"|\.tl \.chip\.ok"

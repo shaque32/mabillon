@@ -86,9 +86,11 @@ from ui import (
     cases_page,
     claim_new_page,
     error_pages,
+    exhibits_page,
     gaps_page,
     help_pages,
     identity_pages,
+    letter_page,
     log_page,
     overview_page,
     pages,
@@ -101,7 +103,7 @@ from ui import (
     timeline_pages,
     upload,
 )
-from ui.account_page import account_page
+from ui.account_page import account_page, settings_page
 
 if TYPE_CHECKING:
     from account.session import SignIn
@@ -693,7 +695,11 @@ class App:
             return self._html(self._run(conn))
         page = self._page()
         if p == "/":
-            return self._html(overview_page.overview(conn, page))
+            cloud = self._cloud_choice(conn)
+            ready = cases.readiness(self._open(), conn, cloud)
+            return self._html(
+                overview_page.overview(conn, page, tuple(ready), cloud, self._timeline())
+            )
         if p == "/claims":
             return self._html(
                 pages.claims_queue(conn, page, self._next_step(conn), req.query.get("q", ""))
@@ -716,7 +722,7 @@ class App:
         if p == "/identities":
             return self._html(identity_pages.identities_page(conn, page))
         if p == "/exhibits":
-            return self._html(restore_pages.exhibits_page(conn, page))
+            return self._html(exhibits_page.exhibits_page(conn, page))
         if p == "/exhibit":
             body = restore_pages.exhibit_page(conn, page, req.query.get("id", ""))
             return self._html(body) if body else self._not_found(page, "no such exhibit")
@@ -731,7 +737,7 @@ class App:
             )
             return self._html(body) if body else self._not_found(page, "no such message")
         if p == "/request-letter":
-            return self._html(restore_pages.letter_page(conn, page))
+            return self._html(letter_page.letter_page(conn, page))
         if p == "/timeline":
             return self._html(timeline_pages.timeline_page(conn, page, self._timeline()))
         if p == "/gaps":
@@ -2065,10 +2071,12 @@ class App:
         return self.signin is not None and self.signin.on
 
     def _account(self, req: Request) -> Response:
-        """The Account page and its two buttons. Not there while sign-in is off. Nothing here
-        touches a case, so it works with or without one open."""
+        """Settings and, while sign-in is on, its two buttons. Nothing here touches a case, so it
+        works with or without one open."""
         signin = self.signin
         if signin is None or not signin.on:
+            if req.method == "GET":
+                return self._html(settings_page(self._page()))
             return self._not_found(self._page(), "no such page")
         if req.method == "GET":
             note = signin.renew_if_due()

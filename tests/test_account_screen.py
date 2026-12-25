@@ -99,10 +99,12 @@ def screen(tmp_path: Path, s: SignIn | None) -> App:
 # -- off
 
 
-def test_while_off_there_is_no_account_page_and_audits_start_as_before(tmp_path):
+def test_while_off_settings_asks_for_no_account_and_audits_start_as_before(tmp_path):
     s = signin(tmp_path)
     app = screen(tmp_path, s)
-    assert get(app, "/account").status == 404
+    page = get(app, "/account")  # Settings: the examiner's name, and nothing about signing in
+    assert page.status == 200 and "<h1>Settings</h1>" in page.body.decode()
+    assert "Sign in" not in page.body.decode()
     assert post(app, "/signin/start").status == 404
     assert "href='/account'" not in get(app, "/cases").body.decode()
     assert s.may_start_audit() == (True, "")

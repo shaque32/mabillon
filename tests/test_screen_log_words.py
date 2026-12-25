@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -21,7 +22,7 @@ from core.ingest import tested
 from core.report import fmt
 from core.report.fmt import e, q
 from eval import demo
-from ui import log_words, records, setup_page
+from ui import log_words, parts, records, setup_page
 from ui.app import App, Request
 
 PORT = 8766
@@ -500,32 +501,56 @@ def test_the_demo_log_reads_in_sentences(app, conn) -> None:
 # ---------------------------------------------------------------- case page
 
 
-def test_the_record_is_one_line_with_its_details_one_fold_away(app) -> None:
+def test_the_record_is_two_lines_with_its_details_one_fold_away(app) -> None:
     page = _get(app, "/")
-    record = page.split("<h2 id='record'>Record</h2>", 1)[1].split("</section>", 1)[0]
+    record = page.split("<h2 id='record'>For the record</h2>", 1)[1]
     line = record.split("<p class='rec-line'>", 1)[1].split("</p>", 1)[0]
-    assert _text(line).startswith("Audit run ")
-    assert "rule version" in line and "audit log verified, " in _text(line)
-    # the demo's verdicts were re-run after its review: the line dates the audit by the run
-    # the evidence came from, and gives the re-run its own time
+    # the demo's verdicts were re-run after its review: the line dates the audit by the run the
+    # evidence came from, and says how long after it the rules ran again
     c = connect(app.case_db)
     try:
         run = pipeline.view_run(c)
         source = c.execute(
             "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (run["evidence_from_run"],)
         ).fetchone()[0]
+        entries = c.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
     finally:
         c.close()
     assert run["mode"] == "rules_only" and source != run["started_at_utc"]
-    assert line.startswith(
-        f"Audit run {records.stamp(source)}, verdict rules re-run "
-        f"{records.stamp(run['started_at_utc'])} after expert review"
-    )
-    fold = record.split("<summary>Record details (run, versions)</summary>", 1)[1]
-    for row in ("Latest run", "Versions"):
+    said = _text(line)
+    assert said.startswith(f"Audited {parts.clock(source)} ({parts.utc(source)}), ")
+    assert re.search(r"verdicts updated \d+ seconds? later\. Rules [\d.]+\. ", said), said
+    assert re.search(r"Audit log intact, [\d,]+ entries\.$", said), said
+    assert entries >= int(re.search(r"([\d,]+) entries", said)[1].replace(",", ""))
+    fold = record.split("<summary>Audit, versions and flags</summary>", 1)[1]
+    fold = fold.split("</details>", 1)[0]
+    for row in ("Latest run", "Started (UTC)", "Versions", "Audit log", "Flags"):
         assert f"<dt>{row}</dt>" in fold
+    assert run["run_id"] in fold and run["started_at_utc"] in fold and "hash chain" in fold
     in_view = re.sub(r"<details.*?</details>", "", record, flags=re.S)
-    assert "<dl class='record'>" not in in_view and "<dl class='record'>" in fold
+    assert "<dt>" not in in_view and run["run_id"] not in in_view
+
+
+@pytest.mark.parametrize(
+    "after, said",
+    [
+        (1, "1 second later"),
+        (59, "59 seconds later"),
+        (60, "1 minute later"),
+        (3599, "59 minutes later"),
+        (3600, "Dec 25, 2026"),
+        (-5, "Dec 25, 2026"),
+    ],
+)
+def test_a_re_run_is_dated_by_how_long_after_the_audit_it_was(after: int, said: str) -> None:
+    """Within an hour as so many seconds or minutes later, else by its own time, in UTC too. A
+    clock set back between the two gives a time, never "-5 seconds later"."""
+    from ui.overview_page import _later
+
+    first = datetime(2026, 12, 25, 18, 0, tzinfo=UTC)
+    again = (first + timedelta(seconds=after)).isoformat()
+    out = _text(_later(first.isoformat(), again))
+    assert said in out and ("UTC" in out) == (not 0 <= after < 3600)
 
 
 # ---------------------------------------------------------------- set up: claims

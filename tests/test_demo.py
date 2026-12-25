@@ -307,7 +307,8 @@ def test_screen_writes_sources_in_words_and_draws_a_shared_record_once(root):
     assert "item1 · Chats, row 948" in selection and "Tier: derived" in selection
     assert "item1 Chats!948</span>" not in selection
     overview = app.handle(Request("GET", "/", {}, dict(HOST))).body.decode()
-    assert "(dev:item1)" not in overview and "From item1" in overview
+    assert "(dev:item1)" not in overview and "<dd><span class='mono'>item1</span></dd>" in overview
+    assert 'Stipulated: <span class="q">Daniel Petrov used Apple iPhone 13 (A2482).' in overview
     setup = app.handle(Request("GET", "/setup", {}, dict(HOST))).body.decode()
     assert "Cellebrite Excel export, logical extraction" in setup
     assert "<h2 id='files'>Files</h2>" in setup
@@ -622,7 +623,7 @@ def test_a_claim_supported_on_ai_review_or_with_ai_dismissed_support_waits_on_th
 
     from core.contracts import SupportedBasis
     from core.review.status import SUPPORTED_AI, claim_states
-    from ui import overview_page, pages
+    from ui import overview_page, pages, standing
 
     case = _case(root)
     conn = connect(case.db)
@@ -654,9 +655,17 @@ def test_a_claim_supported_on_ai_review_or_with_ai_dismissed_support_waits_on_th
     assert "<span class='s s-sup v-supai you' title='C01 · Supported (AI-reviewed)" in bar
     assert "5 claims need you</h1>" in page  # C05 (rule 3c''), C16, D03 and these two
     # the Supported count and heading are green only when every supported claim earned it: one
-    # AI-reviewed claim leaves both pages without the class the green rules hang on
+    # AI-reviewed claim leaves Claims without the class the green rules hang on
     assert "<div class='pg-claims'>" in page
-    assert "<ul class='findings'>" in overview_page._case_status(states)
+    # the case page counts the AI-reviewed one apart, in its own row that takes no green, in words
+    # that say no expert accepted it; the expert's own claims keep their mark in theirs
+    case_page = overview_page._results(standing.Standing(run={}, states=tuple(states), decided=()))
+    rows = [r for r in case_page.split("<li ")[1:] if "<a href='/claims#sup'>" in r]
+    assert len(rows) == 2 and rows[0].startswith("class='t-sup sup-confirmed'>")
+    assert rows[1].startswith("class='t-sup'>")
+    assert f">{html.escape(SUPPORTED_AI)}</a>" in rows[1]
+    assert "The AI reviewer accepted the records. No expert has." in rows[1]
+    assert "<span class='n'>1</span>" in rows[1]
 
 
 def _as_checked(st):
@@ -722,7 +731,7 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
 
     # served from the case as audited: every Supported verdict there is expert-confirmed
     assert "<div class='pg-claims sup-confirmed'>" in get("/claims")
-    assert "<ul class='findings sup-confirmed'>" in get("/")
+    assert "<li class='t-sup sup-confirmed'>" in get("/")
     assert "<span class='verdict v-sup v-earned'>" in get("/claim", id="C01")
     selection = get("/selection")
     assert "class='verdict v-sup'" in selection and "v-earned'" not in selection
@@ -745,7 +754,7 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     assert c01.css == "v-sup" and c01.explain_lines() == [STALE]
     assert pages._vcls(c01) == "v-sup" and pages._support_mark(stale) == ""
     assert "<div class='pg-claims'>" in get("/claims")
-    assert "<ul class='findings'>" in get("/")
+    assert "<li class='t-sup'>" in get("/")
     for path, query in (("/claims", {}), ("/claim", {"id": "C01"}), ("/selection", {})):
         assert "v-earned'" not in get(path, **query), path
     # an expert's override is held to the same test: after a later change it is not green
@@ -993,23 +1002,26 @@ def test_tabs_come_in_three_groups_and_the_case_page_leads_with_the_audit(root):
     assert hrefs[-len(tabs) :] == tabs
     assert "<a href='/help' class='help'>Help</a>" in home  # Help ends the top bar
     assert nav.count("class='sep'") >= 2 and "class=on aria-current=page>Case</a>" in nav
-    assert home.index("<div class='casestatus'>") < home.index("<details class='custody'>")
-    # the Record line's own fold (run, versions) comes first; the hashes are in the next one
-    custody = home.split("<details class='custody'><summary>Files and their SHA-256", 1)[1]
-    custody = custody.split("</details>", 1)[0]
-    assert "<h2>Sources</h2>" in custody and "SHA-256" in custody
-    assert "needs you</a>" in home or "need you</a>" in home
+    # what to do next, the results, the steps, then the record, with the hashes one fold away
+    folded = "<summary>Files and their SHA-256 hashes (chain of custody) <small>3</small>"
+    order = ("<section class='k-next'", "id='results'", "class='k-steps'", "id='record'", folded)
+    at = [home.index(part) for part in order]
+    assert at == sorted(at)
+    custody = home.split(folded, 1)[1].split("</details>", 1)[0]
+    conn = connect(case.db)
+    for name, sha in conn.execute("SELECT file_name, sha256 FROM sources"):
+        assert name in custody and f"<dt>SHA-256</dt><dd><span class='mono'>{sha}</span>" in custody
     from core.review.status import claim_states
 
-    status = home.split("<div class='casestatus'>", 1)[1].split("</div>", 1)[0]
-    states = claim_states(connect(case.db))
+    states = claim_states(conn)
     groups = Counter(pages._verdict_group(st) for st in states)  # every claim under its verdict
     you = sum(1 for st in states if pages.needs_you(st))
-    assert f"{you} claims need you</a>" in status  # the Claims screen's own count
-    for g, name in pages.GROUPS:
-        if g != "you" and groups[g]:
-            link = f"<a href='/claims#{g}'><span class='name t-{g}'>{name}</span> "
-            assert f"{link}<b>{groups[g]}</b>" in status, g
+    assert f"<p class=k-you>{you} of {len(states)} claims need you</p>" in home  # Claims' own count
+    tally = home.split("<ul class='ov-tally'>", 1)[1].split("</ul>", 1)[0]
+    for g, name in pages.VERDICT_GROUPS:
+        if groups[g]:
+            row = tally.split(f"<a href='/claims#{g}'>{name}", 1)[1].split("</li>", 1)[0]
+            assert f"<span class='n'>{groups[g]}</span>" in row, g
 
 
 def test_the_why_lines_lead_with_plain_words_and_keep_the_rules_text(root):
