@@ -863,6 +863,10 @@ class RecordSearch:
         """A message's or a call's stored row."""
         return self._by_id.get(record_id)
 
+    def over(self, first: datetime, last: datetime) -> list[_Row]:
+        """Every message and call from one moment to another, in every app and on every phone."""
+        return [r for r in (*self._messages, *self._calls) if r.ts and first <= r.ts <= last]
+
     def zone(self, device_id: str | None) -> ZoneInfo | None:
         return self._zones.get(device_id) if device_id else None
 
