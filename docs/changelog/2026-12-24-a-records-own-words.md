@@ -17,7 +17,8 @@
     "Leader") is replaced only next to the words Mabillon prints beside a name: an app or a number,
     or one fixed line. The examiner's name after "Accepted by", "Confirmed by" and the like is
     marked as a name where the line is written, and prints as typed. A name that could not be
-    ordinary words ("Team Leader", "Deleted Account") is replaced wherever it stands.
+    ordinary words ("Team Leader", "Deleted Account") is replaced wherever it stands. Double quotes
+    inside a name do not count for that: 'the "leader"' is ordinary words.
   - A test reads every string in `core`, `ui`, `cli` and `account`: none that Mabillon prints in a
     sentence holds one of the words, so a sentence can hold one only through a name or a quote.
   - A quote in a check's line ("the whole message reads '...'") becomes a cited span when a message,

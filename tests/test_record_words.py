@@ -41,7 +41,7 @@ from core.contracts import (
 )
 from core.report.fmt import e, q, said
 from core.report.html import write_report
-from core.report.record_names import NAME_FIELDS, QUOTE, Labels, RecordNames
+from core.report.record_names import NAME_FIELDS, QUOTE, Labels, RecordNames, telling
 from core.restore.store import add_exhibit
 from core.review import actions, activity, flags
 from core.review.redecide import redecide
@@ -445,6 +445,9 @@ REPROS = (
     ("govdoc_paragraphs.label", "the leader", "He is the leader of it."),
     ("persons.name", "Leader 2", "PETROV is Leader 2 of three"),
     ("messages.body", "he was the leader ok", "PETROV was the leader ok"),
+    ("contacts.name", 'the "leader"', "PETROV is the leader of it."),
+    ("accounts.display_name", "\u201cthe leader\u201d", "PETROV is the leader of it."),
+    ("examiner", 'the "Leader"', "PETROV is the leader of it."),
 )
 
 
@@ -484,6 +487,40 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
         assert any(re.search(r"(PETROV|REYES).*\[[a-z ]+ 1\]|\[[a-z ]+ 1\]", p) for p in pages)
     for page in pages:
         assert not FORBIDDEN_WORDS.search(_own(page))
+
+
+QUOTED = ('the "leader"', "\u201cthe leader\u201d", 'not "guilty"', '"Leader"')
+
+
+def test_double_quotes_in_a_name_are_no_mark(conn):
+    """A line is compared without them, so a name that is ordinary words but for its quotes was
+    replaced in any sentence (Claude duet on PR 388)."""
+    assert not any(telling(name) for name in QUOTED)
+    assert all(
+        telling(name) for name in ("Deleted Account", "deleted.zip", "leader 2", 'a "leader" 2')
+    )
+    for name in QUOTED:
+        words = re.sub('["\u201c\u201d]', "", name)
+        own = f"<p>{e(f'PETROV is {words} of it.')}</p>"
+        for field in ("contacts.name", "accounts.display_name", "examiner"):
+            with sqlite3.connect(":memory:") as one:
+                conn.backup(one)
+                typed = [(name, "examiner")] if field == "examiner" else []
+                if not typed:
+                    _name(one, field, name)
+                labels = Labels(RecordNames(one, typed=typed))
+                assert labels.write(own)[0] == own  # no name stands in it, so it is refused
+                with pytest.raises(InvariantViolation):
+                    check_report_text(own)
+                line, label = {
+                    "contacts.name": (f"Contacts named {name} on", "contact name"),
+                    "accounts.display_name": ("", ""),
+                    "examiner": (f"Verdict confirmed by {name}", "examiner"),
+                }[field]
+                if line:  # where Mabillon prints the name, it is still the record's
+                    new, names = labels.write(f"<p>{e(line)}</p>")
+                    assert f"[{label} 1]" in new
+                    check_report_text(new + labels.listing(names))
 
 
 # What may stand in a string of the code, by file. None of them is a sentence Mabillon prints.
