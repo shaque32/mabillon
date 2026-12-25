@@ -26,8 +26,9 @@ all any some other others another one ones only also as at by for from in into o
 out to toward towards through throughout under up upon via with within inside without is was were
 are be been being am has had have having did does do done would could can may might there here so
 such then than if because since during between among about around against per own same different
-separate distinct respective respectively certain following follows followed preceding preceded
-however further furthermore again back just even already still yet instead rather there's more most
+remaining separate distinct respective respectively certain following follows followed preceding
+preceded however further furthermore again back just even already still yet instead rather there's
+more most
 less least fewer few several many much very too quite well total altogether together equal combined
 overall single sole entire whole first last next final initial mr mrs ms dr us i you we s never
 ever always my our your multiple numerous various occasion occasions excess upwards maximum minimum
@@ -45,7 +46,8 @@ late later latest shortly soon immediately promptly before after afterward after
 subsequently subsequent previous previously prior until till by past ago eve holiday daily
 consecutive successive continuous sequence row span spanning spanned gap interval pause apart
 elapsed passed period window range spread course half quarter approximately approx roughly nearly
-almost exactly precisely circa some little bit somewhat close near just barely merely simply alone
+almost exactly precisely circa some little bit somewhat slightly close near just barely merely
+simply alone
 short shorter shortest long longer longest brief briefly length lengths duration durations lengthy
 quick lasted lasting last lasts ran run running runs took take takes taking continued continuing
 continue began begin begins beginning started start starts starting commenced commencing opened
@@ -114,6 +116,9 @@ _COUNTING = re.compile(
     r"|ninet[yi]|hundred|thousand|dozen|once|twice|thrice|pair|couple|number|first|second|third"
     r"|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|(?:\w+)teenth|(?:\w+)tieth"
     r"|\d\w*|half|quarter)-?)+"
+)
+_IN_SUM = re.compile(  # a sum, and no answer
+    r"\b(?:when )?taken (?=together\b|as a whole\b)|\badd(?:s|ed|ing)? up (?=to\b)", re.I
 )
 _ONE_WORD = re.compile(r"(?<![\w@.])[^\W\d_]+(?:['’][^\W\d_]+)?(?![\w@]|\.\w|-\d)")  # no id
 # "her office line", "New York time"
@@ -267,6 +272,7 @@ class CallWords:
         for name in (*lines, *self.search.apps):
             held |= {w.casefold() for w in re.findall(r"[^\W\d_]+", name)}
         plain = self.search.without_names(said).replace("’", "'")
+        plain = _IN_SUM.sub(lambda m: " " * len(m[0]), plain)
         for m in _ONE_WORD.finditer(plain):
             w = m[0].casefold().removesuffix("'s")
             if w.removesuffix("d") in held:  # "FaceTimed"

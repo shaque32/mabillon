@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
 
+from core.audit import claim_terms
 from core.audit.claim_who import WhoCheck
 from core.audit.record_search import RecordSearch
 
@@ -31,10 +32,12 @@ _TENS = {
 }
 NUMBER = (
     r"(?:\d{1,3}(?:,\d{3})+|\d+|(?:"
-    + "|".join((*_TENS, *_ONES[1:]))
+    + "|".join(_TENS)
     + r")(?:[- ](?:"
     + "|".join(_ONES[1:10])
-    + "))?)"
+    + "))?|"  # "two five-minute calls" are two
+    + "|".join(sorted(_ONES[1:], key=len, reverse=True))
+    + ")"
 )
 
 
@@ -71,18 +74,68 @@ _NOT_A_COUNT = (  # "Item 3", "phone 2", a second number, "ten minute calls"
     r"(?<!\btelephone )(?<!\bsubject )(?<!\btarget )(?<!\baccount )(?<!\bother )(?<!\bitems )"
     r"(?<![\w,.@#$/-])"
 )
+# After such a word too, a number that something is counted by at once: "called NOOR's phone
+# nineteen times", "placed to her phone nine calls". "Phone 2 calls" and "item 3" stay a name.
+_EACH_ONE = r"(?:(?:separate|different|distinct|more|phone|telephone|text) )*"
+_NAME_OF_ONE = "".join(
+    rf"(?<!\b(?-i:{w}) )"
+    for w in "Phone PHONE Telephone TELEPHONE Device DEVICE Account ACCOUNT Line LINE Report REPORT"
+    " Number NUMBER".split()
+)
+_A_COUNT = (
+    rf"(?:{_NOT_A_COUNT}|(?<![\w,.@#$/-])(?<!\bitem )(?<!\bexhibit )(?<!\bcase )(?:"
+    rf"(?=(?:{NUMBER}|(?:half )?a dozen|{_LOOSELY}) {_EACH_ONE}(?:times|occasions)\b)"
+    rf"|(?=(?-i:[a-z]+(?:[- ][a-z]+)?) {_EACH_ONE}(?:calls|messages|texts)\b)"
+    rf"|{_NAME_OF_ONE}(?=\d+ {_EACH_ONE}(?:calls|messages|texts)\b)))"
+)
 _UNITS = r"(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)"
 _DID = r"(?:exchang|trad|shar|receiv|plac|post)ed|sent|had|made|got|were|was|are|of"
 _COUNT = re.compile(
-    rf"{_NOT_A_COUNT}(?P<n>{NUMBER}|(?:half )?a dozen|a pair of|both|{_LOOSELY}"
+    rf"{_A_COUNT}(?P<n>{NUMBER}|(?:half )?a dozen|a pair of|both|{_LOOSELY}"
     r"|(?-i:the)(?= pair of))\s+"
     rf"(?!{_UNITS}\b|and\b|or\b|to\b)(?:(?!\d|and\b|no\b|(?:{_DID})\b|{_UNITS}\b|(?:{_NOUN})s\b)[\w'-]+\s+){{0,4}}?"
     rf"(?P<noun>{_NOUN})\b(?!-)(?!\s+(?:{_NOUN})\b)",  # "ten text messages" are messages
     re.I,
 )
 _PLURAL = re.compile(r"s$", re.I)
-# "on four separate days": the days on which the records stand
+# a number that something is counted by, in a form that `counts` may not read: "one hundred times"
+_SEEN = re.compile(
+    rf"(?<![\w,.@#$/-])(?:{NUMBER}|(?:an?|{NUMBER}) (?:dozen|hundred|thousand|score))"
+    rf"(?: or so|[- ]odd|[- ]plus| or {NUMBER}| to {NUMBER})?(?: of)? {_EACH_ONE}"
+    r"(?:times|occasions|calls|messages|texts|voicemails)\b(?! (?:as|the|more|that)\b)",
+    re.I,
+)
+# "numbered nine", "came to three", "the number of calls ... was seven"
+_NUMBERED = re.compile(
+    rf"\b(?P<noun>{_NOUN})\b[^.;:]*?\b(?:number(?:ed|ing)|total(?:l?ed|l?ing)|c[ao]me to"
+    rf"|amounted to|add(?:ed|ing) up to) (?:(?!{NUMBER}\b)[a-z]+ ){{0,3}}?(?P<n>{NUMBER})"
+    rf"(?=\s*(?:$|[,.;:)]|(?:and|in all|in total|calls|messages|texts|times)\b))"
+    rf"|\bnumber of (?:[\w'-]+ )?(?P<noun2>{_NOUN})\b[^.;:]*?\b(?:was|were|is|came to|reached"
+    rf"|totall?ed|stood at) (?:(?!{NUMBER}\b)[a-z]+ ){{0,3}}?(?P<n2>{NUMBER})"
+    r"(?=\s*(?:$|[,.;:)]|and\b))"
+    rf"|\b(?P<noun3>{_NOUN})\b[^.;:]*?,? (?P<n3>{NUMBER}) (?:in (?:number|all|total)|altogether)\b",
+    re.I,
+)
 _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+# "each day", "every morning", "twice a day": every such day of the period must have as many
+_DAILY = re.compile(
+    rf"\b(?P<on>(?:each|every)(?: of the (?:(?:{NUMBER}) )?| single | )|(?:a|an|per) )"
+    rf"(?P<u>days?|mornings?|afternoons?|evenings?|nights?|weekday|weekend|{'|'.join(_WEEKDAYS)}"
+    r"|hour|week|month)\b(?! (?:later|before|after|earlier|ago|prior|or|apart)\b)",
+    re.I,
+)
+_DAY_AFTER_DAY = re.compile(r"\bday (?:after|by|in,?(?: and)?) day\b", re.I)
+_OFTEN = re.compile(  # what stands before "a day": how many times
+    rf"\b(?:(?P<w>once|twice|thrice)|(?P<n>{NUMBER}|{_LOOSELY}) (?:(?:\w+ )?"
+    r"(?P<noun>times|calls?|messages?|texts?)))(?P<gap> (?:to (?:the )?\S+ |on )?|\s+)$",
+    re.I,
+)
+# "QUILL's third call to NOOR": there are three at least
+_NTH = "third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split()
+_AN_NTH = re.compile(
+    rf"\b(?P<n>{'|'.join(_NTH)}) (?:\w+ )?(?P<noun>calls?|messages?|texts?)\b", re.I
+)
+# "on four separate days": the days on which the records stand
 _DAYS = re.compile(
     r"\b(?:on|spread (?:over|across|out over)) (?:at least |more than |about |some )?"
     rf"(?P<n>{NUMBER}|{_LOOSELY})"
@@ -117,7 +170,7 @@ _ATTACHED = re.compile(r"^(?:files?|attachments?|videos?|screenshots?|documents?
 _SENDING = re.compile(r"\b(?:sen[dt]\w*|receiv\w+|shar\w+|exchang\w+|forward\w+|attach\w*"
                       r"|post(?:ed|ing)|got)\b", re.I)  # fmt: skip
 _TIMES = re.compile(
-    r"\b(?P<n>twice)\b"
+    r"\b(?P<n>twice|thrice)\b"
     r"|(?<!\bat )(?<!\bthan )\b(?P<m>once)\b(?=\s*(?:$|[,.;:]|(?:on|at|by|from|and|that|during|in"
     r"|with|over|between)\b))",
     re.I,
@@ -138,6 +191,13 @@ _BARE = re.compile(
     rf"|\b(?:received|placed|sent|got|made|missed|answered)\s+(?P<m>{NUMBER})(?=\s*(?:$|[,.;:]|(?:and|back)\b))",
     re.I,
 )
+# "NOOR placed the other four", "the remaining three came from NOOR"
+_OTHERS = re.compile(
+    rf"\bthe (?:other|remaining) (?P<n>{NUMBER})(?=\s*(?:$|[,.;:]|(?:and|were|was|came|went|from|to"
+    r"|by|being|had|have|are)\b))",
+    re.I,
+)
+_BOTH_EACH = re.compile(r"^\s+each\b(?! (?:day|week|time|of)\b)", re.I)  # "twice each"
 _LIST = re.compile(r":(?!\d)")  # "holds three messages: one at noon, two at night"
 # "a message with three photos": the files of one record
 _IN_ONE = re.compile(
@@ -225,6 +285,7 @@ class Count:
     days: bool = False  # it counts the days its records stand on
     weekday: int = -1  # and only those that are such a one, "on five Tuesdays"
     parties: str = ""  # it counts the other sides, "sent" where it counts those who sent
+    whole: bool = False  # what it counts stands before it: "the calls to NOOR numbered nine"
     files: bool = False  # it counts files, of which a message may hold more than one
 
 
@@ -263,7 +324,13 @@ def counts(claim: str, flat: str) -> list[Count]:
                 replace(_count(m, " ".join(m[0].split()), noun), parties="sent" if sent else "far"),
             )
     for m in _TIMES.finditer(flat):
-        found[m.start()] = Count(2 if m["n"] else 1, m.start(), m[0])
+        n = {"twice": 2, "thrice": 3}.get((m["n"] or "").casefold(), 1)
+        found[m.start()] = Count(n, m.start(), m[0])
+    for m in _NUMBERED.finditer(flat):
+        k = next(k for k in ("n", "n2", "n3") if m[k])
+        noun = next(x for x, rx in _NOUNS.items() if re.fullmatch(rx, m["noun" + k[1:]], re.I))
+        noun = _CALL if noun == _TEXT and _VOICEMAIL.search(m[0]) else noun
+        found.setdefault(m.start(k), Count(_value(m[k]), m.start(k), m[k], noun, whole=True))
     taken = [(c.at, c.at + len(c.said)) for c in found.values()]
     for m in _SHORT.finditer(flat):
         at = m.start("n")
@@ -287,6 +354,13 @@ def counts(claim: str, flat: str) -> list[Count]:
         k = "n" if m["n"] else "m"
         if _value(m[k]) > 1 and not any(a <= m.start(k) < b for a, b in taken):
             found.setdefault(m.start(k), Count(_value(m[k]), m.start(k), m[k], short=True))
+    for m in _AN_NTH.finditer(flat):
+        noun = _CALL if m["noun"].casefold().startswith("call") else _TEXT
+        n = 3 + _NTH.index(m["n"].casefold())
+        found.setdefault(m.start(), Count(n, m.start(), m[0], noun, "min"))
+    for m in _OTHERS.finditer(flat):
+        found[m.start()] = Count(_value(m["n"]), m.start(), m[0], short=True)
+        found.pop(m.start("n"), None)
     for m in _MORE.finditer(flat):
         found.setdefault(m.start(), Count(-2 - _value(m[1]), m.start(), m[0], short=True))
     return _placed(claim, flat, [found[k] for k in sorted(found)])
@@ -360,10 +434,9 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
             noun = above.noun
         elif not noun:
             near = flat[lo:hi]
-            # "texted her, and called her twice": of the words after the last comma
-            own = flat[max(lo, *(claim.rfind(x, lo, c.at) + 1 for x in ",;")) : c.at]
-            noun = _verb(flat[a:b]) or _verb(near) or _verb(own)
-        loose = not c.days and LOOSE.search(flat[lo : c.at])
+            noun = _verb(flat[a:b]) or _verb(near) or _last_verb(flat[lo : c.at])
+        ahead = re.sub(r"\badd\w* up to $", "", flat[lo : c.at], flags=re.I)  # no bound
+        loose = not c.days and LOOSE.search(ahead)
         loose = (
             loose or c.days and LOOSE.search(re.sub(r"\b(?:over|across) $", "", flat[lo : c.at]))
         )
@@ -399,6 +472,22 @@ def _cut(flat: str, a: int, b: int) -> int:
 def _verb(said: str) -> str:
     call, text = _CALLED.search(said), _WROTE.search(said)
     return _CALL if call and not text else _TEXT if text and not call else ""
+
+
+_CALLED_AND_WROTE = re.compile(
+    rf"(?:{_CALLED.pattern}) (?:and|or|and/or) (?:{_WROTE.pattern})"
+    rf"|(?:{_WROTE.pattern}) (?:and|or|and/or) (?:{_CALLED.pattern})",
+    re.I,
+)
+
+
+def _last_verb(said: str) -> str:
+    """Calls or messages, by the last verb before a count: "texted him ... and called him twice"
+    counts calls, and "texted and called him twice" either."""
+    if _CALLED_AND_WROTE.search(said):
+        return ""
+    call, text = (max((m.start() for m in x.finditer(said)), default=-1) for x in (_CALLED, _WROTE))
+    return "" if call == text else _CALL if call > text else _TEXT
 
 
 # ---------------------------------------------------------------- what is counted
@@ -447,6 +536,12 @@ _NO_WAY = re.compile(
     rf"\b(?:{_TWO}|traded|passed|passing|with|in contact|conversation|had|shared|or)\b", re.I
 )
 _MARK = "\x02[^\x03]*\x03"  # a name, as Counter.marked writes it
+# "with DIAZ and LIND", "DIAZ and LIND placed": and no pair who "had five calls"
+_A_LIST = re.compile(
+    rf"\b(?:with|to|from|for|by|{_SENT}) (?:both |the |either )*{_MARK}(?:'s)?,? (?:and|or) \x02"
+    rf"|\x03, \x02|{_MARK}(?:'s)?,? (?:and|or) {_MARK} {_ADVERB}(?:{_SENT}|{_GOT})\b",
+    re.I,
+)
 # a record said to stand in the file of a phone or a person
 IN_FILE = re.compile(
     (
@@ -491,6 +586,11 @@ _DIFFERENT = re.compile(
     r"\b(?:different|separate|distinct) (?:telephone |phone )?"
     r"(?:numbers?|callers?|people|persons?|accounts?|contacts?|part(?:y|ies))\b",
     re.I,
+)
+# a term of the document's for a person: "CW-1", "the SOURCE", and no phone or thing it names
+_TERM = re.compile(
+    r"(?<![\w-])(?:(?!(?:ITEM|EXHIBIT|[A-Z]*PHONE|[A-Z]*DEVICE|ACCOUNT|COUNT)-)[A-Z]{2,}-\d+"
+    r"|(?<=[Tt]he )[A-Z]{3,}(?! (?:[A-Z]+ )*(?:[A-Z]*PHONE|DEVICE|ACCOUNT|NUMBER|LINE)))(?![\w-])"
 )
 _CAPITALISED = re.compile(r"[A-Z\d@+]")
 _NAMELESS = re.compile(
@@ -545,12 +645,73 @@ class Counter:
         self.who = WhoCheck(search)
         self._names: dict[tuple[Any, ...], tuple[set[str], set[str], set[str], bool]] = {}
 
+        # the document the claim is from, and what the names that only it explains stand for
+        self.document: str | None = None
+        self.terms: frozenset[str] = frozenset()  # those of the claim that it gives a number
+        self._labels: dict[tuple[str | None, str], frozenset[str]] = {}
+        self.each_day: set[tuple[str, str]] = set()  # the "every day" that the records do hold
+
+    # ------------------------------------------------------------ names of the document's own
+
+    def labels(self, said: str) -> list[tuple[int, int, str]]:
+        """Where the words name somebody by a term that only the document explains: "CW-1", "the
+        SOURCE", each as the term in small letters."""
+        taken = self.search.named_in(said)
+        return [
+            (*m.span(), m[0].casefold()) for m in _TERM.finditer(said)
+            if not any(a < m.end() and m.start() < b for a, b, _ in taken)
+            and (m[0][-1].isdigit() or self.given(m[0].casefold()))
+        ]  # fmt: skip
+
+    def given(self, term: str) -> frozenset[str]:
+        """The numbers and names that the document gives a term."""
+        if (self.document, term) not in self._labels:
+            got = claim_terms.given(self.document or "", term, self.search.known)
+            self._labels[self.document, term] = frozenset(got)
+        return self._labels[self.document, term]
+
+    def _termed(self, term: str, side: set[str]) -> bool:
+        return any(claim_terms.same(v, n) for v in self.given(term) for n in side if len(n) > 3)
+
+    def unknown(self, said: str, rows: Sequence[Any]) -> str:
+        """A term that the words name somebody by, when no record at hand is known to be that one's
+        and the records are with more than one: who is counted is then not known. "" if none."""
+        far = {frozenset(self.sides(r)[r.direction == "outgoing"] - self.sides(r)[2]) for r in rows}
+        if self.document is None or len(far) < 2:
+            return ""
+        on = self.names_on(rows)
+        for a, b, term in self.labels(said):
+            if term not in on:
+                return said[a:b]
+        return ""
+
+    def held_daily(self, words: str) -> list[str]:
+        """The "every day" and "each evening" of a part that its records do hold."""
+        return [said for part, said in self.each_day if part == words]
+
+    def on_day(self, r: Any, unit: str = "day") -> date | None:
+        """The day a record stands on, when it stands in that part of it."""
+        zone = self.search.zone(r.device_id)
+        if not r.ts or not zone:
+            return None
+        at = r.ts.astimezone(zone)
+        a, b = {"morning": (4, 12), "afternoon": (12, 18), "evening": (17, 24)}.get(unit, (0, 24))
+        if unit == "night":
+            return (
+                at.date()
+                if at.hour >= 18
+                else (at - timedelta(days=1)).date()
+                if at.hour < 5
+                else None
+            )
+        return at.date() if a <= at.hour < b else None
+
     # ------------------------------------------------------------ one record's sides
 
     def sides(self, r: Any) -> tuple[set[str], set[str], set[str], bool]:
         """What the sender and the receiver of a record are called, what its phone is called, and
         whether the record leaves the other side blank."""
-        k = r.sides, r.group, r.direction, r.device_id
+        k = r.sides, r.group, r.direction, r.device_id, self.document, self.terms
         if k not in self._names:
             sent, got = self.search.who(r)
             first, others = r.sides
@@ -559,7 +720,13 @@ class Counter:
             blank = not others if r.direction == "outgoing" else first is None
             if peer := self.search.chat_account(r):
                 got, blank = got | self.search.called(peer) | self.search.shown_as(peer), False
-            self._names[k] = sent, got, self.search.held_by(r.id), blank
+            own, out = self.search.held_by(r.id), r.direction == "outgoing"
+            mine = {t for t in self.terms if self._termed(t, own | self.search.own_numbers([k[3]]))}
+            sent = (
+                sent | {t for t in self.terms if self._termed(t, sent)} | (mine if out else set())
+            )
+            got = got | {t for t in self.terms if self._termed(t, got)} | (set() if out else mine)
+            self._names[k] = sent, got, own | mine, blank
         return self._names[k]
 
     def _named(self, said: str, sides: set[str]) -> list[tuple[int, int, str]]:
@@ -568,7 +735,8 @@ class Counter:
         said = _TITLED.sub(lambda m: " " * len(m[0]), said)  # a chat's title is in the record
         here = [x for x in self.search.named_in(said) if self._is_name(said, x)]
         known = self.search.known
-        return [x for x in here if x[2] in known or x[2] in sides or x[2].isdigit()]
+        here = [x for x in here if x[2] in known or x[2] in sides or x[2].isdigit()]
+        return sorted((*here, *(x for x in self.labels(said) if self.given(x[2]))))
 
     @staticmethod
     def _is_name(said: str, x: tuple[int, int, str]) -> bool:
@@ -789,7 +957,7 @@ class Counter:
             return False
         if len(far) > 1 and not all(there) and not any(n in own for n in names):
             # "ADEYEMI called LIND" on a third phone: both must be there, unless they are a list
-            if not re.search(r"\x03(?:'s)?,? (?:and|or) \x02|\x03, \x02", marked):
+            if _BOTH_WAYS.search(marked) or not _A_LIST.search(marked):
                 return False
         if far and r.direction == "unknown" and not (r.sides[0] and r.sides[1]):
             return None
@@ -918,9 +1086,28 @@ def miscounted(
     `found` the records its searches find (None: it gives no search over messages or calls),
     `logged` whether the claim counts what the files hold, not what happened, `asked` those
     searches, and `plain` whether a log is told in no other words than these."""
-    here = [c for c in counts(claim, flat) if span[0] <= c.at < span[1]]
+    every = counts(claim, flat)
+    here = [c for c in every if span[0] <= c.at < span[1]]
     said: list[str] = []
     differ = False
+    if finding != "differs" and (m := _not_read(flat, span, every)):
+        return f"{m!r} counts something in a form that code does not read, so it is open"
+    counter.terms = frozenset(t for _, _, t in counter.labels(claim) if counter.given(t))
+    wide = _Wide(counter, claim, flat, asked, plain, period)
+    counter.each_day.clear()
+    for rate in _rates(claim, flat, span):
+        here = [c for c in here if not rate.a <= c.at < rate.b]
+        why, fits = _daily(rate, wide, claim, cited, found, finding, logged)
+        if why:
+            return why
+        differ |= not fits
+        counter.each_day.add((claim[slice(*span)], rate.said.casefold()))
+    here = [
+        x for c in here for x in (
+            (replace(c, noun=_CALL), replace(c, noun=_TEXT))
+            if not c.noun and _BOTH_EACH.match(flat[c.at + len(c.said) :]) else (c,)
+        )
+    ]  # fmt: skip
     if m := _SHARE.search(flat, *span):
         return f"{m[0]!r} is a share of records that nobody has counted here: open"
     for c in here:
@@ -941,9 +1128,13 @@ def miscounted(
             base = [r for r in base if bool(r.group) == (c.noun == _TEXT)]
         if found is not None and c.n == 1 and not c.short and _just_one(claim, c):
             continue
-        wide = _Wide(counter, claim, flat, asked, plain, period)
         whens = (period(*c.scope), *period(*c.scope).also)
         readings = [(rows, when) for when in whens for rows in wide.readings(c, base, when)]
+        if lost := counter.unknown(claim[slice(*c.head)] + claim[slice(*c.scope)], base):
+            return (
+                f"{c.said!r}: whom the document means by {lost!r} is not read, and the records are"
+                " with more than one: search the number it gives them, else the count is open"
+            )
         if found is None:
             if c.n == 1 or not base or c.bound == "max" and len(readings[0][0]) == len(base):
                 if c.n > 5 and finding == "shown" and not c.bound:
@@ -977,6 +1168,117 @@ def miscounted(
     if finding == "differs":
         return "" if differ or not said else said[0]
     return said[0] if said else ""
+
+
+def _not_read(flat: str, span: tuple[int, int], every: Sequence[Count]) -> str:
+    """A number of times, calls or messages that no count of the claim reads, or ""."""
+    for m in _SEEN.finditer(flat, *span):
+        if any(c.at < m.end() and m.start() < c.at + len(c.said) for c in every):
+            continue
+        if re.fullmatch(rf"one {_EACH_ONE}\w+", m[0], re.I):
+            continue
+        if not re.search(r"\b(?:of|between|both|item|exhibit) (?:the |those |these )?$",
+                         flat[: m.start()], re.I):  # fmt: skip
+            return m[0]
+    return ""
+
+
+@dataclass(frozen=True)
+class _Rate:
+    """So many on every such day of the claim's period: "twice a day", "each evening"."""
+
+    n: int
+    bound: str  # min, max or "" for exactly
+    unit: str
+    said: str
+    a: int  # where the words for it stand
+    b: int
+    noun: str
+    scope: tuple[int, int]
+
+
+_TOLD = re.compile(  # "wrote that he worked every day"
+    r"\b(?:wr[io]te?|told|said|says|ask\w*|repl\w+|comment\w*|stat(?:ed|ing)|message)\b[^.;]*"
+    r"\b(?:that|whether|if|to (?!the\b)[a-z]+|would|could)\b",
+    re.I,
+)
+
+
+def _rates(claim: str, flat: str, span: tuple[int, int]) -> list[_Rate]:
+    out = []
+    for m in (*_DAILY.finditer(flat, *span), *_DAY_AFTER_DAY.finditer(flat, *span)):
+        lo = max((x.end() for x in _SENTENCE.finditer(claim) if x.end() <= m.start()), default=0)
+        hi = next((x.start() for x in _SENTENCE.finditer(claim, m.end())), len(claim))
+        near, often = flat[lo:hi], _OFTEN.search(flat[lo : m.start()])
+        first = (m.groupdict().get("on") or "day").split()[0].casefold()
+        if first in ("a", "an", "per") and not often:
+            continue  # "a day later", "a morning call"
+        if not often and m.groupdict().get("u", "").casefold() in ("hour", "week", "month"):
+            continue  # what "every" and "each" may rest on is claim_reach.py's to say
+        if _TOLD.search(flat[lo : m.start()]):
+            continue
+        noun = _verb(near) or (_CALL if re.search(r"\b(?:tele)?phone\b", near, re.I) else "")
+        if not often and not (noun or re.search(rf"\b(?:{_NOUN}|contact)\b", near, re.I)):
+            continue
+        n, bound = 1, "min"
+        if often:
+            word = (often["w"] or "").casefold()
+            n = {"once": 1, "twice": 2, "thrice": 3}.get(word) or _value(often["n"])
+            loose = LOOSE.search(flat[lo : lo + often.start()])
+            bound = next((x for x in ("min", "max", "about") if loose and loose[x]), "")
+            if loose and _STRICT.match(loose[0]):
+                n += {"min": 1, "max": -1}.get(bound, 0)
+        unit = (m.groupdict().get("u") or "day").casefold()
+        a = lo + often.start() if often else m.start()
+        out.append(_Rate(n, bound, unit, m[0], a, m.end(), noun, (lo, hi)))
+    return out
+
+
+def _daily(
+    x: _Rate, wide: _Wide, claim: str, cited: Sequence[Any], found: Sequence[Any] | None,
+    finding: str, logged: bool,
+) -> tuple[str, bool]:  # fmt: skip
+    """Why the records do not hold as many on every such day of the claim's period, or "", and
+    whether they do."""
+    unit = x.unit if x.unit in _WEEKDAYS else x.unit.rstrip("s")
+    when = wide.period(*x.scope)
+    if finding != "differs" and (
+        unit in ("hour", "week", "month", "weekend") or not (when.first and when.last)
+    ):
+        return f"{x.said!r}: code cannot tell which days are meant, so it is open", False
+    if not (when.first and when.last) or (when.last - when.first).days > 400:
+        return "", False
+    base = list({r.id: r for r in (*(found or ()), *cited)}.values())
+    kinds = {bool(r.group) for r in base}
+    noun = x.noun or (_CALL if kinds == {False} else _TEXT if kinds == {True} else "")
+    base = [r for r in base if not noun or bool(r.group) == (noun == _TEXT)]
+    c = Count(x.n, x.a, "", noun, bound=x.bound or "min", scope=x.scope, head=(x.scope[0],) * 2)
+    days = [when.first + timedelta(days=k) for k in range((when.last - when.first).days + 1)]
+    if unit in _WEEKDAYS or unit == "weekday":
+        days = [d for d in days if (d.weekday() < 5 if unit == "weekday"
+                                    else _WEEKDAYS[d.weekday()] == unit)]  # fmt: skip
+    short = ""
+    for rows in wide.readings(c, base, when):
+        got = wide.counter.fitting(claim, c, rows, when, wide.on(base))
+        held = [wide.counter.on_day(g[0], unit) for g in got.groups]
+        many = [held.count(d) for d in days]
+        if (
+            all(k >= x.n for k in many) if x.bound == "min"
+            else all(k <= x.n for k in many) and x.n in many if x.bound == "max"
+            else all(abs(k - x.n) <= (x.bound == "about") for k in many)
+        ) and not (x.bound != "min" and got.twins):  # fmt: skip
+            if finding == "differs":
+                return f"the records hold as many on every one of its days as {x.said!r} says", True
+            return "", True
+        short = short or next((str(d) for d, k in zip(days, many, strict=True) if k < x.n), "")
+    if finding == "differs":
+        if short and x.n > 1 and not logged:
+            return f"on {short} these files hold fewer, and one may be missing: open", False
+        return "", False
+    return (
+        f"{x.said!r}: the records it rests on do not hold as many on every one of those days"
+        + (f", such as {short}" if short else "") + ": open"
+    ), False  # fmt: skip
 
 
 BETWEEN_THOSE = re.compile(r"\bbetween (?:those|these|the) $", re.I)
@@ -1118,7 +1420,9 @@ class _Wide:
 
     def _named(self, rows: Iterable[Any], said: str) -> Iterable[Any]:
         """The records with somebody the words name on a side, or with a side left blank."""
-        names = {n for _, _, n in self.counter.search.named_in(said)}
+        search = self.counter.search
+        names = {n for _, _, n in (*search.named_in(said), *self.counter.labels(said))}
+        names -= {n for n in names if _TERM.fullmatch(n.upper()) and n not in self.counter.terms}
         for r in rows:
             sent, got, own, blank = self.counter.sides(r)
             if blank or not names or names & (sent | got | own):

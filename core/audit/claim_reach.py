@@ -508,6 +508,8 @@ class Reach:
     def _words(self, p: Part, t: _Text, rows: list[Any]) -> Iterator[tuple[re.Match[str], str]]:
         """Each word of a part that speaks of more than its records, and what it says of them."""
         text = _NO_DENIAL.sub(_spaces, _PLAIN_USE.sub(_spaces, t.all))
+        for daily in self.check.counter.held_daily(p.words):  # "every day", and each has one
+            text = re.sub(rf"(?i)\b{re.escape(daily)}\b", _spaces, text)
         # the end of a quote's own frame: "read only ~", "the entire message read ~"
         text = self._quotes_whole(p, text, rows)
         if any(r.direction == "missed" for r in rows):  # the mark itself says that nobody took it
@@ -522,7 +524,9 @@ class Reach:
             return (m for m in rx.finditer(text) if t.start <= m.start() < t.end)
 
         for m in here(_HABIT):
-            if m[0].casefold() != "each time" or not self._all_cited(p, t, m, rows):
+            if m[0].casefold() != "each time" or not (
+                self._all_cited(p, t, m, rows) or self._all_mentioned(p, rows)
+            ):
                 yield m, "habit"
         for m in here(_NEGATIVE):
             if re.match(r"\s+(?:\w+ )?(?:but|except|besides|other than)\b", text[m.end() :], re.I):
