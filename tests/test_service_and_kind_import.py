@@ -507,7 +507,7 @@ def test_an_android_sms_artifact_states_no_service_by_its_name(tmp_path):
     assert not _services(conn)
 
 
-def test_an_axiom_calls_kind_never_changes_its_direction(tmp_path):
+def test_an_axiom_calls_type_gives_its_kind_and_only_a_call_word_changes_its_direction(tmp_path):
     def hit(**extra: str) -> list[tuple[str, str | None]]:
         fields = {k.replace("_", " "): v for k, v in extra.items()}
         return [("Partner", JO[0]), (CALL_TS, "3/5/2026 9:31:00 PM"),
@@ -531,8 +531,54 @@ def test_an_axiom_calls_kind_never_changes_its_direction(tmp_path):
         "Artifact[1]/Hit[5]": ("voicemail", "Voicemail"),
     }
     dirs = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")]
-    assert dirs == ["incoming", "outgoing", "incoming", "incoming", "unknown", "incoming"]
+    # Incoming beside Voicemail was not put through, as in a UFDR or Excel call; a kind or a word
+    # not read ("Phone") leaves the direction as it is
+    assert dirs == ["incoming", "outgoing", "incoming", "unknown", "unknown", "incoming"]
     assert _codes(conn)["call_kind_not_read"] == ("Artifact[1]/Hit[6]",)
+
+
+# a further column beside Direction Incoming -> direction stored: no column hides another
+FURTHER = [
+    ("Outgoing", "unknown"),
+    ("Dialed", "unknown"),
+    ("Missed", "missed"),
+    ("Rejected", "missed"),
+    ("Blocked", "unknown"),
+    ("Voicemail", "unknown"),
+    ("Incoming", "incoming"),
+    ("Phone", "incoming"),
+    ("Voice", "incoming"),
+    (None, "incoming"),
+]
+
+
+@pytest.mark.parametrize("status", ["Unknown", None])
+def test_no_excel_column_hides_another_ones_direction(tmp_path, status):
+    head = ["#", "Source", "Parties", "Direction", "Type", "Call Type", "Status", "Timestamp"]
+    when = "3/15/2026 9:31:00 PM(UTC-5)"
+    rows = [
+        [i, "Signal", "+15550100002", "Incoming", "Voice", further, status, when]
+        for i, (further, _w) in enumerate(FURTHER, 1)
+    ]
+    conn, _p = _import(_xlsx(tmp_path, {"Call Log": [head, *rows]}), CellebriteExcelImporter)
+    got = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY rowid")]
+    assert got == [w for _f, w in FURTHER]
+
+
+@pytest.mark.parametrize("status", ["Unknown", None])
+@pytest.mark.parametrize("first", [True, False])
+def test_no_axiom_field_hides_another_ones_direction(tmp_path, status, first):
+    """Call Type before or after Direction in the hit: the order says nothing."""
+    hits = []
+    for further, _w in FURTHER:
+        said = [("Direction", "Incoming"), *([("Call Type", further)] if further else [])]
+        hits.append(
+            [("Partner", JO[0]), ("Call Date/Time", "3/5/2026 9:31:00 PM"),
+             *(reversed(said) if first else said), *([("Call Status", status)] if status else [])]
+        )  # fmt: skip
+    conn, _p = _axiom(tmp_path, "iOS Call Logs", hits)
+    got = [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY rowid")]
+    assert got == [w for _f, w in FURTHER]
 
 
 @pytest.mark.parametrize("column", ["Call Status", "Status"])

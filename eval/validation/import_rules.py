@@ -51,7 +51,8 @@ Rules, field by field:
     M12-M14) and a mark elsewhere in the file could make a side the owner, each direction such a
     mark allows is accepted, and the record counted as weakly checked. Without `owners`, a
     direction only other records could settle is not checked.
-  - Call direction columns: Direction, Type and Status read together; a call kind (Voice,
+  - Call direction columns: Direction, Type and every Status read together, and a further
+    Direction or Type of the record when it holds one of the words below; a call kind (Voice,
     Video, FaceTime Audio...: CALL_KINDS) is skipped, and so is a Status that is only
     "Unknown". A first word incoming or received states
     incoming, outgoing, dialed or dialled outgoing, missed missed. Outgoing beside incoming:
@@ -368,11 +369,23 @@ def _connected(v: str) -> bool:
     return s.startswith(CONNECTED_STATUS) and not s.startswith(NOT_PUT_THROUGH)
 
 
-def call_reading(fields: dict[str, Any]) -> tuple[str, bool]:
+def _a_call_word(v: str) -> bool:
+    s = squeezed(v)
+    return (
+        first_word(v) in CALL_WORDS
+        or s in CONNECTED
+        or s.startswith((*NOT_ANSWERED, *NOT_PUT_THROUGH, *CONNECTED_STATUS))
+    )
+
+
+def call_reading(row: dict[str, Any]) -> tuple[str, bool]:
     """(direction, whether the columns disagree: row C1 of docs/ingest/sides.md)."""
-    values = [v for n in ("direction", "type", "status") if (v := text(fields, n)) is not None]
-    if (status := text(fields, "status")) is not None and squeezed(status) == "unknown":
-        values.pop()  # the last one read: a Status of "Unknown" says nothing
+    fields = row.get("fields") or {}
+    values = [v for n in ("direction", "type") if (v := text(fields, n)) is not None]
+    # every Status, but "Unknown" says nothing; a further Direction or Type only when it is a word
+    # read below
+    values += [v.strip() for v in written(row, "status") if squeezed(v) != "unknown"]
+    values += [v.strip() for v in written(row, "direction", "type") if _a_call_word(v)]
     values = [v for v in values if squeezed(v) not in CALL_KINDS]
     said = {v: CALL_WORDS.get(first_word(v)) for v in values}
     ins = [v for v in values if said[v] == "incoming"]
@@ -396,8 +409,8 @@ def call_reading(fields: dict[str, Any]) -> tuple[str, bool]:
     return "unknown", False
 
 
-def call_direction(fields: dict[str, Any]) -> str:
-    return call_reading(fields)[0]
+def call_direction(row: dict[str, Any]) -> str:
+    return call_reading(row)[0]
 
 
 # ---------------------------------------------------------------- records
@@ -538,9 +551,7 @@ def owners(rows: Any, skip: frozenset[str] = frozenset()) -> Owners:
         mark(_all_parties(r))
         if r["locator"] in skip:
             continue
-        caller, callee = _call_sides(
-            r, call_direction(r.get("fields") or {}), frozenset(a for a, _i in accounts)
-        )
+        caller, callee = _call_sides(r, call_direction(r), frozenset(a for a, _i in accounts))
         app = text(r.get("fields") or {}, "source") or "unknown"
         saw(app, [p for p in (caller, callee) if p], tuple(r["order"]))
     # judged at once against every other mark and every waiting one of another group (app,
@@ -1020,7 +1031,7 @@ def call_sides_disagree(
     says so only where the owner is known for the call's app (a party of the call marked the
     owner's, or such an account), as for messages (row M12)."""
     f = row.get("fields") or {}
-    direction, columns = call_reading(f)
+    direction, columns = call_reading(row)
     if columns:
         return "direction_columns_disagree"  # C1
     frm, to, unroled = _call_parties(row)
@@ -1065,7 +1076,7 @@ def _call_sides(
 def call(row: dict[str, Any], own: Owners | None = None) -> dict[str, Any]:
     f = row.get("fields") or {}
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
-    direction = "unknown" if call_sides_disagree(row, apps) else call_direction(f)
+    direction = "unknown" if call_sides_disagree(row, apps) else call_direction(row)
     caller, callee = _call_sides(row, direction, apps)
     return {
         "app": text(f, "source") or "unknown",

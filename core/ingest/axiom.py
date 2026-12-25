@@ -86,8 +86,9 @@ IMPORTER_NAME = "axiom"
 # (shared mapper, cellebrite 0.5.0).
 # 0.4.1: an app notice with no stated direction is no longer incoming (shared mapper,
 # cellebrite 0.5.1).
-# 0.4.2: a call's Status "Unknown" no longer clears the direction it states (shared mapper,
-# cellebrite 0.5.2).
+# 0.4.2: a call's Status "Unknown" no longer clears the direction it states, and every
+# Direction, Call Type and Status is read for one: Incoming beside Call Type Missed is missed
+# (shared mapper, cellebrite 0.5.2).
 IMPORTER_VERSION = "0.4.2"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
@@ -287,7 +288,8 @@ _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "duration": ("call duration", "duration"),
     "direction": ("direction", "call direction", "call type", "type"),
     "status": ("call status", "status"),
-    # read only for the call's kind (voice, video), never its direction: ASSUMED names
+    # read for the call's kind (voice, video), and for its direction beside the Direction
+    # ("Missed", cellebrite_common._direction_values): ASSUMED names
     "kind": ("call type", "type"),
     "video_call": ("video call",),
     "deleted": ("deleted", "deleted state", "record status"),
@@ -960,7 +962,7 @@ class _Mapper:
                 "ts": get("ts"),
                 "duration": get("duration"),
                 "direction": get("direction"),
-                "status": get("status"),
+                **self._every("status", _CALL_FIELDS["status"], loc, hit),
                 "deleted": get("deleted"),
                 **self._every("kind", _KIND_NAMES, loc, hit),
                 **self._every("video_call", _CALL_FIELDS["video_call"], loc, hit),

@@ -88,7 +88,8 @@ VERSION = "1.4.2"  # 1.3.0: LEAPP app chat and call tables join I1 by locator an
 # 1.4.0: a message's service and a call's kind join I2, and a listed copy must not state another
 # service than the message kept
 # 1.4.1: an app's own notice with no stated direction is direction unknown (sides M11')
-# 1.4.2: a call's Status "Unknown" says nothing, as a blank one does
+# 1.4.2: a call's Status "Unknown" says nothing, as a blank one does, and every Direction, Type and
+# Status a call writes is read for its direction
 N_PER_KIND = 300
 TEST_SEED = 20261215  # tests only; a scored run's seed comes from a merge commit
 SEED_RULE = (
@@ -925,7 +926,7 @@ def ufdr_written_so(
             if row is None:
                 continue
             f = row.get("fields") or {}
-            caller, callee = rules._call_sides(row, rules.call_direction(f), apps)
+            caller, callee = rules._call_sides(row, rules.call_direction(row), apps)
             if twice(caller, callee, stored, rules.text(f, "source") or "unknown"):
                 out.add(loc)
         return out

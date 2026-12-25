@@ -56,7 +56,9 @@ from core.review import audit_log
 # 0.5.1: an app notice (its sender is the tool's "System Message", no one's account) with no
 # stated direction has direction unknown, no longer incoming (`app_notice`).
 # 0.5.2: a call's Status "Unknown" says nothing, as a blank one does, so it no longer clears the
-# direction another column states (`_says_nothing`).
+# direction another column states (`_says_nothing`), and every Direction, Type and Status column
+# is read for a call's direction, not only the first of each (`_direction_values`). A notice
+# whose party cell holds "System Message" twice, as identifier and name, is one too.
 IMPORTER_VERSION = "0.5.2"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
@@ -624,7 +626,7 @@ _IMESSAGE_RE = re.compile(r"(?<![a-z])i[\s_\-]*message")
 _SERVICES_ONLY_RE = re.compile(r"i[\s_\-]*message|sms|mms|rcs|and|[\s_\-/\\,;&+|()]")
 _APP_ID_RE = re.compile(r"[a-z][\w\-]*(?:\.[\w\-]+)+", re.I)
 SERVICE_FIELDS = ("service", "type")
-# "kind": AXIOM's Call Type and Type beside its Direction, never read for direction
+# "kind": every Direction, Type and Status value of a UFDR or AXIOM call (`_direction_values`)
 KIND_FIELDS = ("direction", "type", "kind", "status")
 
 
@@ -740,6 +742,8 @@ def sender_owner(row: Row, app: str | None = None) -> str | None:
 # "X created the group"): Cellebrite writes "System Message" or "System message", and GroupMe's
 # own account is "system".
 _NOTICE_SENDERS = frozenset({"system message", "system"})
+# an Excel or AXIOM party cell holds the identifier and the name in a row, here the same words
+_NOTICE_CELLS = _NOTICE_SENDERS | {f"{s} {s}" for s in _NOTICE_SENDERS}
 
 
 def app_notice(senders: list[Party]) -> bool:
@@ -749,8 +753,9 @@ def app_notice(senders: list[Party]) -> bool:
     if not senders:
         return False
     s = senders[0]
-    said = s.identifier if s.identifier is not None else s.name
-    return said is not None and " ".join(said.split()).casefold() in _NOTICE_SENDERS
+    if s.identifier is not None:
+        return " ".join(s.identifier.split()).casefold() in _NOTICE_SENDERS
+    return s.name is not None and " ".join(s.name.split()).casefold() in _NOTICE_CELLS
 
 
 def status_only(row: Row) -> bool:
@@ -943,19 +948,49 @@ def _not_answered(value: str) -> bool:
     return _squeezed(value).startswith(_NOT_ANSWERED)
 
 
+def _call_word(value: str) -> bool:
+    """Whether a value is one the direction rule reads: a direction, or a status saying the call
+    was not answered, not put through or connected."""
+    v = _squeezed(value)
+    return (
+        _CALL_DIR.get(_first_word(value)) is not None
+        or _not_answered(value)
+        or v.startswith(_NOT_PUT_THROUGH)
+        or v in _CONNECTED
+        or _says_connected(value)
+    )
+
+
+def _direction_values(row: Row) -> list[str]:
+    """What a call's columns say about its direction: its Direction and Type, every Status, and
+    any further Direction or Type column ('Call Type' beside 'Type', a field written twice;
+    `kind` holds a UFDR's and AXIOM's) whose value is one the rule reads (`_call_word`), so no
+    column hides what another one says (review of #394). A further value it does not read
+    ('Phone', 'Cellular call') is no statement about direction. A call kind and a Status of
+    "Unknown" are skipped (`_CALL_KINDS`, `_says_nothing`)."""
+    said = [("direction", row.text("direction")), ("type", row.text("type"))]
+    said += [("status", v) for v in row.texts("status")]
+    further = [v for v in row.texts("direction", "type", "kind") if _call_word(v)]
+    return [
+        v
+        for f, v in [*said, *(("type", v) for v in further)]
+        if v is not None and _squeezed(v) not in _CALL_KINDS and not _says_nothing(f, v)
+    ]
+
+
 def not_put_through(row: Row) -> bool:
     """An Incoming call whose other columns say blocked, voicemail or answered elsewhere."""
-    values = [v for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
+    values = _direction_values(row)
     return any(_CALL_DIR.get(_first_word(v)) is CallDirection.INCOMING for v in values) and any(
         _squeezed(v).startswith(_NOT_PUT_THROUGH) for v in values
     )
 
 
 def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
-    """A call's direction from its Direction, Type and Status columns, read together so the
-    result never depends on which column holds which value. A call kind such as Voice or Video
-    (`_CALL_KINDS`) is skipped: it neither states nor contradicts a direction. So is a Status of
-    "Unknown" (`_says_nothing`), whatever the call's length.
+    """A call's direction from every Direction, Type and Status column (`_direction_values`), read
+    together so the result never depends on which column holds which value. A call kind such as
+    Voice or Video (`_CALL_KINDS`) is skipped: it neither states nor contradicts a direction. So is
+    a Status of "Unknown" (`_says_nothing`), whatever the call's length.
     - Columns saying both Outgoing and Incoming (or Received) disagree: UNKNOWN.
     - Outgoing: OUTGOING whatever its status (the phone placed it; 'Missed' then means the other
       side did not answer).
@@ -970,9 +1005,8 @@ def stated_call_direction(row: Row) -> tuple[CallDirection | None, str | None]:
       so the coverage page still names it). 'Rejected' or 'Declined' alone stays unread: an
       export could use it for an outgoing call the other side declined.
     Returns (direction, an unread or disagreeing raw value)."""
-    said = [(f, v) for f in ("direction", "type", "status") if (v := row.text(f)) is not None]
-    every = [v for _f, v in said]
-    values = [v for f, v in said if _squeezed(v) not in _CALL_KINDS and not _says_nothing(f, v)]
+    values = _direction_values(row)
+    every = row.texts("direction", "type", "status", "kind")
     stated = {v: _CALL_DIR.get(_first_word(v)) for v in values}
     ins = [v for v in values if stated[v] is CallDirection.INCOMING]
     outs = [v for v in values if stated[v] is CallDirection.OUTGOING]
@@ -1038,11 +1072,7 @@ def call_columns_disagree(row: Row) -> bool:
     answered) beside a status saying it connected. An Incoming call beside a status this mapper
     does not read ('Established (Wi-Fi)') is not C1: its sides are kept, its direction unknown
     (`incoming_calls_status_not_read`). Claude review on #325."""
-    values = [
-        v
-        for f in ("direction", "type", "status")
-        if (v := row.text(f)) is not None and _squeezed(v) not in _CALL_KINDS
-    ]
+    values = _direction_values(row)
     stated = {v: _CALL_DIR.get(_first_word(v)) for v in values}
     ins = any(s is CallDirection.INCOMING for s in stated.values())
     outs = any(s is CallDirection.OUTGOING for s in stated.values())

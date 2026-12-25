@@ -457,12 +457,15 @@ def test_excel_rows_whose_sides_disagree_are_counted_and_listed(make_xlsx, case_
     assert chat["flagged_locators"]["direction_only_in_status"] == ["Chats!3"]
 
 
-def test_an_app_notice_in_an_excel_report_has_no_direction(make_xlsx, case_db):
+@pytest.mark.parametrize(
+    "sender", ["System Message", "System Message System Message", "system system"]
+)
+def test_an_app_notice_in_an_excel_report_has_no_direction(make_xlsx, case_db, sender):
     """Row M11': "You called." from "System Message" was stored as received."""
     head = ["#", "Chat #", "Source", "From", "To", "Body", "Timestamp"]
     to, t = "+15550000001 Dana (owner)", "3/5/2026 9:31:00 PM(UTC-5)"
     rows = [
-        [1, "c1", "Signal", "System Message", to, "You called.", t],
+        [1, "c1", "Signal", sender, to, "You called.", t],
         [2, "c1", "Signal", "+15550000002 Alex", to, "hi", t],
     ]
     run(case_db, make_xlsx({"Chats": [head, *rows]}))

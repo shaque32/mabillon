@@ -55,7 +55,8 @@ from core.ingest.cellebrite_common import is_forwarded_label
 # 0.6.0: the message service a Type states and the call kind VideoCall, Type and Status state,
 # read apart from the importer (package_service, package_call_kind).
 # 0.6.1: an app notice with no stated direction is checked as direction unknown (row M11').
-# 0.6.2: a call's Status "Unknown" is read as a blank one.
+# 0.6.2: a call's Status "Unknown" is read as a blank one, and every Direction, Type and Status a
+# call writes is read for its direction.
 CHECK_VERSION = "0.6.2"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
@@ -286,9 +287,10 @@ class CallRec:
     model_id: str | None
     ts_raw: str | None
     duration_raw: str | None
-    direction: str | None  # Direction, else Type, as written
-    # Type and Status as written (either can say an incoming call was not answered)
-    answered: tuple[str | None, str | None]
+    # its first Direction and first Type, each Status, and each Direction and Type, as written
+    stated: tuple[str | None, str | None]
+    statuses: tuple[str, ...]
+    further: tuple[str, ...]
     sender: str | None
     recipient: str | None
     state: str | None
@@ -814,8 +816,9 @@ class Tally:
             model_id=f.attrs.get("id"),
             ts_raw=_first_raw(f.fields, CALL_TS),
             duration_raw=_text(f.fields.get("duration")),
-            direction=_text(f.fields.get("direction")) or _text(f.fields.get("type")),
-            answered=(_text(f.fields.get("type")), _text(f.fields.get("status"))),
+            stated=(_text(f.fields.get("direction")), _text(f.fields.get("type"))),
+            statuses=tuple(_written(f, "status")),
+            further=tuple(_written(f, "direction", "type")),
             sender=(frm[0][0] or frm[0][1]) if frm else None,
             recipient=(to[0][0] or to[0][1]) if to else None,
             state=_state(f),
@@ -994,21 +997,34 @@ def _squeeze(v: str) -> str:
 _CONNECTED_PREFIXES = ("established", "answered", "connected", "accepted")
 
 
+def _call_values(x: CallRec) -> list[str]:
+    """Each value a call's direction is read from: its Direction and Type, every Status but one
+    that is only "Unknown", and a further Direction or Type that holds a word read here (one that
+    does not, such as 'Phone', states nothing). Never a call kind."""
+
+    def read_here(v: str) -> bool:
+        s = _squeeze(v)
+        starts = (*_UNANSWERED_STATUS, *_NOT_PUT_THROUGH, *_CONNECTED_PREFIXES)
+        word = v.strip().lower().split(" ")[0]
+        return word in _CALL_WORDS or s in _CONNECTED_WORDS or s.startswith(starts)
+
+    values = [v for v in x.stated if v is not None]
+    values += [v for v in x.statuses if _squeeze(v).strip() != "unknown"]
+    values += [v for v in x.further if read_here(v)]
+    return [v.strip() for v in values if _squeeze(v) not in _CALL_KIND_WORDS]
+
+
 def call_direction(x: CallRec) -> str | None:
-    """The direction a call's Direction, Type and Status state together, read separately from
-    the importer and whatever column holds which value; a call kind (Voice, Video) is skipped,
-    and so is a Status that is only "Unknown".
+    """The direction a call's Direction, Type and Status state together (`_call_values`), read
+    separately from the importer and whatever column holds which value; a call kind (Voice, Video)
+    is skipped, and so is a Status that is only "Unknown".
     Outgoing beside Incoming or Received states none (they disagree); Outgoing otherwise is
     outgoing whatever its status. Missed, or Incoming with a status saying missed, declined or
     never connected, is missed, unless a value says it connected (established, answered,
     connected or accepted, not answered elsewhere): then none. Incoming blocked, sent to
     voicemail or answered elsewhere, or with any value not in `_CONNECTED_WORDS`, states none.
     None when nothing states one."""
-    kind, status = x.answered
-    if status is not None and _squeeze(status) == "unknown":
-        status = None  # it says nothing, like a blank one
-    written = [x.direction, kind, status]
-    values = [v for v in written if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
+    values = _call_values(x)
     said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in values]
     squeezed = [_squeeze(v) for v in values]
     if "outgoing" in said:
@@ -1047,8 +1063,7 @@ def call_columns_disagree(x: CallRec) -> bool:
     """A call's Direction, Type and Status state two directions: Outgoing beside Incoming or
     Received, or missed (or an Incoming call not answered) beside a status saying it connected
     (docs/ingest/sides.md)."""
-    written = [x.direction, *x.answered]
-    values = [v for v in written if v is not None and _squeeze(v) not in _CALL_KIND_WORDS]
+    values = _call_values(x)
     said = [_CALL_WORDS.get(v.lower().split(" ")[0]) for v in values]
     squeezed = [_squeeze(v) for v in values]
     if "outgoing" in said:

@@ -1611,3 +1611,63 @@ def test_ufdr_check_catches_a_status_of_unknown_that_clears_the_direction(tmp_pa
     monkeypatch.setattr(cellebrite_common, "_says_nothing", lambda field, value: False)
     path = _status_unknown_package(tmp_path / "su.ufdr")
     assert ufdr_check.run(path).shareable["differences"] > 0
+
+
+# a second Direction, Type or Status on the call, beside Direction Incoming -> direction stored
+_WRITTEN_TWICE = [
+    ("Status", "Outgoing", "unknown"),
+    ("Status", "Missed", "missed"),
+    ("Status", "Rejected", "missed"),
+    ("Status", "Blocked", "unknown"),
+    ("Status", "Voicemail", "unknown"),
+    ("Status", "Cancelled", "unknown"),  # every Status counts, read or not
+    ("Status", "Established", "incoming"),
+    ("Status", "Unknown", "incoming"),
+    ("Type", "Outgoing", "unknown"),
+    ("Type", "Missed", "missed"),
+    ("Type", "Blocked", "unknown"),
+    ("Type", "Phone", "incoming"),  # no word about direction
+    ("Direction", "Outgoing", "unknown"),
+    ("Direction", "Missed", "missed"),
+]
+
+
+def _written_twice_package(path: Path) -> Path:
+    calls = [
+        model(
+            "Call",
+            field("Source", "Instagram"),
+            ts_field("TimeStamp", T),
+            field("Direction", "Incoming"),
+            field("Type", "Voice"),
+            field("Status", first),
+            field(name, second),
+            many("Parties", [_p(OTHER, False, "From"), _p(ME, True, "To")]),
+            id=f"tw{n}-{first}",
+        )
+        for first in ("Unknown", "")
+        for n, (name, second, _want) in enumerate(_WRITTEN_TWICE)
+    ]
+    return write_package(path, report_xml({"Call": calls}))
+
+
+def test_no_direction_type_or_status_hides_a_second_one_in_all_three_readers(tmp_path):
+    path = _written_twice_package(tmp_path / "tw.ufdr")
+    conn, _payload = _import(path)
+    want = {f"Call[{n}]": w for n, (_f, _v, w) in enumerate(_WRITTEN_TWICE * 2, 1)}
+    assert {k: v[0] for k, v in _calls(conn).items()} == want
+    expected = _plain_expectations(path, tmp_path / "plain")
+    assert {k: expected[k]["direction"] for k in want} == want
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_ufdr_check_catches_a_second_status_left_unread(tmp_path, monkeypatch):
+    from core.ingest import cellebrite_common
+
+    def first_only(row):
+        said = [(f, row.text(f)) for f in ("direction", "type", "status")]
+        return [v for f, v in said if v and v not in ("Voice", "Unknown")]
+
+    monkeypatch.setattr(cellebrite_common, "_direction_values", first_only)
+    path = _written_twice_package(tmp_path / "tw.ufdr")
+    assert ufdr_check.run(path).shareable["differences"] > 0

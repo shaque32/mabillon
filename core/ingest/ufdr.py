@@ -90,8 +90,8 @@ IMPORTER_NAME = "ufdr"
 # (shared mapper, cellebrite 0.5.0); a copy stating another service is listed, never dropped.
 # 0.5.1: an app notice with no stated direction is no longer incoming (shared mapper,
 # cellebrite 0.5.1).
-# 0.5.2: a call's Status "Unknown" no longer clears the direction it states (shared mapper,
-# cellebrite 0.5.2).
+# 0.5.2: a call's Status "Unknown" no longer clears the direction it states, and every
+# Direction, Type and Status is read for one (shared mapper, cellebrite 0.5.2).
 IMPORTER_VERSION = "0.5.2"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
@@ -2383,7 +2383,7 @@ class _RecordMapper:
             "duration": duration,
             "direction": m.text("direction"),
             "type": m.text("type"),
-            "status": m.text("status"),
+            **_numbered("status", m.every("status")),
             "deleted": state,
             **_numbered("kind", m.every(*_CALL_KIND_NAMES)),
             **_numbered("video_call", video),
