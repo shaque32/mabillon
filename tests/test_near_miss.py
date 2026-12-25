@@ -225,6 +225,26 @@ def test_an_answer_lapses_when_the_claim_or_the_finding_changes(near):
     assert _verified(near) == [PASS]
 
 
+def test_taking_the_claim_out_and_putting_it_back_keeps_the_answer(near):
+    _answer(near)
+    redecide(near, EXAMINER)
+    set_claim_status(near, "C12", ClaimStatus.REMOVED, EXAMINER)
+    set_claim_status(near, "C12", ClaimStatus.ACCEPTED, EXAMINER)
+    assert all(n.answer is not None and n.answer.confirmed for n in _state(near).near)
+    redecide(near, EXAMINER)
+    assert _verdict(near) is Verdict.CONTRADICTED and FAIL not in _verified(near)
+
+
+def test_words_with_a_comma_between_them_keep_the_claim_in_the_report(tmp_path):
+    quote = "i cleared some that chat from here"
+    text = f'On March 19, 2026, PETROV texted REYES: "{quote}".'
+    conn = _case(tmp_path, text, quote, body="i deleted, all that chat from here")
+    left_out: dict[str, str] = {}
+    page = html.unescape(render_report(conn, left_out=left_out))
+    assert not left_out and "deleted, all" in page
+    conn.close()
+
+
 def test_verify_bundle_refuses_an_answer_no_expert_gave(near, tmp_path):
     _answer(near)
     redecide(near, EXAMINER)
@@ -267,6 +287,9 @@ def test_a_wrong_weekday_waits_and_the_claim_stays_not_tested(dated):
     assert any(text == NEAR_DATE_STEP for _p, text in st.needs())
     assert st.evidence == []  # no record is retrieved for it, and no model is asked
     assert _verified(dated) == [PASS]
+    page = html.unescape(render_report(dated))
+    assert "No record can settle it, because it is about the claim's own words" in page
+    assert "It needs a passing check" not in page[page.index('id="C12"') : page.index('id="C13"')]
 
 
 def test_a_confirmed_date_says_what_it_does_not_mean_under_the_verdict(dated):

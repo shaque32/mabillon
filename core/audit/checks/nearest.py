@@ -9,7 +9,8 @@ about it (core/audit/near_miss.py), and only then is it contradicted.
 The shapes are a closed list. Anything else shows nothing:
 
 1. Near words: one message on the claim's phone and in the claim's time range, at most two words
-   different from the quoted ones.
+   different from the quoted ones, unless a record or a confirmed fact says it is someone else's.
+   Another app, or a side no confirmed link settles, is said.
 2. Exact words, sent at another time or on another app.
 3. A call between the same two sides that began in the minute the claim states, or the minute
    before or after it, off by 1 hour, 12 hours, 1 day or the zone's UTC offset. Not when any
@@ -63,6 +64,7 @@ from core.audit.checks._common import (
     window_str,
 )
 from core.audit.checks.caller import CallerCheck
+from core.audit.checks.sender import someone_else
 from core.contracts import (
     Assumption,
     AssumptionParams,
@@ -87,7 +89,8 @@ _CURLY = str.maketrans({"\u2018": "'", "\u2019": "'"})
 @dataclass(frozen=True)
 class _Word:
     folded: str
-    written: str
+    start: int  # where it stands in the text it was read from
+    end: int
 
 
 @dataclass(frozen=True)
@@ -99,12 +102,18 @@ class _Found:
 
 
 def _words(text: str) -> list[_Word]:
-    """The words of a text, each as written and folded (case, curly apostrophes) to compare."""
+    """The words of a text, folded (case, curly apostrophes) to compare, and where each stands."""
     plain = text.translate(_CURLY)  # one character for one, so the spans fit the text
-    return [
-        _Word(plain[m.start() : m.end()].casefold(), text[m.start() : m.end()])
-        for m in _WORD.finditer(plain)
-    ]
+    return [_Word(m.group().casefold(), *m.span()) for m in _WORD.finditer(plain)]
+
+
+def _written(text: str, words: list[_Word]) -> str:
+    """The words in quotation marks exactly as the text has them, with what stands between them.
+    Apart when that holds a quotation mark, which would end the quote early."""
+    whole = text[words[0].start : words[-1].end]
+    if not re.search(r'["\u201c\u201d]', whole):
+        return f'"{whole}"'
+    return " then ".join(f'"{text[w.start : w.end]}"' for w in words)
 
 
 type _Change = tuple[list[_Word], list[_Word]]
@@ -120,18 +129,18 @@ def _size(changes: list[_Change]) -> int:
     return sum(max(len(a), len(b)) for a, b in changes)
 
 
-def _said(changes: list[_Change]) -> list[str]:
-    """How the message differs, in its own words and the claim's, as written."""
+def _said(changes: list[_Change], quote: str, text: str) -> list[str]:
+    """How the message (`text`) differs from the claim's `quote`, each word for word."""
     out = []
     for claim, record in changes:
-        ours = " ".join(w.written for w in record)
-        theirs = " ".join(w.written for w in claim)
+        ours = _written(text, record) if record else ""
+        theirs = _written(quote, claim) if claim else ""
         if ours and theirs:
-            out.append(f'It says "{ours}" where the claim says "{theirs}"')
+            out.append(f"It says {ours} where the claim says {theirs}")
         elif ours:
-            out.append(f'It also says "{ours}", which the claim does not')
+            out.append(f"It also says {ours}, which the claim does not")
         else:
-            out.append(f'It does not say "{theirs}", which the claim does')
+            out.append(f"It does not say {theirs}, which the claim does")
     return out
 
 
@@ -155,7 +164,11 @@ def _once(rows: list[Row]) -> list[Row]:
 def _closest_words(quote: list[_Word], text: str) -> list[_Change] | None:
     """The smallest difference between the quote and a run of whole sentences of the message
     (the whole message included), when it is small enough; None otherwise."""
-    parts = [w for s in _SENTENCE_END.split(text) if (w := _words(s))]
+    ends = [m.start() for m in _SENTENCE_END.finditer(text)] + [len(text)]
+    words, parts = _words(text), []
+    for a, b in zip([0, *ends], ends, strict=False):
+        if part := [w for w in words if a <= w.start < b]:
+            parts.append(part)
     best: list[_Change] | None = None
     for i in range(len(parts)):
         run: list[_Word] = []
@@ -242,14 +255,75 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
     row, changes = near[0]
     if windows and row.ts_utc is None:
         return None
+    other = _whose(data, a, claim, row)
+    if other is None:
+        return None
     when = "; ".join(window_str(w) for w in windows)
     return _Found(
         row,
         f'Messages in {", ".join(sources)} for "{p.quoted_text}" ({TEXT_MATCH}), then for a '
         f"message at most {MOST_WORDS} words different"
         + (f"; window {when}" if when else "; the claim states no time"),
-        ["None has these words", "One message is close: " + _at(data, row), *_said(changes)],
+        [
+            "None has these words",
+            "One message is close: " + _at(data, row),
+            *other,
+            *_said(changes, p.quoted_text or "", row.text or ""),
+        ],
     )
+
+
+def _on_app(row: Row, channels: list[str]) -> str:
+    stored = f", stored as {row.service.upper()}" if row.service else ""
+    return f"It is on {row.app}{stored}, and the claim says {', '.join(channels)}"
+
+
+def _whose(
+    data: CaseData, a: Assumption, claim: Sequence[Assumption], row: Row
+) -> list[str] | None:
+    """What a near-words message does not show about who and where: another app, or a side no
+    record or confirmed fact settles, each said. None when one says the message is someone
+    else's: then the claim is not about it. Read from every core assumption that quotes these
+    words, so each of them says the same."""
+    quote, tied = fold_text(a.params.quoted_text or ""), tied_people(data)
+    same = [a] + [
+        x
+        for x in claim
+        if x.is_core and x.id != a.id and fold_text(x.params.quoted_text or "") == quote
+    ]
+    same.sort(key=lambda x: x.id)
+    people = {pid for x in same for pid in x.params.person_ids}
+    out = []
+    for channels in sorted({tuple(x.params.channels) for x in same}):
+        named = [c for c in channels if c.strip().lower() != CALL_CHANNEL]
+        if named and not channel_ok(row, named):
+            out.append(_on_app(row, named))
+    senders = {
+        p.label: p for x in same if x.template_id == "sender" for p in parties(data, x.params)
+    }
+    for party in senders.values():
+        if row.sender not in data.accounts:
+            out.append("Who sent it is not recorded")
+        elif row.sender not in data.account_ids(party.keys):
+            if someone_else(data, row, party.keys, tied):
+                return None
+            out.append(f"No confirmed link ties its sender to {party.label}")
+    for party in {p.label: p for x in same for p in parties(data, x.params)}.values():
+        ids = data.account_ids(party.keys)
+        if party.label in senders or row.accounts & ids:
+            continue
+        others = [data.accounts[x] for x in row.accounts if x in data.accounts]
+        theirs = [x for x in others if not x.is_owner]
+        if any(data.accounts[x].is_owner for x in ids) and len(theirs) == len(others):
+            continue  # the phone's own side, which its log leaves out
+        if any((who := tied.get(x.key, set())) and not who & people for x in theirs):
+            return None
+        out.append(
+            f"No confirmed link ties anyone on it to {party.label}"
+            if theirs
+            else f"It does not record {party.label} on it"
+        )
+    return list(dict.fromkeys(out))
 
 
 def _elsewhere(
@@ -293,8 +367,7 @@ def _elsewhere(
         return None
     said = ["One message has these exact words: " + _at(data, row)]
     if other_app:
-        stored = f", stored as {row.service.upper()}" if row.service else ""
-        said.append(f"It is on {row.app}{stored}, and the claim says {', '.join(channels)}")
+        said.append(_on_app(row, channels))
     if other_time:
         said.append("Its time is outside the claim's time range")
     when = "; ".join(window_str(w) for w in windows)
@@ -397,10 +470,18 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
     if len({_minute(r) for r, _ in close}) != 1:
         return None
     row, step = close[0]
+    more = list({r.id: r for r, _ in close if r.id != row.id}.values())
+    # placed by both sides, or not known by which: two calls, and either may be the claim's
+    if more and len({_placed(data, r) for r in (row, *more)}) + (_placed(data, row) is None) > 1:
+        return None
     return _Found(
         row,
         f"Calls between the two sides in {', '.join(sources)}; window {window_str(w)}",
-        ["None is in the window", f"One call is close: {_at(data, row)}, {step}"],
+        [
+            "None is in the window",
+            f"One call is close: {_at(data, row)}, {step}",
+            *_twice(data, more),
+        ],
         timed=True,
     )
 
@@ -421,11 +502,7 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
         f"One call began in the minute the claim states: {_at(data, first)}",
         "It was placed by the other side",
     ]
-    if more:
-        said.append(
-            f"{', '.join(_at(data, r) for r in more)} began in the same minute and was placed the "
-            "same way, so it may be this call stored twice"
-        )
+    said += _twice(data, more)
     if as_claimed:
         n = len(as_claimed)
         said.append(
@@ -440,6 +517,18 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
         f"window {window_str(p.window)}",
         said,
     )
+
+
+def _placed(data: CaseData, r: Row) -> bool | None:
+    """True when the phone placed the call, False when the other side did; None if not known."""
+    return data.accounts[r.sender].is_owner if r.sender in data.accounts else None
+
+
+def _twice(data: CaseData, more: list[Row]) -> list[str]:
+    return more and [
+        f"{', '.join(_at(data, r) for r in more)} began in the same minute and was placed the "
+        "same way, so it may be this call stored twice"
+    ]
 
 
 def _stated(w: TimeWindow) -> datetime | None:

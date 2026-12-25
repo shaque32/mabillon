@@ -12,11 +12,13 @@
     make it, not one of them alone. "Exchanged messages" with no number stays as rule 3e' has it.
   - A claim contradicted by its count alone is now labeled, so its records can be reviewed. That is
     up to 20 more model calls for such a claim.
+  - When such a claim's items to review do not show every record that was counted, the claim page
+    lists the counted records under the verdict.
   - On a count, the review hint says: accept a record that is one of those counted, dismiss one
     that is not.
   - A scoped bundle always ships a dismissed record that a claim's count includes, because the
     verdict rests on it. The report (0.51.0) says which records are at issue.
-- Where: local only
+- Where: branch (not merged)
 - Verified: tests/test_rules_count_number.py (every review of one to four records, for "exactly",
   "at least" and "at most" 0 to 5, on a count that passed, failed or stayed open; case01 and case04
   from the examiner's decision to the report and to a bundle that verifies). 30,000 random phone

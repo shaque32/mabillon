@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from core.audit.assumptions import CLAIM_ONLY_TEMPLATES
 from core.contracts import (
     Assumption,
     AssumptionKind,
@@ -517,6 +518,11 @@ class _Writer:
             return None, self.count_line(rule, reason, a)
         if rule == "2" and a is not None:
             if "is not covered" in reason:
+                if a.template_id in CLAIM_ONLY_TEMPLATES:
+                    return None, (
+                        f"Still open: {self.said(a)}. No record can settle it, because it is about "
+                        "the claim's own words. An expert says whether the date is wrong."
+                    )
                 if "is proposed, but no expert has confirmed it" in reason:
                     return None, (
                         f"Not established: {self.said(a)}. Who uses the phone is proposed but "

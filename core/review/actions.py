@@ -313,7 +313,7 @@ def answer_near_miss(
                 near_miss.CONFIRM_ACTION if confirm else near_miss.OPEN_ACTION,
                 {
                     "claim_id": claim_id,
-                    "claim_sha256": testability.claim_sha256(conn, claim_id),
+                    "claim_sha256": near_miss.claim_sha256(conn, claim_id),
                     "assumption_id": x.assumption.id,
                     "check_id": x.check.id,
                     "check_name": x.check.check_name,

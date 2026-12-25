@@ -349,3 +349,20 @@ def test_the_extra_records_dismissed_reach_the_report_and_the_bundle(tmp_path):
         export.export_bundle(conn, out, WHO, counsel_confirmed=True, include=include)
         assert not [f for f in verify_bundle(out) if f.level == FAIL]
     assert dismiss(*day[2:]) == Verdict.CONTRADICTED  # "no record supports a wrong number"
+
+
+def test_the_page_lists_the_counted_records_no_item_shows(tmp_path):
+    """A failed count is labeled now, so a labeler can find none of its records relevant: the page
+    then lists them, and does not say there is no evidence."""
+    from ui.pages import Page, claim_page
+
+    conn = rp.build_case("case04", tmp_path / "case04.db")
+    gold = GoldKey(rp.load_jsonl(rp.gold_path("case04"), rp.GoldClaim))
+    comps = rp.model_free_components(conn, rp.assumption_sheet("case04"), gold)
+    comps.labeler = PhraseLabeler()
+    comps.model_runs = (*comps.model_runs, FAKE_STANCE_RUN)
+    pipeline.run_audit(conn, comps, claim_ids=["C27"])
+    page = claim_page(conn, Page("t", "expert:Dana Reyes"), "C27")
+    conn.close()
+    assert "The count of the phone's records does not match the number the claim" in page
+    assert "Records the failed check cites (5)" in page and "No relevant evidence items" not in page

@@ -2727,7 +2727,21 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         ev.append(_agent_fail_card(page, conn, st, proposed, back))
     if st.near:
         ev.append(_near_miss_card(page, conn, st, back))
-    if st.unlabeled and d is not None and d.verdict is Verdict.CONTRADICTED and not st.stale:
+    contradicted = d is not None and d.verdict is Verdict.CONTRADICTED and not st.stale
+    # a failed count is labeled like any claim (rules 0.11.0), so its records can be missing
+    # among the items: then they are listed, or the page would say there is nothing
+    have = {x.record_id for x in st.evidence if x.stance is not Stance.IRRELEVANT}
+    count_records = (
+        contradicted
+        and not st.unlabeled
+        and any(
+            ch.check_name == "count"
+            and ch.outcome is CheckOutcome.FAIL
+            and not have.issuperset(ch.record_ids)
+            for ch in st.checks
+        )
+    )
+    if st.unlabeled and contradicted:
         # The run's own note (pipeline.unlabeled_reason) stays in the report; here, plainly,
         # and only while the verdict the rules gave is the contradiction that note leads to.
         failed_checks = [
@@ -2762,6 +2776,13 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         ev.append(_failed_check_records(conn, st, nested=None if beside else under))
     elif st.unlabeled:
         ev.append(f"<p class='muted'>{e(st.unlabeled)}</p>")
+    elif count_records:
+        ev.append(
+            "<p class='muted'>The count of the phone's records does not match the number the claim "
+            "states, so the verdict rules contradict it. These are the records that were counted. "
+            "The items to review do not show them all.</p>"
+        )
+        ev.append(_failed_check_records(conn, st, nested=None if beside else under))
     if st.untested:
         ev.append(_not_tested_block(conn, st))
         if "matches no person" in (st.not_tested or ""):
@@ -2776,7 +2797,9 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
             )
         )
     failed_cited = any(ch.outcome is CheckOutcome.FAIL and ch.record_ids for ch in st.checks)
-    none_found = not groups and not st.untested and not (st.unlabeled and failed_cited)
+    none_found = (
+        not groups and not st.untested and not (st.unlabeled and failed_cited) and not count_records
+    )
     # every card's and irrelevant line's record, read in one call for the page
     sources = screen_records.Sources(conn)
     of = {
@@ -3386,9 +3409,9 @@ def _near_miss_card(page: Page, conn: sqlite3.Connection, st: ClaimState, back: 
                 link_ = f" <a href='{e(link('/selection/context', id=rid))}'>Open it</a>"
         said_ = ""
         if n.answer is not None:
-            who = n.answer.by.removeprefix("expert:")
+            who = typed(n.answer.by.removeprefix("expert:"))
             word = yes if n.answer.confirmed else no
-            said_ = f"<p><strong>{e(who)} answered: {e(word)}.</strong> {said(n.answer.reason)}</p>"
+            said_ = f"<p><strong>{who} answered: {e(word)}.</strong> {said(n.answer.reason)}</p>"
         fields = (
             f"<input type='hidden' name='claim' value='{e(st.claim.id)}'>"
             f"<input type='hidden' name='check' value='{e(c.id)}'>"

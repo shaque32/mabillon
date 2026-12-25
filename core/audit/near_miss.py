@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from core.audit import rules
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES
 from core.audit.checks.claim_date import wrong_weekday
-from core.audit.testability import check_sha256, claim_sha256
-from core.contracts import Assumption, CheckOutcome, CheckResult, canonical_json
+from core.audit.testability import check_sha256
+from core.contracts import Assumption, CheckOutcome, CheckResult, Claim, canonical_json
 
 CONFIRM_ACTION = "near_miss.confirm"
 OPEN_ACTION = "near_miss.leave_open"
@@ -79,6 +79,24 @@ def named(assumptions: Iterable[Assumption], checks: Iterable[CheckResult]) -> l
     return sorted(out, key=lambda c: c.id)
 
 
+def claim_sha256(conn: sqlite3.Connection, claim_id: str) -> str:
+    """The claim as the page words it, hashed. Not its status: taking a claim out and putting it
+    back changes nothing an expert answered about."""
+    row = conn.execute(
+        "SELECT id, paragraph_id, text, claim_type FROM claims WHERE id = ?", (claim_id,)
+    ).fetchone()
+    return _claim_sha(list(row) if row else None)
+
+
+def row_sha256(claim: Claim) -> str:
+    """claim_sha256 of a claim as given, not as stored, for verify-bundle."""
+    return _claim_sha([claim.id, claim.paragraph_id, claim.text, claim.claim_type.value])
+
+
+def _claim_sha(row: list[object] | None) -> str:
+    return hashlib.sha256(json.dumps(row).encode("utf-8")).hexdigest()
+
+
 def seen_sha256(claim_sha: str, check: CheckResult) -> str:
     """What the page showed, hashed: the check's result and the claim's text."""
     shown = {"check": check_sha256(check), "claim": claim_sha}
@@ -122,8 +140,8 @@ def confirmed(
     before: int | None = None,
 ) -> frozenset[str]:
     """rules.decide_verdict's confirmed_near for one claim: the near misses an expert said the
-    claim is about and wrong about. claim_sha: the claim's row as the run read it (the stored one
-    when not given)."""
+    claim is about and wrong about. claim_sha: the claim as the run read it (`row_sha256`; the
+    stored one when not given)."""
     found = named(assumptions, checks)
     if not found:
         return frozenset()

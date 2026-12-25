@@ -2287,7 +2287,7 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
             claim_id,
             assumptions,
             checks,
-            claim_sha=testability.row_sha256(_claim_as_tried(claim, log, positions[claim_id])),
+            claim_sha=near_miss.row_sha256(_claim_as_tried(claim, log, positions[claim_id])),
             before=positions[claim_id],
         )
         decision = rules.decide_verdict(

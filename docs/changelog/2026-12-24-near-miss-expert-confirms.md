@@ -8,16 +8,18 @@
   the exact words at another time or on another app; one call between the two that began in the
   stated minute (or the one beside it) but off by 1 hour, 12 hours, 1 day or the zone's offset.
   Nothing is named when a second record fits as well, when another call on the phone fits the
-  claim's own time, when the words are another person's, or when the message was forwarded. When
+  claim's own time, when the words are another person's, or when the message was forwarded. A
+  message on another app, or whose sender no confirmed link settles, is named with that said. When
   the difference is the time, it is named only if the extraction itself records the phone's zone,
   and it says the zone, its source and the time as stored.
-  (2) `claim_weekday` 1.0.0, calendar arithmetic on the claim's own words. The filler (28) adds the
+  (2) `claim_weekday` 1.0.0, calendar arithmetic on the claim's own words. The filler (27) adds the
   row (`claim_date`) for a weekday right before a full date with its own year, outside quoted words.
   No record is retrieved for it and no model is asked. With nothing else to test the claim still
   says "not tested".
   The claim page shows each near miss with two answers and a reason. Only an expert can answer.
   Each answer is an audit log entry that holds a hash of the result and the claim's text, so a
-  later audit that finds something else, or an edit, asks again; "No" takes a yes back. The audit,
+  later audit that finds something else, or an edit, asks again (taking the claim out and putting
+  it back does not); "No" takes a yes back. The audit,
   a verdict re-run and verify-bundle read the same answers. A confirmed wrong date prints the
   rule's own sentence right under the verdict: it does not say that the event did not happen.
   The rule's text is the one Arsh signed on 2026-12-24, unchanged. Report 0.49.0.

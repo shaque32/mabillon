@@ -78,6 +78,44 @@ def test_nothing_is_named_when_no_record_or_more_than_one_fits(rows):
     assert quoted(rows) is None
 
 
+def test_near_words_from_someone_else_are_not_this_message():
+    near = "bring the small van tonight"
+    assert quoted([msg(1, near, frm=THIRD)]) is None  # a confirmed link gives it to another person
+    assert found([msg(1, near, frm=THIRD)], quoted_text=QUOTE) is None  # the sender check alone
+    # the phone's owner wrote it, so the person the claim names did not
+    assert found([msg(1, near, frm=OWN, to=LINKED)], quoted_text=QUOTE) is None
+
+
+def test_near_words_say_what_is_not_known_about_who_and_where():
+    near = "bring the small van tonight"
+    r = found([msg(1, near, frm=None, to=None)], quoted_text=QUOTE)
+    assert r is not None and "Who sent it is not recorded" in r.detail
+    r = found([msg(1, near, frm=OTHER)], quoted_text=QUOTE)
+    assert r is not None and f"No confirmed link ties its sender to {Y}" in r.detail
+    r = quoted([msg(1, near, frm=OTHER)])
+    assert r is not None and f"No confirmed link ties anyone on it to {Y}" in r.detail
+    r = quoted([msg(1, near)], channels=["Signal"])
+    assert r is not None and f"It is on {APP}, and the claim says Signal" in r.detail
+    r = quoted([msg(1, near)])
+    assert r is not None and "link" not in r.detail and "claim says Signal" not in r.detail
+
+
+@pytest.mark.parametrize(
+    ("body", "claim", "said"),
+    [
+        ("i deleted, all that chat from here", "i cleared some that chat from here",
+         'It says "deleted, all" where the claim says "cleared some"'),
+        ("ok. i deleted -- all that chat from here", "i cleared, some that chat from here",
+         'It says "deleted -- all" where the claim says "cleared, some"'),
+        ('i "deleted" all that chat from here', "i cleared some that chat from here",
+         'It says "deleted" then "all" where the claim says "cleared some"'),
+    ],
+)  # fmt: skip
+def test_the_words_that_differ_are_quoted_exactly_as_written(body, claim, said):
+    r = found([msg(1, body)], quoted_text=claim, window=JUNE_2)
+    assert r is not None and said in r.detail
+
+
 def test_the_exact_words_at_another_time_need_the_phones_own_recorded_zone():
     # a row that names both sides fails the time check itself; one with no receiver leaves it open
     assert quoted([msg(1, QUOTE, LATER)]) is None
@@ -135,3 +173,11 @@ def test_a_call_is_not_named_when_another_may_be_the_claims_own():
     assert called([near, call(2, None, OTHER)]) is not None  # undated, with someone else
     assert called([call(1, "2026-06-02T14:00:30Z")]) is None  # two hours is not on the list
     assert called([call(1, "2026-06-02T15:00:30Z", OTHER)]) is None  # with someone else
+
+
+def test_calls_both_ways_in_the_close_minute_are_two_calls():
+    first, second = "2026-06-02T17:00:05Z", "2026-06-02T17:00:50Z"  # an hour after the claim's
+    assert called([call(1, first), call(2, second, frm=OWN, to=LINKED)]) is None
+    r = called([call(1, first), call(2, second)])  # placed the same way: maybe one, stored twice
+    assert r is not None and "msg" not in r.detail
+    assert "call:2 at" in r.detail and "may be this call stored twice" in r.detail
