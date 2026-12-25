@@ -2076,16 +2076,16 @@ class App:
         """Set up and run (ui/setup_page.py). asked: the address's fields, which name a step
         (open), a paragraph of the document (para) or every claim in one list (claims)."""
         case, page, job = self._open(), self._page(), self._job()
+        at_work = job if job is not None and job.running else None  # asked once, before the case
         if (
             job is not None
-            and not job.running
+            and at_work is None
             and job.kind in ("propose", "model_check")
             and self._reported is not job
             and page.flash is None
         ):  # how it ended, said once, and never over the answer to a form
             page.flash = (job.message, job.state != "done")
             self._reported = job
-        at_work = job if job is not None and job.running else None
         auditing = at_work is not None and at_work.kind == "audit"
         attempt = pipeline.latest_attempt(conn)
         if auditing or (attempt is not None and attempt["status"] == "running"):

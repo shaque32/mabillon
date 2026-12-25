@@ -350,7 +350,11 @@ def step_audit(w: Walk) -> None:
         need("The audit is paused" not in body, "the resumed audit paused again: " + body[:600])
     need(not w.expect_pause, "the stand-in was to pause the audit, and it did not")
     m = re.search(r"Where the (\d+) claims stand", body)
-    need("The audit is finished" in body and m, "the audit did not finish: " + body[:600])
+    if "The audit is finished" not in body or not m:  # with the reason, which the page folds
+        folded = w.page.locator("main").text_content() or ""
+        note = re.search(r"Note in the log(.{0,400})", folded, re.S)
+        why = f"note in the log: {note[1]}" if note else "no note in the log"
+        need(False, f"the audit did not finish ({why}): {body[:600]}")
     stand = [
         f"{x.locator('.n').inner_text()} {x.locator('.verdict').inner_text()}"
         for x in w.page.locator("main .rn-stand > li").all()

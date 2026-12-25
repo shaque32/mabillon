@@ -179,8 +179,8 @@ def _own(audit: Audit | None, job: jobs.Job) -> bool:
     claims: until then, and when it never got there, the latest audit is an earlier one."""
     if audit is None:
         return False
-    if job.running:
-        return audit.status == "running"
+    if audit.status == "running":
+        return True
     try:
         return parse_utc(audit.started) >= job.started_at
     except UNREAD:
@@ -237,6 +237,7 @@ class View:
     page: Page
     now: datetime
     job: jobs.Job | None
+    running: bool  # it ran when the page began to read the case
     audit: Audit | None  # what the page is about; None when a job has not begun to read
     before: tuple | None  # the row of the latest finished audit older than that one
     lines: tuple[Line, ...]  # its claims, in the order they are read
@@ -249,10 +250,6 @@ class View:
     names: dict[str, str]
     words: dict[str, str]  # each claim's own text
     opened: frozenset[str]
-
-    @property
-    def running(self) -> bool:
-        return self.job is not None and self.job.running
 
     @cached_property
     def done(self) -> tuple[Line, ...]:
@@ -335,11 +332,15 @@ def _read(
     opened: str,
     now: datetime,
 ) -> View:
-    rows = _runs(conn)
+    # Asked before the case is read, and once: an audit that ends in between has stored how it
+    # ended by then. The other way round it would look broken off.
     running = job is not None and job.running
+    rows = _runs(conn)
     audit = _audit(conn, rows[0]) if rows else None
     if running and not _own(audit, job):  # type: ignore[arg-type]
         audit = None  # nothing is read yet: what is stored is the audit before this one
+    elif audit is not None and audit.status != "running":
+        running = False  # its end is stored, and its job has only to wind up
     older = rows if audit is None else rows[1:]
     config = audit.config if audit is not None else {"cloud": cloud.record() if cloud else None}
     st = S.standing(conn, ready, busy=running)
@@ -356,6 +357,7 @@ def _read(
         page=page,
         now=now,
         job=job,
+        running=running,
         audit=audit,
         before=next((r for r in older if r[1] == "completed"), None),
         lines=lines,
