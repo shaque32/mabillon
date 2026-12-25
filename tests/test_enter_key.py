@@ -33,7 +33,7 @@ OWN_FORMS = {
     "pages.py": 2,  # Page.form, and one that only reads (search)
     "help_pages.py": 1,  # it only reads: the flags download
     "parts.py": 1,  # it only reads: the box that finds
-    "setup_page.py": 1,  # the file import
+    "setup_files.py": 1,  # the file import
 }
 
 
@@ -167,6 +167,6 @@ def test_no_page_writes_its_own_form_unseen():
         if (n := len(re.findall(r"<form method=", p.read_text(encoding="utf-8"))))
     }
     assert found == OWN_FORMS
-    source = (UI / "setup_page.py").read_text(encoding="utf-8")
+    source = (UI / "setup_files.py").read_text(encoding="utf-8")
     start = source.index("action='/case/import'")
     assert "NO_ENTER" in source[start : start + 120]

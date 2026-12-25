@@ -971,5 +971,8 @@ def test_a_file_that_was_not_imported_is_named_and_a_passphrase_is_never_kept(tm
     req = Request("POST", "/case/import", {}, {**_headers(), "content-type": ctype}, {})
     app.handle_upload(req, io.BytesIO(body), len(body))
     page = get(app, "/setup")
-    assert page.status == 200 and b"[typed name 1] is not a readable PDF" in page.body
-    assert '\u201c<span class="q">Leader.pdf</span>\u201d' in page.body.decode("utf-8")
+    text = page.body.decode("utf-8")
+    assert page.status == 200 and "Mabillon cannot open [typed name 1]" in text
+    assert '\u201c<span class="q">Leader.pdf</span>\u201d' in text
+    # and at the field it was chosen in, as the file's own name
+    assert 'Mabillon cannot open <span class="q">Leader.pdf</span>. Nothing was added' in text

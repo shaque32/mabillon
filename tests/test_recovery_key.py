@@ -75,6 +75,21 @@ def test_an_unfinished_encryption_is_named_in_the_case_list(make_app):
     assert "Encryption not finished" in listing and "still readable on disk" in listing
 
 
+def step_2(app) -> str:  # noqa: ANN001
+    """Where the case's AI runs, which asks for the key and says where the one in use is kept."""
+    return get(app, "/setup", open="model").text
+
+
+def save_key(app, key: str, **form: str) -> None:  # noqa: ANN001
+    """Step 2's form, with a key pasted: one form for the choice, the statement and the key."""
+    post(app, "/cloud/case", mode="fast", allowed="1", api_key=key, **form)
+
+
+HERE = "<b>Saved on this computer</b><small>Not encrypted. Every case without a key of its own"
+IN_THE_CASE = "<b>Saved in this case, encrypted</b>"
+ONLY = "name='scope' value='case'"  # the box: keep it in this case only
+
+
 def test_the_cloud_key_line_names_where_the_key_is_and_it_can_be_removed(tmp_path, monkeypatch):
     from core.llm import cloud
     from ui.app import App
@@ -85,21 +100,24 @@ def test_the_cloud_key_line_names_where_the_key_is_and_it_can_be_removed(tmp_pat
     app = App(home=tmp_path / "cases", port=8765, model_check=None, cloud_config=config)
     post(app, "/expert", name="Test Expert")
     post(app, "/case/new", name="Plain case")
-    post(app, "/cloud/key", api_key="sk-ant-FAKE-test-000000000000")
-    assert "saved on this computer, not encrypted" in get(app, "/setup").text
+    assert ONLY not in step_2(app)  # a case that is not encrypted cannot keep it encrypted
+    save_key(app, "sk-ant-FAKE-test-000000000000")
+    assert HERE in step_2(app)
     post(app, "/case/new", name="Sealed case", encrypt="1", passphrase=PASS, passphrase2=PASS)
     post(app, "/case/recovery/done", next="/setup")
-    page = get(app, "/setup").text
-    assert "not encrypted" in page and "seal a key in this case instead" in page
-    post(app, "/cloud/key", api_key="sk-ant-FAKE-sealed-00000000000", scope="case")
-    assert "saved in this case, encrypted" in get(app, "/setup").text
+    page = step_2(app)
+    assert HERE in page and "Keep it in this case only, encrypted with the case's key" in page
+    save_key(app, "sk-ant-FAKE-sealed-00000000000", scope="case")
+    page = step_2(app)
+    assert IN_THE_CASE in page and "read only while the case is unlocked" in page
     post(app, "/cloud/key/remove")
-    assert "saved on this computer, not encrypted" in get(app, "/setup").text  # the file's
+    page = step_2(app)
+    assert "Removed the Anthropic key saved in this case." in page and HERE in page  # the file's
     post(app, "/cloud/key/remove")
-    assert (
-        "No cloud key yet" in get(app, "/setup").text
-        and "Paste the key Mabillon gave you" in get(app, "/setup").text
-    )
+    page = step_2(app)
+    assert HERE not in page and IN_THE_CASE not in page and "Remove the saved key" not in page
+    assert "Step 2 of 5: Claude needs an AI key" in page
+    assert "The key Mabillon gave you, or your firm's own key" in page
 
 
 def test_a_key_pasted_in_an_encrypted_case_serves_every_case_by_default(tmp_path, monkeypatch):
@@ -116,25 +134,27 @@ def test_a_key_pasted_in_an_encrypted_case_serves_every_case_by_default(tmp_path
     post(app, "/expert", name="Test Expert")
     post(app, "/case/new", name="First case", encrypt="1", passphrase=PASS, passphrase2=PASS)
     post(app, "/case/recovery/done", next="/setup")
-    page = get(app, "/setup").text
-    assert "Every case on this computer" in page and "value='computer' checked" in page
-    post(app, "/cloud/key", api_key="sk-ant-FAKE-first-0000000000000")  # default: every case
+    page = step_2(app)  # the box starts empty: every case, and what that means beside it
+    assert f"{ONLY} form='cloud-choice'>" in page
+    assert "Otherwise it is saved on this computer for every case, not encrypted" in page
+    save_key(app, "sk-ant-FAKE-first-0000000000000")
     sealed = encryption.secret_path(app.case.db, cloud.CASE_SECRET)
     assert config.exists() and not sealed.exists()
-    post(app, "/cloud/key", api_key="sk-ant-FAKE-old-sealed-000000000", scope="case")
+    save_key(app, "sk-ant-FAKE-old-sealed-000000000", scope="case")
     assert sealed.exists()
-    post(app, "/cloud/key", api_key="sk-ant-FAKE-pilot-0000000000000", scope="computer")
+    save_key(app, "sk-ant-FAKE-pilot-0000000000000")  # the box unticked
     assert not sealed.exists()  # the case's own key would otherwise win over the new one
     assert cloud.load_config(config, case_db=app.case.db).api_key.startswith("sk-ant-FAKE-pilot")
-    assert "saved on this computer, not encrypted" in get(app, "/setup").text
+    assert HERE in step_2(app)
     post(app, "/case/new", name="Second case", encrypt="1", passphrase=PASS, passphrase2=PASS)
     post(app, "/case/recovery/done", next="/setup")
     assert cloud.load_config(config, case_db=app.case.db).api_key.startswith("sk-ant-FAKE-pilot")
 
 
 def test_replacing_a_sealed_key_keeps_it_sealed_unless_every_case_is_chosen(tmp_path, monkeypatch):
-    """A case that already holds a sealed key pre-selects Only this case, and a form sent
-    without a choice seals the new key too: it never moves out of the case's encryption."""
+    """A case that already holds a sealed key stands with the box ticked, so the next key is kept
+    in it too unless its examiner unticks that, and a key sent to its own address without a choice
+    is sealed as well: it never moves out of the case's encryption by itself."""
     from core import encryption
     from core.llm import cloud
     from ui.app import App
@@ -146,9 +166,8 @@ def test_replacing_a_sealed_key_keeps_it_sealed_unless_every_case_is_chosen(tmp_
     post(app, "/expert", name="Test Expert")
     post(app, "/case/new", name="Sealed case", encrypt="1", passphrase=PASS, passphrase2=PASS)
     post(app, "/case/recovery/done", next="/setup")
-    post(app, "/cloud/key", api_key="sk-ant-FAKE-first-sealed-0000000", scope="case")
-    page = get(app, "/setup").text
-    assert "value='case' checked" in page and "value='computer' checked" not in page
+    save_key(app, "sk-ant-FAKE-first-sealed-0000000", scope="case")
+    assert f"{ONLY} checked form='cloud-choice'>" in step_2(app)
     post(app, "/cloud/key", api_key="sk-ant-FAKE-second-sealed-000000")  # no choice sent
     sealed = encryption.secret_path(app.case.db, cloud.CASE_SECRET)
     assert sealed.exists() and not config.exists()

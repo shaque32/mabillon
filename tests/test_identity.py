@@ -244,8 +244,8 @@ def test_the_report_lists_a_confirmed_link_as_a_limitation(conn):
 HOST = {"host": "127.0.0.1:8765"}
 
 
-def _get(app: App, path: str):  # noqa: ANN202
-    return app.handle(Request("GET", path, {}, dict(HOST)))
+def _get(app: App, path: str, **query: str):  # noqa: ANN202
+    return app.handle(Request("GET", path, query, dict(HOST)))
 
 
 def _post(app: App, path: str, **form: str):  # noqa: ANN202
@@ -273,7 +273,12 @@ def test_the_identities_page_flow(conn):
     assert "Rejected by Test Expert" in page  # an expert by name; the log keeps the role
     assert "identity change(s) since the last audit" not in page  # no audit has run here
     check_report_text(page)
-    assert "Open Identities" in _get(app, "/setup").text
+    # Set up says what waits there, on the step about who used each phone
+    owners = _get(app, "/setup", open="owners").text
+    assert (
+        "A link between a person and an account waits for your decision. "
+        "<a href='/identities'>Open People and accounts</a>" in owners
+    )
 
 
 def test_identity_styles_do_not_reach_the_claim_page_sidebar():

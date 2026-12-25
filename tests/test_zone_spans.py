@@ -414,16 +414,26 @@ def test_a_claim_on_a_phone_that_crossed_zones_on_its_day_stays_untested(tmp_pat
     assert str(refused.value) == ZONE_CHANGED
 
 
-def test_the_case_screen_offers_no_zone_for_a_phone_that_changed_zone(tmp_path: Path) -> None:
+def _step_4(conn: sqlite3.Connection) -> str:
+    """Who used each phone, on Set up and run: where a phone's time zone is said or given."""
+    from core.casework.cloud import CloudChoice
     from ui.pages import Page
-    from ui.setup_page import _devices
+    from ui.setup_case import Setup
+    from ui.setup_phones import step
 
+    case = Setup((), (), {}, "", CloudChoice(False, ""), {})
+    return step(Page("t", "test"), conn, case).body
+
+
+def test_the_case_screen_offers_no_zone_for_a_phone_that_changed_zone(tmp_path: Path) -> None:
     conn, _ = _import(tmp_path / "moved", _crossing_phone((NY, LA)))
-    html = _devices(conn, Page("t", "expert:test"), "/case")
+    html = _step_4(conn)
     assert "No time zone can be given. The phone recorded more than one time zone" in html
-    assert "/device/zone" not in html
+    assert "Its times: more than one time zone" in html
+    assert "/device/zone" not in html and "name='zone" not in html
     conn, _ = _import(tmp_path / "none", Lava(leapp="ALEAPP"))
-    assert "/device/zone" in _devices(conn, Page("t", "expert:test"), "/case")
+    html = _step_4(conn)
+    assert "name='zone.dev:p'" in html and "Its times: no time zone recorded" in html
 
 
 def test_a_zone_given_before_the_phone_showed_a_change_is_named_as_set_aside(
@@ -436,8 +446,7 @@ def test_a_zone_given_before_the_phone_showed_a_change_is_named_as_set_aside(
     from core.report.html import _limitations, sources
     from core.review import actions
     from core.zones import device_zones, given_zones, set_aside_zones
-    from ui.pages import Page
-    from ui.setup_page import _devices
+    from ui.parts import day
 
     (tmp_path / "first").mkdir()
     (tmp_path / "again").mkdir()
@@ -456,8 +465,10 @@ def test_a_zone_given_before_the_phone_showed_a_change_is_named_as_set_aside(
     assert device_zones(conn) == {dev: None}
     ((zone, by, at),) = set_aside_zones(conn).values()
     assert (zone, by) == (NY, "expert:jane")
-    html = _devices(conn, Page("t", "expert:test"), "/case")
-    assert f"The zone {NY} that expert:jane gave on {at} is set aside and not read." in html
+    html = _step_4(conn)
+    # who gave it reads as a name on the screen, and when on this computer's calendar; the report
+    # below keeps both as they are stored
+    assert f"The zone {NY} that jane gave on {day(at)} is set aside and not read." in html
     assert "/device/zone" not in html
     text = _limitations(conn, sources(conn))
     assert "A time zone the expert gave a phone was set aside." in text

@@ -669,8 +669,8 @@ def _screen(tmp_path: Path, monkeypatch):  # noqa: ANN001, ANN202
     app = App(home=tmp_path / "cases", port=8765, model_check=None,
               cloud_config=tmp_path / "cloud.json")  # fmt: skip
 
-    def get(path: str):  # noqa: ANN202
-        return app.handle(Request("GET", path, {}, dict(host)))
+    def get(path: str, **query: str):  # noqa: ANN202
+        return app.handle(Request("GET", path, query, dict(host)))
 
     def post(path: str, **form: str):  # noqa: ANN202
         form.setdefault("token", app.token)
@@ -683,27 +683,60 @@ def _screen(tmp_path: Path, monkeypatch):  # noqa: ANN001, ANN202
 
 def test_the_setup_page_attests_per_case_and_keeps_the_key_local(tmp_path, monkeypatch):
     app, get, post = _screen(tmp_path, monkeypatch)
-    page = get("/setup").text
-    assert "Where this case&#x27;s AI runs" in page or "Where this case's AI runs" in page
-    assert "Not chosen yet" in page and "On this computer" in page
-    assert "No cloud key yet" in page
+    page = get("/setup", open="model").text
+    assert "Where should this case's AI run?" in html.unescape(page)
+    assert "Step 2 of 5: choose where the AI runs" in page and "On this computer" in page
+    # no key is saved, so the field for one stands open
+    assert re.search(r"<h2><label for='aikey'>AI key</label></h2>.*id='aikey'", page, re.S)
 
-    post("/cloud/key", api_key="not a key")
-    assert not (tmp_path / "cloud.json").exists()
-    post("/cloud/key", api_key=KEY)
+    for wrong in ("not a key", "sk-ant-short", "sk-ant-with a space in it"):
+        post("/cloud/case", mode="fast", allowed="1", api_key=wrong)
+        assert not (tmp_path / "cloud.json").exists() and _cloud_entry(app) == {}
+        assert wrong not in get("/setup", open="model").text  # a key is never shown, right or not
+    post("/cloud/case", mode="fast", allowed="1", api_key=KEY)
     assert cloud.load_config(tmp_path / "cloud.json").api_key == KEY
-    page = get("/setup").text
-    assert KEY not in page and "An Anthropic key is saved on this computer" in page
+    page = get("/setup", open="model").text
+    assert KEY not in page and "<b>Saved on this computer</b>" in page
+    assert "Not encrypted. Every case without a key of its own uses it." in page
 
-    post("/cloud/case", mode="fast", allowed="1")
     assert "cloud" not in app.case.settings  # kept in the case database, not case.json
     page = get("/setup").text
-    assert "Every model step" in page and "Fast: Opus</a>" in page
+    assert "In the cloud: Claude, by Anthropic" in page and "Fast: Opus</a>" in page
 
     post("/cloud/case", mode="local", csam="1")
     page = get("/setup").text
     assert "On this computer</span>" in page
     assert "Offline" not in page  # CLAUDE.md: never describe Mabillon as offline
+
+
+def test_a_key_saved_with_the_statement_makes_the_statement_anew(tmp_path, monkeypatch):
+    """The statement says whose the key is, so another key is another statement, dated then; the
+    same choice sent again is not, and keeps the day it was made."""
+    app, get, post = _screen(tmp_path, monkeypatch)
+    post("/cloud/case", mode="fast", allowed="1", api_key=KEY)
+    first = _cloud_entry(app)["attested_at"]
+    post("/cloud/case", mode="fast", allowed="1")
+    assert _cloud_entry(app)["attested_at"] == first and _stated(app) == 1
+    assert app.flash == ("No change: this case uses Claude, in the cloud.", False)
+    post("/cloud/case", mode="fast", allowed="1", api_key=KEY + "-another")
+    assert _cloud_entry(app)["attested_at"] > first and _stated(app) == 2
+    # without the statement a key is not saved either
+    post("/cloud/case", mode="fast", api_key=KEY + "-third")
+    assert cloud.load_config(tmp_path / "cloud.json").api_key == KEY + "-another"
+    assert _stated(app) == 2
+
+
+def _stated(app) -> int:  # noqa: ANN001
+    """How many times the choice was recorded in the case's audit log."""
+    from core.db import connect
+
+    conn = connect(app.case.db)
+    try:
+        return conn.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE action = ?", (cloud_policy.ACTION,)
+        ).fetchone()[0]
+    finally:
+        conn.close()
 
 
 def _cloud_entry(app) -> dict:  # noqa: ANN001
@@ -717,29 +750,31 @@ def _cloud_entry(app) -> dict:  # noqa: ANN001
 
 
 def _choice(page: str) -> str:
-    """The choice of where the case's AI runs: its two cards and the two consent boxes. The cards
-    hold forms of their own (the key, the model check), so the choice's fields sit outside their
-    form and name it; each must, or the browser would not send it with Save the choice."""
-    box = page.split("<div id='cloud'>", 1)[1]
+    """The choice of where the case's AI runs: the two places, the statement and the box about a
+    minor. The card holds forms of its own (the key's Remove, the model check), so the choice's
+    fields sit outside their form and name it; each must, or the browser would not send it."""
+    box = page.split("id='cloud'", 1)[1]
     fields, form = box.split("<form id='cloud-choice' ", 1)
     assert form.startswith('method="post" action="/cloud/case"')
-    assert "Save the choice</button>" in form.split("</form>", 1)[0]
-    for name in ("mode", "allowed", "csam"):
+    assert re.search(r"<button type='submit'[^>]*>Save( and go (back )?to step \d)?</button>",
+                     form.split("</form>", 1)[0])  # fmt: skip
+    for name in ("mode", "allowed", "csam", "api_key"):
         tags = re.findall(rf"<input [^>]*name='{name}'[^>]*>", fields)
         assert tags and all("form='cloud-choice'" in t for t in tags), name
     assert len(re.findall(r"<input [^>]*name='mode'", fields)) == 2
-    # the consent boxes are whole and in view: neither sits in a fold
-    consent = fields.split("<div class='consent'>", 1)[1]
-    assert "<details" not in consent and "</details>" not in consent
-    # what the cards fold (the key, the local model's check) is not part of the choice
+    # the statement and the box are whole and in view: neither sits in a fold
+    for words in (cloud_policy.ATTESTATION, cloud_policy.CSAM_NOTE):
+        before = fields.split(html.escape(words), 1)[0]
+        assert before.count("<details") == before.count("</details>")
+    # what the card folds (how the times were worked out, another key) is not part of the choice
     return re.sub(r"<details\b.*?</details>", "", fields, flags=re.S)
 
 
 def test_a_new_case_has_no_choice_made_and_nothing_is_pre_ticked(tmp_path, monkeypatch):
     app, get, post = _screen(tmp_path, monkeypatch)
-    form = _choice(get("/setup").text)
+    form = _choice(get("/setup", open="model").text)
     assert " checked" not in form  # neither side, nor the attestation, is chosen for the expert
-    assert cloud_policy.ATTESTATION.split(" (", 1)[0] in html.unescape(form)
+    assert cloud_policy.ATTESTATION in html.unescape(form)
     assert _cloud_entry(app) == {}
 
 
@@ -751,31 +786,52 @@ def test_fast_needs_the_attestation_ticked_and_never_takes_a_csam_case(tmp_path,
     assert _cloud_entry(app) == {}  # nothing was saved
     post("/cloud/case", mode="fast", allowed="1")
     assert _cloud_entry(app)["allowed"] is True
-    form = _choice(get("/setup").text)
-    # shown unticked again, even once attested
+    # it stands ticked for the examiner who made it, with the name and the day
+    form = _choice(get("/setup", open="model").text)
+    assert "name='allowed' value='1' checked form='cloud-choice'>" in form
+    assert re.search(r"<small>Stated by Test Expert, [A-Z][a-z]{2} \d+, \d{4}</small>", form)
+    # and unticked for anyone else, who states it anew or leaves it
+    post("/expert", name="Another Expert")
+    form = _choice(get("/setup", open="model").text)
     assert "name='allowed' value='1' form='cloud-choice'>" in form
+    assert "<small>Stated by Test Expert, " in form
+    post("/cloud/case", mode="fast")
+    assert _cloud_entry(app)["attested_by"] == "expert:Test Expert"
+    post("/cloud/case", mode="fast", allowed="1")
+    assert _cloud_entry(app)["attested_by"] == "expert:Another Expert"
     post("/cloud/case", mode="local")
     entry = _cloud_entry(app)
     assert entry["chosen"] is True and entry["allowed"] is False
+    # withdrawn, it is not ticked again for anybody
+    form = _choice(get("/setup", open="model").text)
+    assert "name='allowed' value='1' form='cloud-choice'>" in form and "Stated by" not in form
 
 
 def test_the_setup_box_keeps_any_sexual_case_involving_a_minor_on_this_computer(
     tmp_path, monkeypatch
 ):
     app, get, post = _screen(tmp_path, monkeypatch)
-    form = _choice(get("/setup").text)
-    form = html.unescape(form)
-    assert f"For Fast: {cloud_policy.ATTESTATION}</span></label>" in form
+    form = html.unescape(_choice(get("/setup", open="model").text))
+    said = form.split("<h2>Your statement, needed for the cloud</h2>", 1)[1]
+    assert said.split("<span>", 1)[1].startswith(f"{cloud_policy.ATTESTATION}</span></label>")
     assert (
         f"{cloud_policy.CSAM_NOTE} This case then runs only on this computer. If unsure, tick it."
         in form
     )
+    # asked before the places it closes
+    assert form.index(cloud_policy.CSAM_NOTE) < form.index("name='mode'")
     post("/cloud/case", mode="fast", allowed="1", csam="1")
     assert _cloud_entry(app) == {}  # refused, nothing saved
     assert app.flash is not None and app.flash[1] is True
     assert f"a case that concerns {cloud_policy.MINOR_CONTENT} never uses cloud AI" in app.flash[0]
+    for mode in ({}, {"mode": "local"}):  # the box alone says it: no place needs picking
+        post("/cloud/case", csam="1", **mode)
+        assert _cloud_entry(app)["csam"] is True and _cloud_entry(app)["allowed"] is False
+    assert _stated(app) == 1
+    page = get("/setup", open="model").text
+    assert "This case stays on this computer." in page
+    post("/cloud/case", mode="local")
     post("/cloud/case", mode="local", csam="1")
-    assert _cloud_entry(app)["csam"] is True
     assert app.flash == (
         "Saved: this case concerns sexual material or conduct involving a minor, so every model "
         "step runs on this computer.",
@@ -801,7 +857,13 @@ def test_the_fast_explanation_names_what_each_step_sends(tmp_path, monkeypatch):
         assert words in explained
     assert "Never your files" not in explained  # the document's paragraphs are sent
     app, get, post = _screen(tmp_path, monkeypatch)
-    assert explained in html.unescape(get("/setup").text)
+    page = html.unescape(get("/setup", open="model").text)
+    means = page.split("<h2>What the cloud means for this case</h2>", 1)[1].split("</dl>", 1)[0]
+    # each part stands under what it answers; read one after the other they are the signed text
+    assert " ".join(re.findall(r"<dd>(.*?)</dd>", means)) == explained
+    # and before the cloud is picked, its own card says what is sent
+    card = page.split("value='fast'", 1)[1].split("</label>", 1)[0]
+    assert "Anthropic the document's paragraphs and excerpts of the phone records" in card
 
 
 def test_claims_and_the_audit_wait_for_the_choice(tmp_path, monkeypatch):
@@ -1196,8 +1258,12 @@ def test_the_cloud_choice_and_key_cannot_change_while_claims_are_proposed(tmp_pa
     entry = _cloud_entry(app)
     assert entry["allowed"] is True and entry["csam"] is False  # nothing changed mid-proposal
     assert cloud.load_config(tmp_path / "cloud.json").api_key == KEY
-    form = get("/setup").text.split('action="/cloud/case"', 1)[1].split("</form>", 1)[0]
-    assert "disabled>Save the choice</button>" in form
+    page = get("/setup", open="model").text
+    box = page.split("id='cloud'", 1)[1].split("</section>", 1)[0]
+    assert "You can change this when Claude is done." in box
+    assert "<form" not in box  # no Save, no Remove, no model check
+    fields = re.findall(r"<input [^>]*>", box)
+    assert len(fields) >= 5 and all(" disabled" in f for f in fields)
     job.end("done", "finished")
     post("/cloud/case", mode="local", csam="1")
     assert _cloud_entry(app)["csam"] is True

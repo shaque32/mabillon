@@ -103,6 +103,9 @@ from ui import (
     restore_pages,
     run_page,
     selection_pages,
+    setup_case,
+    setup_claims,
+    setup_forms,
     setup_page,
     theme,
     timeline_pages,
@@ -156,6 +159,7 @@ MAX_UPLOAD = 16 * 1024**3  # a full Cellebrite PDF report can run to gigabytes
 NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/claim/edit": ("audit",),
     "/claim/add": ("audit", "propose"),
+    "/claims/accept": ("audit",),
     "/claims/move": ("audit",),
     "/claims/accept_all": ("audit", "propose"),
     "/stipulate": ("audit",),
@@ -336,6 +340,10 @@ class App:
         # the claims whose verdict the last re-run changed, for the next page only, so their
         # rows are marked once (ui/theme.py, .changed): (case database, claim ids)
         self._changed: tuple[str, frozenset[str]] | None = None
+        # Set up and run's last refused form, to refill, and the last file it did not add, each
+        # with the case it was sent for (ui/setup_forms.py)
+        self._setup_draft: dict[str, str] | None = None
+        self._not_added: tuple[Path, setup_case.Refused] | None = None
         self.jobs = jobs.Jobs()
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
@@ -893,9 +901,7 @@ class App:
         if p == account_page.HERE:
             return self._settings(conn)
         if p == "/setup":
-            return self._html(
-                self._setup(conn, req.query.get("claims") == "1", req.query.get("open", ""))
-            )
+            return self._html(self._setup(conn, req.query))
         if p == "/run":
             return self._html(self._run(conn, req.query.get("open", "")))
         page = self._page()
@@ -1047,6 +1053,7 @@ class App:
             "/verdict": lambda: self._verdict(conn, f),  # type: ignore[arg-type]
             "/rationale/acknowledge": lambda: self._acknowledge(conn, f),  # type: ignore[arg-type]
             "/claim/edit": lambda: self._edit_claim(conn, f),  # type: ignore[arg-type]
+            "/claims/accept": lambda: self._accept_paragraph(conn, f),  # type: ignore[arg-type]
             "/claims/accept_all": lambda: self._accept_all(conn, f),  # type: ignore[arg-type]
             "/claim/add": lambda: self._add_claim(conn, f),  # type: ignore[arg-type]
             "/claims/move": lambda: self._move_claim(conn, f),  # type: ignore[arg-type]
@@ -1105,6 +1112,9 @@ class App:
                 back = "/cases"
             if req.path == "/exhibit/add" and self._added:
                 back = pages.link("/exhibit", id=self._added)
+            back = setup_forms.onward(f) or back
+            if not msg:  # the page it leads to says it
+                self.flash = None
         except (
             ReviewError,
             audit_log.ChainBroken,
@@ -1127,6 +1137,11 @@ class App:
             ):
                 self._close_broken(self.case)  # e.g. encrypting a case blocked since it opened
                 back = "/cases"
+            if isinstance(err, setup_forms.FieldError):
+                self.flash_link = err.link
+            draft = setup_forms.kept(req.path, f, err) if back.startswith("/setup") else None
+            if draft is not None and self.case is not None:
+                self._setup_draft = {**draft, "case": str(self.case.db)}
         except db.OperationalError as err:  # the audit held the database too long
             self.flash = (f"{verb}, the case database was busy ({err}). Try again.", True)
         return self._redirect(back)
@@ -1329,7 +1344,13 @@ class App:
             if not text:
                 raise ReviewError("the claim text is empty")
         actions.set_claim_status(conn, f.get("claim", ""), status, self.actor, text)
+        if setup_forms.onward(f):  # the last one of its paragraph: the page goes to the next
+            self.flash_link = ("Go back", f.get("next", ""))
         return f"Claim {_named(conn, f.get('claim', ''))} is {status.value}."
+
+    def _accept_paragraph(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        done, self.flash_link = setup_forms.accept_claims(conn, f, self.actor)
+        return done
 
     def _accept_all(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Accept, as written, the proposed claims the page listed (only those: a claim
@@ -1400,8 +1421,9 @@ class App:
         return f"Added {_named(conn, cid)}. It needs a full audit before it has a verdict."
 
     def _name_device(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        names = [n for n in f.get("names", "").split(",") if n.strip()]
-        kept = actions.name_device(conn, f.get("device", ""), names, self.actor)
+        kept = setup_forms.name_phones(conn, f, self.actor)
+        if kept is None:
+            return "No name was changed."
         if not kept:
             return "Names cleared." + _applies(conn, " Run the audit again to apply it.")
         return f"Saved {', '.join(kept)}." + _applies(
@@ -1409,6 +1431,8 @@ class App:
         )
 
     def _set_zone(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        if f.get("zone", "").strip():  # an empty one clears the zone given before
+            setup_forms.check_zone(f.get("device", ""), f["zone"])
         zone = actions.set_device_zone(conn, f.get("device", ""), f.get("zone", ""), self.actor)
         if zone is None:
             return "Time zone cleared." + _applies(conn, " Run the audit again to apply it.")
@@ -1417,9 +1441,9 @@ class App:
         )
 
     def _stipulate(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        actions.stipulate_device_owner(conn, f.get("device", ""), f.get("person", ""), self.actor)
+        said = setup_forms.say_of_phones(conn, f, self.actor)
         propose_links(conn)  # a renamed owner may carry other names now
-        return "Stipulation recorded." + _applies(conn, " Re-run the verdicts to apply it.")
+        return said
 
     # -- identities
 
@@ -1515,7 +1539,7 @@ class App:
 
     def _withdraw(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         actions.withdraw_stipulation(conn, f.get("id", ""), self.actor)
-        return "Stipulation withdrawn." + _applies(conn, " Re-run the verdicts to apply it.")
+        return "Stipulation withdrawn." + _applies(conn, setup_forms.to_apply(conn))
 
     # -- cases
 
@@ -1611,10 +1635,7 @@ class App:
         key = cases.recovery_key_for(case)
         if key is not None:
             self.recovery = (case.db, key)
-            return (
-                f"Made the encrypted case {case.name}. Write down its recovery key, shown at the "
-                "top of this page."
-            )
+            return f"Made the encrypted case {case.name}."
         return f"Made the case {case.name}. Import its files below."
 
     def _make_case(self, home: Path, f: dict[str, str]) -> cases.Case:
@@ -1709,9 +1730,11 @@ class App:
             again=None if partial else f.get("passphrase2", ""),
         )
         self.recovery = (case.db, done.recovery_key)
+        n = done.files
+        what = f"the database and {n:,} copied file{'' if n == 1 else 's'}" if n else "the database"
         return (
-            f"Encrypted {case.name}: the database and {done.files} copied file(s). Write down "
-            "its recovery key, shown at the top of this page."
+            f"Encrypted {case.name}: {what}. Write down its recovery key, shown at the top of "
+            "this page."
         )
 
     def _backup(self, f: dict[str, str]) -> str:
@@ -1776,101 +1799,63 @@ class App:
 
     # -- set up and run
 
-    def _setup(
-        self, conn: sqlite3.Connection, open_claims: bool = False, open_step: str = ""
-    ) -> str:
-        case = self._open()
-        page = self._page()
-        job = self._job()
-        running = job.kind if job is not None and job.running else None
-        order = cases.claim_order(case, conn)
-        check = self.last_check
-        if job is not None and job.check is not None:
-            check = job.check
-        if check is not None:
-            model_lines = check.lines
-            when = _when(check.checked_at_utc)
-            note = (
-                f"The model passed its check {when}."
-                if check.ok
-                else f"The model failed its check {when}. The audit cannot run until it passes."
-            )
-        elif self.model_check is None:
-            model_lines, note = None, "The model check is off for this screen."
-        else:
-            model_lines, note = (
-                None,
-                "Not checked yet. The audit checks the model before it starts, or check it now "
-                "(the first check reads the whole 9 GB file, a minute or two).",
-            )
-        if job is not None and job.kind == "model_check" and job.running and job.hashed:
-            done, total = job.hashed
-            note = f"Checking: SHA-256 of the model file, {done * 100 // max(total, 1)}%."
-        spc, source = jobs.seconds_per_call()
-        cloud_spc = jobs.CLOUD_SECONDS_PER_CALL if self._cloud_choice(conn).use else None
-        if cloud_spc is not None:
-            # the cloud rate is a constant from a test run on the synthetic case, whatever this
-            # computer's own speed file says about the local model
-            source = "measured in a test run on the cloud model; not this computer"
-        n = len(order)
-        if cloud_spc is None:
-            calls = f"about {jobs.CALLS_PER_CLAIM} model calls per claim at {spc:.0f} s per call"
-        else:
-            calls = (
-                f"about {jobs.CALLS_PER_CLAIM} cloud model calls per claim"
-                f" at {cloud_spc:.0f} s per call"
-            )
-        estimate = (
-            f"Rough estimate for {n} claims: "
-            f"{jobs.duration(jobs.estimate_seconds(n, spc, cloud_spc))} ({calls}, {source})."
-            if n
-            else ""
-        )
-        attempt = pipeline.latest_attempt(conn)
-        resumable = None
-        if attempt is not None and attempt["status"] != "running" and running != "audit":
-            resumable = (
-                f"The last audit stopped after {len(attempt['manifest'])} of "
-                f"{len(attempt['claim_order'] or ())} claims ({attempt['note'] or 'no reason'})."
-                " Resume it: finished claims reuse their stored model outputs."
-            )
-        # A finished propose or model check reports once, even over the "updates itself" note
-        # from starting it (a fast failure ends before the page that started it is shown).
+    def _setup(self, conn: sqlite3.Connection, asked: dict[str, str]) -> str:
+        """Set up and run (ui/setup_page.py). asked: the address's fields, which name a step
+        (open), a paragraph of the document (para) or every claim in one list (claims)."""
+        case, page, job = self._open(), self._page(), self._job()
         if (
             job is not None
             and not job.running
             and job.kind in ("propose", "model_check")
             and self._reported is not job
-        ):
-            if page.flash is None or page.flash[0].endswith(UPDATES):
-                page.flash = (job.message, job.state != "done")
+            and page.flash is None
+        ):  # how it ended, said once, and never over the answer to a form
+            page.flash = (job.message, job.state != "done")
             self._reported = job
+        at_work = job if job is not None and job.running else None
+        auditing = at_work is not None and at_work.kind == "audit"
+        attempt = pipeline.latest_attempt(conn)
+        if auditing or (attempt is not None and attempt["status"] == "running"):
+            attempt = None
+        check = self.last_check if job is None or job.check is None else job.check
+        cloud = self._cloud_choice(conn)
+        draft, refused = self._setup_draft, self._not_added
+        self._not_added = None
+        if self.expert:  # with no name yet a form is kept: the name is asked for first
+            self._setup_draft = None
+        audited = attempt is None and not auditing and _audited(conn)
+        proposing = at_work is not None and at_work.kind == "propose"  # it is still reading
+        bare, unread = ((), 0) if proposing else setup_claims.unread(conn)
         return setup_page.setup_page(
             conn,
             page,
-            inputs_folder=str(case.inputs),
-            order=order,
-            ready=cases.readiness(case, conn, self._cloud_choice(conn)),
-            counts=cases.source_counts(conn),
-            model_lines=model_lines,
-            model_note=note,
-            estimate=estimate,
-            job_kind=running,
-            resumable=resumable,
-            protection=protect.state(case),
-            recovery_key=self._recovery_for_open(),
-            recovery_unconfirmed=protect.recovery_unconfirmed(case),
-            cloud=self._cloud_choice(conn),
-            cloud_case=cloud_policy.case_cloud(conn),
-            cloud_key=self._cloud_key_state(),
-            cloud_key_from=self._cloud_key_source(),
-            audited=_audited(conn),
-            open_claims=open_claims,
-            open_step=open_step,
-            backup_root=str(backup.default_root(case)) if case.db.name == cases.DB_NAME else None,
-            model_ok=None
-            if check is None or (job is not None and job.running and job.kind == "model_check")
-            else check.ok,
+            setup_case.Setup(
+                ready=tuple(cases.readiness(case, conn, cloud)),
+                order=tuple(cases.claim_order(case, conn)),
+                records=cases.source_counts(conn),
+                inputs=str(case.inputs),
+                cloud=cloud,
+                choice=cloud_policy.case_cloud(conn),
+                key_problem=self._cloud_key_state(),
+                key_from=self._cloud_key_source(),
+                model=setup_case.model(check, at_work, off=self.model_check is None),
+                job=at_work,
+                attempt=attempt,
+                audited=audited,
+                late=setup_case.came_after(conn, pipeline.last_run(conn) if audited else None),
+                bare=bare,
+                unread=unread,
+                protection=protect.state(case),
+                recovery_key=self._recovery_for_open(),
+                recovery_unsure=protect.recovery_unconfirmed(case),
+                backup_to=str(backup.default_root(case)) if case.db.name == cases.DB_NAME else None,
+                open=asked.get("open", ""),
+                para=asked.get("para", ""),
+                listed=asked.get("claims") == "1",
+                draft=draft if draft is not None and draft["case"] == str(case.db) else {},
+                refused=refused[1] if refused is not None and refused[0] == case.db else None,
+                named=bool(self.expert),
+            ),
         )
 
     def _move_claim(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
@@ -1885,25 +1870,22 @@ class App:
     def _propose(self) -> str:
         _ = self.actor  # a named expert starts model work on the case
         case = self._open()
+        job = jobs.Job("propose", case.db)
         try:
             conn = connect_existing(case.db)
         except (*db.Error, CaseLocked, EncryptionError):
-            on_cloud = False
+            pass
         else:
             try:
                 choice = self._cloud_choice(conn)
                 where = cases.where_ai_runs(conn, choice)
-                on_cloud = choice.use
+                job.cloud = choice.use
             finally:
                 conn.close()
             if not where.ok:  # claims are proposed on the case's model, so it is chosen first
-                raise ReviewError(where.text[0].lower() + where.text[1:] + " See step 4.")
-        self.jobs.start(
-            jobs.Job("propose", case.db),
-            jobs.propose_job(extractor_for=self.extractor_for),
-        )
-        who = "The cloud model" if on_cloud else "The local model"
-        return f"{who} is proposing claims in the background. " + UPDATES
+                raise ReviewError(where.text[0].lower() + where.text[1:] + " See step 2.")
+        self.jobs.start(job, jobs.propose_job(extractor_for=self.extractor_for))
+        return ""  # step 3 says that it is at work, and how far it is
 
     def _check_model(self) -> str:
         if self.model_check is None:
@@ -1915,7 +1897,7 @@ class App:
             self.last_check = job.check
 
         self.jobs.start(jobs.Job("model_check", self._open().db), run)
-        return "Checking the model in the background. " + UPDATES
+        return ""  # step 2 says that it is at work, and how far it is
 
     # -- cloud
 
@@ -1958,38 +1940,42 @@ class App:
             return False
 
     def _cloud_case(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Where the case's AI runs, with the examiner's statement and, when the form has its
+        field (ui/setup_ai.py), the AI key. Refused, nothing of it is saved. A choice that stands
+        already is not recorded again, so a statement keeps the name and the day it was made; one
+        sent with another key is made anew, because it speaks of the key."""
         _ = self._open()
-        mode = f.get("mode", "")
-        csam = f.get("csam") == "1"
-        if mode not in ("fast", "local"):
-            raise ReviewError(
-                f"choose where this case's AI runs: {cloud_policy.FAST} or "
-                f"{cloud_policy.LOCAL.lower()}. Nothing was saved."
+        cloud = setup_forms.check_place(f)
+        key, said = f.get("api_key", "").strip(), ""
+        if cloud and key:
+            scope = "case" if f.get("scope") == "case" else "computer"
+            said = self._cloud_key({"api_key": setup_forms.check_key(key), "scope": scope})
+        elif cloud and "api_key" in f and self._cloud_key_source() is None:
+            raise setup_forms.FieldError(
+                "api_key",
+                "the cloud needs an AI key: paste it, or choose on this computer. Nothing was "
+                "saved.",
             )
-        if mode == "fast" and csam:
-            raise ReviewError(
-                f"a case that concerns {cloud_policy.MINOR_CONTENT} never uses cloud AI: choose "
-                f"{cloud_policy.LOCAL.lower()}. Nothing was saved."
-            )
-        if mode == "fast" and f.get("allowed") != "1":
-            raise ReviewError(
-                "Fast needs your statement about the protective order, the key's zero data "
-                "retention, your client's consent and that the case concerns no "
-                f"{cloud_policy.MINOR_CONTENT}: tick it, or choose "
-                f"{cloud_policy.LOCAL.lower()}. Nothing was saved."
-            )
-        entry = cloud_policy.set_cloud(conn, self.actor, allowed=mode == "fast", csam=csam)
-        if entry["csam"]:
+        minor, had = f.get("csam") == "1", cloud_policy.case_cloud(conn)
+        same = (had.get("chosen"), had.get("allowed"), had.get("csam")) == (True, cloud, minor)
+        same = same and (not cloud or had.get("attested_by") == self.actor)
+        if same and not said:
+            place = "Claude, in the cloud" if cloud else "the AI on this computer"
+            return f"No change: this case uses {place}."
+        cloud_policy.set_cloud(conn, self.actor, allowed=cloud, csam=minor)
+        if same:
+            return said
+        if minor:
             return (
                 f"Saved: this case concerns {cloud_policy.MINOR_CONTENT}, so every model step "
                 "runs on this computer."
             )
-        if entry["allowed"]:
+        if cloud:
             return (
-                f"Saved: {cloud_policy.FAST} for this case. If the cloud model stops answering,"
-                " the audit pauses."
+                "Saved: this case uses Claude, in the cloud. If it stops answering, the audit "
+                "pauses."
             )
-        return "Saved: every model step of this case runs on this computer."
+        return "Saved: this case uses the AI on this computer."
 
     def _cloud_key_remove(self) -> str:
         _ = self.actor
@@ -2255,7 +2241,7 @@ class App:
             else:
                 self.case = None
             _drain(stream, length)
-            self.flash = (f"Not imported: {err}", True)
+            self.flash = (f"Not added: {err}", True)
             return self._redirect("/cases")
         counted = _Counting(stream)
         written: list[Path] = []
@@ -2279,7 +2265,7 @@ class App:
         except CaseLocked as err:
             _drain(stream, length)
             self.case = None
-            self.flash = (f"Not imported: {err}", True)
+            self.flash = (f"Not added: {err}", True)
             return self._redirect("/cases")
         try:
             up = upload.parse(
@@ -2299,10 +2285,11 @@ class App:
             for p in written:
                 cases.discard(p)
             _drain(stream, length - counted.read_bytes)
-            self.flash = (f"Not imported: {err}", True)
+            self.flash = (f"Not added: {err}", True)
             return self._redirect(self._setup_files())
         _drain(stream, length - counted.read_bytes)
         self._keep_typed({"file": up.file_name or ""})
+        kind = up.fields.get("kind", "")
         conn = connect_existing(case.db)
         conn.execute("PRAGMA busy_timeout = 10000")
         try:
@@ -2312,17 +2299,17 @@ class App:
                 up.path,  # type: ignore[arg-type]
                 up.sha256,  # type: ignore[arg-type]
                 up.file_name or "",
-                up.fields.get("kind", ""),
+                kind,
                 self.actor,
                 date_order=up.fields.get("date_order") or None,
             )
-            self.flash = (
-                f"Imported {got.file_name} as {got.source_id}: {got.summary}. "
-                f"SHA-256 {got.sha256}.",
-                False,
-            )
+            self.flash = (setup_forms.imported(conn, got, kind), False)
         except Exception as err:  # noqa: BLE001 - any parser failure: nothing stored, say why
-            self.flash = (f"Not imported: {err}", True)
+            bad, why = setup_forms.refused(kind, up.file_name or "", err)
+            self._not_added = (case.db, bad)
+            self.flash = (f"Not added: {why}", True)
+            if bad.unread:
+                self.flash_link = ("See why", f"/setup?open=files#{bad.id}")
         finally:
             conn.close()
         return self._redirect(self._setup_files())
@@ -2559,8 +2546,13 @@ class App:
 
     def _keep_typed(self, form: dict[str, str]) -> None:
         """What this form typed that holds one of the four words, until the next form: whole, and
-        each name of a list."""
-        held = [form[k] for k in TYPED if FORBIDDEN_WORDS.search(form.get(k, ""))]
+        each name of a list. A field of several phones says which after a dot ("names.dev:1")."""
+        held = [
+            said
+            for field in TYPED
+            for k, said in form.items()
+            if k.partition(".")[0] == field and FORBIDDEN_WORDS.search(said)
+        ]
         self._typed = [n for text in held for n in dict.fromkeys((text, *text.split(",")))]
 
     def _named(self) -> list[tuple[str, str]]:
@@ -2674,9 +2666,6 @@ def _shown_verdicts(conn: sqlite3.Connection) -> dict[str, str] | None:
         return None
 
 
-UPDATES = "This page updates itself."
-
-
 def _named(conn: sqlite3.Connection, claim_id: str) -> str:
     """A claim as messages name it ("¶6.2", as on screen), not by its internal id."""
     return (claim_names(conn, [claim_id]) or [claim_id])[0]
@@ -2693,25 +2682,10 @@ def _of(n: int, total: int) -> str:
     return "Each has" if n == total else f"{n} {'has' if n == 1 else 'have'}"
 
 
-def _when(iso_utc: str) -> str:
-    """A check's time in words on this computer's clock: "today at 14:05", "on 3 Nov at 09:12"."""
-    try:
-        at = datetime.fromisoformat(iso_utc.replace("Z", "+00:00")).astimezone()
-    except ValueError:
-        return f"at {iso_utc}"
-    now = datetime.now(at.tzinfo)
-    clock = at.strftime("%H:%M")
-    if at.date() == now.date():
-        return f"today at {clock}"
-    return f"on {at.day} {at.strftime('%b')} at {clock}"
-
-
-def _audited(conn: sqlite3.Connection) -> str | None:
-    """The date of the last finished audit, or None."""
+def _audited(conn: sqlite3.Connection) -> bool:
+    """Whether the case's last full audit finished."""
     run = pipeline.last_run(conn)
-    if run is None or run.get("partial") or run.get("status") not in (None, "completed"):
-        return None
-    return cases.audited_on(conn, run)
+    return run is not None and not run.get("partial") and run.get("status") in (None, "completed")
 
 
 def _applies(conn: sqlite3.Connection, after_a_run: str) -> str:

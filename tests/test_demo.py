@@ -309,9 +309,9 @@ def test_screen_writes_sources_in_words_and_draws_a_shared_record_once(root):
     overview = app.handle(Request("GET", "/", {}, dict(HOST))).body.decode()
     assert "(dev:item1)" not in overview and "<dd><span class='mono'>item1</span></dd>" in overview
     assert 'Stipulated: <span class="q">Daniel Petrov used Apple iPhone 13 (A2482).' in overview
-    setup = app.handle(Request("GET", "/setup", {}, dict(HOST))).body.decode()
-    assert "Cellebrite Excel export, logical extraction" in setup
-    assert "<h2 id='files'>Files</h2>" in setup
+    files = app.handle(Request("GET", "/setup", {"open": "files"}, dict(HOST))).body.decode()
+    assert "Cellebrite Excel export, logical extraction" in files
+    assert '<h2><span class="q">item1.xlsx</span></h2>' in files
     report = render_report(connect(case.db))
     assert "tier derived" in report and "Chats!948" in report
 

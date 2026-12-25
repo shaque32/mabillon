@@ -424,7 +424,7 @@ def test_an_upload_to_a_case_blocked_since_it_opened_is_refused(tmp_path):
     assert r.header("Location") == "/cases" and app.case is None
     assert case.db.read_bytes() == before
     assert not any(case.inputs.iterdir()) if case.inputs.exists() else True
-    assert "Not imported: the audit log" in get(app, "/cases").text
+    assert "Not added: the audit log" in get(app, "/cases").text
 
 
 def test_databases_sharing_a_stem_get_their_own_anchor_files(tmp_path):

@@ -67,7 +67,7 @@ class Job:
     check: ModelCheck | None = None
     hashed: tuple[int, int] | None = None  # model check: bytes hashed of total
     components: pipeline.Components | None = None
-    cloud: bool = False  # an audit whose stance labels come from the cloud model
+    cloud: bool = False  # an audit's labels or a proposal's claims come from the cloud model
     stop: threading.Event = field(default_factory=threading.Event)
 
     @property
@@ -328,23 +328,32 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                     proposed += len(r.claims)
                     dropped += sum(not repeats_a_kept_claim(d.reason) for d in r.drops)
                     job.done += 1
-            job.end(
-                "done",
-                f"{proposed} claims proposed from {job.total} paragraphs"
-                + (
-                    f"; {dropped} left out by the claim checks (step 2 names each paragraph)"
-                    if dropped
-                    else ""
-                )
-                + ". Accept, edit or remove each one.",
-            )
+            job.end("done", _proposed(job, proposed, dropped))
         except ModelUnavailable as e:
             support_errors.note("propose", e)
-            job.end("failed", f"Claim proposal stopped after {job.done} paragraphs: {e}.")
+            read = f"{job.done:,} paragraph{'s' if job.done != 1 else ''}"
+            job.end("failed", f"Claim proposal stopped after {read}: {e}.")
         finally:
             conn.close()
 
     return run
+
+
+def _proposed(job: Job, claims: int, dropped: int) -> str:
+    """ "Claude proposed 20 claims from 17 paragraphs."."""
+    who = "Claude" if job.cloud else "The AI on this computer"
+    read = f"{job.total:,} paragraph{'s' if job.total != 1 else ''}"
+    said = (
+        f"{who} proposed {claims:,} claim{'s' if claims != 1 else ''} from {read}."
+        if claims
+        else f"{who} read {read} and proposed no claim that passed its checks."
+    )
+    if dropped and claims:
+        were = "was" if dropped == 1 else "were"
+        said += (
+            f" {dropped:,} more {were} left out by the claim checks: step 3 names each paragraph."
+        )
+    return said
 
 
 def model_check_job(model_check: ModelCheckFn) -> Callable[[Job], None]:

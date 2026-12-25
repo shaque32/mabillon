@@ -22,7 +22,8 @@ from core.ingest import tested
 from core.report import fmt
 from core.report.fmt import e, q
 from eval import demo
-from ui import log_words, parts, records, setup_page
+from tests.test_read_more_setup import at_work, drawn, having, in_view, opened, step_row
+from ui import log_words, parts, records
 from ui.app import App, Request
 
 PORT = 8766
@@ -556,39 +557,56 @@ def test_a_re_run_is_dated_by_how_long_after_the_audit_it_was(after: int, said: 
 # ---------------------------------------------------------------- set up: claims
 
 
-def _claims_section(page: str) -> str:
-    return page.split("<h2 id='claims'>Claims</h2>", 1)[1].split("<h2 id='owners'>", 1)[0]
+def _claims_list(page: str) -> tuple[str, str]:
+    """The fold with every claim in one list: its opening tag with its title, and its rows."""
+    fold = page.split("<details id='claims-table'", 1)[1]
+    head, rest = fold.split("</summary>", 1)
+    return html.unescape(head), rest.split("</details>", 1)[0]
 
 
-def test_after_an_audit_the_claims_table_folds_and_a_form_reopens_it(app, conn) -> None:
+def test_after_an_audit_the_claims_list_folds_and_a_form_reopens_it(app, conn) -> None:
     n = conn.execute("SELECT COUNT(*) FROM claims WHERE status != 'removed'").fetchone()[0]
-    section = _claims_section(_get(app, "/setup"))
-    head = f"<details class='fold' id='claims-table'><summary>{n} claims: reword, reorder or"
-    assert head in section
-    table = section.split(head, 1)[1].split("</details><details", 1)[0]
-    assert table.count("<tr id='claim-") == n  # every claim is still on the page
-    # a form inside the fold comes back with the table open, at its row
-    assert table.count('name="next" value="/setup?claims=1#claim-') >= 2 * n
-    assert 'name="next" value="/setup#claim-' not in table
-    # the buttons outside the fold are as they were
-    outside = section.split(head, 1)[0]
-    assert "Add a claim yourself" in outside and 'value="/setup#claims"' in outside
+    page = _get(app, "/setup", open="claims")
+    head, rows = _claims_list(page)
+    assert head == f"><summary>All {n} claims in one list: change the order"  # shut
+    ids = [i for (i,) in conn.execute("SELECT id FROM claims WHERE status != 'removed'")]
+    for cid in ids:  # every claim is still on the page, on its own row
+        assert rows.count(f"<li id='row-{e(cid)}'") == 1
+        # its form comes back with the list open, at its row
+        assert f'name="next" value="/setup?open=claims&amp;claims=1#row-{e(cid)}"' in rows
+    assert rows.count("<li id='row-") == rows.count('name="next"') == n
+    # what stands outside the fold comes back to the step, with the list shut
+    outside = opened(page).split("<details id='claims-table'", 1)[0]
+    assert "claims=1" not in outside
 
-    opened = _claims_section(_get(app, "/setup", claims="1"))
-    assert "<details class='fold' id='claims-table' open>" in opened
-    assert opened.count("<tr id='claim-") == n
+    head, rows = _claims_list(_get(app, "/setup", open="claims", claims="1"))
+    assert head.startswith(" open><summary>") and rows.count("<li id='row-") == n
+    # an audited case opens on its five rows; the list is one step from them
+    assert "id='claims-table'" not in _get(app, "/setup")
+    assert "href='/setup?open=claims'" in step_row(_get(app, "/setup"), "claims")
 
 
-def test_the_claims_table_stays_in_view_while_the_page_reloads_itself(app, monkeypatch) -> None:
-    """While a job runs the page reloads itself, which would close a fold opened by hand."""
-    real = setup_page.setup_page
-    monkeypatch.setattr(
-        setup_page,
-        "setup_page",
-        lambda c, pg, **kw: real(c, pg, **{**kw, "job_kind": "model_check"}),
-    )
-    section = _claims_section(_get(app, "/setup"))
-    assert "id='claims-table'" not in section and "<tr id='claim-" in section
+@pytest.mark.parametrize("kind", ["audit", "propose", "model_check"])
+def test_the_claims_list_never_stands_on_a_page_that_reloads_itself(app, kind) -> None:
+    """A reload would close a list opened by hand. The step a job works on updates itself and
+    holds no list; the list, asked for, stands still and says what the job keeps shut."""
+    busy = having(job=at_work(kind))
+    assert "http-equiv='refresh'" in drawn_named(app, "", busy)
+    assert "id='claims-table'" not in drawn_named(app, "", busy)
+    listed = drawn_named(app, "claims", busy, claims="1")
+    assert "http-equiv='refresh'" not in listed
+    head, rows = _claims_list(listed)
+    assert head.startswith(" open><summary>") and "<li id='row-" in rows
+    assert ('action="/claims/move"' in rows) == (kind != "audit")
+
+
+def drawn_named(app: App, step: str, change, **query: str) -> str:  # noqa: ANN001
+    """Set up in this state, for an examiner who has given a name (it is asked for first)."""
+    app.set_expert("Dana Reyes")
+    try:
+        return drawn(app, step, change, **query)
+    finally:
+        app.expert = None
 
 
 def test_the_way_back_to_the_open_table_is_not_stored_with_the_view(app, conn) -> None:
@@ -604,20 +622,27 @@ def test_the_way_back_to_the_open_table_is_not_stored_with_the_view(app, conn) -
     assert "query_left_out" not in stored and "query" not in stored
 
 
-def test_a_claim_waiting_for_a_decision_keeps_the_table_in_view(app) -> None:
+def test_a_claim_waiting_for_a_decision_is_in_view_and_in_the_list(app) -> None:
     c = connect(app.case_db)
-    cid = c.execute("SELECT id FROM claims WHERE status = 'accepted' ORDER BY id").fetchone()[0]
+    cid, said = c.execute(
+        "SELECT id, text FROM claims WHERE status = 'accepted' ORDER BY id"
+    ).fetchone()
     try:
         c.execute("UPDATE claims SET status = 'proposed' WHERE id = ?", (cid,))
         c.commit()
-        section = _claims_section(_get(app, "/setup"))
-        assert "id='claims-table'" not in section
-        assert f"<tr id='claim-{e(cid)}'>" in section
-        assert "Accept all 1 proposed claim as written" in section
-        # deciding the last waiting claim folds the table, so its row's forms already come
-        # back to the table drawn open
-        row = section.split(f"<tr id='claim-{e(cid)}'>", 1)[1].split("</tr>", 1)[0]
-        assert f'name="next" value="/setup?claims=1#claim-{e(cid)}"' in row
+        assert "1 proposed claim still needs your decision" in _text(
+            step_row(_get(app, "/setup"), "claims")
+        )
+        # the step opens at the claim's own paragraph, the claim in no fold
+        page = _get(app, "/setup", open="claims")
+        assert "Step 3 of 5: check the claims" in _text(drawn_named(app, "claims", having()))
+        assert f"<li id='claim-{e(cid)}'>" in page and said in in_view(opened(page))
+        head, rows = _claims_list(page)
+        assert head.endswith(": change the order, or accept every one")
+        assert "Accept the 1 proposed claim as written</button>" in rows
+        # the list's own forms come back to it drawn open
+        assert f'name="next" value="/setup?open=claims&amp;claims=1#row-{e(cid)}"' in rows
+        assert 'name="next" value="/setup?open=claims&amp;claims=1#claims-table"' in rows
     finally:
         c.execute("UPDATE claims SET status = 'accepted' WHERE id = ?", (cid,))
         c.commit()

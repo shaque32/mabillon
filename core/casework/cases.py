@@ -419,7 +419,7 @@ def import_upload(
             "SELECT id, file_name FROM sources WHERE sha256 = ?", (upload_sha256,)
         ).fetchone()
         if dup is not None:
-            raise ReviewError(f"this file is already in the case, as {dup[1]} ({dup[0]})")
+            raise ReviewError(f"this file is already in the case, as {dup[1]}")
     except BaseException:
         discard(upload)
         raise

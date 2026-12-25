@@ -317,7 +317,7 @@ def test_the_document_names_for_a_phone_from_the_screen(db, conn):
     assert case_changed_after(conn, pipeline.view_run(conn))
     redecide(conn, EXPERT)
     assert case_changed_after(conn, pipeline.view_run(conn))
-    assert "value='TARGET PHONE, Item 1'" in get(app, "/setup").text
+    assert "value='TARGET PHONE, Item 1'" in get(app, "/setup", open="owners").text
     post(app, "/device/names", device="dev:item2", names="target phone")  # names item1 already
     assert "dev:item2" not in logged_names(conn)
     post(app, "/device/names", device="dev:item1", names="")
