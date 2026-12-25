@@ -628,6 +628,7 @@ class AnswerCheck:
             out.append(f"these words stand in two parts: {taken[0]!r}; leave them in one")
         beside = {r.id for p in answer.parts for r in p.records}
         self._periods.clear()
+        self.counter.document = self.who.document
         chats = [r for i in beside if (r := self.search.row(i)) and r.group]
         self.who.titles = frozenset(
             t for r in chats if self.search.is_group(r) and len(t := self.search.title(r)) > 3
