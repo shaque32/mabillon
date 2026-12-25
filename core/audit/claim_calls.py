@@ -28,7 +28,7 @@ are be been being am has had have having did does do done would could can may mi
 such then than if because since during between among about around against per own same different
 separate distinct respective respectively certain following follows followed preceding preceded
 however further furthermore again back just even already still yet instead rather there's more
-most less least fewer few several many much very too quite well total altogether combined overall
+most less least fewer few several many much very too quite well total altogether together combined overall
 single sole entire whole first last next final initial mr mrs ms dr us i you we s never ever
 always my our your multiple numerous various occasion occasions excess upwards maximum minimum man
 men woman women

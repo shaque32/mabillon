@@ -1124,7 +1124,9 @@ def all_calls(
         rows = list({r.id: r for r in (*base, *more)}.values())
         got = counter.fitting(claim, c, rows, when, wide.on(base))
         calls = [r for g in got.groups for r in g]
-        out += [calls, [r for r in calls if counter.search.kind_of(r) != "voicemail"]]
+        twins = counter.search.second_entries(calls)
+        for held in (calls, [r for r in calls if r.id not in twins]) if twins else (calls,):
+            out += [held, [r for r in held if counter.search.kind_of(r) != "voicemail"]]
     return out
 
 

@@ -31,6 +31,8 @@ _OVER = re.compile(  # what may stand before it when it is a period
     r"|through|and|until) )(?:the )?(?:(?:entire |whole |full |calendar )?month of )?$",
     re.I,
 )
+_IN = re.compile(r"\b(?:in|during|throughout|early|mid|late|weeks? of|days of)[ -]$", re.I)
+NO_YEAR = 4  # stands for a year the words do not give; it has a February 29
 _TO = re.compile(r"^(?: to | through | and | until | ?[–-] ?)(?:early |mid-? ?|late )?$", re.I)
 
 _UNIT = r"(?P<u>day|week|fortnight|month)(?P<many>s)?"
@@ -76,6 +78,8 @@ def months(text: str) -> list[Span]:
     found = list(_MONTH.finditer(text))
     years = [int(m["y"]) for m in found if m["y"]]
     over = [m for m in found if _OVER.search(text[: m.start()])]
+    if not years and len(over) == 1 and _IN.search(text[: over[0].start()]):
+        years = [NO_YEAR]  # "in March": of whatever year the files hold
     if not over or not years or len(over) > 2:
         return []
     if len(over) == 2 and not _TO.search(text[over[0].end() : over[1].start()]):
@@ -83,7 +87,7 @@ def months(text: str) -> list[Span]:
     last_y = int(over[-1]["y"] or years[0])
     last_m, first_m = (_NUMBER_OF[x["m"].casefold()] for x in (over[-1], over[0]))
     first_y = int(over[0]["y"] or last_y - (first_m > last_m))
-    if not (1900 < first_y < 2100 and 1900 < last_y < 2100):
+    if years != [NO_YEAR] and not (1900 < first_y < 2100 and 1900 < last_y < 2100):
         return []
     a, b = _month(first_y, first_m)[0], _month(last_y, last_m)[1]
     if a > b:

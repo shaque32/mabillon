@@ -170,6 +170,8 @@ _PLAIN_USE = re.compile(
     rf"|\b(?:a|the) (?:combined )?total of {_FEW}[ -]{_LENGTH_OF}\b"
     rf"|\b{_FEW}[ -]{_LENGTH_OF} in (?:total|all)\b"
     r"|\b(?:first|last) (?:names?|initials?|(?:\w+ )?digits|night|week|month|year)\b"
+    # "the first two weeks of March": a period
+    rf"|\b(?:first|last) (?:\d+|{_ONE}) (?:days|weeks) of (?-i:[A-Z])\w+"
     r"|\bnew year(?:'s)?(?: eve| day)?\b|\bnew (?-i:[A-Z])\w+"
     # a call that somebody began: one record, like "placed"
     r"|\b(?:start|begin)(?:ed|s|ning|ing)? (?:an?|another|the (?:second|third|fourth))"

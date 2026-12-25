@@ -1116,6 +1116,10 @@ class RecordSearch:
         notes = sum(1 for g in groups if g[0].group and _CALL_NOTICE.search(g[0].text))
         return groups, len(self._twins(groups)), notes
 
+    def second_entries(self, rows: Iterable[_Row]) -> set[str]:
+        """The records among some that may be a second entry of another of them."""
+        return set(self._twins(self._joined(_in_order(list(rows)))))
+
     def chat_account(self, r: _Row) -> str | None:
         """The account a sent message went to, where the row names no recipient and the source keeps
         its chat under the id of that account. Never a sender. Only where the source is one whose

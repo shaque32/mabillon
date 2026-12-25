@@ -1627,6 +1627,9 @@ class AnswerCheck:
         anywhen = claim_counts.Period(lambda r: None if r.ts is None else True, loose=loose)
         every = list(_DAY.finditer(plain))
         named = [n for d in days if (n := _date(d, _year_near(every, d)))]
+        for d, n in zip(days, tuple(named), strict=False) if len(named) == len(days) else ():
+            if d[1] and (m := _DAY_LIST.match(plain, d.start())):  # "March 7 and 8, 2026"
+                named += [(*n[:2], int(x)) for x in re.findall(r"\b\d{1,2}", m[0])]
         if len(days) == 1 and (d := _real_day(*named[0]) if named else None):
             spans_ = claim_periods.around(plain, *days[0].span(), d, d)
             if spans_:
@@ -1643,12 +1646,15 @@ class AnswerCheck:
             _NEXT.search(plain) or not one_range and _SPAN.search(_ON_DAYS.sub(" ", said))
         ):  # fmt: skip
             return anywhen
-        ends_ = [[(d.year, d.month, d.day) for d in x] for x in spans_]
+        ends_ = [
+            [(d.year if d.year > claim_periods.NO_YEAR else 0, d.month, d.day) for d in x]
+            for x in spans_
+        ]
         first, last = ends_[0] if ends_ else (min(named), max(named))
         if not ends_ and len(named) == 1 and (m := _BOUND.search(plain[: days[0].start()])):
             early = re.match(r"(?:before|until|till|by|prior|through)", m[0], re.I)
             first, last = ((0, 0, 0), last) if early else (first, (9999, 12, 31))
-        if not first[0] and first != (0, 0, 0) or not last[0]:  # a day with no year bounds nothing
+        if not ends_ and (not first[0] and first != (0, 0, 0) or not last[0]):  # a day with no year bounds nothing
             if first[1:] != last[1:] or len(named) > 1:
                 return anywhen
         night = timedelta(hours=7 if re.search(r"\b(?:over)?night\b", said, re.I) else 0)
