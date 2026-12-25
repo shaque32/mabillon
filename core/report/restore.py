@@ -168,7 +168,7 @@ def not_found_text(conn: sqlite3.Connection, excerpt: ExhibitExcerpt) -> str:
 
 def reworded_text(conn: sqlite3.Connection, lk: Lookup) -> str:
     """A line not found word for word, whose words are in a message with other punctuation."""
-    n = len(lk.hits)
+    n = len(lk.reworded)
     out = [
         "<p><span class='nf'>Not found word for word.</span> The same words with different "
         f"punctuation are in {n:,} message{'' if n == 1 else 's'}, so this line is not counted as "
@@ -181,7 +181,7 @@ def reworded_text(conn: sqlite3.Connection, lk: Lookup) -> str:
         )
         + "</p><ul class='notes'>"
     ]
-    for rid in lk.hits[:REWORDED_SHOWN]:
+    for rid in lk.reworded[:REWORDED_SHOWN]:
         source, locator, body = conn.execute(
             "SELECT source_id, locator, body FROM messages WHERE id = ?", (rid,)
         ).fetchone()
