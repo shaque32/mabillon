@@ -348,6 +348,8 @@ class App:
         self.jobs = jobs.Jobs()
         self._reported: jobs.Job | None = None  # the finished job whose result Set up showed
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
+        self._record_form: record_page.Draft | None = None  # the same for a form of One record
+        self._onward: str | None = None  # where a decision recorded on One record leads
         self._refused: account_page.Refused | None = None  # what Settings just refused
         # a refused form of the Cases page, said again at its field the next time only
         self._not_opened: cases_page.NotOpened | None = None
@@ -905,6 +907,9 @@ class App:
             return self._html(self._setup(conn, req.query))
         if p == "/run":
             return self._html(self._run(conn, req.query.get("open", "")))
+        if p == "/evidence" and "to" in req.query:  # its pager: previous or next
+            there = record_page.neighbour(conn, req.query.get("id", ""), req.query["to"])
+            return self._redirect(pages.link("/evidence", id=there))
         page = self._page()
         if p == "/":
             cloud = self._cloud_choice(conn)
@@ -922,7 +927,10 @@ class App:
         if p == "/claim/new":
             return self._new_claim(conn, page, req.query)
         if p == "/evidence":
-            body = record_page.evidence_page(conn, page, req.query.get("id", ""))
+            draft, self._record_form = self._record_form, None  # a refused form refills once
+            if draft is not None and draft.case != str(self.case.db):
+                draft = None  # typed in another case: never shown here
+            body = record_page.evidence_page(conn, page, req.query.get("id", ""), draft)
             return self._html(body) if body else self._not_found(page, "no such evidence item")
         if p == "/identities":
             return self._html(identity_pages.identities_page(conn, page))
@@ -1090,9 +1098,19 @@ class App:
         try:
             if req.path == "/claim/add" and self.case is not None:
                 back = self._keep_claim(conn, f, back)  # type: ignore[arg-type]
+            # a form of One record, kept the same way, but only until the next form is sent; a
+            # link left from a message nobody saw goes too, so no other message carries it
+            self._record_form = self._onward = self.flash_link = None
+            if "asks" in f and self.case is not None:
+                self._record_form = record_page.Draft(str(self.case.db), f)
             self._guard(req.path)
             msg = handler()
             self.flash = (msg, False)
+            if "asks" in f:
+                self._record_form = None
+            if self._onward:  # a decision there leads on, and its message leads back to it
+                self.flash_link = ("Change", back)
+                back = self._onward
             if req.path in ("/case/new", "/case/open"):
                 back = "/setup#recovery" if self._recovery_for_open() else self._landing()
             if req.path == "/case/encrypt":
@@ -1218,6 +1236,9 @@ class App:
         return True
 
     def _decide(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        if "asks" in f:
+            done = self._decide_record(conn, f)
+            return f"Recorded: {done.what}. {done.then}"
         status = EvidenceStatus(f.get("status", ""))
         if status == EvidenceStatus.AI_ACCEPTED:
             raise ReviewError("an expert accepts, dismisses or reopens")
@@ -1226,6 +1247,12 @@ class App:
             f"Recorded: {status.value}. Re-run the verdicts when you are ready; the verdict does "
             "not change until then."
         )
+
+    def _decide_record(self, conn: sqlite3.Connection, f: dict[str, str]) -> record_page.Recorded:
+        """A form of One record: every part of the claim it asks about, or none."""
+        done = record_page.decide(conn, f, self.actor)
+        self._onward = done.onward
+        return done
 
     def _decide_repair(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """The claim page's card: accept or reject one testability proposal."""
@@ -1279,13 +1306,27 @@ class App:
     def _confirm(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Rule 1b's one-click step: decide a contradiction waiting for the expert, with the
         expert's reason in the audit log, then re-run the verdicts so the claim shows the result."""
-        status = EvidenceStatus(f.get("status", ""))
-        if status not in (EvidenceStatus.ACCEPTED, EvidenceStatus.DISMISSED):
-            raise ReviewError("confirm or dismiss the contradiction")
         if pipeline.view_run(conn) != pipeline.last_run(conn):
             raise ReviewError(
                 "the latest audit has not finished; resume it before confirming a contradiction"
             )
+        if "asks" in f:
+            what = self._decide_record(conn, f).what
+            done = f"{what[:1].upper()}{what[1:]}"
+        else:
+            done = self._confirm_item(conn, f)
+        try:
+            return f"{done}. {self._redecide(conn)}"
+        except audit_log.ChainBroken:
+            raise  # _post closes the case
+        except Exception as err:  # noqa: BLE001 - the decision is recorded either way (Codex on #98)
+            return f"{done} and recorded. The verdicts were not re-run: {err}."
+
+    def _confirm_item(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """The claim page's confirm, which asks about one item."""
+        status = EvidenceStatus(f.get("status", ""))
+        if status not in (EvidenceStatus.ACCEPTED, EvidenceStatus.DISMISSED):
+            raise ReviewError("confirm or dismiss the contradiction")
         eid = f.get("id", "")
         # A page left open across a later audit may post an item that is no longer the one
         # waiting on this claim (Codex on #98): only an item the latest run shows as waiting.
@@ -1301,13 +1342,7 @@ class App:
                 "this contradiction is not waiting for you in the latest audit; reload the claim"
             )
         actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""))
-        done = "Contradiction confirmed" if status == EvidenceStatus.ACCEPTED else "Dismissed"
-        try:
-            return f"{done}. {self._redecide(conn)}"
-        except audit_log.ChainBroken:
-            raise  # _post closes the case
-        except Exception as err:  # noqa: BLE001 - the decision is recorded either way (Codex on #98)
-            return f"{done} and recorded. The verdicts were not re-run: {err}."
+        return "Contradiction confirmed" if status == EvidenceStatus.ACCEPTED else "Dismissed"
 
     def _verdict(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         claim = f.get("claim", "")
@@ -1558,6 +1593,8 @@ class App:
         )
 
     def _add_flag(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        if "asks" in f:  # One record: a flag for each part that carries the label
+            return record_page.flag(conn, f, self.actor)
         flags.add_flag(
             conn,
             f.get("claim", ""),

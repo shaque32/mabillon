@@ -198,7 +198,11 @@ def test_screen_and_report_show_the_same_withheld_items_and_count(db, conn):
     assert claim.count("badge b-withheld") == len(_ids(conn, "C01"))
     assert "Acknowledge the withheld rationale" in claim and SAYS not in claim
     assert "model rationale(s) withheld" in get(app, "/claim", id="C08").text
-    assert "badge b-withheld" in get(app, "/evidence", id=_ids(conn, "C08")[0]).text
+    # the item's own page: the notice above the form, and the mark beside the label
+    record = get(app, "/evidence", id=_ids(conn, "C08")[0]).text
+    notice, about = record.split("<section class='rc-about'", 1)
+    assert "Rationale withheld; needs expert review" in notice
+    assert "<b>Needs expert review" in about.split("<dt>Label</dt>", 1)[1].split("</dd>", 1)[0]
 
 
 # ---------------------------------------------------------------- acknowledgment and sign-off

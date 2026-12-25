@@ -15,6 +15,7 @@ from core.audit.context import ContextLine
 from core.casework import cases
 from core.contracts import ProvenanceTier
 from core.db import connect
+from core.report.fmt import q
 from core.report.html import record_line
 from core.report.restore import context_table
 from core.restore.view import Line, context_view
@@ -230,13 +231,17 @@ def test_an_attachments_fold_gives_its_messages_exported_time(app, conn) -> None
     assert records.CARRIED_TIME_NOTE not in records.table(
         [replace(row, local="time unknown")], records.Sources(conn)
     )
-    # on its evidence card, the fold under the attachment's own line carries it
+    # on the attachment's own page its message's time stands in view, in UTC and as printed,
+    # under the attachment's place in the file, and is named as the message's
     item = conn.execute("SELECT id FROM evidence_items WHERE record_id = ? LIMIT 1", (att,))
     item = item.fetchone()
     assert item is not None
     page = _get(app, "/evidence", id=item[0])
-    more = page.split("<details class='more'>", 1)[1].split("</details>", 1)[0]
-    assert record_line(conn, msg) in more and "UTC 20" in more
+    filed = page.split("<dt>In the file</dt>", 1)[1].split("</dd>", 1)[0]
+    utc, raw = conn.execute("SELECT ts_utc, ts_raw FROM messages WHERE id = ?", (msg,)).fetchone()
+    assert f"<small>Its message: {utc[:10]} {utc[11:19]} UTC</small>" in filed
+    assert f"<small>Printed {q(raw)}</small>" in filed
+    assert f"Its message's record id {msg}</small>" in filed
 
 
 def test_a_message_whose_stored_time_is_not_a_time_keeps_its_row(conn) -> None:
@@ -714,11 +719,22 @@ def test_an_irrelevant_row_is_short_and_opens_the_item_with_its_exported_values(
     assert _text(how).endswith(records.EXCEL_ROW_NOTE)
     assert f"Tier: observed, for every record. {how}" in rows  # the rows' tier, said once
     item = hidden[0]
+    # the item's own page gives its exported values in view: who sent it, its UTC time and the
+    # time as printed, its file and row, and its id
     page = _get(app, "/evidence", id=item.id)
-    assert record_line(conn, item.record_id) in page
-    # the item's own page says how to read its time and the times of the messages around it
-    card = page.split("<h2>Context</h2>", 1)[0]
-    assert records.note(records.record_rows(conn, [item.record_id]), sources) in card
+    filed = page.split("<dt>In the file</dt>", 1)[1].split("</dd>", 1)[0]
+    utc, raw = conn.execute(
+        "SELECT ts_utc, ts_raw FROM messages WHERE id = ?", (item.record_id,)
+    ).fetchone()
+    assert f"<small>{utc[:10]} {utc[11:19]} UTC</small>" in filed
+    assert f"<small>Printed {q(raw)}</small>" in filed
+    assert f"row {item.record_id.rsplit('!', 1)[1]}" in filed
+    assert f"Record id {item.record_id}</small>" in filed
+    # and says how to read its time and the times of the messages around it
+    talk = html.unescape(page.split("<section class='cv", 1)[1].split("</section>", 1)[0])
+    assert "Times: this phone's local time, <b>America/New_York</b>" in talk
+    assert "Local times are derived from UTC and the phone's time zone." in talk
+    assert "A row number is the spreadsheet's own, not the report's # column." in talk
 
 
 def test_a_page_with_no_time_in_view_prints_no_note_on_times(app, conn) -> None:
@@ -730,7 +746,8 @@ def test_a_page_with_no_time_in_view_prints_no_note_on_times(app, conn) -> None:
     conn.commit()
     try:
         page = html.unescape(_get(app, "/evidence", id=item.id))
-        assert "Times are" not in page and records.EXCEL_ROW_NOTE in page
+        assert "Times: " not in page and "Local times" not in page
+        assert "A row number is the spreadsheet's own" in page
         rows = _get(app, "/claim", id="C16").split("<details class='fold' id='irrelevant'>", 1)[1]
         assert "Times are" not in rows.split("</details>", 1)[0]
     finally:
@@ -764,10 +781,14 @@ def test_the_items_own_page_shows_a_forwarded_copys_caution_as_the_claim_page_do
     item = next(x for x in claim_state(conn, "C05").evidence if x.record_id == M948)
     monkeypatch.setattr(pages.forwarded, "affected", lambda _conn: {M948: "forwarded"})
     card = _card(_get(app, "/claim", id="C05"), item.id)
-    assert "<strong class='warn'>" in card.split("<details class='more'>", 1)[0]  # in view
+    in_view = card.split("<details class='more'>", 1)[0]
+    caution = in_view.split("<strong class='warn'>", 1)[1].split("</strong>", 1)[0].strip(". ")
+    assert caution.startswith("Forwarded: shown as sent by whoever forwarded it")
+    # on the item's own page it stands between the record and the form that decides
     page = _get(app, "/evidence", id=item.id)
-    card = page.split(f"<div class='item' id='{item.id}'>", 1)[1].split("<h2", 1)[0]
-    assert "<strong class='warn'>" in card.split("<details class='more'>", 1)[0]
+    record, rest = page.split("<div class='rc-msg'>", 1)[1].split("<div class='k-note'>", 1)
+    note, form = rest.split("</div>", 1)
+    assert "class='part'" not in record and caution in note and "class='part'" in form
 
 
 def test_the_match_page_leaves_the_times_to_the_note_above_the_rows(app, conn) -> None:
