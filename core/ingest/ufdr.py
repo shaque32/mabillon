@@ -86,7 +86,14 @@ IMPORTER_NAME = "ufdr"
 # mapper; F1 and F2 of the scored import check). 0.4.4: shared mapper (cellebrite 0.4.4): the
 # sides table, docs/ingest/sides.md; the record's own and its chat's owner marks on the sender
 # are read together (sender_owner).
-IMPORTER_VERSION = "0.4.4"
+# 0.5.0: a message's service from its Type and a call's kind from its VideoCall, Type and Status
+# (shared mapper, cellebrite 0.5.0); a copy stating another service is listed, never dropped.
+# 0.5.1: an app notice with no stated direction is no longer incoming (shared mapper,
+# cellebrite 0.5.1).
+# 0.5.2: a call's Status "Unknown" no longer clears the direction it states, and every
+# Direction, Type and Status is read for one (shared mapper, cellebrite 0.5.2).
+# 0.5.3: a second Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
+IMPORTER_VERSION = "0.5.3"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -178,8 +185,8 @@ _KNOWN = {
     "Contact": {"name", "source", "entries", "account", "group", "notes", "photos", "type"},
     "UserAccount": {"name", "username", "source", "entries", "servicetype", "serviceidentifier"},
 }  # fmt: skip
-# 'Subject' and 'Type' are knowingly not read: an MMS subject is not the message text, and a
-# message 'Type' names its content kind (text, picture), not its direction.
+# 'Subject' is knowingly not read: an MMS subject is not the message text. A message 'Type' names
+# how it went (Sms, Mms, IMessage, AppMessage) or its content kind, never its direction.
 
 # Metadata items (anywhere outside decodedData), keyed by their name with everything but
 # letters and digits removed, lowercased. First alias present wins.
@@ -248,6 +255,8 @@ class _Model:
     fields: dict[str, str] = field(default_factory=dict)  # lowercased name -> first value
     field_names: list[str] = field(default_factory=list)  # names as written, in order
     duplicates: list[str] = field(default_factory=list)  # a field name given twice
+    # lowercased name -> the values after the first, of a field written twice
+    more: dict[str, list[str]] = field(default_factory=dict)
     one: dict[str, _Model] = field(default_factory=dict)  # modelField
     many: dict[str, list[_Model]] = field(default_factory=dict)  # multiModelField
     multi_values: dict[str, list[str]] = field(default_factory=dict)  # multiField
@@ -267,6 +276,11 @@ class _Model:
                 return v.strip()
         return None
 
+    def every(self, *names: str) -> list[str]:
+        """The non-blank value of each of these fields, one written twice included, stripped."""
+        found = [v for n in names for v in (self.fields.get(n), *self.more.get(n, ()))]
+        return [v.strip() for v in found if v is not None and v.strip()]
+
     def models(self, *names: str) -> list[_Model]:
         out: list[_Model] = []
         for n in names:
@@ -283,10 +297,12 @@ def _model(el: _El) -> _Model:
         key = name.lower()
         if ch.tag == "field":
             m.field_names.append(name)
+            values = [v for v in ch.children if v.tag == "value"]
             if key in m.fields:
                 m.duplicates.append(name)
+                if values:
+                    m.more.setdefault(key, []).append(values[0].joined())
                 continue
-            values = [v for v in ch.children if v.tag == "value"]
             if values:
                 m.fields[key] = values[0].joined()
         elif ch.tag == "multiField":
@@ -922,6 +938,7 @@ class _StreamWriter(_Writer):
             " VALUES (?, ?, ?, ?, ?, ?)",
             self.contacts,
         )
+        self.write_kinds()
         for key, rows in (
             ("messages", self.messages),
             ("attachments", self.attachments),
@@ -1340,6 +1357,7 @@ class _Copy:
     # copies are compared on it instead of the stored sides (Claude review on #325)
     written: tuple[object, ...] | None = None
     others: frozenset[str] = frozenset()  # a top-level SMS's role-less parties (copy_others)
+    service: tuple[str, ...] = ()  # what it says about its service (_service_said)
 
     def same_as(self, o: _Copy) -> bool:
         """Whether `o` says exactly what this message says, record state included (an unknown
@@ -1350,6 +1368,9 @@ class _Copy:
             self.others == o.others  # role-less parties differ: listed at most, never dropped
             and not (self.marked or o.marked)
             and self.state == o.state
+            # one that says anything else about its service, read or not, is listed, never
+            # dropped: the kept row would not show it (Claude review on #364)
+            and self.service == o.service
             and self.same_words(o)
             and (not mixed or self._same_stored(o))
             # both wait on the owner or contradict themselves: dropped only when they state the
@@ -1423,6 +1444,26 @@ class _Ident:
     kind: str  # its Type, else the model type, lower case
     state: str | None  # deleted state as written
     marked: bool  # see _Copy.marked
+    service: tuple[str, ...] = ()  # what it says about its service (_service_said)
+
+
+# The fields read for a message's service and for a call's kind
+_SERVICE_NAMES = ("type", "messagetype")
+_CALL_KIND_NAMES = ("direction", "type", "status")
+_READ_IN_FULL = {"message": _SERVICE_NAMES, "Call": (*_CALL_KIND_NAMES, "videocall")}
+
+
+def _numbered(key: str, values: list[str]) -> dict[str, Cell]:
+    """key, key#2, key#3 ... -> each value (Row.texts reads them all)."""
+    return {key if n == 1 else f"{key}#{n}": v for n, v in enumerate(values, 1)}
+
+
+def _service_said(m: _Model) -> tuple[str, ...]:
+    """What a message says about its service, read or not: two copies that differ here do not
+    say the same (case, spaces, dashes and underscores set aside; one value in two fields is
+    said once)."""
+    said = {re.sub(r"[\s_\-]+", "", v.lower()) for v in m.every(*_SERVICE_NAMES)}
+    return tuple(sorted(said))
 
 
 def _kind(m: _Model) -> str:
@@ -1594,7 +1635,11 @@ class _RecordMapper:
         tc = self.tables[table]
         for n in m.duplicates:
             if all(d["column"] != n for d in tc.duplicate_columns):
-                tc.duplicate_columns.append({"column": n, "field": n.lower(), "used": n})
+                every = _READ_IN_FULL.get(known_key, ())
+                tc.duplicate_columns.append(
+                    {"column": n, "field": n.lower(), "used": n}
+                    | ({"read_for": "kind"} if n.lower() in every else {})
+                )
 
     def _flags(
         self, table: str, m: _Model, locator: str, embedded_in: _Model | None = None
@@ -1855,7 +1900,7 @@ class _RecordMapper:
 
         def map_plain() -> None:
             if plain:
-                starts = (len(w.messages), len(w.recipients), len(w.attachments))
+                starts = self._starts()
                 _messages(w, kind, plain, self.tctx[table], None)
                 self._held_twice(*starts, {})
                 plain.clear()
@@ -1869,21 +1914,23 @@ class _RecordMapper:
             # A message that may be a copy is mapped and kept or dropped before the next row
             # is mapped: what it added (counters, accounts, an account it marked as the phone
             # owner's) is taken back before any later message reads it (CodeRabbit on #297).
-            starts = (len(w.messages), len(w.recipients), len(w.attachments))
+            starts = self._starts()
             c0, u0 = Counter(cov.counters), Counter(cov.unmapped_direction_values)
             n_accounts = len(w.new_accounts)
             owners0 = set(w.owner_accounts)
             idents0 = set(w.owner_idents)
             w.names_journal = []
             w.deferred_journal = []
+            self.row_flags = []  # what the shared mapper lists goes with a dropped copy too
             _messages(w, kind, [r], self.tctx[table], None)
+            mapped, self.row_flags = self.row_flags, None
             names, w.names_journal = w.names_journal, None
             waiting, w.deferred_journal = w.deferred_journal, None
             read, flags = self.row_added.pop(r.locator, (Counter(), []))
             added = _Added(
                 (cov.counters - c0) + read,
                 cov.unmapped_direction_values - u0,
-                flags,
+                [*flags, *mapped],
                 w.new_accounts[n_accounts:],
                 sorted(w.owner_accounts - owners0),
                 names,
@@ -1893,7 +1940,12 @@ class _RecordMapper:
             self._held_twice(*starts, {r.locator: added})
         map_plain()
 
-    def _held_twice(self, m0: int, r0: int, a0: int, added: dict[str, _Added]) -> None:
+    def _starts(self) -> tuple[int, int, int, int]:
+        """Where the next message's rows start in the writer's lists."""
+        w = self.w
+        return len(w.messages), len(w.recipients), len(w.attachments), len(w.message_services)
+
+    def _held_twice(self, m0: int, r0: int, a0: int, s0: int, added: dict[str, _Added]) -> None:
         """Drop each message just mapped that is a copy of one read earlier (_Copy), with its
         recipients and attachments, and take it back out of the counters and flag lists;
         flag each that may be one but says something else."""
@@ -1930,6 +1982,7 @@ class _RecordMapper:
                     self._copy_party(sig[0]) if sig[0] else None,
                     frozenset(self._copy_party(a) for a in sig[1]), *sig[2:]),
                 others=others,
+                service=meta.service,
             )  # fmt: skip
             self.att_unrepresented.discard(loc)
             keys = _copy_keys(app, tid, ident, meta.kind, me)
@@ -1961,6 +2014,7 @@ class _RecordMapper:
             return
         w.messages[m0:] = [t for t in w.messages[m0:] if t[0] not in drop]
         w.recipients[r0:] = [r for r in w.recipients[r0:] if r[0] not in drop]
+        w.message_services[s0:] = [s for s in w.message_services[s0:] if s[0] not in drop]
         kept = []
         for a in w.attachments[a0:]:
             if a[3] in drop:
@@ -2161,6 +2215,7 @@ class _RecordMapper:
             "folder": m.text("folder"),
             "status": m.text("status"),
             "deleted": state,
+            **_numbered("service", m.every(*_SERVICE_NAMES)),
         }
         parties = {"from": senders, "to": to, "participants": participants}
         if embedded_in is None:
@@ -2211,7 +2266,9 @@ class _RecordMapper:
             or bool(m.models("embeddedinstantmessage"))
             or any(_recovery(m.attrs, m.text("carved", "iscarved")))
         )
-        self.msg_ident[locator] = _Ident(m.text("identifier"), kind, _deleted_state(m), marked)
+        self.msg_ident[locator] = _Ident(
+            m.text("identifier"), kind, _deleted_state(m), marked, _service_said(m)
+        )
 
     def sms_row(self, table: str, locator: str, m: _Model) -> _ModelRow:
         snap = self._begin_row(m)
@@ -2240,6 +2297,7 @@ class _RecordMapper:
             "folder": m.text("folder"),
             "status": m.text("status"),
             "deleted": state,
+            **_numbered("service", m.every(*_SERVICE_NAMES)),
         }
         parties = {"from": senders, "to": to, "parties": counterpart}
         self._record_key(locator, m)
@@ -2313,16 +2371,23 @@ class _RecordMapper:
             self._flag(table, "duration_unread", locator)
         senders = [p for p, _r in _parties(m.models("from"))]
         to = [p for p, _r in _parties(m.models("to"))]
+        video = m.every("videocall")
         if m.text("source") is None:
             self._app_not_stated(table, locator, [m])
+            if m.text("serviceidentifier"):
+                # an app's call whose app is not named, like an 'Unspecified App Call', where
+                # VideoCall False is written on every one and says nothing (_NO_APP_NAMED)
+                video = [v for v in video if v.lower() not in ("false", "no")]
         values: dict[str, Cell] = {
             "app": m.text("source"),
             "ts": self._time(table, m, locator, CALL_TS_FIELDS),
             "duration": duration,
             "direction": m.text("direction"),
             "type": m.text("type"),
-            "status": m.text("status"),
+            **_numbered("status", m.every("status")),
             "deleted": state,
+            **_numbered("kind", m.every("direction", "type")),  # every Status is above
+            **_numbered("video_call", video),
         }
         parties = {
             "from": senders,
@@ -2398,13 +2463,13 @@ EMBEDDED_STEP = forwarded.COPY_STEP  # locator step of a message embedded in ano
 def _content_key(m: _Model) -> bytes:
     """What a record says, as one hash: a copy under RelatedModels with the same key says the
     same thing. Every field the record's mapper reads is in it, as written: messages: app,
-    text, time, direction, folder and status, parties (with their side and IsPhoneOwner;
+    text, time, direction, folder and status, service, parties (with their side and IsPhoneOwner;
     those with no sender or recipient role in order), deleted state, attachments (how many,
     their names and MIME types), whether it is marked forwarded, and any message embedded in it;
-    calls: app, time, duration, direction, type and status, parties (each side in order) and
-    deleted state; contacts: name and entries; accounts: app, identifier and name. Messages,
-    calls and contacts also carry their recovery marks (carved, decoding confidence not High),
-    which the importer flags for review."""
+    calls: app, time, duration, direction, type, status and VideoCall, parties (each side in
+    order) and deleted state; contacts: name and entries; accounts: app, identifier and name.
+    Messages, calls and contacts also carry their recovery marks (carved, decoding confidence not
+    High), which the importer flags for review."""
     if m.type == "Call":
         # each party with its side, in the order written: the mapper takes the first party
         # on each side, so a copy that swaps caller and callee, or reorders one side, differs
@@ -2419,7 +2484,9 @@ def _content_key(m: _Model) -> bytes:
             m.raw(*CALL_TS_FIELDS),
             m.raw("duration"),
             # every field the call mapper reads a direction from (stated_call_direction)
-            (m.raw("direction"), m.raw("type"), m.raw("status")),
+            # or a kind from (stated_call_kind)
+            (m.raw("direction"), m.raw("type"), m.raw("status"), m.raw("videocall")),
+            m.every(*_CALL_KIND_NAMES, "videocall"),  # one written twice included
             parties,
             _unnamed_marks(m),
             _deleted_state(m),
@@ -2459,6 +2526,7 @@ def _content_key(m: _Model) -> bytes:
             m.raw(*TS_FIELDS),
             # every field the message mapper reads a direction from (stated_message_direction)
             (m.raw("direction"), m.raw("folder"), m.raw("status")),
+            _service_said(m),
             senders,
             to,
             others,

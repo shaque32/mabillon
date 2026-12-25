@@ -384,7 +384,7 @@ def _shapes_package(path: Path) -> Path:
         model("Call", field("Source", "Discord"), ts_field("TimeStamp", T),
               field("Direction", "Incoming"),
               many("Parties", [_p("dc-1", False, "From"), _p("dc-1", False, "To")]), id="b2"),
-        # D: Instagram, Direction Incoming with Status Unknown (#297's call rule)
+        # D: Instagram, Direction Incoming with Status Unknown, which says nothing
         model("Call", field("Source", "Instagram"), ts_field("TimeStamp", T),
               field("Direction", "Incoming"), field("Status", "Unknown"),
               many("Parties", [_p("ig-x", False, "From"), _p("ig-me", True, "To")]), id="d4"),
@@ -407,7 +407,7 @@ def test_the_shapes_the_scored_check_found_store_what_the_table_says(tmp_path):
     assert calls["Call[1]"] == ("outgoing", "ig-me", "ig-other")  # G1: C8, was callee = owner
     assert calls["Call[2]"] == ("unknown", None, None)  # B Wickr: C5, was incoming
     assert calls["Call[3]"] == ("unknown", None, None)  # B Discord: C4, was incoming
-    assert calls["Call[4]"][0] == "unknown"  # D: #297, Status Unknown is not "connected"
+    assert calls["Call[4]"] == ("incoming", "ig-x", "ig-me")  # D: C7, was unknown
     counts = payload["counts"]
     assert counts["messages_direction_disagrees_with_owner_marks"] == 1
     assert counts["messages_direction_only_in_status"] == 1
@@ -536,6 +536,8 @@ COUNTERS = [
      _one_message(*_FROM_TO, field("Status", "Sent"))),
     ("messages_not_owner_mark_without_known_owner", "not_owner_mark_without_known_owner",
      _one_message(one("From", _p("a1", False)), many("To", [_p("b1")]))),
+    ("messages_app_notice_without_direction", "app_notice_without_direction",
+     _one_message(one("From", _p(None, name="System Message")), members=(_p("me-1", True),))),
     ("messages_direction_only_in_status", "direction_only_in_status",
      _one_message(*_FROM_TO, field("Status", "Received"))),
     ("calls_direction_columns_disagree", "call_sides_disagree",
@@ -1424,3 +1426,255 @@ def test_a_stated_sent_from_a_sender_marked_false_disagrees_only_where_the_owner
     _check(path)
     plain = _plain_expectations(path, tmp_path / "plain")
     assert plain["Chat[1]/Messages[1]"]["direction"] == want[0]
+
+
+# ------------------------------------------- row M11': a notice the app itself put in the chat
+
+
+def _notice(i: int, ident: str | None, name: str | None, mark: bool | None, *more: str) -> str:
+    """A chat of the owner and one other member, holding one record with this sender."""
+    msg = model("InstantMessage", one("From", _p(ident, mark, name=name)), *more,
+                field("Body", f"n{i}"), ts_field("TimeStamp", T), id=f"nm{i}")  # fmt: skip
+    return model("Chat", field("Source", APP), field("Id", f"n{i}"),
+                 many("Participants", [_p("own-1", True), _p("bo", False)]),
+                 many("Messages", [msg], "InstantMessage"), id=f"nc{i}")  # fmt: skip
+
+
+NOTICES = [
+    # (identifier, name, IsPhoneOwner, other fields, the direction the table gives)
+    (None, "System Message", None, [], "unknown"),  # Signal, iOS 15: "You called."
+    (None, "System message", None, [], "unknown"),  # Line
+    ("System Message", "System Message", False, [], "unknown"),  # WhatsApp: marked not the owner
+    ("system", None, None, [], "unknown"),  # GroupMe
+    ("system", "GroupMe", False, [], "unknown"),
+    ("SYSTEM  MESSAGE", None, None, [], "unknown"),
+    # only Status says received: M8 wants a mark saying the same, and a notice's say nothing (M8')
+    ("System Message", None, None, [field("Status", "Received")], "unknown"),
+    ("System Message", None, False, [field("Status", "Received")], "unknown"),
+    (
+        "system",
+        None,
+        None,
+        [field("Status", "Received"), many("To", [_p("own-1", True)])],
+        "unknown",
+    ),
+    ("bo", None, False, [field("Status", "Received")], "incoming"),
+    # what the source does state is kept
+    ("System Message", None, None, [field("Direction", "Incoming")], "incoming"),
+    # a person: an account of their own whatever the name, or a name that only holds the word
+    ("u-77", "System", None, [], "incoming"),
+    ("u-78", "System Message", False, [], "incoming"),
+    (None, "System Sam", None, [], "incoming"),
+    ("systems", None, None, [], "incoming"),
+    ("bo", None, None, [], "incoming"),
+]
+
+
+@pytest.mark.parametrize("batches", [False, True])
+def test_an_app_notice_has_no_direction_unless_the_source_states_one(
+    tmp_path, monkeypatch, batches
+):
+    """No person sent "You called.", so the owner's place in the chat does not make it received.
+    In one pass, and with the waiting rows stashed in the import's temporary table."""
+    if batches:
+        monkeypatch.setattr("core.ingest.ufdr.BATCH", 1)
+    chats = [_notice(i, a, n, m, *more) for i, (a, n, m, more, _d) in enumerate(NOTICES)]
+    path = write_package(tmp_path / "n.ufdr", report_xml({"Chat": chats}))
+    conn, payload = _import(path)
+    got, want = _by_body(conn), {f"n{i}": c[-1] for i, c in enumerate(NOTICES)}
+    assert {b: v[0] for b, v in got.items()} == want
+    # the sender the tool wrote is still stored, and the notices are listed to open
+    senders = conn.execute("SELECT count(*) FROM messages WHERE sender_account_id IS NULL")
+    assert senders.fetchone() == (0,)
+    assert payload["counts"]["messages_app_notice_without_direction"] == 6
+    (table,) = [t for t in payload["tables"] if t["record_type"] == "Chat"]
+    listed = table["flagged_locators"]["app_notice_without_direction"]
+    assert listed == [f"Chat[{i}]/Messages[1]" for i in range(1, 7)]
+    _check(path)
+    plain = _plain_expectations(path, tmp_path / "plain")
+    for i, d in enumerate(want.values(), 1):
+        row = plain[f"Chat[{i}]/Messages[1]"]
+        assert (row["direction"], row.get("alternatives")) == (d, None)
+
+
+def test_a_notice_marked_the_owners_stays_m11(tmp_path):
+    """The mark says who sent it, so the row above M11' decides."""
+    chat = _notice(0, "System Message", None, True)
+    path = write_package(tmp_path / "o.ufdr", report_xml({"Chat": [chat]}))
+    conn, _payload = _import(path)
+    assert _by_body(conn)["n0"][0] == "outgoing"
+    _check(path)
+
+
+@pytest.mark.parametrize("sender", ["System Message", "bo"])
+def test_ufdr_check_catches_a_notice_stored_as_received(tmp_path, monkeypatch, sender):
+    """A planted fault: with the importer's rule turned off, ufdr-check says so, and only on
+    the notice."""
+    monkeypatch.setattr("core.ingest.cellebrite_common.app_notice", lambda _s: False)
+    path = write_package(
+        tmp_path / "f.ufdr", report_xml({"Chat": [_notice(0, sender, None, None)]})
+    )
+    assert (ufdr_check.run(path).shareable["differences"] > 0) == (sender == "System Message")
+
+
+@pytest.mark.parametrize("sender", ["System Message", "bo"])
+def test_ufdr_check_catches_a_notice_received_by_status_alone(tmp_path, monkeypatch, sender):
+    """The same planted fault where only Status says received (M8')."""
+    monkeypatch.setattr("core.ingest.cellebrite_common.app_notice", lambda _s: False)
+    chat = _notice(0, sender, None, False, field("Status", "Received"))
+    path = write_package(tmp_path / "s.ufdr", report_xml({"Chat": [chat]}))
+    assert (ufdr_check.run(path).shareable["differences"] > 0) == (sender == "System Message")
+
+
+def test_an_axiom_sms_from_the_system_has_no_direction(tmp_path):
+    """The AXIOM reader takes the same row (shared mapper)."""
+    hits = [
+        [("Sender", who), ("Recipient(s)", "+15550100001 (owner)"), ("Message", body),
+         ("Message Date/Time - UTC+00:00 (M/d/yyyy)", "3/10/2026 3:00:00 PM")]
+        for who, body in (("System Message", "n"), ("+15550100002", "p"))
+    ]  # fmt: skip
+    path = write_xml(tmp_path / "n.xml", axiom_report_xml([("Android SMS", hits)]))
+    conn = _db()
+    AxiomImporter(source_id="a1").import_source(path, conn)
+    got = dict(conn.execute("SELECT body, direction FROM messages"))
+    assert got == {"n": "unknown", "p": "incoming"}
+
+
+# ---------------------------------------------------------------- a call's Status "Unknown"
+
+ME, OTHER = "ig-me", "ig-x"
+_STATUS_UNKNOWN = [
+    # Direction, Type, Status, length, the owner is the caller -> direction, caller, callee
+    ("Incoming", None, "Unknown", "00:01:38", False, ("incoming", OTHER, ME)),
+    ("Incoming", None, "Unknown", "00:00:00", False, ("incoming", OTHER, ME)),  # any length
+    ("Incoming", None, "Unknown", None, False, ("incoming", OTHER, ME)),
+    ("Incoming", None, None, None, False, ("incoming", OTHER, ME)),  # a blank one: the same
+    ("Outgoing", None, "Unknown", None, True, ("outgoing", ME, OTHER)),
+    ("Missed", None, "Unknown", None, False, ("missed", OTHER, ME)),
+    (None, "Incoming", "Unknown", None, False, ("incoming", OTHER, ME)),
+    # the marks still have their say: the owner as the caller of an incoming call (C5), and as
+    # the callee of an outgoing one (C6)
+    ("Incoming", None, "Unknown", "00:01:38", True, ("unknown", None, None)),
+    ("Outgoing", None, "Unknown", None, False, ("unknown", None, None)),
+    # nothing states a direction: the caller and callee as written, no direction
+    (None, None, "Unknown", None, False, ("unknown", OTHER, ME)),
+    ("Unknown", None, "Unknown", None, False, ("unknown", OTHER, ME)),
+    # every other Status keeps its say
+    ("Incoming", None, "Missed", None, False, ("missed", OTHER, ME)),
+    ("Incoming", None, "Rejected", None, False, ("missed", OTHER, ME)),
+    ("Incoming", None, "Blocked", None, False, ("unknown", OTHER, ME)),
+    ("Incoming", None, "Voicemail", None, False, ("unknown", OTHER, ME)),
+    ("Incoming", None, "Cancelled", None, False, ("unknown", OTHER, ME)),
+    ("Incoming", None, "Unknown error", None, False, ("unknown", OTHER, ME)),
+    ("Incoming", None, "Outgoing", None, False, ("unknown", None, None)),  # C1
+    ("Incoming", "Outgoing", "Unknown", None, False, ("unknown", None, None)),  # C1
+    ("Incoming", "Missed", "Unknown", None, False, ("missed", OTHER, ME)),
+    ("Incoming", "Unknown", "Unknown", None, False, ("unknown", OTHER, ME)),  # a Type: as before
+]
+
+
+def _status_unknown_package(path: Path) -> Path:
+    calls = []
+    for n, (direction, kind, status, length, mine, _want) in enumerate(_STATUS_UNKNOWN):
+        caller, callee = ((ME, True), (OTHER, False)) if mine else ((OTHER, False), (ME, True))
+        calls.append(
+            model(
+                "Call",
+                field("Source", "Instagram"),
+                ts_field("TimeStamp", T),
+                field("Direction", direction),
+                field("Type", kind),
+                field("Status", status),
+                field("Duration", length, "TimeSpan"),
+                many("Parties", [_p(*caller, "From"), _p(*callee, "To")]),
+                id=f"su{n}",
+            )
+        )
+    return write_package(path, report_xml({"Call": calls}))
+
+
+def test_a_status_of_unknown_leaves_the_stated_direction_in_all_three_readers(tmp_path):
+    path = _status_unknown_package(tmp_path / "su.ufdr")
+    conn, payload = _import(path)
+    want = {f"Call[{n}]": row[-1] for n, row in enumerate(_STATUS_UNKNOWN, 1)}
+    assert _calls(conn) == want
+    assert "Unknown error" in payload["unmapped_direction_values"]
+    assert payload["counts"]["incoming_calls_status_not_read"] == 3
+    expected = _plain_expectations(path, tmp_path / "plain")
+    assert {k: expected[k]["direction"] for k in want} == {k: v[0] for k, v in want.items()}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_ufdr_check_catches_a_status_of_unknown_that_clears_the_direction(tmp_path, monkeypatch):
+    from core.ingest import cellebrite_common
+
+    monkeypatch.setattr(cellebrite_common, "_says_nothing", lambda field, value: False)
+    path = _status_unknown_package(tmp_path / "su.ufdr")
+    assert ufdr_check.run(path).shareable["differences"] > 0
+
+
+# a second Direction, Type or Status on the call, beside Direction Incoming -> direction stored
+_WRITTEN_TWICE = [
+    ("Status", "Outgoing", "unknown"),
+    ("Status", "Missed", "missed"),
+    ("Status", "Rejected", "missed"),
+    ("Status", "Blocked", "unknown"),
+    ("Status", "Voicemail", "unknown"),
+    ("Status", "Cancelled", "unknown"),  # every Status counts, read or not
+    ("Status", "Established", "incoming"),
+    ("Status", "Unknown", "incoming"),
+    ("Type", "Outgoing", "unknown"),
+    ("Type", "Missed", "missed"),
+    ("Type", "Blocked", "unknown"),
+    ("Type", "Phone", "incoming"),  # no word about direction
+    ("Type", "Cellular call", "incoming"),
+    ("Type", "Cancelled", "unknown"),  # a word not read counts in a second Type too
+    ("Type", "Busy", "unknown"),
+    ("Type", "Failed", "unknown"),
+    ("Type", "Hung up", "unknown"),
+    ("Type", "Unknown", "unknown"),  # as in a first Type
+    ("Direction", "Outgoing", "unknown"),
+    ("Direction", "Missed", "missed"),
+    ("Direction", "Cancelled", "unknown"),
+]
+
+
+def _written_twice_package(path: Path) -> Path:
+    calls = [
+        model(
+            "Call",
+            field("Source", "Instagram"),
+            ts_field("TimeStamp", T),
+            field("Direction", "Incoming"),
+            field("Type", "Voice"),
+            field("Status", first),
+            field(name, second),
+            many("Parties", [_p(OTHER, False, "From"), _p(ME, True, "To")]),
+            id=f"tw{n}-{first}",
+        )
+        for first in ("Unknown", "")
+        for n, (name, second, _want) in enumerate(_WRITTEN_TWICE)
+    ]
+    return write_package(path, report_xml({"Call": calls}))
+
+
+def test_no_direction_type_or_status_hides_a_second_one_in_all_three_readers(tmp_path):
+    path = _written_twice_package(tmp_path / "tw.ufdr")
+    conn, _payload = _import(path)
+    want = {f"Call[{n}]": w for n, (_f, _v, w) in enumerate(_WRITTEN_TWICE * 2, 1)}
+    assert {k: v[0] for k, v in _calls(conn).items()} == want
+    expected = _plain_expectations(path, tmp_path / "plain")
+    assert {k: expected[k]["direction"] for k in want} == want
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_ufdr_check_catches_a_second_status_left_unread(tmp_path, monkeypatch):
+    from core.ingest import cellebrite_common
+
+    def first_only(row):
+        said = [(f, row.text(f)) for f in ("direction", "type", "status")]
+        return [v for f, v in said if v and v not in ("Voice", "Unknown")]
+
+    monkeypatch.setattr(cellebrite_common, "_direction_values", first_only)
+    path = _written_twice_package(tmp_path / "tw.ufdr")
+    assert ufdr_check.run(path).shareable["differences"] > 0

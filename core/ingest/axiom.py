@@ -82,7 +82,15 @@ IMPORTER_NAME = "axiom"
 # disagree leave a call with no direction. 0.3.3: shared mapper (cellebrite 0.4.3): a chat
 # member with the sender's identifier is never a receiver. 0.3.4: shared mapper (cellebrite
 # 0.4.4): the sides table, docs/ingest/sides.md.
-IMPORTER_VERSION = "0.3.4"
+# 0.4.0: each message's service and each call's kind, where a field of the hit states it
+# (shared mapper, cellebrite 0.5.0).
+# 0.4.1: an app notice with no stated direction is no longer incoming (shared mapper,
+# cellebrite 0.5.1).
+# 0.4.2: a call's Status "Unknown" no longer clears the direction it states, and every
+# Direction, Call Type and Status is read for one: Incoming beside Call Type Missed is missed
+# (shared mapper, cellebrite 0.5.2).
+# 0.4.3: a Call Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
+IMPORTER_VERSION = "0.4.3"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -254,9 +262,24 @@ _CHAT_FIELDS: dict[str, tuple[str, ...]] = {
 # Fields that alone do not make a hit a record: a forwarded flag (even "No") or an author with
 # no message text is metadata, so a hit holding only these is skipped as empty.
 _NOT_CONTENT = frozenset(
-    {"recovery", "forwarded", "forwarded_from", "quoted_from_id", "quoted_from_name"}
+    {
+        "recovery",
+        "forwarded",
+        "forwarded_from",
+        "quoted_from_id",
+        "quoted_from_name",
+        "service",
+        "kind",
+        "video_call",
+    }
 )
-_SMS_FIELDS = {**_CHAT_FIELDS, "type": ("type", "message type")}
+# 'Service' is an ASSUMED name for the message service of an SMS, MMS or iMessage hit; a 'Type'
+# that names one is read too (cellebrite_common.stated_service).
+_SMS_FIELDS = {
+    **_CHAT_FIELDS,
+    "type": ("type", "message type"),
+    "service": ("service", "message service"),
+}
 _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "partner_id": ("partner", "partners", "phone number", "number", "partner(s)"),
     "partner_name": ("partner name", "contact name", "name"),
@@ -266,8 +289,19 @@ _CALL_FIELDS: dict[str, tuple[str, ...]] = {
     "duration": ("call duration", "duration"),
     "direction": ("direction", "call direction", "call type", "type"),
     "status": ("call status", "status"),
+    # read for the call's kind (voice, video), and for its direction beside the Direction
+    # ("Missed", cellebrite_common._direction_values): ASSUMED names
+    "kind": ("call type", "type"),
+    "video_call": ("video call",),
     "deleted": ("deleted", "deleted state", "record status"),
     "recovery": ("recovery method",),
+}
+# Every field that may state a message's service, and a call's kind: each one a hit fills is read
+_SERVICE_NAMES = (*_SMS_FIELDS["service"], *_SMS_FIELDS["type"])
+_KIND_NAMES = (*_CALL_FIELDS["direction"], *_CALL_FIELDS["status"])
+_READ_IN_FULL: dict[str, tuple[str, ...]] = {
+    RecordKind.SMS.value: _SERVICE_NAMES,
+    RecordKind.CALLS.value: (*_KIND_NAMES, *_CALL_FIELDS["video_call"]),
 }
 _CONTACT_FIELDS: dict[str, tuple[str, ...]] = {
     "name": ("display name", "name", "full name", "contact name"),
@@ -330,6 +364,8 @@ class Artifact:
     fields: list[str] = field(default_factory=list)  # names as written, first seen first
     hits: list[tuple[str, dict[str, Cell]]] = field(default_factory=list)
     duplicates: list[str] = field(default_factory=list)  # a field name given twice in a hit
+    # (hit locator, name as written) -> the values after the first, of a field given twice
+    further: dict[tuple[str, str], list[Cell]] = field(default_factory=dict)
     hidden: bool = False
 
     def add_field(self, name: str) -> None:
@@ -388,11 +424,12 @@ class _XmlReader:
             fname, parts = self.frag
             self.frag = None
             self.cur.add_field(fname)
+            value = "".join(parts)
             if fname in self.hit:
                 if fname not in self.cur.duplicates:
                     self.cur.duplicates.append(fname)
+                self.cur.further.setdefault((self.hit_loc, fname), []).append(value)
                 return
-            value = "".join(parts)
             self.hit[fname] = value if value.strip() else None
         elif (
             local == "Hit"
@@ -541,6 +578,8 @@ def read_workbook(data: bytes) -> ReadReport:
                 for n, c in zip(names, cells, strict=False):
                     if n is not None and n not in hit:
                         hit[n] = c
+                    elif n is not None:
+                        art.further.setdefault((loc, n), []).append(c)
                 art.hits.append((loc, hit))
             arts.append(art)
     finally:
@@ -646,11 +685,13 @@ class _Mapper:
         (a hit with the first one blank takes its time from the next); and notes."""
         aliases = FIELDS[kind]
         names = [field_name(n) for n in art.fields]
+        every = _READ_IN_FULL.get(kind, ())
         by_base: dict[str, FieldName] = {}
         for fn in names:
             if fn.base in by_base:
                 tc.duplicate_columns.append(
                     {"column": fn.written, "field": fn.base, "used": by_base[fn.base].written}
+                    | ({"read_for": "kind"} if fn.base in every else {})
                 )
             else:
                 by_base[fn.base] = fn
@@ -671,7 +712,10 @@ class _Mapper:
                 + "."
             )
         for d in art.duplicates:
-            tc.duplicate_columns.append({"column": d, "field": norm(d), "used": d})
+            tc.duplicate_columns.append(
+                {"column": d, "field": norm(d), "used": d}
+                | ({"read_for": "kind"} if field_name(d).base in every else {})
+            )
         return used, ts_fields, notes
 
     def _flag(self, name: str, tc: TableCoverage, reason: str, locator: str) -> None:
@@ -728,6 +772,7 @@ class _Mapper:
         if art.hidden:
             self.cov.hidden_sheets.append(art.name)
         used, ts_fields, notes = self._resolve(art, kind, tc)
+        self.in_full = _READ_IN_FULL.get(kind, ())  # by the artifact, also when grouped as a chat
         tc.header_notes = notes
         if truncated:
             tc.header_notes.append(
@@ -753,6 +798,8 @@ class _Mapper:
                 tc.header_offsets[fn.written] = fn.offset
             elif fn.zone is not None:
                 tc.header_zone_names[fn.written] = fn.zone
+        self.names = [field_name(n) for n in art.fields]
+        self.further = art.further
         rows: dict[str, list[Row]] = {fn.written: [] for fn in ts_fields} or {"": []}
         self.copies = []
         n_copies = 0
@@ -835,6 +882,18 @@ class _Mapper:
         tc.date_order = eff.label
         return eff
 
+    def _every(
+        self, key: str, bases: tuple[str, ...], loc: str, hit: dict[str, Cell]
+    ) -> dict[str, Cell]:
+        """Every filled field of a hit named by one of `bases`, one written twice included, as
+        key, key#2, key#3 ... (Row.texts)."""
+        found: list[Cell] = []
+        for fn in self.names:
+            if fn.base in bases:
+                found += [hit.get(fn.written), *self.further.get((loc, fn.written), ())]
+        said = [v for v in found if text(v) is not None]
+        return {key if n == 1 else f"{key}#{n}": v for n, v in enumerate(said, 1)}
+
     def _row(
         self,
         artifact: str,
@@ -878,6 +937,8 @@ class _Mapper:
                 "ts": get("ts"),
                 "direction": get("direction"),
                 "type": get("type"),
+                # a chat app's own Type or Service is not read: it is listed as a field that is not
+                **self._every("service", self.in_full, loc, hit),
                 "status": get("status"),
                 "deleted": get("deleted"),
                 "tag": get("tag"),
@@ -902,8 +963,10 @@ class _Mapper:
                 "ts": get("ts"),
                 "duration": get("duration"),
                 "direction": get("direction"),
-                "status": get("status"),
+                **self._every("status", _CALL_FIELDS["status"], loc, hit),
                 "deleted": get("deleted"),
+                **self._every("kind", _CALL_FIELDS["direction"], loc, hit),
+                **self._every("video_call", _CALL_FIELDS["video_call"], loc, hit),
             }
             raw = get("duration")
             if text(raw) is not None and _duration(raw) is None:

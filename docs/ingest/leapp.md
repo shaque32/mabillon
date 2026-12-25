@@ -572,6 +572,4 @@ iLEAPP (commit in the PR) on the public iOS 15 test phone, the same way and day:
 - No table list says which of an app's LEAPP tables hold no messages or calls, so an app with any
   other table holding records is never read in full.
 - The device's model is not read.
-- A UFDR or Cellebrite report does not yet keep message services or call kinds (no rows), so
-  claims on those cases keep the whole-app reading.
 - Forwarded and quoted messages are not marked; iLEAPP's SMS table does not state them.

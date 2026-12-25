@@ -594,7 +594,7 @@ details.readmore > :last-child { margin-bottom: 0; }
   font-weight: 600; }
 .sel-n.none { color: var(--muted); font-weight: 500; }
 .b-conf, .st-confirmed.stpill, .chip.ok, .tag.pick { color: var(--ink); font-weight: 600; }
-/* the Timeline's "Matches": the records agree with the time the document states, by code */
+/* the Timeline's "At the stated time": code found the record at that time */
 .tl .chip.ok { color: var(--support); font-weight: 600; }
 .stpill b { color: var(--ink); margin-left: var(--s1); }
 /* a count of none is not a status: no weight and no signal */

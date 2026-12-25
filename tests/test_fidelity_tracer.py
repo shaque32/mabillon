@@ -763,6 +763,17 @@ def test_what_no_check_reads_fails(tracer, before, after, says):
     assert any(says in f.detail for f in rep.findings if f.kind in tc.MISMATCH), rep.findings
 
 
+def test_the_time_of_a_record_beside_a_stated_time_is_read(tracer):
+    said = "<p>The record is within the stated time (2024-01-15 14:14:03 EST).</p><p>Searched"
+    rep = _check(tracer, PAGE.replace("<p>Searched", said))
+    assert rep.ok(), rep.findings
+    assert rep.counts["records placed beside a stated time"] == 1
+    after = said.replace("within the stated time", "4 min after it")
+    assert _check(tracer, PAGE.replace("<p>Searched", after)).ok()
+    rep = _check(tracer, PAGE.replace("<p>Searched", said.replace("14:14:03", "14:15:03")))
+    assert _kinds(rep) == {tc.WRONG_TIME}
+
+
 def test_two_pieces_found_anywhere_do_not_make_a_party(tracer):
     # "On" -> "Oo" passed as a name "Oo" (inside "Good") beside the document's own words
     tracer.u.add("source", "Good.")

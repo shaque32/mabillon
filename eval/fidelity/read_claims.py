@@ -32,7 +32,8 @@ def pill(r: PageReader, c: Claim) -> list[str]:
     }.get(label, [label])
     v = c.verdict
     if v is not None and v.verdict == "contradicted" and v.note is None:
-        if any(k.outcome == "fail" for k in c.checks):
+        # a failed check the verdict does not cite is not its reason
+        if any(k.outcome == "fail" and k.id in v.cited.get("checks", ()) for k in c.checks):
             out.append("records check failed")
     return out + [topic for topic, _ in r.states.gap_lines(c)]
 
@@ -46,6 +47,8 @@ def chips(r: PageReader, c: Claim) -> str:
         out.append(f"{held} {'rationale' if held == 1 else 'rationales'} withheld")
     if confirm := s.to_confirm(c):
         out.append(f"{confirm} to confirm")
+    if near := len(s.near_waiting(c)):
+        out.append(f"{near} near {'miss' if near == 1 else 'misses'} to answer")
     if waits := sum(x.stance != "irrelevant" for x in c.items) - confirm:
         out.append(f"{waits} {'item' if waits == 1 else 'items'} not reviewed")
     if any(t == OWNER_ONLY[1] for _, t in s.needs(c)):

@@ -15,6 +15,7 @@ from eval.fidelity.case_words import Claim
 from eval.fidelity.page_sentences import WRITTEN
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_case import nobody_yet
+from eval.fidelity.read_timeline import AS_WRITTEN
 from eval.fidelity.read_words import GO, PageReader, rule
 
 SCREEN = (
@@ -138,6 +139,7 @@ ALWAYS: dict[str, tuple[str, ...]] = {
         "Timeline",
         "Read more: about the comparisons",
         "{timeline}",
+        AS_WRITTEN,
         "Save settings",
         "{settings}",
         "Time tolerance",
@@ -195,10 +197,11 @@ def _claim(r: PageReader) -> Iterator[Want]:
         return
     waits = [x for x in c.items if x.stance != "irrelevant"]
     confirms = sum(1 for x in waits if r.verb(x) != "Accept")
-    fails = [k for k in c.checks if k.outcome == "fail" and k.records]
+    fails, untested = r.states.failed_checks(c), r.states.untested(c)
+    unlabeled = bool(r.words.logged.get(c.id, {}).get("unlabeled"))
     if c.assumptions:
         yield from ((x, 1) for x in ("What has to be true", "Rules' working", "Assumptions"))
-    else:
+    if untested:
         yield "Not tested: Mabillon could not", 1
         yield "Why code could not set it up", 1
         yield "Sources in this case", 1
@@ -212,11 +215,12 @@ def _claim(r: PageReader) -> Iterator[Want]:
         yield "⟦accepted⟧Confirm contradiction", confirms
         for x in ("⟦dismissed⟧Dismiss", "⟦Reason⟧", "Flag this label", "⟦not_sure⟧Not sure⟦{st"):
             yield x, n
-    elif c.assumptions:
+    elif not untested and not r.states.near(c):
         yield "No evidence item to decide.", 1
-    n = _formats(r, c)
-    yield "{notice}", n
-    yield "{n#} of {m#} files come from an untested export format", int(n > 1)
+    files = _formats(r, c)
+    yield "{notice}", len(files)
+    odd = any(said.startswith("Untested") for said in files.values())
+    yield "{n#} of {m#} files come from an untested export format", int(odd and len(files) > 1)
     if _mixed(r, c):
         yield "Native Messages holds iMessages and SMS together", 1
     if any(q.sure for q in r.quotes.quotes.get(c.paragraph, ())):
@@ -224,19 +228,20 @@ def _claim(r: PageReader) -> Iterator[Want]:
     if fails:
         yield "Records the failed check cites", 1
         yield "Exported values for", 1
-        yield "A check on the phone records failed", 1
+        yield "A check on the phone records failed", int(unlabeled)
+        yield "The count of the phone's records does not match", int(not unlabeled)
 
 
 def _records(c: Claim) -> list[str]:
     return [*(x.record for x in c.items), *(i for k in c.checks for i in k.records)]
 
 
-def _formats(r: PageReader, c: Claim) -> int:
-    """How many of the files the claim rests on the import had a notice for: where its evidence
+def _formats(r: PageReader, c: Claim) -> dict[str, str]:
+    """The notice the import had for each of the files the claim rests on: where its evidence
     comes from, what its checks searched, where the records they cite are."""
     on = {x.source for x in c.items} | {s for k in c.checks for s in k.sources}
     on |= {f.source for i in _records(c) if (f := r.facts.recs.get(i)) is not None}
-    return len({d["source_id"] for d in r.words.notices if d["source_id"] in on})
+    return {d["source_id"]: str(d["notice"]) for d in r.words.notices if d["source_id"] in on}
 
 
 def _mixed(r: PageReader, c: Claim) -> bool:
@@ -306,7 +311,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
         yield "_tally", 1
         yield "_you", int(bool(r.states.waiting))
     elif r.kind == "claim" and c is not None:
-        fails = sum(1 for k in c.checks if k.outcome == "fail" and k.records)
+        fails = len(r.states.failed_checks(c))
         yield from ((x, 1) for x in ("_claim_words", "_claim_place", "_verdict", "_printed"))
         yield from ((x, 1) for x in ("_crumbs", "_verdict_card", "_all_whys"))
         yield "_all_reasons", int(v is not None)
@@ -314,7 +319,8 @@ def _blocks(r: PageReader) -> Iterator[Want]:
         yield "_parts", int(bool(c.assumptions))
         yield "_viewer", 1
         yield "_cited_values", fails
-        yield "_files", int(not c.assumptions)
+        yield "_files", int(r.states.untested(c))
+        yield "_near", int(bool(r.states.near(c)))
     elif r.kind == "evidence":
         yield "_page", 1
     elif r.kind == "timeline":
@@ -322,7 +328,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
     elif r.kind == "gaps":
         yield "_gaps", 1
     elif r.kind == "report":
-        yield from (("_report", 1), ("_claim", len(r.words.order)))
+        yield from (("_report", 1), *((x, len(r.words.order)) for x in ("_claim", "_ids")))
         phones = [s for s in r.facts.sources.values() if s.kind != "govdoc"]
         yield "_letter", int(any(s.fidelity != "full_extraction" for s in phones))
 

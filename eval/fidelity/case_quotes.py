@@ -7,13 +7,13 @@ Part of the citation tracer (read_selection.py uses it); imports nothing from co
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from eval.fidelity.case_facts import Fact, Facts, utc
 from eval.fidelity.case_words import CaseWords, Paragraph
 from eval.fidelity.check_counts import COPY, HOUR, Counts, words
+from eval.fidelity.signs import holds
 
 QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 TOO_MANY = 4  # found in more messages than this, a quote is never placed
@@ -112,7 +112,7 @@ class CaseQuotes:
             q.maybe = frozenset(self.counts.just(text) if n <= 6 else ())
             return q
         got = self.counts.holding(text)
-        close = all(_tight(text) in _tight(self.facts.recs[i].words) for i in got)
+        close = all(holds(self.facts.recs[i].words, text) for i in got)
         if got and len(got) <= TOO_MANY and self._one(got) and close:
             q.sure = frozenset(got)
         else:
@@ -286,7 +286,7 @@ class CaseQuotes:
         f = x.row[0]
         held = [
             s
-            for s in self.counts.stretches()
+            for s in self.counts.stretches(self.said.settings["gap_hours"])
             if t0 and t1 and s.source == f.source and t0 <= s.start < s.end <= t1
             if s.scope == "phone" or (s.app == f.app if s.scope == "app" else s.thread == f.thread)
         ]
@@ -373,14 +373,6 @@ class CaseQuotes:
         out += _part(range(last + 1, x.b + 1), 8, end=False)
         out += range(x.b + 1, min(len(x.row), x.b + 1 + max(0, 3 - (x.b - last))))
         return out
-
-
-def _tight(text: str) -> str:
-    """A text with letter case, spaces and the shape of its marks aside, and the comma or stop a
-    sentence puts before a closing quotation mark."""
-    t = unicodedata.normalize("NFKC", text).casefold()
-    t = t.translate(str.maketrans("‘’“”–—", "''\"\"--"))
-    return re.sub(r"\s+", " ", t).strip().rstrip(".,")
 
 
 def _part(span: range, keep: int, end: bool) -> list[tuple[int, int] | int]:

@@ -60,7 +60,7 @@ GROUPS = {
     ),
     "names": (
         "persons.name person_aliases.alias contacts.name accounts.display_name threads.title "
-        "devices.label case_events.name govdocs.title"
+        "devices.label case_events.name govdocs.title exhibits.label"
     ),
     "numbers and files": (
         "accounts.identifier contacts.identifier messages.sender_raw message_recipients.raw "
@@ -78,11 +78,12 @@ HOW = {"end": "{0} || ' {1}'", "start": "'{2} ' || {0}", "whole": "'{2}'"}
 
 
 def _case(folder: Path) -> sqlite3.Connection:
-    """case01, with an event an expert defined, so that every name field holds a name."""
+    """case01, with an event and an exhibit an expert added, so every name field holds a name."""
     conn = rp.build_case("case01", folder / "case01.db")
     paragraph = conn.execute("SELECT min(id) FROM govdoc_paragraphs").fetchone()[0]
     row = ("the meeting", "2026-03-14", "2026-03-14", paragraph, "x", EXPERT, "2026-12-24")
     conn.execute("INSERT INTO case_events VALUES (?, ?, ?, ?, ?, ?, ?)", row)
+    add_exhibit(conn, "Exhibit 4", "we never spoke of this", ExcerptSplit.LINE, EXPERT)
     conn.commit()
     return conn
 
@@ -443,6 +444,9 @@ REPROS = (
     ("attachments.file_name", "deleted messages", "It shows deleted messages."),
     ("sources.file_name", "was deleted", "The chat was deleted."),
     ("govdoc_paragraphs.label", "the leader", "He is the leader of it."),
+    ("exhibits.label", "Leader", "PETROV is Leader of the cell"),
+    ("exhibits.label", "the leader", "REYES sent it to Exhibit 4 and is the leader."),
+    ("exhibits.label", "Deleted messages", "The phone holds Deleted messages."),
     ("persons.name", "Leader 2", "PETROV is Leader 2 of three"),
     ("messages.body", "he was the leader ok", "PETROV was the leader ok"),
     ("contacts.name", 'the "leader"', "PETROV is the leader of it."),
@@ -480,6 +484,8 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
         conn.backup(copy)
     r = get(App(tmp_path / "case01.db", by, 8765, model_check=None), "/claim", id=claim)
     assert (r.status == 500) is bool(left_out)
+    if '"' in name or "\u201c" in name:  # ordinary words but for their quotes: always refused
+        assert left_out
     if left_out:
         assert list(left_out) == [claim_state(conn, claim).name] and b"page withheld" in r.body
     else:
@@ -523,6 +529,50 @@ def test_double_quotes_in_a_name_are_no_mark(conn):
                     check_report_text(new + labels.listing(names))
 
 
+BLANK = ("", " ", "   ", "\u00a0", "-", ",", "\u2014", "--", ".", "_")
+
+
+@pytest.mark.parametrize("name", ["the leader", "Leader", "not guilty"])
+def test_a_blank_field_beside_a_name_is_no_place_for_it(conn, name):
+    """An account with a blank app put its name after a space, so any sentence that said the words
+    was read as that name (Claude duet after PR 388). The same for a number, a tool or a version."""
+    said = f"PETROV - {name} - is {name}, he said ({name}), {name}. -- {name} \u2014 {name}"
+    own = f"<p>{e(said)}</p>"
+    with pytest.raises(InvariantViolation):
+        check_report_text(own)
+    for blank in BLANK:
+        for table, blanks, field in (
+            ("accounts", ("app",), "display_name"),
+            ("accounts", ("app",), "identifier"),
+            ("accounts", ("app", "identifier"), "display_name"),
+            ("accounts", ("identifier",), "app"),
+            ("accounts", ("identifier", "display_name"), "app"),
+            ("sources", ("tool_version",), "tool_name"),
+            ("sources", ("tool_name",), "tool_version"),
+        ):
+            with sqlite3.connect(":memory:") as one:
+                conn.backup(one)
+                for column in blanks:
+                    _name(one, f"{table}.{column}", blank)
+                _name(one, f"{table}.{field}", name)
+                got = Labels(RecordNames(one)).write(own)[0]
+                assert got == own, (table, blanks, field, blank)
+    # and from a bundle that says so
+    left = {"of": "contact name", "before": " ", "name": name, "after": ""}
+    assert Labels(RecordNames(None, left_out=[left])).write(own)[0] == own
+
+
+def test_an_account_with_a_blank_app_never_shows_a_claims_own_word(conn, tmp_path):
+    _name(conn, "accounts.app", "")
+    _name(conn, "accounts.display_name", "the leader")
+    claim, aid = conn.execute("SELECT claim_id, id FROM assumptions ORDER BY id LIMIT 1").fetchone()
+    _one(conn, f"UPDATE assumptions SET text = 'PETROV is the leader of it.' WHERE id = '{aid}'")  # noqa: S608
+    left_out: dict[str, str] = {}
+    page = write_report(conn, tmp_path / "r.html", left_out=left_out).read_text("utf-8")
+    assert list(left_out) == [claim_state(conn, claim).name]
+    assert not FORBIDDEN_WORDS.search(_own(page))
+
+
 # What may stand in a string of the code, by file. None of them is a sentence Mabillon prints.
 COLUMN_NAMES = {"deleted", "deleted state", "deleted - chat", "deleted - instant message"}
 COLUMN_NAMES |= {"deleted - message", "deleted - call", "deleted - contact", "Deleted"}
@@ -536,6 +586,8 @@ WRITTEN = {
     # and the word list its parser takes apart
     "core/ingest/ufdr_check.py": {*COLUMN_NAMES, STATES},
 }
+# the files whose patterns read a claim's own words, which may say one
+CLAIM_READERS = {"core/audit/assumption_filler.py"}
 
 
 def _strings(tree: ast.AST) -> Iterator[tuple[ast.Constant, list[ast.AST]]]:
@@ -566,7 +618,7 @@ def test_no_string_in_the_code_says_one_of_the_words():
                 or (isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add | ast.Mod))
                 for n in around
             )
-            pattern = name == "core/audit/assumption_filler.py" and any(
+            pattern = name in CLAIM_READERS and any(
                 isinstance(n, ast.Call) and ast.unparse(n.func) == "re.compile" for n in around
             )
             split = (
@@ -779,6 +831,24 @@ def test_the_line_about_another_tab_names_two_cases_by_label(name):
     assert "[case name" in labels.write(line.format("Leader 2", name))[0].split(", but ")[1]
 
 
+@pytest.mark.parametrize(
+    ("field", "name", "line"),
+    [
+        ("messages.ts_raw", "Deleted", "Time as stored: {} (2026-03-05 07:31:00 UTC)"),
+        ("calls.ts_raw", "Deleted", "Time as stored: {} (2026-03-05 07:31:00 UTC)"),
+        ("threads.app", "not guilty", "It is on {}, and the claim says SMS"),
+        ("threads.app", "not guilty", "It is on {}, stored as"),
+    ],
+)
+def test_a_near_miss_names_a_stored_time_or_app_by_its_label(conn, field, name, line):
+    page = f"<p>{line.format(name)}</p>"
+    assert _written(page, conn) == page
+    _name(conn, field, name)
+    new = _written(page, conn)
+    check_report_text(new)
+    assert name not in new and " 1]" in new
+
+
 def test_a_word_in_a_tag_is_read_the_same_way(conn):
     _name(conn, "accounts.display_name", "Deleted Account")
     _name(conn, "contacts.name", "the leader")
@@ -924,7 +994,7 @@ def _decide_everything(conn: sqlite3.Connection, who: str) -> None:
     actions.add_person(conn, "Quentin Vale", who)
     device = conn.execute("SELECT id FROM devices ORDER BY id").fetchone()[0]
     actions.name_device(conn, device, ["ITEM 9"], who)
-    add_exhibit(conn, "Exhibit 4", "see you there", ExcerptSplit.LINE, who)
+    add_exhibit(conn, "Exhibit 5", "see you there", ExcerptSplit.LINE, who)
     redecide(conn, who)
     claims = [r[0] for r in conn.execute("SELECT DISTINCT claim_id FROM verdicts")]
     for claim in claims:

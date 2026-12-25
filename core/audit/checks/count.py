@@ -29,6 +29,7 @@ from core.audit.checks._common import (
     placed_by,
     read_apps_for,
     sentences,
+    why_held,
     why_service,
     why_unplaced,
     window_str,
@@ -178,6 +179,7 @@ def each_way_open_sides(
     ]
 
 
+ONE_SIDE_SILENT = "Not finding a message each way does not mean one was never sent"
 _EACH_WAY_OPEN = (
     "A message each way rests on rows that repeat another's words and time, which may be one "
     "message; an expert must decide which rows are the same message"
@@ -230,7 +232,13 @@ class CountCheck(TemplateCheck):
     # 1.6.1: wording only: only rows that store no account on a side are said to name none,
     # the other held rows are named with their own reason, and so are rows with no time
     # (fidelity check, 2026-12-22).
-    version = "1.6.1"
+    # 1.6.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # services apart (`_common.py`).
+    # 1.6.3: a call whose stored direction does not bear out its stored sides does not say who
+    # placed it (`_side_borne_out`).
+    # 1.6.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    # 1.6.5: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
+    version = "1.6.5"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -418,7 +426,7 @@ class CountCheck(TemplateCheck):
             lines.append(f"{a.describe()} sent {by_a} of them and {b.describe()} sent {by_b}")
             one_side_silent = not (by_a and by_b)
             if one_side_silent:
-                lines.append("Not finding a message each way does not mean one was never sent")
+                lines.append(ONE_SIDE_SILENT)
             ew_groups = groups  # read over the counted rows and those beside them
             open_sides = (
                 []
@@ -764,11 +772,7 @@ class CountCheck(TemplateCheck):
                 f"(no account is stored on either side of the row, though the source row may "
                 f"state a number), so they may be among them: {shown}{more}"
             )
-        if open_kind:
-            lines.append(
-                f"{len(open_kind)} calls between them do not say their kind, so they may be among "
-                f"them: {', '.join(r.id for r in open_kind)}"
-            )
+        lines += why_held(open_kind, p.call_kinds, "between them", "may be among them")
         # A row with no length, or a zero length, may be a call that never connected, so it
         # cannot count toward "spoke N times".
         unconnected = sum(1 for r in counted if not r.duration_s)
