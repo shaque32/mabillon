@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core.claims.days import DAY_RULES_VERSION, DocumentJob
-from core.claims.extract import ClaimDrop, LocalClaimExtractor, Retype
+from core.claims.extract import ClaimDrop, LocalClaimExtractor, QuoteEnd, Retype
 from core.claims.links import LINK_RULES_VERSION
 from core.claims.places import PLACE_RULES_VERSION
 from core.claims.safe_type import TYPE_RULES_VERSION, defined_labels
@@ -63,6 +63,7 @@ class ProposeResult:
     claims: list[Claim] = field(default_factory=list)
     drops: list[ClaimDrop] = field(default_factory=list)
     retypes: list[Retype] = field(default_factory=list)
+    quote_ends: list[QuoteEnd] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)  # paragraphs that already had claims
     cut: list[CutSentence] = field(default_factory=list)  # half sentences the model was not sent
     days_failed: bool = False  # the call for these paragraphs' days failed (core/claims/days.py)
@@ -310,6 +311,7 @@ def propose_claims(
     }
     not_kept = {k: len(j.drops) for k, j in jobs.items()}
     before, typed = len(extractor.drops), len(getattr(extractor, "retypes", ()))
+    ended = len(getattr(extractor, "quote_ends", ()))
     whole = whole or whole_document(conn)
     extractor.labels = whole.labels
     for p in todo:
@@ -326,6 +328,7 @@ def propose_claims(
     result.days_too_long = "day" in jobs and bool(jobs["day"].too_long & docs)
     result.days_failed, result.links_failed = "day" in failed, "link" in failed
     result.retypes = list(getattr(extractor, "retypes", ()))[typed:]
+    result.quote_ends = list(getattr(extractor, "quote_ends", ()))[ended:]
 
     with conn:
         _store_calls(
@@ -370,6 +373,15 @@ def propose_claims(
                         "words": r.words,
                     }
                     for r in result.retypes
+                ],
+                "quote_ends": [
+                    {
+                        "paragraph_id": x.paragraph_id,
+                        "text": x.text,
+                        "model_text": x.model_text,
+                        "quotes": list(x.quotes),
+                    }
+                    for x in result.quote_ends
                 ],
                 "type_rules_version": TYPE_RULES_VERSION,
                 **(

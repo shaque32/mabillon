@@ -6,6 +6,7 @@ from core.audit._llm_json import prompt_body
 from core.claims.extract import (
     CLAIMS_SCHEMA,
     LocalClaimExtractor,
+    QuoteEnd,
     names_not_in,
 )
 from core.contracts import ClaimExtractor, ClaimStatus, ClaimType, GovDocParagraph
@@ -541,50 +542,70 @@ QUOTED = (
 @pytest.mark.parametrize(
     ("wrote", "said"),
     [
-        # a mark inside the quote that the document does not have there
-        (QUOTED, 'PETROV used "lena.ost."'),
-        (QUOTED, 'PETROV wrote "not home rn."'),
         (QUOTED, 'PETROV wrote "not home rn?"'),
-        (QUOTED, 'PETROV wrote "are you home."'),
-        (QUOTED, 'PETROV wrote "ok,"'),
         (QUOTED, 'PETROV wrote "not home, rn."'),
         (QUOTED, 'PETROV wrote "it\'s 1."'),
-        (QUOTED, "PETROV wrote 'pay me by friday.'"),
-        # a quote cut short, which can lose the message's "not" (Claude duet reviews of #379)
-        (QUOTED, 'PETROV wrote "not home."'),
-        (QUOTED, 'PETROV wrote "are you."'),
-        (QUOTED, 'PETROV wrote "not."'),
-        ('wrote "I did not take it" to REYES', 'PETROV wrote "I did."'),
-        ('wrote "I did, not that it matters" to REYES', 'PETROV wrote "I did."'),
-        # cut inside a quotation of its own
-        (
-            "wrote \"she said 'I took it' but that was a lie\" to REYES",
-            'PETROV wrote "she said \'I took it."',
-        ),
-        (
-            'wrote "she said ‘I took it’ but that was a lie" to REYES',
-            'PETROV wrote "she said ‘I took it."',
-        ),
-        ("wrote \"I said 'yes' never\" to REYES", 'PETROV wrote "I said \'yes."'),
-        # the first part of an interrupted message
-        ('wrote "I will," he added, "never pay you"', 'PETROV wrote "I will."'),
-        ('wrote "I did," he added, "not take it"', 'PETROV wrote "I did."'),
-        ('wrote "I have it," he told REYES, "no longer"', 'PETROV wrote "I have it."'),
-        ('wrote "I have it," he told REYES, "but not for long"', 'PETROV wrote "I have it."'),
-        ("wrote “I will,” he added, “never pay you”", "PETROV wrote “I will.”"),
-        ("wrote 'I took it all,' he said, 'not really'", "PETROV wrote 'I took it all.'"),
-        # the same words, written by someone else
-        (
-            'wrote "I took it" to REYES. MORA wrote "I took it not" to REYES',
-            'MORA wrote "I took it."',
-        ),
+        (QUOTED, 'PETROV wrote "not home rn.."'),
+        (QUOTED, 'PETROV wrote "."'),
+        ('wrote "I didn\'t" to REYES', 'PETROV wrote "I didn."'),
     ],
 )
-def test_a_quote_that_ends_in_a_mark_of_the_claims_own_drops_the_claim(wrote, said):
+def test_a_quote_that_differs_by_more_than_one_closing_mark_drops_the_claim(wrote, said):
     para = NAMED.model_copy(update={"text": f"7. PETROV {wrote}."})
     ex, _ = extractor(_claims(said, span="PETROV wrote"))
     assert ex.extract([para]) == []
     assert [d.reason for d in ex.drops] == ["quote not verbatim in paragraph"]
+    assert ex.quote_ends == []
+
+
+@pytest.mark.parametrize(
+    ("wrote", "said", "kept"),
+    [
+        (QUOTED, 'PETROV used "lena.ost."', 'PETROV used "lena.ost".'),
+        (QUOTED, 'PETROV wrote "not home rn."', 'PETROV wrote "not home rn".'),
+        (QUOTED, 'PETROV wrote "ok," to REYES.', 'PETROV wrote "ok", to REYES.'),
+        # in the middle of a sentence, or before the sentence's own mark, it is taken out
+        (QUOTED, 'PETROV wrote "lena.ost." to REYES.', 'PETROV wrote "lena.ost" to REYES.'),
+        (QUOTED, 'PETROV wrote "not home rn.".', 'PETROV wrote "not home rn".'),
+        (QUOTED, "PETROV wrote 'pay me by friday.'", "PETROV wrote 'pay me by friday'."),
+        # two at once, one of them the document's own
+        (
+            QUOTED,
+            'PETROV wrote "lena.ost," then "not home rn."',
+            'PETROV wrote "lena.ost," then "not home rn".',
+        ),
+        # cut short: the document's words, so kept, and never past the examiner unseen (the four
+        # Claude duet reviews of #379 each found one of these that a rule let through unmarked)
+        ('wrote "I did not take it" to REYES', 'PETROV wrote "I did."', 'PETROV wrote "I did".'),
+        (
+            'wrote "I will," he added, "never pay you"',
+            'PETROV wrote "I will."',
+            'PETROV wrote "I will".',
+        ),
+        (
+            'wrote "I took it" to REYES. MORA wrote "I took it not" to REYES',
+            'MORA wrote "I took it."',
+            'MORA wrote "I took it".',
+        ),
+        (
+            'wrote to REYES, "I did," and then, "not take it"',
+            'PETROV wrote "I did."',
+            'PETROV wrote "I did".',
+        ),
+        (
+            'wrote "I did," to REYES, and MORA wrote "I did not" to REYES',
+            'MORA wrote "I did."',
+            'MORA wrote "I did".',
+        ),
+    ],
+)
+def test_a_closing_mark_the_document_lacks_moves_out_and_the_claim_is_named(wrote, said, kept):
+    para = NAMED.model_copy(update={"text": f"7. PETROV {wrote}."})
+    ex, _ = extractor(_claims(said, span="PETROV"))
+    assert [c.text for c in ex.extract([para])] == [kept]
+    (end,) = ex.quote_ends
+    assert end == QuoteEnd(para.id, kept, said, end.quotes)
+    assert len(end.quotes) == 1 and f"{end.quotes[0]}" in kept and end.quotes[0][-1].isalpha()
 
 
 def test_a_quote_the_document_ends_the_same_way_is_kept():
@@ -592,3 +613,4 @@ def test_a_quote_the_document_ends_the_same_way_is_kept():
     said = 'PETROV wrote as "lena.ost," to REYES.'
     ex, _ = extractor(_claims(said, span="PETROV wrote"))
     assert [c.text for c in ex.extract([para])] == [said]
+    assert ex.quote_ends == []

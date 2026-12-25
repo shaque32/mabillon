@@ -24,7 +24,7 @@ from core import pipeline
 from core.audit import case_events, challenge, testability
 from core.audit.context import ContextLine, build_context
 from core.claims.left_out import Alone, LeftOut, Retyped, left_out, retyped, why_alone
-from core.claims.pointers import Pointer, pointers
+from core.claims.pointers import Dates, Pointer, pointers
 from core.claims.propose import load_paragraphs
 from core.contracts import (
     AssumptionKind,
@@ -4765,6 +4765,7 @@ def setup_page(
         )
         doc = load_paragraphs(conn)
         entered = [ev.name for ev in case_events.stored(conn)]
+        dates: Dates = {}
         for n, cid in enumerate(order, 1):
             c = claims[cid]
             place = _where_short(conn, c.paragraph_id)
@@ -4773,7 +4774,7 @@ def setup_page(
                 conn,
                 tuple(
                     p
-                    for p in pointers(c.text, c.paragraph_id, doc, entered)
+                    for p in pointers(c.text, c.paragraph_id, doc, entered, dates)
                     if p.paragraph_id not in sent  # shown already
                 ),
             )
@@ -5643,6 +5644,12 @@ def _claim_marks(why: Alone | None) -> str:
         marks.append(
             f"This claim quotes part of {said(quote)}. The words it leaves out can change what the"
             " message says."
+        )
+    if ends := why.quote_ends:
+        marks.append(
+            f"The model ended the quote{'s' if len(ends) > 1 else ''} {said(ends)} with a full stop"
+            " or comma that is not there in the paragraph, so Mabillon took it out of the quote."
+            " Check that the quote is the whole message."
         )
     if why.points:
         marks.append(

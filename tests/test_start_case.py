@@ -768,6 +768,42 @@ def test_accept_all_leaves_a_quote_cut_before_its_not_for_one_by_one(app, inputs
     assert left == ["claim:cut"]
 
 
+def test_accept_all_leaves_a_claim_whose_quote_end_code_moved(app, inputs):
+    case = _make_case(app, inputs)
+    conn = connect(case.db)
+    post(app, "/claims/propose", next="/setup")
+    wait(app.jobs.current)  # type: ignore[arg-type]
+    pid, run = conn.execute(
+        "SELECT paragraph_id, model_run_id FROM claims WHERE status = 'proposed' LIMIT 1"
+    ).fetchone()
+    said = 'PETROV wrote "bring it" to REYES.'
+    moved = {"paragraph_id": pid, "text": said, "model_text": said, "quotes": ["bring it"]}
+    with conn:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = text || ? WHERE id = ?", (f" {said}", pid)
+        )
+        conn.execute(
+            "INSERT INTO claims (id, paragraph_id, text, claim_type, status, model_run_id)"
+            " VALUES ('claim:moved', ?, ?, 'communication', 'proposed', ?)",
+            (pid, said, run),
+        )
+        audit_log.append(
+            conn,
+            datetime.now(UTC),
+            propose.PROPOSER,
+            propose.PROPOSE_ACTION,
+            {"quote_ends": [moved]},
+        )
+    assert "so Mabillon took it out of the quote" in get(app, "/setup").text
+    proposed = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    post(app, "/claims/accept_all", claims=",".join(proposed), next="/setup")
+    said = flash(app)
+    assert "1 left for you to decide one by one: claim:moved" in said
+    assert "Each had a full stop or comma taken out of its quote." in said
+    left = [r[0] for r in conn.execute("SELECT id FROM claims WHERE status = 'proposed'")]
+    assert left == ["claim:moved"]
+
+
 def test_claims_table_shows_each_proposed_claims_paragraph_open_when_held(app, inputs):
     """Claim extraction check X6: a claim right for its own words can be narrower than its
     paragraph, so the Claims table folds the paragraph as printed under each proposed claim,
@@ -1002,6 +1038,15 @@ def test_a_claim_with_several_marks_lists_them_and_a_vague_one_says_so():
     assert cut == (
         "<p class='unwritten'>This claim quotes part of \u201ci did not take it\u201d. The words it"
         " leaves out can change what the message says.</p>"
+    )
+
+
+def test_set_up_asks_for_a_quote_whose_closing_mark_code_moved():
+    shown = html.unescape(re.sub(r"<[^>]*>", "", _claim_marks(Alone(quote_ends=("i did",)))))
+    assert shown == (
+        "The model ended the quote \u201ci did\u201d with a full stop or comma that is not there in"
+        " the paragraph, so Mabillon took it out of the quote. Check that the quote is the whole"
+        " message."
     )
 
 

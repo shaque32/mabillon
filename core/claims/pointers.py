@@ -41,6 +41,9 @@ Kind = Literal[
 ]
 
 
+Dates = dict[str, list[tuple[int, int]]]  # by paragraph id: where it writes a date
+
+
 @dataclass(frozen=True)
 class Pointer:
     kind: Kind
@@ -90,6 +93,7 @@ _LABEL = re.compile(
     r"(?:\((?:[^()\"“”]*\s)?|\breferred\s+to\s+(?:below\s+|here\s+)?as\s+(?:the\s+)?)"
     r"[\"“]([^\"“”]+?)[.,]?[\"”]"
 )
+_COUNTS_FROM = rf"\b(?:before|after|during|since|until|{_DAY}\s+of)\s+the\s+"
 _NUMBERS = r"\d{1,3}(?:(?:\s*(?:,\s*and|,|and|through|to|-|–)\s*)\d{1,3})*"
 _CITED = re.compile(
     rf"\b(?P<what>paragraph|finding)(?P<many>s?)\s+(?P<n>{_NUMBERS})(?![\w(])", re.IGNORECASE
@@ -181,16 +185,28 @@ def table_rows(
     return out
 
 
-def _defined(plain: str, doc: Sequence[GovDocParagraph]) -> Pointer | None:
+def _spans(p: GovDocParagraph, dates: Dates) -> list[tuple[int, int]]:
+    if p.id not in dates:
+        dates[p.id] = stated.date_spans(p.text)
+    return dates[p.id]
+
+
+def _defined(plain: str, doc: Sequence[GovDocParagraph], dates: Dates) -> Pointer | None:
     """The event the claim counts its day from, when the document defines it in a paragraph that
     writes a date: (the "SEARCH"), or "referred to below as the "SEARCH""."""
+    plain = _fold(plain)
+    if not re.search(_COUNTS_FROM, plain):
+        return None
     for p in doc:
-        dated = [_sentence(p.text, s) for s, _ in stated.date_spans(p.text)]
-        for m in _LABEL.finditer(p.text) if dated else ():
+        for m in _LABEL.finditer(p.text):
             label = _fold(m.group(1))
-            used = rf"\b(?:before|after|during|since|until|{_DAY}\s+of)\s+the\s+{re.escape(label)}"
             # "after the PHONE's text" counts from a text, not from an event
-            if label.isupper() and re.search(rf"{used}(?![\w'’])", _fold(plain)):
+            if not label.isupper() or not re.search(
+                rf"{_COUNTS_FROM}{re.escape(label)}(?![\w'’])", plain
+            ):
+                continue
+            dated = [_sentence(p.text, s) for s, _ in _spans(p, dates)]
+            if dated:
                 said = _sentence(p.text, m.start())
                 return Pointer("defined", label, p.id, (said if said in dated else dated[0],))
     return None
@@ -200,21 +216,23 @@ def _sentence(text: str, at: int) -> str:
     return next(_fold(text[s:e]) for s, e in stated.sentences(text) if s <= at < e)
 
 
-def _date(plain: str, doc: Sequence[GovDocParagraph], own: GovDocParagraph) -> Pointer | None:
+def _date(
+    plain: str, doc: Sequence[GovDocParagraph], own: GovDocParagraph, dates: Dates
+) -> Pointer | None:
     event = _EVENT_DAY.search(plain)
     said = _time_said(plain)
     if said is None and event is None:
         return None
     said = said or _fold(event.group(0))  # type: ignore[union-attr]
-    here = [_fold(own.text[s:e]) for s, e in stated.date_spans(own.text)]
+    here = [_fold(own.text[s:e]) for s, e in _spans(own, dates)]
     if here:
         return Pointer("date_here", said, own.id, tuple(dict.fromkeys(here)))
     event = event or _EVENT_DAY.search(_unquoted(own.text))
     if event:
         named = _fold(event.group(0))
-        return _defined(named, doc) or Pointer("event", named, None)
+        return _defined(named, doc, dates) or Pointer("event", named, None)
     for p in reversed(doc[: doc.index(own)]):
-        spans = stated.date_spans(p.text)
+        spans = _spans(p, dates)
         if spans:
             s, e = spans[-1]
             words = _sentence(p.text, s)
@@ -275,10 +293,14 @@ def pointers(
     paragraph_id: str,
     doc: Sequence[GovDocParagraph],
     entered: Iterable[str] = (),
+    dates: Dates | None = None,
 ) -> tuple[Pointer, ...]:
     """Where the document gives what the claim leaves open; empty when it leaves nothing open.
     `doc` is every whole paragraph in document order (core/claims/propose.load_paragraphs),
-    `entered` the names of the events the expert has entered."""
+    `entered` the names of the events the expert has entered. A page that asks for every claim of
+    one document passes the same `dates` each time, so each paragraph's dates are read once: on
+    3,000 paragraphs, 500 claims took 44 seconds otherwise."""
+    dates = {} if dates is None else dates
     own = next((p for p in doc if p.id == paragraph_id), None)
     if own is None:
         return ()
@@ -291,6 +313,6 @@ def pointers(
     if not _dated(text) and not any(r.words for r in rows):
         if any(case_events.spans(name, plain) for name in entered):
             return tuple(out)  # the audit reads the event's day
-        when = _defined(plain, doc) or _date(plain, doc, own)
+        when = _defined(plain, doc, dates) or _date(plain, doc, own, dates)
         out += [when] if when else []
     return tuple(out)

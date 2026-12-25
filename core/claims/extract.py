@@ -176,6 +176,40 @@ def _quote_ends(q: str, para: str) -> list[int]:
     ]
 
 
+def settle_quote_ends(text: str, paragraph: str) -> tuple[str, tuple[str, ...]]:
+    """The claim with a full stop or comma that stands just inside a closing quote mark, and is
+    not the document's, moved outside it, and the quotes so changed. American typesetting puts
+    the claim's own full stop there ('used "lena.ost."'); left in, the quote is not the
+    document's words. In the middle of a sentence, or before a mark of the sentence's own, it is
+    taken out instead. A quote with any other difference is left as it is, for quotes_in to
+    refuse.
+
+    Nothing here can tell a whole message from the start of one ("I did." from "I did not take
+    it"), so a claim changed here always waits for the examiner (core/claims/left_out.py)."""
+    moved: list[str] = []
+
+    def settle(m: re.Match[str]) -> str:
+        whole, words = m.group(0), m.group(1)
+        core, mark = words[:-1], words[-1:]
+        if mark not in (".", ",") or not core[-1:].isalnum() or _quoted_ends(words, paragraph):
+            return whole
+        if not _quoted_ends(core, paragraph):
+            return whole
+        moved.append(core)
+        after = m.string[m.end() :]
+        if after[:1] in tuple(".,;:!?") or (mark == "." and after.lstrip()[:1].islower()):
+            mark = ""  # the sentence has its own mark, or runs on
+        return whole[: 1 + len(core)] + whole[-1] + mark
+
+    text = _CLAIM_QUOTE.sub(settle, text)
+    # single quotes are looked for outside the double-quoted spans, as quotes_in does
+    out, at = [], 0
+    for m in _CLAIM_QUOTE.finditer(text):
+        out += [_SINGLE_QUOTE.sub(settle, text[at : m.start()]), m.group(0)]
+        at = m.end()
+    return "".join([*out, _SINGLE_QUOTE.sub(settle, text[at:])]), tuple(moved)
+
+
 def quotes_in(text: str, paragraph: str) -> bool:
     """True if every quoted span in the claim appears in the paragraph character for character
     and by token boundaries, never cut from inside a white-space-delimited token such as a
@@ -562,6 +596,17 @@ class Retype:
     words: str  # the claim's own words that no phone record settles
 
 
+@dataclass(frozen=True)
+class QuoteEnd:
+    """A claim whose quote ended in a full stop or comma the document does not have there, which
+    code moved out of the quote (settle_quote_ends)."""
+
+    paragraph_id: str
+    text: str  # the claim as kept
+    model_text: str  # as the model wrote it
+    quotes: tuple[str, ...]  # the words of each quote changed
+
+
 class LocalClaimExtractor:
     """Implements core.contracts.ClaimExtractor on a local JsonModel."""
 
@@ -581,6 +626,7 @@ class LocalClaimExtractor:
         self.prompt_version = prompt_version(self.template)
         self.drops: list[ClaimDrop] = []
         self.retypes: list[Retype] = []
+        self.quote_ends: list[QuoteEnd] = []
         self.takes_place = PLACE in required_placeholders(self.template)
         self.places: dict[str, tuple[Place, ...]] = {}  # by paragraph id: what was sent beside it
         # names a paragraph's day when an earlier one writes it (core/claims/days.py)
@@ -667,6 +713,7 @@ class LocalClaimExtractor:
                     ClaimDrop(paragraph.id, i, "span not verbatim in paragraph", call.id)
                 )
                 continue
+            text, ended = settle_quote_ends(model_text := text, may_quote)
             if not quotes_in(text, may_quote):
                 self.drops.append(
                     ClaimDrop(paragraph.id, i, "quote not verbatim in paragraph", call.id)
@@ -694,6 +741,8 @@ class LocalClaimExtractor:
                 self.drops.append(ClaimDrop(paragraph.id, i, "duplicate claim", call.id))
                 continue
             seen.add(text)
+            if ended:
+                self.quote_ends.append(QuoteEnd(paragraph.id, text, model_text, ended))
             claim_id, kind = f"claim:{paragraph.id}:{len(out) + 1}", ClaimType(c.claim_type)
             if (moved := safe_type.rests_outside(text, kind, self.labels)) is not None:
                 self.retypes.append(Retype(claim_id, kind, *moved))

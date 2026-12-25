@@ -1092,7 +1092,7 @@ class App:
         if not still:
             raise ReviewError("no proposed claim from that list is still waiting")
         held: list[str] = []  # to be decided one by one
-        vague = limited = unwritten = elsewhere = 0
+        vague = limited = unwritten = elsewhere = ended = 0
         for cid in shown:
             if cid not in still:
                 continue
@@ -1105,6 +1105,7 @@ class App:
                 limited += bool(why.limits)
                 unwritten += bool(why.names)
                 elsewhere += bool(why.places)
+                ended += bool(why.quote_ends)
                 continue
             actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, self.actor)
         done = len(still) - len(held)
@@ -1135,6 +1136,11 @@ class App:
                     elsewhere,
                     "takes a detail from an earlier paragraph or a table",
                     "take a detail from an earlier paragraph or a table",
+                ),
+                (
+                    ended,
+                    "had a full stop or comma taken out of its quote",
+                    "had a full stop or comma taken out of their quote",
                 ),
             ):
                 if n:

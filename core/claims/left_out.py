@@ -8,7 +8,8 @@ said earlier in the document (core/claims/back.py), each half sentence held back
 model because the reader found only part of it, and each paragraph the model never read.
 It also gathers why a proposed claim waits for the expert on its own (`why_alone`): a name or a
 number its paragraph does not write, a detail taken from the earlier place that was sent beside
-its paragraph (core/claims/places.py), a limit of its paragraph it leaves out
+its paragraph (core/claims/places.py), a full stop or comma that code moved out of its quote
+(core/claims/extract.py, settle_quote_ends), a limit of its paragraph it leaves out
 (core/claims/limits.py), or no way to tell which record it means (core/claims/guard.py).
 
 Everything is worked out when the page opens, by code alone, from what the proposal stored: the
@@ -168,9 +169,10 @@ class Alone:
     limits: tuple[limits.Limit, ...] = ()  # what its paragraph limits and it does not
     names: tuple[str, ...] = ()  # words in capitals its paragraph does not write
     places: tuple[Place, ...] = ()  # the earlier places it took a date, a row or a name from
+    quote_ends: tuple[str, ...] = ()  # its quotes whose closing full stop or comma code moved
 
     def __bool__(self) -> bool:
-        return self.unclear or bool(self.limits or self.names or self.places)
+        return self.unclear or bool(self.limits or self.names or self.places or self.quote_ends)
 
 
 def why_alone(
@@ -178,14 +180,14 @@ def why_alone(
 ) -> Alone:
     """The reasons one proposed claim waits, read from its words and its whole paragraph."""
     paragraph = whole_text(conn, paragraph_id)
+    model_text, ended = _quote_ends(conn, paragraph_id, text)
     found: list[limits.Limit] = []
     sent = places_sent(conn, paragraph_id)
     # code may have changed the model's type. The safe type asks for less of the record a claim
     # names, but an absence asks for more of its limits, so those are read under both
     kinds = [ClaimType(claim_type)]
     if paragraph is not None:
-        quotable = extract.quotable(paragraph, sent)
-        span, model_type = _proposed_as(conn, paragraph_id, quotable, text)
+        span, model_type = _proposed_as(conn, paragraph_id, model_text)
         kinds = list(dict.fromkeys([ClaimType(model_type or claim_type), *kinds]))
         found = [x for k in kinds for x in limits.lost_limits(text, paragraph, k, span)]
     return Alone(
@@ -194,6 +196,7 @@ def why_alone(
         limits=tuple(dict.fromkeys(found)),
         names=tuple(unwritten_names(conn, paragraph_id, text)),
         places=extract.takes_from(text, paragraph or "", sent),
+        quote_ends=ended,
     )
 
 
@@ -204,9 +207,23 @@ def waits_alone(
     return bool(why_alone(conn, paragraph_id, text, claim_type))
 
 
-def _proposed_as(
-    conn: sqlite3.Connection, paragraph_id: str, paragraph: str, text: str
-) -> tuple[str, str | None]:
+def _quote_ends(
+    conn: sqlite3.Connection, paragraph_id: str, text: str
+) -> tuple[str, tuple[str, ...]]:
+    """The claim as the model wrote it, and its quotes whose closing mark code moved, from the
+    latest proposal that names it; the claim itself and no quotes when code moved nothing."""
+    for (payload,) in conn.execute(
+        "SELECT payload_json FROM audit_log WHERE action = ? AND instr(payload_json, ?) > 0"
+        " ORDER BY seq DESC",
+        (PROPOSE_ACTION, canonical_json(paragraph_id)),
+    ):
+        for x in json.loads(payload).get("quote_ends", ()):  # none in an older case's log
+            if (x["paragraph_id"], x["text"]) == (paragraph_id, text):
+                return x["model_text"], tuple(x["quotes"])
+    return text, ()
+
+
+def _proposed_as(conn: sqlite3.Connection, paragraph_id: str, text: str) -> tuple[str, str | None]:
     """The paragraph's words the model said a claim came from, and the type it gave it, from its
     latest answer for the paragraph; nothing when the claim is not in it."""
     row = conn.execute(
