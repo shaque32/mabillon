@@ -1005,8 +1005,6 @@ class AnswerCheck:
         blank = _blank(claim)
         clocks, days = list(_CLOCK.finditer(blank)), list(_DAY.finditer(blank))
         quotes = [q for q in _QUOTED.findall(claim) if len(q.split()) > 3]
-        if p.records and all(c.id.startswith("call:") for c in p.records):
-            quotes = []  # no call holds words
         if quotes and len(_EVENT.findall(blank)) == 1 and not _ANSWERED.search(blank):
             texts = " ".join(f" {_words(self.search.line(c.id))} " for c in p.records)
             if any(f" {_words(q)} " in texts for q in quotes):
