@@ -43,13 +43,15 @@ from datetime import UTC, datetime, timedelta
 from pydantic import BaseModel, ConfigDict
 
 from core.audit import about_a_day
-from core.audit.checks._common import SERVICE_CHANNELS, phone_message_app
+from core.audit.checks._common import SERVICE_CHANNELS, key, phone_message_app
 from core.audit.context import DEFAULT_WINDOW, context_ids
 from core.contracts import Assumption, EvidenceCandidate, ProvenanceTier, SourceRef
 from core.enrich.records import call_text
 from core.enrich.text import digits, extract_terms, normalize, quoted, term_matches, tokens
 
-RETRIEVER_VERSION = "0.4.0"
+# 0.4.1: two spellings the checks read as one account ("live:..." and "8:live:..." on Skype) are one
+# account here too, so a check never rests on a record the expert is not shown.
+RETRIEVER_VERSION = "0.4.1"
 ALL_KINDS = ("message", "call", "contact", "attachment")
 QUOTE_EDGE = timedelta(hours=24)  # quoted text this close outside a window is still returned
 MAX_QUOTE_EDGES = 4
@@ -113,6 +115,11 @@ def _same_number(a: str, b: str) -> bool:
 
 def _same_identifier(a: str, b: str) -> bool:
     return normalize(a) == normalize(b) or _same_number(digits(a), digits(b))
+
+
+def _same_account(app: str, a: str, b: str) -> bool:
+    """Two identifiers on one app: the same as written, or one account to the checks (`key`)."""
+    return _same_identifier(a, b) or key(app, a) == key(app, b)
 
 
 def resolve_identifiers(
@@ -209,7 +216,7 @@ def same_identifier_accounts(conn: sqlite3.Connection, account_ids: Iterable[str
     out = list(ids)
     for aid, app, ident in rows:
         if aid not in named and any(
-            app.casefold() == napp and _same_identifier(ident, nident)
+            app.casefold() == napp and _same_account(app, ident, nident)
             for napp, nident in named.values()
         ):
             out.append(aid)
@@ -635,8 +642,8 @@ def _call_mirrors(conn: sqlite3.Connection, cid: str) -> list[str]:
         if (r[1] or "").casefold() == (app or "").casefold()
         and r[3] is not None
         and r[4] is not None
-        and _same_identifier(r[3], frm)
-        and _same_identifier(r[4], to)
+        and _same_account(app or "", r[3], frm)
+        and _same_account(app or "", r[4], to)
         and (dur is None or r[2] is None or abs(r[2] - dur) <= MIRROR_DURATION_S)
     ]
 

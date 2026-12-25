@@ -9,7 +9,15 @@ from datetime import datetime as D
 import pytest
 
 from core.audit.checks._common import CaseData, key, resolve_handle
-from core.contracts import CheckOutcome
+from core.audit.retrieval import query_for, same_identifier_accounts, search
+from core.contracts import (
+    Assumption,
+    AssumptionKind,
+    AssumptionParams,
+    CheckOutcome,
+    ProvenanceTier,
+)
+from core.restore.view import identifier_key, related_threads
 from tests.checks.helpers import check, window
 from tests.checks.test_unit import build
 
@@ -104,3 +112,67 @@ def test_an_absence_named_by_one_spelling_sees_a_call_under_the_other():
     r = check(conn, "no_contact", person_ids=[OWNER], account_ids=["sk:"], window=NOON,
               channels=["Skype"], device_ids=["dev:p1"])  # fmt: skip
     assert r.outcome is FAIL
+
+
+BOTH = [
+    ("call:1", "", True, "2026-03-10T16:00:00Z"),
+    ("call:2", "8:", True, "2026-03-10T16:05:00Z"),
+]
+
+
+@pytest.mark.parametrize("named", ["sk:", "sk:8:"])
+def test_every_record_the_check_rests_on_is_one_the_expert_is_shown(named):
+    conn = skype(BOTH)
+    r = call_check(conn, "record_time", name="Kay R", account_ids=[named])
+    assert r.outcome is PASS and set(r.record_ids) == {"call:1", "call:2"}, r.detail
+    a = Assumption(
+        id="asm:s",
+        claim_id="C1",
+        kind=AssumptionKind.EVENT,
+        template_id="record_time",
+        template_version="1",
+        params=AssumptionParams(
+            account_ids=(named,), window=NOON, channels=("Skype",), device_ids=("dev:p1",)
+        ),
+        text="t",
+        is_core=True,
+        tier=ProvenanceTier.DERIVED,
+    )
+    shown = {c.record_id for c in search(conn, query_for(a, conn, claim=""), 20)}
+    assert set(r.record_ids) <= shown
+
+
+def test_the_retriever_joins_no_other_ids():
+    conn = skype([])
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, ?, ?, NULL)",
+        [
+            ("o:group", "Skype", f"19:{ID}"),
+            ("o:bot", "Skype", f"28:{ID}"),
+            ("o:other", "Skype", "8:live:.cid.7777"),
+            ("o:teams", "Microsoft Teams", f"8:{ID}"),
+        ],
+    )
+    assert same_identifier_accounts(conn, ["sk:"]) == ["sk:", "sk:8:"]
+    assert same_identifier_accounts(conn, ["sk:8:"]) == ["sk:8:", "sk:"]
+    assert same_identifier_accounts(conn, ["o:teams"]) == ["o:teams"]
+
+
+def test_threads_under_the_two_spellings_are_related():
+    assert identifier_key(f"8:{ID}", "Skype") == identifier_key(ID, "Skype")
+    assert identifier_key(f"8:{ID}", "Microsoft Teams") != identifier_key(ID, "Microsoft Teams")
+    assert identifier_key("8:alice", "Skype") != identifier_key("alice", "Skype")
+    conn = skype([])
+    for n, sender in ((1, "sk:"), (2, "sk:8:")):
+        conn.execute(
+            "INSERT INTO threads (id, source_id, locator, device_id, app)"
+            " VALUES (?, 'p1', 'x', 'dev:p1', 'Skype')",
+            (f"thr:{n}",),
+        )
+        conn.execute(
+            "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
+            " direction, ts_utc, body) VALUES (?, 'p1', 'x', ?, ?, 'incoming', ?, 'hi')",
+            (f"msg:s{n}", f"thr:{n}", sender, f"2026-03-10T16:0{n}:00Z"),
+        )
+    found = related_threads(conn, "thr:1", "2026-03-10T16:00:00Z", "2026-03-10T17:00:00Z")
+    assert [r.thread.id for r in found] == ["thr:2"]
