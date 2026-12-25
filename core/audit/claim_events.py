@@ -70,6 +70,12 @@ _THE_CALL = re.compile(  # "he wrote that he would call, and the call came in at
     r"\b(?:the|a|an|another|his|her) (?:[\w-]+ ){0,3}?(?P<what>call|message|text) "
     r"(?:then |also )?(?:came|arrived|was|lasted|ran|began|started|connected|went)\b"
 )
+_EACH_WAY = re.compile(  # "exchanged four texts", "called each other"
+    r"\b(?:exchang|trad|swapp)(?:ed|ing) (?:[\w-]+ ){0,4}?(?P<what>"
+    r"(?:calls|voicemails|messages|imessages|texts|e-?mails|notes)\b)"
+    r"|\b(?:wrote|written|writing|text(?:ed|ing)|messag(?:ed|ing)|call(?:ed|ing)|phoned) (?:to )?"
+    r"(?:each other|one another)\b"
+)
 _THE_REPLY = re.compile(
     r"\b(?:reply|response|answer)(?= (?:was|came|read|reads|is|said|stated|from)\b|:|,? ?\0)"
 )
@@ -170,6 +176,8 @@ class Events:
 
     def problem(self) -> str:
         """Why no one record carries a statement, or ""."""
+        if why := self._each_way():
+            return why
         told: list[tuple[Statement, list[Any]]] = []
         for s in self.statements():
             here = s.carried()
@@ -180,6 +188,27 @@ class Events:
                 if not here:
                     return self._refusal(s, word)
             told.append((s, here))
+        return ""
+
+    def _each_way(self) -> str:
+        """Why a part that has two people write to or call each other shows it of one of them."""
+        for m in _EACH_WAY.finditer(self.read.text):
+            at = self._part_at(m.start())
+            if at is None or at[1].finding != "shown" or self.read._inside(m.start()):
+                continue
+            (a, b), p, rows = at
+            ids = [i for s in p.searches if s.search in ("messages", "calls")
+                   for i in self.search.run(s.search, s.filters).ids]  # fmt: skip
+            both = {r.id: r for r in (*rows, *map(self.search.row, ids)) if r}.values()
+            if m["what"]:
+                of_calls = re.match(r"calls|voicemails", m["what"]) is not None
+                both = [r for r in both if bool(r.group) != of_calls]
+            ways = {self._writer(r) for r in both}
+            if len(ways - {None}) < 2 and not (m["what"] and None in ways):
+                return (
+                    f"part {p.words[:60]!r}: {m[0]!r} says that both did, and what it rests on goes"
+                    " one way only: cite a record each way, or say open what they do not show"
+                )
         return ""
 
     def _refusal(self, s: Statement, word: str) -> str:

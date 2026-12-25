@@ -756,6 +756,11 @@ class Reach:
                 r"\w", rest
             ):
                 return False
+        # "two calls, the first from X and the second from Y", with those two cited and no others
+        if kind in ("first", "last") and re.match(r"(?:,? (?:was|came))? (?:from|to|by)\b", said):
+            mine = len(self._events(rows))
+            if any(n == mine > 1 for n, _ in self._sets(p, t, m.start())):
+                return True
         if _ALL_THEY_MADE.match(rest) or (
             _OF_ALL.match(rest) and (kind != "all" or named and named[0])
         ):
