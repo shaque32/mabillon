@@ -4,6 +4,9 @@ is in reach. Every test runs on the scripted demo case."""
 
 from __future__ import annotations
 
+import html
+import re
+
 from tests.test_read_more import app, get, visible  # noqa: F401
 from ui import log_page
 
@@ -48,42 +51,52 @@ def test_a_long_evidence_id_in_the_trail_wraps_on_a_phone():
 
 def test_help_opens_with_a_link_to_each_of_its_sections(app):  # noqa: F811
     page = get(app, "/help")
-    nav = page.split("<nav class='onpage' aria-label='On this page'>", 1)[1].split("</nav>", 1)[0]
-    targets = [part.split("'", 1)[0] for part in nav.split("href='#")[1:]]
-    assert targets == ["support", "bug-report", "about", "words"]
-    for target in targets:  # each link lands on its section
+    nav = page.split("<nav class='hlp-on' aria-label='On this page'>", 1)[1].split("</nav>", 1)[0]
+    targets = [part.split("'", 1)[0] for part in nav.split("href='/help#")[1:]]
+    # Support and the bug report are one part since 2026-12: how to reach us is its last step
+    assert targets == ["words", "bug-report", "about"]
+    for target in (*targets, "support"):  # each link lands on its section, a saved one too
         assert page.count(f"id='{target}'") == 1
-    # the row comes right under the title, before Support
-    assert page.index("<h1>Help</h1>") < page.index("class='onpage'") < page.index("id='support'")
+    problem = page.split("id='bug-report'>", 1)[1].split("</section>", 1)[0]
+    assert "id='support'" in problem and "Email" not in problem.split("id='support'")[0]
+    # the row stands beside the title, before anything to read
+    assert page.index("<h1>Help</h1>") < page.index("class='hlp-on'") < page.index("id='q-ai'")
 
 
 def test_the_glossary_names_each_verdict_as_the_screen_shows_it_grouped_by_family(app):  # noqa: F811
     from core.review import status
 
     page = get(app, "/help")
-    verdicts = page.split("<h3>Verdicts</h3><dl>", 1)[1].split("</dl>", 1)[0]
-    terms = [t.split("</dt>", 1)[0] for t in verdicts.split("<dt>")[1:]]
+    verdicts = page.split("<details id='g-verdicts' open>", 1)[1].split("</details>", 1)[0]
+    terms = [re.sub(r"<[^>]+>", "", t) for t in re.findall(r"<dt[^>]*>(.*?)</dt>", verdicts, re.S)]
     assert terms == [
         status.SUPPORTED_EXPERT,  # was "Supported"; the queue and report say expert-confirmed
         status.SUPPORTED_CHECKED,
         status.SUPPORTED_COUNSEL,
-        "Support found: do you agree?",
         "Contradicted",
-        "Contradiction found, confirm to finalize",  # on the screen, newly defined here
         "Unproven",
         "Unproven, not tested",
-        "Not current",  # on a claim page and in the report, newly defined here
+        "Support found: do you agree?",
+        "Contradiction found, confirm to finalize",
+        "Not current",  # on a claim page and in the report
+        "Not audited",
+        "Labeling incomplete",
+        "(expert override)",  # beside a verdict on the screen and in the report
+        "Verdict confirmed by ...",
     ]
-    assert "to finalize the verdict as contradicted; dismiss the rest." in verdicts
-    assert "{n}" not in verdicts and "Re-run the verdicts" in verdicts
+    words = html.unescape(verdicts)
+    # what to do about a contradiction that was found, and about a verdict that is not current
+    assert "against the claim. It counts once you confirm it." in words
+    assert "{n}" not in words and "re-run the verdicts, or run the full audit" in words
 
 
 def test_the_bug_reports_text_sits_right_under_the_step_that_says_read_it(app):  # noqa: F811
     page = get(app, "/help")
     section = page.split("id='bug-report'>", 1)[1].split("</section>", 1)[0]
-    after_steps = section.split("</ol>", 1)[1]
-    assert after_steps.startswith("<details class='filetext'><summary>Exactly what the file holds")
-    assert "Read it. It is the text below." in section
+    after = section.split("<p>Read it. It is the text below.</p>", 1)[1]
+    assert after.startswith("<details><summary>Exactly what the file holds</summary><pre")
+    # inside that step, before the next one
+    assert "</pre></details></div></li><li id='support'>" in after
     assert section.index("</pre></details>") < section.index("<h3>Left out on purpose</h3>")
 
 

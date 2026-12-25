@@ -31,6 +31,7 @@ UI = Path(__file__).resolve().parents[1] / "ui"
 OWN_FORMS = {
     "log_page.py": 1,  # it only reads: the flags download
     "pages.py": 2,  # Page.form, and one that only reads (search)
+    "help_pages.py": 1,  # it only reads: the flags download
     "parts.py": 1,  # it only reads: the box that finds
     "setup_page.py": 1,  # the file import
 }

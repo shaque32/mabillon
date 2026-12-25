@@ -534,7 +534,7 @@ class App:
         if req.method == "GET" and req.path in HELP_GET:
             if self._opened_here(req):
                 self._last_view = None  # the examiner left the case pages
-            return self._help(req.path)
+            return self._help(req)
         missing = self._close_missing()
         caseless = req.path in (NO_CASE_GET if req.method == "GET" else NO_CASE_POST)
         if self._gone is not None:
@@ -2412,35 +2412,89 @@ class App:
             self.flash = (signin.sign_out(), False)
         return self._redirect(account_page.HERE)
 
-    def _help(self, path: str) -> Response:
-        previewed = getattr(self, "_previewed_report", None)
-        if path == "/help/bug-report.json" and previewed and previewed[0] is self.case:
-            # save exactly the text the Help page showed, not a newer build of it
-            text, withheld = previewed[1], None
-        else:
+    def _help(self, req: Request) -> Response:
+        """Help, the words on one page, what Find found, and the bug report's file. Help opens
+        with or without a case, so what it says about one is left out when none can be read."""
+        if req.path == "/help/bug-report.json":
+            return self._bug_report_file()
+        conn = self._help_conn()
+        self._open_conn = conn  # whose names a page may hold (`_html`)
+        try:
+            if conn is not None:
+                try:
+                    self._stand_in = pages.stand_in_note(conn)
+                except (*db.Error, InvariantViolation):
+                    self._stand_in = ""  # as on every page (`handle`)
+            page = self._page()
+            if req.query.get("words") == "1":
+                return self._html(help_pages.words_page(page))
+            here = self._help_case(conn, page.busy) if conn is not None else None
+            typed = " ".join(req.query.get("q", "").split())[: help_pages.FIND_MAX]
+            if typed:
+                return self._html(help_pages.found_page(page, typed, here))
             try:
                 text, withheld = self._bug_report(), None
             except bug_report.NotClean as err:
                 text, withheld = None, str(err)
-        if path == "/help/bug-report.json":
-            if text is None:
-                return self._plain(500, f"Bug report withheld: {withheld}. Nothing was saved.")
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            return Response(
-                200,
-                text.encode("utf-8"),
-                [
-                    ("Content-Type", "application/json; charset=utf-8"),
-                    (
-                        "Content-Disposition",
-                        f'attachment; filename="mabillon-bug-report-{stamp}.json"',
-                    ),
-                    *self._security_headers(),
-                ],
+            self._previewed_report = (self.case, text) if text is not None else None
+            back = help_pages.way_back(req.headers.get("referer"), self.allowed_hosts(), here)
+            return self._html(
+                help_pages.help_page(page, text, withheld, self.case is not None, here, back)
             )
-        self._previewed_report = (self.case, text) if text is not None else None
-        page = self._page()
-        return self._html(help_pages.help_page(page, text, withheld, self.case is not None))
+        finally:
+            self._open_conn = None
+            if conn is not None:
+                conn.close()
+
+    def _help_conn(self) -> sqlite3.Connection | None:
+        """The open case for Help to read. None when no case is open, or when the one that is
+        cannot be read: its database is locked or gone, or its audit log does not check out. Every
+        other page says so; Help says nothing about such a case."""
+        if self.case is None or protect.is_locked(self.case):
+            return None
+        conn = None
+        try:
+            conn = connect_existing(self.case.db)
+            conn.execute("PRAGMA busy_timeout = 10000")  # an audit may be saving a claim
+            audit_log.require_intact(conn, audit_log.anchors_path(self.case.db))
+            return conn
+        except (*db.Error, CaseLocked, EncryptionError, audit_log.ChainBroken):
+            if conn is not None:
+                conn.close()
+            return None
+
+    def _help_case(self, conn: sqlite3.Connection, busy: bool) -> help_pages.Here | None:
+        """Where the open case stands, for Help; None when what it stores cannot be read."""
+        try:
+            ready = cases.readiness(self._open(), conn, self._cloud_choice(conn))
+            return help_pages.here(conn, ready, busy=busy)
+        except (*db.Error, InvariantViolation):
+            return None
+
+    def _bug_report_file(self) -> Response:
+        """The bug report to save: exactly the text Help showed last for this case, not a newer
+        build of it."""
+        previewed = getattr(self, "_previewed_report", None)
+        if previewed and previewed[0] is self.case:
+            text = previewed[1]
+        else:
+            try:
+                text = self._bug_report()
+            except bug_report.NotClean as err:
+                return self._plain(500, f"Bug report withheld: {err}. Nothing was saved.")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        return Response(
+            200,
+            text.encode("utf-8"),
+            [
+                ("Content-Type", "application/json; charset=utf-8"),
+                (
+                    "Content-Disposition",
+                    f'attachment; filename="mabillon-bug-report-{stamp}.json"',
+                ),
+                *self._security_headers(),
+            ],
+        )
 
     # -- responses
 

@@ -140,8 +140,10 @@ def test_the_demo_has_one_exhibit_and_its_messages_are_found(app):
 
 def test_help_defines_the_screens_words(app):
     body = _get(app, "/help")
-    for word in ("Unproven", "observed", "derived", "inferred", "ai_reviewed", "confirmed"):
+    for word in ("observed", "derived", "inferred", "ai_reviewed", "confirmed"):
         assert f"<dt>{word}</dt>" in body
+    # a verdict stands with the mark it has on Claims
+    assert re.search(r"<dt class=k-plain><span class='verdict v-unp[^>]*>.*?>Unproven<", body)
     assert "It does not mean the claim is false." in body
 
 
