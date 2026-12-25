@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-from eval.fidelity.claim_state import ClaimState
+from eval.fidelity.claim_state import ClaimStates
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, rule
 
@@ -277,7 +277,7 @@ def _none_searched(r: PageReader, n: Node) -> object:
 
 @rule("claim", "details.claim-words")
 def _own_words(r: PageReader, n: Node) -> object:
-    if r.claim is None or not ClaimState.untested(r.claim):
+    if r.claim is None or not ClaimStates.untested(r.claim):
         r.fault("wrong text", n, TITLE, "nothing: only an untested claim has this block")
         return None
     r.claim_words += 1
