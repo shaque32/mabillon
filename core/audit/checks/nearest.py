@@ -19,8 +19,8 @@ The shapes are a closed list. Anything else shows nothing:
    of that length.
 4. The one call between the same two sides that began in the minute the claim states, when the
    other side placed it (caller check 1.2.0; rules draft 3, Arsh, 2026-12-24). Another call in
-   the claim's time range may be the one it means, so those placed as claimed, and those that do
-   not say who placed them, are named beside it.
+   the claim's time range may be the one it means, so those placed as claimed, and those the log
+   leaves something open about, are named beside it.
 
 When the difference is the time, it may be the zone Mabillon reads the claim in and not the
 claim's error. So shapes 2 (time) and 3 are given only when the extraction itself records the
@@ -149,9 +149,17 @@ def _said(changes: list[_Change], quote: str, text: str) -> list[str]:
     return out
 
 
-def _once(rows: list[Row]) -> list[Row]:
-    """One row per message: the same words within a minute of each other are one message the
-    phone or the tool stored twice."""
+def _once(data: CaseData, rows: list[Row]) -> list[Row]:
+    """One row per message: the same words within a minute of each other, from one sender as far
+    as the rows say, are one message the phone or the tool stored twice."""
+    tied = tied_people(data)
+
+    def one_sender(a: Row, b: Row) -> bool:
+        if a.sender not in data.accounts or b.sender not in data.accounts:
+            return True  # one of the two does not say
+        x, y = data.accounts[a.sender].key, data.accounts[b.sender].key
+        return x == y or bool(tied.get(x, set()) & tied.get(y, set()))
+
     out: list[Row] = []
     for r in rows:
         words = [w.folded for w in _words(r.text or "")]
@@ -160,6 +168,7 @@ def _once(rows: list[Row]) -> list[Row]:
             and r.ts_utc is not None
             and o.ts_utc is not None
             and abs(r.ts_utc - o.ts_utc) <= SAME_MESSAGE
+            and one_sender(r, o)
             for o in out
         ):
             out.append(r)
@@ -262,7 +271,7 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
         changes = _closest_words(quote, r.text or "")
         if changes is not None:
             near.append((r, changes))
-    if len(_once([r for r, _ in near])) != 1:
+    if len(_once(data, [r for r, _ in near])) != 1:
         return None
     row, changes = near[0]
     if (windows or borrowed) and not _in_range(row, [*windows, *borrowed]):
@@ -292,6 +301,11 @@ def _when(when: str, borrowed: list[TimeWindow]) -> str:
 
 def _on_app(row: Row, channels: list[str]) -> str:
     stored = f", stored as {row.service.upper()}" if row.service else ""
+    if channel_maybe(row, channels):  # a phone's own message may be the iMessage or SMS claimed
+        return (
+            f"It is on {row.app}{stored}, which does not settle whether it was sent as the claim "
+            f"says ({', '.join(channels)})"
+        )
     return f"It is on {row.app}{stored}, and the claim says {', '.join(channels)}"
 
 
@@ -371,7 +385,7 @@ def _elsewhere(
     (rules draft 1). On another app its accounts are other accounts by nature, so a side no
     confirmed link settles is said, and nothing is named only when it is someone else's."""
     p = a.params
-    rows = _once(exact)
+    rows = _once(data, exact)
     if len(rows) != 1 or len(quote) < LEAST_EXACT:
         return None
     row = rows[0]
@@ -384,8 +398,12 @@ def _elsewhere(
     )
     if windows and row.ts_utc is None:
         return None
+    # nor one outside the times the claim gives to its other parts, as for near words
+    if borrowed and not _in_range(row, borrowed):
+        return None
     # a claim may give the same words two times: a message at either is not at another time
-    other_time = bool(windows) and not any(_in_range(row, [w]) for w in windows)
+    given = [x.params.window for x in _same_words(a, claim) if x.params.window is not None]
+    other_time = bool(windows) and not any(_in_range(row, [w]) for w in given)
     if not other_app and not other_time:
         return None
     found = [data.account_ids(x.keys) for x in parties(data, p)]
@@ -520,6 +538,12 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
         [
             "None is in the window",
             f"One call is close: {_at(data, row)}, {step}",
+            _logged(data, row),
+            *(
+                [f"The log does not name its app, and the claim says {', '.join(sorted(apps))}"]
+                if apps and row.app.strip().lower() not in apps
+                else []
+            ),
             *_twice(data, more),
         ],
         timed=w,
@@ -554,11 +578,15 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
         )
     if unsettled:
         n = len(unsettled)
+        if a.params.duration_s is not None:  # the claim gives a length, and a call may have none
+            unsettled = {
+                i: f"{why} and has no recorded length" if calls[i].duration_s is None else why
+                for i, why in unsettled.items()
+            }
         said.append(
-            f"For {n} other call{'' if n == 1 else 's'} in the claim's time range the log does not "
-            "settle who was on it or who placed it, so the claim may mean "
-            f"{'that one' if n == 1 else 'one of those'}: "
-            + ", ".join(_at(data, calls[i]) for i in unsettled)
+            f"{n} other call{'' if n == 1 else 's'} in the claim's time range may be the one it "
+            "means too, since the log leaves something open: "
+            + "; ".join(f"{_at(data, calls[i])} {why}" for i, why in unsettled.items())
         )
     return _Found(
         first,
@@ -583,6 +611,14 @@ def _calls_by_id(data: CaseData, ids: set[str]) -> list[Row]:
 def _placed(data: CaseData, r: Row) -> bool | None:
     """True when the phone placed the call, False when the other side did; None if not known."""
     return data.accounts[r.sender].is_owner if r.sender in data.accounts else None
+
+
+def _logged(data: CaseData, r: Row) -> str:
+    """Which way the log has the call, as it writes it: the claim may say who placed it."""
+    (way,) = data.conn.execute("SELECT direction FROM calls WHERE id = ?", (r.id,)).fetchone()
+    if way in ("outgoing", "incoming", "missed"):
+        return f"The phone logged it as {way}"
+    return "The log does not say who placed it"
 
 
 def _twice(data: CaseData, more: list[Row]) -> list[str]:
