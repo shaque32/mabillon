@@ -52,9 +52,9 @@ _LOCKED = "<p class='su-foot'>Locked while the audit runs.</p>"
 # what a claim of each kind says, beside the kind's own name
 _SAYS = {
     ClaimType.COMMUNICATION: "someone sent, received or said something",
-    ClaimType.IDENTITY: "who is behind an account, number or name",
-    ClaimType.TIMING: "when something happened, or in what order",
-    ClaimType.CONTENT_MEANING: "what words in a message mean",
+    ClaimType.IDENTITY: "who uses or owns an account, number or phone",
+    ClaimType.TIMING: "when a message, call or record was made",
+    ClaimType.CONTENT_MEANING: "what a message meant, or what a picture shows",
     ClaimType.COUNT: "how many messages, calls or contacts",
     ClaimType.ABSENCE: "something did not happen, or no contact took place",
     ClaimType.ROLE: "what part a person played",
@@ -394,13 +394,17 @@ def label(p: WholeParagraph) -> str:
     return p.first.label or f"#{p.first.para_no}"
 
 
-def _place(c: Claims, p: WholeParagraph) -> str:
-    """ "Page 1, paragraph 4", with the document's name when the case has several. HTML."""
+def _place(c: Claims, p: WholeParagraph, inside: bool = False) -> str:
+    """ "Page 1, paragraph 4", with the document's name when the case has several. inside: it
+    stands in the middle of a sentence. HTML."""
     pages = sorted(set(p.part_pages))
     on_ = f"Pages {pages[0]} to {pages[-1]}" if len(pages) > 1 else f"Page {p.first.page}"
     where = e(f"{on_}, paragraph {label(p)}")
     title = c.titles.get(p.first.govdoc_id, "")
-    return f"{q(title)}, {where[0].lower()}{where[1:]}" if len(c.titles) > 1 and title else where
+    named = len(c.titles) > 1 and title
+    if named or inside:
+        where = where[0].lower() + where[1:]
+    return f"{q(title)}, {where}" if named else where
 
 
 def address(p: WholeParagraph) -> str:
@@ -547,25 +551,37 @@ def _claim(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
             f"{_decide(page, p, id, 'edited', words + save, '')}</details>"
         ) + _decide(page, p, id, "removed", f"<button type='submit' class='rm'>Remove{of}</button>")
     stands = _status(claim)
+    note, moved = "", c.moved.get(id)
+    if moved is not None and not gone:
+        shut = s.locked or _shut(s, "propose")
+        note = _type_note(claim, moved, "" if shut else _type_back(page, p, id, moved.model))
     return (
         f"<li id='claim-{e(id)}'{' class=su-out' if gone else ''}><b class='id'>"
         f"<a href='{e(link('/claim', id=id))}'>{name}</a></b>"
         f"<div><p class='tx su-flow'>{q(claim.text)}</p><small>"
         + (f"<span class='su-st'>{stands}.</span> " if stands else "")
-        + f"{_kind(claim)}</small>{'' if gone else _type_note(page, s, c, p, id)}"
-        f"{_held(page, s, c, p, id) if id in c.held else ''}"
-        f"{'' if gone else _open_ends(c, id)}</div>"
+        + f"{_kind(claim)}</small>{note}"
+        f"{_claim_marks(c.why[id]) if id in c.held else ''}{'' if gone else _open_ends(c, id)}"
+        f"{_alone(page, s, c, p, id) if id in c.held else ''}</div>"
         f"<div class='do'>{do}</div></li>"
     )
 
 
-def _type_note(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
+def _type_back(page: Page, p: WholeParagraph, id: str, was: str) -> str:
+    """The one button that gives a claim the type the AI gave it."""
+    return page.form(
+        "/claim/type",
+        f"<input type='hidden' name='claim' value='{e(id)}'>"
+        f"<button type='submit'>List it as {e(was.replace('_', ' '))} again</button>",
+        "su-alone",
+        address(p),
+        f"claim-{id}",
+    )
+
+
+def _type_note(claim: Claim, moved: Retyped, back: str) -> str:
     """Under a claim whose type code changed (core/claims/safe_type.py): both types, the words
-    behind the change, and one button that gives the claim the AI's type again."""
-    moved = c.moved.get(id)
-    if moved is None:
-        return ""
-    claim = c.each[id]
+    behind the change, and back, the button that undoes it ("" while nothing can be changed)."""
     was, now = (e(name.replace("_", " ")) for name in (moved.model, moved.code))
     if moved.back_by:
         return (
@@ -574,14 +590,6 @@ def _type_note(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> s
         )
     folded = (" ".join(x.split()).casefold() for x in (moved.words, claim.text))
     edited = claim.status.value == "edited" and next(folded) not in next(folded)
-    back = "" if s.locked or _shut(s, "propose") else page.form(
-        "/claim/type",
-        f"<input type='hidden' name='claim' value='{e(id)}'>"
-        f"<button type='submit'>List it as {was} again</button>",
-        "inline",
-        address(p),
-        f"claim-{id}",
-    )  # fmt: skip
     return (
         f"<details class='su-more'><summary>Listed as {now}, not {was} as the AI had it</summary>"
         f"<p>{'Before you reworded it, it said' if edited else 'It says'} "
@@ -681,7 +689,7 @@ def _open_ends(c: Claims, id: str) -> str:
     out = []
     for x in c.open_ends(id):
         at_ = c.by_id.get(x.paragraph_id or "")
-        place = _place(c, at_) if at_ is not None else ""
+        place = _place(c, at_, inside=True) if at_ is not None else ""
         said, words = f"\u201c{q(x.said)}\u201d", x.words
         line = fold = ""
         if x.kind == "date_here":
@@ -711,7 +719,7 @@ def _open_ends(c: Claims, id: str) -> str:
         elif x.kind == "table" and not x.words:
             line = f"{said} was not found in the table at {place}."
         else:  # a table's row, a cited paragraph, or "the same records"
-            fold = f"{q(x.said)} ({place})"
+            fold = f"{said} points to {place}"
             if x.kind != "table" and at_ is not None:
                 words = (at_.text,)
         if line:
@@ -724,14 +732,13 @@ def _open_ends(c: Claims, id: str) -> str:
     return "".join(out)
 
 
-def _held(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
-    """Why this claim is accepted on its own, and the button that does it."""
-    say = _claim_marks(c.why[id])
+def _alone(page: Page, s: Setup, c: Claims, p: WholeParagraph, id: str) -> str:
+    """The button that accepts a claim with something to check in it, on its own."""
     if s.locked:
-        return say
+        return ""
     words, to = _next(s, c, p) if c.open_in(p.first.id) == (id,) else ("", "")
     press = f"<button type='submit'>Accept {typed(c.name(id))} as written{words}</button>"
-    return say + _decide(page, p, id, "accepted", to + press, "su-alone")
+    return _decide(page, p, id, "accepted", to + press, "su-alone")
 
 
 def _next(s: Setup, c: Claims, p: WholeParagraph) -> tuple[str, str]:

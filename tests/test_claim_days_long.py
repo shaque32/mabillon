@@ -75,7 +75,7 @@ def test_a_thousand_pages_get_their_claims_without_days(case):
     job = _run(case, api)
     assert (job.state, job.done) == ("done", 1000)
     assert api.asked == 0 and len(api.prompts) == 1000  # never sent: code measured it first
-    assert job.message.startswith("1 claims proposed from 1000 paragraphs.")
+    assert job.message.startswith("The AI on this computer proposed 1 claim from 1,000 paragraphs.")
     assert jobs.LONG_DAYS in job.message and jobs.NO_DAYS not in job.message
 
 

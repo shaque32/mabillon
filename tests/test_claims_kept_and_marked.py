@@ -22,7 +22,7 @@ from tests.test_claim_days_paused import DOWN
 from tests.test_claims_left_out import NOW, _case, _claim
 from tests.test_claims_propose import _db
 from tests.test_cloud import FakeCloud
-from ui import pages
+from ui import setup_claims
 
 
 def _proposed(tmp_path, paragraph: str, text: str, kind: str = "communication", span: str = ""):
@@ -345,11 +345,6 @@ def test_each_paid_answer_is_stored_as_it_comes(tmp_path):
     assert again.asked == 1  # only the paragraph that was not answered
 
 
-class _Page:
-    def form(self, *a: object, **_k: object) -> str:
-        return f"{a[0]} {a[1]}"
-
-
 def test_the_note_on_a_claims_type_is_true_after_an_edit(tmp_path):
     from core import pipeline
 
@@ -365,12 +360,12 @@ def test_the_note_on_a_claims_type_is_true_after_an_edit(tmp_path):
 
     def note() -> str:
         now = next(x for x in pipeline.load_claims(conn) if x.id == c.id)
-        return re.sub("<[^>]+>", "", pages._claim_type_note(_Page(), now, moved, False))
+        return re.sub("<[^>]+>", "", setup_claims._type_note(now, moved, ""))
 
-    assert "before you edited it" not in note()
+    assert "It says \u201cfrom the garage\u201d" in note()
     edited = "REYES called PETROV at 9:05 p.m."
     actions.set_claim_status(conn, c.id, ClaimStatus.EDITED, "expert:X", edited)
-    assert "before you edited it, it said \u201cfrom the garage\u201d" in note()
+    assert "Before you reworded it, it said \u201cfrom the garage\u201d" in note()
 
 
 @pytest.mark.parametrize(
@@ -592,7 +587,8 @@ def test_a_broken_word_that_stands_whole_elsewhere_in_just_that_form_is_not_mark
 def test_a_claim_with_a_broken_word_waits_and_the_page_says_why(tmp_path):
     why = _proposed(tmp_path, AT + BROKEN, AT + "wrote to lena-ost.")
     assert why.broken == ("lena-ost",)
-    assert "the document breaks this word across a line" in pages._claim_marks(why)
+    said = re.sub("<[^>]+>", "", setup_claims._claim_marks(why))
+    assert "The document breaks \u201clena-ost\u201d across a line" in said
 
 
 def test_a_tables_numbered_title_is_no_row():
@@ -681,4 +677,4 @@ def test_a_lost_plan_or_condition_is_marked(said, lost):
 
 def test_the_page_names_a_message_told_in_other_words(tmp_path):
     why = _proposed(tmp_path, SENT, "ROSS wrote VANN on March 3, 2026 that he did not send it.")
-    assert "in its own words. Check that it says the same." in pages._claim_marks(why)
+    assert "in its own words. Check that it says the same." in setup_claims._claim_marks(why)

@@ -300,7 +300,7 @@ def test_before_any_claim_the_first_offer_is_to_let_mabillon_propose_them(tmp_pa
     assert "Or by hand: choose the paragraph it comes from" in words
     assert "No audit has run yet Add every missing claim before you start it" in words
     assert len(_rows(page)) == 2 and "No claim yet" not in words
-    after = _add(app, "para:0:1:1", "ROE called DOE at 9:15 a.m.", id="C01")
+    after = _add(app, "para:0:1:1", "ROE called DOE at 9:15 a.m. on March 2, 2026.", id="C01")
     assert "It has no verdict until the first audit." in _words(after)
     listed = _words(_get(app))
     assert "Step 1 of 2" in listed and "Let Mabillon list the claims first" not in listed
@@ -494,40 +494,44 @@ def test_a_claim_beside_the_form_shows_where_it_stands_now(app):
 
 
 def test_the_kinds_say_what_the_signed_definitions_say(app):
-    """The prompt that proposes claims holds the definitions (core/audit/prompts/claims.md); the
-    page restates them. Identity is the one with words of its own: "is behind" for "used or owns",
-    and a contact beside the account, the number and the phone."""
+    """The prompt that proposes claims holds the definitions (core/audit/prompts/claims.md, v1.2);
+    the page restates them in the same words, but for how a message or a call reads."""
     signed = " ".join((ROOT / "core/audit/prompts/claims.md").read_text(encoding="utf-8").split())
     meant = {
-        "content_meaning": '"content_meaning" when it says what a message meant or referred to',
-        "role": '"role" when it says someone directed, ran, supplied or worked for someone',
-        "event": '"event" when it says something happened off the phone (a meeting, a theft or a'
-        " seizure)",
-        "absence": '"absence" when it says something was not found or did not happen',
-        "identity": '"identity" when it says who used or owns an account, number or phone',
+        "communication": "a message or call",
+        "count": "how many",
+        "timing": "when a record was made, or the time between two",
+        "absence": "not found, or did not happen",
+        "identity": "who uses or owns an account, number or phone, or the name it is saved under",
+        "content_meaning": "what a message meant, or what a picture shows",
+        "role": "someone directed, ran, supplied or worked for someone",
+        "event": "something off the phone: a meeting, a theft, a seizure, where a phone was",
     }
-    assert all(words in signed for words in meant.values()), "the definitions have changed"
-    alone = '"communication", "timing" or "count" only when the claim says nothing more than what'
-    assert alone in signed and "Type a claim by the strongest thing it says." in signed
+    for kind, words in meant.items():
+        assert f'"{kind}" ({words})' in signed, f"the definition of {kind} has changed"
 
     first, second = claim_new_page.KINDS
-    assert [kind for kind, _ in first[2]] == [
+    says = {kind.value: words for _, _, kinds in (first, second) for kind, words in kinds}
+    assert says.keys() == meant.keys()
+    for kind in ("identity", "content_meaning", "event"):
+        assert says[kind].casefold() == meant[kind]
+    assert says["communication"] == "Who wrote to or called whom, and what was said"
+    assert says["count"] == "How many messages, calls or contacts"
+    assert says["timing"] == "When a message, call or record was made, or the time between two"
+    assert says["role"] == "Who directed, ran, supplied or worked for whom"
+    assert says["absence"] == "Something was not found or did not happen"
+
+    # what checks of the records alone may settle, and what they never may
+    assert first[0] == "Nothing more than the phone records show"
+    assert {kind for kind, _ in first[2]} == {
         ClaimType.COMMUNICATION,
         ClaimType.TIMING,
         ClaimType.COUNT,
-    ]
-    assert {kind.value for kind, _ in second[2]} == set(meant)
-    assert first[0] == "Nothing more than the phone records show"
+    }
     assert second[0] == "More than the records show"
-    assert second[1] == "If two fit, choose one of these."  # the strongest thing it says
-    says = {kind.value: words for kind, words in second[2]}
-    assert says["content_meaning"] == "What a message meant or referred to"
-    assert says["role"] == "Who directed, ran, supplied or worked for whom"
-    assert says["event"] == "Something off the phone: a meeting, a theft, a seizure"
-    assert says["absence"] == "Something was not found or did not happen"
-    assert says["identity"] == "Who is behind an account, number, phone or contact"
+    assert second[1] == "If two fit, choose one of these."
     page = _words(_get(app, paragraph=_para(app, "9")))
-    assert all(words in page for _, _, kinds in claim_new_page.KINDS for _, words in kinds)
+    assert all(words in page for words in says.values())
 
 
 def test_an_added_claim_leaves_the_paragraph_open_for_the_next_one(app):
@@ -582,14 +586,15 @@ def test_a_claim_that_names_no_message_or_call_is_asked_about_once(app):
     assert _held(app) == before
     assert _said(page) == "Not added yet: the claim does not say which message or call it means."
     assert _errors(page) == [
-        "Read alone, it does not say which message or call it means. It has no quoted words, clock "
-        "time, phone number, account or file name."
+        "Read alone, it does not say which message or call it means. Give its exact words in "
+        "quotation marks, its file name, or its date with the time, a phone number or an account."
     ]
-    assert 'The paragraph gives two, marked in it: "move it tonight" and 10:05 p.m. Add what' in (
-        _words(page)
-    )
+    assert (
+        'The paragraph gives three, marked in it: "move it tonight", March 14, 2026 and 10:05 p.m. '
+        "Add what belongs to your claim."
+    ) in _words(page)
     marked = [_words(m) for m in re.findall(r"<mark>.*?</mark>", page, re.S)]
-    assert marked == ["10:05 p.m.", '"move it tonight"']
+    assert marked == ["10:05 p.m.", "March 14, 2026", '"move it tonight"']
     assert f"{VAGUE}</textarea>" in page and "value='communication' required checked" in page
     assert "<button type='submit' name='as_written' value='1'>Add it as written</button>" in page
     after = _add(app, para, VAGUE, as_written="1")
@@ -601,17 +606,37 @@ def test_a_claim_that_names_no_message_or_call_is_asked_about_once(app):
     ("text", "kind"),
     [
         (QUOTED, "communication"),
-        ("REYES received a call at 10:05 p.m.", "timing"),
-        ("PETROV wrote to @northstar.", "communication"),
+        ("REYES received a call at 10:05 p.m. on March 14, 2026.", "timing"),
+        ("PETROV wrote to @northstar on March 12, 2026.", "communication"),
         ("PETROV sent IMG_2045.JPG to REYES.", "communication"),
+        ("PETROV met REYES after that.", "event"),
+        ("The call on March 14, 2026 was a warning.", "content_meaning"),
         (VAGUE, "count"),
-        (VAGUE, "event"),
-        (VAGUE, "content_meaning"),
     ],
 )
-def test_a_claim_that_names_its_record_or_says_more_is_not_asked_about(app, text, kind):
+def test_a_claim_that_names_its_record_or_is_not_about_one_is_not_asked_about(app, text, kind):
     page = _add(app, _para(app, "9"), text, type=kind)
     assert _said(page) == "Added C21 from page 2, paragraph 9."
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "needs"),
+    [
+        # a time or an account stands in many records: it picks one only beside a date
+        ("REYES received a call at 10:05 p.m.", "timing", "its date with the time"),
+        ("PETROV wrote to @northstar.", "communication", "its date with the time"),
+        # a claim of another kind may turn on one message too
+        (VAGUE, "event", "its date, its time, its file name, or three or more of its words"),
+        (VAGUE, "content_meaning", "its date, its time, its file name, or three or more of its"),
+    ],
+)
+def test_a_claim_of_any_kind_that_does_not_say_which_record_is_asked_about(app, text, kind, needs):
+    before = _held(app)
+    page = _add(app, _para(app, "9"), text, type=kind)
+    assert _said(page) == "Not added yet: the claim does not say which message or call it means."
+    assert needs in _errors(page)[0] and _held(app) == before
+    after = _add(app, _para(app, "9"), text, type=kind, as_written="1")
+    assert _said(after) == "Added C21 from page 2, paragraph 9."
 
 
 def test_the_answer_add_it_as_written_holds_while_another_field_is_put_right(app):
@@ -626,43 +651,63 @@ def test_the_answer_add_it_as_written_holds_while_another_field_is_put_right(app
     assert "<input type='hidden' name='as_written' value='1'>" in page
 
 
-@pytest.mark.parametrize("text", ["At 9:15 a.m. ROE called.", "ROE saw DOE."])
-def test_what_the_paragraph_offers_is_counted_as_it_is(tmp_path, text):
+@pytest.mark.parametrize(
+    ("text", "offered"),
+    [
+        (
+            'ROE wrote "ok then".',
+            'gives one, marked in it: "ok then". Add it if it belongs to your claim.',
+        ),
+        (
+            "At 9:15 a.m. ROE called.",
+            "gives one, marked in it: 9:15 a.m. It writes no date: look in the paragraphs before "
+            "it.",
+        ),
+        (
+            "On March 2 ROE called.",
+            "gives one, marked in it: March 2. It writes no time, number, account or quote: look "
+            "in the paragraphs before it.",
+        ),
+        ("ROE saw DOE.", "gives none of these either."),
+    ],
+)
+def test_what_the_paragraph_offers_is_counted_as_it_is(tmp_path, text, offered):
     many = (
         "3. On March 2 ROE called DOE at 9:15 a.m., 10:40 a.m. and 11:05 a.m. from +1 (555) "
         '010-0182, sent photo_1.jpg and wrote "ok then" to @doe.'
     )
     app = papers(tmp_path, ("A", [(1, "1", "1. " + text), (1, "3", many)]))
     page = _words(_add(app, "para:0:1:1", "ROE called DOE.", id="C01"))
-    if "9:15" in text:
-        assert (
-            "The paragraph gives one, marked in it: 9:15 a.m. Add it if it belongs to your" in page
-        )
-    else:
-        assert "The paragraph gives none of these either." in page
-    assert "The paragraph gives 7, marked in it. Add what belongs to your claim." in _words(
+    assert f"The paragraph {offered}" in page
+    assert "The paragraph gives 8, marked in it. Add what belongs to your claim." in _words(
         _add(app, "para:0:1:2", "ROE called DOE.", id="C01")
     )
 
 
 def test_what_the_page_marks_is_what_the_check_accepts(app):
-    """Each marked piece, alone in a claim, is enough for the check; a paragraph with no mark holds
-    nothing the check knows. So the page never offers a detail that would be refused again."""
+    """The marked pieces hold all that the check reads in a paragraph: a claim that holds them is
+    asked about only where the paragraph itself would be, whatever its kind. So the page never
+    offers details that would be refused again without saying what is missing."""
     with closing(_conn(app)) as conn:
         texts = [t for (t,) in conn.execute("SELECT text FROM govdoc_paragraphs")]
     texts += [
-        'He wrote “ok then” and "TARGET PHONE" at 1405 hours, 14h05, or 9 p.m. on 2026-03-13.',
+        'He wrote "ok then" and "TARGET PHONE" at 1405 hours, 14h05, or 9 p.m. on 2026-03-13.',
         "Mail a.b@example.org or call (212) 555-0182, not 13.03.2026; see SUBJECT_1, scan_2.PDF.",
         "The TARGET_PHONE was seized on 03 13 2026.",
+        "At 9:15 a.m. ROE called DOE at (212) 555-0182.",
+        "On 13 March 2026 a message was sent.",
+        'The "SEARCH" was on "March 13, 2026".',
         "",
     ]
     for text in texts:
         found = claim_new_page.offers(text)
-        assert bool(found) != guard.names_no_record(text, ClaimType.TIMING), text
-        for a, b in found:
-            assert not guard.names_no_record(f"ROE {text[a:b]} DOE", ClaimType.TIMING), text[a:b]
         spans = sorted(found)
-        assert all(b <= c for (_, b), (c, _) in zip(spans, spans[1:], strict=False))
+        assert all(b <= c for (_, b), (c, _) in zip(spans, spans[1:], strict=False)), text
+        held = " ROE; ".join(["", *(text[a:b] for a, b in spans), "DOE"])
+        for kind in guard.ONE_BY_ONE_TYPES:
+            assert guard.names_no_record(held, kind) == guard.names_no_record(text, kind), held
+        meaning = ClaimType.CONTENT_MEANING
+        assert guard.names_no_record(held, meaning) == guard.names_no_record(text, meaning), held
 
 
 def test_the_same_words_twice_are_refused_with_the_way_to_the_claim_that_says_them(app):

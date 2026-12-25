@@ -237,8 +237,8 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
         (
             "claim.type",
             {"claim_id": "C02", "claim_type": "timing", "was": "content_meaning", "words": "met"},
-            "Set the type of claim C02 from content meaning back to timing, the type the model "
-            "gave it.",
+            "Set the type of claim C02 from content meaning back to timing, "
+            "the type the AI gave it.",
         ),
         (
             "claim.move",

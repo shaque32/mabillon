@@ -485,7 +485,7 @@ def test_a_claim_to_decide_on_its_own_keeps_the_examiner_with_its_paragraph(app,
     assert form["claims"] == f"{one},{two}" and "then" not in form
     assert solid(page) == ["Accept the other 2"]
     why = words(item(page, f"claim-{held}"))
-    assert "so it does not say which record it means. Reword it, or accept it as written." in why
+    assert "It does not say which message, call or other record it means." in why
     page = follow(app, press(app, page, "/claims/accept"))
     assert statuses(conn)[held] == "proposed" and f"<li id='claim-{held}'>" in page
     # now it is the paragraph's last, so its button leads on

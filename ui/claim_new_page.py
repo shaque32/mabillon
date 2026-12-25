@@ -37,16 +37,17 @@ NAMED = 6  # as many new claims as the line under the bar names; more are only c
 OFFERED = 4  # and as many details of a paragraph as one sentence repeats,
 OFFERED_LONG = 120  # when together they are no longer than this
 
-# The eight kinds of claim, in the two groups the signed definitions make and in their words
-# (core/audit/prompts/claims.md: a claim takes the kind of the strongest thing it says). The app
-# has no way to change a claim's kind, so the form chooses none for the examiner.
+# The eight kinds of claim, in the words of the signed definitions (core/audit/prompts/claims.md)
+# and in two groups: what the phone's records alone can settle, and what they cannot
+# (core/claims/safe_type.py). The app has no way to change a claim's kind, so the form chooses none
+# for the examiner.
 KINDS: tuple[tuple[str, str, tuple[tuple[ClaimType, str], ...]], ...] = (
     (
         "Nothing more than the phone records show",
         "",
         (
             (ClaimType.COMMUNICATION, "Who wrote to or called whom, and what was said"),
-            (ClaimType.TIMING, "When something happened, or in what order"),
+            (ClaimType.TIMING, "When a message, call or record was made, or the time between two"),
             (ClaimType.COUNT, "How many messages, calls or contacts"),
         ),
     ),
@@ -54,10 +55,16 @@ KINDS: tuple[tuple[str, str, tuple[tuple[ClaimType, str], ...]], ...] = (
         "More than the records show",
         "If two fit, choose one of these.",
         (
-            (ClaimType.IDENTITY, "Who is behind an account, number, phone or contact"),
-            (ClaimType.CONTENT_MEANING, "What a message meant or referred to"),
+            (
+                ClaimType.IDENTITY,
+                "Who uses or owns an account, number or phone, or the name it is saved under",
+            ),
+            (ClaimType.CONTENT_MEANING, "What a message meant, or what a picture shows"),
             (ClaimType.ROLE, "Who directed, ran, supplied or worked for whom"),
-            (ClaimType.EVENT, "Something off the phone: a meeting, a theft, a seizure"),
+            (
+                ClaimType.EVENT,
+                "Something off the phone: a meeting, a theft, a seizure, where a phone was",
+            ),
             (ClaimType.ABSENCE, "Something was not found or did not happen"),
         ),
     ),
@@ -197,7 +204,7 @@ def stops(
     conn: sqlite3.Connection, x: Entry, sent: Mapping[str, str], named: bool
 ) -> tuple[Stop, ...]:
     """Everything in the way of adding this claim from paragraph x, in the form's order. named:
-    the examiner has given a name. A communication or timing claim that names no message or call
+    the examiner has given a name. A claim about a message or a call that does not say which one
     is asked about once, by the check that keeps such a proposal out of "Accept all"
     (core/claims/guard.py): the audit might check it against another record than the one meant.
     as_written is the examiner's answer to that."""
@@ -231,22 +238,32 @@ def stops(
 
 
 _MERIDIEM = re.compile(r"\s*[ap]\.?\s?m\.?(?![a-z])", re.IGNORECASE)
+_YEAR = re.compile(r",?\s+\d{4}\b")
 
 
 def offers(text: str) -> list[tuple[int, int]]:
-    """Where a paragraph itself names a message or a call, as the guard reads it and in the
-    guard's order: quoted words, a clock time, a phone number, an account, a file name. A claim
-    that holds any one of them is not asked about."""
-    clocks = []
-    for m in guard._CLOCK.finditer(text):
-        later = _MERIDIEM.match(text, m.end())  # the guard stops at "10:05"; a reader needs p.m.
-        clocks.append((m.start(), later.end() if later else m.end()))
+    """What a paragraph itself gives to say which message or call is meant, as the guard reads it:
+    quoted words, a date, a clock time, a phone number, an account, a file name. A claim that
+    holds them all is asked about only where the paragraph itself would be."""
+
+    def whole(found: Iterable[re.Match[str]], rest: re.Pattern[str]) -> list[tuple[int, int]]:
+        """The guard stops at "10:05" and at "March 14"; a reader needs the p.m. and the year."""
+        each = ((m, rest.match(text, m.end())) for m in found)
+        return [(m.start(), more.end() if more else m.end()) for m, more in each]
+
+    phones = []
+    for m in guard._PHONE_RUN.finditer(text):
+        if guard._phone(m[0]):  # it starts at a digit, inside the bracket of "(212) 555-0182"
+            bracket = text[: m.start()].endswith("(")
+            phones.append((m.start() - 1 if bracket else m.start(), m.end()))
     found = [
         *(m.span() for m in guard._QUOTE.finditer(text) if guard._quote(m[0])),
-        *clocks,
-        *(m.span() for m in guard._PHONE_RUN.finditer(text) if guard._phone(m[0])),
-        *(m.span() for m in guard._ACCOUNT.finditer(text) if guard._account(m[0])),
+        *whole(guard._DAY.finditer(text), _YEAR),
+        *whole(guard._CLOCK.finditer(text), _MERIDIEM),
+        *phones,
+        # before the accounts: "scan_2" of scan_2.PDF would pass for one
         *(m.span() for m in guard._FILE.finditer(text)),
+        *(m.span() for m in guard._ACCOUNT.finditer(text) if guard._account(m[0])),
     ]
     out: list[tuple[int, int]] = []
     for a, b in found:  # an account inside quoted words is marked with them
@@ -776,13 +793,17 @@ def _free(conn: sqlite3.Connection) -> str:
 
 def _why(stop: Stop, x: Entry, kind: ClaimType | None, marks: list[tuple[int, int]]) -> str:
     """What is wrong with the claim's words, and how to put it right."""
-    if stop.vague:
+    if stop.vague and kind is not None:
+        needs = (
+            "its exact words in quotation marks, its file name, or its date with the time, a phone "
+            "number or an account"
+            if kind in guard.ONE_BY_ONE_TYPES
+            else "its date, its time, its file name, or three or more of its words in quotation "
+            "marks"
+        )
         return (
-            k.refused(
-                "Read alone, it does not say which message or call it means. It has no quoted "
-                "words, clock time, phone number, account or file name."
-            )
-            + f"<p class='nc-fix'>{_offered(x.whole.text, marks)}</p>"
+            k.refused(f"Read alone, it does not say which message or call it means. Give {needs}.")
+            + f"<p class='nc-fix'>{_offered(x.whole.text, kind, marks)}</p>"
         )
     if stop.twin is None:
         return k.refused("Write the claim first.")
@@ -800,7 +821,7 @@ def _why(stop: Stop, x: Entry, kind: ClaimType | None, marks: list[tuple[int, in
     ) + (f"<p class='nc-fix'>{fix}</p>" if fix else "")
 
 
-def _offered(text: str, marks: list[tuple[int, int]]) -> str:
+def _offered(text: str, kind: ClaimType, marks: list[tuple[int, int]]) -> str:
     """What the paragraph itself gives to say which message or call a claim means."""
     each = list(dict.fromkeys(" ".join(text[a:b].split()) for a, b in marks))
     if not each:
@@ -812,8 +833,12 @@ def _offered(text: str, marks: list[tuple[int, int]]) -> str:
         if sum(map(len, each)) <= OFFERED_LONG:
             named = f": {k.listed(q(words) for words in each)}"
             end = "" if each[-1].endswith(".") else "."
+    gives = f"The paragraph gives {n}, marked in it{named}{end}"
+    if guard.names_no_record(text, kind):  # and all of it together would not say which one
+        lacks = "time, number, account or quote" if guard._dated(text) else "date"
+        return f"{gives} It writes no {lacks}: look in the paragraphs before it."
     then = "it if it belongs" if len(each) == 1 else "what belongs"
-    return f"The paragraph gives {n}, marked in it{named}{end} Add {then} to your claim."
+    return f"{gives} Add {then} to your claim."
 
 
 def _kind_name(kind: ClaimType) -> str:

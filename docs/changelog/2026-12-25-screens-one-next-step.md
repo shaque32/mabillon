@@ -12,8 +12,12 @@
   its addresses (`/report?download=1`, `/report.html`).
   (2) Set up and run asks where the AI runs before the claims, shows one step at a time, accepts
   the claims of one paragraph in one press (each logged on its own) and records who used each
-  phone in one press. A claim that names no record, or writes a name or number its paragraph does
-  not, is still decided on its own.
+  phone in one press. A claim with something to check in it is still decided on its own: what to
+  check stands beside it (every reason of `core/claims/left_out.py`), then where the document
+  says what it leaves open, then its own button. A claim whose type code changed says so in a
+  fold with the button that sets it back, and after an audit every page that names the claim
+  says that its type changed. Add a claim gives each type the meaning the signed claims prompt
+  (v1.2) gives it, and marks the paragraph's own details that the check on typed claims accepts.
   (3) One record (`/evidence`) asks about every part of a claim the record is judged for at once: a
   choice for each part, one reason, one button. All decisions are stored, or none, and only while
   the page still shows what is stored.

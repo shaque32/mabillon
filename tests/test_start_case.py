@@ -989,7 +989,7 @@ def test_a_claim_with_no_date_says_where_the_document_has_one(app, inputs):
     ) in when
     cites = beside(app, conn, "claim:cites")
     fold = re.search(r"<details class='su-more'>.*?</details>", cites, re.S).group(0)
-    assert words(fold).startswith("paragraph 8 (Page 2, paragraph 8) ")
+    assert words(fold).startswith("\u201cparagraph 8\u201d points to page 2, paragraph 8 ")
     assert 'PETROV texted REYES "its done".' in words(fold)
     other = next(
         r[0]

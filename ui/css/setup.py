@@ -208,13 +208,12 @@ CSS = """
 .pg-setup .su-cl .su-you { margin: var(--s2) 0 0; }
 .pg-setup .su-alone { margin: var(--s2) 0 0; }
 /* what to check in a claim, and where the document says what it leaves open */
-.pg-setup .su-you ul { margin: var(--s1) 0 0; padding: 0 0 0 var(--s4); }
+.pg-setup .su-you ul { margin: var(--s1) 0 0; padding: 0 0 0 var(--s4); list-style: disc; }
 .pg-setup .su-you ul li { max-width: none; margin: 0 0 var(--s1); }
 .pg-setup .su-cl blockquote { max-width: none; margin: var(--s1) 0 0; overflow-wrap: anywhere; }
 .pg-setup .su-cl .su-fine { max-width: none; margin: var(--s2) 0 0; font-size: var(--t1);
   line-height: var(--l1); }
 .pg-setup .su-cl .su-more { margin: var(--s2) 0 0; font-size: var(--t1); line-height: var(--l1); }
-.pg-setup .su-cl .su-more form { margin: var(--s2) 0 0; }
 .pg-setup :is(.su-cl, .su-user) .do { display: flex; align-items: center; gap: var(--s3);
   font-size: var(--t1); line-height: var(--l1); }
 .pg-setup :is(.su-cl, .su-user) .do details { margin: 0; }

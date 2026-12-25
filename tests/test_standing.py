@@ -31,6 +31,7 @@ from core.review.redecide import redecide
 from core.timeline.check import FLAGGED
 from eval import demo
 from eval import first_case_standin as standin
+from tests.test_claim_type_back import _retype
 from tests.test_start_case import get, post, send_file, wait
 from ui import exhibits_page
 from ui import standing as S
@@ -172,6 +173,23 @@ def _screen(conn: sqlite3.Connection) -> App:
 def _words(app: App, path: str, **query: str) -> str:
     main = get(app, path, **query).text.split("<main", 1)[1]
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", main)).split())
+
+
+def test_a_type_set_back_needs_a_new_audit_and_every_page_says_which_claim(conn):
+    """The words are the same: what the verdict no longer fits is the type (#396)."""
+    cid = _retype(conn, "communication", "content_meaning", audited=True)
+    app = _screen(conn)
+    post(app, "/claim/type", claim=cid)
+    st = S.standing(conn)
+    mine = next(x for x in st.states if x.claim.id == cid)
+    assert st.again and st.next_step == S.AUDIT
+    assert S.ask(mine) == "Its type changed: run the audit again"
+    assert "1 with its type set back since the audit" in _words(app, "/setup")
+    said = f"{mine.name} is not current: its type changed after the last audit."
+    assert said in _words(app, "/report")
+    record = _words(app, "/evidence", id=mine.evidence[0].id)
+    assert "The claim's type was set back after this audit, so it needs the full" in record
+    assert "reworded" not in record
 
 
 def test_a_phone_report_added_after_the_audit_needs_a_new_one(conn):
