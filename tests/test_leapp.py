@@ -3077,10 +3077,9 @@ _NY, _CHI, _TOKYO = "America/New_York", "America/Chicago", "Asia/Tokyo"
          [_NY, _TOKYO], 0, "names 2 zones (America/New_York, Asia/Tokyo)."),  # across rows
         ([("2024-03-01T00:00:00Z", _NY, "GMT-05:00")], [_NY], 1,
          "names the zone America/New_York, and 1 value in it is missing or not a zone name"),
-        ([("2024-03-01T00:00:00Z", _NY, None)], [_NY], 1,
-         "names the zone America/New_York, and 1 value in it is missing"),  # a value missing
-        ([("2024-03-01T00:00:00Z", None, "GMT-05:00")], [], 2,
-         "names no zone name this reader knows, and 2 values in it are missing"),
+        # a blank cell is no zone (v6 amendment 8): only the value that is no zone name counts
+        ([("2024-03-01T00:00:00Z", None, "GMT-05:00")], [], 1,
+         "names no zone name this reader knows, and 1 value in it is missing"),
     ],
 )  # fmt: skip
 def test_a_samsung_zone_change_log_fails_closed(
@@ -3591,3 +3590,46 @@ def test_the_import_checks_rules_name_and_read_them_the_same_way(tmp_path: Path)
     }  # fmt: skip
     got = conn.execute("SELECT locator, body, ts_raw FROM messages")
     assert {loc: (b, raw) for loc, b, raw in got} == want
+
+
+# v6 amendment 8 (signed by Arsh 2026-12-25): in Samsung's Digital Wellbeing zone change log, a
+# blank cell is not another zone. ALEAPP's samsung_wellbeing_timezone (ed1b63d) splits the
+# logged "prevTimezone( ..), newTimezone( ..)" into two columns, so an empty side is "".
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_a_blank_cell_in_the_samsung_log_is_not_another_zone(tmp_path: Path, blank) -> None:
+    rows = [("2024-03-01T00:00:00Z", blank, _NY), ("2024-03-02T00:00:00Z", _NY, _NY)]
+    zone, device, codes, _ = _samsung_zone(tmp_path, rows, full=True)
+    assert zone == _NY
+    assert device["zones_not_read"] == {}
+    assert [z["zone"] for z in device["zones_seen"]] == [_NY]
+    assert "zone_spans" not in device
+    assert codes == {"leapp_timezone"}
+
+
+def test_a_log_of_blank_cells_and_one_zone_names_that_zone(tmp_path: Path) -> None:
+    rows = [("2024-03-01T00:00:00Z", _NY, ""), ("2024-03-05T00:00:00Z", "", "")]
+    zone, device, _codes, _ = _samsung_zone(tmp_path, rows, full=True)
+    assert zone == _NY
+    assert device["zones_seen"][0]["rows"] == 2
+
+
+@pytest.mark.parametrize(
+    ("rows", "zones", "not_read"),
+    [
+        ([("2024-03-01T00:00:00Z", "", _NY), ("2024-03-02T00:00:00Z", _NY, _CHI)], [_CHI, _NY], 0),
+        ([("2024-03-01T00:00:00Z", "", _NY), ("2024-03-02T00:00:00Z", _NY, "GMT-05:00")], [_NY], 1),
+    ],
+)
+def test_beside_a_blank_cell_two_names_or_a_value_not_read_still_set_no_zone(
+    tmp_path: Path,
+    rows: list,
+    zones: list[str],
+    not_read: int,  # type: ignore[type-arg]
+) -> None:
+    zone, device, codes, _ = _samsung_zone(tmp_path, rows, full=True)
+    assert zone is None
+    assert codes == {"leapp_zone_change_log_not_used"}
+    assert device["zone_change_log"]["zones"] == zones
+    assert device["zone_change_log"]["values_not_read"] == not_read

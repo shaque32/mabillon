@@ -975,3 +975,25 @@ def test_an_agreeing_log_counts_its_rows_and_dates_in_the_zone(tmp_path: Path) -
     assert z["rows"] == 2
     assert z["first"] == "2024-03-02T00:00:00Z"
     assert "samsung_wellbeing_timezone" in z["tables"]
+
+
+def test_a_blank_cell_in_the_samsung_log_beside_a_zone_table_is_no_change(tmp_path: Path) -> None:
+    # v6 amendment 8: a blank cell is not another zone, so the row cuts no span
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    row = {"Timestamp": "2024-03-02T00:00:00Z", "Previous Timezone": "", "New Timezone": NY}
+    lv.add("samsung_wellbeing_timezone", **row)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) == NY
+    assert device["zone_changes_logged"] is None
+    assert "zone_spans" not in device
+
+
+def test_a_blank_cell_beside_another_zone_in_the_samsung_log_still_cuts(tmp_path: Path) -> None:
+    lv = Lava(leapp="ALEAPP")
+    lv.add("Turbo_Battery", **{"Timestamp": "2024-03-01T00:00:00Z", "Timezone": NY})
+    row = {"Timestamp": "2024-03-02T00:00:00Z", "Previous Timezone": "", "New Timezone": CHI}
+    lv.add("samsung_wellbeing_timezone", **row)
+    conn, device = _import(tmp_path, lv)
+    assert _zone(conn) is None
+    assert device["zone_changes_logged"]["count"] == 1
