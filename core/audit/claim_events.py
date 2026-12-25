@@ -135,6 +135,13 @@ _OF_MANY = re.compile(
 )
 
 
+_MORE_THAN_ONE = re.compile(  # "missed, and a voicemail followed one minute later"
+    r"\b(?:two|three|four|five|several|both|each|calls|second|another|again|twice|followed|later"
+    r"|earlier|after|before|then)\b",
+    re.I,
+)
+
+
 class Act(NamedTuple):
     """A word that tells of a message or a call, and where its own stretch begins, when it has
     somebody of its own or is a noun."""
@@ -198,11 +205,51 @@ class Events:
             here = s.carried()
             if not here:
                 return self._refusal(s, "")
+            if why := self._at_the_minute(s, here):
+                return why
             for word, holds, before in self._beside(told, s):
                 here = [r for r in here if any(holds(o, r) for o in before)]
                 if not here:
                     return self._refusal(s, word)
             told.append((s, here))
+        return ""
+
+    def _at_the_minute(self, s: Statement, here: Sequence[Any]) -> str:
+        """Why the call that fits a statement is not the one it means: another one between the same
+        two sides stands at the very minute the claim gives, and this one a minute or two away."""
+        clocks = [d for d in s.details if d.kind == "clock"]
+        if len(clocks) != 1 or any(r.group for r in here) or any(d.kind == "quote" for d in s.details):
+            return ""
+        d, said = clocks[0], self.blank[s.start : s.end]
+        if s.sub or len(ca._CLOCK.findall(said)) > 1 or _MORE_THAN_ONE.search(said):
+            return ""
+        near = self.blank[max(0, d.start - 30) : d.end + 6]
+        wanted = [w for m in ca._CLOCK.finditer(self.claim[d.start : d.end]) for w in ca._minutes(m)]
+        if ca._HEDGED.search(near) or ca._LOOSELY.search(near) or ":" not in self.claim[
+            d.start : d.end
+        ]:  # fmt: skip
+            return ""
+
+        def there(r: Any) -> bool:
+            own = self.search.zone(r.device_id)
+            return bool(own) and any(
+                int(ca._minute_of(t)) in wanted
+                for t, known in self.check._moments([r.id], None, self.claim) if known
+            )  # fmt: skip
+
+        if not all(r.ts and self.search.zone(r.device_id) for r in here) or any(map(there, here)):
+            return ""
+        for r in here:
+            for o in self.search.between_same(r):
+                if o.ts and abs((o.ts - r.ts).total_seconds()) < 180 and there(o) and (
+                    o.app == r.app and not self.search.same_event(o, r)
+                ):  # fmt: skip
+                    return (
+                        f"{o.id} stands between the same two sides at the very minute the claim"
+                        f" gives, and {r.id} does not: the claim means {o.id}, so judge the length"
+                        " and every other detail by it; what it holds otherwise differs, in a part"
+                        " of its own"
+                    )
         return ""
 
     def _each_way(self) -> str:

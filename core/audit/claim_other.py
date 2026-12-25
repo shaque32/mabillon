@@ -42,6 +42,27 @@ def _sentence(claim: str, at: int) -> tuple[int, int]:
     return ends[n], ends[n + 1]
 
 
+def of_sentence(
+    claim: str, span: tuple[int, int], clocks: Sequence[re.Match[str]], days: Sequence[re.Match[str]]
+) -> tuple[list[re.Match[str]], list[re.Match[str]]]:
+    """The clock times and the days of the one sentence that a part stands in. One with no day of
+    its own is of the last day named before it, unless its words move it to another."""
+    a, b = _sentence(claim, span[0])
+    if span[1] > b + 1:
+        return [], []
+    here = [m for m in days if a <= m.start() < b]
+    if not here and not _MOVES_THE_DAY.search(claim[a:b]):
+        here = [m for m in days if m.start() < a][-1:]
+    return [m for m in clocks if a <= m.start() < b], here
+
+
+_MOVES_THE_DAY = re.compile(
+    r"\b(?:days?|weeks?|months?|nights?|tomorrow|yesterday|next|following|previous|morning|evening"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
+    re.I,
+)
+
+
 def stop_outside(claim: str) -> str:
     """The claim with the stop of a sentence that ends in a quote after its closing mark, every
     other character in its place: 'it read "on my way." The first ...' is two sentences."""
