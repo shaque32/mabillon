@@ -3,19 +3,29 @@
 from __future__ import annotations
 
 import random
+import string
+import unicodedata
 
 import pytest
 
 from core.contracts import MatchMethod, SourceRef
-from core.restore.fold import differences, fold, has_cyrillic
-from core.restore.match import MAX_MATCHES, Body, Found, Index, cores, find, omitted, verify
+from core.restore.fold import differences, fold, folded_text, has_cyrillic
+from core.restore.match import (
+    MAX_MATCHES,
+    Body,
+    Found,
+    Index,
+    _find_in_order,
+    cores,
+    find,
+    omitted,
+    segments,
+    verify,
+)
 
 
 def _index(*texts: str) -> Index:
-    return Index(
-        Body(f"msg:s:{i}", SourceRef(source_id="s", locator=f"Chats!{i}"), t)
-        for i, t in enumerate(texts, start=1)
-    )
+    return Index(Body(f"msg:s:{i}", "s", f"Chats!{i}", t) for i, t in enumerate(texts, start=1))
 
 
 def _found(excerpt: str, *texts: str) -> list[tuple[str, MatchMethod, list[str]]]:
@@ -241,3 +251,88 @@ def test_random_excerpts_of_real_bodies_are_found_and_verified() -> None:
 
 def test_has_cyrillic() -> None:
     assert has_cyrillic("ок") and not has_cyrillic("ok")
+
+
+# ---------------------------------------------------------------- the fast fold
+
+# Everything the fold treats specially: Cyrillic, Greek with its two sigmas, combining marks (also
+# after a zero-width character), full-width letters, "ß" and other letters that casefold to two,
+# ligatures, emoji with skin tones and joiners, zero-width characters, quotes and dashes, odd
+# spaces, a compatibility character that holds a space, Hangul jamo, and the spelling variants.
+_PIECES = [
+    *"abkhjouixy'. ,!?-3",
+    *"АБёЁщьъїюя",
+    *"ΣσςΆάΐ",
+    *"\u0301\u0308\u0306\u20e3\u0345",
+    *"ＡｂＺ１　",
+    *"ßẞŉǰﬁﬆİı",
+    *"😀👍🏽\u200d\ufe0f❤",
+    *"\u200b\u200c\u2060\ufeff\u00ad",
+    *"‘’“”«»–—−`´¨…",
+    *" \t\n\r\u00a0\u2028\u2003\x1c\x85",
+    *"\u1100\u1161\u11a8가½™㎏\ufdfa\ud800",
+    *["kh", "KH", "iy", "ия", "yo", "ja", "x'", "  ", "gym", "привет", "Move it "],
+]
+
+
+def _random_text(rng: random.Random, most: int = 14) -> str:
+    return "".join(rng.choice(_PIECES) for _ in range(rng.randint(0, most)))
+
+
+@pytest.mark.parametrize("level", ["tolerant", "transliteration"])
+def test_the_fast_fold_gives_the_folds_text(level) -> None:
+    rng = random.Random(20261224)  # noqa: S311
+    texts = [_random_text(rng) for _ in range(20_000)]
+    ascii_ = [*string.printable, *"kkhhjjiiyyoouaxx''  "]  # the index has a shortcut for ASCII
+    texts += ["".join(rng.choices(ascii_, k=rng.randint(0, 14))) for _ in range(10_000)]
+    for text, in_index in zip(texts, _index(*texts).folded(level), strict=True):
+        assert folded_text(text, level) == in_index == fold(text, level).text, ascii(text)
+
+
+@pytest.mark.parametrize("level", ["tolerant", "transliteration"])
+def test_the_fast_fold_agrees_on_every_character(level) -> None:
+    """Every character of the basic plane, and the emoji block, between two letters."""
+    codes = [*range(0x10000), *range(0x1F000, 0x20000)]
+    for i in range(0, len(codes), 64):
+        text = "k".join(chr(c) for c in codes[i : i + 64] if not unicodedata.combining(chr(c)))
+        assert folded_text(text, level) == fold(text, level).text, hex(codes[i])
+
+
+def _slow_search(index: Index, excerpt: str, method: MatchMethod, segs) -> list[Found]:
+    """The search as it was before the fast fold: every body folded with its map."""
+    level = "tolerant" if method is MatchMethod.TOLERANT else "transliteration"
+    cyrillic = any(has_cyrillic(excerpt[a:b]) for a, b in segs)
+    needles = [fold(excerpt[a:b], level).text for a, b in segs]
+    out = []
+    for body in index.bodies if all(needles) else ():
+        f = fold(body.text, level)
+        if level == "transliteration" and not (cyrillic or has_cyrillic(body.text)):
+            continue
+        if spans := _find_in_order(needles, f.text):
+            mapped = tuple(f.span(i, j) for i, j in spans)
+            out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))
+    return out
+
+
+def test_the_index_finds_what_folding_every_message_finds() -> None:
+    """Same matches, same spans, on random messages and on excerpts cut from them and retyped."""
+    rng = random.Random(7)  # noqa: S311
+    found = 0
+    for _ in range(150):
+        bodies = [_random_text(rng, 30) for _ in range(12)]
+        index = _index(*bodies)
+        for _ in range(8):
+            body = rng.choice(bodies)
+            a = rng.randint(0, len(body))
+            cut = body[a : a + rng.randint(1, 12)]
+            excerpt = rng.choice(
+                [cut, cut.upper(), cut.swapcase(), " ".join(cut.split()), fold(cut).text]
+            )
+            segs = segments(excerpt, 0, len(excerpt))
+            if not segs:
+                continue
+            for method in (MatchMethod.TOLERANT, MatchMethod.TRANSLITERATION):
+                got = index.search(excerpt, method, segs)
+                assert got == _slow_search(index, excerpt, method, segs), ascii((excerpt, bodies))
+                found += len(got)
+    assert found > 500  # the comparison is not one of empty lists

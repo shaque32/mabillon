@@ -10,6 +10,7 @@ synthetic.
 from __future__ import annotations
 
 import ast
+import random
 import re
 import shutil
 import sqlite3
@@ -21,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 from core import pipeline
+from core.audit.checks._common import calls_for_accounts, involves_all, messages_for_accounts
 from core.audit.invariants import FORBIDDEN_WORDS, check_report_text
 from core.contracts import GoldClaim
 from core.db import connect
@@ -364,6 +366,59 @@ def test_copies_collapse_only_across_phones():
         "a1",
         "a2",
     ]  # two replies on one phone
+
+
+def _random_messages(conn: sqlite3.Connection, rng: random.Random) -> list[str]:
+    """More messages between the case's own accounts: introductions, repeats and copies on
+    another phone, groups, records with no sender, no recipient or no time. Returns the accounts."""
+    accounts = [a for (a,) in conn.execute("SELECT id FROM accounts ORDER BY id")]
+    threads = conn.execute(
+        "SELECT t.id, d.source_id FROM threads t JOIN devices d ON d.id = t.device_id"
+    ).fetchall()
+    bodies = ["this is Dan", "Hey, it's Marcus Bell", "ok. I'm here", "ok", "", "I'm Dan's"]
+    with conn:
+        for n in range(1_500):
+            thread, source = rng.choice(threads)
+            sender = rng.choice([None, *accounts])
+            minute = rng.choice([None, *(f"2026-03-0{d}T12:00:00Z" for d in range(1, 5))])
+            mid = f"msg:rnd:{rng.random()}"
+            conn.execute(
+                "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id,"
+                " ts_utc, body, direction) VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown')",
+                (mid, source, f"rnd/{n}", thread, sender, minute, rng.choice(bodies)),
+            )
+            for to in rng.sample(accounts, rng.choice([0, 1, 1, 1, 2, 3])):
+                conn.execute(
+                    "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+                    (mid, to),
+                )
+    return accounts
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_records_read_once_are_the_ones_read_one_by_one(conn, seed):
+    """The shared reads (`_between`, `_intro_rows`) against their plain definition: every
+    message and call of every named account, then the ones that fit."""
+    rng = random.Random(seed)  # noqa: S311
+    accounts = _random_messages(conn, rng)
+    case = explain.load(conn)
+    data = case.data
+    between = intros = 0
+    for _ in range(60):
+        sets = [set(rng.sample(accounts, rng.randint(1, 3))) for _ in range(rng.choice([2, 2, 3]))]
+        everyone = set().union(*sets)
+        sent = messages_for_accounts(data, everyone)
+        rows = sent + calls_for_accounts(data, everyone)
+        plain = [r for r in rows if r.ts_utc is not None and involves_all(r, sets)]
+        between += len(plain)
+        for _again in range(2):
+            assert explain._between(case, sets) == plain
+        own = explain._dedupe(data, [r for r in sent if r.sender in everyone])
+        own = [r for r in own if explain._INTRO.search(r.text or "")]
+        intros += len(own)
+        for _again in range(2):
+            assert explain._intro_rows(case, everyone) == own
+    assert between > 100 and intros > 500  # the comparison saw records
 
 
 def test_a_record_with_no_time_gets_no_derived_time(conn):
@@ -799,9 +854,63 @@ def test_an_edge_record_two_windows_share_shows_once(conn):
     assert len(ids) == len(set(ids)) == alt.total
 
 
-def test_each_phone_is_read_once_per_case(conn):
+def test_an_apps_times_are_read_once_per_case(conn):
     case = explain.load(conn)
-    assert explain._phone_rows(case, "item1") is explain._phone_rows(case, "item1")
+    assert explain._app_times(case, "item1", "SMS") is explain._app_times(case, "item1", " sms ")
+
+
+_ODD_TIMES = (
+    "2026-03-02T00:30:00+14:00",  # March 1, 10:30 UTC
+    "2026-02-28T23:30:00-12:00",  # March 1, 11:30 UTC
+    "20260301T120000Z",
+    "2026-03-01 12:00:00Z",
+    "2026-W09-7T12:00:00Z",
+    "2026-03-01T12:00:00",  # no offset: not usable
+    "2026-02-31T12:00:00Z",
+    "soon",
+    None,
+)
+
+
+def _every_phone_row(case: explain.Case, sid: str) -> list[explain.Row]:
+    sql = f"{explain._PHONE_MESSAGES} UNION ALL {explain._PHONE_CALLS}"
+    return [explain._phone_row(r) for r in case.conn.execute(sql, (sid, sid))]
+
+
+def test_records_read_by_day_are_the_ones_in_the_window(conn):
+    """_phone_rows reads by the written day; every record whose time is in the span is there,
+    however its time is written, and so is every record of an app in _app_times."""
+    thread, sid, app = conn.execute(
+        "SELECT t.id, m.source_id, t.app FROM messages m JOIN threads t ON t.id = m.thread_id"
+        " ORDER BY m.id"
+    ).fetchone()
+    for n, ts in enumerate(_ODD_TIMES):
+        conn.execute(
+            "INSERT INTO messages (id, source_id, locator, thread_id, direction, ts_utc, body)"
+            " VALUES (?, ?, 'odd', ?, 'unknown', ?, 'odd')",
+            (f"msg:odd:{n}", sid, thread, ts),
+        )
+    case = explain.load(conn)
+    everything = _every_phone_row(case, sid)
+    times = sorted(r.ts_utc for r in everything if r.ts_utc is not None)
+    assert sum(r.id.startswith("msg:odd:") and r.ts_utc is not None for r in everything) == 5
+    rng = random.Random(3)  # noqa: S311
+    march = datetime(2026, 3, 1, tzinfo=UTC)
+    spans = [(march, march + timedelta(days=1)), (times[0], times[-1])]
+    spans += [tuple(sorted(rng.sample(times, 2))) for _ in range(40)]
+    spans += [(t, t) for t in rng.sample(times, 40)]
+    for start, end in spans:
+        near = explain._phone_rows(case, sid, [(start, end)])
+        assert [r for r in near if r.ts_utc and start <= r.ts_utc <= end] == [
+            r for r in everything if r.ts_utc and start <= r.ts_utc <= end
+        ]
+    for name in {r.app for r in everything}:
+        assert sorted(explain._app_times(case, sid, name), key=str) == sorted(
+            ((r.ts_utc, r.id, r.kind) for r in everything if r.app == name), key=str
+        )
+    assert explain._phone_record(case, sid, "message", "msg:odd:0") == next(
+        r for r in everything if r.id == "msg:odd:0"
+    )
 
 
 def test_a_record_two_statements_move_across_the_day_shows_once(conn):
@@ -1105,10 +1214,11 @@ def test_quiet_app_call_copies_are_told_apart_by_callee(conn):
             (f"call:{sid}:test", sid, caller, to),
         )
     case = explain.load(conn)
+    noon = datetime(2026, 3, 1, 12, tzinfo=UTC)
     rows = [
         r
         for sid in ("item1", "item2")
-        for r in explain._phone_rows(case, sid)
+        for r in explain._phone_rows(case, sid, [(noon, noon)])
         if r.id == f"call:{sid}:test"
     ]
     assert [r.recipients for r in rows] == [(one,), (other,)]
