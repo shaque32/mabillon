@@ -196,6 +196,32 @@ def test_the_cli_writes_nothing_without_the_confirmation(reviewed, tmp_path, cap
     assert "--confirm-counsel-reviewed" in capsys.readouterr().err
 
 
+def test_the_cli_says_what_a_long_export_is_doing(reviewed, tmp_path, capsys, monkeypatch):
+    """On a large phone the export and the check take minutes; a silent command reads as frozen."""
+    import cli.main
+
+    conn, _path = reviewed
+    db = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    working = cli.main._Working
+    monkeypatch.setattr(cli.main, "_Working", lambda first: working(first, every=0.01))
+    out = tmp_path / "x.zip"
+    assert cli.main.main(["export-bundle", "--db", str(db), "--out", str(out), "--by", EXPERT,
+                          "--confirm-counsel-reviewed"]) == 0  # fmt: skip
+    said = capsys.readouterr()
+    parts = [line for line in said.err.splitlines() if line.endswith("...")]
+    assert [p.split(" (")[0].removesuffix("...") for p in parts] == [
+        "Starting the export",
+        "Reading the case",
+        "Writing the report",
+        "Packing the files",
+        "Checking the bundle as verify-bundle does",
+    ]
+    assert "still working" in said.err and "still working" not in said.out
+    assert cli.main.main(["verify-bundle", str(out)]) == 2  # verified, but for the input files
+    said = capsys.readouterr()
+    assert said.err.startswith("Checking the bundle") and "Checking the bundle" not in said.out
+
+
 def test_an_encrypted_case_never_exports_in_plain_form(reviewed, tmp_path):
     from core import encryption
     from core.bundle import sealed

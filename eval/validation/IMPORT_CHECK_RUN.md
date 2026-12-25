@@ -93,7 +93,7 @@ calls" name (a chat's through the manifest's `data_views.conversation`, ALEAPP T
 the columns the docs list), and a Telegram row whose text is a call notice is a call, never a
 message. Compare every field with its row in
 `<out>/<pkg>/case.db`, as for a UFDR: times are LEAPP's UTC epoch seconds, stored with offset 0
-and the raw value followed by " (LEAPP UTC epoch)". A record met as `copy_skipped` must be
+and the raw value as the cell holds it. A record met as `copy_skipped` must be
 absent from the database.
 
 ## Pass rule

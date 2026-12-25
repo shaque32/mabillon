@@ -28,6 +28,7 @@ from datetime import datetime, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.contracts import Assumption, AssumptionKind, CheckResult, EvidenceItem, Stance
+from core.enrich.local_time import epoch_note
 from core.report.fmt import e, q
 from core.report.names import Names
 from core.review import device_names
@@ -360,9 +361,10 @@ class _Writer:
                 continue
             own = r.ts_utc.astimezone(z).utcoffset()
             if own is not None and int(own.total_seconds() // 60) != r.offset_min:
+                note = e(epoch_note(r.ts_raw, r.ts_utc))
                 out.append(
                     f"{self.phone(r.source_id)} prints it in {e(_offset(r.offset_min))} "
-                    f"as \u201c{q(r.ts_raw)}\u201d, not in {e(zname)}."
+                    f"as \u201c{q(r.ts_raw)}\u201d{note}, not in {e(zname)}."
                 )
         out.append(f"Records: {self.cited(c)}.")
         return " ".join(out)

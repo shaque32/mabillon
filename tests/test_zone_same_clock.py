@@ -192,7 +192,7 @@ def test_a_leapp_epoch_is_read_the_same_on_every_system(epoch: str, utc: datetim
     # read, so one file stored different rows on different systems; this runs in CI on both.
     t = leapp._time(epoch)
     assert t.utc == utc
-    assert t.raw == (f"{epoch} (LEAPP UTC epoch)" if utc else epoch)
+    assert t.raw == epoch
 
 
 def test_a_name_seen_only_undated_is_never_passed_over_as_not_the_last() -> None:

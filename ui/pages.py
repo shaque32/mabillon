@@ -24,6 +24,7 @@ from core import pipeline
 from core.audit import challenge, testability
 from core.audit.context import ContextLine, build_context
 from core.claims import guard as claim_guard
+from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
 from core.contracts import (
     AssumptionKind,
     CheckOutcome,
@@ -43,12 +44,13 @@ from core.hypotheses import explain
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
 from core.report import claim_words, why
-from core.report.fmt import e, q
+from core.report.fmt import e, q, typed, value
 from core.report.html import (
     COVERAGE,
     EXTRACTION,
     SOURCE_KIND,
     STANCE_LABEL,
+    ai_reason,
     audit_log_summary,
     build_label,
     claim_format_notices,
@@ -97,7 +99,7 @@ from core.review.status import (
 )
 from core.selection.audit import selection_audit
 from core.selection.paired import paired_check
-from core.zones import given_zones
+from core.zones import ZONE_CHANGED, given_zones, recorded_spans, set_aside_zones
 from ui import log_words
 from ui import records as screen_records
 from ui.css import PAGE_CSS
@@ -111,6 +113,20 @@ def link(path: str, **params: str) -> str:
     if not params:
         return path
     return path + "?" + "&".join(f"{k}={urlquote(v, safe='')}" for k, v in params.items())
+
+
+# Enter in a text box, on a choice or on a tick box presses its form's first submit button, so
+# Enter in a decision's reason box used to press Accept. This button comes first and takes the
+# Enter. Its method, "dialog", closes the dialog a form is in; no form here is in one, so nothing
+# is sent and what was typed stays (HTML standard, form submission). It is enabled and drawn
+# (.vh, ui/theme.py): a browser may pass over a disabled button, or one that is not drawn, and
+# press the next one, which decides.
+NO_ENTER = (
+    "<button type='submit' class='vh' formmethod='dialog' formnovalidate tabindex='-1'"
+    " aria-hidden='true'></button>"
+)
+# The forms Enter still sends: each has one button, and none records anything about the evidence.
+ENTER_SENDS = frozenset({"/expert", "/case/open", "/case/new", "/cloud/key", "/timeline/settings"})
 
 
 class Page:
@@ -155,12 +171,14 @@ class Page:
         self, action: str, body: str, cls: str = "box", back: str = "", anchor: str = ""
     ) -> str:
         """anchor: the id of the element to come back to after the post, so a click does not
-        land the expert at the top of a long page."""
+        land the expert at the top of a long page. The Enter key sends only the forms in
+        ENTER_SENDS; every other form opens with NO_ENTER."""
         if back and anchor:
             back = f"{back}#{urlquote(anchor, safe='')}"
         return (
             f'<form method="post" action="{e(action)}" class="{cls}">'
-            f'<input type="hidden" name="token" value="{e(self.token)}">'
+            + ("" if action in ENTER_SENDS else NO_ENTER)
+            + f'<input type="hidden" name="token" value="{e(self.token)}">'
             + self.case_field()
             + (f'<input type="hidden" name="next" value="{e(back)}">' if back else "")
             + body
@@ -183,7 +201,7 @@ class Page:
     ) -> str:
         who = (
             "<span class='who' title='Your name goes with every decision'>"
-            f"{icon('user')}{e(self.expert)}</span>"
+            f"{icon('user')}{typed(self.expert)}</span>"
             if self.expert
             else f"<a class='who' href='/'>{icon('user')}Enter your name</a>"
         )
@@ -730,6 +748,8 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
     stips = {s.subject_id: s for s in pipeline.load_stipulations(conn)}
     named = device_names.logged_names(conn)
     given = given_zones(conn)
+    changed_zone = recorded_spans(conn)
+    set_aside = set_aside_zones(conn)
     no_zone = {
         did for (did,) in conn.execute("SELECT id FROM devices WHERE coalesce(timezone, '') = ''")
     }
@@ -743,7 +763,7 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
     for dev_id, label, model, source_id in devices:
         st = stips.get(dev_id)
         if st is not None and st.status == StipulationStatus.CONFIRMED:
-            by = e(screen_records.by(st.decided_by))
+            by = typed(screen_records.by(st.decided_by))
             who = f"{q(st.statement)}<br><span class='muted'>Stipulated by {by}</span>"
             withdraw = page.form(
                 "/stipulation/withdraw",
@@ -785,7 +805,17 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
             back,
             f"dev-{dev_id}",
         )
-        if dev_id in no_zone:
+        if dev_id in changed_zone:
+            # The import found the phone changed zone: no one zone may be given (core.zones).
+            why = ZONE_CHANGED[0].upper() + ZONE_CHANGED[1:]
+            names += f"<p class='muted'>No time zone can be given. {e(why)}.</p>"
+            if dev_id in set_aside:
+                zone, by, at = set_aside[dev_id]
+                names += (
+                    f"<p class='muted'>The zone {e(zone)} that {e(by)} gave on {e(at)} is set "
+                    "aside and not read.</p>"
+                )
+        elif dev_id in no_zone:
             # The extraction records no zone: the expert may give one, or no time range on
             # the phone can be read.
             names += page.form(
@@ -1477,10 +1507,10 @@ def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     if kind == "counsel":
         # work product for the lawyer, never an expert's acceptance
         what = {"counsel_accepted": "Accepted", "open": "Reopened"}[status]
-        name = e(str(who).removeprefix("counsel:"))
+        name = typed(str(who).removeprefix("counsel:"))
         return f"{what} by counsel {name}, not an expert{words}"
     what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
-    return f"{what} by {e(str(who).removeprefix('expert:'))}{words}"
+    return f"{what} by {typed(str(who).removeprefix('expert:'))}{words}"
 
 
 def _neighbours(lines: list[ContextLine]) -> int:
@@ -1947,7 +1977,7 @@ def _flags_section(page: Page, items: list[F.Flag], back: str, run_id: str | Non
         rows.append(
             f"<li><strong>{e(F.KINDS[f.kind])}</strong>: "
             + _flag_target(f)
-            + f".{note} <span class='muted'>{e(screen_records.by(f.actor))}, "
+            + f".{note} <span class='muted'>{typed(screen_records.by(f.actor))}, "
             + screen_records.stamp(f.at_utc)
             + (", made on an earlier run" if f.at_flag.get("run_id") != run_id else "")
             + "</span>"
@@ -2211,9 +2241,9 @@ def _decided_by(conn: sqlite3.Connection, item: EvidenceItem) -> tuple[str, str]
     words = f"\u201c{said(reason)}\u201d" if reason and reason.strip() else ""
     if kind == "counsel":
         what = {"counsel_accepted": "Accepted", "open": "Reopened"}[status]
-        return f"{what} by counsel {e(str(who).removeprefix('counsel:'))}, not an expert", words
+        return f"{what} by counsel {typed(str(who).removeprefix('counsel:'))}, not an expert", words
     what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
-    return f"{what} by an expert: {e(str(who).removeprefix('expert:'))}", words
+    return f"{what} by an expert: {typed(str(who).removeprefix('expert:'))}", words
 
 
 def _review_state(conn: sqlite3.Connection, item: EvidenceItem, confirm: bool) -> str:
@@ -3309,7 +3339,7 @@ def _agent_card(
         form = page.form("/testability/decide", fields + accept + reject, back=back, anchor="agent")
     else:
         action, actor = x.decided
-        who = e(screen_records.by(actor))
+        who = typed(screen_records.by(actor))
         if action == testability.ACCEPT_ACTION:
             state = (
                 f"<p><strong>Accepted by {who}.</strong> The next audit tests the claim with "
@@ -3662,6 +3692,13 @@ def _edit_claim_form(page: Page, st: ClaimState, back: str) -> str:
 # ---------------------------------------------------------------- one evidence item
 
 
+def _reason(kind: str, reason: str | None) -> str:
+    """Why an item was accepted or dismissed, by who said so."""
+    if kind == "ai":
+        return ai_reason(reason)
+    return said(reason) if kind == "expert" else typed(reason)
+
+
 def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str | None:
     items = pipeline.load_evidence(conn, [evidence_id])
     if not items:
@@ -3742,8 +3779,8 @@ def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str
             "<table><thead><tr><th>#</th><th>Reviewer</th><th>Status</th><th>Reason</th>"
             "<th>When (UTC)</th></tr></thead>"
             + "".join(
-                f"<tr><td>{s}</td><td>{e(who)}</td><td>{e(status)}</td>"
-                f"<td>{said(reason) if kind == 'expert' else e(reason)}</td>"
+                f"<tr><td>{s}</td><td>{typed(who)}</td><td>{e(status)}</td>"
+                f"<td>{_reason(kind, reason)}</td>"
                 f"<td class='when'>{e(at)}</td></tr>"
                 for s, kind, who, status, reason, at in history
             )
@@ -3800,7 +3837,7 @@ def new_claim_page(
             + f"</span><span class='text'>{q(text)}</span></label>"
         )
     opts = "".join(
-        f"<fieldset class='paras'><legend>{e(title or 'The document')}</legend>"
+        f"<fieldset class='paras'><legend>{value(title or 'The document')}</legend>"
         f"{''.join(items)}</fieldset>"
         for title, items in groups.items()
     )
@@ -3927,7 +3964,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     ]
     for seq, at, actor, action, payload, _h in rows:
         kind, sep, name = str(actor).partition(":")
-        who = f"<span class='kind'>{e(kind + sep)}</span>{e(name)}" if sep else e(actor)
+        who = f"<span class='kind'>{e(kind + sep)}</span>{typed(name)}" if sep else e(actor)
         # the sentence; where this screen has none for the action, its id and the start of
         # the stored payload, as the page showed every entry before
         said = log_words.say(action, payload) or (
@@ -4017,7 +4054,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     if total["views"]:
         seen = (
             f"{total['views']} page views in {total['sessions']} screen session"
-            f"{'s' if total['sessions'] != 1 else ''}, by {e(', '.join(total['examiners']))}, "
+            f"{'s' if total['sessions'] != 1 else ''}, by {typed(', '.join(total['examiners']))}, "
             f"from {screen_records.stamp(total['first_at'])} to "
             f"{screen_records.stamp(total['last_at'])}."
         )
@@ -4101,7 +4138,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
             last = f"<td colspan='2'>{_step_item(s)}</td>"
         out.append(
             f"<tr><td>{s.seq}</td><td class='when'>{screen_records.stamp(s.at_utc)}</td>"
-            f"<td>{e(s.examiner)}</td><td>{what}</td>{last}</tr>"
+            f"<td>{typed(s.examiner)}</td><td>{what}</td>{last}</tr>"
         )
     out.append("</table></div>")
     return page.wrap("Activity", "".join(out), wide=True)
@@ -4228,7 +4265,7 @@ def cases_page(
                 f"<button type='submit'{solid if lone else ''}>Open</button>"
             )
             out.append(
-                f"<tr><td class='name'>{q(name)}<span class='mono'>{e(slug)}</span></td>"
+                f"<tr><td class='name'>{q(name)}<span class='mono'>{typed(slug)}</span></td>"
                 f"<td class='state'>{e(state)}</td>"
                 f"<td class='lock lock-{e(lock)}'>{icon(LOCK_ICON.get(lock, 'lock'))}"
                 f"{e(LOCK_LABEL.get(lock, lock))}</td>"
@@ -4335,7 +4372,8 @@ def _upload_form(
     off = " disabled" if disabled else ""
     return (
         "<form method='post' action='/case/import' enctype='multipart/form-data' class='box'>"
-        f"<input type='hidden' name='token' value='{e(page.token)}'>"
+        + NO_ENTER
+        + f"<input type='hidden' name='token' value='{e(page.token)}'>"
         + page.case_field()
         + f"<input type='hidden' name='kind' value='{e(kind)}'>"
         f"<p><strong>{e(label)}</strong>"
@@ -4657,7 +4695,7 @@ def setup_page(
     has_run = conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone() is not None
     if srcs and not has_run:
         options = "".join(
-            f"<option value='{e(s[0])}'>{e(s[4])}</option>" for s in srcs
+            f"<option value='{e(s[0])}'>{value(s[4])}</option>" for s in srcs
         )  # s = (id, kind, fidelity, extraction, file name, ...)
         out.append(
             "<details class='fold' id='remove-file'><summary>Remove a wrongly imported file"
@@ -4765,18 +4803,20 @@ def setup_page(
                 f"<span class='kind'>{e(c.claim_type.value.replace('_', ' '))}</span></td>"
                 f"<td class='brief'>{e(c.status.value)}"
                 f"{' (added by the expert)' if c.model_run_id is None else ' (model)'}</td>"
-                f"<td>{q(c.text)}{_claim_paragraph(conn, c)}</td>"
+                f"<td>{q(c.text)}{_not_in_paragraph(conn, c)}{_claim_paragraph(conn, c)}</td>"
                 f"<td class='decide'>"
                 f"{_claim_buttons(page, cid, c.status.value, c.text, audit_busy, cback)}"
                 "</td></tr>"
             )
         out.append("</table>")
         if waiting and not audit_busy:
-            n_held = sum(
-                claim_guard.names_no_record(claims[cid].text, claims[cid].claim_type)
-                for cid in waiting
-            )
-            n_w = len(waiting) - n_held
+            alone = [
+                c
+                for c in map(claims.__getitem__, waiting)
+                if waits_alone(conn, c.paragraph_id, c.text, c.claim_type)
+            ]
+            n_held = sum(claim_guard.names_no_record(c.text, c.claim_type) for c in alone)
+            n_w = len(waiting) - len(alone)
             one = n_held == 1
             held_note = (
                 f" {n_held} name{'s' if one else ''} no record of {'its' if one else 'their'} own"
@@ -4785,6 +4825,14 @@ def setup_page(
                 if n_held
                 else ""
             )
+            # a claim can wait for both reasons; it is counted once, under the first
+            if n_named := len(alone) - n_held:
+                one = n_named == 1
+                held_note += (
+                    f" {n_named} write{'s' if one else ''} a name or number"
+                    f" {'its' if one else 'their'} paragraph does not and"
+                    f" wait{'s' if one else ''} for you one by one."
+                )
             out.append(
                 page.form(
                     "/claims/accept_all",
@@ -4830,6 +4878,8 @@ def setup_page(
             )
         if folded:
             out.append("</details>")
+    if has_paras and job_kind != "propose":  # half a proposal would list what is not read yet
+        out.append(_left_out_box(conn, left_out(conn)))
     if has_paras:
         out.append(_events_box(conn, page, audit_busy, back("claims")))
     if state["claims"]:
@@ -5547,6 +5597,102 @@ def _events_box(conn: sqlite3.Connection, page: Page, locked: bool, back: str = 
     return "".join(out) + "</details>"
 
 
+def _not_in_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
+    """The words in capitals and the numbers a proposed claim writes and its paragraph does not,
+    under the claim: a name the model may have added, or only a word it chose. "As written",
+    because a 5 may stand there inside 9:05. The examiner decides."""
+    if c.status.value != "proposed":
+        return ""
+    names = unwritten_names(conn, c.paragraph_id, c.text)
+    if not names:
+        return ""
+    said = ", ".join(f"\u201c{q(n)}\u201d" for n in names)
+    return (
+        f"<p class='unwritten'>{said} {'is' if len(names) == 1 else 'are'} not in this"
+        " paragraph as written.</p>"
+    )
+
+
+def _left_out_box(conn: sqlite3.Connection, left: LeftOut) -> str:
+    """What the claim proposal left out (core/claims/left_out.py), folded under the claims: the
+    paragraphs where a proposal was dropped, the paragraphs never read, each sentence no proposed
+    claim came from, and each sentence whose claims leave part of it out. The dropped proposals'
+    own words are not shown: they failed their check against the document."""
+    if not (left.dropped or left.unclaimed or left.partly or left.unread):
+        return ""
+    n_drop = sum(len(d.why) for d in left.dropped)
+    n_said = sum(len(u.sentences) for u in left.unclaimed)
+    n_part = sum(len(p.sentences) for p in left.partly)
+    counts = [
+        *([f"{_n(n_drop, 'proposed claim')} left out"] if n_drop else []),
+        *([f"{_n(len(left.unread), 'paragraph')} not read"] if left.unread else []),
+        *([f"{_n(n_said, 'sentence')} with no proposed claim"] if n_said else []),
+        *([f"{_n(n_part, 'sentence')} claimed in part"] if n_part else []),
+    ]
+    out = [
+        f"<details class='fold' id='left-out'><summary>Not covered: {e(', '.join(counts))}"
+        "</summary>"
+    ]
+    if left.dropped:
+        out.append(
+            "<h3>Proposed claims left out</h3><p class='muted'>Each failed a check against the "
+            "document. Read the paragraph, and add the claim yourself if there is one.</p><ul>"
+            + "".join(
+                f"<li>{e(_where_short(conn, d.paragraph_id))}: "
+                + e("; ".join(f"{n} left out because {why}" for why, n in Counter(d.why).items()))
+                + ".</li>"
+                for d in left.dropped
+            )
+            + "</ul>"
+        )
+    if left.unread:
+        out.append(
+            "<h3>Paragraphs not read</h3><ul>"
+            + "".join(
+                f"<li>{e(_where_short(conn, u.paragraph_id))}: "
+                + (
+                    "it already had a claim, so none was proposed."
+                    if u.has_claim
+                    else "the proposal did not reach it. Propose claims again to read it."
+                )
+                + "</li>"
+                for u in left.unread
+            )
+            + "</ul>"
+        )
+    if left.unclaimed:
+        out.append(
+            "<h3>Sentences with no proposed claim</h3><p class='muted'>Many of these make no "
+            "claim about the phones. If one does, add it yourself.</p><ul>"
+            + "".join(
+                f"<li>{e(_where_short(conn, u.paragraph_id))}"
+                + "".join(f"<blockquote>{q(s)}</blockquote>" for s in u.sentences)
+                + "</li>"
+                for u in left.unclaimed
+            )
+            + "</ul>"
+        )
+    if left.partly:
+        out.append(
+            "<h3>Sentences claimed in part</h3><p class='muted'>These gave a proposed claim, but "
+            "no claim from them says the words below each one. The comparison is of words, so a "
+            "claim that says them wrongly is not listed.</p><ul>"
+            + "".join(
+                f"<li>{e(_where_short(conn, p.paragraph_id))}"
+                + "".join(
+                    f"<blockquote>{q(s)}</blockquote><p class='unsaid'>Not in a proposed claim: "
+                    + "; ".join(f"\u201c{q(part)}\u201d" for part in parts)
+                    + "</p>"
+                    for s, parts in p.sentences
+                )
+                + "</li>"
+                for p in left.partly
+            )
+            + "</ul>"
+        )
+    return "".join(out) + "</details>"
+
+
 def _claim_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
     """The paragraph a proposed claim was read from, folded under the claim's text, so the
     examiner can see what the claim left out before accepting it (claim extraction check X6:
@@ -5558,7 +5704,7 @@ def _claim_paragraph(conn: sqlite3.Connection, c: Claim) -> str:
     where, text = _where(conn, c.paragraph_id)
     if not text:
         return ""
-    held = claim_guard.names_no_record(c.text, c.claim_type)
+    held = waits_alone(conn, c.paragraph_id, c.text, c.claim_type)
     return (
         f"<details class='claim-para'{' open' if held else ''}>"
         f"<summary>Paragraph as printed ({e(where)})</summary>"

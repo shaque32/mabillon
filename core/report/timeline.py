@@ -16,6 +16,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
 
+from core.enrich.local_time import epoch_note
 from core.ingest import forwarded
 from core.report.fmt import e, q
 from core.timeline.check import (
@@ -24,6 +25,7 @@ from core.timeline.check import (
     Compared,
     Link,
     TimelineRow,
+    changed_zone_note,
     fmt_delta,
     joined,
     timeline,
@@ -153,7 +155,7 @@ def _compared_line(c: Compared, data: CaseRecords) -> str:
     phone = data.phone(r.source_id)
     how = compared_how(c)
     what = f"&ldquo;{q(r.what)}&rdquo;" if r.kind == "message" else q(r.what)
-    printed = f", printed {q(r.ts_raw)}" if r.ts_raw else ""
+    printed = f", printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.ts_utc))}" if r.ts_raw else ""
     label = forwarded.copy_label(r.locator)
     if label:
         what += f" <strong class='warn'>{e(label)}</strong>"
@@ -238,6 +240,8 @@ def timeline_rows(rows: list[TimelineRow], data: CaseRecords) -> str:
         notes = notes_html(row)
         if row.zoneless:  # each phone label is source text: cited, never the tool's own words
             notes += f"<li>{zoneless_note(row.zoneless, q)}</li>"
+        if row.zone_changed:  # cited, as above
+            notes += f"<li>{changed_zone_note(row.zone_changed, q)}</li>"
         flag = " class='flag'" if row.status in FLAGGED else ""
         out.append(
             f"<li{flag} id='{e(st.id)}'><div><div class='meta'>{e(st.location)} · document"

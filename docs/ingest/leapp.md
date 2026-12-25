@@ -307,13 +307,29 @@ Direction and parties:
   `Phone Account Address` is the owner's line on the call. The public Android 13 phone has 38
   voicemail and other such calls, so its call log is not read in full.
 
+An SMS, and each text part of an MMS or a Google Messages message, is stored as written, the
+spaces at its ends included (importer 0.4.3; before it an MMS or Google Messages text lost
+them). A part of only spaces is no text.
+
+A phone's store gives each message its own id. When one of the phone's own message tables gives
+an id to more than one message (two `get_sms_mms` rows; MMS rows that state different times,
+directions, threads or parties; iOS rows that state different times, directions, senders or
+texts), the output may hold two message stores: two users of one phone, or a store and a copy of
+it. Its message, chat and thread ids then name different things, and its calls may be two
+people's, so importer 0.4.3 refuses the output before storing anything, naming the table and the
+id. Run LEAPP again on one user's data only, with no copy of it, or import the phone's UFDR.
+Before it, a second SMS row stopped the import on a database error, and MMS or iOS rows were
+joined into one message.
+
 iOS writes U+FFFC (the object replacement character) in a message's text where an attachment
 sits; it is removed from the text, and the attachment is recorded on its own.
 
 Times: LEAPP converts the phone's value to a UTC epoch in whole seconds (the phone's
-milliseconds are dropped), so each time is stored as UTC with offset 0, and the epoch as stored,
-marked `(LEAPP UTC epoch)`, is the raw value. A timing claim closer than a second needs the
-phone's own value, from the source path LEAPP names.
+milliseconds are dropped), so each time is stored as UTC with offset 0, and the epoch as LEAPP's
+table holds it is the raw value, with nothing added (importer 0.4.3; reports write "(UTC epoch
+seconds)" beside it; before it the raw value carried the words `(LEAPP UTC epoch)`, which a case
+keeps until its file is imported again). A timing claim closer than a second needs the phone's
+own value, from the source path LEAPP names.
 
 The epoch is read as 1970-01-01 UTC plus its seconds (importer 0.3.1), never through the
 platform's `fromtimestamp`, which on Windows refuses times before 1970 or after year 3000 that
@@ -323,10 +339,67 @@ ordinary ranges are stored exactly as before.
 
 ## The phone's time zone and OS
 
-`devices.timezone` is the IANA zone the phone's own tables recorded: iLEAPP's `powerlogTimeZone`
-(Time Zone Name, with its time) and `timezone_info` (the `Last Bootstrap Timezone` property),
-ALEAPP's `get_battery_usage_v4` (Android 13 and earlier) and `get_battery_usage_v9` (Android 14,
-ALEAPP's `battery_usage_v9.py`), each its Timezone with its time. It is set only when every zone those
+`devices.timezone` is the IANA zone the phone's own tables recorded (`leapp.ZONE_SOURCES`,
+read from each parser's query and headers at the pinned commits):
+
+- iLEAPP `powerlogTimeZone` (Time Zone Name, with its time and the phone's stated Seconds From
+  GMT; a row whose Time Offset (seconds) is empty is on the log's uncorrected clock, so it is
+  undated, 0.4.4), `get_biomeDevTimeZone` (the Biome Device.TimeZone stream, with its SEGB time, 0.4.4) and
+  `timezone_info` (the `Last Bootstrap Timezone` property, no time).
+- ALEAPP `get_battery_usage_v4` (Android 13 and earlier) and `get_battery_usage_v9` (Android 14),
+  each its Timezone with its time; Device Health Services `Turbo_Battery` and `Turbo_Bluetooth`
+  (turbo.db, each row's Timezone with its time, 0.4.4); and a bug report's
+  `bugreport_device_facts` (the zone its clock was read in, from `persist.sys.timezone`, at the
+  report's UTC time, 0.4.4). Only rows with Origin `derived` are read (the parser
+  writes this fact only so, from `persist.sys.timezone`, with no fallback). The parser prints
+  "none: the report records no usable time zone" both when the property is missing and when it
+  names a zone the parser does not know; the same report's getprop `persist.sys.timezone` row is
+  then read as recorded (a name this reader knows, or a value it cannot read), and with no such
+  row the sentence counts as a value that cannot be read, so the phone gets no zone. A zone found only in
+bug reports never sets the phone's zone on its own (`leapp.device.zone_only_from_report`,
+`leapp_zone_only_from_report`): a report is often taken at extraction, after the phone may have
+moved to the lab's zone. Beside another table naming the same zone it counts as usual.
+A powerlog row whose Trigger is `kCFTimeZoneSystemTimeZoneDidChangeNotification` is a zone point
+and also a zone change just before its time (the row records the new zone and stays its point),
+counted and cut like a logd line; an older shape without the Trigger column has no such cut.
+Unverified on real powerlog output how often this Trigger appears; each one blocks the one zone.
+
+iLEAPP `diagnosticLogdEvents` lines "Time zone changed" name no zone (0.4.4). Each cuts the
+spans at its time (below) and never counts as a zone or a value that cannot be read; but a
+phone with such a line is not known to have kept one zone, so even with one zone name it gets
+no one zone, gets spans, and an attention item says so (`leapp.device.zone_changes_logged`,
+`leapp_zone_changes_logged`). The line's own offset is not read: it may be the offset before or
+after the change, and a change between two zones with one offset that day can still differ on
+another, so every such line counts (unverified on real logs whether logd writes it when the same
+zone is set again; if so, a one-zone iPhone loses its zone, and none is misread). A change line with no time is counted too (`undated`) and gives
+no spans at all, since the change may fall at any moment. The powerlog offset and time-offset columns are optional: an
+older shape without them has no clash check and undated rows.
+
+Zones that are not the phone's clock are never read: a weather or world clock city, a calendar's
+or an app account's zone, a fitness app's activity zone. Samsung's ContextLog `time_zone` column
+is not read either, since its parser does not state its form; nor ALEAPP `powerOffReset`'s
+Timezone Offset (an offset, not a zone), nor iLEAPP `Ph087UFEDdevcievaluesplist`'s TimeZone (its
+parser reads any file named device_values.plist, so nothing ties it to the phone). Samsung
+Digital Wellbeing's zone changes are read by their own change (#337). A zone artifact keyed in
+another case (`turbo_battery`) is read as its own key. A value naming a folder of the zone
+database ("America") or too long for a file name is a value that cannot be read.
+
+A powerlog row whose name does not have the offset the phone stated beside it at that time is a
+clash (0.4.4): it is counted (`leapp.device.zone_offset_clashes`), the phone gets no zone, and an
+attention item lists it (`leapp_timezone_offset_clash`), since either the name or the offset may
+be wrong. The name still counts among the zones the phone recorded. The offset may be the zone's
+at the row's time or within an hour of it (a row logged as the clock changed for daylight time).
+An offset written as a whole real ("-18000.0") is checked like an integer; one that is not a
+whole number, or a row at the calendar's edge, is not checked. A zone table that cannot be read
+(a malformed table) is listed (`leapp.device.zone_tables_not_read`,
+`leapp_zone_table_not_read`), and so is a zone artifact the manifest lists, not counted empty,
+whose table is missing or not named; it may hold another zone, so the phone gets no zone, and its
+messages, calls and contacts still import. So is a zone table with rows that lacks a column its
+source names (never read in part). A stated offset over 18 hours is not checked. A bug report's zone takes the time of its own report (the
+`Source File` column); a report with no name, or with two times, leaves its zone undated.
+`leapp.device.zone_runs` lists each table's zones in time order, cut where the zone changes
+(table, zone, first, last, rows; undated rows as one run per table and zone; a zone of null is a
+run of rows that could not be used). The zone is set only when every zone those
 tables recorded is the same one. A phone that recorded two or more zones, or none, gets no zone
 and an attention item saying so, and a claim with a time window is not tested until the expert
 sets the zone (case screen, or `mabillon set-device-zone`). Any name the standard library knows
@@ -349,7 +422,18 @@ with no zone gets; a log read but not used gets `leapp_zone_change_log_not_used`
 names the table, the zone names it read and how many values were missing or unknown (payload
 `zone_change_log`, never part of `zones_seen`). A phone whose tables above recorded a zone value, readable or not, never
 reads the log, and the log never joins the several-names check below. When it gives the zone,
-`zones_seen` holds its one entry (rows, first and last time, table).
+`zones_seen` holds its one entry (rows, first and last time, table). Since 0.4.4 a log naming one zone gives no zone either when a zone table could not be
+read or a zone change was logged (diagnostics logd): either may be another zone; the log is then
+kept with why (`zone_change_log.not_used_because`) and said on the coverage page. Beside zone
+names the tables recorded, a log row whose names are that zone (or one clock with it from a year
+before the log's first row to a year after its last, such as a tzdata rename; zones that differ
+only in summer are told apart) changes nothing, and a log agreeing with the tables' one zone is
+listed among its sources; any other log row is a change of zone at
+its time, counted and cut like a logd line (`zone_changes_logged`, with the
+tables it came from), so the phone gets no one zone and its spans never run over a trip the log
+records. A phone whose tables name no zone and whose log names several gets empty spans. The log
+is read once, like the zone tables: one keyed in another case is read, and one that cannot be
+read, or that the manifest lists with rows but the database lacks, is listed as a table not read.
 
 Several names, one clock (0.3.1). A phone that recorded two or more zone names still gets a zone
 when the names are one clock over its records: every name has the same UTC offset at every
@@ -370,6 +454,36 @@ how the name was chosen, and the coverage page shows an info item naming every n
 (`leapp_timezone_same_clock`). A zone value this reader cannot read, or a phone with no dated
 record, still sets no zone. The v6 driver (`eval/validation/hickman_run.py`) then runs such a
 phone in that zone, and a zone given for it may be any of its names.
+
+A phone that changed zone (0.4.4). A phone that recorded two or more zone names, and is not one
+clock under them, gets `leapp.device.zone_spans` (`core.zones.zone_spans`): the spans of time it
+is known to have kept one zone, `[]` when none can be known (the key's presence says the phone
+did not keep one zone). Every dated zone row of every table is a point; two
+neighbouring points (in time, across tables) with the same zone, or two names that are one clock
+between them, make a span from the first to the second, so the phone is read as having stayed in
+that zone between them (a trip there and back between two records is not seen). Between two
+neighbours that differ, the change happened at an instant the phone did not record, so that
+stretch is in no span. A point where tables disagree at the same instant, or where a value could
+not be used (a name this reader does not know, a powerlog clash), is in no span and cuts the
+spans beside it. Before the first point and after the last nothing is known: a phone known to
+change zone is never read in a zone outside what it recorded. Two neighbouring records more than
+31 days apart are never joined (a chosen bound, not a measured one: a long stretch with no zone
+record may hide a trip, and a record dated decades off is a bad time). An undated value that
+could not be used, an undated zone change line, an undated name (unless every dated record
+names that one zone), or a zone table that could not be read gives no spans at all (each may
+be the zone at any moment, inside another zone's stretch); an undated name that is the one zone
+every dated record names is listed, never placed in time. Why a phone has no spans is kept
+(`leapp.device.zone_spans_none_because`) and said on the coverage page. A phone that recorded
+one zone name beside a clash, a value that could not be read or a table that could not be read
+is not known to have changed zone: it gets no spans, and a zone the expert gives for it is read
+(as the expert's statement). `core.zones.zone_reader` answers, per phone and UTC instant, the phone's one
+recorded zone, else its span's zone (None between and outside spans; an expert's one zone never
+fills them), else the expert's zone. A phone with spans (or `[]`) takes no zone from the expert
+at all: the case screen offers none, `set_device_zone` refuses one, a zone given before is not
+read, and its timed claims stay untested with that reason. The coverage page lists the spans
+(`leapp_zone_spans`). In this version the checks, the timeline and the claim windows still read
+only the phone's one zone, so a travelling phone's timed claims stay untested as before; the
+readers move to `zone_reader` in the next change.
 
 UFDR and Cellebrite Excel give one device zone field, so a phone cannot record two names there;
 nothing changed for them.
@@ -397,7 +511,8 @@ the file it names, and no other text is read as a path) is there a multiple of k
 keeps the lowest row ids, one per k rows, and sets the rest aside: `rows_skipped`
 `same_database_read_twice` on the coverage summary's attention line, and each copy mapped to the
 row kept in `leapp.rows_read_twice`. A table whose rows are not all held that multiple keeps
-every row, and fails closed: each message or call stored from any of its rows is flagged
+every row (an SMS table refuses the output, see "What is read" above), and fails closed: each
+message or call stored from any of its rows is flagged
 `may_be_read_twice` and listed as a possible copy (`numbered_copy_records`), so a count over it
 is inconclusive; a message built from several rows (an MMS's or an iOS message's parts, a
 Google Messages message's parts) is flagged when any of its rows is. Rows are compared by a digest of their values, so a large table
