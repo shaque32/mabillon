@@ -44,7 +44,7 @@ midday dawn daybreak overnight tonight today yesterday tomorrow date dated dates
 earliest late later latest shortly soon immediately promptly before after afterward afterwards
 beforehand subsequently subsequent previous previously prior until till by past ago eve holiday
 daily consecutive successive continuous sequence row span spanning spanned gap interval pause
-apart elapsed passed period window range course half quarter approximately approx roughly nearly
+apart elapsed passed period window range spread course half quarter approximately approx roughly nearly
 almost exactly precisely circa some little bit somewhat close near just barely merely simply alone
 short shorter shortest long longer longest brief briefly length lengths duration durations lengthy
 quick lasted lasting last lasts ran run running runs took take takes taking continued continuing

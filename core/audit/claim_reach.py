@@ -100,7 +100,10 @@ _ALL = re.compile(
     r"|(?<!\bat )all|entire(?:ly)?|whole|wholly|throughout|resumed|continued|kept|previously"
     r"|hitherto|(?<!\bnot )(?<!n't )(?<!\bnever )yet"
     r"|each of (?=(?:his|her|their|[\w'-]+'s?) )|the one (?:person|man|woman|number|party|account)"
-    r"|no other|nobody|no one|nothing else|no earlier|other than|apart from|aside from"
+    r"|no other|nobody|no one|nothing else|no earlier|other than|aside from"
+    # "two calls one minute apart from 212-555-0195" is no exception
+    r"|(?<!second )(?<!seconds )(?<!minute )(?<!minutes )(?<!hour )(?<!hours )(?<!day )(?<!days )"
+    r"apart from"
     r"|except(?:ing|ion)?|save for|in total|a total of|to date|purely|alone"
     r"|(?:limited|confined|restricted) to|(?:a|the) (?:second|third|fourth|fifth) time"
     rf"|(?:just|but|a|the|one) (?:one|single)(?= (?:\w+ )?(?:{_ITEM}|time|occasion)\b)"
@@ -165,6 +168,7 @@ _PLAIN_USE = re.compile(
     rf"|\bat most {_FEW}[ -]{_LENGTH_OF}\b"
     # "a total of nine minutes": a sum of lengths
     rf"|\b(?:a|the) (?:combined )?total of {_FEW}[ -]{_LENGTH_OF}\b"
+    rf"|\b{_FEW}[ -]{_LENGTH_OF} in (?:total|all)\b"
     r"|\b(?:first|last) (?:names?|initials?|(?:\w+ )?digits|night|week|month|year)\b"
     r"|\bnew year(?:'s)?(?: eve| day)?\b|\bnew (?-i:[A-Z])\w+"
     # a call that somebody began: one record, like "placed"
@@ -788,7 +792,9 @@ class Reach:
             if any(n == mine > 1 for n, _ in self._sets(p, t, m.start())):
                 return True
         if _ALL_THEY_MADE.match(rest) or (
-            _OF_ALL.match(rest) and (kind != "all" or named and named[0])
+            _OF_ALL.match(rest)
+            and (kind != "all" or named and named[0])
+            and not self._counts_them(named[0] if named else "", self.claim[m.end() : b], rows, kind)
         ):
             return False
         if _WHEN_ELSE.search(rest):
@@ -809,6 +815,20 @@ class Reach:
                 if self._at_end(held, rows, kind):
                     return True
         return False
+
+    def _counts_them(self, named: str, rest: str, rows: list[Any], kind: str) -> bool:
+        """Whether "the longest of the five calls with X" has those five cited, and the one at
+        that end stands on every day the words give it."""
+        m = re.match(rf" of the ({_ONE}|\d+) {_ITEM}$", named, re.I)
+        if not m or kind == "all" or len(self._events(rows)) != ca._number(m[1]):
+            return False
+        ends = [r for r in rows if self._at_end(rows, [r], kind)]
+        days = [d for x in ca._DAY.finditer(rest) if (d := ca._date(x, None))]
+        return bool(ends) and all(
+            any((t.month, t.day) == d[1:] for t, _ in self.check._moments([r.id], None, self.claim))
+            for r in ends[:1]
+            for d in days
+        )
 
     @staticmethod
     def _at_end(held: list[Any], rows: list[Any], kind: str) -> bool:

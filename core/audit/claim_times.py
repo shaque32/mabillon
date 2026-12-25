@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from core.audit.claim_counts import NUMBER, number
 
@@ -134,6 +135,12 @@ _AMOUNT = re.compile(
     rf"|(?P<s>{NUMBER})(?:\s+|-)seconds?)\b",
     re.I,
 )
+# "it followed by about three minutes a call": the time between the two
+_BY_SO_MUCH = re.compile(
+    r"\b(?:follow|preced|trail)\w*(?: (?:it|this|that|them|him|her))? by"
+    r"(?: (?:about|around|approximately|roughly|just|some|only|over|under|nearly|almost|a|an))* $",
+    re.I,
+)
 _IS_LENGTH = re.compile(
     r"^[ -](?:(?!later|after|before|earlier|to )\w+ ){0,3}?(?:calls?|long|in length|in duration"
     r"|voicemails?)\b",
@@ -198,6 +205,14 @@ _ROUGHLY = re.compile(
 _OR_SO = re.compile(r" or so\b| or more\b|,? (?:approximately|roughly)\b", re.I)
 
 
+# "just under seven minutes": below it, and close to it
+_CLOSE_TO = re.compile(
+    r"\b(?:(?:just|slightly|a little|a bit|barely) (?:(?P<under>under|below|less than|shy of|short of)"
+    r"|(?P<over>over|above|more than|past))|(?P<near>nearly|almost))(?: (?:a|an))? $",
+    re.I,
+)
+
+
 def _slack(seconds: float, before: str, after: str, finest: float) -> float:
     """How far a record may be from an amount that a claim writes out. A plain number of minutes is
     off by rounding alone: a minute up to ten, a tenth above that. Only "about" and its like allow
@@ -226,6 +241,7 @@ class Amount:
     apart: bool = False  # "four minutes later": it stands between two records and nothing else
     longest: str = ""  # "longest" or "shortest": what is said is said of that one
     rough: bool = False  # "some ten minutes", "about an hour"
+    just: str = ""  # "under" or "over": on that side of it, and close to it
     beyond: bool = False  # "an hour after the theft": it counts from what no record is
 
 
@@ -258,12 +274,12 @@ def amounts(words: str) -> list[Amount]:
             n = n * 60 + (30 if m["mh1"] or m["mh2"] else 0) + (number(m["ms"]) if m["ms"] else 0)
             slack = 2 if m["ms"] else 10 if exact else _slack(n, before, after, 60)
         else:
-            n = number(m["s"])
-            slack = 10
+            n = number(m["s"])  # a figure in seconds is the log's own
+            slack = max(10, n / 10) if rough or _HEDGE.search(before) else 2
         if _MORE_THAN.match(after):  # "ran eight seconds longer than the first"
             out.append(Amount(_said(m), m.start(), m.end(), n, 10, "difference"))
             continue
-        apart = bool(_STANDS_APART.match(after))
+        apart = bool(_STANDS_APART.match(after) or _BY_SO_MUCH.search(before))
         use = (
             "gap" if apart
             else "length" if _IS_LENGTH.match(after)
@@ -277,6 +293,7 @@ def amounts(words: str) -> list[Amount]:
         side = "most" if none or _AT_MOST.search(before) else "least" if least else ""
         ends = re.findall(r"\b(longest|shortest)\b", before, re.I)[-1:]
         longest = ends[0].casefold() if ends and use == "length" else ""
+        just = _CLOSE_TO.search(before)
         x = _FROM_WHAT.match(after)
         beyond = bool(x and (x[1][:1] == " " or not _AN_EVENT.search(x[1])))
         out.append(
@@ -292,10 +309,22 @@ def amounts(words: str) -> list[Amount]:
                 apart,
                 longest,
                 bool(rough),
+                next((k for k in ("under", "over", "near") if just and just[k]), ""),
                 beyond,
             )
         )
     return out
+
+
+def _just(x: Amount, held: float) -> bool:
+    """Whether a length is just under, or just over, an amount: on that side of it, and no further
+    than a plain number of its kind is rounded."""
+    n = x.seconds
+    near = min(max(20.0, n / 4), max(60.0, n / 10))
+    if n % 3600 == 0:
+        near = max(near, n / 6)
+    gone = held - n if x.just == "over" else n - held
+    return (-5 if x.just == "near" else 0) <= gone <= near
 
 
 def fits_length(x: Amount, held: Sequence[float]) -> bool:
@@ -305,6 +334,8 @@ def fits_length(x: Amount, held: Sequence[float]) -> bool:
         held = [max(held) if x.longest == "longest" else min(held)]
     if x.none:
         return all(h <= x.seconds for h in held)
+    if x.just:
+        return any(_just(x, h) for h in held)
     if x.side:
         return any(h <= x.seconds if x.side == "most" else h >= x.seconds for h in held)
     return any(abs(h - x.seconds) <= x.slack for h in held)
@@ -327,16 +358,67 @@ def is_sum(words: str, x: Amount) -> bool:
 def fits_sum(x: Amount, held: float) -> bool:
     """Whether several lengths add up to an amount, which nobody rounds by more than a minute, or
     by a tenth of the whole."""
+    if x.just:
+        return _just(x, held)
     if x.side:
         return held <= x.seconds if x.side == "most" else held >= x.seconds
     whole = x.seconds % 60 == 0
     return abs(held - x.seconds) <= (max(59, x.seconds / 20) if whole else 5)
 
 
+_EQUAL = re.compile(
+    r"\b(?:the )?(?:(?P<x>exact(?:ly)?|very) )?(?:same|identical|equal) (?:length|duration)\b"
+    r"|\bequally long\b|\bjust as long\b",
+    re.I,
+)
+
+
+def unequal(words: str, rows: Sequence[Any]) -> str:
+    """Why some calls are not of the same length as a part says, or ""."""
+    m = _EQUAL.search(words)
+    held = [r.duration_s for r in rows if not r.group and r.duration_s is not None]
+    if not m or len(held) < 2 or re.search(r"\b(?:not|never)\b[^.;]*$", words[: m.start()], re.I):
+        return ""
+    rough = _ROUGHLY.search(words[: m.start()])
+    if max(held) - min(held) <= (max(held) / 5 if rough else 5):
+        return ""
+    return f"{m[0]!r}: the calls it cites ran {min(held)} to {max(held)} seconds"
+
+
+_IN_TURN = re.compile(
+    rf"(?P<a>{NUMBER})(?: (?:minutes?|seconds?|hours?))? and (?:about |around )?(?P<b>{NUMBER})"
+    r" (?P<u>minute|second|hour)s?,? respectively\b",
+    re.I,
+)
+
+
+def out_of_turn(words: str, rows: Sequence[Any]) -> str:
+    """Why two calls did not run as long, the one and then the other, as "for fifteen and ten
+    minutes respectively" says, or ""."""
+    m = _IN_TURN.search(words)
+    held = [r for r in rows if not r.group and r.ts and r.duration_s is not None]
+    if not m or len(held) != 2:
+        return ""
+    unit = {"s": 1, "m": 60, "h": 3600}[m["u"][0].casefold()]
+    for r, n in zip(sorted(held, key=lambda r: r.ts), (m["a"], m["b"]), strict=True):
+        want = float(number(n) * unit)
+        slack = 2.0 if unit == 1 else _slack(want, words[: m.start()], "", unit)
+        if abs(r.duration_s - want) > slack:
+            return f"{m[0]!r}: {r.id} ran {r.duration_s} seconds, not {n} {m['u']}s"
+    return ""
+
+
+def in_turn(words: str, x: Amount) -> bool:
+    """Whether an amount is one of two that go to two calls in turn."""
+    return any(m.start() <= x.at < m.end() for m in _IN_TURN.finditer(words))
+
+
 def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
     """Whether one of these times between two records is the one a claim gives."""
     slack = max(x.slack, 10 if x.seconds < 60 else 60)
     edge = min(60, x.seconds / 4)
+    if x.just:  # clock times are told by the minute, so either side may be off by one
+        return any(abs(g - x.seconds) <= max(edge, slack) for g in gaps)
     if x.side == "most":
         return any(0 <= g <= x.seconds + edge for g in gaps)
     if x.side == "least":
@@ -357,6 +439,10 @@ _TEXT_WORD = re.compile(
 _CLAUSE = re.compile(r"[,;:]\s|\b(?:and|but|then|while|when|after|before|followed)\b", re.I)
 
 
+_UNDER = re.compile(rf"^[^.;]*?,\W+(?:about |just )?(?:{NUMBER}|an?) (?:minute|hour|second)s?"
+                    r" (?:after|before)\b", re.I)  # fmt: skip
+
+
 def of_calls(words: str, a: int, b: int) -> bool | None:
     """Whether a time at a place in the words is that of a call (True) or of a message (False):
     the event word nearest to it in its clause. None when no one of them is."""
@@ -369,6 +455,8 @@ def of_calls(words: str, a: int, b: int) -> bool | None:
         min((far(m) for m in rx.finditer(words)), default=(99, 0))
         for rx in (_CALL_WORD, _TEXT_WORD)
     )
+    if calls[0] and texts == (99, 0) and _UNDER.search(words[b:]):
+        return None  # "at 8:55 p.m., eleven minutes after she had called": of what is told next
     if calls[0] == texts[0] and calls[0]:  # "following the call, at 9:12 a.m., she wrote"
         return None
     return calls < texts

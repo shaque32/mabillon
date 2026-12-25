@@ -348,6 +348,8 @@ class Events:
         for x in claim_times.amounts(ca._flat(self.claim)):
             if x.use != "length" or x.none or x.longest or x.beyond or not self._part_at(x.at):
                 continue
+            if claim_times.in_turn(self.blank, x):
+                continue
             if self.read._inside(x.at) or _TOTAL.search(self.blank[max(0, x.at - 60) : x.end + 30]):
                 continue
 

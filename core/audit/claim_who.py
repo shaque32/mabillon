@@ -243,6 +243,9 @@ _SPOKEN_OF = tuple(
         (
             rf"some(?:one|body)(?: else)?|{_LEAD}{{0,2}}{_MORE}{{0,2}}?{_UNNAMED} "
             rf"{_MORE}{{0,2}}?{_ACCOUNT}"
+            # "a caller the report does not identify"
+            r"|(?:an?|one) (?:caller|sender|number|person|party) (?:that |whom |which )?"
+            r"the [^.;,]{1,30}? (?:does|did|do) not (?:identify|name|list|show|give|record)"
             r"|(?:the|its) (?:recipient|sender|receiver|reader|caller|addressee)"
             r"(?! (?:was|is|at|of|on)\b)",
             "nobody",
