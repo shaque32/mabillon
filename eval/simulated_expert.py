@@ -288,7 +288,7 @@ def rubber_stamp_review(
                     e.id,
                     EvidenceStatus.DISMISSED,
                     RUBBER_STAMP,
-                    f'Rubber-stamp expert (eval): dismisses every item but the "{only.value}" ones.',
+                    f'Rubber-stamp expert (eval): dismisses all but "{only.value}" items.',
                     clock,
                 )
                 out.dismissed[claim_id] += 1

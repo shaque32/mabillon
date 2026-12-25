@@ -29,10 +29,13 @@ agree with the stored decisions, as when the app opens a case. A run audited und
 than this checkout's is refused: its verdicts would change with no review at all.
 The verdicts scored are the rules' own: an examiner's override is listed, never scored.
 
-Readiness marks (plan amendment 7), beside the bars and never one of them. M1 is measure A; M2 is
-a reviewer who accepts the supporting items and dismisses every other, the app's doubts included;
-M3 is the key-guided expert (score_hickman's R2), a ceiling and never an accuracy. The careless reviewer (fallible_review at CARELESS_RATES) is
-reported and is no mark. Marks M4 to M6 and the claim search's parts are not scored here yet.
+Readiness marks (plan amendment 7), beside the bars and never one of them:
+- M1 is measure A.
+- M2 is a reviewer who accepts the supporting items and dismisses every other one, the app's
+  doubts included.
+- M3 is the key-guided expert (score_hickman's R2), a ceiling and never an accuracy.
+The careless reviewer (fallible_review at CARELESS_RATES) is reported and is no mark. Marks M4 to
+M6 and the claim search's parts are not scored here yet.
 """
 
 from __future__ import annotations
