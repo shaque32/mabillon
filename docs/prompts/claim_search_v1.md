@@ -110,6 +110,13 @@ Who
   side is easy to guess: give the words that say who their own part. What it says, when, and in which app can still be
   "shown". Only where it prints that its chat is kept under an account does that account stand for the missing side. A count
   for one person that takes in such records is "open".
+- Take the who, the words, the time and the length of one message or call from one record. Cite for a part only records whose
+  sender and receiver are the ones the part names, not the message it answered as well. "Exchanged" and "between" need one
+  record each way when the claim says that both wrote or called.
+- What somebody is to somebody ("the supplier", "a customer", "his landlord") is a part of its own and "open", unless the
+  document says which person or number that is: then say so in "why" and give the number.
+- In a forwarded message, or one that quotes another, who first wrote the words is "open". So is that somebody wrote to one
+  person alone when the message went to a group.
 When
 - "About" and "approximately" allow a few minutes. "The evening of" is about 5 p.m. to midnight; "the night of" may run past it.
 - Where a phone's zone is not known, its times print in UTC. A clock time is then "confirm" with the zone the records point
@@ -151,8 +158,13 @@ What
   a call ended), a part that states it is "open". What stands in round brackets after the app is what the source says: a claimed
   iMessage it calls sms "differs". A call the log marks missed "differs" from one the claim says was answered. Where the output says missed
   also stands for declined or cut-off calls, a count of missed or declined calls is "open". A call
-  with a length, neither missed nor a voicemail, was put through: that shows "connected" and "answered", but never "spoke".
+  with a length, neither missed nor a voicemail, was put through: that shows "connected", and for an incoming call also
+  "answered" or "picked up", but never "spoke". Whether the other side answered an outgoing call is "open".
   Zero seconds alone does not show a call was declined or missed. A voicemail is its own entry, not an answered call.
+  A log holds two sides, a direction, a start, a length, a kind and perhaps a missed mark. Any other word of the claim about
+  a call (why, from where, what was said, who ended it, declined, ignored) is a part of its own and "open".
+- "Called again", "called back", "returned the call" and a time between two records ("five hours later") rest on both
+  records: cite the earlier one too.
 - A claim with no clock time may mean another record than the nearest one you find. A message whose words are not quite the
   quoted ones and which differs in another detail too, or a call in a file whose maker chose what it holds, is then not
   plainly the one meant: "open".
@@ -184,6 +196,9 @@ How many, none, first
   when the claim names a period with a start and an end, your search named the phone, the app and that period, and its answer
   says these files hold every such record. Otherwise it is "open", also when the claim speaks of a log or a report.
   "Ever", "always", "usually", "regularly" and the like are never "shown". One record against any of these is "differs".
+- For such a part search the very period the claim names, with no filter on text, length or direction unless the claim itself
+  sets it, and cite every record found, or for a first or a last the one at that end. A claim of no contact needs two
+  searches, messages and calls, over the same period.
 - "The first came at 9:20, the last at 10:03" only puts in order the records the claim has just counted: cite them.
 All of it
 - One wrong detail makes that part "differs" even when the rest is right. But read the claim fairly first: when its words can

@@ -1,4 +1,4 @@
-## 2026-12-25: Claim search: a second reading that can only turn a part to open
+## 2026-12-25: Claim search: a second reading that can only turn a part to open (#377)
 - Changed: code cannot read every wording that says more than a record does ("on a whim", a role
   no record gives). So the same model now reads each answer that passed code's checks once more
   (`core/audit/second_reading.py` 0.1.0), in a call of its own that carries nothing of the first
@@ -17,7 +17,7 @@
     Log page say what happened.
   - Off, as the claim search is. Without signed copies of both prompts the app cannot start the
     search. The draft is `docs/prompts/claim_second_reading_v1.md`.
-- Where: local only
+- Where: PR #377
 - Verified: `tests/test_second_reading.py`, with the claim search, bundle, export and pipeline tests
   (scripted models only). No model has run the step. The agent that wrote the prompt read stored
   answers by it, 2026-12-25 (development data, no claim to customers): of 100 right answers it

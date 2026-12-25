@@ -195,6 +195,7 @@ _SILENT_WORDS = re.compile(  # "the message made no mention of a price", "gave n
 )
 _NOT_TAKEN = re.compile(
     r"\bunanswered\b|\bno (?:answer|avail|success)\b"
+    r"|\b(?:no one|nobody) (?:answered|picked up|took it)\b"
     r"|\bwithout (?:(?:an )?answer|being answered|connecting|success)\b"
     r"|(?:\bnot|n't|\bnever) (?:\w+ )?(?:answer(?:ed)?|pick(?:ed)? (?:it )?up|taken?|connect(?:ed)?"
     r"|go through|put through)\b",
@@ -204,7 +205,10 @@ _BLANK_TEXT = re.compile(
     r"\b(?:no|without(?: any)?) (?:text|words|body|caption|message text)\b", re.I
 )
 _BLANK_SIDE = re.compile(
-    r"\b(?:no|without an?y?|not) (?:\w+ )?(?:number|name|caller id|caller|sender)\b", re.I
+    r"\b(?:no|without an?y?|not|none|neither) (?:\w+ ){0,2}?"
+    r"(?:number|name|caller id|caller|sender)\b"
+    r"|\bnot (?:listed|identified|identify|recorded|shown)\b",
+    re.I,
 )
 
 # What may stand beside a "first" or an "all" of counted records: what a record prints of itself.

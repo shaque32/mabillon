@@ -47,12 +47,11 @@ file is a full extraction.
 
 ## Do not doubt what is ordinary
 - The claim need not use the record's words. A fair paraphrase of a message, a rounded time or length, "texted" for a chat,
-  "contacted" for a call or message sent, "answered" for a call with a length, "replied" for the next message the other way:
+  "contacted" for a call or message sent, "answered" for an incoming call with a length, "replied" for the next message the other way:
   all hold.
 - The phone's own user is the side the direction gives: from it when outgoing, to it when incoming, also where the line prints
   "(not in the record) [the phone's own side: ...]". "Its chat is kept under" an account makes that account the other side.
-  An unknown direction is no doubt where the line prints the side the part names. Where a message prints no other side, a
-  cited message of the same chat that prints it is enough, unless the chat holds a third person.
+  An unknown direction is no doubt where the line prints the side the part names.
 - A name in square brackets was tied to that account by an expert and counts as that person. What the document or the case list
   gives for a defined term counts as that term. "(saved as X)" is enough when the claim itself speaks of a contact, a saved
   name, a number or an account.

@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off, with its prompt unsigned (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
-  part by part, what they show (`core/audit/claim_search.py` 0.3.0, on
-  `core/audit/record_search.py` 0.7.0 and `core/audit/claim_answer.py` 0.6.1). It runs after the
+  part by part, what they show (`core/audit/claim_search.py` 0.4.0, on
+  `core/audit/record_search.py` 0.8.0 and `core/audit/claim_answer.py` 0.7.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -18,6 +18,12 @@
     weekday or kind of call than the claim; a part called differs, when another record between the
     same two sides fits the claimed day and minute.
     Words the model quotes in its reason must be in the claim, a cited record or something it read.
+  - What a part may rest on (after a blind run found 2 wrong "all shown" answers in 237): who was on
+    a side comes only from a record that stores that account there (`claim_who.py`), and the parts of
+    one event from one record; a first, last, only, all or never only from a search of the period the
+    claim names, over full extractions, that code runs again itself (`claim_reach.py`); a count from
+    the different records that fit what is counted (`claim_counts.py`); and of a call only what a log
+    holds (`claim_calls.py`, `claim_phones.py`, `claim_times.py`). What these cannot read is open.
   - Claims and records stand in the prompt between lines with a random marker that no text in them
     can hold. Tests plant instructions in a message, a contact's name, an attachment's name, a chat's
     title, a source file's name and a claim.
@@ -49,10 +55,14 @@
   the search was tuned on and no claim to customers. On 587 claims, 0 wrong shown and 1 wrong
   differs (disclosed); right on 84% of 265 answerable claims on real phones and 76% of 122 synthetic
   ones. On two sets of 120 new claims written by agents: 0 wrong; right on 81 and on 76 of 90
-  answerable ones. A second agent confirmed the second set's keys; no person did. After that run,
-  three needless refusals were fixed (0.6.0 to 0.6.1); every stored answer still passes.
-- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and a blind
-  run on 400 unseen claims comes first. No real model has run the step in the app, so its quality
+  answerable ones. A second agent confirmed the second set's keys; no person did.
+  Blind run 1, 2026-12-25 (400 synthetic claims on public test phones and made-up cases, written and
+  keyed by agents apart from the builders, Opus 5.5 in Claude Code sessions, checker 0.6.1): MISSED
+  its bar of no wrong answer. 2 of 237 answers called all shown were wrong, 0 of 247 parts or claims
+  called differs; 268 of 316 answerable claims right. That set is development data now. The new
+  checks refuse both wrong answers, and 13 more of 1,080 stored right answers than before.
+- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and a second
+  blind run on 400 unseen claims comes first. No real model has run the step in the app, so its quality
   there is unverified. A cloud request would carry search results: names, numbers, record ids (which
   hold the record's place in its file) and file names, more than the other steps send. The local
   model at its 8,192-token window has no room for this prompt: on synthetic case01 the step ends all
