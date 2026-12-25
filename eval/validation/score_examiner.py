@@ -30,8 +30,8 @@ than this checkout's is refused: its verdicts would change with no review at all
 The verdicts scored are the rules' own: an examiner's override is listed, never scored.
 
 Readiness marks (plan amendment 7), beside the bars and never one of them. M1 is measure A; M2 is
-the same reviewer accepting the supporting items only; M3 is the key-guided expert (score_hickman's
-R2), a ceiling and never an accuracy. The careless reviewer (fallible_review at CARELESS_RATES) is
+a reviewer who accepts the supporting items and dismisses every other, the app's doubts included;
+M3 is the key-guided expert (score_hickman's R2), a ceiling and never an accuracy. The careless reviewer (fallible_review at CARELESS_RATES) is
 reported and is no mark. Marks M4 to M6 and the claim search's parts are not scored here yet.
 """
 
@@ -230,7 +230,8 @@ def _reviewed_by(
 def accept_everything(
     case: Path, mapped: list[GoldClaim], work: Path, only: Stance | None = None
 ) -> dict[str, Any]:
-    """Measure A, on a copy of the audited case. With `only`, the items of that label alone."""
+    """Measure A, on a copy of the audited case. With `only`, the reviewer
+    accepts the items of that label and dismisses the rest."""
     from eval.simulated_expert import RUBBER_STAMP, rubber_stamp_review
 
     return _reviewed_by(
@@ -265,7 +266,7 @@ def marks(
     out = []
     for mark, name, r in (
         ("M1", "Accept everything", everything),
-        ("M2", "Accept only the support", support_only),
+        ("M2", "Accept the support, dismiss the rest", support_only),
     ):
         ids = r["wrong"][Verdict.SUPPORTED.value] + r["wrong"][Verdict.CONTRADICTED.value]
         whole = not r["card"]["not_predicted"]
@@ -604,8 +605,8 @@ def render_lines(accept_everything: dict[str, Any], examiner: dict[str, Any] | N
         "### A. Accept everything: a reviewer who approves it all, not an accuracy",
         "",
         "A reviewer who accepts every labeled item, whatever it says, contradicting items included."
-        " So this is not the most false Supported a reviewer could cause: one who accepts only the"
-        " support could cause more. The rules decide again; no"
+        " So this is not the most false Supported a reviewer could cause: one who accepts the"
+        " support and dismisses the rest could cause more. The rules decide again; no"
         " check is re-run, so an identity link cannot change these verdicts. Proposed links in the"
         f" case: {accept['links_proposed']}.",
         "",

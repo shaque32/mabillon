@@ -113,7 +113,7 @@ def test_the_readiness_marks_are_printed_beside_the_bars(scored, tmp_path, monke
     s = _score(scored, tmp_path, None, monkeypatch)
     ready = s["readiness"]
     assert [m["mark"] for m in ready["marks"]] == ["M1", "M2", "M3"]
-    # the second reviewer leaves everything but the support undecided
+    # the second reviewer accepts only the support, and dismisses the rest
     every, support = s["after_review"]["accept_everything"], ready["support_only"]
     assert 0 < support["review"]["accepted"] <= every["review"]["accepted"]
     assert ready["marks"][2]["result"] == s["r2"]["card"]["decided_recall"]
@@ -127,7 +127,7 @@ def test_the_readiness_marks_are_printed_beside_the_bars(scored, tmp_path, monke
     assert "readiness" not in _score(scored, tmp_path, None, monkeypatch, plan="v5")
 
 
-def test_accepting_only_the_support_leaves_a_contradicting_item_undecided(case, tmp_path) -> None:
+def test_accepting_only_the_support_dismisses_every_other_labeled_item(case, tmp_path) -> None:
     from datetime import UTC, datetime
 
     from eval.simulated_expert import rubber_stamp_review
@@ -143,13 +143,13 @@ def test_accepting_only_the_support_leaves_a_contradicting_item_undecided(case, 
         )
         done = rubber_stamp_review(
             conn, run["manifest"], lambda: datetime.now(UTC), Stance.SUPPORTS
-        ).accepted
-        accepted = {i for ids in done.values() for i in ids}
+        )
+        accepted = {i for ids in done.accepted.values() for i in ids}
         now = {
             e.id: e for c in run["manifest"].values() for e in load_evidence(conn, c["evidence"])
         }
-    left = now[items[0].id].status
-    assert left is items[0].status is not EvidenceStatus.ACCEPTED and items[0].id not in accepted
+    assert now[items[0].id].status is EvidenceStatus.DISMISSED
+    assert sum(done.dismissed.values()) == 1
     assert accepted == {i for i, e in now.items() if e.stance is Stance.SUPPORTS}
 
 
