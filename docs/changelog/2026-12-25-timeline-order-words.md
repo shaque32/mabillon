@@ -1,0 +1,68 @@
+## 2026-12-25: An order word never makes a far record "Matches" on the timeline (#PR)
+- Changed: on the timeline, on the screen and in the report (`core/timeline/check.py`, report
+  0.53.0), a row whose sentence orders its record against the stated time ("after that call",
+  "then", "later", "before that") now prints "Matches" only when the record is also at the stated
+  time, by the same test as a row with no order word. A record in the stated order but outside
+  that time gets the new status "Not at the time": "The document places the message "..." after
+  the stated time, and the record is 16 days 16 h after it (...): in that order, but not at the
+  stated time." A date with only an order word that takes no object ("On March 1, 2026, PETROV
+  then told REYES ...") reads as that date, so a record 16 days away differs, as it does with no
+  word. A date with "after", "before", "following" or "prior" and its object beside it ("On
+  March 1, 2026, before he drove home, PETROV told REYES ...", "After his arrest on March 1,
+  2026, ...") may date the message or another event, so it reads no order and is never flagged:
+  away from the date it is "Not at the time" ("The sentence uses the word "before" with the
+  date, so Mabillon cannot tell whether the date is the message's own. The record is ..."), on
+  it, "Matches" with no word on order (overseer, 2026-12-25; before, "before he drove home"
+  printed "Order differs" on a plain sentence). A record named before its date is ordered by
+  the words between the two only, not by the quote's own words or the date's ("... after March
+  1, 2026" is the open end it states). A distance the sentence gives ("two weeks later", "Two
+  days after March 16") is not read, so it never matches and says so. Words of both orders read
+  no order. Words in quotes and in a relative clause ("the same person who had texted SUBJECT-2
+  a song two weeks earlier tried to call") are not read for order, and "prior" alone ("the
+  phone's prior user") is no order word. Beside a clock time, "after" or "before" with an event
+  of its own ("before he drove home") reads both ways too; "after that call" still orders.
+  "Matches" no longer says "in the order it states": within the tolerance a record may stand on
+  either side. A record within the stated time in a sentence whose distance or order is not
+  read gets the chip "Distance not read". A sentence whose negation governs the named record,
+  before it in its own clause ("logged no calls from (919) 916-3476 on July 26, 2024", "No
+  message ... was sent", "did not send ...", "is missing a message ..."), gets the chip
+  "Absence not checked": the records it names stay listed, and none matches or contradicts it.
+  A "no" after the record, in another clause, or in "no other" changes nothing; the "and" of "between A and B"
+  and a comma just before the record end no clause. A row whose sentence names two records,
+  one at the stated time, now names the one that is off ("Of the records the sentence names,
+  the call with ... is not within 5 min of the stated time") where it said no record was. A wrong weekday stays flagged beside it. A relative
+  clause that runs on to the record ("the man who two weeks later sent ...") may be the
+  record's own, so its order words leave the time unclear. An order the record breaks still prints "Order
+  differs". Before, any order the record did not break printed "Matches. The records the sentence
+  names are in the order it states.", however far away. Why: the page review found it on case01
+  (overseer check, baker/validation/overseer-checks/page-review-bugs-2026-12-25/).
+- Where: PR #394
+  Arsh: "Don't push anything though")
+- Verified: tests/test_timeline_order_words.py (95 made sentences on case01's paragraph 12: then,
+  later, afterwards, subsequently, earlier, after that call, before that, shortly after, two
+  weeks later, ten minutes later, both ways and none; the record on the stated date, 17 days
+  away and 2 days before; clock times inside, 15 min and 3 h before, 20 min after; the
+  overseer's arrest, shop and drive-home sentences): 0 "Matches" with a record outside the
+  stated time, and the report prints each summary; the fidelity tracer's near misses (v5 ¶23,
+  ¶44, ¶107, A13 ¶72 and its made sentences) are tests. The overseer's own 16 sentences give no
+  "Matches" away from the stated time and no order flag on a date. Every timeline row
+  of cases 01 and 03 to 06 (137 rows) is unchanged, case01's order conflict included. Timeline,
+  report, screen, govdoc, zone, fidelity and demo tests pass (1,140, Python 3.12). The fidelity
+  tracer read the version before this one with 0 faults on 895 made sentences and the timeline
+  and report of v5, A13 and iOS 15 (372 rows); this version changes only the absence words.
+- Open: which order words take an object is a word list (after, before, following, prior), not a
+  parse; any of them anywhere before a date reads both ways, also where the sentence plainly
+  dates the message. "once" and "when" are not in the list, so "On March 1, 2026, once the car
+  was moved, ..." reads as that date. Absence is a word list too: a negation it does not hold
+  ("none of the messages", "denied sending", "did not, as alleged, send") reads as if no
+  absence were said. A "no" phrase of the sentence's own before the record, with no comma or
+  "and" between ("On March 1, 2026, PETROV with no messages left told REYES ..."), reads as an
+  absence: the row lists the record and does not check it, and a wrong date there is not
+  flagged. A passive absence ("No calls were received from ...") is read rightly that way. A distance is recognised only as a
+  number or count word with a unit ("two weeks later"). No verdict reads the timeline check. The
+  fidelity tracer's patch for the new chips and sentences lands with this change.
+- Affects: capabilities (the timeline check's rows; no verdict); customer-facing claims (a
+  "Matches" on the timeline now always means the record is at the stated time)
+- Status doc: pending: in "Report version", change the report version to 0.53.0 (renumber at
+  landing) and add "0.53.0 an order word never makes a timeline record outside the stated time
+  Matches; such a row is Not at the time (dates-order)".

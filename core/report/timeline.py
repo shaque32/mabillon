@@ -179,6 +179,8 @@ def link_head(lk: Link) -> str:
         "after": " (the document says this came after the stated time)",
         "before": " (the document says this came before the stated time)",
         "sequence": " (the sentence orders events; not compared for closeness)",
+        "unclear": " (the sentence uses an order word with the stated time; not compared for"
+        " order)",
     }[lk.relation]
     if not lk.total:
         found = (
@@ -263,7 +265,7 @@ def _v(n: int, one: str, many: str) -> str:
 
 
 def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
-    compared = [r for r in rows if r.status != "not_compared"]
+    compared = [r for r in rows if r.status not in ("not_compared", "absent")]
     n = {k: sum(1 for r in rows if r.status == k) for k in STATUS_TEXT}
     parts = [
         f"The document states {len(rows)} date{'s' if len(rows) != 1 else ''} or time"
@@ -279,6 +281,21 @@ def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
         parts.append(
             f"{n['order']} {_v(n['order'], 'puts', 'put')} a record on the other side of the "
             "stated time."
+        )
+    if n["apart"]:
+        parts.append(
+            f"{n['apart']} {_v(n['apart'], 'names', 'name')} a record that is not at "
+            "the stated time, in an order the sentence gives or with a distance it gives."
+        )
+    if n["unread"]:
+        parts.append(
+            f"{n['unread']} {_v(n['unread'], 'names', 'name')} a record within the stated time, in"
+            " a sentence that gives a distance or an order Mabillon does not read."
+        )
+    if n["absent"]:
+        parts.append(
+            f"{n['absent']} {_v(n['absent'], 'speaks', 'speak')} of records that are absent;"
+            " Mabillon lists the records named and does not check an absence."
         )
     if n["weekday"]:
         parts.append(

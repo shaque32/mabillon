@@ -42,9 +42,14 @@ from core.timeline.stated import StatedTime, quotes
 MAX_SHOWN = 4  # records shown per quote or number, nearest first
 MAX_NEARBY = 6
 
-Relation = Literal["at", "after", "before", "sequence"]
+# "unclear": a date (no clock time) with "after", "before", "following" or "prior" and its
+# object beside it: the record may be inside that day or after it.
+Relation = Literal["at", "after", "before", "sequence", "unclear"]
 Status = Literal["inside", "within", "differs", "no_time", "no_zone"]
-RowStatus = Literal["differs", "order", "weekday", "matches", "not_tied", "not_compared"]
+RowStatus = Literal[
+    "differs", "order", "weekday", "apart", "unread", "absent", "matches", "not_tied",
+    "not_compared",
+]  # fmt: skip
 
 _CALL_WORDS = re.compile(r"\b(?:call|calls|called|calling|phoned|dialed|dialled|rang)\b", re.I)
 # A number as the document wrote it, its area code's brackets included only when they close
@@ -55,8 +60,73 @@ _NUMBER = re.compile(
     r"(?:\(\d{3}\)[\s.\-]*\d[\d ().\-]{4,}"
     r"|(?<![\w])(?:(?<=\()(?!\d{3}\))|(?<!\())\+?\d[\d ().\-]{7,})\d(?![\w])"
 )
-_AFTER = re.compile(r"\b(?:after|afterwards?|later|then|following|subsequently)\b", re.I)
-_BEFORE = re.compile(r"\b(?:before|earlier|prior|previously)\b", re.I)
+_AFTER = re.compile(r"\b(?:after|afterwards?|later|then|following|subsequently|thereafter)\b", re.I)
+# "prior" alone is an adjective ("the phone's prior user"); "prior to" orders
+_BEFORE = re.compile(r"\b(?:before|earlier|prior\s+to|previously)\b", re.I)
+# Order words that take no object ("PETROV then told REYES"): beside a date, they order the
+# record among that day's events and leave its date as stated. "after", "before", "following"
+# and "prior" take one ("after that call") and order the record against that event instead.
+_BARE = re.compile(
+    r"\b(?:then|later|afterwards?|subsequently|earlier|previously|thereafter)\b", re.I
+)
+_PREPOSITION = re.compile(r"\b(?:after|before|following|prior\s+to)\b", re.I)
+# An object that points back at the stated time's own event ("after that call", "before this",
+# "after which"): beside a clock time, the order is against that time.
+_BACK = re.compile(r"\s+(?:that|this|those|these|which|it|then)\b", re.I)
+# A relative clause speaks of another event ("the same person who had texted SUBJECT-2 a song
+# two weeks earlier tried to call"): its words, to the next comma, are not read for order.
+_RELATIVE = re.compile(r"\b(?<!after )(?<!before )(?:who|whom|whose|which)\b[^,;]*", re.I)
+# A sentence about an absent record: the negation governs the named record itself, before it in
+# its own clause ("no message saying 'x'", "did not send 'x'", "logged no calls from N"). A "no"
+# after the record, in another clause, or in "no other" changes nothing (overseer, 2026-12-25).
+_NOUN = r"(?:calls?|messages?|texts?|chats?|communications?|contacts?|records?)\b"
+_NEGATION = re.compile(
+    r"(?P<noun>\b(?:no|missing|lacks?|lacked)\s+(?!other\b|one\b)(?:(?!to\b)[\w'’-]+\s+){0,2}?"
+    + _NOUN + ")"
+    + r"|\b(?:(?:did|does|do|has|have|had|was|were|is|are)(?:\s+not|n['’]t)|never)\s+"
+    r"(?:[\w'’-]+\s+)?(?:tell|told|send|sent|call|called|text|texted|message|messaged|write|"
+    r"wrote|written|say|said|receive|received|log|logged|hold|held|show|shown|contain|"
+    r"contained|include|included)\b",
+    re.I,
+)  # fmt: skip
+# where a clause ends, going back from the record
+_CLAUSE = re.compile(r"[.;:,]|\b(?:and|but|while|whereas|although|though)\b", re.I)
+
+
+def _negated(plain: str, s0: int, pos: int) -> bool:
+    """True when a negation stands before the record at `pos`, in its own clause. The "and" of
+    "between A and B", and a comma just before the record ("SUBJECT-2's number, (919)
+    888-7386", "no message from REYES, saying 'x'"), end no clause (fidelity thread, A13
+    ¶15)."""
+    seg = plain[s0:pos]
+    seg = re.sub(r"(\bbetween\b[^.;:]*?)\band\b", lambda m: m.group(1) + "   ", seg, flags=re.I)
+    seg = re.sub(
+        r",(\s*(?:(?:saying|reading|stating|that\s+said)\s+)?[\"“”'‘’(]?\s*)$",
+        r" \1",
+        seg,
+        flags=re.I,
+    )
+    ends = [m.end() for m in _CLAUSE.finditer(seg)]
+    clause = seg[ends[-1] if ends else 0 :]
+    # a verb between "no messages" and the record is not read as cutting it off: "No calls were
+    # received from N" is passive, and a false Matches costs more than a row that does not check
+    # an absence ("with no messages left told REYES 'x'"; fidelity thread)
+    return bool(_NEGATION.search(clause))
+
+
+# The order word whose object is the date itself, where the date does not take it into an
+# open end ("following March 1, 2026"; "after", "before" and "prior to" are read as open ends).
+_OF_DATE = re.compile(r"\bfollowing\s+$", re.I)
+_OPEN_WORD = re.compile(r"^(?:on or )?(after|before|prior to)\b", re.I)
+# A distance the sentence gives ("two weeks later", "3 days before"): Mabillon does not read it.
+_SPAN = (
+    r"\b(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|"
+    r"few|some|many)\s+(?:minutes?|hours?|days?|weeks?|months?|years?)"
+)
+_DISTANCE = re.compile(_SPAN + r"\s+(?:later|earlier|after(?:wards?)?|before|prior)\b", re.I)
+# A distance just before a date that leaves one end open ("Two days after March 16, 2026"):
+# the open end is read, the distance is not.
+_SPAN_END = re.compile(_SPAN + r"\s+$", re.I)
 
 
 # A text the tool prints, as segments: (text, True) is source text (a message's words, a call's
@@ -90,6 +160,10 @@ class Link:
     relation: Relation
     shown: tuple[Compared, ...]  # nearest first
     total: int  # records found
+    # the sentence gives a distance from the stated time ("two weeks later") that is not read
+    distance: bool = False
+    word: str = ""  # with "unclear": the order word as the document wrote it (cited)
+    negated: bool = False  # the sentence says this record is absent ("no message saying 'x'")
 
     @property
     def ok(self) -> bool:
@@ -263,13 +337,64 @@ def _is_name(words: str, names: set[str]) -> bool:
     return words.casefold() in names or ALIAS_MARK + alias_key(words) in names
 
 
-def _relation(sentence: str, a: int, b: int, quote_after: bool) -> Relation:
-    between = sentence[min(a, b) : max(a, b)]
+def _relation(
+    between: str, lead: str, raw: str, quote_after: bool, moment: bool = True
+) -> tuple[Relation, bool, str]:
+    """How the sentence places the record against its stated time, and whether it gives a
+    distance Mabillon does not read. `between` holds the words between the stated time and the
+    record's quote or number, `lead` the sentence's words before the stated time, `raw` the
+    stated time as written. Words in quotes are blanked by the caller; words of a relative
+    clause are not read.
+
+    A date with only an order word that takes no object ("On March 1, 2026, PETROV then told
+    REYES") still dates the record: it reads as "at" (page review, 2026-12-25). "after",
+    "before", "following" or "prior to" with an object of its own ("before he drove home"),
+    beside a date or a clock time, or before a date ("After his arrest on March 1, 2026"), may
+    order the record against another event: "unclear", which the row neither matches by order
+    nor flags (overseer, 2026-12-25). Beside a clock time, an object that points back at the
+    time's event ("after that call") orders the record against the time, as does a word that
+    takes no object."""
+    # a relative clause that runs on to the record may be the record's own ("the man who two
+    # weeks later sent 'x'") or not ("the same person who had texted SUBJECT-2 a song two weeks
+    # earlier tried to call"): its order words leave the record's time unclear
+    own_clause = None
+    for m in _RELATIVE.finditer(between):
+        if m.end() == len(between):
+            own_clause = _AFTER.search(m.group(0)) or _BEFORE.search(m.group(0))
+    between, lead = _RELATIVE.sub(" ", between), _RELATIVE.sub(" ", lead)
+    rel, far, said = _order(between, lead, raw, quote_after, moment)
+    if rel == "at" and not far and own_clause:
+        return "unclear", False, own_clause.group(0)
+    return rel, far, said
+
+
+def _order(
+    between: str, lead: str, raw: str, quote_after: bool, moment: bool
+) -> tuple[Relation, bool, str]:
+    """`_relation` once relative clauses are taken out."""
+    distance = bool(_DISTANCE.search(between))
     after, before = bool(_AFTER.search(between)), bool(_BEFORE.search(between))
-    if after == before:
-        return "sequence" if after else "at"
+    opened = _OPEN_WORD.match(raw)
+    if opened and _SPAN_END.search(lead):  # "Two days after March 16, 2026": the open end is read
+        return "at", True, ""
+    if not after and not before:
+        if not opened and _OF_DATE.search(
+            lead
+        ):  # "following March 1, 2026": after it, by how much?
+            return "after", True, ""
+        prep = _PREPOSITION.search(lead) if quote_after and not moment else None
+        if prep:
+            return "unclear", False, prep.group(0)
+        return "at", False, ""
+    if after and before:
+        return "sequence", distance, ""
+    prep = _PREPOSITION.search(between)
+    if prep and not (moment and _BACK.match(between, prep.end())):
+        return "unclear", distance, prep.group(0)
+    if not moment and not distance and quote_after and _BARE.search(between):
+        return "at", False, ""
     # "At 10:05 p.m. ... after that call PETROV sent 'x'": the record comes after the time.
-    return "after" if after == quote_after else "before"
+    return ("after" if after == quote_after else "before"), distance, ""
 
 
 def _digits(s: str) -> str:
@@ -307,7 +432,16 @@ def tie_records(
     calls = [r for r in data.records if r.kind == "call"]
     for (pid, s0), group in by_sentence.items():
         text = texts[pid]
+        # the words of every quote blanked, so a quoted "see you after work" is no order word
+        plain = text
+        for q in quotes(text):
+            plain = plain[: q.start] + " " * (q.end - q.start) + plain[q.end :]
         sentence = group[0].sentence
+        # for the absence check, a date's comma ends no clause ("logged no calls on July 26,
+        # 2024 from N")
+        flat = plain
+        for x in group:
+            flat = flat[: x.start_i] + " " * (x.end_i - x.start_i) + flat[x.end_i :]
         s1 = s0 + len(sentence)
         for q in quotes(text):
             if not (s0 <= q.start < s1):
@@ -319,10 +453,22 @@ def tie_records(
             if st is None:
                 continue
             found = [r for r in messages if words in r.what and find_quote(words, r.what)]
-            rel = _relation(text, st.end_i, q.start, q.start > st.start_i)
+            gap = plain[st.end_i : q.start] if q.start > st.start_i else plain[q.end : st.start_i]
+            rel, far, said = _relation(
+                gap, plain[s0 : st.start_i], st.raw, q.start > st.start_i, st.kind == "moment"
+            )
             ranked = _rank(found, st, tol_s, rel)
             links.setdefault(st.id, []).append(
-                Link("quote", words, rel, tuple(ranked[:MAX_SHOWN]), len(found))
+                Link(
+                    "quote",
+                    words,
+                    rel,
+                    tuple(ranked[:MAX_SHOWN]),
+                    len(found),
+                    far,
+                    said,
+                    _negated(flat, s0, q.start),
+                )  # fmt: skip
             )
         if not _CALL_WORDS.search(sentence):
             continue
@@ -338,7 +484,14 @@ def tie_records(
             st = _nearest(group, m.start())
             if st is None:
                 continue
-            rel = _relation(text, st.end_i, m.start(), m.start() > st.start_i)
+            gap = (
+                plain[st.end_i : m.start()]
+                if m.start() > st.start_i
+                else plain[m.end() : st.start_i]
+            )
+            rel, far, said = _relation(
+                gap, plain[s0 : st.start_i], st.raw, m.start() > st.start_i, st.kind == "moment"
+            )
             ranked = _rank(found, st, tol_s, rel)
             links.setdefault(st.id, []).append(
                 Link(
@@ -347,6 +500,9 @@ def tie_records(
                     rel,
                     tuple(ranked[:MAX_SHOWN]),
                     len(found),
+                    far,
+                    said,
+                    _negated(flat, s0, m.start()),
                 )  # fmt: skip
             )
     return links
@@ -443,19 +599,47 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
     flagged = [c for lk in links for c in lk.shown if c.order_conflict]
     at_links = [lk for lk in links if lk.relation == "at"]
     differs = [lk for lk in at_links if lk.total and not lk.ok and _timed(lk)]
+    # an order the records keep, but none of them at the stated time: never "matches" (page
+    # review, 2026-12-25: a message 16 days off read "in the order it states")
+    # nor where the sentence gives a distance from that time ("two weeks later"): it is not read
+    apart = [
+        lk
+        for lk in links
+        if (lk.relation != "at" or lk.distance)
+        and lk.total
+        and _timed(lk)
+        and (lk.distance or not lk.ok)
+    ]
     weekday_bad = st.weekday_ok is False
+    # a sentence about absent records ("logged no calls from (919) 916-3476 on July 26, 2024"):
+    # a record it names neither matches nor contradicts it; the records stay listed
+    absent = bool(links) and all(lk.negated for lk in links)
+    if absent:
+        differs = flagged = apart = []
+        if weekday_bad:  # the weekday stays flagged; the absence is said in a note
+            notes.append(
+                "The sentence speaks of records that are absent; Mabillon lists the records it"
+                " names and does not check an absence."
+            )
 
     parts: Parts = ()
     if differs:
         lk = differs[0]
         best = next(c for c in lk.shown if c.delta_s is not None)
         side = "before" if (best.delta_s or 0) < 0 else "after"
-        parts = (
-            (f"No record the sentence names is within {tol} of the stated time. The nearest, ",
-             False),
-            *label_parts(lk),
-            (f", is {fmt_delta(best.delta_s or 0)} {side} it ({best.record.when()}).", False),
-        )  # fmt: skip
+        if any(x.ok for x in links):  # another record the sentence names is at the time
+            parts = (
+                ("Of the records the sentence names, ", False), *label_parts(lk),
+                (f" is not within {tol} of the stated time: the nearest is"
+                 f" {fmt_delta(best.delta_s or 0)} {side} it ({best.record.when()}).", False),
+            )  # fmt: skip
+        else:
+            parts = (
+                (f"No record the sentence names is within {tol} of the stated time. The nearest, ",
+                 False),
+                *label_parts(lk),
+                (f", is {fmt_delta(best.delta_s or 0)} {side} it ({best.record.when()}).", False),
+            )  # fmt: skip
         summary = joined(parts)
         status: RowStatus = "differs"
     elif flagged:
@@ -474,12 +658,58 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
     elif weekday_bad:
         summary = st.weekday_note or "The weekday does not match the date."
         status = "weekday"
-    elif any(lk.ok for lk in at_links) or (links and all(lk.relation != "at" for lk in links)
-                                           and any(lk.total for lk in links)):  # fmt: skip
-        ok = [lk for lk in links if lk.total]
+    elif apart:
+        lk = apart[0]
+        best = next(c for c in lk.shown if c.delta_s is not None)
+        side = "before" if (best.delta_s or 0) < 0 else "after"
+        off = f"{fmt_delta(best.delta_s or 0)} {side} it"
+        where = "within the stated time" if best.status in ("inside", "within") else off
+        when = best.record.when()
+        unread = (
+            " The sentence also gives a distance Mabillon does not read." if lk.distance else ""
+        )
+        if lk.relation == "unclear":
+            thing = "message" if lk.how == "quote" else "call"
+            what = "time" if st.kind == "moment" else "date"
+            parts = (
+                ('The sentence uses the word "', False), (lk.word, True),
+                (f'" with the {what}, so Mabillon cannot tell whether the {what} is the {thing}\'s'
+                 f" own. The record is {where} ({when}).{unread}", False),
+            )  # fmt: skip
+        elif lk.relation == "sequence":  # words of both orders: no order is read
+            parts = (
+                ("The sentence orders ", False), *label_parts(lk),
+                (" both before and after the stated time, so Mabillon reads no order; the record"
+                 f" is {where} ({when}).{unread}", False),
+            )  # fmt: skip
+        elif lk.relation == "at":  # a distance before an open end
+            parts = (
+                ("The sentence gives a distance from the stated time that Mabillon does not read;"
+                 f" the record is {where} ({when}).", False),
+            )  # fmt: skip
+        elif lk.distance:
+            parts = (
+                ("The document places ", False), *label_parts(lk),
+                (f" {lk.relation} the stated time by a distance Mabillon does not read; the record"
+                 f" is {where} ({when}).", False),
+            )  # fmt: skip
+        else:
+            parts = (
+                ("The document places ", False), *label_parts(lk),
+                (f" {lk.relation} the stated time, and the record is {off} ({when}): in that"
+                 " order, but not at the stated time.", False),
+            )  # fmt: skip
+        summary = joined(parts)
+        status = "unread" if where == "within the stated time" else "apart"
+    elif absent:
+        summary = (
+            "The sentence speaks of records that are absent; Mabillon lists the records it names"
+            " and does not check an absence."
+        )
+        status = "absent"
+    elif any(lk.ok for lk in links):
+        # no word on order: the order is against events the records do not time
         summary = "Records the sentence names are at the stated time (within " + tol + ")."
-        if all(lk.relation != "at" for lk in ok):
-            summary = "The records the sentence names are in the order it states."
         status = "matches"
     else:
         status = "not_tied"
@@ -550,6 +780,9 @@ STATUS_TEXT: dict[RowStatus, str] = {
     "differs": "Differs",
     "order": "Order differs",
     "weekday": "Weekday differs",
+    "apart": "Not at the time",
+    "unread": "Distance not read",
+    "absent": "Absence not checked",
     "matches": "Matches",
     "not_tied": "No record tied",
     "not_compared": "Not compared",
