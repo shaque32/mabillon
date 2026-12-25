@@ -562,3 +562,17 @@ def test_the_nearest_of_two_records_that_differ_is_named(conn) -> None:
     off = [min(abs(c.delta_s) for c in lk.shown if c.delta_s is not None) for lk in r.links]
     named = r.links[off.index(min(off))].words.strip('"')
     assert len(off) == 2 and named in r.summary
+
+
+@pytest.mark.parametrize(
+    ("sentence", "says"),
+    [
+        ("On March 18, 2026, PETROV called (212) 555-0111 days later.", "days"),
+        (f"On March 17, 2026 minutes passed, then PETROV told REYES {QUOTE}.", "minutes"),
+        (f"The March 18, 2026 weekend PETROV told REYES {QUOTE}.", "weekend"),
+    ],
+)
+def test_words_a_date_or_a_record_parts_are_not_printed_as_one(conn, sentence, says) -> None:
+    """The row quotes the document, so "called ... days" is never "called days" (fidelity)."""
+    r = _row(conn, f"12. {sentence}")
+    assert r.links[0].times == says

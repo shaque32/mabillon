@@ -154,7 +154,7 @@ def _negated(plain: str, s0: int, pos: int, end: int, stop: int) -> tuple[bool, 
 
 def _tail(plain: str, end: int, stop: int) -> str:
     """The rest of the sentence after a record, up to an "and" or a semicolon."""
-    rest = _ENGLISH.sub(" ", plain[end:stop])
+    rest = _ENGLISH.sub("|", plain[end:stop])
     cut = _AFTER_IT.search(rest)
     return rest[: cut.start()] if cut else rest
 
@@ -216,12 +216,13 @@ _SAME_TIME = re.compile(
 )  # fmt: skip
 
 
-def _time_words(flat: str, s0: int, pos: int, end: int, stop: int) -> str:
-    """The first words about time beside the record that are not read, or "". `flat` has the
-    quotes and the stated times blanked."""
+def _time_words(cut: str, s0: int, pos: int, end: int, stop: int) -> str:
+    """The first words about time beside the record that are not read, or "". `cut` has the
+    quotes blanked and each stated time as "|", so words that a date or the record parts are
+    never printed as one phrase."""
     # the stated time may stand after the record: every word up to the part's end is read
     region = _SAME_TIME.sub(
-        lambda m: "," * len(m.group(0)), flat[s0:pos] + "\n" + _tail(flat, end, stop)
+        lambda m: "," * len(m.group(0)), cut[s0:pos] + "|" + _tail(cut, end, stop)
     )
     m = _TIME_WORDS.search(region)
     return " ".join(m.group(0).split()) if m else ""
@@ -546,9 +547,10 @@ def tie_records(
         sentence = group[0].sentence
         # for the absence check, a date's comma ends no clause ("logged no calls on July 26,
         # 2024 from N")
-        flat = plain
+        flat = cut = plain
         for x in group:
             flat = flat[: x.start_i] + " " * (x.end_i - x.start_i) + flat[x.end_i :]
+            cut = cut[: x.start_i] + "|" * (x.end_i - x.start_i) + cut[x.end_i :]
         s1 = s0 + len(sentence)
         for q in quotes(text):
             if not (s0 <= q.start < s1):
@@ -574,7 +576,7 @@ def tie_records(
                     len(found),
                     far,
                     said,
-                    "" if far else _time_words(flat, s0, q.start, q.end, s1),
+                    "" if far else _time_words(cut, s0, q.start, q.end, s1),
                     *_negated(flat, s0, q.start, q.end, s1),
                 )  # fmt: skip
             )
@@ -610,7 +612,7 @@ def tie_records(
                     len(found),
                     far,
                     said,
-                    "" if far else _time_words(flat, s0, m.start(), m.end(), s1),
+                    "" if far else _time_words(cut, s0, m.start(), m.end(), s1),
                     *_negated(flat, s0, m.start(), m.end(), s1),
                 )  # fmt: skip
             )
