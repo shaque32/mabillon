@@ -57,7 +57,8 @@ from core.ingest.cellebrite_common import is_forwarded_label
 # 0.6.1: an app notice with no stated direction is checked as direction unknown (row M11').
 # 0.6.2: a call's Status "Unknown" is read as a blank one, and every Direction, Type and Status a
 # call writes is read for its direction.
-CHECK_VERSION = "0.6.2"
+# 0.6.3: so is a further Direction or Type with a word not read; only a listed label is skipped.
+CHECK_VERSION = "0.6.3"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -287,10 +288,8 @@ class CallRec:
     model_id: str | None
     ts_raw: str | None
     duration_raw: str | None
-    # its first Direction and first Type, each Status, and each Direction and Type, as written
-    stated: tuple[str | None, str | None]
-    statuses: tuple[str, ...]
-    further: tuple[str, ...]
+    statuses: tuple[str, ...]  # each Status, as written
+    stated: tuple[str, ...]  # each Direction and Type, as written
     sender: str | None
     recipient: str | None
     state: str | None
@@ -816,9 +815,8 @@ class Tally:
             model_id=f.attrs.get("id"),
             ts_raw=_first_raw(f.fields, CALL_TS),
             duration_raw=_text(f.fields.get("duration")),
-            stated=(_text(f.fields.get("direction")), _text(f.fields.get("type"))),
             statuses=tuple(_written(f, "status")),
-            further=tuple(_written(f, "direction", "type")),
+            stated=tuple(_written(f, "direction", "type")),
             sender=(frm[0][0] or frm[0][1]) if frm else None,
             recipient=(to[0][0] or to[0][1]) if to else None,
             state=_state(f),
@@ -990,6 +988,18 @@ _CALL_KIND_WORDS = frozenset(
 )  # fmt: skip
 
 
+# What a Direction or Type may name that says nothing of the call's direction or how it ended,
+# read separately from the importer: the network, the device, the sort of call.
+_NO_DIRECTION = frozenset(
+    {
+        "phone", "phonecall", "telephone", "telephonecall", "telephony", "cell", "cellphone",
+        "cellularcall", "cellularvoice", "cellularvoicecall", "mobile", "mobilecall", "gsm",
+        "voipcall", "voltecall", "wifi", "internetcall", "facetimecall", "thirdparty",
+        "thirdpartyapp", "call", "groupcall", "conference", "conferencecall",
+    }
+)  # fmt: skip
+
+
 def _squeeze(v: str) -> str:
     return re.sub(r"[\s_\-]+", "", v.lower())
 
@@ -998,19 +1008,11 @@ _CONNECTED_PREFIXES = ("established", "answered", "connected", "accepted")
 
 
 def _call_values(x: CallRec) -> list[str]:
-    """Each value a call's direction is read from: its Direction and Type, every Status but one
-    that is only "Unknown", and a further Direction or Type that holds a word read here (one that
-    does not, such as 'Phone', states nothing). Never a call kind."""
-
-    def read_here(v: str) -> bool:
-        s = _squeeze(v)
-        starts = (*_UNANSWERED_STATUS, *_NOT_PUT_THROUGH, *_CONNECTED_PREFIXES)
-        word = v.strip().lower().split(" ")[0]
-        return word in _CALL_WORDS or s in _CONNECTED_WORDS or s.startswith(starts)
-
-    values = [v for v in x.stated if v is not None]
+    """Each value a call's direction is read from: every Direction and Type but one that only
+    names a network, a device or a sort of call ('Phone'), and every Status but one that is only
+    "Unknown". Never a call kind."""
+    values = [v for v in x.stated if _squeeze(v) not in _NO_DIRECTION]
     values += [v for v in x.statuses if _squeeze(v).strip() != "unknown"]
-    values += [v for v in x.further if read_here(v)]
     return [v.strip() for v in values if _squeeze(v) not in _CALL_KIND_WORDS]
 
 

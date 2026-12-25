@@ -1,232 +1,147 @@
 """Whether a length a claim writes is the length of the call its checks test.
 
-"Item 1 called X, which rang for two minutes", "and nobody spoke for two minutes", "a typical call
-lasted two minutes": each writes two minutes, and none says that the call lasted two minutes. Read
-as the call's length, they contradict a call that rang and was never answered. So, as for a date
-(`own_date.py`), a length is read from the allowed side: only in a few whole shapes, and only when
-the sentence ends there or goes on with the parties, the time or the app.
+"Item 1 called X, which rang for two minutes", "PETROV called REYES and spoke for two minutes
+with ORLOV": each writes two minutes, and neither says that the call lasted two minutes. Read as
+the call's length, they contradict a call that was not that long. So, as for a date
+(`own_date.py`), a length is read only when:
 
-- "called Y for", "called Y and spoke for", "called Y, and they spoke for"
-- "spoke with Y for", "stayed on the line for"
-- "the call lasted", "it lasted", "placed a call to Y that lasted", "a call to Y lasting"
-- "a call of"
-- "had a two minute call with Y"
-- "its duration was"
+- the whole claim is one of the plain sentences `plain_sentence.py` writes out, with the length
+  in one of the places it has for the length of its call: "called Y for", "a call of", "that
+  lasted", "and they spoke for", "The call lasted";
+- everybody the claim names, before the length or after it, by name, number or handle, is one of
+  the call's two parties (the overseer's rule, 2026-12-25). A third one, or one the code can't
+  match to the two, may be whom the length was with.
 
-Any other shape leaves the length unread: no check tests it and the claim stays Unproven.
+Any other claim leaves the length unread: no check tests it and the claim stays Unproven.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
-# the plain words that may stand among the parties, their numbers, the app, the date and the time
-_SMALL = frozenset(
-    """
-    the his her their its a an to from by with between and on at of via over using in as
-    number numbers account accounts party displayed saved user contact phone telephone cell
-    cellphone mobile workplace line id him them back directly about approximately around morning
-    afternoon evening night day same noon midnight local time app application incoming outgoing
-    video voice audio call am pm a.m p.m two both
-    """.split()
-)
-_WORD_RE = re.compile(r"[^\s,;()\"\u201c\u201d]+")
-_FOR_RE = re.compile(r"\bfor\s*$", re.IGNORECASE)
-_CALLED_RE = re.compile(r"\b(?:called|phoned|telephoned|dialed|answered)$", re.IGNORECASE)
-_SPOKE_RE = re.compile(
-    r"\b(?:spoke|talked|conversed|(?:stayed|remained|was|were)\s+(?:connected|on\s+the\s+(?:line|"
-    r"phone|call)))$",
-    re.IGNORECASE,
-)
-_WHO_SPOKE_RE = re.compile(
-    r"\b(?:he|she|they|both|the\s+(?:two|parties))(?:\s+(?:both|then))?\s*$|\band\s*$",
-    re.IGNORECASE,
-)
-_LASTED_RE = re.compile(
-    r"\b(?:(?:(?:was\s+)?(?:connected|answered)\s+and\s+)?(?:lasted|lasting|ran|running|went\s+on|"
-    r"continued)(?:\s+for)?|of)\s*$",
-    re.IGNORECASE,
-)
-_WHICH_RE = re.compile(r"\b(?:and|that|which|it)\s*$", re.IGNORECASE)
-_CALL_RE = re.compile(r"\b(?:call|conversation)$", re.IGNORECASE)
-# what kind of call, and whose: never "earlier", "typical", "last" or "next"
-_KIND_RE = re.compile(
-    r"(?:\b(?:incoming|outgoing|inbound|outbound|phone|telephone|cell|cellular|video|voice|audio|"
-    r"connected|answered|recorded|single|one|app|the|an?|that|this|their|his|her|back)|"
-    r"(?<![\w'\u2019])(?-i:[A-Z])[\w-]*)\s*$",
-    re.IGNORECASE,
-)
-# the act that has the call, a date ("the March 12, 2026 call"), or nothing before it
-_HAS_THE_CALL_RE = re.compile(
-    r"(?:^|\b(?:placed|made|received|answered|had|took|initiated|shared|held|records?|shows?|showed|"
-    r"recorded|logged|was|were|and)|,|:|['\u2019]s?|\d)\s*$",
-    re.IGNORECASE,
-)
-_HAD_A_RE = re.compile(
-    r"(?:^|\b(?:placed|made|received|answered|had|took|initiated|shared|held|(?:were|was)\s+on)\s+)\s*"
-    r"(?:the|an?|that|this|their|one)\s*$",
-    re.IGNORECASE,
-)
-_CALL_NEXT_RE = re.compile(
-    r"\s*(?:long\s+)?(?:(?:incoming|outgoing|phone|telephone|cell|video|voice|audio|connected|"
-    r"answered|(?-i:[A-Z])[\w-]*)\s+){0,4}(?:call|conversation)\b",
-    re.IGNORECASE,
-)
-_EACH_RE = re.compile(r",\s*each\s*$", re.IGNORECASE)
-_LONG_RE = re.compile(r"\s*long\b", re.IGNORECASE)
-# a stop that ends the sentence, and a semicolon; never the one of "p.m." or "No. 5"
-_STOP_RE = re.compile(
-    r"(?<!\b[a-z])(?<!\b[ap]\.m)(?<!\b(?:no|mr|ms|dr|st|jr|sr))(?<!\bmrs)[.!?](?=\s)|;",
-    re.IGNORECASE,
-)
-_WITH_RE = re.compile(r"\s*(?:with|to|from|on|at|via|over|using|between)\b", re.IGNORECASE)
-_ENDS_RE = re.compile(
-    r"\s*(?:$|\.\s*$|,\s*(?!(?:and\s+)?(?:then|later|after|before|not|less|plus|counting|including|of|"
-    r"in|over|until)\b))",
-    re.IGNORECASE,
-)
-# "spoke for two minutes and hung up", "lasted two minutes and ended at 9 p.m.", "the two minute
-# call to Y was answered": the end of the same call, and nothing after it
-_THE_SAME_CALL_RE = re.compile(
-    r"\s+(?:and\s+(?:then\s+)?(?:hung\s+up|ended(?:\s+at\s+(?:about\s+)?\d{1,2}(?::\d{2})?\s*"
-    r"[ap]\.?m)?)|was\s+(?:answered|connected|completed))\s*\.?\s*$",
-    re.IGNORECASE,
-)
-# "lasted two minutes in the evening of March 18"
-_IN_THE_EVENING_RE = re.compile(
-    r"\s+in\s+the\s+(?:(?:early|late)\s+)?(?:morning|afternoon|evening)(?P<of>\s+of\b)?",
-    re.IGNORECASE,
-)
-# "lasted two minutes on March 18 and 10 on March 19": another call's
-_AND_ANOTHER_RE = re.compile(r"\band\s+\d+\s+(?:on|in|to|with|for)\b", re.IGNORECASE)
-_ITS_LENGTH_RE = re.compile(r"\bits\s+(?:duration|length)\s+was\s*$", re.IGNORECASE)
-# after the length's comma: more time, or time that was no talking
-_MORE_TIME_RE = re.compile(
-    r"\b(?:seconds?|minutes?|hours?|hold|ringing|rang|unanswered|no\s+answer|without|waiting|"
-    r"voicemail|voice\s+mail|again|each)\b",
-    re.IGNORECASE,
-)
+from core.audit import plain_sentence
+from core.audit.plain_sentence import Token
 
 
-def _of_the_parties(word: str) -> bool:
-    w = word.strip(".:!?'\u2019-\u2013\u2014&*").replace("\u2019", "'")
-    low = w.casefold().removesuffix("'s")
-    return not w or low in _SMALL or w[0].isupper() or bool(re.search(r"[\d@_+]", w))
+@dataclass
+class _Party:
+    """One party as the claim names it: by the words of a name, by numbers and by handles."""
 
+    names: set[str]
+    addresses: set[str]
+    said: str
+    device: bool
 
-def _back(text: str) -> str:
-    """The text without the words about the parties, the app and the time at its end."""
-    end = 0
-    for m in reversed(list(_WORD_RE.finditer(text))):
-        near = text[max(0, m.end() - 40) : m.end()]
-        if (
-            not _of_the_parties(m.group(0))
-            or _CALL_RE.search(near)
-            or _CALLED_RE.search(near)
-            or _SPOKE_RE.search(near)
-        ):
-            end = m.end()
-            break
-    return text[:end]
-
-
-def _cut(text: str, end: re.Pattern[str]) -> str:
-    """The text without every such word at its end."""
-    while (m := end.search(text)) is not None and m.group(0):
-        text = text[: m.start()].rstrip(" ,")
-    return text
-
-
-def _is_the_calls(clause: str) -> bool:
-    """Whether the clause, up to the length, is one of the shapes at the top of this file."""
-    if (m := _FOR_RE.search(clause)) is not None:
-        said = _back(clause[: m.start()])
-        if _CALLED_RE.search(said):
+    def same(self, other: _Party) -> bool:
+        if any(_same_address(a, b) for a in self.addresses for b in other.addresses):
             return True
-        if (spoke := _SPOKE_RE.search(said)) is None:
-            return False
-        before = _back(_cut(said[: spoke.start()].rstrip(" ,"), _WHO_SPOKE_RE))
-        return not before or _CALLED_RE.search(before) is not None or _the_call(before)
-    if (m := _LASTED_RE.search(clause) or _ITS_LENGTH_RE.search(clause)) is None:
-        return False
-    before = _cut(clause[: m.start()].rstrip(" ,"), _WHICH_RE)
-    if not before:
-        return True  # "It lasted two minutes."
-    said = _back(before)
-    return _the_call(said) or _CALLED_RE.search(said) is not None
+        a, b = self.names, other.names
+        return bool(a) and a == b
 
 
-def _the_call(said: str) -> bool:
-    """Whether the words end with the claim's call: "placed a FaceTime call"."""
-    if (m := _CALL_RE.search(said)) is None:
-        return False
-    before = said[: m.start()].rstrip(" ")
-    while (kind := _KIND_RE.search(before)) is not None:
-        before = before[: kind.start()].rstrip(" ")
-    return _HAS_THE_CALL_RE.search(before) is not None
+def _same_address(a: str, b: str) -> bool:
+    one, two = (re.sub(r"\D", "", x) for x in (a, b))
+    if re.search(r"[^\W\d]", a + b) or min(len(one), len(two)) < 7:
+        return a.casefold().lstrip("@") == b.casefold().lstrip("@")
+    return one[-10:] == two[-10:]
 
 
-# whom a call or a talk was with, by name: "called DIAZ", "spoke to ORLOV", "the call with ORLOV"
-_NAME = (
-    r"(?-i:(?!(?:WhatsApp|Signal|Telegram|Viber|Skype|FaceTime|Instagram|Snapchat|Messenger|Facebook|"
-    r"Wickr|Discord|Threema)\b)[A-Z][\w-]*(?:\s+[A-Z][\w-]*)*)"
-)
-_WITH_WHOM_RE = re.compile(
-    rf"\b(?:called|phoned|telephoned|dialed)\s+(?:back\s+)?(?P<called>{_NAME}|[(+@\d])|"
-    rf"\b(?:spoke|talked|conversed|calls?|conversation)\s+(?:(?:briefly|then)\s+)?(?:to|with|from)\s+"
-    rf"(?P<spoke>{_NAME}|[(+@\d])|"
-    # "called DIAZ and ORLOV spoke for"
-    rf"(?:,|\b(?:and|then|while|but))\s+(?P<who>{_NAME}(?:\s+and\s+{_NAME})*)\s+(?:(?:then|briefly|both)\s+)?(?:spoke|talked|"
-    r"conversed)\b",
-    re.IGNORECASE,
-)
+# the words a party is named with, and those that may join a party to its own number
+_NAMING = frozenset({"name", "item", "address", "quote", "poss", "phone", "holder", "app", "party"})
+_BESIDE = frozenset({"the", "a", "her", "saved", "as", "colon", "lp", "rp", "kind"})
 
 
-def _with_another(head: str) -> str | None:
-    """The one a later call or talk was with, when the claim's first was with somebody else:
-    "called DIAZ and spoke to ORLOV for", "called DIAZ, and the call with ORLOV lasted"."""
-    for m in list(_WITH_WHOM_RE.finditer(head))[1:]:
-        name = m["called"] or m["spoke"] or m["who"]
-        words = {w.casefold() for w in name.split() if w[0].isalpha()} - {"and"}
-        known = words & set(re.findall(r"[\w-]+", head[: m.start()].casefold()))
-        if words and (known != words if m["who"] else not known):
-            return name
-    return None
-
-
-def another_length(head: str, rest: str) -> str | None:
-    """The words that make the length after `head` and before `rest` one that code does not read
-    as the call's, or None. `head` ends where the length and its own bound ("about", "more
-    than") start."""
-    begin = max((m.end() for m in _STOP_RE.finditer(head)), default=0)
-    clause = head[begin:].strip()
-    rest = _STOP_RE.split(rest, maxsplit=1)[0]
-    if _HAD_A_RE.search(clause) and (call := _CALL_NEXT_RE.match(rest)):
-        rest = rest[call.end() :]
-    elif _EACH_RE.search(clause) and (long := _LONG_RE.match(rest)):
-        rest = rest[long.end() :]
-    elif not _is_the_calls(clause):
-        return " ".join(clause.split()[-4:]) or "the length"
-    if (another := _with_another(head)) is not None:
-        return another
-    if (more := _AND_ANOTHER_RE.search(rest)) is not None:
-        return more.group(0)
-    if (evening := _IN_THE_EVENING_RE.match(rest)) is not None:
-        rest = (" on" if evening["of"] else "") + rest[evening.end() :]
-    if _WITH_RE.match(rest):
-        at = 0
-        for m in _WORD_RE.finditer(rest):
-            if "," in rest[at : m.start()] or not _of_the_parties(m.group(0)):
-                break
-            at = m.end()
+def _parties(text: str, parts: Sequence[Token]) -> list[_Party]:
+    """Everybody the claim names, in order, each as often as it names them."""
+    out: list[_Party] = []
+    i, last = 0, -1
+    while i < len(parts):
+        if parts[i].kind not in ("name", "item", "address", "quote"):
+            i += 1
+            continue
+        run = i
+        while run and parts[run - 1].kind in _NAMING | _BESIDE:
+            run -= 1
+        end = i
+        while end < len(parts) and parts[end].kind in _NAMING | _BESIDE:
+            end += 1
+        kinds = [t.kind for t in parts[run:end]]
+        names, addresses = set[str](), set[str]()
+        for t in parts[run:end]:
+            words = text[t.start : t.end]
+            if t.kind == "address":
+                addresses.add(words)
+            elif t.kind in ("name", "item", "quote"):
+                names |= {w.casefold() for w in re.findall(r"[\w-]+", words)}
+        said = " ".join(text[parts[i].start : parts[end - 1].end].split())
+        lead = parts[run - 1].kind if run else ""
+        device = not {"phone", "holder", "item"}.isdisjoint(kinds)
+        if device and lead in ("on", "via") and not addresses:
+            i = last = end  # "answered a call on the SECOND PHONE": where, not whom
+            continue
+        party = _Party(
+            names,
+            addresses,
+            said,
+            device and lead == "from",
+        )
+        # "SUBJECT-2 at (919) 888-7386", "SUBJECT-2's number, (919) 888-7386"
+        after = parts[end].kind if end < len(parts) else ""
+        its_own = run - 1 == last and not names and len(addresses) == 1
+        its_own = its_own and (lead == "at" or (lead == "comma" and after != "and"))
+        # "+1 (212) 555-0122, the number saved as (quote)"
+        its_own = its_own or (run - 1 == last and lead == "comma" and "saved" in kinds)
+        # "..., a number the call log names (quote)"
+        its_own = its_own or [t.kind for t in parts[last:run] if last >= 0 and t.kind != "a"] in (
+            ["comma", "holder", "the", "call", "log", "names"],
+            ["comma", "the", "holder", "the", "call", "log", "names"],
+        )
+        if its_own and out:
+            out[-1].addresses |= addresses
+            out[-1].names |= names
         else:
-            at = len(rest)
-        rest = rest[at:]
-    if _THE_SAME_CALL_RE.match(rest):
-        return None
-    if _ENDS_RE.match(rest) is None or _MORE_TIME_RE.search(rest):
-        return " ".join(rest.split()[:3])
+            out.append(party)
+        i = last = end
+    return out
+
+
+def _a_third(text: str, parts: Sequence[Token]) -> str | None:
+    """Whoever the claim names beside the call's two parties."""
+    two: list[_Party] = []
+    for party in _parties(text, parts):
+        if any(party.same(known) for known in two):
+            continue
+        if len(two) == 2:
+            if party.device:
+                continue  # "SUBJECT-1 called SUBJECT-2 from the TARGET PHONE"
+            return party.said
+        two.append(party)
     return None
+
+
+def another_length(text: str, start: int, end: int, written: str) -> str | None:
+    """The words that keep the length at [start, end), its own bound ("about", "more than")
+    included, from being read as the call's, or None. `text` is the claim with its quoted words
+    blanked, `written` the same text with them."""
+    parts = plain_sentence.tokens(text, (start, end, "own"))
+    dates = [i for i, t in enumerate(parts) if t.kind == "date2"]
+    if len(dates) == 1:
+        parts[dates[0]] = replace(parts[dates[0]], kind="date")
+    for i, t in enumerate(parts[:-1]):
+        # "about three minutes later" times the call; any other length is not this one
+        if t.kind == "length" and parts[i + 1].kind != "later":
+            parts[i] = replace(t, kind="other")
+    for t in parts:
+        # "called REYES three times for two minutes", "had two calls that lasted two minutes"
+        # "and left a voicemail. It lasted two minutes", "an unanswered call that lasted": the
+        # voicemail's length, or how long it rang
+        if t.kind in ("times", "calls", "missed", "voicemail") or (
+            text[t.start : t.end].casefold() == "unanswered"
+        ):
+            return text[t.start : t.end]
+    return plain_sentence.unread(text, parts) or _a_third(written, parts)
 
 
 __all__ = ("another_length",)

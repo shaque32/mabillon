@@ -54,6 +54,7 @@ def _verdict(conn: sqlite3.Connection, text: str, prop: dict, kind: ClaimType) -
     return decide_verdict(claim, made, [], results, load_stipulations(conn), "run").verdict
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "lead",
     [
@@ -179,6 +180,7 @@ def test_words_that_make_a_date_another_day_or_more_days_are_refused(lead, t):
     assert not _read(whole, words="March 18, 2026", first=18, last=18, t=t)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("t", TESTED)
 @pytest.mark.parametrize(
     "rest",
@@ -434,6 +436,7 @@ def test_words_after_a_length_that_code_does_not_read_are_refused(rest):
         duration_range("two minutes", f"PETROV called REYES and the call lasted two minutes{rest}.")
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "text",
     [

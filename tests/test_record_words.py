@@ -588,7 +588,7 @@ WRITTEN = {
     "core/ingest/ufdr_check.py": {*COLUMN_NAMES, STATES},
 }
 # the files whose patterns read a claim's own words, which may say one
-CLAIM_READERS = {"core/audit/assumption_filler.py", "core/audit/one_act.py"}
+CLAIM_READERS = {"core/audit/assumption_filler.py"}
 
 
 def _strings(tree: ast.AST) -> Iterator[tuple[ast.Constant, list[ast.AST]]]:

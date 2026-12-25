@@ -119,6 +119,7 @@ from core.audit import (
     no_contact,
     own_date,
     own_length,
+    plain_sentence,
     saved_contact,
     touching_words,
 )
@@ -340,13 +341,19 @@ MAX_PROPOSALS = 8
 #      (`own_length.py`: never "which rang for two minutes"). A zone's name after a comma or "in"
 #      is read ("June 2, 2026, Pacific time"). "Just over ten seconds" reaches 20 seconds. "On and
 #      before June 2" takes in June 2.
-#  38: a date is read only when the claim tells one act (`one_act.py`; sending and receiving one
-#      message is one), and only plain words stand between the two: never "DIAZ called on June 2 and
-#      REYES wrote", "On June 2, DIAZ reported that REYES wrote". A state is an act too
-#      ("DIAZ was in Miami"), and a heading's or a cite's date is no act's. "During June 2"
-#      and "in the period from June 2 to June 9, inclusive" are read. A length is read only in a
-#      few whole shapes.
-FILLER_VERSION = "38"
+#  38: a date is read only when the claim tells one act: never "DIAZ called on June 2 and REYES
+#      wrote", "On June 2, DIAZ reported that REYES wrote", "DIAZ was in Miami", and a heading's or
+#      a cite's date is no act's. "During June 2" and "in the period from June 2 to June 9,
+#      inclusive" are read. A length is read only in a few whole shapes.
+#  39: a zone after a time written without dots or a space ("9:22pm, UTC+3", "1:22pm CT") is read
+#      or refused as after "9:22 p.m.": it was passed over, and the time read in the phone's zone.
+#      A date and a call's length are read only when the claim, from its first word to its last, is
+#      one of the plain sentences `plain_sentence.py` writes out, and a length only when everybody
+#      the claim names is one of the call's two parties. This replaces the lists of words that
+#      kept a date or a length unread (37, 38): "with pictures he took on June 2", "spoke to him
+#      for two minutes with ORLOV" were on none of them. Every name in such a claim must be one the
+#      case knows ("the FBI received the message on June 2", `_check_names`).
+FILLER_VERSION = "39"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -913,7 +920,7 @@ _ZONE = (
     r"(?:(?-i:UTC|GMT|AKST|AKDT|[ECMP][SD]T|HST|[ECMP]T)"
     r"|(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?\s+time)\b"
 )
-_CLOCK_END = r"(?:\b[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
+_CLOCK_END = r"(?:(?:\b|(?<=\d))[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
 # "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time". After a comma
 # "CT" may be a person ("at 9:07 p.m., CT called"), so the two-letter ones count there only after
 # "in" or in brackets.
@@ -4842,7 +4849,7 @@ def _plain_apostrophes(words: str) -> str:
     return words.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
 
 
-def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
+def duration_range(as_written: str, claim: str = "", *, the_calls: bool = True) -> tuple[int, int]:
     """Seconds a stated call length allows, read from its words by code.
 
     - "two minutes" is 120 to 179, to the precision the words state; "a minute and a half" is
@@ -4905,10 +4912,16 @@ def duration_range(as_written: str, claim: str = "") -> tuple[int, int]:
                 unread
                 or touching_words.before_a_length(head)
                 or touching_words.after_a_length(text[i + len(words) :])
-                or own_length.another_length(
-                    re.sub(r"\b(?:exactly|a\s+full)\s*$", "", head, flags=re.IGNORECASE),
-                    text[i + len(words) :],
+                or (
+                    the_calls
+                    and own_length.another_length(
+                        _unquoted(text),
+                        len(re.sub(r"\b(?:exactly|a\s+full)\s*$", "", head, flags=re.IGNORECASE)),
+                        i + len(words),
+                        text,
+                    )
                 )
+                or None
             )
             leads.add(" ".join(before.group("lead").lower().split()) if before else None)
             found = at.search(text, i + 1)
@@ -5587,7 +5600,7 @@ def _tested_lengths_in(
                     starts.append(art.end())
                 for start, end in ((a, b) for a in starts for b in ends):
                     try:
-                        got = duration_range(text[start:end], text)
+                        got = duration_range(text[start:end], text, the_calls=False)
                     except Reject:
                         continue
                     if got not in tested or got in used:
@@ -6720,9 +6733,32 @@ class LocalAssumptionFiller:
     def gap(self, claim: Claim, proposals: list[Proposal]) -> str | None:
         """What the kept proposals leave untested (`coverage_gap`), or a person the claim
         names outside quoted words whom no core proposal binds (`unbound_person`)."""
-        return coverage_gap(
-            claim, proposals, frozenset(self._names(claim.text)), tuple(self._events())
-        ) or self.unbound_person(claim, proposals)
+        return (
+            coverage_gap(
+                claim, proposals, frozenset(self._names(claim.text)), tuple(self._events())
+            )
+            or self.unbound_person(claim, proposals)
+            or self._unbound_contact(claim, proposals)
+        )
+
+    def _unbound_contact(self, claim: Claim, proposals: list[Proposal]) -> str | None:
+        """A saved contact the claim names that no row with a time range or a length searches:
+        "The message (quote) from REYES to DIAZ was sent to Kay on June 2" tested on REYES and
+        DIAZ alone took that day for their message's."""
+        rows = [
+            p
+            for p in proposals
+            if p.is_core
+            and isinstance(p.params, Mapping)
+            and _tested(p.template_id)
+            and (p.params.get("window") or p.params.get("duration_s"))
+        ]
+        if not rows:
+            return None
+        for name in self._names_unknown(claim.text)[1]:
+            if not any(self._row_names(p, name) for p in rows):
+                return f"the claim names {name!r} but no assumption tests a record with them"
+        return None
 
     def unbound_person(self, claim: Claim, proposals: list[Proposal]) -> str | None:
         """For a claim whose checks alone can make it SUPPORTED (communication, timing and
@@ -7891,6 +7927,7 @@ class LocalAssumptionFiller:
             if not _verbatim(p.duration.as_written, claim.text):
                 raise Reject("the duration's words are not written in the claim")
             params["duration_s"] = duration_range(p.duration.as_written, claim.text)
+            self._check_names(claim.text, tpl.id, "duration")
         elif (
             tpl.id == "record_time"
             and CALL_CHANNEL in params.get("channels", [])
@@ -8396,6 +8433,7 @@ class LocalAssumptionFiller:
             para,
             template_id,
         )
+        self._check_names(claim.text, template_id, "date")
         return self._zoned_window(w.zone, w.start, w.end, device_ids, w.raw, w.stated)
 
     def the_quote(self, claim: Claim, out: list[Proposal]) -> str | None:
@@ -10185,6 +10223,79 @@ class LocalAssumptionFiller:
         at = [*persons, *((st, en) for _, st, en in self._phone_spans(bare))]
         return frozenset(bare[st:en].strip() for st, en in at if bare[st:en].strip())
 
+    def _check_names(self, claim_text: str, template_id: str, what: str) -> None:
+        """A date or a call's length is tested only when everybody and every place the claim
+        names is a person, a phone, an account, an app or a defined event of the case. "On
+        June 2, the FBI received the message from REYES" and "REYES spoke with DIAZ at Walmart
+        on June 2" are whole sentences of `plain_sentence.py`, and neither day is the message's
+        or the call's."""
+        if _tested(template_id) and (unknown := self._names_unknown(claim_text)[0]):
+            raise Reject(
+                f"the claim names {unknown[0]!r} beside the {what}, whom the case does not know:"
+                " it may be another act's"
+            )
+
+    def _names_unknown(self, claim_text: str) -> tuple[list[str], list[str]]:
+        """The names the claim writes outside quotes that nobody and nothing in the case has,
+        and those only an account has (a contact saved as "Kay")."""
+        text = _unquoted(_flat(_nfc(claim_text)))
+        try:
+            known = [sp for spans in self._person_spans(text).values() for sp in spans]
+        except Reject:
+            known = []
+        known += [(st, en) for _, st, en in self._phone_spans(text)]
+        known += [(st, en) for _, st, en in account_names.written(self.conn, text)]
+        # "On March 21, the day after the RAID": the expert defined the event. "At the MEETING"
+        # is a place, and which contact it leaves out no check reads.
+        known += [
+            (st, en)
+            for e in self._events()
+            for st, en in case_events.spans(e.name, text)
+            if re.search(r"\b(?:after|before|of|following)\s+(?:the\s+)?$", text[:st], re.I)
+        ]
+
+        def inside(at: tuple[int, int], spans: list[tuple[int, int]]) -> bool:
+            return any(a <= at[0] and at[1] <= b for a, b in spans)
+
+        rest: list[tuple[int, int]] = []
+        for st, en in plain_sentence.names(text):
+            if not inside((st, en), known):
+                # "Telegram/Viber", "a second-WhatsApp call": each part is a name of its own
+                rest += [
+                    (st + m.start(), st + m.end())
+                    for m in re.finditer(r"[^/:-]+", text[st:en])
+                    if re.search(r"[^\W\d_]", m.group(0)) and not plain_sentence.known(m.group(0))
+                ]
+        rest = [at for at in rest if not inside(at, known)]
+        if not rest:
+            return [], []
+        low = text.casefold() if len(text.casefold()) == len(text) else text.lower()
+
+        def written(names: Iterable[str]) -> list[tuple[int, int]]:
+            words = {tuple(_nfc(x).casefold().split()) for x in names}
+            return [
+                m.span()
+                for w in words
+                if w and w[0] in low
+                for m in re.finditer(rf"(?<!\w){r'[\s-]+'.join(map(re.escape, w))}(?!\w)", low)
+            ]
+
+        apps = written(self.channels())
+        rest = [at for at in rest if not inside(at, apps)]
+        saved = written(
+            x for a in self.data.accounts.values() for x in (a.identifier, a.display_name) if x
+        )
+        contacts = {sp for sp in saved if any(inside(at, [sp]) for at in rest)}
+        return (
+            [text[slice(*at)] for at in rest if not inside(at, saved)],
+            # the longest where one name holds another ("Marc" in "Marc Garage")
+            [
+                text[a:b]
+                for a, b in sorted(contacts)
+                if not inside((a, b), [*(contacts - {(a, b)})])
+            ],
+        )
+
     def _person_spans(self, text: str) -> dict[str, list[tuple[int, int]]]:
         """Person id -> where the text names that person the expert created: their name
         (whole, or the last name, _name_spans) or an alias the expert gave them, whole only,
@@ -11885,6 +11996,7 @@ class LocalAssumptionFiller:
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"
             )
+        self._check_names(claim_text, template_id, "date")
         return self._zoned_window(zone, start, end, device_ids, w.as_written.strip(), stated)
 
     def _zoned_window(

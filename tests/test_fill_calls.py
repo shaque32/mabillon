@@ -629,6 +629,7 @@ def test_a_stated_length_must_be_the_time_range_s(conn):
     assert "caller" not in made
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -664,6 +665,7 @@ def test_wording_that_is_not_a_plain_form_names_no_caller(conn, words):
     assert "caller" not in made, made["caller"].text
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_lead_that_limits_the_call_names_no_caller(conn):
     made, _ = fill(conn, f"{AT} in Spanish, Item 1 called (212) 555-0199.")
     assert "caller" not in made
@@ -889,6 +891,7 @@ def test_a_side_named_by_what_the_log_shows_gets_a_caller(conn, words):
         assert "caller" not in {p.template_id for p in out}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1042,6 +1045,7 @@ def test_a_phone_number_or_a_contact_as_a_communication_stays_plain(conn, text):
     assert not any("contact" in w or "number" in w for w in out), (text, out)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1121,6 +1125,7 @@ def test_another_call_keeps_its_event_without_the_guard(conn, monkeypatch):
     assert made["caller"] and is_unread_event("event", made["event"].text)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1554,6 +1559,7 @@ def test_a_side_described_or_given_an_id_before_the_verb_names_no_caller(
 NAMED = [{"as_written": "Marc Garage", "app": "Instagram"}]
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     ("words", "people", "accounts", "form"),
     [
@@ -1596,6 +1602,7 @@ def test_a_description_or_id_that_is_not_the_one_account_names_no_caller(
     assert "caller" not in made
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1632,6 +1639,7 @@ def short_fill(conn: sqlite3.Connection, words: str) -> tuple[dict, LocalAssumpt
                 channels=["call", "Instagram"], window=IG_W)  # fmt: skip
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1649,6 +1657,7 @@ def test_a_short_username_is_read_after_its_label(conn: sqlite3.Connection, word
     assert r.outcome is CheckOutcome.PASS
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -1726,11 +1735,13 @@ def test_the_app_tail_takes_the_app_s_alias(conn: sqlite3.Connection) -> None:
     assert read is not None and read.caller == "a", read
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_an_id_touching_its_label_s_colon_gets_a_caller(conn: sqlite3.Connection) -> None:
     made, f = ig_fill(conn, 'PETROV called the Instagram user "Marc Garage," user ID:49800011122.')
     assert list(made["caller"].params.account_ids) == [GARAGE_IG], [d.reason for d in f.drops]
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_written_id_keeps_no_label_the_id_tail_reads(conn: sqlite3.Connection) -> None:
     short_fill(conn, 'PETROV called the Instagram user "Lena Okafor" username lena.')
     _add_instagram(conn)  # before the filler reads its accounts
@@ -1745,6 +1756,7 @@ def test_a_written_id_keeps_no_label_the_id_tail_reads(conn: sqlite3.Connection)
         assert f._accounts(acc, ["dev:item1"]) == {GARAGE_IG}, written
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "ident",
     [

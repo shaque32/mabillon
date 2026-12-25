@@ -1,50 +1,54 @@
-## 2026-12-25: A date is read only when the claim tells one act, and a length only in a few shapes
-- Changed: filler 37 to 38 (`core/audit/one_act.py`, new; `core/audit/own_date.py`,
-  `core/audit/own_length.py`) and the time check 1.6.5 to 1.6.6. Found by an independent review
-  of filler 37 with its own made-up sentences:
-  - "DIAZ called on June 2 and REYES wrote ..." tested REYES's message on DIAZ's day, and
-    contradicted it. A date is now read only when the claim tells one act. Sending and receiving
-    one message count as one act, and so do a call and the talk on it. Between the date and the
-    act, on either side, only plain words may stand: another verb, "that", "in which" or a second
-    person's act leaves the date unread.
-  - What somebody was or had is an act of its own ("On June 2 DIAZ was in Miami, and REYES wrote").
-    When the act comes first, no "and", "then", "but" or "as" may lead to the date, and every word
-    after the date must be plain too ("wrote ..., and on June 2 was in Miami").
-  - The date of a heading or a cite is not the act's ("Report, June 2: REYES wrote", "(Exhibit 4,
-    June 2)"). A date that stands alone before the colon or in the brackets is.
-  - "Called for what a witness called two minutes" read two minutes as the call's length. A length
-    is now read only in a few whole shapes ("called Y for two minutes", "the call lasted two
-    minutes", "a two minute call with Y").
-  - "During June 2", "throughout June" and "in the period from June 2 to June 9, inclusive" are
-    read again. "During the trip of June 2" is not.
-  - "On March 21, the day after the raid, REYES wrote" is read: those words only say where the date
-    falls. "The day after DIAZ called" tells a second act and leaves the date unread. "Later that
-    evening" and "in the month of June" are read too; "moments later" and "later that night" are
-    not, since the act may fall past midnight.
-  - "Spoke for two minutes and hung up", "lasted two minutes and ended at 9 p.m.", "its duration
-    was two minutes" and "the two minute call was answered" are read as the call's length.
-  - The date of a thing sent, received or answered is not the act's ("sent DIAZ the photo of
-    June 2", "ORLOV's June 2 message", "a picture he took on June 2"), nor is a topic's with a capital ("called DIAZ about Court
-    on June 2"). "Called DIAZ and spoke to ORLOV for two minutes" gives no length for the call to
-    DIAZ. "Used WhatsApp to send" and "on June 2 to phone number ..." are read.
-  - "Called for less than a minute" was Contradicted by a call logged at 0 seconds. It stays open.
+## 2026-12-25: A date or a call's length is read only when the whole claim is a known plain sentence
+- Changed: filler 37 to 39 (`core/audit/plain_sentence.py`, new; `core/audit/own_date.py`,
+  `core/audit/own_length.py`) and the time check 1.6.5 to 1.6.6. Five reviews each named one more
+  word that stood between a date and another act: "DIAZ called on June 2 and REYES wrote",
+  "texted DIAZ with pictures he took on June 2", "called DIAZ and spoke for two minutes with
+  ORLOV". Read as the act's own, such a date or length contradicted a true claim. A list of such
+  words always misses some, so the lists are gone:
+  - `plain_sentence.py` writes out the sentences code reads, from the first word to the last:
+    one act of the named parties, its quote, its app and its times, with the date first or last
+    ("On June 2, 2026, at 9 p.m., REYES texted DIAZ ...", "REYES called DIAZ on WhatsApp on
+    June 2, 2026", "The call from REYES to DIAZ was placed on ..."). A claim with any other
+    word leaves the date and the length unread, so no check tests them, and names the word that
+    stopped it. A message's words may be any words; words said on a call are no message's, so a
+    call beside a quote stays unread.
+  - A length is read only in the places such a sentence has for its call's length ("called Y
+    for two minutes", "a call of two minutes", "that lasted", "The call lasted"), and only when
+    everybody the claim names, by name, number or handle, is one of the call's two parties.
+  - Everybody and every place such a claim names must be a person, a phone, an account, an app
+    or a defined event of the case. "On June 2, the FBI received the message (quote) from
+    REYES" is a plain sentence, and June 2 is the FBI's day. "Mrs. REYES" is not taken for
+    REYES. A saved contact the claim names must be in a tested record.
+  - Some plain sentences tell something no check reads, and stay unread: a reply to a quoted
+    message, "did not contact" (one way), "no further contact", "no voice contact", "told him
+    by phone", "did not send (quote)", "two more messages", a voicemail's length. Each came out
+    Contradicted on a true claim, most of them since before this PR.
+  - In one sentence free words are allowed: "REYES's June 2 message, (quote), told DIAZ that
+    ...". They may hold no other date and no other quote.
+  - "Called for less than a minute" was Contradicted by a call logged at 0 seconds. It stays
+    open.
 - Where: PR #394
-- Verified: `tests/test_own_date_and_length.py`, `tests/checks/test_unit.py`. The review's 154
-  sentences about dates and 49 about lengths: none wrong. New random sentences against made-up
-  logs: 15,000 with a date and 2,500 with a length, none wrong. Free replay (no model call, cloud
-  container, 2026-12-25): 663 claims, no verdict moved, and with a perfect examiner the same 92
-  come out right and none wrong; 181 signed claims and the eval, the same. These claims shaped the
-  change, so this is regression evidence.
-- Open: the cost. A claim that tells two acts is not tested at all, also where its date is plain:
-  "On June 2, REYES wrote to DIAZ, and DIAZ never replied", or "the message of June 2, (quote),
-  shows that ...". In the replay 25 of 663 claims are no longer tested (23 with an Unproven answer
-  key, and 2 with a Contradicted one that were not decided before), and the synthetic affidavit
-  loses one (¶6.2). Such a claim stays Unproven and names the word that stopped it. The tests of the later guards
-  run with this rule off (`any_date_or_length`), so each guard still holds alone.
-  Other plain ranges that stay unread, so their claims stay Unproven: "between the dates of", "over
-  the period from", "in the time period from", "at various times between" and "from on or about".
+- Verified: `tests/test_own_date_and_length.py`, `tests/test_assumption_filler.py`,
+  `tests/checks/test_unit.py`. Two independent reviews wrote several hundred sentences each to
+  break it, end to end on made-up logs; what they found wrong is fixed and tested, and neither
+  got a false claim Supported. New random sentences drawn from the list itself: with a word from
+  outside it put anywhere, 0 of 3,270 read; with a second act joined on in seven ways, 0 of 2,296
+  read. The reviews' 154 sentences about dates: none decided wrongly. Free replay (no model call,
+  cloud container, 2026-12-25): 663 claims, no verdict moved, and with a perfect examiner the
+  same 92 come out right and none wrong; 181 signed claims and the eval, the same; the four
+  phones imported again, none wrong. These claims shaped the change, so this is regression
+  evidence.
+- Open: the cost. A plain claim in words not on the list is not tested at all and stays Unproven:
+  "used the phone to call a lawyer at (number)", "shared a note", "both phones show the call",
+  "Contact between them began on June 2". A sentence that tells two acts is not tested either. In
+  the replay 38 of 663 claims are no longer tested that filler 37 tested, none of them decided
+  before, and the synthetic affidavit loses one (¶6.2). Still arguable: "REYES told DIAZ,
+  (quote)" is read as written words, also where they may have been spoken. The tests of the later
+  guards run with this rule off (`any_date_or_length`), so each guard still holds alone.
 - Affects: capabilities (fewer claims are tested, and some wrong answers are gone); no privacy or
   performance change; no customer-facing claim change.
-- Status doc: pending: section 2, filler 38 "a date is read only when the claim tells one act, and
-  a call's length only in a few plain shapes; otherwise the claim stays Unproven", and time check
-  1.6.6 "a call logged at 0 seconds never contradicts a claim that gives only a longest length".
+- Status doc: pending: section 2, filler 39 "a date and a call's length are read only when the
+  whole claim is one of the plain sentences the code writes out and names only people, phones,
+  accounts and apps of the case, and a length only between the call's two parties; otherwise the
+  claim stays Unproven", and time check 1.6.6 "a call logged at 0 seconds never contradicts a
+  claim that gives only a longest length".

@@ -253,6 +253,7 @@ def test_a_lone_region_word_passes_only_when_every_window_is_in_that_zone():
     assert _weekday_zone_app_words(local, eastern) == ["local"]
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(WEEKDAY_ROW))
 def test_a_weekday_row_on_the_quote_never_frees_the_claims_own_weekday(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, VARICK)

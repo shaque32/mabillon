@@ -465,12 +465,13 @@ def test_a_second_period_after_throughout_is_refused(conn):
     assert _refused(conn, claim, prop)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     ("words", "refused"),
     [
         ("any iMessages", None),
         ('any "urgent" iMessages', "quotes words"),
-        ("any iMessages about the car", "does not read 'car'"),
+        ("any iMessages about the car", "says more than plain contact"),
     ],
 )
 def test_a_service_absence_with_no_app_given_reads_only_plain_words(conn, words, refused):
