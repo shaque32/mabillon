@@ -368,3 +368,33 @@ def test_notes_for_a_period_still_leave_its_dates_unread():
     at = text.index("June 2")
     end = text.index(", REYES")
     assert another_acts_date(text, at, end, ranged=True) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'On June 2, 2026, the day after the RAID, REYES wrote "need 2 more".',
+        "On June 2, 2026, the day of the search, REYES and DIAZ had no contact.",
+        'On June 2, 2026, two days before his arrest, REYES wrote "need 2 more".',
+        'REYES wrote "need 2 more" on June 2, 2026, the day after the raid.',
+        'REYES wrote "need 2 more" on June 2, 2026, the night of the raid, to DIAZ.',
+    ],
+)
+def test_words_for_where_the_date_falls_leave_it_the_acts(text):
+    assert other(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'On June 2, 2026, the day after DIAZ called, REYES wrote "need 2 more".',
+        'On June 2, 2026, the day after the raid REYES wrote "need 2 more".',
+        'On June 2, 2026, the day after, REYES wrote "need 2 more".',
+        'On June 2, 2026, the day after the raid, DIAZ said that REYES wrote "need 2 more".',
+        'The day after the raid of June 2, 2026, REYES wrote "need 2 more".',
+        'REYES wrote "need 2 more" the day after the raid on June 2, 2026.',
+        'REYES wrote "need 2 more" on June 2, 2026, the day after the raid, and DIAZ was in Miami.',
+    ],
+)
+def test_words_for_another_day_beside_the_date_leave_it_unread(text):
+    assert other(text) is not None

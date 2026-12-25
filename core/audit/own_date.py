@@ -314,10 +314,12 @@ _BOTH_ENDS_RE = re.compile(
     r"\d{1,2}(?::\d{2}){0,2}\s*[ap]\.?m\b",
     re.IGNORECASE,
 )
-# "on March 12, 2026, two days after the seizure.": where the date falls
+# "on March 12, 2026, two days after the seizure.", "On March 21, 2026, the day after the raid,
+# REYES wrote": where the date falls, closed by a comma or the end of the sentence
 _FALLS_RE = re.compile(
-    r"^\s*,\s*(?:about\s+)?[\w-]+\s+(?:hours?|days?|weeks?|months?)\s+(?:after|before)\s+"
-    r"(?:the|his|her|their|[A-Z][\w-]*['\u2019]s)\s+[\w-]+\s*\.?\s*$"
+    r"^\s*,\s*(?:(?:about\s+)?[\w-]+\s+(?:hours?|days?|weeks?|months?)|the\s+(?:very\s+)?"
+    r"(?:day|night|morning|evening|afternoon))\s+(?:after|before|of)\s+"
+    r"(?:[Tt]he|his|her|their|[A-Z][\w-]*['\u2019]s)\s+[\w-]+\s*(?:,|\.?\s*$)"
 )
 _ONLY_THE_TIME_RE = re.compile(rf"\s*(?>(?:dated\b|{WHEN}|\.)\s*)*+", re.IGNORECASE)
 # "That day, June 2, 2026,", "On Thanksgiving morning, November 26, 2026,"
@@ -451,7 +453,7 @@ def another_acts_date(
         return _short(sentence)
     # "On June 2, 2026, the lab found that REYES wrote": the words up to the act, as those before
     between = sentence[end - begin : act]
-    between = _USED_TO_RE.sub(" ", between)
+    between = _FALLS_RE.sub(" ", _USED_TO_RE.sub(" ", between))
     if (whose := _WHOSE_RE.search(between)) is not None:
         return whose.group(0)
     return _unread_word(between, starts=False)

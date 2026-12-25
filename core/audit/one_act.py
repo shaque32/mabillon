@@ -58,6 +58,8 @@ _ACT_RE = re.compile(
     r")\b(?!['\u2019]s\b)",
     re.IGNORECASE,
 )
+# "the deleted messages", "a recorded call": what a record is, no act
+_OF_A_RECORD_RE = re.compile(r"recorded|logged|deleted", re.IGNORECASE)
 # "to message DIAZ" is an act, and "to phone number 212" and "to call sign" are not
 _NOT_AN_ACT_RE = re.compile(
     r"\s+(?:numbers?|records?|logs?|user|account|sign|history|(?:ending|ended)\b)", re.IGNORECASE
@@ -201,9 +203,7 @@ def _acts_only(text: str) -> list[tuple[str, re.Match[str]]]:
             and _OF_THE_MESSAGE_RE.search(text, 0, m.start())
         ):
             continue
-        if re.fullmatch("recorded|logged|deleted", word, re.I) and _ADJECTIVE_RE.search(
-            text, 0, m.start()
-        ):
+        if _OF_A_RECORD_RE.fullmatch(word) and _ADJECTIVE_RE.search(text, 0, m.start()):
             continue
         if re.fullmatch("sent|received|written|posted", word, re.I) and _IN_A_MESSAGE_RE.search(
             text, 0, m.start()
