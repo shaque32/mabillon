@@ -266,7 +266,7 @@ class ClaimState:
         """What a supported verdict leaves open, worded the same on the screen and in the report.
         Rule 3e' (rules 0.10.0) puts a count of a message from each side in place of a sender on
         a claim that two sides exchanged messages. A reviewer's accepted item covers that count
-        when its check did not pass, as for every count, so the claim can read Supported while
+        when its check did not pass (rule 2d leaves this claim out), so it can read Supported while
         the phone shows one side only."""
         d = self.decision
         if (

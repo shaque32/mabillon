@@ -36,7 +36,8 @@ only moves data between them, stores it, and refuses anything that breaks a rule
 - A claim whose core check already failed is not sent to the stance model: rule 1a makes it
   contradicted whatever its evidence says, so labels could not change its verdict, and they
   cost model calls (about a fifth of case01's). The run's audit-log entry lists these claims
-  under `unlabeled` with the reason, and the report and review screen say so.
+  under `unlabeled` with the reason, and the report and review screen say so. A failed count is
+  the exception (rule 3g): an expert who dismisses the extra records can undo it.
   Components.label_settled turns labeling back on for them (`mabillon audit --label-all`).
 
 Saving. Each claim is committed when it finishes, together with an audit-log entry naming
@@ -89,6 +90,8 @@ from core.audit import challenge, invariants, near_miss, quotes, rules, stance
 from core.audit import testability as testability_mod
 from core.audit._llm_json import ModelUnavailable
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, asks_the_records
+from core.audit.checks._common import Row
+from core.audit.checks.count import look_alike_groups
 from core.contracts import (
     CONTRACTS_VERSION,
     Assumption,
@@ -668,6 +671,75 @@ def load_evidence(conn: sqlite3.Connection, ids: Sequence[str]) -> list[Evidence
     return out
 
 
+def expert_dismissed(conn: sqlite3.Connection, ids: Sequence[str]) -> frozenset[str]:
+    """rules.decide_verdict's expert_dismissed (rule 3g): the items whose latest review is an
+    expert's dismissal. The AI reviewer's dismissal is not one."""
+    out = set()
+    for eid in ids:
+        r = conn.execute(
+            "SELECT reviewer_kind, status FROM evidence_reviews WHERE evidence_id = ?"
+            " ORDER BY seq DESC LIMIT 1",
+            (eid,),
+        ).fetchone()
+        if r is not None and tuple(r) == ("expert", EvidenceStatus.DISMISSED.value):
+            out.add(eid)
+    return frozenset(out)
+
+
+_BY_OWNER = {"outgoing": True, "incoming": False}
+
+
+def counted_records(
+    conn: sqlite3.Connection, checks: Sequence[CheckResult]
+) -> dict[str, dict[str, rules.Counted]]:
+    """rules.decide_verdict's counted (rules 2d and 3g): by count check, each record it names
+    that has a time, whether the phone's owner sent it, and the first record it repeats in words
+    and time (`look_alike_groups`, as the count check reads repeats). Only stored columns of the
+    records named are read, which every bundle ships, so a verdict replays the same."""
+    out: dict[str, dict[str, rules.Counted]] = {}
+    for c in checks:
+        if c.check_name != "count":
+            continue
+        ids = canonical_json(list(c.record_ids))
+        rows = [
+            Row(
+                i,
+                "message",
+                c.id,
+                "",
+                sender,
+                (),
+                datetime.fromisoformat(ts),
+                None,
+                body,
+                direction=d,
+            )
+            for i, sender, ts, body, d in conn.execute(
+                "SELECT id, sender_account_id, ts_utc, body, direction FROM messages WHERE"
+                " ts_utc IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY id",
+                (ids,),
+            )
+        ]
+        calls = conn.execute(
+            "SELECT id FROM calls WHERE ts_utc IS NOT NULL AND id IN"
+            " (SELECT value FROM json_each(?))",
+            (ids,),
+        )
+        first = {r.id: g[0].id for g in look_alike_groups(rows) for r in g}
+        ways: dict[str | None, set[str | None]] = {}
+        for r in rows:
+            if r.direction in _BY_OWNER:
+                ways.setdefault(r.sender, set()).add(r.direction)
+        known = {i: rules.Counted(None, i) for (i,) in calls}
+        for r in rows:
+            # one account whose messages go both ways does not say which side the owner is
+            sure = r.sender is not None and len(ways.get(r.sender, ())) == 1
+            by_owner = _BY_OWNER.get(r.direction or "") if sure else None
+            known[r.id] = rules.Counted(by_owner, first.get(r.id, r.id))
+        out[c.id] = known
+    return out
+
+
 def load_checks(conn: sqlite3.Connection, ids: Sequence[str]) -> list[CheckResult]:
     out = []
     for cid in ids:
@@ -926,9 +998,14 @@ def settled_by_check(
     `waiting`: failed checks that do not decide yet, on an assumption the testability step
     proposed that no expert has confirmed the failure of (rules 0.4.0). They settle nothing:
     the claim stays unproven, and its evidence could still decide it.
+
+    A failed count settles nothing either (rules 0.11.0, rule 3g): the claim is contradicted
+    only until an expert dismisses the extra records, so they are labeled and shown for review.
     """
     core = {a.id: a for a in assumptions if a.is_core}
     for r in checks:
+        if r.check_name == "count":
+            continue
         if r.outcome is CheckOutcome.FAIL and r.assumption_id in core and r.id not in waiting:
             return (
                 f"Evidence was not sent to the stance model: check {r.check_name} failed on the"
@@ -1419,6 +1496,10 @@ class _Run:
             # rule 1c: the near misses an expert confirmed; a rule given none decides without it
             confirmed = near_miss.confirmed(conn, claim.id, assumptions, checks)
             near = {"confirmed_near": confirmed} if confirmed else {}
+            dismissed = expert_dismissed(conn, evidence_ids)
+            if any(c.check_name == "count" for c in checks):  # rules 2d and 3g
+                counted = counted_records(conn, checks)
+                agent = {**agent, "expert_dismissed": dismissed, "counted": counted}
             decision = c.rule(  # type: ignore[call-arg]
                 claim, assumptions, evidence, checks, stipulations, self.run_id, **agent, **near
             )

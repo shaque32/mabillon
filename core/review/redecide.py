@@ -281,6 +281,8 @@ def redecide(
                     result.run_id,
                     **testability.verdict_inputs(conn, accepted, claim.id, checks),
                     confirmed_near=near_miss.confirmed(conn, claim.id, assumptions, checks),
+                    expert_dismissed=pipeline.expert_dismissed(conn, items["evidence"]),
+                    counted=pipeline.counted_records(conn, checks),
                 ).model_copy(update={"decided_at_utc": now})  # the run's clock, not rules.py's
                 invariants.check_decision(
                     conn,

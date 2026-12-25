@@ -10,7 +10,8 @@ ignored (and the reasons say how many). An evidence item's status is its latest 
 record and never says whether it was reviewed.
 
 Rule 1. Contradiction. The claim is CONTRADICTED if any core assumption has
-    (a) a deterministic check that failed, or
+    (a) a deterministic check that failed, except a count that failed on too many records once
+        an expert has dismissed the extra ones (rule 3g, rules 0.11.0), or
     (b) a contradicting evidence item that an expert or counsel accepted, or
     (c) a named near miss that an expert confirmed (rules 0.9.0, Arsh, 2026-12-24).
     A named near miss is an inconclusive result of a check in _NEAR_MISS:
@@ -71,6 +72,17 @@ Rule 2. Coverage of one core assumption. It is covered when, and only when, one 
         assumption: the AI reviewer never confirms identity, timing is computed by a check,
         silence has no quote to verify, and what words mean is interpretation for an expert
         (Arsh, 2026-10-07, decision 5; red-team R09, R18, R19; C06 and C20).
+    (d) An assumption that states a number (count_op) is different (rules 0.11.0, Arsh, 2026-12-25):
+        one accepted record does not show how many there are. An item on it counts as support,
+        under (b), (b'), (c) and rule 3c, only when the count check names its record. When the
+        count check did not pass, accepted items cover the number only when their records make
+        it: N or more for "at least N"; for "exactly N", N of them, with every other record the
+        check names dismissed by an expert. Where a message from each side is needed too
+        (each_way), the accepted records must hold one from each side. They never cover "at
+        most N". An expert can still override the verdict.
+        This does not touch a claim that messages were exchanged and that states no number of
+        its own (each_way, "at least" 2 or fewer): there one accepted message still covers the
+        count, as for rule 3e', and the screen and the report say what is still open.
     Never covered by: a model label nobody accepted, an item the reviewer or expert dismissed,
     an inferred record (a machine translation, even when accepted; C17 is a known miss,
     Arsh, 2026-10-07, decision 4), an inconclusive check, or an assumption's stored tier.
@@ -119,7 +131,29 @@ Rule 3. SUPPORTED needs all of:
         account is for an expert (or counsel), who must accept its support;
     (f) for identity, role and content-meaning claims, no core assumption is covered by AI
         review alone (a role template may be an event assumption, but who directed whom is
-        interpretation). Rules 2c, 3e and 3f: Arsh, 2026-10-07, decision 5.
+        interpretation). Rules 2c, 3e and 3f: Arsh, 2026-10-07, decision 5;
+    (g) no core count is disputed (rules 0.11.0, Arsh, 2026-12-25). When an expert dismissed a
+        supporting item on a record the count check counted, and accepted no other supporting
+        item on that record, the expert has said that the record does not belong. The count is
+        then read again on the records that are left:
+        - a count that passed: "exactly N" no longer stands; "at least N" stands while N or more
+          are left; "at most N" stands. Where a message from each side is needed (each_way), one
+          from each side must be left too;
+        - a count that failed, because the records are more than "exactly N" or "at most N"
+          allows: it still contradicts the claim while more than N are left. With N or fewer
+          left it no longer does (rule 1a), because finding fewer records than a claim states
+          contradicts nothing. The claim is then UNPROVEN, never SUPPORTED: an expert who finds
+          that the rest prove it can override the verdict. When every counted record was
+          dismissed the count still contradicts: that is what an expert does who means that no
+          record supports a wrong number, not that the phone holds no such record.
+        Dismissing a record that was not counted changes nothing, and neither does the AI
+        reviewer's dismissal.
+    How rules 2d and 3g read the records: records that repeat one another's words and time, and
+    so may be one message stored twice, count as one; a record shows a side only when the source
+    says whether the phone's owner sent it, and no copy of it says otherwise. The caller passes
+    the ids of the items an expert dismissed (expert_dismissed) and, for each count check, what
+    the source says of each counted record (counted). A record the caller leaves out counts for
+    nothing in rule 3g.
     supported_basis, in this order (0.5.0):
         confirmed         an expert accepted the cited support, and no core assumption is
                           covered by counsel or the AI reviewer alone;
@@ -176,14 +210,22 @@ claim whose date is not the weekday it writes is never SUPPORTED while that is u
 0.10.0 (Arsh, 2026-12-24) adds rule 3e'. A claim decides as under 0.9.0, except that a COMMUNICATION
 claim with no core identity assumption, and a core completeness assumption that needs a message
 each way, is no longer UNPROVEN under rule 3e alone.
+0.11.0 (Arsh, 2026-12-25) adds rules 2d and 3g. A claim with no core assumption that states a number
+decides exactly as under 0.10.0. Any other decides as under 0.10.0, except that
+    - a SUPPORTED becomes UNPROVEN when its number rested on accepted records that do not make it,
+      on an accepted record the count check does not name, or on records an expert dismissed;
+    - a CONTRADICTED becomes UNPROVEN when it rested only on a count of too many records, and an
+      expert dismissed the extra ones.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
+from typing import NamedTuple
 
 from core.contracts import (
     Assumption,
@@ -206,7 +248,7 @@ from core.contracts import (
     verdict_id,
 )
 
-RULE_VERSION = "0.10.0"
+RULE_VERSION = "0.11.0"
 
 _CITABLE_RECORD = frozenset({ProvenanceTier.OBSERVED, ProvenanceTier.DERIVED})
 _REVIEWED = frozenset({EvidenceStatus.AI_ACCEPTED, EvidenceStatus.ACCEPTED})
@@ -232,6 +274,8 @@ _AUTO_CONTRADICT: MappingProxyType[ClaimType, str] = MappingProxyType({})
 # Each names what it found and how that differs from the claim. A change to this set bumps
 # RULE_VERSION and needs Arsh's sign-off.
 _NEAR_MISS = frozenset({"nearest_record", "claim_weekday"})
+# rules 2(d) and 3(g), 0.11.0: how a reason says the number a claim states
+_COUNT_SAYS = {"eq": "exactly", "ge": "at least", "le": "at most"}
 # rule 3(e): the assumption kind each claim type turns on
 _REQUIRED_KIND = {
     ClaimType.COMMUNICATION: AssumptionKind.IDENTITY,
@@ -243,6 +287,13 @@ _REQUIRED_KIND = {
 }
 # rule 3(f): claim types an AI review may not carry on its own
 _NO_AI_COVERAGE = frozenset({ClaimType.IDENTITY, ClaimType.ROLE, ClaimType.CONTENT_MEANING})
+
+
+class Counted(NamedTuple):
+    """Rules 2d and 3g (0.11.0): what the source says of a record a count check counted."""
+
+    by_owner: bool | None  # the phone's owner sent it, or the other side did; None: not known
+    same_as: str  # the first record it repeats in words and time, or its own id
 
 
 def _time_settled_by_check(f: _Finding, checks: list[CheckResult]) -> bool:
@@ -276,6 +327,8 @@ class _Finding:
     covering_evidence: list[str] = field(default_factory=list)
     covering_stipulations: list[str] = field(default_factory=list)
     unconfirmed_people: list[str] = field(default_factory=list)
+    short: str | None = None  # rule 2d: why accepted records do not make the number stated
+    disputed: str | None = None  # rule 3g: why the count no longer stands, or contradicts
 
     def coverage(self) -> AssumptionCoverage:
         return AssumptionCoverage(
@@ -323,11 +376,17 @@ def _unconfirmed_people(a: Assumption, stipulations: list[Stipulation]) -> list[
     return sorted(out)
 
 
+# rules 2d and 3g: for each count check's id, what the source says of each record it counted
+_CountedBy = Mapping[str, Mapping[str, Counted]]
+
+
 def _cover(
     f: _Finding,
     checks: list[CheckResult],
     evidence: list[EvidenceItem],
     stipulations: list[Stipulation],
+    dismissed: frozenset[str],
+    counted: _CountedBy,
 ) -> None:
     """Rule 2. Sets the covered tier and what it rests on; leaves them empty if uncovered."""
     a = f.assumption
@@ -341,7 +400,13 @@ def _cover(
         and s.status is StipulationStatus.CONFIRMED
         and s.person_id in a.params.person_ids
     )
-    support = [e for e in evidence if e.stance is Stance.SUPPORTS and e.tier in _CITABLE_RECORD]
+    support = [
+        e
+        for e in evidence
+        if e.stance is Stance.SUPPORTS
+        and e.tier in _CITABLE_RECORD
+        and not _off_count(a, checks, e)
+    ]
     expert = sorted(e.id for e in support if e.status is EvidenceStatus.ACCEPTED)
     counsel = sorted(e.id for e in support if e.status is EvidenceStatus.COUNSEL_ACCEPTED)
     ai = sorted(e.id for e in support if e.status is EvidenceStatus.AI_ACCEPTED)
@@ -349,16 +414,23 @@ def _cover(
     if checks and all(c.outcome is CheckOutcome.PASS for c in checks):
         f.covered_tier = ProvenanceTier.DERIVED
         f.covering_checks = sorted(c.id for c in checks)
-    elif expert:
+    elif expert and not _number_short(a, checks, support, expert, dismissed, counted):
         f.covered_tier = ProvenanceTier.CONFIRMED
         f.covering_evidence = expert
-    elif counsel:  # rule 2b', 0.5.0
+    # rule 2b', 0.5.0; an expert's items make up the number beside counsel's (rule 2d)
+    elif counsel and not _number_short(a, checks, support, expert + counsel, dismissed, counted):
         f.covered_tier = ProvenanceTier.COUNSEL_REVIEWED
-        f.covering_evidence = counsel
-    elif ai and a.kind in _AI_MAY_COVER:
+        f.covering_evidence = sorted(expert + counsel)
+    elif (
+        ai
+        and a.kind in _AI_MAY_COVER
+        and not _number_short(a, checks, support, expert + counsel + ai, dismissed, counted)
+    ):
         f.covered_tier = ProvenanceTier.AI_REVIEWED
         f.covering_evidence = ai
     else:
+        if expert or counsel:
+            f.short = _number_short(a, checks, support, expert + counsel, dismissed, counted)
         return
     f.covering_stipulations = people
 
@@ -374,6 +446,8 @@ def _uncovered_reason(f: _Finding) -> str:
             f"Rule 2: '{text}' is not covered: ownership of the phone of "
             f"{', '.join(f.unconfirmed_people)} is proposed, but no expert has confirmed it."
         )
+    if f.short:
+        return f"Rule 2d: '{text}' is not covered: its count check did not pass, and {f.short}."
     if f.assumption.kind not in _AI_MAY_COVER:
         return (
             f"Rule 2: '{text}' is not covered: {_a(f.assumption.kind.value)} assumption needs a "
@@ -381,6 +455,117 @@ def _uncovered_reason(f: _Finding) -> str:
             "cover it."
         )
     return f"Rule 2: '{text}' is not covered by a passing check or an accepted supporting item."
+
+
+def _count_checks(a: Assumption, checks: list[CheckResult]) -> list[CheckResult]:
+    """The count check of an assumption that states a number."""
+    if a.params.count_op is None or a.params.expected_count is None:
+        return []
+    return [c for c in checks if c.check_name == "count"]
+
+
+def _just_exchanged(a: Assumption) -> bool:
+    """Rule 2d (0.11.0): messages were exchanged, and the claim states no number of its own."""
+    p = a.params
+    return p.each_way and p.count_op == "ge" and (p.expected_count or 0) <= 2
+
+
+def _off_count(a: Assumption, checks: list[CheckResult], e: EvidenceItem) -> bool:
+    """Rule 2d (0.11.0): an item on a count whose record the count check does not name."""
+    counts = _count_checks(a, checks)
+    return (
+        bool(counts)
+        and not _just_exchanged(a)
+        and not any(e.record_id in c.record_ids for c in counts)
+    )
+
+
+def _messages(records: Collection[str], known: Mapping[str, Counted]) -> int:
+    """How many messages the records hold at least: repeats of one another count as one."""
+    return len({known[i].same_as if i in known else i for i in records})
+
+
+def _each_side(records: Collection[str], known: Mapping[str, Counted]) -> bool:
+    """True when the records hold a message from each side. One whose copies do not all name
+    the same side shows none."""
+    said: dict[str, set[bool | None]] = defaultdict(set)
+    for r in known.values():
+        said[r.same_as].add(r.by_owner)
+    sides = [said[known[i].same_as] for i in records if i in known]
+    return {True} in sides and {False} in sides
+
+
+def _number_short(
+    a: Assumption,
+    checks: list[CheckResult],
+    support: list[EvidenceItem],
+    accepted: list[str],
+    dismissed: frozenset[str],
+    counted: _CountedBy,
+) -> str | None:
+    """Rule 2d (0.11.0): why accepted items do not cover this count, whose check did not pass,
+    or None when they do or the claim states no number of its own."""
+    counts, p = _count_checks(a, checks), a.params
+    if not counts or p.expected_count is None or _just_exchanged(a):
+        return None
+    if p.count_op == "le":
+        return "accepted records do not show that there were no more"
+    known = {i: r for c in counts for i, r in counted.get(c.id, {}).items()}
+    have = {e.record_id for e in support if e.id in accepted}
+    few, want = _messages(have, known), p.expected_count
+    if few < want or (p.count_op == "eq" and len(have) > want):
+        some = f"{len(have)} accepted" + (
+            f", which may be {few} because some repeat others" if few < len(have) else ""
+        )
+        return f"{some}, and the claim says {_COUNT_SAYS[p.count_op or 'eq']} {want}"
+    if p.each_way and not _each_side(have, known):
+        return "accepted records do not show a message from each side"
+    if p.count_op == "ge":
+        return None
+    out = {e.record_id for e in support if e.id in dismissed}
+    undecided = sorted({i for c in counts for i in c.record_ids} - have - out)
+    if not undecided:
+        return None
+    return f"no expert has decided whether these belong to it: {', '.join(undecided)}"
+
+
+def _disputed_count(
+    a: Assumption,
+    check: CheckResult,
+    evidence: list[EvidenceItem],
+    dismissed: frozenset[str],
+    known: Mapping[str, Counted],
+) -> str | None:
+    """Rule 3g (0.11.0): why this count no longer stands, or no longer contradicts the claim,
+    after the expert's dismissals; None when they change nothing."""
+    p = a.params
+    failed = check.outcome is CheckOutcome.FAIL
+    if p.expected_count is None or not (failed or check.outcome is CheckOutcome.PASS):
+        return None
+    support = [
+        e for e in evidence if e.stance is Stance.SUPPORTS and e.record_id in check.record_ids
+    ]
+    kept = {e.record_id for e in support if e.status is EvidenceStatus.ACCEPTED}
+    out = sorted({e.record_id for e in support if e.id in dismissed} - kept)
+    if not out:
+        return None
+    rest = known.keys() & (set(check.record_ids) - set(out))
+    left, want, says = _messages(rest, known), p.expected_count, _COUNT_SAYS[p.count_op or "eq"]
+    remain = f"{left} {'is' if left == 1 else 'are'} left"
+    if failed:
+        if left > want or set(out) >= set(check.record_ids):
+            return None
+        why = f"{remain}, so the count no longer contradicts {says} {want}"
+    elif p.count_op == "eq" or (p.count_op == "ge" and left < want):
+        why = f"{remain}, and the claim says {says} {want}"
+    elif p.each_way and not _each_side(rest, known):
+        why = f"{remain}, and they do not show a message from each side"
+    else:
+        return None
+    return (
+        f"Rule 3g: '{a.text}' is disputed: an expert dismissed {len(out)} of the "
+        f"{len(check.record_ids)} counted records; {why}. Dismissed: {', '.join(out)}."
+    )
 
 
 def _how(e: EvidenceItem) -> str:
@@ -404,6 +589,8 @@ def decide_verdict(
     agent_proposed: frozenset[str] = frozenset(),
     confirmed_fails: frozenset[str] = frozenset(),
     confirmed_near: frozenset[str] = frozenset(),
+    expert_dismissed: frozenset[str] = frozenset(),
+    counted: _CountedBy = MappingProxyType({}),
 ) -> VerdictDecision:
     mine = {a.id: a for a in assumptions if a.claim_id == claim.id}
     ev_by: dict[str, list[EvidenceItem]] = defaultdict(list)
@@ -427,6 +614,10 @@ def decide_verdict(
         f.failed_checks = sorted(
             (c for c in ck_by[aid] if c.outcome is CheckOutcome.FAIL), key=lambda c: c.id
         )
+        for c in _count_checks(a, ck_by[aid]) if a.is_core else ():  # rule 3g, 0.11.0
+            if d := _disputed_count(a, c, ev_by[aid], expert_dismissed, counted.get(c.id, {})):
+                f.disputed = d
+                f.failed_checks = [x for x in f.failed_checks if x.id != c.id]
         if aid in agent_proposed:  # rule 1a, 0.4.0
             f.awaiting_checks = [c for c in f.failed_checks if c.id not in confirmed_fails]
         f.near_checks = sorted(  # rule 1c, 0.9.0
@@ -453,10 +644,11 @@ def decide_verdict(
                 e.stance is Stance.SUPPORTS
                 and e.status in _SUPPORT_ACCEPTED
                 and e.tier is ProvenanceTier.OBSERVED
+                and not _off_count(a, ck_by[aid], e)  # rule 2d, 0.11.0
             ):
                 f.supports.append(e)
         if a.is_core:
-            _cover(f, ck_by[aid], ev_by[aid], stipulations)
+            _cover(f, ck_by[aid], ev_by[aid], stipulations, expert_dismissed, counted)
         findings.append(f)
 
     core = [f for f in findings if f.assumption.is_core]
@@ -539,6 +731,7 @@ def decide_verdict(
             for f in core
             if f.covered_tier is ProvenanceTier.AI_REVIEWED
         ]
+    blockers += [f.disputed for f in core if f.disputed]  # rule 3g, 0.11.0
     supports = sorted((e for f in core for e in f.supports), key=lambda e: e.id)
     # rule 3c' (0.5.0): code checks alone, for the claim types in _CODE_MAY_SUPPORT
     code_checks = sorted(

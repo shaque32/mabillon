@@ -29,7 +29,7 @@ def lacks_sender(d):
 
 
 def test_version():
-    assert rules.RULE_VERSION == "0.10.0"
+    assert rules.RULE_VERSION == "0.11.0"
 
 
 def test_checks_alone_carry_an_exchange_that_names_only_accounts():
@@ -49,7 +49,8 @@ def test_an_exchange_that_names_a_person_needs_an_expert_or_counsel(naming):
         rows = [count(people=("person:1",))]
     else:
         rows = [EXCHANGE, asm(6, K.TIME, people=("person:1",))]
-    checks = [chk(a, name="count") for a in rows]
+    named = tuple(f"msg:item1:Chats!{i}" for i in range(len(rows)))  # rule 2d: what it counted
+    checks = [chk(a, name="count", records=named) for a in rows]
     d = decide(rows, [], checks, claim=COMMUNICATION)
     assert d.verdict is Verdict.UNPROVEN and not lacks_sender(d)
     for status, verdict in (

@@ -2173,19 +2173,19 @@ def _positions(log: list, run: dict[str, Any]) -> dict[str, int]:
 
 def _statuses_at(
     conn: sqlite3.Connection, log: list, position: int, ids: list[str]
-) -> dict[str, EvidenceStatus]:
+) -> dict[str, tuple[EvidenceStatus, str]]:
     """Each item's status as it stood when a verdict was decided at log entry `position`: the
-    latest review recorded before it. An expert review counts from its evidence.decide entry;
-    an AI review from the entry of the claim whose run wrote it."""
+    latest review recorded before it, and whose review it was. An expert review counts from its
+    evidence.decide entry; an AI review from the entry of the claim whose run wrote it."""
     decided = {p.get("review_id"): s for s, _a, _c, act, p in log if act == "evidence.decide"}
     claim_entries = {
         (p.get("run_id"), p.get("claim_id")): s
         for s, _a, _c, act, p in log
         if act == pipeline.CLAIM_ACTION
     }
-    out: dict[str, EvidenceStatus] = {}
+    out: dict[str, tuple[EvidenceStatus, str]] = {}
     for eid in ids:
-        status = EvidenceStatus.OPEN
+        status, by = EvidenceStatus.OPEN, ""
         for rid, kind, st, mrid in conn.execute(
             "SELECT r.id, r.reviewer_kind, r.status, r.model_run_id FROM evidence_reviews r"
             " WHERE r.evidence_id = ? ORDER BY r.seq",
@@ -2201,8 +2201,8 @@ def _statuses_at(
                 ).fetchone()
                 at = claim_entries.get(tuple(prun)) if prun else None
             if at is not None and at <= position:
-                status = EvidenceStatus(st)
-        out[eid] = status
+                status, by = EvidenceStatus(st), kind
+        out[eid] = (status, by)
     return out
 
 
@@ -2277,7 +2277,7 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
             continue
         statuses = _statuses_at(conn, log, positions[claim_id], items["evidence"])
         evidence = [
-            e.model_copy(update={"status": statuses[e.id]})
+            e.model_copy(update={"status": statuses[e.id][0]})
             for e in pipeline.load_evidence(conn, items["evidence"])
         ]
         checks = pipeline.load_checks(conn, items["checks"])
@@ -2301,6 +2301,10 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
                 conn, accepted, claim_id, checks, before=positions[claim_id]
             ),
             confirmed_near=near,
+            counted=pipeline.counted_records(conn, checks),  # rules 0.11.0, rules 2d and 3g
+            expert_dismissed=frozenset(
+                i for i, s in statuses.items() if s == (EvidenceStatus.DISMISSED, "expert")
+            ),
         )
         stored = pipeline.load_verdict(conn, claim_id, run["run_id"])
         if stored is None:
@@ -2482,7 +2486,7 @@ def _override_support(
             return "an override to Supported cites evidence the bundle does not hold"
         statuses = _statuses_at(conn, log, p["_seq"], cited)
         if any(
-            statuses[i] is not EvidenceStatus.ACCEPTED
+            statuses[i][0] is not EvidenceStatus.ACCEPTED
             or found[i].stance is not Stance.SUPPORTS
             or found[i].tier is not ProvenanceTier.OBSERVED
             for i in cited

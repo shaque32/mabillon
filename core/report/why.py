@@ -158,6 +158,10 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
+def _sentence(words: str) -> str:
+    return words[:1].upper() + words[1:] + "."
+
+
 @dataclass
 class _Record:
     id: str
@@ -509,6 +513,8 @@ class _Writer:
                 f"from being supported: {self.said(a)}."
             )
 
+        if rule in ("2d", "3g") and a is not None:  # rules 0.11.0: a count and its records
+            return None, self.count_line(rule, reason, a)
         if rule == "2" and a is not None:
             if "is not covered" in reason:
                 if "is proposed, but no expert has confirmed it" in reason:
@@ -606,6 +612,25 @@ class _Writer:
                 "claim. It needs a check or an expert."
             )
         return None, self.names.html(reason)
+
+    def count_line(self, rule: str, reason: str, a: Assumption) -> str:
+        """Rules 2d and 3g: what an expert's decisions leave of a number the claim states."""
+        counted = {i for c in self.checks if c.assumption_id == a.id for i in c.record_ids}
+        tail = reason[reason.find(f"'{a.text}' ") + len(a.text) + 3 :]
+        ids = [i for i in tail.rstrip(".").split(": ")[-1].split(", ") if i in counted]
+        links = self.records(ids, most=5, assumption=a.id, stance=Stance.SUPPORTS) if ids else ""
+        if rule == "3g":
+            left = re.search(r"; (.*?)\. Dismissed: ", tail)
+            return (
+                f"An expert dismissed {_plural(len(ids), 'record')} that the count includes: "
+                f"{self.said(a)}. {e(_sentence(left[1] if left else ''))} Dismissed: {links}."
+            )
+        why = tail.partition("its count check did not pass, and ")[2].rstrip(".")
+        if ids:
+            why = "no expert has decided yet whether every record belongs to it"
+        return f"The number is not settled: {self.said(a)}. {e(_sentence(why))}" + (
+            f" Waiting: {links}." if ids else ""
+        )
 
     def group_line(self, key: tuple[str, ...], rids: list[str]) -> str:
         rule, verb, aid, how, pending, side = key

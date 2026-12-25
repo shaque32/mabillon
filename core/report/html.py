@@ -286,7 +286,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   says so, and what that does not mean, right under its verdict.
 # 0.50.0 (rules 0.10.0, rule 3e'): a supported claim that two sides exchanged messages says so when
 #   its count of a message from each side is still open.
-REPORT_VERSION = "0.50.0"
+# 0.51.0 (rules 0.11.0, rules 2d and 3g): a claim that states a number says which counted records an
+#   expert dismissed, or why the accepted ones do not make the number.
+REPORT_VERSION = "0.51.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

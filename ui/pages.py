@@ -2444,6 +2444,15 @@ def _viewer_item(
         stance = e(STANCE_LABEL[item.stance])
         verb = "Confirm contradiction" if confirm else "Accept"
         said_ = review_words(conn, item)
+        # a count reads a dismissed record as one that does not belong to it (rule 3g)
+        counts = any(
+            a.id == item.assumption_id and a.params.count_op is not None for a in st.assumptions
+        )
+        how = (
+            f"{verb} if this record is one of those the part above counts; Dismiss if it is not."
+            if counts and item.stance is Stance.SUPPORTS
+            else f"{verb} if this record {stance} the part above; Dismiss if it does not."
+        )
         form = (
             _confirm_form(page, item, back)
             if confirm
@@ -2456,8 +2465,7 @@ def _viewer_item(
                 if said_ != "Not reviewed"
                 else ""
             )
-            + f"<p class='hint'>{verb} if this record {stance} the part above; Dismiss if it "
-            "does not.</p>"
+            + f"<p class='hint'>{how}</p>"
             f"<div class='row'>{form}"
             + (
                 f"<label class='nextitem' for='pick-{after}'>Next item{icon('right')}</label>"

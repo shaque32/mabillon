@@ -23,7 +23,7 @@ HOW_MANY = asm(4, K.COMPLETENESS, people=(PETROV,))
 
 
 def test_version():
-    assert rules.RULE_VERSION == "0.10.0"
+    assert rules.RULE_VERSION == "0.11.0"
 
 
 def test_no_rule_3c_prime_sentence_where_rule_3c_double_prime_held_the_checks_back():
