@@ -747,6 +747,36 @@ def test_an_audit_ended_by_an_error_says_so_and_can_resume(screen):
     assert "could not load the AI model file" in page and f"href='{S.HREF[S.AI]}'" in page
 
 
+def test_an_audit_that_ends_while_the_page_is_drawn_did_not_fail(screen, monkeypatch):
+    """The page asks whether the audit runs before it reads the case. The other way round, one
+    that finished in between was said to have ended on an error, on a page that stays as it is
+    (the Windows walk of a first case, 2026-12-25)."""
+    real = run_page._runs
+    with held(screen, "C20", finish=True) as app:
+        job = app.jobs.current
+
+        def runs(conn: sqlite3.Connection) -> list[tuple]:
+            rows = real(conn)
+            job.components.labeler.go.set()  # the last answer comes in after the case was read
+            wait(job)
+            return rows
+
+        monkeypatch.setattr(run_page, "_runs", runs)
+        r = get(app, "/run")
+    assert job.state == "done"
+    assert "An error ended" not in r.text and "The audit stopped" not in r.text
+    assert state(r.text).startswith("The audit is running.") and "http-equiv='refresh'" in r.text
+    monkeypatch.undo()
+    assert state(run(app)).startswith("The audit is finished.")
+
+
+def test_an_audit_stored_as_finished_is_over_while_its_job_still_winds_up(screen):
+    app = ended(screen, Supports())
+    app.jobs.current.state = "running"  # between the audit's last entry and the job's own end
+    page = run(app)
+    assert state(page).startswith("The audit is finished.") and "has started" not in page
+
+
 def test_an_audit_cut_off_by_closing_mabillon_says_that(screen):
     with held(screen, "C05") as app:
         # the case as it is on disk when Mabillon closes now, opened again
