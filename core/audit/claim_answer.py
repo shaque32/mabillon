@@ -21,7 +21,14 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit import claim_confirm, claim_counts, claim_events, claim_reach, claim_times
+from core.audit import (
+    claim_confirm,
+    claim_counts,
+    claim_events,
+    claim_quotes,
+    claim_reach,
+    claim_times,
+)
 from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
@@ -565,6 +572,9 @@ class AnswerCheck:
             if p.finding != "open":
                 with suppress(SearchError, TypeError, ValueError):  # _part names such a search
                     why = [*why, *reach.problems(p)]
+            if not why and p.finding == "shown":
+                cut = claim_quotes.cut_short(claim, p.words, self._rows(p))
+                why = [cut] if cut else []
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
         out = out or self._one_event(claim, answer)
         if not out and (why := claim_events.Events(self, claim, answer.parts).problem()):
