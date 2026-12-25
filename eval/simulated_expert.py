@@ -250,9 +250,11 @@ def rubber_stamp_review(
     conn: sqlite3.Connection,
     manifest: dict[str, dict[str, list[str]]],
     clock: Callable[[], datetime],
+    only: Stance | None = None,
 ) -> ExpertReview:
     """The rubber-stamp expert: accepts every labeled item the run surfaced, whatever it says,
-    through the same expert actions. Irrelevant labels are left alone, as above.
+    through the same expert actions. Irrelevant labels are left alone, as above. With `only`, it
+    accepts the items of that one label and leaves the rest undecided.
 
     It is the worst reviewer the product can have, and it is what the zero-false-supported bar
     is measured under for the challenge step (core/audit/challenge.py): every false SUPPORTED
@@ -263,18 +265,19 @@ def rubber_stamp_review(
     from core.review import actions
 
     out = ExpertReview(actor=RUBBER_STAMP)
+    what = "labeled" if only is None else f'"{only.value}"'
     for claim_id in sorted(manifest):
         out.accepted[claim_id] = []
         out.dismissed[claim_id] = 0
         for e in load_evidence(conn, manifest[claim_id]["evidence"]):
-            if e.stance is Stance.IRRELEVANT:
+            if e.stance is Stance.IRRELEVANT or (only is not None and e.stance is not only):
                 continue
             actions.decide_evidence(
                 conn,
                 e.id,
                 EvidenceStatus.ACCEPTED,
                 RUBBER_STAMP,
-                "Rubber-stamp expert (eval): accepts every labeled item.",
+                f"Rubber-stamp expert (eval): accepts every {what} item.",
                 clock,
             )
             out.accepted[claim_id].append(e.id)
