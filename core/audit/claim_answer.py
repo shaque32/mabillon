@@ -48,7 +48,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 
 class _Strict(BaseModel):

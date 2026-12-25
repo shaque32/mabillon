@@ -69,7 +69,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation
 from core.audit.record_search import FILTERS, PAGE, RecordSearch, SearchError
 from core.contracts import Claim, ModelCall, ModelRun, canonical_json
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 PURPOSE = "claim_search"
 PROMPT_FILE = "claim_search.md"  # the signed copy in core/audit/prompts/, once there is one
 DRAFT_PROMPT = Path(__file__).parents[2] / "docs" / "prompts" / "claim_search_v1.md"

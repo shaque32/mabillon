@@ -33,7 +33,7 @@ from core.identity.aliases import person_names
 from core.review import account_names, device_names
 from core.zones import device_zones, given_zones
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 FILTERS: dict[str, tuple[str, ...]] = {
     "messages": (
         "text",
