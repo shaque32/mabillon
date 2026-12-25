@@ -43,12 +43,13 @@ from core.hypotheses import explain
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
 from core.report import why
-from core.report.fmt import e, q
+from core.report.fmt import e, q, typed, value
 from core.report.html import (
     COVERAGE,
     EXTRACTION,
     SOURCE_KIND,
     STANCE_LABEL,
+    ai_reason,
     audit_log_summary,
     build_label,
     claim_format_notices,
@@ -183,7 +184,7 @@ class Page:
     ) -> str:
         who = (
             "<span class='who' title='Your name goes with every decision'>"
-            f"{icon('user')}{e(self.expert)}</span>"
+            f"{icon('user')}{typed(self.expert)}</span>"
             if self.expert
             else f"<a class='who' href='/'>{icon('user')}Enter your name</a>"
         )
@@ -743,7 +744,7 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
     for dev_id, label, model, source_id in devices:
         st = stips.get(dev_id)
         if st is not None and st.status == StipulationStatus.CONFIRMED:
-            by = e(screen_records.by(st.decided_by))
+            by = typed(screen_records.by(st.decided_by))
             who = f"{q(st.statement)}<br><span class='muted'>Stipulated by {by}</span>"
             withdraw = page.form(
                 "/stipulation/withdraw",
@@ -1477,10 +1478,10 @@ def review_words(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     if kind == "counsel":
         # work product for the lawyer, never an expert's acceptance
         what = {"counsel_accepted": "Accepted", "open": "Reopened"}[status]
-        name = e(str(who).removeprefix("counsel:"))
+        name = typed(str(who).removeprefix("counsel:"))
         return f"{what} by counsel {name}, not an expert{words}"
     what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
-    return f"{what} by {e(str(who).removeprefix('expert:'))}{words}"
+    return f"{what} by {typed(str(who).removeprefix('expert:'))}{words}"
 
 
 def _neighbours(lines: list[ContextLine]) -> int:
@@ -1947,7 +1948,7 @@ def _flags_section(page: Page, items: list[F.Flag], back: str, run_id: str | Non
         rows.append(
             f"<li><strong>{e(F.KINDS[f.kind])}</strong>: "
             + _flag_target(f)
-            + f".{note} <span class='muted'>{e(screen_records.by(f.actor))}, "
+            + f".{note} <span class='muted'>{typed(screen_records.by(f.actor))}, "
             + screen_records.stamp(f.at_utc)
             + (", made on an earlier run" if f.at_flag.get("run_id") != run_id else "")
             + "</span>"
@@ -2211,9 +2212,9 @@ def _decided_by(conn: sqlite3.Connection, item: EvidenceItem) -> tuple[str, str]
     words = f"\u201c{said(reason)}\u201d" if reason and reason.strip() else ""
     if kind == "counsel":
         what = {"counsel_accepted": "Accepted", "open": "Reopened"}[status]
-        return f"{what} by counsel {e(str(who).removeprefix('counsel:'))}, not an expert", words
+        return f"{what} by counsel {typed(str(who).removeprefix('counsel:'))}, not an expert", words
     what = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}[status]
-    return f"{what} by an expert: {e(str(who).removeprefix('expert:'))}", words
+    return f"{what} by an expert: {typed(str(who).removeprefix('expert:'))}", words
 
 
 def _review_state(conn: sqlite3.Connection, item: EvidenceItem, confirm: bool) -> str:
@@ -3271,7 +3272,7 @@ def _agent_card(
         form = page.form("/testability/decide", fields + accept + reject, back=back, anchor="agent")
     else:
         action, actor = x.decided
-        who = e(screen_records.by(actor))
+        who = typed(screen_records.by(actor))
         if action == testability.ACCEPT_ACTION:
             state = (
                 f"<p><strong>Accepted by {who}.</strong> The next audit tests the claim with "
@@ -3624,6 +3625,13 @@ def _edit_claim_form(page: Page, st: ClaimState, back: str) -> str:
 # ---------------------------------------------------------------- one evidence item
 
 
+def _reason(kind: str, reason: str | None) -> str:
+    """Why an item was accepted or dismissed, by who said so."""
+    if kind == "ai":
+        return ai_reason(reason)
+    return said(reason) if kind == "expert" else typed(reason)
+
+
 def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str | None:
     items = pipeline.load_evidence(conn, [evidence_id])
     if not items:
@@ -3704,8 +3712,8 @@ def evidence_page(conn: sqlite3.Connection, page: Page, evidence_id: str) -> str
             "<table><thead><tr><th>#</th><th>Reviewer</th><th>Status</th><th>Reason</th>"
             "<th>When (UTC)</th></tr></thead>"
             + "".join(
-                f"<tr><td>{s}</td><td>{e(who)}</td><td>{e(status)}</td>"
-                f"<td>{said(reason) if kind == 'expert' else e(reason)}</td>"
+                f"<tr><td>{s}</td><td>{typed(who)}</td><td>{e(status)}</td>"
+                f"<td>{_reason(kind, reason)}</td>"
                 f"<td class='when'>{e(at)}</td></tr>"
                 for s, kind, who, status, reason, at in history
             )
@@ -3762,7 +3770,7 @@ def new_claim_page(
             + f"</span><span class='text'>{q(text)}</span></label>"
         )
     opts = "".join(
-        f"<fieldset class='paras'><legend>{e(title or 'The document')}</legend>"
+        f"<fieldset class='paras'><legend>{value(title or 'The document')}</legend>"
         f"{''.join(items)}</fieldset>"
         for title, items in groups.items()
     )
@@ -3889,7 +3897,7 @@ def log_page(conn: sqlite3.Connection, page: Page, show_all: bool, show_views: b
     ]
     for seq, at, actor, action, payload, _h in rows:
         kind, sep, name = str(actor).partition(":")
-        who = f"<span class='kind'>{e(kind + sep)}</span>{e(name)}" if sep else e(actor)
+        who = f"<span class='kind'>{e(kind + sep)}</span>{typed(name)}" if sep else e(actor)
         # the sentence; where this screen has none for the action, its id and the start of
         # the stored payload, as the page showed every entry before
         said = log_words.say(action, payload) or (
@@ -3979,7 +3987,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
     if total["views"]:
         seen = (
             f"{total['views']} page views in {total['sessions']} screen session"
-            f"{'s' if total['sessions'] != 1 else ''}, by {e(', '.join(total['examiners']))}, "
+            f"{'s' if total['sessions'] != 1 else ''}, by {typed(', '.join(total['examiners']))}, "
             f"from {screen_records.stamp(total['first_at'])} to "
             f"{screen_records.stamp(total['last_at'])}."
         )
@@ -4063,7 +4071,7 @@ def activity_page(conn: sqlite3.Connection, page: Page, claim: str, show_all: bo
             last = f"<td colspan='2'>{_step_item(s)}</td>"
         out.append(
             f"<tr><td>{s.seq}</td><td class='when'>{screen_records.stamp(s.at_utc)}</td>"
-            f"<td>{e(s.examiner)}</td><td>{what}</td>{last}</tr>"
+            f"<td>{typed(s.examiner)}</td><td>{what}</td>{last}</tr>"
         )
     out.append("</table></div>")
     return page.wrap("Activity", "".join(out), wide=True)
@@ -4190,7 +4198,7 @@ def cases_page(
                 f"<button type='submit'{solid if lone else ''}>Open</button>"
             )
             out.append(
-                f"<tr><td class='name'>{q(name)}<span class='mono'>{e(slug)}</span></td>"
+                f"<tr><td class='name'>{q(name)}<span class='mono'>{typed(slug)}</span></td>"
                 f"<td class='state'>{e(state)}</td>"
                 f"<td class='lock lock-{e(lock)}'>{icon(LOCK_ICON.get(lock, 'lock'))}"
                 f"{e(LOCK_LABEL.get(lock, lock))}</td>"
@@ -4619,7 +4627,7 @@ def setup_page(
     has_run = conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone() is not None
     if srcs and not has_run:
         options = "".join(
-            f"<option value='{e(s[0])}'>{e(s[4])}</option>" for s in srcs
+            f"<option value='{e(s[0])}'>{value(s[4])}</option>" for s in srcs
         )  # s = (id, kind, fidelity, extraction, file name, ...)
         out.append(
             "<details class='fold' id='remove-file'><summary>Remove a wrongly imported file"
