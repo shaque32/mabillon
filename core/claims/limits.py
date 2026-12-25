@@ -443,7 +443,9 @@ _CONDITION = re.compile(
     r"|(?<!ask )(?<!asked )(?<!asking )(?<!asks )(?<!know )(?<!see )(?<!determine )(?<!him )"
     r"(?<!her )(?<!them )(?<!me )(?<!even )if)\b"
 )
-_CONDITION_KEPT = re.compile(r"\b(?:if|unless|provided|case|condition\w*|would)\b", re.I)
+_CONDITION_KEPT = re.compile(
+    r"\b(?:if|unless|provided\s+that|in\s+case|condition\w*|would)\b", re.I
+)
 _ATTRIBUTED = re.compile(
     r"\baccording\s+to\s+(?:[\w'\u2019-]+\s*){1,4}"
     r"|(?<![\w'\u2019-])[\w'\u2019-]{1,60}\s+(?:said|stated|claimed|advised|told\s+(?:me|us|agents?|officers?|detectives?"
@@ -690,6 +692,21 @@ _TELLS = re.compile(
 )
 
 
+_ACTS = re.compile(rf"\b{_DID}\b")  # in lower case: names are none
+_SENT_ONE = re.compile(  # says that there was a message, not what it says
+    r"\bsent\s+(?:[\w'\u2019@.-]+\s+){0,5}?(?=(?:messages?|texts?|i?messages?|e-?mails?|replies|reply)\b)",
+    re.I,
+)
+_RECORD_ACTS = {
+    _stem(w)
+    for w in "sent wrote texted messaged emailed called phoned telephoned dialed placed made left"
+    " received got exchanged replied responded answered contacted communicated posted shared"
+    " forwarded missed connected lasted contained included showed quoted used said told stated had"
+    " has have was were is are did dated timed addressed recorded stored attached asked"
+    " occurred happened referred".split()
+}
+
+
 def _reworded(text: str, claim: str, paragraph: str, from_: Sequence[str]) -> list[Limit]:
     """Each message the claim tells in its own words, where the paragraph quotes it. Whether "he
     sent the money" is what "I did not send the money" says is for the examiner to read, so the
@@ -700,7 +717,11 @@ def _reworded(text: str, claim: str, paragraph: str, from_: Sequence[str]) -> li
         return {_stem(w) for w in _content(s) if not re.fullmatch(_NUM, w)}  # `_facts` has them
 
     mine = [" ".join(q.casefold().split()).strip(" .,!?") for q in _quotes(text)]
-    said = stems(claim)
+    said = stems(_SENT_ONE.sub(" ", claim))
+    # an act no word outside the quotes gives ("ROSS paid VANN") can only be read into a message
+    acts = {_stem(m.group(0).casefold()) for m in _ACTS.finditer(claim)} - _RECORD_ACTS
+    acts -= {min(_stems(w)) for w in _WORD.findall(_bare(paragraph)) if _stems(w)}
+    acts -= stems(_bare(paragraph))
     out: list[Limit] = []
     for part in dict.fromkeys([*from_, *(paragraph[s:e] for s, e in _statements(paragraph))]):
         outside = stems(_bare(part))
@@ -711,7 +732,8 @@ def _reworded(text: str, claim: str, paragraph: str, from_: Sequence[str]) -> li
             if any(m and (m in q.casefold() or q.casefold() in m) for m in mine):
                 continue
             shared = (said & stems(q)) - outside
-            if part in from_ and (shared or (not mine and _TELLS.search(claim))) or len(shared) > 1:
+            told = shared or acts or (not mine and _TELLS.search(claim))
+            if part in from_ and told or len(shared) > 1:
                 out.append(Limit("reworded", q))
                 if turn and not (_TURNS.search(claim) or _DENIAL.search(claim)):
                     out.append(Limit("lost", _said(turn)))
@@ -1530,8 +1552,8 @@ def lost_limits(
     others = [_bare(p) for p in parts if p not in from_]
     told = _reworded(text, claim, paragraph, from_)
     denied = _negation(claim, source, others, bool(span.split()))
-    if any(_DENIAL.search(x.words) for x in told):  # the "not" may be the message's own
-        denied = [x for x in denied if x.kind != "added"]
+    if len(_denials(claim)) == 1 and any(_DENIAL.search(x.words) for x in told):
+        denied = [x for x in denied if x.kind != "added"]  # the "not" may be the message's own
     out += [*told, *denied]
     out += _added(claim, source)
     out += _bounds(claim, source, others)
