@@ -1,4 +1,4 @@
-"""A date and a call length are read only when they are the claim's own (fillers 37 and 38).
+"""A date and a call length are read only when they are the claim's own (fillers 37 to 39).
 
 "After the date of June 2, 2026, X wrote ..." was read as June 2 itself and came out Supported on a
 message of that day, with no reviewer; "on the phone seized on June 2" was read as the message's
@@ -14,17 +14,29 @@ from datetime import datetime
 
 import pytest
 
+from core.audit import plain_sentence
 from core.audit.assumption_filler import Reject, check_window, duration_range
 from core.audit.own_date import another_acts_date
 from core.audit.own_length import another_length
 
-DATE = re.compile(r"June 2(?:, 2026)?|June 2026")
+DATE = re.compile(r"June 2026|June 2\b(?:, 2026)?")
 
 
 def other(text: str, **kw) -> str | None:
     m = DATE.search(text)
     assert m is not None
-    return another_acts_date(re.sub('"[^"]*"', lambda q: " " * len(q[0]), text), *m.span(), **kw)
+    return another_acts_date(blanked(text), *m.span(), **kw)
+
+
+def blanked(text: str) -> str:
+    return re.sub('"[^"]*"', lambda q: " " * len(q[0]), text)
+
+
+def other_length(text: str) -> str | None:
+    """`text` holds the length as {}."""
+    head, rest = text.split("{}")
+    written = f"{head}two minutes{rest}"
+    return another_length(blanked(written), len(head), len(head) + len("two minutes"), written)
 
 
 SAID = 'REYES wrote "need 2 more" on Viber'
@@ -81,7 +93,6 @@ SAID = 'REYES wrote "need 2 more" on Viber'
         f"If Owner texted DIAZ on June 2, 2026, {SAID}.",
         # its own day, perhaps, but not in words code reads
         f"On June 2, 2026, after the raid, {SAID}.",
-        f"On June 2, 2026, at 9:05 p.m., two days after the raid, {SAID}.",
         f"On June 2, 2026, moments later, {SAID}.",
         f"In a message REYES sent DIAZ on June 2, 2026, {SAID}.",
         "REYES texted DIAZ on June 2, 2026, and DIAZ replied.",
@@ -159,6 +170,7 @@ def test_a_date_that_is_not_the_acts_own_is_not_read(text):
     "text",
     [
         f"On June 2, 2026, {SAID}.",
+        f"On June 2, 2026, at 9:05 p.m., two days after the raid, {SAID}.",
         f"On Tuesday, June 2, 2026, {SAID}.",
         f"At about 9:05 p.m. on June 2, 2026, {SAID}.",
         f"On the evening of June 2, 2026, {SAID}.",
@@ -166,7 +178,6 @@ def test_a_date_that_is_not_the_acts_own_is_not_read(text):
         f"Shortly before 9:05 p.m. on June 2, 2026, {SAID}.",
         f"After 9 a.m. and before 5 p.m. on June 2, 2026, {SAID}.",
         f"About three minutes later, at 9:05 p.m. on June 2, 2026, {SAID}.",
-        f"After the raid, on June 2, 2026, {SAID}.",
         f"Records show that on June 2, 2026, {SAID}.",
         f"In a message sent on June 2, 2026, {SAID}.",
         f"In June 2026, {SAID}.",
@@ -176,25 +187,18 @@ def test_a_date_that_is_not_the_acts_own_is_not_read(text):
         "Between REYES and DIAZ there were four calls on June 2, 2026.",
         f"From 9 p.m. to 11 p.m. on June 2, 2026, {SAID}.",
         "REYES texted DIAZ during June 2, 2026.",
-        "REYES sent DIAZ no messages in the period from June 2, 2026 to June 9, 2026.",
-        "During the period from June 2, 2026 to June 9, 2026, REYES called DIAZ.",
         "REYES texted DIAZ throughout June 2026.",
-        "For the day of June 2, 2026, the log shows no calls between REYES and DIAZ.",
         "On June 2, 2026, REYES used the TARGET PHONE to send a Viber message to DIAZ.",
         "On June 2, 2026, REYES called DIAZ, and they spoke for two minutes.",
         "REYES's call to DIAZ on June 2, 2026 began at 9:05 p.m.",
         "On June 2, 2026, both phones logged a call lasting one minute.",
         "The first recorded Viber message from REYES was received on June 2, 2026.",
         'On June 2, 2026, DIAZ received a Viber message sent by REYES that said "need 2 more".',
-        "When REYES called DIAZ on June 2, 2026, DIAZ answered.",
-        "PETROV's text to REYES about the barn code was sent on June 2, 2026.",
         "The TARGET PHONE logged five FaceTime video calls on June 2, 2026.",
         "The TARGET PHONE had no communication of any kind with (212) 555-0144 on June 2, 2026.",
         "The message from orlov.detailing to jr.parts.nyc was sent on June 2, 2026.",
-        "SUBJECT-1 went home. On June 2, 2026, SUBJECT-1 called SUBJECT-2.",
         "On June 2, 2026, the TARGET PHONE missed an incoming call from (212) 555-0144.",
         "On June 2, 2026, inclusive, REYES called DIAZ.",
-        "REYES, her call with DIAZ was at about 9:05 p.m. on June 2, 2026.",
         "REYES spoke to DIAZ by phone at 9:05 p.m. on June 2, 2026 in the Pacific zone.",
         "REYES first contacted DIAZ on June 2, 2026, two days after the seizure.",
         "REYES had no contact with DIAZ on Telegram or SMS on June 2, 2026.",
@@ -315,9 +319,9 @@ def test_the_calls_own_length_is_read(rest):
 
 
 def test_a_length_before_the_word_for_the_call_is_the_calls():
-    assert another_length("Item 1 had a ", " call with REYES.") is None
-    assert another_length("Item 1 had a ", " phone call with REYES.") is None
-    assert another_length("Item 1 left a ", " voicemail for REYES.") is not None
+    assert other_length("Item 1 had a {} call with REYES.") is None
+    assert other_length("Item 1 had a {} phone call with REYES.") is None
+    assert other_length("Item 1 left a {} voicemail for REYES.") is not None
 
 
 @pytest.mark.parametrize(
@@ -422,7 +426,7 @@ def test_words_for_another_day_beside_the_date_leave_it_unread(text):
     ],
 )
 def test_a_length_that_closes_with_the_end_of_its_call(text, read):
-    assert (another_length(*text.split("{}")) is None) is read
+    assert (other_length(text) is None) is read
 
 
 @pytest.mark.parametrize(
@@ -460,13 +464,7 @@ def test_the_date_of_a_thing_sent_or_of_a_topic_is_not_the_acts(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "REYES sent DIAZ the photo on June 2, 2026.",
-        "REYES sent DIAZ a WhatsApp message dated June 2, 2026.",
-        'REYES said "need 2 more" in a WhatsApp message to DIAZ dated June 2, 2026.',
-        "REYES placed the call of June 2, 2026 to DIAZ.",
-        "REYES made the June 2, 2026 call to DIAZ.",
         "REYES called DIAZ for two minutes on June 2, 2026.",
-        "REYES left a voicemail for DIAZ on June 2, 2026.",
         "REYES called DIAZ in the early morning hours of June 2, 2026.",
         'On June 2, 2026, REYES used WhatsApp to send DIAZ "need 2 more".',
         "On June 2, 2026, REYES used Item 1 to call DIAZ.",
@@ -489,11 +487,292 @@ def test_the_date_of_the_act_beside_what_was_sent_is_read(text):
         ("REYES called DIAZ and spoke with DIAZ for {}.", True),
         ("REYES called DIAZ, and REYES and DIAZ spoke for {}.", True),
         ("REYES called DIAZ on Viber, and the call lasted {}.", True),
+        # the act's own, in words that are on no list
         (
             "Item 1 shows a call to (212) 555-0144, and Item 2 shows the call from it lasting {}.",
-            True,
+            False,
         ),
     ],
 )
 def test_a_length_of_a_talk_with_somebody_else_is_not_read(text, read):
-    assert (another_length(*text.split("{}")) is None) is read
+    assert (other_length(text) is None) is read
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # the act's own date, in sentences that are on no list: the price of reading whole ones
+        f"After the raid, on June 2, 2026, {SAID}.",
+        "For the day of June 2, 2026, the log shows no calls between REYES and DIAZ.",
+        "When REYES called DIAZ on June 2, 2026, DIAZ answered.",
+        "PETROV's text to REYES about the barn code was sent on June 2, 2026.",
+        "SUBJECT-1 went home. On June 2, 2026, SUBJECT-1 called SUBJECT-2.",
+        "REYES, her call with DIAZ was at about 9:05 p.m. on June 2, 2026.",
+        "REYES sent DIAZ the photo on June 2, 2026.",
+        "REYES sent DIAZ a WhatsApp message dated June 2, 2026.",
+        'REYES said "need 2 more" in a WhatsApp message to DIAZ dated June 2, 2026.',
+        "REYES placed the call of June 2, 2026 to DIAZ.",
+        "REYES made the June 2, 2026 call to DIAZ.",
+        "REYES left a voicemail for DIAZ on June 2, 2026.",
+    ],
+)
+def test_a_sentence_that_is_on_no_list_stays_unread(text):
+    assert other(text) is not None
+
+
+THINGS = "pictures photos videos texts messages files gifs links pins stickers words".split()
+
+
+@pytest.mark.parametrize("thing", THINGS)
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "with {} he took on June 2, 2026.",
+        "with {} that he took on June 2, 2026.",
+        "with three {} he had received on June 2, 2026.",
+        "with {} he personally took on June 2, 2026.",
+        "with {} PETROV got on June 2, 2026.",
+        "with {} of the party on June 2, 2026.",
+        "with {} of a call on June 2, 2026.",
+        "with {} from June 2, 2026.",
+    ],
+)
+def test_the_date_of_what_came_with_a_message_is_not_the_acts(thing, tail):
+    # review of 12323e4d: "with pictures he took on" had no article, so it was read
+    assert other(f'PETROV texted REYES "dont text me" {tail.format(thing)}') is not None
+
+
+@pytest.mark.parametrize("word", ["party", "Party", "trip", "deal", "blorp", "blorped", "blorping"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "REYES called the {} on June 2, 2026.",
+        "REYES called DIAZ at the {} on June 2, 2026.",
+        "REYES called DIAZ {} the raid on June 2, 2026.",
+        "REYES called DIAZ, a {} of June 2, 2026.",
+        "REYES called DIAZ and {} ORLOV on June 2, 2026.",
+        "REYES called DIAZ. ORLOV {} on June 2, 2026.",
+        "On June 2, 2026, REYES called DIAZ and {} ORLOV.",
+        "On June 2, 2026, ORLOV {} that REYES called DIAZ.",
+        "The {} of June 2, 2026 shows that REYES called DIAZ.",
+        "{} on June 2, 2026, REYES called DIAZ.",
+    ],
+)
+def test_a_word_the_code_has_never_seen_leaves_the_date_unread(word, text):
+    said = text.format(word)
+    if (
+        word[0].isupper()
+        and said.startswith("REYES called")
+        and (" the P" in said or " at " in said)
+    ):
+        return  # with a capital it is a name: "called the PREPAID", and the date is the call's
+    assert other(said) is not None
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        " and spoke for {} with ORLOV.",
+        " and spoke for {}, with ORLOV.",
+        " and spoke for {} on WhatsApp with ORLOV.",
+        " and spoke to (212) 555-0188 for {}.",
+        " and spoke to @northstar for {}.",
+        " and spoke to orlov.detailing for {}.",
+        " and spoke to orlov@x.com for {}.",
+        " and spoke to 22000 for {}.",
+        " and spoke with the number (212) 555-0188 for {}.",
+        " and spoke for {} with (212) 555-0188.",
+        " and spoke for {} with @northstar.",
+        " and spoke for {} to the user of 212-555-0188.",
+        " and had a {} call with ORLOV.",
+        " and spoke to REYES and ORLOV for {}.",
+        " and spoke for {} with REYES and ORLOV.",
+        " and spoke to a contact saved as ORLOV for {}.",
+        ' and spoke to a contact saved as "Orlov" for {}.',
+        " and the call between PETROV and ORLOV lasted {}.",
+        " and spoke for {} with Item 2.",
+        ", and PETROV spoke to ORLOV for {}.",
+        ", and they spoke for {} on ORLOV's phone with ORLOV.",
+        " and spoke for {} with somebody else.",
+        " and spoke for {} with a blorp.",
+        " three times for {}.",
+    ],
+)
+def test_a_third_party_anywhere_leaves_the_length_unread(rest):
+    # review of 12323e4d: only a name before the length was looked at
+    assert other_length(f"On June 2, 2026, PETROV called REYES{rest}") is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "On June 2, 2026, Item 1 called Item 3 and spoke to Item 2 for {}.",
+        "PETROV called Marcus REYES and spoke to Marcus DIAZ for {}.",
+        "In a call between PETROV and REYES on June 2, 2026, PETROV spoke to ORLOV for {}.",
+        "The TARGET PHONE received a call from Item 2 and spoke to ORLOV for {}.",
+        "PETROV had two calls with REYES that lasted {}.",
+        "PETROV called Marcus Reyes, and Ana Reyes and PETROV spoke for {}.",
+        "PETROV called Lopez and spoke with Mrs. Lopez for {}.",
+        "PETROV called REYES and spoke with a contact for {}.",
+        "PETROV called REYES and spoke with the user for {}.",
+        "PETROV called REYES. It was unanswered for {}.",
+        "PETROV called REYES and left a voicemail. It lasted {}.",
+        "PETROV placed an unanswered call to REYES that lasted {}.",
+        "PETROV called REYES, and it was unanswered for {}.",
+        "PETROV called REYES. They also spoke on Viber for {}.",
+        "PETROV called REYES. They spoke for {} at 3:00 p.m.",
+        "PETROV called REYES and spoke from 3:00 p.m. to 3:02 p.m. for {}.",
+        "PETROV called REYES. The call was connected and lasted {} on hold.",
+        "PETROV called REYES and spoke for {} at 9:02 p.m.",
+    ],
+)
+def test_more_lengths_that_may_be_another_talks(text):
+    assert other_length(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PETROV called REYES and spoke for {} with REYES.",
+        "PETROV called REYES and spoke to him for {}.",
+        "PETROV called REYES for {} from the TARGET PHONE.",
+        "PETROV called REYES and spoke for {} on WhatsApp.",
+        "PETROV called REYES for {} at 9:02 p.m.",
+        "PETROV called (212) 555-0199 and spoke to (212) 555-0199 for {}.",
+        "PETROV called +1 212 555 0199 and spoke with 212-555-0199 for {}.",
+        "@northstar called REYES and @northstar spoke with REYES for {}.",
+        "PETROV spoke for {} with ORLOV on June 2, 2026.",
+        "PETROV received a call from DIAZ's number, (919) 555-0186. The call lasted {}.",
+        "On June 2, 2026, PETROV placed a Viber call to DIAZ at +1 919-555-0186 that lasted {}.",
+        'PETROV placed a call of {} to +1 (212) 555-0122, the number saved as "Marc Garage".',
+        "PETROV answered a call on the SECOND PHONE from (229) 555-0152 and spoke for {}.",
+        'PETROV placed a call of {} to (212) 555-0122, a number the call log names "Marc Garage".',
+    ],
+)
+def test_a_length_between_the_two_parties_is_read(text):
+    assert other_length(text) is None
+
+
+def test_every_line_and_word_of_the_grammar_is_one_the_code_knows():
+    lines = plain_sentence._lines(plain_sentence.GRAMMAR)
+    used = {w for text in lines.values() for w in re.findall(r"\w+", text)}
+    kinds = {*plain_sentence._WORDS, *(kind for kind, _ in plain_sentence._PARTS)}
+    marked = {"date", "openday", "range", "own", "any", "other"}
+    assert {w for w in used if w.isupper()} <= lines.keys()
+    assert {w for w in used if not w.isupper()} <= kinds | marked
+    assert lines.keys() - used == {"WHOLE"}
+    words = [w for line in plain_sentence._WORDS.values() for w in line.split()]
+    assert sorted(words) == sorted(set(words))  # a word is of one kind
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        " to REYES",
+        " to REYES and DIAZ",
+        " on Viber",
+        " at 9:05 p.m.",
+        ", at about 9:05 p.m.,",
+        " REYES",
+        " from the TARGET PHONE at (212) 555-0199",
+        " about",
+        " the number",
+        " and",
+        " (",
+        "        ",
+    ],
+)
+def test_a_very_long_claim_is_read_in_time(piece):
+    began = time.monotonic()
+    other(f"REYES called DIAZ{piece * 400} on June 2, 2026.")
+    other_length(f"REYES called DIAZ{piece * 400} and spoke for {{}}.")
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "REYES texted DIAZ before the call on June 2, 2026.",
+        'On June 2, 2026, DIAZ responded to REYES\'s Viber message, "need 2 more".',
+        'On June 2, 2026, REYES told DIAZ "need 2 more" by phone.',
+        'On June 2, 2026, REYES told DIAZ "need 2 more" on a call.',
+        'On June 2, 2026, REYES did not send DIAZ the Viber message "need 2 more".',
+        'On June 2, 2026, REYES never wrote "need 2 more" to DIAZ.',
+        "On June 2, 2026, DIAZ did not contact REYES.",
+        "On June 2, 2026, DIAZ made no contact with REYES.",
+        "On June 2, 2026, there was no further contact between DIAZ and REYES.",
+        "On June 2, 2026, DIAZ had no other contact with REYES.",
+        "On June 2, 2026, DIAZ had no voice contact with REYES.",
+        "On June 2, 2026, DIAZ did not communicate with REYES by voice.",
+        "On June 2, 2026, there were two more Viber messages between REYES and DIAZ.",
+        "On June 2, 2026, there were two unanswered Viber messages between REYES and DIAZ.",
+        "On June 2, 2026, DIAZ had no contact with REYES at the MEETING.",
+        "The Viber message from REYES arrived at the Lab on June 2, 2026.",
+        "REYES called DIAZ on June 2, 2026" + " and REYES" * 400 + ".",
+        "REYES texted DIAZ. They spoke for ten minutes on June 2, 2026.",
+        "REYES texted DIAZ. REYES spoke with ORLOV on June 2, 2026 for ten minutes.",
+        "REYES texted DIAZ. The call lasted ten minutes on June 2, 2026.",
+        'On June 2, 2026, the TARGET PHONE had the Viber message "ok" from REYES.',
+        'On June 2, 2026, there was a Viber message from REYES, "ok", on the TARGET PHONE.',
+        'On June 2, 2026, the extraction logged the Viber message "ok" from REYES.',
+        "On June 2, 2026, REYES sent ORLOV to DIAZ.",
+        "ORLOV was sent to DIAZ on June 2, 2026.",
+        "On June 2, 2026, REYES sent DIAZ 10k.",
+        "On June 2, 2026, REYES sent DIAZ 5000.",
+        "REYES answered the message DIAZ sent on June 2, 2026.",
+        "REYES told DIAZ of the call on June 2, 2026.",
+        "REYES told DIAZ to call at 9 p.m. on June 2, 2026.",
+        "REYES sent DIAZ the messages from ORLOV on June 2, 2026.",
+        "REYES sent DIAZ messages from ORLOV on June 2, 2026.",
+        "REYES sent DIAZ the messages with ORLOV on June 2, 2026.",
+        "REYES sent DIAZ ORLOV's message on June 2, 2026.",
+        "REYES sent DIAZ the call log of June 2, 2026.",
+        "REYES had the account on June 2, 2026.",
+        "REYES made the account on June 2, 2026.",
+        "There was an account on June 2, 2026.",
+        "The log shows the number on June 2, 2026.",
+        "The call log was made on June 2, 2026.",
+        "The call history began on June 2, 2026.",
+        "Contact between REYES and DIAZ began on June 2, 2026.",
+        "Calls between REYES and DIAZ ended on June 2, 2026.",
+        'REYES called DIAZ and said "need 2 more by friday" on June 2, 2026.',
+        'REYES called DIAZ on June 2, 2026, saying "need 2 more by friday".',
+        'The call from REYES to DIAZ on June 2, 2026 said "need 2 more by friday".',
+    ],
+)
+def test_a_trap_made_only_of_known_words_stays_unread(text):
+    assert other(text) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "REYES sent DIAZ a message from ORLOV's phone on June 2, 2026.",
+        "REYES sent DIAZ a message from Item 1 on June 2, 2026.",
+        "REYES wrote to DIAZ from (212) 555-0199 on June 2, 2026.",
+        "The TARGET PHONE has no call history with (212) 555-0199 on June 2, 2026.",
+        "The FaceTime call to DIAZ on June 2, 2026 began at about 9 p.m.",
+        "The TARGET PHONE contains no record of any call with DIAZ on June 2, 2026.",
+        "The call of June 2, 2026 was answered.",
+        "REYES did not message DIAZ on June 2, 2026.",
+    ],
+)
+def test_a_plain_sentence_beside_such_a_trap_is_read(text):
+    assert other(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "On June 2, 2026, at about 9:05 p.m. EDT, REYES sent DIAZ a WhatsApp message:    .",
+        "REYES called DIAZ at (212) 555-0199 on Signal on June 2, 2026, at 9 p.m.",
+        "The call from REYES to the TARGET PHONE was placed on June 2, 2026.",
+        "The log shows 3 messages between REYES and DIAZ on June 2, 2026.",
+    ],
+)
+def test_an_unknown_word_at_any_place_leaves_the_date_unread(text):
+    day = "June 2, 2026"
+    assert other(text) is None
+    for at in [i for i, c in enumerate(text) if c == " "]:
+        if not text.index(day) <= at < text.index(day) + len(day) and text[at - 1] != " ":
+            assert other(f"{text[:at]} blorp{text[at:]}") is not None, at
