@@ -94,11 +94,13 @@ includes included including originally respect regard regards regarding related 
 toll billing carrier network system
 """
 _WORDS = frozenset(" ".join((_GRAMMAR, _FRAMING, _TIME, _CALLS, _RECORD)).split())
-_WRITING = frozenset(
+_TEXTING = frozenset(
     "text texts texted texting sms mms message messages messaged messaging wrote write writes"
-    " writing written send sends sent sending sender forward forwarded group photo photos picture"
-    " pictures image images video videos voice note notes file files document documents attachment"
-    " attached pdf audio".split()
+    " writing written send sends sent sending sender group".split()
+)
+_WRITING = _TEXTING | frozenset(
+    "forward forwarded photo photos picture pictures image images video videos voice note notes"
+    " file files document documents attachment attached pdf audio".split()
 )
 _DAYS = frozenset(
     "monday tuesday wednesday thursday friday saturday sunday january february march april"
@@ -260,11 +262,11 @@ class CallWords:
         """Whether a log is told in no other words than these, every name in them one the case
         has: a count in such words is of all the records that fit them."""
         said = self.search.without_names(said)
-        if "@" in said or self.not_held(said, []):
+        if "@" in said or self._unread(said, [], _TEXTING):
             return False
         for m in _ONE_WORD.finditer(said):
             w, before = m[0].casefold().removesuffix("'s"), said[: m.start()].rstrip()
-            if m[0][0].isupper() and w not in _WORDS and w not in _DAYS:
+            if m[0][0].isupper() and w not in _WORDS | _TEXTING | _DAYS:
                 app = any(w in a.casefold() for a in self.search.apps)
                 if not (app or _COUNTING.fullmatch(w) or not before or before[-1] in ".!?"):
                     return False

@@ -883,11 +883,14 @@ class _Wide:
     def rows(self, c: Count, base: Sequence[Any]) -> list[Any] | None:
         """Every record of the case that may be one of those counted, or None when the words that
         say which are meant, or when, are more than code reads: then only what was found counts."""
-        top = c
-        while top.above:
-            top = top.above
-        words = [self.flat[x.scope[0] : x.scope[1]] for x in (c, top)]
-        words.append(self.flat[c.head[0] : c.head[1]])
+        if c.above:  # "seven were sent by ORLOV" is of the fourteen just counted
+            top = self.rows(c.above, base)
+            if top is None:
+                return None
+            on, when = self.on(base), self.period(*c.above.scope)
+            got = self.counter.fitting(self.claim, c.above, top, when, on)
+            return [r for g in got.groups for r in g] or None
+        words = [self.flat[x[0] : x[1]] for x in (c.scope, c.head)]
         said = " ".join(words)
         if _LIMITS.search(said) or not self.plain(said):
             return None
