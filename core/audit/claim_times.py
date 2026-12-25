@@ -1,0 +1,298 @@
+"""How a claim's words use a day, an hour or a number of minutes.
+
+The same "9 p.m." may be when a message was sent or what it says of a meeting; "after 3 p.m." is a
+bound and no time of a record; and "four minutes" may be a call's length or the time between two
+calls. Each is told here from the words around it, and what cannot be told stays the record's own.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+from core.audit.claim_counts import NUMBER, number
+
+_SENTENCE = re.compile(
+    r"(?<!\bM[rs])(?<!\bDr)(?<!\bMrs)(?<! [ap])(?<!\.[mM])[.!?;]\s+(?=[\"“'(]?[A-Z\d])|\n"
+)
+
+# ---------------------------------------------------------------- what a message told
+
+_TELLING = re.compile(
+    r"\b(?:told|tell\w*|ask\w*|wr[io]t\w*|text\w*|messag\w*|said|say\w*|sen[dt]\w*|propos\w*|suggest\w*"
+    r"|inform\w*|arrang\w*|indicat\w*|repl\w*|respon\w*|answer\w*|stat(?:ed|es|ing)|offer\w*"
+    r"|agree\w*|confirm\w*|promis\w*|plan\w*|mention\w*|not(?:ed|ing)|warn\w*|announc\w*"
+    r"|invit\w*|explain\w*|remind\w*|claim\w*|request\w*|want\w*|let|set|schedul\w*)\b",
+    re.I,
+)
+# what opens the words that were told: "that", "to meet", "the van would"
+_OPENS = re.compile(
+    r"(?<!\bmessage )(?<!\btext )(?<!\bcall )(?<!\bafter )(?<!\breply )(?<!\bphoto )\bthat\b"
+    r"|\b(?:whether|if|would|will|could|might|should|was going to|were going to)\b"
+    r"|\bto (?!(?:the|a|an|him|her|his|them|their|it|its|one|both|each|another|someone|somebody"
+    r"|messages?|texts?|calls?|which|that|this|and|or)\b)(?-i:[a-z]+)\b",
+    re.I,
+)
+_ABOUT = re.compile(r"\b(?:about|concerning|regarding|on the subject of|for)\b", re.I)
+# "for Sunday", "a shipment expected on March 12"
+_FOR = re.compile(r"\b(?:for|to|until) (?:the |this |next )?$", re.I)
+_DUE = re.compile(
+    r"\b(?:\w+ing|\w+ed|due|set)(?: (?:on|at|by|for|in|around|about))?(?: the)? $", re.I
+)
+_A_SUCH = re.compile(r"\b(?:a|an|the|his|her|their|that|this|next) $", re.I)
+_A_THING = re.compile(r"(?:'s)? (?!(?:and|or|to|at|in|on|by)\b)[a-z]+")  # "a Sunday meeting"
+_GOES_ON = re.compile(r",? ?(?:at|on|around|about|by)?(?: about| around)? ?", re.I)
+_BACK = re.compile(  # what goes back from the words told to an event: ", and LIND called"
+    r"[,;] (?:and|but|then|while|after which|before|in a|by|on)\b", re.I
+)
+
+
+Span = tuple[int, int]
+
+
+def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[Span] = ()) -> bool:
+    """Whether a day or an hour at a place in a claim is one of the words a message is said to
+    hold, and not when it was sent. `claim` has its quotes blanked; `others` are the places of the
+    claim's days or hours of the same kind, `times` those of all its days and hours: one that goes
+    on from another, "Sunday, March 8, at 9 p.m.", is told where that one is."""
+    for x, y in times:
+        if y <= a and _GOES_ON.fullmatch(claim[y:a]):
+            return is_told(claim, x, y, others, times)
+    start = max((m.end() for m in _SENTENCE.finditer(claim, 0, a)), default=0)
+    head = claim[start:a]
+    if not (telling := _TELLING.search(head)):
+        return False
+    since = head[telling.end() :]
+    opened = list(_OPENS.finditer(since))
+    if opened and not _BACK.search(since, opened[-1].end()):
+        return True
+    if not (about := list(_ABOUT.finditer(since))) or _BACK.search(since, about[-1].end()):
+        return False
+    if _FOR.search(head) or _DUE.search(since[about[-1].end() :]):
+        return True
+    if _A_SUCH.search(head) and _A_THING.match(claim[b:]):
+        return True
+    return any(x != a and not start + telling.start() < x < a for x in others)
+
+
+# ---------------------------------------------------------------- a bound
+
+_BOUND = re.compile(
+    r"\b(?P<w>before|after|until|till|since|by|prior to|following|through|no later than"
+    r"|no earlier than|not before|earlier than|later than)(?: the)? $",
+    re.I,
+)
+_NOT_UNTIL = re.compile(r"\b(?:not|never|n['’]t|no|waited)\b[^.;]*$", re.I)
+_CLOSE = re.compile(r"\b(?:shortly|just|soon|moments|immediately|right|a little)(?: \w+)? $", re.I)
+
+
+def bound(before: str) -> tuple[str, bool, bool] | None:
+    """What the words before a day or a time bound: "to" for an end and "from" for a start, whether
+    the end or the start itself is left out, and whether the record is said to stand close to it.
+    None when they bound nothing."""
+    m = _BOUND.search(before)
+    if not m:
+        return None
+    w = m["w"].casefold()
+    close = bool(_CLOSE.search(before[: m.start()]))
+    if w in ("until", "till") and _NOT_UNTIL.search(before[: m.start()]):
+        return "from", False, close
+    if w in ("after", "since", "following", "no earlier than", "not before", "later than"):
+        return "from", w in ("after", "following", "later than"), close
+    return "to", w in ("before", "prior to", "earlier than"), close
+
+
+def within(bounds: tuple[str, bool, bool], minute: float, wanted: Iterable[int]) -> bool:
+    """Whether a minute of the day keeps to a bound; the hours after midnight belong to the evening
+    before them."""
+    side, _, close = bounds
+    for w in wanted:
+        past = (minute - w) if side == "from" else (w - minute)
+        if past < -720 and w * (1 if side == "from" else -1) >= (1080 if side == "from" else -360):
+            past += 1440
+        if -2 <= past <= (60 if close else 1440):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- a length or a gap
+
+_AMOUNT = re.compile(
+    rf"(?<![\d.:$])\b(?:"
+    rf"(?P<h>half an?|{NUMBER}|an?)(?:\s+|-)hours?(?P<hh> and a half)?"
+    rf"(?:,? (?:and )?(?P<hm>{NUMBER})(?:\s+|-)minutes?)?"
+    rf"|(?P<m>\d+\.\d+|{NUMBER}|an?|half a)(?P<mh1> and a half)?(?:\s+|-)minutes?"
+    r"(?P<mh2> and a half)?"
+    rf"(?:(?:,? (?:and )?|-)(?P<ms>{NUMBER})(?:\s+|-)seconds?)?"
+    rf"|(?P<s>{NUMBER})(?:\s+|-)seconds?)\b",
+    re.I,
+)
+_IS_LENGTH = re.compile(
+    r"^[ -](?:(?!later|after|before|earlier|to )\w+ ){0,3}?(?:calls?|long|in length|in duration"
+    r"|voicemails?)\b",
+    re.I,
+)
+_LENGTH_OF = re.compile(
+    r"\b(?:last\w*|for|duration|length|ran|runs|running|calls? of|connected|on the (?:line|phone)"
+    r"|voicemail of|totall?\w*)(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
+    re.I,
+)
+_GAP_BEFORE = re.compile(
+    r"\b(?:within|in|inside|under|after|took|over|followed|follow|less than|only|by|some"
+    r"|(?:span|period|window|space|interval|gap) of)(?:\W+\w+){0,2}\W*$",
+    re.I,
+)
+_GAP_AFTER = re.compile(
+    r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|gap|interval|pause|span|period"
+    r"|window|pass\w*|elapsed|went by|between|separat\w+|to (?!the\b)[a-z]+)\b",
+    re.I,
+)
+_STANDS_APART = re.compile(r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior)\b", re.I)
+_NO_AMOUNT = re.compile(r"^ (?:of|past|to (?:\d|the hour)|late)\b", re.I)  # "ten past nine"
+_MORE_THAN = re.compile(r"^ (?:longer|shorter|more|less) than\b", re.I)
+# "an hour after the theft", and not "after she had called him"
+# the hour in "one minute before 1 p.m." is blanked
+_FROM_WHAT = re.compile(r"^ (?:after|before) (?=(?:the|a|an|his|her|their) |\s)([^,.;]*)", re.I)
+_AN_EVENT = re.compile(
+    r"\b(?:call\w*|text\w*|messag\w*|wrote|writ\w+|sent|send\w*|repl\w+|respon\w+|that|this|it"
+    r"|which|voicemails?|phon\w+|photo\w*|post\w*|last|first|one)\b",
+    re.I,
+)
+_AT_MOST = re.compile(
+    r"\b(?:within|inside|(?<!no )(?<!not )less than|under|(?:no|not) (?:more|longer) than|up to"
+    r"|(?<!no )shorter than|in|span of)"
+    r"(?: (?:about|around|just|some|approximately|roughly|only|the|a|an))*\s+$",
+    re.I,
+)
+_AT_LEAST = re.compile(
+    r"\b(?:(?<!no )(?<!not )more than|over|at least|(?:no|not) less than"
+    r"|(?<!no )(?<!not )longer than|exceed\w*)"
+    r"(?: (?:about|around|just|some|approximately|roughly))*\s+$",
+    re.I,
+)
+_NONE = re.compile(
+    r"\b(?:no|none|neither|not one|never)\b(?! (?:more|less|longer|shorter)\b)", re.I
+)
+
+
+@dataclass(frozen=True)
+class Amount:
+    """A number of seconds that a claim writes out, and how it uses it."""
+
+    said: str
+    at: int
+    end: int
+    seconds: float
+    slack: float  # how far a length may be from it
+    use: str  # a call's "length", the "gap" between two records, the "difference" of two lengths,
+    # or "" when a length or a gap may be meant
+    side: str = ""  # "most", "least", or "" for about that much
+    none: bool = False  # "no call lasted longer": what is said is that none did
+    apart: bool = False  # "four minutes later": it stands between two records and nothing else
+    longest: str = ""  # "longest" or "shortest": what is said is said of that one
+    beyond: bool = False  # "an hour after the theft": it counts from what no record is
+
+
+def _said(m: re.Match[str]) -> str:
+    return " ".join(m[0].split())
+
+
+def amounts(words: str) -> list[Amount]:
+    """The lengths and gaps that some words name."""
+    out = []
+    for m in _AMOUNT.finditer(words):
+        before, after = words[: m.start()], words[m.end() :]
+        if _NO_AMOUNT.match(after):
+            continue
+        if m["h"]:
+            half = m["h"].casefold().startswith("half")
+            n = 1800.0 if half else number(m["h"]) * 3600 + (1800 if m["hh"] else 0)
+            n += number(m["hm"]) * 60 if m["hm"] else 0
+            slack = 60 if m["hm"] else n / 4
+        elif m["m"]:
+            exact = "." in m["m"]
+            whole = m["m"].casefold()
+            n = float(whole) if exact else 0.5 if whole == "half a" else number(whole)
+            n = n * 60 + (30 if m["mh1"] or m["mh2"] else 0) + (number(m["ms"]) if m["ms"] else 0)
+            slack = max(20, n // 5) if n % 60 else max(45, n // 4)
+            slack = 2 if m["ms"] else 10 if exact else slack
+
+        else:
+            n = number(m["s"])
+            slack = 10
+        if _MORE_THAN.match(after):  # "ran eight seconds longer than the first"
+            out.append(Amount(_said(m), m.start(), m.end(), n, 10, "difference"))
+            continue
+        apart = bool(_STANDS_APART.match(after))
+        use = (
+            "gap" if apart
+            else "length" if _IS_LENGTH.match(after)
+            else "gap" if _GAP_AFTER.match(after)
+            else "length" if _LENGTH_OF.search(before)
+            else "gap" if _GAP_BEFORE.search(before)
+            else ""
+        )  # fmt: skip
+        least = bool(_AT_LEAST.search(before))
+        none = bool(least and _NONE.search(before))  # "no call lasted longer than four minutes"
+        side = "most" if none or _AT_MOST.search(before) else "least" if least else ""
+        ends = re.findall(r"\b(longest|shortest)\b", before, re.I)[-1:]
+        longest = ends[0].casefold() if ends and use == "length" else ""
+        x = _FROM_WHAT.match(after)
+        beyond = bool(x and (x[1][:1] == " " or not _AN_EVENT.search(x[1])))
+        out.append(
+            Amount(_said(m), m.start(), m.end(), n, slack, use, side, none, apart, longest, beyond)
+        )
+    return out
+
+
+def fits_length(x: Amount, held: Sequence[float]) -> bool:
+    """Whether a call of one of these lengths is what a claim says; all of them when it says that
+    none was longer."""
+    if x.longest and held:
+        held = [max(held) if x.longest == "longest" else min(held)]
+    if x.none:
+        return all(h <= x.seconds for h in held)
+    if x.side:
+        return any(h <= x.seconds if x.side == "most" else h >= x.seconds for h in held)
+    return any(abs(h - x.seconds) <= x.slack for h in held)
+
+
+def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
+    """Whether one of these times between two records is the one a claim gives."""
+    slack = max(10 if x.seconds < 60 else 90, x.seconds / 4)
+    if x.side == "most":
+        return any(0 <= g <= x.seconds + 60 for g in gaps)
+    if x.side == "least":
+        return any(g >= x.seconds - 60 for g in gaps)
+    return any(abs(g - x.seconds) <= slack for g in gaps)
+
+
+# ---------------------------------------------------------------- a call or a message
+
+_CALL_WORD = re.compile(
+    r"\b(?:call(?!ed (?:himself|herself))\w*|phoned|telephoned|dial\w*|rang|voicemails?)\b", re.I
+)
+_TEXT_WORD = re.compile(
+    r"\b(?:text\w*|messag\w*|wrote|writing|sent|sends|repl\w+|respond\w*|post\w*|photo\w*|picture\w*"
+    r"|image\w*|told|asked|said)\b",
+    re.I,
+)
+_CLAUSE = re.compile(r"[,;:]\s|\b(?:and|but|then|while|when|after|before|followed)\b", re.I)
+
+
+def of_calls(words: str, a: int, b: int) -> bool | None:
+    """Whether a time at a place in the words is that of a call (True) or of a message (False):
+    the event word nearest to it in its clause. None when no one of them is."""
+
+    def far(m: re.Match[str]) -> tuple[int, int]:
+        x, y = (m.end(), a) if m.end() <= a else (b, m.start())
+        return len(_CLAUSE.findall(words, x, y)), max(0, y - x)
+
+    calls, texts = (
+        min((far(m) for m in rx.finditer(words)), default=(99, 0))
+        for rx in (_CALL_WORD, _TEXT_WORD)
+    )
+    if calls[0] == texts[0] and calls[0]:  # "following the call, at 9:12 a.m., she wrote"
+        return None
+    return calls < texts

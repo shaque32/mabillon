@@ -174,7 +174,7 @@ def test_a_controlled_purchase_says_nothing_of_whose_an_account_is():
 
 def test_a_count_beside_other_numbers():
     p = Phone()
-    calls = [p.call(f"03-04 10:0{n}", 125) for n in range(3)]
+    calls = [p.call(f"03-04 10:{n}0", 125) for n in range(3)]
     s = used(p, "calls", after="2026-03-04", before="2026-03-04")
     for said, refused in (
         ("three (3) calls", False),
@@ -195,7 +195,7 @@ def test_a_count_over_a_day_and_the_following_day():
     both = "QUILL sent two messages on March 4, 2026 and the following day."
     assert _shown(p, both, *cited, searches=[s]) == ""
     one = "QUILL sent two messages on March 4, 2026."
-    assert "goes outside the days" in _shown(p, one, *cited, searches=[s])
+    assert "the claim counts 'two messages', and 1 of" in _shown(p, one, *cited, searches=[s])
 
 
 @pytest.mark.parametrize(
@@ -263,7 +263,7 @@ def test_a_day_written_before_its_month_needs_no_year():
     ids = [p.message(when, "hi") for when in ("03-18 23:32", "03-19 00:05")]
     days = {"after": "2026-03-18 23:30", "before": "2026-03-19 00:40"}
     claim = "Between 2330 hours on {} March and 0040 hours on 19 March 2026, NOOR sent two texts."
-    for first, said in (("18", ""), ("19", "outside the days")):
+    for first, said in (("18", ""), ("19", "the claim counts 'two texts'")):
         c = claim.format(first)
         s = used(p, "messages", **{"from": NOOR, **days})
         got = p.refused(c, part(c, "shown", *((i, "hi") for i in ids), searches=[s]))

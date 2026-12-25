@@ -99,6 +99,7 @@ _NOT_NAMES = frozenset(
     "the not all just one that what this your you her his our for from and but too out only very"
     " good bad fine here there about been going".split()
 )
+_A_NUMBER = re.compile(r"(?<![\w.])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]{0,2}\d{3}[ .-]?\d{4}(?![\d@])")
 _CHAT_DOMAIN = re.compile(r"(?<=\d)@(?:s\.whatsapp\.net|c\.us)$")
 _NEVER_USED = re.compile(r"\b(?:never|not|don['’]?t|didn['’]?t|doesn['’]?t|cant|can['’]?t)\b", re.I)
 _A_HANDSET = re.compile(r"\b(?:phone|fone|cell|handset)\b", re.I)
@@ -1038,6 +1039,54 @@ class RecordSearch:
         """Every name and number the case has for an account."""
         return self._account_called(aid)
 
+    def shown_as(self, aid: str) -> set[str]:
+        """What a phone or an app shows for an account: its saved names and its display name. They
+        say which account a claim means, and never who used it."""
+        acc = self.names.account_names.get(aid)
+        saved = self._saved.get(_ident_key(acc.identifier), []) if acc else []
+        return _called({n for _, n in saved} | {self._shown.get(aid) or ""}) - {""}
+
+    @cached_property
+    def _any_name(self) -> re.Pattern[str]:
+        """Every name the case, a phone or an app has for anybody, the longest first."""
+        saved = {n for rows in self._saved.values() for _, n in rows}
+        names = self.known | _called(saved | {n for n in self._shown.values() if n})
+        one = sorted((n for n in names if len(n) > 1), key=len, reverse=True)
+        rx = "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in one) or r"(?!)"
+        return re.compile(rf"(?<![\w.@-])(?:{rx})(?![\w-]|\.\w)", re.I)
+
+    def named_in(self, text: str) -> list[tuple[int, int, str]]:
+        """Where a text names somebody: the place of each name or number, and the name as
+        `called` and `shown_as` write it."""
+        plain = text.replace("’", "'").replace("‘", "'")
+        out = []
+        for m in _A_NUMBER.finditer(plain):
+            if len(d := _digits(m[0])) >= 10:
+                out.append((m.start(), m.end(), d[-10:]))
+        for m in self._any_name.finditer(plain):
+            if not any(a < m.end() and m.start() < b for a, b, _ in out):
+                out.append((m.start(), m.end(), _fold(m[0]).removeprefix("the ")))
+        return sorted(out)
+
+    def without_names(self, text: str) -> str:
+        """The text with every name blanked, each other character in its place: the "TWO" of a
+        name counts nothing."""
+        for a, b, n in self.named_in(text):
+            if n in self.known or not text[a].islower():
+                text = text[:a] + " " * (b - a) + text[b:]
+        return text
+
+    def kind_of(self, r: _Row) -> str:
+        """What the source says a message went by or a call was; "" when it says nothing."""
+        return _fold(self._kinds.get(r.id) or "")
+
+    def different(self, rows: Iterable[_Row]) -> tuple[list[list[_Row]], int, int]:
+        """The different events among some records, each with its copies; how many of them may be a
+        second entry of another; and how many are an app's own note of a call."""
+        groups = self._joined(_in_order(list(rows)))
+        notes = sum(1 for g in groups if g[0].group and _CALL_NOTICE.search(g[0].text))
+        return groups, len(self._twins(groups)), notes
+
     def chat_account(self, r: _Row) -> str | None:
         """The other side's account where the record itself stores it as the id of its chat. Only
         apps that keep a chat of two under the account it is with do (`_PEER_KEYED`), never a
@@ -1554,6 +1603,19 @@ class RecordSearch:
             )
         self._asides = asides
         return out
+
+    def missed_with_length(self, device_id: str, app: str) -> bool:
+        """Whether a phone's log of one app gives a length to calls it marks as missed: then a
+        length there may be ringing."""
+        return (device_id, app) in self._rings_with_length
+
+    @cached_property
+    def _rings_with_length(self) -> set[tuple[str, str]]:
+        return {
+            (r.device_id, r.app)
+            for r in self._calls
+            if r.direction == "missed" and r.duration_s and self.kind_of(r) != "voicemail"
+        }
 
     def lumps_missed(self, record_id: str) -> bool:
         """Whether a call stands as missed from a report that has several words for it (Missed,

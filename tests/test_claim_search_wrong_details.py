@@ -101,9 +101,9 @@ def test_a_message_that_holds_a_file_or_stands_in_a_group_may_be_said_to():
     ("way", "claim", "why"),
     [
         ("missed", "QUILL missed a call from ADEYEMI.", ""),
-        ("missed", "ADEYEMI called QUILL, who answered.", "marks every call it cites as missed"),
+        ("missed", "ADEYEMI called QUILL, who answered.", "'answered': only an incoming call"),
         ("incoming", "ADEYEMI called QUILL, who answered.", ""),
-        ("incoming", "QUILL has a missed call.", "marks no call it cites as missed"),
+        ("incoming", "QUILL has a missed call.", "'missed': no call it cites is marked"),
         ("incoming", "ADEYEMI made a video call to QUILL.", "said to be a video one"),
     ],
 )
@@ -169,19 +169,22 @@ def test_the_time_between_two_records():
     a, b = p.message("03-04 10:00", HI), p.message("03-04 10:10", "done")
     assert _shown(p, "ADEYEMI texted QUILL twice, the second ten minutes later.", a, b) == ""
     got = _shown(p, "ADEYEMI texted QUILL twice, the second three minutes later.", a, b)
-    assert "stand 'three minutes later' apart" in got
+    assert "stand 'three minutes' apart" in got
 
 
 @pytest.mark.parametrize(
     ("claim", "why"),
     [
         ("QUILL has three calls: two outgoing and one incoming.", ""),
-        ("QUILL has three calls: one outgoing and two incoming.", "holds fewer"),
+        (
+            "QUILL has three calls: one outgoing and two incoming.",
+            "counts 'one outgoing', and 2 of",
+        ),
         ("QUILL has at least two calls.", ""),
         ("QUILL has no fewer than three calls.", ""),
-        ("QUILL has at least five calls.", "finds 3"),
-        ("QUILL has two calls.", "the claim counts two"),
-        ("QUILL has five (5) calls.", "the claim counts five"),
+        ("QUILL has at least five calls.", "counts 'five calls', and 3 of"),
+        ("QUILL has two calls.", "the claim counts 'two calls'"),
+        ("QUILL has five (5) calls.", "the claim counts 'five calls'"),
     ],
 )
 def test_a_count_is_checked_with_its_bound_and_its_directions(claim: str, why: str):
@@ -194,7 +197,7 @@ def test_a_count_is_checked_with_its_bound_and_its_directions(claim: str, why: s
 def test_a_count_cut_from_what_it_counts_is_still_checked():
     p = _phone()
     ids = [p.call("03-04 10:00"), p.call("03-05 10:00")]
-    for number, why in (("two", ""), ("nine", "the claim counts nine")):
+    for number, why in (("two", ""), ("nine", "the claim counts 'nine calls'")):
         first, rest = f"QUILL logged {number}", " calls."
         got = p.refused(
             first + rest,
@@ -270,7 +273,7 @@ def test_a_count_the_search_finds_does_not_differ():
     p = _phone()
     ids = [p.call("03-04 10:00"), p.call("03-05 10:00")]
     for claim, why in (
-        ("The log holds two calls.", "exactly the two"),
+        ("The log holds two calls.", "holds 'two calls' as the claim counts it"),
         ("The log holds five calls.", ""),
     ):
         got = p.refused(claim, part(claim, "differs", *ids, searches=[used(p, "calls")]))

@@ -14,8 +14,6 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from core.audit.record_search import RecordSearch
-
 _ONE = (
     r"two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
     r"|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
@@ -38,27 +36,6 @@ _PLAIN_CAPITALS = frozenset(
 
 def _words_of(s: str) -> list[str]:
     return re.findall(r"[^\W_]+", s.casefold())
-
-
-def uncounted(search: RecordSearch, claim: str, rows: Iterable[Any]) -> list[str]:
-    """The records of a count that leave a side blank, where the claim speaks of a person: whose
-    they are is not in them. `claim` is without its quotes, in comparable letters."""
-    blank = []
-    for r in rows:
-        first, others = r.sides
-        if (not others if r.direction == "outgoing" else first is None) and (
-            r.direction == "unknown" or not search.chat_account(r)
-        ):
-            blank.append(r)
-    if not blank:
-        return []
-    own = set().union(*(search.held_by(r.id) for r in blank))
-    others_named = any(
-        re.search(rf"(?<![\w.@-]){re.escape(n)}(?![\w-]|\.\w)", claim)
-        for n in search.known - own
-        if len(n) > 1 and not set(_words_of(n)) <= _PLAIN_CAPITALS
-    )
-    return [r.id for r in blank] if others_named else []
 
 
 # ---------------------------------------------------------------- reach
