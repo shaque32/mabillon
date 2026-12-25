@@ -52,7 +52,9 @@ class WeekdayCheck(TemplateCheck):
     # 1.2.1: wording only: held messages are named each with its own reason, and the weekday
     # is quoted as the words write it
     # (fidelity check, 2026-12-22).
-    version = "1.2.1"
+    # 1.2.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed
+    # 1706799845 (UTC epoch seconds))" (`local_str`, #392).
+    version = "1.2.2"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:

@@ -27,6 +27,7 @@ from core.contracts import (
     TimeWindow,
     check_id,
 )
+from core.enrich.local_time import epoch_note
 from core.ingest import forwarded as forwarded_records
 from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
 from core.zones import device_zones, resolve_zone
@@ -1614,7 +1615,8 @@ def in_window(ts: datetime, window: TimeWindow) -> bool:
 
 def local_str(data: CaseData, row: Row) -> str:
     """'2026-03-04 21:31:00 EST (printed 3/5/2026 2:31:00 AM(UTC+0))', in the phone's zone."""
-    printed = f" (printed {row.ts_raw})" if row.ts_raw else ""
+    note = epoch_note(row.ts_raw, row.ts_utc)
+    printed = f" (printed {row.ts_raw}{note})" if row.ts_raw else ""
     if row.ts_utc is None:
         return f"no usable time{printed}"
     tz = data.tz_for(row.source_id)

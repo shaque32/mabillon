@@ -3493,6 +3493,19 @@ def test_a_bare_epoch_is_named_beside_the_value_wherever_it_is_shown(tmp_path: P
     assert "UTC not a time, as printed" in record_line(conn, rid)
 
 
+def test_a_checks_detail_names_the_epoch_it_prints(tmp_path: Path) -> None:
+    """The checks and the alternative explanations print a record's time through `local_str`."""
+    from core.audit.checks._common import CaseData, local_str, messages_for_accounts
+    from core.hypotheses.explain import _fit, load
+
+    conn, _s = _import_of(tmp_path, _texts([_sms("1", "hi")]))
+    data = CaseData(conn)
+    (row,) = messages_for_accounts(data, set(data.accounts))
+    printed = "(printed 1706799845 (UTC epoch seconds))"
+    assert printed in local_str(data, row)
+    assert printed in _fit(load(conn), row, "").when
+
+
 def test_a_text_keeps_the_spaces_at_its_ends(tmp_path: Path) -> None:
     parts = [_mms_part("2", b) for b in (" look ", "  ", "here  ")]
     lv = _texts([_sms("1", " sms "), *parts])

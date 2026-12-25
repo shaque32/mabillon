@@ -28,12 +28,16 @@ from eval import run_pipeline
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.case_facts import Fact, Facts
+from eval.fidelity.case_quotes import CaseQuotes, _holds
 from eval.fidelity.case_timeline import CaseTimeline
+from eval.fidelity.check_counts import Counts
 from eval.fidelity.claim_state import R0, R1, links
+from eval.fidelity.import_lines import lines
 from eval.fidelity.listed_names import ListedNames
+from eval.fidelity.page_floor import _place
 from eval.fidelity.page_tree import fold, parse, pattern, text_of
-from eval.fidelity.read_leads import _dated
-from eval.fidelity.read_report import _limits, _made
+from eval.fidelity.read_leads import _NOTES, _dated, _name_words, _note_holds
+from eval.fidelity.read_report import _limits, _made, _produced
 from eval.fidelity.read_words import PageReader
 from eval.pipeline_fakes import fake_components
 from ui.app import App, Request
@@ -425,6 +429,17 @@ def test_a_list_that_is_wrong_in_anything_stays_to_be_read(names, right, wrong):
     assert "names-here" in names.read(f"<div><p>[name 1]</p>{lists}</div>")
 
 
+def test_one_element_may_hold_several_lists(names):
+    """The report has a list below its opening part and one at its end, both in the body."""
+    first, last = _listed(ROWS["A"]), _listed(*ROWS.values())
+    said = SAID.replace("to [name 1]", "")
+    read = names.read(f"<body>{said}{first}<h2>More</h2>{SAID}{last}</body>")
+    assert "names-here" not in read
+    assert "[" not in read
+    # a name below its list is not one the list explains
+    assert "[account name 1]" in names.read(f"<body>{said}{first}{said}</body>")
+
+
 def test_the_records_of_two_fields_of_one_kind_count_together(tmp_path):
     """An app's name stands on its conversations and on its calls."""
     db = tmp_path / "case.db"
@@ -512,3 +527,246 @@ def test_a_bare_count_of_seconds_is_named_only_when_it_gives_the_time(raw, note)
     utc = datetime(2024, 1, 15, 19, 13, 2, tzinfo=UTC)
     f = Fact("msg:p:t/1", "message", "p", "t/1", utc, "2024-01-15T19:13:02Z", raw, "hello")
     assert f.seconds_note == note
+
+
+# the draft request 1.2.0 in its own words, as #389 changes it from 1.1.0
+LETTER = (
+    (
+        " consists of the examiner-generated report(s) listed below. A report",
+        " includes the files listed below. Each is an examiner-generated report. A report",
+    ),
+    ("for each device listed:", "for each device listed, except what has already been produced:"),
+    ("Reports produced so far:", "Files this request covers:"),
+    ("request draft 1.1.0)", "request draft 1.2.0)"),
+)
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.2.0"])
+def test_the_draft_request_is_read_in_either_version(case, reader, version):
+    page = case[1]["report.html"]
+    letter = html.unescape(re.search(r"<pre class='letter'>(.*?)</pre>", page, re.S)[1])
+    for old, new in LETTER:
+        now, other = (new, old) if version == "1.2.0" else (old, new)
+        assert (now in letter) != (other in letter), old
+        letter = letter.replace(other, now)
+
+    def faults(text: str) -> int:
+        said = _faults(reader, "report.html", f"<pre class='letter'>{html.escape(text)}</pre>")
+        return sum(n for (kind, shown, _), n in said.items() if "DRAFT FOR COUNSEL" in shown)
+
+    assert not faults(letter)
+    assert faults(letter.replace("item1.xlsx", "item9.xlsx"))
+    for old, new in LETTER[:3]:  # one version's words in the other's letter
+        now, other = (new, old) if version == "1.2.0" else (old, new)
+        assert faults(letter.replace(now, other))
+
+
+@pytest.mark.parametrize(
+    ("curated", "said"),
+    [
+        ([True], "file listed below. It is an examiner-generated report. A report"),
+        ([False], "file listed below. It does not state whether"),
+        ([True, True], "files listed below. Each is an examiner-generated report. A report"),
+        ([False, False], "files listed below. Each does not state whether"),
+        ([True, False], "Item 1 is an examiner-generated report. A report"),
+        ([True, False], "from. Item 2 does not state whether"),
+        ([True, False, True, False], "Items 1, 3 are examiner-generated reports. A report"),
+        ([True, False, True, False], "from. Items 2, 4 do not state whether"),
+    ],
+)
+def test_the_request_says_of_each_file_only_what_it_states(curated, said):
+    assert said in _produced(curated)
+
+
+@pytest.mark.parametrize(
+    ("key", "said"),
+    [
+        ("app_notice_without_direction", "is a notice the app put in the chat itself"),
+        ("service_columns_disagree", "has two columns stating different message services"),
+        ("call_kind_not_read", "about whether it is a voice or a video call"),
+        ("call_kind_columns_disagree", "a voice call, a video call or a voicemail"),
+    ],
+)
+def test_an_import_line_on_a_service_or_a_call_kind_is_known(key, said):
+    table = {"name": "Messages", "flagged_locators": {key: ["Messages row 4"]}}
+    (line,) = lines({"importer": "ufdr", "tables": [table]})
+    assert line.startswith("In Messages, 1 record ") and said in line
+    assert "cannot read" not in line and "(see Messages row 4)" in line
+
+
+SERVICE_NOTES = {
+    False: "Its records do not say which kind a message is, so a record from Native Messages may be"
+    " either, whatever word the claim uses.",
+    True: "Unless a record's own line says which service it was stored as, it may be either,"
+    " whatever word the claim uses.",
+}
+
+
+@pytest.mark.parametrize("new", [False, True])
+def test_the_note_on_messages_held_together_is_read_in_either_wording(reader, new):
+    def faults(note: str) -> int:
+        page = f"<p class='warn'>Native Messages holds iMessages and SMS together. {note}</p>"
+        return sum(
+            "Native Messages holds" in x for _, x, _ in _faults(reader, "claim_C01.html", page)
+        )
+
+    assert not faults(SERVICE_NOTES[new])
+    assert faults(SERVICE_NOTES[new].replace("either", "an SMS"))
+    page = f"<p>Native Messages holds iMessages and SMS together. {SERVICE_NOTES[new]}</p>"
+    _faults(reader, "claim_C01.html", page)
+    assert reader.heard[_place("claim", "Native Messages holds iMessages and SMS together")] == 1
+
+
+def test_a_report_words_what_it_reads_of_a_service_one_way(reader):
+    """The services an import reads, named as the report's own note on them is worded."""
+    table = {"name": "Messages", "flagged_locators": {"service_not_read": ["Messages row 4"]}}
+    p = {"importer": "ufdr", "tables": [table]}
+    for new, note in SERVICE_NOTES.items():
+        _faults(reader, "report.html", f"<p>{note}</p>")
+        assert reader.services_told is new
+        assert ("SMS, MMS or RCS)" in lines(p, new)[0]) is new
+
+
+# ---------------------------------------------------------------- what CodeRabbit found on #388
+
+
+@pytest.mark.parametrize(
+    ("quote", "held"),
+    [
+        ("meet me ... at noon", True),
+        ("Meet me… noon.", True),
+        ("at noon ... meet me", False),
+        ("meet me, at noon", False),
+    ],
+)
+def test_a_quote_with_words_left_out_is_held_part_by_part(quote, held):
+    assert _holds("Meet me tomorrow at noon", quote) is held
+
+
+def test_a_link_to_a_claim_whose_id_only_starts_alike_is_a_fault(case, reader):
+    page = case[1]["claim_C05.html"]
+    before = _faults(reader, "claim_C05.html", page)
+    link = "href='/claim?id=C06'"
+    assert page.count(link) >= 3  # the pager's, and the next claim's at the top and the foot
+    for k in range(page.count(link)):
+        parts = page.split(link)
+        new = link.join(parts[: k + 1]) + link.replace("C06", "C060") + link.join(parts[k + 1 :])
+        assert _faults(reader, "claim_C05.html", new) - before, k
+
+
+def test_an_items_label_opens_that_item(case, reader):
+    page = case[1]["claim_C05.html"]
+    before = _faults(reader, "claim_C05.html", page)
+    for old, new in (
+        ("for='pick-1'>Item 1", "for='pick-2'>Item 1"),
+        ("id='pick-1'", "id='pick-3'"),
+    ):
+        assert old in page
+        assert _faults(reader, "claim_C05.html", page.replace(old, new, 1)) - before
+
+
+def test_each_person_has_one_section(case, reader):
+    page = case[1]["identities.html"]
+    a, b = (m.start() for m in re.finditer("<section class='person'", page))
+    end = page.index("</section>", b) + len("</section>")
+    twice = page[:a] + page[b:end] + page[b:]
+    said = _faults(reader, "identities.html", twice)
+    assert any("each person once" in should for _, _, should in said)
+    assert not any("each person once" in x for *_, x in _faults(reader, "identities.html", page))
+
+
+def test_an_appendix_with_no_claim_left_is_missing(case, reader):
+    page = case[1]["report.html"]
+    assert "claim-ids" in page
+    said = _faults(reader, "report.html", page.replace("claim-ids", "x-ids"))
+    assert any("the rule _ids reads (0 of" in should for *_, should in said)
+    assert not any("_ids reads" in x for *_, x in _faults(reader, "report.html", page))
+
+
+def test_a_list_of_names_cut_short_or_with_a_hover_text_stays(names):
+    whole = f"<div>{SAID}{_listed(*ROWS.values())}</div>"
+    assert "names-here" not in names.read(whole)
+    cut = whole[: whole.index("</ul>")]
+    assert names.read(cut) == cut
+    hover = whole.replace("Telegram 1", "<span title='wrong'>Telegram 1</span>")
+    assert hover != whole and "names-here" in names.read(hover)
+
+
+def test_a_phone_with_no_zone_has_its_bars_read_in_utc(case):
+    counts = Counts(case[0], {})
+    seen: list[str] = []
+    counts.unread = lambda page, line, why: seen.append(why)  # type: ignore[method-assign]
+    counts.strips("gaps.html", case[1]["gaps.html"])
+    assert not any("strip of counts" in why for why in seen)
+
+
+def test_the_quiet_stretches_beside_a_quote_follow_the_cases_own_setting(reader):
+    asked: list[int] = []
+    counts = SimpleNamespace(stretches=lambda hours=72: asked.append(hours) or [])
+    quotes = SimpleNamespace(counts=counts, said=SimpleNamespace(settings={"gap_hours": 24}))
+    row = [SimpleNamespace(utc=None)]
+    assert CaseQuotes._quiet(quotes, SimpleNamespace(row=row), "", 0, 0) == []  # type: ignore[arg-type]
+    assert asked == [24]
+
+
+def test_a_case_with_one_record_has_no_other_to_link(reader):
+    page = "<a href='/evidence?id=msg%3A1'>x</a>"
+    words = SimpleNamespace(records=["msg:1"])
+    assert pw.other_link(page, "", words, random.Random(1)) is None  # type: ignore[arg-type]  # noqa: S311
+
+
+def _lead(reader: PageReader, params: dict, note: str, rid: str) -> bool:
+    claim = SimpleNamespace(assumptions=[SimpleNamespace(params=params)])
+    kind, m = next((k, x) for k, p in _NOTES.items() if (x := p.match(note)))
+    return _note_holds(reader, claim, rid, "record", kind, m)  # type: ignore[arg-type]
+
+
+def test_a_record_on_a_named_app_is_not_elsewhere(reader):
+    f = next(f for f in reader.facts.recs.values() if f.kind == "message" and f.utc)
+    day = {"raw": "that day", "tz": "UTC"}
+    day |= {
+        "start_utc": f"{f.utc - timedelta(hours=1)}",
+        "end_utc": f"{f.utc + timedelta(hours=1)}",
+    }
+    for apps, right in ((["Signalgram"], True), ([f.app], False), ([f.app.upper()], False)):
+        note = f"A {f.app} message between the same people inside that day, outside {apps[0]}."
+        assert _lead(reader, {"channels": apps, "window": day}, note, f.id) is right
+
+
+def test_the_same_words_are_in_the_quotes_own_conversation(reader):
+    counts = reader.quotes.counts
+    long = [r for r in counts.messages if len(r.text.split()) > 5]
+    quote = next(r for r in long if len(counts.holding(r.text)) == 1)
+    words = {w.strip(".,?!").casefold() for w in quote.text.split() if len(w) > 2}
+    other = next(
+        (r, w)
+        for r in counts.messages
+        for w in words
+        if r.thread != quote.thread and re.search(rf"\b{re.escape(w)}\b", r.text)
+    )
+    note = "Uses “{}” in the same conversation.".format
+    params = {"quoted_text": quote.text}
+    assert not _lead(reader, params, note(other[1]), other[0].id)
+    own = quote.text.split()[0].strip(".,?!")
+    assert not _lead(reader, params, note(own), quote.id)  # the quoted message itself
+
+
+def test_a_name_that_shares_a_word_is_not_said_to_share_none(reader, monkeypatch):
+    a = next(a for a, x in reader.facts.accounts.items() if x[2])
+    _app, _ident, name = reader.facts.accounts[a][:3]
+    who = reader.facts.account(a)
+    monkeypatch.setattr("eval.fidelity.read_leads._who", lambda *_: True)
+    monkeypatch.setattr("eval.fidelity.read_leads._account_like", lambda *_: [a])
+    source = a.split(":")[1]
+    for person, right in (("Zed Quill", True), (f"Zed {name.split()[0].upper()}", False)):
+        m = _NOTES["no part"].fullmatch(
+            f"{source} account name for {who} shares no part of {person}."
+        )
+        assert m is not None
+        claim = SimpleNamespace(assumptions=[])
+        assert _note_holds(reader, claim, a, "account name", "no part", m) is right  # type: ignore[arg-type]
+
+
+def test_a_number_is_no_part_of_a_name():
+    assert not _name_words("DFIR Part 2") & _name_words("SUBJECT-2")
+    assert _name_words("Alice O'Neil") & _name_words("O\u2019NEIL, Pat")
