@@ -11,12 +11,14 @@ from __future__ import annotations
 import ast
 import html
 import io
+import json
 import re
 import sqlite3
 import zipfile
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -32,6 +34,7 @@ from core.bundle.verify import FAIL, PASS, verify_bundle
 from core.contracts import (
     AssumptionParams,
     CheckOutcome,
+    CheckResult,
     EvidenceStatus,
     ExcerptSplit,
     IdentityLinkStatus,
@@ -972,3 +975,61 @@ def test_a_file_that_was_not_imported_is_named_and_a_passphrase_is_never_kept(tm
     page = get(app, "/setup")
     assert page.status == 200 and b"[typed name 1] is not a readable PDF" in page.body
     assert '\u201c<span class="q">Leader.pdf</span>\u201d' in page.body.decode("utf-8")
+
+
+# What the left-out account is called, and what the left-out messages say.
+SAME_WORDS = {
+    "the same words": ("Deleted Account", ["Deleted Account"]),
+    "the name inside the quote": ("Deleted Account", ["ask Deleted Account about it"]),
+    "the quote inside the name": ("Deleted Account Two", ["Deleted Account"]),
+    "each said again": ("Deleted Account", ["Deleted Account", "Deleted Account", "deleted it"]),
+}
+
+
+@pytest.mark.parametrize("how", SAME_WORDS)
+def test_a_left_out_name_and_a_left_out_quote_may_say_the_same(
+    tmp_path, only_word_refusals, monkeypatch, how
+):
+    """A scoped bundle lists both, as two items: its own check read them as one listed twice and
+    refused the export (Claude review on PR 364)."""
+    name, bodies = SAME_WORDS[how]
+    conn = _case(tmp_path)
+    _audit(conn)
+    export.export_bundle(conn, tmp_path / "first.zip", EXPERT, counsel_confirmed=True)
+    with zipfile.ZipFile(tmp_path / "first.zip") as z:
+        kept = {
+            t: {
+                json.loads(x)["id"]
+                for x in export.jsonl_lines(z.read(f"tables/{t}.jsonl").decode())
+            }
+            for t in ("accounts", "messages")
+        }
+    accounts = [i for (i,) in conn.execute("SELECT id FROM accounts ORDER BY id")]
+    account = next(i for i in accounts if i not in kept["accounts"])
+    left = [i for (i,) in conn.execute("SELECT id FROM messages ORDER BY id")]
+    left = [i for i in left if i not in kept["messages"]][: len(bodies)]
+    assert len(left) == len(bodies)
+    conn.execute("UPDATE accounts SET display_name = ? WHERE id = ?", (name, account))
+    for i, body in zip(left, bodies, strict=True):
+        conn.execute("UPDATE messages SET body = ? WHERE id = ?", (body, i))
+    said = "; ".join(f"the whole message reads '{b}'" for b in bodies)
+    line = f" {name} sent it, and {name} again: {said}; {said}."
+    run = ContactCheck.run
+
+    def names_them(self: ContactCheck, *args: Any) -> CheckResult:
+        r = run(self, *args)
+        return r.model_copy(update={"detail": r.detail + line})
+
+    monkeypatch.setattr(ContactCheck, "run", names_them)
+    _audit(conn)
+    scoped = _exports(conn, tmp_path)[2]
+    conn.close()
+    found = {f.check: f for f in verify_bundle(tmp_path / "scoped.zip") if f.level == FAIL}
+    assert "scope" not in found, found["scope"].detail
+    with zipfile.ZipFile(tmp_path / "scoped.zip") as z:
+        lines = [json.loads(x) for x in export.jsonl_lines(z.read(export.WITHHELD).decode())]
+    listed = [(w["of"], w["name"]) for w in lines if w["kind"] == "name"]
+    want = {("account name", name), *(("quoted words", b) for b in bodies)}
+    assert sorted(listed) == sorted(want)  # each once
+    assert "[account name of a record this bundle leaves out 1] sent it" in scoped
+    assert not FORBIDDEN_WORDS.search(_own(scoped))

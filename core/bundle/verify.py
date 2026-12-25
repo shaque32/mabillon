@@ -517,7 +517,7 @@ def _withheld(
     keys = [
         (w["kind"], w.get("id", w.get("seq")), w.get("source_id"), w.get("table"))
         if w["kind"] != "name"
-        else (w["kind"], w["before"], w["name"], w["after"])
+        else (w["kind"], w["of"], w["before"], w["name"], w["after"])  # a name or quoted words
         for w in lines
     ]
     if len(keys) != len(set(keys)):
