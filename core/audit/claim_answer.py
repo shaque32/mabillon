@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.audit import claim_counts, claim_reach, claim_times
+from core.audit import claim_counts, claim_events, claim_reach, claim_times
 from core.audit.claim_calls import CallWords
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
@@ -566,7 +566,10 @@ class AnswerCheck:
                 with suppress(SearchError, TypeError, ValueError):  # _part names such a search
                     why = [*why, *reach.problems(p)]
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
-        return out or self._one_event(claim, answer)
+        out = out or self._one_event(claim, answer)
+        if not out and (why := claim_events.Events(self, claim, answer.parts).problem()):
+            out = [why]
+        return out
 
     def _span(self, claim: str, p: Part) -> tuple[int, int]:
         """Where a part stands in the claim."""

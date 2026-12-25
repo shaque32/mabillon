@@ -302,7 +302,7 @@ _TO_ACT = re.compile(
 )
 _SAME_ONE = re.compile(  # a sentence that goes on about the message or call of the one before
     r"\s*(?:it|(?:the|this|that) (?:message|text|imessage|call|post|e-?mail|voicemail))"
-    r"(?! (?:came|followed|also|then|later)\b)\b"
+    r"(?! (?:came|followed|also|then|later|logs?|records?|history|detail)\b)\b"
 )
 _IN_TOUCH = re.compile(
     r"(?:,? and [^,.;]{1,40}?)?(?: (?:was|were|is|are|had|stayed|kept|remained|been))+"
@@ -756,7 +756,9 @@ class Reading:
                     r"\b(?:from|to|with|between|by|of|in|on|at|about|for|and) $", before
                 )
                 both = under and under[0] == "and " and "between" not in before[-60:]
-                if not under or both or who_did:
+                # ", with QUILL sending one at 8:31": the act is QUILL's
+                led = m[0].endswith("ing") and re.search(r"(?:^|, )with $", before)
+                if not under or both or who_did or led and who.end == first + len(back):
                     subject = who
                     break
                 back = before[: under.start()]
@@ -1423,6 +1425,39 @@ class WhoCheck:
             return next(x for x in people if not fits(x, o)), o
         return None
 
+    def _known_as(
+        self,
+        claim: str,
+        span: tuple[int, int],
+        on: Sequence[Sides],
+        opened: Spans,
+        why: str,
+        confirm: tuple[str, str] | None,
+        labels: bool = False,
+    ) -> list[Someone]:
+        """Everybody a part puts on a side, a name of the document's as the number it stands for,
+        without the one an examiner is asked about."""
+        read, known = self.reading(claim), self.search.known
+        people = [
+            self._named_by(x, claim, why, on, True) if labels and x.has("name")
+            else x if any(p.kind == "name" or p.text.casefold() in known for p in x.pieces)
+            else self._named_by(x, claim, why, on)
+            for x in self._people(claim, span, on, opened)
+        ]  # fmt: skip
+        if any(o.row.direction == "missed" for o in on):  # "nobody answered" is the mark it has
+            people = [x for x in people if not _NOBODY.fullmatch(read.text[x.start : x.end])]
+        if confirm:
+            people = [x for x in people if not self._asked_about(x, on, *confirm)]
+        return people
+
+    def placed(
+        self, claim: str, span: tuple[int, int], rows: Sequence[Any], opened: Spans, p: Any
+    ) -> list[Someone]:
+        """Everybody a part of an answer puts on a side of the records it rests on."""
+        c = p.confirm
+        asked = (c.account, c.person) if c and c.account and c.person else None
+        return self._known_as(claim, span, self.on(rows), opened, p.why, asked)
+
     def unstored(
         self,
         claim: str,
@@ -1442,17 +1477,7 @@ class WhoCheck:
             mine = x.side == HOLDS and [p.text for p in x.named if p.kind == "name"]
             if mine and not any(set(mine) <= self.search.held_by(i) for i in ids):
                 return f"{ids[0]} stands in another phone's file than {mine[0].upper()}'s"
-        people = self._people(claim, span, on, opened)
-        known = self.search.known
-        people = [
-            self._named_by(x, claim, why, on, True) if labels and x.has("name")
-            else x if any(p.kind == "name" or p.text.casefold() in known for p in x.pieces)
-            else self._named_by(x, claim, why, on) for x in people
-        ]  # fmt: skip
-        if any(o.row.direction == "missed" for o in on):  # "nobody answered" is the mark it has
-            people = [x for x in people if not _NOBODY.fullmatch(read.text[x.start : x.end])]
-        if confirm:
-            people = [x for x in people if not self._asked_about(x, on, *confirm)]
+        people = self._known_as(claim, span, on, opened, why, confirm, labels)
         text = read.text[slice(*span)]
         if confirm:  # it may cite, beside the record it is about, those that point to the person
             lost = [x for x in people if on and not any(fits(x, o) for o in on)]

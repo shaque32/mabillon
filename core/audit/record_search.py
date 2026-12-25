@@ -1209,6 +1209,17 @@ class RecordSearch:
         names = (*self._shown.values(), *saved, *self.known)
         return {"".join(re.findall(r"[^\W_]+", _fold(n))) for n in names if n} - {""}
 
+    def chat(self, r: _Row) -> list[_Row]:
+        """The messages of the chat that a message stands in, in the order of their times."""
+        return [self._messages[n] for n in self._chats.get(r.group, ())]
+
+    @cached_property
+    def _chats(self) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for n, r in enumerate(self._messages):
+            out.setdefault(r.group, []).append(n)
+        return out
+
     def title(self, r: _Row) -> str:
         """What the phone calls the chat a message stands in."""
         return self._titles.get(r.group) or ""
