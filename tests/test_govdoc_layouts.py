@@ -1315,11 +1315,11 @@ def test_a_raised_number_that_does_not_fit_the_count_stays_and_is_noted(tmp_path
 
 
 def test_two_raised_numbers_in_a_paragraph_make_one_note(tmp_path, conn):
-    """No footnote opens with either. A power (10 and a raised 3) is no mark and gets no note."""
+    """No footnote opens with either. The 2 of an area is no mark and gets no note."""
     p = [
         *_calls(1, "4", 90),
         *_run(72, 104, ("They went to DIAZ", 11, 0), ("5", 7, 4.5), (" and to no other.", 11, 0)),
-        *_run(72, 118, ("2. The file holds 10", 11, 0), ("3", 7, 4.5), (" points.", 11, 0)),
+        *_run(72, 118, ("2. The room measures 40 m", 11, 0), ("2", 7, 4.5), (" in all.", 11, 0)),
     ]
     PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "t.pdf", [p]), conn)
     ids = conn.execute("SELECT id FROM govdoc_paragraphs ORDER BY para_no").fetchall()
@@ -1328,3 +1328,94 @@ def test_two_raised_numbers_in_a_paragraph_make_one_note(tmp_path, conn):
         " check the printed page",
         None,
     ]
+
+
+KEPT = "{}, stands in a sentence on page 1 and may be a footnote's mark; check the printed page"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("2. He was arrested on March 10", " and the phone was off."),
+        ("2. The log shows 10", " calls that day."),
+        ("2. He was arrested on March 9", " and the phone was off."),
+        ("2. The tower stands 9 km", " from the store."),
+    ],
+)
+@pytest.mark.parametrize("elsewhere", [False, True])
+def test_a_mark_after_a_number_is_never_a_second_number_unseen(
+    tmp_path, conn, before, after, elsewhere
+):
+    """'on March 10' and a raised 5 was stored as 'March 10 5', a number of the sentence, with no
+    note. It is left out when nothing else on the page can be footnote 5's mark; when something
+    can, it stays and the examiner is told."""
+    page = [
+        *body(["1. It rang four times."]),
+        *_run(72, 104, (before, 11, 0), ("5", 7, 4.5), (after, 11, 0)),
+        *_foot("5 Times are local.", 650),
+    ]
+    if elsewhere:
+        page += _run(72, 118, ("3. He left,", 11, 0), ("5", 7, 4.5), (" and slept.", 11, 0))
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "t.pdf", [page]), conn)
+    para = next(p for p in r.paragraphs if p.label == "2")
+    note = page_break_note(conn, para.id)
+    if elsewhere:
+        assert flat(para.text) == f"{before} 5{after}"
+        assert note == "a raised number, " + KEPT.format(5)
+    else:
+        assert flat(para.text) == f"{before}{after}"
+        assert note is None
+
+
+@pytest.mark.parametrize("text", ["2. He was arrested on March 10", "2. The room measures 40 m"])
+@pytest.mark.parametrize("written", ["raised", "\u00b2"])
+def test_a_number_that_may_be_a_mark_is_kept_and_noted(tmp_path, conn, text, written):
+    """The page's footnote 2 has no mark but the 2 after 'm' (or the character after '10', which
+    always stays): it may be a power or the mark."""
+    raised = written == "raised"
+    line = [(text, 11, 0), ("2", 7, 4.5), (" and so on.", 11, 0)]
+    p = [
+        *body(["1. It rang four times."]),
+        *(_run(72, 104, *line) if raised else [T(72, 104, f"{text}{written} and so on.")]),
+        *_foot("2 Times are local.", 650),
+    ]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "t.pdf", [p]), conn)
+    para = next(p for p in r.paragraphs if p.label == "2")
+    if raised and "March" in text:
+        assert flat(para.text) == f"{text} and so on."  # it can only be the mark
+        return
+    assert flat(para.text) == f"{text}{' 2' if raised else written} and so on."
+    assert page_break_note(conn, para.id) == "a raised number, " + KEPT.format(
+        "2" if raised else written
+    )
+
+
+def test_two_raised_numbers_after_values_both_stay(tmp_path, conn):
+    """'March 9' and '10', each with a raised 9: one of them is footnote 9's mark, and leaving
+    both out would turn 10 to the 9th into 10."""
+    p = [
+        *_run(72, 90, ("1. It rang on March 9", 11, 0), ("9", 7, 4.5), (" at noon.", 11, 0)),
+        *_run(72, 104, ("2. The drive holds 10", 11, 0), ("9", 7, 4.5), (" bytes.", 11, 0)),
+        *_foot("9 Times are local.", 650),
+    ]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "t.pdf", [p]), conn)
+    assert [flat(p.text) for p in r.paragraphs if p.label] == [
+        "1. It rang on March 9 9 at noon.",
+        "2. The drive holds 10 9 bytes.",
+    ]
+    assert all(
+        "a raised number, 9," in (n or "") for t, n in _notes(conn, r).items() if t[1] == "."
+    )
+
+
+def test_a_raised_number_at_a_paragraphs_end_does_not_hide_the_next_number(tmp_path):
+    """The raised 3 stays, for no footnote opens with it, and it hid the full stop: paragraph 3
+    was read as the end of paragraph 2."""
+    full = "2. The log shows that nobody answered the calls."
+    while stringWidth(f"{full} It rang.", "Times-Roman", 11) < W - 150:
+        full = full.replace("nobody", "nobody there", 1)
+    lines = ["1. The phone was seized.", f"{full} It rang."]
+    p = body([lines[0]], pitch=14) + _run(72, 104, (lines[1], 11, 0), ("3", 7, 4.5))
+    p += body(["3. He left."], top=118)
+    r = parse(write(tmp_path / "t.pdf", [p]))
+    assert [x.label for x in r.paragraphs] == ["1", "2", "3"]

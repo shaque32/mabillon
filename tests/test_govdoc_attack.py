@@ -147,6 +147,129 @@ def test_a_numbered_paragraph_is_no_footnote(tmp_path):
     assert [t for _, t in got[4:]][0].startswith("1. See Report")
 
 
+HEAD = "PROBABLE CAUSE"
+
+
+def _underlined(p: Page, text: str, below: float) -> None:
+    p.put(LEFT, text)
+    p.c.line(LEFT, H - p.y - below, LEFT + stringWidth(text, ROMAN, p.size), H - p.y - below)
+    p.y += p.pitch
+
+
+@pytest.mark.parametrize("below", [1.5, 3.0, 5.0])
+@pytest.mark.parametrize("size", [9.0, 12.0])
+@pytest.mark.parametrize("form", ["{}. {}", "{}) {}", "¶ {}. {}"])
+def test_paragraphs_under_an_underlined_heading_are_no_footnote(tmp_path, below, size, form):
+    """The page before ends in a footnote with no full stop. Everything under the heading's own
+    underline was stored as the rest of that footnote."""
+    want = numbered(*enumerate((CALLS, STORE, NIGHT), 5), form=form)
+
+    def one(p: Page) -> None:
+        listed(numbered(*enumerate((CALLS, STORE, NIGHT), 1), form=form), gap=8)(p)
+        p.para(form.format(4, "It rang.¹"))
+        p.y, p.size = 660, size
+        p.put(LEFT, "¹ Available at https://www.example.org/method")
+
+    def two(p: Page) -> None:
+        _underlined(p, HEAD, below)
+        p.y += 6
+        listed(want, gap=8)(p)
+
+    got = read(draw(tmp_path / "a.pdf", one, two))
+    assert got[-5:-1] == [(None, HEAD), *want]
+    assert got[-1] == (None, "¹ Available at https://www.example.org/method")
+
+
+@pytest.mark.parametrize("size", [9.0, 12.0])
+def test_a_signature_under_its_line_is_no_footnote(tmp_path, size):
+    def one(p: Page) -> None:
+        p.para(f"1. {CALLS}¹")
+        p.y, p.size = 660, size
+        p.put(LEFT, "¹ The times are those the report lists, as shown on")
+
+    def two(p: Page) -> None:
+        p.para(f"2. {STORE} {CAMERA} {NIGHT}", gap=40)
+        p.c.line(LEFT, H - p.y, LEFT + 180, H - p.y)
+        p.y += 14
+        p.para("SA John Roe")
+
+    got = read(draw(tmp_path / "a.pdf", one, two))
+    assert got[1][0] == "2" and (None, "SA John Roe") in got
+
+
+@pytest.mark.parametrize("mark", ["40 m²", "raised", "all of them,²"])
+@pytest.mark.parametrize("line", ["under the heading", "across the text"])
+def test_paragraphs_under_a_drawn_line_are_no_footnotes(tmp_path, mark, line):
+    """A 2 in the text above, a drawn line, and a paragraph that opens with '2.'. A footnote so
+    numbered is set smaller than the text."""
+    want = numbered(*enumerate((STORE, NIGHT, CAMERA), 2))
+
+    def page(p: Page) -> None:
+        text = f"1. The room measures {'40 m' if mark == 'raised' else mark}"
+        p.put(LEFT, text)
+        x = LEFT + stringWidth(text, ROMAN, 12)
+        if mark == "raised":
+            p.put(x, "2", size=7, rise=5)
+        p.put(x + 8, "and was locked.")
+        p.y += p.pitch + 8
+        if line == "under the heading":
+            _underlined(p, HEAD, 1.5)
+        else:
+            p.put(LEFT, HEAD)
+            p.c.line(LEFT, H - p.y - 12, LEFT + 144, H - p.y - 12)
+            p.y += p.pitch + 6
+        p.y += 6
+        listed(want, gap=8)(p)
+
+    got = read(draw(tmp_path / "a.pdf", page))
+    assert got[1:] == [(None, HEAD), *want]
+
+
+def test_a_note_under_a_table_does_not_take_the_text_below_it(tmp_path):
+    want = numbered(*enumerate((STORE, NIGHT), 2))
+
+    def page(p: Page) -> None:
+        p.para(f"1. {CAMERA} {CALLS} {STORE}¹", gap=12)
+        p.put(LEFT, "¹ Times are local.")
+        p.y += 28
+        listed(want, gap=8)(p)
+
+    got = read(draw(tmp_path / "a.pdf", page))
+    assert got == [("1", f"1. {CAMERA} {CALLS} {STORE}¹"), (None, "¹ Times are local."), *want]
+
+
+@pytest.mark.parametrize(
+    ("form", "size"),
+    [*((f, 9.0) for f in ("{}. {}", "{}) {}", "({}) {}", "[{}] {}", "{} {}")), ("{} {}", 12.0)],
+)
+def test_a_footnote_and_its_end_on_the_next_page(tmp_path, form, size):
+    """As Writer sets them: a drawn line close under the text, the end of the page before's note
+    under it, then the page's own. In the text's own type only a plain number opens one: a
+    numbered line of that size is a paragraph for all the reader can tell."""
+    times = "Times are as shown on the phone, and the examiner has not verified the clock of"
+
+    def one(p: Page) -> None:
+        p.para(f"1. {CALLS}¹ {STORE}")
+        p.c.line(LEFT, H - 640, LEFT + 117, H - 640)
+        p.y, p.size = 652, size
+        p.put(LEFT, form.format(1, times))
+
+    def two(p: Page) -> None:
+        p.para(f"2. {NIGHT} It rang.²")
+        p.c.line(LEFT, H - 640, LEFT + 117, H - 640)
+        p.y, p.size = 652, size
+        p.put(LEFT, "any device.")
+        p.y += 13
+        p.put(LEFT, form.format(2, "Two rang."))
+
+    assert read(draw(tmp_path / "a.pdf", one, two)) == [
+        ("1", f"1. {CALLS} {STORE}"),
+        ("2", f"2. {NIGHT} It rang."),
+        (None, f"{form.format(1, times)} any device."),
+        (None, form.format(2, "Two rang.")),
+    ]
+
+
 # ---------------------------------------------------------------- where a paragraph ends
 
 
