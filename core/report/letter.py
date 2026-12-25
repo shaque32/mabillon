@@ -12,12 +12,21 @@ from __future__ import annotations
 
 import html
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from core.restore.store import load_excerpts, load_exhibits
+from core.report.fmt import q
+from core.restore.store import load_exhibits, stale_reason, tally
+from core.selection.audit import label_unsure, reworded
 
 # 1.1.0: the draft names the product Mabillon (formerly Baker). Nothing else changed.
-LETTER_VERSION = "1.1.0"
+# 1.2.0: says only what the case shows. The files listed are part of the evidence produced, not
+# all of it; only a curated report is said to hold what an examiner chose; a file that does not
+# state its coverage is said to not state it; the request leaves out what was already produced;
+# an exhibit's names and times are not counted as messages, and counsel is told of an
+# exhibit still to be searched, which is not counted, and of a line whose words are in a message
+# with other punctuation, or beside words that were not compared, which is not listed as not
+# located.
+LETTER_VERSION = "1.2.0"
 
 
 @dataclass(frozen=True)
@@ -50,22 +59,88 @@ def needs_request(conn: sqlite3.Connection) -> list[SourceLine]:
     return [s for s in _evidence_sources(conn) if s.fidelity != "full_extraction"]
 
 
-def _exhibits_not_found(conn: sqlite3.Connection) -> list[tuple[str, int, int]]:
-    """(exhibit label, quoted messages not found, quoted messages) for each exhibit with a miss."""
-    out = []
+def has_evidence(conn: sqlite3.Connection) -> bool:
+    """Whether any phone file is in the case."""
+    return bool(_evidence_sources(conn))
+
+
+@dataclass
+class _Quoted:
+    """What the case's exhibits quote, as far as the request must speak of it."""
+
+    # exhibit label, quoted messages not found, quoted messages: each exhibit with a miss
+    missing: list[tuple[str, int, int]] = field(default_factory=list)
+    other: int = 0  # not misses, because a message holds the same words with other punctuation
+    # exhibit label, quoted messages found, or found with other punctuation, beside words or a
+    # time that were not compared and may be part of the message
+    unsure: list[tuple[str, int]] = field(default_factory=list)
+    due: int = 0  # exhibits with no current search, which says nothing of a miss
+
+
+def _quoted(conn: sqlite3.Connection) -> _Quoted:
+    out = _Quoted()
     for ex in load_exhibits(conn):
-        excerpts = load_excerpts(conn, ex.id)
-        missing = sum(
-            1
-            for x in excerpts
-            if conn.execute(
-                "SELECT 1 FROM exhibit_matches WHERE excerpt_id = ? LIMIT 1", (x.id,)
-            ).fetchone()
-            is None
-        )
-        if missing:
-            out.append((ex.label, missing, len(excerpts)))
+        if stale_reason(conn, ex.id) or not (t := tally(conn, ex.id)).searched:
+            out.due += 1
+            continue
+        same = reworded(conn, ex.id).values()
+        apart = sum(label_unsure(conn, lk) for lk in same)
+        out.other += len(same) - apart
+        if t.missing > len(same):
+            out.missing.append((ex.label, t.missing - len(same), t.quoted))
+        if n := len(t.unsure) + apart:
+            out.unsure.append((ex.label, n))
     return out
+
+
+def _unsure_note(unsure: list[tuple[str, int]]) -> str:
+    n = sum(k for _label, k in unsure)
+    where = "; ".join(f"{label}: {k}" for label, k in unsure)
+    it = "it" if n == 1 else "them"
+    return (
+        f"[Before sending: {n} quoted message{' is' if n == 1 else 's are'} not listed as not "
+        f"located ({where}), but the exhibit prints words or a time beside {it} that Mabillon did "
+        "not compare with the phone records. If those are part of the message, ask for it too. The "
+        "exhibit's page shows them.]"
+    )
+
+
+def _items(ns: list[int], total: int) -> str:
+    """Which listed files a sentence is about: "It" and "Each" for all, else "Items 1, 3"."""
+    if total == 1:
+        return "It"
+    if len(ns) == total:
+        return "Each"
+    return f"Item{'' if len(ns) == 1 else 's'} {', '.join(map(str, ns))}"
+
+
+def _what_was_produced(srcs: list[SourceLine]) -> str:
+    """What the listed files are, as far as each file and its format say."""
+    curated = [n for n, s in enumerate(srcs, start=1) if s.fidelity == "curated_report"]
+    unstated = [n for n in range(1, len(srcs) + 1) if n not in curated]
+    listed = "file" if len(srcs) == 1 else "files"
+    said = f"The phone evidence produced in discovery so far includes the {listed} listed below."
+    if curated:
+        who = _items(curated, len(srcs))
+        said += (
+            f" {who} are examiner-generated reports."
+            if who.startswith("Items")
+            else f" {who} is an examiner-generated report."
+        ) + (
+            " A report of this kind contains only the records the examiner chose to include, so it "
+            "does not show the full contents of the extraction it was generated from."
+        )
+    if unstated:
+        who = _items(unstated, len(srcs))
+        does = "do" if who.startswith("Items") else "does"
+        said += f" {who} {does} not state whether everything in the extraction is included."
+    return said
+
+
+def _as_reported(extraction_type: str) -> str:
+    if extraction_type == "unknown":
+        return "[not stated in the report]"
+    return extraction_type.replace("_", " ")
 
 
 def request_letter(conn: sqlite3.Connection) -> str | None:
@@ -89,11 +164,8 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
         "",
         "Dear [Name]:",
         "",
-        "The phone evidence produced in discovery so far consists of the examiner-generated "
-        "report(s) listed below. A report of this kind contains only the records the examiner "
-        "chose to include, so it does not show the full contents of the extraction it was "
-        "generated from. To review that evidence completely, the defense requests the following "
-        "for each device listed:",
+        _what_was_produced(srcs) + " To review that evidence completely, the defense requests "
+        "the following for each device listed, except what has already been produced:",
         "",
         "1. The complete forensic extraction in its native format (for example the full "
         "extraction package or image produced by the acquisition tool, and any reader package "
@@ -106,7 +178,7 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
         "the time zone and display settings applied.",
         "4. The examiner's notes and any processing logs for the extraction and the report.",
         "",
-        "Reports produced so far:",
+        "Files this request covers:",
         "",
     ]
     for n, s in enumerate(srcs, start=1):
@@ -118,28 +190,48 @@ def request_letter(conn: sqlite3.Connection) -> str | None:
         lines += [
             f"  {n}. {s.file_name} ({coverage})",
             f"     Device: {s.device or '[not stated in the report]'}",
-            f"     Extraction type as reported: {s.extraction_type.replace('_', ' ')}",
+            f"     Extraction type as reported: {_as_reported(s.extraction_type)}",
             f"     Tool as reported: {s.tool or '[not stated in the report]'}",
             f"     Extraction date as reported: {s.extracted_at_utc or '[not stated]'}"
             + (" (UTC)" if s.extracted_at_utc else ""),
             f"     SHA-256 of the file received: {s.sha256}",
         ]
-    missing = _exhibits_not_found(conn)
-    if missing:
+    quoted = _quoted(conn)
+    other, due = quoted.other, quoted.due
+    if quoted.missing:
         lines += [
             "",
             "In addition, some messages quoted in the government's exhibits could not be "
-            "located in the report(s) above, so the defense cannot review them in context:",
+            "located in the phone records produced so far, so the defense cannot review them in "
+            "context:",
             "",
         ]
         lines += [
             f"  - {label}: {m} of {n} quoted message{'' if n == 1 else 's'} not located"
-            for label, m, n in missing
+            for label, m, n in quoted.missing
         ]
         lines += [
             "",
             "Please produce the native records for those messages with their surrounding "
             "conversations, or identify where they appear in the material already produced.",
+        ]
+    if other:
+        lines += [
+            "",
+            f"[Before sending: {other} quoted message{' is' if other == 1 else 's are'} not listed "
+            "as not located. The phone records do not hold "
+            f"{'it' if other == 1 else 'them'} word for word, but a message holds the same words "
+            "with different punctuation. The exhibit's page shows which.]",
+        ]
+    if quoted.unsure:
+        lines += ["", _unsure_note(quoted.unsure)]
+    if due:  # no names: the Exhibits page marks each one
+        lines += [
+            "",
+            f"[Before sending: this draft does not say whether the messages in {due} "
+            f"exhibit{'' if due == 1 else 's'} were located. The files in the case, or Mabillon's "
+            "search, changed after the last search, or the case held no message to search. The "
+            f"Exhibits page marks {'it' if due == 1 else 'each one'}.]",
         ]
     if full:
         lines += [
@@ -177,9 +269,9 @@ def letter_body(conn: sqlite3.Connection) -> str:
             else "<p class='muted'>No evidence source is imported.</p>"
         )
         return "".join(out)
-    names = ", ".join(html.escape(s.file_name) for s in srcs)
+    names = ", ".join(q(s.file_name) for s in srcs)
     out.append(
-        f"<p>This audit covers what the supplied reports contain: {names}. Records an examiner "
+        f"<p>Not recorded as a full extraction: {names}. Records an examiner "
         "left out of a curated report were not available to Mabillon, so a finding here can change "
         "once the full extraction is reviewed. Below is a draft request for the full "
         "extraction and the extraction summary, for counsel to review. It is not legal advice "

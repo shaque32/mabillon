@@ -16,16 +16,16 @@ import html
 import sqlite3
 
 from core.report.fmt import typed, value
-from core.report.letter import needs_request, request_letter
-from core.report.restore import context_table, exhibit_section, match_notes
+from core.report.letter import has_evidence, needs_request, request_letter
+from core.report.restore import NO_RELATED, context_table, exhibit_section, match_notes
 from core.restore.store import (
     MAX_EXHIBIT_CHARS,
     load_excerpt,
-    load_excerpts,
     load_exhibit,
     load_exhibits,
     load_match,
     stale_reason,
+    tally,
 )
 from core.restore.view import ContextView, Line, ThreadInfo, match_view
 from ui import records as screen_records
@@ -114,7 +114,7 @@ def conversation(conn: sqlite3.Connection, view: ContextView) -> str:
         + f".</p>{note}{table}"
     ]
     if not view.related:
-        out.append("<p class='muted'>No other thread shares these participants' identifiers.</p>")
+        out.append(NO_RELATED)
         return "".join(out)
     out.append(
         f"<details class='related'><summary>Related threads between the same participants "
@@ -148,16 +148,11 @@ def conversation(conn: sqlite3.Connection, view: ContextView) -> str:
     return "".join(out)
 
 
-def _found_counts(conn: sqlite3.Connection, ex_id: str) -> tuple[int, int]:
-    excerpts = load_excerpts(conn, ex_id)
-    found = sum(
-        1
-        for x in excerpts
-        if conn.execute(
-            "SELECT 1 FROM exhibit_matches WHERE excerpt_id = ? LIMIT 1", (x.id,)
-        ).fetchone()
-    )
-    return found, len(excerpts)
+def _found_cell(conn: sqlite3.Connection, ex_id: str, stale: str | None) -> str:
+    if stale:
+        return "Search again"
+    t = tally(conn, ex_id)
+    return f"{t.found} of {t.quoted}" if t.searched else "Not searched yet"
 
 
 def _option_text(text: str, label: str, limit: int = 80) -> str:
@@ -188,7 +183,8 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
             "<a href='/request-letter'>Draft request for the full extraction</a></p>"
         )
     if exhibits:
-        rows = [(ex, _found_counts(conn, ex.id), stale_reason(conn, ex.id)) for ex in exhibits]
+        due = [(ex, stale_reason(conn, ex.id)) for ex in exhibits]
+        rows = [(ex, _found_cell(conn, ex.id, stale), stale) for ex, stale in due]
         # the Status column shows only when an exhibit needs searching again; when every one
         # is current it would say "Current" on every row
         stale_any = any(stale is not None for _, _, stale in rows)
@@ -196,10 +192,10 @@ def exhibits_page(conn: sqlite3.Connection, page: Page) -> str:
             "<table class='exhibits'><thead><tr><th>Exhibit</th><th>Quoted messages found</th>"
             "<th>Added</th>" + ("<th>Status</th>" if stale_any else "") + "</tr></thead>"
         )
-        for ex, (found, total), stale in rows:
+        for ex, found, stale in rows:
             out.append(
                 f"<tr><td><a href='{e(link('/exhibit', id=ex.id))}'>{q(ex.label)}</a></td>"
-                f"<td class='n'>{found} of {total}</td>"
+                f"<td class='n'>{found}</td>"
                 f"<td class='meta'>{typed(screen_records.by(ex.added_by))}, "
                 f"{e(ex.added_at_utc.strftime('%Y-%m-%d %H:%M UTC'))}</td>"
                 + (f"<td class='meta'>{e(stale or 'Current')}</td>" if stale_any else "")
@@ -295,13 +291,14 @@ def match_page(conn: sqlite3.Connection, page: Page, match_id: str) -> str | Non
     body_row = conn.execute("SELECT body FROM messages WHERE id = ?", (m.record_id,)).fetchone()
     if ex is None or body_row is None:
         return None
+    unsure = excerpt.id in tally(conn, ex.id).unsure
     out = [
         f"<div class='pg-match'><p class='back'><a href='{e(link('/exhibit', id=ex.id))}'>"
         f"{icon('back')}Back to {e(ex.label)}</a></p>",
         f"<h1>Quoted message {excerpt.seq} in context</h1>",
         f"<p class='prints'>The exhibit prints:</p><blockquote>{q(excerpt.text)}</blockquote>",
         "<ul class='notes'>"
-        + "".join(f"<li>{n}</li>" for n in match_notes(excerpt, m, body_row[0]))
+        + "".join(f"<li>{n}</li>" for n in match_notes(excerpt, m, body_row[0], unsure))
         + "</ul>",
         f"<p class='muted tiers'>Match tier derived: found and verified by code (matcher "
         f"{e(m.matcher_version)}). Messages are observed.</p>",
@@ -314,7 +311,12 @@ def match_page(conn: sqlite3.Connection, page: Page, match_id: str) -> str | Non
 
 def letter_page(conn: sqlite3.Connection, page: Page) -> str:
     text = request_letter(conn)
-    if text is None:
+    if not has_evidence(conn):
+        body = (
+            "<div class='pg-letter'><h1>Request for the full extraction</h1><p>No phone file is in "
+            "this case yet, so no request is drafted.</p></div>"
+        )
+    elif text is None:
         body = (
             "<div class='pg-letter'><h1>Request for the full extraction</h1><p>Every evidence "
             "source in this case is recorded as a full extraction, so no request is drafted.</p>"

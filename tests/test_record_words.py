@@ -60,7 +60,7 @@ GROUPS = {
     ),
     "names": (
         "persons.name person_aliases.alias contacts.name accounts.display_name threads.title "
-        "devices.label case_events.name govdocs.title"
+        "devices.label case_events.name govdocs.title exhibits.label"
     ),
     "numbers and files": (
         "accounts.identifier contacts.identifier messages.sender_raw message_recipients.raw "
@@ -78,11 +78,12 @@ HOW = {"end": "{0} || ' {1}'", "start": "'{2} ' || {0}", "whole": "'{2}'"}
 
 
 def _case(folder: Path) -> sqlite3.Connection:
-    """case01, with an event an expert defined, so that every name field holds a name."""
+    """case01, with an event and an exhibit an expert added, so every name field holds a name."""
     conn = rp.build_case("case01", folder / "case01.db")
     paragraph = conn.execute("SELECT min(id) FROM govdoc_paragraphs").fetchone()[0]
     row = ("the meeting", "2026-03-14", "2026-03-14", paragraph, "x", EXPERT, "2026-12-24")
     conn.execute("INSERT INTO case_events VALUES (?, ?, ?, ?, ?, ?, ?)", row)
+    add_exhibit(conn, "Exhibit 4", "we never spoke of this", ExcerptSplit.LINE, EXPERT)
     conn.commit()
     return conn
 
@@ -443,6 +444,9 @@ REPROS = (
     ("attachments.file_name", "deleted messages", "It shows deleted messages."),
     ("sources.file_name", "was deleted", "The chat was deleted."),
     ("govdoc_paragraphs.label", "the leader", "He is the leader of it."),
+    ("exhibits.label", "Leader", "PETROV is Leader of the cell"),
+    ("exhibits.label", "the leader", "REYES sent it to Exhibit 4 and is the leader."),
+    ("exhibits.label", "Deleted messages", "The phone holds Deleted messages."),
     ("persons.name", "Leader 2", "PETROV is Leader 2 of three"),
     ("messages.body", "he was the leader ok", "PETROV was the leader ok"),
     ("contacts.name", 'the "leader"', "PETROV is the leader of it."),
@@ -987,7 +991,7 @@ def _decide_everything(conn: sqlite3.Connection, who: str) -> None:
     actions.add_person(conn, "Quentin Vale", who)
     device = conn.execute("SELECT id FROM devices ORDER BY id").fetchone()[0]
     actions.name_device(conn, device, ["ITEM 9"], who)
-    add_exhibit(conn, "Exhibit 4", "see you there", ExcerptSplit.LINE, who)
+    add_exhibit(conn, "Exhibit 5", "see you there", ExcerptSplit.LINE, who)
     redecide(conn, who)
     claims = [r[0] for r in conn.execute("SELECT DISTINCT claim_id FROM verdicts")]
     for claim in claims:

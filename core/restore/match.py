@@ -4,7 +4,10 @@ No model takes part. For one excerpt (one quoted message from the exhibit):
 
 1. Cores. The excerpt as pasted, then, if that finds nothing, the text after a label the
    exhibit printed in front of the message ("3/12/2026 4:15 PM PETROV: ..."), then each of those
-   without a closing period, comma or other sentence mark. Wrapping quotation marks and leading or
+   without a closing period, comma or other sentence mark. A label may also be the line or lines
+   above the message, when they hold only a time or date and a name ("Petrov 8:03 PM"). Last, the
+   same without a time printed after the message ("... by friday 8:03 PM"), which counts only
+   where the phone's message ends too. Wrapping quotation marks and leading or
    trailing ellipses are set aside. A core found after a label must still be at least two words.
 2. Methods, in order: exact (character for character), tolerant, then transliteration
    (core/restore/fold.py). The first core and method that finds anything decides the excerpt.
@@ -30,7 +33,9 @@ from typing import NamedTuple
 from core.contracts import MatchMethod, SourceRef
 from core.restore.fold import even_variants, fold, folded_text, has_cyrillic
 
-MATCHER_VERSION = "1.0.0"
+# 1.1.0: a name and time printed on the lines above a message, and a time printed after it, are
+# set aside like a label in front of it.
+MATCHER_VERSION = "1.1.0"
 MAX_MATCHES = 25  # per excerpt; more than this and the text is too common to place
 LABEL_SCAN = 120  # a printed label (time, sender) is looked for in this many leading characters
 
@@ -42,6 +47,32 @@ LABEL_END_RE = re.compile(r"[:\]\)>|]\s+|\s[-–—]\s+")
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'"), ("‘", "’"))
 CLOSING_MARKS = ".,;:!?"
+
+# A time or date as an exhibit prints it beside a message.
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+CLOCK_RE = re.compile(
+    r"(?<![\w:])\d{1,2}:\d{2}(?::\d{2})?(?![\d:])(?:\s?[ap]\.?m\b\.?)?"
+    r"(?:\s?\(?(?:(?:utc|gmt)(?:\s?[+−-]\d{1,2}(?::?\d{2})?)?|[ecmp][sd]t)\b\)?)?",
+    re.IGNORECASE,
+)
+DATE_RE = re.compile(
+    r"(?<!\w)(?:\d{1,4}([/.-])\d{1,2}\1\d{2,4}"
+    rf"|{_MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?"
+    rf"|\d{{1,2}}\s+{_MONTH}\.?(?:,?\s+\d{{4}})?)(?!\w)",
+    re.IGNORECASE,
+)
+DAY_RE = re.compile(
+    r"\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|today|yesterday)\b",
+    re.IGNORECASE,
+)
+# Beside a time or date (each written as NUL): a day at the start of the text, or at its end.
+_GAP = r"[\s,.()\[\]|·•–—-]*"
+_DAY_BEFORE_RE = re.compile(rf"^[\0\s,.()\[\]|·•–—-]*{DAY_RE.pattern}(?={_GAP}\0)", re.IGNORECASE)
+_DAY_AFTER_RE = re.compile(rf"(?<=\0){_GAP}{DAY_RE.pattern}(?={_GAP}$)", re.IGNORECASE)
+LABEL_WORDS = 4  # a name printed with the time is at most this many words
 
 
 class Body(NamedTuple):
@@ -117,18 +148,74 @@ def segments(text: str, a: int, b: int) -> list[tuple[int, int]]:
     return [(x, y) for x, y in out if any(ch.isalnum() for ch in text[x:y])]
 
 
-def core_groups(excerpt: str) -> list[list[tuple[int, int]]]:
+def without_times(text: str, days: bool = False) -> str:
+    """The text without the times and dates in it. A day goes with a time or date it is printed
+    beside, at the start or the end of the text: anywhere else it may be a word of the message
+    ("Friday confirmed", "paid today 8:03 PM"). With days, every day goes."""
+    text = DATE_RE.sub("\0", CLOCK_RE.sub("\0", text))
+    text = DAY_RE.sub(" ", text) if days else _DAY_AFTER_RE.sub("", _DAY_BEFORE_RE.sub("", text))
+    return text.replace("\0", " ")
+
+
+def _time_only(text: str) -> bool:
+    return not WORD_RE.search(DATE_RE.sub(" ", CLOCK_RE.sub(" ", text)))
+
+
+def _printed_above(text: str) -> bool:
+    """The text above a message is only what a phone's screen prints there: a time or date and,
+    at most, a name. A word in lower case is a sentence's, not a name's (a handle has its @).
+    A short sentence in capitals still passes, so a match says when what was set aside is no name
+    the case holds (core/restore/store.py, Tally.unsure)."""
+    if not (CLOCK_RE.search(text) or DATE_RE.search(text)):
+        return False
+    rest = [w for w in without_times(text, days=True).split() if WORD_RE.search(w)]
+    first = (w.lstrip("([{<\"'“‘«*•·-–—") for w in rest)
+    return len(rest) <= LABEL_WORDS and not any(w[:1].islower() for w in first)
+
+
+def _label_ends(excerpt: str) -> list[int]:
+    """Where the words may start after what the exhibit printed in front of or above them."""
+    stop = min(len(excerpt), LABEL_SCAN)
+    ends = {m.end() for m in LABEL_END_RE.finditer(excerpt, 0, stop)}
+    for m in re.finditer(r"\n", excerpt[:stop]):
+        if _printed_above(excerpt[: m.start()]):
+            ends.add(m.end())
+    return sorted(ends)
+
+
+def _time_starts(excerpt: str) -> list[int]:
+    """Where the times and dates printed after the message may start, the last first. A date with
+    no time is not one: it is more often the message's own word."""
+    clocks = [m.span() for m in CLOCK_RE.finditer(excerpt)]
+    blanked = CLOCK_RE.sub(lambda m: "\0" * len(m.group()), excerpt)
+    dates = [m.span() for m in DATE_RE.finditer(blanked)]
+    starts: list[int] = []
+    end, timed = len(excerpt), False
+    for a, b in sorted((*clocks, *dates), reverse=True):
+        if WORD_RE.search(excerpt, b, end):
+            break
+        timed = timed or (a, b) in clocks
+        if timed:
+            starts.append(a)
+        end = a
+    return starts
+
+
+def core_groups(excerpt: str, times: bool = False) -> list[list[tuple[int, int]]]:
     """Candidate parts of the excerpt to search for, the fullest first, grouped by where they
     start (the excerpt as pasted, then after each printed label): each group holds the part with
-    and without its closing marks."""
-    starts = [0] + [
-        m.end() for m in LABEL_END_RE.finditer(excerpt, 0, min(len(excerpt), LABEL_SCAN))
-    ]
+    and without its closing marks. With times, the same groups without a time printed after the
+    message come last."""
+    starts = [0, *_label_ends(excerpt)]
+    stops = [len(excerpt), *(_time_starts(excerpt) if times else ())]
     seen: list[tuple[int, int]] = []
     groups: list[list[tuple[int, int]]] = []
-    for n, s in enumerate(starts):
-        a, b = _unwrap(excerpt, s, len(excerpt))
-        if n and len(WORD_RE.findall(excerpt[a:b])) < 2:
+    for s, stop in ((s, stop) for stop in stops for s in starts if s < stop):
+        cut = s > 0 or stop < len(excerpt)
+        if stop < len(excerpt):  # and the mark that set the time apart: "(8:03 PM)", "- 8:03 PM"
+            stop = s + len(excerpt[s:stop].rstrip(" \t\r\n\f\v([|·•-–—"))
+        a, b = _unwrap(excerpt, s, stop)
+        if cut and len(WORD_RE.findall(excerpt[a:b])) < 2:
             continue
         variants = [(a, b)]
         while b > a and excerpt[b - 1] in CLOSING_MARKS:
@@ -147,7 +234,7 @@ def core_groups(excerpt: str) -> list[list[tuple[int, int]]]:
 
 def cores(excerpt: str) -> list[tuple[int, int]]:
     """Candidate parts of the excerpt to search for, the fullest first."""
-    return [c for group in core_groups(excerpt) for c in group]
+    return [c for group in core_groups(excerpt, times=True) for c in group]
 
 
 # ---------------------------------------------------------------- the search
@@ -168,8 +255,11 @@ def _find_aligned(needle: str, hay: str, start: int) -> int:
     return -1
 
 
-def _find_in_order(needles: Sequence[str], hay: str) -> list[tuple[int, int]] | None:
-    """Leftmost word-aligned placement of each needle, in order, not overlapping."""
+def _find_in_order(
+    needles: Sequence[str], hay: str, last: bool = False
+) -> list[tuple[int, int]] | None:
+    """Leftmost word-aligned placement of each needle, in order, not overlapping. With last, the
+    final needle is placed where it occurs last."""
     spans: list[tuple[int, int]] = []
     pos = 0
     for n in needles:
@@ -178,6 +268,13 @@ def _find_in_order(needles: Sequence[str], hay: str) -> list[tuple[int, int]] | 
             return None
         spans.append((i, i + len(n)))
         pos = i + len(n)
+    if last:
+        n, (at, _) = needles[-1], spans[-1]
+        i = hay.rfind(n)
+        while i > at and not _aligned(hay, i, i + len(n)):
+            i = hay.rfind(n, 0, i + len(n) - 1)
+        if i > at:
+            spans[-1] = (i, i + len(n))
     return spans
 
 
@@ -227,12 +324,14 @@ class Index:
 
     def search(self, excerpt: str, method: MatchMethod, segs: list[tuple[int, int]]) -> list[Found]:
         out: list[Found] = []
+        # a time was set aside after these words, so they count only at a message's end (verify)
+        last = WORD_RE.search(excerpt, segs[-1][1]) is not None
         if method is MatchMethod.EXACT:
             needles = [excerpt[a:b] for a, b in segs]
             for body in self.bodies:
                 if needles[0] not in body.text:
                     continue
-                spans = _find_in_order(needles, body.text)
+                spans = _find_in_order(needles, body.text, last)
                 if spans:
                     out.append(Found(body.record_id, body.ref, method, tuple(spans), tuple(segs)))
             return out
@@ -251,7 +350,7 @@ class Index:
             ):
                 continue  # same script on both sides: not a transliteration
             f = fold(body.text, level)  # type: ignore[arg-type]
-            spans = _find_in_order(needles, f.text)
+            spans = _find_in_order(needles, f.text, last)
             if spans:
                 mapped = tuple(f.span(i, j) for i, j in spans)
                 out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))
@@ -282,14 +381,15 @@ def find(excerpt: str, index: Index) -> Outcome:
     return Outcome()
 
 
-def find_every(excerpt: str, index: Index) -> Outcome:
+def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
     """Every message the excerpt is verified in, for a caller that must not guess which one is
     meant (core/selection/picks.py). As in find, the first starting point that finds anything
     decides (the excerpt as pasted, then after a printed label), but there every part, with and
     without its closing marks, is searched with every method. Each message is returned once,
-    with its first match: the fullest part, the strictest method."""
+    with its first match: the fullest part, the strictest method. times: as in core_groups, for
+    an exhibit's message, never for words a document quotes."""
     texts = index.texts
-    for group in core_groups(excerpt):
+    for group in core_groups(excerpt, times):
         best: dict[str, Found] = {}
         dropped = 0
         decided: tuple[int, int] | None = None
@@ -327,6 +427,11 @@ def verify(excerpt: str, body: str, m: Found) -> bool:
         return False
     if not _valid_spans(m.spans, len(body)) or not _valid_spans(m.excerpt_spans, len(excerpt)):
         return False
+    after = excerpt[m.excerpt_spans[-1][1] :]
+    if WORD_RE.search(after) and not (
+        _time_only(after) and not WORD_RE.search(body, m.spans[-1][1])
+    ):
+        return False  # only a printed time may be set aside there, and only at the message's end
     for (a, b), (c, d) in zip(m.excerpt_spans, m.spans, strict=True):
         x, y = excerpt[a:b], body[c:d]
         if not any(ch.isalnum() for ch in x) or not _aligned(body, c, d):

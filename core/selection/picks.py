@@ -40,7 +40,7 @@ from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.restore.fold import fold
 from core.restore.match import WORD_RE, Found, Index, Outcome, core_groups, find_every, segments
-from core.restore.store import load_excerpts, load_exhibits
+from core.restore.store import load_excerpts, load_exhibits, tally
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
 SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most this many words
@@ -70,6 +70,7 @@ class Lookup:
     places: tuple[Place, ...] = ()  # one message, or its copies on other sources
     found: int = 0  # messages the matcher found the words in, in the whole case
     loose: int = 0  # more messages holding the same words with different punctuation
+    before: str = ""  # text in front of those words that some of these messages do not hold
     skipped: str | None = None  # why the words were not looked up
     part: bool = False  # only the words after a colon or dash were found, not the whole quote
     span: tuple[int, int] | None = None  # in the paragraph text, quotation marks excluded
@@ -152,7 +153,9 @@ class _Words:
     marks: dict[str, list[str]]  # messages with no letter or digit, by their marks
     # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
     # page that shows the same quotes again does not read every message for them again
-    looked: dict[tuple[str, bool], tuple[Outcome, frozenset[str]]] = field(default_factory=dict)
+    looked: dict[tuple[str, bool], tuple[Outcome, tuple[tuple[int, frozenset[str]], ...]]] = field(
+        default_factory=dict
+    )
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -267,22 +270,28 @@ def look_up(
     each printed label are looked for too."""
     looked = _words_of(index).looked
     if (words, whole) not in looked:
+        outcome = find_every(words, index, times=not whole)
         fullest = [group[0] for group in core_groups(words)]  # from each start: as pasted, labels
         nets = fullest[:1] if whole else fullest
+        if outcome.core is not None and WORD_RE.search(words, outcome.core[1]):
+            nets = [*nets, outcome.core]  # found without the time the exhibit prints after it
         looked[words, whole] = (
-            find_every(words, index),
-            frozenset().union(*(same_words(words[a:b], index) for a, b in nets)),
+            outcome,
+            tuple((a, frozenset(same_words(words[a:b], index))) for a, b in nets),
         )
-    outcome, same = looked[words, whole]
+    outcome, nets_found = looked[words, whole]
+    same = frozenset().union(*(ids for _start, ids in nets_found))
     matched = {f.record_id for f in outcome.found}
     loose = same - matched
     hits = tuple(sorted(matched | loose))
+    rest = loose - nets_found[0][1] if nets_found else loose  # held only from after a label
+    before = next((words[:a].strip() for a, ids in nets_found if ids & rest), "")
     text = " ".join(words.split())
     part = (
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])
     )
     places = () if part or loose else place(conn, outcome.found)
-    return Lookup(text, seq, places, len(matched), len(loose), part=part, hits=hits)
+    return Lookup(text, seq, places, len(matched), len(loose), part=part, hits=hits, before=before)
 
 
 # ---------------------------------------------------------------- the three kinds of pick
@@ -305,9 +314,22 @@ def document_lookups(
 
 
 def exhibit_lookups(conn: sqlite3.Connection, exhibit_id: str, index: Index) -> list[Lookup]:
-    """Each quoted message of a pasted exhibit, as Context Restore split it, looked up again.
-    Empty when Context Restore has not searched the exhibit yet."""
-    return [look_up(conn, x.text, x.seq, index) for x in load_excerpts(conn, exhibit_id)]
+    """Each quoted message of a pasted exhibit, as Context Restore split it, looked up again; a
+    name or a time printed beside one, which Context Restore does not count, is not placed, but
+    every message holding it may be one the exhibit quotes. Empty when Context Restore has not
+    searched the exhibit yet."""
+    aside = tally(conn, exhibit_id).aside
+    return [
+        Lookup(
+            " ".join(x.text.split()),
+            x.seq,
+            skipped="only a name, a time, or one word printed beside them",
+            hits=look_up(conn, x.text, x.seq, index).hits,
+        )
+        if x.id in aside
+        else look_up(conn, x.text, x.seq, index)
+        for x in load_excerpts(conn, exhibit_id)
+    ]
 
 
 def exhibit_ids(conn: sqlite3.Connection) -> list[tuple[str, str]]:
