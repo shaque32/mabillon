@@ -185,7 +185,6 @@ def test_a_figure_in_the_claims_own_words_stands_in_the_message(
     [
         ("ADEYEMI met QUILL and wrote about a lamp.", ""),
         ("ADEYEMI paid QUILL and wrote about a lamp.", ""),
-        ("ADEYEMI wrote QUILL to use the back door in order to avoid notice.", ""),
         ("ADEYEMI wrote QUILL about a lamp.", ""),
     ],
 )

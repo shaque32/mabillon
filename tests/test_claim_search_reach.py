@@ -157,7 +157,6 @@ def test_a_second_phone_of_the_same_person_counts():
     [
         ("The call on March 4, 2026 lasted only one minute.", "call"),
         ("QUILL did not answer ADEYEMI's call at 6:00 p.m. on March 6, 2026.", "missed"),
-        ("ADEYEMI's message made no mention of a price.", "text"),
         ('The entire message read "bring the lamp to the shed".', "text"),
         ("QUILL began a call to LIND at 11:00 a.m. on March 4, 2026, which ended at 11:05 a.m.",
          "to otto"),
@@ -319,9 +318,6 @@ def test_a_count_in_what_a_message_says_and_a_part_of_a_figure_count_no_records(
         ("Three calls from ADEYEMI to QUILL are recorded for March 4 to March 6, 2026, missed ones"
          " included.", "call,noon,missed", [calls(**FROM_HER)]),
         ("Calls from ADEYEMI to QUILL were placed on March 4 and March 6, 2026.", "call,noon", []),
-        # a message or a call that only describes another thing
-        ("QUILL answered ADEYEMI on March 4, 2026, without message content of any other kind.",
-         "reply", []),
         # none of those just counted, and cited
         ("ADEYEMI called QUILL twice, on March 4 and at noon on March 6, 2026, and neither call"
          " lasted more than a minute.", "call,noon", []),

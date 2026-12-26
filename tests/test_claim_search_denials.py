@@ -134,3 +134,56 @@ def test_the_first_and_the_last_of_those_just_told_of():
 def test_a_not_that_denies_nothing(claim):
     p, m = phone()
     assert "claim's own word" not in p.refused(claim, part(claim, "shown", m))
+
+
+@pytest.mark.parametrize(
+    ("claim", "text"),
+    [
+        # the message is said to hold the word, and holds another
+        ("QUILL told NOOR that only the back door was open.", "back door open. front one too"),
+        ("QUILL told NOOR that he alone knew.", "only u and otto know"),
+        ("QUILL wrote that it was the first of the lamps.", "it is one of the lamps"),
+        # the claim's own words again, after the comma
+        ("When QUILL wrote NOOR that the car was here, nobody answered.", TEXT),
+        ("When QUILL asked who took the jack, nobody said that they had it.", "who took the jack"),
+        ("QUILL, who wrote that the car was here, never called.", TEXT),
+        ("Writing NOOR that the car was here, QUILL did not name a price.", TEXT),
+    ],
+)
+def test_the_word_must_be_the_messages_own(claim, text):
+    p = Phone()
+    m = p.message("03-04 10:00", text, out=True)
+    assert p.refused(claim, part(claim, "shown", (m, text)))
+
+
+@pytest.mark.parametrize(
+    ("claim", "text"),
+    [
+        ("QUILL told NOOR that only the back door was open.", "only the back door is open"),
+        ("QUILL told NOOR that it was the first lamp.", "its the first lamp"),
+        ("QUILL wrote NOOR that nobody had told him.", "nobody told me"),
+        ("QUILL told NOOR that he owed no more than 500.", "i owe 500 at most"),
+    ],
+)
+def test_the_word_that_the_message_has_passes(claim, text):
+    p = Phone()
+    m = p.message("03-04 10:00", text, out=True)
+    assert p.refused(claim, part(claim, "shown", (m, text))) == ""
+
+
+@pytest.mark.parametrize(
+    ("claim", "text"),
+    [
+        ("NOOR's message made no mention of a price.", "bring the lamp"),
+        ("NOOR wrote that she was waiting and gave no date.", "still waiting"),
+        ("NOOR answered QUILL without message content of any other kind.", "ok"),
+        ("NOOR declined, writing that she was not doing that.", "i am not doing that"),
+        ("NOOR wrote QUILL to use the back door in order to avoid notice.", "use the back door"),
+    ],
+)
+def test_the_price_right_ones_that_stay_open(claim, text):
+    """True, and turned away: code cannot tell these from the same words beside a record that
+    speaks against them. The examiner reads them."""
+    p = Phone()
+    m = p.message("03-04 10:00", text)
+    assert p.refused(claim, part(claim, "shown", (m, text)))

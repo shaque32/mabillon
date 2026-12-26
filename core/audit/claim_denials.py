@@ -8,7 +8,7 @@ it. This check asks the question the other way round. Every "not", "no", "never"
 - claim_reach.py read it, or the record's own mark says it ("was not answered", of a missed call);
 - a search of the part carries it, by that module's own test;
 - it stands inside what a message is said to say, and then a message that the part cites must
-  itself say no to something;
+  itself say no to something, or hold that very "only" or "first";
 - or it has one of a few plain shapes that deny nothing, or that code can read off the records:
   "a picture with no text", "lasted only 41 seconds", "no later than", "the first came at 9:20".
 
@@ -18,6 +18,7 @@ Every other one is refused. A wording that nobody thought of is then open, never
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -33,7 +34,7 @@ _WORD = re.compile(
     r"\b(?:(?P<no>not|cannot|never|no|nobody|no one|none|nothing|nowhere|neither|nor|without|unable"
     r"|(?:refus|declin|fail|neglect|omit|decid|chose|avoid)\w*(?= (?:to|against)\b)"
     r"|(?:refus|declin|ignor|avoid|withh[eo]ld|lack)\w*|failure)"
-    r"|(?P<only>only|solely|sole|exclusively|alone|merely|always|every(?!one|body)\w*)|(?P<first>first|earliest)"
+    r"|(?P<only>only|solely|sole|exclusively|alone|merely|always)|(?P<first>first|earliest)"
     r"|(?P<last>last|latest|final))\b"
     r"|(?<=[a-z])(?P<nt>n['’]t)\b",
     re.I,
@@ -60,6 +61,8 @@ _TOLD = re.compile(
     r"|declin\w*|fail\w*|ignor\w*)\b)[^.;])*$",
     re.I,
 )
+# "QUILL to NOOR, March 4, 2026, 15:39: no plans Sunday": a line of a log, and then its words
+_LINE = re.compile(r"\b[A-Z][\w'’.-]* (?:to|>|->) [A-Z][^;:]{0,60}(?::\d\d[^;:]{0,20})?: [^;:.]*$")
 _NOT_A_PERSON = re.compile(
     r"\b(?:records?|logs?|data|reports?|extraction|review|analysis|exam\w*|files?|history|evidence"
     r"|investigators?|agents?|detectives?|officers?|analysts?|affiant|I|we|clear|plain|true|fact"
@@ -78,6 +81,29 @@ _SAYS_NO = re.compile(
     re.I,
 )
 
+# "When NOOR asked who had it, nobody ...", "QUILL, who said that it was ready, never ...":
+# the words after the comma are the claim's own again
+_ASIDE = re.compile(
+    r"(?:^(?:up)?on|^in|\b(?:when|after|before|as|once|while|since|because|although|though|if"
+    r"|until|who|whom|which|having))\b[^,]*$",
+    re.I,
+)
+# "nobody said", "never told her", "did not say": what is denied is the saying itself
+_OF_SAYING = re.compile(
+    r"(?:\w+ ){0,2}?(?:said|sa(?:ys?|id|ying)|ask\w*|told|tell\w*|wr[io]t\w*|text\w*|answer\w*"
+    r"|repl[iy]\w*|respon\w*|messag\w*|mention\w*|inform\w*|warn\w*|explain\w*|claim\w*)\b",
+    re.I,
+)
+_SAME_WORD = {  # an only or a first that a message is said to say, in the message's own words
+    "only": r"only|just|solo",
+    "merely": r"only|just|solo",
+    "always": r"always|allways|siempre|every ?(?:time|day)",
+    "alone": r"alone|by (?:my|your|him|her)self|solo",
+    "first": r"first|1st|primero?",
+    "last": r"last|final|finally|ultimo",
+    "final": r"last|final|finally|ultimo",
+}
+
 # ---------------------------------------------------------------- plain shapes
 
 _NUMBER = (
@@ -91,6 +117,10 @@ _LEADS = re.compile(  # words that come right after, by what the word is
     r"|(?P<bound>no|not) (?:more|fewer|less|later|earlier|longer) than\b|(?P<both>not) only\b"
     r"|(?P<name>first|last) (?:names?|initials?)\b"
     rf"|(?P<span>first|last) (?:(?:{_NUMBER}) )?{_UNITS} (?:of|before|after)\b"
+    # an amount that claim_answer.py holds against the records
+    rf"|(?P<under>not) (?:even |quite )?{_NUMBER} {_UNITS} (?:had |have |later|after|before|passed)"
+    r"|(?P<longest>none|neither)(?: call| of (?:them|these|which))?"
+    r" (?:ran|running|lasted|lasting|went|going) (?:past|over|beyond|longer than|more than)\b"
     r"|(?P<some>first|last) (?:two|three|four|\d) (?:digits|letters)\b",
     re.I,
 )
@@ -102,6 +132,7 @@ _BLANK = re.compile(  # "no text", "without any accompanying words": what one me
     r"|passed|reached|was sent)\b)",
     re.I,
 )
+_NOT_TAKEN = re.compile(r"without (?:a |any |ever )?(?:connect(?:ion|ing)|an answer)\b", re.I)
 # "The first came at 9:20", "of these the last was", "after the first": one of several just told
 # of, whose order claim_reach.py reads off the cited records
 _ONE_OF = re.compile(
@@ -141,29 +172,53 @@ def problem(reach: Reach, p: Part) -> str:
 def _of(reach: Reach, p: Part, t: _Text, rows: Sequence[Any]) -> str:
     read = _read(reach, t, rows)
     own = [m for m in _WORD.finditer(t.all, t.start, t.end) if not _chose(t.all, m)]
-    told = len([m for m in _WORD.finditer(ca._blank(p.words)) if m["no"] or m["nt"]]) - sum(
-        bool(m["no"] or m["nt"]) for m in own
-    )
+    told = _reported(p, own)
     for m in own:
         if m.start() in read or _plain(t, m, rows):
             continue
-        kind = "none" if m["no"] or m["nt"] else str(m.lastgroup)
-        if _is_told(t, m.start()):
-            told += kind == "none"
+        if _is_told(t, m):
+            told.append(m)
             continue
+        kind = _kind(m)
         if reach._carried(p, t, m, "all" if kind == "only" else kind, list(rows)):  # noqa: SLF001
             return (
                 f"{m[0]!r} is the claim's own word, and neither the records it cites nor a search"
                 " shows it: the part with that word is open; what the records do hold can stay"
                 " shown in a part of its own"
             )
-    texts = [r.text for r in rows if r.group and (r.text or "").strip()]
-    if told > 0 and texts and not any(_SAYS_NO.search(x) for x in texts):
-        return (
-            "it says that a message says no to something, and no message it cites does: that is"
-            " open, or it differs"
-        )
+    for m in told:
+        if not _LEADS.match(m.string, m.start()) and not _says_so(rows, m):
+            return (
+                f"it says that a message says {m[0]!r}, or something like it, and no message it"
+                " cites does: that is open, or it differs"
+            )
     return ""
+
+
+def _kind(m: re.Match[str]) -> str:
+    return "none" if m["no"] or m["nt"] else str(m.lastgroup)
+
+
+def _reported(p: Part, own: Sequence[re.Match[str]]) -> list[re.Match[str]]:
+    """The words in what the part says that a message says, which its own words leave out."""
+    left = Counter(m[0] for m in own)
+    out = []
+    for m in _WORD.finditer(ca._blank(p.words)):  # noqa: SLF001
+        if left[m[0]]:
+            left[m[0]] -= 1
+        elif not _chose(m.string, m):
+            out.append(m)
+    return out
+
+
+def _says_so(rows: Sequence[Any], m: re.Match[str]) -> bool:
+    """Whether a cited message says no to something, or has this very only or first."""
+    texts = [r.text for r in rows if r.group and (r.text or "").strip()]
+    if not texts:
+        return _kind(m) == "none"
+    word = m[0].lower()
+    same = re.compile(rf"\b(?:{_SAME_WORD.get(word, re.escape(word))})\b", re.I)
+    return any((_SAYS_NO if _kind(m) == "none" else same).search(x) for x in texts)
 
 
 def _chose(text: str, m: re.Match[str]) -> bool:
@@ -178,12 +233,20 @@ def _read(reach: Reach, t: _Text, rows: Sequence[Any]) -> set[int]:
     return out | {m.start() for m, _, _ in reach._spoken(t, text, list(rows))}  # noqa: SLF001
 
 
-def _is_told(t: _Text, at: int) -> bool:
-    """Whether a place stands in what somebody is said to have said, and not in what the claim or
+def _is_told(t: _Text, word: re.Match[str]) -> bool:
+    """Whether a word stands in what somebody is said to have said, and not in what the claim or
     its records are said to show."""
-    before = t.all[t.sentence(at)[0] : at]
+    before = t.all[t.sentence(word.start())[0] : word.start()]
+    if _LINE.search(before):
+        return True
     m = _TOLD.search(before)
-    return bool(m) and not _NOT_A_PERSON.search(before[: m.start()])
+    if not m or _NOT_A_PERSON.search(before[: m.start()]):
+        return False
+    if "," in m[0] and (word["no"] or word["nt"]):
+        if _OF_SAYING.match(t.all[word.end() :].lstrip()):
+            return False
+    aside = _ASIDE.search(before[: m.start()]) or re.match(r"\w+ing\b", before)
+    return not (aside and "," in m[0])
 
 
 def _plain(t: _Text, m: re.Match[str], rows: Sequence[Any]) -> bool:
@@ -192,6 +255,8 @@ def _plain(t: _Text, m: re.Match[str], rows: Sequence[Any]) -> bool:
         return True
     if _BLANK.match(t.all, m.start()):  # some record it cites holds no words
         return any(r.group and not (r.text or "").strip() for r in rows)
+    if _NOT_TAKEN.match(t.all, m.start()):  # every call it cites is marked so
+        return bool(rows) and all(r.direction == "missed" for r in rows)
     if not (m["first"] or m["last"]):
         return False
     if not _TOLD_OF_MANY.search(t.all[: m.start()] + t.all[m.end() :]):
