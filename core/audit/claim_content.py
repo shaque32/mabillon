@@ -106,6 +106,44 @@ def code_not_held(said: str, texts: Sequence[str]) -> str:
     return next((c for c in codes if not any(re.sub(r"\D", "", c) in t for t in held)), "")
 
 
+def code_held(before: str, words: str, texts: Sequence[str]) -> bool:
+    """Whether a part says no more than a code, "419018", that every message cited gives, with or
+    without its hyphen: `before` is the claim up to it."""
+    m = re.fullmatch(r"\W*(?P<w>[^\d]*?)(?P<n>\d[\d -]{2,8}\d)\W*", words)
+    if not m or not _A_CODE.search(before[-40:] + m["w"]):
+        return False
+    told = {w.casefold() for w in re.findall(r"[^\W\d_]+", m["w"])}
+    return bool(texts) and all(
+        told <= {w.casefold() for w in re.findall(r"[^\W\d_]+", t)} | {"a", "the", "of", "was"}
+        and any(_bare(x["n"]) == _bare(m["n"]) for x in _GIVES_CODE.finditer(t))
+        for t in texts
+    )
+
+
+def _bare(code: str) -> str:
+    return re.sub(r"\D", "", code)
+
+
+_A_CODE = re.compile(r"\b(?:code|pin|passcode|password)\b[^.;\d]*$", re.I)
+_GIVES_CODE = re.compile(
+    r"\b(?:code|pin|passcode|password)\b[^\d.!?;\n]{0,20}(?P<n>\d(?:[ -]?\d)*)", re.I
+)
+
+
+def _lists(after: str, n: float) -> bool:
+    """Whether what a number counts follows it one by one: "three places: a, b and c", "two
+    payments, one of ... and the other of ..."."""
+    m = re.match(r" [^:,.;]{1,40}(?P<by>:|,(?= one\b)) (?P<x>(?:[^.;]|\.(?=\d))*)", after)
+    if not m:
+        return False
+    if m["by"] == ",":
+        return (
+            len(re.findall(r"\b(?:one|(?:the|an)?other|(?:the )?(?:second|third|last))\b", m["x"]))
+            == n
+        )
+    return len([x for x in re.split(r",(?: and)? | and ", m["x"]) if x.strip()]) == n
+
+
 def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls: bool) -> str:
     """The first figure of a part that no message it cites holds, or "". `said` is the part with
     its quotes, days, times, names, telephone numbers and counts blanked."""
@@ -122,6 +160,8 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
             continue  # a name with a number in it
         if not m["cur"]:
             if calls or n == 1 or _NAMES_IT.search(before) or _OF_TIME.match(after):
+                continue
+            if m["w"] and _lists(after, n):
                 continue
             of = _OF_WORDS.match(after)
             if of and n <= 12 and not any(of["n"][:4].casefold() in t.casefold() for t in texts):

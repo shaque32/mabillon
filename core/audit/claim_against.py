@@ -264,13 +264,18 @@ def _denied(t: _Report, own: list[str], others: Sequence[Any]) -> str:
     held = [c for x in own for c in cs._clauses(x)]
     starts = cs._STARTS_NO.search(whole) or held and all(h.denied for h in held)
     stems = set().union(*(c.stems for c in cs._clauses(text)))
+    points = re.search(r"\b(?:him|her|it|them|there)\b", text)
     asks = set()
     for r in others:
         said = cs._plain(r.text)
         if not (cs._NO.search(said) or _NO_IS_YES.search(said)):
             asked = [c.stems for c in cs._clauses(said) if c.asked or "?" not in said]
             # "are you away sunday?", "no": it says nothing against her being home
-            asks |= set().union(*(x for x in asked if not x - stems - cs._HOLLOW - _TELLS), set())
+            for x in asked:
+                left = x - stems - cs._HOLLOW - _TELLS
+                # "did u talk to the guy": of the report "that he had talked to him"
+                if not left or points and len(left) == 1 and stems <= x:
+                    asks |= x
     if starts and stems & asks and not any(stems & h.stems for h in held):
         return f"the message it cites says no to it: {whole[:40]!r}"
     return ""
@@ -309,6 +314,11 @@ _HE_DID = re.compile(
     r"(?:(?:in fact|been|already|also|just|since|now|indeed|yet) )*(?P<v>[a-z]{3,})\b"
     r"(?P<rest>[^.,;]*)"
 )
+_REACHED = re.compile(  # "the letter had reached him": he had received the letter
+    r"\W*(?:that )?(?P<x>(?:the|a|an|his|her|this|that|it)\b[^.,;]*?) (?P<a>(?:had|has|have|did) )?"
+    r"(?P<no>not |never )?reach(?:ed)? (?:him|her|them)\b",
+    re.I,
+)
 _VAGUE = re.compile(r"(?: (?:it|that|this|them|those|these|any|one|ones|yet|anything|either))*\W*")
 _TURNS_ON = re.compile(r"\b(?:other|another|second|next|instead|rest|only|once|too)\b", re.I)
 
@@ -322,6 +332,8 @@ def _turned_verb(text: str, own: list[str], others: list[str], bare: bool = Fals
     """ "that he had received the box" of "no, i didnt get that one", and the other way round: the
     writer's own act, told with the same verb or one that means the same, of the same thing."""
     text = cs._plain(text)
+    if x := _REACHED.match(text):
+        text = f"he {x['a'] or ''}{x['no'] or ''}received {x['x']}{text[x.end() :]}"
     m = re.match(r"(?P<v>[a-z]{3,})\b(?P<rest>[^.,;]*)", text) if bare else _HE_DID.match(text)
     if not m or _TURNS_ON.search(text) or cs._NO.search(m["rest"]) or cs._LESS.search(m["rest"]):
         return ""
@@ -453,6 +465,37 @@ def other_app(t: _Report, near: Sequence[Any]) -> str:
     return ""
 
 
+_CODE_OF = re.compile(  # "a BeReal verification code", "Your Clubhouse code is"
+    r"(?P<s>[A-Z][\w&'-]*(?: [A-Z][\w&'-]*)*)(?: [a-z-]+){0,2} (?:code|passcode|PIN)\b"
+)
+_NO_SERVICE = frozenset(
+    "your the a an my this use enter new here verification security login access account sms text"
+    " one time short zip area code pin passcode confirmation activation authentication".split()
+)
+
+
+def _services(text: str) -> list[str]:
+    """Whose codes a text speaks of, as it writes the names."""
+    said = (m["s"].split() for m in _CODE_OF.finditer(cs._plain(text)))
+    names = (" ".join(w for w in x if w.casefold() not in _NO_SERVICE) for x in said)
+    return [n for n in names if n]
+
+
+def other_code(words: str, rows: Sequence[Any], names: Sequence[str]) -> str:
+    """ "a BeReal code", of messages that each give the code of another service and do not name
+    that one. `words` are a part's without the names of the case, `names` what their senders are
+    called."""
+    texts = [cs._plain(r.text) for r in rows]
+    held = [_services(x) for x in texts]
+    for said in _services(words) if held and all(held) else ():
+        words_ = set(said.casefold().split())
+        if not cs._like(said, [*texts, *names]) and not any(
+            words_ & set(x.casefold().split()) for each in held for x in each
+        ):
+            return f"the message it cites gives a code of {held[0][0]}, not of {said}"
+    return ""
+
+
 _KIN = (
     r"(?:my |the )?(?:mom|mother|ma|dad|father|pops|brother|bro|sister|sis|wife|husband|boss|cousin"
     r"|uncle|aunt|son|daughter|nephew|girlfriend|boyfriend|landlord|neighbou?r)"
@@ -470,7 +513,7 @@ _FIRST = re.compile(r"\b(?:i|im|i'?m|i'?ve|i'?ll|i'?d|id|me|my|mine|we|us|our)\b
 _BE = {"is": "be", "was": "be", "were": "be", "are": "be", "has": "have", "had": "have"}
 
 
-_SMALL = frozenset("the a an his her him you u me it them".split())
+_SMALL = frozenset("the a an his her him you u me it them himself herself".split())
 
 
 def _act(verb: str, rest: str) -> tuple[str, str]:
@@ -495,7 +538,7 @@ def of_another(search: Any, claim: str, t: _Report, sides: set[str]) -> str:
         return ""  # it names somebody else, and may mean them
     for x in cs._NAME.finditer(ca._flat(claim)):
         words = set(cs._words(re.sub(r"['’]s\b", "", x[0])))
-        if not x[0].isupper() and not words & (sides | cs._PLAIN_CAPITALS | cs._CALENDAR):
+        if not x[0].isupper() and not words & (sides | cs._PLAIN_CAPITALS | cs._CALENDAR | _FREE):
             if not _apps_in(x[0]):
                 return ""
     text = "\n".join(cs._plain(r.text) for r in t.mine)

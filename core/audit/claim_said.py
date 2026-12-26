@@ -183,6 +183,12 @@ def may_agree(told: str, h: _Said, held: Sequence[_Said]) -> bool:
     )
 
 
+def _denied_words(text: str) -> set[str]:
+    """What stands after each "not", up to the end of its clause."""
+    return {w for c in _clauses(text) for m in _NO.finditer(c.text)
+            for w in _content(c.text[m.end() :])}  # fmt: skip
+
+
 class _Report(NamedTuple):
     """What a part reports of what was written."""
 
@@ -446,6 +452,7 @@ class Said:
             if (
                 t.quotes
                 or _WEIGHS.search(t.text)
+                or _denied_words(t.text) != _denied_words(whole)
                 or stems - held - _OF_A_FIGURE
                 or not (stems & held or figures)
                 or figures - set().union(*map(figures_in, texts))

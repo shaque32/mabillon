@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo, available_timezones
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.audit import (
+    claim_against,
     claim_agrees,
     claim_confirm,
     claim_counts,
@@ -40,7 +41,7 @@ from core.audit import (
     claim_who,
 )
 from core.audit.claim_calls import CallWords, of_calls_alone, of_each
-from core.audit.claim_content import Content, code_not_held, figure_not_held
+from core.audit.claim_content import Content, code_held, code_not_held, figure_not_held
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_phones import other_phone
@@ -1200,6 +1201,8 @@ class AnswerCheck:
         if not rows or not all(rows):
             return []
         texts = any(r.group for r in rows)
+        if code_held(claim[: self._span(claim, p)[0]], p.words, [r.text for r in rows if r.group]):
+            return ["the records it cites give this code: it does not differ"]
         # reported words that the message holds as they are: what else the part says is read here
         same = claim_said.Said(self).rest_of(claim, p, rows) if texts else None
         said = _flat(p.words) if same is None else same
@@ -1675,6 +1678,10 @@ class AnswerCheck:
             )  # fmt: skip
             figure = figure or code_not_held(_blank(claim)[at:end], [r.text for r in texts])
             why = figure and f"the figure {figure!r} stands in no message it cites"
+        if not why and texts == rows and re.search(r"\bcode|\bPIN\b", said):
+            names = [n for r in texts if r.sides[0]
+                     for n in self.search.printed(r.sides[0], r.device_id)]  # fmt: skip
+            why = claim_against.other_code(self.search.without_names(said), texts, names)
         return [why] if why else []
 
     def _none_longer(self, claim: str, p: Part) -> list[str]:
@@ -2040,6 +2047,12 @@ class AnswerCheck:
                 )
             ):
                 continue  # "set for 1pm to 3pm": an hour that the message speaks of
+            if wanted & told and len(moments) == 1 and moments[0][1]:  # one message, sent at one
+                sent = _minute_of(moments[0][0])
+                rest = [w for o in _CLOCK.finditer(_undated(words)) if o.start() != m.start()
+                        for w in _minutes(o)]  # fmt: skip
+                if any(abs(sent - w) <= 2 for w in rest):
+                    continue
             if not any(known for _, known in moments):
                 if not re.search(r"\b(UTC|GMT)\b", claim):
                     out.append(

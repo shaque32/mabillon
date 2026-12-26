@@ -228,3 +228,87 @@ def test_a_plain_contradiction_does_not_pass(claim: str, texts: list[str]) -> No
 )
 def test_what_is_no_plain_contradiction_passes(claim: str, texts: list[str]) -> None:
     assert _split(claim, texts) == ""
+
+
+@pytest.mark.parametrize(
+    ("claim", "texts", "ok"),
+    [
+        # a code of another service
+        ("QUILL got a PayPal code, 254176.", ["<254176 is your Venmo code. Do not share"], False),
+        ("QUILL got a Google verification code.", ["<Your Uber code is 4471."], False),
+        ("QUILL got a CashApp code, 254176.", ["<Your Cash App code is 254176"], True),
+        ("QUILL got a Lamp House code, 254176.", ["<Your Verification Code is 254176"], True),
+        ("QUILL got an SMS code, 254176.", ["<Your Venmo code is 254176"], True),
+        # a question quoted as a statement
+        ('ADEYEMI told QUILL, "you were up there."', ["<odd. you were up there, right?"], False),
+        ('ADEYEMI wrote to QUILL, "u still have it."', ["<u still have it?"], False),
+        ('ADEYEMI asked QUILL, "u still have it."', ["<u still have it?"], True),
+        ('ADEYEMI wrote to QUILL, "bring the ladder"', ["<bring the ladder?"], True),
+        ('QUILL wrote to ADEYEMI about having to "get the lamp."', [">Had to get the lamp."], True),
+        # "not yet", what reached somebody, and what somebody else has
+        (
+            "ADEYEMI told QUILL that she had already spoken to him.",
+            [">did u speak to the landlord", "<not yet"],
+            False,
+        ),
+        (
+            "ADEYEMI told QUILL that she had not yet spoken to him.",
+            [">did u speak to the landlord", "<not yet"],
+            True,
+        ),
+        (
+            "ADEYEMI told QUILL that she would be home with him on Sunday.",
+            [">are you away sunday?", "<no"],
+            True,
+        ),
+        ("ADEYEMI told QUILL that the parcel had reached her.", ["<i didnt get the parcel"], False),
+        ("ADEYEMI told QUILL that the parcel had reached her.", ["<got the parcel"], True),
+        ("QUILL told ADEYEMI that he had it himself.", ["<need the ladder", ">otto has it"], False),
+        ("QUILL told ADEYEMI that he had it himself.", ["<otto has it?", ">no, i have it"], True),
+        # a number that counts what the claim then lists, and an hour of the message
+        (
+            "ADEYEMI listed three shops for QUILL: Alder St, Main St and Oak St.",
+            ["<shops are Alder St, Main St, Oak St"],
+            True,
+        ),
+        (
+            "ADEYEMI listed four shops for QUILL: Alder St, Main St and Oak St.",
+            ["<shops are Alder St, Main St, Oak St"],
+            False,
+        ),
+        ("ADEYEMI offered QUILL three lamps.", ["<i have lamps for you"], False),
+        (
+            "A text ADEYEMI sent QUILL on March 4, 2026 at 10:00 a.m. announced lunch at 12pm.",
+            ["<Free lunch today at 12pm!"],
+            True,
+        ),
+        (
+            "A text ADEYEMI sent QUILL on March 4, 2026 at 10:00 a.m. announced lunch at 1pm.",
+            ["<Free lunch today at 12pm!"],
+            False,
+        ),
+    ],
+)
+def test_services_questions_and_lists(claim: str, texts: list[str], ok: bool) -> None:
+    assert (_split(claim, texts) == "") == ok
+
+
+@pytest.mark.parametrize(
+    ("head", "tail", "text", "ok"),
+    [
+        ("ADEYEMI sent QUILL a code,", "419018.", "Your code: 419-018", False),
+        ("ADEYEMI sent QUILL a code,", "419081.", "Your code: 419-018", True),
+        (
+            "ADEYEMI told QUILL",
+            "to leave it at the shed and not the barn.",
+            "leave it at the barn, not the shed",
+            True,
+        ),
+        ("ADEYEMI told QUILL", "not to touch the lamp.", "dont touch the lamp", False),
+    ],
+)
+def test_a_part_that_differs(head: str, tail: str, text: str, ok: bool) -> None:
+    p = _phone()
+    cited = (p.message("03-04 10:00", text, app="SMS", far=NOOR), text)
+    got = p.refused(f"{head} {tail}", part(head, "shown", cited), part(tail, "differs", cited))
+    assert (got == "") == ok, got

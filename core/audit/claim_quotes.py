@@ -26,7 +26,11 @@ _DOUBT = (
 )
 _DENIES = re.compile(rf"\b(?:{_NO}(?: \S+){{0,2}}|{_DOUBT}(?: \S+){{0,3}}) ?$", re.I)
 _DENIES_AFTER = re.compile(rf"^ (?:{_NO}|{_DOUBT}|if)\b", re.I)
-_ASKS = re.compile(rf"\b{_WH}(?: \S+)? ?$|^\W*{_STARTS} (?:\S+ ){{0,3}}$", re.I)
+_ASKS = re.compile(rf"\b{_WH}(?: \S+)? ?$|^\W*{_STARTS} (?:(?!to\b)\S+ ){{0,3}}$", re.I)
+# "u still need it?", "you were on wifi, right?": a statement but for its mark
+_ASKED_ALL = re.compile(r"^(?:, ?(?:right|correct|yes|no|huh))?\?", re.I)
+_TO = re.compile(r"\W*to\b", re.I)  # "have" / "to get the ladder": no question
+_STATES = re.compile(r"\W*(?:i|you|u|he|she|it|we|they)\b", re.I)
 _ASKS_AFTER = re.compile(r"^[^,.!?]*\w[^,.!?]*\?")
 # what a claim says when it shows as much itself
 _SHOWN_NO = re.compile(
@@ -67,7 +71,13 @@ def _turns(left: str, q: str, right: str, said: str) -> re.Pattern[str] | None:
     if _DENIES.search(left) or after:
         return _SHOWN_NO
     whole = right[:1] == "?" and re.search(r"\w", left)  # "u got ...?"
-    return _SHOWN_ASKED if whole or _ASKS.search(left) or _ASKS_AFTER.search(right) else None
+    if _ASKED_ALL.search(right) and not re.search(r"\w", left):
+        whole = _STATES.match(q) and _SAYS.search(q)
+    return (
+        _SHOWN_ASKED
+        if whole or _ASKS.search(left) and not _TO.match(q) or _ASKS_AFTER.search(right)
+        else None
+    )
 
 
 _GAP = re.compile(r"(?P<gap>\[?(?:\. ?){3,}\]?|…)|(?<!\w)\[(?!sic\b)(?P<put>[^\]]*)\](?![\w'])")
