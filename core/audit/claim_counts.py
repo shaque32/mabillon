@@ -57,7 +57,8 @@ def number(word: str) -> int:
 _RECORDS_SHOW = re.compile(  # "records show that", "the case agent found that": the claim itself
     r"^(?:[^.;,]*, )?[^.;,]*?\b(?:records?|logs?|data|report|extraction|review|analysis|exam\w*"
     r"|file"
-    r"|history|investigators?|agents?|detectives?|officers?|I|we|affiant)\b[^.;,]{0,60}?"
+    r"|history|investigators?|agents?|detectives?|officers?|analysts?|I|we|affiant"
+    r"|(?-i:FBI|DEA|ATF|HSI)|it (?:should|must|is|was)(?: also)?(?: be)? noted)\b[^.;,]{0,60}?"
     r" (?:that|how|whether)\b",
     re.I,
 )

@@ -337,3 +337,104 @@ def test_a_new_contact_is_new_beside_all_that_came_before():
     w = World()
     assert REACH in w.check("ADEYEMI, a new contact, called QUILL on March 4, 2026.", "call")
     assert w.check("ADEYEMI wrote QUILL that a new lamp came.", "late") == ""
+
+
+# ---------------------------------------------------------------- beginning, end, one, every, rank
+
+HER_WEEK = calls(**FROM_HER)
+ON_THE_FOURTH = ("calls", {"app": "Phone", "with": NOOR, "after": "2026-03-04",
+                           "before": "2026-03-04"})  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited"),
+    [
+        # the beginning of all contact
+        ("Contact between ADEYEMI and QUILL dates back to March 4, 2026.", "call"),
+        ("The call activity between ADEYEMI and QUILL began on March 4, 2026.", "call"),
+        ("On March 4, 2026, ADEYEMI opened a line of contact with QUILL.", "call"),
+        ("ADEYEMI introduced herself to QUILL by phone on March 4, 2026.", "call"),
+        ("The call of March 4, 2026 marks the outset of ADEYEMI's contact with QUILL.", "call"),
+        ("ADEYEMI called QUILL on several occasions, the first on March 4, 2026.", "call"),
+        ("Of ADEYEMI's calls to QUILL, the first came on March 4, 2026.", "call"),
+        ("The FBI has advised that ADEYEMI began calling QUILL on March 4, 2026.", "call"),
+        ("It should be noted that ADEYEMI ceased contact with QUILL after March 4, 2026.", "call"),
+        # its end
+        ("ADEYEMI went dark after March 4, 2026.", "text"),
+        ("ADEYEMI's text of March 4, 2026 was followed by silence.", "text"),
+        ("QUILL left the message unanswered.", "text"),
+        ("QUILL received calls from ADEYEMI until March 4, 2026.", "call"),
+        ("ADEYEMI placed one call to QUILL on March 4, 2026 and none thereafter.", "call"),
+        # the one there is
+        ("The one call ADEYEMI made to QUILL was on March 4, 2026.", "call"),
+        ("The log shows a single call from ADEYEMI to QUILL.", "call"),
+        ("To date, ADEYEMI has called QUILL one time.", "call"),
+        ("ADEYEMI's contact with QUILL was limited to a call on March 4, 2026.", "call"),
+        ("Contact between ADEYEMI and QUILL consisted of one call.", "call"),
+        ("QUILL's log holds two calls from ADEYEMI in total, on March 6, 2026.", "noon,missed"),
+        ("ADEYEMI's contact with QUILL was by telephone alone.", "call"),
+        ("ADEYEMI called none but QUILL.", "call"),
+        ("Nobody but ADEYEMI called QUILL.", "call,noon"),
+        # every one
+        ("In every case ADEYEMI called QUILL, not the other way round.", "call,noon"),
+        ("Without exception, ADEYEMI placed the calls to QUILL.", "call,noon"),
+        ("Whenever ADEYEMI called QUILL, it was about a lamp.", "call"),
+        ("The calls went in one direction, from ADEYEMI to QUILL.", "call,noon"),
+        ("ADEYEMI made the calls to QUILL; QUILL made none to her.", "call,noon"),
+        # rank and habit
+        ("ADEYEMI was QUILL's top contact.", "call,noon"),
+        ("QUILL's busiest day for calls was March 4, 2026.", "call,to otto"),
+        ("QUILL received the largest number of calls from ADEYEMI.", "call"),
+        ("QUILL spent more time on calls with LIND than with anyone else.", "to otto"),
+        ("ADEYEMI had a habit of calling QUILL in the morning.", "call"),
+        ("As was her custom, ADEYEMI called QUILL at 10:00 a.m. on March 4, 2026.", "call"),
+    ],
+)
+def test_the_whole_of_a_contact_rests_on_no_single_record(claim: str, cited: str):
+    refused = World().check(claim, cited)
+    assert REACH in refused or "no file can show" in refused
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited", "searches"),
+    [
+        # carried by a search of the day or the period that the words name
+        ("ADEYEMI placed a single call to QUILL on March 4, 2026.", "call", [ON_THE_FOURTH]),
+        ("On March 4, 2026, the log shows a single call from ADEYEMI to QUILL.", "call",
+         [ON_THE_FOURTH]),
+        ("On March 4, 2026, QUILL's phone contact with ADEYEMI was limited to one call.", "call",
+         [ON_THE_FOURTH]),
+        ("ADEYEMI and QUILL had two calls in total on March 6, 2026.", "noon,missed",
+         [calls(**{"with": NOOR, "after": "2026-03-06", "before": "2026-03-06"})]),
+        # of those the claim has just counted, all of them cited
+        ("ADEYEMI called QUILL three times between March 2 and March 6, 2026. In every case the"
+         " call was incoming.", "call,noon,missed", [HER_WEEK]),
+        ("ADEYEMI called QUILL three times between March 2 and March 6, 2026. The calls went in one"
+         " direction, from ADEYEMI to QUILL.", "call,noon,missed", [HER_WEEK]),
+        ("ADEYEMI called QUILL several times between March 2 and March 6, 2026, the first on"
+         " March 4 and the last on March 6.", "call,noon,missed", [HER_WEEK]),
+        # no word of all there is
+        ("QUILL answered in a single message, \"ok will do\".", "reply", []),
+        ("ADEYEMI told QUILL to bring the lamp whenever he came to the shed.", "text", []),
+        ("The one-minute call came from ADEYEMI at 10:00 a.m. on March 4, 2026.", "call", []),
+        ("ADEYEMI introduced herself in the text as someone looking for a lamp.", "text", []),
+        ("ADEYEMI's correspondence with QUILL dated March 4, 2026 mentions a lamp.", "text", []),
+        ("The start of the message reads \"bring the lamp\".", "text", []),
+        ("QUILL left ADEYEMI's call of 6:00 p.m. on March 6, 2026 unanswered.", "missed", []),
+        ("The analyst reported that ADEYEMI called QUILL on March 4, 2026.", "call", []),
+    ],
+)  # fmt: skip
+def test_the_same_words_stand_with_their_search_or_where_they_say_less(
+    claim: str, cited: str, searches: list
+):
+    assert World().check(claim, cited, *searches) == ""
+
+
+def test_a_single_call_of_a_day_with_two_is_refused():
+    day = {"after": "2026-03-06", "before": "2026-03-06"}
+    w = World()
+    claim = "ADEYEMI placed a single call to QUILL on March 6, 2026."
+    assert REACH in w.check(claim, "noon", calls(**{"with": NOOR, **day}))
+    # a day told after the call is the call's own, not the day that was looked over
+    claim = "The log shows a single call from ADEYEMI to QUILL, on March 4, 2026."
+    assert REACH in w.check(claim, "call", ON_THE_FOURTH)
