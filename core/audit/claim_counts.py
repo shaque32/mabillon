@@ -569,6 +569,7 @@ _SENT = (
     r"called|phoned|telephoned|dialed|dialled|rang|texted|messaged|told|asked|sent|wrote(?: to)?"
     r"|placed|made|left|tried(?: to (?:call|reach|contact))?|attempted|contacted|reached|posted"
     r"|forwarded|(?:video[- ])?called|FaceTimed|initiated|transmitted"
+    r"|(?:(?:was|is|be|been|seen|then) )*(?:calling|phoning|dialing|texting|messaging|writing)"
 )
 _GOT = (
     r"received|got|missed|took|answered|ignored|declined|rejected|accepted|picked up|did not"
@@ -1655,6 +1656,10 @@ def _verdict(c: Count, got: Counted, finding: str, logged: bool) -> str:
         }.get(c.bound, low <= n <= high)
 
     fits = fit(low, high)
+    if c.short and not c.each_way and not fits and finding == "shown" and high == len(got.groups):
+        # "placed five and received four": of those counted, by a way that no name says
+        out = sum(g[0].direction == "outgoing" for g in got.groups)
+        fits = fit(out, out) or fit(high - out, high - out)
     if got.unsure and high > 0:
         sure = fit(low - got.unsure, high - got.unsure)
         if not (fits and sure) and fit(low - got.unsure, high):

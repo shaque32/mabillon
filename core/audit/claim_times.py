@@ -186,7 +186,7 @@ _CALL_OF = re.compile(  # "a call of two minutes to QUILL"
 )
 _LENGTH_OF = re.compile(
     r"\b(?:last\w*|for|duration|length|ran|runs|running|calls? of|connected|on the (?:line|phone)"
-    r"|voicemail of|totall?\w*)(?: a (?:little|bit)| well)?"
+    r"|voicemail of|totall?\w*|each|none|neither|longest|shortest)(?: a (?:little|bit)| well)?"
     r"(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
     re.I,
 )
@@ -206,6 +206,9 @@ _STANDS_APART = re.compile(
     re.I,
 )
 _NO_AMOUNT = re.compile(r"^ (?:of|past|to (?:\d|the hour)|late)\b", re.I)  # "ten past nine"
+_NONE_UNDER = re.compile(
+    r"\b(?:none|neither|not one)(?: \w+){0,5}? (?:under|less than|shorter than) $", re.I
+)
 _WITHIN = re.compile(r"\b(?:within|inside)(?: \w+)? $", re.I)  # "within ten minutes of that call"
 _OF_THAT = re.compile(r"^ of (?!\d|(?:noon|midnight|midday)\b)", re.I)
 _MORE_THAN = re.compile(r"^ (?:longer|shorter|more|less) than\b", re.I)
@@ -335,7 +338,10 @@ def amounts(words: str) -> list[Amount]:
         )  # fmt: skip
         least = bool(_AT_LEAST.search(before))
         none = bool(least and _NONE.search(before))  # "no call lasted longer than four minutes"
-        side = "most" if none or _AT_MOST.search(before) else "least" if least else ""
+        if _NONE_UNDER.search(before):  # "none of them under three minutes"
+            side = "least"
+        else:
+            side = "most" if none or _AT_MOST.search(before) else "least" if least else ""
         ends = re.findall(r"\b(longest|shortest)\b", before, re.I)[-1:]
         longest = ends[0].casefold() if ends and use == "length" else ""
         just = _CLOSE_TO.search(before)

@@ -375,3 +375,16 @@ def test_calls_that_add_up_to_a_number_are_counted(n: str, right: bool):
     ids = _calls(p, "4 10:00", "5 10:00", "6 11:00")
     claim = f"The calls QUILL made to ADEYEMI {ALL} added up to {n}."
     assert bool(_says(p, claim, ids, used(p, "calls", to=NOOR, **WEEK))) != right
+
+
+def test_a_call_that_two_phones_hold_went_one_way():
+    p = Phone()
+    p.person("noor", "Noor Adeyemi")
+    p.person("otto", "Otto Lind")
+    p.account(OTTO, "Phone", tie="otto")
+    p.account(NOOR, "Phone", tie="noor")
+    ids = [p.call(f"03-04 1{h}:00", 50, far=OTTO) for h in range(2)]
+    _second_phone(p, ("4 10:00", "incoming", VERA), ("4 11:00", "incoming", VERA))
+    claim = "On March 4, 2026, QUILL called LIND two times."
+    search = used(p, "calls", **{"with": "LIND"}, after="2026-03-04", before="2026-03-04")
+    assert _says(p, claim, [ids[0], "call:p2:2"], search) == ""

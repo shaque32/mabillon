@@ -305,3 +305,35 @@ def test_a_count_in_what_a_message_says_and_a_part_of_a_figure_count_no_records(
     for said in ("she had three calls to make", "the total came to 5,870 net"):
         assert "the claim counts" not in w.check(claim.format(said), "text")
     assert "the claim counts" in w.check("ADEYEMI sent QUILL seven texts.", "text")
+
+
+# ---------------------------------------------------------------- words that reach nowhere
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited", "searches"),
+    [
+        # a number of calls, or a file they are logged in, is no "all"
+        ("Three calls from ADEYEMI to QUILL were logged between March 4 and March 6, 2026.",
+         "call,noon,missed", [calls(**FROM_HER)]),
+        ("Three calls from ADEYEMI to QUILL are recorded for March 4 to March 6, 2026, missed ones"
+         " included.", "call,noon,missed", [calls(**FROM_HER)]),
+        ("Calls from ADEYEMI to QUILL were placed on March 4 and March 6, 2026.", "call,noon", []),
+        # a message or a call that only describes another thing
+        ("QUILL answered ADEYEMI on March 4, 2026, without message content of any other kind.",
+         "reply", []),
+        # none of those just counted, and cited
+        ("ADEYEMI called QUILL twice, on March 4 and at noon on March 6, 2026, and neither call"
+         " lasted more than a minute.", "call,noon", []),
+    ],
+)  # fmt: skip
+def test_what_speaks_only_of_the_records_at_hand_needs_no_more(
+    claim: str, cited: str, searches: list
+):
+    assert World().check(claim, cited, *searches) == ""
+
+
+def test_a_new_contact_is_new_beside_all_that_came_before():
+    w = World()
+    assert REACH in w.check("ADEYEMI, a new contact, called QUILL on March 4, 2026.", "call")
+    assert w.check("ADEYEMI wrote QUILL that a new lamp came.", "late") == ""

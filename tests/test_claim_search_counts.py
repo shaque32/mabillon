@@ -286,3 +286,74 @@ def test_an_account_tied_to_somebody_else_does_not_wait_to_be_confirmed():
     got = _says(p, claim, m, finding="confirm", confirm=tie)
     assert "an expert tied" in got and "Noor Adeyemi" in got
     assert VERA not in got
+
+
+# ---------------------------------------------------------------- read for certain, or let go
+
+
+@pytest.mark.parametrize(
+    ("claim", "why"),
+    [
+        # a person beside a word of keeping has no file for that; a phone or a log of hers would
+        ("Two calls from ADEYEMI to QUILL were logged on March 4, 2026.", ""),
+        ("Two calls from ADEYEMI to QUILL were logged on ADEYEMI's phone.", "in the file of"),
+        ("ADEYEMI placed two calls to QUILL that show a length of one minute.", ""),
+        # missed is said of the calls counted, or of some, or of none of them
+        ("ADEYEMI and QUILL had three calls on March 4, 2026, the missed one included.", ""),
+        ("ADEYEMI and QUILL had two calls on March 4, 2026, missed ones included.", "3 of"),
+        ("There were three missed calls from ADEYEMI on March 4, 2026.", "1 of"),
+        ("ADEYEMI called QUILL three times on March 4, 2026, and all were missed.", "missed"),
+        # each of two shares by a way that names nobody
+        ("Of the three calls with ADEYEMI on March 4, 2026, the handset took three and made"
+         " none.", ""),
+    ],
+)  # fmt: skip
+def test_a_word_beside_a_count_binds_only_where_it_is_said_of_it(claim: str, why: str):
+    p = _phone()
+    ids = [p.call(f"03-04 1{h}:00", way="incoming") for h in range(2)]
+    if "Two calls" not in claim and "two calls to" not in claim:
+        ids.append(p.call("03-04 15:00", 0, way="missed"))
+    _agrees(_says(p, claim, *ids, searches=[used(p, "calls", **{"with": NOOR}, **DAY)]), why)
+
+
+def test_two_more_are_two_beside_those_told_before():
+    p = _phone()
+    ids = [p.message(f"03-04 1{h}:00", f"lamp {h} is late") for h in range(4)]
+    first = "Two texts from ADEYEMI came on March 4, 2026."
+    for more in ("Two further notices followed.", "Two more texts followed.", "Two more followed."):
+        parts = [
+            part(w, "shown", *((ids[k], f"lamp {k} is late") for k in cited))
+            for w, cited in ((first, (0, 1)), (more, (2, 3)))
+        ]
+        assert "Two" not in p.refused(f"{first} {more}", *parts).replace("Two texts", "")
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited", "why"),
+    [
+        ("On March 4, 2026, ADEYEMI sent QUILL two messages in a row.", 2, ""),
+        ("On March 4, 2026, ADEYEMI sent QUILL two messages mentioning a ladder.", 2, ""),
+        ("On March 4, 2026, ADEYEMI sent QUILL two messages.", 2, "4 of"),
+        ("On March 4, 2026, ADEYEMI sent QUILL five messages in a row.", 4, "4 of"),
+    ],
+)
+def test_words_that_keep_a_count_to_some_need_only_those(claim: str, cited: int, why: str):
+    p = _phone()
+    ids = [p.message(f"03-04 1{h}:00", f"ladder {h} is late") for h in range(4)]
+    looked = [used(p, "messages", **{"with": NOOR}, **DAY)]
+    _agrees(_says(p, claim, *ids[:cited], searches=looked), why)
+
+
+@pytest.mark.parametrize(
+    ("claim", "why"),
+    [
+        ("On three consecutive mornings, March 4 to March 6, 2026, ADEYEMI called QUILL.", ""),
+        ("On four consecutive mornings, March 4 to March 7, 2026, ADEYEMI called QUILL.", "3 of"),
+        ("Beginning on March 4, 2026, ADEYEMI called QUILL three times.", ""),
+    ],
+)
+def test_the_days_a_count_runs_over(claim: str, why: str):
+    p = _phone()
+    ids = [p.call(f"03-0{d} 10:00", way="incoming") for d in (4, 5, 6)]
+    week = {"after": "2026-03-04", "before": "2026-03-07"}
+    _agrees(_says(p, claim, *ids, searches=[used(p, "calls", **{"with": NOOR}, **week)]), why)
