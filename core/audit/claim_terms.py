@@ -164,3 +164,27 @@ def also_called(text: str, person: str) -> list[str]:
         m[1].strip(" .,") for said in _SENTENCE.split(text) if _found(person, said)
         for m in re.finditer(r"[\"“](?:the )?([^\"“”()]{2,40})[\"”]", said)
     ]  # fmt: skip
+
+
+_A_THING = r"(?:telephone|phone|cellphone|handset|device|number|account|message|text|call|contact)"
+_SAID = re.compile(  # "said telephone", "of said calls": the one named before, and nobody's words
+    r"\b(?P<s>[Ss])aid(?= (?:(?:text|telephone|phone|cell(?:ular)?|mobile|target|subject) ){0,2}"
+    rf"(?:{_A_THING}(?! (?:calls|texts|messages|numbers|records?|logs?|lines?|service|bills?)\b)"
+    r"|user|individual|person|party|conversation|exchange|chat|group|date|day)\b)"
+    r"|(?:(?<=^)|(?<=[.;:,] )|(?<=\bof )|(?<=\bto )|(?<=\bfrom )|(?<=\bwith )|(?<=\bin )|(?<=\bby )"
+    r"|(?<=\bbetween )|(?<=\bduring ))(?P<t>[Ss])aid(?= (?:(?:text|phone|telephone) )?"
+    rf"(?:{_A_THING}|user|individual|person|partie|conversation)s\b)"
+)
+
+
+def the_said(claim: str) -> str:
+    """The claim with the "said" that only points back, "said telephone", as "this", so that no
+    check reads that somebody spoke; every character keeps its place, and quotes stay."""
+    quotes = [m.span() for m in re.finditer(r"[\"“][^\"“”]*[\"”]", claim)]
+
+    def plain(m: re.Match[str]) -> str:
+        if any(a < m.start() < b for a, b in quotes):
+            return m[0]
+        return "This" if (m["s"] or m["t"]) == "S" else "this"
+
+    return _SAID.sub(plain, claim)

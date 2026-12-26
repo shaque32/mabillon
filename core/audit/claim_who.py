@@ -110,7 +110,8 @@ _SOURCES = frozenset(  # what speaks of the records: what it says is the claim's
     " cellebrite axiom magnet graykey ufed leapp aleapp ileapp fbi dea atf hsi dhs nypd police"
     " agent agents investigator investigators detective detectives officer officers examiner"
     " examiners analyst analysts affiant affiants government prosecutor prosecutors trooper"
-    " troopers deputy deputies sergeant lab laboratory team i we authorities examination".split()
+    " troopers deputy deputies sergeant lab laboratory team i we authorities examination"
+    " court courts judge magistrate jury".split()
 )
 _TITLE = (
     r"(?:(?:(?:special|supervisory|forensic|digital|task force|lead) )*(?:agent|detective|officer"
@@ -302,6 +303,14 @@ _FAR = re.compile(  # words that open what a message says or is about, or anothe
     r"\0|;|:(?!\d)|,(?! (?:\d{4}|on|at)\b| ?$)|\b(?:that|whether|if|which|who|what|how|why|where"
     r"|because|about|regarding|concerning|(?:of|for)(?! (?:[a-z]+ )?\d)|and|but)\b"
     r"|\bto (?:[a-z]+(?<!ly) (?:\w+ )*)$"
+)
+_GAVE_AS = re.compile(
+    r"\b(?:him|her|it|them)sel(?:f|ves) (?:only |simply )?as [^,;.]{1,40}"
+    r" (?:from|with|of|at|for|by) $"
+)
+_HAS_ANOTHER = re.compile(  # "a text welcoming the user to Fi": where the message asks somebody to
+    r"\b(?!call|text|messag|phon|contact|reach|send|forward)\w+ing"
+    rf" (?:(?:the|an?|its|his|her|their|new|all) ){{0,2}}(?:{_ACCOUNT}|{_ROLE}|him|her|them) ?$"
 )
 _AN_ITEM = re.compile(  # "a text", "The text about the lamp came", "It went", "the second"
     rf"\b(?:(?:{_ITEM}|it (?=came|went|was))\b(?:(?:(?!\b(?:that|which|who|and)\b)[^;])*"
@@ -562,6 +571,22 @@ _SAID_IT = re.compile(
 
 
 _THE_ONE = "the one"
+_A_SERVICE = re.compile(r"\d{3,6}|(?:\+?1)?8(?:00|33|44|55|66|77|88)\d{7}|[A-Za-z]\w{2,10}")
+
+
+def _by_service(who: Someone, on: Sides) -> bool:
+    """Whether a message of a short code, a toll-free number or a sender of letters alone itself
+    gives the name of the service that sent it, "PayPal: 525288 is your code"."""
+    said = {w for p in who.named for w in words_of(p.text)}
+    return (
+        bool(said and on.sent)
+        and all(p.kind == "words" for p in who.named)
+        and said <= set(words_of(on.row.text))
+        and all(
+            not a.tied and a.printed and _A_SERVICE.fullmatch(re.sub(r"[\s()+-]", "", a.printed[0]))
+            for a in on.sent
+        )
+    )
 
 
 def fits(who: Someone, on: Sides) -> bool:
@@ -577,6 +602,8 @@ def fits(who: Someone, on: Sides) -> bool:
         said = {w for p in who.named if p.kind == "words" for w in words_of(p.text)}
         if said and said <= set(words_of(on.row.text)):
             return True  # the message itself gives the name of whoever wrote it
+    if side == SENT and on.row.group and _by_service(who, on):
+        return True
     if side == HOLDS:
         side = EITHER
         if any(p.kind == "name" and p.text in on.held for p in who.pieces):
@@ -656,8 +683,8 @@ class Reading:
                 and v.subject.start == x.start and v.kind in _ACTS]  # fmt: skip
         if any(_STRAIGHT.fullmatch(self.text, x.end, v.start) for v in does):
             return bool(_OPENS.search(left))
-        if does:
-            return False
+        if does or " " not in said and re.search(r"(?:^|[.;:]) $|^$", left):
+            return False  # "Look at the log": a capital that opens a sentence says nothing
         return bool(_WHOLE.match(right))
 
     def _stated(self, x: Someone) -> bool:
@@ -749,7 +776,7 @@ class Reading:
             if known and not shown and not _SAVED_AS.search(before):
                 add(m.start(), m.end(), "name", known[0])
             else:
-                add(m.start(), m.end(), "words", claim[m.start(1) : m.end(1)])
+                add(m.start(), m.end(), "words", claim[m.start(1) : m.end(1)].rstrip(",."))
         for m in _NUMBERED.finditer(t):
             if m["phone"] or self._held(m[0]):
                 add(m.start(), m.end(), "number", re.sub(r"\D", "", m[0])[-10:])
@@ -878,6 +905,8 @@ class Reading:
             return
         if kind == "keep" and _TO_KEEP.search(t[: m.start()]):
             return
+        if re.search(r"\bto be(?: \w+ly)? $", t[: m.start()]):
+            return  # "the price to be asked": none was asked by that
         if (
             m[0] == "sent"
             and _MONEY.search(t[: m.start()])
@@ -1090,6 +1119,8 @@ class Reading:
         if m is None:
             return None
         prep = m[1]
+        if _GAVE_AS.search(left):
+            return NO_SIDE, "", x.start  # "introduced herself as Mia from ACME": what she wrote
         if prep in ("on", "in", "of"):
             phone = re.search(rf"\b{_PHONE_WORD}s?\b", self.text[x.start : x.end + 12])
             return (HOLDS, "", x.start) if phone else (NO_SIDE, "", x.start)
@@ -1105,7 +1136,7 @@ class Reading:
         for y in self.people:  # "from ADEYEMI to"
             a, b = y.start - m.start() + len(near), y.end - m.start() + len(near)
             near = near[:a] + "_" * (b - a) + near[b:] if a >= 0 and b <= len(near) else near
-        if len(near) > 90 or _FAR.search(near):
+        if len(near) > 90 or _FAR.search(near) or _HAS_ANOTHER.search(left[: m.start()]):
             return NO_SIDE, "", x.start
         word = act.word if act and act.kind != "keep" and not re.search(r"\bcalls?\b", tail) else ""
         if prep in ("from", "by"):
@@ -1394,7 +1425,7 @@ _ALONE = re.compile(
 # Words that set a message or a call beside another one, which is then cited too.
 _RELATES = re.compile(
     r"\b(?:later|earlier|after|afterwards?|before|following|followed|previous|prior|preced\w+"
-    r"|within"
+    r"|within|thereafter|subsequent\w*|the other way|(?:had )?(?:passed|elapsed|gone by|went by)"
     r"|since|meanwhile|until|again|then|(?:long|short|brief|lengthi)est"
     r"|between (?:those|these|the)(?= (?:two|messages|calls|texts)\b))\b"
 )
@@ -1540,7 +1571,12 @@ class WhoCheck:
         return self.reading(claim).said_by_a_side(self.on(rows), opened, asked)
 
     def _people(
-        self, claim: str, span: tuple[int, int], on: Sequence[Sides], opened: Spans
+        self,
+        claim: str,
+        span: tuple[int, int],
+        on: Sequence[Sides],
+        opened: Spans,
+        differs: bool = False,
     ) -> list[Someone]:
         """Everybody a part itself puts on a side: by a name in it, or by a verb in it whose
         subject another part gives as shown."""
@@ -1567,7 +1603,9 @@ class WhoCheck:
                     for a, b in opened
                 ):  # fmt: skip
                     x = replace(x, side=EITHER if x.side else NO_SIDE)
-                elif x.side and x.at >= span[1] and _WHO.fullmatch(read.text, x.end, x.at):
+                elif x.side and x.at >= span[1] and (
+                    not differs and span not in opened or _WHO.fullmatch(read.text, x.end, x.at)
+                ):  # fmt: skip
                     # "X texted Y, | who answered": the side Y answers from is the next part's
                     x = replace(x, side=EITHER)
                 out.append(x)
@@ -1730,6 +1768,9 @@ class WhoCheck:
                     f"{o.row.id} names no recipient: its chat is stored under the account it was"
                     f" sent to, which shows 'sent to' and never {x.verb!r}: open, a part of its own"
                 )
+            left = self.search.kind_of(o.row) == "voicemail" and "outgoing" not in act
+            if left:
+                continue  # a voicemail is always left on the phone that keeps it
             if o.row.direction == "unknown" and not o.sent and (m := _ANY_WAY.search(act)):
                 return f"{o.row.id} does not say which way it went, so {m[0]!r} is not shown by it"
             if o.group and (m := _ALONE.search(text)):
@@ -1863,7 +1904,7 @@ class WhoCheck:
         store somebody else on that side, whom an expert tied or whose number the claim gives."""
         on = self.on(rows)
         lacking = None
-        for x in self._people(claim, span, on, opened):
+        for x in self._people(claim, span, on, opened, differs=True):
             x = self._named_by(x, claim, why, on, x.has("name"))
             apart = () if any(fits(x, o) for o in on) else on
             for o in sorted(apart, key=lambda o: bool(o.of(x.side))):

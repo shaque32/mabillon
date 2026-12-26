@@ -38,6 +38,7 @@ from core.audit import (
     claim_roles,
     claim_said,
     claim_saved,
+    claim_terms,
     claim_times,
     claim_who,
 )
@@ -246,7 +247,11 @@ _HOLDS = re.compile(
     r"\b(?:sent|received|got|with|attach\w*|held|holds?|contain\w*|shared|went)\b", re.I
 )
 _HEDGED = re.compile(r"\b(?:about|approximately|around|roughly|near(?:ly)?|circa|or so)\b", re.I)
-_LOOSELY = re.compile(r"\b(?:shortly|just|soon|moments?|some ?time|early|late|little)\b", re.I)
+_LOOSELY = re.compile(
+    r"\b(?:shortly|just|soon|moments?|some ?time|early|late|little"
+    r"|(?:few|couple of|several|some) minutes (?:past|after|before|to|of|shy of|short of))\b",
+    re.I,
+)
 # "the longest of them", "the first": what is said of several records, not of one
 _ONE_OF = re.compile(
     r"\b(?:first|last|earliest|latest|only|longest|shortest|former|latter)\b", re.I
@@ -640,10 +645,6 @@ class AnswerCheck:
     def problems(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """Why an answer is refused; empty when every check passed."""
         out: list[str] = []
-        self._places, _, _ = _placed(claim, [p.words for p in answer.parts])
-        self.parts = list(answer.parts)
-        self._opened = [self._span(claim, p) for p in answer.parts if p.finding != "shown"]
-        self._left_open = [self._span(claim, p) for p in answer.parts if p.finding == "open"]
         for p in answer.parts:
             if not p.words.strip() or p.words not in claim:
                 near = _as_written(claim, p.words)
@@ -651,7 +652,6 @@ class AnswerCheck:
                     f"these words are not in the claim as written: {p.words!r}; "
                     + (f"copy it as {near!r}" if near else "copy one unbroken stretch of the claim")
                 )
-        out += self._two_wrong(claim, answer)
         missing, taken = uncovered(claim, [p.words for p in answer.parts])
         if missing:
             out.append(
@@ -660,6 +660,23 @@ class AnswerCheck:
             )
         elif taken:
             out.append(f"these words stand in two parts: {taken[0]!r}; leave them in one")
+        self._places, _, _ = _placed(claim, [p.words for p in answer.parts])
+        labels, plain = [p.words[:60] for p in answer.parts], claim_terms.the_said(claim)
+        if plain != claim:  # every character keeps its place
+            at = [self._places.get(p.words, claim.find(p.words)) for p in answer.parts]
+            words = [
+                plain[a : a + len(p.words)] if a >= 0 else p.words
+                for a, p in zip(at, answer.parts, strict=True)
+            ]
+            parts = [
+                p.model_copy(update={"words": w}) for w, p in zip(words, answer.parts, strict=True)
+            ]
+            claim, answer = plain, answer.model_copy(update={"parts": parts})
+            self._places = dict(zip(words, at, strict=True))
+        self.parts = list(answer.parts)
+        self._opened = [self._span(claim, p) for p in answer.parts if p.finding != "shown"]
+        self._left_open = [self._span(claim, p) for p in answer.parts if p.finding == "open"]
+        out += self._two_wrong(claim, answer)
         beside = {r.id for p in answer.parts for r in p.records}
         self._periods.clear()
         self.counter.document = self.who.document
@@ -670,7 +687,7 @@ class AnswerCheck:
         )
         self.days = claim_days.Days(self, claim, answer.parts)
         reach = claim_reach.Reach(self, claim, answer.parts)
-        for p in answer.parts:
+        for label, p in zip(labels, answer.parts, strict=True):
             why = self._part(claim, p, beside)
             if p.finding != "open":
                 with suppress(SearchError, TypeError, ValueError):  # _part names such a search
@@ -684,7 +701,7 @@ class AnswerCheck:
                 cut = cut or claim_confirm.saved_as(self, p)
                 why = [cut] if cut else []
             why = [*why, *claim_saved.problems(self, claim, p)]
-            out += [f"part {p.words[:60]!r}: {x}" for x in why]
+            out += [f"part {label!r}: {x}" for x in why]
         if not out and (turned := claim_events.swapped(self, claim, answer.parts)):
             out = [turned]
         if not out and (why := claim_roles.second_time(self, claim, answer.parts)):
@@ -903,6 +920,8 @@ class AnswerCheck:
             return any(re.match(rf"\W*{re.escape(_plain(n))}(?!\w)", after) for n in names)
 
         rows = [r for c in p.records if (r := self.search.row(c.id))]
+        if not rows:  # a contact entry: its number, or the phone that keeps it
+            return self._used_by_contact(p, numbers, before, named)
         sides = [[x for x in (r.sides[0], *r.sides[1]) if x] for r in rows]
         if not numbers and sides:  # "the account noor.lamps, used by QUILL", tied to QUILL
             said = f" {_words(before)} "
@@ -928,6 +947,26 @@ class AnswerCheck:
                 and any(n.endswith(numbers[-1]) for n in self._own_numbers([r.id]))
             )
             for r in rows
+        )
+
+    def _used_by_contact(
+        self, p: Part, numbers: list[str], before: str, named: Callable[[Iterable[str]], bool]
+    ) -> bool:
+        """The same for a part that rests on contact entries alone."""
+        held = [
+            x
+            for c in p.records
+            for x in self.conn.execute(
+                "SELECT device_id, identifier FROM contacts WHERE id = ?", (c.id,)
+            )
+        ]
+        if numbers:
+            return bool(held) and all(
+                re.sub(r"\D", "", n)[-10:].endswith(numbers[-1]) and named(self.search.names_for(n))
+                for _, n in held
+            )
+        return bool(held) and all(
+            d in self.search.phones_of(before) and named(self.search.users_of(d)) for d, _ in held
         )
 
     def _differs(self, claim: str, p: Part, again: list[Found]) -> list[str]:
@@ -956,6 +995,10 @@ class AnswerCheck:
                 " maker chose what it holds, so it is open"
             ]
         timed = _CLOCK.search(_blank(claim)) or claim_times.IN_WORDS.search(_blank(claim))
+        timed = timed or not _DAY.search(p.words) and any(  # its length to the second, as good
+            "second" in x.said.casefold() and x.use == "length" and x.seconds == r.duration_s
+            for x in claim_times.amounts(_flat(claim)) for r in rows if not r.group
+        )  # fmt: skip
         if (
             chosen
             and all(i.startswith("call:") or i.startswith("contact:") for i in ids)
@@ -1067,6 +1110,7 @@ class AnswerCheck:
             return ""
         clocks, days = list(_CLOCK.finditer(blank)), list(_DAY.finditer(blank))
         quotes = [q for q in _QUOTED.findall(claim) if len(q.split()) > 3]
+        rows = [r for c in p.records if (r := self.search.row(c.id))]
         if quotes and len(_EVENT.findall(blank)) == 1 and not _ANSWERED.search(blank):
             texts = " ".join(f" {_words(self.search.line(c.id))} " for c in p.records)
             if any(f" {_words(q)} " in texts for q in quotes):
@@ -1075,7 +1119,14 @@ class AnswerCheck:
                 if ids := self.search.run(
                     "messages", {"text": q.strip(" .,").replace("|", " ")}
                 ).ids:
-                    if claim_other.by_quote(self, claim, p, q, ids):
+                    if claim_other.by_quote(self, claim, p, q, ids) or (
+                        claim_counts.of_a_call(blank)  # "wrote this, and the call went out"
+                        and any(
+                            r.ts and o.ts and abs((r.ts - o.ts).total_seconds()) < 3600
+                            for r in rows if not r.group
+                            for i in ids if (o := self.search.row(i))
+                        )
+                    ):  # fmt: skip
                         break
                     return (
                         f"{min(ids)} holds the very words the claim quotes: judge its details by it"
@@ -1095,7 +1146,6 @@ class AnswerCheck:
                 for t, known in self._moments([r.id], None, claim)
             )
 
-        rows = [r for c in p.records if (r := self.search.row(c.id))]
         rows = [r for r in rows if not (r.group and _QUOTED.search(claim))]
         if day is None or not rows or any(there(r) for r in rows):
             return ""
@@ -1681,6 +1731,8 @@ class AnswerCheck:
             flat = flat[: m.start()] + " " * len(m[0]) + flat[m.end() :]
         if not why and rows:
             bare = claim_counts.without_counts(claim, flat)
+            for c in claim_days.word_clocks(flat):  # "ten after seven in the evening"
+                bare = bare[: c.at] + " " * (c.end - c.at) + bare[c.end :]
             for m in _LONG_FIGURE.finditer(flat):  # the "5" of "5,870" counts nothing
                 bare = bare[: m.start()] + m[0] + bare[m.end() :]
             figure = figure_not_held(
@@ -1971,6 +2023,15 @@ class AnswerCheck:
             return [*named] if sure else [*named, *own]
 
         for m in _WEEKDAY.finditer(words):
+            # "on Tuesday at 7 p.m.", an hour the message names and it was not sent at: its day
+            then = re.match(r" at ", words[m.end() :]) and _CLOCK.match(words, m.end() + 4)
+            hours = _minutes(then) & told.minutes if then else set()
+            if hours and told.days and not any(
+                abs(_minute_of(t) - h) <= 15 for t, _ in moments for h in hours
+            ):  # fmt: skip
+                if not any(_WEEKDAYS[date(*d).weekday()] == m[1].lower() for d in told.near(False)):
+                    out.append(f"the message it cites names another day than {m[1]}")
+                continue
             if _DATES.search(claim[: at + m.start()]) or words[m.end() :][:2] == ", ":
                 dated = may_be(m)
             elif told.days:  # "was coming Tuesday": not plainly when it was sent
@@ -2063,7 +2124,7 @@ class AnswerCheck:
                 continue  # "set for 1pm to 3pm": an hour that the message speaks of
             if wanted & told and len(moments) == 1 and moments[0][1]:  # one message, sent at one
                 sent = _minute_of(moments[0][0])
-                rest = [w for o in _CLOCK.finditer(_undated(words)) if o.start() != m.start()
+                rest = [w for o in _CLOCK.finditer(_undated(plain)) if o.start() != at + m.start()
                         for w in _minutes(o)]  # fmt: skip
                 if any(abs(sent - w) <= 2 for w in rest):
                     continue
@@ -2159,6 +2220,7 @@ class AnswerCheck:
         # "about an hour ago" in a message's own words
         told = {x.seconds for r in cited if r.group for x in claim_times.amounts(r.text)}
         used = {y.at: y.use for y in claim_times.amounts(_blank(claim))}
+        hours = [(c.at, c.end) for c in claim_days.word_clocks(_blank(claim))]
         of_call = ""  # "texted her, and called her for 20 seconds": the length is the call's
         if len({bool(r.group) for r in cited}) > 1:
             of_call = of_calls_alone(self._told_blank(claim, p, cited))
@@ -2169,6 +2231,7 @@ class AnswerCheck:
             if (
                 x.beyond
                 or x.seconds in told
+                or any(a <= at + x.at < b for a, b in hours)  # "two minutes before eight"
                 or not (_CALL_RAN.search(blank[: x.at]) or of_call[x.at : x.end].strip())
                 and claim_times.is_told(claim_agrees.stops(claim), at + x.at, at + x.end, ())
             ):

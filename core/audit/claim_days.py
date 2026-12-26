@@ -124,7 +124,8 @@ def word_clocks(text: str) -> list[Clock]:
     for m in _WORD_CLOCK.finditer(text):
         head = text[: m.start()]
         if m["h"]:
-            if not (m["oc"] or m["part"] or m["night"] or m["way"] in ("past", "to")):
+            alone = m["n"] and m["h"] != "one" and re.match(r"\W*$|[,.;:)]", text[m.end() :])
+            if not (m["oc"] or m["part"] or m["night"] or m["way"] in ("past", "to") or alone):
                 continue  # "two minutes after one that asked"
             hour = _HOUR_WORDS.index(m["h"]) + 1
             late = m["night"] or m["part"] in ("afternoon", "evening", "night")

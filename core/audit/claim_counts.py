@@ -30,14 +30,19 @@ _TENS = {
     t: 10 * n
     for n, t in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
 }
-NUMBER = (
-    r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?!\d|,\d{3}\b)|(?:"
+_UNDER_100 = (
+    "(?:(?:"
     + "|".join(_TENS)
     + r")(?:[- ](?:"
     + "|".join(_ONES[1:10])
     + "))?|"  # "two five-minute calls" are two
     + "|".join(sorted(_ONES[1:], key=len, reverse=True))
     + ")"
+)
+NUMBER = (
+    r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?!\d|,\d{3}\b)"
+    # "a hundred and two"; "a hundred" alone is a round one
+    rf"|(?:an?|{'|'.join(_ONES[1:10])}) hundred (?:and )?{_UNDER_100}\b|{_UNDER_100})"
 )
 
 
@@ -49,7 +54,11 @@ def number(word: str) -> int:
         return 1
     if w[0].isdigit():
         return int(w.replace(",", "")[:4000])  # int() reads no more digits than 4,300
-    return sum(_TENS.get(x) or _ONES.index(x) for x in re.split(r"[- ]", w) if x)
+    many, _, rest = w.rpartition("hundred")
+    n = 100 * number(many.strip()) if many else 0
+    return n + sum(
+        _TENS.get(x) or _ONES.index(x) for x in re.split(r"[- ]", rest) if x and x != "and"
+    )
 
 
 # ---------------------------------------------------------------- what is only reported
@@ -57,7 +66,8 @@ def number(word: str) -> int:
 _RECORDS_SHOW = re.compile(  # "records show that", "the case agent found that": the claim itself
     r"^(?:[^.;,]*, )?[^.;,]*?\b(?:records?|logs?|data|report|extraction|review|analysis|exam\w*"
     r"|file"
-    r"|history|investigators?|agents?|detectives?|officers?|analysts?|I|we|affiant"
+    r"|history|court|jury|judge|evidence|testimony|exhibits?"
+    r"|investigators?|agents?|detectives?|officers?|analysts?|I|we|affiant"
     r"|(?-i:FBI|DEA|ATF|HSI)|it (?:should|must|is|was)(?: also)?(?: be)? noted)\b[^.;,]{0,60}?"
     r" (?:that|how|whether)\b",
     re.I,
@@ -68,7 +78,9 @@ _TOLD_OF = re.compile(
     r"|ed|ing)"
     r"|claim(?:s|ed|ing)|complain\w*|remark\w*|add(?:s|ed|ing)|hop(?:es|ed|ing)|promis\w+"
     r"|confirm\w*"
-    r"|if|whether|why|because|about|regarding|concerning|to the effect|with word)\b"
+    r"|if|whether|why|because"
+    r"|(?<!\bon or )about(?! (?:\d|noon|midnight|half|an? (?:hour|minute|week|month)))"
+    r"|regarding|concerning|to the effect|with word)\b"
     # "that he was in", but not "the calls that he made"
     r"|(?<!\bcalls )(?<!\bcall )(?<!\bmessages )(?<!\bmessage )(?<!\btexts )(?<!\btext )(?<!\bone )"
     r"(?<!\bones )(?<!\bnumber )(?<!\bcontact )(?<!\bphone )\bthat (?!(?:same|day|night|morning"
@@ -293,7 +305,11 @@ _TITLED = re.compile(
     r"|labell?ed) [^,.;:()]+",
     re.I,
 )
-_JOINT = re.compile(r"[,:(]|\s(?:and|but|while|plus|with|as well as|of which)\s|\s[—–-]\s", re.I)
+_JOINT = re.compile(
+    r"[,:(]|\s(?:and|but|while|plus|with|as well as|of which|following|followed by|preceded by)\s"
+    r"|\s[—–-]\s",
+    re.I,
+)
 # What starts to speak of one of the records just counted, or of another matter
 _ONE_OF = re.compile(
     r"[,:(]?\s*(?:and |with |but )?(?:only |just )?(?:the |his |her |its )?(?:first|second"
@@ -338,8 +354,17 @@ LOOSE = re.compile(
     re.I,
 )
 _STRICT = re.compile(r"^(?:more than|over|exceed\w*|fewer than|less than|under|excess of)", re.I)
-_CALLED = re.compile(r"\b(?:call(?:ed|s|ing)?|phoned?|telephoned?|dial(?:l?ed)?|rang|ring)\b", re.I)
+_CALLED = re.compile(
+    r"\b(?:call(?:ed|s|ing)?|phoned?|telephoned?|dial(?:l?ed)?|rang|ring"
+    r"|connected)\b",
+    re.I,
+)
 _WROTE = re.compile(r"\b(?:text(?:ed|s|ing)?|messag(?:ed?|es|ing)|wrote|writes|writing)\b", re.I)
+
+
+def of_a_call(said: str) -> bool:
+    """Whether some words speak of a call."""
+    return bool(_CALLED.search(said))
 
 
 @dataclass(frozen=True)
@@ -481,6 +506,9 @@ def _value(word: str) -> int:
     return fixed[w] if w in fixed else number(w)
 
 
+_AFTER_THOSE = re.compile(r"\b(?:following|followed by|preceded by|after|before) $", re.I)
+
+
 def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
     """Each count with the words that are its own and the count it is a share of."""
     ends = [0, *(m.end() for m in _SENTENCE.finditer(claim)), len(flat)]
@@ -495,6 +523,10 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
                 break
             after = after[1:]  # "two texts, both from LIND": his are the two
         a = _cut(flat, before[-1].at + len(before[-1].said), c.at) if before else lo
+        led = _AFTER_THOSE.search(flat, lo, c.at)
+        if not before and led and (_CALLED.search(flat, lo, led.start())
+                                   or _WROTE.search(flat, lo, led.start())):  # fmt: skip
+            a = c.at  # "placed a call to 0171, following two missed calls"
         b = _cut(flat, c.at + len(c.said), after[0].at) if after else hi
         b = max(b, c.at + len(c.said)) if after else b
         if m := _ONE_OF.search(flat, c.at + len(c.said), b):
@@ -936,10 +968,15 @@ class Counter:
             ending = _ENDING.findall(more)
             up = up.above
         keep, blank, unsure, out_of = [], [], set(), []
+        # '"Hello," once, and "Test," twice': of the words right before it
+        quoted = _QUOTE_ONCE.search(claim[: c.at]) if c.said.casefold() in _HOW_OFTEN else None
+        only = quoted[1].strip(" .,") if quoted else ""
         for r in rows:
             in_ = period.holds(r)
             if in_ is False and self.search.zone(r.device_id):
                 out_of.append(r)
+            if only and _plain(only) not in _plain(getattr(r, "text", "") or ""):
+                continue
             if in_ is False or not self._is_so(r, claim, c, whole, on):
                 continue
             if in_ is None and period.bounded and r.ts is not None:
@@ -1075,6 +1112,8 @@ class Counter:
             if (m := _LASTING.search(said)) and not _of_length(r.duration_s, m):
                 return False
         apps = apps_named(s.apps, whole)
+        if apps and re.search(r"\bcodes?\b", c.said, re.I):  # "two codes, one for Signal"
+            apps = {a for a in apps if apps_named([a], _FOR_AN_APP.sub(" for ", whole))}
         if apps and not any(_says_app(r.app, x) or r.app == x for x in apps):
             return False
         if r.group and not apps and _OWN_TEXT.search(said) and not s.by_text(r):
@@ -1497,6 +1536,9 @@ def _daily(
     ), False  # fmt: skip
 
 
+_HOW_OFTEN = ("once", "twice", "thrice")
+_QUOTE_ONCE = re.compile(r"[\"“]([^\"“”]+)[\"”],? $")
+_FOR_AN_APP = re.compile(r"\bfor (?:an? |the )?(?-i:[A-Z])\w*(?: [A-Z]\w*)?")
 BETWEEN_THOSE = re.compile(r"\bbetween (?:those|these|the) $", re.I)
 # somebody or something the words leave to be known from elsewhere
 _WHO_ELSE = re.compile(
