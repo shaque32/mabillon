@@ -105,7 +105,9 @@ _DAY = re.compile(
     # "4 March 2026", "the 4th of March", "18 March", but not "3 may"
     r"|\b(\d{1,2})(?:st|nd|rd|th)?(?:(?: day)? of|(?= [a-z]+\.?,? \d{4}\b)|(?= (?-i:[A-Z])))"
     rf" {_MON}\b\.?"
-    r"(?:,? (\d{4})\b)?",
+    r"(?:,? (\d{4})\b)?"
+    # "11/02", as a report that gives the year once goes on; never "1/2" or "24/7"
+    r"|(?<![\w/.$#-])(0\d|1[0-2])/([0-2]\d|3[01])\b(?![/-])",
     re.I,
 )
 _DAY_LIST = re.compile(
@@ -119,8 +121,9 @@ _DAY_LIST = re.compile(
 _CLOCK = re.compile(
     r"\b(\d{1,2})(?::(\d\d))?(?::\d\d)? ?([ap])\.? ?m\b\.?"
     r"|(?<!UTC[+-])(?<!GMT[+-])\b(\d{1,2}):(\d\d)(?::\d\d)?\b"
-    # "2204 hours", and the first of "between 2200 and 2330 hours"
-    r"|\b(\d\d)([0-5]\d)(?= ?h(?:ou)?rs?\b| ?(?:and|to|-|–) ?\d{4} ?h(?:ou)?rs?\b)",
+    # "2204 hours", "0258 UTC", and the first of "between 2200 and 2330 hours"
+    r"|\b(\d\d)([0-5]\d)(?=(?: ?(?:and|to|or|-|–|/|&|,)(?: (?:again|then))?(?: at)? ?\d{4})*"
+    r" ?(?:h(?:ou)?rs?|UTC|GMT|[ECMP][SD]T)\b)",
     re.I,
 )
 _PHONE = re.compile(
@@ -150,7 +153,7 @@ _COUNTED = re.compile(
     # nor a number of minutes or days: "a two minute call"
     r"(?<!\bitem )(?<!\bexhibit )(?<!\bphone )(?<!\bdevice )(?<!\breport )(?<!\bline )(?<!\bcase )"
     r"(?<!\btelephone )(?<!\bsubject )(?<!\btarget )(?<!\baccount )"
-    rf"(?<![\w,-])({_NUMBER})\s+(?!(?:second|minute|hour|day|week|month)s?\b)"
+    rf"(?<![\w,-])({_NUMBER})\s+(?!(?:sec(?:ond)?|min(?:ute)?|h(?:ou)?r|day|week|month)s?\b)"
     r"(?:(?!\d)[\w-]+\s+){0,3}?"
     r"(?:messages?|communications|texts?|calls?|entries|voicemails?|pictures?"
     r"|images?|links?|attempts?|times)\b",
@@ -391,6 +394,22 @@ def _timeless(s: str) -> str:
     return s.casefold()
 
 
+# a report's shorthand, read as the words it stands for; a claim that quotes one stays as it is
+_SHORT_FORMS = {
+    "w/in": "within", "w/out": "without", "w/o": "without", "w/": "with", "fr": "from",
+    "abt": "about", "rec'd": "received", "rec’d": "received",
+}  # fmt: skip
+_SHORT_FORM = re.compile(rf"(?<![\w/.@-])(?i:{'|'.join(_SHORT_FORMS)})(?![\w/.@-])")
+
+
+def _spelled_out(s: str) -> str:
+    def whole(m: re.Match[str]) -> str:
+        w = _SHORT_FORMS[m[0].casefold()]
+        return w.capitalize() if m[0][0].isupper() else w
+
+    return _SHORT_FORM.sub(whole, s)
+
+
 def _countable(s: str) -> str:
     """The text without its quotes, days, times and phone numbers, whose numbers count nothing."""
     for rx in (_QUOTED, _DAY, _MONTH_ONLY, _CLOCK, _PHONE):
@@ -454,6 +473,8 @@ def _date(m: re.Match[str], year: int | None) -> _Date | None:
     if month := m[1] or m[12]:
         y, d = (m[3], m[2]) if m[1] else (m[13], m[11])
         return int(y) if y else year or 0, _MONTH[_lower(month)[:3]], int(d)
+    if m[14]:
+        return year or 0, int(m[14]), int(m[15])
     if m[4]:
         n = int(m[7])
         return n + 2000 if n < 100 else n, int(m[4]), int(m[6])
@@ -510,7 +531,7 @@ def _times_in(text: str) -> list[tuple[int, int]]:
 def _named_zones(text: str) -> list[tzinfo]:
     """The zones a claim names for its times."""
     out: list[tzinfo] = [ZoneInfo(z) for rx, z in _NAMED_ZONE if rx.search(text)]
-    if re.search(r"\b(UTC|GMT)\b(?! ?[+-]\d)", text):
+    if re.search(r"\b(UTC|GMT)\b(?! ?(?:[+-]\d|minus\b|plus\b))", text):
         out.append(UTC)
     for m in _OFFSET.finditer(text):
         if abs(h := int(m[1])) < 24:
@@ -529,6 +550,9 @@ def _joined(joint: str, opens: bool) -> bool:
     return bool(re.fullmatch(rf"(?:and )?(?:{_TO})" + ("|and" if opens else ""), _tidy(joint)))
 
 
+_BY_NIGHT = re.compile(r" (?:in the morning|at night|after midnight)\b", re.I)  # "12:55 at night"
+
+
 def _minutes(m: re.Match[str]) -> set[int]:
     """The minutes of the day a clock time may be; a bare 7:05 may be either half of the day."""
     hour, minute = int(m[1] or m[4] or m[6]), int(m[2] or m[5] or m[7] or 0)
@@ -536,6 +560,8 @@ def _minutes(m: re.Match[str]) -> set[int]:
         return {hour % 24 * 60 + minute} if hour < 24 or (hour, minute) == (24, 0) else set()
     if m[3]:
         hour = hour % 12 + (12 if m[3].lower() == "p" else 0)
+    elif hour == 12 and _BY_NIGHT.match(m.string, m.end()):
+        hour = 0
     if hour > 23 or minute > 59:
         return set()
     both = not m[3] and hour < 12
@@ -639,6 +665,9 @@ class AnswerCheck:
 
     def problems(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """Why an answer is refused; empty when every check passed."""
+        if not any(_SHORT_FORM.search(q[0]) for q in _QUOTED.finditer(claim)):
+            parts = [p.model_copy(update={"words": _spelled_out(p.words)}) for p in answer.parts]
+            claim, answer = _spelled_out(claim), answer.model_copy(update={"parts": parts})
         out: list[str] = []
         self._places, _, _ = _placed(claim, [p.words for p in answer.parts])
         self.parts = list(answer.parts)
@@ -902,6 +931,16 @@ class AnswerCheck:
         def named(names: Iterable[str]) -> bool:
             return any(re.match(rf"\W*{re.escape(_plain(n))}(?!\w)", after) for n in names)
 
+        if ids := [c.id for c in p.records if c.id.startswith("contact:")]:
+            # an entry has no sides: whose the number or the phone is, an expert says or nobody
+            return (
+                any(
+                    self.search.holds_number(x, numbers[-1]) and named(self.search.names_of(x))
+                    for x in self.search.names.account_names
+                )
+                if numbers
+                else all(named(self.search.held_by(i)) for i in ids)
+            )
         rows = [r for c in p.records if (r := self.search.row(c.id))]
         sides = [[x for x in (r.sides[0], *r.sides[1]) if x] for r in rows]
         if not numbers and sides:  # "the account noor.lamps, used by QUILL", tied to QUILL
@@ -1059,6 +1098,17 @@ class AnswerCheck:
                 )
         return ""
 
+    def _told_apart(self, claim: str, p: Part, at: int) -> bool:
+        """Whether a part stands in an act of its own, somebody's, after the one that a place in
+        the claim belongs to."""
+        read, here = self.who.reading(claim), self._span(claim, p)[0]
+        its = next(((a, b) for a, b in read.events if a <= here < b), None)
+        return bool(its) and at < its[0] and any(
+            v.kind in ("tell", "write", "send", "call") and its[0] <= v.start < its[1]
+            and isinstance(v.subject, claim_who.Someone) and v.subject.named
+            for v in read.verbs
+        )  # fmt: skip
+
     def _another_fits(self, claim: str, p: Part) -> str:
         """Why a part does not differ: a record between the same two sides stands at the very day
         and minute the claim gives, and none of those cited does, so the claim means that one."""
@@ -1071,10 +1121,16 @@ class AnswerCheck:
             texts = " ".join(f" {_words(self.search.line(c.id))} " for c in p.records)
             if any(f" {_words(q)} " in texts for q in quotes):
                 return ""
+            every = [w for q in _QUOTED.findall(claim) if q not in p.words and (w := _words(q))]
             for q in quotes:
+                if self._told_apart(claim, p, claim.find(q)):
+                    continue  # the words of another message than the one this part tells of
                 if ids := self.search.run(
                     "messages", {"text": q.strip(" .,").replace("|", " ")}
                 ).ids:
+                    lines = [_words(self.search.line(i)) for i in ids]
+                    if not any(all(w in x for w in every) for x in lines):
+                        break  # the claim quotes more than one message
                     if claim_other.by_quote(self, claim, p, q, ids):
                         break
                     return (
@@ -1318,6 +1374,10 @@ class AnswerCheck:
 
     def _grounds(self, claim: str, p: Part) -> list[str]:
         """Who is on a side comes from the record itself (core/audit/claim_who.py)."""
+        self.who.beside = frozenset(
+            r.id for q in self.parts if q.words != p.words and q.finding == "shown"
+            for r in q.records
+        )  # fmt: skip
         asked = (
             (p.confirm.account, p.confirm.person)
             if p.confirm and p.confirm.account and p.confirm.person
@@ -1960,7 +2020,9 @@ class AnswerCheck:
         def may_be(m: re.Match[str]) -> list[tuple[int, int, int]]:
             a, b = at + m.start(), at + m.end()
             if not claim_times.is_told(claim, a, b, places, _times_in(claim)):
-                return own
+                # "texts QUILL, needs the van Saturday", and not "asking her to call on Saturday"
+                tells = any(x <= a < y and not claim.startswith("to ", x) for x, y in said)
+                return [*told.near(False), *own] if tells else own
             named = told.near(bool(_HAD.search(claim[max(0, a - 80) : a])))
             # "asked to meet on March 7": the day the message names, never that of its sending
             sure = told.days and (
@@ -2000,6 +2062,10 @@ class AnswerCheck:
                 lo, hi = span[2][1:], span[3][1:]
                 if any(_inside((t.month, t.day), lo, hi) for t, _ in moments):
                     continue
+            if (month, day) in {x[1:] for x in told.days} and claim_times.says_so(
+                claim, at + m.start()
+            ):
+                continue  # "both said it lapses 07/02"
             if (dated := may_be(m)) is not own:
                 if any((mo, d) == (month, day) and year in (0, y) for y, mo, d in dated):
                     continue
@@ -2056,6 +2122,7 @@ class AnswerCheck:
                 continue
             if wanted & told and (
                 not _AT_THAT_TIME.search(plain[: at + m.start()])
+                or claim_times.says_so(plain, at + m.start())
                 or claim_times.is_told(
                     plain, at + m.start(), at + m.end(), places, _times_in(plain)
                 )

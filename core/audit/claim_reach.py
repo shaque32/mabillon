@@ -751,14 +751,21 @@ class Reach:
 
     def _in_order(self, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
         """ "First called and then texted", "first at 9:12 and again at 9:56", with both cited in
-        that order."""
+        that order, or in another part: "first text 10/05, next one 11/07"."""
         if m[0].casefold() != "first" or re.search(
             r"\b(?:the|his|her|their|'s) $", t.all[: m.start()]
         ):
             return False
         timed = sorted((r for r in rows if r.ts), key=lambda r: r.ts)
+        then = "then|again|before|later|afterwards?"
+        if len(timed) == 1:
+            then = "next|second"  # what one part tells after another is no count of all
+            told = self._rows(c.id for q in self.parts if q.finding == "shown" for c in q.records)
+            timed = sorted((r for r in told if r.ts), key=lambda r: r.ts)
+            if not timed or timed[0].ts != next(r.ts for r in rows if r.ts):
+                return False
         _, b = t.sentence(m.start())
-        then = re.search(r"\b(?:then|again|before|later|afterwards?)\b", t.all[m.end() : b], re.I)
+        then = re.search(rf"\b(?:{then}|next|second)\b", t.all[m.end() : b], re.I)
         if len({r.ts for r in timed}) < 2 or not then:
             return False
         kinds = [

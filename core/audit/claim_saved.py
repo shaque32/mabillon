@@ -159,6 +159,14 @@ _BESIDE_A_NAME = re.compile(
 )
 
 
+# "Contact-name overlap: ...", "Entries for him": a word that opens a sentence is written with a
+# capital whatever it is, and names somebody only where it is itself what the sentence is about
+_OPENS_IT = re.compile(r"(?:^|[.;:!?\n]|[\"”])\s*$")
+_A_HEADING = re.compile(
+    rf"[A-Z][\w-]*(?! (?:{cw._LINKS}|{cw._VERBS['keep']}|{cw._VERBS['use']})\b)(?= [a-z])"
+)
+
+
 def of_contacts(check: AnswerCheck, claim: str, p: Part) -> str:
     """Why a part that rests on contact entries alone is not shown: it says what somebody is to
     somebody, or names a person whom no entry it cites names and no expert tied to its number."""
@@ -189,6 +197,8 @@ def of_contacts(check: AnswerCheck, claim: str, p: Part) -> str:
             if n.kind == "number" or not a <= n.start < b or not words or words <= held:
                 continue
             if n.text.casefold() in owners | tied or _is_term(check, claim, n):
+                continue
+            if _A_HEADING.match(claim, n.start) and _OPENS_IT.search(claim[: n.start]):
                 continue
             said = claim[n.start : n.end].strip('"“” ,.')
             return (

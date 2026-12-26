@@ -175,7 +175,7 @@ _ZONE_SAID = re.compile(
     r"\b(?:(?P<region>eastern|central|mountain|pacific)(?:[- ](?:standard|daylight))?[- ]time"
     r"|(?P<city>new york|chicago|denver|los angeles)(?:'s)?(?: local)? time"
     r"|(?P<utc>(?-i:UTC|GMT)|coordinated universal time|greenwich mean time)"
-    r"(?: ?(?P<off>[+-]\d{1,2})(?::?(?P<om>[0-5]\d))?)?(?! ?[+-]\d)"
+    r"(?: ?(?P<off>[+-]\d{1,2})(?::?(?P<om>[0-5]\d))?)?(?! ?(?:[+-]\d|minus\b|plus\b))"
     r"|(?P<short>(?-i:[ECMP][SD]?T)))\b",
     re.I,
 )
@@ -1035,6 +1035,11 @@ class Days:
         if way == "of":  # "wrote again within a week of March 6" is not met by March 6 itself
             rows = [r for r in rows if not self._day_of(r) & set(days)] or rows
         sign = -1 if way.startswith(("before", "earlier", "prior", "prev", "prec")) else 1
+        if not self._acts(*self._sentence(at)) and any(  # "Pickup today, return the next day"
+            lo <= sign * (date(*d) - x.date()).days <= hi
+            for r in rows if r.group for x in self._local(r) for d in told([(r.text, x)]).days
+        ):  # fmt: skip
+            return None
         apart = {(d - x).days for r in rows for d in self._day_of(r) for x in days}
         said = self.claim[at:end].strip()
         if (

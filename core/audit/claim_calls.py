@@ -135,8 +135,9 @@ _NOT = r"(?:not|never|n['’]t|nobody|no one|no-one|none|neither|nor|un)"
 # nobody took it
 _UNTAKEN = re.compile(
     r"\b(?:missed|miss|missing|unanswered)\b"
-    rf"|\b{_NOT}\b[^.;,]{{0,30}}?\b(?:answer(?:ed|ing)?|pick(?:ed)? up|picking up|took|take|taken"
-    r"|accept(?:ed)?|connect(?:ed)?|complete[d]?)\b"
+    rf"|(?:\b|(?=n['’]t)){_NOT}\b[^.;,]{{0,30}}?\b(?:answer(?:ed|s|ing)?"
+    r"|pick(?:ed|s)? up|picking up|took|takes?|taken"
+    r"|accept(?:ed|s)?|connect(?:ed)?|complete[d]?)\b"
     r"|\bno (?:\w+ )?answer\b|\bwithout (?:\w+ ){0,3}?(?:answer(?:ed|ing)?|picking up)\b",
     re.I,
 )

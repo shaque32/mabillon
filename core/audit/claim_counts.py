@@ -30,8 +30,14 @@ _TENS = {
     t: 10 * n
     for n, t in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
 }
+_HUNDREDS = (  # "a hundred and ten", "two hundred twelve"
+    rf"(?:an?|{'|'.join(_ONES[1:10])}) hundred(?: and)? "
+    rf"(?:(?:{'|'.join(_TENS)})(?:[- ](?:{'|'.join(_ONES[1:10])}))?"
+    rf"|{'|'.join(sorted(_ONES[1:], key=len, reverse=True))})"
+)
 NUMBER = (
-    r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?!\d|,\d{3}\b)|(?:"
+    rf"(?:{_HUNDREDS}|"
+    r"(?:\d{1,3}(?:,\d{3})+|\d+)(?!\d|,\d{3}\b)|(?:"
     + "|".join(_TENS)
     + r")(?:[- ](?:"
     + "|".join(_ONES[1:10])
@@ -49,7 +55,9 @@ def number(word: str) -> int:
         return 1
     if w[0].isdigit():
         return int(w.replace(",", "")[:4000])  # int() reads no more digits than 4,300
-    return sum(_TENS.get(x) or _ONES.index(x) for x in re.split(r"[- ]", w) if x)
+    hundreds, _, w = w.rpartition(" hundred ")
+    rest = sum(_TENS.get(x) or _ONES.index(x) for x in re.split(r"[- ]", w) if x not in ("", "and"))
+    return 100 * number(hundreds) + rest if hundreds else rest
 
 
 # ---------------------------------------------------------------- what is only reported
@@ -106,9 +114,9 @@ def reported(before: str) -> bool:
 
 _CALL, _TEXT = "calls", "messages"
 _NOUNS = {
-    _CALL: r"calls?|voicemails?",
+    _CALL: r"calls?|voicemails?|vms?",
     _TEXT: r"messages?|texts?|imessages?|notices?|codes?|replies|reply|posts?|pictures?|images?"
-    r"|photos?|photographs?|links?|SMS|MMS|files?|attachments?|videos?|screenshots?|documents?",
+    r"|photos?|photographs?|links?|msgs?|dms?|whatsapps|SMS|MMS|files?|attachments?|videos?|screenshots?|documents?",
     "": r"communications?|entries|entry|attempts?|times?|occasions?|records?",
 }
 _NOUN = "|".join(_NOUNS.values())
@@ -138,7 +146,7 @@ _A_COUNT = (
     rf"|(?=(?-i:[a-z]+(?:[- ][a-z]+)?) {_EACH_ONE}(?:calls|messages|texts)\b)"
     rf"|{_NAME_OF_ONE}(?=\d+ {_EACH_ONE}(?:calls|messages|texts)\b)))"
 )
-_UNITS = r"(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)"
+_UNITS = r"(?:sec(?:ond)?s?|min(?:ute)?s?|h(?:ou)?rs?|days?|w(?:ee)?ks?|months?|years?)"
 _DID = r"(?:exchang|trad|shar|receiv|plac|post)ed|sent|had|made|got|were|was|are|of"
 _COUNT = re.compile(
     rf"{_A_COUNT}(?P<n>{NUMBER}|(?:half )?a dozen|a pair of|both|{_LOOSELY}"
@@ -388,7 +396,8 @@ def counts(claim: str, flat: str) -> list[Count]:
         found[m.start("n")] = replace(_count(m, said, noun or _verb(said)), files=files)
     for m in _DAYS.finditer(flat):
         of = _WEEKDAYS.index(m["weekday"].casefold()) if m["weekday"] else -1
-        found[m.start("n")] = replace(_count(m, m[0], ""), days=True, weekday=of)
+        said = flat[m.start("n") : m.end()]
+        found[m.start("n")] = replace(_count(m, said, ""), days=True, weekday=of)
     for m in _PARTIES.finditer(flat):
         before, near = flat[: m.start()], _clause_at(flat, m.start())
         after, did = _PARTIES_AFTER.search(before), _PARTIES_DID.match(flat[m.end() :])
@@ -604,7 +613,9 @@ _GOT = (
 _ADVERB = r"(?:(?:then|also|later|again|next|first|only|had|has|have|just|and) )*"
 _ITS = r"(?:'s? (?:[\w-]+ ){0,2}?(?:accounts?|number|phone|side|user|iphone|device|line))?"
 _FILED = r"(?:logg|record|show|list|h[eo]ld|contain|regist|reflect|stor|captur|indicat)"
+_NOW = r"(?:calls|phones|dials|rings|texts|messages) (?:the )?"  # "QUILL calls LIND twice"
 _FROM = (
+    rf"@ {_NOW}(?=\x02)",
     rf"@{_ITS}(?: \([^)]*\))? {_ADVERB}(?:{_SENT})\b",
     r"\b(?:sent|placed|made|written|left|dialed|initiated|posted) by (?:the )?@",
     r"\b(?:\d+|" + "|".join(_ONES[1:]) + r") by (?:the )?@",  # "12 sent by ORLOV and 11 by DIAZ"
@@ -615,6 +626,7 @@ _FROM = (
     r"(?! (?:log|history|records?|with|between))",
 )
 _TO = (
+    rf"(?:\x03|\bphone) {_NOW}@",
     rf"@{_ITS}(?: \([^)]*\))? {_ADVERB}(?:{_GOT})\b",
     r"\b(?:to|(?:received|missed) by) (?:the (?:user of |number |account |contact )?)?@"
     r"(?! (?:sent|placed|wrote))",

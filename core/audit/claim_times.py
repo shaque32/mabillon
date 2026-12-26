@@ -123,6 +123,25 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
     return any(x != a and not start + telling.start() < x < a for x in others)
 
 
+# "both said the policy lapses at noon", "tells her he is home at 9": what is said, with no "that"
+_SAYS = re.compile(
+    r"\b(?:(?:said|says|saying|stat(?:es|ed|ing))|(?:told|tells|telling|lets?) (?:him|her|them"
+    r"|(?-i:[A-Z])[\w.]*(?: (?-i:[A-Z])\w*)?)(?: know)?) (?!(?:at|on|in|to|by|via|over|around|about"
+    r"|from|again|back|so|this|the same|later|then|and|but|or)\b)(?=[\w$])"
+    # "gives the date, June 15th"
+    r"|\b(?:gives|gave|giving) (?:the|its|a) (?:date|day|time|hour),? (?:as |of )?(?=[\w$]|$)",
+    re.I,
+)
+
+
+def says_so(claim: str, a: int) -> bool:
+    """Whether a day or an hour at a place in a claim goes on from words that somebody is said to
+    have said. It tells nothing of one that no message names."""
+    start = max((m.end() for m in SENTENCE.finditer(claim, 0, a)), default=0)
+    says = [*_SAYS.finditer(claim, start, a)]
+    return bool(says) and not _BACK.search(claim[says[-1].end() : a])
+
+
 # "six minutes past midnight", "at noon", "a quarter to nine": a time of day in words alone
 IN_WORDS = re.compile(
     rf"\b(?:{NUMBER}|half|quarter)(?: minutes?)? (?:(?:past|after|before|to|till) (?:noon|midday"
@@ -175,7 +194,16 @@ def within(bounds: tuple[str, bool, bool], minute: float, wanted: Iterable[int])
 # ---------------------------------------------------------------- a length or a gap
 
 _TEENS = "ten|fifteen|twenty|thirty|forty|fifty"  # "an hour and twenty"
-_AMOUNT = re.compile(
+
+
+def _units(rx: str, flags: re.RegexFlag) -> re.Pattern[str]:
+    """A pattern whose units of time may stand in their short form too, "83 secs", "2 hrs"; what
+    stands before "hrs" with three figures or more is a time of day."""
+    rx = rx.replace("minutes?", "min(?:ute)?s?").replace("seconds?", "sec(?:ond)?s?")
+    return re.compile(rx.replace("hours?", r"(?:hours?|(?<!\d{3} )(?<!  )hrs?)"), flags)
+
+
+_AMOUNT = _units(
     rf"(?<![\d.:$])\b(?:"
     rf"(?P<h>(?:half|(?:a |three[- ])?quarters?) (?:of )?an?|{NUMBER}|an?)(?:\s+|-)hours?"
     r"(?P<hh> and a half)?(?: and (?P<hq>a|three) quarters?)?"
@@ -197,26 +225,30 @@ _TOTAL_OF = re.compile(
     r"\b(?:total\w*|combined)(?: (?:of|about|around|just|some|over|under))* $", re.I
 )
 _IS_LENGTH = re.compile(
-    r"^[ -](?!(?:an?|the|another|his|her|their) )(?:(?!later|after|before|earlier|to )\w+ ){0,3}?"
-    r"(?:calls?|long|in length|in duration"
+    r"^[ -](?!(?:an?|the|another|his|her|their) )(?:(?!(?:later|after|before|earlier|to|it|he|she"
+    r"|they) )\w+ ){0,3}?(?:calls?|long|in length|in duration"
     r"|voicemails?)\b",
     re.I,
 )
+_CALLS = re.compile(r"\b(?:calls?|called|phoned|dials|dialed)\b[^.;,]{0,40}, $", re.I)
+_ENDS = re.compile(r"\W*(?:$|[.;])")  # "he calls that number back, 110 secs."
 _CALL_OF = re.compile(  # "a call of two minutes to QUILL"
     r"\b(?:calls?|voicemails?) (?:of|lasting|that lasted)(?: (?:about|around|just|over|under|nearly"
     r"|almost|exactly|approximately|roughly|some))? $",
     re.I,
 )
 _LENGTH_OF = re.compile(
-    r"\b(?:last\w*|for|duration|length|ran|runs|running|calls? of|connected|on the (?:line|phone)"
+    r"\b(?:last\w*|for|duration|length|ran|runs|running|goes"
+    r"|calls? of|connected|on the (?:line|phone)"
     r"|(?:over|ended|finished) (?:in|after|within)"
     r"|voicemail of|totall?\w*|each|none|neither|longest|shortest)(?: a (?:little|bit)| well)?"
     r"(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
     re.I,
 )
 _GAP_BEFORE = re.compile(
-    r"\b(?:within|in|inside|under|after|took|over|followed|follow|less than|only|by|some"
-    r"|(?:span|period|window|space|interval|gap) of)(?:\W+\w+){0,2}\W*$",
+    r"\b(?:(?:within|inside|after|followed|follow|by|(?:span|period|window|space|interval|gap) of)"
+    r"(?:\W+\w+){0,2}\W*|in(?: (?:about|just|under|only|some|less than|approximately|around|well"
+    r"|roughly|a|the|exactly|barely|over|all of|as little as|no more than|not more than))* )$",
     re.I,
 )
 _GAP_AFTER = re.compile(
@@ -231,7 +263,10 @@ _STANDS_APART = re.compile(
 )
 _NO_AMOUNT = re.compile(  # "ten past nine", "two minutes before midnight"
     r"^ (?:of|past|to (?:\d|the hour)|late)\b"
-    r"|^ (?:before|after|to|till|short of|shy of) (?:noon|midnight|midday)\b",
+    r"|^ (?:before|after|to|till|short of|shy of) (?:noon|midnight|midday)\b"
+    # "a minute after eight in the evening"
+    r"|^ (?:after|before) (?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    r"(?=\W*$|[,.;]| (?:in the|at night|that|on|o'clock)\b)",
     re.I,
 )
 _NONE_UNDER = re.compile(
@@ -257,7 +292,8 @@ _AN_EVENT = re.compile(
     re.I,
 )
 _AT_MOST = re.compile(
-    r"\b(?:within|inside|(?<!no )(?<!not )less than|under|(?:no|not) (?:more|longer) than|up to"
+    r"\b(?:within|inside(?: of)?"
+    r"|(?<!no )(?<!not )less than|under|(?:no|not) (?:more|longer) than|up to"
     r"|(?<!no )shorter than|in|span of)"
     r"(?: (?:about|around|just|some|approximately|roughly|only|the|a|an))*\s+$",
     re.I,
@@ -370,6 +406,7 @@ def amounts(words: str) -> list[Amount]:
             "gap" if apart
             else "length"
             if _IS_LENGTH.match(after) or _TOTAL_OF.search(before) or _CALL_OF.search(before)
+            or _CALLS.search(before) and _ENDS.match(after)
             else "gap" if _GAP_AFTER.match(after)
             else "length" if _LENGTH_OF.search(before)
             else "gap" if _GAP_BEFORE.search(before)
@@ -420,7 +457,7 @@ def _just(x: Amount, held: float) -> bool:
 def same(x: Amount, held: Sequence[float], near: float) -> bool:
     """Whether one of these is an amount so nearly that it does not differ from it: a claim that
     counts the seconds is off by any other number of them."""
-    if "second" in x.said.casefold() and not x.rough and not x.just:
+    if "sec" in x.said.casefold() and not x.rough and not x.just:
         near = 0.5
     return any(abs(h - x.seconds) <= near for h in held)
 

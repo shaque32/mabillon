@@ -202,6 +202,8 @@ def another_day(check: AnswerCheck, claim: str, p: Part) -> str:
     ends = [0, *(m.end() for m in _SENTENCE_END.finditer(text)), len(text)]
     low = max(e for e in ends[:-1] if e <= a)
     high = min(e for e in ends[1:] if e >= b)
+    if not re.search(r"\w", text[low:a] + text[b:high]):  # "Code 553988, by text. Thurs 9/17/20."
+        low = max((e for e in ends if e < low), default=low)
     said = text[low:high]
     if _OF_MANY.search(said) or _COUNTS.search(ca._countable(said)) or ca._day_ranges(said):
         return ""  # what is said of a whole period is weighed by claim_reach.py

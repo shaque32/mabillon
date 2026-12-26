@@ -39,13 +39,20 @@ _AT_AN_HOUR = re.compile(  # "at 8", "a little after eleven": an hour, which the
     r"(?: (?:about|around|exactly|roughly))? $",
     re.I,
 )
+# "around nine thirty in the morning", "eight oh four": the minutes after an hour in words
+_SPOKEN_HOUR = re.compile(rf"\b(?P<h>{NUMBER})(?: oh)? $", re.I)
+_OF_DAY = re.compile(r"^ ?(?:(?P<am>in the morning|a\.?m\b)"
+                     r"|(?P<pm>in the (?:afternoon|evening)|at night|p\.?m\b))", re.I)  # fmt: skip
+_STAMP = re.compile(r" \| \w{3} \d{4}-\d\d-\d\d (\d\d):(\d\d)")
 _OF_TIME = re.compile(  # and a number of days or of the people and records that others check
-    r"^ quarters of\b|^(?:st|nd|rd|th)?[ -](?:\w+ )?(?:seconds?|minutes?|hours?|days?|nights?"
+    rf"^ (?:past|after|to|till|before) (?:{NUMBER}|noon|midnight)\b"  # "twelve after six"
+    r"|^ quarters of\b|^(?:st|nd|rd|th)?[ -](?:\w+ )?(?:seconds?|minutes?|hours?|days?|nights?"
     r"|weeks?|months?|years?"
     r"|o'clock|hrs?|mins?|secs?|a\.?m|p\.?m|half of|men|women|people|persons?|individuals?|parties"
     r"|sides|(?:tele)?phones?|devices?|handsets?|numbers?|accounts?|users?|subjects?|defendants?"
     r"|contacts?|participants?|members?|apps?|platforms?|chats?|groups?|occasions?|parts|records?"
-    r"|others?|messages?|texts?|calls?|photos?|pictures?|images?|videos?|files?|attachments?|words?"
+    r"|others?|messages?|msgs?|dms?|texts?|calls?|photos?|pictures?|pics?|images?|videos?|files?"
+    r"|attachments?|words?|\w*(?-i:[A-Z])\w*s"  # "six WhatsApps"
     r"|more|separate|different|distinct|further|additional)\b|^ of (?:them|these|those|which)\b"
     r"|^ of the (?:\w+ )?(?:men|women|people|messages?|texts?|calls?|entries|records?)\b"
     rf"|^ of the {NUMBER}\b",
@@ -64,6 +71,11 @@ _HEDGE = re.compile(
 )
 _THE_NUMBER = re.compile(
     r"\b(?:the|these|those|his|her|their|both|all|first|last|next|other|another|or|on) $", re.I
+)
+# "seven codes, two for Wire", "Three from him": so many of what the claim itself has counted
+_OPENS = re.compile(r"(?:^|[,;:.(] ?)(?:and |with )?$")
+_A_SHARE = re.compile(
+    r" (?:for|from|to|by|with|in|out|each|incoming|outgoing|came|went|were|was)(?!\w)", re.I
 )
 _YEAR = re.compile(r"(?:19|20)\d\d")
 
@@ -133,15 +145,26 @@ _GIVES_CODE = re.compile(
 def _lists(after: str, n: float) -> bool:
     """Whether what a number counts follows it one by one: "three places: a, b and c", "two
     payments, one of ... and the other of ..."."""
-    m = re.match(r" [^:,.;]{1,40}(?P<by>:|,(?= one\b)) (?P<x>(?:[^.;]|\.(?=\d))*)", after)
+    m = re.match(r" [^:,.;]{1,40}(?P<by>:|,(?= one\b)|,) (?P<x>(?:[^.;]|\.(?=\d))*)", after)
     if not m:
         return False
-    if m["by"] == ",":
+    if m["by"] == "," and m["x"].startswith("one "):
         return (
             len(re.findall(r"\b(?:one|(?:the|an)?other|(?:the )?(?:second|third|last))\b", m["x"]))
             == n
         )
     return len([x for x in re.split(r",(?: and)? | and ", m["x"]) if x.strip()]) == n
+
+
+def _at_the_hour(minute: float, before: str, after: str, lines: Sequence[str]) -> bool:
+    """Whether a number is the minutes of an hour in words that a cited record bears, "nine thirty
+    in the morning", to five minutes."""
+    h, day = _SPOKEN_HOUR.search(before), _OF_DAY.match(after)
+    if not h or not day or not 1 <= (hour := number(h["h"]) or 0) <= 12 or minute > 59:
+        return False
+    said = (hour % 12 + (12 if day["pm"] else 0)) * 60 + minute
+    at = [int(m[1]) * 60 + int(m[2]) for x in lines if (m := _STAMP.search(x))]
+    return any(abs(said - t) <= 5 for t in at)
 
 
 def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls: bool) -> str:
@@ -165,12 +188,14 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
         if not m["cur"]:
             if calls or n == 1 or _NAMES_IT.search(before) or _OF_TIME.match(after):
                 continue
-            if m["w"] and _lists(after, n):
+            if m["w"] and (_lists(after, n) or _OPENS.search(before) and _A_SHARE.match(after)):
                 continue
             of = _OF_WORDS.match(after)
             if of and n <= 12 and not any(of["n"][:4].casefold() in t.casefold() for t in texts):
                 continue
             if (m["w"] or re.search(r"\bof the $", before)) and _THE_NUMBER.search(before):
+                continue
+            if m["w"] and _at_the_hour(n, before, after, lines):
                 continue
             if n <= 24 and _AT_AN_HOUR.search(before) or m["d"] and _YEAR.fullmatch(m["d"]):
                 continue

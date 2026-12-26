@@ -37,7 +37,9 @@ _SHOWN_NO = re.compile(
     rf"\b(?:den(?:y|ied|ies)|refus\w*|declin\w*|whether|if|{_DOUBT}|{_NO})\b", re.I
 )
 _SHOWN_ASKED = re.compile(
-    rf"\?|\b(?:ask\w*|question\w*|inquir\w*|enquir\w*|requests?|requested|{_WH}|{_DOUBT})\b", re.I
+    rf"\?|\b(?:ask\w*|question\w*|inquir\w*|enquir\w*|requests?|requested"
+    rf"|wants?|wanted|seeks?|sought|looking for|{_WH}|{_DOUBT})\b",
+    re.I,
 )
 _A_TERM = re.compile(r"\b(?:words?|phrases?|terms?|expressions?) $", re.I)  # of what it means
 
