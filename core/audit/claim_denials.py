@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 _WORD = re.compile(
     r"\b(?:(?P<no>not|cannot|never|no|nobody|no one|none|nothing|nowhere|neither|nor|without|unable"
     r"|(?:refus|declin|fail|neglect|omit|decid|chose|avoid)\w*(?= (?:to|against)\b)"
-    r"|(?:refus|declin|ignor|avoid|withh[eo]ld|lack|reject)\w*|failure|den(?:y|ied|ies|ying)"
+    r"|(?:refus|declin|ignor|avoid|withh[eo]ld|lack|reject)\w*|failure|yet to|den(?:y|ied|ies|ying)"
     r"|(?:in the )?negative(?:ly)?|(?:disput|contradict|disagree|object)(?:s|ed|ing)?"
     # "unpaid", "left unopened"; an unlocked door is no such word
     r"|un(?!lock|load|pack|plug|wrap|fold|til|der|ite|less|it|cle|iv|ion)[a-z]{2,}(?:ed|en|id|ld|nt)"
@@ -91,6 +91,11 @@ _AN_ACT = re.compile(r"(?:den[yi]|refus|declin|reject|disput|contradict|disagree
 _ITSELF = re.compile(r"den(?:ied|ies|ying)|(?:in the )?negative(?:ly)?", re.I)
 _THAT = re.compile(r"[^,;.:]{0,60}?\b(?:that|having)\b", re.I)  # "denied to NOOR that"
 _NOT_ONLY = re.compile(r"(?:\bnot|n['’]?t) (?:only|just)\b", re.I)
+_ANSWERS = re.compile(
+    r"^\W*(?:no|nah|nope|naw)(?= (?:i|we|u|you|he|she|it|its|they|theyre|the|that|this)\b"
+    r"(?!.*\b(?:not|never|\w+n'?t|nothing|nobody|no)\b))",
+    re.I,
+)
 _NOT_A_NUMBER = re.compile(r"\bnot \$?\d\S*", re.I)  # "he paid 40 not 60": he paid
 _SIDE = re.compile(r"\b(?:before|after|until|till)\b", re.I)
 # A message that itself says no, in the spellings of chats
@@ -172,6 +177,7 @@ _EXCHANGE = re.compile(
     re.I,
 )
 _NOT_ONE = re.compile(r"\b(?:none|neither|nobody|no one|no)\b", re.I)
+_NOT_MISSED = re.compile(r"[^.;,]*\b(?:unanswered|missed|ignored|unreturned|declined)\b", re.I)
 _OF_N = re.compile(rf" of (?:the|these|those|her|his|their) (?P<n>{NUMBER})\b", re.I)
 _NONE_TAKEN = re.compile(
     r"(?:none|neither)\b[^;.]*?\b(?:was|were|got|being)(?: \w+)? (?:answered|picked up|taken"
@@ -181,10 +187,11 @@ _NONE_TAKEN = re.compile(
 # "The first came at 9:20", "of these the last was", "after the first": one of several just told
 # of, whose order claim_reach.py reads off the cited records
 _ONE_OF = re.compile(  # but "the first of the two to name a price" says more than an order
-    r"\bthe (?:first|earliest|last|latest)(?= (?:of (?:them|these|those|which|the (?:two|three|four"
-    r"|five|six|seven|eight|nine|ten|\d+))\b(?! to\b)|(?:is|was|were|came|went|ran|began|started"
-    r"|arrived|left|lasted|lasting|coming|running|being|having|one (?:started|came|was|titled|at))"
-    r"\b(?! to\b)|(?:at|on|from) )|,)",
+    r"\bthe (?:first|earliest|last|latest)(?= (?:of (?:them|these|those"
+    r"|which(?= (?:is|was|were|came|ran|began|started|lasted|at|on)\b)"
+    r"|the (?:two|three|four|five|six|seven|eight|nine|ten|\d+))\b(?! to\b)"
+    r"|(?:is|was|were|came|went|ran|began|started|arrived|left|lasted|lasting|coming|running"
+    r"|being|having|one (?:started|came|was|titled|at))\b(?! to\b)|(?:at|on|from) )|,)",
     re.I,
 )
 _AFTER_IT = re.compile(
@@ -332,6 +339,8 @@ def _says_so(rows: Sequence[Any], m: re.Match[str]) -> bool:
             if same is _SAYS_NO and c.denied and not c.stems:  # "u coming" "no", "not yet"
                 if any(want & _content(q) for q in asked):
                     return True
+            # "no they changed it": the "no" answers, and what follows is said
+            c = c._replace(text=_ANSWERS.sub(" ", c.text)) if c.stems else c
             held = c.text if number_too else _NOT_A_NUMBER.sub(" ", c.text)
             if _kind(m) != "none" and want:
                 near = any(want & _content(_beside(held, y)) for y in same.finditer(held))
@@ -365,7 +374,10 @@ def _read(reach: Reach, t: _Text, rows: Sequence[Any]) -> set[int]:
     for q in _SINGLE.finditer(t.all.replace("’", "'").replace("‘", "'")):
         if any(_level(q["q"]) in x for x in held):
             out |= set(range(q.start(), q.end()))
-    return out | {m.start() for m, _, _ in reach._spoken(t, text, list(rows))}  # noqa: SLF001
+    out |= {m.start() for m, _, _ in reach._spoken(t, text, list(rows))}  # noqa: SLF001
+    if any(r.direction == "missed" for r in rows):  # "none of them went unanswered"
+        out -= {m.start() for m in _NOT_ONE.finditer(t.all) if _NOT_MISSED.match(t.all, m.end())}
+    return out
 
 
 def _level(text: str) -> str:
@@ -374,6 +386,8 @@ def _level(text: str) -> str:
 
 def _all_missed(reach: Reach, t: _Text, m: re.Match[str], rows: Sequence[Any]) -> bool:
     """Whether every call that a "none" speaks of is cited and was missed."""
+    if _NOT_MISSED.match(t.all, m.end()):  # "none of them went unanswered"
+        return False
     if not rows or any(r.direction != "missed" for r in rows):
         return False
     if n := _OF_N.match(t.all, m.end()):

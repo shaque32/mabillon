@@ -153,6 +153,8 @@ def test_a_not_that_denies_nothing(claim):
         ("QUILL wrote NOOR that he had been paid nothing.", "he paid 40 not 60"),
         ("QUILL wrote NOOR about the car, which he denied.", "yes but i didnt touch it"),
         ("QUILL answered NOOR in the negative.", "yes"),
+        ("QUILL told NOOR that he had yet to renew it.", "already renewed it"),
+        ("QUILL told NOOR that the code had not been changed.", "no they changed the code"),
         ("QUILL insisted to NOOR on cash only.", "zelle only no cash"),
         ("QUILL replied to NOOR that nobody had.", "no. he did"),
         ("QUILL told NOOR that Otto had not called him.", "otto called me. i didnt pick up"),
@@ -221,6 +223,12 @@ def test_none_of_the_calls_was_answered():
         parts = (part(head, "shown", a, b, c), part(tail, "shown", a, b))
         assert "'none'" in p.refused(head + tail, *parts), tail
     head = "NOOR called QUILL on March 4, 2026, at 9:20 and 9:24 a.m., "
+    for tail in (
+        "and neither of those calls went unanswered.",
+        "and none of the two calls went unanswered.",
+    ):
+        parts = (part(head, "shown", a, b), part(tail, "shown", a, b))
+        assert p.refused(head + tail, *parts)
     tail = "and neither of those calls was answered."
     parts = (part(head, "shown", a, b), part(tail, "shown", a, b))
     assert p.refused(head + tail, *parts) == ""
