@@ -86,6 +86,7 @@ _NO_NOUN = re.compile(
     r"|instead|rather|almost|anymore"
 )
 _WHO = re.compile(r"[\s,;]*(?:and )?who (?:[a-z]+ ){0,2}")
+_ANOTHERS = re.compile(r"(?:\b(?:his|her|their|its|whose)|(?<=\w)'s|s') $")  # "upon her asking"
 _BE = re.compile(r"(?:was|were|is|are|been|being|be)")
 
 _THINGS = frozenset(  # what may say, reach or show something and is nobody
@@ -317,10 +318,13 @@ _OPENS = re.compile(  # what a subject stands after, never "a person giving the 
 )
 # What follows a name that stands by itself, and is not said of a thing: "Wire login codes".
 _WHOLE = re.compile(rf"\W*$|[^\w' ]| (?:{_LINKS}|the|an?|his|her|their|again|twice)\b| \W| \d")
-_BESIDE = re.compile(r"\b(?:after|before|than|following|since|preceding) $")
+_BESIDE = re.compile(  # "after LIND's text", "ten minutes ahead of LIND's text"
+    r"\b(?:after|before|than|following|since|preceding) $"
+    r"|\b(?:second|minute|hour|day)s? (?!from\b|with\b)(?:[a-z]+ ){1,3}$"
+)
 _ADDED = re.compile(  # "ADEYEMI, using Line, told"
-    r" (?:using|the|an?|his|her|their|who|whose|at|on|in|from|over|via|by|through|with|then|also"
-    r"|for|during|after|before)\b"
+    r" (?:the|an?|his|her|their|who|whose|at|on|in|from|over|via|by|through|with|then|also"
+    r"|for|during|after|before|[a-z]+ing)\b"
 )
 # Where, between two verbs, the second begins to tell of another message or call.
 _JOIN = r"(?:and|but|while|when|after|before|whereas|which|who)"
@@ -837,6 +841,7 @@ class Reading:
             m[0].endswith("ing")
             and kind in _ACTS
             and prior
+            and not _ANOTHERS.search(t[: m.start()])
             and (
                 prior.kind in ("take", "keep")
                 or prior.passive
@@ -908,6 +913,9 @@ class Reading:
                 passive = passive or not m[0].endswith("ing")
             elif w in ("and", "or", "but", "to", "&"):
                 elided, joined = True, w == "and"
+                break
+            elif m[0].endswith("ing") and _ANOTHERS.search(back + " "):
+                subject = self._at(pos)  # "upon QUILL's asking"; "upon her asking" names nobody
                 break
             elif done := next((v for v in self.verbs if v.start <= pos < v.end), None):
                 subject = done.subject  # "a message received on the phone read"

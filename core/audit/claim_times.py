@@ -158,7 +158,7 @@ _AMOUNT = re.compile(
     r"(?P<hh> and a half)?"
     rf"(?:,? (?:and )?(?P<hm>{NUMBER})(?:\s+|-)minutes?)?"
     rf"|(?P<m>\d+\.\d+|{NUMBER}|an?|half a)(?P<mh1> and a half)?(?:\s+|-)minutes?"
-    r"(?P<mh2> and a half)?"
+    r"(?P<mh2> and a half)?(?P<mq> and (?:a|one) quarter)?"
     rf"(?:(?:,? (?:and )?|-)(?P<ms>{NUMBER})(?:\s+|-)seconds?)?"
     rf"|(?P<s>{NUMBER})(?:\s+|-)seconds?)\b",
     re.I,
@@ -325,8 +325,9 @@ def amounts(words: str) -> list[Amount]:
             exact = "." in m["m"]
             whole = m["m"].casefold()
             n = float(whole) if exact else 0.5 if whole == "half a" else number(whole)
-            n = n * 60 + (30 if m["mh1"] or m["mh2"] else 0) + (number(m["ms"]) if m["ms"] else 0)
-            slack = 2 if m["ms"] else 10 if exact else _slack(n, before, after, 60)
+            n = n * 60 + (30 if m["mh1"] or m["mh2"] else 15 if m["mq"] else 0)
+            n += number(m["ms"]) if m["ms"] else 0
+            slack = 2 if m["ms"] else 10 if exact or m["mq"] else _slack(n, before, after, 60)
         else:
             n = number(m["s"])  # a figure in seconds is the log's own
             slack = max(10, n / 10) if rough or _HEDGE.search(before) else 2

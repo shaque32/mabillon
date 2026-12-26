@@ -29,6 +29,7 @@ from core.audit import (
     claim_days,
     claim_events,
     claim_named,
+    claim_one,
     claim_other,
     claim_periods,
     claim_quotes,
@@ -679,7 +680,7 @@ class AnswerCheck:
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
         if not out and (turned := claim_events.swapped(self, claim, answer.parts)):
             out = [turned]
-        return out
+        return out or claim_one.problems(self, claim, answer.parts)
 
     def _span(self, claim: str, p: Part) -> tuple[int, int]:
         """Where a part stands in the claim."""
