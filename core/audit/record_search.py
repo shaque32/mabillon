@@ -33,7 +33,7 @@ from core.identity.aliases import person_names
 from core.review import account_names, device_names
 from core.zones import device_zones, given_zones
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 FILTERS: dict[str, tuple[str, ...]] = {
     "messages": (
         "text",
@@ -1697,6 +1697,7 @@ class RecordSearch:
             if mails and mails < len(groups):
                 self._asides.append(f"{mails} of these entries are voicemails")
         self._asides += self._left_out(what, a, groups) + self._maybe_another(rows)
+        self._asides += self._no_time(what, a) if groups else []
 
         def line(g: list[_Row]) -> str:
             g.sort(key=self.untied)
@@ -1757,6 +1758,34 @@ class RecordSearch:
             return True
         sides = (self.names.account_names.get(x) for x in self._chat_sides(r.group))
         return any(acc and acc.identifier and not acc.own for acc in sides)
+
+    @cached_property
+    def undated(self) -> list[Any]:
+        """The messages and the calls with no stored time."""
+        return [r for r in (*self._messages, *self._calls) if r.ts is None]
+
+    def _no_time(self, what: str, a: Mapping[str, Any]) -> list[str]:
+        """What a search over a period leaves out because no time is stored for it."""
+        if not (a.get("after") or a.get("before")) or not self.undated:
+            return []
+        asides = self._asides
+        keep = {k: v for k, v in a.items() if v and k in FILTERS[what]}
+        for k in ("after", "before", "newest", "page"):
+            keep.pop(k, None)
+        rows = [r for r in self.undated if bool(r.group) == (what == "messages")]
+        rows = self._filter(rows, keep)
+        for k in ("with", "from", "to"):
+            keep.pop(k, None)
+        blank = [r for r in self._nameless[what] if r.ts is None]
+        rows = [*rows, *(r for r in self._filter(blank, keep) if r not in rows)]
+        self._asides = asides
+        if not rows:
+            return []
+        n = f"1 of the {what} has" if len(rows) == 1 else f"{len(rows)} of the {what} have"
+        return [
+            f"{n} no stored time (such as {rows[0].id}) and may belong to this period, so a count,"
+            f" a first, a last, a longest or an only one of these {what} is open"
+        ]
 
     def _left_out(self, what: str, a: Mapping[str, Any], groups: list[list[_Row]]) -> list[str]:
         """What a reader of these results could miss: calls no one took that the direction filter

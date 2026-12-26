@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
@@ -38,6 +38,7 @@ from core.audit import (
     claim_roles,
     claim_said,
     claim_saved,
+    claim_sentences,
     claim_terms,
     claim_times,
     claim_who,
@@ -52,7 +53,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 
 
 class _Strict(BaseModel):
@@ -754,6 +755,7 @@ class AnswerCheck:
                 cut = claim_quotes.cut_short(claim, p.words, self._rows(p))
                 cut = cut or claim_quotes.marked(claim, p.words, self._rows(p))
                 cut = cut or claim_confirm.saved_as(self, p)
+                cut = cut or claim_sentences.remark(self, claim, p, self._rows(p))
                 why = [cut] if cut else []
             why = [*why, *claim_saved.problems(self, claim, p)]
             out += [f"part {label!r}: {x}" for x in why]
@@ -1840,6 +1842,17 @@ class AnswerCheck:
             why = claim_against.other_code(self.search.without_names(said), texts, names)
         return [why] if why else []
 
+    def end_undated(self, claim: str, p: Part, said: str, rows: Sequence[Any]) -> str:
+        """Why "the longest" or "the first" is open: a record with no time may be it."""
+        return claim_counts.end_undated(
+            self.counter,
+            claim,
+            max(0, claim.find(p.words)),
+            said,
+            rows,
+            lambda a, b: self._period(claim, a, b),
+        )
+
     def _none_longer(self, claim: str, p: Part) -> list[str]:
         """ "No call lasted longer than four minutes" rests on a search that would hold one."""
         said = self._own_words(claim, p, " ")
@@ -2362,6 +2375,10 @@ class AnswerCheck:
             rows = (found or cited) if x.none or x.longest else near(x.at) or found
             if claim_times.in_turn(blank, x):
                 continue
+            if x.longest and p.finding == "shown":
+                if why := self.end_undated(claim, p, x.longest, rows or cited):
+                    out.append(why)
+                    continue
             if x.none or (x.longest and not found):  # of all those of its days, not those cited
                 more = {o.id: o for o in (*rows, *self.search.between_all(rows))}
                 more |= {o.id: o for o in self._left_out(claim, p, rows)} if x.none else {}

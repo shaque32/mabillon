@@ -366,6 +366,13 @@ _COUNTED = re.compile(
     rf"\b(?:twice|thrice|both|(?:{_ONE}|\d+) {_ADJ}{{0,3}}?(?:calls|messages|texts|times))\b", re.I
 )
 _VAGUE_SET = re.compile(_VAGUELY, re.I)
+_OF_THESE = re.compile(r" of (?:these|those|them)\b", re.I)
+# not "the first" alone, which is most often the first of two just told of
+_AN_END = re.compile(
+    r"\b(?:the|his|her|its|their|'s) (?:last|final|only|sole|longest|lengthiest|shortest|briefest"
+    r"|earliest|latest)\b(?! (?:name|week|month|night|year|half|part|line|word|time)s?\b)",
+    re.I,
+)
 _NOT_ONE = "a search of the period finds none of them"
 _LONGEST, _SHORTEST = ("longest", "lengthiest"), ("shortest", "briefest")
 _NOT_TAKEN = re.compile(
@@ -599,6 +606,8 @@ class Reach:
                     f"no file can show {m[0].strip()!r}: it speaks of more than any records hold;"
                     " open"
                 )
+            if kind == "undated":
+                return self._no_time(p, m, rows)
             if why := (
                 self._apart(p, t, m, rows) if kind == "gap" else self._carried(p, t, m, kind, rows)
             ):
@@ -668,6 +677,8 @@ class Reach:
             if kind in ("first", "last") and _VAGUE_SET.match(whole[0]):
                 told = self._rows(c.id for q in self.parts for c in q.records)
                 if len(self._events(told)) > 1 and self._at_end(told, rows, kind):
+                    if self._no_time(p, m, rows):
+                        yield m, "undated"
                     continue
             if kind in ("first", "last"):
                 if self._in_order(t, m, rows) or claim_other.ends_of_counted(self, p, t, m, rows):
@@ -679,8 +690,21 @@ class Reach:
                 "not one",
             ):
                 if self._of_counted(p, t, m, whole, "all" if kind == "none" else kind, rows):
+                    if kind in ("first", "last", "long", "short") and self._no_time(p, m, rows):
+                        yield m, "undated"
                     continue
             yield m, kind
+        if self.search.undated:  # said of the last, "with the longest at 11:00 a.m.", or not
+            for m in _AN_END.finditer(text, t.start, t.end):
+                if not self._reported(t, m.start()) and self._no_time(p, m, rows):
+                    yield m, "undated"
+
+    def _no_time(self, p: Part, m: re.Match[str], rows: list[Any]) -> str:
+        """Why the first or the longest of the records of a period is open: some have no time.
+        "The first of these" is one of those the claim has told of, and no other."""
+        if _OF_THESE.match(m.string, m.end()):
+            return ""
+        return self.check.end_undated(self.claim, p, m[0].strip(), rows)
 
     def _spoken(
         self, t: _Text, text: str, rows: list[Any]

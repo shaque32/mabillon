@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off, with its prompt unsigned (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.6.0, on
-  `core/audit/record_search.py` 0.9.0 and `core/audit/claim_answer.py` 0.9.0). It runs after the
+  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.10.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -36,6 +36,12 @@
     message makes the part open (`claim_said.py`, `claim_against.py`, `claim_content.py`). A
     person's name no expert tied to the account needs confirming, even when a contact is saved
     under it (`claim_saved.py`).
+  - A search over a period says how many records of that kind have no stored time. A count, "only",
+    "longest", "first" or "last" over a period is open while such a record of the same phone and
+    kind, in an app the claim does not exclude, could belong to it. A sentence that states no day,
+    time, number, quote or act of somebody on a side of the cited records cannot be called shown
+    together with the sentence beside it: it is a part of its own (`claim_sentences.py`). Both came
+    from blind run 3 and no unseen claim has tested them.
   - An outgoing text whose recipient the file left blank takes the recipient from its chat id, only
     for one-to-one chats, and the card says so. Such a record never shows that it was received.
   - Claims and records stand in the prompt between lines with a random marker that no text in them
@@ -92,6 +98,19 @@
   by Arsh; the bars of the blind run did not move.
   Telling the model what the code doubts instead of refusing was tried on 160 stored answers on
   2026-12-26 and left out: no wrong answer stood, but at least 2 of 55 right ones were lost.
+  Blind run 3, 2026-12-26 (400 new synthetic claims, 100 of them read twice, checker 0.9.0 as frozen
+  at `6b420daf`): no whole answer wrong (0 of 240 called all shown, 0 of 240 with a part called
+  differs) and 252 of 320 answerable claims right, but 6 of 1,238 single parts were wrongly called
+  shown, where the bar is 0: MISSED. Three were a count of calls that left out two calls with no
+  stored time, three a sentence of argument called shown with the fact after it. All three blind
+  runs missed a bar.
+  The two rules made for that (checker 0.10.0) were replayed on the stored answers of all 2,027
+  claims on 2026-12-26 in a cloud container, no model run: the six parts are refused and none is
+  wrong but the disclosed one. 26 right final answers to answerable claims are refused, 9 for a count
+  and 17 for a sentence of argument. With that sentence made an open part by hand, the 17 pass: 10 are still
+  right and 7 supported claims are open, so 245 of 320 in run 3. The rule reads only parts of two
+  sentences or more: a sentence of argument that stands alone and is called shown gets past it, and
+  so does one with a date, a number or somebody's act in it.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -104,9 +123,10 @@
   A second reading of each checked answer by the same model, which could only turn a part to open,
   was tried on 1,227 stored answers on 2026-12-25 (Opus 5.5, session readers, no API): it turned
   43 right answers to open and stopped no wrong one, so it was left out.
-- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and a third
-  blind run on 400 unseen claims comes first. No real model has run the step in the app, so its quality
-  there is unverified. A cloud request would carry search results: names, numbers, record ids (which
+- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and he
+  decides whether the step goes on after three missed runs. The first unseen test of the checker as
+  it stands would be the paid check on 100 sealed claims. No real model has run the step in the
+  app, so its quality there is unverified. A cloud request would carry search results: names, numbers, record ids (which
   hold the record's place in its file) and file names, more than the other steps send. The local
   model at its 8,192-token window has no room for this prompt: on synthetic case01 the step ends all
   20 claims with "no room" and asks it nothing, so today only a cloud case could use it.

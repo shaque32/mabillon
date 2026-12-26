@@ -1034,6 +1034,23 @@ class Counter:
             out.low = out.high = len({self._day(g[0]) for g in out.groups})
         return out
 
+    def undated(
+        self, claim: str, c: Count, beside: Sequence[Any], when: Period, on: set[str] | None = None
+    ) -> list[str]:
+        """The records with no stored time that may be among those counted over a period: of a phone
+        and a kind that stand beside them, and not of another app, way or person than the claim
+        says. Nobody can tell whether they fall in it."""
+        if not when.bounded or not self.search.undated:
+            return []
+        phones = {(r.device_id, bool(r.group)) for r in beside}
+        rows = [r for r in self.search.undated if (r.device_id, bool(r.group)) in phones]
+        apps = apps_named(self.search.apps, claim)
+        rows = [r for r in rows if not apps or any(_says_app(r.app, x) or r.app == x for x in apps)]
+        if not rows:
+            return []
+        got = self.fitting(claim, c, rows, when, self.names_on(beside) if on is None else on)
+        return list(dict.fromkeys([*(r.id for g in got.groups for r in g), *got.blank]))
+
     def _parties(self, c: Count, out: Counted) -> None:
         """Counts who stands on the other side, or who sent, in place of the records: a person
         with two numbers is one of "six people" and may be two of "six numbers"."""
@@ -1370,6 +1387,14 @@ def miscounted(
                 continue
             if those:
                 readings = [(base, w) for w in whens]  # the ones just spoken of, which it cites
+        times = any(f.get("after") or f.get("before") for _, f in asked)
+        loose = [
+            i
+            for when in whens[:1]
+            for i in counter.undated(claim, c, base, replace(when, bounded=when.bounded or times))
+        ]
+        if loose and finding == "shown" and c.bound != "min":
+            return _no_time(c.said, loose)
         own = c.n > 1 and not (c.bound or c.above or c.more)
         if finding == "shown" and found is not None and own:
             many = [wide.with_alike(c, base, cited, when) for when in whens]
@@ -1393,6 +1418,8 @@ def miscounted(
             whole = c.above if c.short and found is not None else None
             settled = whole and whole.n == wide.all_of(whole, rows, base)
             whys.append(_verdict(c, got, finding, logged or bool(settled)))
+            if loose and got.high < c.n <= got.high + len(loose) and c.bound != "max":
+                whys[-1] = whys[-1] or _no_time(c.said, loose)
             if finding != "shown":
                 continue
             if c.more:  # "two more", and it cites those two
@@ -1411,6 +1438,27 @@ def miscounted(
     if finding == "differs":
         return "" if differ or not said else said[0]
     return said[0] if said else ""
+
+
+def _no_time(said: str, loose: Sequence[str]) -> str:
+    """Why a count, or an end, of the records of a period is open when some have no time."""
+    return (
+        f"{said!r} is of the records of a period, and {len(loose)} of that kind (such as"
+        f" {loose[0]}) with no stored time may belong to it, so it is open"
+    )
+
+
+def end_undated(
+    counter: Counter, claim: str, at: int, said: str, rows: Sequence[Any], period: Periods
+) -> str:
+    """The same for "the longest", "the first" and the like at a place in the claim, which speak of
+    every record of the period, or ""."""
+    lo = max((m.end() for m in _SENTENCE.finditer(claim) if m.end() <= at), default=0)
+    hi = next((m.start() for m in _SENTENCE.finditer(claim) if m.start() > at), len(claim))
+    # the way and the length are those of the one record, not of what it is compared with
+    c = Count(1, at, "", bound="min", scope=(at, at), head=(lo, lo))
+    loose = counter.undated(claim, c, rows, period(lo, hi))
+    return _no_time(said, loose) if loose else ""
 
 
 def _months_of(claim: str, c: Count) -> set[str]:
