@@ -1286,6 +1286,12 @@ class RecordSearch:
         names = (*self._shown.values(), *saved, *self.known)
         return {"".join(re.findall(r"[^\W_]+", _fold(n))) for n in names if n} - {""}
 
+    @cached_property
+    def printed_ids(self) -> set[str]:
+        """Every account's own id in the files, its letters and digits alone."""
+        ids = (acc.identifier.partition("@")[0] for acc in self.names.account_names.values())
+        return {"".join(re.findall(r"[^\W_]+", _fold(i))) for i in ids} - {""}
+
     def chat(self, r: _Row) -> list[_Row]:
         """The messages of the chat that a message stands in, in the order of their times."""
         return [self._messages[n] for n in self._chats.get(r.group, ())]

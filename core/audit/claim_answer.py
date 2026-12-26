@@ -647,6 +647,7 @@ class AnswerCheck:
         beside = {r.id for p in answer.parts for r in p.records}
         self._periods.clear()
         self.counter.document = self.who.document
+        self.who.reasons = " ; ".join(p.why for p in answer.parts)
         chats = [r for i in beside if (r := self.search.row(i)) and r.group]
         self.who.titles = frozenset(
             t for r in chats if self.search.is_group(r) and len(t := self.search.title(r)) > 3
@@ -926,7 +927,7 @@ class AnswerCheck:
 
         if silent := self.who.silent(
             claim, self._span(claim, p), rows, self._left_open, else_differs, p.why
-        ) or self.who.reason(p.why, rows, claim):
+        ):
             return [silent]
         chosen = all(self.search.curated(i) for i in ids)
         if chosen and all(i.startswith("contact:") for i in ids):
@@ -1286,7 +1287,6 @@ class AnswerCheck:
 
     def _grounds(self, claim: str, p: Part) -> list[str]:
         """Who is on a side comes from the record itself (core/audit/claim_who.py)."""
-        rows = [r for c in p.records if (r := self.search.row(c.id))]
         asked = (
             (p.confirm.account, p.confirm.person)
             if p.confirm and p.confirm.account and p.confirm.person
@@ -1300,7 +1300,7 @@ class AnswerCheck:
             asked,
             p.why,
             [c.id for c in p.records],
-        ) or ("" if p.confirm else self.who.reason(p.why, rows, claim)):
+        ):
             return [why]
         return []
 

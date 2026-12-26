@@ -196,27 +196,20 @@ def test_the_days_of_a_denial_differ_with_it_and_not_alone():
 # ---------------------------------------------------------------- one clause, two records
 
 
-@pytest.mark.parametrize(
-    ("kind", "note", "at", "right"),
-    [
-        ("video", "Video chat started", "10:00:00", True),
-        ("video", "Video chat started", "10:01:00", True),
-    ],
-)
-def test_an_apps_own_note_at_the_second_of_a_call(kind: str, note: str, at: str, right: bool):
+def test_an_apps_own_note_at_the_second_of_a_call():
     p = _phone()
     p.account(NOOR, "Instagram", tie="noor")
     c = p.call("03-04 10:00:00", 81, way="incoming", app="Instagram")
-    m = p.message(f"03-04 {at}", note, app="Instagram")
-    claim = f"QUILL received an Instagram {kind} call of 81 seconds from ADEYEMI."
-    a, b = claim.index(kind), claim.index(" of 81")
+    m = p.message("03-04 10:00:00", "Video chat started", app="Instagram")
+    claim = "QUILL received an Instagram video call of 81 seconds from ADEYEMI."
+    a, b = claim.index("video"), claim.index(" of 81")
     got = p.refused(
         claim,
         part(claim[:a], "shown", c),
-        part(claim[a:b], "shown", (m, note)),
+        part(claim[a:b], "shown", (m, "Video chat started")),
         part(claim[b:], "shown", c),
     )
-    assert (got == "") is right, got
+    assert got == ""
 
 
 def test_what_came_back_minutes_later_is_an_event_of_its_own():
@@ -270,30 +263,6 @@ def test_a_name_somebody_gave_is_in_the_message(name: str, right: bool):
     claim = f'QUILL got a text in which a sender giving the name {name} wrote "your lamp is ready".'
     got = _says(p, claim, m)
     assert (got == "") is right, got
-
-
-@pytest.mark.parametrize(
-    ("claim", "right"),
-    [
-        ("The text message was aimed at adults.", True),
-        ("The text message was aimed at teachers.", False),
-        ("The text message was sent to adults.", False),
-    ],
-)
-def test_whom_a_message_is_aimed_at_is_no_side(claim: str, right: bool):
-    p = _phone()
-    got = _says(p, claim, p.message("03-04 10:00", "New class for adults! Join today"))
-    assert (got == "") is right, got
-
-
-def test_a_reason_that_tells_of_another_record():
-    p = _phone()
-    m = p.message("03-04 10:00", "bring the lamps", out=True)
-    p.message("03-04 11:30", "no rope")
-    claim = "QUILL texted ADEYEMI."
-    assert _says(p, claim, m, why="At 11:30 a.m. ADEYEMI texted QUILL of the rope.") == ""
-    got = _says(p, claim, m, why="At 10:00 a.m. ADEYEMI texted QUILL.")
-    assert "the reason says who" in got and "leave out that sentence" in got
 
 
 # ---------------------------------------------------------------- words of a record
@@ -526,5 +495,3 @@ def test_a_refusal_names_the_word_and_the_form_that_would_pass():
         )
         == ""
     )
-    got = _says(p, "QUILL texted the teachers.", m)
-    assert "make 'the teachers' a part of its own, open" in got

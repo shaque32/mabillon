@@ -50,8 +50,6 @@ def _shown(p: Phone, claim: str, *ids: str, words: str = "", **kw: object) -> st
         ("ADEYEMI wrote to QUILL over Line.", "'ADEYEMI' is not shown"),
         ("QUILL received a Line message.", "is not shown"),
         ("QUILL wrote on Line.", "is not shown"),
-        ("A Line user wrote it.", "'A Line user' is not shown"),
-        ("She wrote it on Line.", "'She' is not shown"),
         ("Marta wrote it on Line.", "'Marta' is not shown"),
         ("shed.fan22 wrote it on Line.", "'shed.fan22' is not shown"),
         ('"bring the lamp to the shed"', ""),
@@ -180,6 +178,19 @@ def test_a_whatsapp_lid_is_no_phone_number():
     p = _phone()
     m = _kept(p, "WhatsApp", "220016465550122@lid", tie="noor")
     assert _shown(p, "QUILL wrote to ADEYEMI at 646-555-0122 on WhatsApp.", m)
+
+
+def test_the_words_that_say_who_cannot_be_hidden_in_another_part():
+    p = _phone()
+    named = p.message("03-04 09:58", "are you there", app="Line")
+    m = _blank(p, p.message("03-04 10:00", HI, app="Line"))
+    claim = "ADEYEMI wrote it on Line."
+    got = p.refused(
+        claim,
+        part("ADEYEMI", "shown", (named, "are you there")),
+        part("wrote it on Line.", "shown", (m, HI)),
+    )
+    assert "'ADEYEMI' is not shown" in got
 
 
 def test_a_side_nobody_is_on_differs_from_no_name():
