@@ -20,8 +20,11 @@ answer, and code's checks read that answer as they read any other. The checks on
 never repair. They cannot tell a careless "shown" with a real quote from a careful one: that is
 why nothing here counts until an examiner reads the records.
 
-A refused answer gets one more try with the reasons; after that the claim has no answer. The
-step writes audit-log entries and its model calls, and nothing else: no evidence item, no
+A refused answer gets one more try with the reasons; after that the claim has no answer. Words that
+the first answer called differs, in a part that code refused, cannot come back as shown, nor the
+other way round: they are open.
+
+The step writes audit-log entries and its model calls, and nothing else: no evidence item, no
 assumption, no verdict. An examiner's Accept or Reject on a part (decide_claim_part in
 core/review/actions.py) is logged against a hash of the part and the records it cites, so it
 does not carry over to a changed answer, and it does not change the verdict.
@@ -69,7 +72,7 @@ from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation
 from core.audit.record_search import FILTERS, PAGE, RecordSearch, SearchError
 from core.contracts import Claim, ModelCall, ModelRun, canonical_json
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 PURPOSE = "claim_search"
 PROMPT_FILE = "claim_search.md"  # the signed copy in core/audit/prompts/, once there is one
 DRAFT_PROMPT = Path(__file__).parents[2] / "docs" / "prompts" / "claim_search_v1.md"
@@ -415,6 +418,57 @@ def problems(
     return list(dict.fromkeys(out))
 
 
+_SIDE = {"shown": "for", "confirm": "for", "differs": "against"}
+_MAY_BE_OPEN = (
+    "a part refused here is open unless the records carry what you called it: its words cannot come"
+    " back as the opposite"
+)
+
+
+@dataclass(frozen=True)
+class _TurnedDown:
+    """The words of a part that code refused, by their place in the claim, and what the part
+    called them. A reader whom code told that a part does not differ has not learned that the
+    records show it."""
+
+    at: frozenset[int]
+    finding: str
+
+
+def _words_at(claim: str, answer: ClaimAnswer) -> list[tuple[claim_answer.Part, frozenset[int]]]:
+    """Where in the claim each word of each part begins."""
+    places, _, _ = claim_answer._placed(claim, [p.words for p in answer.parts])
+    starts = [m.start() for m in re.finditer(r"\w+", claim)]
+    out = []
+    for p in answer.parts:
+        a = places.get(p.words, -1)
+        b = a + len(p.words)
+        out.append((p, frozenset(x for x in starts if a <= x < b) if a >= 0 else frozenset()))
+    return out
+
+
+def _turned_down(claim: str, answer: ClaimAnswer, why: Iterable[str]) -> list[_TurnedDown]:
+    """The parts that these reasons refuse by name, but for the open ones."""
+    named = tuple(why)
+    return [
+        _TurnedDown(at, p.finding)
+        for p, at in _words_at(claim, answer)
+        if p.finding in _SIDE and any(x.startswith(f"part {p.words[:60]!r}:") for x in named)
+    ]
+
+
+def _turned_round(claim: str, answer: ClaimAnswer, before: Iterable[_TurnedDown]) -> list[str]:
+    """Why a second answer is refused when words of a part that code turned down come back on the
+    other side, however the claim is cut this time."""
+    return [
+        f"part {p.words[:60]!r}: your first answer called these words {b.finding} and that was"
+        f" refused, so they cannot be {p.finding} now: they are open"
+        for p, at in _words_at(claim, answer)
+        for b in before
+        if p.finding in _SIDE and _SIDE[p.finding] != _SIDE[b.finding] and at & b.at
+    ]
+
+
 def loggable(reasons: Iterable[str], claim: str, answer: ClaimAnswer) -> list[str]:
     """The reasons as the log keeps them, without the words they refused: a quote no record
     holds is never stored as one (CLAUDE.md). The stored model call still has the reply."""
@@ -561,6 +615,7 @@ class ClaimSearch:
         marker = marker or _marker(self.conn, claim.id, sha, claim.text, overview, document)
         out = Outcome(claim.id, sha, marker)
         limit, tries, refused = MAX_ROUNDS, 0, "(nothing was refused)"
+        before: list[_TurnedDown] = []
         n = 0
         while n < limit:
             n += 1
@@ -599,6 +654,9 @@ class ClaimSearch:
                     read = (document, overview, *(a.text for a in out.asked))
                     check.who.document = document
                     why = _refusals(check, claim.text, reply, read)
+                    why += _turned_round(claim.text, reply, before)
+                    before = _turned_down(claim.text, reply, why)
+                    why += [_MAY_BE_OPEN] if before and not tries else []
                     this.kind = "refused" if why else "answer"
                     this.reasons = loggable(why, claim.text, reply)
                     if not why:

@@ -1,6 +1,6 @@
 ## 2026-12-25: Claim search in the app, off, with its prompt unsigned (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
-  part by part, what they show (`core/audit/claim_search.py` 0.6.0, on
+  part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
   `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.10.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
@@ -42,6 +42,8 @@
     time, number, quote or act of somebody on a side of the cited records cannot be called shown
     together with the sentence beside it: it is a part of its own (`claim_sentences.py`). Both came
     from blind run 3 and no unseen claim has tested them.
+  - Words of a part that code refused cannot come back on the other side in the second answer:
+    "differs" never as "shown", nor "shown" as "differs", however the claim is cut. They are open.
   - An outgoing text whose recipient the file left blank takes the recipient from its chat id, only
     for one-to-one chats, and the card says so. Such a record never shows that it was received.
   - Claims and records stand in the prompt between lines with a random marker that no text in them
@@ -111,6 +113,14 @@
   right and 7 supported claims are open, so 245 of 320 in run 3. The rule reads only parts of two
   sentences or more: a sentence of argument that stands alone and is called shown gets past it, and
   so does one with a date, a number or somebody's act in it.
+  Recheck of those two rules, 2026-12-26 (100 of the same claims, 30 of them those the rules touched,
+  fresh Opus 5.5 readers in Claude Code sessions, checker 0.10.0; development data): 1 whole answer
+  wrong. The claim says a call lasted "about four minutes" and the log says 186 seconds. The reader
+  first called that part differs; code refused it, since "about" allows a quarter, and the reader
+  then called it shown. 1 of 361 parts was wrong, the same one. All 24 answers that the two rules
+  refused passed on the second try. With those readings, 245 of 320 claims of blind run 3 are right.
+  The rule on refused parts was made for that answer. Replayed on all stored answers with their
+  repeats and the recheck: 0 wrong but the disclosed one, and no right answer lost.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -135,7 +145,7 @@
   the bullet "**Claim search (built, off, prompt unsigned):** after an audit the case's model
   searches the records for each claim the rules leave Unproven and proposes what they show, part by
   part; code checks each answer, an examiner accepts or rejects each part on the claim page, and no
-  verdict reads it (`core/audit/claim_search.py` 0.6.0). Nothing in the app or `mabillon audit` turns
+  verdict reads it (`core/audit/claim_search.py` 0.7.0). Nothing in the app or `mabillon audit` turns
   it on (#377)." Section 9, add at the end of the numbered list "**The claim search has not been run
   with a real model in the app.** At 8,192 tokens the local model has no room for its prompt, so
   the step gives a local case no answer (#377)."
