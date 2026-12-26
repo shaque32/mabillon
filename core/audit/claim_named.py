@@ -276,6 +276,32 @@ def both_named(check: AnswerCheck, claim: str, p: Part, rows: Sequence[Any]) -> 
     )
 
 
+def _quoted_nearby(check: AnswerCheck, claim: str, p: Part, rows: Sequence[Any]) -> str:
+    """Why a quote does not differ: another message of the same chat, the same way and within a day
+    of the cited one, holds it, and the part is shown by that one in all it says."""
+    quotes = ca._QUOTED.findall(p.words)
+    if len(quotes) != 1 or len(ca._words(quotes[0]).split()) < 3 or not rows[0].group:
+        return ""
+    words, r = f" {ca._words(quotes[0])} ", rows[0]
+    if any(words in f" {ca._words(x.text)} " for x in rows):
+        return ""
+    for o in check.search.chat(r):
+        if o.direction != r.direction or words not in f" {ca._words(o.text)} ":
+            continue
+        if not (o.ts and r.ts) or abs(o.ts - r.ts) > timedelta(days=1):
+            continue
+        cited = [ca.CitedRecord(id=o.id, quote=o.text)]
+        there = p.model_copy(update={"finding": "shown", "records": cited, "searches": []})
+        parts = [there if q.words == p.words else q for q in check.parts]
+        if not (
+            ca.claim_days.Days(check, claim, parts).problems(there)
+            or check._grounds(claim, there)
+            or check._details(claim, there, {o.id})
+        ):
+            return f"{o.id} holds the very words the claim quotes: judge this part by it"
+    return ""
+
+
 def copy_fits(check: AnswerCheck, claim: str, p: Part, beside: set[str], reach: Reach) -> list[str]:
     """Why a part does not differ: the records it cites have another entry each, or a copy on the
     phone the claim names, that has the detail just as claimed."""
@@ -284,6 +310,8 @@ def copy_fits(check: AnswerCheck, claim: str, p: Part, beside: set[str], reach: 
         return []
     if not all(check.search.same_event(rows[0], r) for r in rows[1:]):
         return []  # one of them is there to compare with
+    if other := _quoted_nearby(check, claim, p, rows):
+        return [other]
     a, b = check._span(claim, p)
     text = ca._blank(claim)
     a = max((s.end() for s in claim_times.SENTENCE.finditer(text, 0, a)), default=0)

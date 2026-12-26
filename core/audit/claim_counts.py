@@ -413,6 +413,8 @@ def counts(claim: str, flat: str) -> list[Count]:
         at = m.start("n")
         if any(a <= at < b for a, b in taken) or re.match(r"\w+ to \d", claim[at:]):  # days
             continue
+        if re.fullmatch(r"\d{4,}", m["n"]):
+            continue  # "525288 from 729725": a code
         if _OPENS_WITH.search(flat[:at]):  # "beginning with one that was received"
             continue
         n = -1 if m["n"].casefold() in ("all", "each", "every one", "none") else _value(m["n"])
@@ -1610,8 +1612,10 @@ class _Wide:
         if on := {r.device_id for r in base if self._one_phone(said)}:
             out = {i: r for i, r in out.items() if r.device_id in on}
         if _WHO_ELSE.search(said):
-            sides = {self._pair(r) for r in base}  # those the answer took them for
-            return [r for r in out.values() if self._pair(r) in sides]
+            # those the answer took them for, and "between" is of both ways
+            way = int(bool(re.search(r"\bbetween\b", said, re.I)))
+            sides = {self._pair(r)[way:] for r in base}
+            return [r for r in out.values() if self._pair(r)[way:] in sides]
         return list(out.values())
 
     def _one_phone(self, said: str) -> bool:

@@ -37,7 +37,8 @@ _ANOTHER = re.compile(
 )
 _SET = re.compile(  # more than one, which may share their sides and nothing else
     r"\b(?:twice|thrice|times|both|each|all|others?|second|third|fourth|fifth|former"
-    r"|latter|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|many|few"
+    r"|latter|one(?! (?:word|line|sentence)\b)|two|three|four|five|six|seven|eight|nine|ten"
+    r"|eleven|twelve|several|many|few"
     r"|series|string|calls|messages|imessages|texts|voicemails|e-?mails|attempts|replies|pair"
     r"|couple|dozen|multiple|various|repeated\w*|daily|links|photos|pictures|images|\d{1,3}"
     r"(?= (?:\w+ ){0,2}(?:calls|messages|texts|times)))\b"
@@ -54,6 +55,11 @@ _A_TEXT = re.compile(r"\b(?:messages?|imessages?|texts?|sms|e-?mails?)\b")
 _OF_A_CALL = re.compile(
     r"^(?!.*\b(?:i|you|u|me|we|us|he|she|they|him|her)\b).*\b(?:call|(?:video|voice) chat)\b|<\w",
     re.I | re.S,
+)
+_NEW_ITEM = re.compile(  # another call or message told of after the act
+    rf"(?:[,;]|\b(?:and|but|while|when|as|after|before|then|with)\b) (?:\w+ )?"
+    rf"(?:an?|another|his|her|their|its|one) (?:[\w-]+ ){{0,3}}?{_ITEM}\b"
+    r"|\b(?:callback|back|again|once more|which|(?:repl|respon|answer|react|acknowledg)\w*)\b"
 )
 _THE_TWO = re.compile(r"\b(?:the|these|those|both) two(?: \w+)?\b|\bboth (?:numbers|phones)\b")
 _CAME = re.compile(
@@ -109,7 +115,74 @@ def problems(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> list[str]
         clause = _clause(check, claim, a, b, here, rows) if rows else None
         if clause and (why := _apart(check, claim, clause, here, rows)):
             return [why]
+        if why := _of_neighbour(check, claim, a, b, here):
+            return [why]
     return []
+
+
+def _of_neighbour(
+    check: AnswerCheck, claim: str, start: int, end: int, here: list[tuple[Part, int, int]]
+) -> str:
+    """Why the one length or the one quote of the one act that a stretch of a claim tells of is not
+    shown, or "": the part with the act cites one call or message, which does not hold it, and the
+    part with the length or the quote cites another. How the act stands to others ("two minutes
+    afterward he called") does not matter: it is one, and so is its record."""
+    read = check.who.reading(claim)
+    text = read.text
+    for a, b in (*read.told_at, *read.titled):
+        text = text[:a] + " " * (b - a) + text[b:]
+    plain = ca._flat(text)[:end]
+    acts = [v for v in read.verbs if v.kind in _ACTS and start <= v.start < end
+            and text[v.start] != " "]  # fmt: skip
+    acts = [v for v in acts if not (v.kind in ("tell", "write") and v.word.endswith("ing"))]
+    if len(acts) != 1 or len(ca._CLOCK.findall(ca._undated(text), start, end)) > 1:
+        return ""
+    at = acts[0].start
+    long = [x for x in claim_times.amounts(plain) if x.at >= start and x.use != "gap"]
+    quotes = [q for q in ca._QUOTED.finditer(claim, start, end) if not check._a_name(claim, q)]
+    bare = plain
+    for x in claim_times.amounts(plain):
+        bare = bare[: x.at] + " " * (x.end - x.at) + bare[x.end :]
+    for y in (y for y in read.people if y.named and y.end <= end):
+        bare = bare[: y.start] + " " * (y.end - y.start) + bare[y.end :]
+    if _SET.search(bare, start) or _OF_SOMEBODY.search(plain, at) or _NEW_ITEM.search(plain, at):
+        return ""
+    act = next((_records(check, p) for p, a, b in here if a <= at < b and p.finding == "shown"), 0)
+    for d, x in [(_length(x), x) for x in long] if len(long) == 1 else []:
+        if x.none or x.longest or claim_times.is_sum(plain, x) or (
+            x.use != "length" and not _FOR.search(plain[: x.at])
+        ):  # fmt: skip
+            continue
+        cited = _shown_at(check, here, d.at)
+        calls = [r for r in act or () if not r.group]
+        if calls and cited and not any(r.group for r in cited):
+            if not any(r.duration_s is not None and not d.against(r) for r in calls):
+                if why := _not_one(check, calls, cited, d):
+                    return why
+    for q in quotes if len(quotes) == 1 else ():
+        d, cited = _quote(check, q), _shown_at(check, here, q.start(1))
+        if act and cited and all(r.group for r in (*act, *cited)) and all(map(d.against, act)):
+            if why := _not_one(check, act, cited, d):
+                return why
+    return ""
+
+
+def _shown_at(check: AnswerCheck, here: list[tuple[Part, int, int]], at: int) -> list[Any] | None:
+    """What the part cites that stands at a place and is called shown."""
+    return next((_records(check, p) for p, a, b in here if a <= at < b and p.finding == "shown"),
+                None)  # fmt: skip
+
+
+def _not_one(check: AnswerCheck, act: list[Any], cited: list[Any], d: Detail) -> str:
+    if any(r.id == o.id or check.search.same_event(o, r) for r in act for o in cited):
+        return ""
+    if sum(any(c.id == cited[0].id for c in p.records) for p in check.parts) > 1:
+        return ""  # another part tells of that one too
+    return (
+        f"{act[0].id}, cited for the message or call itself, does not hold {d.said!r}, and"
+        f" {cited[0].id} is another one: what the claim says of one rests on that one's record. It"
+        " differs if that record holds another, else it is open"
+    )
 
 
 def _apart(

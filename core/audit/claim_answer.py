@@ -273,7 +273,8 @@ _IN_ORDER = re.compile(
     re.I,
 )
 _NEXT_CLAUSE = re.compile(r"[,;:]\s|\b(?:and|but|then|while|when|after|before)\b", re.I)
-_ONE_ON = re.compile(r"\b(?:first|second|third|last|latter|former|longest|other)\b"
+_ONE_ON = re.compile(r"\b(?:first|second|third|last|latter|former|earliest|latest|final|longest"
+                     r"|shortest|other)\b"
                      r"(?:[^,;.]|(?<=\b[ap])\.|(?<=\.m)\.)*$", re.I)  # fmt: skip
 _ONE_DATED = re.compile(r"\bone (?:\w+ )?(?:on|of|from|dated|in)(?: \w+day,)? $", re.I)
 _OF_ONE = re.compile(r"\bone (?:was|is|came|went|had been|of)\b[^.;]*,? on(?: \w+day,)? $", re.I)
@@ -332,6 +333,9 @@ _TO_DO_ON = re.compile(
     r"\bto (?!the\b)[a-z]+(?: (?:him|her|them|up|it))? (?:on|for|by)(?: \w+day,)? $"
 )
 _EASTERN_TO_PACIFIC = ("America/New_York", "America/Los_Angeles")
+
+
+_NUMBER_OF = r"'s? (?:(?:cell|mobile|telephone|phone) )?(?:number|phone|account|line|handset)\b"
 
 
 def _plain(s: str) -> str:
@@ -945,7 +949,7 @@ class AnswerCheck:
                 "a contact saved another way does not rule out the claimed entry in a report whose"
                 " maker chose what it holds, so it is open"
             ]
-        timed = _CLOCK.search(_blank(claim))
+        timed = _CLOCK.search(_blank(claim)) or claim_times.IN_WORDS.search(_blank(claim))
         if (
             chosen
             and all(i.startswith("call:") or i.startswith("contact:") for i in ids)
@@ -964,6 +968,7 @@ class AnswerCheck:
             or self._second_entry(claim, rows)
             or self._another_fits(claim, p)
             or claim_events.another_day(self, claim, p)
+            or claim_events.not_there(self, claim, p, rows)
             or claim_named.file_lacks(self, p)
             or self._service_alone(claim, p, rows)
             or self._same(claim, p)
@@ -1332,8 +1337,10 @@ class AnswerCheck:
             if not w or r is None:
                 continue
             for name in self.search.names_of(r.sides[0]):
-                # "orlov.detailing" is an account, not Orlov
-                if re.search(rf"(?<![\w.@]){re.escape(_plain(name))}(?!\w|\.\w)", said):
+                # "orlov.detailing" is an account, not Orlov, and "Orlov's number" is a number
+                if re.search(
+                    rf"(?<![\w.@]){re.escape(_plain(name))}(?!\w|\.\w|{_NUMBER_OF})", said
+                ):
                     return [
                         f"{w} says that somebody else was using the phone or the account that sent"
                         f" {c.id}, so that it was {name} is its own part, and open; the rest of the"
