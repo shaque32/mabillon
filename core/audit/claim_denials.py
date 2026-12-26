@@ -1,0 +1,203 @@
+"""Denials, onlys and firsts: a record beside "did not" proves nothing by itself.
+
+"QUILL did not text NOOR." can never be shown by a text from QUILL to NOOR. core/audit/claim_reach.py
+reads the ways such words speak of calls and messages, and lets one through when a search carries
+it. This check asks the question the other way round. Every "not", "no", "never", "refused to",
+"only", "first" or "last" that stands outside quotes in a part called shown must be accounted for:
+
+- claim_reach.py read it, or the record's own mark says it ("was not answered", of a missed call);
+- a search of the part carries it, by that module's own test;
+- it stands inside what a message is said to say, and then a message that the part cites must
+  itself say no to something;
+- or it has one of a few plain shapes that deny nothing, or that code can read off the records:
+  "a picture with no text", "lasted only 41 seconds", "no later than", "the first came at 9:20".
+
+Every other one is refused. A wording that nobody thought of is then open, never shown.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
+from core.audit import claim_answer as ca
+from core.audit import claim_gaps
+from core.audit.claim_calls import without_untaken
+
+if TYPE_CHECKING:
+    from core.audit.claim_answer import Part
+    from core.audit.claim_reach import Reach, _Text
+
+_WORD = re.compile(
+    r"\b(?:(?P<no>not|cannot|never|no|nobody|no one|none|nothing|nowhere|neither|nor|without|unable"
+    r"|(?:refus|declin|fail|neglect|omit|decid|chose|avoid)\w*(?= (?:to|against)\b)"
+    r"|(?:refus|declin|ignor|avoid|withh[eo]ld|lack)\w*|failure)"
+    r"|(?P<only>only|solely|sole|exclusively|alone|merely)|(?P<first>first|earliest)"
+    r"|(?P<last>last|latest|final))\b"
+    r"|(?<=[a-z])(?P<nt>n['’]t)\b",
+    re.I,
+)
+_CHOSE = re.compile(r"(?:decid|chose)\w*", re.I)  # "decided to" denies nothing, "against" does
+
+# ---------------------------------------------------------------- what a message is said to say
+
+_SAYS = (
+    r"(?:(?:said|says?|saying|ask(?:s|ed|ing)|explain\w*|add(?:s|ed|ing)|remark\w*|warn\w*"
+    r"|stat(?:es|ed|ing)|specif(?:y|ied|ies|ying)|describ(?:es|ed|ing)|volunteer(?:s|ed|ing)"
+    r"|hop(?:es|ed|ing)|complain\w*|joked|joking|agreed)"
+    # "wrote him of not", "told her that": an act of writing alone says nothing yet
+    r"|(?:told|tells?|telling|wr(?:ote|ites?|iting)|answer(?:s|ed|ing)|repl(?:ied|ies|ying)"
+    r"|respond(?:s|ed|ing)|text(?:s|ed|ing)|messag(?:ed|ing)|inform\w*|(?:message|text|post"
+    r"|notice) was)\b[^.;]{0,80}?\b(?:that|whether|if|how|why|about|of))"
+)
+# From the word of saying to the denial: a "that", a comma, or the words themselves. A clause that
+# starts again ("and did not", "but never") is the claim's own.
+_TOLD = re.compile(
+    rf"\b{_SAYS}\b(?:(?!\b(?:and|but|then|yet|though|although|while|who|which)"
+    r" (?:(?:he|she|they|it|(?-i:[A-Z])[\w'’.-]*) ){0,3}?"
+    r"(?:did|do|does|was|were|is|are|had|has|have|would|could|can|never|no|not|only|refus\w*"
+    r"|declin\w*|fail\w*|ignor\w*)\b)[^.;])*$",
+    re.I,
+)
+_NOT_A_PERSON = re.compile(
+    r"\b(?:records?|logs?|data|reports?|extraction|review|analysis|exam\w*|files?|history|evidence"
+    r"|investigators?|agents?|detectives?|officers?|analysts?|affiant|I|we|clear|plain|true|fact"
+    r"|government)\b[^.;]{0,60}$",
+    re.I,
+)
+# A message that itself says no, in the spellings of chats
+_SAYS_NO = re.compile(
+    r"\b(?:no|not|never|nah|nope|naw|none|nothing|nobody|noone|nowhere|neither|nor|without|w/o"
+    r"|cannot|hardly|barely|only|just|unable|stop\w*|wrong|miss\w*|less|yet|until|till|if|nada"
+    r"|nunca|sin|ni|nadie|(?:un|in|dis|im|non)[a-z]{4,}|(?:refus|declin|fail|cancel\w*|los[te]"
+    r"|clos|clear|end|forg|lock|dead|empty|gone|out|off|away|block|deni|reject|ignor|avoid"
+    r"|restrict|limit|last|first|final)\w*)\b"
+    r"|\b(?:ai|are|ca|could|did|do|does|had|has|have|is|might|must|need|should|was|were|wo"
+    r"|would)n['’]?t\b|\bdunno\b|\bidk\b",
+    re.I,
+)
+
+# ---------------------------------------------------------------- plain shapes
+
+_NUMBER = (
+    r"(?:\d[\d,.:]*|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen"
+    r"|twenty|thirty|forty|fifty|sixty|half|several|a few)"
+)
+_UNITS = r"(?:second|sec|minute|min|hour|hr|day|week|month)s?"
+_LEADS = re.compile(  # words that come right after, by what the word is
+    r"(?P<amount>only|merely) (?:(?:about|around|some|roughly|approximately|just|over|under) )?"
+    rf"(?:(?:{_NUMBER}[ -]){{0,3}}{_UNITS})\b"
+    r"|(?P<bound>no|not) (?:more|fewer|less|later|earlier|longer) than\b|(?P<both>not) only\b"
+    r"|(?P<name>first|last) (?:names?|initials?)\b"
+    rf"|(?P<span>first|last) (?:(?:{_NUMBER}) )?{_UNITS} (?:of|before|after)\b"
+    r"|(?P<some>first|last) (?:two|three|four|\d) (?:digits|letters)\b",
+    re.I,
+)
+_BLANK = re.compile(  # "no text", "without any accompanying words": what one message holds
+    r"(?:no|without|nor|not|neither)\b(?: (?:any|an?|have|has|had|having|hold|carry|contain"
+    r"|include|of (?:which|them|these|the two)|which|has|(?:accompanying|written|message|typed|body"
+    r"|stored|separate|further|other)))*"
+    r" (?:text|words?|caption|message (?:text|content))\b(?! (?:messages?|from|to|between|came"
+    r"|passed|reached|was sent)\b)",
+    re.I,
+)
+# "The first came at 9:20", "of these the last was", "after the first": one of several just told
+# of, whose order claim_reach.py reads off the cited records
+_ONE_OF = re.compile(
+    r"\bthe (?:first|earliest|last|latest)(?= (?:(?:of (?:them|these|those|which|the (?:two|three"
+    r"|four|five|six|seven|eight|nine|ten|\d+)))\b|(?:was|were|came|went|ran|began|started"
+    r"|arrived|left|lasted|lasting|coming|running|being|having|one (?:started|came|was|titled|at))"
+    r"\b|(?:at|on|from|in) )|,)",
+    re.I,
+)
+_AFTER_IT = re.compile(
+    r"\b(?:after|before|than|as|following|from|for) the (?:first|last)"
+    r"(?=[.,;:]|$| (?:one|code|and|at|started|came|began|ended)\b)",
+    re.I,
+)
+_IN_TURN = re.compile(
+    r"\bfirst(?= (?:at|on|in|to|with|from|by|an?|the)\b[^.;]{0,160}?\b(?:and|then|followed by)\b"
+    r"[^.;]{0,60}?(?:again|second|then|next|later|lastly|finally|\d|by|at))",
+    re.I,
+)
+_TOLD_OF_MANY = re.compile(
+    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|both|twice|several|second"
+    r"|next|other|another|\d+|(?:call|message|text|picture|link|code|image|voicemail|repl(?:ie)?)s)"
+    r"\b",
+    re.I,
+)
+
+
+def problem(reach: Reach, p: Part) -> str:
+    """Why a part called shown holds a denial, an only or a first that nothing carries, or ""."""
+    rows = reach._rows(c.id for c in p.records)  # noqa: SLF001
+    for t in reach._places(p):  # noqa: SLF001
+        if why := _of(reach, p, t, rows):
+            return why
+    return ""
+
+
+def _of(reach: Reach, p: Part, t: _Text, rows: Sequence[Any]) -> str:
+    read = _read(reach, t, rows)
+    own = [m for m in _WORD.finditer(t.all, t.start, t.end) if not _chose(t.all, m)]
+    told = len([m for m in _WORD.finditer(ca._blank(p.words)) if m["no"] or m["nt"]]) - sum(
+        bool(m["no"] or m["nt"]) for m in own
+    )
+    for m in own:
+        if m.start() in read or _plain(t, m, rows):
+            continue
+        kind = "none" if m["no"] or m["nt"] else str(m.lastgroup)
+        if _is_told(t, m.start()):
+            told += kind == "none"
+            continue
+        if reach._carried(p, t, m, "all" if kind == "only" else kind, list(rows)):  # noqa: SLF001
+            return (
+                f"{m[0]!r} is the claim's own word, and neither the records it cites nor a search"
+                " shows it: the part with that word is open; what the records do hold can stay"
+                " shown in a part of its own"
+            )
+    texts = [r.text for r in rows if r.group and (r.text or "").strip()]
+    if told > 0 and texts and not any(_SAYS_NO.search(x) for x in texts):
+        return (
+            "it says that a message says no to something, and no message it cites does: that is"
+            " open, or it differs"
+        )
+    return ""
+
+
+def _chose(text: str, m: re.Match[str]) -> bool:
+    return bool(_CHOSE.fullmatch(m[0])) and not text.startswith(" against", m.end())
+
+
+def _read(reach: Reach, t: _Text, rows: Sequence[Any]) -> set[int]:
+    """Where the words stand that claim_reach.py reads, or that a missed call's mark says."""
+    text = without_untaken(t.all) if any(r.direction == "missed" for r in rows) else t.all
+    text = claim_gaps.GAP.sub(lambda m: " " * len(m[0]), text)
+    out = {n for n, (a, b) in enumerate(zip(text, t.all, strict=True)) if a != b}
+    return out | {m.start() for m, _, _ in reach._spoken(t, text, list(rows))}  # noqa: SLF001
+
+
+def _is_told(t: _Text, at: int) -> bool:
+    """Whether a place stands in what somebody is said to have said, and not in what the claim or
+    its records are said to show."""
+    before = t.all[t.sentence(at)[0] : at]
+    m = _TOLD.search(before)
+    return bool(m) and not _NOT_A_PERSON.search(before[: m.start()])
+
+
+def _plain(t: _Text, m: re.Match[str], rows: Sequence[Any]) -> bool:
+    """Whether the word has a shape that denies nothing, or that the records themselves settle."""
+    if _LEADS.match(t.all, m.start()):
+        return True
+    if _BLANK.match(t.all, m.start()):  # some record it cites holds no words
+        return any(r.group and not (r.text or "").strip() for r in rows)
+    if not (m["first"] or m["last"]):
+        return False
+    if not _TOLD_OF_MANY.search(t.all[: m.start()] + t.all[m.end() :]):
+        return False
+    return any(
+        x.start() <= m.start() < x.end()
+        for rx in (_ONE_OF, _AFTER_IT, _IN_TURN)
+        for x in rx.finditer(t.all)
+    )
