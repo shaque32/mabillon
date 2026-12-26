@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from core.audit.record_search import RecordSearch
-from tests.test_claim_search_checks import NOOR, Phone, part, used
+from tests.test_claim_search_checks import NOOR, OTTO, Phone, part, used
 
 TEXT = "the car is here"
 
@@ -153,6 +153,11 @@ def test_a_not_that_denies_nothing(claim):
         ("QUILL wrote NOOR that he had been paid nothing.", "he paid 40 not 60"),
         ("QUILL wrote NOOR about the car, which he denied.", "yes but i didnt touch it"),
         ("QUILL answered NOOR in the negative.", "yes"),
+        ("QUILL denied to NOOR that he had taken the car.", "i took the car, not the van"),
+        ("QUILL denied it to NOOR.", "not today"),
+        ("QUILL wrote NOOR that he was by himself.", "me and otto, not alone here ok"),
+        ("QUILL wrote NOOR that the car was not only his.", "its only mine"),
+        ("QUILL told NOOR that he was not coming.", "im coming if i can"),
         # the claim's own words again, after the comma
         ("When QUILL wrote NOOR that the car was here, nobody answered.", TEXT),
         ("When QUILL asked who took the jack, nobody said that they had it.", "who took the jack"),
@@ -173,6 +178,8 @@ def test_the_word_must_be_the_messages_own(claim, text):
         ("QUILL told NOOR that it was the first lamp.", "its the first lamp"),
         ("QUILL wrote NOOR that nobody had told him.", "nobody told me"),
         ("QUILL answered NOOR in the negative.", "nah"),
+        ("QUILL denied to NOOR that he had taken the car.", "i didnt take the car"),
+        ("QUILL wrote NOOR that the car was not only his.", "its not only mine"),
         ("QUILL wrote NOOR that it was not his.", "not mine"),
         ("'No you didnt,' QUILL wrote to NOOR.", "no you didnt"),
         ("QUILL told NOOR that he owed no more than 500.", "i owe 500 at most"),
@@ -225,3 +232,18 @@ def test_the_first_of_two_to_do_something_is_no_order_of_cited_records():
     b = p.call("03-04 14:05", 60)
     claim = "Of the calls between QUILL and NOOR on March 4, 2026, the earliest was QUILL's."
     assert p.refused(claim, part(claim, "shown", b))
+
+
+@pytest.mark.parametrize("who", ["NOOR alone called QUILL{}.", "Only NOOR called QUILL{}."])
+def test_a_search_of_one_persons_calls_shows_no_only(who):
+    p = Phone()
+    p.call("02-20 09:00", way="incoming")
+    a = p.call("03-04 10:00", way="incoming")
+    p.call("03-20 09:00", way="incoming")
+    claim = who.format(" from March 2 through March 8, 2026, by the call log")
+    days = {"app": "Phone", "after": "2026-03-02", "before": "2026-03-08"}
+    hers, all_ = used(p, "calls", **{"from": NOOR}, **days), used(p, "calls", **days)
+    assert p.refused(claim, part(claim, "shown", a, searches=[hers]))
+    p.call("03-05 10:00", way="incoming", far=OTTO)
+    assert p.refused(claim, part(claim, "shown", a, searches=[hers]))
+    assert p.refused(claim, part(claim, "shown", a, searches=[all_ | {"found": 2}]))

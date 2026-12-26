@@ -41,7 +41,8 @@ _WORD = re.compile(
     # "unpaid", "left unopened"; an unlocked door is no such word
     r"|un(?!lock|load|pack|plug|wrap|fold|til|der|ite|less|it|cle|iv|ion)[a-z]{2,}(?:ed|en|id|ld|nt)"
     r"|turn(?:ed|ing) (?:\w+ ){0,3}?down)"
-    r"|(?P<only>only|solely|sole|exclusively|alone|merely|always)|(?P<first>first|earliest)"
+    r"|(?P<only>only|solely|sole|exclusively|alone|merely|always"
+    r"|by (?:him|her|them|it)sel(?:f|ves)|on (?:his|her|their) own)|(?P<first>first|earliest)"
     r"|(?P<last>last|latest|final))\b"
     r"|(?<=[a-z])(?P<nt>n['’]t)\b",
     re.I,
@@ -81,15 +82,18 @@ _THING = re.compile(
 )
 _BEFORE = re.compile(r"(?:(?!\b(?:that|whether|if|of|about)\b)[^,;:.])*$", re.I)
 _AN_ACT = re.compile(r"(?:den[yi]|refus|declin|reject|disput|contradict|disagree|object)", re.I)
+# "denied that", "answered in the negative": these words themselves say what a message says
+_ITSELF = re.compile(r"den(?:ied|ies|ying)|(?:in the )?negative(?:ly)?", re.I)
+_THAT = re.compile(r"[^,;.:]{0,60}?\b(?:that|having)\b", re.I)  # "denied to NOOR that"
+_NOT_ONLY = re.compile(r"(?:\bnot|n['’]?t) (?:only|just)\b", re.I)
 _NOT_A_NUMBER = re.compile(r"\bnot \$?\d\S*", re.I)  # "he paid 40 not 60": he paid
 _SIDE = re.compile(r"\b(?:before|after|until|till)\b", re.I)
 # A message that itself says no, in the spellings of chats
 _SAYS_NO = re.compile(
     r"\b(?:no|not|never|nah|nope|naw|none|nothing|nobody|noone|nowhere|neither|nor|without|w/o"
-    r"|cannot|hardly|barely|only|just|unable|stop\w*|wrong|miss\w*|less|yet|until|till|if|nada"
-    r"|nunca|sin|ni|nadie|(?:un|in|dis|im|non)[a-z]{4,}|(?:refus|declin|fail|cancel\w*|los[te]"
-    r"|clos|clear|end|forg|lock|dead|empty|gone|out|off|away|block|deni|reject|ignor|avoid"
-    r"|restrict|limit|last|first|final)\w*)\b"
+    r"|cannot|hardly|barely|out of|short of|unable|stop\w*|wrong|miss\w*|nada|nunca|sin|ni|nadie|tampoco"
+    r"|(?:un|in|dis|im|non)[a-z]{4,}|(?:refus|declin|fail|cancel\w*|los[te]|lack|forg|dead"
+    r"|empty|gone|block|den[iy]|reject|ignor|avoid)\w*)\b"
     r"|\b(?:ai|are|ca|could|did|do|does|had|has|have|is|might|must|need|should|was|were|wo"
     r"|would)n['’]?t\b|\bdunno\b|\bidk\b",
     re.I,
@@ -112,7 +116,7 @@ _SAME_WORD = {  # an only or a first that a message is said to say, in the messa
     "only": r"only|just|solo",
     "merely": r"only|just|solo",
     "always": r"always|allways|siempre|every ?(?:time|day)",
-    "alone": r"alone|by (?:my|your|him|her)self|solo",
+    "alone": r"alone|by (?:my|your|him|her)self|on (?:my|his|her|your) own",
     "first": r"first|1st|primero?",
     "last": r"last|final|finally|ultimo",
     "final": r"last|final|finally|ultimo",
@@ -150,6 +154,11 @@ _BLANK = re.compile(  # "no text", "without any accompanying words": what one me
     re.I,
 )
 _NOT_TAKEN = re.compile(r"without (?:a |any |ever )?(?:connect(?:ion|ing)|an answer)\b", re.I)
+_ONLY_HIM = re.compile(
+    r"(?i:only|solely|exclusively|merely)(?: (?:by|with|to|from|for))?"
+    r" (?P<n>[A-Z][\w'-]*(?: [A-Z][\w'-]*)*)"
+)
+_HE_ALONE = re.compile(r"(?P<n>[A-Z][\w'-]*(?: [A-Z][\w'-]*)*) (?:alone|(?:by|on) \w+(?: own)?)$")
 _BUT = re.compile(r"(?:nobody|no one|no) (?:but|else|other(?! than))\b", re.I)
 _NOT_ONE = re.compile(r"\b(?:none|neither|nobody|no one|no)\b", re.I)
 _OF_N = re.compile(rf" of (?:the|these|those|her|his|their) (?P<n>{NUMBER})\b", re.I)
@@ -201,26 +210,49 @@ def _of(reach: Reach, p: Part, t: _Text, rows: Sequence[Any]) -> str:
     for m in own:
         if m.start() in read or _plain(reach, t, m, rows):
             continue
-        if _is_told(t, m) or m[0].lower().endswith("negative"):
+        if _is_told(t, m) or _ITSELF.fullmatch(m[0]):
             told.append(m)
             continue
         kind = _kind(m)
         kinds = {"all" if kind == "only" else kind}
         if _BUT.match(t.all, m.start()):  # "with nobody else": only with him
             kinds.add("all")
-        if all(reach._carried(p, t, m, k, list(rows)) for k in kinds):  # noqa: SLF001
+        wide = _not_kept_to(reach, p, t, m)
+        if all(reach._carried(wide, t, m, k, list(rows)) for k in kinds):  # noqa: SLF001
             return (
                 f"{m[0]!r} is the claim's own word, and neither the records it cites nor a search"
                 " shows it: the part with that word is open; what the records do hold can stay"
                 " shown in a part of its own"
             )
     for m in told:
-        if not _LEADS.match(m.string, m.start()) and not _says_so(rows, m):
+        lead = _LEADS.match(m.string, m.start())
+        if lead and not lead["both"]:
+            continue
+        if not _says_so(rows, m):
             return (
                 f"it says that a message says {m[0]!r}, or something like it, and no message it"
                 " cites does: that is open, or it differs"
             )
     return ""
+
+
+def _not_kept_to(reach: Reach, p: Part, t: _Text, m: re.Match[str]) -> Part:
+    """The part without those searches that kept to the very person an only is about: "NOOR alone
+    called" is not shown by a search of NOOR's calls."""
+    who = _ONLY_HIM.match(t.all, m.start())
+    name = who["n"] if who else None
+    if not name and (x := _HE_ALONE.search(t.all[: m.end()])):
+        name = x["n"]
+    if not name:
+        return p
+    plain = ca._plain(name)  # noqa: SLF001
+
+    def keeps(filters: dict[str, str]) -> bool:
+        named = [v for k in ("with", "from", "to") if (v := filters.get(k))]
+        full = [ca._plain(n) for v in named for n in (v, *reach.search.names_for(v))]  # noqa: SLF001
+        return any(plain in n or n in plain for n in full if n)
+
+    return p.model_copy(update={"searches": [s for s in p.searches if not keeps(s.filters)]})
 
 
 def _kind(m: re.Match[str]) -> str:
@@ -246,17 +278,26 @@ def _says_so(rows: Sequence[Any], m: re.Match[str]) -> bool:
     if not texts:
         return _kind(m) == "none"
     word = m[0].lower()
+    if word.startswith(("by ", "on ")):
+        word = "alone"
+    if _NOT_ONLY.match(m.string, m.start()):
+        return any(_NOT_ONLY.search(x) for x in texts)
     if _kind(m) == "none":
         same = _SAYS_NO
     else:  # the latest of them answers the others: "is that the only one" "no"
-        same = re.compile(rf"\b(?:{_SAME_WORD.get(word, re.escape(word))})\b", re.I)
+        if re.search(r"(?:\bnot|n['’]t) $", m.string[: m.start()]):
+            return True  # "not only", which was read at its "not"
+        same = re.compile(
+            rf"(?<!\bnot )(?<!nt )(?<!n't )\b(?:{_SAME_WORD.get(word, re.escape(word))})\b", re.I
+        )
         texts = texts[-1:]
-    of = _THING.match(m.string, m.end())
+    that = _THAT.match(m.string, m.end()) if _ITSELF.fullmatch(m[0]) else None
+    of = _THING.match(m.string, that.end() if that else m.end())
     words = re.findall(r"[^\W\d_]+", of[0] if of else "")
     after = [x for w in words if (x := {_stem(w)} if _NO.fullmatch(w) else _content(w))]
     if after:
         want = after[0]
-    elif _kind(m) == "none" and _AN_ACT.match(word):
+    elif _kind(m) == "none" and _AN_ACT.match(word) and not (of and re.search("\\0|   ", of[0])):
         return False  # "he denied it": of what, code cannot tell
     elif word in ("nothing", "none"):  # "that he had been paid nothing"
         held = [
