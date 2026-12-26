@@ -38,11 +38,11 @@ _AND_ON = re.compile(
     rf" [^.,;]{{0,40}}?{_A_PHONE},? and (?:also )?(?:on|in) [^.,;]{{0,40}}?{_A_PHONE}",
     re.I,
 )
-# "from his second number", "from two different phones"
+# "from both his numbers", "from two different phones"
 _MORE_NUMBERS = re.compile(
     r"\b(?:from|using|with|on|by|via|through|over)"
-    r" (?:both(?: of)?(?: (?:his|her|their|the))?|two(?: of (?:his|her|their))?|(?:a|his|her|their)"
-    r" (?:second|other)|another)(?: (?:different|separate|distinct))?"
+    r" (?:both(?: of)?(?: (?:his|her|their|the))?|two(?: of (?:his|her|their))?)"
+    r"(?: (?:different|separate|distinct))?"
     r" (?:telephone |phone |cell )?(?:numbers?|phones?|lines?|accounts?|handsets?)\b",
     re.I,
 )
@@ -99,6 +99,8 @@ def _ends_in(counter: Counter, r: Any, digits: str, side: int) -> bool:
     accounts = [first] if side == 0 else [*others] if side == 1 else [first, *others]
     if any(a and search.holds_number(a, digits) for a in accounts):
         return True
+    if first and search.a_notice(first) and re.search(rf"\d{{3}}{digits}(?!\d)", r.text):
+        return True  # "19005550123 created the group": whoever the app's own line names
     own = side == 2 or (side == 0) == (r.direction == "outgoing")
     return own and any(n.endswith(digits) for n in search.own_numbers({r.device_id}))
 

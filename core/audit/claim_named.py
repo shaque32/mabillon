@@ -106,8 +106,37 @@ def _phones_of(check: AnswerCheck, name: str) -> frozenset[str]:
 def problems(check: AnswerCheck, claim: str, p: Part) -> list[str]:
     """What the cited records say otherwise of the phone, the contact and the one person that a
     part names."""
-    why = _another_phone(check, claim, p) or _contact(check, claim, p) or _to_one(check, claim, p)
+    why = (
+        _another_phone(check, claim, p)
+        or _another_title(check, p)
+        or _contact(check, claim, p)
+        or _to_one(check, claim, p)
+    )
     return [why] if why else []
+
+
+_CHAT_NAMED = re.compile(
+    r"\bthe (?P<t>[A-Z][\w'’&-]*(?: (?:[A-Z][\w'’&-]*|of|the|and|\d+))*) (?:group|chat|thread)\b"
+)
+
+
+def _another_title(check: AnswerCheck, p: Part) -> str:
+    """Why "the Saturday Crew group" is not where its messages stand: each is in a group that the
+    source calls something else altogether."""
+    rows = [r for c in p.records if (r := check.search.row(c.id)) and r.group]
+    titles = {check.search.title(r) for r in rows if check.search.is_group(r)}
+    for m in _CHAT_NAMED.finditer(ca._blank(p.words)):
+        said = check.search.without_names(ca._APP_NAMED.sub(" ", m["t"]))
+        words = set(ca._words(said).split()) if re.search(r"[A-Z]", said) else set()
+        if (
+            words
+            and rows
+            and len(titles) == 1
+            and all(titles)
+            and not any(words & set(ca._words(t).split()) for t in titles)
+        ):
+            return f"the group it cites is called {min(titles)!r}, not {m['t']!r}"
+    return ""
 
 
 def _another_phone(check: AnswerCheck, claim: str, p: Part) -> str:
@@ -183,6 +212,16 @@ _OF_AN_APP = re.compile(
     r"(?: (?:audio |video |voice |text )?(?:calls?|messages?|texts?|chats?))?\W*",
     re.I,
 )
+
+
+def phone_named(check: AnswerCheck, p: Part, rows: Sequence[Any]) -> list[str]:
+    """That a part names a phone in whose file none of its records stands: that may be what it
+    says differs."""
+    for _, _, n in check.search.named_in(ca._blank(p.words)):
+        on = _phones_of(check, n) if n in check.search.phones else ()
+        if on and not any(r.device_id in on for r in rows):
+            return [f"no record it cites stands in the file of {n!r}"]
+    return []
 
 
 def only_an_app(words: str) -> bool:

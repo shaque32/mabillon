@@ -57,9 +57,23 @@ def of_two_calls(check: AnswerCheck, claim: str, p: Part) -> str:
     blank = ca._undated(ca._blank(claim))  # noqa: SLF001
     bare = check.search.without_names(blank)
     clocks = list(ca._CLOCK.finditer(blank))  # noqa: SLF001
+    every = claim_times.amounts(ca._flat(claim))  # noqa: SLF001
     for x in long:
+        if any(y.apart and 0 < y.at - x.end < 20 for y in every):
+            continue  # "and for 105 seconds some four minutes later": of another call
         m = next((m for m in reversed(clocks) if m.end() <= x.at), None)
         own = bare[m.end() : x.at] if m else ""
+        if (
+            m
+            and re.search(r"\band\b", own)
+            and any(
+                y.use == "length"
+                and y.end <= m.start()
+                and _ITS_OWN.fullmatch(bare[y.end : m.start()])
+                for y in every
+            )
+        ):
+            continue  # "for 100 seconds at 9:25 and for 105": that hour has its length
         if not _ITS_OWN.fullmatch(own) or _ANOTHER.search(own) or not m:
             m = next((m for m in clocks if m.start() >= x.end), None)
             if not m or not _CALL_AT.fullmatch(bare[x.end : m.start()]):

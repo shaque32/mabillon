@@ -186,7 +186,12 @@ _CALL_OF = re.compile(  # "a call of two minutes to QUILL"
 )
 _LENGTH_OF = re.compile(
     r"\b(?:last\w*|for|duration|length|ran|runs|running|calls? of|connected|on the (?:line|phone)"
+<<<<<<< HEAD
     r"|voicemail of|totall?\w*|each|none|neither|longest|shortest)(?: a (?:little|bit)| well)?"
+=======
+    r"|(?:over|ended|finished) (?:in|after|within)"
+    r"|voicemail of|totall?\w*)(?: a (?:little|bit)| well)?"
+>>>>>>> 16caadefdec9a55a8f22e4c4ad9a9e8b8d648805
     r"(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
     re.I,
 )
@@ -211,7 +216,13 @@ _NONE_UNDER = re.compile(
 )
 _WITHIN = re.compile(r"\b(?:within|inside)(?: \w+)? $", re.I)  # "within ten minutes of that call"
 _OF_THAT = re.compile(r"^ of (?!\d|(?:noon|midnight|midday)\b)", re.I)
-_MORE_THAN = re.compile(r"^ (?:longer|shorter|more|less) than\b", re.I)
+# "ran six seconds longer", "six seconds more than the first", "outlasted it by six seconds"
+_MORE_THAN = re.compile(r"^ (?:longer|shorter)\b|^ (?:more|less) than\b", re.I)
+_BY_THAT = re.compile(
+    r"\b(?:longer|shorter|outlast\w*|exceed\w*)\b[^.;]{0,80}? by"
+    r"(?: (?:about|around|approximately|roughly|just|some|only|over|under|nearly|almost|a|an))* $",
+    re.I,
+)
 # "an hour after the theft", and not "after she had called him"
 # the hour in "one minute before 1 p.m." is blanked
 _FROM_WHAT = re.compile(r"^ (?:after|before) (?=(?:the|a|an|his|her|their) |\s)([^,.;]*)", re.I)
@@ -323,7 +334,7 @@ def amounts(words: str) -> list[Amount]:
         else:
             n = number(m["s"])  # a figure in seconds is the log's own
             slack = max(10, n / 10) if rough or _HEDGE.search(before) else 2
-        if _MORE_THAN.match(after):  # "ran eight seconds longer than the first"
+        if _MORE_THAN.match(after) or _BY_THAT.search(before):
             out.append(Amount(_said(m), m.start(), m.end(), n, 10, "difference"))
             continue
         apart = bool(_STANDS_APART.match(after) or _BY_SO_MUCH.search(before))
@@ -376,6 +387,14 @@ def _just(x: Amount, held: float) -> bool:
         near = max(near, n / 6)
     gone = held - n if x.just == "over" else n - held
     return (-5 if x.just == "near" else 0) <= gone <= near
+
+
+def same(x: Amount, held: Sequence[float], near: float) -> bool:
+    """Whether one of these is an amount so nearly that it does not differ from it: a claim that
+    counts the seconds is off by any other number of them."""
+    if "second" in x.said.casefold() and not x.rough and not x.just:
+        near = 0.5
+    return any(abs(h - x.seconds) <= near for h in held)
 
 
 def fits_length(x: Amount, held: Sequence[float]) -> bool:

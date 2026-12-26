@@ -41,7 +41,15 @@ _A_TERM = re.compile(r"\b(?:words?|phrases?|terms?|expressions?) $", re.I)  # of
 _REMINDS = re.compile(r"\b(?:don'?t|do not|never|can'?t) forget(?: that)?\b", re.I)
 
 
-def _turns(left: str, right: str) -> re.Pattern[str] | None:
+# a quote that says something, and is not a bare "that drop"
+_SAYS = re.compile(
+    r"\b(?:i|you|u|he|she|it|we|they|(?:i|you|he|she|it|we|they|that)'?(?:m|s|re|ll|d|ve)|im|is|are"
+    r"|was|were|be|has|have|had|do|does|did|will|would|can|could|should|must|may|might|gonna)\b",
+    re.I,
+)
+
+
+def _turns(left: str, q: str, right: str, said: str) -> re.Pattern[str] | None:
     """How a claim must show what the words left out on either side of a quote do to it."""
     left = _REMINDS.sub("", left)
     # "i got the van, can haul tables": the subject stands before the comma
@@ -51,7 +59,12 @@ def _turns(left: str, right: str) -> re.Pattern[str] | None:
     if goes_on and "?" not in right:
         return None
     left = re.split(r"[,;:]", left)[-1]
-    if _DENIES.search(left) or _DENIES_AFTER.search(right):
+    after = _DENIES_AFTER.search(right)
+    # "that drop" of "that drop didn't help" says nothing itself, unless the claim goes on "helped"
+    if after and not _SAYS.search(q) and after[0].strip().casefold() != "if":
+        goes = [w for w in re.findall(r"[a-z]{3,}", right[after.end() :].casefold())[:2]]
+        after = after if any(re.search(rf"\b{w[:5]}", said, re.I) for w in goes) else None
+    if _DENIES.search(left) or after:
         return _SHOWN_NO
     whole = right[:1] == "?" and re.search(r"\w", left)  # "u got ...?"
     return _SHOWN_ASKED if whole or _ASKS.search(left) or _ASKS_AFTER.search(right) else None
@@ -146,7 +159,7 @@ def cut_short(claim: str, words_of_part: str, rows: Iterable[Any]) -> str:
             for m in rx.finditer(text):
                 left = re.split(r"[.!?\n]", text[: m.start()])[-1]
                 right = re.split(r"(?<=[.!?\n])", text[m.end() :])[0]
-                shows = _turns(left, right)
+                shows = _turns(left, m[0], right, ca._blank(claim))
                 turned.append("" if shows is None or shows.search(said) else r.id)
         if turned and all(turned):
             return (

@@ -9,8 +9,8 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from core.audit import claim_against, claim_said, claim_times
 from core.audit import claim_answer as ca
-from core.audit import claim_times
 from core.audit.claim_reach import _COUNTS, _SENTENCE_END, _level
 from core.audit.claim_who import _JOINT, GOT, SENT, Someone, fits
 
@@ -44,6 +44,8 @@ def swapped(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
         end = read.verbs[n + 1].start if n + 1 < len(read.verbs) else len(claim)
         if stop := _SENTENCE_END.search(blank, v.end, end):
             end = stop.end()
+        if v.kind == "call" and (semi := blank.find(";", v.end, end)) > 0:
+            end = semi  # another call may be told of there
         if (
             v.passive
             or not isinstance(who, Someone)
@@ -106,8 +108,11 @@ def _of_detail(check: AnswerCheck, claim: str, run: str, rows: list[Any]) -> lis
         near = [
             r
             for r in rows
-            for t, known in check._moments([r.id], None, claim)[:1]
-            if not known or any(abs(ca._minute_of(t) - w) <= 2 for w in at)
+            if any(
+                not known or any(abs(ca._minute_of(t) - w) <= 2 for w in at)
+                for t, known in check._moments([r.id], None, claim)
+                if t == r.ts  # when it began, in each zone the claim names
+            )
         ]
         return [(clocks[0][0], near)]
     if len(long) == 1 and not clocks:
@@ -116,6 +121,21 @@ def _of_detail(check: AnswerCheck, claim: str, run: str, rows: list[Any]) -> lis
         ]
         return [(long[0].said, near)]
     return []
+
+
+_CODE = re.compile(r"(?<![\w$€£])#?\d[\d-]{2,}\d(?!\w)|(?<!\w)\d{3}(?!\w)")
+
+
+def _marks(check: AnswerCheck, said: str, r: Any) -> bool:
+    """Whether a message holds what a claim tells of it so plainly that it is the one meant: a
+    code or a number of three figures or more, or three of its words of weight."""
+    bare = check.search.without_names(ca._CLOCK.sub(" ", ca._undated(said)))
+    held = re.sub(r"(?<=\d)-(?=\d)", "", r.text)
+    if any(re.search(rf"(?<!\d){re.sub(r'\D', '', m[0])}(?!\d)", held)
+           for m in _CODE.finditer(bare)):  # fmt: skip
+        return True
+    free = claim_against._FREE_STEMS | {claim_said._stem(a) for a in check.search.apps}
+    return len((claim_said._content(bare) & claim_said._content(r.text)) - free) > 2
 
 
 def another_day(check: AnswerCheck, claim: str, p: Part) -> str:
@@ -153,6 +173,8 @@ def another_day(check: AnswerCheck, claim: str, p: Part) -> str:
         if any(abs(t - w) <= 2 for ws in clocks for w in ws for t in at):
             return ""
         if r.duration_s and any(claim_times.fits_length(x, [r.duration_s]) for x in lengths):
+            return ""
+        if r.group and _marks(check, said, r):
             return ""
     what = "message" if rows[0].group else "call"
     return (
