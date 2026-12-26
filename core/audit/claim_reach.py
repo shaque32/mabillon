@@ -296,7 +296,7 @@ _REASON = re.compile(
     r"|\b(?:is|as|was) (?:the|its|their) (?:very )?(?:earliest|first|opening|oldest|last|latest"
     r"|final)"
     r" (?:\w+ ){0,6}?(?:log|files?|search|returned|list|records?)\b"
-    r"|\b(?:log|list|file)(?:'s)? opening\b|\b(?:returned|found|finds) (?:only |just )?this one\b",
+    r"|\b(?:log|list|file)(?:'s)? opening\b|\b(?:returned|found|finds) (?:only|just) this one\b",
     re.I,
 )
 # A plan that nobody called off, and what stands between two records: no first and no only.

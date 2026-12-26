@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from core.audit.claim_counts import IN_FILE, Counter
+from core.audit.claim_counts import Counter, in_file
 
 _ENDING = re.compile(
     r"\b(?:end(?:ing|s|ed)?|last four digits(?: (?:of|were|are))?)(?: (?:in|with|on))?"
@@ -52,11 +52,6 @@ _FILE_OF = re.compile(
     r"\b(?:log|logs|records?|report|history|extraction|download|data)\b[^.,;]*$", re.I
 )
 
-_CHAT_WITH = re.compile(  # with names as Counter.marked writes them
-    r"(?:\x02(?P<whose>[^\x03]*)\x03(?:'s?)? (?:[\w-]+ ){0,3}?)?"
-    r"\b(?:chats?|threads?|conversations?|correspondence|messages|texts|calls) with (?:the )?$",
-    re.I,
-)
 
 
 def other_phone(counter: Counter, said: str, rows: Sequence[Any]) -> str:
@@ -87,13 +82,10 @@ def other_phone(counter: Counter, said: str, rows: Sequence[Any]) -> str:
             return f"{m[0]!r}: the records it cites are with one number"
     on = _names_on(counter, rows)
     marked = counter.marked(named, on)
-    for m in IN_FILE.finditer(marked):
-        n = next(iter(re.findall(r"\x02([^\x03]*)\x03", m[0])), "")
-        if re.match(r"\x02[^\x03]*\x03 ", m[0]) and (w := _CHAT_WITH.search(marked[: m.start()])):
-            n = w["whose"] or ""  # "the TABLET's chat with QUILL shows": the file is the TABLET's
+    for _, n in in_file(marked, search.phones):
         if n in {a.casefold() for a in search.apps}:  # "Telegram recorded that ..."
             continue
-        if n and not any(n in counter.sides(r)[2] | _users(counter, r) for r in rows):
+        if not any(n in counter.sides(r)[2] | _users(counter, r) for r in rows):
             return f"no record it cites stands in the file of {n!r}"
     return ""
 

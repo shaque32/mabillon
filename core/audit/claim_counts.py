@@ -13,7 +13,7 @@ number.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
@@ -586,9 +586,6 @@ _TWO = (
     r"|(?<!the )(?<!that )(?<!an )exchang\w+|each other|one another"
 )
 _BOTH_WAYS = re.compile(rf"\b(?:{_TWO})\b", re.I)
-_NO_WAY = re.compile(
-    rf"\b(?:{_TWO}|traded|passed|passing|with|in contact|conversation|had|shared|or)\b", re.I
-)
 _MARK = "\x02[^\x03]*\x03"  # a name, as Counter.marked writes it
 # "with DIAZ and LIND", "DIAZ and LIND placed": and no pair who "had five calls"
 _A_LIST = re.compile(
@@ -596,19 +593,33 @@ _A_LIST = re.compile(
     rf"|\x03, \x02|{_MARK}(?:'s)?,? (?:and|or) {_MARK} {_ADVERB}(?:{_SENT}|{_GOT})\b",
     re.I,
 )
-# a record said to stand in the file of a phone or a person
-IN_FILE = re.compile(
+# A record said to stand in the file of a phone: "ORLOV's log shows", "TABLET recorded", "logged on
+# ORLOV's phone". A name alone is a phone's only when it is a phone that is called so (`in_file`).
+_ITS_FILE = (
+    r"'s? (?:[\w-]+ ){0,3}?(?:phone|report|log|logs|history|records|extraction|device)\b"
+)
+_IN_FILE = re.compile(
     (
-        r"@(?:'s? (?:[\w-]+ ){0,3}?(?:phone|report|log|logs|history|records|extraction|device))?"
-        r" (?:(?!to\b)\w+ )?(?:logs?|logged|record(?:ed|s)?|shows?|showed|holds?|lists?|listed"
-        r"|contains?|registered|reflects?)\b"
-        r"|\b(?:recorded|logged|listed|stored|held|as shown|appear\w*|report for|report of"
-        r"|records? (?:of|on|from)|log (?:of|on|from)|logs (?:of|on|from)"
-        r"|extraction of|according to)"
-        r" (?:on |in |by )?(?:the )?@"
+        # what it does itself, and not "a call to TABLET logged at noon"
+        r"(?<!\bto )(?<!\bfrom )(?<!\bwith )(?<!\bby )(?<!\bbetween )(?<!\band )(?<!\bthe )"
+        rf"(?:\bthe )?@(?P<its>{_ITS_FILE})?"
+        r" (?:(?:also|itself|still|only|both|too) )?(?:logs?|logged|record(?:ed|s)?|shows?|showed"
+        r"|holds?|lists?|listed|contains?|registered|reflects?)\b"
+        rf"|\b(?:(?:recorded|logged|listed|stored|held|shown|appear\w*) (?:on|in|by)"
+        r"|(?:report|logs?|extraction|history) (?:of|on|from|for)|records? on|according to)"
+        rf" (?:the )?@(?P<its2>{_ITS_FILE})?"
     ).replace("@", _MARK),
     re.I,
 )
+
+
+def in_file(marked: str, phones: set[str]) -> Iterator[tuple[re.Match[str], str]]:
+    """Each phone, or person with a phone, whose file the words say that a record stands in; the
+    names are written as `Counter.marked` does."""
+    for m in _IN_FILE.finditer(marked):
+        n = re.findall(r"\x02([^\x03]*)\x03", m[0])[0]
+        if m["its"] or m["its2"] or n in phones:
+            yield m, n
 _ENDING = re.compile(r"\bend(?:ing|s|ed)? (?:in |with )?(\d{3,4})\b", re.I)
 _VIDEO = re.compile(r"\bvideo\b", re.I)
 _VOICE = re.compile(r"\b(?:voice|audio)\b", re.I)
@@ -688,7 +699,6 @@ class Counted:
     blank: list[str] = field(default_factory=list)
     groups: list[list[Any]] = field(default_factory=list)
     unsure: int = 0  # how many of them may stand on another day, in a phone's unknown zone
-    unread: bool = False  # both ways are among them and the words do not say which is meant
 
 
 class Counter:
@@ -887,16 +897,12 @@ class Counter:
             out.low = out.high = 0
         if _DIFFERENT.search(said) and len(set(far_sides)) < len(far_sides):
             out.low = out.high = len(set(far_sides))
-        ways = {r.direction.replace("missed", "incoming") for g in out.groups for r in g[:1]}
         if c.files and c.n == sum(len(self.search.files_of(g[0])) for g in out.groups):
             out.low = out.high = c.n
         if c.parties:
             self._parties(c, out)
         if c.days:
             out.low = out.high = len({self._day(g[0]) for g in out.groups})
-        if len({n[2] for n in far} | set(ending)) and {"incoming", "outgoing"} <= ways:
-            pair = "\x03 and \x02" in self.marked(whole, on)  # "ORLOV and DIAZ had three"
-            out.unread = not pair and not _NO_WAY.search(whole) and not c.each_way
         return out
 
     def _parties(self, c: Count, out: Counted) -> None:
@@ -969,8 +975,7 @@ class Counter:
             return False
         if r.group and not apps and _OWN_TEXT.search(said) and not s.by_text(r):
             return False
-        for m in IN_FILE.finditer(self.marked(whole, on)):
-            n = next((x for x in re.findall(r"\x02([^\x03]*)\x03", m[0])), "")
+        for _, n in in_file(self.marked(whole, on), s.phones):
             if n in s.phones and n not in self.sides(r)[2]:
                 return False
         return True
@@ -1583,11 +1588,6 @@ def _verdict(c: Count, got: Counted, finding: str, logged: bool) -> str:
                 " be in these files, so it is open"
             )
         return ""
-    if fits and got.unread:
-        return (
-            f"the records counted for {c.said!r} went both ways: search the direction the claim"
-            " means and count again"
-        )
     if fits:
         return ""
     if high < n <= high + len(got.blank):
