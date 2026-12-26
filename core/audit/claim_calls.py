@@ -164,6 +164,10 @@ _AGAIN = re.compile(
     r"(?:(?!number|phone|account|line|person|app)[^\W\d_][\w-]* ){0,3}?calls?)\b",
     re.I,
 )
+_CLAUSE_OF = re.compile(r"[,.;:]\s|\band\b")
+_SOMEBODYS = re.compile(  # whose the call was: "another call from her", "he placed another call"
+    r"\b(?:from|to|with|between|by|placed?|made|makes?|got|gave|received?|took|tried|had)\b", re.I
+)
 _ITSELF = frozenset("call calls it they that this which line entry log each both one last".split())
 _WHO_ENDED = re.compile(
     r"\b(?P<who>[^\W\d_][\w'’.-]*) (?:then |abruptly |quickly |promptly )?"
@@ -345,6 +349,15 @@ class CallWords:
                 return True
         return False
 
+    def _one_more(self, rows: Sequence[Any], beside: Sequence[Any]) -> bool:
+        """Whether the answer cites an earlier call on the same phone beside one of these: "another
+        missed call was logged" names nobody that both are with."""
+        return any(
+            not o.group and o.device_id == r.device_id and o.ts and r.ts and o.ts < r.ts
+            for r in rows
+            for o in beside
+        )
+
     def _ends(self, r: Any) -> tuple[set[str], set[str]]:
         sent, got, own, _ = self.counter.sides(r)
         return (sent or own, got) if r.direction == "outgoing" else (sent, got or own)
@@ -392,7 +405,13 @@ class CallWords:
             if not any(
                 self._earlier(r, beside, bool(m["back"])) for r in (*near(m.start()), *cited)
             ):
-                return f"{m[0]!r} speaks of an earlier call between the same two: cite that one too"
+                sides = _SOMEBODYS.search(_CLAUSE_OF.split(said[: m.start()])[-1]) or _SOMEBODYS.search(
+                    _CLAUSE_OF.split(said[m.end() :])[0]
+                )
+                if sides or not self._one_more(near(m.start()), beside):
+                    return (
+                        f"{m[0]!r} speaks of an earlier call between the same two: cite that one too"
+                    )
         if (m := _IN_A_ROW.search(said)) and (o := self._between(cited)):
             return f"{m[0]!r}: {o.id} stands between the calls it cites"
         for m in _WHO_ENDED.finditer(said):

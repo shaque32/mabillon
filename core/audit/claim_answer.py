@@ -962,6 +962,7 @@ class AnswerCheck:
             or self._second_entry(claim, rows)
             or self._another_fits(claim, p)
             or claim_events.another_day(self, claim, p)
+            or claim_named.file_lacks(self, p)
             or self._service_alone(claim, p, rows)
             or self._same(claim, p)
             or self._in_another_zone(claim, p)
@@ -1692,7 +1693,7 @@ class AnswerCheck:
         why = claim_counts.miscounted(
             self.counter,
             claim,
-            self.search.without_names(_flat(claim)),
+            claim_counts.unnamed(_flat(claim), self.search.without_names(_flat(claim))),
             (at, at + len(p.words)),
             p.finding,
             [r for c in p.records if (r := self.search.row(c.id))],
@@ -1737,6 +1738,7 @@ class AnswerCheck:
         spans_: list[claim_periods.Span] = []  # the days counted over, in each fair reading
         for x, y in ((a, b), (lo, hi), (0, len(plain))):
             days = [d for d in _DAY.finditer(plain) if x <= d.start() < y]
+            days = [d for d in days if not self._told_day(plain, d)] or days
             # "three messages, the last on March 7"
             if days := [d for d in days if not _ONE_ON.search(plain[b : d.start()])
                     and not _OF_ONE.search(plain[b : d.start()])]:  # fmt: skip
@@ -1832,6 +1834,12 @@ class AnswerCheck:
         ):  # "the phone holds four messages", of any day
             also.append(claim_counts.Period(lambda r: None if r.ts is None else True))
         return replace(over(first, last), also=tuple(also))
+
+    @staticmethod
+    def _told_day(plain: str, d: re.Match[str]) -> bool:
+        """Whether a day is one that a message is said to name, and none that is counted over."""
+        places = [m.start() for m in _DAY.finditer(plain)]
+        return claim_times.is_told(plain, d.start(), d.end(), places)
 
     @staticmethod
     def _says_an_hour(said: str) -> bool:
@@ -2077,7 +2085,7 @@ class AnswerCheck:
     def _sums(self, claim: str, p: Part, at: int, cited: list[Any], found: list[Any]) -> list[int]:
         """What the calls a total speaks of add up to: every call of the claim's own days and
         people, or those cited when they are as many as the claim counts."""
-        flat = self.search.without_names(_flat(claim))
+        flat = claim_counts.unnamed(_flat(claim), self.search.without_names(_flat(claim)))
         every = claim_counts.all_calls(
             self.counter, claim, flat, at, (*cited, *found), lambda a, b: self._period(claim, a, b),
             [(s.search == "messages", s.filters) for s in p.searches

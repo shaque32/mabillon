@@ -275,6 +275,17 @@ _SENTENCE = re.compile(
 )
 # "both texts arrived", "the two calls": the ones just spoken of, not a number that was found
 _THOSE = re.compile(r"(?:\b(?:those|these|the|his|her|their)\s+$)|^both\b", re.I)
+_ONE_WORD = re.compile(rf"\b(?:{'|'.join(_ONES[2:])})\b")
+
+
+def unnamed(claim: str, bare: str) -> str:
+    """A claim whose names were blanked, with the numbers in small letters put back that a name
+    has too: "DFIR Two placed two calls"."""
+    for m in _ONE_WORD.finditer(claim):
+        bare = bare[: m.start()] + m[0] + bare[m.end() :]
+    return bare
+
+
 _TITLED = re.compile(
     r"\b(?:chat|group|channel|thread|conversation)\b[^.,;]{0,12} (?:titled|entitled|named|called"
     r"|labell?ed) [^,.;:()]+",
@@ -482,6 +493,10 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
         if _ONE_OF_THEM.search(flat[lo : c.at]):
             if m := _SAID_OF_IT.search(flat, c.at + len(c.said), b):
                 b = m.start()
+        if re.match(r"both\b", c.said, re.I) and (
+            m := _TOLD_OF.search(flat, c.at + len(c.said) + 1, b)
+        ):
+            b = m.start()  # "both times saying that ...": what the two said is counted nowhere
         above = next((x for x in reversed(out) if not x.short), None)
         n, noun = c.n, c.noun
         if above is None and n < -1 and (m := _A_ONE.search(flat, lo, c.at)):
@@ -924,7 +939,7 @@ class Counter:
                 blank.append(r.id)
             elif fits:
                 keep.append(r)
-        if blank and _IN_A_CHAT.search(claim[max(c.head[0], 0) : b]):
+        if blank and _IN_A_CHAT.search(claim[max(c.head[0], 0) : b] + "\n" + whole):
             # what one chat holds is counted whoever each message of it names
             left = [r for r in rows if r.id in blank]
             if len({r.group for r in (*keep, *left)}) == 1:
@@ -1040,7 +1055,7 @@ class Counter:
             if _VOICEMAIL.search(went) and kind != "voicemail":
                 return False
             for rx, k in ((_VIDEO, "video"), (_VOICE, "voice")):
-                if rx.search(went) and kind != k:
+                if rx.search(went) and kind and kind != k:
                     return False
             if (m := _LASTING.search(said)) and not _of_length(r.duration_s, m):
                 return False
@@ -1289,6 +1304,14 @@ def miscounted(
                 continue
             if those:
                 readings = [(base, whens[0])]  # the ones just spoken of, which it cites
+        if finding == "shown" and found is not None and not (c.bound or c.above or c.more):
+            many = [wide.with_alike(c, base, cited, when) for when in whens]
+            if all(x > c.n for x, _ in many):
+                return (
+                    f"the claim counts {c.said!r}, and the files hold {many[0][0]} in the days it"
+                    f" names: {many[0][1]} reads as those it cites do. Search all of those days"
+                    " with no narrower filter: more than the claim counts differs"
+                )
         whys = []
         limited = not by_words and wide.limited(c)
         for rows, when in readings:
@@ -1572,6 +1595,52 @@ class _Wide:
         kept = {f.get("phone") for _, f in self.asked}
         return bool(_A_PHONE.search(said)) and len(kept) == 1 and None not in kept
 
+    def with_alike(
+        self, c: Count, base: Sequence[Any], cited: Sequence[Any], when: Period
+    ) -> tuple[int, str]:
+        """How many messages the claim's own days hold of the kind it counts, by the words of those
+        the answer took for them, and one that it left out: (0, "") when nothing is sure. One is
+        of that kind when it stands between the same two, the same way, and reads as a cited one
+        does but for its figures, or holds each word that the count itself names them by."""
+        if c.noun != _TEXT or not when.bounded or when.loose or not (when.first and when.last):
+            return 0, ""
+        mine: Sequence[Any] = [r for r in cited if r.group]
+        fits = self.counter.fitting
+        if len(mine) < c.n:
+            mine = base
+        if not mine or fits(self.claim, c, mine, when, self.on(base)).high != c.n:
+            return 0, ""
+        ids, sides = {r.id for r in mine}, {self._pair(r) for r in mine}
+        forms = {f for r in mine if len((f := _form(r.text)).split()) > 4}
+        words = self._named_by(c)
+        if not all(_holds(r, words) for r in mine):
+            words = []
+        more = [
+            r for r in self.counter.search.during(True, when.first, when.last, {})
+            if r.id not in ids and when.holds(r) and self._pair(r) in sides
+            and (_form(r.text) in forms or words and _holds(r, words))
+        ]  # fmt: skip
+        if not more:
+            return 0, ""
+        got = fits(self.claim, c, [*mine, *more], when, self.on(base))
+        return got.low, more[0].id
+
+    def _named_by(self, c: Count) -> list[str]:
+        """The words that say what each of the counted messages holds, "verification codes", "texts
+        mentioning the van"; none when some word of the count says more than that."""
+        after = self.flat[c.at + len(c.said) : c.scope[1]]
+        before = self.flat[c.scope[0] : c.at]
+        if (m := _LIMITS.search(after)) and not _HOLDS.fullmatch(m[0]):
+            return []
+        said = c.said.split(maxsplit=1)[-1] + " " + _HOLDS.sub(" ", after)
+        words = [
+            w for w in re.findall(r"[^\W\d_]{3,}", said)
+            if not self.plain(w.casefold()) and w.casefold() not in _SMALL
+        ]  # fmt: skip
+        last = c.said.split()[-1].casefold()
+        words += ["code"] if words and last.startswith("code") and "code" not in words else []
+        return [] if _LIMITS.search(before) or not self.plain(before) else words
+
     def _again(self, when: Period) -> list[Any] | None:
         """What the searches find over the claim's own days, when their other words, such as what
         a message says, are more than code reads: a search kept to fewer days hides none."""
@@ -1602,6 +1671,21 @@ class _Wide:
             sent, got, own, blank = self.counter.sides(r)
             if blank or not names or names & (sent | got | own):
                 yield r
+
+
+_HOLDS = re.compile(r"mention\w*|contain\w*|with the words?", re.I)
+_SMALL = frozenset("the and his her their its from that which".split())
+
+
+def _form(text: str) -> str:
+    """The words of a message with each code, number and link in it made one mark."""
+    return " ".join("#" if re.search(r"\d|://", w) else w for w in text.casefold().split())
+
+
+def _holds(r: Any, words: Sequence[str]) -> bool:
+    """Whether a message holds each of some words, or its app is called so."""
+    held = f"{r.app} {r.text}".casefold()
+    return all(re.search(rf"\b{re.escape(w.casefold().rstrip('s'))}", held) for w in words)
 
 
 def all_calls(

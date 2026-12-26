@@ -292,7 +292,7 @@ def by_clock(check: AnswerCheck, claim: str, p: Part, clock: int, marked: Any) -
     clock time: that time stands in a later sentence that tells of an act of its own, or the
     records cited break a "last", a "first" or a "no other"."""
     rows = [r for c in p.records if (r := check.search.row(c.id))]
-    if _breaks_rank(p, rows, marked):
+    if _breaks_rank(p, rows, marked) or _told_after(check, claim, p, clock, marked, rows):
         return True
     a, b = _sentence(claim, clock)
     reading = check.who.reading(claim)
@@ -303,6 +303,30 @@ def by_clock(check: AnswerCheck, claim: str, p: Part, clock: int, marked: Any) -
             a <= v.start < b and v.kind in ("tell", "write", "send", "call") and not v.passive
             for v in reading.verbs
         )
+    )
+
+
+_GOES_ON = re.compile(
+    r"\b(?:repl(?:y|ied|ying)|respon\w+|answer\w*|later|afterwards?|thereafter|then|followed"
+    r"|(?:wrote|texted|messaged|called|rang|phoned|got) (?:\w+ )?back|after which)\b",
+    re.I,
+)
+
+
+def _told_after(
+    check: AnswerCheck, claim: str, p: Part, clock: int, marked: Any, rows: Sequence[Any]
+) -> bool:
+    """Whether a part comes to a later record that the claim tells of after the one at its clock
+    time: "at 11:00 she asked for the truck, to which he replied that he had sold it"."""
+    a, b = check._span(claim, p)
+    if a < clock or not (moved := _GOES_ON.search(ca._blank(claim), clock, b)):
+        return False
+    told = {
+        c.id for q in check.parts if q.finding == "shown" and q.words != p.words for c in q.records
+    }
+    return all(
+        r.ts and marked.ts and r.ts > marked.ts and (moved.start() >= a or r.id in told)
+        for r in rows
     )
 
 
