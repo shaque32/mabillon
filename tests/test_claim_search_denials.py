@@ -150,6 +150,9 @@ def test_a_not_that_denies_nothing(claim):
         ("QUILL told NOOR that his account remained unpaid.", "ur all paid up"),
         ("QUILL wrote back that it had been left unopened.", "i already opened it"),
         ("The price of 200 was rejected by QUILL in a text to NOOR.", "200 is ok"),
+        ("QUILL wrote NOOR that he had been paid nothing.", "he paid 40 not 60"),
+        ("QUILL wrote NOOR about the car, which he denied.", "yes but i didnt touch it"),
+        ("QUILL answered NOOR in the negative.", "yes"),
         # the claim's own words again, after the comma
         ("When QUILL wrote NOOR that the car was here, nobody answered.", TEXT),
         ("When QUILL asked who took the jack, nobody said that they had it.", "who took the jack"),
@@ -169,6 +172,9 @@ def test_the_word_must_be_the_messages_own(claim, text):
         ("QUILL told NOOR that only the back door was open.", "only the back door is open"),
         ("QUILL told NOOR that it was the first lamp.", "its the first lamp"),
         ("QUILL wrote NOOR that nobody had told him.", "nobody told me"),
+        ("QUILL answered NOOR in the negative.", "nah"),
+        ("QUILL wrote NOOR that it was not his.", "not mine"),
+        ("'No you didnt,' QUILL wrote to NOOR.", "no you didnt"),
         ("QUILL told NOOR that he owed no more than 500.", "i owe 500 at most"),
     ],
 )

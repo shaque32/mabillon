@@ -37,6 +37,7 @@ _WORD = re.compile(
     r"\b(?:(?P<no>not|cannot|never|no|nobody|no one|none|nothing|nowhere|neither|nor|without|unable"
     r"|(?:refus|declin|fail|neglect|omit|decid|chose|avoid)\w*(?= (?:to|against)\b)"
     r"|(?:refus|declin|ignor|avoid|withh[eo]ld|lack|reject)\w*|failure|den(?:y|ied|ies|ying)"
+    r"|(?:in the )?negative(?:ly)?|(?:disput|contradict|disagree|object)(?:s|ed|ing)?"
     # "unpaid", "left unopened"; an unlocked door is no such word
     r"|un(?!lock|load|pack|plug|wrap|fold|til|der|ite|less|it|cle|iv|ion)[a-z]{2,}(?:ed|en|id|ld|nt)"
     r"|turn(?:ed|ing) (?:\w+ ){0,3}?down)"
@@ -78,6 +79,9 @@ _NOT_A_PERSON = re.compile(
 _THING = re.compile(
     r"[^,;.:]*?(?=[,;.:]|$|\b(?:and|but|because|since|though|so|if|when|while)\b)", re.I
 )
+_BEFORE = re.compile(r"(?:(?!\b(?:that|whether|if|of|about)\b)[^,;:.])*$", re.I)
+_AN_ACT = re.compile(r"(?:den[yi]|refus|declin|reject|disput|contradict|disagree|object)", re.I)
+_NOT_A_NUMBER = re.compile(r"\bnot \$?\d\S*", re.I)  # "he paid 40 not 60": he paid
 _SIDE = re.compile(r"\b(?:before|after|until|till)\b", re.I)
 # A message that itself says no, in the spellings of chats
 _SAYS_NO = re.compile(
@@ -114,6 +118,9 @@ _SAME_WORD = {  # an only or a first that a message is said to say, in the messa
     "final": r"last|final|finally|ultimo",
 }
 
+# 'No you didnt,' in single quotation marks: a message's own words, where it has them
+_SINGLE = re.compile(r"(?<!\w)'(?=\w)(?P<q>[^\"\n]{2,}?)[.,?!]?'(?!\w)")
+
 # ---------------------------------------------------------------- plain shapes
 
 _NUMBER = (
@@ -143,6 +150,7 @@ _BLANK = re.compile(  # "no text", "without any accompanying words": what one me
     re.I,
 )
 _NOT_TAKEN = re.compile(r"without (?:a |any |ever )?(?:connect(?:ion|ing)|an answer)\b", re.I)
+_BUT = re.compile(r"(?:nobody|no one|no) (?:but|else|other(?! than))\b", re.I)
 _NOT_ONE = re.compile(r"\b(?:none|neither|nobody|no one|no)\b", re.I)
 _OF_N = re.compile(rf" of (?:the|these|those|her|his|their) (?P<n>{NUMBER})\b", re.I)
 _NONE_TAKEN = re.compile(
@@ -193,11 +201,14 @@ def _of(reach: Reach, p: Part, t: _Text, rows: Sequence[Any]) -> str:
     for m in own:
         if m.start() in read or _plain(reach, t, m, rows):
             continue
-        if _is_told(t, m):
+        if _is_told(t, m) or m[0].lower().endswith("negative"):
             told.append(m)
             continue
         kind = _kind(m)
-        if reach._carried(p, t, m, "all" if kind == "only" else kind, list(rows)):  # noqa: SLF001
+        kinds = {"all" if kind == "only" else kind}
+        if _BUT.match(t.all, m.start()):  # "with nobody else": only with him
+            kinds.add("all")
+        if all(reach._carried(p, t, m, k, list(rows)) for k in kinds):  # noqa: SLF001
             return (
                 f"{m[0]!r} is the claim's own word, and neither the records it cites nor a search"
                 " shows it: the part with that word is open; what the records do hold can stay"
@@ -243,14 +254,26 @@ def _says_so(rows: Sequence[Any], m: re.Match[str]) -> bool:
     of = _THING.match(m.string, m.end())
     words = re.findall(r"[^\W\d_]+", of[0] if of else "")
     after = [x for w in words if (x := {_stem(w)} if _NO.fullmatch(w) else _content(w))]
-    want = after[0] if after else set()
+    if after:
+        want = after[0]
+    elif _kind(m) == "none" and _AN_ACT.match(word):
+        return False  # "he denied it": of what, code cannot tell
+    elif word in ("nothing", "none"):  # "that he had been paid nothing"
+        held = [
+            _content(w) for w in re.findall(r"[^\W\d_]+", _BEFORE.search(m.string[: m.start()])[0])
+        ]
+        want = next((x for x in reversed(held) if x), set())
+    else:  # "that he had not", "that it was not his"
+        want = set()
+    number_too = bool(re.match(r" \d", m.string[m.end() :]))
     side = set(_SIDE.findall((of[0] if of else "").lower()))
     for n, x in enumerate(texts):
         for c in _clauses(x):
             if _kind(m) == "none" and c.denied and not c.stems:  # "u coming" "no", "not yet"
                 if any(want & _content(q) for q in texts[:n][-1:]):
                     return True
-            if same.search(c.text) and (not want or want & _content(c.text)):
+            said = c.text if number_too else _NOT_A_NUMBER.sub(" ", c.text)
+            if same.search(said) and (not want or want & _content(c.text)):
                 if side <= set(_SIDE.findall(x.lower())):
                     return True
     return False
@@ -267,7 +290,15 @@ def _read(reach: Reach, t: _Text, rows: Sequence[Any]) -> set[int]:
     out = {n for n, (a, b) in enumerate(zip(text, t.all, strict=True)) if a != b}
     # "none of them was answered"
     out -= {m.start() for m in _NOT_ONE.finditer(t.all) if not _all_missed(reach, t, m, rows)}
+    held = [_level(r.text) for r in rows if r.group and r.text]
+    for q in _SINGLE.finditer(t.all.replace("’", "'").replace("‘", "'")):
+        if any(_level(q["q"]) in x for x in held):
+            out |= set(range(q.start(), q.end()))
     return out | {m.start() for m, _, _ in reach._spoken(t, text, list(rows))}  # noqa: SLF001
+
+
+def _level(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.casefold()))
 
 
 def _all_missed(reach: Reach, t: _Text, m: re.Match[str], rows: Sequence[Any]) -> bool:
