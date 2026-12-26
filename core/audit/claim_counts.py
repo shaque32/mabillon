@@ -31,7 +31,7 @@ _TENS = {
     for n, t in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
 }
 NUMBER = (
-    r"(?:\d{1,3}(?:,\d{3})+|\d+|(?:"
+    r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?!\d|,\d{3}\b)|(?:"
     + "|".join(_TENS)
     + r")(?:[- ](?:"
     + "|".join(_ONES[1:10])
@@ -50,6 +50,55 @@ def number(word: str) -> int:
     if w[0].isdigit():
         return int(w.replace(",", "")[:4000])  # int() reads no more digits than 4,300
     return sum(_TENS.get(x) or _ONES.index(x) for x in re.split(r"[- ]", w) if x)
+
+
+# ---------------------------------------------------------------- what is only reported
+
+_RECORDS_SHOW = re.compile(  # "records show that", "the case agent found that": the claim itself
+    r"^(?:[^.;,]*, )?[^.;,]*?\b(?:records?|logs?|data|report|extraction|review|analysis|exam\w*"
+    r"|file"
+    r"|history|investigators?|agents?|detectives?|officers?|I|we|affiant)\b[^.;,]{0,60}?"
+    r" (?:that|how|whether)\b",
+    re.I,
+)
+_TOLD_OF = re.compile(
+    r"\b(?:said|says?|saying|told|tell(?:s|ing)?|ask(?:s|ed|ing)?|stat(?:es|ed|ing)|mention\w*"
+    r"|announc\w+|explain\w*|warn\w*|advis\w+|inform\w*|not(?:es|ed|ing)|read(?:s|ing)?|report(?:s"
+    r"|ed|ing)"
+    r"|claim(?:s|ed|ing)|complain\w*|remark\w*|add(?:s|ed|ing)|hop(?:es|ed|ing)|promis\w+"
+    r"|confirm\w*"
+    r"|if|whether|why|because|about|regarding|concerning|to the effect|with word)\b"
+    # "that he was in", but not "the calls that he made"
+    r"|(?<!\bcalls )(?<!\bcall )(?<!\bmessages )(?<!\bmessage )(?<!\btexts )(?<!\btext )(?<!\bone )"
+    r"(?<!\bones )(?<!\bnumber )(?<!\bcontact )(?<!\bphone )\bthat (?!(?:same|day|night|morning"
+    r"|afternoon|evening|week|month|year|date|time|period|number|call|message|text|phone|was|is)\b)"
+    # "a text offering", "replied asking", "wrote back to say"
+    r"|\b(?:message|text|post|reply|note|notice|email|caption|one|another|wrote|texted|replied"
+    r"|messaged"
+    r"|answered|responded|posted)\b[^.;,]{0,40}?,? (?:to (?!the\b|his\b|her\b|him\b|them\b|an?\b)"
+    r"(?-i:[a-z])\w+|(?!(?:dur|follow|includ|involv|beginn|start"
+    r"|end|last|contain|send|receiv|com|go|be|call|text|messag|total|number|morn|even|noth"
+    r"|bear)ing)"
+    r"\w{3,}ing)\b",
+    re.I,
+)
+_TOLD_ENDS = re.compile(  # and what the claim says after it
+    r"[;\x00]\W*(?=\w)|, (?:and|but|while|though|although|which|who|whom|to which|after which"
+    r"|yet)\b"
+    r"|\b(?:and|but) (?=(?:the )?(?-i:[A-Z]{2}|[A-Z][\w-]+ (?:[A-Z]|never|did|then|made|placed|sent"
+    r"|called|texted|replied)))"
+    r"|, (?=(?:the|his|her|their) (?:first|last|only)\b)",
+    re.I,
+)
+
+
+def reported(before: str) -> bool:
+    """Whether what follows these words of a sentence is what somebody is said to have said, and
+    nothing the claim says itself. Quotes are \\x00 or blanked."""
+    if m := _RECORDS_SHOW.match(before):
+        before = before[m.end() :]
+    told = [m.end() for m in _TOLD_OF.finditer(before)]
+    return bool(told) and not any(m.start() >= told[-1] - 1 for m in _TOLD_ENDS.finditer(before))
 
 
 # ---------------------------------------------------------------- where a claim counts
@@ -93,7 +142,8 @@ _DID = r"(?:exchang|trad|shar|receiv|plac|post)ed|sent|had|made|got|were|was|are
 _COUNT = re.compile(
     rf"{_A_COUNT}(?P<n>{NUMBER}|(?:half )?a dozen|a pair of|both|{_LOOSELY}"
     r"|(?-i:the)(?= pair of))\s+"
-    rf"(?!{_UNITS}\b|and\b|or\b|to\b)(?:(?!\d|and\b|no\b|(?:{_DID})\b|{_UNITS}\b|(?:{_NOUN})s\b)[\w'-]+\s+){{0,4}}?"
+    rf"(?!{_UNITS}\b|and\b|or\b|to\b)(?:(?!\d|and\b|no\b|(?:{_DID})\b|{_UNITS}\b"
+    rf"|(?:{_NOUN})s\b)[\w'-]+\s+){{0,4}}?"
     rf"(?P<noun>{_NOUN})\b(?!-)(?!\s+(?:{_NOUN})\b)",  # "ten text messages" are messages
     re.I,
 )
@@ -107,7 +157,8 @@ _SEEN = re.compile(
 )
 # "numbered nine", "came to three", "the number of calls ... was seven"
 _NUMBERED = re.compile(
-    rf"\b(?P<noun>{_NOUN})\b[^.;:]*?\b(?:number(?:ed|ing)|total(?:l?ed|l?ing)|c[ao]me to"
+    rf"\b(?P<noun>{_NOUN})\b(?:(?!\b(?:that|which|said|for)\b)[^.;:])*?\b(?:number(?:ed|ing)"
+    rf"|total(?:l?ed|l?ing)|c[ao]me to"
     rf"|amounted to|add(?:ed|ing) up to) (?:(?!{NUMBER}\b)[a-z]+ ){{0,3}}?(?P<n>{NUMBER})"
     rf"(?=\s*(?:$|[,.;:)]|(?:and|in all|in total|calls|messages|texts|times)\b))"
     rf"|\bnumber of (?:[\w'-]+ )?(?P<noun2>{_NOUN})\b[^.;:]*?\b(?:was|were|is|came to|reached"
@@ -178,17 +229,20 @@ _TIMES = re.compile(
 # "two incoming and one outgoing", "three of them from ORLOV", "six were sent by DIAZ"
 _SHORT = re.compile(
     rf"{_NOT_A_COUNT}(?P<n>{NUMBER}|both|all|each|every one|none)\s+"
-    r"(?P<of>of\s+(?:them|these|those|which|(?:the|those|these)\s+(?:\w+\s+)?(?:calls|messages|texts"
+    r"(?P<of>of\s+(?:them|these|those|which|(?:the|those|these)\s+(?:\w+\s+)?(?:calls|messages"
+    r"|texts"
     r"|entries|voicemails|\w+))\s+)?"
     r"(?:(?:that\s+)?(?:were|was|are|is|being|came|went|had been|having been)\s+)?(?:an?\s+)?"
-    r"(?P<how>incoming|outgoing|missed|answered|unanswered|voicemails?\b|video|voice|audio|in\s+each\s+direction|(?:placed|sent|made)\s+by\s+each"
+    r"(?P<how>incoming|outgoing|missed|answered|unanswered|voicemails?\b|video|voice|audio"
+    r"|in\s+each\s+direction|(?:placed|sent|made)\s+by\s+each"
     r"|each\s+way|from|to|by|with|via|over|sent|placed|made|received|dialed|back|in\s+return)\b",
     re.I,
 )
 # "placed two of them and received two"
 _BARE = re.compile(
     rf"{_NOT_A_COUNT}(?P<n>{NUMBER}|both)\s+of\s+(?:them|these|those|which)\b"
-    rf"|\b(?:received|placed|sent|got|made|missed|answered)\s+(?P<m>{NUMBER})(?=\s*(?:$|[,.;:]|(?:and|back)\b))",
+    rf"|\b(?:received|placed|sent|got|made|missed|answered)\s+(?P<m>{NUMBER})(?=\s*(?:$|[,.;:]"
+    rf"|(?:and|back)\b))",
     re.I,
 )
 # "NOOR placed the other four", "the remaining three came from NOOR"
@@ -232,7 +286,7 @@ _ONE_OF = re.compile(
     rf"|\s(?:\w+\s+)?(?:the|a|an|his|her|their)\s+(?!same\b)(?:[\w'-]+\s+){{0,3}}?"
     r"(?:call|message|text|voicemail|photo|picture)\b"
     # "called twice, and LIND called back": what another person did then (a name may be blanked)
-    r"|,? (?:and|but|then|before|after|while)\s+(?:(?-i:[A-Z])[\w'’-]*\s+|\s{3,})+"
+    r"|,? (?:and|but|then|before|after|while)\s+(?:(?-i:[A-Z])[\w'’-]*\s+|\s{3,}+)+"
     r"(?:(?:then|also|later|had) )?(?:called|phoned|rang|texted|wrote|sent|replied|answered"
     r"|responded|returned|left|received|missed)\b"
     # "that is, two more than the other report lists"
@@ -1087,13 +1141,14 @@ def miscounted(
     `logged` whether the claim counts what the files hold, not what happened, `asked` those
     searches, and `plain` whether a log is told in no other words than these."""
     every = counts(claim, flat)
-    here = [c for c in every if span[0] <= c.at < span[1]]
+    here = [c for c in every if span[0] <= c.at < span[1] and not _in_report(claim, c)]
     said: list[str] = []
     differ = False
-    if finding != "differs" and (m := _not_read(flat, span, every)):
+    if finding != "differs" and (m := _not_read(claim, flat, span, every)):
         return f"{m!r} counts something in a form that code does not read, so it is open"
     counter.terms = frozenset(t for _, _, t in counter.labels(claim) if counter.given(t))
     wide = _Wide(counter, claim, flat, asked, plain, period)
+    by_words = any(f.get("text") for _, f in asked)
     counter.each_day.clear()
     for rate in _rates(claim, flat, span):
         here = [c for c in here if not rate.a <= c.at < rate.b]
@@ -1108,7 +1163,7 @@ def miscounted(
             if not c.noun and _BOTH_EACH.match(flat[c.at + len(c.said) :]) else (c,)
         )
     ]  # fmt: skip
-    if m := _SHARE.search(flat, *span):
+    if (m := _SHARE.search(flat, *span)) and not reported(_told_before(claim, m.start())):
         return f"{m[0]!r} is a share of records that nobody has counted here: open"
     for c in here:
         if c.member and finding == "differs":
@@ -1160,6 +1215,10 @@ def miscounted(
             whole = c.above if c.short and found is not None else None
             settled = whole and whole.n == wide.all_of(whole, rows, base)
             whys.append(_verdict(c, got, finding, logged or bool(settled)))
+            if finding == "shown" and _LIMITS.search(claim[slice(*c.scope)]) and not by_words:
+                # "five texts mentioning the van", and it cites five: which others do is not read
+                mine = counter.fitting(claim, c, cited, when, wide.on(base))
+                whys.append(_verdict(c, mine, finding, logged))
         # what one fair reading of the words fits, another does not take away
         why = "" if finding == "shown" and "" in whys else next(filter(None, whys), "")
         differ |= not why
@@ -1170,9 +1229,26 @@ def miscounted(
     return said[0] if said else ""
 
 
-def _not_read(flat: str, span: tuple[int, int], every: Sequence[Count]) -> str:
+def _told_before(claim: str, at: int) -> str:
+    """The sentence of a claim up to a place in it, its quotes as \\x00."""
+    said = re.sub(r"[\"“][^\"“”]*[\"”]", lambda m: "\0" * len(m[0]), claim[:at])
+    return said[max((m.end() for m in _SENTENCE.finditer(said)), default=0) :]
+
+
+def _in_report(claim: str, c: Count) -> bool:
+    """Whether a count of calls or messages is one that somebody is said to have written of."""
+    return (
+        bool(c.noun)
+        and bool(re.search(rf"\b(?:{_NOUNS[c.noun]})$", c.said, re.I))
+        and (reported(_told_before(claim, c.at)))
+    )
+
+
+def _not_read(claim: str, flat: str, span: tuple[int, int], every: Sequence[Count]) -> str:
     """A number of times, calls or messages that no count of the claim reads, or ""."""
     for m in _SEEN.finditer(flat, *span):
+        if reported(_told_before(claim, m.start())):
+            continue
         if any(c.at < m.end() and m.start() < c.at + len(c.said) for c in every):
             continue
         if re.fullmatch(rf"one {_EACH_ONE}\w+", m[0], re.I):

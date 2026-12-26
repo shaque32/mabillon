@@ -1674,6 +1674,9 @@ class AnswerCheck:
         at = max(0, claim.find(p.words))
         used = [s for s in p.searches if s.search in ("messages", "calls")]
         ids = {i for s in used for i in self.search.run(s.search, s.filters).ids}
+        for q in self.parts:  # a detail that differs is none of those counted by
+            if q.finding == "differs" and q.words != p.words and p.finding == "shown":
+                claim = claim.replace(q.words, re.sub(r"[^\s.,;]", "~", q.words), 1)
         why = claim_counts.miscounted(
             self.counter,
             claim,

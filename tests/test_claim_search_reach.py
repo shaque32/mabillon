@@ -236,3 +236,70 @@ def test_only_one_of_the_things_denied_breaks_a_never(claim: str, cited: str, br
 def test_a_bound_is_held_against_the_record_on_its_own_side(claim: str, cited: str, why: str):
     got = World().check(claim, cited)
     assert why in got if why else got == ""
+
+
+# ---------------------------------------------------------------- what a message says is no reach
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "ADEYEMI wrote that nobody had called about the lamp.",
+        "ADEYEMI asked for the lamp with no charge for the shed.",
+        "ADEYEMI wrote that only two lamps were left in the whole shed.",
+        "ADEYEMI told QUILL that the first shift begins at six and the last ends at ten.",
+        "ADEYEMI asked QUILL whether all the calls had been logged.",
+        "ADEYEMI wrote that daily rates begin at $40.",
+        "ADEYEMI wrote that she had never got the message.",
+        "The last line of the message names a shed.",
+        "ADEYEMI's text had no greeting and gave no new date.",
+        "Neither message has a picture.",
+    ],
+)
+def test_a_word_in_what_a_message_says_is_left_to_the_check_of_its_words(said: str):
+    got = World().check(said, "text")
+    assert REACH not in got and "no file can show" not in got
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        'ADEYEMI wrote "bring the lamp to the shed", and QUILL never answered.',
+        "ADEYEMI asked for the lamp; QUILL did not respond.",
+        "ADEYEMI asked for the lamp, but QUILL never wrote back.",
+        "Records show that ADEYEMI never called QUILL again.",
+        "ADEYEMI regularly texted QUILL.",
+        "ADEYEMI texted QUILL daily.",
+        "ADEYEMI texted only QUILL.",
+        "ADEYEMI made no further attempt to contact QUILL.",
+        "Every one of ADEYEMI's texts was about a lamp.",
+        "ADEYEMI and QUILL communicated exclusively by text.",
+    ],
+)
+def test_the_same_words_of_the_records_themselves_need_a_search(said: str):
+    got = World().check(said, "text")
+    assert REACH in got or "no file can show" in got
+
+
+def test_the_first_of_two_calls_told_of_is_the_earlier_one():
+    w = World()
+    said = "ADEYEMI called QUILL twice on March 6, 2026, the first {} and the second {}."
+    p, noon, missed = w.phone, w.ids["noon"], w.ids["missed"]
+    for a, b, right in ((noon, missed, True), (missed, noon, False)):
+        claim = said.format("at one hour", "at another")
+        at, then = claim.index(", the first"), claim.index(" and the second")
+        got = p.refused(
+            claim,
+            part(claim[:at], "shown", noon, missed),
+            part(claim[at:then], "shown", a),
+            part(claim[then:], "shown", b),
+        )
+        assert ("is not the first" not in got) is right, got
+
+
+def test_a_count_in_what_a_message_says_and_a_part_of_a_figure_count_no_records():
+    w = World()
+    claim = "ADEYEMI wrote QUILL that {} on March 4, 2026."
+    for said in ("she had three calls to make", "the total came to 5,870 net"):
+        assert "the claim counts" not in w.check(claim.format(said), "text")
+    assert "the claim counts" in w.check("ADEYEMI sent QUILL seven texts.", "text")

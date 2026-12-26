@@ -12,8 +12,14 @@ what a search can carry:
 - The word is judged by what that finds: nothing for a "no", every record cited for an "only", the
   cited one at that end for a "first".
 
+A word is held to this only where it certainly speaks of what the files hold: it governs a call, a
+message or a contact ("no calls", "the first text he sent", "all of her messages"), or an act of
+calling and writing ("never replied", "called daily"), and the claim itself tells it. In what a
+message is said to say, and wherever else such a word stands ("no charge", "the last line", "only
+163 left"), it is left to the checks of a message's words.
+
 An order among records the claim has just counted, and that are cited, needs no search: "called
-twice; the first came at 9:20". It passes only while what follows is on the record's own face.
+twice; the first came at 9:20". It is refused only when the one cited stands at no such end.
 
 A record that "differs" from a "never" or an "only" must itself be one of the things denied.
 """
@@ -29,6 +35,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from core.audit import claim_answer as ca
 from core.audit import claim_gaps, claim_named, claim_other
 from core.audit.claim_calls import without_untaken
+from core.audit.claim_counts import reported
 
 if TYPE_CHECKING:
     from core.audit.claim_answer import AnswerCheck, Part
@@ -51,158 +58,172 @@ _CONTACTS = r"contacts?|communications?|conversations?|dealings|traffic|correspo
 _ITEM = rf"(?:{_CALLS}|{_WRITTEN}|entry|entries|notices?|codes?|ones?)"
 _MANY = (
     r"(?:calls|voicemails|messages|imessages|texts|replies|pictures|images|photos|links|files"
-    r"|entries"
+    r"|entries|(?:message|call) records"
     rf"|{_CONTACTS})"
 )
 _BE = r"(?:was|were|is|are|had been|has been|have been|would be)"
 
 # ---------------------------------------------------------------- the words
 
-# A denial. These are the language's own few negatives, not a list of phrases.
-_NEGATIVE = re.compile(
-    r"\b(?:no|not|never|none|nobody|nothing|nowhere|neither|nor|without|cannot"
-    r"|unanswered|unreturned|unacknowledged|ignor(?:ed|es|ing)|silent|silence|absent|absence"
-    r"|lack(?:s|ed|ing)?|fail(?:s|ed|ing)? to|yet to|hardly|scarcely|quiet|out of (?:touch|contact)"
-    r"|discontinued|disappear(?:s|ed)?|broke off)\b|n't\b",
+# A record, or contact as a whole; not the name, the text or the log of one.
+_R = (
+    rf"(?:{_CALLS}|messages?|imessages?|texts?|texting|calling|repl(?:y|ies)|responses?|answers?"
+    rf"|{_CONTACTS}|(?:records?|trace|entry|entries)(?= (?:of|for|between|with)\b)"
+    r"|attempts?(?= (?:to (?:call|contact|reach|text|message|phone)|at contact)\b))"
+    r"\b(?! (?:logs?|names?|numbers?|text|body|preview|cards?|info\w*|details|lines?|threads?"
+    r"|saved|listed|(?:to|as to|about) (?:the|that|his|her) question)\b)"
+)
+# What may stand between a word and the record it governs: "first recorded Telegram", "two"
+_ADJ = (
+    r"(?:(?!(?:of|in|to|into|from|the|an?|on|at|with|for|and|or|but|by|as|is|was|were|are|that|this"
+    r"|which|who|had|has|have|he|she|they|it|if|than|line|word|one(?!-))\b)[\w'’-]+ )"
+)
+_OF_THE = r"(?:of (?:the|his|her|their|these|those|all|many|several|\S+['’]s?) )"
+# Calling, writing, answering: the acts that leave a record, in the forms a denial takes.
+_DID = (
+    r"(?:(?:call(?:ed)?|phoned?|telephoned?|dial(?:l?ed)?|rang)(?! (?:it|this|that|off|for)\b)"
+    r"|text(?:ed)?|messaged?|contact(?:ed)?|communicated?|repl(?:ied|y)|respond(?:ed)?"
+    r"|answer(?:ed)?(?! (?:the|that|his|her|when|where|what|if|whether|how) (?!phone|call|message"
+    r"|text))|wr(?:ote|ite|itten)(?= (?:back|again|to|him|her|them|(?-i:[A-Z]))|\W*$|[,.;])"
+    r"|(?:heard?|gotten|got|get) (?:\w+ )?from|reach(?:ed)? out|(?:spoken?|spoke|speak)"
+    r"(?= (?:to|with|again|by|on|over)\b|\W*$|[,.;])"
+    r"|(?:sen[dt]|receiv(?:ed?)|got(?:ten)?|get|ma(?:de|ke)|place[d]?|had|have|return(?:ed)?"
+    rf"|exchanged?|initiated?)(?= (?:[\w'’-]+ ){{0,4}}?{_R}))\b"
+)
+_DOING = r"(?:(?:call|phon|dial(?:l)?|text|messag|contact|communicat|writ|exchang|speak|talk)ing)\b"
+_STILL = (
+    r"(?: (?:ever|before|previously|once|again|since|yet|then|even|also|been|be|in turn|actually"
+    r"|thereafter))*"
+)
+_NOT = r"(?P<k>never|not(?! to\b)|cannot|failed to|n['’]t)"
+_NONE = re.compile(
+    rf"(?:\b|(?<=[a-z])(?=n['’]t)){_NOT}{_STILL} (?:{_DID}|in (?:direct )?(?:contact|touch)\b)"
+    rf"|\b(?P<k2>nobody|no one|neither(?! (?:message|text|call)\b))"
+    rf"(?: (?:of (?:them|the two)|side|party|man|woman))?"
+    rf"{_STILL} (?:had )?{_DID}"
+    rf"|\b(?P<k3>no|without|never(?= an?y?\b)|not (?:an?|one|any)|not a single|nor)(?: (?:any|an?"
+    rf"|the))? {_ADJ}{{0,3}}?"
+    rf"{_R}"
+    rf"|\b(?P<k4>none) of (?:the|his|her|their|\S+['’]s?) {_ADJ}{{0,3}}?{_R}"
+    r"|\b(?:heard|sent|received|got) (?:\w+ )?(?P<k5>nothing)\b"
+    r"(?= (?:back|from|more|further|else|in (?:reply|return))\b|\W*$|[,.;])"
+    r"|\b(?P<k6>nothing) (?:further |more |else )?(?:passed between|from (?-i:[A-Z]))"
+    r"|\b(?:went|fell|stayed|remained|was|were|kept|gone|going|left)(?: \w+)? (?P<k7>silent|quiet"
+    r"|unanswered|unreturned|unacknowledged)\b"
+    rf"|\b(?P<k8>unanswered|unreturned|unacknowledged|ignor(?:ed|ing)) (?:[\w'’-]+ ){{0,3}}?{_R}"
+    r"|\b(?P<k9>silence) (?:from|between|followed)\b|\b(?P<k10>out of (?:touch|contact))\b",
     re.I,
 )
-_NO_DENIAL = re.compile(
-    r"\bno (?:more|fewer|less|later|earlier) than\b|\bnot (?:more|fewer|less|later|earlier) than\b"
-    r"|\bno\. ?\d|\bwhether or not\b|\bnot only\b|\bno doubt\b|\bhardly (?:an?|\w+) (?:minute"
-    r"|second)",
+_BUT = re.compile(rf"\s+(?:{_ADJ}{{0,2}})?(?:but|except|besides|other than)\b", re.I)
+# "carries no text": what one message holds
+_BLANK = re.compile(r"(?<=[nN]o text)(?! (?:messages?|from|to|between|came|passed|reached|was)\b)")
+_MORE_THAN = re.compile(r"\b(?:no|not) (?:more|fewer|less|later|earlier) than\b|\bnot only\b", re.I)
+_ENDED = r"stopped|stops|ceased|ended|quit|dried up|tapered off|died (?:down|out)|broke off"
+_FIRST = re.compile(
+    rf"\b(?P<k>first|earliest|oldest|initial|original|inaugural|maiden) {_ADJ}{{0,4}}?{_R}"
+    rf"|\b(?P<k2>first|earliest) {_OF_THE}{_ADJ}{{0,3}}?{_R}"
+    rf"|\b(?P<k3>first|initially|originally) (?:been )?(?:{_DID}|in (?:contact|touch))"
+    r"|\b(?P<k4>first) (?:person|number|one|caller)(?: \w+){0,2} (?:to|who|that|he|she|they"
+    rf"|(?-i:[A-Z])\S*) {_DID}"
+    rf"|\b(?P<k5>began|started|begun|resumed|commenced) (?:to )?(?:{_DOING}|{_R})"
+    rf"|\bin (?:contact|touch|communication) (?P<k6>since)\b|\b{_DOING}[^.;,]{{0,40}}"
+    rf" (?P<k7>since)\b",
     re.I,
 )
-# Always more than any file can hold: a habit, or all of time.
+_LAST = re.compile(
+    rf"\b(?P<k>last|latest|newest|most recent|final) {_ADJ}{{0,4}}?{_R}"
+    rf"|\b(?P<k2>last|latest) {_OF_THE}{_ADJ}{{0,3}}?{_R}"
+    rf"|\b(?P<k3>last) (?:been )?(?:{_DID}|in (?:contact|touch))"
+    r"|\b(?P<k4>last) (?:person|number|one|caller)(?: \w+){0,2} (?:to|who|that|he|she|they"
+    rf"|(?-i:[A-Z])\S*) {_DID}"
+    rf"|\b(?P<k5>{_ENDED}|cut off|discontinued) (?:\w+ )?(?:{_DOING}|{_R})"
+    rf"|\b(?P<k6>end) of (?:the|their|all|his|her) {_ADJ}{{0,2}}?{_R}",
+    re.I,
+)
+# "Contact between the two began on", "his calls stopped after": the whole course of it. Its subject
+# is many records; one that stands nearer ("..., one of which began") takes the verb for itself.
+_MANY_BEGAN = re.compile(
+    rf"\b(?:{_MANY}|texting|calling|messaging|exchange|relationship|series|string|thread)\b"
+    r"(?:(?!\b(?:one|another|which|who|it|he|she|call|chat|message|text|entry|time|(?:un)?like)\b)"
+    r"[^.;\x00]){0,80}?(?:\bthat )?"
+    rf"\b(?:(?P<first>began|started|commenced|resumed|continued)|(?P<last>{_ENDED}))\b(?!\W*\x00)"
+    # "Beginning at 9:20, the two exchanged texts until 9:41"
+    r"|\b(?P<first2>beginning|starting|commencing) (?=(?:at|around|on|from)\b[^.;]{0,90}?"
+    r"\bexchang\w+ (?:\w+ )?(?:messages|texts|imessages|calls)\b)"
+    r"|\b(?:exchang\w+ (?:\w+ )?(?:messages|texts|imessages|calls)|called|phoned|texted|messaged"
+    r"|spoke)\b[^.;,]{0,40}? (?P<last2>until|till)(?= )",
+    re.I,
+)
+_ALL = re.compile(
+    rf"\b(?P<k>only|sole|lone|solitary|every|all|each)(?: (?:one )?{_OF_THE}| (?:the|his|her"
+    rf"|their|\S+['’]s) | ){_ADJ}{{0,4}}?{_R}"
+    rf"|\b(?P<k2>every one|all|each|every)(?: (?:one )?of (?:them|the (?:{_ONE}|\d+)))\b(?! {_ADJ})"
+    rf"|\b(?:{_MANY}|{_DID}|used)\b[^.;,\x00]{{0,60}}? (?P<k3>only|solely|exclusively|entirely"
+    rf"|purely|alone)"
+    r"(?= (?:by (?:text|phone|call|message)|via|over|on|through|with|to|from|between"
+    r"|(?-i:[A-Z])[\w'’-]*|one[- ]|once|twice|text|phone"
+    r")\b(?! (?:say|ask|tell|find)\b))"
+    rf"|\b(?P<k4>only|just|but)(?: ever)? (?:once\b|twice\b|one {_ADJ}{{0,2}}?{_R}|{_DID})"
+    rf"|\b{_R}[^.;\x00]{{0,60}}? (?<!\bat )(?P<k5>all|only|exclusively|solely)(?= (?:incoming"
+    rf"|outgoing|one[- ]way"
+    r"|from|to|placed by|sent by|made by|with|between|(?:were|was|came|went)\b)\b)"
+    r"|\b(?:number(?:s|ed)?|total(?:l?ed)?|amount(?:s|ed)? to|came to) (?P<k10>only)\b"
+    r"|\b(?P<k6>only) (?:person|number|one|caller|contact|account)(?: \w+){0,2} (?:to|who|that|he"
+    r"|she"
+    rf"|they|(?-i:[A-Z])\S*) {_DID}"
+    rf"|\b(?P<k7>a total of) (?:{_ONE}|\d+) {_ADJ}{{0,3}}?{_R}"
+    rf"|\b(?:{_ONE}|\d+) {_ADJ}{{0,3}}?{_R} (?P<k8>in total)\b"
+    rf"|\b(?:{_DID}|{_MANY})\b[^.;,\x00]{{0,60}}? (?P<k9>throughout)\b",
+    re.I,
+)
+_SHARE = re.compile(
+    rf"\b(?P<k>most|majority|bulk)(?: {_OF_THE}| ){_ADJ}{{0,3}}?{_R}"
+    rf"|\b(?:{_R}|{_DID})[^.;,\x00]{{0,60}}? (?P<k2>mostly|mainly|chiefly|primarily|largely"
+    r"|predominantly)\b",
+    re.I,
+)
+_LONG = re.compile(
+    rf"\b(?P<k>(?:the|his|her|their|\S+['’]s) (?:longest|lengthiest|shortest|briefest))"
+    rf"(?: {_OF_THE}| ){_ADJ}{{0,3}}?(?:{_R}|between\b)",
+    re.I,
+)
+# More than any file can hold: a habit, or all of time, of calling and writing.
 _HABIT = re.compile(
     r"\b(?:ever|always|usual(?:ly)?|typical(?:ly)?|regular(?:ly)?|routine(?:ly)?|habitual(?:ly)?"
     r"|normal(?:ly)?|frequent(?:ly)?|often|rarely|seldom|constant(?:ly)?|continuous(?:ly)?"
     r"|continual(?:ly)?|consistent(?:ly)?|repeated(?:ly)?|occasional(?:ly)?|sporadic(?:ally)?"
-    r"|periodic(?:ally)?|intermittent(?:ly)?|no longer|any ?more|for the first time"
-    r"|for the last time|habits?|custom|tend(?:s|ed)? to|mornings|afternoons|evenings|nights"
-    r"|daily|nightly|hourly|weekly|monthly|whenever|each time|time and again"
+    r"|periodic(?:ally)?|intermittent(?:ly)?|no longer|for the (?:first|last) time|daily|nightly"
+    r"|hourly|weekly|monthly|each time|time and again"
     r"|(?:near-|almost |nearly )?every (?:other )?(?:hour|day|night|week|morning|afternoon|evening"
     r"|month|year|time))\b",
     re.I,
 )
-_FIRST = re.compile(
-    r"\b(?:first|earliest|oldest|initial(?:ly)?|original(?:ly)?|inaugural|maiden|debut|began|begun"
-    r"|begins?|beginning|start(?:ed|s|ing)?|commenc(?:ed|es|ing)|since|outset"
-    r"|onset)\b",
+_GOVERNS = re.compile(
+    rf" (?:{_ADJ}{{0,1}}?(?:{_R}|{_DOING})|{_DID}|(?:got|received|made|placed|sent|had|spoke|in"
+    r" (?:contact|touch))\b)",
     re.I,
 )
-_LAST = re.compile(
-    r"\b(?:last|latest|newest|most recent(?:ly)?|final(?:ly)?|until|till|stopped|stops|ceased|ended"
-    r"|ends|ending|(?:the|an) end(?= (?:of|to)\b)|no further|no more|no later)\b",
+_ACT_ENDS = re.compile(rf"\b(?:{_R}|{_DID}|{_DOING})[^.;,\x00]{{0,70}} $", re.I)
+_CLAUSE_GOES_ON = re.compile(
+    r"\s*(?:$|[.,;:\x00]|(?:at|on|in|from|between|for|with|to|about|and|but|during|over|by|after"
+    r"|before|until|while|when)\b)",
     re.I,
 )
-_ALL = re.compile(
-    r"\b(?:only|sole(?:ly)?|lone|solitary|exclusive(?:ly)?|unique(?:ly)?|every|everyone|everything"
-    r"|(?<!\bat )all|entire(?:ly)?|whole|wholly|throughout|resumed|continued|kept|previously"
-    r"|hitherto|(?<!\bnot )(?<!n't )(?<!\bnever )yet"
-    r"|each of (?=(?:his|her|their|[\w'-]+'s?) )|the one (?:person|man|woman|number|party|account)"
-    r"|no other|nobody|no one|nothing else|no earlier|other than|aside from"
-    # "two calls one minute apart from 212-555-0195" is no exception
-    r"|(?<!second )(?<!seconds )(?<!minute )(?<!minutes )(?<!hour )(?<!hours )(?<!day )(?<!days )"
-    r"apart from"
-    r"|except(?:ing|ion)?|save for|in total|a total of|to date|purely|alone"
-    r"|(?:limited|confined|restricted) to|(?:a|the) (?:second|third|fourth|fifth) time"
-    rf"|(?:just|but|a|the|one) (?:one|single)(?= (?:\w+ )?(?:{_ITEM}|time|occasion)\b)"
-    r"|(?:just|but) once)\b",
-    re.I,
-)
-_SHARE = re.compile(
-    r"\b(?:most|mostly|mainly|chiefly|primarily|largely|predominantly|majority|bulk"
-    r"|the greater part)\b",
-    re.I,
-)
-_NEW = re.compile(r"\bnew(?:ly)?\b|\bonly (?:then|now|just|recently)\b", re.I)
-# A share, a rank or a comparison by the form of the word: "-est", "most ...", "than any other".
+# What no search shows: a comparison with all others, or how the contact came to be.
 _RANK = re.compile(
-    r"\b(?:the|his|her|their|its|'s|whose|a|by far) (?:\w+ )?(\w{2,}est|least \w+)\b"
-    r"|\bthan (?:\w+ ){0,3}?(?:any\w*|every\w*|else|usual|ever|normal|the (?:rest|others?))\b"
-    # "wrote more often than LIND did": a comparison with others, not with a number or a record
-    r"|\b(?:more|less|fewer|(?!later|earlier|other|rather)\w{2,}er) (?:\w+ ){0,3}?than"
-    rf" (?!(?:about|around|roughly|approximately|just|some|several|the|one|an?|half|are|is|was"
-    rf"|were|that|this"
-    rf"|[\w'-]+'s (?:\w+ ){{0,2}}?(?:call|text|message)|{_ONE}|\d[\d,.]*)\b)",
+    rf"\b(?:{_R}|{_DID}|{_DOING})[^.;\x00]{{0,60}}? (?P<k>(?:more|less|fewer)(?: \w+)?) than"
+    r" (?:any\w*|every\w*|else|usual|ever|normal|the (?:rest|others?)|(?-i:[A-Z])[\w'-]* did)\b"
+    rf"|\b(?P<k2>most \w+|busiest|heaviest) (?:{_ADJ}{{0,2}}?)(?:{_R}|contact|caller"
+    rf"|correspondent)\b"
+    r"|\b(?P<k3>(?:open|start|initiat|clos|end|resum|broke|cut)\w*(?: off| up)? (?:the|their|his"
+    r"|her|all)"
+    r" (?:\w+ )?(?:exchange|conversation|correspondence|communications?|relationship|contact"
+    r"|discussion))\b"
+    r"|\b(?P<k4>(?:initiated|established|made|broke off) (?:first |initial )?contact) (?=with"
+    r"|between)\b",
     re.I,
-)
-# What somebody did to the whole course of a contact, whatever the verb: "opened the exchange",
-# "broke off their relationship". The records hold its messages, not what became of all of it.
-_COURSE = re.compile(
-    r"\b(?!(?:in|of|on|to|from|by|with|at|as|for|during|throughout|within|before|after|about"
-    r"|between|and|that|which|or|is|was|were|join\w*|left|show\w*|contain\w*|read\w*|quot\w+"
-    r"|forward\w*|mention\w*|describ\w+|than|when|while|over|through|under|same)\b)\w+"
-    r"(?: off| out| up| down)? (?:the|their|his|her|its) (?:\w+ )?(?:exchange|discussion"
-    r"|conversation|relationship|dealings|acquaintance|correspondence|communications?|friendship"
-    r"|association)\b"
-    r"|\b(?!(?:in|of|on|by|for|made|make|had|has|have|having|and|or|no|any|some|other|further"
-    r"|telephone|phone|direct|electronic|with|was|were|is|are)\b)\w+"
-    r"(?: off| up)? (?:(?:the|their|his|her|all) (?:\w+ of )?)?contact(?= (?:with|between)\b)",
-    re.I,
-)
-_NO_RANK = frozenset(
-    "arrest request interest west northwest southwest midwest rest test contest protest guest chest"
-    " quest forest harvest invest nest crest vest pest manifest digest conquest inquest bequest"
-    " honest modest latest earliest newest oldest".split()
 )
 _LONGEST, _SHORTEST = ("longest", "lengthiest"), ("shortest", "briefest")
-
-# ---------------------------------------------------------------- what is no reach
-
-_LENGTH_OF = r"(?:seconds?|minutes?|hours?)"
-_FEW = (
-    rf"(?:(?:about|around|approximately|roughly|just|some) )?(?:\d+|one|(?:{_ONE})(?:-\w+)?"
-    r"|an?|half an?|a few|moments?)"
-)
-_TIME = (
-    r"(?:noon|midnight|\d{1,2}(?::\d\d)?|\d{4}|shortly|just|about|around|approximately|roughly"
-    r"|nearly|almost|some)"
-)
-_PLAIN_USE = re.compile(
-    # "lasted only one minute", "only 17 seconds", "only two minutes later"
-    rf"(?<!\bthe )(?<!\bhis )(?<!\bher )(?<!\btheir )(?<!'s )\bonly {_FEW}"
-    rf"[ -](?:and a half )?{_LENGTH_OF}\b(?! (?:a|per|each|every)\b)"
-    rf"|\bonly {_FEW} (?:days?|weeks?) (?:later|after|before|earlier|apart)\b"
-    rf"|\bonly (?:moments|minutes|seconds|hours) (?:later|after|before|earlier|apart)\b"
-    rf"|\bat most {_FEW}[ -]{_LENGTH_OF}\b"
-    # "a total of nine minutes": a sum of lengths
-    rf"|\b(?:a|the) (?:combined )?total of {_FEW}[ -]{_LENGTH_OF}\b"
-    rf"|\b{_FEW}[ -]{_LENGTH_OF} in (?:total|all)\b"
-    r"|\b(?:first|last) (?:names?|initials?|(?:\w+ )?digits|night|week|month|year)\b"
-    # "the first two weeks of March": a period
-    rf"|\b(?:first|last) (?:\d+|{_ONE}) (?:days|weeks) of (?-i:[A-Z])\w+"
-    r"|\bnew year(?:'s)?(?: eve| day)?\b|\bnew (?-i:[A-Z])\w+"
-    # a call that somebody began: one record, like "placed"
-    r"|\b(?:start|begin)(?:ed|s|ning|ing)? (?:an?|another|the (?:second|third|fourth))"
-    r"(?: \w+)?(?: call| chat|(?= \w+ \w+ later))\b|\bbegan (?:an?|another) (?:\w+ )?(?:call"
-    r"|chat)\b"
-    # an event the document names: "two days before the SURVEILLANCE began"
-    r"|\b(?:before|after|when|once) the (?-i:[A-Z][A-Z ]{3,}) (?:began|started|ended|stopped)\b"
-    r"|\b(?:starting|beginning) the day after\b"
-    # one call's own end: "five minutes after that call ended"
-    r"|\b(?:before|after|when|once) (?:that|this|the|his|her|their) call (?:began|started|ended)\b"
-    # "the number ending in 0143", "an account whose name begins 'dez'"
-    r"|\b(?:name|number|address|handle|title) (?:that |which )?(?:begin|start|end)(?:s|ning|ing)\b"
-    r"|\b(?:ending|ends|ended) (?:in|with) (?=(?:the digits )?\w*\d)",
-    re.I,
-)
-_TELLS = re.compile(
-    r"\b(?:wrote|writes|writing|said|says|saying|told|telling|asked|asking|answered|answering"
-    r"|replied|replying|responded|responding|texted|messaged|stated|stating|posted)\b",
-    re.I,
-)
-# What stands between "said" and a "not" that is part of what was said.
-_WHAT_WAS_SAID = re.compile(
-    r"\b(?:he|she|it|they|i|we|there|that|how|why|what|could|would|should|might|was|were|is|are|had"
-    r"|has|did|if|whether)\b|\b(?:of|about) $",
-    re.I,
-)
-_SILENT_WORDS = re.compile(  # "the message made no mention of a price", "gave no date"
-    r"(?:\b(?:made|gave|contain(?:s|ed)|includ(?:es|ed)|named|specified|stated) $"
-    r"|^(?:no|not|n't) (?:mention|say|state|name|give|specify|identify|include|explain)\b)",
-    re.I,
-)
 _NOT_TAKEN = re.compile(
     r"\bunanswered\b|\bno (?:answer|avail|success)\b"
     r"|\b(?:no one|nobody) (?:answered|picked up|took it)\b"
@@ -211,104 +232,69 @@ _NOT_TAKEN = re.compile(
     r"|go through|put through)\b",
     re.I,
 )
-_BLANK_TEXT = re.compile(
-    r"\b(?:no|without(?: any)?) (?:text|words|body|caption|message text)\b", re.I
-)
-_BLANK_SIDE = re.compile(
-    r"\b(?:no|without an?y?|not|none|neither) (?:\w+ ){0,2}?"
-    r"(?:number|name|caller id|caller|sender)\b"
-    r"|\bnot (?:listed|identified|identify|recorded|shown)\b",
-    re.I,
-)
-
-# What may stand beside a "first" or an "all" of counted records: what a record prints of itself.
-_ON_ITS_FACE = frozenset(
-    """
-a an the and or but of to from by with at on in for as into over about approximately around
-roughly nearly almost just shortly some between during within through after before later earlier
-again then he she they him her them his their it its who whom which whose this that these those
-there both each first second third fourth fifth last latest earliest other one two three four
-five six seven eight nine ten eleven twelve fifteen twenty thirty forty fifty sixty half quarter
-past little was were is are be been being had has have having did even though while so also only
-call calls called caller phone telephone dialed dial rang missed incoming outgoing answered
-connected message messages texted text texts imessage iMessage sms mms video audio voice
-voicemail picture image photo link entry entries item sent send sending received receiving
-receive got placed placing made making came coming arrived arriving went going followed wrote
-writing written read reading reads said saying says asked asking stated stating promoted quoted
-posted shared forwarded recorded logged listed stamped dated shown showing shows show displayed
-appears stands stood stored began beginning started starting ended ending ran running lasted
-lasting long longer short shorter exactly less more than number numbered account user username
-contact saved name named display app words word side sides direction second seconds minute
-minutes hour hours day days date time local clock morning noon midday afternoon evening night
-midnight am pm m p est edt cst cdt mst mdt pst pdt utc gmt et ct mt pt eastern central mountain
-pacific new york january february march april may june july august september october november
-december monday tuesday wednesday thursday friday saturday sunday year same very length duration
-period total totaling combined any longest shortest
-    """.split()
-)
-_ALL_THEY_MADE = re.compile(  # "the first call she made", "all calls to QUILL": of all there are
-    r"[^.;]*?\b(?:(?:that|which) )?(?:(?:he|she|they|it|(?-i:[A-Z][\w'-]*)) )(?:ever "
-    r"|had )*(?:made|sent|placed|received|got"
-    r"|wrote|had|exchanged)\b(?! (?:at|on|about|around)\b)",
-    re.I,
-)
-# "after he got the number": what happened around it, which no record prints
-_WHEN_ELSE = re.compile(
-    r"\b(?:after|before|when|while|as) (?:he|she|they|his|her|their|the two|(?-i:[A-Z]))", re.I
-)
-_OF_ALL = re.compile(  # "all calls to QUILL", "the first call from him"
-    r"\s*(?:to|from|between|with|in the|on (?:his|her|the|\w+'s) (?:phone|log)|in \w+'s"
-    r"|of (?:his|her|their|the|all|\S+'s))\b(?! (?:a|an|one)\b)",
+_NTH = re.compile(  # "the first lasting", "and the last at noon": one of those just told
+    r"\bthe (?P<k>first|earliest|last|latest)\b(?= (?:(?:was|were|came|went|ran|began|started"
+    r"|arrived|left|lasted|lasting|coming|running|at|on|for|from|to|of (?:them|these|those|which"
+    rf"|the (?:{_ONE}|\d+)))\b|(?:{_ITEM})\b)|,)",
     re.I,
 )
 
 # ---------------------------------------------------------------- whole sets
 
-_VERB = (
-    rf"(?:{_BE}|came|come|went|go|ran|run|lasted|last|had|have|took|take|began|begin|started|start"
-    r"|ended|end|stopped|stop|continued|consist(?:s|ed)?|amount(?:s|ed)? to|fell|occurred|happened"
-    r"|totall?ed|averaged|tapered|dropped|spoke|concerned|dates? (?:from|back|to)|span(?:s|ned)?)"
-)
-_NOT_A_VERB = rf"(?:(?!\b(?:{_VERB[3:-1]})\b)[^.;,\x00])"
 _SET = (
-    r"(?:calls|voicemails|messages|imessages|texts|replies|pictures|images|photos|links|files"
-    r"|entries"
+    r"(?:calls|voicemails|messages|imessages|texts|replies|pictures|images|photos"
     r"|communications|conversations|dealings|traffic|correspondence|contacts?(?= (?:between"
     r"|with)\b))"
 )
+_SET_VERB = (
+    rf"(?:{_BE}|came|went|ran|lasted|had|took|consist(?:s|ed)?|amount(?:s|ed)? to|occurred"
+    r"|averaged|dropped|concerned|date(?:s|d)? (?:from|back|to)|span(?:s|ned)?)"
+)
 _WHOLE = re.compile(
-    # "the calls between X and Y were incoming", "X's calls were", "both of the calls were"
-    rf"\b(?:the|his|her|their|its|any|each(?: of)?|both(?: of)?|all(?: of)?|\S+'s?)"
-    rf" (?:[\w'-]+ ){{0,4}}?{_SET}\b{_NOT_A_VERB}{{0,80}}?(?P<verb>\b{_VERB})\b"
-    rf"|\b(?:each|any|the one) (?:\w+ )?{_ITEM}\b{_NOT_A_VERB}{{0,80}}?(?P<verb1>\b{_VERB})\b"
-    # "Calls to QUILL came from"
-    rf"|(?:^|[.;,:]\s+)(?P<bare>{_SET})\b{_NOT_A_VERB}{{0,80}}?(?P<verb2>\b{_VERB})\b"
-    # "It was X who placed the calls between the two"
-    rf"|\b(?P<verb3>placed|made|sent|initiated) the (?:\w+ )?{_SET}\b"
-    # "X's calls to Y dried up", whatever the verb; "the pictures received from X" has none yet
-    rf"|\b(?:the|his|her|their|its|both(?: of)?|\S+'s?) (?:(?!\w+ed\b)[\w'-]+ ){{0,4}}?{_SET}"
-    r"(?: (?:to|from|with|between|and|of|on) \S+| (?-i:[A-Z])\S*)*"
-    r" (?:\w+ly |then |soon )?(?P<verb4>[a-z]{2,}ed)\b"
-    r"(?! (?:by|from|to|between|on|in|at|with|above|below|via|over|through|during)\b)",
+    # "the calls between X and Y were incoming", "Calls to QUILL came from"
+    rf"(?:\b(?:the|his|her|their|any)|(?:^|[.;,:])) ?{_ADJ}{{0,3}}?{_SET}"
+    rf" (?:between|to|from|with|on)\b(?:(?!\b(?:{_SET_VERB[3:-1]}|that|which|who)\b)[^.;,\x00])"
+    rf"{{0,80}}?(?P<verb>\b{_SET_VERB})\b"
+    rf"|\bboth(?: of)?(?: the| his| her| their| those| these)? {_ADJ}{{0,2}}?{_SET}\b"
+    rf"[^.;,\x00]{{0,60}}?(?P<verb2>\b{_SET_VERB})\b",
+    re.I,
+)
+
+_OF_MORE = re.compile(  # "the first of many calls", "the end of their contact", "stopped calling"
+    rf"\bof (?:his|her|their|all|many|several)\b|^(?:{_ENDED}|cut off|discontinued)\b", re.I
+)
+_DESCRIBED = re.compile(  # "the first call from him", "all calls she made": of all there are
+    r"\s*(?:(?:that|which) )?(?:to|from|between|with|by|in|of|on (?:the|his|her"
+    r"|\S+['’]s) (?:\w+ )?(?:phone|log|line)|made|sent|placed|received|exchanged|he|she"
+    r"|they|(?-i:[A-Z][\w'’-]*) (?:ever |had )*(?:made|sent|placed|received|got|wrote|had))\b",
+    re.I,
+)
+_ALL_WORDS = re.compile(
+    r"\b(?:only|sole(?:ly)?|exclusively|every(?: one)?|all|each|entire(?:ly)?|purely|most(?:ly)?"
+    r"|mainly|chiefly|primarily|largely|predominantly|majority|bulk)\b",
     re.I,
 )
 
 # ---------------------------------------------------------------- reasons
 
+_BESIDE = (
+    r"(?:earlier|prior|previous(?:ly)?|before|preced\w+|later|other|after|further|more|follow\w*"
+    r"|subsequent)"
+)
 _REASON = re.compile(
-    # "no earlier call", "nothing before it turned up", "holds nothing from her before this"
-    r"\b(?:no|nothing|none|not|never|without)\b[^.;,]{0,60}?\b(?:earlier|prior|previous(?:ly)?"
-    r"|before|preced\w+|above|further|turned up|appears? (?:above|before|after|again))\b"
-    rf"(?: {_ITEM}\b)?"
-    r"|\b(?:no|nothing|none) (?:\w+ ){0,3}?(?:later|other|after|follow\w*|more)\b"
-    r"|\bso (?:no|nothing|none)\b"
+    # "no earlier call", "no call before it", "nothing before it turned up"
+    rf"\b(?:no|not (?:an?|any)|without(?: an?y?)?|never an?) (?:\w+ ){{0,3}}?{_BESIDE}"
+    rf" (?:\w+ ){{0,2}}?"
+    rf"{_ITEM}\b"
+    rf"|\b(?:no|not (?:an?|any)"
+    rf"|without(?: an?y?)?) (?:\w+ ){{0,3}}?{_ITEM}\b[^.;,]{{0,40}}? {_BESIDE}\b"
+    rf"|\b(?:nothing|none|never) (?:(?!about\b)\w+ )?(?:{_BESIDE}|turned up)\b"
     r"|\b(?:no|nothing|not hold (?:a|any)) (?:\w+ )?(?:reply|answer|response)\b"
     r"|\b(?:came|comes|is) back empty\b|\b(?:finds?|found|returned) (?:nothing|no\b)"
     r"|\b(?:is|as|was) (?:the|its|their) (?:very )?(?:earliest|first|opening|oldest|last|latest"
     r"|final)"
-    r" (?:\w+ ){0,6}?(?:log|files?|search|returned|list|records?|number|one)\b"
-    r"|\b(?:log|list|file)(?:'s)? opening\b|\bheads the\b|\b(?:returned|found|finds) (?:only "
-    r"|just )?this one\b",
+    r" (?:\w+ ){0,6}?(?:log|files?|search|returned|list|records?)\b"
+    r"|\b(?:log|list|file)(?:'s)? opening\b|\b(?:returned|found|finds) (?:only |just )?this one\b",
     re.I,
 )
 # A plan that nobody called off, and what stands between two records: no first and no only.
@@ -477,9 +463,12 @@ class Reach:
                 self._apart(p, t, m, rows) if kind == "gap" else self._carried(p, t, m, kind, rows)
             ):
                 return self._refusal(m[0].strip(), why)
+        if why := self._misplaced(p, t, rows):
+            return why
 
         why_ = _REASON_OF_ELSE.sub(" , ", ca._blank(p.why))
-        if (m_ := _REASON.search(why_)) and not self._reason_carried(p, t, rows):
+        m_ = next((x for x in _REASON.finditer(why_) if not self._in_report(why_, x.start())), None)
+        if m_ and not self._reason_carried(p, t, rows):
             return self._refusal(m_[0].strip(), "it rests on no search that would have found them")
         return ""
 
@@ -507,118 +496,89 @@ class Reach:
 
     def _words(self, p: Part, t: _Text, rows: list[Any]) -> Iterator[tuple[re.Match[str], str]]:
         """Each word of a part that speaks of more than its records, and what it says of them."""
-        text = _NO_DENIAL.sub(_spaces, _PLAIN_USE.sub(_spaces, t.all))
+        text = t.all
         for daily in self.check.counter.held_daily(p.words):  # "every day", and each has one
             text = re.sub(rf"(?i)\b{re.escape(daily)}\b", _spaces, text)
-        # the end of a quote's own frame: "read only ~", "the entire message read ~"
-        text = self._quotes_whole(p, text, rows)
         if any(r.direction == "missed" for r in rows):  # the mark itself says that nobody took it
             text = without_untaken(text)
 
         for m in claim_gaps.GAP.finditer(text):
-            if t.start <= m.start() < t.end:
+            if t.start <= m.start() < t.end and not self._reported(t, m.start()):
                 yield m, "gap"
         text = claim_gaps.GAP.sub(_spaces, text)  # what is let through is read
 
-        def here(rx: re.Pattern[str]) -> Iterator[re.Match[str]]:
-            return (m for m in rx.finditer(text) if t.start <= m.start() < t.end)
+        for m, kind, whole in self._spoken(t, text):
+            if kind == "none" and self._not_taken(t, m, rows):
+                continue
+            if kind == "habit" and m[0].casefold() == "each time":
+                if self._all_cited(p, t, m, rows) or self._all_mentioned(p, rows):
+                    continue
+            if kind == "whole" and self._counted_before(p, t, whole, rows):
+                continue
+            if kind in ("first", "last"):
+                if self._in_order(t, m, rows) or claim_other.ends_of_counted(self, p, t, m, rows):
+                    continue
+            if kind in ("first", "last", "long", "short", "all") or m[0].casefold() == "none":
+                if self._of_counted(p, t, m, whole, "all" if kind == "none" else kind, rows):
+                    continue
+            yield m, kind
 
-        for m in here(_HABIT):
-            if m[0].casefold() != "each time" or not (
-                self._all_cited(p, t, m, rows) or self._all_mentioned(p, rows)
+    def _spoken(self, t: _Text, text: str) -> Iterator[tuple[re.Match[str], str, re.Match[str]]]:
+        """The words of a part that certainly speak of what the files hold: the word itself, what
+        it says, and the stretch with the record or the act that it governs."""
+
+        def here(rx: re.Pattern[str]) -> Iterator[tuple[re.Match[str], re.Match[str], str]]:
+            for whole in rx.finditer(text):
+                name = next((k for k, v in whole.groupdict().items() if v), None)
+                a = whole.start(name) if name else whole.start()
+                word = whole[name] if name else whole[0]
+                m = re.compile(re.escape(word)).match(text, a)
+                if m and t.start <= a < t.end and not self._reported(t, a):
+                    yield m, whole, name or ""
+
+        for m, _, _ in here(_HABIT):
+            before = text[t.clause(m.start(), whole=True)[0] : m.start()]
+            after = text[m.end() :]
+            if (
+                _GOVERNS.match(after)
+                or _ACT_ENDS.search(before)
+                and (m[0].casefold() == "ever" or _CLAUSE_GOES_ON.match(after))
             ):
-                yield m, "habit"
-        for m in here(_NEGATIVE):
-            if re.match(r"\s+(?:\w+ )?(?:but|except|besides|other than)\b", text[m.end() :], re.I):
-                yield m, "all"  # "nobody but QUILL": only him
-            elif not self._harmless_no(t, m, rows):
-                yield m, "none"
-        for m in here(_NEW):
-            if not self._says_new(text, m, rows):
-                yield m, "new"
-        for m in here(_RANK):
-            word = (m[1] or "").casefold()
-            if word not in _NO_RANK:
-                kind = "long" if word in _LONGEST else "short" if word in _SHORTEST else "rank"
-                if not (kind != "rank" and self._of_counted(p, t, m, kind, rows)):
-                    yield m, kind
-        for m in here(_COURSE):
-            yield m, "rank"
+                yield m, "habit", m
+        for m, whole, _ in here(_NONE):
+            if not _MORE_THAN.match(text, m.start()) and not _BLANK.match(text, whole.end()):
+                # "nobody but QUILL": only him
+                yield m, "all" if _BUT.match(text, m.end()) else "none", whole
+        for m, whole, _ in here(_LONG):
+            yield m, "long" if m[0].casefold().endswith(_LONGEST) else "short", whole
+        for m, whole, _ in here(_RANK):
+            opens = re.match(r"(?:open|start|initiat|made)", m[0], re.I)
+            yield m, "first" if opens else "rank", whole
         for rx, kind in ((_FIRST, "first"), (_LAST, "last"), (_ALL, "all"), (_SHARE, "share")):
-            for m in here(rx):
-                if kind in ("first", "last") and self._in_order(t, m, rows):
-                    continue
-                if kind != "share" and self._of_counted(p, t, m, kind, rows):
-                    continue
-                if self._ends_of_period(t, m) or self._own_ends(p, t, m, rows):
-                    continue
-                if m[0].endswith("time") and self._told_before(p, t, m, rows):
-                    continue
-                if claim_other.until_told(self, t.all[slice(*t.sentence(m.start()))], m[0], rows,
-                    t.all[m.end() : t.sentence(m.start())[1]]):  # fmt: skip
-                    continue
-                if claim_other.ends_of_counted(self, p, t, m, rows):
-                    continue
-                yield m, kind
-        for m in _WHOLE.finditer(text):
-            if re.match(rf"\W*(?:the )?(?:one|first|last|second|third|fourth|{_ONE}|\d+) of\b",
-                        m[0], re.I):  # fmt: skip
-                continue  # "the second of those calls"
-            verb = next(g for g in ("verb", "verb1", "verb2", "verb3", "verb4") if m[g])
-            if t.start <= m.start(verb) < t.end and not self._counted_before(p, t, m, rows):
-                yield m, "whole"
+            for m, whole, _ in here(rx):
+                yield m, kind, whole
+        for m, whole, name in here(_MANY_BEGAN):
+            yield m, name.rstrip("2"), whole
+        for m, whole, _ in here(_WHOLE):
+            yield m, "whole", whole
+
+    @staticmethod
+    def _reported(t: _Text, at: int) -> bool:
+        """Whether a place stands in what somebody is said to have said."""
+        return reported(t.all[t.sentence(at)[0] : at])
+
+    @staticmethod
+    def _in_report(why: str, at: int) -> bool:
+        """The same for a place in a reason."""
+        return reported(re.split(r"[.!?;]\s", why[:at])[-1])
 
     # ------------------------------------------------------------------ words that are no reach
 
-    def _quotes_whole(self, p: Part, text: str, rows: list[Any]) -> str:
-        """ "The entire message read ..." and "wrote only ..." where the quote is all it holds."""
-
-        held = {ca._words(r.text) for r in rows if r.group}
-        if not any(ca._words(q) in held for q in ca._QUOTED.findall(p.words)):
-            return text
-        return re.sub(
-            r"\b(?:entire|whole|full)\b(?= (?:message|text|reply|post|note"
-            r"|body)\b[^.;,\x00]{0,20}\x00)"
-            r"|\bonly\b(?= (?:the (?:single )?words? )?\W*\x00)",
-            _spaces,
-            text,
-            flags=re.I,
-        )
-
-    def _harmless_no(self, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
-        """A "not" that a cited record itself holds: a missed call, a blank text or side, or part of
-        what somebody said."""
+    def _not_taken(self, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
+        """A call that nobody took, which its record itself is marked with."""
         a, b = t.clause(m.start(), whole=True)
-        before, after = t.all[a : m.start()], t.all[m.start() : b]
-        if _NOT_TAKEN.match(after) and any(
+        return bool(_NOT_TAKEN.match(t.all, m.start())) and any(
             r.direction == "missed" and not self._outside(r, t.all[a:b]) for r in rows
-        ):
-            return True
-        if rows and _BLANK_TEXT.match(after):
-            return all(r.group and not r.text.strip() for r in rows)
-        if rows and _BLANK_SIDE.match(after):
-            return all(r.sides[0] is None or not r.sides[1] for r in rows)
-        if not any(r.group for r in rows):
-            return False
-        if _SILENT_WORDS.search(before) and not _TELLS.search(after) or _SILENT_WORDS.match(after):
-            return bool(re.search(r"\b(?:message|text|reply|he|she|note|wrote|it)\b", before, re.I))
-        told = list(_TELLS.finditer(before))
-        between = before[told[-1].end() :] if told else ""
-        return bool(
-            told
-            and _WHAT_WAS_SAID.search(between)
-            and not re.search(r"[,;\x00]|\b(?:and|but|when|while|after|before)\b", between)
-        )
-
-    @staticmethod
-    def _says_new(text: str, m: re.Match[str], rows: list[Any]) -> bool:
-        """The message's own words call the same thing new."""
-        thing = re.match(r"\W+(?:\w+\W+)?", text[m.end() :])
-        said = [w for w in re.findall(r"[^\W_]{3,}", text[m.end() : m.end() + 40].casefold())[:2]]
-        return bool(thing) and any(
-            re.search(rf"\bnew\W+(?:\w+\W+)?{re.escape(w.rstrip('s'))}", r.text, re.I)
-            for r in rows
-            for w in said
         )
 
     def _in_order(self, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
@@ -642,104 +602,30 @@ class Reach:
             for k, r in zip(kinds, (timed[0], timed[-1]), strict=True)
         )
 
-    def _ends_of_period(self, t: _Text, m: re.Match[str]) -> bool:
-        """ "From March 1 until March 5": the joint or the opening of a period the claim names."""
-        a, b = t.sentence(m.start())
-        return any(
-            s.start <= m.start() < s.end or 0 <= s.start - m.end() <= 1
-            for s in self._spans(t, a, b)
-        ) and bool(re.match(r"(?:until|till|beginning|starting|commencing|the end)$", m[0], re.I))
-
-    def _own_ends(self, p: Part, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
-        """The start and the end of one cited call, and the first or last words of one message."""
-        if not re.match(r"(?:began|begins|beginning|start|end|commenc|until|till)", m[0], re.I):
-            return False
-        if not rows or len(self._events(rows)) != 1 and not self._one_of(t, m):
-            return False
-        a, b = t.clause(m.start(), whole=True)
-        before, after = t.all[a : m.start()], t.all[m.end() : b]
-        if all(r.group for r in rows):
-            return self._own_words_begin(p, before, after, rows, m[0])
-        if any(r.group for r in rows) and not any(not r.group for r in rows):
-            return False
-        if _CONTACT.search(before) or re.search(rf"\b{_MANY}\b", before, re.I):
-            return False
-        if re.match(r"(?:until|till)$", m[0], re.I):
-            return bool(re.match(rf"\s+{_TIME}\b", after)) and bool(
-                re.search(r"\b(?:call|chat|line)\b", before, re.I)
-            )
-        subject = re.sub(r"\([^)]*\)", " ", before)
-        about = re.search(
-            r"\b(?:call|chat|one|which|that|first|second|third|fourth"
-            r"|fifth)\b([^;]*)$",
-            subject,
-            re.I,
-        )
-        if not about or not self._faced(about[1], rows):
-            return False
-        if not re.match(
-            rf"\s+(?:(?:at|only|exactly|less than|with|after) )*(?:{_TIME}|{_ONE}|an?|half|on|the"
-            r" same|that)\b",
-            after,
-            re.I,
-        ):
-            return False
-        # "the call that began at 8:43": which call it was, and the rest is about something else
-        named = re.search(r"\b(?:call|chat) (?:that|which) $", before, re.I)
-        return bool(named and re.match(rf"\s+at {_TIME}\b", after, re.I)) or self._faced(
-            after, rows
-        )
-
-    @staticmethod
-    def _own_words_begin(p: Part, before: str, after: str, rows: list[Any], word: str) -> bool:
-        """'A text that began "Your code"': the quote is that message's own first words."""
-
-        if not re.match(
-            r"[^\w\x00]*(?:with (?:the words? )?)?[^\w\x00]*\x00\W*(?:$|and\b|[.,;)])", after
-        ) or not re.search(
-            r"\b(?:message|text|post|reply|note|caption|email|which|that|one|it|first|last"
-            r"|second)\b"
-            r"[^;]*$",
-            before,
-            re.I,
-        ):
-            return False
-        said = [ca._words(q) for q in ca._QUOTED.findall(p.words)]
-        held = [ca._words(r.text) for r in rows]
-        fits = str.endswith if word.casefold().startswith("end") else str.startswith
-        return any(fits(h, q) for h in held for q in said if q)
-
-    @staticmethod
-    def _one_of(t: _Text, m: re.Match[str]) -> bool:
-        """ "The third, which began at 3:36": one of several, whichever records stand beside it."""
-        a, _ = t.clause(m.start(), whole=True)
-        return bool(
-            re.search(
-                r"\b(?:second|third|fourth|fifth|a (?:\w+ ){0,2}(?:call|chat)|that call"
-                r"|the call|the \w+ call (?=(?:that|which) $))\b",
-                t.all[max(0, a - 40) : m.start()],
-                re.I,
-            )
-        )
-
-    def _faced(self, words: str, rows: Iterable[Any]) -> bool:
-        """Whether every word is one a record prints of itself, a name, a number or a time, or a
-        word of the cited messages. What it cannot read, it does not let through."""
-
-        fine = set(_ON_ITS_FACE)
-        for r in rows:
-            fine |= set(ca._words(self.search.line(r.id)).split())
-        fine |= {w for n in (*self.search.known, *self.search.apps) for w in ca._words(n).split()}
-        return all(
-            w.casefold() in fine or w.isdigit() or any(ch.isdigit() for ch in w)
-            for w in re.findall(r"[^\W_]+", words.replace("'s", " ").replace("n't", " "))
-        )
+    def _misplaced(self, p: Part, t: _Text, rows: list[Any]) -> str:
+        """Why the "first" or the "last" of records that the claim counts, and the answer cites, is
+        not the one a part cites for it."""
+        for m in _NTH.finditer(t.all):
+            if not t.start <= m.start() < t.end or not rows or self._reported(t, m.start()):
+                continue
+            kind = "first" if m["k"].casefold() in ("first", "earliest") else "last"
+            sets = [
+                held
+                for _, some in self._sets(p, t, m.start(), cited=True)
+                for held in some
+                if {r.id for r in rows} <= {r.id for r in held}
+            ]
+            if sets and not any(self._at_end(held, rows, kind) for held in sets):
+                return f"{rows[0].id} is not the {m['k']} of the records that the claim counts"
+        return ""
 
     # ------------------------------------------------------------------ records just counted
 
-    def _sets(self, p: Part, t: _Text, before: int) -> list[tuple[int, list[list[Any]]]]:
+    def _sets(
+        self, p: Part, t: _Text, before: int, cited: bool = False
+    ) -> list[tuple[int, list[list[Any]]]]:
         """The records a claim counts before (or at) a place, each set as what the answer cites or
-        finds for that very number."""
+        finds for that very number; with `cited`, only as what it cites."""
 
         out: list[tuple[int, list[list[Any]]]] = []
         text = ca._countable(t.all[:before])
@@ -749,20 +635,24 @@ class Reach:
                    for m in re.finditer(r"\b(?:twice|thrice)\b", text, re.I)]  # fmt: skip
         if not counts:
             return []
-        cited = {q.words: self._rows(c.id for c in q.records) for q in self.parts}
-        found = [
-            (f, self._rows(f.ids), q)
-            for q in self.parts
-            for s in q.searches
-            if s.search in ("messages", "calls")
-            for f in [self.search.run(s.search, s.filters)]
-            if f.total <= 500
-        ]
+        by_part = {q.words: self._rows(c.id for c in q.records) for q in self.parts}
+        found = (
+            []
+            if cited
+            else [
+                (f, self._rows(f.ids), q)
+                for q in self.parts
+                for s in q.searches
+                if s.search in ("messages", "calls")
+                for f in [self.search.run(s.search, s.filters)]
+                if f.total <= 500
+            ]
+        )
         for n, what in dict.fromkeys(counts):
             kinds = _kinds(what)
             fits = [
                 [r for r in rows if len(kinds) != 1 or bool(r.group) == (kinds == {"messages"})]
-                for rows in (*cited.values(), sum(cited.values(), []))
+                for rows in (*by_part.values(), sum(by_part.values(), []))
             ]
             sets = [rows for rows in fits if len(self._events(rows)) == n]
             sets += [rows for f, rows, _ in found if f.least <= n <= f.total]
@@ -780,57 +670,40 @@ class Reach:
         """The rows with the copies another phone holds of one counted once."""
         return self.search.joined(sorted(rows, key=lambda r: (r.ts is None, r.ts, r.id)))
 
-    def _of_counted(self, p: Part, t: _Text, m: re.Match[str], kind: str, rows: list[Any]) -> bool:
-        """An order among records the claim has counted, with that many cited or found, the cited
-        one at that end, and nothing said of it but what a record prints."""
-        a, b = t.clause(m.start(), whole=True)
-        said = t.all[m.end() : b]
-        named = re.match(
-            rf"(?: (?:of (?:the )?(?:{_ONE}|\d+|them|these|those|which|whom)|(?:{_ONE}|\d+)"
-            rf"|{_ITEM})\b)*",
-            said,
-            re.I,
-        )
-        rest = said[named.end() :] if named else said
+    def _of_counted(
+        self, p: Part, t: _Text, m: re.Match[str], whole: re.Match[str], kind: str, rows: list[Any]
+    ) -> bool:
+        """An order among records the claim has counted or told of one by one, with those cited or
+        found, and the cited one at that end: "called twice; the first call came at 9:20"."""
+        a, b = t.clause(whole.start(), whole=True)
+        said, rest = whole[0], t.all[whole.end() : b]
+        counted = re.search(rf"\b(?:{_ONE}|\d+)\b|\bof (?:them|these|those)\b", said, re.I)
+        described = _DESCRIBED.match(rest) or re.search(r"\bbetween$", said, re.I)
+        theirs = r"(?:['’]s|\b(?:his|her|their)) "
+        # the calls, or the messages, that the parts cite: those the claim has told of
+        told = self._rows(c.id for q in self.parts for c in q.records)
+        told = [r for r in told if bool(r.group) in {bool(r.group) for r in rows}]
         if kind == "all":
-            if not re.match(r"(?:all|every|each|only)$", m[0].strip(), re.I) or not re.search(
-                r"\w", rest
-            ):
+            if not re.match(r"(?:all|every|each|none)\b", m[0], re.I) or re.search(theirs, said):
                 return False
-        # "two calls, the first from X and the second from Y", with those two cited and no others
-        if kind in ("first", "last") and re.match(r"(?:,? (?:was|came))? (?:from|to|by)\b", said):
-            mine = len(self._events(rows))
-            if any(n == mine > 1 for n, _ in self._sets(p, t, m.start())):
-                return True
-        if _ALL_THEY_MADE.match(rest) or (
-            _OF_ALL.match(rest)
-            and (kind != "all" or named and named[0])
-            and not (named and self._counts_them(named[0], self.claim[m.end() : b], rows, kind))
-        ):
+            if m.start() > whole.start() or counted:  # "four calls, all between 8:40 and 9:00"
+                return bool(self._sets(p, t, whole.end()))
+            return not described and len(self._events(told)) > 1
+        if _OF_MORE.search(said):  # "the first of many calls", "stopped calling"
             return False
-        if _WHEN_ELSE.search(rest):
+        if described and not self._counts_them(said, rest, rows, kind):
             return False
-        if kind == "first" and re.search(r"\bthe second\b", rest) and self._all_mentioned(p, rows):
-            return len(self._events(rows)) == 2
-        # "exactly as long as the first": the other of two cited records
-        if kind == "first" and len(self._events(rows)) > 1 and not re.search(r"\w", rest):
-            if re.search(r"\b(?:than|as|after|before) the $", t.all[a : m.start()], re.I):
-                return True
-        if not self._faced(rest, rows) or not self._faced(
-            re.sub(r"^.*[,;]", "", t.all[a : m.start()]), rows
-        ):
+        if re.search(theirs + "$", t.all[a : whole.start()], re.I):
             return False
-        within = m.end() + (named.end() if named else 0)
-        for _, sets in self._sets(p, t, within):
-            for held in sets:
-                if self._at_end(held, rows, kind):
-                    return True
-        return False
+        sets = [held for _, some in self._sets(p, t, whole.end()) for held in some]
+        if len(self._events(told)) > 1 and re.search(r"\bthe $", t.all[: whole.start()], re.I):
+            sets.append(told)
+        return bool(rows) and any(self._at_end(held, rows, kind) for held in sets)
 
     def _counts_them(self, named: str, rest: str, rows: list[Any], kind: str) -> bool:
         """Whether "the longest of the five calls with X" has those five cited, and the one at
         that end stands on every day the words give it."""
-        m = re.match(rf" of the ({_ONE}|\d+) {_ITEM}$", named, re.I)
+        m = re.search(rf" of the ({_ONE}|\d+) (?:\w+ )?{_ITEM}$", named, re.I)
         if not m or kind == "all" or len(self._events(rows)) != ca._number(m[1]):
             return False
         ends = [r for r in rows if self._at_end(rows, [r], kind)]
@@ -880,20 +753,6 @@ class Reach:
                 == 2
             )
         return bool(self._sets(p, t, m.start())) or self._all_mentioned(p, rows)
-
-    def _told_before(self, p: Part, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
-        """ "A second time" beside the first one: both have their time in the sentence, or an
-        earlier part cites the first."""
-
-        nth = ["second", "third", "fourth", "fifth"].index(m[0].split()[1].casefold()) + 2
-        a, b = t.sentence(m.start())
-        at = self.claim.find(p.words)
-        told = {r.id: r for r in rows}
-        for q in self.parts:
-            if self.claim.find(q.words) < at:
-                told |= {r.id: r for r in self._rows(c.id for c in q.records)}
-        apart = len(ca._CLOCK.findall(t.all[a:b])) >= nth or len(told) > len(rows)
-        return apart and len(self._events(told.values())) >= nth
 
     def _all_cited(self, p: Part, t: _Text, m: re.Match[str], rows: list[Any]) -> bool:
         """Whether "each time" speaks of the calls the claim has just counted, all of them cited:
@@ -1014,7 +873,7 @@ class Reach:
         said ("were with QUILL", "was incoming")."""
 
         said = re.sub(rf"^\W*(?:{_COPULA.pattern})", " ", said, flags=re.I)
-        said = f"{'message' if r.group else 'call'} {_ALL.sub(' ', _SHARE.sub(' ', said))}"
+        said = f"{'message' if r.group else 'call'} {_ALL_WORDS.sub(' ', said)}"
         if self._outside(r, " ".join(said.split())):
             return False
         names = {w for n in self.search.known for w in ca._words(n).split()}
@@ -1142,13 +1001,28 @@ class Reach:
             spans = self._spans(t, *t.sentence(a - 1))
         if _THAT_DAY.search(t.all[lo:hi]):
             return None
-        if kind == "first" and re.match(rf"(?:begin|start|commenc)\w* (?:at|around|about) {_TIME}",
+        if kind == "first" and re.match(r"(?:begin|start|commenc)\w* (?:at|around|about) \d",
                                         t.all[m.start() :], re.I):  # fmt: skip
             days = self._single_days(t, a, m.start(), f)
             spans += [s for s in days if _LEADS.match(_WEEKDAY.sub("", t.all[a : s.start]))]
         if kind in ("first", "last"):  # "his last text to her on May 4 left at 9:10"
             days = self._single_days(t, m.end(), b, f)
             spans += [s for s in days if claim_other.of_that_day(t.all, m.end(), s.start, s.end)]
+        if kind in ("first", "last"):  # "his texts to her on May 4, 2026 began at 9:10"
+            spans += [
+                s
+                for s in self._single_days(t, a, m.start(), f)
+                if not re.search(r"\w", t.all[s.end : m.start()])
+            ]
+        spans += [  # "For May 4, 2026, the texts number only two"
+            s
+            for s in self._single_days(t, a, lo if lo > a else hi, f)
+            if re.fullmatch(
+                r"\W*(?:for|during|throughout) (?:the )?",
+                _WEEKDAY.sub("", t.all[a : s.start]),
+                re.I,
+            )
+        ]
         if kind == "whole" or kind == "none" and not rows:  # one day, of the calls themselves
             spans += self._single_days(t, lo, min(hi, m.end()) if kind == "whole" else hi, f)
             if kind == "none":
@@ -1262,20 +1136,15 @@ class Reach:
     def _differs(self, p: Part, t: _Text, rows: list[Any]) -> str:
         """A record breaks a "never", an "only", a "first" or an "all" only if it is itself one of
         the things the words deny."""
-        text = _NO_DENIAL.sub(_spaces, _PLAIN_USE.sub(_spaces, t.all))
-        for rx, kind in (
-            (_NEGATIVE, "none"),
-            (re.compile(r"\b(?:stopped|ceased|cut off|broke off)\b", re.I), "none"),
-            (_RANK, "long"),
-            (_FIRST, "first"),
-            (_LAST, "last"),
-            (_ALL, "all"),
-        ):
-            m = next((x for x in rx.finditer(text) if t.start <= x.start() < t.end), None)
-            if m is None or not rows or self._own_ends(p, t, m, rows):
+        spoken = [(m, kind) for m, kind, _ in self._spoken(t, t.all) if rows]
+        for kind in ("none", "long", "short", "first", "last", "all"):
+            m = next((x for x, k in spoken if k == kind), None)
+            if m is None:
                 continue
-            if kind == "long":
+            if kind in ("long", "short"):
                 return self._not_longer(m, t, rows)
+            if re.match(r"(?:stopped|ceased|cut off|broke off)", m[0], re.I):
+                kind = "none"
             a, b = t.clause(m.start(), whole=kind == "none")
             said = _affirmed(t.all[a:b]) if kind == "none" else t.all[a:b]
             if kind == "none" and all(self._outside(r, said) for r in rows):
@@ -1359,7 +1228,7 @@ class Reach:
     def _not_longer(self, m: re.Match[str], t: _Text, rows: list[Any]) -> str:
         """ "The longest call was one minute" differs only from a longer one."""
 
-        word = (m[1] or "").casefold()
+        word = m[0].split()[-1].casefold()
         length = ca._LENGTH.search(t.all[slice(*t.sentence(m.start()))])
         if word not in _LONGEST + _SHORTEST or not length:
             return ""
@@ -1379,11 +1248,6 @@ class Reach:
         return r.ts.astimezone(zone).date() if r.ts and zone else None
 
 
-_CONTACT = re.compile(
-    rf"\b(?:{_CONTACTS}|chats?(?= between)|relationship|activity|pattern|calling|texting|messaging"
-    r"|string|series|run|caller|thread|exchange|friendship|acquaintance)\b",
-    re.I,
-)
 _NUMBER_WORD = rf"\d{{1,4}}|(?:{_ONE})(?:-\w+)?"
 _COUNTS = re.compile(
     rf"(?<![\w,-])({_NUMBER_WORD})\s+(?:(?!\d)[\w-]+\s+){{0,3}}?"
