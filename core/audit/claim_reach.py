@@ -536,6 +536,8 @@ class Reach:
             if kind in ("first", "last"):
                 if self._in_order(t, m, rows) or claim_other.ends_of_counted(self, p, t, m, rows):
                     continue
+                if kind == "first" and self._counts_from(p, t, m, whole):
+                    continue
             if kind in ("first", "last", "long", "short", "all") or m[0].casefold() in (
                 "none",
                 "not one",
@@ -625,6 +627,19 @@ class Reach:
         return all(
             len(k) != 1 or bool(r.group) == (k == {"messages"})
             for k, r in zip(kinds, (timed[0], timed[-1]), strict=True)
+        )
+
+    def _counts_from(self, p: Part, t: _Text, m: re.Match[str], whole: re.Match[str]) -> bool:
+        """ "Nine minutes after his first message": the one the claim has told of, from which it
+        counts a time, or which it says was answered, and which a part before this one cites."""
+        if not _FROM_THAT.search(t.all[: m.start()]) or _OF_THOSE_AFTER.match(t.all, whole.end()):
+            return False
+        at, kinds = self.claim.find(p.words), _kinds(whole[0])
+        return any(
+            len(kinds) != 1 or bool(r.group) == (kinds == {"messages"})
+            for q in self.parts
+            if self.claim.find(q.words) < at
+            for r in self._rows(c.id for c in q.records)
         )
 
     def _misplaced(self, p: Part, t: _Text, rows: list[Any]) -> str:
@@ -1275,6 +1290,14 @@ class Reach:
         return r.ts.astimezone(zone).date() if r.ts and zone else None
 
 
+_FROM_THAT = re.compile(
+    r"\b(?:(?:seconds?|minutes?|hours?|days?|quarter|half|shortly|soon|moments|just)"
+    r" (?:after|of|from)|(?:repl|respon|answer)\w*(?: \w+){0,2}? to|answered)"
+    r" (?:that|this|the|his|her|their|\S+['’]s) $",
+    re.I,
+)
+# "his first message of the day", "the first call between them": one of many
+_OF_THOSE_AFTER = re.compile(r" (?:of|between|that|which|in|on|since|ever|from|to|with)\b", re.I)
 _NUMBER_WORD = rf"\d{{1,4}}|(?:{_ONE})(?:-\w+)?"
 _COUNTS = re.compile(
     rf"(?<![\w,-])({_NUMBER_WORD})\s+(?:(?!\d)[\w-]+\s+){{0,3}}?"

@@ -175,6 +175,45 @@ def _another_phone(check: AnswerCheck, claim: str, p: Part) -> str:
     return ""
 
 
+_FRAME = re.compile(  # "as the call logs of ... reflect": whose file it is, and nothing else
+    r"\b(?:as|and|by|per|according|to|of|on|in|from|the|a|both|each|all|two|also|is|was|are|were"
+    r"|phones?|telephones?|devices?|handsets?|call|contact|message|logs?|records?|data|history"
+    r"|histories|extractions?|reports?|files?|shown?|shows|reflect(?:s|ed)?|recorded|logged|lists?|listed|holds?"
+    r"|held|well|for|so|do|does|did|has|have|too|same|entry|contain(?:s|ed)?|captured|confirm(?:s|ed)?|indicate[sd]?|stored?|stores|appears?|found"
+    r"|item|number|respective|their|its|it|that|which|this|these|likewise)\b|\d{1,2}\b|['’]s?\b",
+    re.I,
+)
+
+
+def file_lacks(check: AnswerCheck, p: Part) -> str:
+    """Why a part does not differ that says no more than whose files hold a record, "as the logs of
+    both Item 2 and Item 3 reflect", when a phone it names holds none of what it cites: what is
+    missing from a file contradicts nothing."""
+    said = ca._blank(p.words)
+    here = [(a, b, on) for a, b, n in check.search.named_in(said) if (on := _phones_of(check, n))]
+    here += [(n.start, n.end, n.phones) for n in phones(check, said)]
+    rest = said
+    for a, b, _ in here:
+        rest = rest[:a] + " " * (b - a) + rest[b:]
+    if re.search(r"\w", _FRAME.sub(" ", rest)) or not re.search(
+        r"\b(?:logs?|records?|extractions?|reports?|files?|phones|devices|show|histor|appear|so do"
+        r"|as well)",
+        said,
+        re.I,
+    ):
+        return ""
+    held = [_files_of(check, c.id) for c in p.records]
+    lacks = next((said[a:b] for a, b, on in here if not any(h & on for h in held)), "")
+    if not lacks and not here and re.search(r"\bboth\b", said, re.I):
+        lacks = said.strip(" ,.") if len(set().union(*held)) < 2 else ""
+    if not lacks:
+        return ""
+    return (
+        f"{lacks!r}: what it cites stands in another phone's file, and a record that is missing"
+        " from a file is not a wrong one, so this part is open"
+    )
+
+
 def _files_of(check: AnswerCheck, record_id: str) -> set[str]:
     """The phones whose files hold a record or a copy of it."""
     r = check.search.row(record_id)

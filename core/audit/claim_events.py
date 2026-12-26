@@ -158,8 +158,14 @@ def another_day(check: AnswerCheck, claim: str, p: Part) -> str:
     days = [m for m in ca._DAY.finditer(blank, a, b)] or [*ca._DAY.finditer(blank)]
     dated = [d for m in days if not claim_times.bound(blank[: m.start()])
              and (d := ca._date(m, None))]  # fmt: skip
-    if len(dated) != 1 or any(low <= x < high for x, *_ in read.told):
+    if len(dated) != 1:
         return ""
+    if told := [(x, y) for x, y, *_ in read.told if low <= x < high]:
+        # what it is said to say marks it, unless the answer finds none of that in it either
+        spans = [(q.finding, check._span(claim, q)) for q in check.parts]
+        of = {f for f, (i, j) in spans if any(i < y and x < j for x, y in told)}
+        if of != {"differs"} or any(x <= days[0].start() < y for x, y in told):
+            return ""
     if any(x in read.text[low:high] for x in "\0") or claim_times.bound(blank[: days[0].start()]):
         return ""
     clocks = [ca._minutes(m) for m in ca._CLOCK.finditer(text, low, high)]

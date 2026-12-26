@@ -38,6 +38,7 @@ _OPENS = re.compile(
     r"|(?<=\b(?:by|in) text message )|(?<=\bover text message )|(?<=\bvia text message )"
     r"|(?<=\bin a text message ))that (?=he\b|she\b|they\b|it\b|the\b|his\b|her\b|there\b)"
     r"|\b(?:whether|if|would|will|could|might|should|was going to|were going to)\b"
+    r"|\bas (?:(?:being|taking place|happening|planned|scheduled|set|due|fixed)\b)"
     r"|\bto (?!(?:the|a|an|him|her|his|them|their|it|its|one|both|each|another|someone|somebody"
     r"|messages?|texts?|calls?|which|that|this|and|or)\b)(?-i:[a-z]+)\b",
     re.I,
@@ -64,7 +65,7 @@ _A_SUCH = re.compile(r"\b(?:a|an|the|his|her|their|that|this|next) $", re.I)
 _A_THING = re.compile(r"(?:'s)? (?!(?:and|or|to|at|in|on|by)\b)[a-z]+")  # "a Sunday meeting"
 _GOES_ON = re.compile(r",? ?(?:at|on|around|about|by)?(?: about| around)? ?", re.I)
 _BACK = re.compile(  # what goes back from the words told to an event: ", and LIND called"
-    r"[,;] (?:and|but|then|while|after which|before|in a|by|on)\b", re.I
+    r"; (?!that\b)|, (?:and|but|then|while|after which|before|in a|by|on)\b", re.I
 )
 
 
@@ -101,6 +102,12 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
         return True
     if not (about := list(_ABOUT.finditer(since))) or _BACK.search(since, about[-1].end()):
         return False
+    if (
+        _PART_OF_DAY.match(claim, a)
+        and _THAT.search(head)
+        and not re.search(r"[,;]", since[about[-1].end() :])
+    ):
+        return True  # "about going to the fair that night": of the fair as well as of the asking
     if _FOR.search(head) or _DUE.search(since[about[-1].end() :]):
         return True
     if _A_SUCH.search(head) and _A_THING.match(claim[b:]):
@@ -152,11 +159,12 @@ def within(bounds: tuple[str, bool, bool], minute: float, wanted: Iterable[int])
 
 # ---------------------------------------------------------------- a length or a gap
 
+_TEENS = "ten|fifteen|twenty|thirty|forty|fifty"  # "an hour and twenty"
 _AMOUNT = re.compile(
     rf"(?<![\d.:$])\b(?:"
     rf"(?P<h>(?:half|(?:a |three[- ])?quarters?) (?:of )?an?|{NUMBER}|an?)(?:\s+|-)hours?"
-    r"(?P<hh> and a half)?"
-    rf"(?:,? (?:and )?(?P<hm>{NUMBER})(?:\s+|-)minutes?)?"
+    r"(?P<hh> and a half)?(?: and (?P<hq>a|three) quarters?)?"
+    rf"(?:,? (?:and )?(?P<hm>{NUMBER})(?:\s+|-)minutes?|(?<=hour) and (?P<ht>{_TEENS})\b)?"
     rf"|(?P<m>\d+\.\d+|{NUMBER}|an?|half a)(?P<mh1> and a half)?(?:\s+|-)minutes?"
     r"(?P<mh2> and a half)?(?P<mq> and (?:a|one) quarter)?"
     rf"(?:(?:,? (?:and )?|-)(?P<ms>{NUMBER})(?:\s+|-)seconds?)?"
@@ -206,14 +214,20 @@ _STANDS_APART = re.compile(
     r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|hence|thereafter|on(?=[,.;]))\b",
     re.I,
 )
-_NO_AMOUNT = re.compile(r"^ (?:of|past|to (?:\d|the hour)|late)\b", re.I)  # "ten past nine"
+_NO_AMOUNT = re.compile(  # "ten past nine", "two minutes before midnight"
+    r"^ (?:of|past|to (?:\d|the hour)|late)\b"
+    r"|^ (?:before|after|to|till|short of|shy of) (?:noon|midnight|midday)\b",
+    re.I,
+)
 _NONE_UNDER = re.compile(
     r"\b(?:none|neither|not one)(?: \w+){0,5}? (?:under|less than|shorter than) $", re.I
 )
 _WITHIN = re.compile(r"\b(?:within|inside)(?: \w+)? $", re.I)  # "within ten minutes of that call"
 _OF_THAT = re.compile(r"^ of (?!\d|(?:noon|midnight|midday)\b)", re.I)
 # "ran six seconds longer", "six seconds more than the first", "outlasted it by six seconds"
-_MORE_THAN = re.compile(r"^ (?:longer|shorter)\b|^ (?:more|less) than\b", re.I)
+_MORE_THAN = re.compile(
+    r"^ (?:longer|shorter)\b|^ (?:more|less)(?: than\b|(?=\W*(?:$|[,.;])))", re.I
+)
 _BY_THAT = re.compile(
     r"\b(?:longer|shorter|outlast\w*|exceed\w*)\b[^.;]{0,80}? by"
     r"(?: (?:about|around|approximately|roughly|just|some|only|over|under|nearly|almost|a|an))* $",
@@ -319,7 +333,8 @@ def amounts(words: str) -> list[Amount]:
                 else 900.0 if "quarter" in part
                 else number(part) * 3600 + (1800 if m["hh"] else 0)
             )  # fmt: skip
-            n += number(m["hm"]) * 60 if m["hm"] else 0
+            n += number(m["hm"] or m["ht"]) * 60 if m["hm"] or m["ht"] else 0
+            n += {"a": 900, "three": 2700}[m["hq"].casefold()] if m["hq"] else 0
             slack = 60 if m["hm"] else _slack(n, before, after, 900)
         elif m["m"]:
             exact = "." in m["m"]
@@ -332,7 +347,8 @@ def amounts(words: str) -> list[Amount]:
             n = number(m["s"])  # a figure in seconds is the log's own
             slack = max(10, n / 10) if rough or _HEDGE.search(before) else 2
         if _MORE_THAN.match(after) or _BY_THAT.search(before):
-            out.append(Amount(_said(m), m.start(), m.end(), n, 10, "difference"))
+            side = "least" if _AT_LEAST.search(before) else ""
+            out.append(Amount(_said(m), m.start(), m.end(), n, 10, "difference", side))
             continue
         apart = bool(_STANDS_APART.match(after) or _BY_SO_MUCH.search(before))
         use = (
@@ -495,7 +511,10 @@ def fits_gap(x: Amount, gaps: Sequence[float]) -> bool:
     slack = max(x.slack, 10 if x.seconds < 60 else 60)
     edge = min(60, x.seconds / 4)
     if x.just:  # clock times are told by the minute, so either side may be off by one
-        return any(abs(g - x.seconds) <= max(edge, slack) for g in gaps)
+        near, way = max(edge, slack), {"over": 1, "under": -1}.get(x.just, 0)
+        # "a little more than three hours later": three hours and twenty minutes
+        far = max(near, x.seconds / 6) if way else near
+        return any(-near <= (g - x.seconds) * (way or 1) <= far for g in gaps)
     if x.side == "most":
         return any(0 <= g <= x.seconds + edge for g in gaps)
     if x.side == "least":

@@ -164,6 +164,12 @@ _AGAIN = re.compile(
     r"(?:(?!number|phone|account|line|person|app)[^\W\d_][\w-]* ){0,3}?calls?)\b",
     re.I,
 )
+_NEITHER = re.compile(r"\b(?:neither|none|not one)\b[^.;,]*$", re.I)
+_WITHOUT = re.compile(r"\b(?:without|no) (?:an? |any |ever )?$", re.I)
+_CLAUSE_OF = re.compile(r"[,.;:]\s|\band\b")
+_SOMEBODYS = re.compile(  # whose the call was: "another call from her", "he placed another call"
+    r"\b(?:from|to|with|between|by|placed?|made|makes?|got|gave|received?|took|tried|had)\b", re.I
+)
 _ITSELF = frozenset("call calls it they that this which line entry log each both one last".split())
 _WHO_ENDED = re.compile(
     r"\b(?P<who>[^\W\d_][\w'’.-]*) (?:then |abruptly |quickly |promptly )?"
@@ -345,6 +351,15 @@ class CallWords:
                 return True
         return False
 
+    def _one_more(self, rows: Sequence[Any], beside: Sequence[Any]) -> bool:
+        """Whether the answer cites an earlier call on the same phone beside one of these: "another
+        missed call was logged" names nobody that both are with."""
+        return any(
+            not o.group and o.device_id == r.device_id and o.ts and r.ts and o.ts < r.ts
+            for r in rows
+            for o in beside
+        )
+
     def _ends(self, r: Any) -> tuple[set[str], set[str]]:
         sent, got, own, _ = self.counter.sides(r)
         return (sent or own, got) if r.direction == "outgoing" else (sent, got or own)
@@ -371,6 +386,10 @@ class CallWords:
                     " and a length of zero or none does not say that nobody took it"
                 )
         for m in _TAKEN.finditer(rest):
+            if _NEITHER.search(rest[: m.start()]):  # "neither of the two was picked up"
+                if any(self._connected(r) for r in near(m.start())):
+                    return f"{m[0]!r}: a call it cites has a length that says it was taken"
+                continue
             if not so(m.start(), self._taken):
                 return (
                     f"{m[0]!r}: only an incoming call with a length, not marked missed and no"
@@ -378,6 +397,10 @@ class CallWords:
                 )
         for m in _CONNECTED.finditer(rest):
             if _TRYING.search(rest[: m.start()]):
+                continue
+            if _WITHOUT.search(rest[: m.start()]) or _NEITHER.search(rest[: m.start()]):
+                if any(self._connected(r) for r in near(m.start())):
+                    return f"{m[0]!r}: a call it cites has a length that says it did connect"
                 continue
             if not so(m.start(), self._connected):
                 return f"{m[0]!r}: no call it cites has a length that says so, or not each"
@@ -392,7 +415,11 @@ class CallWords:
             if not any(
                 self._earlier(r, beside, bool(m["back"])) for r in (*near(m.start()), *cited)
             ):
-                return f"{m[0]!r} speaks of an earlier call between the same two: cite that one too"
+                clause = _CLAUSE_OF.split(said[: m.start()])[-1] + " " + m[0]
+                clause += _CLAUSE_OF.split(said[m.end() :])[0]
+                if _SOMEBODYS.search(clause) or not self._one_more(near(m.start()), beside):
+                    why = "speaks of an earlier call between the same two: cite that one too"
+                    return f"{m[0]!r} {why}"
         if (m := _IN_A_ROW.search(said)) and (o := self._between(cited)):
             return f"{m[0]!r}: {o.id} stands between the calls it cites"
         for m in _WHO_ENDED.finditer(said):

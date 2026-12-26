@@ -332,7 +332,9 @@ def test_two_more_are_two_beside_those_told_before():
     ("claim", "cited", "why"),
     [
         ("On March 4, 2026, ADEYEMI sent QUILL two messages in a row.", 2, ""),
-        ("On March 4, 2026, ADEYEMI sent QUILL two messages mentioning a ladder.", 2, ""),
+        ("On March 4, 2026, ADEYEMI sent QUILL two messages mentioning a ladder.", 2, "hold 4 in"),
+        ("On March 4, 2026, ADEYEMI sent QUILL four messages mentioning a ladder.", 4, ""),
+        ("On March 4, 2026, ADEYEMI sent QUILL two messages about her ladder.", 2, ""),
         ("On March 4, 2026, ADEYEMI sent QUILL two messages.", 2, "4 of"),
         ("On March 4, 2026, ADEYEMI sent QUILL five messages in a row.", 4, "4 of"),
     ],
@@ -357,3 +359,126 @@ def test_the_days_a_count_runs_over(claim: str, why: str):
     ids = [p.call(f"03-0{d} 10:00", way="incoming") for d in (4, 5, 6)]
     week = {"after": "2026-03-04", "before": "2026-03-07"}
     _agrees(_says(p, claim, *ids, searches=[used(p, "calls", **{"with": NOOR}, **week)]), why)
+
+
+# ---------------------------------------------------------------- read only with certainty
+
+ONE_DAY = {"after": "2026-03-04", "before": "2026-03-04"}
+
+
+def _calls_of_two_days() -> tuple[Phone, list[str]]:
+    p = _phone()
+    p.message("03-01 09:00", "hello"), p.message("03-20 09:00", "hello")
+    ids = [p.call(w, 0, way="missed") for w in ("03-04 09:00", "03-04 09:40", "03-05 22:00")]
+    return p, ids
+
+
+@pytest.mark.parametrize(
+    ("claim", "cited", "right"),
+    [
+        ("ADEYEMI called QUILL twice on March 4 and 5, 2026.", 2, False),
+        ("ADEYEMI called QUILL three times on March 4 and 5, 2026.", 3, True),
+        ("ADEYEMI called QUILL twice on March 4, 2026.", 2, True),
+    ],
+)
+def test_a_count_looks_past_a_search_that_ended_early(claim: str, cited: int, right: bool):
+    p, ids = _calls_of_two_days()
+    got = _says(p, claim, *ids[:cited], searches=[used(p, "calls", app="Phone", **ONE_DAY)])
+    assert (got == "") is right, got
+
+
+@pytest.mark.parametrize(
+    ("claim", "why"),
+    [
+        ("On March 4, 2026, ADEYEMI sent QUILL two texts mentioning a ladder.", "hold 3 in"),
+        ("On March 4, 2026, ADEYEMI sent QUILL two of her texts mentioning a ladder.", ""),
+        ("On March 4, 2026, ADEYEMI sent QUILL at least two texts mentioning a ladder.", ""),
+    ],
+)
+def test_a_count_of_a_kind_finds_the_one_not_cited(claim: str, why: str):
+    p = _phone()
+    ids = [p.message(f"03-04 {h}:00", f"bring a ladder {n}") for n, h in ((1, 10), (2, 11))]
+    p.message("03-04 15:00", "bring a ladder 3")
+    got = _says(p, claim, *ids, searches=[used(p, "messages", app="SMS", **ONE_DAY)])
+    assert why in got if why else got == "", got
+
+
+@pytest.mark.parametrize(
+    ("claim", "right"),
+    [
+        ("ADEYEMI wrote again an hour and a quarter after her text of 10:00 a.m.", True),
+        ("ADEYEMI wrote again an hour and three quarters after her text of 10:00 a.m.", False),
+        ("ADEYEMI wrote again a little more than an hour after her text of 10:00 a.m.", True),
+    ],
+)
+def test_a_gap_in_plain_words(claim: str, right: bool):
+    p = _phone()
+    later = "11:15" if "quarter" in claim else "11:06"
+    a, b = p.message("03-04 10:00", "hello"), p.message(f"03-04 {later}", "still here")
+    got = _says(p, claim, a, b)
+    assert (got == "") is right, got
+
+
+@pytest.mark.parametrize(
+    ("claim", "right"),
+    [
+        ("A call from ADEYEMI at two minutes before midnight on March 4, 2026.", True),
+        ("A call from ADEYEMI at twenty minutes before midnight on March 4, 2026.", False),
+    ],
+)
+def test_minutes_before_midnight_are_a_clock_time(claim: str, right: bool):
+    p = _phone()
+    got = _says(p, claim, p.call("03-04 23:58", 0, way="missed"))
+    assert (got == "") is right, got
+
+
+@pytest.mark.parametrize("words", ["Neither was picked up", "Both ended without a connection"])
+@pytest.mark.parametrize(("seconds", "right"), [(0, True), (75, False)])
+def test_two_calls_that_nobody_took(words: str, seconds: int, right: bool):
+    p = _phone()
+    way = "incoming" if seconds else "missed"
+    ids = [p.call("03-04 09:00", 0, way="missed"), p.call("03-04 09:40", seconds, way=way)]
+    claim = f"ADEYEMI called QUILL twice on March 4, 2026. {words}."
+    got = _says(p, claim, *ids, searches=[used(p, "calls", app="Phone", **ONE_DAY)])
+    assert (got == "") is right, got
+
+
+@pytest.mark.parametrize(
+    ("less", "right"), [("one second less", True), ("ninety seconds less", False)]
+)
+def test_a_call_some_seconds_shorter(less: str, right: bool):
+    p = _phone()
+    ids = [p.call("03-04 09:00", 80), p.call("03-04 09:40", 79)]
+    got = _says(p, f"QUILL's 9:40 a.m. call to ADEYEMI lasted {less} than the 9:00 a.m. one.", *ids)
+    assert (got == "") is right, got
+
+
+@pytest.mark.parametrize(
+    ("claim", "n", "right"),
+    [
+        ("Two texts came from ADEYEMI, one dated March 4, 2026 and the other March 6, 2026.", 2, 1),
+        ("Two texts came from ADEYEMI, one dated March 4, 2026 and the other March 6, 2026.", 1, 0),
+        ("Three texts came from ADEYEMI on March 4, 2026.", 1, 0),
+    ],
+)
+def test_a_count_over_two_days_named_one_by_one(claim: str, n: int, right: int):
+    p = _phone()
+    ids = [p.message(f"03-0{d} 10:00", f"note {d}") for d in (4, 6)]
+    got = _says(p, claim, *ids[:n])
+    assert (got == "") is bool(right), got
+
+
+@pytest.mark.parametrize(
+    ("claim", "calls", "right"),
+    [
+        ("DFIR Two called ADEYEMI on March 4, 2026.", 1, True),
+        ("DFIR Two placed two calls to ADEYEMI on March 4, 2026.", 2, True),
+        ("DFIR Two placed two calls to ADEYEMI on March 4, 2026.", 3, False),
+    ],
+)
+def test_a_number_in_somebodys_name_is_no_count(claim: str, calls: int, right: bool):
+    p = _phone()
+    p.person("vera", "DFIR Two")
+    ids = [p.call(f"03-04 1{n}:00", 50) for n in range(calls)]
+    got = _says(p, claim, *ids, searches=[used(p, "calls", app="Phone", **ONE_DAY)])
+    assert (got == "") is right, got

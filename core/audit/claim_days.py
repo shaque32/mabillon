@@ -86,7 +86,8 @@ def in_part(span: tuple[int, int], minute: float) -> bool:
 _HOUR_WORDS = "one two three four five six seven eight nine ten eleven twelve".split()
 _HOUR = "|".join(_HOUR_WORDS)
 _WORD_CLOCK = re.compile(
-    rf"\b(?:(?P<n>{NUMBER}|half|(?:a )?quarter)(?: minutes?)? (?P<way>past|to|till|before|after) )?"
+    rf"\b(?:(?P<n>{NUMBER}|half|(?:a )?quarter)(?: minutes?)?"
+    r" (?P<way>past|to|till|before|after|short of|shy of) )?"
     rf"(?:(?P<h>{_HOUR})(?P<oc> o'?clock)?|(?P<noon>noon|midday)|(?P<mid>midnight))\b"
     r"(?: (?:in the|that)(?: same| following| next)? (?P<part>morning|afternoon|evening|night)"
     r"| (?P<night>at night))?"
