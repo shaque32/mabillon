@@ -42,8 +42,13 @@ _WORD = re.compile(
     r"|un(?!lock|load|pack|plug|wrap|fold|til|der|ite|less|it|cle|iv|ion)[a-z]{2,}(?:ed|en|id|ld|nt)"
     r"|turn(?:ed|ing) (?:\w+ ){0,3}?down)"
     r"|(?P<only>only|solely|sole|exclusively|alone|merely|always"
-    r"|by (?:him|her|them|it)sel(?:f|ves)|on (?:his|her|their) own)|(?P<first>first|earliest)"
-    r"|(?P<last>last|latest|final))\b"
+    r"|by (?:him|her|them|it)sel(?:f|ves)|on (?:his|her|their) own"
+    r"|(?<!\bin )(?<!\bin a )(?:(?:a|one) )?single"
+    r"(?= (?:\w+ ){0,3}?(?:calls?|messages?|texts?|sms|contacts?"
+    r"|exchange|time)\b)"
+    r"|(?:just|but) (?:one|once))"
+    r"|(?P<first>first|earliest|(?:open|start|beg[aiu]n)\w* with(?! (?:one|two|an?)\b))"
+    r"|(?P<last>last|latest|final|(?:end|clos|conclud)\w* with))\b"
     r"|(?<=[a-z])(?P<nt>n['’]t)\b",
     re.I,
 )
@@ -91,7 +96,8 @@ _SIDE = re.compile(r"\b(?:before|after|until|till)\b", re.I)
 # A message that itself says no, in the spellings of chats
 _SAYS_NO = re.compile(
     r"\b(?:no|not|never|nah|nope|naw|none|nothing|nobody|noone|nowhere|neither|nor|without|w/o"
-    r"|cannot|hardly|barely|out of|short of|unable|stop\w*|wrong|miss\w*|nada|nunca|sin|ni|nadie|tampoco"
+    r"|cannot|hardly|barely|out of|short of|unable|stop\w*|wrong|miss\w*|nada"
+    r"|nunca|sin|ni|nadie|tampoco"
     r"|(?:un|in|dis|im|non)[a-z]{4,}|(?:refus|declin|fail|cancel\w*|los[te]|lack|forg|dead"
     r"|empty|gone|block|den[iy]|reject|ignor|avoid)\w*)\b"
     r"|\b(?:ai|are|ca|could|did|do|does|had|has|have|is|might|must|need|should|was|were|wo"
@@ -160,6 +166,11 @@ _ONLY_HIM = re.compile(
 )
 _HE_ALONE = re.compile(r"(?P<n>[A-Z][\w'-]*(?: [A-Z][\w'-]*)*) (?:alone|(?:by|on) \w+(?: own)?)$")
 _BUT = re.compile(r"(?:nobody|no one|no) (?:but|else|other(?! than))\b", re.I)
+_EXCHANGE = re.compile(
+    r"\b(?:exchange|conversation|chat|thread|contact|correspondence|communications?|calls|messages"
+    r"|texts|session|discussion|day|evening|morning|night|afternoon)\b",
+    re.I,
+)
 _NOT_ONE = re.compile(r"\b(?:none|neither|nobody|no one|no)\b", re.I)
 _OF_N = re.compile(rf" of (?:the|these|those|her|his|their) (?P<n>{NUMBER})\b", re.I)
 _NONE_TAKEN = re.compile(
@@ -206,7 +217,7 @@ def problem(reach: Reach, p: Part) -> str:
 def _of(reach: Reach, p: Part, t: _Text, rows: Sequence[Any]) -> str:
     read = _read(reach, t, rows)
     own = [m for m in _WORD.finditer(t.all, t.start, t.end) if not _chose(t.all, m)]
-    told = _reported(p, own)
+    told = _reported(reach, p, own)
     for m in own:
         if m.start() in read or _plain(reach, t, m, rows):
             continue
@@ -259,11 +270,13 @@ def _kind(m: re.Match[str]) -> str:
     return "none" if m["no"] or m["nt"] else str(m.lastgroup)
 
 
-def _reported(p: Part, own: Sequence[re.Match[str]]) -> list[re.Match[str]]:
+def _reported(reach: Reach, p: Part, own: Sequence[re.Match[str]]) -> list[re.Match[str]]:
     """The words in what the part says that a message says, which its own words leave out."""
     left = Counter(m[0] for m in own)
     out = []
-    for m in _WORD.finditer(ca._blank(p.words)):  # noqa: SLF001
+    claim = ca._blank(reach.claim)  # noqa: SLF001  # "had not | called her": cut after its "not"
+    at = max(claim.find(ca._blank(p.words)), 0)  # noqa: SLF001
+    for m in _WORD.finditer(claim, at, at + len(p.words)):
         if left[m[0]]:
             left[m[0]] -= 1
         elif not _chose(m.string, m):
@@ -277,12 +290,18 @@ def _says_so(rows: Sequence[Any], m: re.Match[str]) -> bool:
     texts = [r.text for r in rows if r.group and (r.text or "").strip()]
     if not texts:
         return _kind(m) == "none"
+    said = sorted((r for r in rows if r.group and r.text), key=lambda r: r.ts or "")
+    asked = [r.text for r in said if r.direction != said[-1].direction][-1:]
+    if asked:  # a question, and what was answered
+        texts = [said[-1].text]
     word = m[0].lower()
     if word.startswith(("by ", "on ")):
         word = "alone"
     if _NOT_ONLY.match(m.string, m.start()):
         return any(_NOT_ONLY.search(x) for x in texts)
-    if _kind(m) == "none":
+    if word in ("nobody", "no one"):
+        same = re.compile(r"\b(?:nobody|no ?one|none|nadie|not (?:a|one) \w+)\b", re.I)
+    elif _kind(m) == "none":
         same = _SAYS_NO
     else:  # the latest of them answers the others: "is that the only one" "no"
         if re.search(r"(?:\bnot|n['’]t) $", m.string[: m.start()]):
@@ -299,25 +318,36 @@ def _says_so(rows: Sequence[Any], m: re.Match[str]) -> bool:
         want = after[0]
     elif _kind(m) == "none" and _AN_ACT.match(word) and not (of and re.search("\\0|   ", of[0])):
         return False  # "he denied it": of what, code cannot tell
-    elif word in ("nothing", "none"):  # "that he had been paid nothing"
-        held = [
-            _content(w) for w in re.findall(r"[^\W\d_]+", _BEFORE.search(m.string[: m.start()])[0])
-        ]
-        want = next((x for x in reversed(held) if x), set())
+    elif word in ("nothing", "none") or _kind(m) == "only":  # "been paid nothing", "cash only"
+        held = _BEFORE.search(m.string[: m.start()])[0].split()
+        if _kind(m) == "only":
+            held = held[-1:]
+        want = next((x for w in reversed(held) if (x := _content(w))), set())
     else:  # "that he had not", "that it was not his"
         want = set()
     number_too = bool(re.match(r" \d", m.string[m.end() :]))
     side = set(_SIDE.findall((of[0] if of else "").lower()))
-    for n, x in enumerate(texts):
+    for x in texts:
         for c in _clauses(x):
-            if _kind(m) == "none" and c.denied and not c.stems:  # "u coming" "no", "not yet"
-                if any(want & _content(q) for q in texts[:n][-1:]):
+            if same is _SAYS_NO and c.denied and not c.stems:  # "u coming" "no", "not yet"
+                if any(want & _content(q) for q in asked):
                     return True
-            said = c.text if number_too else _NOT_A_NUMBER.sub(" ", c.text)
-            if same.search(said) and (not want or want & _content(c.text)):
+            held = c.text if number_too else _NOT_A_NUMBER.sub(" ", c.text)
+            if _kind(m) != "none" and want:
+                near = any(want & _content(_beside(held, y)) for y in same.finditer(held))
+            else:
+                near = bool(same.search(held)) and (not want or bool(want & _content(c.text)))
+            if near:
                 if side <= set(_SIDE.findall(x.lower())):
                     return True
     return False
+
+
+def _beside(text: str, m: re.Match[str]) -> str:
+    """The two words before an only and the four after it, up to a "no" on either side."""
+    before = re.split(_NO, text[: m.start()])[-1].split()[-2:]
+    after = re.split(_NO, text[m.end() :])[0].split()[:4]
+    return " ".join([*before, *after])
 
 
 def _chose(text: str, m: re.Match[str]) -> bool:
@@ -372,6 +402,8 @@ def _plain(reach: Reach, t: _Text, m: re.Match[str], rows: Sequence[Any]) -> boo
     """Whether the word has a shape that denies nothing, or that the records themselves settle."""
     if _LEADS.match(t.all, m.start()):
         return True
+    if m[0].lower().endswith(" with"):  # a message that "opened with" some words
+        return not _EXCHANGE.search(t.all[t.sentence(m.start())[0] : m.start()])
     if _BLANK.match(t.all, m.start()):  # some record it cites holds no words
         return any(r.group and not (r.text or "").strip() for r in rows)
     if _NOT_TAKEN.match(t.all, m.start()) or _NONE_TAKEN.match(t.all, m.start()):

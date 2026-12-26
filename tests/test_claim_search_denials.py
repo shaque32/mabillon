@@ -153,6 +153,9 @@ def test_a_not_that_denies_nothing(claim):
         ("QUILL wrote NOOR that he had been paid nothing.", "he paid 40 not 60"),
         ("QUILL wrote NOOR about the car, which he denied.", "yes but i didnt touch it"),
         ("QUILL answered NOOR in the negative.", "yes"),
+        ("QUILL insisted to NOOR on cash only.", "zelle only no cash"),
+        ("QUILL replied to NOOR that nobody had.", "no. he did"),
+        ("QUILL told NOOR that Otto had not called him.", "otto called me. i didnt pick up"),
         ("QUILL denied to NOOR that he had taken the car.", "i took the car, not the van"),
         ("QUILL denied it to NOOR.", "not today"),
         ("QUILL wrote NOOR that he was by himself.", "me and otto, not alone here ok"),
@@ -247,3 +250,28 @@ def test_a_search_of_one_persons_calls_shows_no_only(who):
     p.call("03-05 10:00", way="incoming", far=OTTO)
     assert p.refused(claim, part(claim, "shown", a, searches=[hers]))
     assert p.refused(claim, part(claim, "shown", a, searches=[all_ | {"found": 2}]))
+
+
+def test_what_was_answered_counts_and_not_what_was_asked():
+    p = Phone()
+    a = p.message("03-04 10:00", "u never sent the price")
+    b = p.message("03-04 10:05", "i sent it fri", out=True)
+    claim = "QUILL replied to NOOR that he had never sent it."
+    cited = (a, "u never sent the price"), (b, "i sent it fri")
+    assert p.refused(claim, part(claim, "shown", *cited))
+    c = p.message("03-04 10:10", "did u tell otto")
+    d = p.message("03-04 10:12", "no", out=True)
+    claim = "QUILL replied to NOOR that he had not told him."
+    assert p.refused(claim, part(claim, "shown", (c, "did u tell otto"), (d, "no"))) == ""
+
+
+def test_an_exchange_that_opened_with_a_message_and_a_single_call():
+    p = Phone()
+    p.message("03-04 09:00", "", out=True)
+    m = p.message("03-04 09:06", "que es eso")
+    claim = 'The exchange between QUILL and NOOR on March 4, 2026 opened with her "que es eso."'
+    assert p.refused(claim, part(claim, "shown", (m, "que es eso")))
+    p.call("03-04 12:00", 5)
+    c = p.call("03-04 12:02", 95)
+    claim = "Records for March 4, 2026 reflect a single outgoing call from QUILL to NOOR."
+    assert p.refused(claim, part(claim, "shown", c))
