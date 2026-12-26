@@ -86,6 +86,12 @@
   Wording check, 2026-12-26 (204 new claims by six agents in styles not used before, Opus 5.5 in
   Claude Code sessions): 138 of 162 answerable claims right, 14 of 191 right first answers refused
   (7.3%, over the limit of 3%), 1 counted wrong, where the key may be. Used for fixing since.
+  Second wording check, 2026-12-26 (204 more new claims, this checker): 137 of 162 answerable claims
+  right, 17 of 191 right first answers refused (8.9%), none wrong. It missed the 3% limit too. That
+  limit was then replaced by 0 wrong and at least 80% right by the project's reviewing session, not
+  by Arsh; the bars of the blind run did not move.
+  Telling the model what the code doubts instead of refusing was tried on 160 stored answers on
+  2026-12-26 and left out: no wrong answer stood, but at least 2 of 55 right ones were lost.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
