@@ -143,6 +143,13 @@ def test_a_not_that_denies_nothing(claim):
         ("QUILL told NOOR that only the back door was open.", "back door open. front one too"),
         ("QUILL told NOOR that he alone knew.", "only u and otto know"),
         ("QUILL wrote that it was the first of the lamps.", "it is one of the lamps"),
+        # it says no, to something else
+        ("QUILL told NOOR that he could not come after 6.", "i cant come before 6"),
+        ("QUILL wrote NOOR that he was not refusing a refund.", "im not giving a refund"),
+        ("QUILL replied that he did not have it and made no other offer.", "i dont have it"),
+        ("QUILL told NOOR that his account remained unpaid.", "ur all paid up"),
+        ("QUILL wrote back that it had been left unopened.", "i already opened it"),
+        ("The price of 200 was rejected by QUILL in a text to NOOR.", "200 is ok"),
         # the claim's own words again, after the comma
         ("When QUILL wrote NOOR that the car was here, nobody answered.", TEXT),
         ("When QUILL asked who took the jack, nobody said that they had it.", "who took the jack"),
@@ -187,3 +194,28 @@ def test_the_price_right_ones_that_stay_open(claim, text):
     p = Phone()
     m = p.message("03-04 10:00", text)
     assert p.refused(claim, part(claim, "shown", (m, text)))
+
+
+def test_none_of_the_calls_was_answered():
+    p = Phone()
+    a, b = p.call("03-04 09:20", 0, way="missed"), p.call("03-04 09:24", 0, way="missed")
+    c = p.call("03-04 09:31", 125, way="incoming")
+    head = "NOOR called QUILL three times on March 4, 2026, at 9:20, 9:24 and 9:31 a.m., "
+    for tail in ("and none of the three calls was answered.", "and none of them was answered."):
+        parts = (part(head, "shown", a, b, c), part(tail, "shown", a, b))
+        assert "'none'" in p.refused(head + tail, *parts), tail
+    head = "NOOR called QUILL on March 4, 2026, at 9:20 and 9:24 a.m., "
+    tail = "and neither of those calls was answered."
+    parts = (part(head, "shown", a, b), part(tail, "shown", a, b))
+    assert p.refused(head + tail, *parts) == ""
+
+
+def test_the_first_of_two_to_do_something_is_no_order_of_cited_records():
+    p = Phone()
+    p.message("03-04 10:00", "60")
+    m = p.message("03-04 10:02", "last time it was 50", out=True)
+    claim = "On March 4, 2026, QUILL was the first of the two to name a price."
+    assert p.refused(claim, part(claim, "shown", m))
+    b = p.call("03-04 14:05", 60)
+    claim = "Of the calls between QUILL and NOOR on March 4, 2026, the earliest was QUILL's."
+    assert p.refused(claim, part(claim, "shown", b))

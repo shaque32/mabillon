@@ -8,7 +8,8 @@ it. This check asks the question the other way round. Every "not", "no", "never"
 - claim_reach.py read it, or the record's own mark says it ("was not answered", of a missed call);
 - a search of the part carries it, by that module's own test;
 - it stands inside what a message is said to say, and then a message that the part cites must
-  itself say no to something, or hold that very "only" or "first";
+  itself say no, only or first, and in the same clause name the first thing that the claim's own
+  word speaks of ("had not opened it" beside "i havent opened it");
 - or it has one of a few plain shapes that deny nothing, or that code can read off the records:
   "a picture with no text", "lasted only 41 seconds", "no later than", "the first came at 9:20".
 
@@ -25,6 +26,8 @@ from typing import TYPE_CHECKING, Any
 from core.audit import claim_answer as ca
 from core.audit import claim_gaps
 from core.audit.claim_calls import without_untaken
+from core.audit.claim_counts import NUMBER, number
+from core.audit.claim_said import _NO, _clauses, _content, _stem
 
 if TYPE_CHECKING:
     from core.audit.claim_answer import Part
@@ -33,7 +36,10 @@ if TYPE_CHECKING:
 _WORD = re.compile(
     r"\b(?:(?P<no>not|cannot|never|no|nobody|no one|none|nothing|nowhere|neither|nor|without|unable"
     r"|(?:refus|declin|fail|neglect|omit|decid|chose|avoid)\w*(?= (?:to|against)\b)"
-    r"|(?:refus|declin|ignor|avoid|withh[eo]ld|lack)\w*|failure)"
+    r"|(?:refus|declin|ignor|avoid|withh[eo]ld|lack|reject)\w*|failure|den(?:y|ied|ies|ying)"
+    # "unpaid", "left unopened"; an unlocked door is no such word
+    r"|un(?!lock|load|pack|plug|wrap|fold|til|der|ite|less|it|cle|iv|ion)[a-z]{2,}(?:ed|en|id|ld|nt)"
+    r"|turn(?:ed|ing) (?:\w+ ){0,3}?down)"
     r"|(?P<only>only|solely|sole|exclusively|alone|merely|always)|(?P<first>first|earliest)"
     r"|(?P<last>last|latest|final))\b"
     r"|(?<=[a-z])(?P<nt>n['’]t)\b",
@@ -69,6 +75,10 @@ _NOT_A_PERSON = re.compile(
     r"|government)\b[^.;]{0,60}$",
     re.I,
 )
+_THING = re.compile(
+    r"[^,;.:]*?(?=[,;.:]|$|\b(?:and|but|because|since|though|so|if|when|while)\b)", re.I
+)
+_SIDE = re.compile(r"\b(?:before|after|until|till)\b", re.I)
 # A message that itself says no, in the spellings of chats
 _SAYS_NO = re.compile(
     r"\b(?:no|not|never|nah|nope|naw|none|nothing|nobody|noone|nowhere|neither|nor|without|w/o"
@@ -125,21 +135,28 @@ _LEADS = re.compile(  # words that come right after, by what the word is
     re.I,
 )
 _BLANK = re.compile(  # "no text", "without any accompanying words": what one message holds
-    r"(?:no|without|nor|not|neither)\b(?: (?:any|an?|have|has|had|having|hold|carry|contain"
-    r"|include|of (?:which|them|these|the two)|which|has|(?:accompanying|written|message|typed|body"
-    r"|stored|separate|further|other)))*"
+    r"(?:no|without|nor|not|neither|unaccompanied by)\b(?: (?:any|an?|have|has|had|having|hold"
+    r"|carry|contain|include|of (?:which|them|these|the two)|which|has|(?:accompanying|written"
+    r"|message|typed|body|stored|separate|further|other)))*"
     r" (?:text|words?|caption|message (?:text|content))\b(?! (?:messages?|from|to|between|came"
     r"|passed|reached|was sent)\b)",
     re.I,
 )
 _NOT_TAKEN = re.compile(r"without (?:a |any |ever )?(?:connect(?:ion|ing)|an answer)\b", re.I)
+_NOT_ONE = re.compile(r"\b(?:none|neither|nobody|no one|no)\b", re.I)
+_OF_N = re.compile(rf" of (?:the|these|those|her|his|their) (?P<n>{NUMBER})\b", re.I)
+_NONE_TAKEN = re.compile(
+    r"(?:none|neither)\b[^;.]*?\b(?:was|were|got|being)(?: \w+)? (?:answered|picked up|taken"
+    r"|connected)\b",
+    re.I,
+)
 # "The first came at 9:20", "of these the last was", "after the first": one of several just told
 # of, whose order claim_reach.py reads off the cited records
-_ONE_OF = re.compile(
-    r"\bthe (?:first|earliest|last|latest)(?= (?:(?:of (?:them|these|those|which|the (?:two|three"
-    r"|four|five|six|seven|eight|nine|ten|\d+)))\b|(?:was|were|came|went|ran|began|started"
+_ONE_OF = re.compile(  # but "the first of the two to name a price" says more than an order
+    r"\bthe (?:first|earliest|last|latest)(?= (?:of (?:them|these|those|which|the (?:two|three|four"
+    r"|five|six|seven|eight|nine|ten|\d+))\b(?! to\b)|(?:is|was|were|came|went|ran|began|started"
     r"|arrived|left|lasted|lasting|coming|running|being|having|one (?:started|came|was|titled|at))"
-    r"\b|(?:at|on|from|in) )|,)",
+    r"\b(?! to\b)|(?:at|on|from) )|,)",
     re.I,
 )
 _AFTER_IT = re.compile(
@@ -152,10 +169,10 @@ _IN_TURN = re.compile(
     r"[^.;]{0,60}?(?:again|second|then|next|later|lastly|finally|\d|by|at))",
     re.I,
 )
-_TOLD_OF_MANY = re.compile(
-    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|both|twice|several|second"
-    r"|next|other|another|\d+|(?:call|message|text|picture|link|code|image|voicemail|repl(?:ie)?)s)"
-    r"\b",
+_TOLD_OF_MANY = re.compile(  # how many there were, so that the claim's own count is checked
+    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|both|twice|second|next"
+    r"|other|another|\d+ (?:\w+ )?(?:times|(?:call|message|text|picture|link|code|image|voicemail"
+    r"|repl(?:ie)?)s))\b",
     re.I,
 )
 
@@ -174,7 +191,7 @@ def _of(reach: Reach, p: Part, t: _Text, rows: Sequence[Any]) -> str:
     own = [m for m in _WORD.finditer(t.all, t.start, t.end) if not _chose(t.all, m)]
     told = _reported(p, own)
     for m in own:
-        if m.start() in read or _plain(t, m, rows):
+        if m.start() in read or _plain(reach, t, m, rows):
             continue
         if _is_told(t, m):
             told.append(m)
@@ -212,13 +229,31 @@ def _reported(p: Part, own: Sequence[re.Match[str]]) -> list[re.Match[str]]:
 
 
 def _says_so(rows: Sequence[Any], m: re.Match[str]) -> bool:
-    """Whether a cited message says no to something, or has this very only or first."""
+    """Whether a cited message has such a word itself, and of the same thing: "that he had not
+    opened it" beside "i havent opened it", and never beside "not coming, i opened it"."""
     texts = [r.text for r in rows if r.group and (r.text or "").strip()]
     if not texts:
         return _kind(m) == "none"
     word = m[0].lower()
-    same = re.compile(rf"\b(?:{_SAME_WORD.get(word, re.escape(word))})\b", re.I)
-    return any((_SAYS_NO if _kind(m) == "none" else same).search(x) for x in texts)
+    if _kind(m) == "none":
+        same = _SAYS_NO
+    else:  # the latest of them answers the others: "is that the only one" "no"
+        same = re.compile(rf"\b(?:{_SAME_WORD.get(word, re.escape(word))})\b", re.I)
+        texts = texts[-1:]
+    of = _THING.match(m.string, m.end())
+    words = re.findall(r"[^\W\d_]+", of[0] if of else "")
+    after = [x for w in words if (x := {_stem(w)} if _NO.fullmatch(w) else _content(w))]
+    want = after[0] if after else set()
+    side = set(_SIDE.findall((of[0] if of else "").lower()))
+    for n, x in enumerate(texts):
+        for c in _clauses(x):
+            if _kind(m) == "none" and c.denied and not c.stems:  # "u coming" "no", "not yet"
+                if any(want & _content(q) for q in texts[:n][-1:]):
+                    return True
+            if same.search(c.text) and (not want or want & _content(c.text)):
+                if side <= set(_SIDE.findall(x.lower())):
+                    return True
+    return False
 
 
 def _chose(text: str, m: re.Match[str]) -> bool:
@@ -230,7 +265,19 @@ def _read(reach: Reach, t: _Text, rows: Sequence[Any]) -> set[int]:
     text = without_untaken(t.all) if any(r.direction == "missed" for r in rows) else t.all
     text = claim_gaps.GAP.sub(lambda m: " " * len(m[0]), text)
     out = {n for n, (a, b) in enumerate(zip(text, t.all, strict=True)) if a != b}
+    # "none of them was answered"
+    out -= {m.start() for m in _NOT_ONE.finditer(t.all) if not _all_missed(reach, t, m, rows)}
     return out | {m.start() for m, _, _ in reach._spoken(t, text, list(rows))}  # noqa: SLF001
+
+
+def _all_missed(reach: Reach, t: _Text, m: re.Match[str], rows: Sequence[Any]) -> bool:
+    """Whether every call that a "none" speaks of is cited and was missed."""
+    if not rows or any(r.direction != "missed" for r in rows):
+        return False
+    if n := _OF_N.match(t.all, m.end()):
+        return len(rows) >= (number(n["n"]) or 0)
+    others = (reach.search.row(c.id) for p in reach.parts for c in p.records)
+    return all(r.direction == "missed" for r in others if r and not r.group)
 
 
 def _is_told(t: _Text, word: re.Match[str]) -> bool:
@@ -249,14 +296,14 @@ def _is_told(t: _Text, word: re.Match[str]) -> bool:
     return not (aside and "," in m[0])
 
 
-def _plain(t: _Text, m: re.Match[str], rows: Sequence[Any]) -> bool:
+def _plain(reach: Reach, t: _Text, m: re.Match[str], rows: Sequence[Any]) -> bool:
     """Whether the word has a shape that denies nothing, or that the records themselves settle."""
     if _LEADS.match(t.all, m.start()):
         return True
     if _BLANK.match(t.all, m.start()):  # some record it cites holds no words
         return any(r.group and not (r.text or "").strip() for r in rows)
-    if _NOT_TAKEN.match(t.all, m.start()):  # every call it cites is marked so
-        return bool(rows) and all(r.direction == "missed" for r in rows)
+    if _NOT_TAKEN.match(t.all, m.start()) or _NONE_TAKEN.match(t.all, m.start()):
+        return _all_missed(reach, t, m, rows)
     if not (m["first"] or m["last"]):
         return False
     if not _TOLD_OF_MANY.search(t.all[: m.start()] + t.all[m.end() :]):
