@@ -300,6 +300,8 @@ def told(messages: Iterable[tuple[str, datetime | None]]) -> Told:
                     now = sent.hour * 60 + sent.minute
                     hours = {min(hours, key=lambda h: (h - now) % 1440)}
                 out.minutes.update(hours)
+        for m in ca._CLOCK.finditer(text):  # "1pm-3pm"
+            out.minutes.update(ca._minutes(m))
         for m in re.finditer(r"\b(?:(noon|midday)|(midnight))\b", low):
             out.minutes.add(720 if m[1] else 0)
         if sent is None:
@@ -507,7 +509,8 @@ _IT = re.compile(  # "after that", "after that call ended": the clause before
     rf" {_AN_ITEM}\b(?! (?:to|from|with|of|between|in|at|that)\b))"
 )
 _THEN = re.compile(
-    r"\b(?:then|later|subsequently|afterwards?|thereafter|next|in response|in turn|after which"
+    r"\b(?:then|later|subsequently|afterwards?|thereafter|next|in response|in turn"
+    r"|(?:after|before) which"
     r"|(?:after|following) (?:that|this|which)(?: (?:call|text|message)(?: ended)?)?)\b"
     r"(?! than\b| (?:of|day|morning|afternoon|evening|night|week|month|year)\b)"
 )
@@ -639,7 +642,10 @@ class Days:
             if self._told(*m.span()) or _IT.match(t, m.end()) or _TO_A_CLOCK.match(t, m.end()):
                 continue
             b = self._under_end(m)
-            if self._acts(m.end(), b) and not re.match(rf" (?:the )?(?:{_MON}|\d)", t[m.end() : b]):
+            # "two days after Christmas to ask for work": nothing was sent or made there
+            to = re.search(r" to [a-z]+\b", t[m.end() : b])
+            acts = self._acts(m.end(), m.end() + to.start() if to else b)
+            if acts and not re.match(rf" (?:the )?(?:{_MON}|\d)", t[m.end() : b]):
                 under.append((m.start(), b))
         if not self._acts(0, len(t)):
             return [Clause([(0, len(t))])]
@@ -798,9 +804,7 @@ class Days:
     def _in_order(self, first: Sequence[Any], then: Sequence[Any], word: str) -> str:
         """Why some records do not stand before some others, or ""."""
         pairs = [(a, b) for a in first for b in then if self._different(a, b)]
-        if not pairs:
-            return f"{word!r} sets two records in an order: cite both, or that word is open"
-        if any((b.ts - a.ts).total_seconds() >= -2 for a, b in pairs):
+        if not pairs or any((b.ts - a.ts).total_seconds() >= -2 for a, b in pairs):
             return ""
         a, b = pairs[0]
         return f"{word!r} puts {a.id} before {b.id}, and it came after it"
@@ -835,8 +839,12 @@ class Days:
                     and re.match(r" to\b", t[m.end() :])
                 ):
                     continue
-                rows = self._rows_at(m.start(), c)
-                out.append(Reading(m.start(), m.end(), self._in_order(prior.rows, rows, m[0])))
+                rows, before = self._rows_at(m.start(), c), prior.rows
+                if rx is _REPLIED:  # it may answer any record that is cited
+                    rows, before = self._own(m.start()), self.every
+                if m[0].startswith("before"):
+                    rows, before = before, rows
+                out.append(Reading(m.start(), m.end(), self._in_order(before, rows, m[0])))
         return out
 
     def _precedes(self) -> list[Reading]:
@@ -1035,7 +1043,7 @@ class Days:
             if not (m["same"] or m["w"] or t[m.start() :][:4] == "that"):
                 continue
             if self._told(*m.span()):
-                out += self._told_day(m, 0)
+                out += self._told_day(m, 0) if m["same"] else []
                 continue
             c = self._clause(m.start())
             r = self._count(m.start(), m.end(), "later", 0, 0)
@@ -1192,6 +1200,8 @@ class Days:
             c = self._clause(x.at)
             if c is None or not c.rows or self._told(x.at, x.end) or self._ranged(x.at, x.end):
                 continue
+            if any(map(x.fits, self._hours_told(x.at, c))):
+                continue
             ok = any(x.fits(m.hour * 60 + m.minute + m.second / 60)
                      for r in self._rows_at(x.at, c, True) for m in self._ends(r))  # fmt: skip
             out.append(
@@ -1214,6 +1224,8 @@ class Days:
             ):
                 continue
             hours = next(h for n, (_, h) in enumerate(_HOURS) if m[f"h{n}"])
+            if any(in_part(hours, x) for x in self._hours_told(m.start(), c)):
+                continue  # "for six in the morning": the message's own hour
             ok = any(
                 in_part(hours, x.hour * 60 + x.minute)
                 for r in self._rows_at(m.start(), c, True) for x in self._ends(r)
@@ -1221,6 +1233,11 @@ class Days:
             why = "" if ok else f"no record it rests on is of the {m[0]}, in the phone's time"
             out.append(Reading(m.start(), m.end(), why))
         return out
+
+    def _hours_told(self, at: int, c: Clause) -> set[int]:
+        """The minutes of the day that the messages a word speaks of name themselves."""
+        rows = [r for r in self._rows_at(at, c, True) if r.group]
+        return told([(r.text, self._local(r)[0]) for r in rows]).minutes
 
     def _ends(self, r: Any) -> list[datetime]:
         """The local start and, for a call, the end of a record."""
@@ -1313,7 +1330,6 @@ class Days:
             ]
             pairs = [(a, b) for a, b in pairs if a.ts <= b.ts]
             if not pairs:
-                out.append(Reading(*m.span(), f"{word!r} follows another record: cite both"))
                 continue
             kind = m["kind"]
             calls, texts = (

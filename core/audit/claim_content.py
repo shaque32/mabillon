@@ -98,7 +98,7 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
         if not m["cur"]:
             if calls or n == 1 or _NAMES_IT.search(before) or _OF_TIME.match(after):
                 continue
-            if m["w"] and _THE_NUMBER.search(before):
+            if (m["w"] or re.search(r"\bof the $", before)) and _THE_NUMBER.search(before):
                 continue
             if n <= 24 and _AT_AN_HOUR.search(before) or m["d"] and _YEAR.fullmatch(m["d"]):
                 continue
@@ -109,42 +109,6 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
         near = max(1.0, n / 10) if _HEDGE.search(before) else 0
         if not any(abs(n - h) <= near for h in held):
             return " ".join(m[0].split())
-    return ""
-
-
-# ---------------------------------------------------------------- what no message shows
-
-_WHAT_FOR = re.compile(
-    r"\b(?:in order (?:not )?to|so as (?:not )?to|in an? (?:effort|attempt|bid) to|so that"
-    r"|for the purpose of|with the (?:aim|goal|intent(?:ion)?) (?:of|to)"
-    r"|to (?:avoid|evade|conceal|hide|prevent|keep))\b(?P<rest>[^.;,]*)",
-    re.I,
-)
-_ACT = (
-    r"(?:met|went|drove|travel\w*|arrived|walked|paid|bought|sold|delivered|handed|collected"
-    r"|dropped off|stole|opened|viewed|saw|(?:switched|turned) (?:on|off))"
-)
-_DID = re.compile(  # a side did it, or it was done to what was sent
-    rf"(?:\x03|\b(?:he|she|who|and))(?: \w+ly| then| also| later)? (?P<a>{_ACT}|read"
-    r"(?= \x02| (?:the|that|this|his|her|their|it)\b))\b"
-    rf"|\b(?:was|were|been) (?:\w+ly )?(?P<b>{_ACT}|read)\b(?! as\b)",
-    re.I,
-)
-
-
-def no_message_shows(own: str, said: str, texts: Sequence[str]) -> str:
-    """The words of a part that tell what somebody did away from the chat, or what for, when the
-    messages it cites do not say so, or "". `said` has its names marked and its quotes blanked,
-    `own` also what a side is reported to have written."""
-    held = _stems(" ".join(texts))
-    for m in _WHAT_FOR.finditer(said):
-        if not _stems(" ".join(w for w in re.findall(r"[^\W\d_]{4,}", m["rest"])
-                               if w.casefold() not in _PLAIN)) <= held:  # fmt: skip
-            return " ".join(m[0].split()[:4])
-    for m in _DID.finditer(own):
-        act = m["a"] or m["b"]
-        if not _stems(act) & held:
-            return act
     return ""
 
 

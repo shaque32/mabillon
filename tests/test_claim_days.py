@@ -75,7 +75,8 @@ def test_then_needs_the_record_before_it(phone) -> None:  # noqa: ANN001
     first = ("On March 2, 2026, QUILL called ADAIR.", S, "call")
     assert not refused(phone, first, ("ADAIR then called QUILL.", S, "back"))
     alone = ("On March 2, 2026, ADAIR texted QUILL.", "open")
-    assert "cite both" in refused(phone, alone, ("QUILL then called ADAIR.", S, "call"))
+    # nothing cited stands before it, so nothing cited contradicts it
+    assert not refused(phone, alone, ("QUILL then called ADAIR.", S, "call"))
     turned = ("On March 2, 2026, ADAIR called QUILL.", S, "back")
     assert "'then' puts" in refused(phone, turned, ("QUILL then called ADAIR.", S, "call"))
 

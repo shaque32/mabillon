@@ -33,6 +33,7 @@ _ITS_OWN = re.compile(
     r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b\W*)*",
     re.I,
 )
+_ANOTHER = re.compile(r"\band an?\b|[.;]\s")  # "at 1:00 p.m. and a 65-second call"
 _CALL_AT = re.compile(
     r"[ -]*(?:(?:phone|telephone|voice|video|incoming|outgoing) )?call(?: (?:to|from|with))?\s+"
     r"(?:on\s+)?(?:at|about|around|approximately)?(?: (?:about|around|approximately))?\s+",
@@ -58,7 +59,8 @@ def of_two_calls(check: AnswerCheck, claim: str, p: Part) -> str:
     clocks = list(ca._CLOCK.finditer(blank))  # noqa: SLF001
     for x in long:
         m = next((m for m in reversed(clocks) if m.end() <= x.at), None)
-        if not m or not _ITS_OWN.fullmatch(bare[m.end() : x.at]):  # "a 65-second call at 1 p.m."
+        own = bare[m.end() : x.at] if m else ""
+        if not _ITS_OWN.fullmatch(own) or _ANOTHER.search(own) or not m:
             m = next((m for m in clocks if m.start() >= x.end), None)
             if not m or not _CALL_AT.fullmatch(bare[x.end : m.start()]):
                 continue
@@ -97,15 +99,6 @@ def stops(claim: str) -> str:
     """The claim with its quotes blanked, but not the stop of a sentence that ends in one."""
     out = re.sub(r"(?<=\w)([.!?])([\"”])(?=\s+[A-Z])", r"\2\1", claim)
     return ca._blank(out)  # noqa: SLF001
-
-
-def in_sentence(claim: str, span: tuple[int, int], *found: list[re.Match[str]]
-                ) -> list[list[re.Match[str]]]:  # fmt: skip
-    """Of some places in a claim, those in the sentence that a part stands in."""
-    ends = [0, *(m.end() for m in claim_times.SENTENCE.finditer(stops(claim))), len(claim)]
-    lo = max(e for e in ends if e <= max(0, span[0]))
-    hi = next((e for e in ends if e > lo and e >= span[1]), len(claim))
-    return [[m for m in some if lo <= m.start() < hi] for some in found]
 
 
 def in_turn(plain: str, clock: re.Match[str], dates: Sequence[tuple[int, int, date]]) -> list[date]:

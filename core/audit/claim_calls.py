@@ -247,6 +247,13 @@ def without_untaken(said: str) -> str:
     return _UNTAKEN.sub(lambda m: " " * len(m[0]), said)
 
 
+_NO_LOG_HOLDS = re.compile(
+    r"\b(?:declin(?:ed|ing)|reject(?:ed|ing)|ignored|hung up|hang(?:ing)? up|argued|discussed"
+    r"|whispered|shouted|yelled|laughed|cried)\b",
+    re.I,
+)
+
+
 class CallWords:
     """The words of a part that rests on call records alone, against those records."""
 
@@ -260,6 +267,12 @@ class CallWords:
         the name a number is saved under, is held."""
         lines = [self.search.line(r.id).split(" | ", 2)[-1] for r in rows]
         return self._unread(said, lines, frozenset())
+
+    @staticmethod
+    def no_log_holds(said: str) -> str:
+        """A word for what somebody did on the call and no log records, or ""."""
+        m = _NO_LOG_HOLDS.search(said)
+        return m[0] if m else ""
 
     def unread(self, said: str, rows: Sequence[Any]) -> str:
         """The same for a part on messages: the first word that tells more than who wrote to whom,

@@ -39,7 +39,7 @@ from core.audit import (
     claim_who,
 )
 from core.audit.claim_calls import CallWords, of_calls_alone, of_each
-from core.audit.claim_content import Content, figure_not_held, no_message_shows
+from core.audit.claim_content import Content, figure_not_held
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_phones import other_phone
@@ -134,6 +134,7 @@ _LENGTH = re.compile(
     r"(?! (?:later|after|before|earlier|apart|of|past|to|from|spans?|periods?|windows?))",
     re.I,
 )
+_LONG_FIGURE = re.compile(r"\d{1,3}(?:,\d{3})+")
 _LASTED = re.compile(
     r"\b(?:last(?:ed|ing|s)|duration|length)(?: (?:of|for|was|exactly))*\W*$", re.I
 )
@@ -168,28 +169,24 @@ _HAPPENED = re.compile(r"\b(?:did not|didn't|never) (?:happen|occur|take place)"
 _BOUND = re.compile(
     r"\b(?:before|after|until|till|since|by|prior to|following|through)(?: the)? $", re.I
 )
-# What only a reader can say of a message, never one record itself. The first kind a chat can say
-# outright, when one side asks and the other answers; the second and third no record holds. That a
-# reply agreed to something is a reading of it (ruled on the signed key of the public phones).
-# "by any means" and "by means of" say how, not what
-_MEANT = r"mean|(?<!by )(?<!any )(?<!other )means(?! of\b)|meant|meaning"
-_MOOD = (
-    r"slang|refer(?:s|red|ring)? to|refer(?:ence|ring)|impl(?:y|ies|ied|ying)"
-    # "suggested Wednesday", "suggested 7:30" says what stands in the message
-    r"|suggest(?:s|ed|ing)?(?! (?:on )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\d))"
-    r"|intend(?:s|ed|ing)?|hint(?:s|ed|ing)?|agree[sd]?|agreeing"
-    r"|teas(?:es?|ed|ing)|jok(?:es?|ed|ing)|threaten(?:s|ed|ing)?|warn(?:s|ed|ing)?"
+# What only a reader can say of a message, never one record itself: what a quoted word meant, and
+# that a reply agreed (ruled on the signed key of the public phones).
+_MEANING = re.compile(
+    r"(?<=[\"”])[,.]? (?:(?:which|by which|that|a) )?(?:[\w.'’-]+ ){0,2}?"
+    r"(?P<w>mean(?:s|t|ing)|slang for|code(?:word)? for|(?:a )?refer(?:ence|ring|red|s) to"
+    r"|imply(?:ing)?|implied|implies)\b"
+    r"|\bby (?=[\"“\0])[^.;]*?\b(?P<x>meant|referred to)\b"
+    r"|(?:^\W*(?:and |but |, )?|[\"”],? (?:and )?)(?P<y>meaning|meant|agreeing)\b"
+    r"|\b(?:[A-Z][\w-]+|he|she|they|and) (?:both |had )?(?P<z>agreed)\b"
 )
-_WHOSE = (
-    r"belong(?:s|ed|ing)? to(?! (?:one|the same|a single) (?:account|number|contact|user id)\b)"
-    r"|operate[sd]?|control(?:s|led)?(?! (?:buys?|purchases?|deliver\w+|substances?|calls?)\b)"
-    r"|used by|on behalf of|at the direction of"
+# whose an account is: "the account ... used by", "a number belonging to"
+_OWNS = re.compile(
+    r"\b(?:accounts?|numbers?|handles?|profiles?|lines?|(?:tele)?phones?|devices?|usernames?)\b"
+    r"[^.;]{0,60}?\b(?P<w>used by|belong(?:s|ed|ing)? to|(?:operated|controlled) by)\b"
+    r"|\b(?P<x>(?:operates?|operated|controls?|controlled) the (?:\S+ ){0,3}?"
+    r"(?:account|number|phone))\b",
+    re.I,
 )
-_READING = re.compile(rf"\b(?:{_MEANT}|{_MOOD}|{_WHOSE})\b", re.I)
-# "asked whether he meant the blue tile": the meaning is asked for, not claimed
-_ASKED_MEANT = re.compile(r"\bask(?:ed|ing)\b[^.;,]{0,40}\b(?:whether|if|what) [\w-]+ $", re.I)
-_SAID_OUT = re.compile(rf"\b(?:{_MEANT})\b", re.I)
-_OWNS = re.compile(_WHOSE, re.I)
 _IS = re.compile(r"\b(?:is|was|are|were|be|been|being)(?: \w+)? $", re.I)  # "was used by"
 _TALKED = re.compile(r"\b(?:spoke|spoken|speak(?:s|ing)?|talk(?:s|ed|ing))\b", re.I)
 _NONE = re.compile(r"\b(?:no|not|never|none|nothing|neither|without)\b|n['’]t\b", re.I)
@@ -239,7 +236,11 @@ _HOLDS = re.compile(
 )
 _HEDGED = re.compile(r"\b(?:about|approximately|around|roughly|near(?:ly)?|circa|or so)\b", re.I)
 _LOOSELY = re.compile(r"\b(?:shortly|just|soon|moments?|some ?time|early|late|little)\b", re.I)
-_STOPPED = re.compile(r"\b(?:stopped|ceased|only)\b", re.I)
+# "the longest of them", "the first": what is said of several records, not of one
+_ONE_OF = re.compile(
+    r"\b(?:first|last|earliest|latest|only|longest|shortest|former|latter)\b", re.I
+)
+_STOPPED = re.compile(r"\b(?:stopped|ceased|only|of (?:them|these|those))\b", re.I)
 _MONTH_ONLY = re.compile(rf"\b{_MON}\.?,? (\d{{4}})\b", re.I)
 _TO = r"to|through|thru|until|till|into|–|-"
 # What may stand between "between", a day or a time, and the word that joins it to the other end:
@@ -299,6 +300,8 @@ _WEEKDAY = re.compile(
     r"(?! (?:to|through|and|until)\b)",
     re.I,
 )
+# "On Tuesday, ...", "that evening, Tuesday": what stands before a weekday that dates a record
+_DATES = re.compile(r"(?:^|[.;(]\s*|\b(?:on|that|same)(?: the| an?)?(?: \w+ of)? )$", re.I)
 # A zone the claim itself names for its times.
 _NAMED_ZONE = (
     (re.compile(r"\b(?:EST|EDT|ET|Eastern)\b"), "America/New_York"),
@@ -308,6 +311,7 @@ _NAMED_ZONE = (
 )
 _OFFSET = re.compile(r"\b(?:UTC|GMT) ?([+-]\d{1,2})(?!\d)(?::?([0-5]\d))?", re.I)
 # A zone written right after a time: "10:04 PM EST", "10:04 p.m. (UTC-05:00)".
+_AT_THAT_TIME = re.compile(r"\b(?:at|around|about|approximately|by|after|before) $", re.I)
 _LABEL = re.compile(
     r",? ?\(?((?:UTC|GMT)(?: ?[+-]\d\d?(?!\d)(?::?[0-5]\d)?)?|[ECMP][SD]?T\b"
     r"|Eastern|Central|Mountain|Pacific)"
@@ -330,6 +334,13 @@ def _words(s: str) -> str:
     """The words alone: marks, spaces and line breaks between them do not count."""
     s = re.sub(r"\\[nrt]", " ", _plain(s)).replace("'", "")
     return " ".join(re.findall(r"[^\W_]+", s)) or _plain(s)
+
+
+def _stands_in(quote: str, text: str) -> bool:
+    """Whether a message holds a quote letter for letter; a line break may be written as \\n, as a
+    search prints it."""
+    held = " ".join(text.split())
+    return any(" ".join(q.split()) in held for q in (quote, re.sub(r"\\+[nrt]", " ", quote)))
 
 
 def _unescaped(s: str) -> str:
@@ -657,9 +668,8 @@ class AnswerCheck:
                 why = [cut] if cut else []
             why = [*why, *claim_saved.problems(self, claim, p)]
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
-        out = out or self._one_event(claim, answer)
-        if not out and (why := claim_events.Events(self, claim, answer.parts).problem()):
-            out = [why]
+        if not out and (turned := claim_events.swapped(self, claim, answer.parts)):
+            out = [turned]
         return out
 
     def _span(self, claim: str, p: Part) -> tuple[int, int]:
@@ -674,22 +684,6 @@ class AnswerCheck:
         if not p.records:
             ids = sorted({i for s in p.searches for i in self.search.run(s.search, s.filters).ids})
         return [r for i in ids if (r := self.search.row(i))]
-
-    def _one_event(self, claim: str, answer: ClaimAnswer) -> list[str]:
-        """What a clause says of one message or call must rest on one record in all its parts."""
-        parts = [
-            (self._span(claim, p), [r for c in p.records if (r := self.search.row(c.id))])
-            for p in answer.parts
-            if p.finding in ("shown", "differs")
-        ]
-        if two := self.who.mixed(claim, parts):
-            return [
-                f"parts of one clause rest on two records, {two[0]} and {two[1]}: who it was, the"
-                " words, the time and the length are shown together only by one record that has"
-                " them all. Cite that one in every part of the clause, and make what it does not"
-                " hold a part of its own, open"
-            ]
-        return []
 
     def _two_wrong(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """A message whose words are not those the claim quotes, and which differs in another
@@ -730,7 +724,7 @@ class AnswerCheck:
                 out.append(f"no record {r.id!r}: copy the whole id as a search printed it")
                 continue
             is_message = r.id.startswith("msg:")
-            if r.quote and " ".join(r.quote.split()) not in " ".join(rec.text.split()):
+            if r.quote and not _stands_in(r.quote, rec.text):
                 out.append(
                     f"the quote is not in {r.id}: {r.quote!r}; copy a stretch of that message's"
                     " text letter for letter, a short one if need be"
@@ -754,7 +748,7 @@ class AnswerCheck:
             return out
         if not p.records and not p.searches:
             return ["it rests on no record and no search: cite what shows it, or it is open"]
-        if m := self._read_into(p):
+        if m := self._read_into(claim, p):
             return [m]
         went = self._how_it_went(claim, p, beside)
         if p.finding == "differs":
@@ -776,37 +770,33 @@ class AnswerCheck:
         out += self._confirm(claim, p)
         return out or [*self.days.problems(p), *self._details(claim, p, ids, beside)]
 
-    def _read_into(self, p: Part) -> str:
-        """Why a part that says what somebody meant, or whose an account is, stays open: no record
-        holds that. A meaning the chat itself says is another thing: then the part cites at least
-        two messages, from both sides of it."""
-        blank = _blank(p.words)
-        said = [
-            m
-            for m in _READING.finditer(blank)
-            if not (m[0].casefold() == "meant" and _ASKED_MEANT.search(blank[: m.start()]))
-        ]
-        if p.finding == "confirm":  # whose an account is may wait to be confirmed, a meaning not
-            said = [m for m in said if not _OWNS.fullmatch(m[0])]
-        if p.finding == "shown":
-            said = [m for m in said if not self._used_by_tied(p, m)]
-        if not said:
-            return ""
-        if p.finding == "shown" and all(_SAID_OUT.fullmatch(m[0]) for m in said):
+    def _read_into(self, claim: str, p: Part) -> str:
+        """Why a part that says what a quoted word meant, that somebody agreed, or whose an
+        account is, stays open: no record holds that. A meaning the chat itself says is another
+        thing: then the part cites at least two messages, from both sides of it."""
+        at, end = self._span(claim, p)
+        for m in _OWNS.finditer(_blank(claim)[at:end]) if p.finding == "shown" else ():
+            word = "w" if m["w"] else "x"
+            if not self._used_by_tied(p, m.start(word), m.end(word)):
+                return (
+                    f"{m[word]!r} says whose an account is, which no record holds: put it alone in"
+                    " a part of its own, open; the words, the sides and the time can stay shown"
+                )
+        told = self.who.reading(claim).told_at
+        for m in _MEANING.finditer(claim, at, end):
+            kind = next(k for k in "wxyz" if m[k])
+            if any(a <= m.start(kind) < b for a, b in told):
+                continue
             rows = [r for c in p.records if (r := self.search.row(c.id)) and r.group]
-            if len({r.id for r in rows}) > 1 and len({r.direction for r in rows}) > 1:
-                if claim_other.says_meaning(p, rows):
-                    return ""
+            two = len({r.id for r in rows}) > 1 and len({r.direction for r in rows}) > 1
+            if p.finding == "shown" and kind != "z" and two and claim_other.says_meaning(p, rows):
+                continue
             return (
-                f"{said[0][0]!r} says what a person meant. That is shown only when the chat says it"
+                f"{m[kind]!r} says what a person meant. That is shown only when the chat says it"
                 " outright, with the message that asks or explains and the other side's message"
                 " both cited; otherwise that part is open"
             )
-        return (
-            f"{said[0][0]!r} says what a person meant or whose an account is, which no record"
-            f" holds: that part is open. Put {said[0][0]!r} alone in a part of its own, open; the"
-            " words, the sides and the time around it can be shown, in parts without it"
-        )
+        return ""
 
     def _how_it_went(self, claim: str, p: Part, beside: Iterable[str]) -> str:
         """What core/audit/claim_calls.py says of a part that rests on call records alone."""
@@ -824,7 +814,7 @@ class AnswerCheck:
         if p.finding == "differs":
             if all(r.direction == "missed" for r in rows):
                 said = _TALKED.sub(" ", said)  # on a call that nobody took, nobody spoke
-            word = self.calls.not_held(said, rows) or self.calls.open_either_way(said, near)
+            word = self.calls.no_log_holds(said) or self.calls.open_either_way(said, near)
             return word and (
                 f"no call record says whether {word!r} is so, so none differs from it: that part is"
                 " open, and what does differ can be a part of its own"
@@ -835,7 +825,7 @@ class AnswerCheck:
                 " length, not who was on it or whether anyone spoke: that part is open, and the"
                 " call, its day and its length can be parts of their own"
             )
-        if word := self.calls.not_held(said, rows):
+        if word := self.calls.no_log_holds(said):
             return (
                 f"no call record holds {word!r}: a log has the two sides, the way, the start, the"
                 " length, the kind and a missed mark. That part is open, and the call itself can"
@@ -881,12 +871,12 @@ class AnswerCheck:
 
         return near
 
-    def _used_by_tied(self, p: Part, m: re.Match[str]) -> bool:
+    def _used_by_tied(self, p: Part, at: int, end: int) -> bool:
         """Whether "a number used by QUILL" only repeats what an expert tied: the number before it
         is the account, or the phone is the one, that every cited record has as that person's."""
-        if m[0].casefold() not in ("used by", "belonging to") or _IS.search(p.words[: m.start()]):
+        after, before = _plain(p.words[end:]), p.words[:at]
+        if p.words[at:end].casefold() not in ("used by", "belonging to") or _IS.search(before):
             return False
-        after, before = _plain(p.words[m.end() :]), p.words[: m.start()]
         numbers = [re.sub(r"\D", "", n)[-10:] for n in _PHONE.findall(before)]
         numbers += re.findall(r"\bending (?:in |with )?(\d{4})\b", before)
 
@@ -894,6 +884,16 @@ class AnswerCheck:
             return any(re.match(rf"\W*{re.escape(_plain(n))}(?!\w)", after) for n in names)
 
         rows = [r for c in p.records if (r := self.search.row(c.id))]
+        sides = [[x for x in (r.sides[0], *r.sides[1]) if x] for r in rows]
+        if not numbers and sides:  # "the account noor.lamps, used by QUILL", tied to QUILL
+            said = f" {_words(before)} "
+            shown = [
+                [x for x in some if any(f" {_words(n)} " in said for n in self.search.shown_as(x))]
+                for some in sides
+            ]
+            if all(any(named(self.search.names_of(x)) for x in a or b)
+                   for a, b in zip(shown, sides, strict=True)):  # fmt: skip
+                return True
         if not numbers:  # "the TARGET PHONE, used by QUILL"
             is_phone = re.search(r"\b(?:phone|device|item \d+)\W*$", before, re.I)
             return bool(rows and is_phone) and all(
@@ -962,7 +962,9 @@ class AnswerCheck:
         quoted = [_words(q) for q in _QUOTED.findall(p.words) or _QUOTED.findall(claim)]
         if chosen and quoted and not _CLOCK.search(_blank(claim)):
             texts = [_words(r.text) for i in ids if (r := self.search.row(i)) and r.group]
-            if any(f" {q} " in f" {t} " and q != t for q in quoted for t in texts):
+            if not set(quoted) & set(texts) and any(
+                f" {q} " in f" {t} " for q in quoted for t in texts
+            ):
                 return [
                     "the words the claim quotes are only part of the message it cites, the claim"
                     " gives no time of day, and in a report whose maker chose what it holds the"
@@ -1019,7 +1021,7 @@ class AnswerCheck:
             return ""
         if all(r.duration_s is None and r.direction != "missed" for r in calls):
             return f"{calls[0].id} gives no length, so none differs from it: open"
-        if _CLOCK.search(_blank(claim)):
+        if _CLOCK.search(_blank(claim)) or _ONE_OF.search(_blank(p.words)):
             return ""
         at = max(0, claim.find(p.words))
         for o in (o for r in calls for o in self.search.between_same(r)):
@@ -1035,6 +1037,8 @@ class AnswerCheck:
         """Why a part does not differ: a record between the same two sides stands at the very day
         and minute the claim gives, and none of those cited does, so the claim means that one."""
         blank = _blank(claim)
+        if _ONE_OF.search(_blank(p.words)):
+            return ""
         clocks, days = list(_CLOCK.finditer(blank)), list(_DAY.finditer(blank))
         quotes = [q for q in _QUOTED.findall(claim) if len(q.split()) > 3]
         if quotes and len(_EVENT.findall(blank)) == 1 and not _ANSWERED.search(blank):
@@ -1194,7 +1198,7 @@ class AnswerCheck:
             or not texts
             and self.calls.tells(said)
             or self.counter.went_so(claim, self._span(claim, p), rows)
-        ) or (_IN_ORDER.search(said) and not apart):
+        ) or _IN_ORDER.search(said):
             return []
         read = self.calls.unread if texts else self.calls.not_held
         if read(_LENGTH.sub(" ", said), rows):
@@ -1231,7 +1235,10 @@ class AnswerCheck:
             near = 60 if _HEDGED.search(said) or _LOOSELY.search(said) else 30
             if x.use == "gap":  # nobody times a pause to the second
                 near = max(60, x.seconds / 12)
-            if not x.side and not any(abs(h - x.seconds) <= near for h in held):
+            if not any(
+                abs(h - x.seconds) <= near and (not x.side or claim_times.fits_length(x, [h]))
+                for h in held
+            ):
                 return False
         times = [_minute_of(t) for t, _ in self._moments([r.id for r in rows], None, claim)]
         if _clock_ranges(blank):
@@ -1507,14 +1514,9 @@ class AnswerCheck:
             held = [
                 r.duration_s for i in ids if (r := self.search.row(i)) and r.duration_s is not None
             ]
-            by_kind = {}
-            if len({bool(r.group) for r in cited}) > 1:  # each time against its own kind
-                for k in (True, False):
-                    mine = [r.id for r in cited if (not r.group) is k]
-                    by_kind[k] = self._moments(mine, zone, claim)
-            out += self._clocks(
-                claim, inside, moments, asked, at, clocks, told.minutes, held, by_kind
-            )
+            if len({bool(r.group) for r in cited}) > 1:  # a call's hour beside a quoted message
+                moments = self._moments([r.id for r in cited], zone, claim)
+            out += self._clocks(claim, inside, moments, asked, at, clocks, told.minutes, held)
         out += self._spans(claim, p, beside)
         if out and p.finding == "shown":
             out[-1] += (
@@ -1575,7 +1577,7 @@ class AnswerCheck:
     def _unlike(self, claim: str, p: Part) -> list[str]:
         """What a record says of itself and the part says otherwise: its app or kind, its way,
         whether a call was taken, a file it holds."""
-        rows = self._meant(claim, p)
+        rows = [r for c in p.records if (r := self.search.row(c.id))]
         said = claim_other.link_named(self._own_words(claim, p, " "), rows)
         if not rows or any(not self.search.row(c.id) for c in p.records):
             return []
@@ -1643,22 +1645,17 @@ class AnswerCheck:
         for m in _DAY_LIST.finditer(claim):  # "September 28 and 29"
             flat = flat[: m.start()] + " " * len(m[0]) + flat[m.end() :]
         if not why and rows:
+            bare = claim_counts.without_counts(claim, flat)
+            for m in _LONG_FIGURE.finditer(flat):  # the "5" of "5,870" counts nothing
+                bare = bare[: m.start()] + m[0] + bare[m.end() :]
             figure = figure_not_held(
-                claim_counts.without_counts(claim, flat)[at:end],
+                bare[at:end],
                 [f"{r.text} {' '.join(self.search.files_of(r))} {self.search.title(r)}"
                  for r in texts],
                 [self.search.line(r.id) for r in rows],
                 not texts,
             )  # fmt: skip
             why = figure and f"the figure {figure!r} stands in no message it cites"
-        if not why and texts:
-            on = self.counter.names_on(rows)
-            told = no_message_shows(
-                self.counter.marked(self._own_words(claim, p, " ", True), on),
-                self.counter.marked(said, on),
-                [r.text for r in texts],
-            )
-            why = told and f"no message it cites says {told!r}, and no record shows it: open"
         return [why] if why else []
 
     def _none_longer(self, claim: str, p: Part) -> list[str]:
@@ -1914,7 +1911,12 @@ class AnswerCheck:
             return [*named] if sure else [*named, *own]
 
         for m in _WEEKDAY.finditer(words):
-            dated = may_be(m)
+            if _DATES.search(claim[: at + m.start()]) or words[m.end() :][:2] == ", ":
+                dated = may_be(m)
+            elif told.days:  # "was coming Tuesday": not plainly when it was sent
+                dated = [*told.near(False), *own]
+            else:
+                continue
             beside = (
                 _DAY.match(words, m.end() + 2) if words[m.end() : m.end() + 2] == ", " else None
             )
@@ -1975,15 +1977,11 @@ class AnswerCheck:
         ranges: list[tuple[int, int, int, int]],
         told: set[int],
         held: list[int],
-        by_kind: dict[bool, list[tuple[datetime, bool]]],
     ) -> list[str]:
         out = []
-        plain, every = _blank(claim), moments
+        plain = _blank(claim)
         places = [m.start() for m in _CLOCK.finditer(_undated(plain))]
         for m in _CLOCK.finditer(_undated(words)):
-            moments = every
-            if by_kind and (k := claim_times.of_calls(_undated(words), *m.span())) is not None:
-                moments = by_kind[k]
             wanted = _minutes(m)
             # "2:03" may be a call's length, and "1:00 p.m." is none
             if held and not m[3] and (ran := _RAN.match(words, m.start())):
@@ -1996,10 +1994,13 @@ class AnswerCheck:
                     continue
             if not wanted:
                 continue
-            if wanted & told and claim_times.is_told(
-                plain, at + m.start(), at + m.end(), places, _times_in(plain)
+            if wanted & told and (
+                not _AT_THAT_TIME.search(plain[: at + m.start()])
+                or claim_times.is_told(
+                    plain, at + m.start(), at + m.end(), places, _times_in(plain)
+                )
             ):
-                continue
+                continue  # "set for 1pm to 3pm": an hour that the message speaks of
             if not any(known for _, known in moments):
                 if not re.search(r"\b(UTC|GMT)\b", claim):
                     out.append(

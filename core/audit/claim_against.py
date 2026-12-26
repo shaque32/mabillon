@@ -1,17 +1,17 @@
 """What a claim reports, held word for word against what its teller wrote.
 
 `claim_said` asks whether the message says something else of one thing: a room, a name, a day.
-Here the whole of a report is laid beside the cited messages of whoever is said to have written
-it, and beside what they answer. It is open when the one denies and the other does not, when a
-figure or a word stands only in the other side's message, when another word stands in the very
-place of a claimed one, when a number has another unit or bound, and when no word of it is held.
+Here a report is laid beside the cited messages of whoever is said to have written it, and beside
+what they answer. It is refused only where they contradict it: the one denies and the other does
+not, a figure stands only in the other side's message, the very opposite of a word stands in its
+place, or a number has another unit, bound or time. Words that no message holds are let through.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from core.audit import claim_answer as ca
 from core.audit import claim_said as cs
@@ -21,10 +21,6 @@ from core.audit.claim_counts import NUMBER, number
 if TYPE_CHECKING:
     from core.audit.claim_said import _Report
 
-TELLS = (  # verbs of telling, as a claim writes them
-    "told tells asked asks wrote writes said says texted texts messaged replied replies answered"
-    " answers responded responds stated informed confirmed admitted demanded requested instructed"
-).split()
 _FREE = frozenset(  # words a report brings of its own: of telling, of the parties, of the time
     (
         "whether ask asked asking say said saying says tell told telling write wrote reply replied"
@@ -45,10 +41,6 @@ _FREE_STEMS = {re.sub(r"(?<=\w\w)(?:ing|ed|es|s|e)$", "", w)[:5] for w in _FREE}
 _ENDS = re.compile(r"[.!?;,\n:()\"“”]+|\b(?:and|but|because|cuz|cause|so)\b", re.I)
 _WORD = re.compile(r"[^\W_]+(?:'[a-z]+)?")
 _HANDLE = re.compile(r"\S*[^\W_][.@_][^\W_]\S*")  # "jr.parts.nyc" is somebody
-_NAMES_NEXT = re.compile(
-    r"a|an|the|this|that|his|her|their|my|your|ur|our|is|are|was|were|be|been"
-    r"|from|at|in|on|with|for|of|about|by|into"
-)
 _OPPOSITES = (
     ("buy", "bought", "sell", "sold"), ("open", "opened", "close", "closed"),
     ("full", "full", "empty", "empty"), ("win", "won", "lose", "lost"),
@@ -107,28 +99,10 @@ def stem(word: str) -> str:
     return cs._stem(word)
 
 
-class _Word(NamedTuple):
-    word: str
-    stem: str
-    named: bool  # after "the", "his", "was": what somebody or something is, not what is done
-
-
-_BORDER = _Word("", "", False)
-
-
-def _runs(text: str) -> list[list[_Word]]:
-    """The words of weight of each clause in their order, between two marks of its ends."""
-    out = []
-    for x in _ENDS.split(cs._plain(text)):
-        kept, last = [], ""
-        for w in _WORD.findall(cs._NO.sub(" ", x or "")):
-            low = w.casefold().replace("'", "")
-            if low not in cs._EMPTY:
-                kept.append(_Word(w, stem(w), bool(_NAMES_NEXT.fullmatch(last))))
-            last = low
-        if kept:
-            out.append([_BORDER, *kept, _BORDER])
-    return out
+def _runs(text: str) -> list[list[str]]:
+    """The words of weight of each clause."""
+    split = (_WORD.findall(cs._NO.sub(" ", x or "")) for x in _ENDS.split(cs._plain(text)))
+    return [[w for w in x if w.casefold().replace("'", "") not in cs._EMPTY] for x in split]
 
 
 def _opposite(s: str) -> set[str]:
@@ -140,27 +114,6 @@ def _opposite(s: str) -> set[str]:
     return out
 
 
-def _alike(a: _Word, b: _Word) -> bool:
-    """Two words that may be forms or shortenings of each other: only a first letter is asked."""
-    return a.stem[:1] == b.stem[:1] or bool({a.stem, b.stem} & cs._HOLLOW)
-
-
-def _own_words(text: str) -> set[str]:
-    """The stems of a report that its messages must hold: no names, no words of telling or time."""
-    return {
-        stem(w)
-        for w in _WORD.findall(cs._NO.sub(" ", _HANDLE.sub(" ", cs._plain(text))))
-        if w.islower()
-        and len(w) > 2
-        and w.replace("'", "") not in cs._EMPTY
-        and w not in _FREE
-        and w not in _UNIT
-        and not re.fullmatch(NUMBER, w)
-        and not cs._YES.fullmatch(w)
-        and stem(w) not in cs._HOLLOW
-    }
-
-
 def problem(t: _Report, others: Sequence[Any]) -> str:
     """Why a report is not what its messages say, or "". `others` are the other cited messages."""
     own = [cs._plain(r.text) for r in t.mine]
@@ -169,11 +122,10 @@ def problem(t: _Report, others: Sequence[Any]) -> str:
     return (
         _other_figure(t, others)
         or _denied(t, own, others)
-        or _swapped(t, own, others)
+        or _opposed(t, own, others)
         or _measured(t.text, own)
         or _timed(t.text, own)
         or _whose(t, own)
-        or _unheld(t, own, others)
     )
 
 
@@ -202,49 +154,9 @@ _ASKED = re.compile(
 
 
 _DOES = re.compile(r"\b(?:can|could|will|would|did|do|am|is|was|have|had)\b", re.I)
-_DOUBT = re.compile(r"\b(?:maybe|might|perhaps|possibly|unless|if (?:you|u|ya))\b", re.I)
-_HEDGED = re.compile(  # any word of a claim that may stand for such a doubt
-    r"\b(?:maybe|might|perhaps|possib\w+|prob\w*|likely|if|unless|provided|depend\w*|condition\w*"
-    r"|hop\w+|think\w*|thought|guess\w*|could|may|unsure|seem\w*|appear\w*|tr(?:y|ied|ying)"
-    r"|suppos\w*|consider\w*|whether|once|when|until|tentativ\w*|in (?:return|exchange))\b",
-    re.I,
-)
-
-
-def _in_doubt(text: str, own: list[str]) -> str:
-    """The message says "maybe" or "if you" of what the claim reports as settled."""
-    if _HEDGED.search(text):
-        return ""
-    held = [
-        (cs._content(x), _DOUBT.search(x))
-        for y in own
-        for x in re.split(r"[.!?\n]+", y)
-        if x.strip()
-    ]
-    stems = cs._content(text)
-    most = max((len(stems & x) for x, _ in held), default=0)
-    here = [m for x, m in held if len(stems & x) == most]
-    if most and all(here):
-        return f"the message it cites says it with {here[0][0]!r}"  # type: ignore[index]
-    return ""
-
-
 _FINAL = re.compile(
     r"\b(?:settled|landed|compromised|closed|shook hands) (?:up)?(?:on|at)\b[^.;,\d]{0,20}?\$?"
     r"(?P<n>\d+)",
-    re.I,
-)
-_HOW = re.compile(  # "angrily asked", "told her calmly"
-    rf"\b(?P<a>[a-z]+ly) (?:{'|'.join(TELLS)})\b"
-    rf"|\b(?:{'|'.join(TELLS)})(?: \w+)? (?P<b>[a-z]+ly)\b",
-    re.I,
-)
-_NOT_HOW = re.compile(  # of time, number, order or way: what records can hold, or judged elsewhere
-    r"(?:approximate|rough|ear|near|short|exact|precise|on|direct|subsequent|previous|recent|brief"
-    r"|immediate|prompt|quick|dai|week|month|hour|night|year|separate|joint|respective|successive"
-    r"|consecutive|final|initial|original|former|most|part|simp|mere|specific|additional|similar"
-    r"|present|current|repeated|frequent|regular|occasional|sudden|instant|swift|simultaneous"
-    r"|private|public|personal|express|explicit|literal|actual|rep|fami|ju|app|supp)ly",
     re.I,
 )
 _A_NUMBER = re.compile(r'["“]\W*\$?\d+\W*["”] (?P<w>[a-z]{4,})')
@@ -256,11 +168,7 @@ def beside_report(claim: str, words: str, rows: Sequence[Any], near: Sequence[An
     texts = [cs._plain(r.text) for r in near if r.group]
     if not texts or not any(r.group for r in rows):
         return ""
-    whole = " ".join(texts).casefold()
-    for m in _HOW.finditer(ca._blank(words)):
-        how = (m["a"] or m["b"]).casefold()
-        if not _NOT_HOW.fullmatch(how) and how not in whole:
-            return f"no message it cites says {how!r}, and no record holds how a thing was said"
+    whole = " ".join(texts)
     held = {stem(w) for w in _WORD.findall(whole)}
     for m in _A_NUMBER.finditer(words):
         w = m["w"]
@@ -287,7 +195,7 @@ def problem_of_part(words: str, rows: Sequence[Any]) -> str:
     words = cs._plain(words)
     if not own or re.search(r'["“”]', words) or _ASKED.search(words) or cs._LESS.search(words):
         return ""
-    why = "" if cs._NO.search(words) else _denies_it(words, own, False) or _in_doubt(words, own)
+    why = "" if cs._NO.search(words) else _denies_it(words, own, False)
     return why or _measured(words, own) or _timed(words, own)
 
 
@@ -320,7 +228,7 @@ def _denied(t: _Report, own: list[str], others: Sequence[Any]) -> str:
         return ""
     if cs._ASKS.match(t.verb):
         return ""
-    if why := _denies_it(text, own) or _in_doubt(text, own):
+    if why := _denies_it(text, own):
         return why
     if cs._LESS.search(text):
         return ""
@@ -341,37 +249,20 @@ def _denied(t: _Report, own: list[str], others: Sequence[Any]) -> str:
     return ""
 
 
-def _swapped(t: _Report, own: list[str], others: Sequence[Any]) -> str:
-    """Another word stands between the same two words: "call a lawyer", of "call the union". And
-    the very opposite of a word stands beside another word of the report."""
-    mine = [c for x in own for c in _runs(x)]
-    told = _runs(t.text)
-    said = {w.stem for c in told for w in c}
-    known = {w.stem for c in (*mine, *(c for r in others for c in _runs(r.text))) for w in c}
-    asks = _ASKED.search(t.text) or cs._ASKS.match(t.verb)
-    for c in told:
-        here = {w.stem for w in c} - {""}
-        for x, w, y in zip(c, c[1:], c[2:], strict=False):
-            if not w.word.islower() or len(w.word) < 3 or w.stem in _FREE_STEMS | known:
+def _opposed(t: _Report, own: list[str], others: Sequence[Any]) -> str:
+    """The very opposite of a word stands beside another word of the report."""
+    if _ASKED.search(t.text) or cs._ASKS.match(t.verb) or cs._NO.search(t.text):
+        return ""
+    mine = [_runs(x) for x in own]
+    known = {stem(w) for r in (*t.mine, *others) for w in _WORD.findall(cs._plain(r.text))}
+    for told in _runs(t.text):
+        for w in told:
+            if stem(w) in known:
                 continue
-            opposite = set() if asks or cs._NO.search(t.text) else _opposite(w.stem)
-            for o in mine:
-                there = {u.stem for u in o} - {""}
-                if (turned := opposite & there) and here & there:
-                    return f"the message it cites says {turned.pop()!r}, and the claim {w.word!r}"
-                for p, u, q in zip(o, o[1:], o[2:], strict=False):
-                    if (
-                        u.stem not in said | _FREE_STEMS
-                        and not _alike(u, w)
-                        and not u.word.isdigit()
-                        and (p.stem, q.stem) == (x.stem, y.stem)
-                        and (x is not _BORDER or y is not _BORDER)
-                        and w.named
-                        and u.named  # "left" for "departed" is no other thing
-                    ):
-                        return (
-                            f"the message it cites says {u.word!r} where the claim has {w.word!r}"
-                        )
+            for held in (h for x in mine for h in x):
+                there = {stem(u) for u in held}
+                if (turned := _opposite(stem(w)) & there) and {stem(u) for u in told} & there:
+                    return f"the message it cites says {turned.pop()!r}, and the claim {w!r}"
     return ""
 
 
@@ -437,20 +328,3 @@ def _whose(t: _Report, own: list[str]) -> str:
         if of == {"my"}:
             return f"the message it cites says 'my {m[2]}', its sender's own"
     return ""
-
-
-def _unheld(t: _Report, own: list[str], others: Sequence[Any]) -> str:
-    """No word of a report stands in its message, nor in what that answers."""
-    texts = [*own, *(cs._plain(r.text) for r in others)]
-    held = [w.casefold() for x in texts for w in _WORD.findall(x)]
-    if not _own_words(t.text) or not any(len(w) > 2 for x in own for w in _WORD.findall(x)):
-        return ""
-    if figures_in(t.text) & set().union(*map(figures_in, texts)):
-        return ""
-    told = [w.casefold() for w in _WORD.findall(cs._plain(t.text))]
-    told = [w for w in told if w.replace("'", "") not in cs._EMPTY]
-    if any(
-        min(len(a), len(b)) > 2 and a[:2] == b[:2] or stem(a) == stem(b) for a in told for b in held
-    ):
-        return ""
-    return f"no word of {t.text.strip()[:60]!r} stands in the message it cites"

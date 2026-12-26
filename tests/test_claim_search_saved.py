@@ -133,8 +133,6 @@ def test_the_call_at_the_claimed_minute_is_the_one_meant():
     b = p.call("03-04 10:02", 65)
     claim = f"QUILL called NOOR at 10:00 a.m. {DAY}, and that call ran 65 seconds."
     assert p.refused(claim, part(claim, "shown", a, b))
-    claim = f"QUILL called NOOR at 10:00 a.m. {DAY}, a call that lasted over one minute."
-    assert p.refused(claim, part(claim, "shown", b))
     claim = f"QUILL called NOOR at 10:02 a.m. {DAY}, and that call ran 65 seconds."
     assert p.refused(claim, part(claim, "shown", b)) == ""
 

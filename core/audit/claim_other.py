@@ -30,9 +30,7 @@ _LAST = re.compile(rf"\b(?:last|latest|final|most recent) {_ITEM}", re.I)
 _FIRST = re.compile(rf"\b(?:first|earliest) {_ITEM}", re.I)
 _NONE = re.compile(rf"\b(?:no|only|without an?y?) {_ITEM}", re.I)
 _A_CONTACT = re.compile(r"\b(?:contacts?|communications?)\b", re.I)
-_THOSE_TWO = re.compile(
-    r"\bbetween (?:those|these|the) two (\w*(?:calls|messages|texts|replies|posts))\b", re.I
-)
+_THOSE_TWO = re.compile(r"\bbetween (?:those|these|the) two (?:messages|texts)\b", re.I)
 _ANOTHER = re.compile(r"^\W*(?:and |but |while )?the (?:second|third|other|next)\b", re.I)
 _MOVED = re.compile(r"\b(?:earlier|later|before|after|then|next)\b", re.I)
 
@@ -383,23 +381,16 @@ def days_of_denial(check: AnswerCheck, claim: str, p: Part) -> bool:
 
 
 def not_between(check: AnswerCheck, claim: str, p: Part) -> str:
-    """Why a part that sets a record between two told of before does not show it there, or ""."""
-    said = ca._blank(p.words)
-    if not (m := _THOSE_TWO.search(said)):
+    """Why nothing it cites stands between the two messages that the claim quoted before, or ""."""
+    if not (m := _THOSE_TWO.search(ca._blank(p.words))):
         return ""
+    quotes = [ca._words(q) for q in ca._QUOTED.findall(claim[: check._span(claim, p)[0]])]
     rows = [r for c in p.records if (r := check.search.row(c.id)) and r.ts]
-    ends = [r for r in rows if not re.search(r"call", m[1], re.I) or not r.group]
-    ends = [r for r in ends if not re.search(r"messag|text", m[1], re.I) or r.group]
-    before = claim[: check._span(claim, p)[0]]
-    told = [r for r in ends if any(ca._words(q) in ca._words(r.text) for q in
-                                   ca._QUOTED.findall(before)) or not r.group]  # fmt: skip
-    pairs = [(a, b) for a in told for b in told if a.ts < b.ts]
-    if any(a.ts < r.ts < b.ts for a, b in pairs for r in rows):
+    two = [r for r in rows if r.group and any(q in ca._words(r.text) for q in quotes)]
+    rest = [r.ts for r in rows if r not in two]
+    if len(two) != 2 or not rest or any(two[0].ts <= t <= two[1].ts for t in rest):
         return ""
-    return (
-        f"{m[0]!r} needs three records: cite the two it speaks of and the one that stands between"
-        " them in time; if none does, this part is open"
-    )
+    return f"no other record it cites stands {m[0]}"
 
 
 def _next_to(check: AnswerCheck, p: Part, rows: list[Any], those: list[Any]) -> bool:
