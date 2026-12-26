@@ -40,7 +40,8 @@ _AT_AN_HOUR = re.compile(  # "at 8", "a little after eleven": an hour, which the
     re.I,
 )
 _OF_TIME = re.compile(  # and a number of days or of the people and records that others check
-    r"^(?:st|nd|rd|th)?[ -](?:\w+ )?(?:seconds?|minutes?|hours?|days?|nights?|weeks?|months?|years?"
+    r"^ quarters of\b|^(?:st|nd|rd|th)?[ -](?:\w+ )?(?:seconds?|minutes?|hours?|days?|nights?"
+    r"|weeks?|months?|years?"
     r"|o'clock|hrs?|mins?|secs?|a\.?m|p\.?m|half of|men|women|people|persons?|individuals?|parties"
     r"|sides|(?:tele)?phones?|devices?|handsets?|numbers?|accounts?|users?|subjects?|defendants?"
     r"|contacts?|participants?|members?|apps?|platforms?|chats?|groups?|occasions?|parts|records?"
@@ -48,6 +49,12 @@ _OF_TIME = re.compile(  # and a number of days or of the people and records that
     r"|more|separate|different|distinct|further|additional)\b|^ of (?:them|these|those|which)\b"
     r"|^ of the (?:\w+ )?(?:men|women|people|messages?|texts?|calls?|entries|records?)\b"
     rf"|^ of the {NUMBER}\b",
+    re.I,
+)
+_OF_WORDS = re.compile(  # "gave two prices", "a six-digit code": counted by whoever reads the text
+    r"^[ -](?:[a-z]+ )?(?P<n>prices|figures|amounts|sums|options|choices|alternatives|questions"
+    r"|requests|reasons|conditions|things|items|names|addresses|links|codes|dates|times|points"
+    r"|topics|matters|instructions|details|lines|sentences|digits?|letters?|characters?)\b",
     re.I,
 )
 _HEDGE = re.compile(
@@ -82,6 +89,23 @@ def figures_in(text: str) -> set[float]:
     return out
 
 
+_CODE = re.compile(
+    r"(?<!short )(?<!area )(?<!country )\b(?:code|pin|passcode|password)\b"
+    r"(?: (?:of|is|was|number|no\.?|reading))*[:,]? (?P<n>\d+(?:-\d+)+|\d{3} \d{3}|\d{4} \d{4})"
+    r"(?![\d-])",
+    re.I,
+)
+
+
+def code_not_held(said: str, texts: Sequence[str]) -> str:
+    """The first code of several groups, "419-081", whose digits run through no message cited."""
+    held = [re.sub(r"(?<=\d)[ -](?=\d)", "", unicodedata.normalize("NFKC", t)) for t in texts]
+    if not any(re.search(r"\d", t) for t in held):
+        return ""
+    codes = (m["n"] for m in _CODE.finditer(said))
+    return next((c for c in codes if not any(re.sub(r"\D", "", c) in t for t in held)), "")
+
+
 def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls: bool) -> str:
     """The first figure of a part that no message it cites holds, or "". `said` is the part with
     its quotes, days, times, names, telephone numbers and counts blanked."""
@@ -98,6 +122,9 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
             continue  # a name with a number in it
         if not m["cur"]:
             if calls or n == 1 or _NAMES_IT.search(before) or _OF_TIME.match(after):
+                continue
+            of = _OF_WORDS.match(after)
+            if of and n <= 12 and not any(of["n"][:4].casefold() in t.casefold() for t in texts):
                 continue
             if (m["w"] or re.search(r"\bof the $", before)) and _THE_NUMBER.search(before):
                 continue

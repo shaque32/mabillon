@@ -113,3 +113,118 @@ def test_a_right_report_in_other_words_passes(claim: str, texts: list[str]) -> N
 def test_what_the_message_only_asks_and_the_claim_too_does_not_differ() -> None:
     claim = "ADEYEMI asked QUILL whether the lamp was fixed."
     assert "does not differ" in _refusal(claim, ["<is the lamp fixed?"], "differs")
+
+
+# ---------------------------------------------------------------- what a message says for certain
+
+
+def _split(claim: str, texts: list[str]) -> str:
+    """Who told it rests on the last message, and what was told on what that answers too."""
+    p = _phone()
+    ids = [
+        (p.message(f"03-04 10:{n:02}", t[1:], out=t[0] == ">", app="SMS", far=NOOR), t[1:])
+        for n, t in enumerate(texts)
+    ]
+    at = claim.find(" to which ") if '"' in claim else claim.find(" that ")
+    if len(ids) == 1 or at < 0:
+        return p.refused(claim, part(claim, "shown", *ids))
+    first = ids[0] if '"' in claim else ids[-1]
+    return p.refused(claim, part(claim[:at], "shown", first), part(claim[at + 1 :], "shown", *ids))
+
+
+@pytest.mark.parametrize(
+    ("claim", "texts"),
+    [
+        # a code, a length, a day, a count
+        ("QUILL received a text giving the WhatsApp code 419-081.", ["<WhatsApp code: 419-018"]),
+        ("ADEYEMI told QUILL that the pump would take 25 minutes.", ["<pump takes 45 min"]),
+        ("QUILL received a code expiring in 15 minutes.", ["<code 5512, expires in 10 mins"]),
+        ("ADEYEMI told QUILL that the visit was on the 9th.", ["<visit is the 19th at 2"]),
+        ("According to ADEYEMI's text, the sale was set for April.", ["<sale is in may"]),
+        ("The sale was announced by ADEYEMI as set for Friday, March 13.", ["<sale fri mar 20"]),
+        ("ADEYEMI told QUILL that the box held three lamps.", ["<box has 2 lamps"]),
+        # another app
+        ("ADEYEMI told QUILL that she had only been using WhatsApp.", ["<was only using Signal"]),
+        ("QUILL told ADEYEMI that he had deleted Snapchat.", [">i deleted instagram"]),
+        # denied with a verb that means the same, or by a no to what was asked
+        (
+            "ADEYEMI told QUILL that she had received the package.",
+            [">just sent you the package", "<No, I didn’t get that one. Have a good day!"],
+        ),
+        ("QUILL acknowledged using Otto's truck.", [">i never used his truck, ask him"]),
+        ("QUILL told ADEYEMI that he had phoned Otto.", [">didnt call otto"]),
+        (
+            "ADEYEMI told QUILL that she would be around on Thursday.",
+            [">u around thurs?", "<no. stay away from the shed"],
+        ),
+        (
+            "QUILL told ADEYEMI that he had not received the keys.",
+            ["<did you get the keys?", ">got them, thanks"],
+        ),
+        # said of somebody else
+        ("ADEYEMI told QUILL that she wanted out.", ["<otto wants out"]),
+        ("ADEYEMI wrote to QUILL that she was sick.", ["<my brother is sick"]),
+        ("QUILL informed ADEYEMI that he had the keys.", [">Otto has the keys"]),
+    ],
+)
+def test_a_plain_contradiction_does_not_pass(claim: str, texts: list[str]) -> None:
+    why = _split(claim, texts)
+    assert why and "went the other way" not in why
+
+
+@pytest.mark.parametrize(
+    ("claim", "texts"),
+    [
+        ("ADEYEMI sent QUILL the code 553-988.", ["<your code is 553988"]),
+        ("QUILL received a text with a six-digit WhatsApp code.", ["<WhatsApp code: 419-018"]),
+        ("ADEYEMI told QUILL that she would be there in about 20 minutes.", ["<there in 18 min"]),
+        ("ADEYEMI told QUILL that the drive took an hour and 30 minutes.", ["<its a 90 min drive"]),
+        (
+            "ADEYEMI told QUILL that ticket 12 showed 1,840 pounds and that she needed the paper.",
+            ["<ticket 12 shows 1,840 pounds. i need the paper"],
+        ),
+        (
+            "QUILL gave ADEYEMI two prices, 200 for the lamp and 90 for the desk.",
+            [">200 for the lamp, 90 for the desk"],
+        ),
+        (
+            "The picnic was announced by ADEYEMI as taking place on Saturday, March 14.",
+            ["<picnic sat mar 14 at the park"],
+        ),
+        ("QUILL told ADEYEMI that he had seen it on Facebook.", [">saw it on fb"]),
+        (
+            "ADEYEMI told QUILL that she had switched to Signal.",
+            ["<not on whatsapp anymore, im on signal"],
+        ),
+        # a denial of something else, up to a time, or by somebody else
+        (
+            "QUILL told ADEYEMI that he wanted the blue bike.",
+            [">i dont want the red bike, the blue one is good"],
+        ),
+        ("QUILL told ADEYEMI that he had met Otto on Friday.", [">never met otto until friday"]),
+        ("QUILL told ADEYEMI that she had paid for lunch.", [">i didnt pay for lunch, u did"]),
+        ("QUILL told ADEYEMI that he wanted to keep the dog.", [">i dont want to give the dog up"]),
+        ("QUILL told ADEYEMI that he was out of paint.", [">dont have any paint"]),
+        ("ADEYEMI told QUILL that she would be home on Sunday.", [">are you away sunday?", "<no"]),
+        (
+            "ADEYEMI told QUILL that he could come on Thursday.",
+            [">do you mind if i come thurs?", "<no, come"],
+        ),
+        # whom it is said of
+        ("ADEYEMI told QUILL about Otto, writing that he wanted out.", ["<otto wants out"]),
+        ("ADEYEMI wrote to QUILL that she was sick.", ["<otto is mad, im sick"]),
+        ("QUILL told ADEYEMI that she would get it by Thursday.", [">ill get it to u by thursday"]),
+        # a heading, and an answer after a quote
+        (
+            'A text beginning "Lamp House:" came to QUILL from ADEYEMI.',
+            ["<Lamp House: Got old lamps? Bring them in."],
+        ),
+        (
+            'ADEYEMI told QUILL that she was "paying 90 cash," to which QUILL responded that he'
+            " sold through Otto.",
+            ["<paying 90 cash", ">i sell thru otto"],
+        ),
+    ],
+)
+def test_what_is_no_plain_contradiction_passes(claim: str, texts: list[str]) -> None:
+    assert _split(claim, texts) == ""

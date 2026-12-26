@@ -55,7 +55,7 @@ _NO_DENIAL = re.compile(
 _LESS = re.compile(  # other ways to deny
     r"\b(?:stop\w*|quit|fail\w*|forgot\w*|miss(?:ed|ing)?|without|instead|un\w{3,}|less|lost|out of"
     r"|too|only|away|gone|cancel\w*|skip\w*|sold|empty|broke\w*|dead|off|nvm|x|neg\w*|ain|late"
-    r"|leave|hold off|wait|if|unless|until|till|rather|doubt\w*|dunno|idk|closed|w/?o)\b",
+    r"|leave|hold off|pass on|wait|if|unless|until|till|rather|doubt\w*|dunno|idk|closed|w/?o)\b",
     re.I,
 )
 _YES = re.compile(
@@ -64,6 +64,13 @@ _YES = re.compile(
     r"|np|no problem|confirm\w*|copy|got it|gotcha|10-?4|i did|i am|it is|thanks?|thx|ty|si|da)\b",
     re.I,
 )
+# "out of paint" is told of "dont have any paint", "met him on friday" of "never met til friday"
+_LACKS = re.compile(
+    r"\b(?:out of|without|short of|lack\w*|missing|no longer|lost|sold|off|out|down|dead|gone"
+    r"|await\w*|wait\w*|need\w*)\b",
+    re.I,
+)
+_UNTIL = re.compile(rf"{_NO.pattern}[^.!?\n]*\b(?:until|till|til|unless|except|more than)\b", re.I)
 # "against sharing it", "from telling anyone": what follows is what was not to be done
 _NOT_DOING = re.compile(
     r"\b(?:against|from|instead of|rather than|avoid\w*|stop\w*|quit)"
@@ -100,10 +107,18 @@ _PAST = {  # past forms that do not start like their verb
 }  # fmt: skip
 
 
+_SHORT = {
+    "tmrw": "tomorrow", "tmr": "tomorrow", "tmw": "tomorrow", "tues": "tuesday", "tue": "tuesday",
+    "wed": "wednesday", "weds": "wednesday", "thur": "thursday", "thurs": "thursday",
+    "thu": "thursday", "fri": "friday", "mon": "monday", "sat": "saturday", "sun": "sunday",
+}  # fmt: skip
+
+
 def _stem(w: str) -> str:
     w = w.casefold().replace("'", "")
+    w = _SHORT.get(w, w)
     w = _PAST.get(w, w)
-    return re.sub(r"(?<=\w\w)(?:ing|ed|es|s|e)$", "", w)[:5]
+    return re.sub(r"(?<=\w\w)(?:ing|(?<!\b[nfsw]e)ed|es|s|e)$", "", w)[:5]  # but "need"
 
 
 def _content(text: str) -> set[str]:
@@ -137,12 +152,35 @@ def _denies(h: _Said, stems: set[str]) -> bool:
     """Whether the first word of weight after a "not" is one of these: "teresa owes me 80 still
     hasnt paid" does not deny that she owes it."""
     for m in _NO.finditer(h.text):
+        if m[0].casefold() in ("nah", "nope"):
+            continue  # it answers, and what follows is said: "nah telegram now"
         after = [_content(x) for x in re.findall(r"[^\W\d_]+", h.text[m.end() :])]
         if next((x for x in after if x), {""}) <= stems:
             return True
         if next((x for x in after if x - _HOLLOW), {""}) <= stems:
             return True
     return False
+
+
+# "i didnt pay for lunch, u did": somebody else did it
+SOMEBODY_DID = re.compile(r"\b(?!i\b|we\b)[a-z]+ (?:did|does|do|has|have|will|can)\b(?! \w)", re.I)
+
+
+def may_agree(told: str, h: _Said, held: Sequence[_Said]) -> bool:
+    """Whether what a report says may stand beside a clause that denies the same words: it tells
+    the lack itself, the denial has an end, or another clause of the message says the rest."""
+    whole = " ".join(x.text for x in held)
+    if (m := _LACKS.search(told)) and not {_stem(w) for w in _words(m[0])} & {
+        _stem(w) for w in _words(whole)
+    }:
+        return True
+    # the clauses are cut at "until": it stands right after the one that denies
+    if _UNTIL.search(whole) or SOMEBODY_DID.search(whole):
+        return True
+    rest = _content(told) - h.stems
+    return bool(h.stems - _content(told)) and any(
+        rest & x.stems for x in held if not x.denied and not x.asked
+    )
 
 
 class _Report(NamedTuple):
@@ -169,6 +207,9 @@ _PLACE = re.compile(
     re.I,
 )
 _NUMBER = re.compile(rf"(?<![\w$€£.,:/-])(?P<n>\d+|{NUMBER})(?![\w:/-]|[.,]\d)", re.I)
+_LOOSE_LENGTH = re.compile(r"\b(?:hours?|minutes?|feet|foot|pounds?)(?:,? and)? $", re.I)
+_HEDGED = re.compile(r"\b(?:about|around|approximately|roughly|nearly|almost|some) $", re.I)
+_GAP_AFTER = re.compile(r"[ -][a-z]+ (?:later|after|before|earlier|of|apart)\b", re.I)
 _NAME = re.compile(r"(?<![\w@.'’-])[A-Z][\w'’&-]*(?: (?:[A-Z][\w'’&-]*|\d+\b))*")
 _SOMEBODY = re.compile(r"\b(?:he|she|him|her|hers|his|they|them|their|theirs|hes|shes)\b", re.I)
 _BY_MEANS = re.compile(r"\b(?:through|via|using|at|in|near|on) $")  # "through Zelle", "at Walmart"
@@ -229,8 +270,11 @@ def _near(a: str, b: str) -> bool:
 def _beside(text: str, a: int, b: int) -> tuple[str, str]:
     """The words of weight right before and right after a number: "hold two", "three days"."""
     left = [w for w in re.findall(r"[^\W\d_]+", text[:a])[-3:] if w.casefold() not in _EMPTY]
-    right = re.match(r"\W{0,2}(?:of (?:the|them|those) )?([^\W\d_]{3,})", text[b:])
-    next_ = right[1] if right and right[1].casefold() not in _EMPTY else ""
+    right = re.match(r"\W{0,2}(?:of (?:the|them|those) )?([^\W\d_]+)", text[b:])
+    next_ = right[1].casefold() if right else ""
+    if unit := claim_against.UNIT.get(next_):  # "30 mins" and "20 minutes" are of one unit
+        return _stem(left[-1]) if left else "", unit
+    next_ = next_ if len(next_) > 2 and next_ not in _EMPTY else ""
     return _stem(left[-1]) if left else "", _stem(next_) if next_ else ""
 
 
@@ -244,6 +288,14 @@ _A_WEEKDAY = re.compile(
 _MONTH_NAME = re.compile(
     r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\b"
     r"(?! \d)"
+)
+_NTH = re.compile(  # and no "the 3rd payment"
+    r"\bthe (\d{1,2})(?:st|nd|rd|th)\b"
+    r"(?= ?(?:$|[^\w ]|(?:at|by|in|for|from|and|or|to|instead|but|before|after|around)\b))",
+    re.I,
+)
+MONTHS = frozenset(
+    "january february march april may june july august september october november december".split()
 )
 _SIDE_OF = re.compile(
     r"\b(?P<w>before|b4|by|until|till|til|after|past)\b,? "
@@ -280,6 +332,7 @@ _ME = r"(?:me|us)"
 _YOU = r"(?:you|u|ya|yall)"
 _I = r"(?:i|im|ill|ive|id|i'm|i'll|i've|i'd|we)"
 _U = r"(?:you|u|ya|ur|youre|you're|you'll|youll|you've|youve)"
+_GIVEN_TO = re.compile(rf"{_I} (?:\w+ )?(?:get|have)\b[^.!?\n]*? (?:to|for) {_YOU}\b")
 _ASKS = re.compile(r"ask|request|wonder|propos|suggest|offer|invit|urg|react|begg|direct|instruct")
 
 
@@ -362,6 +415,8 @@ class Said:
                     or self._days(t, named)
                     or self._turned(t, said)
                     or self._roles(claim, t)
+                    or claim_against.other_app(t, near)
+                    or claim_against.of_another(self.search, claim, t, self._sides(texts))
                     or self._denied(t, said, near)
                     or self._others_words(t, texts)
                     or claim_against.problem(t, [r for r in near if r.group and r not in t.mine])
@@ -369,7 +424,8 @@ class Said:
             )
             if why:
                 return why
-        return "" if reports else claim_against.problem_of_part(p.words, texts)
+        before = claim[: self.check._span(claim, p)[0]]
+        return "" if reports else claim_against.problem_of_part(p.words, texts, before)
 
     def rest_of(self, claim: str, p: Part, rows: Sequence[Any]) -> str | None:
         """What a part says beside the words it reports, when the message holds those just as they
@@ -459,9 +515,14 @@ class Said:
             if n in held:
                 continue
             before, after = _beside(text, m.start(), m.end())
+            if _LOOSE_LENGTH.search(text[: m.start()]) or _GAP_AFTER.match(text, m.end()):
+                continue  # "an hour and 30 minutes", "20 minutes after the call"
             for x in said:
                 plain = _plain(x)
                 for h in _NUMBER.finditer(plain):
+                    far = abs(n - number(h["n"]))
+                    if _HEDGED.search(text[: m.start()]) and far <= max(1, n / 4):
+                        continue  # "about 20 minutes", of "18 min"
                     b, a = _beside(plain, h.start(), h.end())
                     if a and a == after or b and b == before and not (a and after):
                         return f"{m[0]!r}: the message it cites says {h[0]!r} there"
@@ -469,10 +530,8 @@ class Said:
 
     # ------------------------------------------------------------------ names
 
-    def _names(self, t: _Report, rows: Sequence[Any], named: list[str]) -> str:
-        # "she has it": whom it means is read from the chat
-        somebody = _SOMEBODY.search(" ".join(named))
-        apps = {w for a in self.search.apps for w in _words(a)}
+    def _sides(self, rows: Sequence[Any]) -> set[str]:
+        """The words of every name of whoever some messages went between, and of their chats."""
         sides = set()
         for r in rows:
             for x in (r.sides[0], *r.sides[1], self.search.chat_account(r)):
@@ -481,6 +540,13 @@ class Said:
                                           *self.search.called(x)) for w in _words(n)}  # fmt: skip
             sides |= {w for n in self.search.held_by(r.id) for w in _words(n)}
             sides |= set(_words(self.search.title(r)))
+        return sides
+
+    def _names(self, t: _Report, rows: Sequence[Any], named: list[str]) -> str:
+        # "she has it": whom it means is read from the chat
+        somebody = _SOMEBODY.search(" ".join(named))
+        apps = {w for a in self.search.apps for w in _words(a)}
+        sides = self._sides(rows)
         for m in _NAME.finditer(t.text):
             words = [w.casefold() for w in re.findall(r"[^\W\d_]+", re.sub(r"['’]s\b", "", m[0]))]
             if (
@@ -523,6 +589,9 @@ class Said:
                 continue
             if not any(d.weekday() == n for d in (*own, *told)) and re.search(r"[a-z]{3}", low):
                 return f"the message it cites names no {m[1]}, and none follows from its day"
+        for m in _NTH.finditer(t.text) if _NTH.search(low) else ():
+            if not any(d.day == int(m[1]) for d in (*own, *told)) and own:
+                return f"the message it cites names another day than {m[0]!r}"
         for m in _MONTH_NAME.finditer(t.text):
             n = claim_days.month(m[1])
             if re.search(rf"\b{m[1][:3]}[a-z]*\b|\b0?{n}[/-]\d|\bmonths?\b", low, re.I):
@@ -594,6 +663,8 @@ class Said:
                     for who in ((_ME, _YOU) if m is left else (_I, _U))
                 )  # fmt: skip
                 turned = own if got else other
+                if turned and _GIVEN_TO.match(low, turned.start()) and got:
+                    continue  # "ill get it to u": whom it went to gets it
                 if turned and not (other if got else own):
                     whose = "its sender" if got else "whoever it went to"
                     return f"the message it cites says {turned[0]!r}, of {whose}"
@@ -619,7 +690,11 @@ class Said:
                 continue
             if _NOT_DOING.search(c.text):
                 continue
-            if not c.denied and all(_denies(h, c.stems) for h in here):
+            if c.denied:
+                pass
+            elif _UNTIL.search(_plain(whole)) or any(may_agree(t.text, h, held) for h in here):
+                continue
+            elif all(_denies(h, c.stems) for h in here):
                 return f"the message it cites denies it: {here[0].text!r}"
             if c.denied and not (_NO.search(_plain(whole)) or _LESS.search(whole)):
                 return f"the message it cites denies nothing: {here[0].text!r}"

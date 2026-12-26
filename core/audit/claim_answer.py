@@ -39,7 +39,7 @@ from core.audit import (
     claim_who,
 )
 from core.audit.claim_calls import CallWords, of_calls_alone, of_each
-from core.audit.claim_content import Content, figure_not_held
+from core.audit.claim_content import Content, code_not_held, figure_not_held
 from core.audit.claim_counts import NUMBER as _NUMBER
 from core.audit.claim_counts import number as _number
 from core.audit.claim_phones import other_phone
@@ -1670,6 +1670,7 @@ class AnswerCheck:
                 [self.search.line(r.id) for r in rows],
                 not texts,
             )  # fmt: skip
+            figure = figure or code_not_held(_blank(claim)[at:end], [r.text for r in texts])
             why = figure and f"the figure {figure!r} stands in no message it cites"
         return [why] if why else []
 

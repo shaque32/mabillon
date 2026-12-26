@@ -159,6 +159,8 @@ def cut_short(claim: str, words_of_part: str, rows: Iterable[Any]) -> str:
             for m in rx.finditer(text):
                 left = re.split(r"[.!?\n]", text[: m.start()])[-1]
                 right = re.split(r"(?<=[.!?\n])", text[m.end() :])[0]
+                if (q.endswith(":") or right[:1] == ":") and not _SAYS.search(m[0]):
+                    right = ""  # "Lamp House: got old lamps?": the heading asks nothing
                 shows = _turns(left, m[0], right, ca._blank(claim))
                 turned.append("" if shows is None or shows.search(said) else r.id)
         if turned and all(turned):
