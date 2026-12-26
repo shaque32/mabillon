@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from core.audit.claim_counts import LOOSE, NUMBER, number
@@ -166,14 +166,50 @@ def _at_the_hour(minute: float, before: str, after: str, lines: Sequence[str]) -
     said = (hour % 12 + (12 if day["pm"] else 0)) * 60 + minute
     at = [int(m[1]) * 60 + int(m[2]) for x in lines if (m := _STAMP.search(x))]
     return any(abs(said - t) <= 5 for t in at)
+
+
 # "4. On or about", "(b) 12. The Court finds": the number of a paragraph
 _HEADS = re.compile(r"(?:^|[.;:]\s)\W*$")
 
 
-def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls: bool) -> str:
+# "Footnote 4:", "Ex. 12(b).", "(3)", "7.": the number of a heading or of an entry in a list
+_HEADING = re.compile(
+    r"(?:^|(?<=[.;|] ))(?:(?:[A-Z][A-Za-z]*\.? ){1,3}\d{1,3}(?:[a-z]|-\d+)?(?:\([a-z\d]+\))?[:|)]"
+    r"|[\[(]\d{1,3}[a-z]?[\])])(?= |$)"
+    r"|^(?:[A-Z][A-Za-z]*\.? ){0,3}\d{1,3}(?:[a-z]|-\d+)?(?:\([a-z\d]+\))?[.)](?= \S)"
+)
+
+
+def _counts_them(n: float, after: str, many: Collection[int], texts: Sequence[str]) -> bool:
+    """Whether a small number is the claim's own count of what it tells, and none that a message
+    should hold: of things that no message names, "three pickup spots:", or of as many as the
+    messages cited or their days, "three ticket weights", where none gives another number."""
+    if not 1 < n <= 12:
+        return False
+    if re.match(r" ?(?:$|[:;,.)])", after):  # "account codes, two:", then the one and the other
+        told = re.match(r" ?: ?([^.]*)", after)
+        return n in many or bool(told and len(re.findall(r";(?= )", told[1])) + 1 == n)
+    if not (m := re.match(r"(?: [A-Za-z][a-z-]*){0,4}? ([a-z]{3,})s\b(?! of\b)", after)):
+        return False
+    held = " ".join(texts).casefold()
+    listed = re.match(r"[^.:;]*:(?!\d) ?([^.]*)", after)  # "three weights: 41; 38; 44"
+    if n in many or listed and len(re.findall(r";(?= )", listed[1].rstrip("; "))) + 1 == n:
+        return not re.search(rf"(?<![\d.,$])\d+ (?:\w+ )?{re.escape(m[1])}", held)
+    return not re.search(rf"\b{re.escape(m[1][:5])}", held)
+
+
+def figure_not_held(
+    said: str,
+    texts: Sequence[str],
+    lines: Sequence[str],
+    calls: bool,
+    many: Collection[int] = (),
+    rest: str = "",
+) -> str:
     """The first figure of a part that no message it cites holds, or "". `said` is the part with
-    its quotes, days, times, names, telephone numbers and counts blanked."""
-    said = " ".join(said.split())
+    its quotes, days, times, names, telephone numbers and counts blanked, `many` how many messages
+    it cites and on how many days they stand, `rest` what the claim says after it."""
+    said = _HEADING.sub(" ", " ".join(said.split()))
     whole = [re.sub(r"(?<=\d\d)-(?=\d\d)", "", t) for t in texts]  # the code "553-988" is 553988
     held = set().union(*map(figures_in, (*texts, *whole)), set())
     ends = {n[a:b] for x in lines for n in re.findall(r"\d{10,}", x)
@@ -197,6 +233,10 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
             if m["d"] and _HEADS.search(before) and re.match(r"[.)] [A-Z]", after):
                 continue
             if m["w"] and (_lists(after, n) or _OPENS.search(before) and _A_SHARE.match(after)):
+                continue
+            if not (m["k"] or m["s"]) and _counts_them(
+                n, f"{after} {' '.join(rest.split())}".rstrip(), many, texts
+            ):
                 continue
             of = _OF_WORDS.match(after)
             if of and n <= 12 and not any(of["n"][:4].casefold() in t.casefold() for t in texts):

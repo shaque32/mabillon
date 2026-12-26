@@ -428,6 +428,9 @@ def counts(claim: str, flat: str) -> list[Count]:
                 replace(_count(m, " ".join(m[0].split()), noun), parties="sent" if sent else "far"),
             )
     for m in _TIMES.finditer(flat):
+        aside = re.search(r"\(([^()]*)$", flat[: m.start()])
+        if aside and not (_verb(aside[1]) or re.search(rf"\b(?:{_NOUN})\b", aside[1], re.I)):
+            continue  # "a code (given twice)": of what one message says
         n = {"twice": 2, "thrice": 3}.get((m["n"] or "").casefold(), 1)
         found[m.start()] = Count(n, m.start(), m[0])
     for m in _NUMBERED.finditer(flat):
@@ -760,7 +763,7 @@ _DIFFERENT = re.compile(
 )
 # a term of the document's for a person: "CW-1", "the SOURCE", and no phone or thing it names
 _TERM = re.compile(
-    r"(?<![\w-])(?:(?!(?:ITEM|EXHIBIT|[A-Z]*PHONE|[A-Z]*DEVICE|ACCOUNT|COUNT)-)[A-Z]{2,}-\d+"
+    r"(?<![\w-])(?:(?!(?:UTC|GMT|ITEM|EXHIBIT|[A-Z]*PHONE|[A-Z]*DEVICE|ACCOUNT|COUNT)-)[A-Z]{2,}-\d+"
     r"|(?<=[Tt]he )[A-Z]{3,}(?! (?:[A-Z]+ )*(?:[A-Z]*PHONE|DEVICE|ACCOUNT|NUMBER|LINE)))(?![\w-])"
 )
 _CAPITALISED = re.compile(r"[A-Z\d@+]")
@@ -795,6 +798,7 @@ class Period:
     loose: bool = False  # the words may speak of hours that `holds` does not read
     silent: bool = False  # nothing says when: every record there is counts
     also: tuple[Period, ...] = ()  # the days of each other fair reading of the same words
+    listed: tuple[date, ...] = ()  # each day the words name, when they name more than one alone
 
 
 Periods = Callable[[int, int], Period]
@@ -1340,7 +1344,9 @@ def miscounted(
         if found is not None and c.n == 1 and not c.short and _just_one(claim, c):
             continue
         whens = (period(*c.scope), *period(*c.scope).also)
-        readings = [(rows, when) for when in whens for rows in wide.readings(c, base, when)]
+        if c.above and re.match(r"both|all", c.said, re.I):  # "two calls: ...; both missed"
+            whens += (period(*c.above.scope),)
+        readings = [(rows, when) for when in whens for rows in wide.readings(c, base, when, cited)]
         if lost := counter.unknown(claim[slice(*c.head)] + claim[slice(*c.scope)], base):
             return (
                 f"{c.said!r}: whom the document means by {lost!r} is not read, and the records are"
@@ -1363,7 +1369,7 @@ def miscounted(
                     said.append(f"the claim counts {c.said!r}: give the search that finds them")
                 continue
             if those:
-                readings = [(base, whens[0])]  # the ones just spoken of, which it cites
+                readings = [(base, w) for w in whens]  # the ones just spoken of, which it cites
         own = c.n > 1 and not (c.bound or c.above or c.more)
         if finding == "shown" and found is not None and own:
             many = [wide.with_alike(c, base, cited, when) for when in whens]
@@ -1513,11 +1519,13 @@ def _daily(
     base = [r for r in base if not noun or bool(r.group) == (noun == _TEXT)]
     c = Count(x.n, x.a, "", noun, bound=x.bound or "min", scope=x.scope, head=(x.scope[0],) * 2)
     days = [when.first + timedelta(days=k) for k in range((when.last - when.first).days + 1)]
+    if when.listed and x.said.casefold().startswith("each"):  # "23 Apr and 27 Apr ... each day"
+        days = [*when.listed]
     if unit in _WEEKDAYS or unit == "weekday":
         days = [d for d in days if (d.weekday() < 5 if unit == "weekday"
                                     else _WEEKDAYS[d.weekday()] == unit)]  # fmt: skip
     short = ""
-    for rows in wide.readings(c, base, when):
+    for rows in wide.readings(c, base, when, cited):
         got = wide.counter.fitting(claim, c, rows, when, wide.on(base))
         held = [wide.counter.on_day(g[0], unit) for g in got.groups]
         many = [held.count(d) for d in days]
@@ -1557,6 +1565,10 @@ _A_PHONE = re.compile(r"\b[Tt]he (?:[A-Z][A-Z0-9'-]* )*(?:PHONE|DEVICE|HANDSET|C
 _SHORT_CODE = re.compile(  # "six texts from 32665", "from the short code 22000"
     r"\b(?:from|to|by|with|and|code|number|sender) (\d{4,6})\b(?![-:/.,]\d)", re.I
 )
+_PASSED = re.compile(r"\b(?:was|were) (received|sent)\b(?! (?:by|from|to)\b)")
+_LABEL = re.compile(  # the last digits of a number, or a handle
+    r"(?<![\w.,:/$-])\d{4}(?![\w/$-]|[.,:]\d)|(?<![\w.@])[a-z][\w-]*[._][\w.-]*\w(?![\w@])"
+)
 _MOST = 5000  # so many records at most are read again for one count
 _BY_PHONE = re.compile(
     r"\b(?:phone|telephone|cell(?:ular|phone)?|regular|toll)(?:'s)? (?:\w+ )?"
@@ -1584,7 +1596,9 @@ class _Wide:
     def all_of(self, c: Count, rows: Sequence[Any], base: Sequence[Any]) -> int:
         return self.counter.fitting(self.claim, c, rows, self.period(*c.scope), self.on(base)).high
 
-    def readings(self, c: Count, base: Sequence[Any], when: Period) -> list[list[Any]]:
+    def readings(
+        self, c: Count, base: Sequence[Any], when: Period, cited: Sequence[Any]
+    ) -> list[list[Any]]:
         """The records to count, once for each fair reading of the words: all that fit, those of
         the phone's own log when the claim speaks of it, those of no group chat, those that are no
         voicemail."""
@@ -1598,6 +1612,11 @@ class _Wide:
             alone = [r for r in rows if not r.group or not search.is_group(r)]
             if len(alone) < len(rows):
                 out.append(alone)
+        went = _PASSED.findall(self.claim[slice(*c.scope)])
+        if len(went) == 1:  # "one file was received", on the phone that holds it
+            same = [r for r in rows if (r.direction == "outgoing") == (went[0] == "sent")]
+            if {r.id for r in cited} <= {r.id for r in same}:
+                out.append(same)
         if not _VOICEMAIL.search(self.claim[slice(*c.scope)] + c.said):
             # "called twice and left a voicemail": it is an entry of its own, and may be no call
             spoken = [r for r in rows if r.group or search.kind_of(r) != "voicemail"]
@@ -1656,6 +1675,9 @@ class _Wide:
                 out |= {r.id: r for r in self._named(found, said) if when.holds(r) is not False}
                 if len(out) > _MOST:
                     return None
+        for d in _LABEL.findall(said):  # "8922: five missed calls", all of those cited with it
+            if base and all(self._with(r, d) for r in base):
+                out = {i: r for i, r in out.items() if self._with(r, d)}
         if on := {r.device_id for r in base if self._one_phone(said)}:
             out = {i: r for i, r in out.items() if r.device_id in on}
         if _WHO_ELSE.search(said):
@@ -1664,6 +1686,13 @@ class _Wide:
             sides = {self._pair(r)[way:] for r in base}
             return [r for r in out.values() if self._pair(r)[way:] in sides]
         return list(out.values())
+
+    def _with(self, r: Any, label: str) -> bool:
+        """Whether a number on a side of a record ends in these digits, or it has this handle."""
+        on, (sent, got, _, _) = (r.sides[0], *r.sides[1]), self.counter.sides(r)
+        if not label.isdigit():
+            return label in sent | got
+        return any(self.counter.search.holds_number(x, label) for x in on if x)
 
     def _one_phone(self, said: str) -> bool:
         """Whether the words name one phone by a label of the document's, "the TARGET PHONE", and

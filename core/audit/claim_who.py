@@ -286,6 +286,10 @@ _IS_SAID_TO_BE = re.compile(  # "The caller at 10:00 a.m. was ADEYEMI"
     rf"\bthe (?:(?P<sent>caller|sender|author|writer|(?:one|person){_DID})|(?P<got>recipient"
     rf"|receiver|callee)){_WHEN},? (?:was|is) $"
 )
+# "14:40 | QUILL > ADEYEMI | 10:12", "QUILL to ADEYEMI, call, 4 March": who to whom, in a note
+_TO_NEXT = re.compile(r" (?:to|>|->|→) ")
+_TO_THIS = re.compile(r" (?:to|>|->|→) $")
+_NOTE_STARTS = re.compile(r"(?:^|[|;:.] )$")
 _IS_THE = re.compile(  # "LIND was the one who wrote it"
     rf" (?:was|is) the (?:(?P<sent>caller|sender|author|writer|(?:one|person){_DID})"
     r"|(?P<got>recipient|receiver|callee))\b"
@@ -1154,6 +1158,12 @@ class Reading:
 
     def _by_noun(self, x: Someone, left: str, right: str) -> tuple[str, str, int] | None:
         """ "ADEYEMI's message", "a call from QUILL", "QUILL's call log"."""
+        if x.has("name") and (m := _TO_NEXT.match(right) or _TO_THIS.search(left)):
+            first = m.re is _TO_NEXT  # both are names that the case ties to somebody
+            y = next((y for y in self.people if (
+                y.start == x.end + m.end() if first else y.end == m.start())), None)  # fmt: skip
+            if y and y.has("name") and _NOTE_STARTS.search(left if first else left[: y.start]):
+                return SENT if first else GOT, "", x.start
         if m := _IS_SAID_TO_BE.search(left) or _IS_THE.match(right):
             return SENT if m["sent"] else GOT, _THE_ONE, x.start
         if side := self._in_log(x, left, right):

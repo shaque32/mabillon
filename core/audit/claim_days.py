@@ -1067,6 +1067,8 @@ class Days:
             if self._told(*m.span()):
                 out += self._told_day(m, -1 if back else 1)
                 continue
+            if t[: m.start()].endswith("by "):
+                continue  # "wants it out by the next day": a term that is set, and no record's day
             r = self._count(m.start(), m.end(), "before" if back else "later", 1, 1)
             out += [r] if r else []
         for m in _SAME_DAY.finditer(t):

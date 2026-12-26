@@ -391,9 +391,9 @@ _SET_VERB = (
 )
 _WHOLE = re.compile(
     # "the calls between X and Y were incoming"; "nine calls" and "calls" alone may be some of them
-    rf"\b(?:the|his|her|their|any) (?!(?:{_ONE}|\d+|few|several|many)\b){_ADJ}{{0,3}}?{_SET}"
-    rf" (?:between|to|from|with|on)\b(?:(?!\b(?:{_SET_VERB[3:-1]}|that|which|who)\b)[^.;,\x00])"
-    rf"{{0,80}}?(?P<verb>\b{_SET_VERB})\b"
+    rf"\b(?:the|his|her|their|any) (?!(?:[a-z]+ )?(?:{_ONE}|\d+|few|several|many)\b)"
+    rf"{_ADJ}{{0,3}}?{_SET} (?:between|to|from|with|on)\b"
+    rf"(?:(?!\b(?:{_SET_VERB[3:-1]}|that|which|who)\b)[^.;,\x00]){{0,80}}?(?P<verb>\b{_SET_VERB})\b"
     rf"|\bboth(?: of)?(?: the| his| her| their| those| these)? {_ADJ}{{0,2}}?{_SET}\b"
     rf"[^.;,\x00]{{0,60}}?(?P<verb2>\b{_SET_VERB})\b",
     re.I,
