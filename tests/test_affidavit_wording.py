@@ -554,3 +554,51 @@ def test_an_app_the_claim_does_not_name_is_still_refused(conn):
     text = f'On January 9, 2026, PETROV wrote "{QUOTE}" on Signal.'
     with pytest.raises(Reject, match="does not name the channel 'Wickr Pro'"):
         filler(conn)._resolve(claim(text), "", proposal("sender", channels=["Wickr Pro"]))
+
+
+@pytest.mark.parametrize(
+    ("claim", "zone"),
+    [
+        ("REYES called at 9:07 p.m., Pacific time, on June 2, 2026.", "Pacific time"),
+        ("REYES called at 9:07 p.m., PDT, on June 2, 2026.", "PDT"),
+        ("REYES called at 9:07 p.m. CT on June 2, 2026.", "CT"),
+        ("REYES called at 9:07 p.m., in CT, on June 2, 2026.", "CT"),
+        ("REYES called at 9:07 p.m. (CT) on June 2, 2026.", "CT"),
+        # a person's initials
+        ("On June 2, 2026, at 9:07 p.m., CT called REYES.", None),
+        ("At about 9:07 p.m., MT texted REYES.", None),
+    ],
+)
+def test_a_zone_after_a_comma_is_never_a_persons_initials(claim, zone):
+    assert written_zone("9:07 p.m.", claim) == zone
+
+
+@pytest.mark.parametrize(
+    ("time", "zone"),
+    [("9:07pm CT", "CT"), ("9:07pm, EDT", "EDT"), ("9pm EDT", "EDT"), ("9:07PM (UTC)", "UTC")],
+)
+def test_a_zone_is_read_after_a_time_without_dots(time, zone):
+    claim = f"REYES called DIAZ on June 2, 2026 at {time}."
+    assert written_zone(re.split(r"[ ,]", time)[0], claim) == zone
+    assert written_zone(time, claim) == zone
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "REYES called DIAZ on June 2, 2026 at 9:07 p.m., UTC+3.",
+        "REYES called DIAZ on June 2, 2026 at 9:07pm, UTC+3.",
+        "REYES called DIAZ on June 2, 2026 at 9:07pm, CT.",
+        "REYES called DIAZ on June 2, 2026 at 9:07pm BST.",
+        "REYES called DIAZ on June 2, 2026 at 9:07 p.m. in UTC+3.",
+        "REYES called DIAZ on June 2, 2026 at 9:07 p.m., BST.",
+        "REYES called DIAZ on June 2, 2026 at 9:07 p.m., CT.",  # a zone, or a person's initials
+        "REYES called DIAZ at 9:07 p.m., CT, on June 2, 2026.",
+        "On June 2, 2026, in UTC+3, REYES called DIAZ at 9:07 p.m.",
+    ],
+)
+def test_a_zone_after_a_comma_that_code_does_not_read_is_refused(claim):
+    words = next(w for w in ("2026, in", "9:07pm", "9:07 p.m.") if w in claim)
+    words = "June 2, 2026" if words == "2026, in" else words
+    with pytest.raises(Reject):
+        written_zone(words, claim)

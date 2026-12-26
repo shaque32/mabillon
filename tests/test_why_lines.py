@@ -8,6 +8,7 @@ SYNTHETIC. Display only: nothing here decides a verdict.
 from __future__ import annotations
 
 import html
+import itertools
 import re
 from datetime import UTC, datetime
 
@@ -236,3 +237,76 @@ def test_rule_3d_prime_reads_as_a_listed_label_that_does_not_block(conn):
     no_rule_text(got)
     line = next(g for g in got if g.startswith("A model labelled 1 record as leaving this open"))
     assert "does not block support by code checks" in line and "Record: " in line
+
+
+# ---------------------------------------------------------------- a check still open
+
+
+BACKED = "is backed"
+
+
+def _mix(who: str, n: int) -> list[S]:
+    """Whose acceptance each of n parts rests on."""
+    both = [S.ACCEPTED, S.COUNSEL_ACCEPTED]
+    return {
+        "expert": both[:1] * n,
+        "counsel": both[1:] * n,
+        "both": (both * n)[:n],
+        "nobody": [],
+    }[who]
+
+
+def test_every_part_is_never_called_backed_beside_an_open_core_check(conn):
+    """Each kind of claim, basis and outcome of two core checks and a side one, through the
+    signed rules: the sentence about every part is printed only when no core check is open."""
+    seen = set()
+    outcomes = (None, O.PASS, O.INCONCLUSIVE)
+    for kind, who, first, second, near, side in itertools.product(
+        c.ClaimType,
+        ("expert", "counsel", "both", "nobody"),
+        outcomes,
+        outcomes,
+        (False, True),
+        outcomes,
+    ):
+        claim = CLAIM.model_copy(update={"claim_type": kind})
+        central = rules._REQUIRED_KIND.get(kind) or K.TIME
+        parts = [asm(1, central), asm(2, K.TIME)]
+        aside = asm(3, K.TIME, core=False)
+        accepted = zip(parts, _mix(who, 2), strict=False)  # nobody: the checks alone
+        evidence = [ev(n, a, status=s) for n, (a, s) in enumerate(accepted)]
+        checks = [
+            chk(a, o, name).model_copy(update={"record_ids": ("msg:item1:Chats!1",)})
+            for a, o, name in ((parts[0], first, "count"), (parts[1], second, "time"))
+            if o is not None
+        ]
+        if near and first is O.INCONCLUSIVE:  # a named near miss, beside the check it goes with
+            checks.append(chk(parts[0], O.INCONCLUSIVE, "nearest_record"))
+        if side is not None:
+            checks.append(chk(aside, side, "time"))
+        d = decide([*parts, aside], evidence, checks, claim=claim)
+        if d.verdict is not Verdict.SUPPORTED:
+            continue
+        got = plain(conn, d, [*parts, aside], evidence, checks)
+        no_rule_text(got)
+        text = " ".join(got)
+        still = [first, second].count(O.INCONCLUSIVE)
+        seen.add((d.supported_basis, still))
+        if not still:
+            assert "still open" not in text
+            continue
+        assert BACKED not in text and "Every part" not in text
+        said = "One check on it is" if still == 1 else "2 checks on it are"
+        assert f"{said} still open, see below." in got[0]
+        for a, o, name in ((parts[0], first, "count"), (parts[1], second, "time")):
+            line = next(x for x in got[1:] if a.text.split(" about")[0] in x)
+            assert (f"its {name} check is still open: " in line) is (o is O.INCONCLUSIVE)
+            assert line.startswith("Shown by ") is (o is not O.INCONCLUSIVE)
+        if d.supported_basis is c.SupportedBasis.COUNSEL_REVIEWED:
+            assert got[0].startswith("Counsel, not an expert, accepted ")
+            assert "This is work product" in got[0]
+        else:
+            assert got[0].startswith("An expert accepted evidence for this claim. ")
+    basis = c.SupportedBasis
+    assert {(b, n) for b in (basis.CONFIRMED, basis.COUNSEL_REVIEWED) for n in (0, 1, 2)} <= seen
+    assert (basis.CHECKED, 0) in seen

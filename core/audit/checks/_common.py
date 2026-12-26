@@ -24,9 +24,11 @@ from core.contracts import (
     CheckResult,
     Fidelity,
     MessageService,
+    SourceKind,
     TimeWindow,
     check_id,
 )
+from core.enrich.local_time import epoch_note
 from core.ingest import forwarded as forwarded_records
 from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
 from core.zones import device_zones, resolve_zone
@@ -47,12 +49,16 @@ _MIXED_PHONE_APPS = frozenset({"native messages"})
 _NEAR_SERVICES: dict[str, frozenset[str]] = {
     MessageService.SMS.value: frozenset({MessageService.MMS.value}),
     MessageService.MMS.value: frozenset({MessageService.SMS.value}),
+    # Android keeps some RCS chats in its MMS store, which an export then calls "Mms"
+    MessageService.RCS.value: frozenset({MessageService.MMS.value}),
 }
 # A stored service a source's own word gave, and that word may mean another service too: iOS
 # (iLEAPP's `Service`) writes "SMS" for an MMS as well. Such a row is never counted as that
 # service for certain; under it the row is `channel_maybe` (Grok review on #289). A service a
 # table gives for all its rows (raw NULL: ALEAPP's SMS or MMS table) is certain.
-_UNSURE_SERVICE_WORDS: frozenset[tuple[str, str]] = frozenset({(MessageService.SMS.value, "sms")})
+_UNSURE_SERVICE_WORDS: frozenset[tuple[str, str]] = frozenset(
+    {(MessageService.SMS.value, "sms"), (MessageService.MMS.value, "mms")}
+)
 # Third-party apps whose messages are never a phone's own SMS, MMS, iMessage or RCS. A message
 # with no stored service on any other app may be of a service a claim names when the app's name
 # reads like a phone's own messages (a report's "Messages", "Text Messages", "unknown", an
@@ -69,6 +75,13 @@ _NEVER_PHONE_SERVICE_APPS = frozenset(
     }
 )  # fmt: skip
 
+# Microsoft documents "8:" as the mark before a user's id ("8:orgid:", "8:acs:"), "4:" before a
+# phone number (learn.microsoft.com/azure/communication-services/concepts/identifiers). So
+# "8:live:.cid.1a2b" is the Skype id "live:.cid.1a2b" with that mark: one store of a phone writes
+# the id with it and another without. Read off "live:" ids on Skype alone, where it can only be
+# the mark.
+_SKYPE_USER_RE = re.compile(r"^8:(?=live:)")
+
 type Key = tuple[str, str]
 
 
@@ -81,6 +94,8 @@ def norm_identifier(ns: str, identifier: str) -> str:
     ident = unicodedata.normalize("NFC", identifier.strip())
     if ns == "tel":
         return re.sub(r"[\s().\-]", "", ident)
+    if ns == "skype":
+        return _SKYPE_USER_RE.sub("", ident)
     return ident.lower() if ns in {"instagram", "email"} else ident
 
 
@@ -199,13 +214,17 @@ class CaseData:
             else []
         )
         self.services: dict[str, str] = {mid: sv for mid, sv, _ in stored}
-        # sources that store a service for some message, so tell the phone's services apart
+        # sources that store a service for some message and keep every phone text on one named
+        # app, so tell the phone's services apart: LEAPP output only. A Cellebrite or AXIOM import
+        # keeps the source app's name, so an SMS app such as Textra may hold any of them
         self.service_sources: set[str] = (
             {
                 str(sid)
                 for (sid,) in conn.execute(
                     "SELECT DISTINCT m.source_id FROM message_services s"
                     " JOIN messages m ON m.id = s.message_id"
+                    " JOIN sources src ON src.id = m.source_id WHERE src.kind = ?",
+                    (SourceKind.LEAPP.value,),
                 )
             }
             if stored
@@ -699,6 +718,26 @@ def may_be_on(row: Row | None, channels: Iterable[str]) -> str:
     return " or ".join(c for c in channels if c.strip().lower() in near)
 
 
+def why_held(calls: list[Row], kinds: Iterable[CallKind | str], what: str, so: str) -> list[str]:
+    """What to say of calls between the two sides that may be ones the claim means but are not
+    certain to be: those whose kind the source did not give (`kind_maybe`) apart from those that
+    do not say for certain who placed them (`placed_by`)."""
+    unsaid = [r.id for r in calls if kind_maybe(r, kinds)]
+    unplaced = [r.id for r in calls if r.id not in set(unsaid)]
+    out = []
+    if unsaid:
+        out.append(
+            f"{len(unsaid)} calls {what} do not say their kind, so they {so}: {', '.join(unsaid)}"
+        )
+    if unplaced:
+        out.append(
+            f"{len(unplaced)} calls {what} do not say for certain who placed them (the direction "
+            f"stored is missing or does not fit the two numbers), so they {so}: "
+            + ", ".join(unplaced)
+        )
+    return out
+
+
 def why_service(rows: list[Row], channels: Iterable[str], what: str) -> list[str]:
     """What to say of messages that may be on a service named but are not certain to be
     (`channel_maybe`): those with no service stored apart from those stored as SMS or MMS, which
@@ -819,11 +858,17 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
         # service or one holding several ("Native Messages") (CodeRabbit on #289)
         ns_wanted |= {namespace(a) for a in _MIXED_PHONE_APPS}
 
+    shown: set[Key] = set()
+
     def take(acc: Account, how: str, rid: str) -> None:
         if acc.is_owner or (ns_wanted is not None and namespace(acc.app) not in ns_wanted):
             return
-        if acc.key not in out.keys:
-            out.notes.append(f'"{handle}" -> {fmt_key(acc.key)} ({how})')
+        # a Skype id as each store wrote it ("8:live:..." and "live:..."): read as one id, shown
+        # as two spellings
+        k = acc.key if acc.key[0] != "skype" else ("skype", acc.identifier.strip())
+        if k not in shown:
+            shown.add(k)
+            out.notes.append(f'"{handle}" -> {fmt_key(k)} ({how})')
         out.keys.add(acc.key)
         out.record_ids.append(rid)
 
@@ -909,6 +954,7 @@ class Row:
     # recipients set aside as maybe the sender's line in another spelling; a row with none
     # left names one line twice and holds all its accounts here, read as no side (`_sides`)
     same_line: tuple[str, ...] = ()
+    side_sure: bool = True  # calls: False when the direction stored does not bear the sides out
 
     @property
     def accounts(self) -> set[str]:
@@ -1308,17 +1354,34 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
     ]
 
 
+def _side_borne_out(way: str, frm: str | None, to: str | None, own: set[str]) -> bool:
+    """Whether the direction stored for a call agrees with the sides stored for it, `own` being
+    the phone's own accounts: the phone calls on an outgoing call and is called on an incoming
+    or missed one. A side the source left blank is the phone's. A call of unknown direction, or
+    one marked incoming but stored as from the phone's own account, does not say who placed it,
+    as in the caller check."""
+    if way == "outgoing":
+        return frm is None or frm in own or (to is not None and to not in own)
+    if way in ("incoming", "missed"):
+        return frm is not None and frm not in own
+    return False
+
+
 def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     if not account_ids:
         return []
     ids = json.dumps(sorted(account_ids))
     rows = data.conn.execute(
         "SELECT id, source_id, app, from_account_id, to_account_id, ts_utc, ts_raw, duration_s,"
-        " deleted_flag FROM calls"
+        " deleted_flag, device_id, direction FROM calls"
         " WHERE from_account_id IN (SELECT value FROM json_each(?))"
         " OR to_account_id IN (SELECT value FROM json_each(?)) ORDER BY id",
         (ids, ids),
     )
+    own: dict[str, set[str]] = defaultdict(set)
+    for acct in data.accounts.values():
+        if acct.device_id:
+            own[acct.device_id].add(acct.id)
     return [
         Row(
             id=cid,
@@ -1335,8 +1398,9 @@ def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
             duration_s=dur,
             deleted=None if deleted is None else bool(deleted),
             call_kind=data.call_kinds.get(cid),
+            side_sure=_side_borne_out(way, frm, to, own[dev]),
         )
-        for cid, sid, app, frm, to, ts, raw, dur, deleted in rows
+        for cid, sid, app, frm, to, ts, raw, dur, deleted, dev, way in rows
         for sides in [_sides(data, frm, [to] if to else [])]
     ]
 
@@ -1513,7 +1577,9 @@ def channel_ok(row: Row, channels: Iterable[str]) -> bool:
     was stored by a word that may mean another service too (an iOS "SMS", `service_sure`).
     An app named for a service ("SMS", "iMessage": an AXIOM "SMS" app holds MMS too) admits
     its messages only when a channel names it as an app, as written, not as the service's own
-    lower-case value ('sms'); under the service they are `channel_maybe` (CodeRabbit on #289)."""
+    lower-case value ('sms'); under the service they are `channel_maybe` (CodeRabbit on #289).
+    So is one there stored as any other service: an AXIOM export files an iMessage or an MMS
+    under "SMS" too, and neither proves a claim of an SMS (Claude reviews on #364)."""
     given = [c.strip() for c in channels]
     wanted = {c.lower() for c in given}
     if not wanted:
@@ -1529,8 +1595,13 @@ def channel_ok(row: Row, channels: Iterable[str]) -> bool:
         return True
     app = row.app.strip().lower()
     if row.kind == "message" and app in SERVICE_CHANNELS:
-        return any(c.lower() == app and c not in SERVICE_CHANNELS for c in given)
+        return _names_service_app(app, given) and row.service in (None, app)
     return app in wanted
+
+
+def _names_service_app(app: str, channels: Iterable[str]) -> bool:
+    """Whether a channel names an app called after a service ("SMS") as an app, as written."""
+    return any(c.lower() == app and c not in SERVICE_CHANNELS for c in channels)
 
 
 def phone_message_app(app: str) -> bool:
@@ -1544,7 +1615,8 @@ def channel_maybe(row: Row, channels: Iterable[str]) -> bool:
     channels name a phone message service, and the row has no stored service and is on an app
     that reads like a phone's own messages, or on any app but a known third-party one of a source
     that stores no service; or its stored service was given by a word that may mean another (an
-    iOS "SMS" may be an MMS), or is one the claim's word may also mean. A check that reads every
+    iOS "SMS" may be an MMS), or is one the claim's word may also mean; or the app it is on is
+    named, but not for the service stored (an iMessage on an app "SMS"). A check that reads every
     record (a count, an absence) holds open on such a row, and one that looks for a record never
     takes it as found (fail closed)."""
     wanted = {c.strip().lower() for c in channels}
@@ -1558,6 +1630,8 @@ def channel_maybe(row: Row, channels: Iterable[str]) -> bool:
         )
     if row.service in services:
         return True  # stored as it, by a word that may mean another service too
+    if _names_service_app(row.app.strip().lower(), [c.strip() for c in channels]):
+        return True  # on the app named, stored as another service
     return any(row.service in _NEAR_SERVICES.get(s, frozenset()) for s in services)
 
 
@@ -1596,7 +1670,10 @@ def placed_by(row: Row, caller_ids: set[str], owner_rows: set[str]) -> bool | No
     `caller_ids` (`AssumptionParams.called_by`): by its calling side; for a call
     `owners_calls` reads as the phone owner's (`owner_rows`: only the other side is named), by
     the owner when the named side received it, so by `caller_ids` when the one named account is
-    not theirs. None when the row records no calling side and is not read as the owner's."""
+    not theirs. None when the row records no calling side and is not read as the owner's, and
+    when the direction stored does not bear its sides out (`_side_borne_out`)."""
+    if not row.side_sure:
+        return None
     if row.sender is not None:
         return row.sender in caller_ids
     if row.id in owner_rows:
@@ -1614,7 +1691,8 @@ def in_window(ts: datetime, window: TimeWindow) -> bool:
 
 def local_str(data: CaseData, row: Row) -> str:
     """'2026-03-04 21:31:00 EST (printed 3/5/2026 2:31:00 AM(UTC+0))', in the phone's zone."""
-    printed = f" (printed {row.ts_raw})" if row.ts_raw else ""
+    note = epoch_note(row.ts_raw, row.ts_utc)
+    printed = f" (printed {row.ts_raw}{note})" if row.ts_raw else ""
     if row.ts_utc is None:
         return f"no usable time{printed}"
     tz = data.tz_for(row.source_id)

@@ -27,7 +27,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from core.contracts import Assumption, AssumptionKind, CheckResult, EvidenceItem, Stance
+from core.audit.assumptions import CLAIM_ONLY_TEMPLATES
+from core.contracts import (
+    Assumption,
+    AssumptionKind,
+    CheckOutcome,
+    CheckResult,
+    EvidenceItem,
+    Stance,
+)
 from core.enrich.local_time import epoch_note
 from core.report.fmt import e, q
 from core.report.names import Names
@@ -79,6 +87,33 @@ _NEEDS = {
 }
 
 
+def open_checks(assumption: Assumption, checks: list[CheckResult]) -> list[str]:
+    """The names of the checks on a part that has to be true that settled nothing. An accepted
+    record covers the part all the same (rule 2b), so no line may then call every part backed. A
+    near miss (rule 1c) is named by its own line: it counts here only when it stands alone."""
+    if not assumption.is_core:
+        return []
+    names = {
+        c.check_name
+        for c in checks
+        if c.assumption_id == assumption.id and c.outcome is CheckOutcome.INCONCLUSIVE
+    }
+    names = (names - {"nearest_record"}) or names
+    return sorted(_CHECK_LABEL.get(n, n.replace("_", " ")) for n in names)
+
+
+_DATE_REASON = "Rule 1c: contradicted on its date. "
+
+
+def date_reason(reason: str) -> str | None:
+    """The rule's own sentence for a claim an expert said is wrong about its date (rules 0.9.0),
+    without the rule number: it says what the verdict does not mean, so it is printed right
+    under it. None for any other reason."""
+    if not reason.startswith(_DATE_REASON):
+        return None
+    return "C" + reason.removeprefix("Rule 1c: c")
+
+
 # A record's link on the page: (record id, the assumption the line is about, the stance the line
 # reads it with) -> URL, or None for no link. The assumption and stance pick the evidence item
 # when one record backs several assumptions of a claim.
@@ -122,6 +157,10 @@ def _offset(minutes: int) -> str:
 
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _sentence(words: str) -> str:
+    return words[:1].upper() + words[1:] + "."
 
 
 @dataclass
@@ -266,10 +305,12 @@ class _Writer:
         """Links to the records, the first `most` of them, then how many more."""
         recs = [self.case.record(r) for r in rids]
         plain = [self._label(r, False) for r in recs]
-        labels = [self._label(r, plain.count(p) > 1) for r, p in zip(recs, plain, strict=True)]
+        alike = Counter(plain)  # counted once: a claim's count can cite thousands of records
+        labels = [self._label(r, alike[p] > 1) for r, p in zip(recs, plain, strict=True)]
+        same = Counter(labels)
         shown = []
         for r, label in list(zip(recs, labels, strict=True))[:most]:
-            if labels.count(label) > 1:  # still alike (no time): number them
+            if same[label] > 1:  # still alike (no time): number them
                 label += e(f" ({labels[: recs.index(r) + 1].count(label)})")
             target = self.href(r.id, assumption, stance) if self.href else None
             shown.append(
@@ -293,6 +334,33 @@ class _Writer:
         found = [a for a in self.assumptions if f"'{a.text}'" in reason]
         return max(found, key=lambda a: len(a.text)) if found else None
 
+    def near_line(self, reason: str) -> str | None:
+        """Rule 1c's line (rules 0.9.0): what the near miss says, and whether an expert said the
+        claim is about it."""
+        c = next((c for c in self.checks if c.detail and c.detail in reason), None)
+        a = next((a for a in self.assumptions if c is not None and a.id == c.assumption_id), None)
+        if c is None or a is None:
+            return None
+        told = self.names.html(c.detail)
+        rec = f" Record: {self.cited(c)}." if c.record_ids else ""
+        waiting = "only once an expert confirms" in reason
+        if c.check_name == "claim_weekday":
+            if waiting:
+                return told + e(
+                    " It contradicts the claim only once an expert confirms that the date is "
+                    "wrong as written; until then the claim cannot be supported."
+                )
+            return self.names.html(date_reason(reason) or reason)
+        if waiting:
+            return (
+                f"{e('Nearest record, which decides nothing until an expert says the claim is')} "
+                f"{e('about it:')} {told}{rec}"
+            )
+        return (
+            f"{e('An expert confirmed that the claim is about this record and is wrong about')} "
+            f"{e('it.')} {told}{rec}"
+        )
+
     def check_in(self, reason: str, a: Assumption, detail: bool = True) -> CheckResult | None:
         """The failed check a reason names on its assumption; `detail`: the reason quotes the
         check's detail (rule 1a), so two checks of one name on one assumption stay apart."""
@@ -301,6 +369,15 @@ class _Writer:
                 if not detail or (c.detail and c.detail in reason):
                     return c
         return None
+
+    def still_open(self) -> str:
+        """The sentence that takes the place of "every part is backed" while a check on a part
+        that has to be true is open; "" when none is. The part's own line, below, names it."""
+        n = sum(len(open_checks(a, self.checks)) for a in self.assumptions)
+        if not n:
+            return ""
+        it = "One check on it is" if n == 1 else f"{n} checks on it are"
+        return f"{it} still open, see below."
 
     # ---- one line per rule
 
@@ -417,6 +494,11 @@ class _Writer:
                     line += " An expert confirmed this failure."
                 return None, line + tail
 
+        if rule == "1c":
+            told = self.near_line(reason)
+            if told is not None:
+                return None, told
+
         rec = _RECORD.match(reason)
         if rec and a is not None:
             rid, verb = rec[1], rec[2]
@@ -434,8 +516,15 @@ class _Writer:
                 f"from being supported: {self.said(a)}."
             )
 
+        if rule in ("2d", "3g") and a is not None:  # rules 0.11.0: a count and its records
+            return None, self.count_line(rule, reason, a)
         if rule == "2" and a is not None:
             if "is not covered" in reason:
+                if a.template_id in CLAIM_ONLY_TEMPLATES:
+                    return None, (
+                        f"Still open: {self.said(a)}. No record can settle it, because it is about "
+                        "the claim's own words. An expert says whether the date is wrong."
+                    )
                 if "is proposed, but no expert has confirmed it" in reason:
                     return None, (
                         f"Not established: {self.said(a)}. Who uses the phone is proposed but "
@@ -450,9 +539,16 @@ class _Writer:
             cov = _COVERED_AT.match(reason, at + len(head)) if at >= 0 else None
             if cov:
                 by = _TIERS.get(cov[1], cov[1].replace("_", " "))
+                left = open_checks(a, self.checks)
+                if left:
+                    its = " and ".join(left) + (" check is" if len(left) == 1 else " checks are")
+                    return None, f"Rests on {e(by)}; its {e(its)} still open: {self.said(a)}."
                 return None, f"Shown by {e(by)}: {self.said(a)}."
 
+        still = self.still_open() if rule == "3" else ""
         if rule == "3" and "expert-confirmed" in reason:
+            if still:
+                return None, e(f"An expert accepted evidence for this claim. {still}")
             return None, e(
                 "Every part of the claim that has to be true is backed, and an expert accepted "
                 "the supporting evidence."
@@ -477,12 +573,22 @@ class _Writer:
                 + e(f"Whose phone it is does not say who used it, {then}")
             )
         if rule == "3" and "reviewed by counsel" in reason:
+            if still:
+                return None, e(
+                    "Counsel, not an expert, accepted some of the evidence for this claim. "
+                    f"{still} This is work product; an expert can confirm or override it."
+                )
             return None, e(
                 "Every part of the claim that has to be true is backed, and some of the support "
                 "was accepted by counsel, not an expert. This is work product; an expert can "
                 "confirm or override it."
             )
         if rule == "3" and "AI-reviewed" in reason:
+            if still:
+                return None, e(
+                    "The support for this claim rests on the AI reviewer, not an expert. "
+                    f"{still} You can confirm or override it."
+                )
             return None, e(
                 "Every part of the claim that has to be true is backed, but the support rests on "
                 "the AI reviewer, not an expert. You can confirm or override it."
@@ -514,6 +620,25 @@ class _Writer:
                 "claim. It needs a check or an expert."
             )
         return None, self.names.html(reason)
+
+    def count_line(self, rule: str, reason: str, a: Assumption) -> str:
+        """Rules 2d and 3g: what an expert's decisions leave of a number the claim states."""
+        counted = {i for c in self.checks if c.assumption_id == a.id for i in c.record_ids}
+        tail = reason[reason.find(f"'{a.text}' ") + len(a.text) + 3 :]
+        ids = [i for i in tail.rstrip(".").split(": ")[-1].split(", ") if i in counted]
+        links = self.records(ids, most=5, assumption=a.id, stance=Stance.SUPPORTS) if ids else ""
+        if rule == "3g":
+            left = re.search(r"; (.*?)\. Dismissed: ", tail)
+            return (
+                f"An expert dismissed {_plural(len(ids), 'record')} that the count includes: "
+                f"{self.said(a)}. {e(_sentence(left[1] if left else ''))} Dismissed: {links}."
+            )
+        why = tail.partition("its count check did not pass, and ")[2].rstrip(".")
+        if ids:
+            why = "no expert has decided yet whether every record belongs to it"
+        return f"The number is not settled: {self.said(a)}. {e(_sentence(why))}" + (
+            f" Waiting: {links}." if ids else ""
+        )
 
     def group_line(self, key: tuple[str, ...], rids: list[str]) -> str:
         rule, verb, aid, how, pending, side = key
@@ -568,6 +693,10 @@ def lines(
     groups: dict[tuple[str, ...], tuple[Line, list[str]]] = {}
     for reason in reasons:
         key, text = w.line(reason)
+        same = next((ln for ln in out if ln.html == text), None) if key is None else None
+        if same is not None and reason.startswith("Rule 1c: "):
+            same.reasons.append(reason)  # one record named on two assumptions is one line
+            continue
         if key is None:
             out.append(Line(text, [reason]))
             continue

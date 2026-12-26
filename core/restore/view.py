@@ -18,6 +18,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
+from core.audit.checks._common import namespace, norm_identifier
 from core.audit.context import context_ids
 from core.contracts import ExhibitMatch, ProvenanceTier
 from core.enrich.local_time import device_zone, epoch_note, format_local, parse_utc
@@ -60,7 +61,9 @@ class ThreadInfo:
 @dataclass(frozen=True)
 class Related:
     thread: ThreadInfo
-    shared: tuple[str, ...]  # identifiers (or confirmed persons) the two threads share
+    # what the two threads share, each after its kind and a colon: identifiers, and the names of
+    # confirmed persons
+    shared: tuple[str, ...]
     lines: tuple[Line, ...]  # messages in the same period as the main context
     nearest: bool  # True if no message fell in that period and the nearest ones are shown
     more: int  # messages in the period beyond RELATED_CAP
@@ -144,48 +147,69 @@ def thread_info(conn: sqlite3.Connection, thread_id: str) -> ThreadInfo | None:
 # ---------------------------------------------------------------- related threads
 
 
-def identifier_key(identifier: str) -> str:
+def identifier_key(identifier: str, app: str = "") -> str:
     """How an identifier is compared across sources: a phone number (or a WhatsApp id built
-    from one) by its digits, anything else as written, ignoring case and a leading '@'."""
+    from one) by its digits, anything else as written, ignoring case and a leading '@'. A Skype
+    id is one id with and without Skype's own "8:" before it, as in the checks."""
     head = identifier.split("@", 1)[0] if identifier.endswith("whatsapp.net") else identifier
     if _PHONE_RE.match(head):
         return "tel:" + re.sub(r"\D", "", head)
+    if namespace(app) == "skype":
+        identifier = norm_identifier("skype", identifier)
     return "id:" + identifier.strip().lstrip("@").casefold()
+
+
+def _people(conn: sqlite3.Connection) -> dict[str, str]:
+    """Account id -> the person an expert linked it to."""
+    return dict(
+        conn.execute("SELECT account_id, person_id FROM identity_links WHERE status = 'confirmed'")
+    )
 
 
 def _participants(conn: sqlite3.Connection) -> dict[str, set[str]]:
     """Thread id -> identifier keys of everyone who sent or received a message in it, plus
     'person:<id>' for accounts an expert linked to a person."""
-    people: dict[str, str] = {
-        a: p
-        for a, p in conn.execute(
-            "SELECT account_id, person_id FROM identity_links WHERE status = 'confirmed'"
-        )
-    }
+    people = _people(conn)
     keys: dict[str, set[str]] = {}
     rows = conn.execute(
-        "SELECT m.thread_id, a.id, a.identifier FROM messages m"
+        "SELECT m.thread_id, a.id, a.identifier, a.app FROM messages m"
         " JOIN accounts a ON a.id = m.sender_account_id"
-        " UNION SELECT m.thread_id, a.id, a.identifier FROM message_recipients r"
+        " UNION SELECT m.thread_id, a.id, a.identifier, a.app FROM message_recipients r"
         " JOIN messages m ON m.id = r.message_id JOIN accounts a ON a.id = r.account_id"
     )
-    for thread_id, account_id, identifier in rows:
+    for thread_id, account_id, identifier, app in rows:
         k = keys.setdefault(thread_id, set())
-        k.add(identifier_key(identifier))
+        k.add(identifier_key(identifier, app))
         if account_id in people:
             k.add(f"person:{people[account_id]}")
     return keys
 
 
 def _own_keys(conn: sqlite3.Connection, device_id: str | None) -> set[str]:
+    """The phone's own accounts, and the persons an expert linked them to."""
     if device_id is None:
         return set()
-    return {
-        identifier_key(i)
-        for (i,) in conn.execute(
-            "SELECT identifier FROM accounts WHERE device_id = ?", (device_id,)
-        )
+    people = _people(conn)
+    own = set()
+    for account_id, identifier, app in conn.execute(
+        "SELECT id, identifier, app FROM accounts WHERE device_id = ?", (device_id,)
+    ):
+        own.add(identifier_key(identifier, app))
+        if account_id in people:
+            own.add(f"person:{people[account_id]}")
+    return own
+
+
+def _shared_identifiers(conn: sqlite3.Connection, shared: set[str]) -> int:
+    """How many identifiers two threads share. A person counts only where the threads name them by
+    different accounts: one account and the person behind it are one."""
+    people = _people(conn)
+    behind = {
+        f"person:{people[a]}"
+        for a, i, app in conn.execute("SELECT id, identifier, app FROM accounts")
+        if a in people and identifier_key(i, app) in shared
     }
+    return len(shared - behind)
 
 
 def related_threads(
@@ -203,6 +227,8 @@ def related_threads(
     devices = dict(conn.execute("SELECT id, device_id FROM threads"))
     own = _own_keys(conn, devices.get(thread_id))
     counterparts = mine - own
+    # an account is keyed to a person only by a link an expert confirmed, so the name may stand
+    names = {f"person:{i}": f"person:{n}" for i, n in conn.execute("SELECT id, name FROM persons")}
     out: list[Related] = []
     for other, theirs in sorted(keys.items()):
         if other == thread_id:
@@ -212,13 +238,14 @@ def related_threads(
             continue
         here = devices.get(thread_id)
         same_device = here is not None and devices.get(other) == here
-        if not same_device and len(shared) < 2:
+        if not same_device and _shared_identifiers(conn, shared) < 2:
             continue
         info = thread_info(conn, other)
         if info is None:
             continue
         lines, nearest, more = _period(conn, other, first_utc, last_utc)
-        out.append(Related(info, tuple(sorted(shared)), tuple(lines), nearest, more))
+        said = tuple(sorted({names.get(k, k) for k in shared}))
+        out.append(Related(info, said, tuple(lines), nearest, more))
     return out
 
 

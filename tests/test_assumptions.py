@@ -88,7 +88,7 @@ def test_local_window_is_half_open_wall_clock_resolved_to_inclusive_utc() -> Non
         ),  # fmt: skip
         ("same_account", {"channels": ["Telegram"], "handles": ["@a"]}, "two handles"),
         ("same_account", {"channels": ["Telegram", "SMS"], "handles": ["@a", "@b"]}, "one app"),
-        ("contact_entry", {"device_ids": ["d"], "quoted_text": "x"}, "needs account_ids"),
+        ("contact_entry", {"device_ids": ["d"], "quoted_text": "x"}, "name one device"),
         ("no_such_template", {}, "unknown template"),
     ],
 )

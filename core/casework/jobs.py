@@ -32,7 +32,7 @@ from core.audit._local_model import ModelConfigError
 from core.audit.invariants import InvariantViolation
 from core.casework.awake import keep_awake
 from core.casework.model_check import ModelCheck
-from core.db import connect
+from core.db import connect_existing
 from core.review.actions import ReviewError
 from core.support import errors as support_errors
 
@@ -196,7 +196,7 @@ def duration(seconds: float) -> str:
 
 
 def _open(db: Path):  # -> sqlite3.Connection
-    conn = connect(db)
+    conn = connect_existing(db)
     conn.execute("PRAGMA busy_timeout = 30000")  # the screen may be saving a decision
     return conn
 

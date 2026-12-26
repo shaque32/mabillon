@@ -304,6 +304,11 @@ def _one(r: PageReader, n: Node) -> object:
     linked to them."""
     pid = _person(r, n)
     name = r.facts.people.get(pid)
+    boxes = r.root.find("section", "person")
+    if n is boxes[0]:
+        there, want = sorted(_person(r, x) for x in boxes), sorted(r.facts.people)
+        if there != want:
+            r.fault("wrong text", n, ", ".join(there), f"each person once: {', '.join(want)}")
     if name is None:
         r.fault("wrong text", n, pid, "a person of the case")
         return GO

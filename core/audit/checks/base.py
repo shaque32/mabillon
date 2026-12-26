@@ -5,11 +5,38 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 from typing import ClassVar
+from zoneinfo import ZoneInfo
 
+from core.audit import about_a_day
 from core.audit.assumptions import template_of
-from core.audit.checks._common import CaseData, result
-from core.contracts import Assumption, AssumptionParams, CheckOutcome, CheckResult
+from core.audit.checks._common import CaseData, _ts, in_window, result, sentences
+from core.contracts import Assumption, AssumptionParams, CheckOutcome, CheckResult, TimeWindow
 from core.ingest import forwarded
+
+# the checks that compare a record's time with the claim's range
+_DATED = frozenset({"time", "caller", "count", "absence"})
+
+
+def _nearest(
+    data: CaseData, ids: Iterable[str], claimed: TimeWindow, near: TimeWindow
+) -> tuple[str, str, str] | None:
+    """The first of these records that is in the range moved to a day near the claimed one: its
+    id, its day where the range is read, and how far that is from the day the claim writes."""
+    zone = ZoneInfo(claimed.tz)
+    timed = []
+    for rid in ids:
+        for table in ("messages", "calls"):
+            row = data.conn.execute(
+                f"SELECT ts_utc FROM {table} WHERE id = ?",  # noqa: S608
+                (rid,),
+            ).fetchone()
+            if row is not None and (at := _ts(row[0])) is not None and in_window(at, near):
+                timed.append((at, rid))
+    if not timed:
+        return None
+    at, rid = min(timed)
+    day, off = at.astimezone(zone), about_a_day.days_off(claimed, at) or "the day the claim writes"
+    return rid, f"{day:%B} {day.day}, {day.year}", off
 
 
 class TemplateCheck:
@@ -39,7 +66,9 @@ class TemplateCheck:
                 f"one the {self.name} check tests.",
             )
         data = CaseData(conn)
-        r = self.evaluate(assumption.id, assumption.params, data)
+        r = self._near_a_day(
+            self.evaluate(assumption.id, assumption.params, data), assumption.params, data
+        )
         # Fail closed: an outcome resting on a forwarded message (or one carrying a forwarded
         # or quoted message) is inconclusive, since who first wrote the words is not recorded.
         note = forwarded.check_note(data.forwarded, r.record_ids)
@@ -48,6 +77,40 @@ class TemplateCheck:
                 update={"outcome": CheckOutcome.INCONCLUSIVE, "detail": f"{r.detail} {note}"}
             )
         return r
+
+    def _near_a_day(self, r: CheckResult, p: AssumptionParams, data: CaseData) -> CheckResult:
+        """The result for a claim that dates its act near a day ("on or about March 13",
+        `about_a_day`): a pass on that day stands, and anything else stays open, since a record a
+        day away is no contradiction. The line then names the nearest record that would pass."""
+        w = p.window
+        said = about_a_day.words(w.raw) if w is not None else None
+        if w is None or said is None or self.name not in _DATED:
+            return r
+        wide = self.name in ("count", "absence")
+        if r.outcome is CheckOutcome.PASS and not (self.name == "absence" or p.count_op == "le"):
+            return r
+        lines = [f"The claim's date is approximate ({said}), so this day alone does not settle it"]
+        ids = list(r.record_ids)
+        if not wide:
+            found = None
+            for day in about_a_day.days_near(w):
+                near = self.evaluate(r.assumption_id, p.model_copy(update={"window": day}), data)
+                if near.outcome is CheckOutcome.PASS:
+                    found = _nearest(data, near.record_ids, w, day)
+                    break
+            if found is None:
+                lines.append(f"No day within {about_a_day.REACH.days} days of it settles it either")
+            else:
+                rid, day, off = found
+                lines.append(f"The nearest record that passes this check is {rid}, on {day}, {off}")
+                ids.append(rid)
+        return r.model_copy(
+            update={
+                "outcome": CheckOutcome.INCONCLUSIVE,
+                "detail": f"{r.detail} {sentences(lines)}".strip(),
+                "record_ids": tuple(dict.fromkeys(ids)),
+            }
+        )
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         raise NotImplementedError

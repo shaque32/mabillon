@@ -531,7 +531,15 @@ def test_a_one_sided_row_on_a_phone_no_party_owns_keeps_a_caller_fail_open(third
 def test_a_one_sided_row_outside_the_window_or_with_a_third_party_changes_nothing(to, ts) -> None:
     conn = _no_owner_on_p1()
     conn.execute(_ONE_SIDE, (to, ts))
+    conn.execute("INSERT INTO persons VALUES ('person:c', 'C', 'expert:test')")
+    _link(conn, "l:c", "a:p1:c", "person:c")
     checks, v = _a_called_b_anywhere(conn)
     assert [c.outcome for c in checks] == [CheckOutcome.FAIL], [c.detail for c in checks]
     assert "call:p1:one" not in checks[0].record_ids
     assert v.verdict is Verdict.CONTRADICTED, v.reasons
+    if to is not None:  # with no link, the third party may be the one the claim means
+        conn.execute("DELETE FROM identity_links WHERE id = 'l:c'")
+        checks, v = _a_called_b_anywhere(conn)
+        assert [c.outcome for c in checks] == [CheckOutcome.INCONCLUSIVE], checks[0].detail
+        assert "No confirmed link ties the other side of call:p1:one" in checks[0].detail
+        assert v.verdict is Verdict.UNPROVEN

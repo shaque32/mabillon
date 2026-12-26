@@ -23,12 +23,14 @@ except ImportError:  # pragma: no cover - a computer that only opens plain cases
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 __all__ = [
+    "CaseFileMissing",
     "CaseLocked",
     "Error",
     "IntegrityError",
     "OperationalError",
     "apply_schema",
     "connect",
+    "connect_existing",
     "ensure_side_tables",
     "is_encrypted",
     "upgrade_verdicts",
@@ -62,6 +64,26 @@ def connect(path: Path | str) -> sqlite3.Connection:
         return conn
     _key_id, dek = encryption.case_key(Path(path))
     return open_encrypted(Path(path), dek)
+
+
+class CaseFileMissing(sqlite3.OperationalError):
+    """A case's database is not where the case was: moved, renamed, or on a drive that is not
+    connected. Among the errors `Error` and `OperationalError` name, so code that shows why a
+    case cannot be read shows this too."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"{path.name} is not in {path.parent}. The case folder may have been moved or renamed, "
+            "or be on a drive that is not connected. Put it back, then open the case again"
+        )
+
+
+def connect_existing(path: Path | str) -> sqlite3.Connection:
+    """`connect` for a case already made: a missing database raises CaseFileMissing. SQLite
+    itself would put a new empty file in its place."""
+    if not _special(path) and not Path(path).is_file():
+        raise CaseFileMissing(Path(path))
+    return connect(path)
 
 
 def open_encrypted(path: Path, dek: bytes) -> sqlite3.Connection:

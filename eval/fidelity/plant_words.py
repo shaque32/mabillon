@@ -253,7 +253,10 @@ def other_link(page: str, seen: str, w: Words, rng: random.Random) -> Edit | Non
     m = rng.choice(found)
     from urllib.parse import quote, unquote
 
-    new = quote(rng.choice([r for r in w.records if r != unquote(m[1])]), safe="")
+    others = [r for r in w.records if r != unquote(m[1])]
+    if not others:
+        return None
+    new = quote(rng.choice(others), safe="")
     return Edit(m.start(1), m.end(1), new, f"link to {unquote(m[1])} opens {unquote(new)}")
 
 

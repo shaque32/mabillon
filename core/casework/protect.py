@@ -215,7 +215,7 @@ def encrypt_case(
                 "its recovery key, to finish it"
             ) from err
         if not plain:
-            _require_intact(casedb.connect(dbp), dbp)
+            _require_intact(casedb.connect_existing(dbp), dbp)
     else:
         try:
             encryption.check_new_passphrase(passphrase, again)
@@ -277,7 +277,7 @@ def encrypt_case(
             conn.rollback()
             conn.close()
 
-    enc = casedb.connect(dbp)
+    enc = casedb.connect_existing(dbp)
     try:
         _logged(
             enc,
@@ -314,12 +314,12 @@ def change_passphrase(
         encryption.unlock(case.db, current)  # the log is inside the database: open it first
     except (ValueError, encryption.WrongSecret) as err:
         raise ReviewError(str(err)) from err
-    _require_intact(casedb.connect(case.db), case.db)  # a blocked case is not touched
+    _require_intact(casedb.connect_existing(case.db), case.db)  # a blocked case is not touched
     try:
         encryption.change_passphrase(case.db, current, new, kdf)
     except (ValueError, encryption.WrongSecret) as err:
         raise ReviewError(str(err)) from err
-    conn = casedb.connect(case.db)
+    conn = casedb.connect_existing(case.db)
     try:
         _logged(conn, _now(clock), actor, "case.passphrase", {"changed": "passphrase"})
     finally:
@@ -348,10 +348,10 @@ def new_recovery_key(
         encryption.unlock(case.db, secret)
     except encryption.WrongSecret as err:
         raise ReviewError(str(err)) from err
-    _require_intact(casedb.connect(case.db), case.db)
+    _require_intact(casedb.connect_existing(case.db), case.db)
     recovery = encryption.new_recovery(case.db, kdf)
     recovery_pending(case, True)
-    conn = casedb.connect(case.db)
+    conn = casedb.connect_existing(case.db)
     try:
         _logged(conn, _now(clock), actor, "case.recovery_key", {"changed": "recovery key"})
     finally:

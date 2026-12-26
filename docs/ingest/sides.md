@@ -81,13 +81,22 @@ decides.
 | M6 | Received | Yes | R no | unknown | none | same as M4 |
 | M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status`, flag `direction_only_in_status` |
 | M8 | Received, by Status alone | not No with the owner known for the app | R no, and no receiver a known owner (with the sender none) | unknown | as written | same as M7 |
+| M8' | Received, by Status alone | not Yes, sender not a known owner; the sender is the app itself (M11') | any | unknown | as written | same as M7 |
 | M9 | Sent | any left | | outgoing | as written | `direction_stated` |
 | M10 | Received | any left | | incoming | as written | `direction_stated` |
 | M11 | None | Yes, or sender a known owner | | outgoing | as written | `direction_derived_from_owner` |
+| M11' | None | not Yes, sender not a known owner | the sender is the app itself: "System Message" or "system" (its identifier, or its name when it has none) | unknown | as written | `messages_app_notice_without_direction`, flag `app_notice_without_direction` |
 | M12 | None | No, the owner known for the app | | incoming | as written | `direction_derived_from_owner` |
 | M12' | None | No, no owner known for the app | | unknown | as written | `messages_not_owner_mark_without_known_owner`, flag `not_owner_mark_without_known_owner` |
 | M13 | None | None | a sender, and R yes or a receiver a known owner | incoming | as written | `direction_derived_from_owner` |
 | M14 | None | None | otherwise | unknown | as written | `direction_unknown` |
+
+M11' is a notice the app put in the chat itself ("You called.", "X created the group"). No person
+sent it, so the tool's "not the owner" mark on such a sender and the owner's place in the chat do
+not say which way it went. Until cellebrite 0.5.1 these were stored incoming, so "You called."
+showed as received (fidelity run of 2026-12-22, public iOS 15 UFDR). For the same reason the marks
+do not back up a Status that alone says received (M8'). A direction the source states in any other
+column (M9, M10) is still read as stated.
 
 "As written" means the following:
 - The sender is the first From (or Parties with role From).
@@ -125,7 +134,10 @@ and the row that now decides each:
 ## Calls
 
 The direction columns are read as in docs/ingest/ufdr.md (Direction, Type and Status together;
-a call kind such as Voice is skipped). "Owner's mark" is IsPhoneOwner true; "marked not" is
+a call kind such as Voice is skipped, and so are a Direction or Type that names the network, the
+device or the sort of call, such as Phone, and a Status that is only "Unknown"). Every Direction,
+Type and Status is read ("Call Type" beside "Type", a field written twice), so none hides what
+another says and their order says nothing. "Owner's mark" is IsPhoneOwner true; "marked not" is
 IsPhoneOwner false. "Owner known": a party of the call carries the owner's mark, or a
 UserAccount names the owner on the call's app (read before any call); without it, "marked not"
 says only "not identified as the owner", as for messages (M12').
@@ -161,9 +173,11 @@ Shapes from the scored import check and the row that now decides each:
 - **Discord** (ios `Call[96]`, `[98]`, `[99]`, `[101]`: Incoming, one id on both sides, To marked
   not the owner's): C4 (they were stored incoming with one account on both sides).
 - **Instagram Status Unknown** (a12 `Call[32]`; a13 `Call[38]`, `[40]`, `[42]`, `[44]`: Direction
-  Incoming with Status Unknown): unknown by the call-column rule of #297 (an Incoming call whose
-  other column is not one read as connected: `incoming_calls_status_not_read`). The package does
-  not say it connected, so "incoming" (answered) is not stored.
+  Incoming with Status Unknown): incoming, C5 to C11 by their parties (overseer, 2026-12-25). A
+  Status "Unknown" says no more than a blank one, so the stated Direction stands, whatever the
+  call's length. "Incoming" says who placed the call, not that it was answered: the checks read
+  that from its length. They were unknown by the rule of #297, which still holds for every other
+  Status the importer does not read (Cancelled, Busy: `incoming_calls_status_not_read`).
 
 ## What it does to a verdict
 

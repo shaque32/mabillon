@@ -149,7 +149,8 @@ class ListedNames:
         for at, part in enumerate(parts):
             if at in cited or any(x.first <= at <= x.last for x in lists):
                 continue
-            mine = [x for x in lists if x.ends in above[at]]
+            # a list stands below what it names, and an element can hold several
+            mine = [x for x in lists if x.ends in above[at] and at < x.first]
 
             def named(m: re.Match[str], mine: list[_Listed] = mine) -> str:
                 for x in mine:
@@ -176,9 +177,9 @@ class ListedNames:
         for at, part in enumerate(parts):
             if "names-here" not in part or not part.startswith("<div"):
                 continue
-            last = next(k for k in range(at + 1, len(parts)) if parts[k] == "</div>")
-            m = _LIST.fullmatch("".join(parts[at : last + 1]))
-            if m is None:
+            last = next((k for k in range(at + 1, len(parts)) if parts[k] == "</div>"), None)
+            m = last and _LIST.fullmatch("".join(parts[at : last + 1]))
+            if m is None or last is None:
                 return None
             rows = list(_ROW.finditer(m[1]))
             if "".join(r[0] for r in rows) != m[1]:
@@ -186,7 +187,7 @@ class ListedNames:
             for r in rows:
                 name = html.unescape(r[4])
                 kind, records = self.names.get(name, ("", ""))
-                said = html.unescape(_TAG.sub("", r[5]))
+                said = html.unescape(_SPAN.sub(r"\1", r[5]))  # any other tag stays, and fails
                 if r[2] != kind or said != records or labels.setdefault(r[1], name) != name:
                     return None
                 numbers[kind].add(int(r[3]))

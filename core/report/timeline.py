@@ -179,6 +179,8 @@ def link_head(lk: Link) -> str:
         "after": " (the document says this came after the stated time)",
         "before": " (the document says this came before the stated time)",
         "sequence": " (the sentence orders events; not compared for closeness)",
+        "unclear": " (the sentence uses an order word with the stated time; not compared for"
+        " order)",
     }[lk.relation]
     if not lk.total:
         found = (
@@ -262,8 +264,14 @@ def _v(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
 
 
+DATES_AS_WRITTEN = (
+    "Mabillon compares the date as written with the record. If the date belongs to another event in"
+    " the sentence, read the row yourself."
+)
+
+
 def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
-    compared = [r for r in rows if r.status != "not_compared"]
+    compared = [r for r in rows if r.status not in ("not_compared", "absent", "denial", "times")]
     n = {k: sum(1 for r in rows if r.status == k) for k in STATUS_TEXT}
     parts = [
         f"The document states {len(rows)} date{'s' if len(rows) != 1 else ''} or time"
@@ -271,14 +279,39 @@ def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
     ]
     if n["differs"]:
         parts.append(
-            f"{n['differs']} {_v(n['differs'], 'differs', 'differ')} from the records the "
-            "sentence names by more than "
-            f"{s.tolerance_min} min."
+            f"{n['differs']} {_v(n['differs'], 'is', 'are')} not at the stated time: the record the"
+            f" sentence names is more than {s.tolerance_min} min from it."
         )
     if n["order"]:
         parts.append(
             f"{n['order']} {_v(n['order'], 'puts', 'put')} a record on the other side of the "
             "stated time."
+        )
+    if n["apart"]:
+        parts.append(
+            f"{n['apart']} {_v(n['apart'], 'names', 'name')} a record that is not at "
+            "the stated time, in an order the sentence gives or with a distance it gives."
+        )
+    if n["unread"]:
+        parts.append(
+            f"{n['unread']} {_v(n['unread'], 'names', 'name')} a record within the stated time, in"
+            " a sentence that gives a distance or an order Mabillon does not read."
+        )
+    if n["absent"]:
+        parts.append(
+            f"{n['absent']} {_v(n['absent'], 'speaks', 'speak')} of records that are absent;"
+            " Mabillon lists the records named and does not check an absence."
+        )
+    if n["denial"]:
+        parts.append(
+            f"{n['denial']} {_v(n['denial'], 'names', 'name')} a record beside a negation Mabillon"
+            " does not read; it says how far the record is from the stated time, and no more."
+        )
+    if n["times"]:
+        parts.append(
+            f"{n['times']} {_v(n['times'], 'names', 'name')} a record beside other words about time"
+            " Mabillon does not read; it says how far the record is from the stated time, and no"
+            " more."
         )
     if n["weekday"]:
         parts.append(
@@ -286,7 +319,7 @@ def timeline_summary(rows: list[TimelineRow], s: Settings) -> str:
             "agree with."
         )
     parts.append(
-        f"{n['matches']} {_v(n['matches'], 'matches', 'match')}, and {n['not_tied']} "
+        f"{n['matches']} {_v(n['matches'], 'is', 'are')} at the stated time, and {n['not_tied']} "
         f"{_v(n['not_tied'], 'names', 'name')} no record Mabillon can tie to it."
     )
     return " ".join(parts)
@@ -433,6 +466,7 @@ def report_section(conn: sqlite3.Connection, s: Settings) -> str:
             f"<p>{e(timeline_summary(views.rows, s))} Tolerance {s.tolerance_min} min. Code "
             "reads the dates and ties a record to a statement only by the quoted words or call "
             "number in the same sentence. These findings do not change any verdict.</p>"
+            f"<p>{e(DATES_AS_WRITTEN)}</p>"
         )
         out.append(timeline_rows(views.rows, views.data))
     else:
