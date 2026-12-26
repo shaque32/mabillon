@@ -104,14 +104,15 @@ _NONE = re.compile(
     rf"|\b(?P<k3>no|without|never(?= an?y?\b)|not (?:an?|one|any)|not a single|nor)(?: (?:any|an?"
     rf"|the))? {_ADJ}{{0,3}}?"
     rf"{_R}"
-    rf"|\b(?P<k4>none) of (?:the|his|her|their|\S+['’]s?) {_ADJ}{{0,3}}?{_R}"
+    rf"|\b(?P<k4>none|not one) of (?:the|his|her|their|\S+['’]s?) {_ADJ}{{0,3}}?{_R}"
     r"|\b(?:heard|sent|received|got) (?:\w+ )?(?P<k5>nothing)\b"
     r"(?= (?:back|from|more|further|else|in (?:reply|return))\b|\W*$|[,.;])"
     r"|\b(?P<k6>nothing) (?:further |more |else )?(?:passed between|from (?-i:[A-Z]))"
     r"|\b(?:went|fell|stayed|remained|was|were|kept|gone|going|left)(?: \w+)? (?P<k7>silent|quiet"
     r"|unanswered|unreturned|unacknowledged)\b"
     rf"|\b(?P<k8>unanswered|unreturned|unacknowledged|ignor(?:ed|ing)) (?:[\w'’-]+ ){{0,3}}?{_R}"
-    r"|\b(?P<k9>silence) (?:from|between|followed)\b|\b(?P<k10>out of (?:touch|contact))\b",
+    r"|\b(?P<k9>silence) (?:from|between|followed)\b|\b(?P<k10>out of (?:touch|contact))\b"
+    rf"|\b{_DID} (?:to |with |from )?(?P<k11>nobody|no one)\b",
     re.I,
 )
 _BUT = re.compile(rf"\s+(?:{_ADJ}{{0,2}})?(?:but|except|besides|other than)\b", re.I)
@@ -126,6 +127,8 @@ _FIRST = re.compile(
     r"|\b(?P<k4>first) (?:person|number|one|caller)(?: \w+){0,2} (?:to|who|that|he|she|they"
     rf"|(?-i:[A-Z])\S*) {_DID}"
     rf"|\b(?P<k5>began|started|begun|resumed|commenced) (?:to )?(?:{_DOING}|{_R})"
+    r"|\b(?P<k8>first) time (?:that |ever |the )?(?:[\w'’-]+ ){1,3}?(?:(?:had|ever) ){0,2}"
+    rf"(?:{_DID})"
     rf"|\bin (?:contact|touch|communication) (?P<k6>since)\b|\b{_DOING}[^.;,]{{0,40}}"
     rf" (?P<k7>since)\b",
     re.I,
@@ -168,9 +171,8 @@ _ALL = re.compile(
     rf"|outgoing|one[- ]way"
     r"|from|to|placed by|sent by|made by|with|between|(?:were|was|came|went)\b)\b)"
     r"|\b(?:number(?:s|ed)?|total(?:l?ed)?|amount(?:s|ed)? to|came to) (?P<k10>only)\b"
-    r"|\b(?P<k6>only) (?:person|number|one|caller|contact|account)(?: \w+){0,2} (?:to|who|that|he"
-    r"|she"
-    rf"|they|(?-i:[A-Z])\S*) {_DID}"
+    r"|\b(?P<k6>only)(?: other)? (?:person|number|one|caller|contact|account)(?: \w+){0,2}"
+    rf" (?:to|who|that|he|she|they|(?-i:[A-Z])\S*) {_DID}"
     rf"|\b(?P<k7>a total of) (?:{_ONE}|\d+) {_ADJ}{{0,3}}?{_R}"
     rf"|\b(?:{_ONE}|\d+) {_ADJ}{{0,3}}?{_R} (?P<k8>in total)\b"
     rf"|\b(?:{_DID}|{_MANY})\b[^.;,\x00]{{0,60}}? (?P<k9>throughout)\b",
@@ -518,7 +520,10 @@ class Reach:
             if kind in ("first", "last"):
                 if self._in_order(t, m, rows) or claim_other.ends_of_counted(self, p, t, m, rows):
                     continue
-            if kind in ("first", "last", "long", "short", "all") or m[0].casefold() == "none":
+            if kind in ("first", "last", "long", "short", "all") or m[0].casefold() in (
+                "none",
+                "not one",
+            ):
                 if self._of_counted(p, t, m, whole, "all" if kind == "none" else kind, rows):
                     continue
             yield m, kind
@@ -684,7 +689,9 @@ class Reach:
         told = self._rows(c.id for q in self.parts for c in q.records)
         told = [r for r in told if bool(r.group) in {bool(r.group) for r in rows}]
         if kind == "all":
-            if not re.match(r"(?:all|every|each|none)\b", m[0], re.I) or re.search(theirs, said):
+            if not re.match(r"(?:all|every|each|none|not one)\b", m[0], re.I) or re.search(
+                theirs, said
+            ):
                 return False
             if m.start() > whole.start() or counted:  # "four calls, all between 8:40 and 9:00"
                 return bool(self._sets(p, t, whole.end()))

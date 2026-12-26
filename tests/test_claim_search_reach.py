@@ -272,6 +272,8 @@ def test_a_word_in_what_a_message_says_is_left_to_the_check_of_its_words(said: s
         "ADEYEMI texted QUILL daily.",
         "ADEYEMI texted only QUILL.",
         "ADEYEMI made no further attempt to contact QUILL.",
+        "The only other person ADEYEMI texted was QUILL.",
+        "Not one of ADEYEMI's texts was answered.",
         "Every one of ADEYEMI's texts was about a lamp.",
         "ADEYEMI and QUILL communicated exclusively by text.",
     ],
