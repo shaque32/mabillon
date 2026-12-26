@@ -887,6 +887,21 @@ class Days:
         pairs = [(b, a) if back else (a, b) for a in there for b in here if self._different(a, b)]
         return pairs, len(self.clauses) > 1 or len(self.every) > 1
 
+    def _told_before(self, at: int) -> bool:
+        """Whether the clause of a gap tells of a time or a quote before it, so that its records may
+        be those the gap counts from: "is dated 12:03 a.m., and a minute later she asked"."""
+        c = self._clause(at)
+        head = self.text[c.spans[0][0] : at] if c and c.has(at) else ""
+        return "\0" in head or bool(ca._CLOCK.search(head))
+
+    def _any_two(self, at: int) -> list[tuple[Any, Any]]:
+        """Each record of the part a word stands in beside each that the answer cites, the earlier
+        first: whatever the clauses are read as, a gap stands between two of these."""
+        return [
+            (a, b) for x in self._own(at) for y in self.every if self._different(x, y)
+            for a, b in [sorted((x, y), key=lambda r: r.ts)]
+        ]  # fmt: skip
+
     def _gap(
         self, at: int, end: int, way: str, said: str, fits_: Callable[[float], bool]
     ) -> Reading | None:
@@ -894,9 +909,12 @@ class Days:
         pairs, both = self._pairs(at, end, way)
         if way == "of":
             pairs += [(b, a) for a, b in pairs]
+        pairs = pairs or self._any_two(at)
         if not pairs:
             return Reading(at, end, f"{said!r} stands between two records: cite both") if both \
                 else None  # fmt: skip
+        if self._told_before(at):
+            pairs += self._any_two(at)
         if any(fits_(g) for a, b in pairs for g in _apart(a, b)):
             return Reading(at, end)
         return Reading(at, end, f"no two records it cites stand {said!r} apart, in that order")
@@ -907,6 +925,9 @@ class Days:
             way = _WAY.match(t, x.end) or (_OF.match(t, x.end) if x.side == "most" else None)
             if x.use != "gap" or not way or x.beyond or self._told(x.at, x.end):
                 continue
+            if any(y.seconds == x.seconds for r in self._own(x.at) if r.group
+                   for y in claim_times.amounts(r.text)):  # fmt: skip
+                continue  # "at 92% about an hour ago": the message's own words
             if _TO_A_CLOCK.match(t, way.end()) or self._outside(way):
                 continue
             r = self._gap(x.at, way.end(), way["w"], x.said, lambda g, x=x: g >= -2 and
@@ -921,6 +942,8 @@ class Days:
                 if way is None or any(a < way.end() and m.start() < b for a, b in taken):
                     continue
                 if self._told(m.start(), m.end()) or _TO_A_CLOCK.match(t, way.end()):
+                    continue
+                if any(rx.search(r.text.casefold()) for r in self._own(m.start()) if r.group):
                     continue
                 if self._outside(way) or re.search(rf"\b(?:{NUMBER}|half|an?) $", t[: m.start()]):
                     continue
@@ -1226,10 +1249,10 @@ class Days:
             hours = next(h for n, (_, h) in enumerate(_HOURS) if m[f"h{n}"])
             if any(in_part(hours, x) for x in self._hours_told(m.start(), c)):
                 continue  # "for six in the morning": the message's own hour
-            ok = any(
-                in_part(hours, x.hour * 60 + x.minute)
-                for r in self._rows_at(m.start(), c, True) for x in self._ends(r)
-            )  # fmt: skip
+            # "the next morning" is of another day than its clause names
+            moved = re.search(r"\b(?:next|following|previous|preceding) $", t[: m.start()])
+            rows = self._own(m.start()) if moved else self._rows_at(m.start(), c, True)
+            ok = any(in_part(hours, x.hour * 60 + x.minute) for r in rows for x in self._ends(r))
             why = "" if ok else f"no record it rests on is of the {m[0]}, in the phone's time"
             out.append(Reading(m.start(), m.end(), why))
         return out

@@ -344,7 +344,8 @@ _QUOTED = re.compile(r"[\"“]([^\"“”]+)[\"”]")
 
 
 def _plain(text: str) -> str:
-    return f" {' '.join(re.findall(r'[^\W_]+', text.casefold()))} "
+    # letters and figures apart: a quote may start at "Code:" of "...9910Code: 5"
+    return f" {' '.join(re.findall(r'[^\W\d_]+|\d+', text.casefold()))} "
 
 
 def _as_printed(text: str) -> str:

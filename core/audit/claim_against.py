@@ -117,7 +117,7 @@ def _opposite(s: str) -> set[str]:
 def problem(t: _Report, others: Sequence[Any]) -> str:
     """Why a report is not what its messages say, or "". `others` are the other cited messages."""
     own = [cs._plain(r.text) for r in t.mine]
-    if t.quotes or any(c.isalpha() and c > "\u024f" for x in own for c in x):
+    if t.quotes or any(map(cs._foreign, own)):
         return ""
     return (
         _other_figure(t, others)
@@ -203,7 +203,8 @@ def _denies_it(text: str, own: list[str], told: bool = True) -> str:
     """The clauses that come nearest to a report all deny it: "he never called"."""
     held = [c for x in own for c in cs._clauses(x)]
     for c in cs._clauses(text):
-        if cs._LESS.search(c.text):  # "the van was gone" may well be "van isnt there"
+        # "the van was gone" may well be "van isnt there"
+        if cs._LESS.search(c.text) or cs._NOT_DOING.search(c.text):
             continue
         stems = c.stems - _FREE_STEMS or (c.stems if told else set())
         most = max((len(stems & h.stems) for h in held), default=0)
@@ -217,7 +218,9 @@ def _denied(t: _Report, own: list[str], others: Sequence[Any]) -> str:
     """The message denies what comes nearest to the report, and the report does not, or its
     answer is a no to the question that holds the reported words."""
     text = cs._plain(t.text)
-    if t.asked or re.match(r"\W*(?:whether|if|about|of|for|how|why|what|when|who)\b", text):
+    # with words of the same report in the part before, what is denied is not all read here
+    asks = re.match(r"\W*(?:whether|if|about|of|for|how|why|what|when|who)\b", text)
+    if t.asked or t.lead or asks:
         return ""
     whole = " ".join(own)
     if cs._NO.search(cs._NO_DENIAL.sub(" ", text)):

@@ -86,7 +86,8 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
     """The first figure of a part that no message it cites holds, or "". `said` is the part with
     its quotes, days, times, names, telephone numbers and counts blanked."""
     said = " ".join(said.split())
-    held = set().union(*map(figures_in, texts), set())
+    whole = [re.sub(r"(?<=\d\d)-(?=\d\d)", "", t) for t in texts]  # the code "553-988" is 553988
+    held = set().union(*map(figures_in, (*texts, *whole)), set())
     ends = {n[a:b] for x in lines for n in re.findall(r"\d{10,}", x)
             for a, b in ((-10, -7), (-4, None), (-3, None))}  # fmt: skip
     for m in _FIGURE.finditer(said):

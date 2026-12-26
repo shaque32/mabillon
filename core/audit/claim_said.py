@@ -64,6 +64,12 @@ _YES = re.compile(
     r"|np|no problem|confirm\w*|copy|got it|gotcha|10-?4|i did|i am|it is|thanks?|thx|ty|si|da)\b",
     re.I,
 )
+# "against sharing it", "from telling anyone": what follows is what was not to be done
+_NOT_DOING = re.compile(
+    r"\b(?:against|from|instead of|rather than|avoid\w*|stop\w*|quit)"
+    r" (?:[\w']+ )??[a-z]+ing\b",
+    re.I,
+)
 _CLAUSE = re.compile(
     # and before a new subject: "i dont know i lost count"
     r"[.!;,\n:()]+|(?<=\?)|\s{2,}|(?<=\w) (?=(?:i|i'?m|i'?ve|i'?ll|u|we) )"
@@ -148,6 +154,7 @@ class _Report(NamedTuple):
     asked: bool  # "to bring it": asked for, not stated
     quotes: bool  # whether some of it stands in quotation marks
     mine: list[Any]  # the cited messages of whoever is said to have written it
+    lead: str = ""  # the words of the same report that stand in the parts before
 
 
 # ---------------------------------------------------------------- numbers and names
@@ -166,6 +173,26 @@ _NAME = re.compile(r"(?<![\w@.'’-])[A-Z][\w'’&-]*(?: (?:[A-Z][\w'’&-]*|\d+
 _SOMEBODY = re.compile(r"\b(?:he|she|him|her|hers|his|they|them|their|theirs|hes|shes)\b", re.I)
 _BY_MEANS = re.compile(r"\b(?:through|via|using|at|in|near|on) $")  # "through Zelle", "at Walmart"
 _FEASTS = frozenset("christmas easter thanksgiving god lord internet tv wifi ok".split())
+
+
+_ENGLISH = frozenset(
+    "the you u im my your ur it its is are was were what that this these for with without of not"
+    " dont cant didnt got get have has had will can could would should at and be been if so ok hey"
+    " just when where who how why here there we they he him his her she them our do does did up out"
+    " off till until still from about back then than now all some any more too went took take came"
+    " come call text need want know think see say said tell told good need today tonight tomorrow"
+    " tmrw yes yeah please thanks one two monday tuesday wednesday thursday friday saturday"
+    " sunday".split()
+)
+
+
+def _foreign(text: str) -> bool:
+    """Whether a message is in another tongue than the claim, which then puts it in its own words:
+    in other letters, or several words and none of the small ones that English cannot do without."""
+    if any(c.isalpha() and c > "\u024f" for c in text):
+        return True
+    words = _words(text)
+    return len(words) > 4 and not _ENGLISH & set(words)
 
 
 def _words(text: str) -> list[str]:
@@ -296,7 +323,9 @@ class Said:
             if hasattr(t.teller, "pieces"):
                 mine = [r for r, o in texts if fits(replace(t.teller, side=SENT, verb=""), o)]  # type: ignore[arg-type, type-var]
             elif hasattr(t.hearer, "pieces"):
-                mine = [r for r, o in texts if fits(replace(t.hearer, side=GOT, verb=""), o)]  # type: ignore[arg-type, type-var]
+                # "asked by QUILL about the lamp": the one named beside it told it
+                side = SENT if t.hearer.side == SENT else GOT  # type: ignore[union-attr]
+                mine = [r for r, o in texts if fits(replace(t.hearer, side=side, verb=""), o)]  # type: ignore[arg-type, type-var]
             if not mine:
                 continue
             v = next((v.word for v in reversed(read.verbs) if v.end <= t.start), "")
@@ -305,7 +334,8 @@ class Said:
                 last = max(mine, key=lambda r: r.ts)  # "he replied": the later side of the two
                 mine = [r for r in mine if r.direction == last.direction]
             quotes = bool(re.search(r"[\"“”]", claim[a:b]))
-            out.append(_Report(ca._blank(claim)[a:b], a, v, t.asked, quotes, mine))
+            blank = ca._blank(claim)
+            out.append(_Report(blank[a:b], a, v, t.asked, quotes, mine, blank[t.start : a]))
         return out
 
     def unlike(self, claim: str, p: Part, rows: Sequence[Any], near: Sequence[Any]) -> str:
@@ -322,7 +352,7 @@ class Said:
         for t in reports:
             said = [r.text for r in t.mine]
             named = [r.text for r in near if r.group] + said
-            foreign = any(c.isalpha() and c > "\u024f" for x in said for c in x)
+            foreign = any(map(_foreign, said))
             why = (
                 self._numbers(claim, t, said) or ""
                 if foreign
@@ -572,8 +602,12 @@ class Said:
     # ------------------------------------------------------------------ denied, asked
 
     def _denied(self, t: _Report, said: list[str], near: Sequence[Any]) -> str:
-        if re.match(r"\W*(?:whether|if|about|regarding|concerning|of|for|how|why|what|where|when"
-                    r"|who)\b|.*\b(?:asked|asking|wondered|whether)\b", t.text, re.S):  # fmt: skip
+        if re.match(
+            r"\W*(?:whether|if|about|regarding|concerning|of|for|how|why|what|where|when"
+            r"|who)\b|.*\b(?:asked|asking|wondered|whether)\b",
+            t.lead + t.text,
+            re.S,
+        ):
             return ""
         held = [c for x in said for c in _clauses(x)]
         whole = " ".join(said)
@@ -582,6 +616,8 @@ class Said:
                 continue
             here = [h for h in held if c.stems <= h.stems]
             if not here:
+                continue
+            if _NOT_DOING.search(c.text):
                 continue
             if not c.denied and all(_denies(h, c.stems) for h in here):
                 return f"the message it cites denies it: {here[0].text!r}"

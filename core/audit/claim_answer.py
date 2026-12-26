@@ -961,15 +961,18 @@ class AnswerCheck:
         ):
             return [said]
         quoted = [_words(q) for q in _QUOTED.findall(p.words) or _QUOTED.findall(claim)]
-        if chosen and quoted and not _CLOCK.search(_blank(claim)):
+        blank = _blank(claim)
+        named = {d[1:] for m in _DAY.finditer(blank) if (d := _date(m, None))}
+        on_it = any((t.month, t.day) in named for t, _ in self._moments(ids, None, claim))
+        if chosen and quoted and not (_CLOCK.search(blank) or on_it):
             texts = [_words(r.text) for i in ids if (r := self.search.row(i)) and r.group]
             if not set(quoted) & set(texts) and any(
                 f" {q} " in f" {t} " for q in quoted for t in texts
             ):
                 return [
                     "the words the claim quotes are only part of the message it cites, the claim"
-                    " gives no time of day, and in a report whose maker chose what it holds the"
-                    " quoted message may be another one, so it is open"
+                    " gives neither its day nor its time, and in a report whose maker chose what it"
+                    " holds the quoted message may be another one, so it is open"
                 ]
         if _EACH_OTHER.search(_blank(p.words)):
             rows = [r for i in ids if (r := self.search.row(i))]
@@ -1089,7 +1092,9 @@ class AnswerCheck:
         so, rest = self.days.all_so(p)
         if so is False or claim_other.days_of_denial(self, claim, p):
             return ""
-        timed = so or _LENGTH.search(_blank(p.words))
+        rows = [r for c in p.records if (r := self.search.row(c.id))]
+        near = self._close(claim, p, rows, [c.id for c in p.records])
+        timed = near and (so or _LENGTH.search(_blank(p.words)))
         if timed and not set(re.findall(r"[^\W_]+", _timeless(rest))) - _FILLERS - _OF_TIME:
             # a time between records is that of them all; a length is each call's own
             calls = [c for c in p.records if c.id.startswith("call:")]
@@ -1113,6 +1118,7 @@ class AnswerCheck:
             "\0" not in rest
             or set(re.findall(r"[^\W_]+", rest.casefold())) - _FILLERS
             or _NONE.search(_blank(p.words))
+            or not near
         ):
             return ""
         wanted = [_minutes(m) for m in _CLOCK.finditer(_blank(p.words))]
@@ -1211,7 +1217,7 @@ class AnswerCheck:
         )
         opened, span = self._opened, self._span(claim, p)
         self._opened = [x for x in opened if x != span]
-        why = []
+        why = self.days.problems(p) + claim_named.phone_named(self, p, rows)
         for some in (p.records, *each):  # one that is cited to compare with does not fit it
             shown = p.model_copy(update={"finding": "shown", "records": some})
             went = self._how_it_went(claim, shown, beside)
@@ -1234,21 +1240,22 @@ class AnswerCheck:
         held += _gaps(rows, others)
         for x in claim_times.amounts(said):
             near = 60 if _HEDGED.search(said) or _LOOSELY.search(said) else 30
-            if x.use == "gap":  # nobody times a pause to the second
+            if x.use == "gap":
                 near = max(60, x.seconds / 12)
-            if not any(
-                abs(h - x.seconds) <= near and (not x.side or claim_times.fits_length(x, [h]))
-                for h in held
-            ):
+            if x.side and x.use == "length" and claim_times.fits_length(x, held):
+                continue
+            if x.use != "difference" and not claim_times.same(x, held, near):
                 return False
         times = [_minute_of(t) for t, _ in self._moments([r.id for r in rows], None, claim)]
         if _clock_ranges(blank):
             return True
-        near = 10 if _HEDGED.search(said) or _LOOSELY.search(said) else 3
+        near = 10 if _HEDGED.search(said) or _LOOSELY.search(said) else 1
         clocks = [m for m in _CLOCK.finditer(_undated(blank)) if not _RAN.match(blank, m.start())]
         return all(
             claim_times.bound(blank[: m.start()])
-            or any(abs(t - w) <= near for t in times for w in _minutes(m))
+            or any(
+                abs(t - w) <= (near if w % 30 else max(near, 3)) for t in times for w in _minutes(m)
+            )
             for m in clocks
         )
 
