@@ -30,7 +30,8 @@ memory, built from core/schema.sql, and checked in this order; any failure fails
    item, by the expert, at the time its evidence.decide entry names; each claim is the one the
    latest entry recording it logged or what logged claim.status changes made of it.
 9. Model calls: compared with the digests the audit log recorded for them (pipeline.claim's
-   model_calls; cloud.received's raw_sha256 for the hosted answers those digests name).
+   and claim_search.round's model_calls; cloud.received's raw_sha256 for the hosted answers
+   those digests name).
 10. Stipulations and identity links: each is what the logged actions left. The challenge
    step's searches (core/audit/challenge.py), when the run made them: each item one stored is
    a contradicts or complicates item of its claim, and, in a bundle that holds every record,
@@ -39,7 +40,10 @@ memory, built from core/schema.sql, and checked in this order; any failure fails
    repaired assumption a claim kept was accepted by an expert, every confirm of a failed check
    on one is an expert's, and, in a bundle that holds every record, code's lookups and code's
    checks on each stored answer give again what its testability.repair entry recorded, with no
-   model.
+   model. The claim search's rounds (core/audit/claim_search.py), when the run made them: every
+   decision on a part is an expert's, and, in a bundle that holds every record and prompt, each
+   search gives again the output its claim_search.round entry recorded, and code's checks on
+   each stored reply give the claim_search.answer entry again, with no model.
 11. Verdicts: the verdict rules, re-applied to the recorded labels, checks, stipulations and the
    expert decisions as they stood when each verdict was decided (with rules 0.4.0, the
    assumptions the testability step proposed and the expert's confirms of their failed checks,
@@ -67,7 +71,16 @@ from pathlib import Path
 from typing import Any
 
 from core import db, encryption, pipeline
-from core.audit import case_events, challenge, invariants, quotes, rules, stance, testability
+from core.audit import (
+    case_events,
+    challenge,
+    claim_search,
+    invariants,
+    quotes,
+    rules,
+    stance,
+    testability,
+)
 from core.audit import review as review_mod
 from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.audit._local_model import RECEIVED_ACTION
@@ -283,6 +296,7 @@ def _checks(
     _events(conn, out)
     _challenge(conn, run, manifest, out)
     _testability(conn, run, manifest, out)
+    _claim_search(conn, run, manifest, out)
     _verdicts(conn, run, out)
     _verdict_json(conn, out)
     _exhibits(conn, manifest, out, withheld)
@@ -1413,7 +1427,7 @@ def _calls(conn: sqlite3.Connection, out: _Out, known: dict[str, str]) -> None:
     bad = False
     log = _log(conn)
     for seq, _at, _actor, action, p in log:
-        if action != pipeline.CLAIM_ACTION:
+        if action not in (pipeline.CLAIM_ACTION, claim_search.ROUND_ACTION):
             continue
         digest = p.get("model_calls")
         if not isinstance(digest, dict) or not isinstance(digest.get("ids"), list):
@@ -2140,6 +2154,152 @@ def _testability(
             )
             + "every repaired assumption a claim kept was accepted by an expert",
         )
+
+
+# ---------------------------------------------------------------- claim search
+
+
+def _claim_search(
+    conn: sqlite3.Connection, run: dict[str, Any], manifest: dict[str, Any], out: _Out
+) -> None:
+    """The claim search's entries of the audit the run's evidence came from. No verdict reads
+    them. The decisions on them are experts', on parts the search proposed. The searches, run
+    again on these tables, and the stored replies, put through the step's own code with no
+    model, give every round and the answer again; they read all the phone's records, so a
+    scoped bundle is noted, not re-run."""
+    check = "claim search"
+    log = _log(conn)
+    source = _evidence_run(conn, log, run)
+    rid = source["run_id"]
+    rounds: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    answers: dict[str, dict[str, Any]] = {}
+    first: dict[str, int] = {}
+    bad = 0
+
+    def fail(detail: str) -> None:
+        nonlocal bad
+        out.add(FAIL, check, detail)
+        bad += 1
+
+    for seq, _at, _actor, act, p in log:
+        if p.get("run_id") != rid or act not in claim_search.PROPOSALS:
+            continue
+        claim_id = str(p.get("claim_id"))
+        first.setdefault(claim_id, seq)
+        if claim_id in answers:
+            fail(f"{claim_id}: the log goes on searching this claim after its answer")
+        if act == claim_search.ROUND_ACTION:
+            rounds[claim_id].append(p)
+        else:
+            answers[claim_id] = p
+    decided = [
+        (str(actor), p)
+        for _s, _a, actor, act, p in log
+        if act in (claim_search.ACCEPT_ACTION, claim_search.REJECT_ACTION)
+        and p.get("run_id") == rid
+    ]
+    if not first and not decided:
+        return
+    if "claim_search" not in source["config"]:
+        fail("the log has claim searches for a run that did not run them")
+        return
+    scope = manifest.get("scope")
+    included = export.PARTS if scope == export.FULL else (scope or {}).get("included") or []
+    whole = {"records", "prompts"} <= set(included)
+    for actor, p in decided:
+        claim_id = str(p.get("claim_id"))
+        if not actor.startswith("expert:"):
+            fail(f"{claim_id}: a part was decided by {actor}, not by an expert")
+        elif "records" in included and p.get("part_sha256") not in (
+            answers.get(claim_id, {}).get("part_sha256") or []
+        ):
+            fail(f"{claim_id}: {actor} decided a part the claim search did not propose")
+    n = sum(map(len, rounds.values()))
+    not_run = f"the claim search's {n} rounds on {len(first)} claims were not re-run: "
+    changed = sorted(
+        {
+            act
+            for seq, _at, _c, act, _p in log
+            if act in _REPAIR_INPUTS | _SEARCH_INPUTS | {"case.remove_file"}
+            and seq > min(first.values(), default=0)
+        }
+    )
+    versions = [p.get("versions") for p in (*(p for r in rounds.values() for p in r),
+                                            *answers.values())]  # fmt: skip
+    if not whole:
+        out.add(
+            NOTE,
+            check,
+            "what the claim search asked and proposed was not checked: the bundle leaves out the "
+            "records it searched or its prompts (include records and prompts). No verdict reads it",
+        )
+    elif any(v != claim_search.versions() for v in versions):
+        out.add(NOTE, check, not_run + "they were made by another version of it than this copy's")
+    elif changed:
+        out.add(NOTE, check, not_run + f"{', '.join(changed)} after them changed what they search")
+    else:
+        claims = {c.id: c for c in pipeline.load_claims(conn, include_removed=True)}
+        for claim_id, seq in sorted(first.items()):
+            claim = claims.get(claim_id)
+            if claim is None:
+                fail(f"{claim_id}: a searched claim is not in the bundle")
+                continue
+            why = _claim_search_again(
+                conn, _claim_as_tried(claim, log, seq), rounds[claim_id], answers.get(claim_id)
+            )
+            if why:
+                fail(f"{claim_id}: the claim search, re-run with its stored replies, {why}")
+        if not bad:
+            out.add(
+                PASS,
+                check,
+                f"the claim search's {n} rounds on {len(first)} claims give the same searches, "
+                "refusals and answers again, with no model; no verdict reads them",
+            )
+            return
+    if not bad and decided:
+        out.add(PASS, check, "every decision on a part of the claim search is an expert's")
+
+
+def _claim_search_again(
+    conn: sqlite3.Connection,
+    claim: Claim,
+    rounds: list[dict[str, Any]],
+    answer: dict[str, Any] | None,
+) -> str | None:
+    """What one claim's logged search does not give again; None when it all does. A search the
+    log holds no answer for stopped part way (the model went away) and claims nothing."""
+    replies, prompts = [], []
+    for p in rounds:
+        row = conn.execute(
+            "SELECT raw_output, outcome, error, prompt FROM model_calls WHERE id = ?",
+            (p.get("model_call_id"),),
+        ).fetchone()
+        if row is None:
+            return "has a round whose model call is not in the bundle"
+        replies.append(tuple(row[:3]))
+        prompts.append(row[3])
+    marker = str(rounds[0].get("marker")) if rounds else ""
+    got, ended = claim_search.replay(conn, claim, marker, replies)
+    want = [claim_search.round_entry(got, r) for r in got.rounds]
+    if [{k: p.get(k) for k in w} for p, w in zip(rounds, want, strict=False)] != want or len(
+        want
+    ) != len(rounds):
+        return "does not give the searches, results or refusals its log entries recorded"
+    before: list[claim_search.Asked] = []
+    for p, r, prompt in zip(rounds, got.rounds, prompts, strict=True):
+        gone = claim_search.missing_from_prompt(conn, prompt, claim, before, p.get("cut") or [])
+        if gone:
+            return f"does not match round {r.n}'s stored prompt, which lacks {gone[0]}"
+        before += r.asked
+    if answer is None:
+        return None
+    if not ended and answer.get("outcome") == "no room":
+        got.outcome = "no room"
+    entry = claim_search.answer_entry(conn, got)
+    if (not ended and got.outcome != "no room") or {k: answer.get(k) for k in entry} != entry:
+        return "does not give the answer its log entry recorded"
+    return None
 
 
 # ---------------------------------------------------------------- 7. verdicts

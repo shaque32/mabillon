@@ -80,12 +80,12 @@ import importlib
 import json
 import sqlite3
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db
-from core.audit import challenge, invariants, quotes, rules, stance
+from core.audit import challenge, claim_search, invariants, quotes, rules, stance
 from core.audit import testability as testability_mod
 from core.audit._llm_json import ModelUnavailable
 from core.contracts import (
@@ -104,6 +104,7 @@ from core.contracts import (
     EvidenceItem,
     EvidenceReviewer,
     EvidenceStatus,
+    ModelCall,
     ModelCallOutcome,
     ModelRun,
     PipelineRunStatus,
@@ -151,6 +152,48 @@ def _stored(conn: sqlite3.Connection, table: str, where: str, params: tuple) -> 
     cur = conn.execute(f"SELECT * FROM {table} WHERE {where}", params)  # noqa: S608 - fixed names
     cols = [d[0] for d in cur.description]
     return [dict(zip(cols, r, strict=True)) for r in cur]
+
+
+CALL_SQL = (
+    "INSERT INTO model_calls (id, model_run_id, seq, subject_json, prompt,"
+    " raw_output, outcome, error, at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+
+
+def call_row(call: ModelCall) -> tuple:
+    """A model call as CALL_SQL stores it."""
+    return (
+        call.id,
+        call.model_run_id,
+        call.seq,
+        canonical_json(list(call.subject_ids)),
+        call.prompt,
+        call.raw_output,
+        call.outcome.value,
+        call.error,
+        iso(call.at_utc),
+    )
+
+
+def store_model_run(conn: sqlite3.Connection, m: ModelRun, run_id: str) -> None:
+    """One model run of the audit run_id; a run already stored is left as it is."""
+    conn.execute(
+        "INSERT OR IGNORE INTO model_runs (id, pipeline_run_id, purpose, model_name,"
+        " model_sha256, prompt_version, prompt_sha256, params_json, seed,"
+        " started_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            m.id,
+            m.pipeline_run_id or run_id,
+            m.purpose,
+            m.model_name,
+            m.model_sha256,
+            m.prompt_version,
+            m.prompt_sha256,
+            canonical_json(m.params),
+            m.seed,
+            iso(m.started_at_utc),
+        ),
+    )
 
 
 def call_sha256(conn: sqlite3.Connection, call_id: str) -> str:
@@ -391,6 +434,10 @@ class Components:
     # The testability step (core/audit/testability.py): the local model's second try at a claim
     # the filler left untested, checked by code against the signed sheet. Eval only, off (None).
     testability: testability_mod.Testability | None = None
+    # The claim search (core/audit/claim_search.py): after the audit, the case's model looks for
+    # the records each claim left UNPROVEN is about and proposes what they show, part by part.
+    # It changes no verdict. Off (None): `mabillon audit` and the review screen never run it.
+    claim_search: claim_search.ClaimSearch | None = None
     # The case's cloud choice (core/casework/cloud.py CloudChoice.record()), kept in the run's
     # config so the report says why this run's stance labels came from where they did.
     cloud: dict[str, object] | None = None
@@ -550,6 +597,8 @@ class RunResult:
     challenge: dict[str, list[dict[str, object]]] = field(default_factory=dict)
     # claim id -> the testability step's tries at it (core/audit/testability.py)
     testability: dict[str, testability_mod.Repair] = field(default_factory=dict)
+    # claim id -> what the claim search ended with (core/audit/claim_search.py)
+    claim_search: dict[str, claim_search.Outcome] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- helpers
@@ -1073,21 +1122,7 @@ class _Run:
                 if call.id in quote_failed:
                     call = call.model_copy(update={"outcome": ModelCallOutcome.QUOTE_FAILED})
                 self.claim_calls.append(call.id)
-                self._write(
-                    "INSERT INTO model_calls (id, model_run_id, seq, subject_json, prompt,"
-                    " raw_output, outcome, error, at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        call.id,
-                        call.model_run_id,
-                        call.seq,
-                        canonical_json(list(call.subject_ids)),
-                        call.prompt,
-                        call.raw_output,
-                        call.outcome.value,
-                        call.error,
-                        iso(call.at_utc),
-                    ),
-                )
+                self._write(CALL_SQL, call_row(call))
             self.flushed[id(comp)] = len(calls)
 
     # -- stance
@@ -1457,6 +1492,7 @@ def _new_run_id(conn: sqlite3.Connection, now: datetime) -> str:
 
 
 Progress = Callable[[int, int, VerdictDecision], None]
+Searching = Callable[[int, int], None]
 
 
 def run_audit(
@@ -1466,6 +1502,7 @@ def run_audit(
     claim_ids: Sequence[str] | None = None,
     config: dict[str, str | int | float | bool | None] | None = None,
     progress: Progress | None = None,
+    searching: Searching | None = None,
 ) -> RunResult:
     """Audit every claim that is not removed, in claim id order, or just claim_ids, in the
     order given (the expert's order on the screen).
@@ -1474,7 +1511,11 @@ def run_audit(
     run keeps the model outputs of the claims it finished and the next run reuses them. The run
     is scored only once it completes; until then only the screen and the report show its
     finished claims (view_run()). progress(done, total, decision) is called after each claim is
-    saved; an exception it raises stops the run there (the screen's Stop button)."""
+    saved; an exception it raises stops the run there (the screen's Stop button).
+
+    With the claim search on, searching(done, total) is called before each claim's search, once
+    the run is complete. An exception it raises stops the search there: the claims searched so
+    far keep their answers and the run stays complete, with every verdict it stored."""
     now = _now(clock)
     result = RunResult(run_id=_new_run_id(conn, now), fake=components.fake())
     claims = load_claims(conn)
@@ -1487,6 +1528,7 @@ def run_audit(
         "label_settled": components.label_settled,
         **({"challenge": challenge.VERSION} if components.challenge else {}),
         **({"testability": testability_mod.VERSION} if components.testability else {}),
+        **({"claim_search": claim_search.VERSION} if components.claim_search else {}),
         "claim_order": [cl.id for cl in claims],
         "components": components.names(),
         **({"cloud": components.cloud} if components.cloud is not None else {}),
@@ -1521,23 +1563,7 @@ def run_audit(
     try:
         with conn:
             for m in components.model_runs:
-                conn.execute(
-                    "INSERT OR IGNORE INTO model_runs (id, pipeline_run_id, purpose, model_name,"
-                    " model_sha256, prompt_version, prompt_sha256, params_json, seed,"
-                    " started_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        m.id,
-                        m.pipeline_run_id or result.run_id,
-                        m.purpose,
-                        m.model_name,
-                        m.model_sha256,
-                        m.prompt_version,
-                        m.prompt_sha256,
-                        canonical_json(m.params),
-                        m.seed,
-                        iso(m.started_at_utc),
-                    ),
-                )
+                store_model_run(conn, m, result.run_id)
         # The stipulations every verdict reads, with the audit-log position they stand at,
         # read in one transaction so no expert action lands between the two.
         conn.execute("BEGIN")
@@ -1672,6 +1698,26 @@ def run_audit(
                 {"run_id": result.run_id, "error": str(e), "stopped": stopped},
             )
         raise
+    if components.claim_search is not None:
+        # The run is complete and its verdicts are stored: nothing here can change them, and a
+        # model that stops answering now leaves them as they are.
+        unproven = {d.claim_id for d in result.decisions if d.verdict is Verdict.UNPROVEN}
+        todo = [cl for cl in claims if cl.id in unproven]
+
+        def one_by_one() -> Iterator[Claim]:
+            """The claims to search; `run` takes the next one only when the last is logged."""
+            for n, cl in enumerate(todo):
+                if searching is not None:
+                    searching(n, len(todo))
+                yield cl
+
+        if todo:
+            result.claim_search = components.claim_search.run(
+                conn,
+                result.run_id,
+                one_by_one(),
+                clock,  # type: ignore[arg-type]
+            )
     return result
 
 
