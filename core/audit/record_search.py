@@ -1062,6 +1062,12 @@ class RecordSearch:
         return _called({full, *aliases, *full.split()[-1:]})
 
     @cached_property
+    def first_names(self) -> frozenset[str]:
+        """The first name of everybody the case names in full."""
+        full = (name.split() for name, _ in person_names(self.conn).values())
+        return frozenset(_fold(n[0]) for n in full if len(n) > 1 and len(n[0]) > 2)
+
+    @cached_property
     def known(self) -> set[str]:
         """Every name the case gives a person, a phone or a number."""
         people = [self._person_called(x) for x in person_names(self.conn)]

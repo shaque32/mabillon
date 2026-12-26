@@ -35,6 +35,7 @@ from core.audit import (
     claim_periods,
     claim_quotes,
     claim_reach,
+    claim_roles,
     claim_said,
     claim_saved,
     claim_times,
@@ -686,6 +687,8 @@ class AnswerCheck:
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
         if not out and (turned := claim_events.swapped(self, claim, answer.parts)):
             out = [turned]
+        if not out and (why := claim_roles.second_time(self, claim, answer.parts)):
+            out = [why]
         return out or claim_one.problems(self, claim, answer.parts)
 
     def _span(self, claim: str, p: Part) -> tuple[int, int]:
@@ -944,6 +947,8 @@ class AnswerCheck:
             claim, self._span(claim, p), rows, self._left_open, else_differs, p.why
         ):
             return [silent]
+        if (role := claim_roles.alike(self, claim, p, rows)) and not else_differs():
+            return [role]
         chosen = all(self.search.curated(i) for i in ids)
         if chosen and all(i.startswith("contact:") for i in ids):
             return [
@@ -1327,6 +1332,8 @@ class AnswerCheck:
             p.why,
             [c.id for c in p.records],
         ):
+            return [why]
+        if p.finding == "shown" and (why := claim_roles.problem(self, claim, p, self._rows(p))):
             return [why]
         return []
 

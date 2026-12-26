@@ -254,6 +254,22 @@ _NAMES_A_THING = re.compile(
     r"\b(?:group|community|chat|channel|server|files?|images?|app|application|service|program"
     r"|thing|something|store|shop) $"
 )
+_WHEN = (
+    r"(?:,? (?:at|on|in|of|the|this|that|its|to|from|call|message|text|voicemail|morning|afternoon"
+    rf"|evening|night|\d[\d:,]*|[ap]\.?m\.?|e[sd]?t|{_MONTHS})(?=\W))*"
+)
+_DID = r"(?: (?:who|that) (?:wrote|sent|called|texted|typed|made|placed|phoned|messaged|rang)\b)"
+_IS_SAID_TO_BE = re.compile(  # "The caller at 10:00 a.m. was ADEYEMI"
+    rf"\bthe (?:(?P<sent>caller|sender|author|writer|(?:one|person){_DID})|(?P<got>recipient"
+    rf"|receiver|callee)){_WHEN},? (?:was|is) $"
+)
+_IS_THE = re.compile(  # "LIND was the one who wrote it"
+    rf" (?:was|is) the (?:(?P<sent>caller|sender|author|writer|(?:one|person){_DID})"
+    r"|(?P<got>recipient|receiver|callee))\b"
+)
+_THEIR_ITEM = re.compile(  # "Marta Voss's call to QUILL came at"
+    rf"'s? (?:\w+ )?{_ITEM} (?:to|came|lasted|reached|went|told|asked|began|rang|at|on (?!the\b))\b"
+)
 _TO_ACT = re.compile(
     rf"[^.;]{{0,60}}? to (?:{_ACTED}|send|call|place|make|write|message|text|tell|direct|ask"
     r"|contact|reach)\b"
@@ -263,9 +279,11 @@ _SAME_ONE = re.compile(  # a sentence that goes on about the message or call of 
     r"(?! (?:came|followed|also|then|later|logs?|records?|history|detail)\b)\b"
 )
 _IN_TOUCH = re.compile(
-    r"(?:,? and [^,.;]{1,40}?)?(?: (?:was|were|is|are|had|stayed|kept|remained|been))+"
-    r" (?:(?:\w+ ){0,3}(?:contact|touch|communication)|on (?:the phone|(?:an?|one|the same)"
-    r" (?:\w+ )?call))\b"
+    r"(?:,? and [^,.;]{1,40}?|,)?(?: (?:was|were|is|are|had|stayed|kept|remained|been))+"
+    r" (?:(?:\w+ ){0,3}(?:contact|touch|communication)|connected (?:by|over|on) (?:the )?"
+    r"(?:tele)?phone|connected (?:to|with)(?= [^,;.]{1,40} for\b)"
+    r"|(?:both )?on (?:the phone|(?:an?|one|the same|the \d\d?:\d\d(?: [ap]\.?m\.?)?)"
+    r" (?:\w+ )?call))(?:\b|(?=\.))"
 )
 _AFTER_TOPIC = re.compile(  # "about the shed every day": how often and by what, not of what
     r" (?:(?:every|each) \w+|only|once|twice|again|daily|over|via|by (?:text|phone|message"
@@ -377,6 +395,7 @@ class Account:
     printed: tuple[str, ...]
     own: bool = False
     tied: bool = False
+    others: frozenset[str] = frozenset()  # the first names of people it is not tied to
 
     @cached_property
     def words(self) -> frozenset[str]:
@@ -426,11 +445,14 @@ def sides_of(search: RecordSearch, r: Any) -> Sides:
             return None
         own = search.is_own(aid, r.device_id)
         called = search.called(aid) | (held if own else set())
-        return Account(frozenset(called), printed, own, own or bool(search.tied(aid)[0]))
+        tied = own or bool(search.tied(aid)[0])
+        mine = {w for n in called for w in words_of(n)}
+        others = search.first_names - mine if tied else frozenset()
+        return Account(frozenset(called), printed, own, tied, frozenset(others))
 
     def mine(also: Account | None) -> Account:
         more = also or Account(frozenset(), ())
-        return Account(more.called | held, (*more.printed, *own_numbers), True, True)
+        return Account(more.called | held, (*more.printed, *own_numbers), True, True, more.others)
 
     a = account(first) if first else None
     if a and search.a_notice(first):
@@ -528,6 +550,8 @@ def _is(p: Piece, a: Account) -> bool:
             d.endswith(p.text) or len(d) > 9 and p.text.endswith(d) for d in a.digits
         ) or any(x.endswith(p.text) and " " not in x for x in a.printed)
     said = "".join(words_of(p.text))
+    if said in a.others and said not in {"".join(words_of(x)) for x in a.printed}:
+        return False  # "Noor", of an account tied to Lind that a phone saved as "Noor work"
     whole = ("".join(words_of(x)) for x in a.printed)
     return set(words_of(p.text)) <= a.words or len(said) > 3 and any(said in x for x in whole)
 
@@ -535,6 +559,9 @@ def _is(p: Piece, a: Account) -> bool:
 _SAID_IT = re.compile(
     rf"(?!answer|request|return)(?:{_VERBS['tell']}|{_VERBS['write']}|hear(?:d|ing))"
 )
+
+
+_THE_ONE = "the one"
 
 
 def fits(who: Someone, on: Sides) -> bool:
@@ -546,6 +573,10 @@ def fits(who: Someone, on: Sides) -> bool:
         return False  # what was said in a call is in no log
     if who.verb == "answered" and side == SENT and not on.row.group:
         side = GOT  # a call is answered by the one it went to
+    if who.verb == _THE_ONE or re.fullmatch(_ITEM, who.verb):
+        said = {w for p in who.named if p.kind == "words" for w in words_of(p.text)}
+        if said and said <= set(words_of(on.row.text)):
+            return True  # the message itself gives the name of whoever wrote it
     if side == HOLDS:
         side = EITHER
         if any(p.kind == "name" and p.text in on.held for p in who.pieces):
@@ -588,6 +619,7 @@ class Reading:
             if m := re.compile(rf"'s? (?:[\w-]+ )?{_ITEM} (?=that\b)").match(self.text, x.end):
                 v = Verb(x.end, m.end() - 1, "write", "wrote", False, x, False)
                 self.told.append(Told(m.end(), self._end(m.end(), v), x, None, False))
+        self.sided = self.people  # a role ("his supplier") on its side, though it is no party
         self.people = [x if self._a_party(x) else replace(x, side=NO_SIDE) for x in self.people]
         by_start = {x.start: x for x in self.people}
         self.verbs = [
@@ -605,6 +637,8 @@ class Reading:
         number to an account or a phone, or it is written as a number or an account; or else it is
         a proper name that is itself the subject or the object of the act."""
         if any(p.kind in ("name", "number") or self._an_account(p) for p in x.pieces):
+            return True
+        if x.side and self._stated(x):
             return True
         if self._filled(x):
             return False  # "The phone got a text from 0122 asking Cheryl to call"
@@ -625,6 +659,13 @@ class Reading:
         if does:
             return False
         return bool(_WHOLE.match(right))
+
+    def _stated(self, x: Someone) -> bool:
+        """Whether a person's whole name is what the claim says the caller or the sender was."""
+        a, said = x.pieces[0].start, x.pieces[-1].text.split()
+        if len(said) < 2 or not all(w.isalpha() for w in said) or self._inside(a):
+            return False
+        return x.verb == _THE_ONE or bool(_THEIR_ITEM.match(self.text, x.end))
 
     def _filled(self, x: Someone) -> bool:
         """Whether the same act has somebody else, whom the case or the files know, on that side:
@@ -916,6 +957,9 @@ class Reading:
             word = re.search(r"[\w'.-]+$|\W$", back)
             assert word is not None  # noqa: S101  back is not empty and ends in no space
             w, pos = word[0].strip(".'"), first + word.start()
+            if w == "all" and self._at(pos - 2):
+                back = back[: word.start()]  # "ADEYEMI, LIND and MARSH all called"
+                continue
             if _BE.fullmatch(w):
                 passive = passive or not m[0].endswith("ing")
             elif w in ("and", "or", "but", "to", "&"):
@@ -1023,6 +1067,8 @@ class Reading:
 
     def _by_noun(self, x: Someone, left: str, right: str) -> tuple[str, str, int] | None:
         """ "ADEYEMI's message", "a call from QUILL", "QUILL's call log"."""
+        if m := _IS_SAID_TO_BE.search(left) or _IS_THE.match(right):
+            return SENT if m["sent"] else GOT, _THE_ONE, x.start
         if re.match(rf"'s? (?:[\w-]+ ){{0,2}}?{_LOG}\b| {_LOG}\b", right):
             return HOLDS, "", x.start
         if m := re.match(
@@ -1109,6 +1155,10 @@ class Reading:
                 there = self._side(y, self.text[: x.start], self.text[y.end :])
                 if there[0] in (SENT, GOT, HOLDS):
                     return there
+        if right[:2] == ", " and _OPENS.search(left) and (y := self._at(x.end + 2)):
+            if y.named and (there := self._by_list(y, self.text[: y.start], self.text[y.end :])):
+                if there[0] == SENT and there[2] > y.end:
+                    return there  # "LIND, QUILL and ADEYEMI all posted"
         if m := re.search(r"(?:,| and| or| &) (?:then |later |also )?$", left):
             act = next((v for v in reversed(self.verbs) if v.end <= m.start()), None)
             y = self._at(m.start() - 1) or " and" in m[0] and act and self._object(act)
@@ -1282,6 +1332,12 @@ class Reading:
         ]
 
 
+_ALSO_IS = re.compile(
+    r",? (?:(?:later |since )?identified as|(?:an? |the )?(?:alias|nickname) (?:of|for)"
+    r"|also known as|a\.?k\.?a\.?) (?:the )?"
+)
+
+
 def _joins(gap: str, last: Someone, p: Piece, after: str) -> bool:
     """Whether a piece only says more of the one before it."""
     q = last.pieces[-1]
@@ -1291,6 +1347,11 @@ def _joins(gap: str, last: Someone, p: Piece, after: str) -> bool:
         if p.kind == "role":  # "ADEYEMI, the supplier, told", "QUILL's brother"
             return gap.startswith("'s ") or bool(re.fullmatch(r",? ", gap)) and "," in after[:1]
         return bool(re.fullmatch(r",? (?:named )?", gap)) and p.kind in ("name", "words")
+    if q.kind in ("name", "words") and (
+        p.kind == "name" and (gap == " (" and after[:1] == ")" or _ALSO_IS.fullmatch(gap))
+        or p.kind == "words" and re.fullmatch(r",? (?:\w+ )?identified as (?:the )?", gap)
+    ):  # fmt: skip
+        return True  # 'the number saved as "Shep" (REYES)': whom the claim says it is
     if p.kind == "anyone" and gap == ", " and re.match(r"(?:user|handle|number)", p.text):
         return q.kind in ("anyone", "words", "name")  # "the account X, username Y"
     if p.kind == "anyone" and q.kind == "anyone" and gap == " of ":
@@ -1805,10 +1866,16 @@ class WhoCheck:
         for x in self._people(claim, span, on, opened):
             x = self._named_by(x, claim, why, on, x.has("name"))
             apart = () if any(fits(x, o) for o in on) else on
-            for o in sorted(apart, key=lambda o: not o.of(x.side)):
+            for o in sorted(apart, key=lambda o: bool(o.of(x.side))):
                 if fits(_turned(x), o) and o.sent and o.got and x.side in (SENT, GOT):
                     return ""  # it went the other way
                 there = o.of(x.side)
+                if (
+                    lacking
+                    and not (o.group or lacking[1].group or lacking[1].of(x.side))
+                    and not any(self.search.same_event(o.row, w.row) for w in on if w != o)
+                ):
+                    break  # which of them the claim means is not settled: one leaves it blank
                 partly = o.group and not o.row.sides[1] and x.side != SENT
                 if (
                     there
