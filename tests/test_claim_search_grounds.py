@@ -50,8 +50,6 @@ def _shown(p: Phone, claim: str, *ids: str, words: str = "", **kw: object) -> st
         ("ADEYEMI wrote to QUILL over Line.", "'ADEYEMI' is not shown"),
         ("QUILL received a Line message.", "is not shown"),
         ("QUILL wrote on Line.", "is not shown"),
-        ("A Line user wrote it.", "'A Line user' is not shown"),
-        ("She wrote it on Line.", "'She' is not shown"),
         ("Marta wrote it on Line.", "'Marta' is not shown"),
         ("shed.fan22 wrote it on Line.", "'shed.fan22' is not shown"),
         ('"bring the lamp to the shed"', ""),
@@ -192,7 +190,7 @@ def test_the_words_that_say_who_cannot_be_hidden_in_another_part():
         part("ADEYEMI", "shown", (named, "are you there")),
         part("wrote it on Line.", "shown", (m, HI)),
     )
-    assert "parts of one clause rest on two records" in got
+    assert "'ADEYEMI' is not shown" in got
 
 
 def test_a_side_nobody_is_on_differs_from_no_name():

@@ -5,11 +5,12 @@ record that stores that account on that side. A record that leaves a side blank,
 which way it went, shows its words, its time and its app, never who is on the blank side: not even
 in a chat of two, whose other side is easy to guess.
 
-A claim is read for everybody it puts on a side: a name the case knows, a number, a handle, a name
-nobody knows, a role ("the supplier"), a pronoun. A name whose side the wording leaves unsettled
-must still be stored on one, so a wording that nobody listed fails closed. What the claim says
-somebody said is the message's own, and a name in it is no side, but only where the teller is a
-stored side of a cited message: never an agent, a report or "I".
+A claim is read for whom it puts on a side with certainty: a name or number that the case or the
+files tie to an account, a number or an account written as one, or a proper name that is itself
+the subject or the object of the sending, the calling or the writing. A code, an order number, a
+place, a topic, a role or a name whose side the wording does not say is no party, and is not for
+this check. What the claim says somebody said is the message's own, and a name in it is no side,
+but only where the teller is a stored side of a cited message: never an agent, a report or "I".
 """
 
 from __future__ import annotations
@@ -81,7 +82,8 @@ _ADVERB = re.compile(
     r"|can|may|might|must|never|not|didn't|to|[a-z]+ly)"
 )
 _NO_NOUN = re.compile(
-    r"\w+(?:ed|ing)|came|went|ran|began|kept|through|per|upon|than|like|out|up|ever|always|often|yet|instead|rather|almost|anymore"
+    r"\w+(?:ed|ing)|came|went|ran|began|kept|through|per|upon|than|like|out|up|ever|always|often|yet"
+    r"|instead|rather|almost|anymore"
 )
 _WHO = re.compile(r"[\s,;]*(?:and )?who (?:[a-z]+ ){0,2}")
 _BE = re.compile(r"(?:was|were|is|are|been|being|be)")
@@ -250,11 +252,6 @@ _NAMES_A_THING = re.compile(
     r"\b(?:group|community|chat|channel|server|files?|images?|app|application|service|program"
     r"|thing|something|store|shop) $"
 )
-_TIED_TO = re.compile(
-    r"\b(?:belong\w*|tied|register\w*|according|linked|attribut\w+|assign\w+|known|prior|due"
-    r"|attached|led|leads) $"
-    r"|\b(?:tied|linked|attributed) by (?:an?|the) expert $"
-)
 _TO_ACT = re.compile(
     rf"[^.;]{{0,60}}? to (?:{_ACTED}|send|call|place|make|write|message|text|tell|direct|ask"
     r"|contact|reach)\b"
@@ -281,12 +278,12 @@ _TO_ANSWER = re.compile(
     r"\b(acknowledg|repl|respon|answer|return|react|comment)\w*(?: [^.;,]{0,30})?(?: to| on)? $"
 )
 _FAR = re.compile(  # words that open what a message says or is about, or another act
-    r"\0|;|:(?!\d)|\b(?:that|whether|if|which|who|what|how|why|where|because|about|regarding|concerning"
-    r"|of|for|and|but)\b|\bto (?:[a-z]+(?<!ly) (?:\w+ )*)$"
+    r"\0|;|:(?!\d)|,(?! (?:\d{4}|on|at)\b| ?$)|\b(?:that|whether|if|which|who|what|how|why|where"
+    r"|because|about|regarding|concerning|of|for|and|but)\b|\bto (?:[a-z]+(?<!ly) (?:\w+ )*)$"
 )
-_RESUMES = re.compile(  # "The text about the lamp came from"
-    rf"\b(?:{_ITEM}|came|comes?|went|arrived|passed|was|were"
-    r"|(?:first|second|third|last|one|other)(?= ?$))\b(?! that\b)"
+_AN_ITEM = re.compile(  # "a text", "The text about the lamp came", "It went", "the second"
+    rf"\b(?:(?:{_ITEM}|it (?=came|went|was))\b(?:(?:(?!\b(?:that|which|who|and)\b)[^;])*"
+    r"\b(?:came|went|arrived|passed|was|were)\b)?|(?:first|second|third|last|one|other)(?= ?$))"
 )
 _TO_WHOM = re.compile(
     rf"(?: (?:{_ADVERB.pattern}|up|out|call|text|reach|message))* (?=\S)"
@@ -685,6 +682,8 @@ class Reading:
                 continue
             rx = r"\s+".join(re.escape(w) for w in n.split())
             for m in re.finditer(rf"(?<![\w.@-])(?:the )?({rx})(?![\w-]|\.\w)", t):
+                if claim[m.start(1)].islower() and n.isalpha():
+                    continue  # "two sets of tires", where the case has a "Pasha Tires"
                 plain = len(n) < 2 or n in _PLAIN_CAPITALS | _CALENDAR
                 left = t[: m.start()]
                 if _SAVES_IT.search(left) or _TITLED.search(left):
@@ -931,7 +930,7 @@ class Reading:
         """ "ADEYEMI's message", "a call from QUILL", "QUILL's call log"."""
         if re.match(rf"'s? (?:[\w-]+ ){{0,2}}?{_LOG}\b| {_LOG}\b", right):
             return HOLDS, "", x.start
-        if m := re.match(rf"'s? (?:(?!(?:{_LINKS}|the|an?)\b)[\w-]+ ){{0,3}}?({_ITEM})\b", right):
+        if m := re.match(rf"'s? (?:(?!(?:{_LINKS}|the|an?)\b)[\w-]+,? ){{0,5}}?({_ITEM})\b", right):
             answers = _TO_ANSWER.search(left)
             if _BESIDE.search(left) or answers and (answers[1], m[1][:4]) != ("answer", "call"):
                 return EITHER, "than", x.start  # it stands in another record than the answer
@@ -949,7 +948,7 @@ class Reading:
             return (HOLDS, "", x.start) if phone else (NO_SIDE, "", x.start)
         act = next((v for v in reversed(self.verbs) if v.end <= m.start()), None)
         tail = left[act.end if act else 0 : m.start()]
-        item = [*_RESUMES.finditer(tail)]
+        item = [*_AN_ITEM.finditer(tail)]
         if not item and (act is None or act.kind not in (*_ACTS, "both")):
             return NO_SIDE, "", x.start
         near = tail[item[-1].end() if item else 0 :]
@@ -1183,7 +1182,7 @@ def _joins(gap: str, last: Someone, p: Piece, after: str) -> bool:
     if p.kind == "anyone":
         theirs = re.fullmatch(r"'s? (?:[\w-]+ ){0,2}|,? whose (?:\w+ )?", gap)
         return bool(theirs) and not re.search(_ACTED, gap)
-    if q.kind in ("anyone", "nobody", "somebody") and re.fullmatch(r" (?:of |for )?(?:the )?", gap):
+    if q.kind == "anyone" and re.fullmatch(r" (?:of |for )?(?:the )?", gap):
         return True
     if gap == " " and (q.kind, p.kind) == ("number", "name"):
         return False  # "the number ending in 0122 QUILL had saved"
@@ -1211,7 +1210,8 @@ def _joins(gap: str, last: Someone, p: Piece, after: str) -> bool:
 _KIND = re.compile(r"\b(?:imessage|sms|mms|rcs|forwarded)\b")
 _ANY_WAY = re.compile(r"\b(?:incoming|outgoing|receiv(?:ed|es|ing)|got)\b(?<!sent or received)")
 _ALONE = re.compile(
-    r"\b(?:private(?! (?:[\w-]+ )?(?:group|channel))|privately|direct messages?|dms?|one[- ]to[- ]one|one[- ]on[- ]one|two-person"
+    r"\b(?:private(?! (?:[\w-]+ )?(?:group|channel))|privately"
+    r"|direct messages?|dms?|one[- ]to[- ]one|one[- ]on[- ]one|two-person"
     r"|alone|solely|only to|only (?=\S+ (?:about|that|to)\b))\b"
 )
 # Words that set a message or a call beside another one, which is then cited too.
@@ -1226,15 +1226,6 @@ _ARRIVED = re.compile(r"(?:receiv|got|get|read|saw|see|view|open)", re.I)  # wha
 _IN_PERSON = re.compile(  # "personally called", "called him himself"
     rf"\b(?:himself|herself|personally) (?:{_DOING})\b"
     rf"|\b(?:{_DOING})(?: [\w-]+)? (?:himself|herself|personally)\b"
-)
-_SEVERAL = re.compile(
-    r"\b(?:calls|messages|texts|imessages|replies|images|pictures|photos|links|files|posts|codes"
-    r"|voicemails|again|twice|times|several|many|both|each|every|all|another|repeatedly|(?:two"
-    r"|three"
-    r"|four|five|six|seven|eight|nine|ten)(?![- ](?:minute|second|hour|day))|series|string"
-    r"|communicat\w+|exchang\w+|contacts"
-    r"|between .{1,80} and .{1,60} (?:a|p)\.?m|throughout|attempts|followed|following|prior"
-    r"|previous|conversation|first|last|latest|earliest|only)\b"
 )
 # Other people's words inside a message: a line forwarded, liked, answered or pasted.
 _PASSED_ON = re.compile(
@@ -1742,19 +1733,9 @@ class WhoCheck:
 _GAVE_A_NAME = re.compile(  # the name somebody gave for themselves, "Sam from the bank"
     r"\b(?:gave|giving|gives|signed)\b[^.,;]{0,40} (?:as|name)(?: \w+ (?:from|of|with))? $"
 )
-_CALL_NOTE = re.compile(
-    r"(?:\S+ )?(?:started an? )?(video|audio|voice) (?:chat|call)(?: started)?", re.I
-)
 # "she asked for a picture, and in under three minutes an image went back": two events
 CAME_BACK = re.compile(
     r", and (?:(?:with)?in|after|about|some|only|just)? ?(?:[\w-]+ ){1,4}"
     r"(?:seconds?|minutes?|hours?) (?:later )?(?:an?|his|her|their) (?:\w+ )?(?:went|came)"
     r" (?:back|out|in)\b"
 )
-# What the claim adds about an event, which other records may show.
-_REMARK = re.compile(
-    CAME_BACK.pattern + r"|"
-    r",? (?:[\w-]+ ){0,4}(?:seconds?|minutes?|hours?|days?) (?:after|before)\b"
-    r"|,? (?:by |in |of |to )?which\b|\bmean(?:t|ing)\b|\breferr"
-)
-_CLOCKS = re.compile(r"\b\d{1,2}(?::\d\d)? ?[ap]\.?m\b|\b\d{1,2}:\d\d\b")
