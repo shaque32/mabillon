@@ -104,6 +104,8 @@ def _ends_in(counter: Counter, r: Any, digits: str, side: int) -> bool:
     first, others = r.sides
     if side < 2 and r.direction == "unknown":
         side = 2
+    if first and search.a_notice(first) and re.search(rf"\d{digits}(?!\d)", r.text):
+        return True  # the app's own notice says who did it
     others = (*others, search.chat_account(r))  # whom a sent message's chat is kept under
     accounts = [first] if side == 0 else [*others] if side == 1 else [first, *others]
     if any(a and search.holds_number(a, digits) for a in accounts):

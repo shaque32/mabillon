@@ -285,6 +285,19 @@ _AN_ITEM = re.compile(  # "a text", "The text about the lamp came", "It went", "
     rf"\b(?:(?:{_ITEM}|it (?=came|went|was))\b(?:(?:(?!\b(?:that|which|who|and)\b)[^;])*"
     r"\b(?:came|went|arrived|passed|was|were)\b)?|(?:first|second|third|last|one|other)(?= ?$))"
 )
+# Verbs that tell of a message or a call only with one, or with somebody, as their object.
+_LOOSE = re.compile(
+    r"(?:got|gett|gave|giv|made|mak|plac|initiat|return|tried|try|miss|accept|ignor"
+    r"|reject|shar|reach)(?:ed|ing)?(?: out to| out| to)?"
+)
+_ITS_ITEM = re.compile(
+    rf"(?: (?!(?:{_LINKS}|to)\b)[^\s,;.\0]+){{0,5}}? (?:{_ITEM}|codes?|attempts?|chats?|word|ones?"
+    r"|it|them|him|her|two|three)\b"
+    r"| (?:a |the )?(?:(?:second|third|last) time|again|back|twice|word)\b"
+    r"|(?: [\w-]+)?[,:]? ?\0"
+)
+_A_LINK = re.compile(r"(?:links?|invitations?|pictures?|photos?|images?|files?|posts?)$")
+_ADDRESSED = re.compile(r"(?:texted|messaged|e-?mailed|forwarded|gave)")
 _TO_WHOM = re.compile(
     rf"(?: (?:{_ADVERB.pattern}|up|out|call|text|reach|message))* (?=\S)"
 )  # "tried to call"
@@ -303,6 +316,10 @@ _ADDED = re.compile(  # "ADEYEMI, using Line, told"
 # Where, between two verbs, the second begins to tell of another message or call.
 _JOIN = r"(?:and|but|while|when|after|before|whereas|which|who)"
 _JOINT = re.compile(rf"(?:[,;]|:(?!\d)|\b{_JOIN}\b)(?:\s*(?:{_JOIN}|then|that)\b)*")
+_OF_ITSELF = re.compile(r"sent|received|written|texted|e-?mailed|forwarded|placed|made|posted")
+_REPORTS = re.compile(  # "a bank text reported as sent by Vera": what the message says of her
+    r"(?:report|stat|not|announc|confirm|say|said|mention)\w* (?!to\b|by\b|on\b|at\b|in\b)\w"
+)
 _TO_KEEP = re.compile(  # "asked him to hold two": what somebody is to do, not what a phone holds
     r"(?<!appear )(?<!appears )(?<!appeared )(?<!seem )(?<!seems )(?<!seemed )(?<!found )\bto $"
 )
@@ -567,6 +584,8 @@ class Reading:
         a proper name that is itself the subject or the object of the act."""
         if any(p.kind in ("name", "number") or self._an_account(p) for p in x.pieces):
             return True
+        if self._filled(x):
+            return False  # "The phone got a text from 0122 asking Cheryl to call"
         theirs = (t for t in self.told if t.teller != "source" and not (
             isinstance(t.teller, Someone) and t.teller.has("reader")))  # fmt: skip
         if not x.named or x.side == NO_SIDE or any(t.start <= x.start < t.end for t in theirs):
@@ -584,6 +603,21 @@ class Reading:
         if does:
             return False
         return bool(_WHOLE.match(right))
+
+    def _filled(self, x: Someone) -> bool:
+        """Whether the sentence puts somebody else, whom the case or the files know, on that side:
+        a name nobody knows is then no party, unless the two stand in one list."""
+        first = max((m.end() for m in _STOP.finditer(self.text, 0, x.start)), default=0)
+        last = next((m.start() for m in _STOP.finditer(self.text, x.end)), len(self.text))
+        for y in self.people:
+            if y is x or y.side != x.side or not first <= y.start < last:
+                continue
+            gap = self.text[y.end : x.start] if y.start < x.start else self.text[x.end : y.start]
+            if re.fullmatch(r"(?:,|,? and|,? or|,? &)(?: then| later)? (?:the )?", gap):
+                continue
+            if any(p.kind in ("name", "number") or self._an_account(p) for p in y.pieces):
+                return x.at == y.at or "and" not in words_of(gap)
+        return False
 
     def _an_account(self, p: Piece) -> bool:
         """Whether a word stands for an account: it is printed for one, or stands in its place."""
@@ -781,10 +815,16 @@ class Reading:
         prior = next((v for v in reversed(self.verbs) if v.start >= first), None)
         if (
             m[0].endswith("ing")
-            and kind in ("tell", "write")
+            and kind in _ACTS
             and prior
-            and (prior.kind in ("send", "take", "keep"))
-        ):  # fmt: skip  "received a message from QUILL asking": what the message itself says
+            and (
+                prior.kind in ("take", "keep")
+                or prior.passive
+                or prior.subject == "message"
+                or prior.kind == "send"
+                and kind in ("tell", "write")
+            )
+        ):  # fmt: skip  "received a message from QUILL giving a code": what the message itself says
             subject = prior.subject if prior.kind == "send" and not prior.passive else "message"
             self.verbs.append(Verb(m.start(), m.end(), kind, m[0], False, subject, True))
             return
@@ -819,6 +859,10 @@ class Reading:
             if kind in _ACTS and re.search(rf"\b{_ITEM},$", back):  # "holds a message, sent at 10"
                 subject = "message"
                 break
+            if _OF_ITSELF.fullmatch(m[0]) and re.search(rf"\b{_ITEM}$", back) and not passive:
+                if not self._object(Verb(m.start(), m.end(), kind, m[0], False, None, False)):
+                    subject = "message"  # "asked by QUILL in a message sent at 9:15"
+                    break
             if back.endswith(",") and who_did:  # "to the SHOP ACCOUNT on Telegram, which"
                 back = re.sub(r"(?: (?:on|over|via|by|through|in) (?:\w+ )?\w+)?,$", "", back)
                 continue
@@ -899,7 +943,15 @@ class Reading:
                 before = (x for x in self.people if first <= x.start < m.start())
                 led = re.compile(r"\b[a-z]{2,6} $")
                 subject = next((x for x in before if not led.search(t[first : x.start])), None)
-        self.verbs.append(Verb(m.start(), m.end(), kind, m[0], passive, subject, elided))
+        v = Verb(m.start(), m.end(), kind, m[0], passive, subject, elided)
+        if (
+            isinstance(subject, Someone)
+            and kind in _ACTS
+            and _LOOSE.fullmatch(m[0])
+            and not (passive or self._object(v) or _ITS_ITEM.match(t, m.end()))
+        ):
+            return  # "was getting close", "returned to the shop": no message and no call
+        self.verbs.append(v)
 
     def _object(self, v: Verb) -> Someone | None:
         m = _TO_WHOM.match(self.text, v.end)
@@ -948,7 +1000,7 @@ class Reading:
             return (HOLDS, "", x.start) if phone else (NO_SIDE, "", x.start)
         act = next((v for v in reversed(self.verbs) if v.end <= m.start()), None)
         tail = left[act.end if act else 0 : m.start()]
-        item = [*_AN_ITEM.finditer(tail)]
+        item = [i for i in _AN_ITEM.finditer(tail) if prep != "to" or not _A_LINK.match(i[0])]
         if not item and (act is None or act.kind not in (*_ACTS, "both")):
             return NO_SIDE, "", x.start
         near = tail[item[-1].end() if item else 0 :]
@@ -970,13 +1022,20 @@ class Reading:
         for v in mine:
             if v.kind in _ACTS and not (v.elided and v.start > x.end + 80):
                 rings = v.word in ("rang", "ringing") and not self._object(v)
+                if (
+                    v.passive
+                    and v.kind == "send"
+                    and not self._object(v)
+                    and not _ADDRESSED.fullmatch(v.word)
+                ):
+                    return NO_SIDE, "", v.start  # "Holly Springs was sent": what was sent
                 if v.passive or rings and re.search(rf"{_PHONE_WORD}$", self.text[: x.end]):
                     side = GOT if v.kind in ("tell", "send", "call") else NO_SIDE
                     return side, v.word, v.start
                 return GOT if v.kind == "take" else SENT, v.word, v.start
             if v.kind in ("keep", "read") and not v.passive:
                 return HOLDS, "", v.start
-            if v.kind == "both":
+            if v.kind == "both" and not v.passive:
                 return EITHER, v.word, v.start
             if v.kind == "use" and _TO_ACT.match(self.text, v.end):
                 return SENT, "used", v.start
@@ -1011,6 +1070,8 @@ class Reading:
         if v.kind not in ("tell", "write", "send"):
             return None
         t = self.text
+        if v.subject == "message" and not v.passive and _REPORTS.match(t, v.start):
+            return Told(v.end + 1, self._end(v.end + 1, v), "message", None, False)
         hearer: Someone | str | None = self._object(v)
         at = hearer.end if isinstance(hearer, Someone) else v.end
         by_text = v.kind != "send" or re.match(r"text|messag|e-?mail|relay", v.word)
@@ -1261,6 +1322,14 @@ _ANSWERS = re.compile(
 )
 
 
+def _other_way(a: Any, b: Any) -> bool:
+    """Whether two messages went to and fro in one chat."""
+    return bool(a.group and a.group == b.group) and {a.direction, b.direction} == {
+        "incoming",
+        "outgoing",
+    }
+
+
 def _turned(x: Someone) -> Someone:
     return replace(x, side={SENT: GOT, GOT: SENT}.get(x.side, x.side))
 
@@ -1421,8 +1490,14 @@ class WhoCheck:
         answers = read.was_asked or _ANSWERS.search(read.text)
         for o in on:
             copy = any(self.search.same_event(o.row, p.row) for p in fit)
-            if o in fit or copy or answers and all(fits(replace(x, side=EITHER), o) for x in named):
+            reply = answers and (
+                all(fits(replace(x, side=EITHER), o) for x in named)
+                or any(_other_way(o.row, p.row) for p in fit)
+            )
+            if o in fit or copy or reply:
                 continue
+            if fit and not any(o.of(x.side) and not fits(x, o) for x in named):
+                continue  # it names nobody else there: what stands beside the one that shows it
             return next((x for x in named if not fits(x, o)), named[0]), o
         return None
 
@@ -1483,6 +1558,12 @@ class WhoCheck:
             return self._why(claim, lost[0], on[0]) if lost else ""
         if bad := self._misfit(read, people, on, text):
             return self._why(claim, *bad)
+        if other := self._another_group(claim, span, on):
+            return other
+        if on and _ONLY_WHEN.fullmatch(text) and (
+            other := self._another_time(claim, span, on, opened, why, confirm, labels)
+        ):  # fmt: skip
+            return other
         for x in read.people if on else ():  # "giving the name Sam": the message's own words
             if x.named and _GAVE_A_NAME.search(read.text[: x.start]):
                 name, held = claim[x.start : x.end], [words_of(o.row.text) for o in on]
@@ -1510,6 +1591,50 @@ class WhoCheck:
             if o.group and (m := _ALONE.search(text)):
                 return f"{o.row.id} stands in a group chat, so {m[0]!r} is not shown by it"
         return self._not_the_author(read, people, on)
+
+    def _another_group(self, claim: str, span: tuple[int, int], on: Sequence[Sides]) -> str:
+        """A part that names one group, on messages that all stand in groups of another name; read
+        only where both are plain titles with no word in common."""
+        titles = {self.search.title(o.row).strip() for o in on}
+        if not on or not all(o.group for o in on) or not all(map(_PLAIN_TITLE.fullmatch, titles)):
+            return ""
+        apps = {w for a in self.search.apps for w in words_of(a)}
+        for m in _THE_GROUP.finditer(claim, *span):
+            said = (m[1] or m[2]).strip()
+            words = set(words_of(said)) - apps
+            known = any(set(words_of(n)) & words for n in self.search.known)
+            if known or len(words) < 2 or words <= _PLAIN_CAPITALS:
+                continue
+            if not any(w[:4] == v[:4] for t in titles for v in words_of(t) for w in words):
+                return (
+                    f"{on[0].row.id} stands in the group {min(titles)!r}, not in {said!r}: if it is"
+                    " the record the claim means, this differs; else it is open"
+                )
+        return ""
+
+    def _another_time(
+        self, claim: str, span: tuple[int, int], on: Sequence[Sides], *how: Any
+    ) -> str:
+        """Why a part that gives only the time or day of the act told of right before it does not
+        show it: its records all store somebody else than the claim says did that."""
+        read = self.reading(claim)
+        start, _ = next(e for e in read.events if span[0] < e[1])
+        clause = read.text[start : span[0]]
+        acts = [v for v in read.verbs if v.kind in _ACTS and start <= v.start < span[0]]
+        if len(acts) != 1 or re.search(r"[,;:]|\b(?:and|but|who|which|that)\b", clause):
+            return ""
+        for x in self._known_as(claim, (start, span[0]), on, *how):
+            if x.at != acts[0].start or x.side not in (SENT, GOT) or not (x.has("name")):
+                continue
+            if all(
+                o.of(x.side) and not fits(x, o) and not fits(_turned(x), o) for o in on
+            ) and not any(self._in_document(claim, x, o) for o in on):
+                return (
+                    f"{on[0].row.id} is not {claim[x.start : x.end]!r}'s, whose act this time is:"
+                    " each message or call is judged by one record, so cite the one that shows who"
+                    " and when, or it is open"
+                )
+        return ""
 
     def _asked_about(self, x: Someone, on: Sequence[Sides], account: str, person: str) -> bool:
         """Whether somebody is the very person to confirm, on an account nobody is tied to."""
@@ -1596,10 +1721,7 @@ class WhoCheck:
         for x in self._people(claim, span, on, opened):
             x = self._named_by(x, claim, why, on, x.has("name"))
             apart = () if any(fits(x, o) for o in on) else on
-            if any(not o.of(x.side) for o in apart):
-                lacking = lacking or (x, next(o for o in apart if not o.of(x.side)))
-                continue
-            for o in apart:
+            for o in sorted(apart, key=lambda o: not o.of(x.side)):
                 if fits(_turned(x), o) and o.sent and o.got and x.side in (SENT, GOT):
                     return ""  # it went the other way
                 there = o.of(x.side)
@@ -1730,6 +1852,15 @@ class WhoCheck:
         return "MMS not said" in self.search.line(o.row.id)
 
 
+_PLAIN_TITLE = re.compile(r"[A-Za-z][\w'’&-]*(?: [\w'’&-]+){0,6}")
+_THE_GROUP = re.compile(  # "the Saturday Crew group", 'the group "Saturday Crew"'
+    r"\b[Tt]he (?:[a-z]+ )?((?:[A-Z][\w'’&-]* ?\b)+) (?:group|group chat)\b"
+    r"|\bgroup (?:chat )?(?:called|named|titled) [\"“]([^\"“”]+?)[,.]?[\"”]"
+)
+_ONLY_WHEN = re.compile(  # "at 12:00 p.m. on March 4, 2026."
+    r"\W*(?=.*\d)(?:(?:at|on|around|about|approximately|the|morning|afternoon|evening|night|of|in"
+    rf"|[ap]\.?m|e[sd]?t|c[sd]?t|m[sd]?t|p[sd]?t|utc|\w+day|{_MONTHS}|\d+(?:st|nd|rd|th)?)\b\W*)+"
+)
 _GAVE_A_NAME = re.compile(  # the name somebody gave for themselves, "Sam from the bank"
     r"\b(?:gave|giving|gives|signed)\b[^.,;]{0,40} (?:as|name)(?: \w+ (?:from|of|with))? $"
 )

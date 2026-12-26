@@ -44,6 +44,8 @@ def swapped(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
         end = read.verbs[n + 1].start if n + 1 < len(read.verbs) else len(claim)
         if stop := _SENTENCE_END.search(blank, v.end, end):
             end = stop.end()
+        if v.kind == "call":  # "rang twice; at 3:36 p.m. a call was made to them"
+            end = min(end, next((b for a, b in read.events if a <= v.start < b), end))
         if (
             v.passive
             or not isinstance(who, Someone)
