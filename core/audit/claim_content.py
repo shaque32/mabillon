@@ -30,6 +30,7 @@ _FIGURE = re.compile(
 )
 _NAMES_IT = re.compile(  # "Item 3", "ending in 0177", "page 4": a number that names something
     r"(?:\b(?:item|exhibit|phone|device|line|report|case|pages?|paragraphs?|para|counts?|section"
+    r"|(?:overt )?acts?|findings?(?: of fact)?|volume|tab|slide|day|step|entry"
     r"|nos?|numbers?|unit|subject|target|account|agent|officer|room|route|end(?:ing|s|ed)?(?: (?:in"
     r"|with|on))?|digits|version|id|utc|gmt)\.? ?|#|\w[-_.@]|\w)$",
     re.I,
@@ -165,6 +166,8 @@ def _at_the_hour(minute: float, before: str, after: str, lines: Sequence[str]) -
     said = (hour % 12 + (12 if day["pm"] else 0)) * 60 + minute
     at = [int(m[1]) * 60 + int(m[2]) for x in lines if (m := _STAMP.search(x))]
     return any(abs(said - t) <= 5 for t in at)
+# "4. On or about", "(b) 12. The Court finds": the number of a paragraph
+_HEADS = re.compile(r"(?:^|[.;:]\s)\W*$")
 
 
 def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls: bool) -> str:
@@ -179,7 +182,10 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
     codes = {n for x in sides for n in re.findall(r"(?<!\S)\d{3,6}(?!\S)", x)}
     for m in _FIGURE.finditer(said):
         n, before, after = _value(m), said[: m.start()], said[m.end() :]
-        if m["d"] in codes and re.search(r"\b(?:from|to|by) $", before):
+        if m["d"] in codes and (
+            re.search(r"\b(?:from|to|by|short code) $", before, re.I)
+            or re.match(r" (?:sent|texted|wrote|transmitted|messaged)\b", after)
+        ):
             continue  # the short code that sent it
         if re.match(r"\w", after) and not re.match(
             r"(?:st|nd|rd|th|x|lbs?|g|oz|kg|mm|mg)\b", after
@@ -187,6 +193,8 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
             continue  # a name with a number in it
         if not m["cur"]:
             if calls or n == 1 or _NAMES_IT.search(before) or _OF_TIME.match(after):
+                continue
+            if m["d"] and _HEADS.search(before) and re.match(r"[.)] [A-Z]", after):
                 continue
             if m["w"] and (_lists(after, n) or _OPENS.search(before) and _A_SHARE.match(after)):
                 continue

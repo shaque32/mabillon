@@ -162,8 +162,10 @@ _A_DAY = (
     r"(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)"
     r"\b|\d{1,2}/\d)"
 )
+_NO_ORDER = r"(?!(?:came|comes?|went|goes|we|you|there)\b)"  # "First came his text": told in turn
 _FIRST = re.compile(
-    rf"\b(?P<k>first|earliest|oldest|initial|original|inaugural|maiden) {_ADJ}{{0,4}}?{_R}"
+    r"\b(?P<k>first|earliest|oldest|initial|original|inaugural|maiden)"
+    rf" {_NO_ORDER}{_ADJ}{{0,4}}?{_R}"
     rf"|\b(?P<k2>first|earliest) {_OF_THE}{_ADJ}{{0,3}}?{_R}"
     rf"|\b(?P<k3>first|initially|originally) (?:been |c[ao]me )?(?:{_DID}"
     r"|in(?:to)? (?:contact|touch))"
@@ -191,7 +193,7 @@ _FIRST = re.compile(
     re.I,
 )
 _LAST = re.compile(
-    rf"\b(?P<k>last|latest|newest|most recent|final) {_ADJ}{{0,4}}?{_R}"
+    rf"\b(?P<k>last|latest|newest|most recent|final) {_NO_ORDER}{_ADJ}{{0,4}}?{_R}"
     rf"|\b(?P<k2>last|latest) {_OF_THE}{_ADJ}{{0,3}}?{_R}"
     rf"|\b(?P<k3>last) (?:been )?(?:{_DID}|in (?:contact|touch))"
     r"|\b(?P<k4>last) (?:person|number|one|caller)(?: \w+){0,2} (?:to|who|that|he|she|they"
@@ -303,6 +305,13 @@ _HABIT = re.compile(
     r"|hourly|weekly|monthly|each time|time and again"
     r"|(?:near-|almost |nearly )?every (?:other )?(?:hour|day|night|week|morning|afternoon|evening"
     r"|month|year|time)|(?:had|has|in) (?:a|the) habit of|tended to|steady)\b",
+    re.I,
+)
+# "on the regular phone", "a regular text": what kind it is; "her regular calls": a habit
+_OF_A_KIND = re.compile(r"(?:usual|typical|regular|routine|habitual|normal|constant)", re.I)
+_OF_MANY = re.compile(
+    rf" (?!(?:(?:tele)?phone|cell\w*|voice|text|sms)\b){_ADJ}{{0,2}}?"
+    rf"(?:{_MANY}|{_DOING}|{_CONTACT})\b",
     re.I,
 )
 _CUSTOM = re.compile(  # "as was her custom, she called him"
@@ -691,6 +700,9 @@ class Reach:
         for m, _, _ in here(_HABIT):
             before = text[t.clause(m.start(), whole=True)[0] : m.start()]
             after = text[m.end() :]
+            if _OF_A_KIND.fullmatch(m[0]) and re.match(r" [a-z]", after) and before[-4:] != " as ":
+                if not _OF_MANY.match(after) or re.search(rf"\b(?:{_ONE}|\d+) $", before):
+                    continue
             if (
                 _GOVERNS.match(after)
                 or _ACT_ENDS.search(before)
@@ -712,11 +724,18 @@ class Reach:
             yield m, "first" if opens else "rank", whole
         for rx, kind in ((_FIRST, "first"), (_LAST, "last"), (_ALL, "all"), (_SHARE, "share")):
             for m, whole, _ in here(rx):
-                yield m, "single" if m[0].casefold() == "in total" else kind, whole
+                total = m[0].casefold() == "in total"
+                if total and any(
+                    a <= whole.start() < b for a, b in self.check._opened if not a <= m.start() < b
+                ):  # fmt: skip
+                    continue  # the number it is said of stands in a part that is not shown
+                yield m, "single" if total else kind, whole
         for m, whole, name in here(_MANY_BEGAN):
             yield m, name.rstrip("2"), whole
+        opened = self.check._left_open  # noqa: SLF001
         for m, whole, _ in here(_WHOLE):
-            yield m, "whole", whole
+            if not any(a <= whole.start() < b for a, b in opened):  # what it says that of is open
+                yield m, "whole", whole
         for m, whole, _ in here(_INTRODUCED):  # a call's record holds nothing that was said on it
             if rows and not any(r.group for r in rows):
                 yield m, "first", whole

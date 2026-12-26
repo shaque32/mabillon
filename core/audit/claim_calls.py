@@ -196,6 +196,7 @@ _WENT = re.compile(
 )
 
 
+_CAME = re.compile(r"received|incoming|inbound|(?:came|coming) (?:in|from|to)", re.I)
 # what is said of each of several calls: "missed both calls", "each lasted", "the calls connected"
 _OF_EACH = re.compile(
     r"(?<!\bin )(?<!\bat )(?<!\bafter )\b(?:each|both|all|every|neither|none)\b"
@@ -336,10 +337,13 @@ class CallWords:
         long = r.direction != "missed" and bool(r.duration_s) and r.duration_s > 0
         # where a length may be ringing, an incoming call that nobody took is marked missed
         ringing = r.direction != "incoming" and self.search.missed_with_length(r.device_id, r.app)
-        return long and self.search.kind_of(r) != "voicemail" and not ringing
+        return long and not self._voicemail(r) and not ringing
 
     def _taken(self, r: Any) -> bool:
         return r.direction == "incoming" and self._connected(r)
+
+    def _voicemail(self, r: Any) -> bool:
+        return self.search.kind_of(r) == "voicemail"
 
     def _earlier(self, r: Any, others: Sequence[Any], back: bool) -> bool:
         """Whether another cited record between the same two sides came before this one, and the
@@ -377,6 +381,8 @@ class CallWords:
             return any(map(fits, near(at)))
 
         for m in _WENT.finditer(said):
+            if _CAME.match(m[0]) and any(map(self._voicemail, near(m.start()))):
+                continue  # a voicemail came in: it stands on the phone it was left on
             if all(r.direction == "unknown" and not all(r.sides) for r in near(m.start())):
                 return f"{m[0]!r}: the call it cites does not say which way it went"
         rest = said
@@ -392,7 +398,13 @@ class CallWords:
                 if any(self._connected(r) for r in near(m.start())):
                     return f"{m[0]!r}: a call it cites has a length that says it was taken"
                 continue
-            if not so(m.start(), self._taken):
+            if not so(  # or the other phone's own entry of that call, which the answer cites
+                m.start(),
+                lambda r: any(
+                    self._taken(o) and (o is r or self.search.same_event(o, r))
+                    for o in (r, *beside)
+                ),
+            ):
                 return (
                     f"{m[0]!r}: only an incoming call with a length, not marked missed and no"
                     " voicemail, was taken; an outgoing one does not say who or what took it"
@@ -407,7 +419,7 @@ class CallWords:
             if not so(m.start(), self._connected):
                 return f"{m[0]!r}: no call it cites has a length that says so, or not each"
         for m in _LEFT.finditer(said):
-            if not so(m.start(), lambda r: self.search.kind_of(r) == "voicemail"):
+            if not so(m.start(), self._voicemail):
                 return f"{m[0]!r}: no call it cites is said to be a voicemail, or not each"
         for m in _KIND.finditer(said):
             kind = "video" if m[1] else "voice"

@@ -141,6 +141,13 @@ def in_turn(plain: str, clock: re.Match[str], dates: Sequence[tuple[int, int, da
     return [days[clocks.index(clock.start())]]
 
 
+_DEED = re.compile(  # "and the user bought more airtime": what no message is
+    r"\W*(?:and|then|whereupon) (?:then |later )?(?:the (?:user|owner|recipient|holder)|he|she)"
+    r" (?:then |later |promptly )?(?:bought|purchased|paid|went|drove|met|picked|ate|took|sold)\b",
+    re.I,
+)
+
+
 def does_not_differ(check: AnswerCheck, claim: str, p: Part, rows: Sequence[Any]) -> str:
     """Why a weekday or a sum does not differ: the cited records stand on such a day, or add up to
     what the claim says."""
@@ -149,6 +156,11 @@ def does_not_differ(check: AnswerCheck, claim: str, p: Part, rows: Sequence[Any]
         days = {t.weekday() for t, _ in check._moments([r.id for r in rows], None, claim)}  # noqa: SLF001
         if days == {want}:
             return f"every record it cites stands on a {m['d']}: that does not differ"
+    if _DEED.match(p.words) and rows and all(
+        r.group and r.direction == "incoming" and re.search(r"(?:^|:)\d{3,6}$", r.sides[0] or "")
+        for r in rows
+    ):  # fmt: skip
+        return "what a service wrote before does not say that its reader did not do this: open"
     if _SAME_NUMBER.fullmatch(p.words) and len(rows) > 1:
         far = [
             {d[-10:] for a in o.of("either") if not a.own for d in a.digits if len(d) > 6}

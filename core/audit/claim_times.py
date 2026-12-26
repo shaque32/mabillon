@@ -194,6 +194,7 @@ def within(bounds: tuple[str, bool, bool], minute: float, wanted: Iterable[int])
 # ---------------------------------------------------------------- a length or a gap
 
 _TEENS = "ten|fifteen|twenty|thirty|forty|fifty"  # "an hour and twenty"
+_ONES = "one|two|three|four|five|six|seven|eight|nine"
 
 
 def _units(rx: str, flags: re.RegexFlag) -> re.Pattern[str]:
@@ -210,8 +211,11 @@ _AMOUNT = _units(
     rf"(?:,? (?:and )?(?P<hm>{NUMBER})(?:\s+|-)minutes?|(?<=hour) and (?P<ht>{_TEENS})\b)?"
     rf"|(?P<m>\d+\.\d+|{NUMBER}|an?|half a)(?P<mh1> and a half)?(?:\s+|-)minutes?"
     r"(?P<mh2> and a half)?(?P<mq> and (?:a|one) quarter)?"
-    rf"(?:(?:,? (?:and )?|-)(?P<ms>{NUMBER})(?:\s+|-)seconds?)?"
-    rf"|(?P<s>{NUMBER})(?:\s+|-)seconds?)\b",
+    rf"(?(mh2)|(?:(?:,? (?:and )?|-)(?P<ms>{NUMBER})(?:\s+|-)seconds?"
+    # "a minute forty-seven", "two minutes and ten": of nothing else that follows
+    rf"|(?<!half a minute) (?:and )?(?P<mt>{NUMBER})(?=\s*(?:$|[.,;:)\]—–]"
+    r"|(?:and|at|on|in|from|with|by|to|before|after|later|long|flat|or)\b)))?)"
+    rf"|(?P<s>{NUMBER}|(?:an?|{_ONES}) hundred)(?:\s+|-)seconds?)\b",
     re.I,
 )
 # "it followed by about three minutes a call": the time between the two
@@ -242,9 +246,11 @@ _LENGTH_OF = re.compile(
     r"|calls? of|connected|on the (?:line|phone)"
     r"|(?:over|ended|finished) (?:in|after|within)"
     r"|voicemail of|totall?\w*|each|none|neither|longest|shortest)(?: a (?:little|bit)| well)?"
-    r"(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
+    r"(?:\W+(?!(?:later|after|within|in(?! excess)|followed|back|by)\b)\w+){0,3}\W*$",
     re.I,
 )
+# "each ran over six minutes": what a call did stands right before it
+_A_RUN = re.compile(r"\b(?:last\w*|ran|runs?|running|durations?|lengths?)\b[^,;.]*$", re.I)
 _GAP_BEFORE = re.compile(
     r"\b(?:(?:within|inside|after|followed|follow|by|(?:span|period|window|space|interval|gap) of)"
     r"(?:\W+\w+){0,2}\W*|in(?: (?:about|just|under|only|some|less than|approximately|around|well"
@@ -252,7 +258,7 @@ _GAP_BEFORE = re.compile(
     re.I,
 )
 _GAP_AFTER = re.compile(
-    r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|hence|thereafter"
+    r"^[ -](?:had )?(?:later|after|before|earlier|apart|afterwards?|prior|hence|thereafter"
     r"|on(?=[,.;])|gap|interval|pause|span|period"
     r"|window|pass\w*|elapsed|went by|between|separat\w+|to (?!the\b)[a-z]+)\b",
     re.I,
@@ -294,13 +300,15 @@ _AN_EVENT = re.compile(
 _AT_MOST = re.compile(
     r"\b(?:within|inside(?: of)?"
     r"|(?<!no )(?<!not )less than|under|(?:no|not) (?:more|longer) than|up to"
-    r"|(?<!no )shorter than|in|span of)"
+    r"|(?<!no )shorter than|in|span of"
+    r"|not even|(?:^|[.;,] )not)"
     r"(?: (?:about|around|just|some|approximately|roughly|only|the|a|an))*\s+$",
     re.I,
 )
 _AT_LEAST = re.compile(
     r"\b(?:(?<!no )(?<!not )more than|over|(?<!the )past|beyond|at least|(?:no|not) less than"
-    r"|(?<!no )(?<!not )longer than|exceed\w*)"
+    r"|(?<!no )(?<!not )longer than|exceed\w*|in excess of|upwards? of|above|no fewer than"
+    r"|a minimum of)"
     r"(?: (?:about|around|just|some|approximately|roughly))*\s+$",
     re.I,
 )
@@ -392,10 +400,14 @@ def amounts(words: str) -> list[Amount]:
             whole = m["m"].casefold()
             n = float(whole) if exact else 0.5 if whole == "half a" else number(whole)
             n = n * 60 + (30 if m["mh1"] or m["mh2"] else 15 if m["mq"] else 0)
-            n += number(m["ms"]) if m["ms"] else 0
-            slack = 2 if m["ms"] else 10 if exact or m["mq"] else _slack(n, before, after, 60)
+            over = m["ms"] or m["mt"]
+            n += number(over) if over else 0
+            slack = 2 if over else 10 if exact or m["mq"] else _slack(n, before, after, 60)
         else:
-            n = number(m["s"])  # a figure in seconds is the log's own
+            few, _, all_ = m["s"].rpartition(" hundred")
+            n = (
+                number(m["s"]) if all_ or not few else 100 * number(few)
+            )  # a figure in seconds is the log's own
             slack = max(10, n / 10) if rough or _HEDGE.search(before) else 2
         if _MORE_THAN.match(after) or _BY_THAT.search(before):
             side = "least" if _AT_LEAST.search(before) else ""
@@ -409,11 +421,13 @@ def amounts(words: str) -> list[Amount]:
             or _CALLS.search(before) and _ENDS.match(after)
             else "gap" if _GAP_AFTER.match(after)
             else "length" if _LENGTH_OF.search(before)
-            else "gap" if _GAP_BEFORE.search(before)
+            else "gap" if _GAP_BEFORE.search(before) and not _A_RUN.search(before)
             else ""
         )  # fmt: skip
-        least = bool(_AT_LEAST.search(before))
-        none = bool(least and _NONE.search(before))  # "no call lasted longer than four minutes"
+        least = _AT_LEAST.search(before)  # "no less than" says "no" of no call
+        none = bool(
+            least and _NONE.search(before[: least.start()])
+        )  # "no call lasted longer than four minutes"
         if _NONE_UNDER.search(before):  # "none of them under three minutes"
             side = "least"
         else:
