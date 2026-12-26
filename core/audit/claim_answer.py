@@ -636,6 +636,7 @@ class AnswerCheck:
         beside = {r.id for p in answer.parts for r in p.records}
         self._periods.clear()
         self.counter.document = self.who.document
+        self.who.reasons = " ; ".join(p.why for p in answer.parts)
         chats = [r for i in beside if (r := self.search.row(i)) and r.group]
         self.who.titles = frozenset(
             t for r in chats if self.search.is_group(r) and len(t := self.search.title(r)) > 3
@@ -657,7 +658,6 @@ class AnswerCheck:
                 why = [cut] if cut else []
             why = [*why, *claim_saved.problems(self, claim, p)]
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
-        out = out or self._one_event(claim, answer)
         if not out and (why := claim_events.Events(self, claim, answer.parts).problem()):
             out = [why]
         return out
@@ -674,22 +674,6 @@ class AnswerCheck:
         if not p.records:
             ids = sorted({i for s in p.searches for i in self.search.run(s.search, s.filters).ids})
         return [r for i in ids if (r := self.search.row(i))]
-
-    def _one_event(self, claim: str, answer: ClaimAnswer) -> list[str]:
-        """What a clause says of one message or call must rest on one record in all its parts."""
-        parts = [
-            (self._span(claim, p), [r for c in p.records if (r := self.search.row(c.id))])
-            for p in answer.parts
-            if p.finding in ("shown", "differs")
-        ]
-        if two := self.who.mixed(claim, parts):
-            return [
-                f"parts of one clause rest on two records, {two[0]} and {two[1]}: who it was, the"
-                " words, the time and the length are shown together only by one record that has"
-                " them all. Cite that one in every part of the clause, and make what it does not"
-                " hold a part of its own, open"
-            ]
-        return []
 
     def _two_wrong(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """A message whose words are not those the claim quotes, and which differs in another
@@ -926,7 +910,7 @@ class AnswerCheck:
 
         if silent := self.who.silent(
             claim, self._span(claim, p), rows, self._left_open, else_differs, p.why
-        ) or self.who.reason(p.why, rows, claim):
+        ):
             return [silent]
         chosen = all(self.search.curated(i) for i in ids)
         if chosen and all(i.startswith("contact:") for i in ids):
@@ -1279,7 +1263,6 @@ class AnswerCheck:
 
     def _grounds(self, claim: str, p: Part) -> list[str]:
         """Who is on a side comes from the record itself (core/audit/claim_who.py)."""
-        rows = [r for c in p.records if (r := self.search.row(c.id))]
         asked = (
             (p.confirm.account, p.confirm.person)
             if p.confirm and p.confirm.account and p.confirm.person
@@ -1293,7 +1276,7 @@ class AnswerCheck:
             asked,
             p.why,
             [c.id for c in p.records],
-        ) or ("" if p.confirm else self.who.reason(p.why, rows, claim)):
+        ):
             return [why]
         return []
 
