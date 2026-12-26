@@ -1,7 +1,7 @@
 """Denials, onlys and firsts: a record beside "did not" proves nothing by itself.
 
-"QUILL did not text NOOR." can never be shown by a text from QUILL to NOOR. core/audit/claim_reach.py
-reads the ways such words speak of calls and messages, and lets one through when a search carries
+"QUILL did not text NOOR." can never be shown by a text from QUILL to NOOR. claim_reach.py reads the
+ways such words speak of calls and messages, and lets one through when a search carries
 it. This check asks the question the other way round. Every "not", "no", "never", "refused to",
 "only", "first" or "last" that stands outside quotes in a part called shown must be accounted for:
 
@@ -33,7 +33,7 @@ _WORD = re.compile(
     r"\b(?:(?P<no>not|cannot|never|no|nobody|no one|none|nothing|nowhere|neither|nor|without|unable"
     r"|(?:refus|declin|fail|neglect|omit|decid|chose|avoid)\w*(?= (?:to|against)\b)"
     r"|(?:refus|declin|ignor|avoid|withh[eo]ld|lack)\w*|failure)"
-    r"|(?P<only>only|solely|sole|exclusively|alone|merely)|(?P<first>first|earliest)"
+    r"|(?P<only>only|solely|sole|exclusively|alone|merely|always|every(?!one|body)\w*)|(?P<first>first|earliest)"
     r"|(?P<last>last|latest|final))\b"
     r"|(?<=[a-z])(?P<nt>n['’]t)\b",
     re.I,
