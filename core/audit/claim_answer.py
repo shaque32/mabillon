@@ -116,6 +116,7 @@ _DAY_LIST = re.compile(
     rf"(?=\d{{1,2}}(?:st|nd|rd|th)? {_MON}\b)",
     re.I,
 )
+_DAY_AHEAD = re.compile(r"(?<![\w:/.-])(\d{1,2})(?:st|nd|rd|th)?(?: (?:to|through) |-|–)$")
 _CLOCK = re.compile(
     r"\b(\d{1,2})(?::(\d\d))?(?::\d\d)? ?([ap])\.? ?m\b\.?"
     r"|(?<!UTC[+-])(?<!GMT[+-])\b(\d{1,2}):(\d\d)(?::\d\d)?\b"
@@ -145,6 +146,8 @@ _CALL_RAN = re.compile(
     r"\bcall (?:\w+ )?(?:lasted|ran)(?: \w+){0,2} $", re.I
 )  # no message tells it
 _RAN = re.compile(r"(?<![\d:])(\d+):(\d\d)(?::(\d\d))?(?![\d:])")  # "2:03", "00:02:03"
+_RAN_APART = re.compile(r"(?<![\d:])(\d+):(\d\d) (?:later|earlier|apart|afterwards?)\b")
+_LENGTH_NOTED = re.compile(r"\b(?:(\d+)h )?(\d+)m (\d+)s\b")  # "Call 00h 01m 06s"
 _COUNTED = re.compile(
     # not the number in "Item 3", and no second number between a count and what it counts
     # nor a number of minutes or days: "a two minute call"
@@ -242,9 +245,12 @@ _BY_TEXT = re.compile(r"\btext messages?\b", re.I)
 _FILE = re.compile(
     r"\b(?:attach\w*|photos?|photographs?|pictures?|pics?|images?|screenshots?)\b", re.I
 )
+_LINK_ATTACHED = re.compile(r"\blinks?(?: \w+)? attached\b|\battached links?\b", re.I)
 _HOLDS = re.compile(
     r"\b(?:sent|received|got|with|attach\w*|held|holds?|contain\w*|shared|went)\b", re.I
 )
+# between the day of a message and one it tells of: a mark, or "was told on 3 May of Friday, 7 May"
+_MESSAGE_SAYS = re.compile(r"[:;|](?= )|^ of (?:the |\w+day, )?$")
 _HEDGED = re.compile(r"\b(?:about|approximately|around|roughly|near(?:ly)?|circa|or so)\b", re.I)
 _LOOSELY = re.compile(r"\b(?:shortly|just|soon|moments?|some ?time|early|late|little)\b", re.I)
 # "the longest of them", "the first": what is said of several records, not of one
@@ -490,6 +496,10 @@ def _day_ranges(text: str) -> list[_DayRange]:
             if first[2] <= last[2]:
                 out.append((d.start(), after.end(), (year, *first[1:]), last))
                 continue
+        ahead = None if d[1] else _DAY_AHEAD.search(text[: d.start()])  # "22 to 24 March 2026"
+        if ahead and int(ahead[1]) <= first[2]:
+            out.append((ahead.start(), d.end(), (*first[:2], int(ahead[1])), first))
+            continue
         if n + 1 == len(days):
             continue
         e = days[n + 1]
@@ -536,9 +546,11 @@ def _minutes(m: re.Match[str]) -> set[int]:
         return {hour % 24 * 60 + minute} if hour < 24 or (hour, minute) == (24, 0) else set()
     if m[3]:
         hour = hour % 12 + (12 if m[3].lower() == "p" else 0)
+    if (hour, minute) == (24, 0):
+        return {0}
     if hour > 23 or minute > 59:
         return set()
-    both = not m[3] and hour < 12
+    both = not m[3] and hour < 12 and not (m[4] or "").startswith("0")  # "09:49" is a.m.
     return {hour * 60 + minute} | ({(hour + 12) * 60 + minute} if both else set())
 
 
@@ -618,6 +630,20 @@ def _gaps(rows: Iterable[Any], others: Iterable[Any]) -> list[float]:
                     (b.ts - a.ts).total_seconds() - d for d in {0, a.duration_s or 0} if d < 10**6
                 ]
     return out
+
+
+# "each day: one outgoing call, then one incoming call": the records come two by two
+_BY_TURNS = re.compile(r"\b(?:each|every|both)\b[^.;]*\b(?:then|followed|with|and)\b[^.;]*$", re.I)
+
+
+def _pairs_fit(x: claim_times.Amount, rows: Iterable[Any]) -> bool:
+    """Whether each two records that follow one another, the first with the second and the third
+    with the fourth, stand as close as a claim says."""
+    ts = sorted(r.ts for r in rows if r.ts)
+    return len(ts) % 2 == 0 and all(
+        claim_times.fits_gap(x, [(b - a).total_seconds()])
+        for a, b in zip(ts[::2], ts[1::2], strict=True)
+    )
 
 
 class AnswerCheck:
@@ -1290,7 +1316,13 @@ class AnswerCheck:
         here = _blank(p.words)
         if _CLOCK.search(here) or _DAY.search(here) or re.search(r"\b(?:UTC|GMT)\b", plain):
             return ""
-        wanted = {w for m in _CLOCK.finditer(plain) for w in _minutes(m)}
+        held = [r.duration_s for r in self._rows(p) if r.duration_s]
+        wanted = {
+            w
+            for m in _CLOCK.finditer(plain)
+            for w in _minutes(m)
+            if m[3] or not any(h and f"{h // 60}:{h % 60:02}" == m[0].lstrip("0") for h in held)
+        }  # "| 01:35", which that call lasted, is no time of day
         for c in p.records:
             r = self.search.row(c.id)
             if (
@@ -1549,6 +1581,8 @@ class AnswerCheck:
             held = [
                 r.duration_s for i in ids if (r := self.search.row(i)) and r.duration_s is not None
             ]
+            held += [int(m[1] or 0) * 3600 + int(m[2]) * 60 + int(m[3]) for r in cited if r.group
+                     for m in _LENGTH_NOTED.finditer(r.text)]  # fmt: skip
             if len({bool(r.group) for r in cited}) > 1:  # a call's hour beside a quoted message
                 moments = self._moments([r.id for r in cited], zone, claim)
             out += self._clocks(claim, inside, moments, asked, at, clocks, told.minutes, held)
@@ -1594,8 +1628,11 @@ class AnswerCheck:
         """The records a part cites; of one event, only those with the claim's quoted words, else
         those at its time of day, when any is: the others stand beside it to compare."""
         rows = [r for c in p.records if (r := self.search.row(c.id))]
-        if len(_EVENT.findall(_blank(claim))) != 1 or _ANSWERED.search(claim):
+        blank = _blank(claim)
+        if len(_EVENT.findall(blank)) != 1 or _ANSWERED.search(claim):
             return rows
+        if len({_date(d, None) for d in _DAY.finditer(blank)}) > 1:
+            return rows  # "four calls on 23 Apr and 27 Apr": more than one time of day is meant
         quotes = [_words(q) for q in _QUOTED.findall(claim)]
         spoken = _QUOTED.search(p.words) or not claim_times.of_calls(p.words, 0, 0)
         if not spoken and any(not r.group for r in rows):
@@ -1653,7 +1690,8 @@ class AnswerCheck:
         if re.search(r"\bgroup (?:chat|text|message)\b", said, re.I) and texts == rows:
             if not any(self.search.in_group(r) for r in texts):
                 out.append("every message it cites stands in a chat of two")
-        if texts and _FILE.search(said) and _HOLDS.search(said) and not _FILE.search(held):
+        filed = _LINK_ATTACHED.sub(" ", said) if "://" in held else said
+        if texts and _FILE.search(filed) and _HOLDS.search(filed) and not _FILE.search(held):
             if not any(self.search.files_of(r) for r in texts):
                 out.append("no message it cites holds a file")
         return out
@@ -1689,6 +1727,8 @@ class AnswerCheck:
                  for r in texts],
                 [self.search.line(r.id) for r in rows],
                 not texts,
+                {len({r.id for r in texts}), len({self.counter.on_day(r) for r in texts})},
+                bare[end:],
             )  # fmt: skip
             figure = figure or code_not_held(_blank(claim)[at:end], [r.text for r in texts])
             why = figure and f"the figure {figure!r} stands in no message it cites"
@@ -1795,6 +1835,9 @@ class AnswerCheck:
             if spans_:
                 m_, n_ = claim_periods.phrase(plain, *days[0].span())
                 loose = not read or self._says_an_hour(plain[lo:m_] + plain[n_:hi])
+        inside = [r for r in _day_ranges(plain) if r[0] < days[0].start() < r[1]]
+        if len(days) == 1 and inside and not spans_:
+            named = [inside[0][2], inside[0][3]]
         one_range = len(days) == 2 and any(
             r[0] <= days[0].start() and days[1].end() <= r[1] for r in _day_ranges(plain)
         )
@@ -1803,7 +1846,11 @@ class AnswerCheck:
             or _EXAMINED.match(plain[d.end() :])
             for d in days
         ) or not spans_ and (
-            _NEXT.search(plain) or not one_range and _SPAN.search(_ON_DAYS.sub(" ", said))
+            _NEXT.search(plain) or not one_range and any(
+                # "five calls, two days; four on 21 June, one on 22 June": the days it names
+                not (m[1] and m[2] == "days" and _number(m[1]) == len({*named}))
+                for m in _SPAN.finditer(_ON_DAYS.sub(" ", said))
+            )
         ):  # fmt: skip
             return anywhen
         ends_ = [
@@ -1867,7 +1914,13 @@ class AnswerCheck:
             (x, y) != (a, b) and (x, y) != (lo, hi) and _LOG_SAYS.search(said)
         ):  # "the phone holds four messages", of any day
             also.append(claim_counts.Period(lambda r: None if r.ts is None else True))
-        return replace(over(first, last), also=tuple(also))
+        alone = {_real_day(*n) for n in named} if len(named) == len(days) else set()
+        if any(r[0] <= d.start() < r[1] for r in _day_ranges(plain) for d in days):
+            alone = set()
+        listed = tuple(sorted(d for d in alone if d)) if None not in alone else ()
+        return replace(
+            over(first, last), also=tuple(also), listed=listed if len(listed) > 1 else ()
+        )
 
     @staticmethod
     def _told_day(plain: str, d: re.Match[str]) -> bool:
@@ -1960,7 +2013,14 @@ class AnswerCheck:
         def may_be(m: re.Match[str]) -> list[tuple[int, int, int]]:
             a, b = at + m.start(), at + m.end()
             if not claim_times.is_told(claim, a, b, places, _times_in(claim)):
-                return own
+                # "16 February, 09:30: to borrow the van Saturday": a note that gives its record's
+                # day first, and what the message says after a mark
+                sent = told.days and any(
+                    (d := _date(x, None)) and d[1:] in {o[1:] for o in own}
+                    and _MESSAGE_SAYS.search(claim[x.end() : a])
+                    for x in _DAY.finditer(claim[:a])
+                )  # fmt: skip
+                return [*told.days, *own] if sent else own
             named = told.near(bool(_HAD.search(claim[max(0, a - 80) : a])))
             # "asked to meet on March 7": the day the message names, never that of its sending
             sure = told.days and (
@@ -1971,7 +2031,7 @@ class AnswerCheck:
             return [*named] if sure else [*named, *own]
 
         for m in _WEEKDAY.finditer(words):
-            if _DATES.search(claim[: at + m.start()]) or words[m.end() :][:2] == ", ":
+            if _DATES.search(claim[: at + m.start()]) or _DAY.match(words, m.end() + 2):
                 dated = may_be(m)
             elif told.days:  # "was coming Tuesday": not plainly when it was sent
                 dated = [*told.near(False), *own]
@@ -2044,6 +2104,8 @@ class AnswerCheck:
         for m in _CLOCK.finditer(_undated(words)):
             wanted = _minutes(m)
             # "2:03" may be a call's length, and "1:00 p.m." is none
+            if not m[3] and _RAN_APART.match(words, m.start()):
+                continue  # "00:36 later": see `_spans`
             if held and not m[3] and (ran := _RAN.match(words, m.start())):
                 a, b, c = (int(x) if x else None for x in ran.groups())
                 length = a * 60 + b if c is None else a * 3600 + b * 60 + c
@@ -2156,6 +2218,10 @@ class AnswerCheck:
         gaps += _gaps(cited, others)
         near = self._near(claim, p, cited)
         out = [y for f in (claim_times.unequal, claim_times.out_of_turn) if (y := f(blank, cited))]
+        for m in _RAN_APART.finditer(_blank(p.words)):  # minutes and seconds, or hours and minutes
+            n = int(m[1]) * 60 + int(m[2])
+            if not any(abs(g - n) <= 5 or abs(g - n * 60) <= 90 for g in _gaps(cited, others)):
+                out.append(f"no two records it rests on stand {m[0]}")
         # "about an hour ago" in a message's own words
         told = {x.seconds for r in cited if r.group for x in claim_times.amounts(r.text)}
         used = {y.at: y.use for y in claim_times.amounts(_blank(claim))}
@@ -2210,7 +2276,10 @@ class AnswerCheck:
                 continue
             if whole and x.use == "gap" and not x.apart and not x.side:
                 x = replace(x, side="most")  # "three calls over a 20-minute period"
+            in_pairs = whole and _BY_TURNS.search(_blank(claim)[: at + x.at])
             spans = whole_gap if whole and x.side == "most" and not x.apart else gaps
+            if in_pairs and x.side == "most" and _pairs_fit(x, cited):
+                continue
             if x.use == "gap" or not calls:
                 back = any(
                     m.start() <= at + x.at < m.end() for m in CAME_BACK.finditer(_blank(claim))

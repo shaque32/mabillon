@@ -39,6 +39,7 @@ GAP = re.compile(
     r"|\btook (?:[\w.'’-]+ ){1,3}?" + _N.format(3) + r" (?:to|before)\b",
     re.I,
 )
+_NO_WORD = re.compile(r"\b(?:contact|communicat\w+|silence|silent|without|no|nothing)\b", re.I)
 _HOURS = {"hour": 1, "day": 24, "week": 168, "month": 730}
 
 
@@ -85,7 +86,11 @@ class Gaps:
             )
         x, y = ends
         # "his next call to her": told of the two it cites; "next in contact" of all there was
-        near = re.match(r"next (?!in\b)", m[0], re.I)
+        # and "a gap of four hours" of two that it tells of one by one, unless nothing came between
+        near = re.match(r"next (?!in\b)", m[0], re.I) or (
+            re.match(r"(?:gap|interval) ", m[0], re.I) and {x.id, y.id} <= {r.id for r in told if r}
+            and not _NO_WORD.search(m.string)
+        )  # fmt: skip
         for r in self.search.over(x.ts, y.ts):
             if meant(r) and x.ts < r.ts < y.ts and self._between(y, r):
                 return f"these files hold one between {x.id} and {y.id}: {r.id}"
