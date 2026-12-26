@@ -123,6 +123,13 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
     return any(x != a and not start + telling.start() < x < a for x in others)
 
 
+# "six minutes past midnight", "at noon", "a quarter to nine": a time of day in words alone
+IN_WORDS = re.compile(
+    rf"\b(?:{NUMBER}|half|quarter)(?: minutes?)? (?:(?:past|after|before|to|till) (?:noon|midday"
+    rf"|midnight)|(?:past|to|till) {NUMBER})\b|\bat (?:exactly )?(?:noon|midday|midnight)\b",
+    re.I,
+)
+
 # ---------------------------------------------------------------- a bound
 
 _BOUND = re.compile(
@@ -256,7 +263,7 @@ _AT_MOST = re.compile(
     re.I,
 )
 _AT_LEAST = re.compile(
-    r"\b(?:(?<!no )(?<!not )more than|over|at least|(?:no|not) less than"
+    r"\b(?:(?<!no )(?<!not )more than|over|(?<!the )past|beyond|at least|(?:no|not) less than"
     r"|(?<!no )(?<!not )longer than|exceed\w*)"
     r"(?: (?:about|around|just|some|approximately|roughly))*\s+$",
     re.I,
@@ -295,7 +302,7 @@ def _slack(seconds: float, before: str, after: str, finest: float) -> float:
     a quarter, and "exactly" next to nothing. `finest` is what one more of its unit makes."""
     loose = max(20, seconds // 5) if seconds % 60 else max(45, seconds // 4)
     if _EXACTLY.search(before):
-        return min(15, loose)
+        return min(5, loose)
     if _HEDGE.search(before) or re.match(r" or so\b", after):
         return loose
     return min(loose, max(finest, seconds / 10))

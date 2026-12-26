@@ -152,8 +152,12 @@ def figure_not_held(said: str, texts: Sequence[str], lines: Sequence[str], calls
     held = set().union(*map(figures_in, (*texts, *whole)), set())
     ends = {n[a:b] for x in lines for n in re.findall(r"\d{10,}", x)
             for a, b in ((-10, -7), (-4, None), (-3, None))}  # fmt: skip
+    sides = [x.split(" | text: ")[0].rsplit(" | ", 1)[-1] for x in lines]
+    codes = {n for x in sides for n in re.findall(r"(?<!\S)\d{3,6}(?!\S)", x)}
     for m in _FIGURE.finditer(said):
         n, before, after = _value(m), said[: m.start()], said[m.end() :]
+        if m["d"] in codes and re.search(r"\b(?:from|to|by) $", before):
+            continue  # the short code that sent it
         if re.match(r"\w", after) and not re.match(
             r"(?:st|nd|rd|th|x|lbs?|g|oz|kg|mm|mg)\b", after
         ):

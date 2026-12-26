@@ -23,6 +23,11 @@ _WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 _ONLY_A_WEEKDAY = re.compile(
     rf"\W*(?:(?:and|also|that|same|on|a|the) )*(?P<d>{'|'.join(_WEEKDAYS)})\W*", re.I
 )
+_SAME_NUMBER = re.compile(  # "+1 (646) 555-0104" and "6465550104" are one
+    r"\W*(?:(?:and|also|again|from|to|with|by) )*(?:the|that|this) (?:very |exact )?same"
+    r" (?:(?:tele)?phone )?number\W*",
+    re.I,
+)
 # all that may stand between a call's time and its length, or the other way, when both are its own
 _ITS_OWN = re.compile(
     r"\W*(?:(?:and|that|the|this|which|it|its|he|she|they|him|her|them|call|called|phoned|ran|run"
@@ -34,6 +39,9 @@ _ITS_OWN = re.compile(
     re.I,
 )
 _ANOTHER = re.compile(r"\band an?\b|[.;]\s")  # "at 1:00 p.m. and a 65-second call"
+_TOLD_NEXT = re.compile(  # the item with this length has a verb of its own
+    r"[ -]*(?:[\w-]+ ){0,2}?(?:calls?|voicemails?) (?:was|were|came|went|followed|arrived)\b", re.I
+)
 _CALL_AT = re.compile(
     r"[ -]*(?:(?:phone|telephone|voice|video|incoming|outgoing) )?call(?: (?:to|from|with))?\s+"
     r"(?:on\s+)?(?:at|about|around|approximately)?(?: (?:about|around|approximately))?\s+",
@@ -69,11 +77,14 @@ def of_two_calls(check: AnswerCheck, claim: str, p: Part) -> str:
             and any(
                 y.use == "length"
                 and y.end <= m.start()
-                and _ITS_OWN.fullmatch(bare[y.end : m.start()])
+                and not any(y.end <= c.start() < m.start() for c in clocks)
+                and not re.search(r"[.;]\s", bare[y.end : m.start()])
                 for y in every
             )
         ):
             continue  # "for 100 seconds at 9:25 and for 105": that hour has its length
+        if _TOLD_NEXT.match(bare, x.end):
+            continue  # "after a call at 9:25, a ten-second voicemail was logged"
         if not _ITS_OWN.fullmatch(own) or _ANOTHER.search(own) or not m:
             m = next((m for m in clocks if m.start() >= x.end), None)
             if not m or not _CALL_AT.fullmatch(bare[x.end : m.start()]):
@@ -138,6 +149,13 @@ def does_not_differ(check: AnswerCheck, claim: str, p: Part, rows: Sequence[Any]
         days = {t.weekday() for t, _ in check._moments([r.id for r in rows], None, claim)}  # noqa: SLF001
         if days == {want}:
             return f"every record it cites stands on a {m['d']}: that does not differ"
+    if _SAME_NUMBER.fullmatch(p.words) and len(rows) > 1:
+        far = [
+            {d[-10:] for a in o.of("either") if not a.own for d in a.digits if len(d) > 6}
+            for o in check.who.on(rows)
+        ]
+        if set.intersection(*far):
+            return "the records it cites hold one and the same number: that does not differ"
     flat, at = ca._flat(p.words), max(0, claim.find(p.words))  # noqa: SLF001
     sums = [x for x in claim_times.amounts(flat) if claim_times.is_sum(flat, x)]
     if not sums or any(r.group for r in rows) or check.calls.not_held(flat, rows):

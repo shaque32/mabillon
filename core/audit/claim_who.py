@@ -153,7 +153,8 @@ _PLAIN_CAPITALS = frozenset(
     " signal instagram skype viber line kik threema groupme discord snapchat facetime wickr pro"
     " twitter tiktok messenger facebook microsoft teams clubhouse session native item phone"
     " target dm dms their his her our my its your they he she we you him them who what where how"
-    " why".split()
+    " why mr mrs ms dr under over upon per via with without for since until though although because"
+    " according if but so".split()
 )
 _CALENDAR = frozenset("april may june august summer christmas pacific mark will".split())
 _MONTHS = (
@@ -350,6 +351,9 @@ _AND_THEN = re.compile(  # "to bring it and answered": what follows a "to" is no
     r" and (?:then |later |also )?(?:answered|replied|responded|wrote|said|told|sent|texted)\b"
 )
 _STOP = re.compile(r";|:(?!\d)|(?<!\.m)(?<!\bno)\.(?=\W|$)")  # not the end of "10:00 p.m."
+
+
+_MR = re.compile(r"\b(mrs?|ms|dr)\.( [a-z\x02])")
 
 
 def _even(s: str) -> str:
@@ -566,6 +570,7 @@ class Reading:
         self._asking: set[int] = set()
         self.was_asked = False  # it says that whoever wrote was asked before
         self.text = re.sub(r'"([^"]*)"', self._quote, self.even)
+        self.text = _MR.sub(r"\1_\2", self.text)  # the stop of "Mr. Quill" ends no sentence
         self.titled = [  # what a cited group chat is called is nobody: "the Saturday Crew group"
             m.span() for x in titles
             for m in re.finditer(rf"(?<!\w){re.escape(_even(x))}(?= (?:group|chat)\b)", self.text)
@@ -685,6 +690,8 @@ class Reading:
         gone = [*self.titled]  # names of chats and of phones that keep somebody's name
 
         def add(start: int, end: int, kind: str, text: str) -> None:
+            if kind != "number" and (mr := re.search(r"\b(?:mrs?|ms|dr)_ $", t[:start])):
+                start = mr.start()
             taken = any(a < end and start < b for a, b in (*(p[:2] for p in out), *gone))
             if not taken and not any(a <= start and end <= b for a, b in dated):
                 out.append(Piece(start, end, kind, text))
@@ -1024,6 +1031,8 @@ class Reading:
             right,
         ):
             answers = _TO_ANSWER.search(left)
+            if m[1].endswith("mail") and re.search(r"\bin $", left):
+                return NO_SIDE, "", x.start  # "the invoice is in QUILL's email": a mailbox
             if _BESIDE.search(left) or answers and (answers[1], m[1][:4]) != ("answer", "call"):
                 return EITHER, "than", x.start  # it stands in another record than the answer
             if re.match(r" (?:from|with)\b", right[m.end() :]):
@@ -1177,7 +1186,7 @@ class Reading:
         t = self.text
         for m in re.compile(
             r";|:(?!\d)|(?<!\.m)\.(?=\W|$)|,(?!\d{3}\b)(?! (?:and |or |but |nor )?"
-            rf"(?:that|to|whether|if|not|only|just|because|since|(?!(?:using"
+            rf"(?:that|to(?! which\b)|whether|if|not|only|just|because|since|(?!(?:using"
             rf"|{_ACTED})\b)[a-z]+ing)\b)"
             r"| (?:and|but|while|then|when|as|(?:to|upon) which) (?=\S)"
             + (r"| by " if v.passive else "")
@@ -1331,6 +1340,10 @@ _RELATES = re.compile(
 _WHEREUPON = re.compile(r"\b(?:when|once|having|upon|whereupon|prompt\w+)\b")  # what came first
 _ONE_MORE = re.compile(  # "a text from 32665 and one of October 1"
     rf"\b(?:and|then) (?:one|another|(?:an?|the) (?:[\w-]+ )?{_ITEM})\b(?! (?:from|by|to)\b)"
+)
+_ONE_CAME = re.compile(  # "... and at 8:41 p.m. a call came in"
+    rf"\b(?:and|but|then|while) [^;]*?\b(?:an?|another|one) (?:[\w-]+ )?{_ITEM} "
+    r"(?:came|arrived|followed|went)\b"
 )
 _SHARE = re.compile(r"\bof (?:the|those|these|all) (?:\w+ )?")  # "of the four calls, two were"
 _ARRIVED = re.compile(r"(?:receiv|got|get|read|saw|see|view|open)", re.I)  # what "sent" never says
@@ -1515,7 +1528,7 @@ class WhoCheck:
         return out
 
     def _misfit(
-        self, read: Reading, people: Sequence[Someone], on: Sequence[Sides], text: str
+        self, read: Reading, people: Sequence[Someone], on: Sequence[Sides], span: tuple[int, int]
     ) -> tuple[Someone, Sides] | None:
         """Somebody a part puts on a side who is not there: on none of its records, or not on one
         of them, unless that is a copy, what was answered, or what another is set beside."""
@@ -1534,7 +1547,14 @@ class WhoCheck:
                 all(any(fits(x, o) for x in xs) for xs in sides.values()) for sides in acts.values()
             )
 
-        fit = [o for o in on if has_an_act(o)]
+        fit, text = [o for o in on if has_an_act(o)], read.text[slice(*span)]
+        # "QUILL texted LIND and she texted him": an act of somebody without a name, back to them
+        back = any(
+            v.kind in ("call", "send") and span[0] <= v.start < span[1] and not v.passive
+            and isinstance(v.subject, Someone) and not v.subject.named
+            for v in read.verbs
+        )  # fmt: skip
+        came = _ONE_CAME.search(text)
         if fit and (_RELATES.search(text) or _SHARE.search(text) or _ONE_MORE.search(text)):
             return None
         answers = read.was_asked or _ANSWERS.search(read.text)
@@ -1544,7 +1564,9 @@ class WhoCheck:
             reply = (answers or _WHEREUPON.search(text)) and (
                 to_and_fro or all(fits(replace(x, side=EITHER), o) for x in named)
             )
-            if o in fit or copy or reply:
+            there = [fits(_turned(x), o) for x in named]
+            returned = back and all(there) or came and any(there)
+            if o in fit or copy or reply or returned:
                 continue
             if fit and not any(o.of(x.side) and not fits(x, o) for x in named):
                 continue  # it names nobody else there: what stands beside the one that shows it
@@ -1606,7 +1628,7 @@ class WhoCheck:
         if confirm:  # it may cite, beside the record it is about, those that point to the person
             lost = [x for x in people if on and not any(fits(x, o) for o in on)]
             return self._why(claim, lost[0], on[0]) if lost else ""
-        if bad := self._misfit(read, people, on, text):
+        if bad := self._misfit(read, people, on, span):
             return self._why(claim, *bad)
         if other := self._another_group(claim, span, on):
             return other
@@ -1614,6 +1636,17 @@ class WhoCheck:
             other := self._another_time(claim, span, on, opened, why, confirm, labels)
         ):  # fmt: skip
             return other
+        for m in _AT_NUMBER.finditer(text) if on else ():  # "texted the phone at its number ..."
+            n = re.sub(r"\D", "", m[1])[-10:]
+            for o in on:
+                ids = [x for x in (o.row.sides[0], *o.row.sides[1]) if x]
+                if None in (o.sent, o.got) or not o.row.sides[1] and not any(
+                    self.search.holds_number(x, n) for x in ids
+                ):  # fmt: skip
+                    return (
+                        f"{o.row.id} does not hold the number it was sent to, so that it came to"
+                        f" {m[1].strip()} is open, a part of its own"
+                    )
         for x in read.people if on else ():  # "giving the name Sam": the message's own words
             if x.named and _GAVE_A_NAME.search(read.text[: x.start]):
                 name, held = claim[x.start : x.end], [words_of(o.row.text) for o in on]
@@ -1813,7 +1846,7 @@ class WhoCheck:
         if not x.pieces:
             return ""
         p = self._word(x)
-        label = re.sub(r"^(?:the|an?) ", "", claim[p.start : p.end], flags=re.I)
+        label = re.sub(r"^(?:the|an?|(?:mrs?|ms|dr)\.) ", "", claim[p.start : p.end], flags=re.I)
         return label if label[:1].isupper() or label.upper() in (self.document or "") else ""
 
     def _by_name(self, label: str, text: str | None, o: Sides, known: bool = False) -> list[Meant]:
@@ -1911,6 +1944,9 @@ _THE_GROUP = re.compile(  # "the Saturday Crew group", 'the group "Saturday Crew
 _ONLY_WHEN = re.compile(  # "at 12:00 p.m. on March 4, 2026."
     r"\W*(?=.*\d)(?:(?:at|on|around|about|approximately|the|morning|afternoon|evening|night|of|in"
     rf"|[ap]\.?m|e[sd]?t|c[sd]?t|m[sd]?t|p[sd]?t|utc|\w+day|{_MONTHS}|\d+(?:st|nd|rd|th)?)\b\W*)+"
+)
+_AT_NUMBER = re.compile(
+    r"\bat (?:its|his|her|their|the) (?:(?:tele|cell)?phone )?number (\+?\(?\d[\d() .-]{5,}\d)"
 )
 _GAVE_A_NAME = re.compile(  # the name somebody gave for themselves, "Sam from the bank"
     r"\b(?:gave|giving|gives|signed)\b[^.,;]{0,40} (?:as|name)(?: \w+ (?:from|of|with))? $"

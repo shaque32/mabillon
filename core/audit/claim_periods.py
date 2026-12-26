@@ -151,11 +151,13 @@ def phrase(text: str, a: int, b: int) -> tuple[int, int]:
     return m.start() if m else a, b + n.end() if n else b
 
 
-_EARLY = re.compile(rf"\b(?:early|late)(?= (?:in |of )?(?:{_NAMED})\b)", re.I)
+_EARLY = re.compile(
+    rf"\b(?:early|late|during|within)(?= (?:(?:early|late) )?(?:in |of )?(?:{_NAMED})\b)", re.I
+)
 
 
 def unloosed(text: str) -> str:
-    """The text without "early" and "late" where they stand with a month, and no hour."""
+    """The text without "early", "late" and "during" where they stand with a month, and no hour."""
     return _EARLY.sub(lambda m: " " * len(m[0]), text)
 
 

@@ -333,7 +333,8 @@ class CallWords:
 
     def _connected(self, r: Any) -> bool:
         long = r.direction != "missed" and bool(r.duration_s) and r.duration_s > 0
-        ringing = self.search.missed_with_length(r.device_id, r.app)
+        # where a length may be ringing, an incoming call that nobody took is marked missed
+        ringing = r.direction != "incoming" and self.search.missed_with_length(r.device_id, r.app)
         return long and self.search.kind_of(r) != "voicemail" and not ringing
 
     def _taken(self, r: Any) -> bool:

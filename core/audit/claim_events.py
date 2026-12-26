@@ -9,10 +9,10 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from core.audit import claim_against, claim_said, claim_times
+from core.audit import claim_against, claim_other, claim_said, claim_times
 from core.audit import claim_answer as ca
 from core.audit.claim_reach import _COUNTS, _SENTENCE_END, _level
-from core.audit.claim_who import _JOINT, GOT, SENT, Someone, fits
+from core.audit.claim_who import _ACTS, _JOINT, GOT, SENT, Someone, fits
 
 if TYPE_CHECKING:
     from core.audit.claim_answer import AnswerCheck, Part
@@ -28,6 +28,8 @@ _OF_MANY = re.compile(
 # ("answered QUILL's 'a'", "reacted to 'a'")
 _NOT_THEIR_OWN = re.compile(r"[.;]\s|[.?!][\"”]\s|['’]s?\s|\b(?:react|lik|lov)\w*"
     r"|(?:answer|repl|respon)\w*\b(?!\W*(?:(?:with|that)\W*)?$)", re.I)  # fmt: skip
+_A_CALL = re.compile(r"\b(?:calls?|voicemails?)\b", re.I)
+_A_TEXT = re.compile(r"\b(?:text messages?|messages?|imessages?|texts?|sms)\b", re.I)
 _REPLY = re.compile(r"(?:answer|repl|respon)\w*", re.I)
 
 
@@ -138,6 +140,54 @@ def _marks(check: AnswerCheck, said: str, r: Any) -> bool:
         return True
     free = claim_against._FREE_STEMS | {claim_said._stem(a) for a in check.search.apps}
     return len((claim_said._content(bare) & claim_said._content(r.text)) - free) > 2
+
+
+def _says_more(words: str) -> bool:
+    """Whether a part says more than when something was."""
+    return bool(set(re.findall(r"[^\W\d_]+", ca._timeless(words))) - ca._FILLERS - ca._OF_TIME)
+
+
+def not_there(check: AnswerCheck, claim: str, p: Part, rows: Sequence[Any]) -> str:
+    """Why a message or call that is told of beside another does not differ, or "": what it cites
+    is that other one, or a call where a message is told of. Its own record is missing, and that
+    contradicts nothing."""
+    read, (a, b) = check.who.reading(claim), check._span(claim, p)
+    said = read.text[a:b]
+    acts = [v for v in read.verbs if v.kind in _ACTS and not v.word.endswith("ing")]
+    here = [v for v in acts if a <= v.start < b]
+    if not rows or not here or _OF_MANY.search(said) or _COUNTS.search(ca._countable(said)):
+        return ""
+    if ca._CLOCK.search(said) or ca._QUOTED.search(p.words):
+        return ""
+    told = {
+        c.id
+        for q in check.parts
+        if q.finding == "shown"
+        for x, y in [check._span(claim, q)]
+        if y <= a and _says_more(q.words)
+        for c in q.records
+    }
+    after = said if any(r.group for r in rows) else re.sub(r"\banswer\w*", " ", said)
+    # "answered a call" is said of the very call
+    if claim_other._GOES_ON.search(after) and all(r.id in told for r in rows):
+        return (
+            f"{rows[0].id} is the message or call that the claim tells of before this one, and no"
+            " record of this one is cited: what is missing from the files contradicts nothing, so"
+            " this part is open"
+        )
+    minutes = {w for m in ca._CLOCK.finditer(ca._blank(claim)) for w in ca._minutes(m)}
+    at = [ca._minute_of(t) for t, _ in check._moments([r.id for r in rows], None, claim)]
+    if (
+        _A_TEXT.search(said)
+        and not _A_CALL.search(said)
+        and not any(r.group for r in rows)
+        and not any(abs(t - w) <= 2 for t in at for w in minutes)
+    ):
+        return (
+            f"{rows[0].id} is a call at another time than the claim gives, and this part tells of a"
+            " message: that one may not be in these files, so it is open"
+        )
+    return ""
 
 
 def another_day(check: AnswerCheck, claim: str, p: Part) -> str:
