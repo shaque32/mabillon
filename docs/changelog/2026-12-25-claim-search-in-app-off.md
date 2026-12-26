@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off, with its prompt unsigned (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
-  part by part, what they show (`core/audit/claim_search.py` 0.5.0, on
-  `core/audit/record_search.py` 0.9.0 and `core/audit/claim_answer.py` 0.8.0). It runs after the
+  part by part, what they show (`core/audit/claim_search.py` 0.6.0, on
+  `core/audit/record_search.py` 0.9.0 and `core/audit/claim_answer.py` 0.9.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -24,10 +24,18 @@
     claim names, over full extractions, that code runs again itself (`claim_reach.py`); a count from
     the different records that fit what is counted (`claim_counts.py`); and of a call only what a log
     holds (`claim_calls.py`, `claim_phones.py`, `claim_times.py`). What these cannot read is open.
+  - A check refuses only what it has read with certainty. In blind run 2 a phrase that a check
+    could not place was open, and that turned away 35 right answers, so such a phrase is let
+    through now, except in two checks: who was on a side, and the reach of "first", "only" or
+    "never". More wrong answers get past the code alone for it (see Verified).
+  - What is told of one call or message rests on one record: a part is refused when every record it
+    cites is plainly another one than the rest of that sentence tells of (`claim_one.py`). A role
+    no record holds ("the supplier", "her brother") is open (`claim_roles.py`).
   - Words a claim reports without quoting them are laid beside the cited messages of the one who
-    wrote them: a denial, a figure, unit or hour, or a word swapped for another makes the part open
-    (`claim_said.py`, `claim_against.py`). A person's name no expert tied to the account needs
-    confirming, even when a contact is saved under it (`claim_saved.py`).
+    wrote them. A denial, another code, figure, unit, day or app, or an act of somebody else in the
+    message makes the part open (`claim_said.py`, `claim_against.py`, `claim_content.py`). A
+    person's name no expert tied to the account needs confirming, even when a contact is saved
+    under it (`claim_saved.py`).
   - An outgoing text whose recipient the file left blank takes the recipient from its chat id, only
     for one-to-one chats, and the card says so. Such a record never shows that it was received.
   - Claims and records stand in the prompt between lines with a random marker that no text in them
@@ -67,6 +75,17 @@
   its bar of no wrong answer. 2 of 237 answers called all shown were wrong, 0 of 247 answers
   with a part called differs; 268 of 316 answerable claims right. That set is development data now. The new
   checks refuse both wrong answers.
+  Blind run 2, 2026-12-25 (400 new synthetic claims, 100 of them read twice, checker 0.8.0 as frozen
+  at `fc4473fa`): no wrong answer (0 of 240 called all shown, 0 of 239 with a part called differs),
+  but 224 of 321 answerable claims right, 69.8%, under its bar of 75%, and 27 of 46 on one phone
+  held out, under its bar of 60%: MISSED on coverage. That set is development data now.
+  After it the checks were rewritten on 2026-12-26 in a cloud container, by replay of stored answers
+  (no model run). Of 2,766 right answers to practice claims 103 are refused; no check but the two
+  named above is alone in refusing more than 4 of them. Of the 300 made-up wrong answers below 20
+  pass, 4 before.
+  Wording check, 2026-12-26 (204 new claims by six agents in styles not used before, Opus 5.5 in
+  Claude Code sessions): 138 of 162 answerable claims right, 14 of 191 right first answers refused
+  (7.3%, over the limit of 3%), 1 counted wrong, where the key may be. Used for fixing since.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -79,7 +98,7 @@
   A second reading of each checked answer by the same model, which could only turn a part to open,
   was tried on 1,227 stored answers on 2026-12-25 (Opus 5.5, session readers, no API): it turned
   43 right answers to open and stopped no wrong one, so it was left out.
-- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and a second
+- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and a third
   blind run on 400 unseen claims comes first. No real model has run the step in the app, so its quality
   there is unverified. A cloud request would carry search results: names, numbers, record ids (which
   hold the record's place in its file) and file names, more than the other steps send. The local
@@ -90,7 +109,7 @@
   the bullet "**Claim search (built, off, prompt unsigned):** after an audit the case's model
   searches the records for each claim the rules leave Unproven and proposes what they show, part by
   part; code checks each answer, an examiner accepts or rejects each part on the claim page, and no
-  verdict reads it (`core/audit/claim_search.py` 0.5.0). Nothing in the app or `mabillon audit` turns
+  verdict reads it (`core/audit/claim_search.py` 0.6.0). Nothing in the app or `mabillon audit` turns
   it on (#377)." Section 9, add at the end of the numbered list "**The claim search has not been run
   with a real model in the app.** At 8,192 tokens the local model has no room for its prompt, so
   the step gives a local case no answer (#377)."
