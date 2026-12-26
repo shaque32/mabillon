@@ -10,6 +10,8 @@ The audit job:
   the model is missing, is not the pinned file, or does not fit in memory;
 - runs the claims in the expert's order and keeps the computer awake (core/casework/awake.py);
 - stops between claims when the expert presses Stop (the run is stored as stopped);
+- with the claim search on (core/audit/claim_search.py, off by default), counts the claims it
+  searches after the last verdict, and stops between two of them: the verdicts stay as they are;
 - on a later start, resumes: claims finished before reuse their stored model outputs.
 
 Time estimates are rough and say so: model calls per claim from synthetic case01 times the
@@ -21,7 +23,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +31,7 @@ from pathlib import Path
 from core import paths, pipeline
 from core.audit._llm_json import CloudPaused, ModelUnavailable
 from core.audit._local_model import ModelConfigError
+from core.audit.claim_search import Outcome
 from core.audit.invariants import InvariantViolation
 from core.casework.awake import keep_awake
 from core.casework.model_check import ModelCheck
@@ -68,6 +71,8 @@ class Job:
     hashed: tuple[int, int] | None = None  # model check: bytes hashed of total
     components: pipeline.Components | None = None
     cloud: bool = False  # an audit whose stance labels come from the cloud model
+    # the claim search, which starts once every verdict is stored: claims searched of total
+    searched: tuple[int, int] | None = None
     stop: threading.Event = field(default_factory=threading.Event)
 
     @property
@@ -240,6 +245,14 @@ def audit_job(
                 if job.stop.is_set() and done < total:
                     raise pipeline.RunStopped(f"stopped by {actor} after {done} of {total} claims")
 
+            def searching(done: int, total: int) -> None:
+                job.searched = (done, total)
+                job.message = "Searching the records."
+                if job.stop.is_set():
+                    raise pipeline.RunStopped(
+                        f"stopped by {actor} after {done} of {total} searches"
+                    )
+
             with keep_awake() as how:
                 job.awake = how
                 job.message = "Labeling."
@@ -248,6 +261,7 @@ def audit_job(
                     comps,
                     claim_ids=list(order),
                     progress=progress,
+                    searching=searching,
                     config={"started_from": "review screen", "started_by": actor},
                 )
             record_speed(comps)
@@ -258,15 +272,22 @@ def audit_job(
             job.end(
                 "done",
                 f"The audit finished all {len(result.decisions)} claims ({words}). Review them in "
-                "the claims queue; no claim is supported until you accept its key evidence.",
+                "the claims queue; no claim is supported until you accept its key evidence."
+                + _search_ended(result.claim_search),
             )
         except pipeline.RunStopped:
+            if job.searched is not None:
+                job.end("stopped", _search_cut_short(job, "stopped"))
+                return
             job.end(
                 "stopped",
                 f"Stopped after {job.done} of {job.total} claims. Finished claims keep their "
                 "work; resume to label the rest.",
             )
         except CloudPaused as e:
+            if job.searched is not None:
+                job.end("stopped", _search_cut_short(job, "paused", e))
+                return
             job.end(
                 "stopped",
                 f"Paused after {job.done} of {job.total} claims: {e}. No claim was labeled by "
@@ -278,6 +299,9 @@ def audit_job(
             job.end("failed", f"The audit did not start: {e}.")
         except (InvariantViolation, ModelUnavailable) as e:
             support_errors.note("audit", e)
+            if job.searched is not None:
+                job.end("failed", _search_cut_short(job, "stopped", e))
+                return
             job.end(
                 "failed",
                 f"The audit stopped after {job.done} of {job.total} claims: {e}. Finished claims "
@@ -289,6 +313,28 @@ def audit_job(
                 job.components = None
 
     return run
+
+
+def _search_ended(outcomes: Mapping[str, Outcome]) -> str:
+    """What the finished audit's line says of the claim search; nothing when it did not run."""
+    if not outcomes:
+        return ""
+    n, got = len(outcomes), sum(o.outcome == "answered" for o in outcomes.values())
+    return (
+        f" The claim search looked through the records for {n} unproven claim"
+        f"{'' if n == 1 else 's'} and has an answer for {got}, on each claim's page. It changes "
+        "no verdict."
+    )
+
+
+def _search_cut_short(job: Job, how: str, why: Exception | None = None) -> str:
+    """The line for a claim search that ended early: the audit before it is whole."""
+    done, total = job.searched or (0, 0)
+    return (
+        f"The audit finished all {job.total} claims, and every verdict stands. The claim search "
+        f"then {how} after {done} of {total} claims{f': {why}' if why else ''}. Run the audit "
+        "again to search the rest; answers the model already gave are reused."
+    )
 
 
 def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:

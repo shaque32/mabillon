@@ -158,6 +158,7 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/testability/decide": ("audit",),
     "/testability/confirm": ("audit",),
     "/near-miss/answer": ("audit",),
+    "/claim-search/decide": ("audit",),
     "/claims/propose": ("audit", "propose", "model_check"),
     "/model/check": ("audit", "propose", "model_check"),
     "/audit/start": ("audit", "propose", "model_check"),
@@ -653,8 +654,14 @@ class App:
         job = self._job()
         if job is not None and job.running:
             busy = job.kind == "audit"
+            searched = job.searched  # read once: the job's thread moves it
             what = {
-                "audit": f"The audit is running: {job.done} of {job.total} claims finished."
+                "audit": (
+                    f"The audit is running: {job.done} of {job.total} claims finished."
+                    if searched is None
+                    else "The audit's verdicts are done. It is searching the records: "
+                    f"{searched[0]} of {searched[1]} claims searched."
+                )
                 + ("" if self.path == "/run" else " <a href='/run'>See its progress</a>."),
                 "propose": f"The model is proposing claims: {job.done} of {job.total} "
                 "paragraphs. <a href='/setup'>See the claims</a>.",
@@ -847,6 +854,7 @@ class App:
             "/testability/decide": lambda: self._decide_repair(conn, f),  # type: ignore[arg-type]
             "/near-miss/answer": lambda: self._answer_near_miss(conn, f),  # type: ignore[arg-type]
             "/testability/confirm": lambda: self._confirm_agent_fail(conn, f),  # type: ignore[arg-type]
+            "/claim-search/decide": lambda: self._decide_claim_part(conn, f),  # type: ignore[arg-type]
             "/model/check": lambda: self._check_model(),
             "/audit/start": lambda: self._start_audit(conn, f),  # type: ignore[arg-type]
             "/audit/stop": lambda: self._stop_audit(),
@@ -1012,6 +1020,21 @@ class App:
             "Recorded: accepted. The next audit tests the claim with these assumptions, if the "
             "agent gives them again for this claim's text; nothing changes until then."
         )
+
+    def _decide_claim_part(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """The claim page's card: accept or reject one part the claim search proposed."""
+        choice = f.get("decision", "")
+        if choice not in ("accept", "reject"):
+            raise ReviewError("accept or reject this part")
+        actions.decide_claim_part(
+            conn,
+            f.get("claim", ""),
+            f.get("part", ""),
+            choice == "accept",
+            self.actor,
+            f.get("reason", ""),
+        )
+        return f"Recorded: {choice}ed. This does not change the verdict."
 
     def _confirm_agent_fail(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Rules 0.4.0's step: confirm a failed check on an assumption the testability agent
@@ -1824,6 +1847,8 @@ class App:
         if job is None or not job.running:
             raise ReviewError("no audit is running")
         job.stop.set()
+        if job.searched is not None:
+            return "Stopping after the claim being searched now. Every verdict stands."
         return "Stopping after the claim being labeled now. Finished claims are kept."
 
     def _run(self, conn: sqlite3.Connection) -> str:
@@ -1847,7 +1872,11 @@ class App:
                 )
             )
         left = ""
-        if job is not None and job.running:
+        if job is not None and job.running and job.searched is not None:
+            # no estimate: how many replies a claim's search takes was never measured
+            elapsed = (datetime.now(UTC) - job.started_at).total_seconds()
+            left = f"Running for {jobs.duration(elapsed)}."
+        elif job is not None and job.running:
             spc = job.seconds_per_call() or jobs.seconds_per_call()[0]
             remaining = max(job.total - job.done, 0)
             elapsed = (datetime.now(UTC) - job.started_at).total_seconds()

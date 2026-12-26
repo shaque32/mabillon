@@ -24,6 +24,7 @@ from core.contracts import ModelCall, ModelCallOutcome, model_call_id
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 MAX_OUTPUT_CHARS = 20_000
+TOO_LONG = "model output too long"  # the stored output then ends at MAX_OUTPUT_CHARS
 
 
 class JsonModel(Protocol):
@@ -144,7 +145,7 @@ def parse_json_object(raw: object) -> dict[str, Any]:
     if not isinstance(raw, str):
         raise BadModelOutput("model output is not text", None)
     if len(raw) > MAX_OUTPUT_CHARS:
-        raise BadModelOutput("model output too long", raw[:MAX_OUTPUT_CHARS])
+        raise BadModelOutput(TOO_LONG, raw[:MAX_OUTPUT_CHARS])
     try:
         obj = json.loads(raw, object_pairs_hook=_no_duplicate_keys)
     except (ValueError, RecursionError) as e:
@@ -168,6 +169,8 @@ def call_model(
         raise BadModelOutput(reason, None, kind="error") from e
     if raw == "":  # core.llm's port returns '' on a runtime error
         raise BadModelOutput("model returned nothing", raw, kind="error")
+    if isinstance(raw, str):  # half of a character pair: no log or database takes it
+        raw = raw.encode("utf-8", "replace").decode("utf-8")
     return raw, parse_json_object(raw)
 
 

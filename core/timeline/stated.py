@@ -348,6 +348,15 @@ def _times(text: str, quoted: list[tuple[int, int]]) -> list[_Time]:
     return out
 
 
+def clock_times(text: str) -> list[tuple[int, int, time, time | None, str | None]]:
+    """Every time of day written outside quotation marks, with or without a date beside it, as
+    (start, end, time, end of its range or None, IANA zone or None), in reading order."""
+    found = _times(text, [(q.start, q.end) for q in quotes(text)])
+    # "between about 4:06 and 4:57 p.m.": the first time is read again as part of the range
+    whole = [t for t in found if not any(o.s < t.e < o.e for o in found)]
+    return [(t.s, t.e, t.at, t.end_at, _ZONES.get((t.zone_words or "").lower())) for t in whole]
+
+
 def _years(text: str) -> set[int]:
     return {int(y) for y in _YEAR.findall(text)}
 
