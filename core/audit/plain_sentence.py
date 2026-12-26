@@ -47,9 +47,10 @@ _WORDS: dict[str, str] = {
     "more": "more other further another additional",
     "about": "about approximately around roughly",
     "hedge": (
-        "nearly almost over under below above barely slightly little bit hair touch less longer "
+        "nearly almost under below above barely slightly little bit hair touch less longer "
         "shorter upward upwards excess exceeding shy much marginally well far quite"
     ),
+    "over": "over",
     "nth": "first second third last single",
     "way": "incoming outgoing inbound outbound cell cellular mobile direct private encrypted",
     "kind": "voice video audio brief short unanswered",
@@ -94,6 +95,10 @@ _WORDS: dict[str, str] = {
     "prior": "prior",
     "opens": "starting beginning commencing",
     "period": "period",
+    "time": "time",
+    "whole": "whole entire same",
+    "various": "various different numerous",
+    "occasions": "occasions",
     "night": "night",
     "part": "day date evening morning afternoon hour hours month start end",
     "early": "early late",
@@ -153,6 +158,8 @@ _WORDS: dict[str, str] = {
     "reading": "reading saying stating asking writing read stated containing",
 }
 _KIND = {word: kind for kind, words in _WORDS.items() for word in words.split()}
+# words for a time that a name may hold: "told Big Time", never "Over the period from June 2"
+_IN_NAMES = frozenset({"over", "time", "whole", "various", "occasions"})
 # apps and messages whose name is in capitals, never "HOLD" or "FIRST" of a person's label
 _CAPITALS = frozenset({"SMS", "MMS", "RCS", "ID", "PHONE"})
 _KIND["rcs"] = "message"
@@ -268,6 +275,9 @@ def tokens(text: str, marked: tuple[int, int, str]) -> list[Token]:
         kind = _PARTS[int((m.lastgroup or "p0")[1:])][0]
         if kind == "word":
             kind = _of_a_word(m.group(0))
+            opens = not out or out[-1].kind == "stop"
+            if kind in _IN_NAMES and m.group(0)[0].isupper() and not opens:
+                kind = "name"
         if kind != "space":
             out.append(Token(kind, m.start(), m.end()))
         if kind == "clock" and m.group(0)[-1] == "." and _NEXT_RE.match(text, m.end()):
@@ -298,9 +308,9 @@ ALSO = (comma | at) THE? KIN* colon? address comma?
      | comma THE KIN+ (saved as? | THE call log names) (name+ | quote) comma?
 WHOM = WHO ((comma | and | or | comma and) WHO)*
 
-HEDGE = (about | more | hedge | KIND | num | THE | in | of | not hedge)*
+HEDGE = (about | more | hedge | over | KIND | num | THE | in | of | not (hedge | over))*
 LEN = HEDGE length | own
-CLOCK = (about | hedge)* clock (zone | comma zone | lp zone rp)?
+CLOCK = (about | hedge | over)* clock (zone | comma zone | lp zone rp)?
 TIME = at? CLOCK
      | about? between CLOCK and CLOCK
      | about? from CLOCK (to | before) CLOCK
@@ -317,7 +327,9 @@ ON = (on | in | during) PART? DAY
    | on THE? holiday (part | night)? comma DAY
    | (between | from | during | in | on | for)? RANGE
    | (between | from) CLOCK on RANGE
-   | (during | in | for | via) THE (KIND | num)* period (of | from | between)? RANGE
+   | (during | in | for | via | over) THE (whole | KIND | num)* (time? period | period of time)
+     (of | from | between)? RANGE
+   | (at | on) (num | various)+ (times | occasions) (from | between) RANGE
    | (on | in) PART? OPEN
    | prior to OPEN
    | (on or)? (before | by | from | opens | opens (on | in)) OPEN
@@ -342,7 +354,7 @@ MAPP = (on | by | via | using | in) either? THE? her? KIND* OWNER?
      | (on | via) (THE | her)? OWNER?
        (KIND? name+ phone? | item | KIN* (holder | contact) | address)
      | (on | via) OWNER KIN* phone
-QTY = (num | nth | no | about num | hedge num | at num)+
+QTY = (num | nth | no | about num | (hedge | over) num | at num)+
 COUNT = (THE | OWNER)? QTY?
 TEXTS = (OWNER QTY?)? NOTES
 NOTES = THE? NOTE

@@ -1,0 +1,268 @@
+"""Words a claim says one party told the other may have been said on a call of that day."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import pytest
+
+from core.audit import told_or_typed
+from core.audit.assumption_filler import LocalAssumptionFiller
+from core.audit.assumptions import TemplateAssumptionBuilder
+from core.audit.checks import run_checks
+from core.audit.rules import decide_verdict
+from core.contracts import ClaimType, Verdict
+from core.db import apply_schema, connect
+from tests.fake_model import FakeModel
+from tests.test_affidavit_wording import claim, proposal
+
+QUOTE = "bring the van round"
+DAY, LATER = "2026-06-02", "2026-06-09"
+SIDES = (("reyes", "Marcus Reyes", "111"), ("diaz", "DIAZ", "222"), ("orlov", "ORLOV", "333"))
+
+
+def case(
+    typed: str, call: str | None, *, writer: str = "reyes", caller: str = "reyes"
+) -> sqlite3.Connection:
+    """A phone with one Signal message of the words, and maybe one call."""
+    conn = connect(":memory:")
+    apply_schema(conn)
+    at = "2026-07-01T00:00:00Z"
+    conn.execute(
+        "INSERT INTO sources VALUES ('s','leapp','full_extraction','file_system','f','0',"
+        "NULL,NULL,NULL,?)",
+        (at,),
+    )
+    conn.execute("INSERT INTO devices VALUES ('d','s','x','Item 1',NULL,NULL,'UTC')")
+    for key, name, number in SIDES:
+        conn.execute(
+            "INSERT INTO accounts VALUES (?,'s','x',?,'Signal',?,NULL)",
+            (f"a:{key}", "d" if key == "diaz" else None, f"+1212555{number}0"),
+        )
+        conn.execute("INSERT INTO persons VALUES (?,?,'expert:t')", (f"person:{key}", name))
+        conn.execute(
+            "INSERT INTO identity_links VALUES (?,?,?,'confirmed','confirmed','t','expert:t',?)",
+            (f"l:{key}", f"a:{key}", f"person:{key}", at),
+        )
+    conn.execute("INSERT INTO threads VALUES ('t','s','x','d','Signal',NULL)")
+    conn.execute(
+        "INSERT INTO messages (id,source_id,locator,thread_id,sender_account_id,direction,ts_utc,"
+        "body) VALUES ('m1','s','x','t',?,'incoming',?,?)",
+        (f"a:{writer}", f"{typed}T16:00:00Z", QUOTE),
+    )
+    conn.execute("INSERT INTO message_recipients VALUES ('m1','a:diaz',NULL)")
+    if call is not None:
+        conn.execute(
+            "INSERT INTO calls (id,source_id,locator,device_id,app,from_account_id,to_account_id,"
+            "direction,ts_utc,duration_s) VALUES ('c1','s','x','d','Signal',?,'a:diaz',"
+            "'incoming',?,90)",
+            (f"a:{caller}", f"{call}T18:00:00Z"),
+        )
+    return conn
+
+
+def audit(
+    conn: sqlite3.Connection,
+    text: str,
+    *,
+    timed: bool = True,
+    words: str = "June 2, 2026",
+    hours: tuple[str, str] = (f"{DAY}T00:00", "2026-06-03T00:00"),
+) -> tuple[Verdict, str]:
+    """The verdict of the claim, and why rows were refused. `timed` False: the model's time row
+    names nobody."""
+    window = {
+        "as_written": words,
+        "start": hours[0],
+        "end": hours[1],
+        "zone": "phone",
+    }
+    said = {"quoted_text": QUOTE, "people": ["Marcus Reyes"], "accounts": [], "phones": []}
+    said["channels"] = ["Signal"] if "Signal" in text else []
+    items = [
+        proposal("sender", **said).model_dump(),
+        proposal(
+            "record_time", window=window, **(said if timed else {**said, "people": []})
+        ).model_dump(),
+    ]
+    filler = LocalAssumptionFiller(
+        FakeModel(json.dumps({"assumptions": items})),
+        conn,
+        template="{claim} {paragraph} {templates} {channels}",
+    )
+    c = claim(text, ClaimType.COMMUNICATION)
+    made = TemplateAssumptionBuilder(filler).build(c)
+    checks = [r for a in made for r in run_checks(a, conn)]
+    return (
+        decide_verdict(c, made, [], checks, [], "run:t").verdict,
+        " ".join(d.reason for d in filler.drops),
+    )
+
+
+TOLD = [
+    f'On June 2, 2026, Marcus Reyes told DIAZ, "{QUOTE}".',
+    f'On June 2, 2026, Marcus Reyes told DIAZ "{QUOTE}".',
+    f'On June 2, 2026, Marcus Reyes asked DIAZ, "{QUOTE}".',
+    f'Marcus Reyes told DIAZ "{QUOTE}" on June 2, 2026.',
+]
+
+
+@pytest.mark.parametrize("text", TOLD)
+def test_words_typed_another_day_leave_a_claim_open_when_the_two_had_a_call_that_day(text: str):
+    verdict, why = audit(case(LATER, DAY), text)
+    assert verdict is Verdict.UNPROVEN
+    assert "may have been said on a call" in why
+    assert "c1" in why
+
+
+@pytest.mark.parametrize("text", TOLD)
+@pytest.mark.parametrize("call", [None, "2026-06-05"])
+def test_without_a_call_that_day_the_other_day_still_contradicts(text: str, call: str | None):
+    assert audit(case(LATER, call), text)[0] is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize("text", TOLD)
+def test_a_call_with_somebody_else_that_day_changes_nothing(text: str):
+    assert audit(case(LATER, DAY, caller="orlov"), text)[0] is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize("text", TOLD)
+@pytest.mark.parametrize("call", [None, DAY])
+def test_the_words_typed_that_day_still_support_it(text: str, call: str | None):
+    assert audit(case(DAY, call), text)[0] is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("text", TOLD)
+def test_somebody_elses_message_that_day_leaves_it_open_beside_a_call(text: str):
+    assert audit(case(DAY, DAY, writer="orlov"), text)[0] is Verdict.UNPROVEN
+    assert audit(case(DAY, None, writer="orlov"), text)[0] is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'On June 2, 2026, Marcus Reyes told DIAZ on Signal, "{QUOTE}".',
+        f'On June 2, 2026, Marcus Reyes wrote to DIAZ, "{QUOTE}".',
+        f'On June 2, 2026, Marcus Reyes sent a message to DIAZ, "{QUOTE}".',
+        f'On June 2, 2026, Marcus Reyes told DIAZ in a message, "{QUOTE}".',
+    ],
+)
+def test_a_claim_of_a_message_is_contradicted_whatever_calls_there_were(text: str):
+    assert audit(case(LATER, DAY), text)[0] is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize(
+    ("text", "typed"),
+    [
+        ("REYES told DIAZ", False),
+        ("REYES asked DIAZ at 9 p.m.", False),
+        ("REYES said to DIAZ", False),
+        ("REYES told DIAZ by text", True),
+        ("REYES told DIAZ on WhatsApp", True),
+        ("REYES told DIAZ in a group chat", True),
+        ("REYES texted DIAZ", True),
+        ("REYES e-mailed DIAZ", True),
+        ("REYES sent DIAZ", True),
+        ("REYES wrote DIAZ", True),
+    ],
+)
+def test_the_words_for_a_typed_message(text: str, typed: bool):
+    assert told_or_typed.names_a_message(text) is typed
+
+
+T = TOLD[0]
+
+
+@pytest.mark.parametrize("said", ["said", "asked", "told him"])
+@pytest.mark.parametrize(
+    ("call", "caller", "verdict"),
+    [
+        (DAY, "reyes", Verdict.UNPROVEN),
+        (None, "reyes", Verdict.CONTRADICTED),
+        (DAY, "orlov", Verdict.CONTRADICTED),
+        (LATER, "reyes", Verdict.CONTRADICTED),
+    ],
+)
+def test_a_claim_that_names_one_person_is_read_on_that_persons_calls(said, call, caller, verdict):
+    text = f'On June 2, 2026, Marcus Reyes {said}, "{QUOTE}".'
+    assert audit(case(LATER, call, caller=caller), text, timed=False)[0] is verdict
+
+
+def other_call(sql: str) -> sqlite3.Connection:
+    conn = case(LATER, DAY)
+    conn.execute(f"UPDATE calls SET {sql}")
+    return conn
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "to_account_id = NULL",  # the phone's own side blank
+        "ts_utc = NULL",
+        "duration_s = NULL",
+        "ts_utc = '2026-06-01T23:50:00Z', duration_s = 1800",  # under way when the day began
+    ],
+)
+def test_a_call_that_may_be_theirs_in_that_time_leaves_it_open(sql: str):
+    assert audit(other_call(sql), T)[0] is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "ts_utc = '2026-06-01T23:50:00Z', duration_s = 60",
+        "ts_utc = '2026-06-03T00:00:01Z'",
+        "from_account_id = NULL, to_account_id = NULL",  # names nobody
+        "from_account_id = 'a:orlov', to_account_id = NULL",
+        "from_account_id = 'a:orlov', to_account_id = 'a:reyes'",
+    ],
+)
+def test_a_call_that_is_not_theirs_in_that_time_changes_nothing(sql: str):
+    assert audit(other_call(sql), T)[0] is Verdict.CONTRADICTED
+
+
+def test_a_phone_call_between_the_same_numbers_is_theirs():
+    conn = case(LATER, DAY)
+    for key in ("reyes", "diaz"):
+        conn.execute(
+            "INSERT INTO accounts SELECT id || ':tel', source_id, locator, device_id, 'unknown',"
+            " identifier, NULL FROM accounts WHERE id = ?",
+            (f"a:{key}",),
+        )
+    conn.execute(
+        "UPDATE calls SET app = 'unknown', from_account_id = 'a:reyes:tel',"
+        " to_account_id = 'a:diaz:tel'"
+    )
+    assert audit(conn, T)[0] is Verdict.UNPROVEN
+
+
+def test_a_blank_side_on_a_third_persons_phone_is_not_the_other_party():
+    conn = other_call("to_account_id = NULL")
+    conn.execute("UPDATE accounts SET device_id = NULL")
+    conn.execute("UPDATE accounts SET device_id = 'd' WHERE id = 'a:orlov'")
+    assert audit(conn, T)[0] is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize(
+    ("call", "verdict"), [("2026-06-03", Verdict.UNPROVEN), ("2026-06-20", Verdict.CONTRADICTED)]
+)
+def test_an_approximate_date_reaches_the_calls_of_the_days_near_it(call: str, verdict: Verdict):
+    text = f'On or about June 2, 2026, Marcus Reyes told DIAZ, "{QUOTE}".'
+    conn = case(DAY, call, writer="orlov")
+    assert audit(conn, text, words="On or about June 2, 2026")[0] is verdict
+
+
+@pytest.mark.parametrize("start", ["20:55", "21:05"])
+def test_a_call_under_way_at_the_claimed_minute_leaves_it_open(start: str):
+    conn = other_call(f"ts_utc = '{DAY}T{start}:00Z', duration_s = 1800")
+    text = f'On June 2, 2026, at 9:05 p.m., Marcus Reyes told DIAZ, "{QUOTE}".'
+    at = (f"{DAY}T21:05", f"{DAY}T21:06")
+    assert audit(conn, text, words="June 2, 2026, at 9:05 p.m.", hours=at)[0] is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("name", ["Big Time", "Whole Foods", "Time Bandit", "Over Easy"])
+def test_a_name_that_holds_a_word_for_time_is_still_a_name(name: str):
+    conn = case(DAY, None)
+    conn.execute("UPDATE persons SET name = ? WHERE id = 'person:diaz'", (name,))
+    assert audit(conn, T.replace("DIAZ", name))[0] is Verdict.SUPPORTED

@@ -776,3 +776,35 @@ def test_an_unknown_word_at_any_place_leaves_the_date_unread(text):
     for at in [i for i, c in enumerate(text) if c == " "]:
         if not text.index(day) <= at < text.index(day) + len(day) and text[at - 1] != " ":
             assert other(f"{text[:at]} blorp{text[at:]}") is not None, at
+
+
+@pytest.mark.parametrize("dates", ["June 2 to June 9, 2026", "June 2 and June 9, 2026"])
+@pytest.mark.parametrize(
+    ("lead", "read"),
+    [
+        ("over the period {}", True),
+        ("over the time period {}", True),
+        ("in the entire period {}", True),
+        ("in the period of time {}", True),
+        ("at various times {}", True),
+        ("on several occasions {}", True),
+        ("over the trip {}", False),
+        ("over the same call {}", False),
+        ("in the time {}", False),
+        ("over {}", False),
+        ("after the period {}", False),
+        ("not in the period {}", False),
+        ("not {}", False),
+        ("at various times other than {}", False),
+        ("on the occasions {}", False),
+    ],
+)
+def test_a_range_is_read_after_plain_words_for_its_time(lead, read, dates):
+    lead = lead.format("between" if " and " in dates else "from")
+    for text in (
+        f"{lead[0].upper()}{lead[1:]} {dates}, REYES called DIAZ.",
+        f"REYES called DIAZ {lead} {dates}.",
+    ):
+        at = text.index(dates)
+        got = another_acts_date(text, at, at + len(dates), ranged=True)
+        assert (got is None) is read, text

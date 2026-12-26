@@ -121,6 +121,7 @@ from core.audit import (
     own_length,
     plain_sentence,
     saved_contact,
+    told_or_typed,
     touching_words,
 )
 from core.audit._llm_json import (
@@ -353,7 +354,12 @@ MAX_PROPOSALS = 8
 #      kept a date or a length unread (37, 38): "with pictures he took on June 2", "spoke to him
 #      for two minutes with ORLOV" were on none of them. Every name in such a claim must be one the
 #      case knows ("the FBI received the message on June 2", `_check_names`).
-FILLER_VERSION = "39"
+#  40: "over the period from June 2 to June 9", "in the time period from", "in the period of time
+#      from", "at various times between" and "on several occasions between" are read as the range
+#      they write. "On June 2, REYES told DIAZ, (quote)" names no message and no app: when the
+#      typed words fail it and the log holds a call that day that may be theirs, it stays unproven
+#      (`told_or_typed.py`).
+FILLER_VERSION = "40"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -6728,7 +6734,16 @@ class LocalAssumptionFiller:
                 reason = "the claim's date is approximate, and no check reads this from one"
                 self._drop(claim, None, f"{reason}; the claim stays unproven", call.id)
                 return []
+        if spoken := self.maybe_spoken(claim, out):
+            self._drop(claim, None, f"{spoken}; the claim stays unproven", call.id)
+            return []
         return out
+
+    def maybe_spoken(self, claim: Claim, proposals: list[Proposal]) -> str | None:
+        """Why the words may have been said on a call, so no typed message settles the claim
+        (`told_or_typed`), or None."""
+        text = _unquoted(_nfc(claim.text))
+        return told_or_typed.maybe_spoken(claim.id, text, proposals, self.data, self.conn)
 
     def gap(self, claim: Claim, proposals: list[Proposal]) -> str | None:
         """What the kept proposals leave untested (`coverage_gap`), or a person the claim
