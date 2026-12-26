@@ -120,3 +120,56 @@ def test_one_part_of_the_reasons_may_say_what_a_word_of_the_document_stands_for(
     assert _check(p, claim, *parts, document=document) == ""
     bare = (part(words[0], "shown", m), part(words[1], "shown", m))
     assert "the document says" in _check(p, claim, *bare, document=document)
+
+
+@pytest.mark.parametrize(
+    ("claim", "right"),
+    [
+        # what the message itself says or addresses, told after who got it from whom
+        ("QUILL got a text from ADEYEMI, giving 4417 as the gate code.", True),
+        ("QUILL had a text from ADEYEMI saying Vera would come.", True),
+        ("QUILL received a text from ADEYEMI, asking Vera to call back.", True),
+        ("QUILL received a text from LIND, asking Vera to call back.", False),
+        # an item's own participle, in the passive of the clause before it
+        ("QUILL was asked by ADEYEMI in a text sent at 10:00 a.m. to have Vera call.", True),
+        ("LIND was asked by ADEYEMI in a text sent at 10:00 a.m. to have Vera call.", False),
+        # a verb with no message, call or person as its object
+        ("ADEYEMI texted QUILL and was getting close to the gate.", True),
+        # what was sent, and what a link leads to
+        ("A link to Parcelo was texted to QUILL by ADEYEMI.", True),
+        ("A link to Parcelo was texted to QUILL by LIND.", False),
+        ("Places in Weir Lane were exchanged when ADEYEMI texted QUILL.", True),
+        ("The $75 a notice reports as sent by Vera Holm is in ADEYEMI's text to QUILL.", True),
+        # a quote stands for the message it is of
+        ('QUILL received "vera, call me" on SMS from ADEYEMI.', True),
+        ('QUILL received "vera, call me" on SMS from LIND.', False),
+        ('QUILL was sent "vera, call me" by LIND.', False),
+    ],
+)
+def test_a_side_is_read_only_where_the_words_tell_of_the_message_itself(
+    claim: str, right: bool
+) -> None:
+    p = _phone()
+    text = "vera, call me. gate code is 4417. Bank: Vera Holm sent you $75"
+    got = _got(p, claim, p.message("03-04 10:00", text), text)
+    assert ("does not name" not in got) is right, got
+
+
+def test_two_who_were_on_a_call_are_both_its_sides() -> None:
+    p = _phone()
+    c = p.call("03-04 20:10")
+    for other, right in (("ADEYEMI", True), ("LIND", False)):
+        claim = f"QUILL and {other} were on a call at 8:10 p.m. on March 4, 2026."
+        assert (_got(p, claim, c, "") == "") is right
+
+
+def test_a_message_of_the_same_chat_may_stand_beside_the_one_that_answers_it() -> None:
+    p = _phone()
+    asked = p.message("03-04 10:00", "how much is the lamp", far=OTTO)
+    said = p.message("03-04 10:05", "80 for the lamp", out=True, far=OTTO)
+    other = p.message("03-04 10:06", "80 for the lamp", far=NOOR)
+    claim = "When asked about the lamp, QUILL texted LIND about 80."
+    q = {asked: "how much is the lamp", said: "80 for the lamp", other: "80 for the lamp"}
+    for ids, right in (((asked, said), True), ((said, other), False)):
+        got = p.refused(claim, part(claim, "shown", *((i, q[i]) for i in ids)))
+        assert ("does not name" not in got) is right, got

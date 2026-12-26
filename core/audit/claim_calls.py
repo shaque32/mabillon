@@ -385,7 +385,9 @@ class CallWords:
             if not so(m.start(), lambda r, kind=kind: self.search.kind_of(r) == kind):  # type: ignore[misc]
                 return f"no call it cites is said to be a {kind} one, or not each"
         for m in _AGAIN.finditer(said):
-            if not any(self._earlier(r, beside, bool(m["back"])) for r in near(m.start())):
+            if not any(
+                self._earlier(r, beside, bool(m["back"])) for r in (*near(m.start()), *cited)
+            ):
                 return f"{m[0]!r} speaks of an earlier call between the same two: cite that one too"
         if (m := _IN_A_ROW.search(said)) and (o := self._between(cited)):
             return f"{m[0]!r}: {o.id} stands between the calls it cites"
