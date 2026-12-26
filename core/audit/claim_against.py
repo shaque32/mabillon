@@ -50,7 +50,7 @@ _OPPOSITES = (
     ("inside", "inside", "outside", "outside"), ("hire", "hired", "fire", "fired"),
     ("lock", "locked", "unlock", "unlocked"), ("north", "north", "south", "south"),
 )  # fmt: skip
-_UNIT = {
+UNIT = {
     w: unit
     for unit, words in {
         "foot": "ft foot feet", "inch": "inch inches", "yard": "yard yards yd yds",
@@ -122,6 +122,7 @@ def problem(t: _Report, others: Sequence[Any]) -> str:
     return (
         _other_figure(t, others)
         or _denied(t, own, others)
+        or _turned_verb(t.text, own, [cs._plain(r.text) for r in others])
         or _opposed(t, own, others)
         or _measured(t.text, own)
         or _timed(t.text, own)
@@ -174,7 +175,7 @@ def beside_report(claim: str, words: str, rows: Sequence[Any], near: Sequence[An
         w = m["w"]
         if (
             w not in cs._EMPTY | _FREE
-            and w not in _UNIT
+            and w not in UNIT
             and not re.search(r"(?:ed|ing|ly)$", w)
             and not cs._PAST.get(w)
             and stem(w) not in held
@@ -188,15 +189,25 @@ def beside_report(claim: str, words: str, rows: Sequence[Any], near: Sequence[An
     return ""
 
 
-def problem_of_part(words: str, rows: Sequence[Any]) -> str:
+def problem_of_part(words: str, rows: Sequence[Any], before: str = "") -> str:
     """The same of a part whose telling is not read ("According to QUILL's message, the lamp was
-    fixed"): only what is safe when its other words are not told from the reported ones."""
+    fixed"): only what is safe when its other words are not told from the reported ones. `before`:
+    the claim up to it."""
     own = [cs._plain(r.text) for r in rows if r.group and r.text.strip()]
     words = cs._plain(words)
     if not own or re.search(r'["“”]', words) or _ASKED.search(words) or cs._LESS.search(words):
         return ""
     why = "" if cs._NO.search(words) else _denies_it(words, own, False)
-    return why or _measured(words, own) or _timed(words, own)
+    lead = before[-25:] + words
+    if not why and (m := _OWNS_UP.search(lead)):  # "acknowledged using the truck"
+        why = _turned_verb(lead[m.end() :], own, [], bare=True)
+    return (
+        why
+        or _measured(words, own)
+        or _timed(words, own)
+        or _lasts(words, own)
+        or _another_month(words, own)
+    )
 
 
 def _denies_it(text: str, own: list[str], told: bool = True) -> str:
@@ -209,6 +220,13 @@ def _denies_it(text: str, own: list[str], told: bool = True) -> str:
         stems = c.stems - _FREE_STEMS or (c.stems if told else set())
         most = max((len(stems & h.stems) for h in held), default=0)
         here = [h for h in held if len(stems & h.stems) == most]
+        # "i dont want the red bike, the blue one is good", "never met otto until friday"
+        if cs._UNTIL.search(" ".join(own)) or any(cs.may_agree(text, h, held) for h in here):
+            continue
+        # "havent seen otto" denies nothing of a notice that somebody saw, nor "dont want to give
+        # the dog away" that he wants to keep the dog
+        if most and all(h.stems - c.stems and c.stems - h.stems for h in here):
+            continue
         if most and all(h.denied and cs._denies(h, stems) for h in here):
             return f"the message it cites denies it: {here[0].text[:60]!r}"
     return ""
@@ -245,11 +263,259 @@ def _denied(t: _Report, own: list[str], others: Sequence[Any]) -> str:
             return f"the message it cites says no to it: {whole[:40]!r}"
     held = [c for x in own for c in cs._clauses(x)]
     starts = cs._STARTS_NO.search(whole) or held and all(h.denied for h in held)
-    asks = set().union(*(cs._content(cs._plain(r.text)) for r in others), set())
     stems = set().union(*(c.stems for c in cs._clauses(text)))
+    asks = set()
+    for r in others:
+        said = cs._plain(r.text)
+        if not (cs._NO.search(said) or _NO_IS_YES.search(said)):
+            asked = [c.stems for c in cs._clauses(said) if c.asked or "?" not in said]
+            # "are you away sunday?", "no": it says nothing against her being home
+            asks |= set().union(*(x for x in asked if not x - stems - cs._HOLLOW - _TELLS), set())
     if starts and stems & asks and not any(stems & h.stems for h in held):
         return f"the message it cites says no to it: {whole[:40]!r}"
     return ""
+
+
+# a "no" to one of these grants it, or picks one of two: "do you mind if i come?", "now or friday?"
+_NO_IS_YES = re.compile(r"\b(?:mind|problems?|issues?|objections?|matters?|bother\w*|or)\b", re.I)
+_TELLS = {"say", "tell", "claim", "hear", "think"}  # "gus says he gave you the key", "he did not"
+_WISH = {"want", "need", "have", "had", "lik", "try", "plan", "hop"}  # to do something
+_OWNS_UP = re.compile(
+    r"\b(?:acknowledg|admit|conced|own(?:ed|ing) up)\w*(?: to)? (?:having )?", re.I
+)
+_SAME_VERB = (  # stems of verbs that say one thing of a message, a thing or a person
+    {"get", "got", "gott", "recei"}, {"call", "phone", "phon", "rang", "ring", "dial"},
+    {"buy", "purch"}, {"find", "locat"}, {"speak", "talk"}, {"see", "spot"},
+)  # fmt: skip
+_I_DID_NOT = re.compile(  # and with "i" left out; "dont call me" asks, so it needs its "i"
+    r"(?:^|[.,;!?\n] *|\b(?:no|nah|nope),? )(?:(?P<i>i|we) )?(?:(?:still|really|just|also) )?"
+    r"(?:(?P<past>did(?:n'?t| not)|never|ha(?:ve|d)(?:n'?t| not))"
+    r"|(?P<next>wo(?:n'?t)|will (?:not|never)|ca(?:n'?t)|cannot)"
+    r"|(?P<now>do(?:n'?t| not)))"
+    r" (?:(?:even|ever|actually|really|been|yet) )*(?P<v>[a-z]{3,})\b"
+    r"(?P<rest>[^.,;!?\n]*)(?P<q>\??)",
+    re.I,
+)
+_I_DID = re.compile(  # "got them, thanks", "yes i called him"
+    r"(?:^|[.,;!?\n] *)(?:(?:yes|yeah|yep|yup|ya)[, ]+)?(?:(?:i|we)(?:'ve| have)? )?"
+    r"(?:just |already )?"
+    r"(?P<v>got|received|called|phoned|bought|found|saw|spoke|talked|took|paid|met|sold)\b"
+    r"(?P<rest>[^.,;!?\n]*)(?P<q>\??)",
+    re.I,
+)
+_HE_DID = re.compile(
+    r"\W*(?:that )?(?:he|she|they) "
+    r"(?:(?P<aux>had|has|have|would|will|did|could|can)(?P<no>n't| not| never)? )?"
+    r"(?:(?:in fact|been|already|also|just|since|now|indeed|yet) )*(?P<v>[a-z]{3,})\b"
+    r"(?P<rest>[^.,;]*)"
+)
+_VAGUE = re.compile(r"(?: (?:it|that|this|them|those|these|any|one|ones|yet|anything|either))*\W*")
+_TURNS_ON = re.compile(r"\b(?:other|another|second|next|instead|rest|only|once|too)\b", re.I)
+
+
+def _one_verb(a: str, b: str) -> bool:
+    a, b = stem(a), stem(b)
+    return a == b or any(a in x and b in x for x in _SAME_VERB)
+
+
+def _turned_verb(text: str, own: list[str], others: list[str], bare: bool = False) -> str:
+    """ "that he had received the box" of "no, i didnt get that one", and the other way round: the
+    writer's own act, told with the same verb or one that means the same, of the same thing."""
+    text = cs._plain(text)
+    m = re.match(r"(?P<v>[a-z]{3,})\b(?P<rest>[^.,;]*)", text) if bare else _HE_DID.match(text)
+    if not m or _TURNS_ON.search(text) or cs._NO.search(m["rest"]) or cs._LESS.search(m["rest"]):
+        return ""
+    whole = "\n".join(own)
+    aux, no = ("", None) if bare else ((m["aux"] or "").casefold(), m["no"])
+    if cs._UNTIL.search(whole) or stem(m["v"]) in cs._HOLLOW - {"want", "got", "get"}:
+        return ""
+    if no:
+        said = [] if cs._NO.search(whole) or cs._LESS.search(whole) else [*_I_DID.finditer(whole)]
+        said = said if aux in ("had", "has", "have", "did") else []
+    else:
+        said = [
+            x
+            for x in _I_DID_NOT.finditer(whole)
+            if (x["past"] and aux in ("", "had", "has", "have", "did"))
+            or (x["next"] and aux in ("would", "will", "could", "can"))
+            or (x["now"] and x["i"] and not aux)
+        ]
+    same = [x for x in said if not x["q"] and _one_verb(x["v"], m["v"])]
+    if len(same) != 1 or bool(no) != (same[0].re is _I_DID):
+        return ""
+    # the same act told twice, "didnt get the first, got the second", is for a reader
+    if sum(_one_verb(w, m["v"]) for w in _WORD.findall(whole)) != 1:
+        return ""
+    it = same[0][0].strip()
+    of, his = cs._content(m["rest"]), cs._content(same[0]["rest"])
+    asked = set().union(*map(cs._content, (*others, *(x for x in own if it not in x))), set())
+    vague = _VAGUE.fullmatch(same[0]["rest"])
+    left = next((x.replace(it, " ") for x in own if it in x), "")
+    if not vague and (of - his) & cs._content(left) or cs.SOMEBODY_DID.search(left):
+        return ""  # "i dont want the red bike, the blue one is good", "i didnt pay, otto did"
+    to, not_to = (re.match(r" to ([a-z]+)", x["rest"], re.I) for x in (m, same[0]))
+    if (
+        stem(m["v"]) in _WISH
+        and (to or not_to)
+        and not (to and not_to and _one_verb(to[1], not_to[1]))
+    ):
+        return ""  # "that he wanted to keep the dog", of "i dont want to give the dog away"
+    alone = len(own) == 1 and not others
+    if of & his or vague and (not of or of & asked or alone):
+        return f"the message it cites says {same[0][0].strip(' .,;!')!r}"
+    return ""
+
+
+_LASTS = re.compile(
+    rf"(?:\b(?:valid|good|active|expir\w+)(?: only)? (?:for|in|within|after)"
+    rf"|\b(?:in|within|for|over) the next) (?P<n>\d+|{NUMBER}) (?P<u>[a-z]+)",
+    re.I,
+)
+
+
+def _lasts(text: str, own: list[str]) -> str:
+    """ "a code that expired in 15 minutes", of a message that gives another number of them."""
+    held = [(number(m["n"]), u) for x in own for m in _FIGURE.finditer(x)
+            if (u := UNIT.get((m["u"] or "").casefold())) in _TIMES]  # fmt: skip
+    for m in _LASTS.finditer(text):
+        unit = UNIT.get(m["u"].casefold())
+        if unit in _TIMES and held and all(u == unit and n != number(m["n"]) for n, u in held):
+            return f"the message it cites gives {held[0][0]} {unit}s, not {m['n']}"
+    return ""
+
+
+_DUE_IN = re.compile(
+    r"\b(?:set|due|scheduled|planned|slated|expected|taking place) (?:for|in) (?P<m>[A-Z][a-z]+)\b"
+    r"(?! \d)"
+)
+_IN_MONTH = re.compile(
+    r"\b(?:(?P<a>jan(?:uary)?|feb(?:ruary)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+    r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|in (?P<b>mar(?:ch)?|may))\b",
+    re.I,
+)
+
+
+def _another_month(text: str, own: list[str]) -> str:
+    """ "a sale set for April", of a message that names another month and no other time."""
+    whole = " ".join(own)
+    held = {(m["a"] or m["b"])[:3].casefold() for m in _IN_MONTH.finditer(whole)}
+    for m in _DUE_IN.finditer(text):
+        told = m["m"].casefold()
+        if told in cs.MONTHS and held and told[:3] not in held and len(held) == 1:
+            if not re.search(rf"\b{told[:3]}|\d/\d|\bmonths?\b", whole, re.I):
+                return f"the message it cites names another month than {m['m']}"
+    return ""
+
+
+_TIMES = ("second", "minute", "hour", "day", "week", "month", "year")
+
+# ---------------------------------------------------------------- another app, somebody else
+
+_APPS = {
+    "WhatsApp": "wa|whats app|wapp|whats", "Telegram": "tg|tele", "Signal": "sig", "Instagram":
+    "insta|ig|gram", "Skype": "", "Viber": "", "Threema": "", "GroupMe": "group me", "Discord":
+    "disc", "Snapchat": "snap|sc", "FaceTime": "ft|face time", "Wickr": "", "Twitter": "x",
+    "TikTok": "tik tok|tt", "Facebook": "fb|face book|messenger", "Kik": "",
+}  # fmt: skip
+_ON = r"(?:on|via|over|using|use|used|to|through|from|download\w*|install\w*|delet\w*)"
+
+
+def _apps_in(text: str) -> dict[str, int]:
+    """The apps a text names beyond doubt, each with its place: "signal" is a word too."""
+    out = {}
+    for app in _APPS:
+        plain = rf"(?<=\b){app}\b" if app in ("Signal", "Discord") else rf"(?i:\b{app}\b)"
+        if m := re.search(rf"{plain}|\b(?i:{_ON}) (?i:{app})\b", text):
+            out[app] = m.end() - len(app)
+    return out
+
+
+def other_app(t: _Report, near: Sequence[Any]) -> str:
+    """An app that a report names where its message names another one instead."""
+    text, own = cs._plain(t.text), [cs._plain(r.text) for r in t.mine]
+    everywhere = " ".join([*own, *(cs._plain(r.text) for r in near if r.group)])
+    for app, at in _apps_in(text).items():
+        if text[at : at + len(app)] != app or any(
+            app.casefold() in r.app.casefold() for r in t.mine
+        ):
+            continue
+        names = "|".join(filter(None, (app, _APPS[app])))
+        if re.search(rf"\b(?:{names})\b", everywhere, re.I):
+            continue
+        for x in (c for whole in own for c in cs._clauses(whole) if not c.denied):
+            for other, there in _apps_in(x.text).items():
+                beside = [
+                    re.findall(r"[a-z]+", y.casefold())[-1:] for y in (text[:at], x.text[:there])
+                ]
+                shared = cs._content(text) & x.stems - {stem(other)}
+                if (shared or beside[0] and beside[0] == beside[1]) and other not in text:
+                    return f"the message it cites names {other}, not {app}"
+    return ""
+
+
+_KIN = (
+    r"(?:my |the )?(?:mom|mother|ma|dad|father|pops|brother|bro|sister|sis|wife|husband|boss|cousin"
+    r"|uncle|aunt|son|daughter|nephew|girlfriend|boyfriend|landlord|neighbou?r)"
+)
+_SOMEBODY_ELSE = re.compile(
+    rf"\b(?:some(?:one|body)|another|third|others?|associate|friend|partner|man|woman|person"
+    rf"|unnamed|unknown|{_KIN[len('(?:my |the )?') :]})\b",
+    re.I,
+)
+_NO_SUBJECT = frozenset(  # a word that may stand before a verb whose subject is left out
+    "still also really prob probably maybe def definitely def yeah nah yup who someone somebody"
+    " everyone everybody nobody noone what that this there he she it one ur hes shes".split()
+)
+_FIRST = re.compile(r"\b(?:i|im|i'?m|i'?ve|i'?ll|i'?d|id|me|my|mine|we|us|our)\b", re.I)
+_BE = {"is": "be", "was": "be", "were": "be", "are": "be", "has": "have", "had": "have"}
+
+
+_SMALL = frozenset("the a an his her him you u me it them".split())
+
+
+def _act(verb: str, rest: str) -> tuple[str, str]:
+    """A verb and the first word after it that is no article: ("have", "keys")."""
+    after = [w for w in _WORD.findall(rest) if w.casefold() not in _SMALL]
+    v = verb.casefold()
+    return _BE.get(v) or stem(v), stem(after[0]) if after else ""
+
+
+def of_another(search: Any, claim: str, t: _Report, sides: set[str]) -> str:
+    """ "that she wanted out", of "otto wants out": the message says it of a person it names, and
+    the claim, which names no such person, of one of the two who wrote. `sides`: the words of the
+    names of whoever sent and got it."""
+    m = re.match(r"\W*(?:that )?(?P<who>he|she|[A-Z][\w.-]*) (?:had (?=[a-z]+ed\b))?"
+                 r"(?P<v>[a-z]+)(?P<rest>[^.,;]*)", cs._plain(t.text))  # fmt: skip
+    if not m or t.asked or _SOMEBODY_ELSE.search(claim):
+        return ""
+    if m["who"] not in ("he", "she") and m["who"].casefold() not in sides:
+        return ""
+    named = {w for _, _, n in search.named_in(ca._flat(claim)) for w in cs._words(n)}
+    if any(not w.isdigit() for w in named - sides):
+        return ""  # it names somebody else, and may mean them
+    for x in cs._NAME.finditer(ca._flat(claim)):
+        words = set(cs._words(re.sub(r"['’]s\b", "", x[0])))
+        if not x[0].isupper() and not words & (sides | cs._PLAIN_CAPITALS | cs._CALENDAR):
+            if not _apps_in(x[0]):
+                return ""
+    text = "\n".join(cs._plain(r.text) for r in t.mine)
+    who = [(a, b, n) for a, b, n in search.named_in(text) if not set(cs._words(n)) & sides]
+    who += [(x.start(), x.end(), x[0]) for x in re.finditer(rf"\b{_KIN}\b", text, re.I)]
+    # "otto wants out": whatever stands there, it is not its writer who "wants"
+    if not who and (x := re.match(r"\W*([a-z]{3,}) (?:has|is|[a-z]{2,}(?<!s)s)\b", text, re.I)):
+        if x[1].casefold() not in _NO_SUBJECT | cs._EMPTY | sides:
+            who = [(x.start(1), x.end(1), x[1])]
+    if _FIRST.search(re.sub(_KIN, "", text, flags=re.I)) or len({n for *_, n in who}) != 1:
+        return ""
+    a, b, name = who[0]
+    does = re.match(r" (?:(?:still|really|also|just) )?(?P<v>is|was|has|[a-z]{2,}s)\b"
+                    r"(?P<rest>[^.,;!?]*)", text[b:])  # fmt: skip
+    if not does or re.search(r"\w[^.!?;\n]*$", text[:a]) or cs._NO.search(does["rest"]):
+        return ""
+    act = _act(m["v"], m["rest"])
+    if act != _act(does["v"], does["rest"]) or act == ("be", ""):
+        return ""
+    return f"the message it cites says it of {name!r}: {text[:40]!r}"
 
 
 def _opposed(t: _Report, own: list[str], others: Sequence[Any]) -> str:
@@ -273,10 +539,10 @@ def _measured(text: str, own: list[str]) -> str:
     """The same number with another unit, or more than it for less than it."""
     for m in _FIGURE.finditer(cs._plain(text)):
         n = number(m["n"])
-        unit = "dollar" if m["c"] else _UNIT.get((m["u"] or "").casefold())
+        unit = "dollar" if m["c"] else UNIT.get((m["u"] or "").casefold())
         bound = f"{m['b'] or ''} {m['o'] or ''}"
         same = [x for y in own for x in _FIGURE.finditer(y) if number(x["n"]) == n]
-        units = {"dollar" if x["c"] else _UNIT.get((x["u"] or "").casefold()) for x in same}
+        units = {"dollar" if x["c"] else UNIT.get((x["u"] or "").casefold()) for x in same}
         if unit and units and None not in units and unit not in units:
             return f"the message it cites says {n} of another unit than {m[0].strip()!r}"
         theirs = [f"{x['b'] or ''} {x['o'] or ''}" for x in same]

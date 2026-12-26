@@ -1176,12 +1176,13 @@ class Reading:
     def _end_of_clause(self, start: int, v: Verb) -> int:
         t = self.text
         for m in re.compile(
-            r";|:(?!\d)|(?<!\.m)\.(?=\W|$)|,(?! (?:and |or |but |nor )?"
+            r";|:(?!\d)|(?<!\.m)\.(?=\W|$)|,(?!\d{3}\b)(?! (?:and |or |but |nor )?"
             rf"(?:that|to|whether|if|not|only|just|because|since|(?!(?:using"
             rf"|{_ACTED})\b)[a-z]+ing)\b)"
-            r"| (?:and|but|while|then|when|as) (?=\S)" + (r"| by " if v.passive else "")
+            r"| (?:and|but|while|then|when|as|(?:to|upon) which) (?=\S)"
+            + (r"| by " if v.passive else "")
         ).finditer(t, start):  # fmt: skip
-            if not re.match(r" (?:and|but|while|then|when|as) ", m[0]):
+            if not re.match(r" (?:and|but|while|then|when|as|\w+ which) ", m[0]):
                 return m.start()
             if t.startswith(("to ", "not to "), start) and _AND_THEN.match(t, m.start()):
                 return m.start()

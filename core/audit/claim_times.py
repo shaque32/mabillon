@@ -49,6 +49,12 @@ _PROPOSED = re.compile(
     re.I,
 )
 _SETTLED = re.compile(r"\b(?:agreed|settled) (?:up)?on $", re.I)  # "settled on Monday, June 8"
+# "the picnic, scheduled for Saturday, March 14": the day of what is to come, not of its telling
+_TAKES_PLACE = re.compile(
+    r"\b(?:taking place|to take place|to be held|scheduled|slated|planned|due|set)"
+    r" (?:for|on|by)(?: \w+day,)? $",
+    re.I,
+)
 _AN_HOUR = re.compile(r"\d{1,2}(?::\d\d| ?[ap]\.? ?m\b)", re.I)
 # "proposed Thursday", "offered to meet Friday": the day is that of what was proposed
 _PROPOSED_DAY = re.compile(r"\b(?:propos|suggest|offer)\w* (?:[a-z]+ ){0,2}?(?:on |for )?$", re.I)
@@ -88,6 +94,8 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
             return is_told(claim, x, y, others, times)
     start = max((m.end() for m in SENTENCE.finditer(claim, 0, a)), default=0)
     head = claim[start:a]
+    if _TAKES_PLACE.search(head):
+        return True
     if not (telling := _TELLING.search(head)):
         return False
     since = head[telling.end() :]
