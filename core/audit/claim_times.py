@@ -186,12 +186,8 @@ _CALL_OF = re.compile(  # "a call of two minutes to QUILL"
 )
 _LENGTH_OF = re.compile(
     r"\b(?:last\w*|for|duration|length|ran|runs|running|calls? of|connected|on the (?:line|phone)"
-<<<<<<< HEAD
-    r"|voicemail of|totall?\w*|each|none|neither|longest|shortest)(?: a (?:little|bit)| well)?"
-=======
     r"|(?:over|ended|finished) (?:in|after|within)"
-    r"|voicemail of|totall?\w*)(?: a (?:little|bit)| well)?"
->>>>>>> 16caadefdec9a55a8f22e4c4ad9a9e8b8d648805
+    r"|voicemail of|totall?\w*|each|none|neither|longest|shortest)(?: a (?:little|bit)| well)?"
     r"(?:\W+(?!(?:later|after|within|in|followed|back|by)\b)\w+){0,3}\W*$",
     re.I,
 )
