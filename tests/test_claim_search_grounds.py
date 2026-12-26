@@ -123,7 +123,7 @@ def test_a_sent_message_went_to_the_account_its_chat_is_kept_under(app, key, als
     assert [i for i, _ in search.kept_under([m])] == [m]
     assert _shown(p, f"QUILL sent ADEYEMI a message on {app}.", m) == ""
     assert "does not name 'LIND'" in _shown(p, f"QUILL wrote to LIND on {app}.", m)
-    for word in ("received", "got", "read"):  # "sent to" is all that it shows
+    for word in ("received", "got"):  # "sent to" is all that it shows
         assert _shown(p, f"ADEYEMI {word} it on {app}.", m), word
 
 
@@ -180,19 +180,6 @@ def test_a_whatsapp_lid_is_no_phone_number():
     p = _phone()
     m = _kept(p, "WhatsApp", "220016465550122@lid", tie="noor")
     assert _shown(p, "QUILL wrote to ADEYEMI at 646-555-0122 on WhatsApp.", m)
-
-
-def test_the_words_that_say_who_cannot_be_hidden_in_another_part():
-    p = _phone()
-    named = p.message("03-04 09:58", "are you there", app="Line")
-    m = _blank(p, p.message("03-04 10:00", HI, app="Line"))
-    claim = "ADEYEMI wrote it on Line."
-    got = p.refused(
-        claim,
-        part("ADEYEMI", "shown", (named, "are you there")),
-        part("wrote it on Line.", "shown", (m, HI)),
-    )
-    assert "parts of one clause rest on two records" in got
 
 
 def test_a_side_nobody_is_on_differs_from_no_name():

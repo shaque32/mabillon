@@ -240,7 +240,7 @@ _LOOSELY = re.compile(r"\b(?:shortly|just|soon|moments?|some ?time|early|late|li
 _ONE_OF = re.compile(
     r"\b(?:first|last|earliest|latest|only|longest|shortest|former|latter)\b", re.I
 )
-_STOPPED = re.compile(r"\b(?:stopped|ceased|only)\b", re.I)
+_STOPPED = re.compile(r"\b(?:stopped|ceased|only|of (?:them|these|those))\b", re.I)
 _MONTH_ONLY = re.compile(rf"\b{_MON}\.?,? (\d{{4}})\b", re.I)
 _TO = r"to|through|thru|until|till|into|–|-"
 # What may stand between "between", a day or a time, and the word that joins it to the other end:
@@ -301,7 +301,7 @@ _WEEKDAY = re.compile(
     re.I,
 )
 # "On Tuesday, ...", "that evening, Tuesday": what stands before a weekday that dates a record
-_DATES = re.compile(r"(?:^|[.;(]\s*|\b(?:on|that|same)(?: the)?(?: \w+ of)? )$", re.I)
+_DATES = re.compile(r"(?:^|[.;(]\s*|\b(?:on|that|same)(?: the| an?)?(?: \w+ of)? )$", re.I)
 # A zone the claim itself names for its times.
 _NAMED_ZONE = (
     (re.compile(r"\b(?:EST|EDT|ET|Eastern)\b"), "America/New_York"),
@@ -668,6 +668,8 @@ class AnswerCheck:
                 why = [cut] if cut else []
             why = [*why, *claim_saved.problems(self, claim, p)]
             out += [f"part {p.words[:60]!r}: {x}" for x in why]
+        if not out and (turned := claim_events.swapped(self, claim, answer.parts)):
+            out = [turned]
         return out
 
     def _span(self, claim: str, p: Part) -> tuple[int, int]:
@@ -960,7 +962,9 @@ class AnswerCheck:
         quoted = [_words(q) for q in _QUOTED.findall(p.words) or _QUOTED.findall(claim)]
         if chosen and quoted and not _CLOCK.search(_blank(claim)):
             texts = [_words(r.text) for i in ids if (r := self.search.row(i)) and r.group]
-            if any(f" {q} " in f" {t} " and q != t for q in quoted for t in texts):
+            if not set(quoted) & set(texts) and any(
+                f" {q} " in f" {t} " for q in quoted for t in texts
+            ):
                 return [
                     "the words the claim quotes are only part of the message it cites, the claim"
                     " gives no time of day, and in a report whose maker chose what it holds the"
@@ -1437,6 +1441,7 @@ class AnswerCheck:
         out: list[str] = []
         if p.finding in ("shown", "confirm"):
             out += self._miscounted(claim, p)
+            out += [x] if (x := claim_other.not_between(self, claim, p)) else []
             out += [x] if (x := claim_other.another_until(p, self._rows(p))) else []
             out += [x] if (x := claim_agrees.of_two_calls(self, claim, p)) else []
             out += self._unlike(claim, p) + self._none_longer(claim, p) + self._content(claim, p)
@@ -1509,6 +1514,8 @@ class AnswerCheck:
             held = [
                 r.duration_s for i in ids if (r := self.search.row(i)) and r.duration_s is not None
             ]
+            if len({bool(r.group) for r in cited}) > 1:  # a call's hour beside a quoted message
+                moments = self._moments([r.id for r in cited], zone, claim)
             out += self._clocks(claim, inside, moments, asked, at, clocks, told.minutes, held)
         out += self._spans(claim, p, beside)
         if out and p.finding == "shown":
@@ -1901,9 +1908,12 @@ class AnswerCheck:
             return [*named] if sure else [*named, *own]
 
         for m in _WEEKDAY.finditer(words):
-            if not _DATES.search(claim[: at + m.start()]) and words[m.end() :][:2] != ", ":
-                continue  # "was coming Tuesday": not plainly when it was sent
-            dated = may_be(m)
+            if _DATES.search(claim[: at + m.start()]) or words[m.end() :][:2] == ", ":
+                dated = may_be(m)
+            elif told.days:  # "was coming Tuesday": not plainly when it was sent
+                dated = [*told.near(False), *own]
+            else:
+                continue
             beside = (
                 _DAY.match(words, m.end() + 2) if words[m.end() : m.end() + 2] == ", " else None
             )

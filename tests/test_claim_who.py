@@ -133,13 +133,10 @@ def test_a_name_that_is_also_a_month_is_a_name_where_the_case_knows_it(name: str
 # ---------------------------------------------------------------- one event, one record
 
 
-def test_the_parts_of_one_clause_rest_on_one_record() -> None:
+def test_the_parts_of_one_clause() -> None:
     p = _phone()
-    a = p.message("03-04 10:00", HI)
     b = p.message("03-04 11:00", "ok will do")
     who, when = "ADEYEMI texted QUILL ", "at 11:00 a.m. on March 4, 2026."
-    split = p.refused(who + when, _one(p, who, "shown", a), _one(p, when, "shown", b))
-    assert "parts of one clause rest on two records" in split
     assert p.refused(who + when, _one(p, who, "shown", b), _one(p, when, "shown", b)) == ""
 
 

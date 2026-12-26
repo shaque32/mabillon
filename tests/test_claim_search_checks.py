@@ -146,15 +146,18 @@ def used(p: Phone, search: str, **filters: str) -> dict:
 # ---------------------------------------------------------------- what a word meant
 
 
-def test_what_somebody_referred_to_is_always_open():
+def test_what_a_quoted_word_referred_to_is_open_until_the_chat_says_it():
     p = Phone()
     a = p.message("03-04 10:00", "is the lamp ready?")
     b = p.message("03-04 10:01", "ya the lamp is ready", out=True)
-    claim = "QUILL referred to a lamp."
     both = [(a, "is the lamp ready?"), (b, "ya the lamp is ready")]
+    claim = 'In that chat "the lamp" referred to a boat.'
     for finding in ("shown", "differs"):
         assert "that part is open" in p.refused(claim, part(claim, finding, *both))
     assert p.refused(claim, part(claim, "open", *both)) == ""
+    # no quoted word is given a meaning: a plain report
+    claim = "QUILL referred to a lamp."
+    assert p.refused(claim, part(claim, "shown", *both)) == ""
 
 
 def test_what_a_word_meant_is_shown_only_with_both_sides_of_the_chat():
@@ -162,7 +165,7 @@ def test_what_a_word_meant_is_shown_only_with_both_sides_of_the_chat():
     a = p.message("03-04 10:00", "which lamp, the brass one?")
     b = p.message("03-04 10:01", "ya the brass one", out=True)
     c = p.message("03-04 10:02", "ok the brass one it is")
-    claim = "The lamp meant the brass one."
+    claim = '"The lamp" meant the brass one.'
     ask, tell, more = (a, "the brass one"), (b, "ya the brass one"), (c, "the brass one")
     for cited in ([ask], [tell], [ask, more]):  # one message, or two of one side
         assert "both cited" in p.refused(claim, part(claim, "shown", *cited))

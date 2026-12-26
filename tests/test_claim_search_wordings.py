@@ -161,15 +161,15 @@ def test_a_number_used_by_the_person_an_expert_tied_it_to():
     p.person("otto", "Otto Lind")
     claim = "QUILL texted 646-555-0122, a number used by {}, on March 4, 2026."
     assert _shown(p, claim.format("HALE"), m) == ""
-    assert "that part is open" in _shown(p, claim.format("LIND"), m)
+    assert "says whose an account is" in _shown(p, claim.format("LIND"), m)
     is_ = "The number 646-555-0122 is used by HALE."  # what the claim itself sets out to prove
-    assert "that part is open" in _shown(p, is_, m)
+    assert "says whose an account is" in _shown(p, is_, m)
 
 
 def test_a_controlled_purchase_says_nothing_of_whose_an_account_is():
     p, m, _ = _case()
     assert _shown(p, "Before the controlled purchase, QUILL texted NOOR.", m) == ""
-    assert "is open" in _shown(p, "QUILL controlled the account that texted NOOR.", m)
+    assert "says whose" in _shown(p, "QUILL controlled the account that texted NOOR.", m)
 
 
 def test_a_count_beside_other_numbers():
@@ -278,5 +278,5 @@ def test_means_of_doing_a_thing_is_not_a_meaning(words):
     m = p.message("03-04 10:00", "hi")
     claim = f"NOOR and the phone were not in contact on March 4, 2026 {words}."
     assert p.refused(claim, part(claim, "differs", (m, "hi"))) == ""
-    meant = "By that NOOR means the lamps."
+    meant = 'By "hi" NOOR meant the lamps.'
     assert "what a person meant" in p.refused(meant, part(meant, "shown", (m, "hi")))

@@ -101,15 +101,6 @@ def stops(claim: str) -> str:
     return ca._blank(out)  # noqa: SLF001
 
 
-def in_sentence(claim: str, span: tuple[int, int], *found: list[re.Match[str]]
-                ) -> list[list[re.Match[str]]]:  # fmt: skip
-    """Of some places in a claim, those in the sentence that a part stands in."""
-    ends = [0, *(m.end() for m in claim_times.SENTENCE.finditer(stops(claim))), len(claim)]
-    lo = max(e for e in ends if e <= max(0, span[0]))
-    hi = next((e for e in ends if e > lo and e >= span[1]), len(claim))
-    return [[m for m in some if lo <= m.start() < hi] for some in found]
-
-
 def in_turn(plain: str, clock: re.Match[str], dates: Sequence[tuple[int, int, date]]) -> list[date]:
     """The day that goes with a time of day in "on April 20 and April 21, at 1:45 p.m. and 1:50
     p.m., respectively", or none."""
