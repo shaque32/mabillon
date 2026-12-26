@@ -171,7 +171,11 @@ _WHO_ENDED = re.compile(
     r"(?= (?:the|that|this|his|her|their|it)\b)",
     re.I,
 )
-_IN_A_ROW = re.compile(r"\b(?:consecutive|successive|back[- ]to[- ]back|in a row)\b", re.I)
+_IN_A_ROW = re.compile(
+    r"\b(?:consecutive|successive|back[- ]to[- ]back|in a row)\b"
+    r"(?! (?:\w+ )?(?:days?|nights?|mornings?|evenings?|afternoons?|weeks?)\b)",
+    re.I,
+)
 _PLACE = re.compile(r"\b(?:from|in|at|near|outside|inside)$", re.I)
 _ORDER = re.compile(r"\b(?:before|after|earlier|later|first|last|preced\w+|follow\w+)\b", re.I)
 _AFTER = re.compile(r"\b(?:before|after|following|of|since|during|until)\b[^.;,]{0,40}$", re.I)

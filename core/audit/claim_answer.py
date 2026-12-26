@@ -164,10 +164,18 @@ _WHO_IS = re.compile(
     r"|controlled(?! by)|belongs? to|belonged to|is the user of|was the user of)\b",
 )
 _EACH_OTHER = re.compile(r"\b(?:each other|one another|between (?:them|the two))\b", re.I)
+# "none of the four longer than a minute": of the ones it cites
+_OF_THOSE = re.compile(
+    r"\b(?:none|not one) of (?:(?:the|these|those) )?(?:two|three|four|five|them|these|those"
+    r"|which)\b|\bneither\b",
+    re.I,
+)
 _HAPPENED = re.compile(r"\b(?:did not|didn't|never) (?:happen|occur|take place)", re.I)
 # "before March 7", "after 10:00 a.m.": a bound, not the time of a record.
 _BOUND = re.compile(
-    r"\b(?:before|after|until|till|since|by|prior to|following|through)(?: the)? $", re.I
+    r"\b(?:(?:before|after|until|till|since|by|prior to|following|through)(?: the)?"
+    r"|(?:beginning|starting|commencing)(?: on)?) $",
+    re.I,
 )
 # What only a reader can say of a message, never one record itself: what a quoted word meant, and
 # that a reply agreed (ruled on the signed key of the public phones).
@@ -988,12 +996,12 @@ class AnswerCheck:
             return counted
         if (
             m
-            and re.search(r"\bmissed\b", _blank(p.words), re.I)
+            and re.search(r"\b(?:declined|rejected)\b", _blank(p.words), re.I)
             and any(self.search.lumps_missed(i) for f in again for i in f.ids)
         ):
             return [
                 "this report has more than one word for a call nobody took, and the import reads"
-                " them all as missed, so a count of missed calls is open"
+                " them all as missed, so how many were declined is open"
             ]
         return []
 
@@ -1662,7 +1670,7 @@ class AnswerCheck:
         """ "No call lasted longer than four minutes" rests on a search that would hold one."""
         said = self._own_words(claim, p, " ")
         lasted = next((x for x in claim_times.amounts(said) if x.none), None)
-        if lasted and not p.searches:
+        if lasted and not p.searches and not (_OF_THOSE.search(said) and len(p.records) > 1):
             return [f"that none lasted {lasted.said} rests on no search that would hold another"]
         return []
 
@@ -1688,6 +1696,7 @@ class AnswerCheck:
             and not any(self.search.curated(c.id) for c in p.records),
             [(s.search == "messages", s.filters) for s in used],
             self.calls.plain,
+            [r for q in self.parts for c in q.records if (r := self.search.row(c.id))],
         )
         return [why] if why else []
 

@@ -113,6 +113,9 @@ def months(text: str) -> list[Span]:
 def _nth(said: re.Match[str], a: date, b: date) -> list[Span]:
     """ "The first week of March", "the last ten days of March"."""
     nth, n = said["nth"].casefold(), number(said["n"]) if said["n"] else 1
+    if not said["n"] and said["u"].casefold().endswith("s"):  # "the first days of March"
+        few = [_days(k) for k in (6, 9, 14)]
+        return [(b - k, b) if nth in ("last", "final") else (a, a + k) for k in few]
     size = n * (7 if said["u"].casefold().startswith("week") else 1)
     if nth in ("last", "final"):
         if size % 7:

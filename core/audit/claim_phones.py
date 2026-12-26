@@ -53,7 +53,6 @@ _FILE_OF = re.compile(
 )
 
 
-
 def other_phone(counter: Counter, said: str, rows: Sequence[Any]) -> str:
     """Why the records a part cites are not of the phone or the number it names, or "". `said` is
     the part without its quotes, days and times."""

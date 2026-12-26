@@ -84,10 +84,12 @@ class Gaps:
                 " says: cite the last one before it and the first one after it"
             )
         x, y = ends
+        # "his next call to her": told of the two it cites; "next in contact" of all there was
+        near = re.match(r"next (?!in\b)", m[0], re.I)
         for r in self.search.over(x.ts, y.ts):
             if meant(r) and x.ts < r.ts < y.ts and self._between(y, r):
                 return f"these files hold one between {x.id} and {y.id}: {r.id}"
-        for did in {x.device_id, y.device_id}:
+        for did in () if near else {x.device_id, y.device_id}:
             span = {
                 "after": str(x.ts.date()), "before": str(y.ts.date()), "phone": did or ""
             }  # fmt: skip

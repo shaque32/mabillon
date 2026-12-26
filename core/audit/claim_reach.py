@@ -73,6 +73,16 @@ _R = (
     r"\b(?! (?:logs?|names?|numbers?|text|body|preview|cards?|info\w*|details|lines?|threads?"
     r"|saved|listed|(?:to|as to|about) (?:the|that|his|her) question)\b)"
 )
+# "without message content", "no call waiting": the name of a record that only describes a thing
+_OF_A_THING = re.compile(
+    r"(?<=[a-rt-z]) (?!(?:to|from|by|of|for|with|within|between|at|on|in|into|over|after|before"
+    r"|until|till|during|since|that|which|who|whom|when|where|while|as|or|and|nor|but|than|then|via"
+    r"|through|about|regarding|concerning|again|back|either|ever|yet|there|here|he|she|they|it|his"
+    r"|her|their|the|an|any|this|last|next|each|all|both|was|were|is|are|be|been|has|had|have|did"
+    r"|does|could|would|can|will|may|might|came|went|got|made|ran|took|left|stood|exists?|whatsoever"
+    r"|further|anywhere|tonight|messages?|texts?|calls?|voicemails?|repl(?:y|ies)|\w+ed|\w+ing"
+    r"|\w+ly|\w*day)\b)[a-z]{3,}"
+)
 # What may stand between a word and the record it governs: "first recorded Telegram", "two"
 _ADJ = (
     r"(?:(?!(?:of|in|to|into|from|the|an?|on|at|with|for|and|or|but|by|as|is|was|were|are|that|this"
@@ -117,7 +127,7 @@ _NONE = re.compile(
 )
 _BUT = re.compile(rf"\s+(?:{_ADJ}{{0,2}})?(?:but|except|besides|other than)\b", re.I)
 # "carries no text": what one message holds
-_BLANK = re.compile(r"(?<=[nN]o text)(?! (?:messages?|from|to|between|came|passed|reached|was)\b)")
+_BLANK = re.compile(r"(?<= text)(?! (?:messages?|from|to|between|came|passed|reached|was)\b)")
 _MORE_THAN = re.compile(r"\b(?:no|not) (?:more|fewer|less|later|earlier) than\b|\bnot only\b", re.I)
 _ENDED = r"stopped|stops|ceased|ended|quit|dried up|tapered off|died (?:down|out)|broke off"
 _FIRST = re.compile(
@@ -222,7 +232,9 @@ _RANK = re.compile(
     r" (?:\w+ )?(?:exchange|conversation|correspondence|communications?|relationship|contact"
     r"|discussion))\b"
     r"|\b(?P<k4>(?:initiated|established|made|broke off) (?:first |initial )?contact) (?=with"
-    r"|between)\b",
+    r"|between)\b"
+    # "ADEYEMI, a new contact, called": new, beside all that came before
+    r"|(?<=[A-Z\d]), (?P<k5>an? new (?:contact|customer|client|buyer|caller|number)),",
     re.I,
 )
 _LONGEST, _SHORTEST = ("longest", "lengthiest"), ("shortest", "briefest")
@@ -253,8 +265,8 @@ _SET_VERB = (
     r"|averaged|dropped|concerned|date(?:s|d)? (?:from|back|to)|span(?:s|ned)?)"
 )
 _WHOLE = re.compile(
-    # "the calls between X and Y were incoming", "Calls to QUILL came from"
-    rf"(?:\b(?:the|his|her|their|any)|(?:^|[.;,:])) ?{_ADJ}{{0,3}}?{_SET}"
+    # "the calls between X and Y were incoming"; "nine calls" and "calls" alone may be some of them
+    rf"\b(?:the|his|her|their|any) (?!(?:{_ONE}|\d+|few|several|many)\b){_ADJ}{{0,3}}?{_SET}"
     rf" (?:between|to|from|with|on)\b(?:(?!\b(?:{_SET_VERB[3:-1]}|that|which|who)\b)[^.;,\x00])"
     rf"{{0,80}}?(?P<verb>\b{_SET_VERB})\b"
     rf"|\bboth(?: of)?(?: the| his| her| their| those| these)? {_ADJ}{{0,2}}?{_SET}\b"
@@ -483,9 +495,13 @@ class Reach:
         ]  # fmt: skip
         a, b = t.sentence(m.start())
         days = [s.first for s in self._single_days(t, a, b, {})]
+        x, y = t.clause(m.start(), whole=True)
+        if x > a or re.search(r"\b(?:later|afterwards?|(?:next|following) (?:day|morning))\b",
+                              t.all[m.start() : y], re.I):  # fmt: skip
+            days = [s.first for s in self._single_days(t, m.end(), y, {})]
         for d in ca._DAY.finditer(" " * a + t.all[a:b]):  # "not next in contact until March 20"
             if re.search(r"\b(?:until|till) $", t.all[: d.start()], re.I):
-                days = [x] if (x := self._day(d, t.all, t.years)) else days
+                days = [on] if (on := self._day(d, t.all, t.years)) else days
         kinds = _kinds(t.all[m.start() : m.end()] + re.split(r"[.;,]", t.all[m.end() :][:16])[0])
         return claim_gaps.Gaps(self.check).problem(m, kinds, days, told, rows)
 
@@ -551,7 +567,11 @@ class Reach:
             ):
                 yield m, "habit", m
         for m, whole, _ in here(_NONE):
-            if not _MORE_THAN.match(text, m.start()) and not _BLANK.match(text, whole.end()):
+            if not any(
+                x.match(text, at)
+                for x, at in ((_MORE_THAN, m.start()), (_BLANK, whole.end()),
+                              (_OF_A_THING, whole.end()))
+            ):  # fmt: skip
                 # "nobody but QUILL": only him
                 yield m, "all" if _BUT.match(text, m.end()) else "none", whole
         for m, whole, _ in here(_LONG):
