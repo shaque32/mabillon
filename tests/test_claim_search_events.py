@@ -375,3 +375,67 @@ def test_a_call_of_another_day_does_not_differ_unless_it_is_the_one_meant():
     ):
         got = p.refused(claim, part(claim, "differs", c))
         assert ("stands on another day" in got) is refused, claim
+
+
+@pytest.mark.parametrize(
+    ("day", "text", "refused"),
+    [("differs", "differs", True), ("differs", "shown", False), ("differs", "open", False)],
+)
+def test_a_message_of_another_day_and_other_words_is_not_the_one_meant(day, text, refused):
+    p = _phone()
+    m = p.message("03-04 10:00", "the van is packed")
+    when, said = "On March 5, 2026, ADEYEMI texted QUILL", "that the boat was sold."
+    got = p.refused(f"{when} {said}", part(when, day, (m, "the van is packed")),
+                    part(said, text, (m, "the van is packed")))  # fmt: skip
+    assert ("stands on another day" in got) is refused, got
+
+
+@pytest.mark.parametrize(
+    ("second", "earlier", "right"),
+    [
+        ("Another missed call was logged at 9:40 a.m.", True, True),
+        ("Another missed call was logged at 9:40 a.m.", False, False),
+        ("Another missed call from LIND came at 9:40 a.m.", True, False),  # his first
+    ],
+)
+def test_another_call_that_names_nobody(second: str, earlier: bool, right: bool):
+    p = _phone()
+    a = p.call("03-04 09:00", 0, way="missed")
+    b = p.call("03-04 09:40", 0, way="missed", far=OTTO)
+    first = "On March 4, 2026, QUILL's phone logged a missed call at 9:00 a.m."
+    told = [part(first, "shown", a)] if earlier else []
+    got = p.refused(f"{first} {second}", *told, part(second, "shown", b))
+    assert (got == "") is right, got
+
+
+def test_a_reply_stands_after_the_message_at_the_clock_time():
+    p = _phone()
+    ask = p.message("03-04 11:00", "can i have the truck")
+    p.message("03-04 11:01", "please")
+    sold = p.message("03-04 14:30", "i sold it", out=True)
+    a = "At 11:00 a.m. on March 4, 2026, ADEYEMI asked QUILL for the truck,"
+    b = "to which QUILL replied that she had sold it."
+    got = p.refused(f"{a} {b}", part(a, "shown", (ask, "can i have the truck")),
+                    part(b, "shown", (sold, "i sold it")))  # fmt: skip
+    assert got == ""
+    alone = "At 11:00 a.m. on March 4, 2026, QUILL wrote that she had sold it."
+    assert p.refused(alone, part(alone, "shown", (sold, "i sold it")))
+
+
+@pytest.mark.parametrize(
+    ("after", "right"),
+    [
+        ("nine minutes after her first message", True),
+        ("forty minutes after her first message", False),
+        ("nine minutes after her first message of the month", False),
+    ],
+)
+def test_a_time_counted_from_a_first_that_was_told(after: str, right: bool):
+    p = _phone()
+    one = p.message("03-04 10:00", "the van is packed")
+    two = p.message("03-04 10:09", "come and get it")
+    a = "On March 4, 2026, ADEYEMI texted QUILL that the van was packed."
+    b = f"ADEYEMI wrote again {after}."
+    told, then = (one, "the van is packed"), (two, "come and get it")
+    got = p.refused(f"{a} {b}", part(a, "shown", told), part(b, "shown", told, then))
+    assert (got == "") is right, got

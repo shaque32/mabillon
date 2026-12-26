@@ -276,12 +276,13 @@ _SENTENCE = re.compile(
 # "both texts arrived", "the two calls": the ones just spoken of, not a number that was found
 _THOSE = re.compile(r"(?:\b(?:those|these|the|his|her|their)\s+$)|^both\b", re.I)
 _ONE_WORD = re.compile(rf"\b(?:{'|'.join(_ONES[2:])})\b")
+_OPENS_SENTENCE = re.compile(rf"(?:^|(?<=[.;] ))(?:{'|'.join(_ONES[2:])})(?= [a-z])", re.I)
 
 
 def unnamed(claim: str, bare: str) -> str:
-    """A claim whose names were blanked, with the numbers in small letters put back that a name
-    has too: "DFIR Two placed two calls"."""
-    for m in _ONE_WORD.finditer(claim):
+    """A claim whose names were blanked, with the numbers put back that a name has too: "DFIR Two
+    placed two calls", "Two texts came"."""
+    for m in (*_ONE_WORD.finditer(claim), *_OPENS_SENTENCE.finditer(claim)):
         bare = bare[: m.start()] + m[0] + bare[m.end() :]
     return bare
 
@@ -322,6 +323,9 @@ _SAID_OF_IT = re.compile(
     r"[,:(]|\s(?:lasting|lasted|was|were|is|which|that|ran|running|took|taking|came|coming|began"
     r"|had|has|went|occurred|stood)\b",
     re.I,
+)
+_OF_THEM_ALL = re.compile(
+    r"(?:both|all) (?:were |was )?(?:sent |placed |made )?(?:from|to|by|with)$", re.I
 )
 _OPENS_WITH = re.compile(r"\b(?:beginning|starting|opening|ending|closing) with $", re.I)
 
@@ -367,8 +371,8 @@ def counts(claim: str, flat: str) -> list[Count]:
     telephone and bracketed figures blanked, every other character in its place."""
     found: dict[int, Count] = {}
     for m in _COUNT.finditer(flat):
-        if _COMPARES.match(flat[m.end("n") :]):
-            continue
+        if _COMPARES.match(flat[m.end("n") :]) or re.fullmatch(r"\d{4,}", m["n"]):
+            continue  # "from 22000 came two codes": a short code or a year
         if re.search(r"\b(?:contact|saved|stored|phone ?book|address)\b", m[0], re.I):
             continue  # core/audit/claim_content.py counts what a phone saves
         if (_value(m["n"]) == 1) == bool(_PLURAL.search(m["noun"])):
@@ -483,6 +487,10 @@ def _placed(claim: str, flat: str, found: list[Count]) -> list[Count]:
         hi = min(e for e in ends if e > c.at)
         before = [x for x in found[:k] if x.at >= lo]
         after = [x for x in found[k + 1 :] if x.at < hi]
+        while after and c.n > 1 and not c.short and _OF_THEM_ALL.match(after[0].said):
+            if after[0].said[:4].casefold() == "both" and c.n != 2:
+                break
+            after = after[1:]  # "two texts, both from LIND": his are the two
         a = _cut(flat, before[-1].at + len(before[-1].said), c.at) if before else lo
         b = _cut(flat, c.at + len(c.said), after[0].at) if after else hi
         b = max(b, c.at + len(c.said)) if after else b
@@ -871,6 +879,8 @@ class Counter:
     @staticmethod
     def _is_name(said: str, x: tuple[int, int, str]) -> bool:
         first = said[x[0]]
+        if _ONE_WORD.fullmatch(said[x[0] : x[1]].casefold()):
+            return False  # "Two texts came", where somebody is "DFIR Two"
         return bool(_CAPITALISED.match(first) or re.search(r"[\d_@]", x[2]) or first in "\"'")
 
     def lumped(self, claim: str, c: Count, got: Counted) -> bool:
@@ -1047,6 +1057,8 @@ class Counter:
                 return False
         else:
             missed, taken = _MISSED.search(went), _TAKEN.search(went)
+            if re.search(r"\b(?:neither|none)\b", went, re.I):
+                taken = None  # "neither of his two calls was picked up"
             if missed and not taken and r.direction != "missed":
                 return False
             if taken and not missed and not (r.direction != "missed" and r.duration_s
@@ -1262,6 +1274,8 @@ def miscounted(
     if (m := _SHARE.search(flat, *span)) and not reported(_told_before(claim, m.start())):
         return f"{m[0]!r} is a share of records that nobody has counted here: open"
     for c in here:
+        if c.more and c.above and _months_of(claim, c) - _months_of(claim, c.above):
+            c = replace(c, n=c.more, more=0, above=None, short=False)  # "and two more in March"
         if c.member and finding == "differs":
             continue
         if re.search(r"\b(?:those|these) $", claim[: c.at], re.I):
@@ -1304,7 +1318,8 @@ def miscounted(
                 continue
             if those:
                 readings = [(base, whens[0])]  # the ones just spoken of, which it cites
-        if finding == "shown" and found is not None and not (c.bound or c.above or c.more):
+        own = c.n > 1 and not (c.bound or c.above or c.more)
+        if finding == "shown" and found is not None and own:
             many = [wide.with_alike(c, base, cited, when) for when in whens]
             if all(x > c.n for x, _ in many):
                 return (
@@ -1344,6 +1359,11 @@ def miscounted(
     if finding == "differs":
         return "" if differ or not said else said[0]
     return said[0] if said else ""
+
+
+def _months_of(claim: str, c: Count) -> set[str]:
+    """The months, or else the days of the week, that a count's own words name."""
+    return {m[0].casefold() for m in _A_MONTH.finditer(claim[slice(*c.scope)])}
 
 
 def _told_before(claim: str, at: int) -> str:
@@ -1478,12 +1498,16 @@ BETWEEN_THOSE = re.compile(r"\bbetween (?:those|these|the) $", re.I)
 # somebody or something the words leave to be known from elsewhere
 _WHO_ELSE = re.compile(
     r"\b(?:he|she|they|him|her|his|hers|them|their|theirs|users?|callers?|senders?|recipients?|men"
-    r"|man|wom[ae]n|two (?!of\b)|pair|part(?:y|ies)|persons?|people|individuals?|contacts?"
+    r"|man|wom[ae]n|(?:the|these|those|between) two (?!of\b|(?:[\w-]+ ){0,3}?(?:calls|messages"
+    r"|texts)\b)|pair|part(?:y|ies)|persons?|people|individuals?|contacts?"
     r"|accounts?|numbers?|each other|one another|that|same|defendant|subject|target"
     r"|the latter|the former)\b",
     re.I,
 )
 _A_PHONE = re.compile(r"\b[Tt]he (?:[A-Z][A-Z0-9'-]* )*(?:PHONE|DEVICE|HANDSET|CELLPHONE)\b")
+_SHORT_CODE = re.compile(  # "six texts from 32665", "from the short code 22000"
+    r"\b(?:from|to|by|with|and|code|number|sender) (\d{4,6})\b(?![-:/.,]\d)", re.I
+)
 _MOST = 5000  # so many records at most are read again for one count
 _BY_PHONE = re.compile(
     r"\b(?:phone|telephone|cell(?:ular|phone)?|regular|toll)(?:'s)? (?:\w+ )?"
@@ -1540,7 +1564,8 @@ class _Wide:
     def rows(self, c: Count, base: Sequence[Any], when: Period) -> list[Any] | None:
         """Every record of the case that may be one of those counted, or None when the words that
         say which are meant, or when, are more than code reads: then only what was found counts."""
-        if c.above:  # "seven were sent by ORLOV" is of the fourteen just counted
+        if c.above and not (c.more and when.bounded):
+            # "seven were sent by ORLOV" is of the fourteen just counted
             when = self.period(*c.above.scope)
             top = self.rows(c.above, base, when)
             if top is None:
@@ -1612,6 +1637,11 @@ class _Wide:
             return 0, ""
         ids, sides = {r.id for r in mine}, {self._pair(r) for r in mine}
         forms = {f for r in mine if len((f := _form(r.text)).split()) > 4}
+        # "two texts gave the codes 443322 and 310404": those two, however many others there are
+        told = {
+            x.casefold() for x in _A_DETAIL.findall(self.claim)
+            if any(x.casefold() in r.text.casefold() for r in mine)
+        }  # fmt: skip
         words = self._named_by(c)
         if not all(_holds(r, words) for r in mine):
             words = []
@@ -1619,6 +1649,7 @@ class _Wide:
             r for r in self.counter.search.during(True, when.first, when.last, {})
             if r.id not in ids and when.holds(r) and self._pair(r) in sides
             and (_form(r.text) in forms or words and _holds(r, words))
+            and (not told or any(x in r.text.casefold() for x in told))
         ]  # fmt: skip
         if not more:
             return 0, ""
@@ -1637,8 +1668,9 @@ class _Wide:
             w for w in re.findall(r"[^\W\d_]{3,}", said)
             if not self.plain(w.casefold()) and w.casefold() not in _SMALL
         ]  # fmt: skip
-        last = c.said.split()[-1].casefold()
-        words += ["code"] if words and last.startswith("code") and "code" not in words else []
+        for noun in ("code", "link") if words else ():
+            if re.search(rf"\b{noun}s?\b", said, re.I):
+                words = [w for w in words if not w.casefold().startswith(noun)] + [noun]
         return [] if _LIMITS.search(before) or not self.plain(before) else words
 
     def _again(self, when: Period) -> list[Any] | None:
@@ -1665,16 +1697,32 @@ class _Wide:
     def _named(self, rows: Iterable[Any], said: str) -> Iterable[Any]:
         """The records with somebody the words name on a side, or with a side left blank."""
         search = self.counter.search
-        names = {n for _, _, n in (*search.named_in(said), *self.counter.labels(said))}
+        names = {
+            n for a, b, n in (*search.named_in(said), *self.counter.labels(said))
+            if not _ONE_WORD.fullmatch(said[a:b].casefold())  # "two calls", of "DFIR Two"
+        }  # fmt: skip
         names -= {n for n in names if _TERM.fullmatch(n.upper()) and n not in self.counter.terms}
+        codes = _SHORT_CODE.findall(said)
         for r in rows:
             sent, got, own, blank = self.counter.sides(r)
+            on = [x for x in (r.sides[0], *r.sides[1]) if x]
+            if codes and not any(search.holds_number(x, d) for x in on for d in codes):
+                continue
             if blank or not names or names & (sent | got | own):
                 yield r
 
 
-_HOLDS = re.compile(r"mention\w*|contain\w*|with the words?", re.I)
-_SMALL = frozenset("the and his her their its from that which".split())
+_HOLDS = re.compile(
+    r"\b(?:mention\w*|contain\w*|carry\w*|bearing|giving|announc\w*|with the words?)\b", re.I
+)
+_SMALL = frozenset("the and his her their its from that which arrived arriving reached".split())
+_A_MONTH = re.compile(
+    r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b"
+)
+
+
+# a quote, a code or a figure
+_A_DETAIL = re.compile(r"(?<=[\"“])[^\"“”]+(?<![.,])(?=[.,]?[\"”])|(?<![\w-])[\w-]*\d[\w-]{2,}")
 
 
 def _form(text: str) -> str:
@@ -1684,7 +1732,7 @@ def _form(text: str) -> str:
 
 def _holds(r: Any, words: Sequence[str]) -> bool:
     """Whether a message holds each of some words, or its app is called so."""
-    held = f"{r.app} {r.text}".casefold()
+    held = f"{r.app} {r.text}".casefold().replace("://", "://link ")
     return all(re.search(rf"\b{re.escape(w.casefold().rstrip('s'))}", held) for w in words)
 
 

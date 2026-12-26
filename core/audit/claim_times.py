@@ -65,7 +65,7 @@ _A_SUCH = re.compile(r"\b(?:a|an|the|his|her|their|that|this|next) $", re.I)
 _A_THING = re.compile(r"(?:'s)? (?!(?:and|or|to|at|in|on|by)\b)[a-z]+")  # "a Sunday meeting"
 _GOES_ON = re.compile(r",? ?(?:at|on|around|about|by)?(?: about| around)? ?", re.I)
 _BACK = re.compile(  # what goes back from the words told to an event: ", and LIND called"
-    r"[,;] (?:and|but|then|while|after which|before|in a|by|on)\b", re.I
+    r"; (?!that\b)|, (?:and|but|then|while|after which|before|in a|by|on)\b", re.I
 )
 
 
@@ -102,8 +102,10 @@ def is_told(claim: str, a: int, b: int, others: Sequence[int], times: Sequence[S
         return True
     if not (about := list(_ABOUT.finditer(since))) or _BACK.search(since, about[-1].end()):
         return False
-    if _PART_OF_DAY.match(claim, a) and _THAT.search(head) and not re.search(
-        r"[,;]", since[about[-1].end() :]
+    if (
+        _PART_OF_DAY.match(claim, a)
+        and _THAT.search(head)
+        and not re.search(r"[,;]", since[about[-1].end() :])
     ):
         return True  # "about going to the fair that night": of the fair as well as of the asking
     if _FOR.search(head) or _DUE.search(since[about[-1].end() :]):
@@ -212,14 +214,20 @@ _STANDS_APART = re.compile(
     r"^[ -](?:later|after|before|earlier|apart|afterwards?|prior|hence|thereafter|on(?=[,.;]))\b",
     re.I,
 )
-_NO_AMOUNT = re.compile(r"^ (?:of|past|to (?:\d|the hour)|late)\b", re.I)  # "ten past nine"
+_NO_AMOUNT = re.compile(  # "ten past nine", "two minutes before midnight"
+    r"^ (?:of|past|to (?:\d|the hour)|late)\b"
+    r"|^ (?:before|after|to|till|short of|shy of) (?:noon|midnight|midday)\b",
+    re.I,
+)
 _NONE_UNDER = re.compile(
     r"\b(?:none|neither|not one)(?: \w+){0,5}? (?:under|less than|shorter than) $", re.I
 )
 _WITHIN = re.compile(r"\b(?:within|inside)(?: \w+)? $", re.I)  # "within ten minutes of that call"
 _OF_THAT = re.compile(r"^ of (?!\d|(?:noon|midnight|midday)\b)", re.I)
 # "ran six seconds longer", "six seconds more than the first", "outlasted it by six seconds"
-_MORE_THAN = re.compile(r"^ (?:longer|shorter)\b|^ (?:more|less) than\b", re.I)
+_MORE_THAN = re.compile(
+    r"^ (?:longer|shorter)\b|^ (?:more|less)(?: than\b|(?=\W*(?:$|[,.;])))", re.I
+)
 _BY_THAT = re.compile(
     r"\b(?:longer|shorter|outlast\w*|exceed\w*)\b[^.;]{0,80}? by"
     r"(?: (?:about|around|approximately|roughly|just|some|only|over|under|nearly|almost|a|an))* $",
@@ -338,7 +346,8 @@ def amounts(words: str) -> list[Amount]:
             n = number(m["s"])  # a figure in seconds is the log's own
             slack = max(10, n / 10) if rough or _HEDGE.search(before) else 2
         if _MORE_THAN.match(after) or _BY_THAT.search(before):
-            out.append(Amount(_said(m), m.start(), m.end(), n, 10, "difference"))
+            side = "least" if _AT_LEAST.search(before) else ""
+            out.append(Amount(_said(m), m.start(), m.end(), n, 10, "difference", side))
             continue
         apart = bool(_STANDS_APART.match(after) or _BY_SO_MUCH.search(before))
         use = (

@@ -1291,8 +1291,9 @@ class Reach:
 
 
 _FROM_THAT = re.compile(
-    r"\b(?:(?:seconds?|minutes?|hours?|days?|quarter|half|shortly|soon|moments|just) (?:after|of|from)"
-    r"|(?:repl|respon|answer)\w*(?: \w+){0,2}? to|answered) (?:that|this|the|his|her|their|\S+['’]s) $",
+    r"\b(?:(?:seconds?|minutes?|hours?|days?|quarter|half|shortly|soon|moments|just)"
+    r" (?:after|of|from)|(?:repl|respon|answer)\w*(?: \w+){0,2}? to|answered)"
+    r" (?:that|this|the|his|her|their|\S+['’]s) $",
     re.I,
 )
 # "his first message of the day", "the first call between them": one of many

@@ -431,3 +431,23 @@ def test_a_count_of_a_search_still_holds() -> None:
     found = used(p, "messages", **{"from": "ADEYEMI", "after": "2026-03-05",
                                    "before": "2026-03-05"})  # fmt: skip
     assert p.asked(claim, part(claim, "shown", *m, searches=[found])) == ""
+
+
+@pytest.mark.parametrize(
+    ("where", "copied", "finding", "refused"),
+    [
+        ("the logs of the TARGET PHONE and the ADEYEMI PHONE show", False, "differs", True),
+        ("the logs of the TARGET PHONE and the ADEYEMI PHONE show", False, "open", False),
+        ("the logs of the TARGET PHONE and the ADEYEMI PHONE show", True, "shown", False),
+    ],
+)
+def test_what_is_missing_from_one_file_does_not_differ(where, copied, finding, refused) -> None:
+    p = Pair()
+    p.message("03-02 10:00", "hello"), p.message("03-06 10:00", "hello")
+    cited = [(p.message("03-04 10:00", "bring rope", out=True), "bring rope")]
+    if copied:
+        cited.append((p.on_second("03-04 10:00", "bring rope", out=False), "bring rope"))
+    said = 'QUILL texted ADEYEMI "bring rope" on March 4, 2026,'
+    got = p.asked(f"{said} as {where}.", part(said, "shown", *cited),
+                  part(f"as {where}", finding, *cited))  # fmt: skip
+    assert ("missing from a file" in got) is refused, got
