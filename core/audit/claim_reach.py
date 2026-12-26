@@ -14,7 +14,8 @@ what a search can carry:
 
 A word is held to this only where it certainly speaks of what the files hold: it governs a call, a
 message or a contact ("no calls", "the first text he sent", "all of her messages"), or an act of
-calling and writing ("never replied", "called daily"), and the claim itself tells it. In what a
+calling and writing ("never replied", "called daily"), or of a contact as a whole ("dates from",
+"was limited to", "went dark", "her top contact"), and the claim itself tells it. In what a
 message is said to say, and wherever else such a word stands ("no charge", "the last line", "only
 163 left"), it is left to the checks of a message's words.
 
@@ -60,6 +61,11 @@ _MANY = (
     r"(?:calls|voicemails|messages|imessages|texts|replies|pictures|images|photos|links|files"
     r"|entries|(?:message|call) records"
     rf"|{_CONTACTS})"
+)
+# The contact of two as a whole; not an entry for one, nor the way to reach one
+_CONTACT = (
+    r"(?:(?:contact|communications?|dealings|traffic|correspondence|relationship|acquaintance)\b"
+    r"(?! (?:entry|card|list|names?|numbers?|info\w*|for|saved|named|listed|details)\b))"
 )
 _BE = r"(?:was|were|is|are|had been|has been|have been|would be)"
 
@@ -118,29 +124,70 @@ _NONE = re.compile(
     r"|\b(?:heard|sent|received|got) (?:\w+ )?(?P<k5>nothing)\b"
     r"(?= (?:back|from|more|further|else|in (?:reply|return))\b|\W*$|[,.;])"
     r"|\b(?P<k6>nothing) (?:further |more |else )?(?:passed between|from (?-i:[A-Z]))"
-    r"|\b(?:went|fell|stayed|remained|was|were|kept|gone|going|left)(?: \w+)? (?P<k7>silent|quiet"
-    r"|unanswered|unreturned|unacknowledged)\b"
+    r"|\b(?:went|goes|fell|falls|stayed|remained|was|were|kept|gone|going|left)(?: \w+)?"
+    r" (?P<k7>silent|quiet|unanswered|unreturned|unacknowledged)\b"
     rf"|\b(?P<k8>unanswered|unreturned|unacknowledged|ignor(?:ed|ing)) (?:[\w'’-]+ ){{0,3}}?{_R}"
     r"|\b(?P<k9>silence) (?:from|between|followed)\b|\b(?P<k10>out of (?:touch|contact))\b"
-    rf"|\b{_DID} (?:to |with |from )?(?P<k11>nobody|no one)\b",
+    rf"|\b{_DID} (?:to |with |from )?(?P<k11>nobody|no one|none(?= (?:but|except|other)\b))\b"
+    rf"|\b(?P<k17>nobody|no one|none) (?=(?:but|except|other than) (?:[\w'’-]+ ){{1,3}}?{_DID})"
+    # "left the message unanswered", "was followed by silence", "he went dark after March 7"
+    r"|\bleft (?:the|his|her|their|that|this|\S+['’]s) (?:[\w'’,-]+ ){0,5}?(?P<k12>unanswered"
+    r"|unreturned|unacknowledged)\b(?! (?:for|until|till)\b)"
+    r"|\b(?:followed by|met with) (?:\w+ )?(?P<k13>silence)\b"
+    rf"|(?:\b(?:he|she|they|then|number|account|and|calls|messages|texts|{_CONTACT})"
+    r"|(?-i:\b[A-Z][\w.'’-]*)) (?:had |has )?(?:went|goes|gone|fell|falls) (?P<k14>dark)\b"
+    # "called him; he made none to her", "one call on March 4 and none thereafter"
+    r"|\b(?:calls?|called|phoned)\b[^\x00]{0,80}? (?:made|placed|received|returned|sent|got)"
+    r" (?P<k15>none)(?= (?:to|from|back|in return|after|before|since)\b|\W*$|[.,;])"
+    r"|\b(?:calls?|texts?|messages?)\b[^.\x00]{0,80}? (?P<k16>none) (?:thereafter|afterwards?"
+    r"|since|(?:went|came|ran) the other way)\b",
     re.I,
 )
 _BUT = re.compile(rf"\s+(?:{_ADJ}{{0,2}})?(?:but|except|besides|other than)\b", re.I)
 # "carries no text": what one message holds
 _BLANK = re.compile(r"(?<= text)(?! (?:messages?|from|to|between|came|passed|reached|was)\b)")
 _MORE_THAN = re.compile(r"\b(?:no|not) (?:more|fewer|less|later|earlier) than\b|\bnot only\b", re.I)
+_SET = (
+    r"(?:calls|voicemails|messages|imessages|texts|replies|pictures|images|photos"
+    r"|communications|conversations|dealings|traffic|correspondence|contacts?(?= (?:between"
+    r"|with)\b))"
+)
 _ENDED = r"stopped|stops|ceased|ended|quit|dried up|tapered off|died (?:down|out)|broke off"
+# "on several occasions, the last ...": of a number that nobody has counted
+_VAGUELY = (
+    rf"\b{_DID}[^.;,\x00]{{0,50}}? (?:several|multiple|numerous|many|repeated|various|a number of)"
+    r" (?:\w+ )?(?:times|occasions|calls|messages|texts)\b[^.;,\x00]{0,30}, (?:with )?the "
+)
+_A_DAY = (
+    r"(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+    r"\b|\d{1,2}/\d)"
+)
 _FIRST = re.compile(
     rf"\b(?P<k>first|earliest|oldest|initial|original|inaugural|maiden) {_ADJ}{{0,4}}?{_R}"
     rf"|\b(?P<k2>first|earliest) {_OF_THE}{_ADJ}{{0,3}}?{_R}"
-    rf"|\b(?P<k3>first|initially|originally) (?:been )?(?:{_DID}|in (?:contact|touch))"
+    rf"|\b(?P<k3>first|initially|originally) (?:been |c[ao]me )?(?:{_DID}"
+    r"|in(?:to)? (?:contact|touch))"
     r"|\b(?P<k4>first) (?:person|number|one|caller)(?: \w+){0,2} (?:to|who|that|he|she|they"
     rf"|(?-i:[A-Z])\S*) {_DID}"
     rf"|\b(?P<k5>began|started|begun|resumed|commenced) (?:to )?(?:{_DOING}|{_R})"
     r"|\b(?P<k8>first) time (?:that |ever |the )?(?:[\w'’-]+ ){1,3}?(?:(?:had|ever) ){0,2}"
     rf"(?:{_DID})"
     rf"|\bin (?:contact|touch|communication) (?P<k6>since)\b|\b{_DOING}[^.;,]{{0,40}}"
-    rf" (?P<k7>since)\b",
+    rf" (?P<k7>since)\b"
+    # "contact between them dates from March 4", "the outset of their contact"
+    rf"|\b{_CONTACT}[^.;\x00]{{0,60}}? (?P<k9>(?:date[ds]?|goe?s?|went)"
+    r" (?:from|to|back to|back no further than)|dating back to)\b"
+    r"(?= (?:only )?(?:the|\d|(?-i:[A-Z])))"
+    rf"|\b(?P<k10>outset|beginning|start|onset|inception) of (?:the|their|his|her|all|\S+['’]s)"
+    rf" (?:\w+ )?{_CONTACT}"
+    # "opened a line of contact", "struck up contact", "began their acquaintance"
+    r"|\b(?P<k11>open(?:ed|ing)|started|establish(?:ed|ing)|initiat(?:ed|ing)) (?:up )?(?:the|an?"
+    r"|their) (?:\w+ )?(?:lines?|channels?) of (?:contact|communications?|dialogue)\b"
+    r"|\b(?P<k12>struck up|kicked off|beg[au]n|commenced|started|launched) (?:(?:the|their|his"
+    rf"|her|all|an?|\S+['’]s) )?(?:\w+ )?{_CONTACT}"
+    # "of her calls to him, the first"; "called him on several occasions, the first on March 4"
+    rf"|\bof (?:the|his|her|their|\S+['’]s) {_SET}\b[^.;,]{{0,50}}, the (?P<k13>first|earliest)\b"
+    rf"|{_VAGUELY}(?P<k14>first|earliest)(?= (?:on|at|being|was|came|in)\b)",
     re.I,
 )
 _LAST = re.compile(
@@ -150,13 +197,20 @@ _LAST = re.compile(
     r"|\b(?P<k4>last) (?:person|number|one|caller)(?: \w+){0,2} (?:to|who|that|he|she|they"
     rf"|(?-i:[A-Z])\S*) {_DID}"
     rf"|\b(?P<k5>{_ENDED}|cut off|discontinued) (?:\w+ )?(?:{_DOING}|{_R})"
-    rf"|\b(?P<k6>end) of (?:the|their|all|his|her) {_ADJ}{{0,2}}?{_R}",
-    re.I,
+    rf"|\b(?P<k6>end) of (?:the|their|all|his|her) {_ADJ}{{0,2}}?{_R}"
+    rf"|\bof (?:the|his|her|their|\S+['’]s) {_SET}\b[^.;,]{{0,50}}, the (?P<k7>last|latest)\b"
+    rf"|{_VAGUELY}(?P<k8>last|latest)(?= (?:on|at|being|was|came|in)\b)"
+    # "received calls from her until March 4"
+    r"|^(?:(?!\b(?:from|between|since)\b)[^.;\x00])*?\b(?:received|had|got|sent|placed|made|took)"
+    r" (?:\w+ )?(?:calls|messages|texts)\b(?:(?! (?:from|between) \d)[^.;,\x00]){0,50}?"
+    rf" (?P<k9>until|till) (?={_A_DAY})",
+    re.I | re.M,
 )
 # "Contact between the two began on", "his calls stopped after": the whole course of it. Its subject
 # is many records; one that stands nearer ("..., one of which began") takes the verb for itself.
 _MANY_BEGAN = re.compile(
-    rf"\b(?:{_MANY}|texting|calling|messaging|exchange|relationship|series|string|thread)\b"
+    rf"\b(?:{_MANY}|texting|calling|messaging|exchange|relationship|series|string|thread"
+    r"|(?:call|phone|telephone|text|message) activity)\b"
     r"(?:(?!\b(?:one|another|which|who|it|he|she|call|chat|message|text|entry|time|(?:un)?like)\b)"
     r"[^.;\x00]){0,80}?(?:\bthat )?"
     rf"\b(?:(?P<first>began|started|commenced|resumed|continued)|(?P<last>{_ENDED}))\b(?!\W*\x00)"
@@ -173,7 +227,7 @@ _ALL = re.compile(
     rf"|\b(?P<k2>every one|all|each|every)(?: (?:one )?of (?:them|the (?:{_ONE}|\d+)))\b(?! {_ADJ})"
     rf"|\b(?:{_MANY}|{_DID}|used)\b[^.;,\x00]{{0,60}}? (?P<k3>only|solely|exclusively|entirely"
     rf"|purely|alone)"
-    r"(?= (?:by (?:text|phone|call|message)|via|over|on|through|with|to|from|between"
+    r"(?= (?:by (?:text|(?:tele)?phone|call|message)|via|over|on|through|with|to|from|between"
     r"|(?-i:[A-Z])[\w'’-]*|one[- ]|once|twice|text|phone"
     r")\b(?! (?:say|ask|tell|find)\b))"
     rf"|\b(?P<k4>only|just|but)(?: ever)? (?:once\b|twice\b|one {_ADJ}{{0,2}}?{_R}|{_DID})"
@@ -185,7 +239,48 @@ _ALL = re.compile(
     rf" (?:to|who|that|he|she|they|(?-i:[A-Z])\S*) {_DID}"
     rf"|\b(?P<k7>a total of) (?:{_ONE}|\d+) {_ADJ}{{0,3}}?{_R}"
     rf"|\b(?:{_ONE}|\d+) {_ADJ}{{0,3}}?{_R} (?P<k8>in total)\b"
-    rf"|\b(?:{_DID}|{_MANY})\b[^.;,\x00]{{0,60}}? (?P<k9>throughout)\b",
+    rf"|\b(?:{_DID}|{_MANY})\b[^.;,\x00]{{0,60}}? (?P<k9>throughout)\b"
+    # "by telephone alone"; "holds two calls from her in total, on March 6"
+    rf"|\b(?:{_DID}|{_CONTACT})[^.;,\x00]{{0,60}}? by (?:tele)?(?:phone|text|call|message)"
+    r" (?P<k11>alone)\b"
+    rf"|\b(?P<k14>only|sole) (?:means|mode|method|form) of {_CONTACT}"
+    r"|\bdealt with \S+ (?P<k12>only|solely|exclusively|entirely|purely)(?= (?:by|over|via)\b)"
+    rf"|\b(?:hold|show|contain|list|reflect)s? (?:{_ONE}|\d+) {_ADJ}{{0,2}}?{_R}"
+    r"(?: (?:from|to|with|between)[^.;,\x00]{1,40}?)? (?P<k13>in (?:total|all))"
+    r"(?=, (?:on|both|all)\b)",
+    re.I,
+)
+# "The one call she made to him": of a pair just counted it may be one that the words tell apart
+_THE_ONE = re.compile(
+    rf"\bthe (?P<k>one(?: and only)?) {_ADJ}{{0,2}}?{_R}(?= (?:(?:that |which )?(?:(?:he|she|they"
+    r"|(?-i:[A-Z][\w'’-]*)) (?:ever |had )*(?:made|placed|sent|received|got|had|exchanged))|to"
+    r"|from|between)\b)"
+    rf"|\bthe (?P<k2>one) time (?:that )?(?:[\w'’-]+ ){{1,3}}?{_DID}"
+    rf"|\b(?:to date|so far|ever|up to now)\b[^.;\x00]{{0,40}}? {_DID}[^.;,\x00]{{0,40}}?"
+    r" (?P<k3>one time)\b"
+    rf"|\b{_DID}[^.;,\x00]{{0,40}}? (?P<k4>one time)(?=, (?:on|at)\b|\.?$)",
+    re.I,
+)
+# The whole of it on the day that the words name, or in the period: "placed a single call to him"
+_SINGLE = re.compile(
+    r"\b(?:placed|made|received|had|got|exchanged|logged|recorded|there (?:is|was)|(?:log|phone"
+    r"|records?|extraction|report|review)(?: \w+)? (?:shows?|showed|holds?|held|contains?"
+    r"|contained|reflects?|reflected|lists?|listed|has|had|revealed)) (?:only |just )?(?P<k>an?"
+    rf" (?:single|solitary|lone)|one (?:single|lone)) {_ADJ}{{0,3}}?{_R}"
+    rf"|\b{_CONTACT}[^.;\x00]{{0,60}}? (?P<k2>{_BE} (?:limited|confined|restricted) to|consist(?:s"
+    r"|ed)? (?:only |solely |entirely )?of|amount(?:s|ed)? to)(?= (?:an?|one"
+    r"|the|two|three)\b)",
+    re.I,
+)
+# "in every case", "whenever she called": of each there is, unless of those just told of
+_EVERY = re.compile(
+    r"\b(?P<k>in (?:every|each) (?:case|instance)|without exception)\b"
+    rf"|\b(?P<k2>whenever) (?:[\w'’-]+ ){{1,4}}?{_DID}",
+    re.I,
+)
+_ONE_WAY = re.compile(
+    rf"\b(?:{_SET}|{_CONTACT})\b[^.;,\x00]{{0,40}}? (?P<k>(?:went|ran|flowed|{_BE[3:-1]})"
+    r" (?:only |all )?(?:in )?(?:only )?one (?:way|direction))\b",
     re.I,
 )
 _SHARE = re.compile(
@@ -207,7 +302,14 @@ _HABIT = re.compile(
     r"|periodic(?:ally)?|intermittent(?:ly)?|no longer|for the (?:first|last) time|daily|nightly"
     r"|hourly|weekly|monthly|each time|time and again"
     r"|(?:near-|almost |nearly )?every (?:other )?(?:hour|day|night|week|morning|afternoon|evening"
-    r"|month|year|time))\b",
+    r"|month|year|time)|(?:had|has|in) (?:a|the) habit of|tended to|steady)\b",
+    re.I,
+)
+_CUSTOM = re.compile(  # "as was her custom, she called him"
+    rf"\b(?P<k>as (?:was|is) (?:his|her|their) (?:custom|habit|practice|routine)),"
+    rf" [^.;,\x00]{{2,40}}? {_DID}"
+    rf"|\b{_DID}[^.;\x00]{{0,80}}?, (?P<k2>as (?:was|is) (?:his|her|their) (?:custom|habit|practice"
+    r"|routine))\b",
     re.I,
 )
 _GOVERNS = re.compile(
@@ -234,9 +336,28 @@ _RANK = re.compile(
     r"|\b(?P<k4>(?:initiated|established|made|broke off) (?:first |initial )?contact) (?=with"
     r"|between)\b"
     # "ADEYEMI, a new contact, called": new, beside all that came before
-    r"|(?<=[A-Z\d]), (?P<k5>an? new (?:contact|customer|client|buyer|caller|number)),",
+    r"|(?<=[A-Z\d]), (?P<k5>an? new (?:contact|customer|client|buyer|caller|number)),"
+    # "his top contact", "her busiest day for calls", "the largest number of calls"
+    r"|\b(?:the|his|her|their|\S+['’]s) (?P<k6>(?:main|top|primary|principal|chief|closest|leading"
+    r"|most frequent) (?:phone |telephone |text )?(?:contact|caller|correspondent))\b(?!s? (?:for"
+    r"|at|person|number|info\w*|name|card|entry|list)\b)"
+    r"|\b(?P<k7>busiest (?:day|night|week|month|hour))\b(?= (?:for|of) (?:\w+ )?(?:calls?|calling"
+    rf"|texts?|texting|messages|messaging|{_CONTACT}))"
+    rf"|\b(?:the|his|her|their) (?P<k8>(?:largest|greatest|highest) (?:number|share|volume|amount))"
+    rf" of {_ADJ}{{0,2}}?{_R}"
+    rf"|\b(?P<k9>more) (?:time )?(?:{_ADJ}?{_R}|on (?:calls|the phone))[^.;\x00]{{0,40}}? than"
+    r" (?:(?:with|to|from|by) )?(?:any|every)(?:one|body)?(?: else| other)\b"
+    rf"|\b{_DID} (?:\S+ )?(?P<k10>more) than (?:(?:he|she|they|(?-i:[A-Z][\w'’-]*))"
+    r" (?:\w+ ){1,4})?any(?:one|body)?(?: else| other)\b",
     re.I,
 )
+_INTRODUCED = re.compile(r"\b(?P<k>introduced (?:him|her|them)self) to (?![^.;]{0,60}? as\b)", re.I)
+_AN_ACT = re.compile(rf"\b(?:{_DID}|{_R}|{_DOING})", re.I)
+_COUNTED = re.compile(
+    rf"\b(?:twice|thrice|both|(?:{_ONE}|\d+) {_ADJ}{{0,3}}?(?:calls|messages|texts|times))\b", re.I
+)
+_VAGUE_SET = re.compile(_VAGUELY, re.I)
+_NOT_ONE = "a search of the period finds none of them"
 _LONGEST, _SHORTEST = ("longest", "lengthiest"), ("shortest", "briefest")
 _NOT_TAKEN = re.compile(
     r"\bunanswered\b|\bno (?:answer|avail|success)\b"
@@ -255,11 +376,6 @@ _NTH = re.compile(  # "the first lasting", "and the last at noon": one of those 
 
 # ---------------------------------------------------------------- whole sets
 
-_SET = (
-    r"(?:calls|voicemails|messages|imessages|texts|replies|pictures|images|photos"
-    r"|communications|conversations|dealings|traffic|correspondence|contacts?(?= (?:between"
-    r"|with)\b))"
-)
 _SET_VERB = (
     rf"(?:{_BE}|came|went|ran|lasted|had|took|consist(?:s|ed)?|amount(?:s|ed)? to|occurred"
     r"|averaged|dropped|concerned|date(?:s|d)? (?:from|back|to)|span(?:s|ned)?)"
@@ -280,7 +396,8 @@ _OF_MORE = re.compile(  # "the first of many calls", "the end of their contact",
 _DESCRIBED = re.compile(  # "the first call from him", "all calls she made": of all there are
     r"\s*(?:(?:that|which) )?(?:to|from|between|with|by|in|of|on (?:the|his|her"
     r"|\S+['’]s) (?:\w+ )?(?:phone|log|line)|made|sent|placed|received|exchanged|he|she"
-    r"|they|(?-i:[A-Z][\w'’-]*) (?:ever |had )*(?:made|sent|placed|received|got|wrote|had))\b",
+    r"|they|(?-i:[A-Z][\w'’-]*) (?:phone |log |ever |had )*(?:made|sent|placed|received|got|wrote"
+    r"|had|logged|recorded|held))\b",
     re.I,
 )
 _ALL_WORDS = re.compile(
@@ -525,7 +642,7 @@ class Reach:
                 yield m, "gap"
         text = claim_gaps.GAP.sub(_spaces, text)  # what is let through is read
 
-        for m, kind, whole in self._spoken(t, text):
+        for m, kind, whole in self._spoken(t, text, rows):
             if kind == "none" and self._not_taken(t, m, rows):
                 continue
             if kind == "habit" and m[0].casefold() == "each time":
@@ -533,6 +650,16 @@ class Reach:
                     continue
             if kind == "whole" and self._counted_before(p, t, whole, rows):
                 continue
+            if kind == "every":
+                kind = "all"
+                if _AN_ACT.search(t.all[: m.start()]) and (
+                    self._all_cited(p, t, m, rows) or self._all_mentioned(p, rows)
+                ):
+                    continue
+            if kind in ("first", "last") and _VAGUE_SET.match(whole[0]):
+                told = self._rows(c.id for q in self.parts for c in q.records)
+                if len(self._events(told)) > 1 and self._at_end(told, rows, kind):
+                    continue
             if kind in ("first", "last"):
                 if self._in_order(t, m, rows) or claim_other.ends_of_counted(self, p, t, m, rows):
                     continue
@@ -546,7 +673,9 @@ class Reach:
                     continue
             yield m, kind
 
-    def _spoken(self, t: _Text, text: str) -> Iterator[tuple[re.Match[str], str, re.Match[str]]]:
+    def _spoken(
+        self, t: _Text, text: str, rows: list[Any]
+    ) -> Iterator[tuple[re.Match[str], str, re.Match[str]]]:
         """The words of a part that certainly speak of what the files hold: the word itself, what
         it says, and the stretch with the record or the act that it governs."""
 
@@ -583,11 +712,23 @@ class Reach:
             yield m, "first" if opens else "rank", whole
         for rx, kind in ((_FIRST, "first"), (_LAST, "last"), (_ALL, "all"), (_SHARE, "share")):
             for m, whole, _ in here(rx):
-                yield m, kind, whole
+                yield m, "single" if m[0].casefold() == "in total" else kind, whole
         for m, whole, name in here(_MANY_BEGAN):
             yield m, name.rstrip("2"), whole
         for m, whole, _ in here(_WHOLE):
             yield m, "whole", whole
+        for m, whole, _ in here(_INTRODUCED):  # a call's record holds nothing that was said on it
+            if rows and not any(r.group for r in rows):
+                yield m, "first", whole
+        for rx, kind in ((_ONE_WAY, "every"), (_EVERY, "every"), (_CUSTOM, "habit"),
+                         (_THE_ONE, "all"), (_SINGLE, "single")):  # fmt: skip
+            for m, whole, _ in here(rx):
+                before, after = text[t.sentence(m.start())[0] : m.start()], text[m.end() :]
+                if rx is _EVERY and not _AN_ACT.search(before + re.split(r"[.;]", after)[0]):
+                    continue
+                if rx is _THE_ONE and _COUNTED.search(text[: whole.start()]):
+                    continue
+                yield m, kind, whole
 
     @staticmethod
     def _reported(t: _Text, at: int) -> bool:
@@ -841,7 +982,7 @@ class Reach:
                 if kind == "none"
                 else "it rests on no search that would have found the others"
             )
-        a, b = t.clause(m.start(), whole=kind in ("none", "end"))
+        a, b = t.clause(m.start(), whole=kind in ("none", "end", "single"))
         said = t.all[a:b]
         needs = _kinds(said) or _kinds(t.all[slice(*t.sentence(m.start()))])
         if kind == "none" and rows and not needs:
@@ -856,6 +997,11 @@ class Reach:
         for what in sorted(needs):
             for s in (s for s in searches if s.search == what):
                 if not (why := self._carries(t, m, kind, s, rows, (a, b))):
+                    break
+                # contact that "consisted of a call": no message is there to be cited
+                mine = [r for r in rows if bool(r.group) == (what == "messages")]
+                if why == _NOT_ONE and len(needs) == 2 and rows and not mine:
+                    why = ""
                     break
             if why:
                 return why
@@ -882,7 +1028,9 @@ class Reach:
         if kind == "none":
             said = _affirmed(said)
         elif only := _ONLY_WITH.search(said):  # "texted only QUILL": the others are not with him
-            said = said[: only.start()]
+            after = re.match(rf"[\w'’-]*(?: [\w'’-]+)?? (?={_DID})", said[only.end() :], re.I)
+            # "nobody but QUILL texted her": the others that did are looked for
+            said = said[: only.start()] + (f" {said[only.end() + after.end() :]}" if after else "")
         there = [r for r in found if not (len(found) <= 200 and self._outside(r, said))]
         if kind == "none" or (kind == "last" and not rows):
             return f"these files hold one: {there[0].id}" if there else ""
@@ -905,7 +1053,7 @@ class Reach:
         if kind == "share":
             return "" if len(fits) * 2 > len(there) else "a search of the period finds more others"
         if not there or len(fits) == len(there):
-            return "" if there else "a search of the period finds none of them"
+            return "" if there else _NOT_ONE
         other = next(r.id for r in there if r not in fits)
         return f"a search of the period also finds {other}, which it does not cite"
 
@@ -966,7 +1114,7 @@ class Reach:
                 base["with"] = f[k]
         rows: list[Any] = []
         gaps: list[str] = []
-        if not app:
+        if not app and kind != "single":
             gaps.append("no app was named, and an app these files do not hold could hold others")
         # "the TARGET PHONE holds no calls": of its own file, by the document's word for it
         filed = {
@@ -1055,6 +1203,17 @@ class Reach:
                 s
                 for s in self._single_days(t, a, m.start(), f)
                 if not re.search(r"\w", t.all[s.end : m.start()])
+            ]
+        if kind == "single":  # "on May 4, 2026, he placed a single call to her", or "to her on ..."
+            days = self._single_days(t, a, b, f)
+            spans += [
+                s
+                for s in days
+                if _LEADS.match(_WEEKDAY.sub("", t.all[a : s.start]))
+                or s.end < m.start()
+                and not re.search(r"[,;:]", t.all[s.end : m.start()])
+                or m[0].casefold().startswith(("a ", "one ", "in total"))
+                and not re.search(r"[,;:]| at ", t.all[m.start() : max(s.start, m.start())])
             ]
         spans += [  # "For May 4, 2026, the texts number only two"
             s
@@ -1178,7 +1337,7 @@ class Reach:
     def _differs(self, p: Part, t: _Text, rows: list[Any]) -> str:
         """A record breaks a "never", an "only", a "first" or an "all" only if it is itself one of
         the things the words deny."""
-        spoken = [(m, kind) for m, kind, _ in self._spoken(t, t.all) if rows]
+        spoken = [(m, kind) for m, kind, _ in self._spoken(t, t.all, rows) if rows]
         for kind in ("none", "long", "short", "first", "last", "all"):
             m = next((x for x, k in spoken if k == kind), None)
             if m is None:
@@ -1322,6 +1481,11 @@ _MESSAGE_WORDS = re.compile(
 _REPLIED_TO = re.compile(
     r"\b(?:answer|repl|respond|return|acknowledg|react)\w* (?:to )?(?:\w+ly )?$", re.I
 )
+_BY_PHONE = re.compile(  # "phone contact", "contact between them by phone"; not "was by phone"
+    rf"\b(?:tele)?phone {_CONTACT}|\b{_CONTACT}(?: (?!{_BE})[\w'’.-]+){{0,6}}? by (?:tele)?phone\b"
+    r"(?! alone)",
+    re.I,
+)
 _BOTH_WORDS = re.compile(
     rf"\b(?:{_CONTACTS}|contacted|communicat\w+|in touch|heard|hear|reach(?:ed)?|silent|silence"
     r"|quiet|ignored?|respond\w*|response|answer(?:ed)?)\b",
@@ -1337,6 +1501,8 @@ def _kinds(said: str) -> set[str]:
         said,
         flags=re.I,
     )
+    if _BY_PHONE.search(said) and not _ALL_WORDS.search(said) and not _MESSAGE_WORDS.search(said):
+        return {"calls"}
     if _BOTH_WORDS.search(re.sub(r"\bcontact (?=\x00|saved|named|listed|(?-i:[A-Z]))", "", said)):
         if not re.search(r"\banswer(?:ed)?\b", said, re.I) or not _CALL_WORDS.search(said):
             return {"messages", "calls"}
