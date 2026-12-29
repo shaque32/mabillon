@@ -9,6 +9,7 @@ fails the run.
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 _WORDS = json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
@@ -28,6 +29,18 @@ REASONS = {
     ),
 }
 NO_LINE = "(a line this tracer cannot read: {})"
+
+
+def two_lengths(c: sqlite3.Connection) -> dict[str, str]:
+    """The calls the import lists as writing two different lengths, and whether both are above 0
+    ("answered") or not ("open")."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return {}  # a case database without the import's record (the unit tests')
+    listed = [
+        json.loads(p).get("calls_with_two_lengths") or {}
+        for (p,) in c.execute("SELECT payload_json FROM source_coverage")
+    ]
+    return {i: kind for x in listed for kind, ids in x.items() for i in ids}
 
 
 def many(n: int, word: str) -> str:

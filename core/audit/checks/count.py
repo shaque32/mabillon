@@ -34,6 +34,7 @@ from core.audit.checks._common import (
     why_service,
     why_unplaced,
     window_str,
+    writes_two_lengths,
     zone_notes,
 )
 from core.audit.checks.base import TemplateCheck
@@ -795,7 +796,13 @@ class CountCheck(TemplateCheck):
         # answered whichever is right (`CaseData.two_lengths`), unless it is logged missed.
         sql = "SELECT id FROM calls WHERE direction = 'missed'"
         answered = data.two_lengths["answered"] - {i for (i,) in data.conn.execute(sql)}
-        unconnected = sum(1 for r in counted if not r.duration_s and r.id not in answered)
+        silent = [r.id for r in counted if not r.duration_s and r.id not in answered]
+        two = sum(1 for i in silent if writes_two_lengths(data, i))
+        if two:
+            # one of the two is 0, or the call is logged missed
+            calls = "counted call writes" if two == 1 else "counted calls write"
+            lines.append(f"{two} {calls} two different lengths and may not have connected")
+        unconnected = len(silent) - two
         if unconnected:
             lines.append(
                 f"{unconnected} counted calls have no length or a zero length, so they may not "
@@ -822,7 +829,7 @@ class CountCheck(TemplateCheck):
         if (
             twins
             or no_time
-            or unconnected
+            or silent
             or ((unplaced or unread or elsewhere or open_kind) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE

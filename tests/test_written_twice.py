@@ -15,20 +15,27 @@ from openpyxl import Workbook
 
 from core.audit.checks._common import holds_quote, sentence_aligned
 from core.audit.quotes import verify_record_quote
+from core.audit.record_index import Records
+from core.audit.retrieval import _message_mirrors
 from core.contracts import EvidenceItem, ExcerptSplit
 from core.enrich.records import TEXTS_APART
 from core.ingest import coverage, ufdr_check
 from core.ingest.axiom import AxiomImporter
 from core.ingest.cellebrite_common import Row, _row_body, written_twice
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
+from core.ingest.ufdr import UfdrImporter
 from core.report.html import item_note
+from core.report.paired import _what
 from core.report.restore import match_notes
 from core.restore.match import Index, around, find, find_every, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches
 from core.restore.view import Line
 from core.selection.audit import Row as SelectionRow
 from core.selection.paired import _records, match
+from core.selection.picks import facts, same_message
+from core.timeline.records import CaseRecords
 from eval.fidelity import check_totals, import_lines
+from eval.fidelity.case_facts import Facts as TracerFacts
 from eval.synthetic.axiom import report_xml as axiom_report_xml
 from eval.synthetic.axiom import write_xml
 from eval.synthetic.ufdr import field, many, model, one, report_xml, ts_field, write_package
@@ -321,8 +328,8 @@ CALLS: dict[str, tuple[list[str], tuple, str | None]] = {
     ),
     "a length not read": (
         [TIME, field("Duration", "65"), field("Duration", "a while")],
-        ("incoming", A, None, True),
-        "duration_written_twice",
+        ("incoming", A, 65, True),
+        "field_written_twice",
     ),
     "two times": (
         [TIME, ts_field("TimeStamp", LATER), field("Duration", "65")],
@@ -2361,3 +2368,113 @@ def test_the_paired_audit_finds_a_record_written_with_two_texts_or_two_lengths(t
         assert (m.state, state[call.id]) == ("matched", "in_report")
     other = replace(text, id="r1", text="see you")
     assert match([other], [text, call])[0][0].state == "unmatched"
+
+
+# ---------------------------------------------------------------- tenth review
+
+
+@pytest.mark.parametrize("written", ["(919) 555-0100", "+1 919-555-0100", "919 555 0100"])
+def test_a_number_written_with_spaces_beside_the_same_number_is_one_party(tmp_path, written):
+    """It reads as a name, for the space in it; the record keeps its side, as one From gives it."""
+    number = "+19195550100"
+    head = ["From", "From", "To", "Direction", "Date/Time"]
+    row = [number, written, SAM, "Incoming", XL_ROW[4]]
+    for title, more, table, side in (
+        ("Call Log", (["Duration"], ["60"]), "calls", "from_account_id"),
+        ("SMS Messages", (["Body"], ["hello"]), "messages", "sender_account_id"),
+    ):
+        conn = _sheet(tmp_path, title, head + more[0], row + more[1])
+        q = (
+            f"SELECT direction, identifier, display_name FROM {table} x"  # noqa: S608
+            f" JOIN accounts a ON a.id = {side}"
+        )
+        assert conn.execute(q).fetchall() == [("incoming", number, None)], title
+        assert "sides_written_twice" not in _flags(_payload(conn))
+
+
+def test_a_name_beside_another_number_is_still_two_parties(tmp_path):
+    head = ["From", "From", "To", "Direction", "Date/Time", "Duration"]
+    row = ["+19195550100", "(919) 555-0199", SAM, "Incoming", XL_ROW[4], "60"]
+    conn = _sheet(tmp_path, "Call Log", head, row)
+    assert conn.execute("SELECT from_account_id FROM calls").fetchall() == [(None,)]
+
+
+@pytest.mark.parametrize("lengths", [("00:03:20", "3 min 20"), ("3 min 20", "00:03:20")])
+def test_a_length_beside_one_that_cannot_be_read_is_kept_and_listed(tmp_path, lengths):
+    head = ["From", "To", "Direction", "Date/Time", "Duration", "Duration"]
+    conn = _sheet(tmp_path, "Call Log", head, [SAM, OTHER, "Incoming", XL_ROW[4], *lengths])
+    assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(200,)]
+    flags = _flags(_payload(conn))
+    assert "field_written_twice" in flags and "duration_written_twice" not in flags
+
+
+def test_a_ufdr_length_beside_one_that_cannot_be_read_is_kept_and_listed(tmp_path):
+    call = model("Call", *CALL, TIME, field("Duration", "00:03:20"), field("Duration", "long"),
+                 id="k")  # fmt: skip
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(200,)]
+    assert "field_written_twice" in _flags(payload)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["duration"] == 200
+
+
+@pytest.mark.parametrize(("size", "cut"), [(20_000, False), (32_767, True)])
+def test_each_of_two_texts_is_held_to_excels_cell_limit_on_its_own(tmp_path, size, cut):
+    head = ["From", "To", "Direction", "Date/Time", "Body", "Body"]
+    row = [SAM, OTHER, "Incoming", XL_ROW[4], "a" * size, "b" * 20_000]
+    conn = _sheet(tmp_path, "SMS Messages", head, row)
+    assert any("cell_limit" in f or "limit" in f for f in _flags(_payload(conn))) is cut
+
+
+def _two_phones(tmp_path: Path) -> tuple[sqlite3.Connection, str, str, str]:
+    """One phone's record of a message writes two texts; the other phone's writes the second."""
+    conn = _db()
+    at = field("TimeStamp", "2026-03-05T21:31:00.000-05:00")
+
+    def sms(k: str, *bodies: str) -> str:
+        return model("SMS", field("Source", "SMS"), *(field("Body", b) for b in bodies), at, id=k)
+
+    for sid, records in (
+        ("p1", [sms("s1", "see you at five", "see you at 5")]),
+        ("p2", [sms("s1", "see you at 5"), sms("s2", "see you")]),
+    ):
+        path = write_package(tmp_path / f"{sid}.ufdr", report_xml({"SMS": records}))
+        UfdrImporter(source_id=sid).import_source(path, conn)
+    q = "SELECT id FROM messages ORDER BY source_id, locator"
+    one_, two_, three_ = (i for (i,) in conn.execute(q))
+    return conn, one_, two_, three_
+
+
+def test_a_message_on_another_phone_is_a_copy_by_either_of_its_two_texts(tmp_path):
+    conn, twice, once, other = _two_phones(tmp_path)
+    f = facts(conn, [twice, once, other])
+    assert same_message(f[twice], f[once]) and not same_message(f[twice], f[other])
+    records = Records.read(conn)
+    rows = {i: conn.execute("SELECT ts_utc, body FROM messages WHERE id = ?", (i,)).fetchone()
+            for i in (twice, once, other)}  # fmt: skip
+    assert _message_mirrors(records, twice, *rows[twice]) == [once]
+    assert _message_mirrors(records, once, *rows[once]) == [twice]
+    assert _message_mirrors(records, other, *rows[other]) == []
+
+
+def test_every_page_says_a_call_of_two_lengths_writes_two(tmp_path):
+    """The Timeline, the paired audit and the tracer's own reading of the Timeline line."""
+    call = model("Call", *CALL, *CALLS["two lengths"][0], id="k1")
+    path = write_package(tmp_path / "p.ufdr", report_xml({"Call": [call]}))
+    conn, _payload_ = _import(path)
+    (line,) = [r.what for r in CaseRecords(conn).records if r.kind == "call"]
+    assert line.endswith(", two different lengths")
+    ((sid,),) = conn.execute("SELECT id FROM sources").fetchall()
+    (rec,) = [r for r in _records(conn, sid) if r.kind == "call"]
+    assert _what(rec).endswith("call, two different lengths")
+    disk = sqlite3.connect(tmp_path / "case.db")
+    conn.commit()
+    conn.backup(disk)
+    disk.close()
+    known = TracerFacts(tmp_path / "case.db", {})
+    (fact,) = [f for f in known.recs.values() if f.kind == "call"]
+    assert "two different lengths" in known.said(fact) and "two different lengths" in known.said(
+        fact, screen=False
+    )

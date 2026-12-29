@@ -1225,7 +1225,7 @@ class _Mapper:
         if kind is RecordKind.CHATS and text(chat_id) is None:
             ps = parties.get("participants") or thread_parties(
                 parties.get("from", []),
-                named_once(parties.get("to", [])),
+                named_once(parties.get("to", []), self.app or "unknown"),
                 self.app or "unknown",
             )
             ids = sorted({p.identifier or f"name:{p.name}" for p in ps})

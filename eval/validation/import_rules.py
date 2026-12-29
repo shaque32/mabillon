@@ -317,8 +317,8 @@ def one_time(value: str | None) -> dict[str, Any]:
 
 
 def duration(row: dict[str, Any]) -> int | None:
-    """The call's length; None when it writes two that differ (one not read included)."""
-    lengths = {one_duration(v.strip()) for v in written(row, "duration")}
+    """The call's length; None when it writes two that differ (one not read left aside)."""
+    lengths = {one_duration(v.strip()) for v in written(row, "duration")} - {None}
     return lengths.pop() if len(lengths) == 1 else None
 
 

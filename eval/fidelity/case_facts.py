@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.import_lines import two_lengths
 from eval.fidelity.page_tree import fold
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -50,6 +51,7 @@ class Fact:
     shown_as: str = ""  # the sender as the message's own row prints it, when the case keeps that
     receiver: str = ""
     seconds: int | None = None
+    two_lengths: bool = False  # the import lists its record as writing two
     to: list[str] = field(default_factory=list)  # recipients: "app identifier"
     thread: str | None = None
     title: str = ""
@@ -194,12 +196,14 @@ class Facts:
                 "SELECT id, sender_raw FROM messages WHERE sender_raw IS NOT NULL"
             ):
                 self.recs[i].shown_as = said
+        twice = two_lengths(c)
         for i, src, loc, dev, app, a, b, way, ts, raw, dur in c.execute(
             "SELECT id, source_id, locator, device_id, app, from_account_id, to_account_id,"
             " direction, ts_utc, ts_raw, duration_s FROM calls"
         ):
             f = Fact(i, "call", src, loc, utc(ts), ts, raw, "", app, way)
             f.sender, f.phone, f.seconds = a, dev, dur
+            f.two_lengths = i in twice
             f.sender_app, f.ident, f.name, f.own = self.accounts.get(a, ("", "", "", False))
             f.receiver = self.accounts[b][1] if b in self.accounts else ""
             f.to = [b] if b in self.accounts else []
@@ -413,10 +417,11 @@ class Facts:
         if f.kind == "message":
             return fold(f"\u201c«{f.words}»\u201d")
         call = f"{f.direction} call from {self.party(f.sender)} to {self.party(*f.to)}"
+        none = "two different lengths" if f.two_lengths else "duration not given"
         if not screen:
-            length = "duration not given" if f.seconds is None else f"{f.seconds} s"
+            length = none if f.seconds is None else f"{f.seconds} s"
             return fold(f"«{call}, {length}»")
-        length = "duration not given" if f.seconds is None else length_words(f.seconds)
+        length = none if f.seconds is None else length_words(f.seconds)
         return fold(f"«{call[:1].upper()}{call[1:]}, {length}»")
 
     def party(self, aid: str | None = None) -> str:

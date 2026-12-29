@@ -97,6 +97,7 @@ from eval.fidelity.check_counts import Counts  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.claim_state import ClaimStates  # noqa: E402
+from eval.fidelity.import_lines import two_lengths  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
@@ -535,6 +536,8 @@ class Rec:
     direction: str | None = None
     # the names the case shows beside its parties, by identifier
     names: dict[str, str] = field(default_factory=dict)
+    # a call whose record the import lists as writing two different lengths
+    two_lengths: bool = False
 
 
 def _utc_said(r: Rec) -> str:
@@ -577,6 +580,9 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     ):
         recs[rid] = Rec(rid, sid, loc, "contact", name, None, None, None, [ident or ""])
     held = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for rid in two_lengths(c):
+        if rid in recs:
+            recs[rid].two_lengths = True
     if "attachments" in held:
         for rid, sid, loc, mid, name in c.execute(
             "SELECT id, source_id, locator, message_id, file_name FROM attachments"
@@ -791,7 +797,8 @@ _CASE_ID_RE = re.compile(r"\(?(?:acct|person|dev|stip|link|para|contact):[^\s()]
 MABILLON_WORDS = frozenset(
     {
         "[call]", "[contact]", "incoming", "outgoing", "missed", "unknown", "call", "calls",
-        "from", "to", "duration", "not given", "s", "LEAPP UTC epoch", "UTC epoch seconds",
+        "from", "to", "duration", "not given", "two different lengths", "s",
+        "LEAPP UTC epoch", "UTC epoch seconds",
         "(untitled)", "(no name)",
         "(no file name)", "this phone", "used", "Phone", "FaceTime", "video", "audio", "Calls",
         "Messages", "contact list",
@@ -856,7 +863,7 @@ _INNER_LI = re.compile(r"<li>(?:(?!<li>|</li>).)*</li>", re.S)
 # A call's length at the end of its line, in the screen's reading words ("2 min 3 s",
 # "1 h 4 min") or in seconds ("123 s", "duration 123 s")
 _READ_LENGTH = re.compile(
-    r", (?:duration not given|(?:duration )?"
+    r", (?:duration not given|two different lengths|(?:duration )?"
     r"(?:\d+ h(?: \d+ min)?(?: \d+ s)?|\d+ min(?: \d+ s)?|\d+ s))$"
 )
 
@@ -1729,7 +1736,8 @@ class Tracer:
         if rec.kind == "call":
             probe = Report()
             # the line under a card's quote writes a missing length its own way
-            whole = whole.replace(", duration unknown", ", duration not given")
+            none = ", two different lengths" if rec.two_lengths else ", duration not given"
+            whole = whole.replace(", duration unknown", none)
             self._call_line("", whole, rec, self.rows_of(rec.id), probe)
             return bool(quote.strip()) and probe.ok()
         return bool(quote.strip()) and quote.strip() in (rec.body or "")
@@ -2070,11 +2078,11 @@ class Tracer:
         """A call's line Mabillon wrote: its length is its record's, and each number or handle
         it shows is in its original row."""
         length = _READ_LENGTH.search(what)
-        shown = (
-            None
-            if length is None or length.group(0) == ", duration not given"
-            else reading_seconds(length.group(0))
-        )
+        none = ", two different lengths" if rec.two_lengths else ", duration not given"
+        shown = None
+        if length is not None and length.group(0) != none:
+            # the other wording is no length a record can have
+            shown = reading_seconds(length.group(0)) if re.search(r"\d", length.group(0)) else -1
         if length is None or shown != rec.duration_s:
             rep.add(
                 WRONG_VALUE,

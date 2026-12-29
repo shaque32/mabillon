@@ -2212,8 +2212,9 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         else:
             c_utc.not_checked += 1
         lengths = [seconds(v) for v in x.durations]
-        secs = lengths[0] if lengths else None
-        if len(set(lengths)) > 1:
+        read = {n for n in lengths if n is not None}  # one not read beside it changes nothing
+        secs = next(iter(read), None)
+        if len(read) > 1:
             c_dur.see(dur is None, loc)  # two that differ: neither is taken
         elif secs is not None:
             c_dur.see(dur == secs, loc)

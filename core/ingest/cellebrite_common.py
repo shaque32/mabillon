@@ -912,9 +912,22 @@ def _two_people(a: Party, b: Party, app: str) -> bool:
         return not same_party(a, b, app)
     if _one_cell(a, b):
         return False
+    if _one_number(a, b, app):
+        return False
     if plain_name(a.name) != plain_name(b.name):
         return True
     return (a.identifier is None) != (b.identifier is None) and a.owner != b.owner
+
+
+def _one_number(a: Party, b: Party, app: str) -> bool:
+    """Whether two cells write one phone number, of which one is read as a name because it holds a
+    space: "(919) 555-0100" beside "+19195550100"."""
+    if a.cell is None or b.cell is None:  # a UFDR states which of the two a value is
+        return False
+    x, y = (p.identifier if p.identifier is not None else p.name or "" for p in (a, b))
+    if not (_PHONE_RE.fullmatch(x.strip()) and _PHONE_RE.fullmatch(y.strip())):
+        return False
+    return party_key(x, app) == party_key(y, app)
 
 
 def identified_first(side: list[Party]) -> list[Party]:
@@ -937,8 +950,8 @@ def _one_cell(a: Party, b: Party) -> bool:
 def _one_party(a: Party, b: Party, app: str) -> bool:
     """`same_party`, two names alone compared as `plain_name` does."""
     if a.identifier is None and b.identifier is None:
-        return plain_name(a.name) == plain_name(b.name)
-    return same_party(a, b, app)
+        return plain_name(a.name) == plain_name(b.name) or _one_number(a, b, app)
+    return same_party(a, b, app) or _one_number(a, b, app)
 
 
 def sides_written_twice(row: Row, senders: list[Party], app: str) -> bool:
@@ -977,7 +990,13 @@ def _in_full(side: list[Party], app: str) -> Party:
     owner's mark that any further writing of the same party gives."""
     again = [p for p in side if _one_party(p, side[0], app)]
     owner = any(p.owner for p in again)
-    name = next((p.name for p in again if p.name is not None), None)
+    # a number read as a name is the account's number again, not its name
+    names = (
+        p.name
+        for p in again
+        if p is side[0] or p.identifier is not None or not _one_number(p, side[0], app)
+    )
+    name = next((x for x in names if x is not None), None)
     return replace(side[0], name=name, owner=owner)
 
 
@@ -1334,15 +1353,15 @@ def call_columns_disagree(row: Row) -> bool:
     return missed and any(_says_connected(v) for v in values)
 
 
-def _row_duration(row: Row) -> tuple[int | None, bool]:
-    """A call's length, and whether the record writes two that differ: then none is stored."""
+def _row_duration(row: Row) -> tuple[int | None, bool, bool]:
+    """A call's length, whether the record writes two that differ (then none is stored), and
+    whether the length stands beside another value that cannot be read."""
     cells = row.every("duration")
-    lengths = [parse_duration(c) for c in cells]
-    # one that cannot be read is compared by its words
-    said = {row.compared(str(c)) if n is None else n for n, c in zip(lengths, cells, strict=True)}
-    if len(said) > 1:
-        return None, True
-    return (lengths[0] if lengths else None), False
+    read = {n for c in cells if (n := parse_duration(c)) is not None}
+    unread = {row.compared(str(c)) for c in cells if parse_duration(c) is None}
+    if len(read) > 1 or (not read and len(unread) > 1):
+        return None, True, False
+    return next(iter(read), None), False, bool(read and unread)
 
 
 def direction_columns_disagree(value: str) -> bool:
@@ -2971,17 +2990,18 @@ def _side_account(
     return w.account(app, p, locator, scope)
 
 
-def named_once(to: list[Party]) -> list[Party]:
-    """A message's receivers, but for one a further To column gives by name alone that another
-    names with an identifier: one receiver, not two (the record is listed). A name of which one
-    only carries the owner's mark stays: which of the two is the owner is not known."""
+def named_once(to: list[Party], app: str) -> list[Party]:
+    """A message's receivers, but for one a further To column gives by name alone (or by a number
+    read as a name) that another names with an identifier: one receiver, not two (the record is
+    listed). A name of which one only carries the owner's mark stays: which of the two is the
+    owner is not known."""
 
     def again(p: Party) -> bool:
         return p.identifier is None and any(
             q.identifier is not None
             and None not in (p.cell, q.cell)
             and not _one_cell(p, q)
-            and plain_name(p.name) == plain_name(q.name)
+            and (plain_name(p.name) == plain_name(q.name) or _one_number(p, q, app))
             and p.owner == q.owner
             for q in to
         )
@@ -2997,9 +3017,9 @@ def _messages(
     for r in rows:
         app = _app(r, app_hint or ("SMS" if kind is RecordKind.SMS else "unknown"))
         senders = r.parties("from")
-        to_parties = named_once(r.parties("to"))
+        to_parties = named_once(r.parties("to"), app)
         participants = r.parties("participants")
-        counterpart = named_once(r.parties("parties"))
+        counterpart = named_once(r.parties("parties"), app)
         owner_acct_parties = r.parties("owner_account")
 
         # thread key
@@ -3220,7 +3240,7 @@ def _messages(
             r, app, senders if why != _SIDES_TWICE else [], why != "direction_columns_disagree"
         ):
             w.flag(tc, "field_written_twice", r.locator)
-        if len(body) >= EXCEL_CELL_LIMIT:
+        if any(len(t) >= EXCEL_CELL_LIMIT for t in body.split(TEXTS_APART)):
             cov.counters["bodies_at_excel_cell_limit"] += 1
             _listed(tc.flagged_locators, "body_at_excel_cell_limit", r.locator)
         w.messages.append(
@@ -3364,15 +3384,17 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         elif call_kind_unread(r):
             w.flag(tctx.tc, "call_kind_not_read", r.locator)
         ts = _row_time(r, tctx, cov)
-        duration, two_durations = _row_duration(r)
+        duration, two_durations, beside_unread = _row_duration(r)
         if two_durations:
             w.flag(tctx.tc, "duration_written_twice", r.locator)
             above = all((parse_duration(c) or 0) > 0 for c in r.every("duration"))
             cov.two_lengths.setdefault("answered" if above else "open", []).append(
                 f"call:{w.src}:{r.locator}"
             )
-        if _time_unsure(r, tctx) or written_twice(
-            r, calls_app(app), callers if why is None else [], direction=False
+        if (
+            _time_unsure(r, tctx)
+            or beside_unread
+            or written_twice(r, calls_app(app), callers if why is None else [], direction=False)
         ):
             w.flag(tctx.tc, "field_written_twice", r.locator)
         w.calls.append(

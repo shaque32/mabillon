@@ -232,7 +232,7 @@ def _most_pairs(here: list[Facts], there: list[Facts]) -> int:
     best = _most_pairs(rest, there)
     for k, other in enumerate(there):
         near = head.utc and other.utc and abs(head.utc - other.utc) <= timedelta(minutes=2)
-        if near and head.body == other.body:
+        if near and head.texts == other.texts:
             best = max(best, 1 + _most_pairs(rest, there[:k] + there[k + 1 :]))
     return best
 
@@ -253,10 +253,12 @@ def test_what_each_phone_lacks_matches_every_pairing_tried_on_random_exchanges()
             for source, into, at in (("p", here, start), ("q", there, start + off)):
                 if rng.random() < 0.8:
                     utc = None if rng.random() < 0.05 else at
-                    into.append(Facts(f"msg:{source}:{k}", f"t-{source}", source, text, utc))
+                    into.append(
+                        Facts(f"msg:{source}:{k}", f"t-{source}", source, frozenset({text}), utc)
+                    )
         pairs = _most_pairs(here, there)
         assert selection_module.not_copied(here, there) == (len(here) - pairs, len(there) - pairs)
-        by_text = sum((Counter(x.body for x in here) & Counter(x.body for x in there)).values())
+        by_text = sum((Counter(x.texts for x in here) & Counter(x.texts for x in there)).values())
         seen["off"] += off != timedelta(0)
         seen["short"] += pairs < by_text  # where text alone would count too many copies
         seen["untimed"] += any(x.utc is None for x in here + there)
