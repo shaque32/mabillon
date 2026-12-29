@@ -328,7 +328,6 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   raised number in a sentence, which may be a footnote's mark (govdoc.page_break_note).
 # 0.54.2: a claim whose typed words do not fit it, beside a call that may hold them, says so, not
 #   "no record was searched"; "no check settles" for the other untested claims' step and rule 3a.
-#   0.54.0 and 0.54.1 are PRs #398 and #396, merged before.
 # 0.55.0 (the phone-zone hold, signed 2026-12-25,
 #   core/audit/zone_hold.py): each answer about a phone's time zone is listed in Limitations like
 #   a given zone, with the signed question and answer and who gave it and when; a phone answered

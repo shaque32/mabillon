@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from core import pipeline
+from core.audit import told_or_typed
 from core.audit.assumption_filler import LocalAssumptionFiller
 from core.audit.assumptions import TemplateAssumptionBuilder
 from core.bundle import export
@@ -42,20 +43,21 @@ OURS = re.compile(r"not tested|no check|settles|Refused|record was searched", re
 Case = tuple[PageReader, dict[str, str], Path]
 
 
-def _rows(text: str) -> str:
-    who = dict(people=["Daniel Petrov" if text == SPOKEN else "Ivan Orlov"], quoted_text=QUOTE)
+def _rows(text: str, name: str | None = None) -> str:
+    name = name or ("Daniel Petrov" if text == SPOKEN else "Ivan Orlov")
+    who = dict(people=[name], quoted_text=QUOTE)
     day = W("March 3, 2026", "2026-03-03T00:00", "2026-03-04T00:00")
     rows = [proposal("sender", **who), proposal("record_time", **who, window=day)]
     return json.dumps({"assumptions": [r.model_dump() for r in rows]})
 
 
-def _made(db: Path, text: str) -> Case:
+def _made(db: Path, text: str, name: str | None = None) -> Case:
     conn = run_pipeline.build_case("case01", db)
     conn.execute("UPDATE claims SET text = ? WHERE id = 'C09'", (text,))
     for (cid,) in conn.execute("SELECT id FROM claims WHERE id != 'C09'").fetchall():
         set_claim_status(conn, cid, ClaimStatus.REMOVED, "expert:t")  # logged, as a bundle asks
     filler = LocalAssumptionFiller(
-        FakeModel(_rows(text)), conn, template="{claim} {paragraph} {templates} {channels}"
+        FakeModel(_rows(text, name)), conn, template="{claim} {paragraph} {templates} {channels}"
     )
     parts = dataclasses.replace(
         fake_components(accept=False), assumptions=TemplateAssumptionBuilder(filler)
@@ -199,4 +201,41 @@ def test_the_bundle_holds_the_call_and_the_message_the_reason_names(spoken, tmp_
             rows = z.read(next(n for n in z.namelist() if n.endswith(f"tables/{table}.jsonl")))
             ids = [json.loads(line)["id"] for line in rows.decode().splitlines()]
             assert ids and all(i in _logged(spoken) for i in ids)
+    conn.close()
+
+
+def test_a_record_named_only_in_a_refused_answer_stays_out_of_the_bundle(tmp_path):
+    """The refusal repeats the name the model gave, here the words of the call reason with a
+    message's id: only the records the check itself named ship (Grok on #399)."""
+    mid = "msg:item1:Chats!940"
+    name = f"{told_or_typed.SPOKEN} ({mid})"
+    r, _pages, db = _made(tmp_path / "case01.db", SPOKEN, name)
+    logged = str(r.words.logged["C09"]["not_tested"])
+    assert logged.startswith(NOT_SET_UP) and name in logged
+    conn = connect(db)
+    p = export.plan(conn, pipeline.view_run(conn), ())
+    row = conn.execute("SELECT rowid FROM messages WHERE id = ?", (mid,)).fetchone()[0]
+    assert row not in p.keep["messages"]
+    conn.close()
+
+
+def test_an_audit_stored_without_the_named_records_exports_without_them(tmp_path, monkeypatch):
+    append = pipeline.audit_log.append
+
+    def older(conn, when, actor, action, payload, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+        payload = {k: v for k, v in payload.items() if k != "not_tested_records"}
+        return append(conn, when, actor, action, payload, *a, **k)
+
+    monkeypatch.setattr(pipeline.audit_log, "append", older)
+    case = _made(tmp_path / "case01.db", SPOKEN)
+    monkeypatch.undo()
+    conn = connect(case[2])
+    assert _logged(case).startswith(MAYBE_SPOKEN)
+    assert "not_tested_records" not in pipeline.view_run(conn)
+    out = tmp_path / "bundle.zip"
+    export.export_bundle(conn, out, "expert:Test Expert", counsel_confirmed=True)
+    assert not [f for f in verify_bundle(out) if f.level == FAIL]
+    with zipfile.ZipFile(out) as z:
+        for table in ("calls", "messages"):
+            assert not z.read(next(n for n in z.namelist() if n.endswith(f"tables/{table}.jsonl")))
     conn.close()

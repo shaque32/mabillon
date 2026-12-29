@@ -16,13 +16,16 @@
   - Such a claim's page and report say that typed words were found and do not fit, and that a call
     may hold the words, not "no record was searched". The next step, the label's second part and
     rule 3a's plain line now say "no check settles" the claim for every untested one (report
-    0.54.1).
+    0.54.2).
   - Everyone the import lists on a call counts, not only the first person it stores.
-  - An export without the "records" part holds the call and the messages that reason names.
+  - An export without the "records" part holds the call and the messages that reason names. The run
+    stores their ids beside the reason (`not_tested_records` in the audit log); they are never read
+    out of its words, which may repeat a refused answer of the model.
   - A word the program knows ("Said", "An", "DAY", "Time") is read as somebody's name where a person
-    stands: "told Said on June 2", "sent SAID the message". There a claim about a stranger of
-    that name is refused; before, it could come out Supported. Known, open: in other places of a
-    sentence such a name may still be read as a plain word.
+    stands: "told Said on June 2", "sent SAID the message", "SAID asked REYES". There a claim
+    about a stranger of that name is refused; before, it could come out Supported. Known, open: in
+    other places of a sentence ("SAID then asked REYES") such a name may still be read as a plain
+    word.
 - Where: PR #399
 - Verified: `tests/test_told_or_typed.py`. 4,000 random logs against such claims, checked on the raw
   rows and a hidden list of what was said aloud: 216 wrong "contradicted" before, 0 now, and the

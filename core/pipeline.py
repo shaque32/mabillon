@@ -564,6 +564,9 @@ class RunResult:
     manifest: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     unlabeled: dict[str, str] = field(default_factory=dict)  # claim id -> why it was not labeled
     not_tested: dict[str, str] = field(default_factory=dict)  # claim id -> why nothing was checked
+    # claim id -> the calls and messages code named in that reason (told_or_typed): a bundle holds
+    # them (core/bundle/export.py)
+    not_tested_records: dict[str, list[str]] = field(default_factory=dict)
     # claim id -> the challenge step's searches (core/audit/challenge.py), one audit entry each
     challenge: dict[str, list[dict[str, object]]] = field(default_factory=dict)
     # claim id -> the testability step's tries at it (core/audit/testability.py)
@@ -942,6 +945,11 @@ def latest_attempt(conn: sqlite3.Connection) -> dict | None:
             "manifest": {p["claim_id"]: p["manifest"] for p in finished},
             "unlabeled": {p["claim_id"]: p["unlabeled"] for p in finished if p.get("unlabeled")},
             "not_tested": {p["claim_id"]: p["not_tested"] for p in finished if p.get("not_tested")},
+            "not_tested_records": {
+                p["claim_id"]: p["not_tested_records"]
+                for p in finished
+                if p.get("not_tested_records")
+            },
             "components": config.get("components", {}),
             "stored_items": last.get("stored_items", 0),
             "dropped_labels": last.get("dropped_labels", 0),
@@ -1415,6 +1423,9 @@ class _Run:
                     assumptions = [*repair.assumptions, *dates]
             if not asks_the_records(assumptions):
                 self.result.not_tested[claim.id] = not_tested_reason(why)
+                named = getattr(c.assumptions, "named_records", None)
+                if callable(named) and (records := named(claim.id)):
+                    self.result.not_tested_records[claim.id] = records
         for a in assumptions:
             if a.claim_id != claim.id:
                 raise invariants.InvariantViolation(f"assumption {a.id} built for {a.claim_id}")
@@ -1748,6 +1759,7 @@ def run_audit(
                         "manifest": result.manifest[claim.id],
                         "unlabeled": result.unlabeled.get(claim.id),
                         "not_tested": result.not_tested.get(claim.id),
+                        "not_tested_records": result.not_tested_records.get(claim.id, []),
                         # running totals, so an unfinished run's report can print them
                         "stored_items": result.stored_items,
                         "dropped_labels": result.dropped_labels,
@@ -1807,6 +1819,7 @@ def run_audit(
                     "model_outputs_reused": result.model_outputs_reused,
                     "unlabeled": result.unlabeled,
                     "not_tested": result.not_tested,
+                    "not_tested_records": result.not_tested_records,
                     "rejected_assumptions": [
                         {"template_id": r.proposal.template_id, "reason": r.reason}
                         for r in getattr(components.assumptions, "rejected", ())

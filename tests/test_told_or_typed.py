@@ -463,6 +463,14 @@ def test_a_stranger_in_capitals_is_refused_before_the_message(name: str):
         assert word not in [text[a:b] for a, b in plain_sentence.names(text)]
 
 
+@pytest.mark.parametrize("name", ["SAID", "ASKED"])
+def test_a_stranger_in_capitals_is_refused_as_the_first_word(name: str):
+    text = f'{name} asked Marcus Reyes, "{QUOTE}", on June 2, 2026.'
+    assert audit(case(DAY, None), text)[0] is Verdict.UNPROVEN
+    known = f'Marcus Reyes asked DIAZ, "{QUOTE}", on June 2, 2026.'
+    assert audit(case(DAY, None), known, who=("Marcus Reyes", "DIAZ"))[0] is Verdict.SUPPORTED
+
+
 LISTS = [SEVERAL_ON_A_SIDE_KEY, NO_SIDE_KEY]
 
 
