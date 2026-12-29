@@ -929,8 +929,9 @@ def identified_first(side: list[Party]) -> list[Party]:
 
 
 def _one_cell(a: Party, b: Party) -> bool:
-    """Whether two parties are lines of one text cell."""
-    return a.cell is not None and a.cell is b.cell
+    """Whether two parties are lines of one text cell, of which the second may be the rest of the
+    first: not where each line states its own role."""
+    return a.cell is not None and a.cell is b.cell and None in (a.role, b.role)
 
 
 def _one_party(a: Party, b: Party, app: str) -> bool:
@@ -3140,6 +3141,7 @@ def _messages(
             cov.counters["direction_stated"] += 1
         base_sender, base_recips = sender_id, list(recip_ids)
         counterpart_ids: tuple[str, ...] = ()
+        line_left = False
 
         sms_keys: tuple[str, str | None, str, str] | None = None
         if kind is RecordKind.SMS:
@@ -3147,6 +3149,13 @@ def _messages(
                 to_parties if direction is MessageDirection.OUTGOING else senders
             )
             other = [p for p in other if not p.owner]
+            # where the lines of a Parties cell state roles, each stands on its own side
+            stated_to = [p for p in other if counterpart and p.role == "to"]
+            stated_from = [p for p in other if counterpart and p.role == "from"]
+            if direction is MessageDirection.INCOMING:
+                other = stated_from or [p for p in other if p not in stated_to] or other
+            else:
+                other = [p for p in other if p not in stated_from] or other
             if not other and not counterpart and direction is not MessageDirection.INCOMING:
                 # a direction not known when read (row M7 waiting on the owner's accounts, or
                 # no side): grouped by the written To when no sender is written (Claude review
@@ -3166,9 +3175,18 @@ def _messages(
                     # first alone, a text naming no sender would say nothing of the others
                     chat_key = f"sms:row:{r.locator}"
                 if counterpart:
-                    named = other if several else [_in_full(identified_first(other), app)]
+                    more = _others_left_out(other, app)
+                    received = direction is MessageDirection.INCOMING
+                    # a further line of one cell may be the rest of the name above it, or another
+                    # person: a receiver, as in a To cell; of senders the first is kept, as in a
+                    # From cell, and the record is listed
+                    named = other if several or (more and not received) else [
+                        _in_full(identified_first(other), app)]  # fmt: skip
+                    line_left = more and received and not several and sender_id is None
                     counterpart_ids = tuple(w.account(app, p, r.locator, scope) for p in named)
                     sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_ids)
+                    if received and stated_from:
+                        recip_ids += [w.account(app, p, r.locator, scope) for p in stated_to]
             else:
                 chat_key = f"row:{r.locator}"
 
@@ -3217,9 +3235,18 @@ def _messages(
         body, two_bodies = _row_body(r)
         if two_bodies:
             w.flag(tc, "body_written_twice", r.locator)
-        if _time_unsure(r, tctx) or (
-            written_twice(
-                r, app, senders if why != _SIDES_TWICE else [], why != "direction_columns_disagree"
+        if line_left:
+            cov.counters["messages_with_multiple_senders_first_kept"] += 1
+        if (
+            _time_unsure(r, tctx)
+            or line_left
+            or (
+                written_twice(
+                    r,
+                    app,
+                    senders if why != _SIDES_TWICE else [],
+                    why != "direction_columns_disagree",
+                )
             )
         ):
             w.flag(tc, "field_written_twice", r.locator)

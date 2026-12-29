@@ -22,7 +22,7 @@ from core.ingest.cellebrite_common import Row, _row_body, written_twice
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
 from core.report.html import item_note
 from core.report.restore import match_notes
-from core.restore.match import Index, around, find, verify
+from core.restore.match import Index, around, find, find_every, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches
 from core.restore.view import Line
 from core.selection.audit import Row as SelectionRow
@@ -2241,3 +2241,83 @@ def test_a_text_with_a_line_of_its_own_bar_is_one_text(tmp_path, line):
     item = EvidenceItem.model_construct(record_id=mid, assumption_id="none", quote="left")
     assert item_note(conn, item) == ""
     assert holds_quote(f"left {line} right", body)
+
+
+# ---------------------------------------------------------------- found by the sixth PR review
+
+
+@pytest.mark.parametrize("way", ["Outgoing", "Incoming"])
+def test_a_further_line_of_one_parties_cell_is_never_passed_over(tmp_path, way):
+    """A line with no identifier may be the rest of the name above it, or another person."""
+    head = ["Parties", "Body", "Timestamp", "Direction"]
+    cell = f"{OTHER} Bob\nCarol Jones"
+    conn = _sheet(tmp_path, "SMS Messages", head, [cell, "hello", XL_ROW[4], way])
+    ((_d, sender, *_x),) = _rows(conn)
+    names = {n for (n,) in conn.execute(
+        "SELECT a.display_name FROM message_recipients r JOIN accounts a ON a.id = r.account_id"
+    )}  # fmt: skip
+    if way == "Outgoing":  # as a To cell of these two lines
+        assert (sender, names) == (None, {"Bob", "Carol Jones"})
+    else:  # as a From cell: the first line, and the record is listed
+        assert (sender, names) == (OTHER, set())
+        assert set(_flags(_payload(conn))) == {"field_written_twice"}
+
+
+def test_two_lines_of_one_cell_that_each_state_a_role_are_two_people(tmp_path):
+    cell = "To: Bob Smith\nTo: Carol Jones"
+    head = ["Parties", "Timestamp", "Direction"]
+    conn = _sheet(tmp_path, "Call Log", head, [cell, XL_ROW[4], "Outgoing"])
+    assert conn.execute("SELECT to_account_id FROM calls").fetchall() == [(None,)]
+    names = {n for (n,) in conn.execute("SELECT display_name FROM accounts")}
+    assert names == {"Bob Smith", "Carol Jones"}
+    assert set(_flags(_payload(conn))) == {"call_side_names_several"}
+
+
+def test_an_axiom_quoted_copy_shares_the_thread_beside_a_member_named_twice(tmp_path):
+    rest = [h for h in AX_HIT if h[0] not in ("Sender", "Recipient")]
+    members = [("Partner", OTHER), ("Participants", f"{OTHER}\n{SAM}")]
+    quoted = [("Quoted Message", "bye"), ("Quoted Message Sender", "Jo Lee")]
+    conn = _axiom(tmp_path, [("Sender", "Jo Lee"), *members, *rest, *quoted])
+    assert conn.execute("SELECT count(DISTINCT sender_account_id) FROM messages").fetchone() == (1,)
+    assert conn.execute("SELECT count(*) FROM threads").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("name", ["Text", "To", "From"])
+def test_an_undated_axiom_hit_filled_under_another_name_is_kept(tmp_path, name):
+    value = "bye" if name == "Text" else THIRD
+    conn = _axiom(tmp_path, [*AX_HIT, (name, "")], [(name, value)])
+    assert conn.execute("SELECT count(*) FROM messages").fetchone() == (2,)
+    (table,) = _payload(conn)["tables"]
+    assert not table["rows_skipped"]
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_whole_text_is_preferred_to_the_start_of_the_other(tmp_path, turned):
+    whole, longer = "need 2 more by friday", "need 2 more by friday or else"
+    first, second = (whole, longer) if turned else (longer, whole)
+    conn = _excel(tmp_path, [*XL_HEAD, "Text"], [*XL_ROW[:3], first, *XL_ROW[4:], second])
+    ((body,),) = conn.execute("SELECT body FROM messages").fetchall()
+    index = Index.from_db(conn)
+    for out in (find(whole, index), find_every(whole, index)):
+        (m,) = out.found
+        assert around(body, m.spans) == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("cell", "way", "sender", "receivers"),
+    [
+        (f"From: {OTHER}\nTo: {THIRD}", "Incoming", OTHER, [THIRD]),
+        (f"To: {THIRD}\nFrom: {OTHER}", "Incoming", OTHER, [THIRD]),
+        (f"From: {SAM}\nTo: {OTHER}", "Outgoing", None, [OTHER]),
+        (f"To: {OTHER}\nTo: {THIRD}", "Outgoing", None, [OTHER, THIRD]),
+        (f"From: {OTHER}", "Incoming", OTHER, []),
+        (f"From: {OTHER}\nFrom: {THIRD}", "Incoming", None, []),
+    ],
+)
+def test_a_texts_parties_cell_is_read_by_the_roles_it_writes(
+    tmp_path, cell, way, sender, receivers
+):
+    head = ["Parties", "Body", "Timestamp", "Direction"]
+    conn = _sheet(tmp_path, "SMS Messages", head, [cell, "hello", XL_ROW[4], way])
+    assert _rows(conn)[0][1] == sender
+    assert _receivers(conn) == receivers

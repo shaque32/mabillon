@@ -858,6 +858,7 @@ class _Mapper:
         self.names = [field_name(n) for n in art.fields]
         self.further = art.further
         rows: dict[str, list[Row]] = {fn.written: [] for fn in ts_fields} or {"": []}
+        read_all = kind in _MESSAGES_AND_CALLS
         self.copies = []
         n_copies = 0
         for loc, hit in art.hits:
@@ -865,6 +866,7 @@ class _Mapper:
                 text(hit.get(fn.written)) is None
                 and not isinstance(hit.get(fn.written), datetime)
                 and not self._every(key, (fn.base,), loc, hit)
+                and not (read_all and key in (*_COMPARED, *_SIDES) and self._all(key, loc, hit))
                 for key, fn in used.items()
                 if key not in _NOT_CONTENT
             ) and all(text(hit.get(fn.written)) is None for fn in ts_fields):
@@ -1226,7 +1228,7 @@ class _Mapper:
                 named_once(parties.get("to", [])),
                 self.app or "unknown",
             )
-            ids = sorted(p.identifier or f"name:{p.name}" for p in ps)
+            ids = sorted({p.identifier or f"name:{p.name}" for p in ps})
             chat_id = "participants:" + "|".join(ids) if ids else f"row:{loc}"
         cv: dict[str, Cell] = {
             "chat_id": chat_id,

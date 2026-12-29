@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from eval.fidelity.case_facts import Fact, Facts, utc
 from eval.fidelity.case_words import CaseWords, Paragraph
 from eval.fidelity.check_counts import COPY, HOUR, Counts, words
+from eval.fidelity.near_misses import BAR, texts_in
 from eval.fidelity.signs import holds
 
 QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
@@ -260,6 +261,12 @@ class CaseQuotes:
                 f"{who} quotes only part of {k} message{'' if k == 1 else 's'}; the whole message"
                 " is shown, the quoted words marked."
             )
+        if k := sum(len(texts_in(x.row[i].words)) > 1 for i in x.picks):
+            out.append(
+                f"{k} message{'' if k == 1 else 's'} {who} quotes {'holds' if k == 1 else 'hold'}"
+                f" two different texts, apart by a line with {BAR}. Which one was sent is not"
+                " known; both are shown."
+            )
         return out
 
     def _edges(self, x: Exchange) -> list[str]:
@@ -317,15 +324,19 @@ class CaseQuotes:
         return out
 
     def _cut(self, x: Exchange, i: int) -> bool:
-        """Whether the paragraph quotes only some of a message's words."""
+        """Whether the paragraph quotes only some of a message's words; of a message of two texts,
+        only some of either."""
         f = x.row[i]
-        rest = f" {' '.join(words(f.words))} "
-        for q in self.quotes[x.paragraph]:
-            if f.id in q.sure:
-                for piece in re.split(r"\.{3,}|…", q.words):
-                    if w := words(piece):
-                        rest = rest.replace(f" {' '.join(w)} ", " ", 1)
-        return bool(rest.strip())
+        left = []
+        for body in texts_in(f.words):
+            rest = f" {' '.join(words(body))} "
+            for q in self.quotes[x.paragraph]:
+                if f.id in q.sure:
+                    for piece in re.split(r"\.{3,}|…", q.words):
+                        if w := words(piece):
+                            rest = rest.replace(f" {' '.join(w)} ", " ", 1)
+            left.append(bool(rest.strip()))
+        return all(left)
 
     def tags(self, x: Exchange, i: int) -> list[str]:
         """What a message in an exchange is marked with: quoted here, not quoted, or quoted in

@@ -16,7 +16,7 @@
     stay open on a claim that quotes either and say that the record holds two texts. The count check (1.6.6)
     holds such a record as a possible copy of a row with either text. A record of two texts gives no near-miss
     hint, and none is named beside one that is close (nearest_record 1.1.2). The exhibit matcher (1.1.1) looks
-    in each text on its own. The report (0.54.1) and the claim page say beside a cited record that it holds
+    in each text on its own, and prefers one the exhibit quotes whole. The report (0.54.1) and the claim page say beside a cited record that it holds
     two texts.
   - A call with two lengths that are both above 0 was answered, whichever is right, so it still contradicts
     "no contact" (absence 1.4.3). With one of them 0 the claim stays open, and the check says why.
@@ -27,7 +27,9 @@
   - Every name of the field is read: a call's Callee beside To, a message's Recipient beside To, and AXIOM's
     Partner beside Phone Number, of which only the first was read. A text (SMS or MMS) whose parties have no
     role and are several names each as a receiver when sent, and no sender when received, where only the first
-    was stored.
+    was stored. An Excel or PDF text's Parties cell is read by the roles its lines state.
+  - An AXIOM message with no time that fills only a field's other names (Text, where others fill Message) was
+    skipped as empty, and is imported.
   - A name in one From column and an identifier in another are never joined: whether they are one sender is
     not known, so there is no direction and no side, and a "no contact" claim stays open on it. An identifier
     that carries the same name is the one sender.
@@ -58,7 +60,8 @@
     the chat's members and no To, for a receiver named only by a name, and for a chat message whose
     own Participants give a role; the import check expected "outgoing" for a Status "Sent" whose
     sender the record marks not the owner's.
-  - The citation tracer reads the coverage page's new lines word for word, and a text or a time kept
+  - The citation tracer reads the coverage page's new lines, and those beside a cited message of two texts,
+    word for word, and a text or a time kept
     twice against the record's own fields.
   Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
   tracer 0.8.2, quote check 1.2.1, sender check 1.4.4, time check 1.6.7, weekday check 1.2.5, count

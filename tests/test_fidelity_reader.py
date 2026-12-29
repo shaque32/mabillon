@@ -27,6 +27,7 @@ from core import pipeline
 from core.db import connect
 from core.ingest import coverage
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
+from core.report.html import TWO_TEXTS
 from eval import run_pipeline
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
@@ -493,6 +494,52 @@ def test_a_given_zone_is_told_as_set_aside_for_a_phone_that_changed_zone(case, t
     assert "The phone's time zone is an expert statement" not in said[False]
     assert aside in said[False]
     assert "expert:jane said on 2026-12-01T00:00:00Z that" in said[False]
+
+
+def test_a_cited_message_that_holds_two_texts_is_read_as_the_pages_say_it(case, tmp_path):
+    """The line beside the cited record, and the Selection audit's, and no word of a cut quote."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    rows = c.execute(
+        "SELECT DISTINCT a.claim_id, m.id, m.body FROM evidence_items e JOIN messages m"
+        " ON m.id = e.record_id JOIN assumptions a ON a.id = e.assumption_id"
+        " WHERE e.stance != 'irrelevant' AND e.quote = m.body ORDER BY 1, 2"
+    ).fetchall()
+    placed = tc.page_reader(db, ZONES).quotes.quotes.values()
+    quoted = {i for quotes in placed for q in quotes for i in q.sure}
+    cid, mid, body = next(x for x in rows if x[1] in quoted)
+
+    def drawn(name: str, path: str, **query: str) -> Counter:
+        r = tc.page_reader(db, ZONES)
+        page = App(str(db), expert="Test Expert", port=8765).handle(
+            Request("GET", path, dict(query), dict(HOST))
+        )
+        said.append(page.text)
+        return _faults(r, name, page.text)
+
+    pages = [("report.html", "/report", {}), (f"claim_{cid}.html", "/claim", {"id": cid}),
+             ("selection.html", "/selection", {})]  # fmt: skip
+    said: list[str] = []
+    before = [drawn(n, p, **q) for n, p, q in pages]
+    assert not any("two different texts" in x for x in said)
+    c.execute("UPDATE messages SET body = ? WHERE id = ?", (f"{body}\n‖\nsee you never", mid))
+    c.commit()
+    c.close()
+    said.clear()
+    after = [drawn(n, p, **q) for n, p, q in pages]
+    assert all("two different texts" in x for x in said)
+    # as many faults as before (the stand-in case has its own), and none on the lines themselves
+    assert [f.total() for f in after] == [f.total() for f in before]
+    assert not any("both are shown" in " ".join(f) for faults in after for f in faults)
+    r = tc.page_reader(db, ZONES)
+    beside = {r.beside(it) for it in r.words.items.values() if it.record == mid}
+    assert beside == {TWO_TEXTS}
+    assert all(TWO_TEXTS in html.unescape(x) for x in said[:2])
+    counts = Counts(db, ZONES)
+    counts.selection("selection.html", said[-1])
+    assert counts.read["of two texts"] and counts.read["quoted in part"]
+    assert not [x for x in counts.bad if "two texts" in x[2] or "in part" in x[2]]
 
 
 def test_the_timeline_names_the_phones_it_cannot_place(case, tmp_path):

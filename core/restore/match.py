@@ -395,6 +395,16 @@ def _in(body: Body, spans: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], 
     return tuple((a + body.at, b + body.at) for a, b in spans)
 
 
+def _rather(new: Found, held: Found, body: str) -> bool:
+    """Whether to keep `new` over the match already held in the same record: only of a record of
+    two texts, where the words are the whole of one and only a part of the other."""
+
+    def whole(m: Found) -> bool:
+        return not any(ch.isalnum() for t in around(body, m.spans) for ch in t)
+
+    return len(texts_of(body)) > 1 and whole(new) and not whole(held)
+
+
 def find(excerpt: str, index: Index) -> Outcome:
     """Search for one excerpt. Only verified matches are returned."""
     texts = index.texts
@@ -409,7 +419,12 @@ def find(excerpt: str, index: Index) -> Outcome:
                 continue
             dropped = len(candidates) - len(good)
             # one place in a record, whichever of its texts holds the words
-            good = list({c.record_id: c for c in reversed(good)}.values())[::-1]
+            one: dict[str, Found] = {}
+            for c in good:
+                held = one.setdefault(c.record_id, c)
+                if _rather(c, held, texts[c.record_id]):
+                    one[c.record_id] = c
+            good = list(one.values())
             return Outcome(
                 found=good[:MAX_MATCHES],
                 total=len(good),
@@ -440,7 +455,9 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
                 if good and decided is None:
                     decided = core
                 for c in good:
-                    best.setdefault(c.record_id, c)
+                    held = best.setdefault(c.record_id, c)
+                    if _rather(c, held, texts[c.record_id]):
+                        best[c.record_id] = c
         if best:
             found = list(best.values())
             return Outcome(found=found, total=len(found), dropped=dropped, core=decided)
