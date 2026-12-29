@@ -1280,95 +1280,134 @@ _HANDS_OVER = re.compile(
 _ON_ITS_WAY = _w(
     "between among on from to via using with by over through in of across at for inside per under"
 )
-_NEW_CLAUSE = _w(
-    "that which who when where while called calls texted messaged emailed dialed dialled phoned "
-    "rang contacted answered replied reached shows showed show was were is are had has have"
+_CLAUSE_WORDS = _w(
+    "that which who when where while before after during until since called calls texted "
+    "messaged emailed dialed dialled phoned rang contacted answered replied reached shows showed "
+    "show was were is are had has have"
 )
-_ITS_OWN = _w("a an his her their another one two three four five six seven eight nine ten second")
-_STARTS_A_CLAUSE = re.compile(
-    r"\w+ed|sent|was|were|is|are|had|has|have|did|does|shows?|contains?|holds?|got|made|rang", re.I
+_ARTICLES = _w("the a an his her their its my our your this that these those another")
+_AMOUNTS = _w(
+    "one two three four five six seven eight nine ten second third both several some any all each"
+)
+_JOINS = frozenset(("and", "or", ",", "&"))
+_BEING = _w("was were been being is are be")
+_ACTS = re.compile(  # a clause goes on after its subject: "and the phone received nine"
+    r"(?!(?:used|named|called|labeled|marked)$)\w+ed|sent|was|were|is|are|had|has|have|did|does"
+    r"|shows?|contains?|holds?|got|made|rang",
+    re.I,
 )
 
 
 def _handed_over(bare: str) -> str | None:
     """The words that say a phone or a like thing changed hands; None for a phone that a message
     went between, from or to, one that a record goes with ("a phone call", "sent the phone two
-    texts"), and one that itself did something ("and the other phone received nine")."""
+    texts"), and one that itself did something ("and the other phone received nine"). In doubt it
+    did: a person then reads the claim, where checks on the messages alone would settle it."""
     words = [w for w in _TOKEN.findall(_undated(bare).replace("\u2019", "'")) if w != "-"]
     plain = [w.strip(".'\"").casefold() for w in words]
+    size = len(words)
+
+    def stops(at: int) -> bool:
+        """A sentence or a part of one ends here."""
+        w = plain[at]
+        return w in ("", ";", ":", "(", ")") or (words[at].endswith(".") and len(w) > 3)
+
+    def counts(at: int) -> bool:
+        """An article or a number that opens a noun's own words; not the 1 of "Item 1"."""
+        w = plain[at]
+        named = at > 0 and plain[at - 1] in ("item", "exhibit", "device", "phone", "no")
+        return w in _ARTICLES or w in _AMOUNTS or (w.isdigit() and not named)
 
     def record_next(at: int) -> bool:
         """A record follows with no word that parts it from the phone ("the phone two texts")."""
-        for w in plain[at : at + 4]:
-            if w in _RECORDS or w in ("number", "numbers", "data"):
+        for n in range(at, min(at + 5, size)):
+            if plain[n] in _RECORDS or plain[n] in ("number", "numbers", "data"):
                 return True
-            if not w.strip(",;:()") or w in _ON_ITS_WAY or w in ("and", "or"):
+            if stops(n) or plain[n] in _ON_ITS_WAY | _CLAUSE_WORDS | _JOINS:
                 return False
         return False
 
-    for at, word in enumerate(words):
-        if not _THING.fullmatch(plain[at]) or "'" in word.strip("'"):
+    def handed(at: int) -> bool:
+        """A verb of handing over, with an adverb or two before it, and no record after it."""
+        for n in range(at, min(at + 4, size)):
+            if _HANDS_OVER.fullmatch(plain[n]):
+                return not record_next(n + 1)
+            if stops(n) or plain[n] in _ON_ITS_WAY | _JOINS:
+                return False
+        return False
+
+    for at in range(size):
+        if not _THING.fullmatch(plain[at]) or "'" in words[at].strip("'"):
             continue
         end = at + 1 + (plain[at + 1 : at + 2] in (["card"], ["cards"]))
-        # "phones were exchanged", "phones and 14 messages were sent to DIAZ"
-        before, k = [], at - 1
-        while (
-            k >= 0 and plain[k] not in _NEW_CLAUSE and plain[k].strip(",;:()") and len(before) < 8
-        ):
-            before.insert(0, plain[k])
-            k -= 1
-        be = next(
-            (n for n in range(end, min(end + 7, len(words))) if plain[n] in ("was", "were")), 0
-        )
-        between = plain[end:be] if be else []
-        if (
-            be
-            and not {*before} & _ON_ITS_WAY
-            and (not between or between[0] in ("and", ",", "or") or plain[be - 1] == "had")
-            and not {*between} & (_ON_ITS_WAY | _NEW_CLAUSE)
-            and _HANDS_OVER.fullmatch(plain[be + 1] if be + 1 < len(words) else "")
-            and not record_next(be + 2)
-        ):
-            return " ".join(words[max(k + 1, 0) : be + 2])
+        ends = end >= size or words[end - 1].endswith(".") or stops(end)
+        # the phone's own words ("one of his old phones") begin at `head`
+        head = at
+        while head > 0 and at - head < 8:
+            prev = plain[head - 1]
+            if head < at and counts(head):
+                if prev == "of" and head > 1 and counts(head - 2):
+                    head -= 2
+                    continue
+                if not counts(head - 1):
+                    break
+            elif prev in _ON_ITS_WAY | (_CLAUSE_WORDS - _ARTICLES) | _JOINS:
+                break
+            elif stops(head - 1) or _HANDS_OVER.fullmatch(prev):
+                break
+            head -= 1
+        own = plain[head:at]
+        lead = plain[head - 1] if head else ""
         # back to the verb, or to where another clause begins
-        k, seen = at - 1, list[str]()
-        while k >= 0 and at - k <= 16:
-            w = plain[k]
-            if _HANDS_OVER.fullmatch(w):
+        k = head - 1
+        while k >= 0 and head - k <= 14 and not _HANDS_OVER.fullmatch(plain[k]):
+            if plain[k] in _CLAUSE_WORDS or stops(k):
                 break
-            if w in _NEW_CLAUSE or w in (";", ":") or (words[k].endswith(".") and len(w) > 3):
-                k = -1
-                break
-            seen.insert(0, w)
             k -= 1
-        if k < 0 or at - k > 16 or record_next(end):
+        between = plain[k + 1 : head]
+        ways = [w for w in between if w in _ON_ITS_WAY]
+        after = "" if ends else plain[end]
+        # "from Item 1 and the phone" is where they came from; "and a phone" is a thing
+        a_thing = not own or any(counts(n) and plain[n] != "the" for n in range(head, at))
+        at_an_end = lead in _ON_ITS_WAY or (
+            lead in _JOINS and ways != [] and not (a_thing and ways[-1] not in ("between", "among"))
+        )
+        # "the phone he received from PETROV"
+        if not ends:
+            who = end + (after in ("that", "which", ","))
+            if who < size and (
+                plain[who] in ("he", "she", "they", "i", "we") or words[who][:1].isupper()
+            ):
+                for n in range(who + 1, min(who + 5, size)):
+                    if stops(n) or plain[n] in _ON_ITS_WAY | _JOINS:
+                        break
+                    if _HANDS_OVER.fullmatch(plain[n]):
+                        if not record_next(n + 1) and "," not in plain[end:n]:
+                            return " ".join(words[head : n + 1])
+                        break
+        # "phones were exchanged", "phones and 14 messages had been sent to DIAZ"
+        if not ends and not at_an_end:
+            for n in range(end, min(end + 9, size)):
+                if stops(n) or plain[n] in _ON_ITS_WAY or (n > end + 1 and plain[n] == "that"):
+                    break
+                if plain[n] in _BEING and (after in _JOINS or plain[n - 1] not in _RECORDS):
+                    if handed(n + 1):
+                        return " ".join(words[head : n + 2])
+        if k < 0 or not _HANDS_OVER.fullmatch(plain[k]) or record_next(end):
             continue
-        noun = [w for w in seen if w in _ON_ITS_WAY]
-        if plain[k] in ("exchange", "receipt", "change", "return") and seen[:1] == ["of"]:
-            noun = noun[1:]
-            seen = seen[1:]
-        joined = "and" in seen or "," in seen or "or" in seen
-        after = plain[end] if end < len(words) else ""
+        said = " ".join(words[k:end])
+        if between == ["of"] and not plain[k].endswith("ed"):
+            return said  # "an exchange of phones"
         if after == "of":  # "and the phone of DIAZ sent two"
-            after = next((w for w in plain[end + 1 : end + 5] if _STARTS_A_CLAUSE.fullmatch(w)), "")
-        bare_noun = not seen or seen[-1] in ("and", ",", "or")
-        if joined and not bare_noun and _STARTS_A_CLAUSE.fullmatch(after):
-            continue
-        if not noun:
-            return " ".join(words[k:end])
-        if noun[-1] in ("between", "among"):
-            continue
-        # "sent messages to DIAZ and a phone"; "from Item 1 and the phone" is where they came from
-        last = max(n for n, w in enumerate(seen) if w in _ON_ITS_WAY)
-        tail = seen[last + 1 :]
-        cut = max((n for n, w in enumerate(tail) if w in ("and", ",", "or")), default=None)
-        if cut is not None and (cut + 1 == len(tail) or tail[cut + 1] in _ITS_OWN):
-            return " ".join(words[k:end])
-        # "sent to DIAZ two phones"
-        named = words[k + 1 + last + 1 : at]
-        if len(named) > 1 and named[0][:1].isupper() and not named[0].endswith("'s"):
-            if tail[-1] in _ITS_OWN or tail[-1].isdigit():
-                return " ".join(words[k:end])
+            after = next((w for w in plain[end + 1 : end + 5] if _ACTS.fullmatch(w)), "")
+        if lead in _JOINS:
+            if own and _ACTS.fullmatch(after):
+                continue
+            if not at_an_end or (after in ("to", "from") and ways[-1] not in ("between", "among")):
+                return said
+        elif not at_an_end and (_HANDS_OVER.fullmatch(lead) or not _ACTS.fullmatch(lead)):
+            if lead not in _PAST or lead == "sent":
+                return said  # "sent DIAZ a phone", "sent to DIAZ the phone"
     return None
 
 

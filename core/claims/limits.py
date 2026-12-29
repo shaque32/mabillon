@@ -515,26 +515,45 @@ _A_TIME = re.compile(
     re.I,
 )
 # a month with no day or year is one only in such places: "in March", never "April JONES"
-_BARE_MONTH = re.compile(r"[a-z]+\.?", re.I)
+_BARE_MONTH = re.compile(r"(?!\w+day$)[a-z]+\.?", re.I)
 _BEFORE_A_MONTH = re.compile(
-    r"\b(?:in|of|during|for|from|since|until|through|throughout|and|or|to|by|early|late|mid|all)[\s-]+$",
+    r"\b(?:in|of|during|for|from|since|until|through|throughout|between|and|or|to|by|early|late"
+    r"|mid|all|last|next|this|that)[\s-]+$",
     re.I,
 )
-_IN_A_MONTH = ("in", "of", "during", "throughout", "since", "until")
-# a claim that says which day it speaks of, with or without a date
-_SAYS_WHICH_DAY = re.compile(r"\b(?:days?|dates?|weeks?|months?|years?|period|window)\b", re.I)
-_DAYS_APART = re.compile(  # "on March 5 and March 7, 2026", "March 5, 6 and 7"
-    rf"\b{guard._MONTH}\.?\s+\d{{1,2}}\b(?!:)(?:,?\s+\d{{4}}\b)?"
-    rf"(?:\s*(?:,\s*(?:and\s+|or\s+)?|\band\s+|\bor\s+|&\s*)(?:{guard._MONTH}\.?\s+)?\d{{1,2}}\b(?!:|\s+(?!and\b|or\b)[a-z])"
-    r"(?:,?\s+\d{4}\b)?)+",
+# a name can follow these too ("calls to April JONES"), but not between months ("March to May")
+_BEFORE_A_NAME = re.compile(r"(?<!\w)(?:from|to|by|and|or|for|between)\s+$", re.I)
+_BETWEEN_MONTHS = re.compile(rf"\b{guard._MONTH}(?:,?\s+\d{{4}})?\s+(?:to|and|or)\s+$", re.I)
+_TO_A_MONTH = re.compile(rf"\s+(?:to|and|or|through|until)\s+{guard._MONTH}\b", re.I)
+# a claim that says which day it speaks of, with or without a date ("on that day", "the period")
+_SAYS_WHICH_DAY = re.compile(
+    r"\b(?:that|this|the)\s+(?:\w+\s+)?(?:day|date|week|month|year|period|window)\b", re.I
+)
+_A_DATE = (
+    rf"(?:{guard._MONTH}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!:))?(?:,?\s+\d{{4}}\b)?"
+    r"|\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day\b)"
+)
+_DAYS_APART = re.compile(  # "on March 5 and March 7, 2026", "March 5th, 6th and 7th", "3/5 and 3/7"
+    rf"(?<![\w/]){_A_DATE}(?:(?:\s*,)?\s*(?:\b(?:and|or|through|to)\s+|&\s*|(?<=,)\s*)(?:on\s+|in\s+)?(?:{_A_DATE}"
+    r"|\d{1,2}(?:st|nd|rd|th)?\b(?!:|/|\s+(?!and\b|or\b|through\b|to\b)[a-z])(?:,?\s+\d{4}\b)?))+",
     re.I,
 )
-_TAKEN = (  # what is done to the phone or its export, on a day of its own
-    r"(?:seized|recovered|extracted|imaged|obtained|searched|examined|reviewed|analyzed|arrested"
-    r"|executed|received|collected|prepared|produced)"
+_DATES = re.compile(rf"{_DAYS_APART.pattern}|(?<![\w/]){_A_DATE}", re.I)
+_ONE_DAY = re.compile(  # each of them: "5", "3/7", "friday", "march"
+    rf"\d{{1,2}}/\d{{1,2}}|(?<![\d/])\d{{1,2}}(?=(?:st|nd|rd|th)?\b)(?![:/])|\w+day\b|{guard._MONTH}(?![a-z])",
+    re.I,
 )
-_TAKEN_BEFORE = re.compile(rf"\b{_TAKEN}\b([^;:.]{{0,60}})$", re.I)
-_TAKEN_AFTER = re.compile(rf"^,?\s+(?:I|we|[\w'\u2019 ]{{2,40}}?)\s+{_TAKEN}\b", re.I)
+# the day the phone was seized, or its export read, right beside what was done
+_TAKEN = r"(?:seized|recovered|extracted|imaged|obtained|searched|examined|reviewed|analyzed)"
+_TAKEN_BEFORE = re.compile(
+    rf"\b{_TAKEN}\s+(?:(?:from|by|at|in)\s+(?!and\b)[\w\s'\u2019]{{1,30}}?\s+)?on\s+$", re.I
+)
+_TAKEN_AFTER = re.compile(
+    rf"^,?\s+(?:pursuant\s+to\s+[^,.;]{{1,60}},\s*)?(?:(?:I|we)|(?:(?:the|your|law)\s+)?"
+    rf"(?:\w+\s+)?(?:agents?|affiant|investigators?|officers?|detectives?|enforcement|examiners?|lab))"
+    rf"\s+(?:\w+ly\s+)?{_TAKEN}\b",
+    re.I,
+)
 _CALLS = re.compile(r"\bcalls?\b", re.I)
 # "all seven texts", "the messages between X and Y": said of every record, so its limits matter
 _EVERY = re.compile(
@@ -1192,20 +1211,25 @@ def _times(s: str) -> list[re.Match[str]]:
     out = []
     for m in _A_TIME.finditer(s):
         before, after = s[: m.start()], s[m.end() :]
-        if _BARE_MONTH.fullmatch(m.group(0)) and not re.search("day$", m.group(0), re.I):
-            if not (b := _BEFORE_A_MONTH.search(before)):
+        if _BARE_MONTH.fullmatch(m.group(0)):
+            if not m.group(0)[0].isupper() or not _BEFORE_A_MONTH.search(before):
                 continue
-            if re.match(r"\s+[A-Z]", after) and b.group(0).split()[0].lower() not in _IN_A_MONTH:
-                continue  # "calls to April JONES"
-        taken = _TAKEN_BEFORE.search(before)
-        if taken and not safe_type._names_a_record(safe_type._words(taken.group(1))):
-            continue
-        if (t := _TAKEN_AFTER.search(after)) and not safe_type._names_a_record(
-            safe_type._words(t.group(0))
-        ):
-            continue
-        out.append(m)
+            if (
+                _BEFORE_A_NAME.search(before)
+                and re.match(r"\s+[A-Z]", after)
+                and not _BETWEEN_MONTHS.search(before)
+                and not _TO_A_MONTH.match(after)
+            ):
+                continue
+        if not _TAKEN_BEFORE.search(before) and not _TAKEN_AFTER.search(after):
+            out.append(m)
     return out
+
+
+def _each_day(run: str) -> set[str]:
+    """The days in "March 5, 6 and 7", or the months or weekdays where it gives no day."""
+    found = [d.casefold().rstrip(".") for d in _ONE_DAY.findall(run)]
+    return {d for d in found if d[0].isdigit()} or {d[:3] for d in found}
 
 
 def _scope(claim: str, source: str, of_a_set: bool) -> list[Limit]:
@@ -1224,9 +1248,11 @@ def _scope(claim: str, source: str, of_a_set: bool) -> list[Limit]:
     elif of_a_set and not _SAYS_WHICH_DAY.search(claim) and not _times(claim):
         out += [Limit("lost", _said(m)) for m in _times(source)[:1]]
     if of_a_set and not out:
+        dates = [m.group(0) for m in _DATES.finditer(claim)]
+        mine = {d for x in dates for d in _each_day(x)}
         for m in _DAYS_APART.finditer(source):
-            days = set(re.findall(r"\b\d{1,2}\b", m.group(0)))
-            if 0 < len(days & set(re.findall(r"\b\d{1,2}\b(?!:)", claim))) < len(days):
+            days = _each_day(m.group(0))
+            if days & mine and days - mine:
                 out.append(Limit("lost", _said(m)))
                 break
     if (app := _APP.search(source)) and not _APP.search(claim) and not _CALLS.search(claim):
