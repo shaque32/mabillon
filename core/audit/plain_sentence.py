@@ -604,6 +604,13 @@ def names(text: str) -> list[tuple[int, int]]:
                         and _KIND[word.casefold()] in _SURNAMES
                         and before not in ("the", "a", "her", "poss", "name")
                     )
+                    # "sent SAID the message (quote)", beside a word in small letters
+                    or (
+                        word.isupper()
+                        and _KIND[word.casefold()] in _ACTS
+                        and before in ("told", "sent", "to")
+                        and not text[parts[i - 2].start : parts[i - 2].end].isupper()
+                    )
                     or (before == "lp" and after == "rp")
                 )
             )

@@ -169,14 +169,14 @@ def _calls(
     speaker: AssumptionParams | None,
     group: bool,
 ) -> list[str]:
-    """The calls in the time range that are, or may be, between two of the parties, one of them
-    the speaker (the claim's sender row) where it names one: each side the row gives is a party's
-    account, or one that may write the same phone number on another app. A blank side may be
-    anyone, but not on a phone that is only a third person's, and a row that names nobody shows no
-    call between two parties (Android logs hold many). With one party in all, any call of theirs,
-    whoever's phone holds it, and any call on their own phone. On a `group` call, any call of any of
-    them, and one that names nobody. A call under way in the range counts, and one with no usable
-    time."""
+    """The calls in the time range that are, or may be, between two of the parties, one of them the
+    speaker (the claim's sender row) where it names one: each side the row gives is a party's
+    account, or one that may write the same phone number on another app. A call whose import lists
+    both counts too (`_listed`). A blank side may be anyone, but not on a phone that is only a
+    third person's, and a row that names nobody shows no call between two parties (Android logs
+    hold many). With one party in all, any call of theirs, whoever's phone holds it, and any call
+    on their own phone. On a `group` call, any call of any of them, and one that names nobody. A
+    call under way in the range counts, and one with no usable time."""
 
     def accounts(q: AssumptionParams) -> list[set[str]]:
         return [data.account_ids(x.keys) | other_forms(data, x.keys) for x in parties(data, q)]
@@ -200,12 +200,14 @@ def _calls(
     if len(sides) == 1:
         own = {d for d, who in owners.items() if who & people}
         own |= {x.device_id for x in data.accounts.values() if x.id in sides[0] and x.device_id}
+        rows += _listed(data, [(sides[0], None)], sources, window)
         return list(dict.fromkeys([*(r.id for r in rows), *_on_own(data, own, sources, window)]))
     if group:
         # an importer may store a call of many people with nobody on either side
         pids = [*people, *([] if named else [None])]
         blank = calls_with_no_side(data, sources, p.device_ids, pids)
         rows += _held(data, blank, window)
+        rows += _listed(data, [(s, None) for s in sides], sources, window)
         return list(dict.fromkeys(r.id for r in rows))
     # "REYES told DIAZ and ORLOV": a call of REYES with either, not one between the two of them
     pairs = [two for two in permutations(sides, 2) if not said or (two[0] | two[1]) & said]
@@ -220,7 +222,33 @@ def _calls(
             all(not end or end & s for end, s in zip(ends, two, strict=True)) for two in pairs
         )
 
-    return list(dict.fromkeys(r.id for r in rows if theirs(r)))
+    found = [r for r in rows if theirs(r)] + _listed(data, pairs, sources, window)
+    return list(dict.fromkeys(r.id for r in found))
+
+
+def _listed(
+    data: CaseData,
+    pairs: list[tuple[set[str], set[str] | None]],
+    sources: set[str],
+    window: TimeWindow,
+) -> list[Row]:
+    """The calls in the range whose record names both of a pair, by two accounts, though the call
+    stores the first of several people, or no side at all: the import lists everyone. With one
+    party in all, a call that names them."""
+    named = {i: a | b for i, (a, b) in data.several_on_a_side.items()} | data.named_with_no_side
+    ids = {
+        i
+        for i, who in named.items()
+        for a, b in pairs
+        if who & a and (b is None or (who & b and len(who & (a | b)) > 1))
+    }
+    if not ids:
+        return []
+    rows = [
+        *calls_for_accounts(data, set().union(*named.values())),
+        *calls_with_no_side(data, sources),
+    ]
+    return _held(data, [r for r in rows if r.id in ids and r.source_id in sources], window)
 
 
 def _phone_people(data: CaseData) -> dict[str, set[str]]:

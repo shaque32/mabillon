@@ -16,11 +16,13 @@
   - Such a claim's page and report say that typed words were found and do not fit, and that a call
     may hold the words, not "no record was searched". The next step, the label's second part and
     rule 3a's plain line now say "no check settles" the claim for every untested one (report
-    0.54.2).
+    0.54.1).
+  - Everyone the import lists on a call counts, not only the first person it stores.
   - An export without the "records" part holds the call and the messages that reason names.
   - A word the program knows ("Said", "An", "DAY", "Time") is read as somebody's name where a person
-    stands: "told Said on June 2". A claim about a stranger of that name is refused. Before, it
-    could come out Supported.
+    stands: "told Said on June 2", "sent SAID the message". There a claim about a stranger of
+    that name is refused; before, it could come out Supported. Known, open: in other places of a
+    sentence such a name may still be read as a plain word.
 - Where: PR #399
 - Verified: `tests/test_told_or_typed.py`. 4,000 random logs against such claims, checked on the raw
   rows and a hidden list of what was said aloud: 216 wrong "contradicted" before, 0 now, and the
@@ -30,10 +32,11 @@
   call row that names nobody (but for a group call), or whose other number is tied to nobody, does
   not count, though it may be theirs: counting every such row would have left a rightly contradicted
   claim open. A claim with no date is not held open by any call. Still contradicted beside such a
-  call, as before: "told Signal Mike" for a saved contact tied to no person, and "by call, text or
-  Signal". "Over the period from" and "at various times between" stay unread: reading them was taken
-  out of this change, for later.
-- Affects: capabilities (fewer wrong "contradicted"; no claim about a stranger called "Said" or
+  call, as before: "told Signal Mike" for a saved contact tied to no person, "by call, text or
+  Signal", "on a call, REYES told DIAZ on Signal", and "REYES and ORLOV told DIAZ" where only one of
+  the two had the call. "Over the period from" and "at various times between" stay unread: reading
+  them was taken out of this change, for later.
+- Affects: capabilities (fewer wrong "contradicted"; fewer claims about a stranger called "Said" or
   "DAY" supported).
 - Status doc: pending: section 2, filler 40: a claim that one party "told" the other some words
   stays unproven when no typed message settles it and the log holds a call in the claimed time that

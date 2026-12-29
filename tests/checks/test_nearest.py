@@ -448,6 +448,10 @@ def test_a_near_record_on_another_persons_phone_is_not_between_the_two():
         assert not NearestRecordCheck().after([a], run_checks(a, conn), conn)
 
 
+def test_the_check_has_its_own_number_since_what_it_names_changed():
+    assert NearestRecordCheck.version == "1.1.3"
+
+
 def test_a_record_of_two_texts_is_no_near_miss_and_leaves_none_to_name():
     """Which text it holds is open, so it is not offered to confirm, nor is a message beside it
     that would be the only one close."""
@@ -493,7 +497,3 @@ def test_a_near_call_of_two_lengths_above_0_fits_a_claim_that_it_was_answered(ki
     assert bool(got) is named
     assert not named or "One call is close: call:1" in got[0].detail
     assert near((60, 90)) == []
-
-
-def test_the_check_has_its_own_number_since_what_it_names_changed():
-    assert NearestRecordCheck.version == "1.1.3"
