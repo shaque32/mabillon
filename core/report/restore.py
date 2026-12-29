@@ -35,7 +35,7 @@ from core.restore.store import (
     tally,
 )
 from core.restore.view import ContextView, Line, match_view
-from core.selection.audit import label_unsure, reworded
+from core.selection.audit import held_otherwise, label_unsure
 from core.selection.picks import Lookup
 
 REWORDED_SHOWN = 3  # messages printed for a line whose words they hold with other punctuation
@@ -181,16 +181,31 @@ def reworded_text(conn: sqlite3.Connection, lk: Lookup) -> str:
         )
         + "</p><ul class='notes'>"
     ]
-    for rid in lk.reworded[:REWORDED_SHOWN]:
+    return "".join(out) + _listed(conn, lk.reworded) + "</ul>"
+
+
+def other_symbols_text(conn: sqlite3.Connection, lk: Lookup) -> str:
+    """After "Not found": the messages holding the line's words with another symbol or number."""
+    ids = tuple(rid for rid in lk.hits if rid not in lk.reworded)
+    return (
+        "<p>The same words with other symbols or numbers are in "
+        f"{len(ids):,} message{'' if len(ids) == 1 else 's'}. Check this line against the "
+        f"exhibit.</p><ul class='notes'>{_listed(conn, ids)}</ul>"
+    )
+
+
+def _listed(conn: sqlite3.Connection, ids: tuple[str, ...]) -> str:
+    out = []
+    for rid in ids[:REWORDED_SHOWN]:
         source, locator, body = conn.execute(
             "SELECT source_id, locator, body FROM messages WHERE id = ?", (rid,)
         ).fetchone()
         out.append(
             f"<li><span class='mono'>{e(source)} {e(locator)}</span> (observed): {shown(body)}</li>"
         )
-    if n > REWORDED_SHOWN:
-        out.append(f"<li>{n - REWORDED_SHOWN:,} more.</li>")
-    return "".join(out) + "</ul>"
+    if len(ids) > REWORDED_SHOWN:
+        out.append(f"<li>{len(ids) - REWORDED_SHOWN:,} more.</li>")
+    return "".join(out)
 
 
 def context_table(lines: tuple[Line, ...] | list[Line]) -> str:
@@ -313,7 +328,8 @@ def exhibit_section(
     )
     counted = tally(conn, ex.id)
     stale = stale_reason(conn, ex.id)
-    other = reworded(conn, ex.id)
+    held = held_otherwise(conn, ex.id)
+    other = {k: lk for k, lk in held.items() if lk.loose}
     if not stale:  # an old count would read as the result of the search that is due
         out.append(f"<p>{found_sentence(counted, ex.split, len(other))}</p>")
     else:
@@ -332,6 +348,8 @@ def exhibit_section(
         if not matches:
             lk = other.get(x.id)
             out.append(reworded_text(conn, lk) if lk else not_found_text(conn, x))
+            if not lk and x.id in held:
+                out.append(other_symbols_text(conn, held[x.id]))
             continue
         if len(matches) > 1:
             if len(matches) >= MAX_MATCHES:  # x.searched says when more were found

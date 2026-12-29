@@ -451,6 +451,21 @@ def test_an_exhibit_lists_only_the_messages_with_other_punctuation(conn) -> None
     assert "bring $500 to the lot" in section and "€500" not in section
 
 
+def test_an_exhibit_shows_the_message_with_another_symbol_and_still_calls_it_a_miss(conn) -> None:
+    _say(conn, "bring €500 to the lot")
+    ex = _add(conn, "bring $500 to the lot")
+    section = exhibit_section(conn, ex)
+    assert "0 of 1 quoted message found" in section
+    assert "Not found in the messages searched." in section
+    assert (
+        "The same words with other symbols or numbers are in 1 message. Check this line against "
+        "the exhibit." in section
+    )
+    assert "bring €500 to the lot" in section and "different punctuation" not in section
+    letter = request_letter(conn)
+    assert "Exhibit 4: 1 of 1 quoted message not located" in letter and "€500" not in letter
+
+
 def test_both_kinds_are_counted_apart(conn) -> None:
     _say(conn, "bring $500 to the lot", "bring €500 to the lot", "bring $500, to the lot")
     index = Index.from_db(conn)
@@ -800,3 +815,56 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
     encryption.unlock(case.db, PASS)
     app.open_case(case)
     assert key in _get(app, "/setup").text
+
+
+# ---------------------------------------------------------------- a number cut short
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("grab 2", "grab 2.5 kilos"),
+        ("grab 2... by friday", "grab 2.5 kilos by friday"),
+        ("bring me 1", "bring me 1,500"),
+        ("be here at 5", "be here at 5:30"),
+        ("we want 1", "we want 1/2 kilo"),
+        ("he took 50", "he took 50% of it"),
+        ("he took 50", "he took 50 % of it"),
+        ("500 to the lot", "bring $500 to the lot"),
+        ("he will pay 500", "he will pay 500€ now"),
+        ("5 now ok", "-5 now ok"),
+        ("5 now ok", "\u20135 now ok"),
+        ("nuzhno 2", "нужно 2,5 кило"),
+    ],
+)
+def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None:
+    _say(conn, held)
+    ex = _add(conn, quoted)
+    index = Index.from_db(conn)
+    assert not find(quoted, index).found and not find_every(quoted, index).found
+    (lk,) = exhibit_lookups(conn, ex.id, index)
+    assert (lk.found, lk.loose) == (0, 0) and not lk.places
+    assert "Exhibit 4: 1 of 1 quoted message not located" in request_letter(conn)
+    if "нужно" not in held and "..." not in quoted:
+        assert (lk.near, len(lk.hits)) == (1, 1)
+        assert "with other symbols or numbers are in 1 message" in lookup_note(lk)
+        assert "with other symbols or numbers are in 1 message" in exhibit_section(conn, ex)
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("grab 2", "grab 2. ok"),
+        ("grab 2", "grab 2, ok"),
+        ("grab 2", "grab 2.5, no: grab 2"),
+        ("$500 to the lot", "bring $500 to the lot"),
+        ("grab 2.5", "grab 2.5 kilos"),
+        ("6 pm ok yes", "5-6 pm ok yes"),
+        ("we meet at 8", "we meet at 8 pm"),
+        ("nuzhno 2", "нужно 2 кило"),
+    ],
+)
+def test_a_whole_number_at_either_end_is_found(conn, quoted, held) -> None:
+    _say(conn, held)
+    index = Index.from_db(conn)
+    assert find(quoted, index).total == find_every(quoted, index).total == 1

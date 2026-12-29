@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import NamedTuple
 
 from core.contracts import MatchMethod, SourceRef
@@ -35,7 +37,8 @@ from core.restore.fold import even_variants, fold, folded_text, has_cyrillic
 
 # 1.1.0: a name and time printed on the lines above a message, and a time printed after it, are
 # set aside like a label in front of it.
-MATCHER_VERSION = "1.1.0"
+# 1.2.0: words that cut a number of the message short are not found: "need 2" in "need 2.5".
+MATCHER_VERSION = "1.2.0"
 MAX_MATCHES = 25  # per excerpt; more than this and the text is too common to place
 LABEL_SCAN = 120  # a printed label (time, sender) is looked for in this many leading characters
 
@@ -45,6 +48,15 @@ _LEVEL = {MatchMethod.TOLERANT: "tolerant", MatchMethod.TRANSLITERATION: "transl
 ELLIPSIS_RE = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\s?\.){2,}")
 LABEL_END_RE = re.compile(r"[:\]\)>|]\s+|\s[-–—]\s+")
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+# A number, read whole: its sign, its currency or percent sign and the marks inside it ("-$2.50",
+# "1,500", "8:03", "1/2", "50 %"). A dash after a word or a digit is no sign ("5-6", "555-1234").
+_CUR = "[" + "".join(c for c in map(chr, range(0x3000)) if unicodedata.category(c) == "Sc") + "]"
+_DASH = "[+\u2010-\u2015\u2212-]"
+NUMBER = (
+    rf"(?:(?<![\w\u2010-\u2015\u2212-]){_DASH})?(?:{_CUR}{_DASH}?)?(?:(?<![\w.])[.,])?"
+    rf"\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*(?:\s?(?:{_CUR}|[%\u2030])(?!\d))?"
+)
+_NUMBER_RE = re.compile(NUMBER)
 WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'"), ("‘", "’"))
 CLOSING_MARKS = ".,;:!?"
 
@@ -240,10 +252,16 @@ def cores(excerpt: str) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------- the search
 
 
+@lru_cache(maxsize=64)
+def _numbers(text: str) -> tuple[tuple[int, int], ...]:
+    return tuple(m.span() for m in _NUMBER_RE.finditer(text))
+
+
 def _aligned(hay: str, i: int, j: int) -> bool:
+    """hay[i:j] cuts no word and no number short at either end."""
     left_ok = i == 0 or not (_word_char(hay[i - 1]) and _word_char(hay[i]))
     right_ok = j == len(hay) or not (_word_char(hay[j]) and _word_char(hay[j - 1]))
-    return left_ok and right_ok
+    return left_ok and right_ok and not any(a < i < b or a < j < b for a, b in _numbers(hay))
 
 
 def _find_aligned(needle: str, hay: str, start: int) -> int:

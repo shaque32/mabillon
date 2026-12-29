@@ -42,7 +42,16 @@ from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.restore.fold import fold
-from core.restore.match import WORD_RE, Found, Index, Outcome, core_groups, find_every, segments
+from core.restore.match import (
+    NUMBER,
+    WORD_RE,
+    Found,
+    Index,
+    Outcome,
+    core_groups,
+    find_every,
+    segments,
+)
 from core.restore.store import load_excerpts, load_exhibits, tally
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
@@ -50,15 +59,9 @@ SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most
 MAX_PLACES = 4  # one message seen on more sources than this is not plausible; too common
 COPY_WINDOW = timedelta(minutes=2)  # copies of one message on two phones, sent and received
 
-# A text's words, numbers and symbols, for telling other punctuation from another meaning. A number
-# is read whole, with its sign, its currency or percent sign and the marks inside it: "-$2.50".
-_CUR = "[" + "".join(c for c in map(chr, range(0x3000)) if unicodedata.category(c) == "Sc") + "]"
-_NUMBER = (
-    rf"(?:(?<![\w-])[-+])?(?:{_CUR}[-+]?)?(?:(?<![\w.])[.,])?\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*"
-    rf"(?:\s?(?:{_CUR}|[%\u2030])(?!\d))?"
-)
+# A text's words, numbers and symbols, for telling other punctuation from another meaning.
 _FACE = r"(?<!\w)[:;=][-']?[()]"  # ":)" and ":("
-_PART_RE = re.compile(rf"{_NUMBER}|[^\W_]+(?:[.,:/\u2044]\d[^\W_]*)*|{_FACE}|[^\w\s]")
+_PART_RE = re.compile(rf"{NUMBER}|[^\W_]+(?:[.,:/\u2044]\d[^\W_]*)*|{_FACE}|[^\w\s]")
 
 QUOTE_RE = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 

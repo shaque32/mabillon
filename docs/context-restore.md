@@ -7,7 +7,7 @@ decides one. Screenshot OCR is not part of this version: the expert types or pas
 On the review screen: **Exhibits** (`/exhibits`) to add one, then open it to see each quoted
 message, and **Open in context** for the conversation around a match.
 
-## How a quoted message is found (`core/restore/match.py`, matcher 1.1.0)
+## How a quoted message is found (`core/restore/match.py`, matcher 1.2.0)
 
 1. The exhibit is split into quoted messages: one per line, or one per paragraph (blank line
    between messages) when a message runs over several lines.
@@ -24,8 +24,9 @@ message, and **Open in context** for the conversation around a match.
    - An ellipsis means the exhibit left words out. Each piece must be found, in order, in the
      same message, and the screen shows the words that were left out.
 3. Every match is checked again from the stored message body before it is stored: the paired
-   spans must agree under the method's own rule and start and end on word boundaries. A match
-   that fails is dropped and counted in the audit log, never shown.
+   spans must agree under the method's own rule, start and end on word boundaries, and cut no
+   number short: "need 2" is not found in "need 2.5 kilos", nor "500" in "$500". A match that
+   fails is dropped and counted in the audit log, never shown.
 
 **The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
 used by the Exhibits page, the exhibit's page, the report and the request letter. A line or
@@ -44,11 +45,15 @@ exhibit whose search is out of date shows no count until it is searched again.
 
 A line not found word for word, whose words are in a message with other punctuation (or that has
 one stray quotation mark), is not counted as found. Its emoji, currency signs, percent signs and
-numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says so and names the
-message, and the request letter does not list the line as not located. A bracketed note in the
+numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says
+so and names the message, and the request letter does not list the line as not located. A bracketed note in the
 letter counts such lines for counsel, and names each exhibit that prints words or a time beside a
 quote that were not compared, so counsel can ask for those too. `reworded` in
 `core/selection/audit.py` decides this for both, with the lookup the Selection audit uses.
+
+A line whose words are only in messages with another emoji, sign or number is not found, and the
+request letter lists it as not located. The exhibit's section shows those messages under it, so
+the expert can check the line against the exhibit.
 
 Every match shows how it was found, what the tolerant step set aside, the exhibit text that was
 not compared (a printed time or sender), the words the exhibit left out, and whether the message
