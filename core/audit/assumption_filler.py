@@ -516,6 +516,7 @@ class FillerDrop(BaseModel):
     index: int | None  # position in the model's list; None for the whole claim
     reason: str
     model_call_id: str | None
+    records: tuple[str, ...] = ()  # the calls and messages code named in it, never the model's
 
 
 # ---------------------------------------------------------------- model output
@@ -6733,11 +6734,12 @@ class LocalAssumptionFiller:
                 self._drop(claim, None, f"{reason}; the claim stays unproven", call.id)
                 return []
         if spoken := self.maybe_spoken(claim, out):
-            self._drop(claim, None, f"{spoken}; the claim stays unproven", call.id)
+            why = f"{spoken.reason}; the claim stays unproven"
+            self._drop(claim, None, why, call.id, spoken.records)
             return []
         return out
 
-    def maybe_spoken(self, claim: Claim, proposals: list[Proposal]) -> str | None:
+    def maybe_spoken(self, claim: Claim, proposals: list[Proposal]) -> told_or_typed.Spoken | None:
         """Why the words may have been said on a call, so no typed message settles the claim
         (`told_or_typed`), or None."""
         text = _unquoted(_nfc(claim.text))
@@ -7658,9 +7660,10 @@ class LocalAssumptionFiller:
             kept.append(p)
         return kept
 
-    def _drop(self, claim: Claim, index: int | None, reason: str, call_id: str | None) -> None:
+    def _drop(self, claim: Claim, index: int | None, reason: str, call_id: str | None,
+              records: tuple[str, ...] = ()) -> None:  # fmt: skip
         self.drops.append(FillerDrop(claim_id=claim.id, index=index, reason=reason,
-                                     model_call_id=call_id))  # fmt: skip
+                                     model_call_id=call_id, records=records))  # fmt: skip
 
     # -- words to typed parameters
 

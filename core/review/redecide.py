@@ -369,6 +369,9 @@ def redecide(
                     "not_tested": {
                         k: v for k, v in src.get("not_tested", {}).items() if k in manifest
                     },
+                    "not_tested_records": {
+                        k: v for k, v in src.get("not_tested_records", {}).items() if k in manifest
+                    },
                 },
             )
             conn.execute(

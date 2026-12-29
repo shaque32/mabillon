@@ -16,6 +16,7 @@ import sqlite3
 from collections.abc import Iterable, Iterator
 from datetime import datetime
 from itertools import permutations
+from typing import NamedTuple
 
 from core.audit import about_a_day, plain_sentence
 from core.audit.assumptions import Proposal, from_proposal, party_count
@@ -109,13 +110,20 @@ def names_a_message(text: str) -> bool:
     return _TYPED_VERBS_RE.search(text) is not None
 
 
+class Spoken(NamedTuple):
+    """Why a claim is left open, and the calls and messages that reason names."""
+
+    reason: str
+    records: tuple[str, ...]
+
+
 def maybe_spoken(
     claim_id: str,
     text: str,
     proposals: Iterable[Proposal],
     data: CaseData,
     conn: sqlite3.Connection,
-) -> str | None:
+) -> Spoken | None:
     """Why typed messages do not settle the claim (`text`, its quotes blanked), or None when they
     do, when no call may hold the words, or when the claim says the words were typed."""
     if names_a_message(text):
@@ -142,9 +150,10 @@ def maybe_spoken(
         if calls := _calls(data, who, a.params.window, speaker, group):
             typed = list(dict.fromkeys(i for r in failed for i in r.record_ids))
             found = f" ({_some(typed)})" if typed else ""
-            return (
+            return Spoken(
                 f"{SPOKEN} the log holds that was, or may have been, in that time"
-                f" ({_some(calls)}), and the typed words found{found} do not fit the claim"
+                f" ({_some(calls)}), and the typed words found{found} do not fit the claim",
+                (*calls[:_NAMED], *typed[:_NAMED]),
             )
     return None
 
@@ -303,4 +312,4 @@ def _under_way(ts: datetime | None, duration_s: int | None, window: TimeWindow) 
     return ts <= window.end_utc and (window.start_utc - ts).total_seconds() <= lasted
 
 
-__all__ = ("maybe_spoken", "names_a_message")
+__all__ = ("Spoken", "maybe_spoken", "names_a_message")

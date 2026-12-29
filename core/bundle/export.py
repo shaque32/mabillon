@@ -58,19 +58,18 @@ import hashlib
 import io
 import json
 import os
-import re
 import sqlite3
 import tempfile
 import zipfile
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from core import build, db, encryption, pipeline
-from core.audit import invariants, quotes, rules, told_or_typed
+from core.audit import invariants, quotes, rules
 from core.bundle import sealed
 from core.contracts import CONTRACTS_VERSION, EvidenceStatus, Stance, canonical_json
 from core.db import apply_schema
@@ -267,20 +266,6 @@ def _ids(conn: sqlite3.Connection, table: str) -> dict[str, int]:
     return {str(i): r for r, i in conn.execute(f"SELECT rowid, id FROM {table}")}  # noqa: S608
 
 
-def _named_in(conn: sqlite3.Connection, reasons: Iterable[str]) -> list[str]:
-    """The calls and messages a claim left open names as its reason (core/audit/told_or_typed.py),
-    so whoever gets the bundle can look at them. No check result or evidence item cites them."""
-    text = " ".join(r for r in reasons if told_or_typed.SPOKEN in r)
-    if not text:
-        return []
-    return [
-        rid
-        for table in ("calls", "messages")
-        for rid in _ids(conn, table)
-        if rid in text and re.search(rf"(?<=[( ]){re.escape(rid)}(?=[,)]| and \d+ more)", text)
-    ]
-
-
 def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]) -> Plan:
     """The rows and entries a bundle of this scope ships, read from the case."""
     tables = [t for t, _cols in schema_tables()]
@@ -384,7 +369,8 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
         for r, ids_json in conn.execute("SELECT rowid, record_ids_json FROM check_results"):
             if ck_keep is None or r in ck_keep:
                 cited += [str(x) for x in json.loads(ids_json or "[]")]
-        cited += _named_in(conn, (run.get("not_tested") or {}).values())
+        # the calls and messages a claim left open names as its reason: no check or item cites them
+        cited += [str(x) for ids in (run.get("not_tested_records") or {}).values() for x in ids]
         for rid in cited:
             table = _table_of(rid)
             if table:
