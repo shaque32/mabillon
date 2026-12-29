@@ -50,6 +50,9 @@ class Metered:
         self.calls = self.errors = self.input_tokens = self.output_tokens = 0
         self.seconds = 0.0
 
+    def request(self, prompt: str, schema: Any) -> Any:
+        return self._m.request(prompt, schema)
+
     def generate_json(self, prompt: str, schema: Any, params: Any = None) -> Any:
         self.calls += 1
         try:

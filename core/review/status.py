@@ -47,6 +47,7 @@ from core import pipeline, zones
 from core.audit import near_miss
 from core.audit.assumptions import asks_the_records
 from core.audit.checks.count import ONE_SIDE_SILENT
+from core.claims.safe_type import TYPE_BACK_ACTION
 from core.contracts import (
     Assumption,
     AssumptionKind,
@@ -201,7 +202,9 @@ class ClaimState:
     open_contradicts: int = 0
     expert_decided: int = 0
     decided_after_run: bool = False  # an expert decided one of its items after the run
-    edited_after_run: bool = False  # the expert changed the claim text after the run
+    edited_after_run: bool = False  # the expert changed the claim text or type after the run
+    type_changed: bool = False  # of the two, the type (core/review/actions.set_type_back)
+    text_changed: bool = False  # and the text: one claim can have both changed
     # a stipulation, person or identity-link decision was made after the run (case-wide)
     case_changed_after_run: bool = False
     unlabeled: str | None = None  # why the run did not send this claim's evidence to the model
@@ -321,6 +324,14 @@ class ClaimState:
         mark every claim, which only asks for a re-run that is cheap (rules only, no model)."""
         return self.decided_after_run or self.edited_after_run or self.case_changed_after_run
 
+    @property
+    def changed(self) -> str:
+        """What the expert changed in the claim itself after the run (edited_after_run): its text,
+        its type, or both."""
+        if not self.type_changed:
+            return "text"
+        return "text and type" if self.text_changed else "type"
+
     def _explainable(self) -> bool:
         """An unproven verdict nobody overrode, whose stored coverage is still current."""
         d = self.decision
@@ -414,7 +425,8 @@ class ClaimState:
         if self.decision is None:
             return [(8, "Not audited yet. Run the audit to check this claim.")]
         if self.edited_after_run:
-            out.append((0, "Claim text changed after the audit. Run the full audit again."))
+            changed = f"Claim {self.changed} changed after the audit."
+            out.append((0, f"{changed} Run the full audit again."))
         if self.untested and self.agent_waiting:
             out.append((1, AGENT_STEP))
         if self.untested:
@@ -612,6 +624,17 @@ def edited_after(conn: sqlite3.Connection, since: str) -> set[str]:
     return out
 
 
+def type_changed_after(conn: sqlite3.Connection, since: str) -> set[str]:
+    """Claims whose type the expert set back after `since` (core/review/actions.set_type_back)."""
+    return {
+        json.loads(payload)["claim_id"]
+        for (payload,) in conn.execute(
+            "SELECT payload_json FROM audit_log WHERE action = ? AND at_utc > ?",
+            (TYPE_BACK_ACTION, since),
+        )
+    }
+
+
 HOLDINGS = (
     "Mabillon checks claims against records on the phones. When it could not set up a check, "
     "compare the claim with what this case holds:"
@@ -649,11 +672,12 @@ def claim_states(
     """One state per claim, in claim id order, against pipeline.view_run() unless run is given."""
     run = pipeline.view_run(conn) if run is None else run
     edited = edited_after(conn, run["started_at_utc"]) if run else set()
+    retyped = type_changed_after(conn, run["started_at_utc"]) if run else set()
     changed = case_changed_after(conn, run) if run else False
     waiting = agent_waiting(conn, run)
     agent = _agent(conn, run)
     return [
-        _state(conn, c, run, edited, changed, waiting, agent)
+        _state(conn, c, run, edited, retyped, changed, waiting, agent)
         for c in pipeline.load_claims(conn, include_removed)
     ]
 
@@ -661,11 +685,12 @@ def claim_states(
 def claim_state(conn: sqlite3.Connection, claim_id: str) -> ClaimState | None:
     run = pipeline.view_run(conn)
     edited = edited_after(conn, run["started_at_utc"]) if run else set()
+    retyped = type_changed_after(conn, run["started_at_utc"]) if run else set()
     changed = case_changed_after(conn, run) if run else False
     for c in pipeline.load_claims(conn, include_removed=True):
         if c.id == claim_id:
             return _state(
-                conn, c, run, edited, changed, agent_waiting(conn, run), _agent(conn, run)
+                conn, c, run, edited, retyped, changed, agent_waiting(conn, run), _agent(conn, run)
             )
     return None
 
@@ -751,6 +776,7 @@ def _state(
     claim: Claim,
     run: dict | None,
     edited: set[str],
+    retyped: set[str],
     changed: bool = False,
     waiting: frozenset[str] = frozenset(),
     agent: _Agent | None = None,
@@ -823,7 +849,9 @@ def _state(
     st.decided_after_run = (
         st.decided_after_run or claim.id in agent.confirmed_after | agent.near_after
     )
-    st.edited_after_run = claim.id in edited
+    st.type_changed = claim.id in retyped
+    st.text_changed = claim.id in edited
+    st.edited_after_run = st.text_changed or st.type_changed
     return st
 
 

@@ -67,6 +67,27 @@ _NAMED = re.compile(
     rf"(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
     re.IGNORECASE,
 )
+# Two forms only `written_days` reads, not the Timeline: several days of one month ("March 5 and 7,
+# 2026", "March 5/6"), and the day first ("4 May 2026", "the 5th and 7th of March")
+_DAY_NO = rf"\d{{1,2}}(?:st|nd|rd|th)?(?![\d:])(?!\s*{_AMPM})(?!\s+(?:hours|hrs)\b)"
+_TO_DAY = (
+    r"(?:,?\s*(?:\band/or|\band|\bor|\bto|\bthrough|\bthru|\buntil|\btill|[-–—&/])"
+    r"\s*(?:the\s+)?)"
+)
+_DAY_MORE = rf"{_DAY_NO}(?!\s+(?:of\s+)?(?:{_MON})\b)"
+_DAY_LIST = re.compile(
+    rf"(?:\b(?:{_WD})\.?,?\s+)?\b(?P<mon>{_MON})\.?\s+(?P<days>{_DAY_NO}"
+    rf"(?:(?:\s*,\s*{_DAY_MORE}){{0,30}}(?:{_TO_DAY}{_DAY_MORE}){{1,9}}"
+    rf"|(?:\s*,\s*{_DAY_MORE}){{1,30}}(?=,?\s+\d{{4}}(?!\d))))(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
+    re.IGNORECASE,
+)
+_HAS_MONTH = re.compile(rf"\b(?:{_MON})\b", re.IGNORECASE)
+_DAY_FIRST = re.compile(
+    rf"(?<![\w:/.,-])(?P<days>{_DAY_NO}(?:(?:\s*,\s*|{_TO_DAY}){_DAY_NO}){{0,30}})[\s-]+(?:of\s+)?"
+    # "Phone 3 may be his" is no date
+    rf"(?!(?-i:may|march)\b)(?P<mon>{_MON})\b\.?(?:(?:,?\s+|-)(?P<year>\d{{4}})(?!\d))?",
+    re.IGNORECASE,
+)
 _NUMERIC = re.compile(r"(?<![\d/.])(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})(?![\d/])")
 _ISO = re.compile(r"(?<![\d-])(\d{4})-(\d{2})-(\d{2})(?![\d-])")
 _YEAR = re.compile(r"(?<!\d)(19\d\d|20\d\d)(?!\d)")
@@ -298,6 +319,68 @@ def _numeric_dates(text: str, quoted: list[tuple[int, int]]) -> list[_Date]:
         else:
             out.append(_Date(m.start(), m.end(), problem="not a calendar date"))
     return out
+
+
+@dataclass(frozen=True)
+class WrittenDay:
+    """One day the text writes. month and day are None when code cannot tell which day it is
+    ("3/5/2026")."""
+
+    month: int | None
+    day: int | None
+    year: int | None
+    s: int  # span of the whole date; the days of "March 5 and 7, 2026" share one
+    e: int
+
+
+def written_days(text: str) -> list[WrittenDay]:
+    """Every day the text writes outside quoted words, in reading order, in any of the forms a
+    claim check must know: also each day of a list or both ends of a range, and the day first."""
+    if not re.search(r"\d", text):
+        return []
+    quoted = [(q.start, q.end) for q in quotes(text)]
+    month = _HAS_MONTH.search(text) is not None
+
+    def several(rx: re.Pattern[str], text: str) -> list[list[WrittenDay]]:
+        out = []
+        for m in rx.finditer(text) if month else ():
+            days = [int(n) for n in re.findall(r"\d+", m.group("days"))]
+            if not _inside(m.start("mon"), quoted) and all(1 <= n <= 31 for n in days):
+                mon, year = MONTHS[m.group("mon").lower()], m.group("year")
+                out.append(
+                    [WrittenDay(mon, n, int(year) if year else None, *m.span()) for n in days]
+                )
+        return out
+
+    one = []
+    for d in _named_dates(text, quoted) + _numeric_dates(text, quoted):
+        if d.problem:
+            one.append([WrittenDay(None, None, None, d.s, d.e)])
+        else:
+            each = (d.day, d.day2) if d.day2 else (d.day,)
+            one.append([WrittenDay(d.month, n, d.year, d.s, d.e) for n in each])
+    kept: list[list[WrittenDay]] = []
+    for days in (*several(_DAY_LIST, text), *one):
+        if not any(days[0].s < k[0].e and k[0].s < days[0].e for k in kept):
+            kept.append(days)
+    # in "Item 5 May 6, 2026" the month goes with the 6, in "March 5 to 7 April" with the 7
+    rest = list(text)
+    for k in kept:
+        rest[k[0].s : k[0].e] = "." * (k[0].e - k[0].s)
+    kept += several(_DAY_FIRST, "".join(rest))
+    return [d for days in sorted(kept, key=lambda k: k[0].s) for d in days]
+
+
+def date_spans(text: str) -> list[tuple[int, int]]:
+    """Where the text writes a date outside quoted words, in reading order: a day of a month, or
+    digits, whether or not code can tell which day it is ("3/5/2026", "Feb. 20")."""
+    return list(dict.fromkeys((d.s, d.e) for d in written_days(text)))
+
+
+def on_calendar(written: str, month: int, day: int, year: int) -> bool:
+    """Whether there is such a day, on the weekday the document gives it, if it opens with one."""
+    got, m = _try_date(year, month, day), re.match(rf"(?:{_WD})\b", written, re.IGNORECASE)
+    return got is not None and (m is None or got.weekday() == WEEKDAYS[m.group(0).lower()])
 
 
 def _try_date(y: int, mo: int, d: int) -> date | None:
