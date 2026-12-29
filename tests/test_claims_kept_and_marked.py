@@ -1022,3 +1022,109 @@ def test_two_names_of_one_person_are_not_two_people() -> None:
 def test_a_denial_of_either_is_a_denial_of_each() -> None:
     source = "On March 5, 2026, REYES did not call DIAZ or LUNA."
     assert _marks(source, "On March 5, 2026, REYES did not call DIAZ.", "absence") == []
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("On March 5, 2026, ROSS called VANN two or three times.",
+         "On March 5, 2026, ROSS called VANN 3 times."),
+        ("On March 5, 2026, ROSS called VANN 2 to 3 times.",
+         "On March 5, 2026, ROSS called VANN two times."),
+        ("On March 5, 2026, ROSS called VANN between 2 and 3 times.",
+         "On March 5, 2026, ROSS called VANN 2 times."),
+        ("On March 5, 2026, ROSS sent VANN no messages after 9:05 p.m.",
+         "On March 5, 2026, ROSS sent VANN no messages."),
+        ("Between March 1 and March 5, 2026, ROSS sent VANN 45 messages between 11 p.m. and 5 a.m.",
+         "Between March 1 and March 5, 2026, ROSS sent VANN 45 messages."),
+        ("On March 5, 2026, there were no Signal calls between ROSS and VANN.",
+         "On March 5, 2026, there were no calls between ROSS and VANN."),
+        ("On March 5, 2026, there were 45 calls between ROSS and VANN over Signal.",
+         "On March 5, 2026, there were 45 calls between ROSS and VANN."),
+        ("On March 5, 2026, there were 45 unanswered calls between ROSS and VANN.",
+         "On March 5, 2026, there were 45 calls between ROSS and VANN."),
+        ("On March 5, 2026, ROSS sent VANN 45 messages a night.",
+         "On March 5, 2026, ROSS sent VANN 45 messages."),
+        ("On March 5, 2026, ROSS sent VANN 45 messages an hour.",
+         "On March 5, 2026, ROSS sent VANN 45 messages."),
+        ("In 2026, ROSS sent VANN 45 messages a month.", "In 2026, ROSS sent VANN 45 messages."),
+        ("On average, in March 2026 ROSS sent VANN 45 messages.",
+         "In March 2026 ROSS sent VANN 45 messages."),
+        ("Excluding group chats, in March 2026 ROSS sent VANN 45 messages.",
+         "In March 2026 ROSS sent VANN 45 messages."),
+    ],
+)  # fmt: skip
+def test_a_range_an_hour_an_app_or_a_rate_lost_from_a_set_is_marked(source, claim) -> None:
+    kind = "absence" if " no " in claim else "count"
+    assert _marks(source, claim, kind)
+    assert not _marks(source, source, kind)
+
+
+@pytest.mark.parametrize(
+    ("source", "marked"),
+    [
+        ("On March 5, 2026, ROSS called VANN before 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN after 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN no later than 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN prior to 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN between 9:05 p.m. and 9:20 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN for 10 to 15 minutes at 9:05 p.m.", False),
+        ("On March 5, 2026, either ROSS or LUNA called VANN at 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN at 9:05 p.m.", False),
+        ("On March 5, 2026, ROSS called VANN at 9:05 p.m., a day later than planned.", False),
+    ],
+)
+def test_a_time_given_only_as_a_limit_is_not_told_as_the_time(source, marked) -> None:
+    assert bool(_marks(source, "On March 5, 2026, ROSS called VANN at 9:05 p.m.")) is marked
+
+
+def test_a_length_given_as_a_range_is_not_told_as_one_end() -> None:
+    source = "The call on March 5, 2026 lasted 10 to 15 minutes."
+    assert _marks(source, "The call on March 5, 2026 lasted 15 minutes.") == ["10 to 15 minutes"]
+    assert _marks(source, "The call on March 5, 2026 lasted 10 minutes.")[-1:] == [
+        "10 to 15 minutes"
+    ]
+    assert _marks(source, "The call on March 5, 2026 lasted between 10 and 15 minutes.") == []
+
+
+def test_a_rate_in_other_words_is_the_same_rate() -> None:
+    a, b = ("ROSS sent VANN 45 messages per day.", "ROSS sent VANN 45 messages a day.")
+    assert _marks(a, b, "count") == [] and _marks(b, a, "count") == []
+
+
+NINE = "On March 5, 2026, at 9:20 p.m., ROSS called VANN."
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        "At 11:50 p.m. ROSS called VANN again, and thirty minutes later VANN texted ROSS.",
+        "At 11:50 p.m. ROSS called VANN again. 30 minutes later VANN texted ROSS.",
+        "At 11:50 p.m. ROSS called VANN again, and later VANN texted ROSS.",
+        "At 10:45 p.m. ROSS called VANN again. Eighty minutes after that call, VANN texted ROSS.",
+        "At 10:45 p.m. ROSS called VANN again. Seventy-five minutes later VANN texted ROSS.",
+        "At 10:45 p.m. ROSS called VANN again. One hundred minutes later VANN texted ROSS.",
+        "At 10:45 p.m. ROSS called VANN again. Several dozen minutes later VANN texted ROSS.",
+        "At 9:40 p.m. ROSS called VANN again, and three hours later VANN texted ROSS.",
+    ],
+)
+def test_no_day_past_midnight_by_a_length_or_a_later(own) -> None:
+    assert _kept(NINE, own, "March 5, 2026") is None
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        "Thirty minutes later, at 9:50 p.m., ROSS called VANN again.",
+        "At 9:50 p.m. ROSS called VANN again, and ten minutes later VANN texted ROSS.",
+        "At 9:50 p.m. ROSS called VANN again.",
+    ],
+)
+def test_a_length_that_stays_before_midnight_costs_no_day(own) -> None:
+    assert _kept(NINE, own, "March 5, 2026") == "March 5, 2026"
+
+
+def test_a_length_told_between_the_two_paragraphs_counts() -> None:
+    own = "During that meeting, VANN texted ROSS."
+    between = "Three hours after that call, VANN met ROSS at the lot."
+    assert _kept(NINE, own, "March 5, 2026", between) is None

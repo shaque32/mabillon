@@ -269,8 +269,8 @@ def _rows(plain: str, doc: Sequence[GovDocParagraph], own: GovDocParagraph) -> l
         for p, by_number in table_rows(doc, at):
             rows = [by_number[n] for n in _expand(m) if n in by_number]
             if rows:
-                top = p.text.splitlines()[0]
-                head = [] if re.match(r"\s*\d", top) else [_fold(top)]
+                top = p.text[: min(s for s, _ in by_number.values())]
+                head = [_fold(ln) for ln in top.splitlines() if ln.strip()]  # name and columns
                 words = (*head, *(_fold(p.text[s:e]) for s, e in rows))
                 found = Pointer("table", _fold(m.group(0)), p.id, words)
                 break

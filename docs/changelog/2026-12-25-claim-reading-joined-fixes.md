@@ -44,6 +44,10 @@
     ("45 messages a day"), a "whether" or "believed to have" told as a fact, and one of "REYES or
     LUNA" are marked. The day of a warrant, a seizure or an interview is not taken as the day of a
     call. A table right under its paragraph is no longer taken for half a sentence and left unsent.
+  - From a second one: near midnight a day is taken only when every time and length told since the
+    date stays before 24:00; in doubt there is none. A range told as one of its ends, "before 9:05"
+    told as 9:05, and the hours, the app or the kind of call lost from a count or an absence are
+    marked. A cited table row comes with the table's column names.
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
@@ -54,8 +58,10 @@
   only by meaning (another person's event); there the model decides, not this code, and the
   examiner sees every day taken. On the
   final code with #394 in it, two more new seeds of claims (10,080) and one of PDFs (500): 0 in every
-  row that must be 0, 1,720 of 1,921 days found, 53 wrong only by meaning; no PDF lost, merged or
-  moved text without a note. The fixers knew the shapes from other seeds, so these are no pass
+  row that must be 0, 1,720 of 1,922 days found, 49 wrong only by meaning; no PDF lost, merged or
+  moved text without a note. 30,000
+  cases told between 9 p.m. and 3 a.m.: 0 wrong days (211 of 6,000 before the midnight fix), 7,744 of
+  14,340 right days taken. The fixers knew the shapes from other seeds, so these are no pass
   rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
   1,026 older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost days. Cloud
   container, 2026-12-25 to 2026-12-29. No model was run.

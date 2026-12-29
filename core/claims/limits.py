@@ -70,6 +70,9 @@ _BOUNDS = {
     "past": rf"{_SOME}(?:over|above|after|past)",
     "not before": r"(?:on|at)\s+or\s+after|(?:no|not)\s+earlier\s+than",
     "not after": r"(?:on|at)\s+or\s+before|(?:no|not)\s+later\s+than",
+    # of a time or a day only (_numbers)
+    "before": r"before|prior\s+to|earlier\s+than|by",
+    "after": r"after|later\s+than",
 }
 _ROW = tuple(_BOUNDS)
 _BOUND = re.compile(
@@ -261,6 +264,8 @@ def _numbers(text: str) -> tuple[_Number, ...]:
             if m.group("n") and not m.group("u") and (u := _THEN_UNIT.match(text, a.end())):
                 key = ("s", _in_seconds(float(key[1]), u.group(1)))  # type: ignore[arg-type]
                 last = u.end()
+        if key[0] not in ("clock", "day"):
+            kinds -= {"before", "after"}  # "after two calls", "by five men"
         until = found[j][0].start() if j < len(found) else len(text)
         around = (
             frozenset(_stem(w) for w in _content(" ".join(words)))
@@ -480,6 +485,11 @@ _TIMED = re.compile(
 _APP = re.compile(
     r"\b(?:whatsapp|signal|telegram|imessages?|sms|instagram|snapchat|facebook|messenger|wickr"
     r"|wechat|viber|threema|kik|discord|facetime|skype|tiktok)\b",
+    re.I,
+)
+_APP_CALLS = re.compile(  # an app that the calls themselves went over
+    rf"(?:{_APP.pattern})\s+(?:(?:voice|video|audio)\s+)?calls?\b"
+    rf"|\bcalls?\b[^.;,]{{0,60}}?\b(?:on|via|over|through|using|in)\s+(?:the\s+)?(?:{_APP.pattern})",
     re.I,
 )
 _HELD_ON = re.compile(
@@ -828,14 +838,15 @@ def _bounds(claim: str, source: str, others: Iterable[str]) -> list[Limit]:
         same = [x for x in own if x.key == n.key] or [x for x in rest if x.key == n.key]
         most = max((alike(n, x) for x in same), default=0)
         best = [x for x in same if alike(n, x) == most]
-        if not best and n.kinds:
+        if not best and n.kinds - {"before", "after"}:
             out.append(Limit("added", n.words))
         for x in best:
             if any(alike(o, x) > most for o in mine if o.key == n.key):
                 continue  # the claim gives the number twice, and this is the other one
             if x.kinds - n.kinds - {"exactly"}:
                 out.append(Limit("lost", x.words))
-            if n.kinds - x.kinds:
+            # "two days after March 9" can be how it tells "On March 9 ... Two days later"
+            if n.kinds - x.kinds - {"before", "after"}:
                 out.append(Limit("added", n.words))
     return out
 
@@ -1224,6 +1235,11 @@ _LEFT_OUT_KEPT = re.compile(
 )
 
 
+_LEFT_OUT_FIRST = re.compile(rf"\W*{_LEFT_OUT.pattern}(?=[^.;]{{0,60}},)", re.I)
+_RATED = re.compile(r"\b(?:messages?|texts?|calls?|times|e-?mails?|photos?|contacts?)\s+$", re.I)
+_A_UNIT = re.compile(r"an?\s+(?:day|night|week|month|hour|minute)\b", re.I)
+
+
 def _rates(claim: str, source: str) -> list[Limit]:
     """What stands at a count and changes what it counts: "45 messages a day", "an average of 45",
     "14 each", "14 calls, excluding missed calls"."""
@@ -1232,13 +1248,19 @@ def _rates(claim: str, source: str) -> list[Limit]:
     for i, x in enumerate(theirs):
         if x.key not in mine:
             continue
-        until = theirs[i + 1].at if i + 1 < len(theirs) else len(source)
+        rest = [n for n in theirs[i + 1 :] if not _A_UNIT.match(source, n.at)]  # "45 a day"
+        until = rest[0].at if rest else len(source)
         after = re.split(r"[;:]|\.\s", source[x.end : until])[0]
         if not _RATE_KEPT.search(claim):
-            rate = _RATE_BEFORE.search(source[: x.at]) or _RATE_AFTER.search(after.split(",")[0])
+            rate = (
+                _RATE_BEFORE.search(source[: x.at])
+                or _RATE_AFTER.search(after.split(",")[0])
+                or re.search(r"\bon\s+average\b", source, re.I)
+            )
             if rate:
                 return [Limit("lost", _said(rate))]
-        if (m := _LEFT_OUT.search(after)) and not _LEFT_OUT_KEPT.search(claim):
+        m = _LEFT_OUT.search(after) or _LEFT_OUT_FIRST.match(source)
+        if m and not _LEFT_OUT_KEPT.search(claim):
             return [Limit("lost", _said(m))]
     return []
 
@@ -1251,12 +1273,75 @@ def _one_of_two(claim: str, source: str) -> list[Limit]:
     """ "REYES or LUNA called DIAZ" told as "REYES called DIAZ". "Did not call REYES or LUNA"
     says it of both, and days have their own check."""
     for m in _ONE_OR_OTHER.finditer(source):
-        a, b = m["a"], m["b"]
+        a, b = re.sub(r"^(?:Either|Whether|If|That|When|On|In|At|And|But)\s+", "", m["a"]), m["b"]
         before = source[: m.start()].rstrip(' "\u201c')
         if before.endswith("(") or _DATES.search(m.group(0)) or _NOT.search(before):
             continue  # ("ORLOV" or "SUBJECT-1") gives one person two names
         if (a in claim) != (b in claim) and not re.search(r"\bor\b", claim):
             return [Limit("lost", _said(m))]
+    return []
+
+
+_JOINS_A_RANGE = re.compile(r"\s*(?:or|to|through|until|-|\u2013|\u2014)\s*", re.I)
+_BETWEEN = re.compile(r"\bbetween\s+(?:about\s+|approximately\s+)?$", re.I)
+
+
+def _one_end(claim: str, source: str, paragraph: str) -> list[Limit]:
+    """A range of which the claim gives one end alone: "two or three times" told as "3 times",
+    "between 9:05 and 9:20 p.m." told as "at 9:05 p.m.". Not when the paragraph gives that end
+    once more by itself."""
+    all_told = Counter(n.key for n in _numbers(paragraph))
+    theirs, mine = _numbers(source), {n.key for n in _numbers(claim)}
+    for x, y in zip(theirs, theirs[1:], strict=False):
+        gap = source[x.end : y.at]
+        if not _JOINS_A_RANGE.fullmatch(gap) and not (
+            _BETWEEN.search(source[: x.at]) and re.fullmatch(r"\s*and\s*", gap, re.I)
+        ):
+            continue
+        low = x.key
+        if x.key[0] == "n" and y.key[0] == "s":  # "10 to 15 minutes"
+            unit = _THEN_UNIT.search(source[y.at : y.end])
+            low = ("s", _in_seconds(float(x.key[1]), unit.group(1))) if unit else x.key  # type: ignore[arg-type]
+        elif x.key[0] != y.key[0]:
+            continue
+        told = {low, x.key, y.key} & mine
+        if ({low, x.key} & mine != set()) != (y.key in mine) and all(all_told[k] < 2 for k in told):
+            return [Limit("lost", " ".join(source[x.at : y.end].split()))]
+    return []
+
+
+def _hours_of_a_set(claim: str, source: str) -> list[Limit]:
+    """The clock times that a count or an absence is limited to: "no messages after 9:05 p.m."
+    told as no messages that day."""
+    mine = {n.key for n in _numbers(claim) if n.key[0] == "clock"}
+    for m in _RANGE.finditer(source):
+        clocks = {n.key for n in _numbers(source[m.start() : m.end()]) if n.key[0] == "clock"}
+        if clocks and not clocks <= mine:
+            return [Limit("lost", _said(m))]
+    return []
+
+
+_KIND = r"(?:missed|unanswered|answered|completed|deleted|unread|user-generated|outgoing|incoming)"
+_ONE_WAY = re.compile(r"\b(?:from|to|by|made|placed|sent|received|called)\b", re.I)
+
+
+def _kind_of_a_count(claim: str, source: str) -> list[Limit]:
+    """ "45 unanswered calls" told as "45 calls". Who called whom says "outgoing" too."""
+    if _WHICH_KIND.search(claim):
+        return []
+    mine = {n.key for n in _numbers(claim) if n.key[0] == "n"}
+    for n in _numbers(source):
+        if n.key not in mine:
+            continue
+        m = re.match(
+            rf"\s+(?:[a-z-]+\s+){{0,2}}?({_KIND})\b|\s+(?:[\w-]+\s+){{1,3}}?(?:that\s+)?"
+            rf"(?:were|went|was)\s+({_KIND})\b",
+            source[n.end :],
+            re.I,
+        )
+        kind = m and (m.group(1) or m.group(2)).casefold()
+        if kind and not (kind in ("outgoing", "incoming") and _ONE_WAY.search(claim)):
+            return [Limit("lost", kind)]
     return []
 
 
@@ -1353,8 +1438,9 @@ def _scope(claim: str, source: str, of_a_set: bool) -> list[Limit]:
             if any(kept) and not all(kept):
                 out.append(Limit("lost", _said(m)))
                 break
-    if (app := _APP.search(source)) and not _APP.search(claim) and not _CALLS.search(claim):
-        out.append(Limit("lost", _said(app)))
+    if (app := _APP.search(source)) and not _APP.search(claim):
+        if not _CALLS.search(claim) or (app := _APP_CALLS.search(source)):
+            out.append(Limit("lost", _said(app)))
     held = _HELD_ON.search(source)
     if held and not _content(held.group(1)) & _content(claim):
         out.append(Limit("lost", _said(held)))
@@ -1459,6 +1545,8 @@ def _facts(text: str) -> tuple[_Fact, ...]:
                 kind, value = "s", [_length(said)]
         if kind == "s" and _GAP.match(text, x.end):
             kind = "gap"
+        elif _A_UNIT.match(text, x.at) and _RATED.search(text[: x.at]):
+            continue  # "45 messages a day" (_rates)
         more = x.year or x.half or (halves.get(tuple(value), "") if kind == "clock" else "")  # type: ignore[call-overload]
         if kind == "n" and value[0] == 1 and x.at not in ones:
             more = _HARDLY
@@ -1758,11 +1846,16 @@ def lost_limits(
     out += _framed(claim, source)
     out += _rates(claim, source)
     out += _one_of_two(claim, source)
+    out += _one_end(claim, source, para)
     if (m := _CONDITION.search(source)) and not _CONDITION_KEPT.search(claim):
         out.append(Limit("lost", _said(m)))
     kind = ClaimType(claim_type)
     if kind in _SCOPED or _EVERY.search(claim) or _DENIES.search(claim):
         out += _scope(claim, source, kind in _SCOPED)
+    if kind in _SCOPED:
+        out += _hours_of_a_set(claim, source)
+    if kind is ClaimType.COUNT:
+        out += _kind_of_a_count(claim, source)
     if kind is ClaimType.ABSENCE or _DENIES.search(claim):
         out += _absence(claim, source, para)
     within = _WITHIN.search(source)

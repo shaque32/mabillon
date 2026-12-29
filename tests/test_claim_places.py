@@ -156,3 +156,14 @@ FULL = "On Feb. 20, 2026, at 9:14 p.m., VANN texted ROSS."
 def test_a_day_without_its_year_gets_none_from_the_same_day_elsewhere():
     assert _pick(FULL, "On Feb. 20 at 11:02 p.m. ROSS replied.") is None
     assert _pick("VANN was born on Feb. 20, 1990.", "On Feb. 20 ROSS replied.") is None
+
+
+def test_a_tables_name_right_above_its_columns_does_not_hide_them():
+    one = (None, f"{TABLE[0][1]}\n{TABLE[1][1]}")
+    got = _pick(one, ("1", "The call in row 2 of Table 2 was short."))
+    assert got is not None
+    assert got.words.splitlines() == [
+        "Table 2. Calls between VANN and ROSS",
+        "Row  Date  Time",
+        "2  05/04/2026  9:30 a.m.",
+    ]

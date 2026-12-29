@@ -433,12 +433,15 @@ def _hours(text: str) -> _Hours:
 
 
 _ONES = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()  # noqa: E501
-_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "ninety": 90}
+_TENS = {
+    w: 10 * i
+    for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
+}
 _LENGTH = re.compile(
     r"\b(?P<open>(?:more\s+than|over|at\s+least|upwards?\s+of|no\s+less\s+than|hundred(?:\s+and)?)"
     r"\s+)?(?:(?P<part>half(?:\s+an?)?|(?:a\s+)?quarter\s+of\s+an|three[\s-]quarters\s+of\s+an)"
     r"[\s-]+(?P<of>minute|hour)|(?P<n>\d+(?:[./]\d+)?)[\s-]*(?P<short>sec|min|hour|hr|h)(?:ond|ute)?s?"
-    r"(?=\b|\d)|(?:(?P<tens>twenty|thirty|forty|fifty)\s+)?(?P<word>[a-z]+(?:-[a-z]+)?)[\s-]+"
+    r"(?=\b|\d)|(?:(?P<tens>twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+)?(?P<word>[a-z]+(?:-[a-z]+)?)[\s-]+"
     r"(?P<unit>second|minute|hour)s?\b)(?P<more>\s+(?:and\s+(?:a\s+half|a\s+quarter|[\w-]+\s+min)"
     r"|or\s+\w+)|\d)?",
     re.IGNORECASE,
@@ -480,12 +483,20 @@ def _minutes(m: re.Match[str]) -> int | None:
         return None
     if unit == "h":
         return None if number is None or m.group("open") or m.group("more") else number * 60
-    number = 59 if number is None else number + _TENS.get((m.group("tens") or "").lower(), 0)
+    tens = _TENS.get((m.group("tens") or "").lower(), 0)
+    if number is None and (tens or _BIG.search(m.group("word") or "")):
+        return None
+    number = 59 if number is None else number + tens
     if unit == "s":
         number = -(-number // 60)
     return max(number, 59) if m.group("open") or m.group("more") else number
 
 
+# words that make a number of minutes an hour or more, or one that code cannot read
+_BIG = re.compile(
+    r"hundred|thousand|dozen|score|many|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-",
+    re.IGNORECASE,
+)
 # "1712 hours" is a time, "the second hearing" an order, "the minutes" of a meeting a paper
 _NO_LENGTH = re.compile(
     r"\d{4}\s+h(?:ou)?rs?\b|the\s+second\b|the\s+minutes\b(?!\s+(?:after|before|that)\b)",
@@ -512,11 +523,67 @@ def _midnight_between(own: str, told: Sequence[_Hours]) -> bool:
     here = [c.at for c in places._clocks(own) or ()]
     if not here and (max(then, default=0) >= 22 * 60 or (evening and not then and _lengths(plain))):
         return True
-    known = [*then, *here]
+    return _lengths_pass(own, [*then, *here])
+
+
+_LEADS_UP = re.compile(  # "thirty minutes later, at 9:50 p.m.": the clock gives the length's end
+    r"\s*(?:later|earlier|(?:after|before|prior|into)\b[^,;.]{0,40})?,?\s*(?:and\s+)?"
+    r"(?:(?:at|around|about|by|approximately)\s+){0,2}",
+    re.IGNORECASE,
+)
+_LATER = re.compile(
+    r"\b(?:later|afterwards?|thereafter|subsequently|after\s+that(?=\s*[,.;]))\b"
+    r"(?!\s+(?:that|the\s+same)\s+(?:day|evening|afternoon)\b)",
+    re.IGNORECASE,
+)
+
+
+def _laters(said: str) -> list[re.Match[str]]:
+    """Each "later" with no length before it: "ten minutes later" is read as a length."""
+    ends = {m.end() for m in _LENGTH.finditer(said) if not _NO_LENGTH.match(said, m.start())}
+    return [m for m in _LATER.finditer(said) if len(said[: m.start()].rstrip()) not in ends]
+
+
+def _runs_past(said: str, clocks: Sequence[places._Clock], known: list[int]) -> bool:
+    """True when a sentence that writes a clock time also tells of something a length or a "later"
+    away from it that may lie past midnight: "At 11:50 p.m. ROSS called, and thirty minutes later
+    VANN texted"."""
+    for m in _LENGTH.finditer(said):
+        if _NO_LENGTH.match(said, m.start()):
+            continue
+        after = next((c for c in clocks if c.s >= m.end()), None)
+        if after and _LEADS_UP.fullmatch(said[m.end() : after.s]):
+            continue
+        n = None if m["part"] and _AND_A.search(said[: m.start()]) else _minutes(m)
+        if n is None:
+            return True
+        before = [c.at for c in clocks if c.s < m.start()]
+        to = max(before or [c.at for c in clocks]) + n
+        if to >= 24 * 60:
+            return True
+        known.append(to)
+        if _BEFORE_IT.search(said) and min(c.at for c in clocks) - n < 0:
+            return True
+    late = [c for c in clocks if c.at >= 21 * 60]
+    return any(
+        any(c.s < m.start() for c in late) and not any(c.s > m.start() for c in clocks)
+        for m in _laters(said)
+    )
+
+
+def _lengths_pass(own: str, known: list[int]) -> bool:
+    """True when a length or a "later" of the paragraph may lead past midnight from a known time
+    (minutes of the day). Where a length leads to is known from then on: one can follow another."""
+    plain = pointers._unquoted(own)
     for s, e in places._parts(own):
         said = plain[s:e]
-        if places._clocks(own[s:e]) != []:
+        clocks = places._clocks(own[s:e])
+        if clocks != []:
+            if clocks and _runs_past(said, clocks, known):
+                return True
             continue
+        if _laters(said) and max(known, default=0) >= 21 * 60:
+            return True
         back = _BEFORE_IT.search(said) is not None
         if back and min(known, default=12 * 60) < 2 * 60:
             return True
@@ -525,7 +592,35 @@ def _midnight_between(own: str, told: Sequence[_Hours]) -> bool:
                 return True
             if known and (max(known) + n >= 24 * 60 or (back and min(known) - n < 0)):
                 return True
+            if known and not back:
+                known.append(max(known) + n)
     return False
+
+
+def _told_until(told: Sequence[str]) -> list[int] | None:
+    """The minutes of the day that the texts tell of, one after the other, a length counted on from
+    the time before it; None when they may go past midnight: "Three hours after that call, VANN met
+    ROSS", where the call was at 9:50 p.m."""
+    known: list[int] = []
+    for text in told:
+        here = [c.at for c in places._clocks(text) or ()]
+        if known and max(known) >= 12 * 60 and any(t < 12 * 60 and t < min(known) for t in here):
+            return None  # a morning told after an evening
+        known += here
+        if _lengths_pass(text, known):
+            return None
+    return known
+
+
+def _may_go_past(own: str, told: Sequence[str]) -> bool:
+    """The same with the undated paragraph at the end."""
+    known = _told_until(told)
+    if known is None:
+        return True
+    here = [c.at for c in places._clocks(own) or ()]
+    if not here and max(known, default=0) >= 22 * 60:
+        return True
+    return _lengths_pass(own, [*known, *here])
 
 
 def _past_midnight(own: str, told: str) -> bool:
@@ -658,8 +753,10 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
             whole_words = re.compile(r"[\w'\u2019-]*").match(own.text, tie.end()) if tie else None
             pointing = own.text[tie.start() : whole_words.end()] if tie and whole_words else a.tie
             then = told(a.source - 1, a.paragraph - 1)
+            opening = source.text
             if any(not places._same(d.key, day.key) for d in places._days(source.text)):
-                then[0] = _hours(source.text[slice(*places._statement(source.text, day.s))])
+                opening = source.text[slice(*places._statement(source.text, day.s))]
+                then[0] = _hours(opening)
             if _told_before(text, doc[a.source - 1 : a.paragraph - 1], doc[: a.source - 1]):
                 out[own.id] = "the record it follows is told of before that date"
             elif (unsure and another_day(a.source, a.paragraph - 1)) or nearer(
@@ -672,6 +769,7 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
                 _crosses(_hours(text), then)
                 or _midnight_between(text, then)
                 or _goes_back(text, source.text)
+                or _may_go_past(text, [opening, *(p.text for p in doc[a.source : a.paragraph - 1])])
             ):
                 out[own.id] = "a time may be past midnight"
             elif not day_words.keeps_to_the_day(text, tie.start() if tie else None, source.text):
