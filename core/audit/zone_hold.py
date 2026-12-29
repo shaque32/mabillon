@@ -219,6 +219,7 @@ class ZoneHold:
     stated: dict[str, str] = field(default_factory=dict)  # device -> zone its file states
     kept: set[str] = field(default_factory=set)  # devices the examiner said kept their zone
     answered: dict[str, str] = field(default_factory=dict)  # device -> OTHER or UNKNOWN
+    given: dict[str, str] = field(default_factory=dict)  # device -> zone the examiner gave
     covered: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)  # LEAPP
     held: dict[str, str] = field(default_factory=dict)  # check result id -> why it waits
     # assumption id -> the phones (not said to have kept their zone) whose near miss the hold
@@ -243,6 +244,11 @@ class ZoneHold:
         h.kept = {did for did, a in given.items() if a.answer == KEPT}
         h.answered = {did: a.answer for did, a in given.items() if a.answer != KEPT}
         h.covered = _leapp_covered(conn)
+        h.given = {
+            did: z
+            for did, (tz, _by, _at) in zones.given_zones(conn).items()
+            if (z := zones.resolve_zone(tz))
+        }
         return h
 
     # -- which results the hold reads
@@ -255,8 +261,14 @@ class ZoneHold:
             return []
         mine = [d for d, z in self.stated.items() if z == w.tz]
         if a.params.device_ids:
+            # the phones it names; only when none of them states this zone, every phone whose
+            # file does, unless the examiner gave this zone for one it names (overseer's ruling
+            # 2026-12-29: a phone whose zone the examiner gave never waits)
             named = [d for d in mine if d in a.params.device_ids]
-            mine = named or mine
+            if named:
+                mine = named
+            elif any(self.given.get(d) == w.tz for d in a.params.device_ids):
+                mine = []
         if not mine:
             return []
         if all(d in self.kept for d in mine):
@@ -379,9 +391,15 @@ class ZoneHold:
                 )
         return None
 
+    def moving(self, a: Assumption) -> list[str]:
+        """The phones in question for this assumption: those a rerun reads in another zone.
+        Every other phone (a zone the examiner gave, a file that states another zone, none, or
+        one the examiner said kept its zone) stays as it is."""
+        return [d for d in self.phones(a) if d not in self.kept]
+
     def _run(self, chk: object, a: Assumption, conn: sqlite3.Connection, zone: str) -> CheckResult:
         self.reruns += 1
-        with zones.read_as(zone):
+        with zones.read_as(zone, self.moving(a)):
             return self.judge(chk, a, conn)
 
     def judge(self, chk: object, a: Assumption, conn: sqlite3.Connection) -> CheckResult:
@@ -408,7 +426,7 @@ class ZoneHold:
             (type(chk), chk.name, chk.version, bare.model_dump_json()), {}
         )
         runs = words.setdefault(w.raw, {})  # the window's words are not traced: alike or apart
-        zone = (str.__str__(forced), w.tz)
+        zone = (str.__str__(forced), w.tz, zones.reading_phones())
         for (zone_of, _sig), (shape, results) in runs.items():
             if zone_of is not None and zone_of != zone:
                 continue
@@ -419,7 +437,7 @@ class ZoneHold:
         traced = w.model_copy(
             update=_trace.traced_window_values(w.start_utc, w.end_utc, w.tz, trace)
         )
-        with zones.read_as(_trace.Zone(zone[0], trace)), trace.on():
+        with zones.read_as(_trace.Zone(zone[0], trace), zone[2]), trace.on():
             r = chk.run(with_window(a, traced), conn)
         self.ran += 1
         shape = trace.shape()
@@ -472,12 +490,13 @@ class ZoneHold:
         held: list[Assumption],
     ) -> list[CheckResult]:
         tries = near_tries(self, claim)
+        moved = sorted({d for a in held for d in self.moving(a)})
         keep = list(out)
         for zone, move in tries:
             if not keep:
                 break
             made = [move(a) for a in claim]
-            with zones.read_as(zone):
+            with zones.read_as(zone, moved):
                 self.reruns += 1
                 got = chk.after(made, run_all(made), conn)  # type: ignore[attr-defined]
             have = {(g.assumption_id, tuple(g.record_ids)) for g in got}

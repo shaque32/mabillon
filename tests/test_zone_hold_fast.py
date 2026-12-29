@@ -129,7 +129,7 @@ def test_each_zone_and_pair_judged_gives_the_outcome_and_records_of_running_it(c
                     continue
                 for zone, x in tries:
                     moved = zone_hold.with_window(a, x)
-                    with zones.read_as(zone):
+                    with zones.read_as(zone, hold.moving(a)):
                         got, want = hold.judge(chk, moved, conn), chk.run(moved, conn)
                     assert (got.outcome, got.record_ids, got.source_ids) == (
                         want.outcome,

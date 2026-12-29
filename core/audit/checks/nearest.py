@@ -83,7 +83,7 @@ from core.contracts import (
     CheckResult,
     TimeWindow,
 )
-from core.zones import reading_as, resolve_zone
+from core.zones import reading_as, reading_phones, resolve_zone
 
 MOST_WORDS = 2  # words that may differ
 LEAST_WORDS = 4  # words a near quote needs, and `LEAST_EXACT` an exact one
@@ -245,11 +245,10 @@ def recorded_zone(data: CaseData, p: AssumptionParams, windows: Iterable[TimeWin
     its own extraction. None when one records none, or only the zone an expert typed in stands
     for it, or the claim is read in another zone."""
     read_in = {w.tz for w in windows}
-    forced = reading_as()  # the phone-zone hold, as if the extraction recorded this zone
-    if forced is not None:
-        return forced if read_in == {forced} else None
+    # the phone-zone hold: the phones in question read as if their extraction recorded this zone
+    forced, moved = reading_as(), reading_phones()
     zones = {
-        resolve_zone(tz)
+        forced if forced is not None and did in moved else resolve_zone(tz)
         for did, tz in data.conn.execute("SELECT id, timezone FROM devices")
         if not p.device_ids or did in p.device_ids
     }

@@ -27,6 +27,14 @@
   that need the full audit. The question, choices and waits line are as Arsh signed them
   2026-12-25 07:33Z (draft sha256 374c62db); the other lines are new, read by the fidelity thread
   and ruled on by the overseer 2026-12-29 (none needs a signature).
+  Which phones (the overseer's ruling 2026-12-29 on the Claude review): a result is held only
+  on the phones the assumption names, or, when it names none of them with this file-stated zone,
+  on every phone whose file states it, unless the examiner gave that zone for a phone it names
+  (`ZoneHold.phones`). A rerun moves only those phones (`zones.read_as(zone, phones)`); a phone
+  whose zone the examiner gave, one whose file states another zone and one with none stay as
+  they are. The near miss moves only held windows and tries every held window's zones and pairs
+  (`zone_hold.near_tries`). An answer changed after the audit is listed beside the one the audit
+  read.
   Speed: the hold judges every zone and pair without running each one where a traced earlier run
   stands for it (`core/audit/checks/_trace.py`), and the checks read the case once per claim
   (`_common.reads_kept`). The eval and the scripted demo answer "Yes, it kept this zone" at setup
@@ -38,7 +46,13 @@
   verdicts exactly (39 decided, 0 wrong); unanswered, 23 decided, 0 wrong, the same 16 waits as
   the signed draft. The fast hold against the hold as first built, on the same tree: 0 of 587
   claims differ (signed 181; a13 150, ios15 106, v5 150 replaying stored filler answers), and 0 of
-  2,000 invented logs (`eval/zone_hold_random.py`, 500 with the file on UTC). Tests:
+  2,000 invented logs (`eval/zone_hold_random.py`, 500 with the file on UTC). An independent
+  slow hold written from the signed words, which moves phones by rewriting a copy of the case's
+  devices table (`eval/zone_hold_signed.py`, logs with 2 and 3 phones, given zones, claims
+  naming no, one or two phones, every answer): 2,300 logs, 0 differences, 0 results decided
+  though a zone of a phone in question changes them, 0 held on a phone the check does not read
+  (53 held through the fallback for phones not searched, counted apart, as ruled); on the build
+  before the ruling it found 19 differences on 300 logs. Tests:
   tests/test_zone_hold.py, _fast.py, _random.py (200 seeded logs and two UTC sets), _cases.py,
   test_zone_question_ui.py, test_zone_answers_report.py, test_zone_answer_words.py (each answer
   before and after the audit, on the claim page and in the report, two phones answered apart, a

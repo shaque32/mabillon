@@ -492,3 +492,43 @@ def test_the_near_miss_tries_every_held_window_s_zones_and_pairs(case01):
     assert set(hold.others(MINUTE)) | set(hold.others(MONTH)) <= zones_tried
     pairs = {move(a2).params.window for _z, move in tries if move(a1) == a1 and move(a2) != a2}
     assert pairs >= set(hold.pairs(MONTH)) and hold.pairs(MONTH)
+
+
+# ---------------------------------------------------------------- which phones (overseer 12-29)
+# Only the phones an assumption names are held; every phone whose file states the window's zone
+# only when it names none of them, and never when the examiner gave that zone for one it names.
+# A rerun moves only the phones in question. The independent proof is
+# tests/test_zone_hold_signed.py.
+
+
+def _no_zone(conn: sqlite3.Connection, did: str, given: str | None = None) -> None:
+    with conn:
+        conn.execute("UPDATE devices SET timezone = NULL WHERE id = ?", (did,))
+    if given:
+        actions.set_device_zone(conn, did, given, EXAMINER)
+
+
+def test_only_the_named_phone_is_in_question(case01):
+    hold = zone_hold.ZoneHold.build(case01)
+    assert hold.phones(_asm(MINUTE)) == list(PHONES)
+    assert hold.phones(_asm(MINUTE, ("dev:item2",))) == ["dev:item2"]
+
+
+def test_a_named_phone_whose_zone_the_examiner_gave_never_waits(case01):
+    _no_zone(case01, "dev:item2", NY)
+    hold = zone_hold.ZoneHold.build(case01)
+    assert hold.phones(_asm(MINUTE, ("dev:item2",))) == []
+    # naming a phone with no zone at all falls back to the phone whose file states the zone
+    actions.set_device_zone(case01, "dev:item2", "", EXAMINER)  # the given zone cleared
+    hold = zone_hold.ZoneHold.build(case01)
+    assert hold.phones(_asm(MINUTE, ("dev:item2",))) == ["dev:item1"]
+
+
+def test_a_rerun_moves_only_the_phones_in_question(case01):
+    _no_zone(case01, "dev:item2", "America/Chicago")
+    with zones.read_as("Asia/Tokyo", ["dev:item1"]):
+        got = zones.device_zones(case01)
+    assert got == {"dev:item1": "Asia/Tokyo", "dev:item2": "America/Chicago"}
+    assert zones.device_zones(case01)["dev:item1"] == NY  # outside, as stored
+    hold = zone_hold.ZoneHold.build(case01)
+    assert hold.moving(_asm(MINUTE)) == ["dev:item1"]

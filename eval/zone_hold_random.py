@@ -44,7 +44,6 @@ from core.audit.zone_hold import (
     _leapp_covered,
     _offset,
     _parse,
-    _written_zone,
     answers,
     asked,
     pair,
@@ -67,6 +66,7 @@ class RefZoneHold:
     stated: dict[str, str] = field(default_factory=dict)  # device -> zone its file states
     kept: set[str] = field(default_factory=set)  # devices the examiner said kept their zone
     answered: dict[str, str] = field(default_factory=dict)  # device -> OTHER or UNKNOWN
+    given: dict[str, str] = field(default_factory=dict)  # device -> zone the examiner gave
     covered: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)  # LEAPP
     held: dict[str, str] = field(default_factory=dict)  # check result id -> why it waits
     reruns: int = 0
@@ -81,6 +81,11 @@ class RefZoneHold:
         h.kept = {did for did, a in given.items() if a.answer == KEPT}
         h.answered = {did: a.answer for did, a in given.items() if a.answer != KEPT}
         h.covered = _leapp_covered(conn)
+        h.given = {
+            did: z
+            for did, (tz, _by, _at) in zones.given_zones(conn).items()
+            if (z := zones.resolve_zone(tz))
+        }
         return h
 
     # the words a held result's added sentence starts with, as the product writes them (they
@@ -89,23 +94,11 @@ class RefZoneHold:
 
     # -- which results the hold reads
 
-    def phones(self, a: Assumption) -> list[str]:
-        """The phones whose file-stated zone a check of this assumption reads its window in, or
-        [] when it is not read in such a zone or never waits."""
-        w = a.params.window
-        if w is None or _written_zone(w.raw or ""):
-            return []
-        mine = [d for d, z in self.stated.items() if z == w.tz]
-        if a.params.device_ids:
-            named = [d for d in mine if d in a.params.device_ids]
-            mine = named or mine
-        if not mine:
-            return []
-        if all(d in self.kept for d in mine):
-            return []
-        if all(self._covers(d, w) for d in mine):
-            return []
-        return mine
+    # which phones a result is held on and which a rerun moves, as the product decides them
+    # (the overseer's ruling 2026-12-29; eval/zone_hold_signed.py proves them from the signed
+    # words): this script compares how the fast hold judges, not which phones
+    phones = zone_hold.ZoneHold.phones
+    moving = zone_hold.ZoneHold.moving
 
     def _covers(self, did: str, w: TimeWindow) -> bool:
         span = self.covered.get(did)
@@ -198,7 +191,7 @@ class RefZoneHold:
 
     def _run(self, chk: object, a: Assumption, conn: sqlite3.Connection, zone: str) -> CheckResult:
         self.reruns += 1
-        with zones.read_as(zone):
+        with zones.read_as(zone, self.moving(a)):
             return chk.run(a, conn)  # type: ignore[attr-defined]
 
     def after(
@@ -222,7 +215,7 @@ class RefZoneHold:
             if not keep:
                 break
             made = [move(a) for a in claim]
-            with zones.read_as(zone):
+            with zones.read_as(zone, sorted({d for a in held for d in self.moving(a)})):
                 self.reruns += 1
                 got = chk.after(made, run_all(made), conn)  # type: ignore[attr-defined]
             have = {(g.assumption_id, tuple(g.record_ids)) for g in got}

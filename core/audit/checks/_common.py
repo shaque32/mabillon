@@ -36,7 +36,7 @@ from core.contracts import (
 from core.enrich.local_time import epoch_note
 from core.ingest import forwarded as forwarded_records
 from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
-from core.zones import device_zones, reading_as, resolve_zone
+from core.zones import device_zones, reading_as, reading_phones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
 # number space; every other app is its own.
@@ -340,7 +340,8 @@ class _KeptConn:
 @dataclass
 class _Kept:
     conn: sqlite3.Connection
-    data: dict[str | None, CaseData] = field(default_factory=dict)  # zone read as -> data
+    # (zone read as, phones moved) or None -> data
+    data: dict[tuple[str, frozenset[str]] | None, CaseData] = field(default_factory=dict)
     rows: dict[object, Any] = field(default_factory=dict)
 
 
@@ -374,7 +375,7 @@ def case_data(conn: sqlite3.Connection) -> CaseData:
         data = CaseData(conn)
     else:
         forced = reading_as()
-        zone = None if forced is None else str.__str__(forced)
+        zone = None if forced is None else (str.__str__(forced), reading_phones())
         with _trace.paused():
             data = kept.data.get(zone)
             if data is None:
