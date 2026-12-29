@@ -228,7 +228,11 @@ def _tokens(folded: str) -> Iterator[tuple[str, int, int]]:
     for m in _PART_RE.finditer(folded):
         part = "".join(m.group().split()).replace("\u2044", "/")
         mark = len(part) == 1 and not part.isalnum()
-        if mark and part not in "%\u2030&" and unicodedata.category(part) not in ("So", "Sm", "Sc"):
+        if (
+            mark
+            and part not in "%\u2030\u066a&"
+            and unicodedata.category(part) not in ("So", "Sm", "Sc")
+        ):
             continue
         yield part, m.start(), m.end()
 
@@ -352,13 +356,11 @@ def look_up(
         )
     outcome, nets_found = looked[words, whole]
     matched = {f.record_id for f in outcome.found}
-    # a message that holds more of the quote, but for a number it cuts short, is not held by the
-    # words after a label alone (as in find_every)
-    same = [
-        (n.start, frozenset(r for r in n.same if outcome.cut.get(r, n.start) >= n.start))
-        for n in nets_found
-    ]
-    loose = frozenset().union(*(ids for _start, ids in same)) - matched
+    # where some message holds more of the quote, but for a number it cuts short, the words after
+    # a label alone say nothing (as in find_every)
+    refused = min(outcome.cut.values(), default=len(words))
+    nets_found = tuple(n for n in nets_found if n.start <= refused)
+    loose = frozenset().union(*(n.same for n in nets_found)) - matched
     held = [(n.start, n.every) for n in nets_found]
     # held only by cutting a number short; in Cyrillic and Latin letters, the words alone miss it
     held += [
@@ -369,7 +371,7 @@ def look_up(
     near = frozenset().union(*(ids for _start, ids in held)) - matched - loose
     hits = tuple(sorted(matched | loose | near))
     if loose:
-        held = same
+        held = [(n.start, n.same) for n in nets_found]
     first = nets_found[0].start if nets_found else 0
     # held only from after a label
     rest = (loose or near).difference(*(ids for start, ids in held if start <= first))

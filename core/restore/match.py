@@ -57,7 +57,7 @@ _CUR = "[" + "".join(c for c in map(chr, range(0x3000)) if unicodedata.category(
 _DASH = "[+\u2010-\u2015\u2212-]"
 NUMBER = (
     rf"(?:(?<![\w\u2010-\u2015\u2212-]){_DASH})?(?:{_CUR}{_DASH}?)?(?:(?<![\w.])[.,])?"
-    rf"\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*(?:\s?(?:{_CUR}|[%\u2030])(?!\d))?"
+    rf"\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*(?:\s?(?:{_CUR}|[%\u2030\u066a])(?!\d))?"
 )
 # What is one number to a reader though a space, a dash or an apostrophe is inside it: "2 1/2",
 # "5-6", "555-1234", "5'000", "$ 500", and "20 000" where the space is one that holds a number
@@ -68,8 +68,10 @@ _GAP = r"[^\S\r\n]"
 # what may stand in front of a number and behind it, on the same line
 _LEAD = rf"(?:(?<![\w-])[+-])?(?:{_CUR}[+-]?|(?<!\d)(?<!\d{_GAP}){_CUR}{_GAP})?"
 _TRAIL = rf"(?:{_CUR}(?!\d)|{_GAP}{_CUR}(?!{_GAP}?\d)|{_GAP}?[%\u2030])?"
-# as in NUMBER, but a comma never starts it (",5 more")
-_WRITTEN = r"(?:(?<![\w.])\.)?\d[^\W_]*(?:[.,:/]\d[^\W_]*)*"
+# as in NUMBER, but no comma starts it (",5 more"), a mark is inside it only between two digits
+# ("5pm.2 of us" is two), and no comma follows a clock's time ("5:30,2 of us")
+_WRITTEN = r"(?:(?<![\w.])\.)?(?:\d+(?::\d+)+(?:\.\d+)?|\d+(?:[.,/]\d+)*)[^\W_]*"
+_INT = r"\d+(?:,\d{3})*"
 # A fraction after a whole number, "2 1/2". Behind a word of time it may be a date ("at 8 1/4"), so
 # there it is one number only when a measure follows ("about 2 1/2 kilos").
 _FRACTION = r"(?:1/[2348]|2/3|3/[48]|[57]/8)(?![\d/])"
@@ -80,7 +82,11 @@ _NO_TIME_WORD = "(?<!@)" + "".join(
         "@",
         *(
             rf"\b(?i:{x})"
-            for x in "at by on til till until before after from since around about abt".split()
+            for x in (
+                "at by on till til until before after from since around about abt today tonight"
+                " tomorrow tmrw monday tuesday wednesday thursday friday saturday sunday"
+                " mon tue tues wed thu thurs fri sat sun в во к до после около с на"
+            ).split()
         ),
     )
 )
@@ -98,16 +104,17 @@ _MEASURE = (
     + r")\b))"
 )
 _MIXED = (
-    rf"(?<!\w)(?<!\d[.,:/])(?:\d+{_GAP}?{_FRACTION_CHAR}|{_NO_TIME_WORD}\d+{_GAP}{_FRACTION}"
-    rf"|\d+{_GAP}\d{{1,2}}/\d{{1,3}}(?![\d/]){_MEASURE}|{_FRACTION_CHAR})"
+    rf"(?<!\w)(?<!\d[.,:/])(?:{_INT}{_GAP}?{_FRACTION_CHAR}|{_NO_TIME_WORD}{_INT}{_GAP}{_FRACTION}"
+    rf"|{_INT}{_GAP}\d{{1,2}}/\d{{1,3}}(?![\d/]){_MEASURE}|{_FRACTION_CHAR})"
 )
 _ONE = f"(?:{_LEAD}(?:{_MIXED}|{_WRITTEN}){_TRAIL})"
 _JOIN = r"(?:-|(?<=\d)'(?=\d)|(?<=\d)\u00a0(?=\d{3}(?!\d)))"
 _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
-_PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066b": ".", "\u066c": ","}  # Arabic marks
+# an em dash and a horizontal bar, then the Arabic percent, decimal and thousands marks
+_PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066a": "%", "\u066b": ".", "\u066c": ","}
 _BREAKS = "\n\r\v\f\x85\u2028\u2029"
-_RUN_RE = re.compile(r"[^\S\r\n]{2}|[^\S\r\n ]")
+_RUN_RE = re.compile(r"[^\S\r\n]{2}|[^\S\r\n ]|`")
 WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'"), ("‘", "’"))
 CLOSING_MARKS = ".,;:!?"
 
@@ -495,10 +502,11 @@ class Index:
         return next((b.text for b in self.bodies if b.record_id == record_id), None)
 
 
-def _cut_before(c: Found, cut: dict[str, int], core: tuple[int, int]) -> bool:
-    """The message holds a fuller part of the excerpt, but for a number it cuts short. What stands
-    in front of this part is then no printed label, so the message is not found by the rest."""
-    return cut.get(c.record_id, core[0]) < core[0]
+def _refused_before(cut: dict[str, int], start: int) -> bool:
+    """Some message holds a part of the excerpt that starts earlier, but for a number it cuts
+    short. What stands in front of the words from start on is then no printed label, so the
+    excerpt is not found by those words alone, in any message."""
+    return any(at < start for at in cut.values())
 
 
 def find(excerpt: str, index: Index) -> Outcome:
@@ -506,6 +514,8 @@ def find(excerpt: str, index: Index) -> Outcome:
     texts = index.texts
     cut: dict[str, int] = {}
     for core in cores(excerpt):
+        if _refused_before(cut, core[0]):
+            continue
         segs = segments(excerpt, *core)
         for method in METHODS:
             short: set[str] = set()
@@ -514,11 +524,7 @@ def find(excerpt: str, index: Index) -> Outcome:
                 cut.setdefault(rid, core[0])
             if not candidates:
                 continue
-            good = [
-                c
-                for c in candidates
-                if verify(excerpt, texts[c.record_id], c) and not _cut_before(c, cut, core)
-            ]
+            good = [c for c in candidates if verify(excerpt, texts[c.record_id], c)]
             if not good:
                 continue
             return Outcome(
@@ -540,6 +546,8 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
     texts = index.texts
     cut: dict[str, int] = {}
     for group in core_groups(excerpt, times):
+        if _refused_before(cut, group[0][0]):
+            continue
         best: dict[str, Found] = {}
         dropped = 0
         decided: tuple[int, int] | None = None
@@ -550,11 +558,7 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
                 candidates = index.search(excerpt, method, segs, short)
                 for rid in short:
                     cut.setdefault(rid, core[0])
-                good = [
-                    c
-                    for c in candidates
-                    if verify(excerpt, texts[c.record_id], c) and not _cut_before(c, cut, core)
-                ]
+                good = [c for c in candidates if verify(excerpt, texts[c.record_id], c)]
                 dropped += len(candidates) - len(good)
                 if good and decided is None:
                     decided = core

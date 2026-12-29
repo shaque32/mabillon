@@ -871,6 +871,10 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
         ("500 to the lot", "bring $  500 to the lot"),
         ("he took 50", "he took 50 \t% of it"),
         ("we want about 2", "we want about 2 1/2 thousand"),
+        ("he is 5", "he is 5`10"),
+        ("he took \u0665\u0660", "he took \u0665\u0660\u066a of it"),
+        ("we want 1,500", "we want 1,500 ½ pills"),
+        ("we want 1,500", "we want 1,500 1/2 pills"),
         ("we want 2", "we want 2 3/5 thousand"),
         ("he took about 2", "he took about 2 1/2% of it"),
         ("paid \u0662", "paid \u0662\u066b\u0665 now"),
@@ -928,6 +932,12 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("be here at 8", "be here at 8\u20142 cars are coming"),
         ("table 5", "table 5\n\n½ kilo"),
         ("table 5", "table 5\u20281/2 kilo of it"),
+        ("be here at 5pm", "be here at 5pm.2 of us are coming"),
+        ("2 of us are coming", "be here at 5pm.2 of us are coming"),
+        ("be here at 5:30", "be here at 5:30,2 of us are coming"),
+        ("bring 2kg", "bring 2kg,3kg of flour"),
+        ("see you monday 8", "see you monday 8 1/4"),
+        ("приди в 8", "приди в 8 1/2"),
         ("he owes 20", "he owes 20 \u00a0000 now"),
         ("be here around 8", "be here around 8 1/4 ok"),
         ("be here til 8", "be here til 8 1/4 ok"),
@@ -977,6 +987,18 @@ def test_no_cut_of_any_written_number_is_found(before, after, glue) -> None:
         for quote in cuts:
             assert not find(quote, index).found, (quote, number)
             assert not find_every(quote, index).found, (quote, number)
+
+
+def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) -> None:
+    _say(conn, "$500 for the car: call me now", "ok call me now")
+    line = "500 for the car: call me now"
+    index = Index.from_db(conn)
+    assert not find(line, index).found and not find_every(line, index).found
+    section = exhibit_section(conn, _add(conn, line))
+    assert "0 of 1 quoted message found" in section
+    assert "are in 1 message. Check" in section and "$500 for the car" in section
+    assert "ok call me now" not in section
+    assert "1 of 1 quoted message not located" in request_letter(conn)
 
 
 def test_words_in_front_that_were_not_compared_are_said_for_another_number_too(conn) -> None:
