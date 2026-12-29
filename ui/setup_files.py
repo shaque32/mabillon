@@ -20,6 +20,7 @@ from core.report.fmt import e, q, typed
 from core.report.html import COVERAGE, EXTRACTION, SOURCE_KIND, format_notice, sources
 from ui import parts as k
 from ui import standing as S
+from ui import zone_question
 from ui.icons import icon
 from ui.pages import NO_ENTER, Page, _select
 from ui.setup_case import Refused, Setup, Shown, at
@@ -57,12 +58,15 @@ def step(page: Page, conn: sqlite3.Connection, s: Setup) -> Shown:
         "</p>"
     )  # fmt: skip
     out += f"<ul class='su-files'>{rows}</ul>" if rows else ""
+    # asked right after the import: over the files until every phone has its answer
+    ask = zone_question.section(conn, page, at(S.FILES), s.wait if s.locked else "")
     if both:
-        return Shown(
-            _all_in(len(docs), len(reports)),
-            _card(out + _cannot_show(conn) + _more_files(page, s) + _copies(s)),
-            s.onward(S.FILES),
-        )
+        files = _card(out + _cannot_show(conn) + _more_files(page, s) + _copies(s))
+        if s.zones and not s.locked:
+            whose = "the phone's" if len(reports) == 1 else "each phone's"
+            says = f"answer the question about {whose} time zone"
+            return Shown(says, ask + files, s.onward(S.FILES, solid=False))
+        return Shown(_all_in(len(docs), len(reports)), files + ask, s.onward(S.FILES))
     if not docs:
         out += _import(
             page,
@@ -97,7 +101,7 @@ def step(page: Page, conn: sqlite3.Connection, s: Setup) -> Shown:
         says = "add the government's document"
     else:
         says = "add the files"
-    return Shown(says, _card(out + _copies(s)))
+    return Shown(says, _card(out + _copies(s)) + ask)
 
 
 # the formats Mabillon was tested with, from the list their notices come from

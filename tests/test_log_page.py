@@ -403,7 +403,7 @@ def test_an_audit_is_one_row_with_its_own_times_and_what_it_left_undone(app, con
     at = f"{started[:10]} {started[11:19]}"
     assert at in shut(row) and ended[11:19] in shut(row)
     assert "No model ran: this demo's labels were scripted." in shut(row)
-    assert "Nothing was checked for D03." in shut(row)
+    assert "No check settles D03." in shut(row)
     assert re.search(
         r"C04.* not labeled: a check of the records had already contradicted", shut(row)
     )

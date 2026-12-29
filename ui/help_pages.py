@@ -35,6 +35,7 @@ from core.support.contact import SUPPORT_EMAIL, SUPPORT_IS_PLACEHOLDER
 from ui import help_words as W
 from ui import parts as k
 from ui import standing as S
+from ui import zone_question
 from ui.icons import icon
 from ui.pages import (
     PRIMARY_TABS,
@@ -208,6 +209,8 @@ def _stands(page: Page, st: S.Standing) -> str:
         act = "Check the claims" if new else "Go to Claims"
     elif step == S.PHONES:
         words, act = "A phone has no named user yet", "Say who used each phone"
+    elif step == S.AUDIT and st.zones:
+        words, href, act = st.zones_wait, S.ZONES, zone_question.go(st.zones)
     elif step == S.AUDIT:
         words, act = _audit_words(st), "Go to Run the audit"
     elif step == S.RERUN:
@@ -395,8 +398,8 @@ def _questions(here: Here | None) -> tuple[tuple[str, tuple[Question, ...]], ...
                         "The claim lists what has to be true and shows which part is not "
                         "established. Often the next step is yours: a record waits for your "
                         "decision.",
-                        "<b>Unproven, not tested</b> means Mabillon could not set up a check, so "
-                        "it searched no record. Check that claim yourself.",
+                        "<b>Unproven, not tested</b> means no check Mabillon could set up settles "
+                        "the claim. The claim's page says why. Check that claim yourself.",
                     ),
                     go(
                         ("/claims#unp", "See the Unproven claims") if "unp" in groups else None,

@@ -98,7 +98,7 @@ AGENT_EXAMINER = "expert:Demo examiner (scripted from the demo claims)"
 # The phone-zone question (core/audit/zone_hold.py), answered at case setup as a step of the
 # script: case01's phones kept the zones their files state, as the synthetic case was written.
 # The Case screen shows the answer with this name; a person can change it there.
-ZONE_EXAMINER = "expert:Demo examiner (scripted: each phone kept the zone its file states)"
+ZONE_EXAMINER = "expert:Demo examiner (scripted, each phone kept the zone its file states)"
 
 # Claims the scripted expert leaves for the live demo. Under rules 0.8.0 C05's checks pass but it
 # starts unproven, since it names Petrov only through the phone-owner stipulation (rule 3c''),

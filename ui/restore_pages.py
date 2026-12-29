@@ -22,7 +22,8 @@ from core.report.fmt import e, q, typed, value
 from core.report.letter import needs_request
 from core.report.restore import found_sentence
 from core.restore.fold import differences, has_cyrillic
-from core.restore.match import MATCHER_VERSION, WORD_RE, Index, omitted
+from core.restore.match import MATCHER_VERSION, WORD_RE, Index, omitted, texts_of
+from core.restore.match import around as rest_of
 from core.restore.store import (
     MAX_EXHIBIT_CHARS,
     MAX_LABEL_CHARS,
@@ -174,7 +175,7 @@ class _Read:
         body, spans = m.line.body, x.spans(m)
         if not spans:
             return False
-        rest = (body[: spans[0][0]], *omitted(body, spans), body[spans[-1][1] :])
+        rest = (*rest_of(body, spans), *omitted(body, spans))
         return any(WORD_RE.search(t) for t in rest)
 
     def shown(self, msgs: Iterable[Msg], only: Quoted | None = None) -> Shown:
@@ -652,16 +653,23 @@ def _said(r: _Read, x: Quoted, m: ExhibitMatch, talk: Talk, msg: Msg) -> str:
     """Which line this is, and who sent the same words and when."""
     body, at = msg.line.body, when(r.files, msg)
     out = [f"{r.name(x)} of {len(r.lines)}."]
-    before, after = body[: m.spans[0][0]], body[m.spans[-1][1] :]
+    before, after = rest_of(body, m.spans)
     gaps = [g for g in omitted(body, m.spans) if WORD_RE.search(g)]
     ends = [bool(WORD_RE.search(t)) for t in (before, after)]
     letters = ""
     if m.method is MatchMethod.TRANSLITERATION:
         cyrillic = has_cyrillic("".join(body[c:d] for c, d in m.spans))
         letters = f"in {'Cyrillic' if cyrillic else 'Latin'} letters"
+    two = len(texts_of(body)) > 1
+    if two:  # what was sent is not known, so nobody "sent the same words"
+        out.append(
+            f"The record of a message {_passive(talk, msg)}{at} holds two different texts, and "
+            "which one was sent is not known."
+        )
     if any(ends) or gaps:
         which = "some of the" if gaps or all(ends) else "the last" if ends[0] else "the first"
-        out.append(f"These are only {which} words of a message {_passive(talk, msg)}{at}.")
+        whose = "one of them" if two else f"a message {_passive(talk, msg)}{at}"
+        out.append(f"These are only {which} words of {whose}.")
         if gaps:
             left = k.listed(quotes.cited(g.strip(quotes.EDGES)) for g in gaps)
             out.append(f"The exhibit leaves out {left} from it.")
@@ -670,8 +678,11 @@ def _said(r: _Read, x: Quoted, m: ExhibitMatch, talk: Talk, msg: Msg) -> str:
     else:
         case = "apart from letter case" if "letter case" in _apart(x, m, body) else ""
         how = " and ".join(filter(None, (letters, case)))
-        said = _active(talk, msg, f"the same words, {how}," if how else "the same words")
-        out.append(f"{said if at else said.rstrip(',')}{at}.")
+        if two:
+            out.append(f"One of them is the same words{f', {how}' if how else ''}.")
+        else:
+            said = _active(talk, msg, f"the same words, {how}," if how else "the same words")
+            out.append(f"{said if at else said.rstrip(',')}{at}.")
     if msg.line.direction not in ("incoming", "outgoing"):
         out.append("The file does not say which way it went.")
     if msg.at is None:

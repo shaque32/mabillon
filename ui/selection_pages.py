@@ -30,6 +30,7 @@ from ui.talk import Files, number, short, upper
 
 TABS = (("/selection", "Quoted messages"), ("/exhibits", "Exhibits"))
 EXHIBITS = 3  # exhibits with a row of their own at the end of Quoted messages; more fold
+NAMED = 3  # quotes a sentence names one by one; more are counted
 CURATED = "whoever made {it} chose which records went in"
 UNTESTED = "export format is untested: check results against the source tool"
 
@@ -128,6 +129,7 @@ def _document(files: Files, audit: SelectionAudit, doc: str, title: str, several
             "<th>It quotes</th><th class='r'>Not quoted</th></tr></thead><tbody>"
             + "".join(_paragraph_row(audit, u) for u in units)
             + "</tbody></table></div>"
+            + _two_texts(units)
         )
     rows = [
         (f"Paragraph {value(numbered(u))}", f"“{short(lk.text)}”", quotes.check(files, u, lk))
@@ -169,6 +171,24 @@ def _paragraph_row(audit: SelectionAudit, u: Unit) -> str:
         f"<tr id='{e(anchor(u.id))}'><td class='no'>{value(numbered(u))}</td>"
         f"<td class='w'>{links}</td>"
         f"<td class='r{'' if left else ' no'}'>{f'{left:,}' if left else 'None'}</td></tr>"
+    )
+
+
+def _two_texts(units: Iterable[Unit]) -> str:
+    """The quotes found in a record that holds two different texts, named right under the table:
+    what was sent is not known there."""
+    torn, said = set(), {}
+    for u in units:
+        torn |= {r.line.record_id for p in u.passages for r in p.rows if r.line and r.two_texts}
+        for lk in u.lookups:
+            if any(p.record_id in torn for p in lk.places):
+                said[lk.text] = quotes.cited(lk.text)
+    if not said:
+        return ""
+    these = k.listed(said.values()) if len(said) <= NAMED else f"{len(said)} of these quotes"
+    return (
+        f"<p class='pl-note'>{these} {'is' if len(said) == 1 else 'are each'} in a record that "
+        "holds two different texts. Which one was sent is not known.</p>"
     )
 
 

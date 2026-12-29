@@ -21,8 +21,11 @@ import pytest
 from core import encryption, pipeline
 from core.casework import cases
 from core.casework.jobs import Job
-from core.contracts import EvidenceStatus
+from core.contracts import EvidenceStatus, ExcerptSplit
 from core.db import connect
+from core.enrich.records import TEXTS_APART
+from core.report.html import TWO_TEXTS
+from core.restore.store import add_exhibit
 from core.review import actions, activity, audit_log
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
@@ -1005,6 +1008,36 @@ def test_a_forwarded_copy_is_not_said_to_be_its_senders_own_words(app, conn) -> 
     assert ["target" in row for row in marked] == [True, False]
 
 
+def test_a_record_of_two_texts_says_which_was_sent_is_not_known(app, conn) -> None:
+    """The report's own sentence stands before the form and on the row, both texts are drawn, and
+    nothing is worked out from the words. Beside the messages around it, it speaks of quoted words
+    only where the document or an exhibit quotes some."""
+    ids = M948, "msg:item1:Chats!949", "msg:item1:Chats!951"
+    with conn:
+        for rid in ids:
+            conn.execute(
+                "UPDATE messages SET body = body || ? WHERE id = ?",
+                (f"{TEXTS_APART}bring 3 instead", rid),
+            )
+    page = _page(app, _items(conn, "C05", M948)[0])
+    before = page.split("<form", 1)[0]
+    assert _text(before.split("<div class='k-note'>", 1)[1]).startswith(TWO_TEXTS)
+    shown = _text(_between(page, "<div class='rc-msg'>", "<h2"))
+    assert "need 2 more by friday" in shown and "bring 3 instead" in shown
+    assert "Sent from this phone's own account" not in page
+    rows = {
+        _text(_between(row, "<dt>Record id</dt>", "</dd>")).rsplit("!", 1)[1]: _text(row)
+        for row in _rows(page)
+    }
+    short = TWO_TEXTS.replace(", and the words quoted may be in only one of them", "")
+    assert short != TWO_TEXTS
+    assert {n for n, row in rows.items() if TWO_TEXTS in row} == {"948", "951"}
+    assert {n for n, row in rows.items() if short in row} == {"949"}
+    assert all(
+        row.count("bring 3 instead") == (n in ("948", "949", "951")) for n, row in rows.items()
+    )
+
+
 # ---------------------------------------------------------------- calls, contacts
 
 
@@ -1101,6 +1134,19 @@ def test_where_the_document_quotes_the_message_is_a_link(demo_app) -> None:
         path, _, query = href.partition("?")
         assert _get(demo_app, path, **dict(parse_qsl(query))).status == 200, href
     assert "<dt>Quoted in</dt>" not in _page(demo_app, _first(demo_app, "C05", M947))
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_every_exhibit_a_message_may_be_in_is_named(app, conn, n) -> None:
+    """Its words stand in two messages, so neither exhibit is said to hold this one."""
+    twin = "msg:item1:Chats!947"
+    with conn:
+        for rid in (twin, "msg:item1:Chats!953"):
+            conn.execute("UPDATE messages SET body = 'bring the cash tonight' WHERE id = ?", (rid,))
+    for label in ("Exhibit A", "Exhibit B")[:n]:
+        add_exhibit(conn, label, "bring the cash tonight", ExcerptSplit.LINE, EXPERT)
+    quoted = _text(_fact(_page(app, _items(conn, "C05", twin)[0]), "Quoted in"))
+    assert quoted == f"May be in {'Exhibit A' if n == 1 else 'Exhibit A and Exhibit B'}"
 
 
 def test_an_account_is_tied_to_a_person_only_by_an_expert(app, conn) -> None:

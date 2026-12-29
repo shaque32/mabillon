@@ -27,6 +27,7 @@ from core.selection.audit import selection_audit
 from core.timeline.settings import Settings
 from ui import parts as k
 from ui import standing as S
+from ui import zone_question
 from ui.icons import icon
 from ui.overview_page import COUNTED
 from ui.pages import (
@@ -220,6 +221,9 @@ def _stands(page: Page, st: S.Standing) -> str:
             else "the verdicts need a new audit"
         )
         go = k.button(S.HREF[S.AUDIT], "Go to Run the audit", lead)
+        if st.zones:
+            why = st.zones_wait[:1].lower() + st.zones_wait[1:]
+            go = k.button(S.ZONES, zone_question.go(st.zones), lead)
         return k.state(f"Not finished: {why}", go, you=True)
     if st.next_step == S.SAVE:
         n = len(st.judged)
@@ -303,6 +307,8 @@ def _audit(st: S.Standing) -> str:
             f"It stopped after {len(st.judged)} of {k.count(len(st.states), 'claim')}. Nothing it "
             "finished is lost: it goes on from there."
         )
+    if st.zones:
+        return f"{e(st.why_again)} Answer first, then run the audit again."
     return f"{e(st.why_again)} Only an audit looks up the records again."
 
 
@@ -327,8 +333,7 @@ def _review(st: S.Standing) -> str:
         one = len(blind) == 1
         said += (
             f" {e(k.listed(blind)) if len(blind) <= LISTED else k.count(len(blind), 'claim')} "
-            f"{'was' if one else 'were'} not tested: no record was searched for "
-            f"{'it' if one else 'them'}."
+            f"{'was' if one else 'were'} not tested: no check settles {'it' if one else 'them'}."
         )
     return said
 
@@ -400,6 +405,8 @@ def _save_card(st: S.Standing, save: Save) -> str:
             if st.busy
             else "Finish the audit first"
             if st.partial
+            else "Answer and run the audit again first"
+            if st.zones
             else "Run the audit again first"
         )
         if unread:
@@ -408,6 +415,8 @@ def _save_card(st: S.Standing, save: Save) -> str:
             )
         elif st.busy:
             old = "A copy saved now prints the verdicts of the last one that finished."
+        elif st.zones and not (st.late or st.changed_since):
+            old = "A copy saved now lists what is not answered in its Limitations."
         said = f"<b>{first}.</b> {old}"
     else:
         said = "Save a copy any time. It shows the case as it stands now."
@@ -543,7 +552,7 @@ def _rests(st: S.Standing, each: list[ClaimState]) -> str:
             f"{'record' if len(waiting) == 1 else 'records'}"
         )
     if x.untested:
-        return "No record was searched"
+        return f"No check settles {'it' if one else 'them'}"
     if x.css == "v-sup":
         return (
             f"An expert accepted the records{' behind it' if one else ' behind each one'}"

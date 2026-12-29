@@ -32,7 +32,7 @@ from core.timeline.check import FLAGGED
 from eval import demo
 from eval import first_case_standin as standin
 from tests.test_claim_type_back import _retype
-from tests.test_start_case import get, post, send_file, wait
+from tests.test_start_case import answer_zones, get, post, send_file, wait
 from ui import exhibits_page
 from ui import standing as S
 from ui.app import App
@@ -101,6 +101,17 @@ def test_a_first_case_walks_the_nine_steps_in_order(tmp_path, monkeypatch):
     st = _standing(app)
     assert (st.next_step, _solid(app)) == (S.AUDIT, ["Go to Run the audit"])
     assert [n for n in S.STEPS if st.done(n)] == [S.FILES, S.AI, S.CLAIMS, S.PHONES]
+    post(app, "/audit/start")
+    wait(app.jobs.current)
+    # the question about each phone's time zone was never answered, and results wait for it: the
+    # answers come first, then one more audit, which alone takes them in
+    st = _standing(app)
+    assert (st.next_step, _solid(app)) == (S.AUDIT, ["Go to the questions"])
+    assert st.zones and st.again and not st.changed_since
+    answer_zones(app)
+    st = _standing(app)
+    assert (st.next_step, _solid(app)) == (S.AUDIT, ["Go to Run the audit"])
+    assert not st.zones and st.again and st.changed_since
     post(app, "/audit/start")
     wait(app.jobs.current)
     st = _standing(app)

@@ -21,7 +21,7 @@ from datetime import date
 from typing import NamedTuple, Self
 
 from core import pipeline
-from core.audit import near_miss
+from core.audit import near_miss, zone_hold
 from core.audit.checks.claim_date import ClaimWeekdayCheck
 from core.casework.cloud import MINOR_CONTENT
 from core.identity.links import CITE_CLOSE, CITE_OPEN
@@ -498,6 +498,10 @@ def _pipeline_halted(p: dict, n: Ids) -> Said:
     return Said(head, (_carries_start(n),))
 
 
+# the two sentences that open the reason a claim was not tested (core/pipeline.py)
+_UNTESTED = (pipeline.NOT_TESTED, pipeline.MAYBE_SPOKEN)
+
+
 def contradicted_first(p: dict) -> bool:
     """Whether a claim's evidence was not labeled because a check had already contradicted it:
     the one reason the code writes (core/pipeline.py settled_by_check)."""
@@ -511,14 +515,14 @@ def _pipeline_claim(p: dict, n: Ids) -> Said:
         head = f"Audited{f', {of}' if of else ''}."
     else:
         head = f"Audited{_claim(p, n, ' ')}{f' ({of})' if of else ''}."
-    # the entry holds why nothing was checked, or why its evidence was not labeled, in long
+    # the entry holds why no check settles it, or why its evidence was not labeled, in long
     # words of core's that quote the case: the row says the part that is always the same, or
     # where the why is
-    beside = []
-    if _s(p, "not_tested").startswith(pipeline.NOT_TESTED):
-        beside.append(e(pipeline.NOT_TESTED))
-    elif _s(p, "not_tested").strip():
-        beside.append("Nothing was checked for it. The stored entry says why.")
+    beside, why = [], _s(p, "not_tested")
+    if lead := next((x for x in _UNTESTED if why.startswith(x)), ""):
+        beside.append(e(lead))
+    elif why.strip():
+        beside.append("No check settles it. The stored entry says why.")
     if contradicted_first(p):
         beside.append(
             "Its records were not labeled: a check of the records had already contradicted it."
@@ -737,6 +741,14 @@ def _device_timezone(p: dict, n: Ids) -> Said:
     return Said(f"Gave {phone} the time zone {q(zone)}, which its extraction does not record.")
 
 
+def _zone_answer(p: dict, n: Ids) -> Said:
+    # the signed question and answer (core/audit/zone_hold.py), as the case's pages ask it
+    words = dict(zone_hold.CHOICES).get(_s(p, "answer"), _s(p, "answer"))
+    question = zone_hold.QUESTION.format(zone=_s(p, "zone") or "its stated zone")
+    phone = _s(p, "label") or _s(p, "device_id")
+    return Said(f"Answered \u201c{e(question)}\u201d for {q(phone)}: \u201c{e(words)}\u201d.")
+
+
 def _rename(p: dict, n: Ids) -> Said:
     before, after = by_name(_s(p, "from")), by_name(_s(p, "to"))
     return Said(f"Changed the reviewer's name from {before} to {after}.")
@@ -852,6 +864,7 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     ),
     "device.names": _document_names("label"),
     "device.timezone": _device_timezone,
+    zone_hold.ANSWER_ACTION: _zone_answer,
     "account.names": _document_names("identifier"),
     "flag.add": _flag_add,
     "flag.withdraw": _flag_withdraw,

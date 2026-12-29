@@ -33,6 +33,7 @@ from core.report.fmt import e, q, typed, value
 from core.review.status import ClaimState, claim_name, claim_sort_key
 from ui import parts as k
 from ui import standing as S
+from ui import zone_question
 from ui.icons import icon
 from ui.overview_page import OVERRIDDEN, SUPPORTED, UNPROVEN
 from ui.pages import (
@@ -1217,6 +1218,11 @@ def _what_now(v: View) -> tuple[str, str]:
             f"{done} and every verdict is confirmed.",
             k.button(S.HREF[S.SAVE], "Go to the report", True) + see,
         )
+    if st.zones:
+        return (
+            f"{done}. {e(st.why_again)}",
+            k.button(S.ZONES, zone_question.go(st.zones), True) + see,
+        )
     return (
         f"{done}. {e(st.why_again)} Run it again.",
         k.button(S.HREF[S.AUDIT], "Go to Run the audit", True) + see,
@@ -1294,7 +1300,8 @@ def _means(v: View, each: list[ClaimState]) -> str:
             "records."
         )
     if st.untested:
-        return "Mabillon could not set up what to check, so no record was searched." + _still(each)
+        which = "this claim" if one else "these claims"
+        return f"No check Mabillon could set up settles {which}.{_still(each)}"
     group = _verdict_group(st)
     if group == "con":
         return _against(each) + _still(each)
@@ -1383,8 +1390,9 @@ def _steps(v: View) -> str:
         S.SAVE: (S.SAVE,),
     }[st.next_step]
     lines = {
-        S.AUDIT: "Only an audit looks up the records again. Make every change first, then run it "
-        "once.",
+        S.AUDIT: "Answer first, then run it again once: an answer counts only in an audit."
+        if st.zones
+        else "Only an audit looks up the records again. Make every change first, then run it once.",
         S.REVIEW: _review_line(st),
         S.RERUN: "One press counts your decisions. Fixed rules do it, no AI.",
         S.CONFIRM: "Agree with each one, or set your own. Then save the report.",

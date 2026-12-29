@@ -15,7 +15,8 @@ import pytest
 
 from core.casework.jobs import Job
 from core.contracts import ExcerptSplit
-from core.report.html import render_report
+from core.enrich.records import TEXTS_APART
+from core.report.html import TWO_TEXTS, render_report
 from core.report.selection import totals
 from core.restore.store import (
     MAX_LABEL_CHARS,
@@ -358,6 +359,45 @@ def test_a_line_says_who_sent_the_same_words_and_when(db, conn, text, said) -> N
     page = draw(db, "/exhibit/match", id=_match(conn, ex.id, 1))
     assert finding(page) == said
     assert "Check the sender and the time against the exhibit." in page
+
+
+@pytest.mark.parametrize(
+    ("text", "found", "said"),
+    [
+        (
+            "The Package will be at Marcs",
+            "Its one line matches the phone records word for word. ",
+            "One of them is the same words, apart from letter case.",
+        ),
+        (
+            "bring the cash to the lot",
+            "Its one line matches the phone records word for word. ",
+            "One of them is the same words.",
+        ),
+        (
+            "bring the cash",
+            "Its one line is part of a longer message in the phone records. ",
+            "These are only the first words of one of them.",
+        ),
+    ],
+)
+def test_a_line_found_in_a_record_that_holds_two_texts(db, conn, text, found, said) -> None:  # noqa: F811
+    """One of the two is the whole of what the line quotes, or only part of it. Which one was sent
+    is not known, so the page never says that anybody sent these words."""
+    one = "the package will be at marcs"
+    two = f"{one}{TEXTS_APART}bring the cash to the lot"
+    with conn:
+        assert conn.execute("UPDATE messages SET body = ? WHERE body = ?", (two, one)).rowcount == 1
+    ex = add(conn, text)
+    page = draw(db, "/exhibit", id=ex.id)
+    assert finding(page).startswith(found) and words(page).count(TWO_TEXTS) == 1
+    page = draw(db, "/exhibit/match", id=_match(conn, ex.id, 1))
+    assert finding(page) == (
+        "Line 1 of 1. The record of a message 5551234 sent this phone on March 12, 2026, at "
+        f"8:11 PM holds two different texts, and which one was sent is not known. {said}"
+    )
+    assert words(page).count(TWO_TEXTS) == 1
+    assert "bring the cash to the lot" in words(page) and "the package will be at" in words(page)
 
 
 def test_a_line_in_several_messages_lists_them_and_asks_the_reader(db, conn) -> None:  # noqa: F811

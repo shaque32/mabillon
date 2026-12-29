@@ -523,8 +523,8 @@ def words(m: Msg, spans: Spans = ()) -> str:
         out = _sent_files(m.files, ", no text")
     else:
         out = "<span class='file'>No text</span>"
-    copy = forwarded.copy_label(ln.locator)
-    return out + (f"<br><span class='file'>{e(copy)}</span>" if copy else "")
+    notes = forwarded.copy_label(ln.locator), records.two_texts(ln.body, bool(spans))
+    return out + "".join(f"<br><span class='file'>{e(x)}</span>" for x in notes if x)
 
 
 def joined(spans: Iterable[tuple[int, int]]) -> Spans:

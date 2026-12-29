@@ -24,7 +24,9 @@ from core.enrich.local_time import epoch_note, format_local, parse_utc
 from core.enrich.records import get_record
 from core.ingest import forwarded
 from core.report.fmt import e, q
+from core.report.html import TWO_TEXTS
 from core.report.selection import sender_words
+from core.restore.match import texts_of
 from core.restore.view import Line, message_lines
 from core.zones import device_zones, resolve_zone
 
@@ -298,6 +300,18 @@ def warning(conn: sqlite3.Connection, record_id: str, found: dict[str, str] | No
         return ""
     parts = forwarded.record_note(conn, record_id, note)
     return "".join(q(t) if cited else e(t) for t, cited in parts)
+
+
+# the words of the report's sentence that hold only for a message that is quoted
+_QUOTED = ", and the words quoted may be in only one of them"
+
+
+def two_texts(body: str, quoted: bool) -> str:
+    """What stands beside a message whose record holds two different texts, both drawn, in the
+    report's words; "" for any other. quoted: the page quotes words from it."""
+    if len(texts_of(body)) < 2:
+        return ""
+    return TWO_TEXTS if quoted else TWO_TEXTS.replace(_QUOTED, "")
 
 
 @dataclass(frozen=True)

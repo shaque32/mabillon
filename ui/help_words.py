@@ -121,8 +121,8 @@ VERDICTS = Group(
         ),
         _status(
             _claim(Verdict.UNPROVEN, not_tested="An example."),
-            "Mabillon could not set up what to check, so it searched no record for this claim. "
-            "Check it yourself.",
+            "No check Mabillon could set up settles the claim. The claim's page says why. Check "
+            "it yourself.",
         ),
         _status(
             _claim(Verdict.UNPROVEN, open_support=1),

@@ -344,6 +344,8 @@ def needs(st: S.Standing) -> str:
             f"The audit stopped after {len(st.judged)} of {k.count(len(st.states), 'claim')}.",
             f"Next: resume it on Set up and run.{also}",
         )
+    if st.next_step == S.AUDIT and st.zones:
+        return _you(f"{st.zones_wait}.", f"Next: answer on Case overview.{also}")
     if st.next_step == S.AUDIT:
         new = len(st.states) - len(st.judged)
         return _you(

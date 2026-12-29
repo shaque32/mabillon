@@ -35,7 +35,7 @@ from core.timeline.settings import DEFAULT_TOLERANCE_MIN
 from eval import demo
 from eval import first_case_standin as standin
 from tests.test_chain_on_open import tamper
-from tests.test_start_case import get, post, send_file, wait
+from tests.test_start_case import answer_zones, get, post, send_file, wait
 from ui import help_pages, help_words
 from ui import standing as S
 from ui.app import App, Request
@@ -170,15 +170,18 @@ def test_help_names_the_next_step_of_a_first_case_from_its_files_to_its_records(
         cloud_config=tmp_path / "cloud.json",
     )
 
-    def now(words: str, act: str, step: int) -> None:
+    def now(words: str, act: str, step: int, href: str = "", audited: bool = False) -> None:
         page = get(app, "/help").text
         line = _state(page)
-        assert line == (words, act, S.HREF[step])
+        assert line == (words, act, href or S.HREF[step])
         steps = _steps(page)
         assert [mark for mark, _ in steps].index("now") == step - 1
         assert [mark for mark, _ in steps[: step - 1]] == ["done"] * (step - 1)
-        assert all(href for _, href in steps[:5]) and not any(href for _, href in steps[5:])
-        assert f"href='{html.escape(line[2])}'>{act}<" in get(app, "/").text  # as Case overview
+        assert all(there for _, there in steps[:5])
+        assert any(there for _, there in steps[5:]) == audited
+        # Case overview holds the question itself, so its button leads down the page
+        there = html.escape(line[2].removeprefix("/") if line[2] == S.ZONES else line[2])
+        assert f"href='{there}'>{act}<" in get(app, "/").text  # as Case overview
 
     files = standin.write_inputs(tmp_path / "inputs")
     post(app, "/case/new", name="First case")
@@ -207,6 +210,12 @@ def test_help_names_the_next_step_of_a_first_case_from_its_files_to_its_records(
         post(app, "/stipulate", device=dev, person=owners[src])
     conn.close()
     now("Everything is ready for the audit", "Go to Run the audit", S.AUDIT)
+    post(app, "/audit/start")
+    wait(app.jobs.current)
+    waits = "Results wait for your answers about 2 phones' time zones"
+    now(waits, "Go to the questions", S.AUDIT, S.ZONES, audited=True)
+    answer_zones(app)
+    now("The verdicts need a new audit", "Go to Run the audit", S.AUDIT, audited=True)
     post(app, "/audit/start")
     wait(app.jobs.current)
     page = get(app, "/help").text

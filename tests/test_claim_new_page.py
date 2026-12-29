@@ -482,7 +482,7 @@ def test_a_claim_beside_the_form_shows_where_it_stands_now(app):
     six, seven = _para(app, "6"), _para(app, "7")
     words = _words(_get(app, paragraph=seven))
     assert "C07 Supported expert-confirmed On March 6, 2026," in words
-    assert "D03 Unproven not tested, no record was searched At about 7:58 p.m." in words
+    assert "D03 Unproven not tested, no check settles it At about 7:58 p.m." in words
     assert "C05 Support found: do you agree? On March 12" in _words(_get(app, paragraph=six))
     with closing(_conn(app)) as conn:
         found = claim_state(conn, "C05").evidence  # type: ignore[union-attr]

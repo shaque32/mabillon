@@ -44,6 +44,17 @@
   Locking an encrypted case also drops from memory what was typed into a form that was refused
   and the counts a page had worked out. A case is locked the same way when its folder or its key
   file goes away, as when a drive is unplugged.
+  (12) The question about each phone's time zone (`2026-12-29-phone-zone-question.md`; its words
+  are signed and stand as they are) is asked in step 1 of Set up as soon as a phone's file is in,
+  and on Case overview, where the claim page links to it. While a result of the last audit waits
+  for the answer, every page that names the next step names the answer first: one more audit alone
+  would hold the same results again. It never blocks an audit. The step that starts one names the
+  phones with no answer, and says that an answer after the audit can need a second audit.
+  (13) A claim that no check settles is called that on Help, Audit progress, the Audit log and the
+  Report page (`2026-12-26-told-or-typed.md`). A record that holds two texts
+  (`2026-12-25-fields-written-twice.md`) says so on One record, Messages around a quote, One
+  exhibit and one line of an exhibit, in the report's own sentence where words are quoted; under
+  the table of Quoted messages, a line names the quotes that are in such a record.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
   verdict rests on it; a report that does not name its tool was listed as made by "None"; while
   Claude read the claims, the time left was worked out at this computer's speed; a claim number

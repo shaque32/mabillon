@@ -19,6 +19,8 @@ from core.casework import cases
 from core.db import connect
 from core.review.status import claim_states
 from eval import demo, run_pipeline
+from tests.test_read_more_setup import at_work
+from ui import zone_question
 from ui.app import App, Request
 from ui.pages import NO_ENTER
 
@@ -221,8 +223,19 @@ def _send(app: App, path: Path, kind: str) -> str:
         {},
         {**HOST_UP, "content-type": f"multipart/form-data; boundary={b}"},
     )
-    app.handle_upload(req, io.BytesIO(body), len(body))
-    return app.flash[0] if app.flash else ""
+    r = app.handle_upload(req, io.BytesIO(body), len(body))
+    return dict(r.headers).get("Location", "")
+
+
+def _words(markup: str) -> str:
+    """What a reader sees: tags out, one space between words."""
+    markup = re.sub(r"<style>.*?</style>|<button type='submit' class='vh'.*?</button>", "", markup)
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup)).split())
+
+
+def _shut(markup: str) -> str:
+    """The page with everything a closed fold holds taken out."""
+    return re.sub(r"<details(?![^>]*\bopen\b)[^>]*>(?:(?!<details).)*?</details>", "", markup)
 
 
 def test_case_setup_asks_right_after_the_import_and_before_the_first_audit(tmp_path):
@@ -235,41 +248,134 @@ def test_case_setup_asks_right_after_the_import_and_before_the_first_audit(tmp_p
     a = App(home=tmp_path / "cases", port=8772, model_check=None)
     for path, form in (("/expert", {"name": "Test Expert"}), ("/case/new", {"name": "Zones"})):
         a.handle(Request("POST", path, {}, dict(HOST_UP), {"token": a.token, **form}))
-    _send(a, report, "report")
     _send(a, run_pipeline.render_affidavit_pdf("case01", tmp_path / "affidavit.pdf"), "govdoc")
+    landed = _send(a, report, "report")
+    assert landed.startswith("/setup?open=files")  # where the import leads
     conn = connect(a.case.db)
     asked = zone_hold.asked(conn)
     conn.close()
     assert len(asked) == 1
     did, _label, zone = asked[0]
+    question = zone_hold.QUESTION.format(zone=zone)
 
-    def setup() -> str:
-        r = a.handle(Request("GET", "/setup", {}, dict(HOST_UP)))
-        return str(r.body.decode() if isinstance(r.body, bytes) else r.body)
+    def setup(**query: str) -> str:
+        r = a.handle(Request("GET", "/setup", query, dict(HOST_UP)))
+        page = str(r.body.decode() if isinstance(r.body, bytes) else r.body)
+        return page.split("<main", 1)[1]
 
-    page = setup()
-    files = page[page.index("<h2 id='files'>") - 400 : page.index("<h2 id='claims'>")]
-    assert zone_hold.QUESTION.format(zone=zone) in html.unescape(files)
-    # the files step is done, and its row is drawn open while the question waits, with a chip
-    assert "step row done" in files and "<details class='panel srow' open>" in files
-    assert "Time zone question" in files
-    r = a.handle(
-        Request(
-            "POST",
-            "/device/zone-answer",
-            {},
-            dict(HOST_UP),
-            {"token": a.token, "device": did, "answer": zone_hold.UNKNOWN, "next": "/setup"},
-        )
+    # in view, over the files, whether the page is the one the import leads to or opened anew
+    for page in (setup(open="files"), setup()):
+        text = _words(_shut(page))
+        assert "Step 1 of 5: answer the question about the phone's time zone" in text
+        assert text.count(question) == 1 and text.index(question) < text.rindex(report.name)
+        assert zone_question.WHY in text
+        assert "class='primary'" not in page and "button primary" not in page
+        assert "Go to step 2: where the AI runs" in text  # it holds nobody up
+    # beside the other steps while it has no answer
+    waits = "No answer yet about a phone's time zone"
+    assert waits in _words(_shut(setup(open="model")))
+    # once the next step is begun, that one opens
+    post = Request(
+        "POST", "/cloud/case", {}, dict(HOST_UP), {"token": a.token, "mode": "fast", "allowed": "1"}
     )
-    assert r.status == 303
+    a.handle(post)
+    assert "Step 2 of 5: " in _words(setup())
+
+    form = {"token": a.token, "device": did, "answer": zone_hold.UNKNOWN}
+    back = {"next": "/setup?open=files"}
+    r = a.handle(Request("POST", "/device/zone-answer", {}, dict(HOST_UP), {**form, **back}))
+    assert r.status == 303 and dict(r.headers)["Location"].startswith("/setup?open=files")
     msg, err = a.flash
     assert not err and "I don't know" in msg and "It applies when you run the audit." in msg
-    page = setup()
-    files = page[page.index("<h2 id='files'>") - 400 : page.index("<h2 id='claims'>")]
-    # answered: the row folds again like any done step, the answer kept inside it
-    assert "<details class='panel srow'>" in files and "Time zone question" not in files
-    text = html.unescape(re.sub(r"<[^>]+>", "", page))
-    assert "I don't know, answered by Test Expert on " in text
-    assert "It applies when you run the audit." in text
+    page = setup(open="files")
+    text = _words(_shut(page))
+    # answered: the files come first again, and the answer stands under them
+    assert "Step 1 of 5: the document and 1 phone report are in" in text
+    assert text.rindex(report.name) < text.index("I don't know , answered by Test Expert on ")
     assert "the report lists this phone in its Limitations" in text
+    assert zone_question.WHY not in text and waits not in text + _words(_shut(setup(open="model")))
+    assert "It applies when you run the audit." in _words(page)  # in the fold that changes it
+
+
+# -- after an audit that left a result waiting: every page names the question as the next step
+
+
+WAITS = "Results wait for your answers about 2 phones' time zones"
+NEXT = {
+    "/": "Next: step 5 of 9 Answer about 2 phones' time zones Answer below, and make any other "
+    "change you need. Then run the audit again, once: an answer counts only in an audit.",
+    "/setup": f"This case is audited. {WAITS} Go to the questions",
+    "/cases": f"{WAITS}. Next: answer on Case overview.",
+    "/help": f"{WAITS} Go to the questions",
+    "/report": "Not finished: results wait for your answers about 2 phones' time zones",
+    "/run": f"The audit is finished. {WAITS}. Go to the questions",
+}
+
+
+def _page(app: App, path: str) -> str:
+    return _get(app, path).split("<main", 1)[1]
+
+
+@pytest.mark.parametrize("path", NEXT)
+def test_every_page_that_says_what_is_next_names_the_question(app, path):
+    page = _page(app, path)
+    assert NEXT[path] in _words(page)
+    leads = re.findall(r"<a class='button primary' href='([^']+)'>([^<]+)</a>", page)
+    if path != "/cases":  # there the button opens the case
+        there = "#zone-question" if path == "/" else "/#zone-question"
+        assert leads == [(there, "Go to the questions")]
+
+
+def test_the_step_that_starts_an_audit_says_to_answer_first(app):
+    _post(app, "/cloud/case", mode="local")
+    waits = "No answer yet about 2 phones' time zones. Answer in step 1 first"
+    assert waits in _words(_shut(_get(app, "/setup", open="run")))
+    conn = connect(app.case.db)
+    asked = [did for did, _label, _zone in zone_hold.asked(conn)]
+    conn.close()
+    for did in asked:
+        _post(app, "/device/zone-answer", device=did, answer=zone_hold.UNKNOWN)
+    assert "No answer yet about" not in _words(_get(app, "/setup", open="run"))
+
+
+def test_answers_lead_on_to_one_more_audit_and_the_page_opens_at_its_top_after_the_last(app):
+    conn = connect(app.case.db)
+    asked = [did for did, _label, _zone in zone_hold.asked(conn)]
+    conn.close()
+    assert len(asked) == 2
+    for n, did in enumerate(asked, 1):
+        one = _phone(_section(_page(app, "/")), did)
+        back = "/" if n == len(asked) else f"/#zone-{did.replace(':', '%3A')}"
+        assert f'name="next" value="{back}"' in one
+        _post(app, "/device/zone-answer", device=did, answer=zone_hold.KEPT, next="/")
+        page = _page(app, "/")
+        if n < len(asked):
+            assert "Answer about a phone's time zone" in _words(page)
+            assert "href='#zone-question'>Go to the question</a>" in page
+    text = _words(page)
+    assert "what you said about a phone changed after the last audit" in text
+    assert "href='/setup?open=run#run'>Go to Run the audit</a>" in page
+    # nothing waits for an answer, so the answers stand after the case's own state
+    assert text.index("Beyond the claims") < text.index("Each phone's time zone")
+
+
+def test_while_an_audit_runs_the_question_is_shown_and_not_asked(app):
+    app.jobs.current = at_work("audit")
+    app.jobs.current.db = app.case.db
+    try:
+        for page in (_page(app, "/"), _get(app, "/setup", open="files").split("<main", 1)[1]):
+            section = _section(page)
+            assert "<form" not in section
+            assert _words(section).count("You can answer when the audit is done.") == 2
+    finally:
+        app.jobs.current = None
+
+
+def test_two_answers_to_change_are_told_apart_by_a_screen_reader(app):
+    conn = connect(app.case.db)
+    asked = [(did, label) for did, label, _zone in zone_hold.asked(conn)]
+    conn.close()
+    for did, _label in asked:
+        _post(app, "/device/zone-answer", device=did, answer=zone_hold.OTHER)
+    folds = [_words(x) for x in re.findall(r"<summary>(.*?)</summary>", _section(_get(app, "/")))]
+    assert folds == [f"Change the answer for {label}" for _did, label in asked]

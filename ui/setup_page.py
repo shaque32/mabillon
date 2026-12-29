@@ -23,6 +23,7 @@ from ui import (
     setup_files,
     setup_phones,
     setup_run,
+    zone_question,
 )
 from ui import standing as S
 from ui.icons import icon
@@ -179,6 +180,8 @@ def _side(conn: sqlite3.Connection, s: Setup, now: int) -> str:
     for n in FIVE:
         done = n != now and s.done(n)
         limits = _limits(beside.get(n, [])) if n != now else ""
+        if n == S.FILES and n != now and s.zones:
+            limits += _yours(f"No answer yet about {zone_question.whose(s.zones)}")
         # the open step's id is the page's own (setup_page)
         named = " aria-current='step'" if n == now else f" id='{OPEN[n]}'"
         rows.append(
@@ -237,7 +240,7 @@ def _audited(conn: sqlite3.Connection, page: Page, s: Setup) -> str:
         waits = st.next_step != S.SAVE
     rows = "".join(
         (
-            _files_row(conn, s, held),
+            _files_row(conn, s, held, st),
             _ai_row(s, st),
             _claims_row(s, st),
             _phones_row(conn, s),
@@ -291,6 +294,8 @@ def _stands(page: Page, s: Setup, st: S.Standing) -> tuple[str, str]:
             f"{'it' if n == 1 else 'them'}",
             k.button(S.claim_href(st.next_claim), "Confirm the next verdict", True),
         )
+    if now == S.AUDIT and st.zones:  # one more audit alone would hold the same results again
+        return says + st.zones_wait, k.button(S.ZONES, zone_question.go(st.zones), True)
     if now == S.AUDIT:
         n = len(st.states) - len(st.judged)
         what = (
@@ -332,7 +337,7 @@ def _row(step: int, done: bool, body: str, go: str, href: str = "") -> str:
     )
 
 
-def _files_row(conn: sqlite3.Connection, s: Setup, held: S.Held) -> str:
+def _files_row(conn: sqlite3.Connection, s: Setup, held: S.Held, st: S.Standing) -> str:
     n = sum(s.records.values())
     docs, reports = len(held.documents), held.reports
     said = (
@@ -350,7 +355,10 @@ def _files_row(conn: sqlite3.Connection, s: Setup, held: S.Held) -> str:
     if s.late:
         them = "it" if len(s.late) == 1 else "them"
         late = _yours(f"{first(were_added(s.late))} after the audit, so no verdict rests on {them}")
-    return _row(S.FILES, s.done(S.FILES), f"<p class='d'>{said}</p>{limits}{late}", "Change")
+    if st.zones:
+        late += _yours(st.zones_wait)
+    body = f"<p class='d'>{said}</p>{limits}{late}"
+    return _row(S.FILES, s.done(S.FILES) and not st.zones, body, "Answer" if st.zones else "Change")
 
 
 def _yours(said: str) -> str:

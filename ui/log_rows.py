@@ -545,10 +545,10 @@ class Rows:
         return _Told(words, self.job(s), "system", start, end or max(x.at for x in s.entries))
 
     def left_undone(self, s: Step, done: list[Entry]) -> list[str]:
-        """The claims an audit did not check or did not label, and why; its extra searches."""
+        """The claims no check settled or nothing labeled, and why; its extra searches."""
         notes = []
         if untested := [x for x in done if x.p.get("not_tested")]:
-            notes.append(f"Nothing was checked for {self.claims(untested)}.")
+            notes.append(f"No check settles {self.claims(untested)}.")
         unlabeled = [x for x in done if x.p.get("unlabeled")]
         settled = [x for x in unlabeled if W.contradicted_first(x.p)]
         for some, why in (

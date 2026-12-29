@@ -34,11 +34,12 @@ from core.review.status import ClaimState, claim_names
 from core.selection.audit import SelectionAudit, selection_audit
 from core.timeline.gaps import Gap
 from core.timeline.settings import Settings
-from ui import exhibits_page
+from ui import exhibits_page, zone_question
 from ui import parts as k
 from ui import standing as S
 from ui.icons import icon
 from ui.pages import (
+    ZONE_QUESTION,
     Page,
     _basis,
     _support_mark,
@@ -88,10 +89,18 @@ def overview(
             "<a href='/log'>Open the log</a>.</div>"
         )
     out.append(f"<div class='ov-top'>{_next(page, st, held)}{_results(st)}</div>")
+    # the question about each phone's time zone: near the top while a result waits for it, or the
+    # first audit is still to come
+    zones = zone_question.section(conn, page, "/", "the audit is done" if st.busy else "")
+    early = bool(st.zones) or (st.run is None and bool(zone_question.unanswered(conn)))
+    if early:
+        out.append(zones)
     out.append(_withheld(st.states))
     out.append(_steps(conn, st, held, cloud))
     if held.reports:
         out.append(_beyond(conn, held, timeline or Settings()))
+    if not early:
+        out.append(zones)
     out.append(_record(conn, page, st.run, summary))
     unfinished = partial_banner(conn, st.run) if st.partial and st.run is not None else ""
     return page.wrap(
@@ -142,6 +151,8 @@ def _stands(st: S.Standing, held: S.Held) -> tuple[str, str]:
             return "Everything is ready for the audit", f"{k.count(n, 'claim')} to check."
         if st.partial:
             return f"The audit has finished {len(st.judged)} of {k.count(n, 'claim')}", ""
+        if st.zones:
+            return st.zones_wait, audited
         new = n - len(st.judged)
         if new:
             return (
@@ -317,12 +328,19 @@ def _audit(st: S.Standing) -> tuple[str, str, str]:
             "verdict. You then decide on what it found.</p>",
             k.button(S.HREF[S.AUDIT], "Go to Run the audit", True),
         )
+    see = "<a href='/claims'>See the claims</a>"
+    if st.zones:
+        return (
+            f"Answer about {zone_question.whose(st.zones)}",
+            f"<p>{e(st.why_changed)} Answer below, and make any other change you need. Then run "
+            "the audit again, once: an answer counts only in an audit.</p>",
+            k.button(f"#{ZONE_QUESTION}", zone_question.go(st.zones), True) + see,
+        )
     return (
         "Run the audit again",
         f"<p>{e(st.why_again)} Re-running the verdicts is not enough: only an audit looks up the "
         "records again. Make every such change first, then run it once.</p>",
-        k.button(S.HREF[S.AUDIT], "Go to Run the audit", True)
-        + "<a href='/claims'>See the claims</a>",
+        k.button(S.HREF[S.AUDIT], "Go to Run the audit", True) + see,
     )
 
 
@@ -642,6 +660,8 @@ def _audited(conn: sqlite3.Connection, st: S.Standing) -> str:
     n, all_ = len(st.judged), len(st.states)
     which = f"All {k.count(n, 'claim')}" if n == all_ else f"{n} of {k.count(all_, 'claim')}"
     again = "<p>Something it rests on changed after it</p>" if st.again else ""
+    if st.zones:
+        again = f"<p>{e(st.zones_wait)}</p>"
     return f"<p>{which} audited {e(at)}</p>{again}"
 
 

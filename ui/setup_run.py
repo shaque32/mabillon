@@ -19,7 +19,7 @@ from core.report.fmt import e, typed
 from core.review.status import edited_after, type_changed_after
 from ui import parts as k
 from ui import records as screen_records
-from ui import setup_ai, setup_claims
+from ui import setup_ai, setup_claims, zone_question
 from ui import standing as S
 from ui.icons import icon
 from ui.pages import Page
@@ -384,7 +384,8 @@ def _long(takes: str) -> str:
 
 
 def _start(page: Page, s: Setup, again: bool, moved: str) -> str:
-    """The button, and above it what the examiner accepts by starting without a phone's user."""
+    """The button, and above it what the examiner accepts by starting without a phone's user, and
+    the phones whose time zone the audit would leave open."""
     waits = [r for r in s.ready if not r.ok and r.acknowledge]
     if s.job is not None:
         return f"<p class='su-foot'>You can start the audit when {e(s.wait)}.</p>"
@@ -396,6 +397,12 @@ def _start(page: Page, s: Setup, again: bool, moved: str) -> str:
         "back inconclusive.</span></label></div>"
         for r in waits
     )
+    if s.zones:  # open, and it never blocks the audit
+        ticks += (
+            f"<div class='su-without'><p class='su-you'>{icon('ring')}<span>No answer yet about "
+            f"{zone_question.whose(s.zones)}. <a href='{e(at(S.FILES))}'>Answer in step {S.FILES}"
+            "</a> first: an answer after the audit can need a second audit.</span></p></div>"
+        )
     words = "Run the full audit again" if again else "Start the audit"
     if moved:
         words = f"Start again {'with Claude' if s.on_cloud else 'on this computer'}"

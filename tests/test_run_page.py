@@ -39,6 +39,7 @@ from tests.test_start_case import (
     _add_gold_claims,
     _make_case,
     _stipulate,
+    answer_zones,
     components_for,
     extractor_for,
     get,
@@ -101,6 +102,7 @@ def ready(tmp_path_factory, inputs) -> Path:  # noqa: F811
     with closing(connect(case.db)) as conn:
         _add_gold_claims(app, conn)
     _stipulate(app)
+    answer_zones(app)
     return home
 
 
@@ -975,8 +977,8 @@ def test_a_change_after_the_audit_asks_for_a_new_one(decided):
     actions.add_person(conn, "Someone New", "expert:Test Examiner")
     page = run(app)
     assert state(page) == (
-        "The audit is finished. A claim, a name, an account or a phone's settings changed after "
-        "the last audit. Run it again."
+        "The audit is finished. A claim, a name, an account or what you said about a phone "
+        "changed after the last audit. Run it again."
     )
     assert f"href='{S.HREF[S.AUDIT]}'>Go to Run the audit</a>" in page
 

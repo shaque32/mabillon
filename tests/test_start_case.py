@@ -25,6 +25,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 
 from core import pipeline
+from core.audit import zone_hold
 from core.audit._local_model import open_job_run
 from core.casework import cases, jobs
 from core.casework.model_check import check_model
@@ -285,6 +286,15 @@ def _make_case(app: App, inputs: dict[str, Path]) -> cases.Case:
     for sid in ("item1", "item2"):
         assert send_file(app, inputs[sid], "report").status == 303
     return app.case
+
+
+def answer_zones(app: App, answer: str = zone_hold.KEPT) -> None:
+    """Answer the question about a phone's time zone for each phone it is asked of."""
+    conn = connect(app.case.db)
+    asked = zone_hold.asked(conn)
+    conn.close()
+    for did, _label, _zone in asked:
+        assert post(app, "/device/zone-answer", device=did, answer=answer).status == 303
 
 
 def _add_gold_claims(app: App, conn) -> None:  # noqa: ANN001

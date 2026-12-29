@@ -30,6 +30,7 @@ from ui.css import (
     selection,
     setup,
     timeline,
+    zones,
 )
 
 PAGE_CSS = "".join(
@@ -57,5 +58,6 @@ PAGE_CSS = "".join(
         exhibit,
         letter,
         gaps,
+        zones,
     )
 )

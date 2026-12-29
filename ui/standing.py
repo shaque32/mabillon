@@ -27,9 +27,11 @@ from core.review.status import (
     claim_states,
     needs_full_audit,
 )
+from ui import zone_question
 from ui.pages import (
     NEEDS_YOU,
     VERDICT_GROUPS,
+    ZONE_QUESTION,
     _verdict_group,
     decided_since,
     link,
@@ -62,6 +64,8 @@ HREF = {
     CONFIRM: "/claims",
     SAVE: "/report",
 }
+# the question about each phone's time zone, on Case overview (ui/zone_question.py)
+ZONES = f"/#{ZONE_QUESTION}"
 # the setup step each readiness line belongs to (core/casework/cases.py Ready.step)
 _READY = {"files": FILES, "model": AI, "claims": CLAIMS, "owners": PHONES}
 
@@ -168,6 +172,8 @@ class Standing:
     busy: bool = False  # an audit is running now
     rebuild: bool = False  # a change only a new full audit takes in (status.needs_full_audit)
     late: frozenset[str] = frozenset()  # phone reports that came in after it (came_after)
+    # the phones whose time zone a result waits to be told of (ui/zone_question.py waits)
+    zones: frozenset[str] = frozenset()
 
     @cached_property
     def waiting(self) -> tuple[ClaimState, ...]:
@@ -212,22 +218,24 @@ class Standing:
         return not self.empty and not self.partial and len(self.judged) == len(self.states)
 
     @cached_property
+    def changed_since(self) -> bool:
+        """Something the audit read was changed after it."""
+        return self.rebuild or any(st.edited_after_run for st in self.judged)
+
+    @cached_property
     def again(self) -> bool:
         """Only a new full audit brings the verdicts up to date: a phone report or a claim was
         added, a claim was reworded, or a name, an account link, a phone's zone or an event changed
-        after the audit."""
+        after the audit. A result can also wait for an answer about a phone's zone (`zones`): the
+        answer comes first then, and the audit after it."""
         if self.empty or self.partial:
             return False
-        return (
-            bool(self.late)
-            or self.rebuild
-            or not self.audited
-            or any(st.edited_after_run for st in self.judged)
-        )
+        return bool(self.late) or bool(self.zones) or self.changed_since or not self.audited
 
     @property
-    def why_again(self) -> str:
-        """Why only a new audit does, as a sentence. Plain text."""
+    def why_changed(self) -> str:
+        """What came in or changed after the last audit, in a sentence; "" when nothing did.
+        Plain text."""
         new = len(self.states) - len(self.judged)
         if new or self.late:
             added = [count(new, "claim")] if new else []
@@ -236,7 +244,24 @@ class Standing:
             said = listed(added)
             was = "was" if new + len(self.late) == 1 else "were"
             return f"{said[:1].upper()}{said[1:]} {was} added after the last audit."
-        return "A claim, a name, an account or a phone's settings changed after the last audit."
+        if self.changed_since:
+            return (
+                "A claim, a name, an account or what you said about a phone changed after the "
+                "last audit."
+            )
+        return ""
+
+    @property
+    def why_again(self) -> str:
+        """Why only a new audit brings the verdicts up to date, in whole sentences. Plain text."""
+        waits = f"{self.zones_wait}." if self.zones else ""
+        return " ".join(x for x in (self.why_changed, waits) if x)
+
+    @property
+    def zones_wait(self) -> str:
+        """What waits for the examiner's answer about a phone's time zone. Plain text."""
+        answer = "answer" if len(self.zones) == 1 else "answers"
+        return f"Results wait for your {answer} about {zone_question.whose(self.zones)}"
 
     @cached_property
     def stale(self) -> bool:
@@ -308,6 +333,7 @@ def standing(
         busy=busy,
         rebuild=run is not None and needs_full_audit(conn, run),
         late=came_after(conn, run),
+        zones=frozenset() if busy else zone_question.waits(conn, run, states),
     )
 
 

@@ -352,7 +352,7 @@ def test_each_verdict_is_confirmed_then_only_saving_is_left(app):
     assert _listed(page) == left[:5]
     assert f"href='/claim?id={left[0]}#verdict'>Confirm the next verdict</a>" in page
     assert "1 of 23 confirmed." in said and "17 more. See all on Claims" in said
-    assert "Every record is decided. D03 was not tested: no record was searched for it." in said
+    assert "Every record is decided. D03 was not tested: no check settles it." in said
     _change(app, _confirm_all)
     page = _page(app)
     said = _said(page)

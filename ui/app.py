@@ -121,6 +121,7 @@ from ui import (
     theme,
     timeline_pages,
     upload,
+    zone_question,
 )
 from ui.identity_facts import account_label, linked_label
 from ui.identity_records import ANSWERED
@@ -2130,6 +2131,7 @@ class App:
                 late=standing.came_after(conn, pipeline.last_run(conn) if audited else None),
                 bare=bare,
                 unread=unread,
+                zones=zone_question.unanswered(conn),
                 protection=protect.state(case),
                 recovery_key=self._recovery_for_open(),
                 recovery_unsure=protect.recovery_unconfirmed(case),

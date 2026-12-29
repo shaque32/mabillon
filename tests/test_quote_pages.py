@@ -19,6 +19,8 @@ from core.casework import cases
 from core.casework.jobs import Job
 from core.contracts import ExcerptSplit
 from core.db import connect
+from core.enrich.records import TEXTS_APART
+from core.report.html import TWO_TEXTS
 from core.report.selection import anchor, totals
 from core.restore.store import add_exhibit
 from core.selection.audit import EXCHANGE_GAP, selection_audit
@@ -588,6 +590,37 @@ def test_the_finding_of_quoted_messages_for_none_one_and_many(db, conn) -> None:
         "The document puts no words in quotation marks, so there is no message to find."
     )
     assert "<summary>10 tagged messages not quoted in the document</summary>" in page
+
+
+def test_a_message_whose_record_holds_two_texts_says_so_beside_it(db, conn) -> None:  # noqa: F811
+    """In the report's words where the document quotes some of it, and without "the words quoted"
+    where it quotes none. The whole of one text is not "only part of" the message."""
+    with conn:
+        for rid in (M(948), M(949)):
+            conn.execute(
+                "UPDATE messages SET body = body || ? WHERE id = ?",
+                (f"{TEXTS_APART}bring 3 instead", rid),
+            )
+    short = TWO_TEXTS.replace(", and the words quoted may be in only one of them", "")
+    said = shown(draw(db, "/selection/context", id=M(948), **{"from": _from(conn, "6")}))
+    talk_, _, record = said.partition("For the record")
+    assert talk_.count("bring 3 instead") == 2 and "only part of" not in said
+    assert (talk_.count(TWO_TEXTS), talk_.count(short)) == (1, 1), record
+    # the page of the one message quotes no words of it
+    said = shown(draw(db, "/selection/context", id=M(948))).partition("For the record")[0]
+    assert (said.count(TWO_TEXTS), said.count(short)) == (0, 2)
+    # the list of quotes names the one, under its table
+    unknown = "a record that holds two different texts. Which one was sent is not known."
+    assert f"“need 2 more by friday” is in {unknown}" in shown(draw(db, "/selection"))
+    lookups = [lk for u in selection_audit(conn).of("document") for lk in u.lookups]
+    ids = {p.record_id for lk in lookups for p in lk.places}
+    with conn:
+        for rid in ids - {M(948)}:
+            conn.execute(
+                "UPDATE messages SET body = body || ? WHERE id = ?",
+                (f"{TEXTS_APART}something else", rid),
+            )
+    assert f"7 of these quotes are each in {unknown}" in shown(draw(db, "/selection"))
 
 
 def test_every_message_around_the_quotes_can_be_quoted_too(db, conn) -> None:  # noqa: F811

@@ -34,6 +34,7 @@ from tests.test_start_case import (  # noqa: F401 - inputs is a fixture
     PORT,
     Supports,
     _make_case,
+    answer_zones,
     components_for,
     extractor_for,
     get,
@@ -56,10 +57,12 @@ FOUR = ("Leader", "deleted")  # two of the words the app never prints as its own
 
 @pytest.fixture(scope="module")
 def made(tmp_path_factory, inputs) -> Path:  # noqa: F811
-    """A cases folder with one case in it: the document and two phone reports, and its AI on this
-    computer."""
+    """A cases folder with one case in it: the document and two phone reports, each phone's time
+    zone answered, and its AI on this computer."""
     home = tmp_path_factory.mktemp("made") / "cases"
-    _make_case(App(home=home, port=PORT, model_check=None), inputs)
+    app = App(home=home, port=PORT, model_check=None)
+    _make_case(app, inputs)
+    answer_zones(app)
     return home
 
 
@@ -270,6 +273,10 @@ def test_the_files_step_asks_for_what_is_still_missing(tmp_path, inputs):  # noq
     assert "1 phone report, no document yet" in words(beside(step(other, "run")))
 
     send_file(app, inputs["item1"], "report")
+    page = step(app, "files")
+    assert state(page) == "Step 1 of 5: answer the question about the phone's time zone"
+    assert solid(page) == [] and "Go to step 2: where the AI runs" in words(page)
+    answer_zones(app)
     page = step(app, "files")
     assert state(page) == "Step 1 of 5: the document and 1 phone report are in"
     assert solid(page) == ["That is every file: go to step 2"]
@@ -984,6 +991,10 @@ def test_the_cloud_models_name_reads_as_anthropic_writes_it():
          "Confirm the next verdict"),
         (S.AUDIT, {"judged": 1}, "2 claims have no verdict yet", "Run the full audit again"),
         (S.AUDIT, {"judged": 3}, "The verdicts need a new audit", "Run the full audit again"),
+        (S.AUDIT, {"judged": 3, "zones": 1}, "Results wait for your answer about a phone's time "
+         "zone", "Go to the question"),
+        (S.AUDIT, {"judged": 1, "zones": 2}, "Results wait for your answers about 2 phones' time "
+         "zones", "Go to the questions"),
         (S.SAVE, {"judged": 3}, "Every verdict is confirmed", "Go to the report"),
         (S.SAVE, {"late": 2}, "2 phone reports were added since", "Run the full audit again"),
         (S.AUDIT, {"judged": 3, "proposed": 1, "late": 1}, "1 proposed claim needs your decision",
@@ -1000,8 +1011,10 @@ def test_an_audited_case_says_what_it_needs_now_with_one_button(next_step, count
         SimpleNamespace(claim=SimpleNamespace(id="C1", status=ClaimStatus(status)))
         for status in ("accepted", "proposed")
     )
+    phones = frozenset(f"dev:{n}" for n in range(counts.get("zones", 0)))
+    asks = S.Standing(run=None, states=(), decided=(), zones=phones)
     st = SimpleNamespace(
-        next_step=next_step, next_claim=claim,
+        next_step=next_step, next_claim=claim, zones=asks.zones, zones_wait=asks.zones_wait,
         states=[claim] * 3 + [asked] * counts.get("proposed", 0),
         **{name: [claim] * counts.get(name, 0) for name in ("waiting", "to_confirm", "judged")},
     )  # fmt: skip

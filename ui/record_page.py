@@ -321,7 +321,7 @@ class _Shown(_Judged):
     people: _People
     members: tuple[str, ...]  # the accounts of its conversation, this phone's own first
     copied: Mapping[str, str]  # message id -> why its words may be another's (forwarded.py)
-    caution: str  # the forwarded-copy caution on the record, as HTML
+    caution: str  # that the record is a forwarded copy, or holds two texts, as HTML
     sources: screen_records.Sources
     draft: Draft | None
 
@@ -577,6 +577,8 @@ def _open(
     people = _people(conn, sources, ids, _title_names(conn, rec.message, members))
     members.sort(key=lambda a: (not people.accounts[a].phone, a))
     copied = forwarded.affected(conn)
+    two = screen_records.two_texts(rec.words, True) if rec.noun == "message" else ""
+    cautions = screen_records.warning(conn, rec.id, copied), e(two)
     return _Shown(
         **vars(on),
         page=page,
@@ -584,7 +586,7 @@ def _open(
         people=people,
         members=tuple(members),
         copied=copied,
-        caution=screen_records.warning(conn, rec.id, copied),
+        caution=" ".join(x for x in cautions if x),
         sources=sources,
         draft=draft,
     )
@@ -1875,6 +1877,8 @@ def _on(t: _Talk, ln: Line, target: bool) -> list[tuple[str, bool]]:
     elif mid in s.copied:
         words = forwarded.copy_label(ln.locator) or COPIED.get(s.copied[mid], "")
         out.append((e(words), False))
+    if not target and (two := screen_records.two_texts(ln.body, mid in t.marks.spans)):
+        out.append((e(two), False))
     if mid in t.places:
         out.append((t.places[mid], False))
     return out
@@ -2108,7 +2112,7 @@ def _quoted(conn: sqlite3.Connection, s: _Shown) -> list[tuple[str, str]]:
         else:
             perhaps.append(name)
     if perhaps:
-        small.append(f"May also be in {k.listed(perhaps)}" if links else f"May be in {perhaps[0]}")
+        small.append(f"May {'also ' if links else ''}be in {k.listed(perhaps)}")
     if rid in marks.tagged:
         small.append(f"Tagged in {s.file} by whoever made that report")
     if not links and not small:

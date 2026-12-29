@@ -117,6 +117,7 @@ class Setup:
     late: frozenset[str] = frozenset()  # phone reports that came in after it (S.came_after)
     bare: tuple[str, ...] = ()  # documents without a claim yet (ui/setup_claims.py unread)
     unread: int = 0  # paragraphs of the others that the last proposal did not reach
+    zones: frozenset[str] = frozenset()  # phones with no answer yet (ui/zone_question.py)
     protection: str = "plain"  # core/casework/protect.py state
     recovery_key: str | None = None  # to write down now
     recovery_unsure: bool = False  # one was made, and nobody said it was written down
@@ -143,8 +144,9 @@ class Setup:
     @property
     def shown(self) -> int:
         """The step to open: the one the address names, else the one a job works on, else the
-        first that is not done. 0: none, for a case that is audited, whose steps are rows, or one
-        whose recovery key has to be written down first."""
+        first that is not done. The files stay open for the question they raise until the next
+        step is begun. 0: none, for a case that is audited, whose steps are rows, or one whose
+        recovery key has to be written down first."""
         asked = next((n for n, name in OPEN.items() if name == self.open), 0)
         if asked or self.listed or self.para:
             return asked or S.CLAIMS
@@ -154,7 +156,9 @@ class Setup:
             return {"audit": S.AUDIT, "propose": S.CLAIMS}.get(self.job.kind, S.AI)
         if self.audited:
             return 0
-        return next((n for n in OPEN if not self.done(n)), S.AUDIT)
+        todo = next((n for n in OPEN if not self.done(n)), S.AUDIT)
+        begun = bool(self.choice.get("chosen")) or self.model.ok is False
+        return S.FILES if todo == S.AI and self.zones and not begun else todo
 
     def after(self, step: int) -> tuple[str, str, str]:
         """Where the examiner goes from a step that is done: the address, the words for it ("go to
@@ -169,15 +173,18 @@ class Setup:
             return "/setup", "go back to all five steps", ""
         return at(to), f"go {'to' if to > step else 'back to'} step {to}", _NEXT[to]
 
-    def onward(self, step: int) -> str:
+    def onward(self, step: int, solid: bool = True) -> str:
         """The button to the next step: "Go to step 4: who used each phone". None while an audit
         runs, which every step waits for, nor when an audited case needs nothing: the way back to
-        its five steps stands over the page."""
+        its five steps stands over the page. solid: nothing in this step comes before it."""
         if self.locked:
             return ""
         href, words, name = self.after(step)
-        words = f"That is every file: {words}" if step == S.FILES else f"{first(words)}: {name}"
-        return k.button(href, words, not self.asks_first) if name else ""
+        if step == S.FILES and solid:
+            words = f"That is every file: {words}"
+        else:
+            words = f"{first(words)}: {name}"
+        return k.button(href, words, solid and not self.asks_first) if name else ""
 
     @property
     def settled(self) -> bool:
