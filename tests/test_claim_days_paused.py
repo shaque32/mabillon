@@ -14,7 +14,7 @@ from core.claims.propose import load_paragraphs, propose_claims
 from core.db import connect
 from core.llm import cloud
 from tests.test_claim_days import CALL, SENT, _answer
-from tests.test_claim_days_long import CLAIM, _run, _store, case  # noqa: F401 - the fixture
+from tests.test_claim_days_long import CLAIM, _run, _store, as_shipped, case  # noqa: F401 - fixtures
 from tests.test_cloud import FakeCloud
 
 DAY = json.dumps({"days": [_answer(3, 1, "May 4, 2026"), _answer(2, 1, "May 9, 2026")]})

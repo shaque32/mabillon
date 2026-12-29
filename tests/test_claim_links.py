@@ -256,7 +256,7 @@ def test_a_failed_call_leaves_the_document_without_links(tmp_path):
 
 def test_the_app_never_runs_the_links(tmp_path, monkeypatch):
     """Off since 1 of 267 links was wrong on the last unseen test; only the eval may run them. Even
-    with every prompt there and a cloud model, the product's extractor has none."""
+    with every prompt there and a cloud model, the product's extractor has none, and no days."""
     assert links.create(None, PROMPT) is None  # type: ignore[arg-type] - no cloud: never opened
     for name, text in {
         "claims.md": "{paragraph} {place}",
@@ -269,7 +269,7 @@ def test_the_app_never_runs_the_links(tmp_path, monkeypatch):
     monkeypatch.setattr(days, "PROMPTS_DIR", tmp_path)
     conn = connect(tmp_path / "case.db")
     made = extract.create(conn, cloud_model=FakeCloud([]))
-    assert made.day_finder is not None and made.link_finder is None
+    assert made.day_finder is None and made.link_finder is None
     root = Path(extract.__file__).parents[2]
     users = sorted(
         p.relative_to(root).as_posix()

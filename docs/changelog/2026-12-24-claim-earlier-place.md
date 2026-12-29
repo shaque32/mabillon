@@ -1,4 +1,4 @@
-## 2026-12-24: Claim proposal sends the day an earlier paragraph gives; "Not covered" lists words that point back
+## 2026-12-24: The day an earlier paragraph gives is built and switched off; "Not covered" lists words that point back
 - Changed: claims prompt v1.2, the days prompt v1.0 and the links prompt v1.0 (eval only) are
   signed: Arsh approved their exact text, the privacy wording below and one paid re-test on
   2026-12-25. By code alone:
@@ -12,16 +12,18 @@
     claim that opens "Table 2 lists" or "sets out" is kept, marked as pointing to a table, and left
     out of Accept all; "ROSS's number, (555) 555-0118" makes a claim one about identity (type rules
     1.3.0).
-  With the signed prompts:
+  Built with the signed days prompt, and SWITCHED OFF in the app (`ON` in `core/claims/days.py`,
+  2026-12-29; why is in the entry of 2026-12-25 for #396). No such request is sent and no day is
+  taken from it:
   - Many paragraphs give a time and no date. `core/claims/days.py` sends the case's cloud model the
     whole document once and asks which earlier paragraph writes the day. Code keeps an answer only
     when the date stands there word for word as one calendar day, the paragraph writes none, and the
     words that tie them are its own. A date like 2/3/2026 is refused: day and month could be
     swapped. A day written without its year gets none.
-  - `core/claims/places.py` (code) also finds a cited table row or paragraph. What is found goes
+  - On, by code: `core/claims/places.py` finds a cited table row or paragraph. What is found goes
     beside the paragraph. A claim may take from it only what stands there. Set up shows it under
     the claim with its paragraph, and "Accept all" leaves the claim to the examiner.
-  - A failed days call does not stop the proposal: it goes on without days, and its end says so.
+  - Off with it: a failed days call does not stop the proposal: it goes on without days, and its end says so.
     A document too long for the call (over 600,000 characters, or over 600 paragraphs without a
     date) is not sent for days, and "prompt is too long" from the API counts as failed. A key,
     credit, rate or network failure still pauses. The call may take 10 minutes, not 2.
@@ -32,7 +34,7 @@
     The next re-measure's eight PDFs are allowed by hash.
   - Privacy wording, approved with the prompts: `docs/SECURITY_PRIVACY.md`, the explanation of Fast
     on Set up and `site/privacy.html` now say that the government document's whole text is sent
-    once. The one text that did not go out before: a paragraph that already has claims.
+    once. With the days call off that request is never sent, so these texts name more than goes out.
 - Where: PR #396, in place of #385
 - Verified: with Claude Code stand-ins, not the product's model, and two blind graders:
   - Days, last unseen set: 0 wrong in 194 passages where no day may be taken, 0 wrong among 91
@@ -51,10 +53,10 @@
   has not been tried on the local model. The replacement for the dropped full-stop quotes is a pull
   request of its own; the coverage above was measured with that step in. Affidavits that
   name a phone or person once and refer back later will still get claims with a gap.
-- Affects: capabilities; privacy (one request holds the whole document's text); customer-facing
-  privacy wording
+- Affects: capabilities; customer-facing privacy wording. Privacy: a paragraph now goes with the
+  earlier sentences or table rows it cites, from the same document; no request holds the whole document
 - Status doc: pending: in the claim proposal entry add "'Not covered' also lists paragraphs whose
   claims point back to something said earlier without naming it (code only)." In "Signed prompts on
   main", change claims v1.1 to "claims v1.2 (signed 2026-12-25, #385)" and add "claim days v1.0
-  (cloud cases only, signed 2026-12-25, #385)", with "no result on the product's model yet". In
-  "Failure handling", after "Timeout 120 s", add "(600 s for the document's days call)".
+  (signed 2026-12-25, switched off in the app since 2026-12-29, #396)", with "no result on the
+  product's model yet".

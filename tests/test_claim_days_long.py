@@ -22,7 +22,8 @@ TOO_LONG = "prompt is too long: 1204511 tokens > 1000000 maximum"
 
 
 @pytest.fixture
-def case(tmp_path, monkeypatch):
+def as_shipped(tmp_path, monkeypatch):
+    """A case with every prompt there, and the days switch as the app has it."""
     for name, text in {
         "claims.md": "Claims.\n{paragraph}\n{place}",
         "claim_days.md": PROMPT,
@@ -31,6 +32,12 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(extract, "load_prompt", lambda name, d=tmp_path: load_prompt(name, d))
     monkeypatch.setattr(days, "PROMPTS_DIR", tmp_path)
     return tmp_path / "case.db"
+
+
+@pytest.fixture
+def case(as_shipped, monkeypatch):
+    monkeypatch.setattr(days, "ON", True)
+    return as_shipped
 
 
 def _store(db, texts):
