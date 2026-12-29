@@ -703,6 +703,12 @@ def _open_ends(c: Claims, id: str) -> str:
                 "day: check, then reword."
             )
             fold = f"The last date before it ({place})"
+        elif x.kind == "may_before":
+            line = (
+                "No date in this claim or its paragraph. A number before it may be a date: check, "
+                "then reword."
+            )
+            fold = f"Dates and numbers before it (up to {place})"
         elif x.kind == "event":
             line = (
                 f"No date in this claim. Its paragraph gives the day only as {said}: find that day "

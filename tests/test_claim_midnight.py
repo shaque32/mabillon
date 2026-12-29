@@ -195,3 +195,16 @@ def test_with_no_time_beside_the_date_none_before_noon(own, before) -> None:
     assert _kept(before + UNTIMED, own, D) is None
     assert _kept(UNTIMED, "At 6:03 p.m., ROSS called VANN.", D, "At 12:14 a.m., ROSS left.") is None
     assert _kept(UNTIMED, "At 2:40 p.m., VANN texted ROSS.", D) == D
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        "Shortly before the 12:20 a.m. call, VANN texted ROSS.",
+        "Before that call, VANN texted ROSS.",
+        "VANN texted ROSS before that call.",
+    ],
+)
+def test_what_is_told_as_before_the_small_hours_gets_no_day(own) -> None:
+    assert _kept(f"On {D}, at 12:20 a.m., ROSS called VANN.", own, D) is None
+    assert _kept(f"On {D}, at 9:20 a.m., ROSS called VANN.", own.replace("12:20", "9:20"), D) == D

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import html
+import re
+from typing import get_args
+
 import pytest
 
-from core.claims.pointers import Pointer, _written, pointers
+from core.claims.pointers import Kind, Pointer, _written, pointers
 from core.contracts import GovDocParagraph
+from core.ingest.govdoc import WholeParagraph
+from ui import setup_claims
 
 DOC = [
     ("1", 'On May 2, 2026, officers searched a storage unit (the "UNIT SEARCH"). It was full.'),
@@ -231,7 +237,14 @@ def test_every_word_shown_is_the_documents():
         ("On 5/7 he called VANN.", ["5/7"], ["5/7"]),
         ("On or about 5/7 officers met.", ["5/7"], ["5/7"]),
         ("Around 5/7, ROSS called VANN.", ["5/7"], ["5/7"]),
-        ("On 1/2 he called VANN.", ["1/2"], ["1/2"]),
+        ("On 1/2 he called VANN.", [], ["1/2"]),
+        ("About 1/2 block from the 7/11 on Main Street", [], ["1/2", "7/11"]),
+        ("On 05-07-26 he wrote. After 1/2, he left.", ["05-07-26"], ["05-07-26", "1/2"]),
+        (
+            "ROSS left from 05-07-26 to 05-09-26.",
+            ["05-07-26", "05-09-26"],
+            ["05-07-26", "05-09-26"],
+        ),
         ("From 5/7 to 5/9 ROSS called.", ["5/7", "5/9"], ["5/7", "5/9"]),
         ("Date of report 05-07-2026", ["05-07-2026"], ["05-07-2026"]),
         # a number that may be a date: shown as the paragraph's words, never as a date elsewhere
@@ -245,3 +258,51 @@ def test_every_word_shown_is_the_documents():
 def test_a_number_that_may_be_a_date_is_told_apart(said, sure, may) -> None:
     assert [said[a:b] for a, b in _written(said)] == sure
     assert [said[a:b] for a, b in _written(said, or_may=True)] == may
+
+
+def test_a_nearer_number_that_may_be_a_date_is_shown_beside_the_last_date() -> None:
+    claim = "At 9:15 p.m., ROSS called VANN."
+    dated, store = "On May 4, 2026, VANN left.", "VANN met ROSS at the 7/11 on Main Street."
+    (p,) = pointers(claim, _at(3), _doc([("1", dated), ("2", store), ("3", claim)]), ())
+    assert (p.kind, p.paragraph_id, p.words) == ("may_before", _at(2), (dated, store))
+    (p,) = pointers(claim, _at(2), _doc([("1", store), ("2", claim)]), ())
+    assert (p.kind, p.words) == ("may_before", (store,))
+    (p,) = pointers(claim, _at(3), _doc([("1", store), ("2", dated), ("3", claim)]), ())
+    assert (p.kind, p.words) == ("date_before", (dated,))
+
+
+def test_a_claim_with_a_number_that_may_be_a_date_is_not_said_to_have_none() -> None:
+    claim = "ROSS called VANN after 1/2, at 9:15 p.m."
+    assert pointers(claim, _at(1), _doc([("1", claim)]), ()) == ()
+
+
+NO_DATE = "No date in this claim or its paragraph."
+# what Set up says of a claim that leaves "it" open, for each kind the code can find
+SAID = {
+    "date_here": "No date in this claim. Its paragraph writes \u201cone\u201d and \u201ctwo\u201d: "
+    "check the day, then reword.",
+    "date_before": f"{NO_DATE} The last date before it may be another day: check, then reword. "
+    "The last date before it (page 1, paragraph 2) one two",
+    "may_before": f"{NO_DATE} A number before it may be a date: check, then reword. "
+    "Dates and numbers before it (up to page 1, paragraph 2) one two",
+    "event": "No date in this claim. Its paragraph gives the day only as \u201cit\u201d: find that "
+    "day in the document, then reword.",
+    "no_date": "No date in this claim, and the document writes none before it.",
+    "defined": "This claim is dated only by \u201cit\u201d. Enter that event, or reword the claim. "
+    "Where the document defines it (page 1, paragraph 2) one two",
+    "table": "\u201cit\u201d points to page 1, paragraph 2 one two",
+    "paragraph": f"\u201cit\u201d points to page 1, paragraph 2 {DOC[1][1]}",
+    "before": f"\u201cit\u201d points to page 1, paragraph 2 {DOC[1][1]}",
+}
+
+
+@pytest.mark.parametrize("kind", get_args(Kind))
+def test_set_up_has_words_of_its_own_for_every_kind(monkeypatch, kind) -> None:
+    """So a kind that is added never borrows the words of another, which would be untrue of it."""
+    p = _doc()[1]
+    found = Pointer(kind, "it", p.id, ("one", "two"))
+    monkeypatch.setattr(setup_claims.Claims, "open_ends", lambda self, id: (found,))
+    paras = (WholeParagraph(p, p.text, (p.id,), (1,), (0,)),)
+    c = setup_claims.Claims(None, paras, {}, {}, {"gd1": "Affidavit"}, frozenset())  # type: ignore[arg-type]
+    said = re.sub(r"</(?:p|summary)>|<br>", " ", setup_claims._open_ends(c, "C1"))
+    assert html.unescape(re.sub(r"<[^>]+>", "", said)).strip() == SAID[kind]

@@ -441,17 +441,14 @@ def _in_digits(text: str) -> set[DayKey]:
             out.update({(month, day, year), (month, day, None)})
 
     for m in _CHAIN.finditer(text):
-        ns = [int(n) for n in re.findall(r"\d+", m.group(0))]
+        ns = [int(n) for n in re.findall(r"\d+", m.group(0))][:40]  # no list of days is longer
+        long = {n for n in ns if 1900 <= n < 2100}
         for i, a in enumerate(ns):
-            for j in (i + 1, i + 2):
-                if j >= len(ns):
-                    break
-                # the year stands after the day or before the month
-                near = [*ns[j + 1 : j + 2], *ns[max(0, i - 1) : i]]
-                years = [n for n in near if 1900 <= n < 2100]
-                years += [2000 + n for n in ns[j + 1 : j + 2] if n < 100]
-                for year in years or [None]:
-                    add(*((ns[j], a) if a > 12 else (a, ns[j])), year)
+            for j, b in enumerate(ns[i + 1 :], i + 1):
+                for year in long | {2000 + n for n in ns[j + 1 : j + 2] if n < 100} or {None}:
+                    add(a, b, year)
+                    if ns[0] > 12:
+                        add(b, a, year)
     for m in _CLOSED_UP.finditer(text):
         add(int(m[2]), int(m[3]), int(m[1]))
     for m in _BY_NAME.finditer(text):

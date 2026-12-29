@@ -47,11 +47,13 @@
   - From a second one: a range told as one of its ends, "before 9:05"
     told as 9:05, and the hours, the app or the kind of call lost from a count or an absence are
     marked. A cited table row comes with the table's column names.
-  - From five more, which each found rare wrong days near midnight: one simple rule. A day is taken
+  - From six more, which each found rare wrong days near midnight: one simple rule. A day is taken
     only when no length of time is told since the date, every time stands in the order it is told,
     and, from 6 p.m. on, each sentence of the paragraph gives a time or opens with "that day", all
     before 10 p.m. Never at "12:15" with no a.m. or p.m., nor, when the date has no time, at a time
-    before noon. So "nine minutes after that text" now gets no day. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
+    before noon. So "nine minutes after that text" now gets no day. On two sets of
+    realistic passages, spent before, 25 of 139 right days are taken (130 before these rules, 124 when #396 was opened) and 0
+    wrong of 394 passages that must give none. A number that may be a date ("7/11") is shown as such. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
     7, or "a WA message" as WhatsApp, is no longer dropped (the second is marked). A table or heading after a
     paragraph with no full stop is sent, and so is that paragraph's last sentence. A row on a
     table's later page comes without the end of the row before it. Set up no longer says "no date"
@@ -77,7 +79,8 @@
   rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
   1,026 older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost days. Cloud
   container, 2026-12-25 to 2026-12-29. No model was run.
-- Open: a document set with many words broken across lines gets many such marks, plain words among
+- Open: the date step now adds little: it took 25 of 139 right days on those passages. Next, after v6: where a
+  day is unclear, Set up asks about it beside the claim and takes it only when the examiner says so. a document set with many words broken across lines gets many such marks, plain words among
   them. An unusual wording can still pass the day check. Swapped people, "respectively" lists and
   a table whose date stands only in its heading are not marked. Paragraphs with no number and
   hardly any space between them are joined without a note, as on main. A long log reads about five
