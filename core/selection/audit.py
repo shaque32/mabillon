@@ -1058,7 +1058,7 @@ def lookup_note(lk: Lookup) -> str:
         (how, n)
         for how, n in (
             ("different punctuation", lk.loose),
-            ("other symbols or numbers", lk.near),
+            ("other symbols or numbers", lk.near + (lk.cut_part if lk.found else 0)),
         )
         if n
     ]

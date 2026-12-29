@@ -9,7 +9,7 @@
   numbers, as the Selection audit already said; the request letter still lists the line as not
   located. Matcher 1.2.0, report 0.56.0.
 - Where: PR #401
-- Verified: `tests/test_page_faults.py` (59 cut numbers, 54 whole ones), and the exhibit, selection
+- Verified: `tests/test_page_faults.py` (65 cut numbers, 60 whole ones), and the exhibit, selection
   and report tests.
 - Open: a range with spaces around its dash ("5 - 6 kilos") and a number with an ordinary space in
   it ("20 000") are still read as two numbers. After a word of time a fraction may be a date, so

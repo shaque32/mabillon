@@ -126,6 +126,8 @@ def plain_form(ch: str) -> str:
     is not seen."""
     if ch in _IGNORABLE:
         return ""
+    if ch in _QUOTE_MAP:
+        return _QUOTE_MAP[ch]
     return "".join(_QUOTE_MAP.get(c, c) for c in unicodedata.normalize("NFKC", ch))
 
 

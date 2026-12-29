@@ -66,13 +66,20 @@ NUMBER = (
 # text as _plain_marks leaves it.
 _GAP = r"[^\S\r\n]"
 # what may stand in front of a number and behind it, on the same line
-# a dash that opens a line of a list, or stands before a clock's time, is no minus sign
-_BULLET = r"\A-[^\n]*\n-|-\d{1,2}(?::\d{2}|[^\S\n]?(?i:[ap]\.?m)\b)"
-_LEAD = rf"(?:(?<![\w\n-])(?!{_BULLET})[+-])?(?:{_CUR}[+-]?|(?<!\d)(?<!\d{_GAP}){_CUR}{_GAP})?"
+# a dash before a clock's time is no minus sign, nor is one that opens a list's line (_unlist)
+_LEAD = (
+    rf"(?:(?<![\w-])(?!-\d{{1,2}}(?::\d{{2}}|{_GAP}?(?i:[ap]\.?m)\b))[+-])?"
+    rf"(?:{_CUR}[+-]?|(?<!\d)(?<!\d{_GAP}){_CUR}{_GAP})?"
+)
 _TRAIL = rf"(?:{_CUR}(?!\d)|{_GAP}{_CUR}(?!{_GAP}?\d)|{_GAP}?[%\u2030])?"
-# as in NUMBER, but no comma starts it (",5 more"), a mark is inside it only between two digits
-# ("5pm.2 of us" is two), and no comma follows a clock's time ("5:30,2 of us")
-_WRITTEN = r"(?:(?<![\w.])\.)?(?:\d+(?::\d+)+(?:\.\d+)?|\d+(?:[.,/]\d+)*)[^\W_]*"
+# as NUMBER, but only marks that make one number of the digits: "8:30:05.5", "12/25/2026",
+# "1,500.50", "1.500,50", "12.25.2026", "2,5". Two numbers with no space between them stay two:
+# "5pm.2 of us", "12/25,2 of us", "2,3,4 or 5".
+_WRITTEN = (
+    r"(?:(?<![\w.])\.)?(?:\d+(?::\d+){2,}(?:\.\d+)?|\d+:\d+|\d+(?:/\d+)+"
+    r"|\d{1,3}(?:,\d{3})+(?!\d|,\d{3})(?:\.\d+)?|\d{1,2}(?:,\d{2})+,\d{3}(?!\d)|\d{1,3}(?:\.\d{3})+,\d+|\d+(?:\.\d+)+"
+    r"|\d+,\d+(?!\d|,\d)|\d+)[^\W_]*"
+)
 _INT = r"\d+(?:,\d{3})*"
 # A fraction after a whole number, "2 1/2". Behind a word of time it may be a date ("at 8 1/4"), so
 # there it is one number only when a measure follows ("about 2 1/2 kilos").
@@ -118,6 +125,7 @@ _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
 # an em dash and a horizontal bar, then the Arabic percent, decimal and thousands marks
 _PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066a": "%", "\u066b": ".", "\u066c": ","}
+_OPENS_RE = re.compile(r"(?:\A|\n)[ \u00a0]?-")
 _BREAKS = "\n\r\v\f\x85\u2028\u2029"
 _RUN_RE = re.compile(r"[^\S\r\n]{2}|[^\S\r\n ]|`")
 WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'"), ("‘", "’"))
@@ -348,11 +356,24 @@ def _plain_marks(text: str) -> tuple[str, Sequence[int]]:
     return "".join(out), at
 
 
+def _unlist(plain: str) -> str:
+    """The text with each dash that opens a line of a list as an em dash. One dash that opens the
+    whole text may be a minus sign."""
+    opens = [m.end() - 1 for m in _OPENS_RE.finditer(plain)]
+    if not opens or (len(opens) == 1 and "\n" not in plain[: opens[0]]):
+        return plain
+    chars = list(plain)
+    for i in opens:
+        chars[i] = "\u2014"
+    return "".join(chars)
+
+
 @lru_cache(maxsize=64)
 def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
     """Where the numbers of a message are, each as a reader takes it. For the text as stored: the
     fold makes every space an ordinary one."""
     plain, at = _plain_marks(text)
+    plain = _unlist(plain)
     return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _WHOLE_RE.finditer(plain)))
 
 

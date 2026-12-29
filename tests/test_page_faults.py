@@ -872,6 +872,12 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
         ("he took 50", "he took 50 \t% of it"),
         ("we want about 2", "we want about 2 1/2 thousand"),
         ("he is 5", "he is 5`10"),
+        ("he is 5", "he is 5\u00b410 tall"),
+        ("he owes 1,500", "he owes 1,500.50 now"),
+        ("he owes 1", "he owes 1.500,50 now"),
+        ("he owes 1,50", "he owes 1,50,000 now"),
+        ("he owes 1", "he owes 1,50,000 now"),
+        ("born 12", "born 12.25.2001"),
         ("нужно около 2", "нужно около 2 1/2 кило"),
         ("приеду на 2", "приеду на 2 1/2 часа"),
         ("nuzhno okolo 2", "нужно около 2 1/2 кг"),
@@ -945,6 +951,12 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("5:30 at the lot", "meet tmrw \u20135:30 at the lot"),
         ("5 kilos of flour", "list:\n-5 kilos of flour\n-6 bags"),
         ("5 kilos of flour", "-5 kilos of flour\n-6 bags"),
+        ("6 bags of flour", "get:\n -5 kilos of rice\n -6 bags of flour"),
+        ("5 kilos of rice", "-5 kilos of rice\n\n-6 bags of flour"),
+        ("see you 12/25", "see you 12/25,2 of us are coming"),
+        ("be here at 5:30", "be here at 5:30.2 of us are coming"),
+        ("bring 2", "bring 2,3,4 or 5"),
+        ("bring 1,500", "bring 1,500,2 of us are coming"),
         ("he owes 20", "he owes 20 \u00a0000 now"),
         ("be here around 8", "be here around 8 1/4 ok"),
         ("be here til 8", "be here til 8 1/4 ok"),
@@ -1024,6 +1036,17 @@ def test_a_document_quote_with_a_label_still_marks_the_message(conn, quoted, hel
     assert lookup_note(lk) == (
         "The whole quote was not found. Only the words after a colon or dash, with other symbols "
         "or numbers, are in 1 message, so it is not placed and it is marked as may be quoted."
+    )
+
+
+def test_a_document_quote_found_by_its_last_words_says_what_else_holds_them(conn) -> None:
+    _say(conn, "500 to the lot", "$500 to the lot")
+    lk = look_up(conn, "Petrov: 500 to the lot", 1, Index.from_db(conn), whole=True)
+    assert (lk.found, lk.cut_part, len(lk.hits), lk.part) == (1, 1, 2, True)
+    assert lookup_note(lk) == (
+        "The whole quote was not found. Only the words after a colon or dash were found, in 1 "
+        "message, so it is not placed. The same words with other symbols or numbers are in 1 more "
+        "message."
     )
 
 
