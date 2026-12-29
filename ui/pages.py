@@ -21,11 +21,12 @@ from collections.abc import Collection, Iterable
 from urllib.parse import quote as urlquote
 
 from core import pipeline
-from core.audit import challenge, near_miss, testability
+from core.audit import challenge, near_miss, testability, zone_hold
 from core.audit.context import ContextLine, build_context
 from core.claims import guard as claim_guard
 from core.claims.left_out import LeftOut, left_out, unwritten_names, waits_alone
 from core.contracts import (
+    Assumption,
     AssumptionKind,
     CheckOutcome,
     Claim,
@@ -517,6 +518,8 @@ def overview(conn: sqlite3.Connection, page: Page) -> str:
         out.append(_withheld_overview(states))
     out.append("</section>")
     out.append(_case_setup(conn))
+    # the phone-zone question stays on the Case page after case setup (signed 2026-12-25)
+    out.append(_zone_question(conn, page, "/"))
     out.append(_record(conn, page, run, summary))
     # the notices sit together above the title, as the other pages show their banners, in one
     # quiet panel (ui/css/overview.py) rather than a box each; the demo's banner joins them, so
@@ -848,6 +851,98 @@ def _devices(conn: sqlite3.Connection, page: Page, back: str, heading: bool = Tr
         out.append("<p class='muted'>No devices imported.</p>")
     out.append(_device_notes(conn))
     return "".join(out)
+
+
+# The phone-zone question (core/audit/zone_hold.py, signed 2026-12-25): its anchor on the Case
+# page, where the claim page links to it.
+ZONE_QUESTION = "zone-question"
+# What a saved answer other than "Yes" means, one plain line each (signed rule 4), said of the
+# results it concerns, never of a claim's verdict, which other evidence can still decide
+# (fidelity reading, overseer's ruling 2026-12-29).
+ZONE_ANSWER_MEANS = {
+    zone_hold.OTHER: "Results that another zone would change are not used: Mabillon cannot read "
+    "another zone for this phone yet.",
+    zone_hold.UNKNOWN: "Results that another zone would change are not used, and the report "
+    "lists this phone in its Limitations.",
+}
+
+
+def zone_question_pending(conn: sqlite3.Connection) -> bool:
+    """A phone whose zone only its file states has no answer yet."""
+    given = zone_hold.answers(conn)
+    return any(did not in given for did, _label, _zone in zone_hold.asked(conn))
+
+
+def _zone_question(conn: sqlite3.Connection, page: Page, back: str, heading: str = "h2") -> str:
+    """The one question per phone whose zone only its file states (zone_hold.asked), with its
+    three signed answers as three plain choices of one markup, in their fixed order, none
+    chosen in advance (not even a saved answer: that one is written out above the form), and
+    one Save button. A saved answer shows who gave it and when, and what it means for the
+    claims; it can be changed, and a change applies on the next audit. "" when no phone is
+    asked."""
+    asked = zone_hold.asked(conn)
+    if not asked:
+        return ""
+    given = zone_hold.answers(conn)
+    words = dict(zone_hold.CHOICES)
+    ran = conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone() is not None
+    applies = (
+        "You can change it. A change applies when you run the audit again."
+        if ran
+        else "You can change it. It applies when you run the audit."
+    )
+    out = [
+        f"<section class='zone-question' id='{ZONE_QUESTION}'>"
+        f"<{heading}>Each phone's time zone</{heading}>"
+    ]
+    for did, label, zone in asked:
+        a = given.get(did)
+        said_ = ""
+        if a is not None:
+            said_ = (
+                f"<p class='zone-answer'><strong>{e(words.get(a.answer, a.answer))}</strong>, "
+                f"answered by {typed(screen_records.by(a.actor))} on "
+                f"{screen_records.stamp(a.at_utc)}.</p>"
+                + (
+                    f"<p class='muted'>{e(ZONE_ANSWER_MEANS[a.answer])}</p>"
+                    if a.answer in ZONE_ANSWER_MEANS
+                    else ""
+                )
+                + f"<p class='muted'>{e(applies)}</p>"
+            )
+        form = page.form(
+            "/device/zone-answer",
+            f"<input type='hidden' name='device' value='{e(did)}'>"
+            + _choice_bar("answer", zone_hold.QUESTION.format(zone=zone), zone_hold.CHOICES)
+            + "<button type='submit'>Save</button>",
+            "plain",
+            back,
+            f"zone-{did}",
+        )
+        out.append(
+            f"<div class='zone-phone' id='zone-{e(did)}'><p><strong>{q(label)}</strong> "
+            f"<span class='mono muted'>{e(did)}</span></p>{said_}{form}</div>"
+        )
+    out.append("</section>")
+    return "".join(out)
+
+
+def _zone_waits(conn: sqlite3.Connection, st: ClaimState, a: Assumption, shown: set[str]) -> str:
+    """Beside a window of the claim page, for each of the assumption's results held on a phone's
+    zone (zone_hold.zone_lines), each line once on the page: while the question is unanswered,
+    the signed line with a link to the question on the Case page; once answered "No" or "I don't
+    know", the line that says the result is not used; nothing once answered "Yes"."""
+    lines = [(x, w) for x, w in zone_hold.zone_lines(conn, [a], st.checks) if x not in shown]
+    if not lines:
+        return ""
+    shown.update(x for x, _w in lines)
+    return "".join(
+        f"<p class='zone-waits'>{e(x)} <a href='/#{ZONE_QUESTION}'>The question is on the Case "
+        "page</a></p>"
+        if waits
+        else f"<p class='zone-waits'>{e(x)}</p>"
+        for x, waits in lines
+    )
 
 
 def _digits(number: str) -> str:
@@ -3592,6 +3687,7 @@ def _must_be_true(
     tally: Counter[str] = Counter()
     # core lines first, and among those the ones with items that wait for the expert
     order = sorted(st.assumptions, key=lambda a: (not a.is_core, not picks.get(a.id)))
+    waits_shown: set[str] = set()  # each signed waits line once on the page
     for n, a in enumerate(order, 1):
         cv = coverage.get(a.id) if current else None
         tier_attr = ""
@@ -3633,7 +3729,9 @@ def _must_be_true(
             f"<li class='{mark}'{tier_attr}><span class='own p{n}'></span>"
             f"<span class='st'>{icon(mark_icon or PART_ICON[mark.split()[0]])}</span>"
             f"<div class='ttl'>{plain_ids(conn, a.text)}</div>"
-            f"<span class='said'>{e(said_)}</span>"
+            # beside the window: the signed line when a result read in it waits on a phone's zone
+            + _zone_waits(conn, st, a, waits_shown)
+            + f"<span class='said'>{e(said_)}</span>"
             + (f"<span class='counts'>{state}</span>" if state else "")
             + f"<div class='meta'>{e(GAP_TOPICS[a.kind])} · {e(role)}</div>"
             + (f"<div class='picks'>{labels}</div>" if labels else "")
@@ -4776,6 +4874,13 @@ def setup_page(
     out = [
         f"<ul class='files'>{''.join(rows)}</ul>" if rows else "<p class='muted'>No files yet.</p>"
     ]
+    # right after the import, before the first audit: the phone-zone question, once per phone
+    # whose zone only its file states (signed 2026-12-25). Until each is answered the row stays
+    # open before the first audit, so the question is asked, not folded away.
+    out.append(_zone_question(conn, page, back("files"), heading="h3"))
+    zone_open = zone_question_pending(conn) and (
+        conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone() is None
+    )
     out.append(
         "<details class='fold'><summary>Hashes and where the copies are kept</summary>"
         "<p class='muted'>Read-only copies in "
@@ -4826,7 +4931,15 @@ def setup_page(
         + "</div></details>"
     )
     steps.append(
-        _step("files", "Files", kind("files"), files_fact, "".join(out), file_chips, shown("files"))
+        _step(
+            "files",
+            "Files",
+            kind("files"),
+            files_fact,
+            "".join(out),
+            file_chips + (_chip("Time zone question") if zone_open else ""),
+            shown("files") or zone_open,
+        )
     )
 
     # 2. claims

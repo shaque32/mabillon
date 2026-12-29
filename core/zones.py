@@ -22,7 +22,9 @@ import json
 import math
 import re
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
@@ -136,10 +138,36 @@ def set_aside_zones(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]
     return {did: g for did, g in _newest_given(conn).items() if did in changed}
 
 
+# The phone-zone hold (core/audit/zone_hold.py) runs a check again as if the phones had been in
+# another zone. While it does, every reader of a phone's zone reads that zone, so the check sees
+# the case as it would be had the file stated it.
+_READ_AS: ContextVar[str | None] = ContextVar("zones_read_as", default=None)
+
+
+@contextmanager
+def read_as(zone: str) -> Iterator[None]:
+    """Inside this block every phone's zone reads as `zone` (device_zones, and the zone a near
+    miss says the extraction recorded). Only the phone-zone hold uses it, to run a check again."""
+    token = _READ_AS.set(zone)
+    try:
+        yield
+    finally:
+        _READ_AS.reset(token)
+
+
+def reading_as() -> str | None:
+    """The zone every phone reads as inside read_as, else None."""
+    return _READ_AS.get()
+
+
 def device_zones(conn: sqlite3.Connection) -> dict[str, str | None]:
     """Device id -> the zone text Mabillon reads the phone's times in: the extraction's own
     (devices.timezone) when it records one, else the zone the expert gave, else None. An
-    expert's zone never replaces one the extraction records."""
+    expert's zone never replaces one the extraction records. Inside read_as, every phone reads
+    as that zone."""
+    forced = _READ_AS.get()
+    if forced is not None:
+        return {did: forced for (did,) in conn.execute("SELECT id FROM devices ORDER BY id")}
     given = given_zones(conn)
     return {
         did: tz if tz else (given[did][0] if did in given else None)

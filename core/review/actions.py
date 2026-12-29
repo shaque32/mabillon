@@ -942,6 +942,41 @@ def set_device_zone(
     return name or None
 
 
+def answer_zone_question(
+    conn: sqlite3.Connection,
+    device_id: str,
+    answer: str,
+    actor: str,
+    clock: Clock | None = None,
+) -> str:
+    """The expert answers, once per phone, the question the phone-zone hold asks (signed
+    2026-12-25, core/audit/zone_hold.py): "Was this phone in <zone> on every date its claims
+    name?" `answer` is one of zone_hold.KEPT, OTHER or UNKNOWN; none is chosen in advance. It
+    is the expert's statement, not a finding: the report lists it with who gave it and when. Only
+    "Yes, it kept this zone" lets results that another zone would change stand; the other two
+    keep them waiting, and "I don't know" lists the phone in Limitations. The answer can be
+    changed later: the claims it touches read "Not current" until the next audit. Refused for a
+    phone whose zone its file does not state (nothing to ask). Returns the answer recorded."""
+    from core.audit import zone_hold
+
+    _expert(actor)
+    if answer not in {k for k, _ in zone_hold.CHOICES}:
+        raise ReviewError("choose one of the three answers")
+    asked = {did: (label, zone) for did, label, zone in zone_hold.asked(conn)}
+    if device_id not in asked:
+        raise ReviewError(f"no phone {device_id} whose file states its zone")
+    label, zone = asked[device_id]
+    with conn:
+        audit_log.append(
+            conn,
+            _now(clock),
+            actor,
+            zone_hold.ANSWER_ACTION,
+            {"device_id": device_id, "label": label, "zone": zone, "answer": answer},
+        )
+    return answer
+
+
 def name_account(
     conn: sqlite3.Connection,
     identifier: str,

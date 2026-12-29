@@ -24,6 +24,7 @@ from core.audit.checks._common import (
     incomplete,
     incomplete_beside,
     involves_all,
+    keep,
     kind_maybe,
     kind_ok,
     local_str,
@@ -152,73 +153,101 @@ class AbsenceCheck(TemplateCheck):
             searched += f" Only calls {side.describe()} placed."
 
         everyone = a_ids | b_ids
-        # a call-only absence reads call rows alone: a message whose app is named "Call" (a
-        # UFDR source label) is no call (CodeRabbit on #287)
-        rows: list[Row] = calls_for_accounts(data, everyone)
-        if not calls_only:
-            rows = messages_for_accounts(data, everyone) + rows
-        # a message that may be on a service the channels name, but is not stored as it, is
-        # read too: it can only be left unplaced, never found (`channel_maybe`)
-        rows = [
-            r
-            for r in rows
-            if r.source_id in sources
-            and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
-        ]
+
+        def read() -> tuple[list[Row], set[str], list[tuple[Row, bool, bool]], list[Row]]:
+            """The rows read, the owner's calls among them, each row the window places (with
+            whether it is only ever left unplaced, and whether it may not be of the kind named),
+            and the timed rows that name both parties. None of it reads the window, so while
+            reads are kept (`keep`) it is read once for every window and zone."""
+            # a call-only absence reads call rows alone: a message whose app is named "Call" (a
+            # UFDR source label) is no call (CodeRabbit on #287)
+            rows: list[Row] = calls_for_accounts(data, everyone)
+            if not calls_only:
+                rows = messages_for_accounts(data, everyone) + rows
+            # a message that may be on a service the channels name, but is not stored as it, is
+            # read too: it can only be left unplaced, never found (`channel_maybe`)
+            rows = [
+                r
+                for r in rows
+                if r.source_id in sources
+                and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
+            ]
+            owner_rows = owners_calls(data, p, rows, [a_ids, b_ids])
+
+            def maybe(r: Row) -> bool:
+                """A row that may be contact of the kind the claim names but does not say so: a
+                message not stored as the service named, or a call whose kind or calling side
+                the source did not give. Such a row with both sides on it is left unplaced."""
+                if r.kind == "message":
+                    return channel_maybe(r, p.channels)
+                return kind_maybe(r, p.call_kinds) or (
+                    caller_ids is not None and placed_by(r, caller_ids, owner_rows) is None
+                )
+
+            def excluded(r: Row) -> bool:
+                """A call of another kind than those named, or one the other side placed."""
+                return r.kind == "call" and (
+                    (not kind_ok(r, p.call_kinds) and not kind_maybe(r, p.call_kinds))
+                    or (caller_ids is not None and placed_by(r, caller_ids, owner_rows) is False)
+                )
+
+            # A message in a chat with a party that names neither side, such as the phone's own
+            # message in a LEAPP chat (Greptile on #264): it may be contact too.
+            seen = {r.id for r in rows}
+            rows += [
+                r
+                for r in incomplete_beside(data, everyone)
+                if r.id not in seen
+                and r.source_id in sources
+                and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
+                and (not calls_only or r.kind == "call")
+            ]
+            placed: list[tuple[Row, bool, bool]] = []  # (row, only unplaced, may not be of kind)
+            for r in rows:
+                if excluded(r):
+                    continue
+                if r.id in owner_rows:
+                    placed.append((r, False, maybe(r)))
+                elif incomplete(r):
+                    # A row with a party on it but no sender, or no recorded receiver (an import
+                    # that names the other side of a phone's own message or call but not the
+                    # phone's line): it may be contact, it may not. One a third party sent is
+                    # not (CodeRabbit on #264).
+                    if may_be_between(r, a_ids, b_ids):
+                        placed.append((r, True, False))
+                elif involves_all(r, [a_ids, b_ids]):
+                    placed.append((r, False, maybe(r)))
+            named = [
+                r
+                for r in rows
+                if r.ts_utc is not None
+                and (r.id in owner_rows or (r.accounts & a_ids and r.accounts & b_ids))
+            ]
+            return rows, owner_rows, placed, named
+
+        k = (
+            "absence",
+            tuple(sources),
+            frozenset(a_ids),
+            frozenset(b_ids),
+            tuple(p.channels),
+            tuple(p.call_kinds),
+            calls_only,
+            None if caller_ids is None else frozenset(caller_ids),
+            tuple(p.person_ids),
+            bool(p.account_ids or p.handles),
+        )
+        rows, owner_rows, placed, named = keep(data, k, read)
         found: list[Row] = []
         unplaced: list[Row] = []
-        owner_rows = owners_calls(data, p, rows, [a_ids, b_ids])
-
-        def maybe(r: Row) -> bool:
-            """A row that may be contact of the kind the claim names but does not say so: a
-            message not stored as the service named, or a call whose kind or calling side the
-            source did not give. Such a row with both sides on it is left unplaced."""
-            if r.kind == "message":
-                return channel_maybe(r, p.channels)
-            return kind_maybe(r, p.call_kinds) or (
-                caller_ids is not None and placed_by(r, caller_ids, owner_rows) is None
-            )
-
-        def excluded(r: Row) -> bool:
-            """A call of another kind than those named, or one the other side placed."""
-            return r.kind == "call" and (
-                (not kind_ok(r, p.call_kinds) and not kind_maybe(r, p.call_kinds))
-                or (caller_ids is not None and placed_by(r, caller_ids, owner_rows) is False)
-            )
-
-        # A message in a chat with a party that names neither side, such as the phone's own
-        # message in a LEAPP chat (Greptile on #264): it may be contact too.
-        seen = {r.id for r in rows}
-        rows += [
-            r
-            for r in incomplete_beside(data, everyone)
-            if r.id not in seen
-            and r.source_id in sources
-            and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
-            and (not calls_only or r.kind == "call")
-        ]
-        for r in rows:
-            if excluded(r):
-                continue
-            if r.id in owner_rows:
-                if r.ts_utc is None or (maybe(r) and in_window(r.ts_utc, p.window)):
-                    unplaced.append(r)
-                elif in_window(r.ts_utc, p.window):
-                    found.append(r)
-            elif incomplete(r):
-                # A row with a party on it but no sender, or no recorded receiver (an import
-                # that names the other side of a phone's own message or call but not the
-                # phone's line): it may be contact, it may not. One a third party sent is not
-                # (CodeRabbit on #264).
-                if not may_be_between(r, a_ids, b_ids):
-                    continue
+        for r, only_unplaced, may in placed:
+            if only_unplaced:
                 if r.ts_utc is None or in_window(r.ts_utc, p.window):
                     unplaced.append(r)
-            elif involves_all(r, [a_ids, b_ids]):
-                if r.ts_utc is None or (maybe(r) and in_window(r.ts_utc, p.window)):
-                    unplaced.append(r)
-                elif in_window(r.ts_utc, p.window):
-                    found.append(r)
+            elif r.ts_utc is None or (may and in_window(r.ts_utc, p.window)):
+                unplaced.append(r)
+            elif in_window(r.ts_utc, p.window):
+                found.append(r)
 
         # A party's number written in another spelling or form ("+1" or not, seven digits,
         # another country's prefix, a chat app): its rows may be contact, never "none found".
@@ -294,12 +323,7 @@ class AbsenceCheck(TemplateCheck):
         between_ids, form_ids = {r.id for r in between}, {r.id for r in forms}
         unsure = [r for r in between if r.id not in form_ids]
         untied = [r for r in unplaced if r.id not in between_ids]
-        both_named = between or any(
-            r.ts_utc is not None
-            and in_window(r.ts_utc, p.window)
-            and (r.id in owner_rows or (r.accounts & a_ids and r.accounts & b_ids))
-            for r in rows
-        )
+        both_named = between or any(in_window(r.ts_utc, p.window) for r in named)  # type: ignore[arg-type]
         gaps = _coverage_gaps(data, p.window, p.channels, sources)
         gaps += _party_gaps(data, p.channels, sources, [(a.label, a_ids), (b.label, b_ids)])
         lines = (
