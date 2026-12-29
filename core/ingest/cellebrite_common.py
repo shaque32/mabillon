@@ -2661,14 +2661,19 @@ class _OwnerPending:
     locator: str
     sender: str | None
     recipients: tuple[str, ...]
-    counterparts: tuple[str, ...]  # a top-level SMS's role-less parties, placed by the direction
+    # a top-level SMS's parties written in Parties: who receives it when it was sent, who may have
+    # sent it when it was received, and who receives it then
+    parties_out: tuple[str, ...]
+    parties_in: tuple[str, ...]
+    parties_to: tuple[str, ...]
+    parties_flag: str | None  # what to list the record under when it was received
     owner_said: str | None
     to_owner: bool
     status_out: bool  # only Status states it, and says sent (row M7)
     direction: MessageDirection
     counter: str
-    # a top-level SMS with no role-less party: its app, title and the thread key it takes when
-    # settled sent (its written To) or received (its written sender); None for any other
+    # a top-level SMS: its app, title and the thread key it takes when settled sent (its other
+    # side as a receiver) or received (as its sender); None for any other
     sms_app: str | None = None
     sms_title: str | None = None
     sms_out: str | None = None
@@ -2688,6 +2693,15 @@ def _sms_key(parties: list[Party], locator: str) -> str:
     if other[0].identifier is None:
         return f"sms:row:{locator}"  # name-only counterpart: no grouping
     return "sms:" + other[0].identifier
+
+
+def _parties_key(parties: list[Party], app: str, locator: str) -> str:
+    """The same for the parties a top-level SMS writes in Parties. Several (a group text) have a
+    thread of their own: under the first alone, a text naming no sender would say nothing of the
+    others."""
+    if two_people(parties, app):
+        return f"sms:row:{locator}"
+    return _sms_key(parties, locator)
 
 
 _OWNER_CLASH = "messages_owner_marks_disagree"
@@ -2771,16 +2785,21 @@ def _placed(
     direction: MessageDirection,
     sender: str | None,
     recipients: list[str],
-    counterparts: tuple[str, ...],
+    parties_out: tuple[str, ...],
+    parties_in: tuple[str, ...],
+    parties_to: tuple[str, ...],
 ) -> tuple[str | None, list[str]]:
-    """Sender and receivers once a top-level SMS's counterparts are placed by the direction: each
-    receives an outgoing one; which of several sent an incoming one is not known."""
-    recipients = list(recipients)
+    """Sender and receivers once the parties a top-level SMS writes in Parties are placed by the
+    direction: each receives an outgoing one; which of several sent an incoming one is not
+    known."""
+    more: tuple[str, ...] = ()
     if direction is MessageDirection.OUTGOING:
-        recipients += [c for c in counterparts if c not in recipients]
-    elif direction is MessageDirection.INCOMING and sender is None and len(counterparts) == 1:
-        (sender,) = counterparts
-    return sender, recipients
+        more = parties_out
+    elif direction is MessageDirection.INCOMING:
+        more = parties_to
+        if sender is None and len(parties_in) == 1:
+            (sender,) = parties_in
+    return sender, list(dict.fromkeys([*recipients, *more]))
 
 
 _PENDING_TABLE = "temp.mabillon_owner_pending"
@@ -2795,14 +2814,15 @@ def stash_owner_pending(w: _Writer) -> None:
         return
     w.conn.execute(
         f"CREATE TABLE IF NOT EXISTS {_PENDING_TABLE} (mid TEXT, tbl TEXT, locator TEXT,"
-        " sender TEXT, recipients TEXT, counterpart TEXT, owner_said TEXT, to_owner INTEGER,"
+        " sender TEXT, recipients TEXT, parties_out TEXT, parties_in TEXT, parties_to TEXT,"
+        " parties_flag TEXT, owner_said TEXT, to_owner INTEGER,"
         " status_out INTEGER, direction TEXT, counter TEXT, sms_app TEXT, sms_title TEXT,"
         " sms_out TEXT, sms_in TEXT, owner_named INTEGER, app_slug TEXT, status_in INTEGER,"
         " notice INTEGER)"
     )
     w.conn.executemany(
         f"INSERT INTO {_PENDING_TABLE} VALUES"  # noqa: S608
-        " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 p.mid,
@@ -2810,7 +2830,10 @@ def stash_owner_pending(w: _Writer) -> None:
                 p.locator,
                 p.sender,
                 _SEP.join(p.recipients),
-                _SEP.join(p.counterparts),
+                _SEP.join(p.parties_out),
+                _SEP.join(p.parties_in),
+                _SEP.join(p.parties_to),
+                p.parties_flag,
                 p.owner_said,
                 p.to_owner,
                 p.status_out,
@@ -2840,13 +2863,12 @@ def _all_pending(w: _Writer) -> Iterator[_OwnerPending]:
         return
     # read as a stream (the updates below touch other tables only)
     for row in w.conn.execute(f"SELECT * FROM {_PENDING_TABLE}"):  # noqa: S608
-        (mid, tbl, loc, sender, recips, others, said, to_owner, status_out, way, counter,
-         *sms, named, slug, status_in, notice) = row  # fmt: skip
-        yield _OwnerPending(mid, tbl, loc, sender, tuple(r for r in recips.split(_SEP) if r),
-                            tuple(o for o in others.split(_SEP) if o),
-                            said, bool(to_owner), bool(status_out),
-                            MessageDirection(way), counter, *sms, bool(named), slug,
-                            bool(status_in), bool(notice))  # fmt: skip
+        (mid, tbl, loc, sender, recips, out, came, to, flag, said, to_owner, status_out, way,
+         counter, *sms, named, slug, status_in, notice) = row  # fmt: skip
+        ids = [tuple(a for a in cell.split(_SEP) if a) for cell in (recips, out, came, to)]
+        yield _OwnerPending(mid, tbl, loc, sender, *ids, flag, said, bool(to_owner),
+                            bool(status_out), MessageDirection(way), counter, *sms, bool(named),
+                            slug, bool(status_in), bool(notice))  # fmt: skip
 
 
 def apply_deferred_owner_marks(w: _Writer) -> None:
@@ -2881,6 +2903,17 @@ def apply_deferred_owner_marks(w: _Writer) -> None:
     w.owner_deferred.clear()
 
 
+_LISTED_ALREADY = "listed"  # `parties_flag`: another field of the record is written twice too
+
+
+def _list_parties(w: _Writer, tc: TableCoverage, flag: str, locator: str) -> None:
+    """List a received text whose Parties name more than the one sender stored, if any."""
+    if flag != _LISTED_ALREADY:
+        w.flag(tc, flag, locator)
+    if flag != "text_sender_not_known":
+        w.cov.counters["messages_with_multiple_senders_first_kept"] += 1
+
+
 def settle_owner_directions(w: _Writer) -> int:
     """Decide again, with the phone's own accounts every record has named, each message whose
     direction they settle (_OwnerPending), and update the stored rows that change. Call after
@@ -2894,18 +2927,23 @@ def settle_owner_directions(w: _Writer) -> int:
         if p.owner_said == "no" and (p.app_slug, p.sender, p.owner_named) in w.owner_withheld:
             direction, counter = MessageDirection.UNKNOWN, _OWNER_CLASH  # row M2
         same = direction is p.direction and counter == p.counter
-        if same and counter not in _SETTLED_LISTED:
+        listed = p.parties_flag if direction is MessageDirection.INCOMING else None
+        if same and counter not in _SETTLED_LISTED and listed is None:
             continue
         if w.conn.execute("SELECT 1 FROM messages WHERE id = ?", (p.mid,)).fetchone() is None:
             continue  # a copy dropped as held twice: never stored
         if counter in _SETTLED_LISTED:
             w.flag(w.table_cov[p.table], _SETTLED_LISTED[counter], p.locator)  # rows M7, M2, M12
+        if listed is not None:
+            _list_parties(w, w.table_cov[p.table], listed, p.locator)
         if same and counter != _OWNER_CLASH:
             continue
         if counter != p.counter:
             w.cov.counters[p.counter] -= 1
             w.cov.counters[counter] += 1
-        sender, recips = _placed(direction, p.sender, list(p.recipients), p.counterparts)
+        sender, recips = _placed(
+            direction, p.sender, list(p.recipients), p.parties_out, p.parties_in, p.parties_to
+        )
         if counter == _OWNER_CLASH:
             sender, recips = None, []  # the record and the phone's accounts disagree: no side
         w.conn.execute(
@@ -3140,60 +3178,64 @@ def _messages(
         else:
             cov.counters["direction_stated"] += 1
         base_sender, base_recips = sender_id, list(recip_ids)
-        counterpart_ids: tuple[str, ...] = ()
-        line_left = False
+        parties_out = parties_in = parties_to = ()
+        parties_flag: str | None = None
 
         sms_keys: tuple[str, str | None, str, str] | None = None
         if kind is RecordKind.SMS:
-            other = counterpart or (
-                to_parties if direction is MessageDirection.OUTGOING else senders
-            )
-            other = [p for p in other if not p.owner]
-            # where the lines of a Parties cell state roles, each stands on its own side
-            stated_to = [p for p in other if counterpart and p.role == "to"]
-            stated_from = [p for p in other if counterpart and p.role == "from"]
-            if direction is not MessageDirection.OUTGOING:
+            title0 = r.text("chat_name") or r.text("participants")
+            others_side = [p for p in counterpart if not p.owner]
+            if others_side:
+                # the record writes its other side in Parties. Where a line states a role it
+                # stands on that side alone, whichever way the text went
+                roles = (("out", "from"), ("in", "to"))
+                side = {k: [p for p in others_side if p.role != no] for k, no in roles}
+                side["in"] = [p for p in side["in"] if p.role == "from"] or side["in"]
+                several = {k: two_people(ps, app) for k, ps in side.items()}
+                more = {k: _others_left_out(ps, app) for k, ps in side.items()}
+                key = {k: _parties_key(ps or others_side, app, r.locator) for k, ps in side.items()}
+                first = {k: [_in_full(identified_first(v), app)] for k, v in side.items() if v}
+                at = (r.locator, scope)
+                # a further line of one cell may be the rest of the name above it, or another
+                # person: a receiver, as in a To cell; of senders the first is kept, as in a From
+                # cell, and the record is listed. Both sides are read where the direction waits
+                # for the phone's own accounts: they may settle it the other way
+                if pending is not None or direction is not MessageDirection.INCOMING:
+                    each = several["out"] or more["out"]
+                    named = side["out"] if each else first.get("out", [])
+                    parties_out = tuple(w.account(app, p, *at) for p in named)
+                if pending is not None or direction is not MessageDirection.OUTGOING:
+                    named = side["in"] if several["in"] else first.get("in", [])
+                    parties_in = tuple(w.account(app, p, *at) for p in named)
+                    receives = [p for p in others_side if p.role == "to"]
+                    parties_to = tuple(w.account(app, p, *at) for p in receives)
+                    if sender_id is None and several["in"]:
+                        parties_flag = "text_sender_not_known"
+                    elif sender_id is None and more["in"]:
+                        parties_flag = "field_written_twice"
+                sender_id, recip_ids = _placed(
+                    direction, sender_id, recip_ids, parties_out, parties_in, parties_to
+                )
                 # with no direction too, a text stays in the conversation of the sender it writes
-                other = stated_from or [p for p in other if p not in stated_to] or other
+                chat_key = key["out" if direction is MessageDirection.OUTGOING else "in"]
+                sms_keys = (app, title0, key["out"], key["in"])
+            elif counterpart:
+                chat_key = f"row:{r.locator}"
             else:
-                other = [p for p in other if p not in stated_from] or other
-            if not other and not counterpart and direction is not MessageDirection.INCOMING:
-                # a direction not known when read (row M7 waiting on the owner's accounts, or
-                # no side): grouped by the written To when no sender is written (Claude review
-                # on #325: a Status-only SMS with no From went to a thread of its own)
-                other = [p for p in to_parties if not p.owner]
-            if not counterpart:
                 # the keys a direction settled after the last record gives (_rethread)
-                title0 = r.text("chat_name") or r.text("participants")
                 out_key, in_key = _sms_key(to_parties, r.locator), _sms_key(senders, r.locator)
                 sms_keys = (app, title0, out_key, in_key)
-            if other:
-                p = other[0]
-                several = bool(counterpart) and two_people(other, app)
-                chat_key = "sms:" + (p.identifier or f"name:{p.name}")
-                if p.identifier is None or several:
-                    # a name-only counterpart, or several (a group text): no grouping. Under the
-                    # first alone, a text naming no sender would say nothing of the others
-                    chat_key = f"sms:row:{r.locator}"
-                if counterpart:
-                    more = _others_left_out(other, app)
-                    received = direction is MessageDirection.INCOMING
-                    # a further line of one cell may be the rest of the name above it, or another
-                    # person: a receiver, as in a To cell; of senders the first is kept, as in a
-                    # From cell, and the record is listed
-                    named = other if several or (more and not received) else [
-                        _in_full(identified_first(other), app)]  # fmt: skip
-                    line_left = more and received and not several and sender_id is None
-                    counterpart_ids = tuple(w.account(app, p, r.locator, scope) for p in named)
-                    sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_ids)
-                    if direction is not MessageDirection.OUTGOING and stated_from:
-                        # with no direction, each one's account alone is recorded
-                        told = [w.account(app, p, r.locator, scope) for p in stated_to]
-                        recip_ids += told if received else []
-                    if received and several:
-                        w.flag(tc, "text_sender_not_known", r.locator)
-            else:
-                chat_key = f"row:{r.locator}"
+                chat_key = out_key if direction is MessageDirection.OUTGOING else in_key
+                if chat_key.startswith("row:") and direction is not MessageDirection.INCOMING:
+                    # a direction not known when read (row M7 waiting on the owner's accounts, or
+                    # no side): grouped by the written To when no sender is written (Claude review
+                    # on #325: a Status-only SMS with no From went to a thread of its own)
+                    chat_key = out_key
+        # listed as it is read, unless its direction waits for the last record
+        listed = parties_flag if direction is MessageDirection.INCOMING else None
+        line_left = pending is None and listed == "field_written_twice"
+        if pending is None and listed == "text_sender_not_known":
+            w.flag(tc, listed, r.locator)
 
         title = r.text("chat_name") or r.text("participants")
         tid = w.thread(app, chat_key, r.locator, title)
@@ -3216,11 +3258,16 @@ def _messages(
             w.owner_deferred.setdefault(dkey, Counter()).update(deferred)
             if w.deferred_journal is not None:
                 w.deferred_journal.append((dkey, tuple(deferred)))
+        field_twice = _time_unsure(r, tctx) or written_twice(
+            r, app, senders if why != _SIDES_TWICE else [], why != "direction_columns_disagree"
+        )
         if pending is not None:
+            if field_twice and parties_flag == "field_written_twice":
+                parties_flag = _LISTED_ALREADY
             w.table_cov.setdefault(tc.name, tc)
             w.owner_pending.append(_OwnerPending(
-                mid, tc.name, r.locator, base_sender, tuple(base_recips), counterpart_ids,
-                owner_said, to_owner, status_out, *pending,
+                mid, tc.name, r.locator, base_sender, tuple(base_recips), parties_out,
+                parties_in, parties_to, parties_flag, owner_said, to_owner, status_out, *pending,
                 *(sms_keys or (None, None, None, None)), owner_named, _slug(app),
                 alone and not status_out, notice))  # fmt: skip
         service, disagree_service = stated_service(r, app)
@@ -3242,18 +3289,7 @@ def _messages(
             w.flag(tc, "body_written_twice", r.locator)
         if line_left:
             cov.counters["messages_with_multiple_senders_first_kept"] += 1
-        if (
-            _time_unsure(r, tctx)
-            or line_left
-            or (
-                written_twice(
-                    r,
-                    app,
-                    senders if why != _SIDES_TWICE else [],
-                    why != "direction_columns_disagree",
-                )
-            )
-        ):
+        if field_twice or line_left:
             w.flag(tc, "field_written_twice", r.locator)
         if len(body) >= EXCEL_CELL_LIMIT:
             cov.counters["bodies_at_excel_cell_limit"] += 1
@@ -3576,7 +3612,11 @@ def _table_rows(
         for col, f, i in hm.duplicates
     ]
     tc.header_offsets = {str(headers[hm.fields[f]]).strip(): o for f, o in hm.offsets.items()}
-    tc.header_zone_names = {str(headers[hm.fields[f]]).strip(): q for f, q in hm.qualifiers.items()}
+    tc.header_zone_names = {
+        str(headers[hm.fields[f]]).strip(): q
+        for f, q in hm.qualifiers.items()
+        if not is_date_format(q)
+    }
     expected = {"deleted", "app"} | (
         {"ts"} if rkind not in (RecordKind.CONTACTS, RecordKind.ACCOUNTS) else set()
     )
