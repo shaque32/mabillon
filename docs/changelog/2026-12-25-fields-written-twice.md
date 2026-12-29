@@ -30,7 +30,7 @@
     pass, "exactly 1 call" could be supported, and a claim about a call's length could be contradicted, though
     the call names them too. Such a claim now stays open and names the call (where it says who
     called, only a call that person may have placed), and the report and the claim page name everyone beside a cited
-    call. The caller and time checks still
+    call. Someone such a call names without a name gets the first name a later record gives. The caller and time checks still
     read the first only; reading everyone in full is a later change.
   - Every name of the field is read: a call's Callee beside To, a message's Recipient beside To, and AXIOM's
     Partner beside Phone Number, of which only the first was read.

@@ -217,10 +217,22 @@ def party(m: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def last_field_first(row: dict[str, Any], side: str) -> list[dict[str, Any]]:
-    """The parties of a call's From or To: of one written in several fields those of the last
-    first (a list before a single party), which is the call's; the others after."""
-    held = sorted(model_list(row, side), key=lambda m: m.get("place") or [], reverse=True)
+    """The parties of a call's From, To or Parties: of one written in several fields those of
+    the last first (a list before a single party), which is the call's; the others after."""
+    last = last_fields(row, side)
+    held = sorted(
+        model_list(row, side),
+        key=lambda m: (m.get("place") in last, m.get("place") or []),
+        reverse=True,
+    )
     return [p for m in held if (p := party(m)) is not None]
+
+
+def last_fields(row: dict[str, Any], side: str) -> list[Any]:
+    """The places of the last list of that name and of the last field that holds one party."""
+    named = [m.get("place") for m in model_list(row, side) if party(m) is not None]
+    kinds = [[at for at in named if at and at[0] is many] for many in (True, False)]
+    return [max(k) for k in kinds if k] or [None]
 
 
 def parties(row: dict[str, Any], *names: str) -> list[dict[str, Any]]:
@@ -1136,20 +1148,32 @@ def record_state(row: dict[str, Any]) -> str | None:
 
 
 def _call_parties(
-    row: dict[str, Any],
+    row: dict[str, Any], direction: str | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """A call's callers (From, Parties with role From), callees (To, Parties with role To) and
     parties with no From or To role."""
     frm = last_field_first(row, "from")
     to = last_field_first(row, "to")
     unroled = []
-    for p in parties(row, "parties"):
+    for p in last_field_first(row, "parties"):
         if p["role"] == "from":
             frm.append(p)
         elif p["role"] == "to":
             to.append(p)
         else:
             unroled.append(p)
+    last = last_fields(row, "parties")
+    held = [m for m in model_list(row, "parties") if m.get("place") in last]
+    lead = [p for m in held if (p := party(m)) is not None]
+    if (frm or to) and not parties(row, "from", "to") and not any(
+        p["role"] in ("from", "to") for p in lead
+    ):  # fmt: skip
+        # the last Parties field gives no role and another does: it is read as if alone (C8-C11)
+        mine, theirs = [p for p in lead if p["owner"]], [p for p in lead if not p["owner"]]
+        if direction == "outgoing":
+            frm, to = [*mine, *frm], [*theirs, *to]
+        elif direction in ("incoming", "missed"):
+            frm, to = [*theirs, *frm], [*mine, *to]
     return with_identifier(frm), with_identifier(to), unroled
 
 
@@ -1171,7 +1195,7 @@ def call_sides_disagree(
     direction, columns = call_reading(row)
     if columns:
         return "direction_columns_disagree"  # C1
-    frm, to, unroled = _call_parties(row)
+    frm, to, unroled = _call_parties(row, direction)
     numbers = call_app(row)
     both = model_list(row, "from", "to", "parties")
     if party_twice(both, numbers) or (direction == "outgoing" and two_people(frm, numbers)):
@@ -1185,7 +1209,7 @@ def call_sides_disagree(
         return "owner_marks_disagree"  # C2
     if not frm and not to and len({account(p) for p in unroled if p["owner"]}) > 1:
         return "owner_marks_disagree"  # C3
-    if to and to[0]["ident"] is not None and to[0]["ident"] in [p["ident"] for p in frm]:
+    if frm and to and to[0]["ident"] is not None and to[0]["ident"] == frm[0]["ident"]:
         return "one_party_both_sides"  # C4
     if direction in ("incoming", "missed") and (
         any(p["owner"] for p in frm) or (known and to and all(p["not_owner"] for p in to))
@@ -1209,7 +1233,7 @@ def _call_sides(
         """C13: of a side that names several, the first."""
         return side[0] if side else None
 
-    frm, to, unroled = _call_parties(row)
+    frm, to, unroled = _call_parties(row, direction)
     if frm or to or not unroled:
         return only(frm), only(to)  # C7
     owners = [p for p in unroled if p["owner"]]

@@ -301,10 +301,15 @@ class _Model:
         return [m for n in names for m in self.held.get(n, ())]
 
     def side(self, name: str) -> list[_Model]:
-        """Every model of a call's From or To, those of the last field first: a call stores one
-        party on each side, and of a side written in two fields the last has always been it (a
-        list before a single party)."""
-        return sorted(self.models(name), key=lambda m: m.place, reverse=True)
+        """Every model of a call's From, To or Parties, those the call has always been read from
+        first, for it stores one party on each side: the last list of that name, then the last
+        single party; any other field's follow."""
+        held = self.models(name)
+        return sorted(held, key=lambda m: (self.read_first(name, m), m.place), reverse=True)
+
+    def read_first(self, name: str, m: _Model) -> bool:
+        """Whether this party stands in the last list, or is the last single one, of its field."""
+        return m.place == max(x.place for x in self.models(name) if x.place[0] is m.place[0])
 
     def differs(self, name: str) -> bool:
         """Whether the record writes this field twice with two values."""
@@ -706,6 +711,14 @@ class _ModelRow(Row):
     party_lists: dict[str, list[Party]] = field(default_factory=dict)
     # party fields the record writes, readable or not (a To that is only the owner's mark)
     written_parties: frozenset[str] = frozenset()
+    further: bool = False  # a call that writes its From, To or Parties field more than once
+    leading: int = 0  # how many of a call's Parties the last field of that name gives
+
+    def lead(self, parties: list[Party]) -> list[Party]:
+        return parties[: self.leading]
+
+    def further_parties(self) -> bool:
+        return self.further
 
     def parties(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
@@ -929,12 +942,19 @@ class _StreamWriter(_Writer):
         if self.names_journal is not None:
             self.names_journal.append((aid, name))
 
-    def account(self, app: str, party: Party, locator: str, scope: str) -> str:
+    def account(
+        self, app: str, party: Party, locator: str, scope: str, beside: bool = False
+    ) -> str:
         known = len(self.accounts)
-        aid = super().account(app, party, locator, scope)
+        aid = super().account(app, party, locator, scope, beside)
         if len(self.accounts) != known:
             self.new_accounts.append(aid)
         return aid
+
+    def fill_name(self, aid: str, name: str) -> None:
+        super().fill_name(aid, name)
+        if aid in self.written_accounts:
+            self.dirty_accounts.add(aid)
 
     def mark_owner(self, aid: str) -> None:
         super().mark_owner(aid)
@@ -961,8 +981,8 @@ class _StreamWriter(_Writer):
         self.written_accounts.update(self.new_accounts)
         self.new_accounts.clear()
         c.executemany(
-            "UPDATE accounts SET device_id = ? WHERE id = ?",
-            [(self.dev, aid) for aid in sorted(self.dirty_accounts)],
+            "UPDATE accounts SET device_id = ?, display_name = ? WHERE id = ?",
+            [(*self.accounts[aid][3:], aid) for aid in sorted(self.dirty_accounts)],
         )
         self.dirty_accounts.clear()
         c.executemany(
@@ -2476,12 +2496,19 @@ class _RecordMapper:
         parties = {
             "from": senders,
             "to": to,
-            "parties": [p for p, _r in _parties(m.models("parties"))],
+            "parties": [p for p, _r in _parties(m.side("parties"))],
         }
         tc.rows_read += 1
         tc.rows_imported += 1
         self._record_key(locator, m)
-        _calls(self.w, [_row(locator, values, parties)], self.tctx["Call"], None)
+        row = _row(locator, values, parties)
+        row.further = any(
+            len({x.place for x in m.models(f)}) > 1 for f in ("from", "to", "parties")
+        )
+        row.leading = sum(
+            m.read_first("parties", x) for x in m.side("parties") if _party(x) is not None
+        )
+        _calls(self.w, [row], self.tctx["Call"], None)
 
     def contact(self, locator: str, m: _Model) -> None:
         self._fields("Contact", "Contact", m)

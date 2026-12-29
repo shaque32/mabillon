@@ -744,11 +744,9 @@ class PageReader:
             return ""
         return (
             "This call names, or may name, more than one caller or callee, and only the first of"
-            " each is shown as its caller and callee."
-        ) + "".join(
-            f" Its {word}: {', '.join(map(self.facts.party, sides[word]))}."
-            for word in ("callers", "callees")
-            if sides[word]
+            " each is shown as its caller and callee. Everyone it names: "
+            + ", ".join(map(self.facts.party, sorted({a for side in sides.values() for a in side})))
+            + "."
         )
 
     def label_note(self, it: Item) -> str:

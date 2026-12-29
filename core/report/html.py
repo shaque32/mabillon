@@ -1179,8 +1179,10 @@ TWO_TEXTS = (
 
 
 def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
-    """Everyone a call names, where the import listed it as naming several callers or callees: the
-    call itself stores the first of each. "" for any other record."""
+    """Everyone a call names, as HTML, where the import listed it as naming several callers or
+    callees: the call itself stores the first of each. The names are the record's words, printed
+    as cited spans, with no side: a call that gives its parties no role does not say who called
+    whom. "" for any other record."""
     row = conn.execute(
         "SELECT s.payload_json FROM calls c JOIN source_coverage s ON s.source_id = c.source_id"
         " WHERE c.id = ?",
@@ -1189,33 +1191,30 @@ def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
     sides = (json.loads(row[0]).get(SEVERAL_ON_A_SIDE_KEY) or {}).get(record_id) if row else None
     if not sides:
         return ""
-    said = []
-    for word in ("callers", "callees"):
-        names = [
-            f"{ident} ({name})" if ident and name and ident != name else ident or name or "unknown"
-            for i in sides[word]
-            for ident, name in conn.execute(
-                "SELECT identifier, display_name FROM accounts WHERE id = ?", (i,)
-            )
-        ]
-        said += [f"Its {word}: {', '.join(names)}."] if names else []
-    return " ".join((GROUP_CALL, *said))
+    names = [
+        q(f"{ident} ({name})" if ident and name and ident != name else ident or name or "unknown")
+        for i in sorted({*sides["callers"], *sides["callees"]})
+        for ident, name in conn.execute(
+            "SELECT identifier, display_name FROM accounts WHERE id = ?", (i,)
+        )
+    ]
+    return f"{e(GROUP_CALL)} {', '.join(names)}."
 
 
 GROUP_CALL = (
     "This call names, or may name, more than one caller or callee, and only the first of each is "
-    "shown as its caller and callee."
+    "shown as its caller and callee. Everyone it names:"
 )
 
 
 def item_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
-    """What Mabillon says beside a cited record: that it holds two different texts, that it is a
-    call naming several people, or that it is from a day near the claim's (`near_day_note`); ""
-    for every other record."""
+    """What Mabillon says beside a cited record: as HTML: that it holds two different texts, that
+    it is a call naming several people, or that it is from a day near the claim's
+    (`near_day_note`); "" for every other record."""
     text = invariants.record_text(conn, item.record_id) or ""
     two = TWO_TEXTS if item.record_id.startswith("msg:") and TEXTS_APART in text else ""
     several = group_call_note(conn, item.record_id) if item.record_id.startswith("call:") else ""
-    return " ".join(x for x in (two, several, near_day_note(conn, item)) if x)
+    return " ".join(x for x in (e(two), several, e(near_day_note(conn, item))) if x)
 
 
 def record_line(
@@ -1484,7 +1483,7 @@ def _claim_block(
             out.append(
                 f"<tr id='{e(x.id)}'><td><blockquote>{q(x.quote)}</blockquote>"
                 f"{record_line(conn, x.record_id, found)}"
-                + (f"<br><strong>{e(near)}</strong>" if (near := item_note(conn, x)) else "")
+                + (f"<br><strong>{near}</strong>" if (near := item_note(conn, x)) else "")
                 + f"<br><span class='muted'>{e(labelled_by(conn, x.model_run_id))}. "
                 f"{rationale_html(x, withheld.get(x.id))}</span>"
                 + (

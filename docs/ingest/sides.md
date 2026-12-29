@@ -233,7 +233,7 @@ says only "not identified as the owner", as for messages (M12').
 | C1' | any | on an outgoing call two callers that are not one, or on any call a party written two ways ("Written twice") | unknown | none | `calls_sides_written_twice`, flag `call_sides_disagree` |
 | C2 | any | the owner's mark on a caller and on a callee | unknown | none | `calls_owner_marks_disagree`, flag `call_sides_disagree` |
 | C3 | any | no From or To role; the owner's mark on more than one party | unknown | none | same as C2 |
-| C4 | any | a caller and the first callee have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
+| C4 | any | the caller and the callee the call would store have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
 | C5 | incoming or missed | the owner's mark on a caller, or every callee marked not (owner known) | unknown | none | `calls_direction_disagrees_with_owner_marks`, flag `call_sides_disagree` |
 | C6 | outgoing | the owner's mark on a callee, or every caller marked not (owner known) | unknown | none | same as C5 |
 | C7 | as read | From or To roles written | as read | the one of each, as written | |
@@ -249,7 +249,9 @@ line listing the values), and every flag lists the records to open, in each form
 per counter in tests/test_sides_table.py; the Excel reader in tests/test_cellebrite_excel.py).
 
 C13 (cellebrite 0.5.4): a call stores one party on each side, the first; of a side a UFDR writes in
-several From or To fields, the first of the last field (a list before a single party), as before. Before, the others were only
+several From, To or Parties fields, the first of the last list, else the last single party, as before. A
+number that gives no role in the first Parties column (a UFDR's last Parties field), beside a further one that
+gives roles, is placed as where it stands alone (C8 to C11). Before, the others were only
 counted, so a "no contact" claim about one of them could pass. The import now lists everyone such a call
 names, and "no contact", "exactly" or "at most" N calls, and a claim about a call's length stay open on a
 call that names the claim's party beside the first, and name it; where the claim says who called, only on a

@@ -5,6 +5,7 @@ the package on their own."""
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import replace
 from datetime import datetime
@@ -15,12 +16,13 @@ import pytest
 from openpyxl import Workbook
 
 from core.audit.checks._common import holds_quote, sentence_aligned
+from core.audit.invariants import check_report_text
 from core.audit.quotes import verify_record_quote
 from core.audit.record_index import Records
 from core.audit.retrieval import _message_mirrors
 from core.contracts import EvidenceItem, ExcerptSplit
 from core.enrich.records import TEXTS_APART
-from core.ingest import coverage, ufdr_check
+from core.ingest import coverage, ufdr, ufdr_check
 from core.ingest.axiom import AxiomImporter
 from core.ingest.cellebrite_common import Row, _row_body, written_twice
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
@@ -2064,7 +2066,9 @@ def test_the_report_names_everyone_beside_a_cited_group_call(tmp_path, turned):
     group, one_ = [r for (r,) in on_disk.execute("SELECT id FROM calls ORDER BY locator")]
     item = EvidenceItem.model_construct(record_id=group, assumption_id="none", quote="call")
     note = item_note(on_disk, item)
-    assert note.endswith(f"Its callers: {B}, {A}. Its callees: {ME}.")
+    spans = ", ".join(f'<span class="q">{x}</span>' for x in (B, ME, A))
+    assert note.endswith(f"Everyone it names: {spans}.")
+    note = re.sub("<[^>]+>", "", note)
     assert item_note(on_disk, item.model_copy(update={"record_id": one_})) == ""
     traced = SimpleNamespace(facts=TracerFacts(tmp_path / "case.db", {}))
     for cid, want in ((group, note), (one_, "")):
@@ -2256,11 +2260,11 @@ def test_a_second_excel_receiver_is_read_under_every_name(tmp_path, further):
     assert set(_flags(_payload(conn))) == {"field_written_twice"}
 
 
-def _sheet(tmp_path: Path, title: str, head: list[str], row: list[str]) -> sqlite3.Connection:
+def _sheet(tmp_path: Path, title: str, head: list[str], *rows: list[str]) -> sqlite3.Connection:
     wb = Workbook()
     wb.active.title = title
-    wb.active.append(head)
-    wb.active.append(row)
+    for row in (head, *rows):
+        wb.active.append(row)
     wb.save(tmp_path / "s.xlsx")
     conn = _db()
     CellebriteExcelImporter(source_id="x1").import_source(tmp_path / "s.xlsx", conn)
@@ -2572,3 +2576,95 @@ def test_two_callers_in_one_cell_are_still_counted(tmp_path):
     row = [f"{OTHER} Bob\nAmy", SAM, "Incoming", XL_ROW[4], "hello"]
     (said,) = coverage.summaries(_sheet(tmp_path, "SMS Messages", head, row))
     assert [x for x in said.attention if "than one" in coverage.render(x, str, str)]
+
+
+# ---------------------------------------------------------------- found by the review of 891fc086
+
+
+@pytest.mark.parametrize("way", ["Incoming", "Missed"])
+def test_a_further_caller_who_is_also_the_callee_leaves_the_call_its_sides(tmp_path, way):
+    parts = [many("From", [_p(A), _p(ME)]), one("To", _p(ME)), field("Direction", way), TIME]
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [model("Call", *parts, id="k")]}))
+    conn, _payload_ = _import(path)
+    assert _call(conn) == (way.lower(), A, ME)
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert (expected["direction"], *expected["party"].values()) == (way.lower(), A, ME)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize("two", [(A, B), (B, A)])
+@pytest.mark.parametrize("role", ["To", None])
+def test_of_two_parties_fields_the_last_is_the_calls(tmp_path, two, role):
+    fields = [many("Parties", [_p(x, None, role)]) for x in two]
+    owner = [one("From", _p(ME))] if role else []
+    parts = [*owner, *fields, field("Direction", "Outgoing"), TIME]
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [model("Call", *parts, id="k")]}))
+    conn, payload = _import(path)
+    assert _call(conn) == ("outgoing", ME if role else None, two[1])
+    assert set(_flags(payload)) == {"call_side_names_several"}
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["party"] == {"caller": ME if role else None, "callee": two[1]}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_name_in_the_line_on_a_group_call_is_the_records_word(tmp_path):
+    """A contact named "Leader" is no word of Mabillon's: the claim is still printed."""
+    leader = _party(field("Identifier", A), field("Name", "Leader"), field("Role", "From"))
+    said = many("Parties", [leader, _p(B, None, "From"), _p(ME, True, "To")])
+    call = model("Call", field("Source", "Signal"), said, IN, TIME, id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, _payload_ = _import(path)
+    ((cid,),) = conn.execute("SELECT id FROM calls").fetchall()
+    note = item_note(
+        conn, EvidenceItem.model_construct(record_id=cid, assumption_id="none", quote="call")
+    )
+    assert "Leader" in note
+    check_report_text(f"<p>{note}</p>")
+
+
+@pytest.mark.parametrize("batch", [1, 5000])
+def test_a_name_a_later_record_gives_someone_on_a_group_call_is_kept(tmp_path, monkeypatch, batch):
+    """As before, when only the call's first person had an account."""
+    monkeypatch.setattr(ufdr, "BATCH", batch)
+    group = many("Parties", [_p(A, None, "From"), _p(B, None, "From"), _p(ME, True, "To")])
+    named = _party(field("Identifier", B), field("Name", "Bob"))
+    calls = [
+        model("Call", field("Source", "Signal"), *x, IN, TIME, id=f"k{n}")
+        for n, x in enumerate(([group], [one("From", named), one("To", _p(ME, True))]))
+    ]
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": calls}))
+    names = "SELECT identifier, display_name FROM accounts"
+    assert dict(_import(path)[0].execute(names).fetchall()) == {A: None, B: "Bob", ME: None}
+
+    head = ["From", "To", "Direction", "Date/Time"]
+    rows = [
+        ["+15550001\n+15550009", "+15550002", "Incoming", XL_ROW[4]],
+        ["+15550009 Bob", "+15550002", "Incoming", XL_ROW[4]],
+    ]
+    conn = _sheet(tmp_path, "Call Log", head, *rows)
+    assert dict(conn.execute(names).fetchall())["+15550009"] == "Bob"
+
+
+@pytest.mark.parametrize(
+    ("way", "cells", "want"),
+    [
+        ("Incoming", ["+15550001", "To: +15550002"], ("incoming", "+15550001", "+15550002")),
+        ("Outgoing", ["+15550001", "From: +15550002"], ("outgoing", "+15550002", "+15550001")),
+        ("Incoming", ["+15550001", "From: +15550009"], ("incoming", "+15550001", None)),
+        ("", ["+15550001", "To: +15550002"], ("unknown", None, "+15550002")),
+    ],
+)
+def test_a_number_beside_a_column_that_gives_roles_is_still_on_the_call(tmp_path, way, cells, want):
+    head = ["Phone Number", "Parties", "Direction", "Date/Time"]
+    conn = _sheet(tmp_path, "Call Log", head, [*cells, way, XL_ROW[4]])
+    assert _call(conn) == want
+    accounts = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    assert accounts == {"+15550001", cells[1].split()[-1]}
+
+
+def _call(conn: sqlite3.Connection) -> tuple:
+    (got,) = conn.execute(
+        "SELECT direction, f.identifier, t.identifier FROM calls LEFT JOIN accounts f"
+        " ON f.id = from_account_id LEFT JOIN accounts t ON t.id = to_account_id"
+    ).fetchall()
+    return got

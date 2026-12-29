@@ -221,3 +221,24 @@ def test_a_model_run_no_audited_row_names_is_noted_with_its_start_time(case, tmp
         (note,) = [f.detail for f in found if f.level == NOTE and "mr:assumptions:test" in f.detail]
         assert "start time are not bound" in note
     assert "the start time of a model run no audited row names" in NOT_BOUND
+
+
+def test_everyone_a_shipped_group_call_names_is_shipped_with_it(case):
+    """The report names them beside the call, whose own columns name the first of a side only."""
+    conn = sqlite3.connect(":memory:")
+    case.backup(conn)
+    kept = export.plan(conn, pipeline.view_run(conn), ()).keep
+    ids = dict(conn.execute("SELECT id, rowid FROM accounts").fetchall())
+    other = next(i for i, r in ids.items() if r not in kept["accounts"])
+    calls = [i for i, r in conn.execute("SELECT id, rowid FROM calls") if r in kept["calls"]]
+    left_out = [i for i, r in conn.execute("SELECT id, rowid FROM calls") if r not in kept["calls"]]
+    for listed, there in ((calls, True), (left_out, False)):
+        conn.execute(
+            "UPDATE source_coverage SET payload_json = json_set(payload_json, ?, json(?))",
+            (
+                "$.calls_naming_several_on_a_side",
+                json.dumps({i: {"callers": [other], "callees": []} for i in listed}),
+            ),
+        )
+        kept = export.plan(conn, pipeline.view_run(conn), ()).keep
+        assert (ids[other] in kept["accounts"]) is there
