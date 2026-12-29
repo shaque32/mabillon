@@ -1950,7 +1950,7 @@ def _verdict(c: Count, got: Counted, finding: str, logged: bool) -> str:
         return ""
     if high < n <= high + len(got.blank):
         return (
-            f"{len(got.blank)} of the records it counts (such as {got.blank[0]}) name nobody on"
+            f"{len(got.blank)} of the records it counts (such as {min(got.blank)}) name nobody on"
             " the other side, so how many were with one person is open"
         )
     if high < n <= high + got.twins:

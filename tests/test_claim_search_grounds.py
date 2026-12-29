@@ -220,6 +220,21 @@ def test_a_count_for_one_person_does_not_take_in_calls_that_name_nobody():
     assert _shown(p, "The log holds two calls on March 4, 2026.", a, b, searches=[s]) == ""
 
 
+def test_a_refusal_names_the_same_record_each_time():
+    """verify-bundle compares the stored reasons with a second run's, so none may hang on the
+    order of a set."""
+    p = _phone()
+    a = p.call("03-04 10:00", way="incoming")
+    blank = [p.call(f"03-04 1{h}:00", way="incoming", far=None) for h in range(1, 7)]
+    s = used(p, "calls", after="2026-03-04", before="2026-03-04")
+    got = p.refused(
+        "ADEYEMI made seven calls on March 4, 2026.",
+        part("ADEYEMI made", "shown", a),
+        part("seven calls on March 4, 2026.", "shown", a, *blank, searches=[s]),
+    )
+    assert f"(such as {min(blank)}) name nobody on the other side" in got
+
+
 def test_a_name_the_case_has_for_nobody_is_not_shown_as_the_sender():
     p = _phone()
     m = p.message("03-04 10:00", "its Marta, " + HI)
