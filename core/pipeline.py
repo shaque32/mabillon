@@ -86,7 +86,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db
-from core.audit import challenge, invariants, near_miss, quotes, rules, stance
+from core.audit import challenge, invariants, near_miss, quotes, rules, stance, told_or_typed
 from core.audit import testability as testability_mod
 from core.audit._llm_json import ModelUnavailable
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, asks_the_records
@@ -550,6 +550,9 @@ class RunResult:
     manifest: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     unlabeled: dict[str, str] = field(default_factory=dict)  # claim id -> why it was not labeled
     not_tested: dict[str, str] = field(default_factory=dict)  # claim id -> why nothing was checked
+    # claim id -> the calls and messages code named in that reason (told_or_typed): a bundle holds
+    # them (core/bundle/export.py)
+    not_tested_records: dict[str, list[str]] = field(default_factory=dict)
     # claim id -> the challenge step's searches (core/audit/challenge.py), one audit entry each
     challenge: dict[str, list[dict[str, object]]] = field(default_factory=dict)
     # claim id -> the testability step's tries at it (core/audit/testability.py)
@@ -563,14 +566,24 @@ NOT_TESTED = (
     "searched and the claim stays unproven."
 )
 
+# the typed words were searched and failed the claim, and a call may hold them (told_or_typed)
+MAYBE_SPOKEN = (
+    "Not tested: the typed words Mabillon found do not fit this claim, but the words may have been "
+    "said on a call, and a call log does not show what was said on it. So the claim stays "
+    "unproven."
+)
+
 
 def not_tested_reason(refused: Sequence[str], limit: int = 4) -> str:
     """The sentence the screen and report show for a claim with no core assumption."""
     seen = list(dict.fromkeys(r.strip() for r in refused if r and r.strip()))
     if not seen:
         return NOT_TESTED
+    spoken = [r for r in seen if r.startswith(told_or_typed.SPOKEN)]
+    lead = MAYBE_SPOKEN if spoken else NOT_TESTED
+    seen = [*spoken, *(r for r in seen if r not in spoken)]  # the reason the lead gives is shown
     more = f" (and {len(seen) - limit} more)" if len(seen) > limit else ""
-    return f"{NOT_TESTED} Refused: {'; '.join(seen[:limit])}{more}."
+    return f"{lead} Refused: {'; '.join(seen[:limit])}{more}."
 
 
 def iso(dt: datetime | None) -> str | None:
@@ -918,6 +931,11 @@ def latest_attempt(conn: sqlite3.Connection) -> dict | None:
             "manifest": {p["claim_id"]: p["manifest"] for p in finished},
             "unlabeled": {p["claim_id"]: p["unlabeled"] for p in finished if p.get("unlabeled")},
             "not_tested": {p["claim_id"]: p["not_tested"] for p in finished if p.get("not_tested")},
+            "not_tested_records": {
+                p["claim_id"]: p["not_tested_records"]
+                for p in finished
+                if p.get("not_tested_records")
+            },
             "components": config.get("components", {}),
             "stored_items": last.get("stored_items", 0),
             "dropped_labels": last.get("dropped_labels", 0),
@@ -1370,6 +1388,9 @@ class _Run:
                     assumptions = [*repair.assumptions, *dates]
             if not asks_the_records(assumptions):
                 self.result.not_tested[claim.id] = not_tested_reason(why)
+                named = getattr(c.assumptions, "named_records", None)
+                if callable(named) and (records := named(claim.id)):
+                    self.result.not_tested_records[claim.id] = records
         for a in assumptions:
             if a.claim_id != claim.id:
                 raise invariants.InvariantViolation(f"assumption {a.id} built for {a.claim_id}")
@@ -1687,6 +1708,7 @@ def run_audit(
                         "manifest": result.manifest[claim.id],
                         "unlabeled": result.unlabeled.get(claim.id),
                         "not_tested": result.not_tested.get(claim.id),
+                        "not_tested_records": result.not_tested_records.get(claim.id, []),
                         # running totals, so an unfinished run's report can print them
                         "stored_items": result.stored_items,
                         "dropped_labels": result.dropped_labels,
@@ -1745,6 +1767,7 @@ def run_audit(
                     "model_outputs_reused": result.model_outputs_reused,
                     "unlabeled": result.unlabeled,
                     "not_tested": result.not_tested,
+                    "not_tested_records": result.not_tested_records,
                     "rejected_assumptions": [
                         {"template_id": r.proposal.template_id, "reason": r.reason}
                         for r in getattr(components.assumptions, "rejected", ())

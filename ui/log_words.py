@@ -169,7 +169,7 @@ def _pipeline_claim(p: dict) -> str:
     gaps = [
         words
         for key, words in (
-            ("not_tested", "Nothing was checked for it"),
+            ("not_tested", "No check settles it"),
             ("unlabeled", "Its evidence was not labeled"),
         )
         if _s(p, key).strip()

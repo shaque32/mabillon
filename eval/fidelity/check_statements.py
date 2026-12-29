@@ -21,6 +21,7 @@ from pathlib import Path
 from eval.fidelity.check_near import NearMiss, weekday
 from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
+from eval.fidelity.not_tested import untrue
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
 _IDS = rf"(?:{ID}(?:, {ID})*)"
@@ -126,6 +127,33 @@ class Statements:
                 self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
                 continue
             self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
+        self.not_tested()
+
+    def not_tested(self) -> None:
+        """Why a claim was not tested, as its last audit logged it, held to the case's rows."""
+        if (
+            self.c.execute("SELECT 1 FROM sqlite_master WHERE name = 'audit_log'").fetchone()
+            is None
+        ):
+            return
+        last: dict[str, str | None] = {}
+        audited: dict[str, str] = {}  # the claim's words then, where they were edited since
+        for action, x in self.c.execute(
+            "SELECT action, payload_json FROM audit_log"
+            " WHERE action IN ('pipeline.claim', 'claim.status') ORDER BY seq"
+        ):
+            p = json.loads(x)
+            if action == "pipeline.claim":
+                last[p["claim_id"]] = p.get("not_tested")
+                audited.pop(p["claim_id"], None)
+            elif p.get("text") is not None and p.get("was_text") is not None:
+                audited.setdefault(p["claim_id"], p["was_text"])
+        texts = dict(self.c.execute("SELECT id, text FROM claims")) | audited
+        for claim, logged in last.items():
+            if logged:
+                self.read["why a claim was not tested"] += 1
+                bad = untrue(self.c, texts.get(claim, ""), logged)
+                self.bad += [(f"{claim} not tested", x) for x in bad]
 
     def near(self, where: str, params: dict, searched: str, detail: str, ids: list[str]) -> None:
         """A near miss, whole: every sentence of it is known and true."""

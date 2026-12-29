@@ -433,8 +433,8 @@ class ClaimState:
             out.append(
                 (
                     1,
-                    "Not tested: Mabillon could not set up what to check, so no record was "
-                    "searched. Check this claim yourself, then confirm or override the verdict.",
+                    "Not tested: no check Mabillon could set up settles this claim. Check it "
+                    "yourself, then confirm or override the verdict.",
                 )
             )
         if self.withheld_waiting:
@@ -636,7 +636,7 @@ def type_changed_after(conn: sqlite3.Connection, since: str) -> set[str]:
 
 
 HOLDINGS = (
-    "Mabillon checks claims against records on the phones. When it could not set up a check, "
+    "Mabillon checks claims against records on the phones. When no check settles one, "
     "compare the claim with what this case holds:"
 )
 

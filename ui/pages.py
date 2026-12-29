@@ -998,7 +998,7 @@ def _verdict_group(st: ClaimState) -> str:
 SHORT_LABEL: dict[str, tuple[str, tuple[str, ...]]] = {
     SUPPORTED_EXPERT: ("Supported", ("expert-confirmed",)),
     SUPPORTED_CHECKED: ("Supported", ("code checks", "not confirmed")),
-    NOT_TESTED: ("Unproven", ("not tested", "no record was searched")),
+    NOT_TESTED: ("Unproven", ("not tested", "no check settles it")),
 }
 # how the Supported count splits, in the legend and the group's heading: the words for each
 # kind of Supported verdict, keyed by its class. Only the first is an expert's confirmation.
@@ -3036,7 +3036,7 @@ def _not_tested_block(conn: sqlite3.Connection, st: ClaimState) -> str:
     out = [f"<p class='warn'><strong>{e(head)}</strong></p>"]
     if sep:
         out.append(
-            "<details class='why-tech'><summary>Why code could not set it up</summary>"
+            "<details class='why-tech'><summary>Why it was not tested</summary>"
             f"<p class='muted'>Refused: {_case_names(conn, st).html(refused)}</p>"
             "</details>"
         )

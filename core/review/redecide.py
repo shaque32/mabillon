@@ -40,7 +40,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db, pipeline
-from core.audit import invariants, near_miss, rules, testability
+from core.audit import checks, invariants, near_miss, rules, testability
+from core.audit._local_model import CODE_VERSION_PARAM
+from core.audit.assumption_filler import FILLER_VERSION
 from core.contracts import (
     CONTRACTS_VERSION,
     PipelineRunStatus,
@@ -88,6 +90,7 @@ class RedecideResult:
     skipped: dict[str, str] = field(default_factory=dict)  # claim id -> why
     carried: list[str] = field(default_factory=list)  # expert verdict decisions kept
     lapsed: list[str] = field(default_factory=list)  # ...and those whose verdict changed
+    older_checks: str = ""  # said when the reused checks were made under older rules
 
 
 CARRY_ACTION = "verdict.carry"
@@ -197,6 +200,22 @@ def _new_run_id(conn: sqlite3.Connection, now: datetime) -> str:
     return run_id
 
 
+def _older_versions(conn: sqlite3.Connection, evidence_from: str, manifest: dict) -> bool:
+    """True when a check the audit stored, or its assumption filler, has another version now."""
+    now = {c.name: c.version for c in checks.create(conn)}
+    stored = pipeline.load_checks(conn, [i for m in manifest.values() for i in m["checks"]])
+    if any(now.get(c.check_name, c.check_version) != c.check_version for c in stored):
+        return True
+    return any(
+        json.loads(params or "{}").get(CODE_VERSION_PARAM, FILLER_VERSION) != FILLER_VERSION
+        for (params,) in conn.execute(
+            "SELECT params_json FROM model_runs WHERE pipeline_run_id = ? AND purpose ="
+            " 'assumptions'",
+            (evidence_from,),
+        )
+    )
+
+
 def redecide(
     conn: sqlite3.Connection, requested_by: str, clock: Clock | None = None
 ) -> RedecideResult:
@@ -222,6 +241,19 @@ def redecide(
         run_id=_new_run_id(conn, now), from_run=src["run_id"], fake=bool(src.get("fake"))
     )
     evidence_from = src.get("evidence_from_run", src["run_id"])
+    made = conn.execute(
+        "SELECT rule_version FROM pipeline_runs WHERE id = ?", (evidence_from,)
+    ).fetchone()
+    if made is not None and made[0] != rules.RULE_VERSION:
+        result.older_checks = (
+            f"The checks are those of the audit made under rules {made[0]}. A check added since "
+            f"has not run: only the full audit runs it."
+        )
+    elif _older_versions(conn, evidence_from, src["manifest"]):
+        result.older_checks = (
+            "The assumptions and checks were made by an older version of the code. Only the full "
+            "audit makes them again."
+        )
     cfg = {
         "mode": MODE,
         "from_run": src["run_id"],
@@ -340,6 +372,9 @@ def redecide(
                     },
                     "not_tested": {
                         k: v for k, v in src.get("not_tested", {}).items() if k in manifest
+                    },
+                    "not_tested_records": {
+                        k: v for k, v in src.get("not_tested_records", {}).items() if k in manifest
                     },
                 },
             )

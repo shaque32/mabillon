@@ -14,7 +14,7 @@ from core.audit.checks import run_checks
 from core.audit.checks.nearest import NearestRecordCheck
 from core.contracts import CheckOutcome as O
 from core.contracts import CheckResult, TimeWindow
-from tests.checks.helpers import window
+from tests.checks.helpers import stipulate, window
 from tests.checks.test_reason_lines import LINKED, OTHER, OWN, OWNER, PLAIN, Y, case
 
 START, END = D(2026, 6, 2, 11, 46), D(2026, 6, 2, 12, 2)
@@ -128,6 +128,35 @@ def test_the_near_miss_says_the_length_and_app_it_was_read_for():
     # somebody else's does not matter
     rows[1] = by_y(9, at(54, 50), s=600, **{"from": OTHER})
     assert read(rows, duration_s=(270, 330))[1] is not None
+
+
+def test_a_call_that_names_no_one_in_the_minute_may_be_the_claims_whatever_its_length():
+    # CodeRabbit on #391: the caller check leaves out a call of another length or app
+    rows = [by_owner(2, at(54), s=300), by_y(3, at(57), s=300)]
+    said = {"duration_s": (270, 330)}
+    assert read(rows, **said)[1] is not None
+    nobody = {"s": 600, "from": None, "to": None}
+    assert read([*rows, by_y(9, at(54, 50), **nobody)], **said)[1] is None
+    # one that began at another time is not it
+    assert read([*rows, by_y(9, at(20), **nobody)], **said)[1] is not None
+
+
+@pytest.mark.parametrize("phones", [{}, {"device_ids": ["dev:p1"]}])
+def test_a_call_that_names_no_one_on_a_third_persons_phone_is_not_the_claims(phones):
+    rows = [by_owner(2, at(54), s=300), by_y(3, at(57), s=300)]
+    nobody = by_y(9, at(54, 50), **{"from": None, "to": None})
+    conn = case([*rows, nobody])
+    conn.execute("INSERT INTO devices SELECT 'dev:p2', source_id, locator, 'Item 2', NULL, NULL,"
+                 " timezone FROM devices WHERE id = 'dev:p1'")  # fmt: skip
+    conn.execute("UPDATE calls SET device_id = 'dev:p2' WHERE id = 'c:9'")
+    stipulate(conn, "person:third", "THIRD", "dev:p2")
+    a = instantiate(
+        "C1",
+        "caller",
+        {"person_ids": [OWNER, Y], "channels": ["call"], "sent_by": [Y],
+         "window": window(START, END, SAID), **phones},
+    )  # fmt: skip
+    assert NearestRecordCheck().after([a], run_checks(a, conn), conn)
 
 
 def test_two_lengths_in_the_minute_are_not_one_call_logged_twice():

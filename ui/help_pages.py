@@ -145,7 +145,7 @@ _VERDICTS = (
     ),
     (CONTRADICTION_FOUND, CONFIRM_STEP.replace("{n} record(s)", "records")),
     ("Unproven", "Not established either way. It does not mean the claim is false."),
-    (NOT_TESTED, "Mabillon could not set up what to check, so no record was searched."),
+    (NOT_TESTED, "No check Mabillon could set up settles the claim. The claim's page says why."),
     STALE,
 )
 _TIERS = TIER_WORDS  # the same words as the report's Limitations
