@@ -79,7 +79,7 @@
   tracer 0.8.2, quote check 1.2.1, sender check 1.4.4, time check 1.6.7, weekday check 1.2.5, count
   check 1.6.6, caller check 1.2.4, absence check 1.4.3, nearest_record 1.1.2, exhibit matcher 1.1.1, report 0.54.0.
 - Where: PR #398
-- Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 at e9cc8a1b, cloud container. tests/test_written_twice.py reads each case
+- Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 on main at 6b7ae2b6, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
   27,500 random UFDR messages and calls that write fields up to three times: the three readers agree on
   all but one, where the import check does not know a sender named only by a name as the phone's owner
@@ -89,7 +89,8 @@
   Timestamp match the rule written separately. The Android 12, Android 13
   and iOS 15 public UFDRs, imported before and after: no stored record differs, none writes any field
   twice, and ufdr-check finds 0 differences. Android 13 and iOS 15 claims on a fresh import: 0 verdicts,
-  checks, labels or pieces of evidence moved (150 and 106 claims, stored answers only). `make eval`
+  checks, labels or pieces of evidence moved (150 and 106 claims, stored answers only). 663 stored claims
+  checked again: no result and no wording changed. `make eval`
   prints the same numbers as before.
 - Open: No real export that writes a field twice was seen: the rule rests on synthetic files, in every
   format. AXIOM's field names are assumed. A contact's or
