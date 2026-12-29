@@ -107,7 +107,10 @@ def test_a_verdict_a_near_miss_decided_is_put_down_to_nothing_else(tmp_path, tex
     said = {path: _words(app, path) for path in ("/", "/run", "/report", "/help")}
     conn.close()
     assert "Contradicted, by a near miss an expert confirmed." in said["/"]
-    assert "A near miss an expert confirmed goes against a key part of the claim." in said["/run"]
+    # a claim whose own date is wrong is not one the phone records contradict
+    for path in ("/", "/run"):
+        assert "A near miss an expert confirmed goes against a key part of the claim." in said[path]
+    assert "phone records contradict" not in said["/"]
     assert "1 Contradicted 1 by a near miss an expert confirmed" in said["/report"]
     assert not any("check of the phone records" in words for words in said.values())
     # Help shows a claim that was Contradicted before anyone decided anything: this one is none

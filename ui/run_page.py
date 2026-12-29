@@ -37,13 +37,13 @@ from ui import zone_question
 from ui.icons import icon
 from ui.overview_page import OVERRIDDEN, SUPPORTED, UNPROVEN
 from ui.pages import (
-    GROUNDS,
     VERDICT_GROUPS,
     Page,
     _vcls,
     _verdict_group,
     _verdict_icon,
     format_notices,
+    goes_against,
     grounds,
     link,
 )
@@ -1306,13 +1306,8 @@ def _means(v: View, each: list[ClaimState]) -> str:
 def _against(each: list[ClaimState]) -> str:
     """What Contradicted rests on, and whether the AI was asked: a claim a check decides is not
     sent to it (core/pipeline.py settled_by_check)."""
-    whose = "the claim" if len(each) == 1 else "each claim"
     asked = "" if any(st.unlabeled is None for st in each) else " The AI was not asked."
-    rests = {words for st in each for words in grounds(st)}
-    by = [words for words in GROUNDS if words in rests] or ["the phone records"]
-    said = f"{', '.join(by[:-1])}, or {by[-1]}," if len(by) > 1 else by[0]
-    goes = "goes" if by[0].startswith("a ") else "go"
-    return f"{said[0].upper()}{said[1:]} {goes} against a key part of {whose}.{asked}"
+    return goes_against(each) + asked
 
 
 def _still(each: list[ClaimState]) -> str:

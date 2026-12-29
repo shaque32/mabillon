@@ -39,6 +39,7 @@ from ui import parts as k
 from ui import standing as S
 from ui.icons import icon
 from ui.pages import (
+    BY_NEAR_MISS,
     ZONE_QUESTION,
     Page,
     _support_mark,
@@ -46,6 +47,7 @@ from ui.pages import (
     _verdict_group,
     _verdict_icon,
     format_notices,
+    goes_against,
     grounds,
     link,
     partial_banner,
@@ -411,8 +413,12 @@ def _results(st: S.Standing) -> str:
     by: dict[str, list[ClaimState]] = {}
     for x in st.states if st.run is not None else ():
         by.setdefault(_verdict_group(x), []).append(x)
+    con = by.get("con", [])
+    # a near miss can be the claim's own date, which no phone record speaks against
+    near = any(BY_NEAR_MISS in grounds(x) for x in con)
+    means = goes_against(con) if near else CONTRADICTED
     rows = [
-        _tally("con", "x-ring", "Contradicted", CONTRADICTED, by.get("con", []), st.run),
+        _tally("con", "x-ring", "Contradicted", means, con, st.run),
         _tally("unp", "ring", "Unproven", UNPROVEN, by.get("unp", []), st.run),
     ]
     kinds: dict[str, list[ClaimState]] = {}

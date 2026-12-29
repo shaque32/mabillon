@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from urllib.parse import quote as urlquote
 
 from core import pipeline
@@ -635,12 +635,12 @@ def _basis(st: ClaimState) -> list[str]:
 
 
 # what a Contradicted verdict can rest on, as _basis has it and as a sentence says it
+BY_NEAR_MISS, BY_COUNSEL = "a near miss an expert confirmed", "records counsel accepted"
 _IN_A_SENTENCE = {
     "records check failed": "a check of the phone records",
-    "near miss confirmed by an expert": "a near miss an expert confirmed",
+    "near miss confirmed by an expert": BY_NEAR_MISS,
     "expert-accepted records": "records an expert accepted",
 }
-BY_COUNSEL = "records counsel accepted"
 GROUNDS = (*_IN_A_SENTENCE.values(), BY_COUNSEL)
 
 
@@ -661,6 +661,16 @@ def grounds(st: ClaimState) -> tuple[str, ...]:
     ):
         by.append(BY_COUNSEL)
     return tuple(by)
+
+
+def goes_against(each: Sequence[ClaimState]) -> str:
+    """What these Contradicted claims rest on, in one sentence."""
+    rests = {words for st in each for words in grounds(st)}
+    by = [words for words in GROUNDS if words in rests] or ["the phone records"]
+    said = f"{', '.join(by[:-1])}, or {by[-1]}," if len(by) > 1 else by[0]
+    goes = "goes" if by[0].startswith("a ") else "go"
+    whose = "the claim" if len(each) == 1 else "each claim"
+    return f"{said[0].upper()}{said[1:]} {goes} against a key part of {whose}."
 
 
 def _verdict_words(st: ClaimState) -> str:
