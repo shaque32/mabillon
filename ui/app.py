@@ -156,6 +156,7 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/evidence/confirm": ("audit",),
     "/testability/decide": ("audit",),
     "/testability/confirm": ("audit",),
+    "/near-miss/answer": ("audit",),
     "/claims/propose": ("audit", "propose", "model_check"),
     "/model/check": ("audit", "propose", "model_check"),
     "/audit/start": ("audit", "propose", "model_check"),
@@ -822,6 +823,7 @@ class App:
             "/identity/look": lambda: self._look_for_links(conn),  # type: ignore[arg-type]
             "/redecide": lambda: self._redecide(conn),  # type: ignore[arg-type]
             "/testability/decide": lambda: self._decide_repair(conn, f),  # type: ignore[arg-type]
+            "/near-miss/answer": lambda: self._answer_near_miss(conn, f),  # type: ignore[arg-type]
             "/testability/confirm": lambda: self._confirm_agent_fail(conn, f),  # type: ignore[arg-type]
             "/model/check": lambda: self._check_model(),
             "/audit/start": lambda: self._start_audit(conn, f),  # type: ignore[arg-type]
@@ -1011,6 +1013,32 @@ class App:
             raise  # _post closes the case
         except Exception as err:  # noqa: BLE001 - the confirm is recorded either way
             return f"{done} and recorded. The verdicts were not re-run: {err}."
+
+    def _answer_near_miss(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """Rule 1c's step (rules 0.9.0): the expert says whether the claim is about a near miss
+        and wrong about it, with the reason in the audit log, then the verdicts re-run so the
+        claim shows the result."""
+        answer = f.get("answer", "")
+        if answer not in ("yes", "no"):
+            raise ReviewError("answer yes or no")
+        if pipeline.view_run(conn) != pipeline.last_run(conn):
+            raise ReviewError("the latest audit has not finished; resume it before answering")
+        actions.answer_near_miss(
+            conn,
+            f.get("claim", ""),
+            f.get("check", ""),
+            answer == "yes",
+            self.actor,
+            f.get("reason", ""),
+            seen=f.get("seen", ""),
+        )
+        done = "Answer recorded"
+        try:
+            return f"{done}. {self._redecide(conn)}"
+        except audit_log.ChainBroken:
+            raise  # _post closes the case
+        except Exception as err:  # noqa: BLE001 - the answer is recorded either way
+            return f"{done}. The verdicts were not re-run: {err}."
 
     def _confirm(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """Rule 1b's one-click step: decide a contradiction waiting for the expert, with the

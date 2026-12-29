@@ -44,12 +44,16 @@ import sqlite3
 from dataclasses import dataclass, field
 
 from core import pipeline, zones
+from core.audit import near_miss
+from core.audit.assumptions import asks_the_records
+from core.audit.checks.count import ONE_SIDE_SILENT
 from core.contracts import (
     Assumption,
     AssumptionKind,
     CheckOutcome,
     CheckResult,
     Claim,
+    ClaimType,
     EvidenceItem,
     EvidenceStatus,
     Stance,
@@ -96,6 +100,26 @@ def agent_fail_step(n: int) -> str:
     return AGENT_FAIL_STEP.format(checks=_count(n, "check"))
 
 
+# what the expert does about a named near miss (rules 0.9.0, rule 1c; core/audit/near_miss.py)
+NEAR_RECORD_STEP = (
+    "Mabillon found {n} close to what the claim says, but not the same. This decides nothing by "
+    "itself. Say on the claim page whether the claim is about {it} and wrong about it."
+)
+NEAR_DATE_STEP = (
+    "The claim writes a date with the wrong day of the week. This decides nothing by itself, but "
+    "the claim cannot be supported while it stands. Say on the claim page whether the claim's "
+    "date is wrong as written."
+)
+# what a supported "exchanged messages" claim leaves open (rules 0.10.0, rule 3e')
+TWO_WAY_OPEN = (
+    "Still open: the count of a message from each side. {why} This verdict rests on the evidence "
+    "{who} accepted, not on this count."
+)
+ONE_SIDE_ONLY = (
+    "The records searched do not show a message from each side, which does not mean one was never "
+    "sent."
+)
+NOT_SETTLED = "Its check did not settle it from the records."
 AGENT_STEP = (
     "Proposed by agent: the testability agent proposed assumptions that would make this claim "
     "testable. Accept or reject them on the claim page; nothing is used until you accept."
@@ -191,6 +215,8 @@ class ClaimState:
     agent_fails: list[CheckResult] = field(default_factory=list)
     # check id -> testability.seen_sha256 of each, the token its confirm form carries
     agent_seen: dict[str, str] = field(default_factory=dict)
+    # rule 1c (rules 0.9.0): what the checks almost matched, with the expert's answer on each
+    near: list[near_miss.NearMiss] = field(default_factory=list)
     # evidence items whose rationale is withheld for a forbidden word (core/review/withheld.py)
     withheld: list[Withheld] = field(default_factory=list)
 
@@ -236,12 +262,55 @@ class ClaimState:
             out.append(agent_fail_step(len(self.agent_fails)))
         return out
 
+    def open_steps(self) -> list[str]:
+        """What a supported verdict leaves open, worded the same on the screen and in the report.
+        Rule 3e' (rules 0.10.0) puts a count of a message from each side in place of a sender on
+        a claim that two sides exchanged messages. A reviewer's accepted item covers that count
+        when its check did not pass (rule 2d leaves this claim out), so it can read Supported while
+        the phone shows one side only."""
+        d = self.decision
+        if (
+            d is None
+            or d.verdict != Verdict.SUPPORTED
+            or d.override_note is not None
+            or self.claim.claim_type != ClaimType.COMMUNICATION
+            or any(a.is_core and a.kind is AssumptionKind.IDENTITY for a in self.assumptions)
+        ):
+            return []
+        two_way = {a.id for a in self.assumptions if a.is_core and a.params.each_way}
+        counts = [c for c in self.checks if c.assumption_id in two_way and c.check_name == "count"]
+        settled = {c.assumption_id for c in counts if c.outcome is CheckOutcome.PASS}
+        if not two_way - settled:
+            return []
+        silent = any(ONE_SIDE_SILENT in c.detail for c in counts)
+        who = "counsel" if d.supported_basis is SupportedBasis.COUNSEL_REVIEWED else "an expert"
+        return [TWO_WAY_OPEN.format(why=ONE_SIDE_ONLY if silent else NOT_SETTLED, who=who)]
+
+    @property
+    def near_waiting(self) -> list[near_miss.NearMiss]:
+        """The near misses that wait for the expert's answer: on an unproven verdict nobody
+        overrode. Beside any other verdict they are still shown, and can still be answered."""
+        d = self.decision
+        if d is None or d.verdict != Verdict.UNPROVEN or d.override_note is not None:
+            return []
+        return [n for n in self.near if n.answer is None]
+
+    def near_steps(self) -> list[str]:
+        """What the expert does about them, worded the same on the screen and in the report."""
+        waiting = self.near_waiting
+        n = len({n.check.record_ids for n in waiting if not n.is_date})
+        it = "it" if n == 1 else "one of them"
+        out = [NEAR_RECORD_STEP.format(n=_count(n, "record"), it=it)] if n else []
+        return out + ([NEAR_DATE_STEP] if any(n.is_date for n in waiting) else [])
+
     @property
     def untested(self) -> bool:
-        """No core assumption, so nothing was checked; an expert override says otherwise."""
+        """No core assumption asked the records anything, so nothing was checked; an expert's
+        override, or their word that the claim's own date is wrong (rule 1c), says otherwise."""
         return (
             self.not_tested is not None
             and self.decision is not None
+            and self.decision.verdict != Verdict.CONTRADICTED
             and self.decision.override_note is None
         )
 
@@ -298,7 +367,9 @@ class ClaimState:
         kinds = self.gaps()
         if kinds:
             return [(GAP_TOPICS[k], GAP_TEXT[k]) for k in kinds]
-        if self._explainable() and not (self.awaiting_expert or self.contradiction_found):
+        if self._explainable() and not (
+            self.awaiting_expert or self.contradiction_found or self.near_waiting
+        ):
             return [OWNER_ONLY if self.owner_only else OTHER_RULE]
         return []
 
@@ -359,6 +430,7 @@ class ClaimState:
         more = self.decision.verdict == Verdict.SUPPORTED  # already carried; review is optional
         if self.contradiction_found:
             out.append((1, f"{CONTRADICTION_FOUND}. {' '.join(self.confirm_steps())}"))
+        out += [(1, step) for step in self.near_steps()]
         if self.ai_accepted:
             out.append(
                 (
@@ -614,6 +686,8 @@ class _Agent:
 
     accepted: dict[str, tuple[list[str], str]] = field(default_factory=dict)
     confirmed_after: frozenset[str] = frozenset()
+    # the claims an answer on a near miss after the run may change (rules 0.9.0, rule 1c)
+    near_after: frozenset[str] = frozenset()
 
 
 def _agent(conn: sqlite3.Connection, run: dict | None) -> _Agent:
@@ -637,7 +711,11 @@ def _agent(conn: sqlite3.Connection, run: dict | None) -> _Agent:
             confirmed.discard(cid)
             if after:
                 later.add(cid)
-    return _Agent(testability.accepted_in(conn, run), frozenset(later))
+    return _Agent(
+        testability.accepted_in(conn, run),
+        frozenset(later),
+        near_miss.answered_after(conn, run),
+    )
 
 
 def case_changed_after(conn: sqlite3.Connection, run: dict) -> bool:
@@ -696,11 +774,12 @@ def _state(
     st.case_changed_after_run = changed
     st.unlabeled = (run or {}).get("unlabeled", {}).get(claim.id)
     st.assumptions = pipeline.load_assumptions(conn, items["assumptions"])
-    if not any(a.is_core for a in st.assumptions):
+    if not asks_the_records(st.assumptions):
         # Runs before this was recorded have no reason stored; the claim is untested either way.
         st.not_tested = (run or {}).get("not_tested", {}).get(claim.id) or pipeline.NOT_TESTED
         st.agent_waiting = claim.id in waiting
     st.checks = pipeline.load_checks(conn, items["checks"])
+    st.near = near_miss.shown(conn, claim.id, st.assumptions, st.checks)
     agent = agent or _Agent()
     if claim.id in agent.accepted and any(c.outcome is CheckOutcome.FAIL for c in st.checks):
         from core.audit import testability
@@ -741,7 +820,9 @@ def _state(
             (run["started_at_utc"], *[e.id for e in st.evidence]),  # type: ignore[index]
         ).fetchone()[0]
         st.decided_after_run = later > 0
-    st.decided_after_run = st.decided_after_run or claim.id in agent.confirmed_after
+    st.decided_after_run = (
+        st.decided_after_run or claim.id in agent.confirmed_after | agent.near_after
+    )
     st.edited_after_run = claim.id in edited
     return st
 

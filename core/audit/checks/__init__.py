@@ -23,8 +23,10 @@ from core.audit.assumptions import template_of
 from core.audit.checks.absence import AbsenceCheck
 from core.audit.checks.base import TemplateCheck
 from core.audit.checks.caller import CallerCheck
+from core.audit.checks.claim_date import ClaimWeekdayCheck
 from core.audit.checks.count import CountCheck
 from core.audit.checks.identity import ContactCheck, SameAccountCheck
+from core.audit.checks.nearest import NearestRecordCheck
 from core.audit.checks.sender import SenderCheck
 from core.audit.checks.timing import TimeCheck
 from core.audit.checks.weekday import WeekdayCheck
@@ -41,6 +43,7 @@ CHECKS: dict[str, TemplateCheck] = {
         SameAccountCheck(),
         ContactCheck(),
         WeekdayCheck(),
+        ClaimWeekdayCheck(),
     ]
 }
 
@@ -51,10 +54,12 @@ def checks_for(assumption: Assumption) -> list[TemplateCheck]:
     return [CHECKS[name] for name in template.checks] if template else []
 
 
-def create(conn: sqlite3.Connection) -> list[TemplateCheck]:
+def create(conn: sqlite3.Connection) -> list[TemplateCheck | NearestRecordCheck]:
     """Pipeline hook: every check. Each one answers only the templates that name it, and
-    returns an inconclusive 'does not apply' result for any other assumption."""
-    return list(CHECKS.values())
+    returns an inconclusive 'does not apply' result for any other assumption. The last,
+    nearest_record, answers no template: the pipeline calls its `after` once a claim's own
+    checks have run (rule 1c, rules 0.9.0)."""
+    return [*CHECKS.values(), NearestRecordCheck()]
 
 
 def run_checks(assumption: Assumption, conn: sqlite3.Connection) -> list[CheckResult]:
@@ -65,8 +70,10 @@ __all__ = [
     "CHECKS",
     "AbsenceCheck",
     "CallerCheck",
+    "ClaimWeekdayCheck",
     "ContactCheck",
     "CountCheck",
+    "NearestRecordCheck",
     "SameAccountCheck",
     "SenderCheck",
     "TemplateCheck",

@@ -456,6 +456,16 @@ TEMPLATES: dict[str, Template] = {
             _none,
             lambda p, n: f"The event the claim states happened, involving {_who(p, n)} {_when(p)}",
         ),
+        Template(
+            "claim_date",
+            AssumptionKind.TIME,
+            _ALL,
+            ("claim_weekday",),
+            frozenset({"window"}),
+            frozenset({"window"}),
+            _none,
+            lambda p, n: f'The date "{p.window.raw if p.window else ""}" is right as written',
+        ),
     ]
 }
 
@@ -463,7 +473,16 @@ TEMPLATES: dict[str, Template] = {
 # Templates only code fills, from the claim's own words: no model is offered them (the filler's
 # and the testability step's prompts and answer schemas leave them out), and a model's answer
 # naming one is refused.
-CODE_ONLY_TEMPLATES = frozenset({"caller"})
+CODE_ONLY_TEMPLATES = frozenset({"caller", "claim_date"})
+# Templates about the claim's own words alone: no record can bear on them, so none is retrieved
+# for them or sent to a model.
+CLAIM_ONLY_TEMPLATES = frozenset({"claim_date"})
+
+
+def asks_the_records(assumptions: Iterable[Assumption]) -> bool:
+    """True when some core assumption asks something of the records. A claim with none is not
+    tested, whatever the calendar says of the date it writes."""
+    return any(a.is_core and a.template_id not in CLAIM_ONLY_TEMPLATES for a in assumptions)
 
 
 # ---------------------------------------------------------------- building assumptions

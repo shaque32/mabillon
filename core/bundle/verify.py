@@ -67,7 +67,16 @@ from pathlib import Path
 from typing import Any
 
 from core import db, encryption, pipeline
-from core.audit import case_events, challenge, invariants, quotes, rules, stance, testability
+from core.audit import (
+    case_events,
+    challenge,
+    invariants,
+    near_miss,
+    quotes,
+    rules,
+    stance,
+    testability,
+)
 from core.audit import review as review_mod
 from core.audit._llm_json import BadModelOutput, parse_json_object
 from core.audit._local_model import RECEIVED_ACTION
@@ -2164,19 +2173,19 @@ def _positions(log: list, run: dict[str, Any]) -> dict[str, int]:
 
 def _statuses_at(
     conn: sqlite3.Connection, log: list, position: int, ids: list[str]
-) -> dict[str, EvidenceStatus]:
+) -> dict[str, tuple[EvidenceStatus, str]]:
     """Each item's status as it stood when a verdict was decided at log entry `position`: the
-    latest review recorded before it. An expert review counts from its evidence.decide entry;
-    an AI review from the entry of the claim whose run wrote it."""
+    latest review recorded before it, and whose review it was. An expert review counts from its
+    evidence.decide entry; an AI review from the entry of the claim whose run wrote it."""
     decided = {p.get("review_id"): s for s, _a, _c, act, p in log if act == "evidence.decide"}
     claim_entries = {
         (p.get("run_id"), p.get("claim_id")): s
         for s, _a, _c, act, p in log
         if act == pipeline.CLAIM_ACTION
     }
-    out: dict[str, EvidenceStatus] = {}
+    out: dict[str, tuple[EvidenceStatus, str]] = {}
     for eid in ids:
-        status = EvidenceStatus.OPEN
+        status, by = EvidenceStatus.OPEN, ""
         for rid, kind, st, mrid in conn.execute(
             "SELECT r.id, r.reviewer_kind, r.status, r.model_run_id FROM evidence_reviews r"
             " WHERE r.evidence_id = ? ORDER BY r.seq",
@@ -2192,8 +2201,8 @@ def _statuses_at(
                 ).fetchone()
                 at = claim_entries.get(tuple(prun)) if prun else None
             if at is not None and at <= position:
-                status = EvidenceStatus(st)
-        out[eid] = status
+                status, by = EvidenceStatus(st), kind
+        out[eid] = (status, by)
     return out
 
 
@@ -2251,6 +2260,15 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
             actions[p.get("verdict_id")].append((actor, act, {**p, "_seq": seq}))
     decided_at = _decided_at(log, run)
     accepted = testability.accepted_in(conn, run)  # rules 0.4.0: the step's proposals it used
+    for _s, _a, actor, act, p in log:
+        if act in (near_miss.CONFIRM_ACTION, near_miss.OPEN_ACTION) and not str(actor).startswith(
+            "expert:"
+        ):
+            out.add(
+                FAIL,
+                "verdicts",
+                f"{p.get('claim_id')}: a near miss was answered by {actor}, not by an expert",
+            )
     n = overridden = untimed = 0
     for claim_id, items in sorted(run["manifest"].items()):
         claim = claims.get(claim_id)
@@ -2259,19 +2277,33 @@ def _verdicts(conn: sqlite3.Connection, run: dict[str, Any], out: _Out) -> None:
             continue
         statuses = _statuses_at(conn, log, positions[claim_id], items["evidence"])
         evidence = [
-            e.model_copy(update={"status": statuses[e.id]})
+            e.model_copy(update={"status": statuses[e.id][0]})
             for e in pipeline.load_evidence(conn, items["evidence"])
         ]
         checks = pipeline.load_checks(conn, items["checks"])
+        assumptions = pipeline.load_assumptions(conn, items["assumptions"])
+        near = near_miss.confirmed(  # rules 0.9.0, rule 1c: as the run read the claim and the log
+            conn,
+            claim_id,
+            assumptions,
+            checks,
+            claim_sha=near_miss.row_sha256(_claim_as_tried(claim, log, positions[claim_id])),
+            before=positions[claim_id],
+        )
         decision = rules.decide_verdict(
             claim,
-            pipeline.load_assumptions(conn, items["assumptions"]),
+            assumptions,
             evidence,
             checks,
             stipulations,
             run["run_id"],
             **testability.verdict_inputs(
                 conn, accepted, claim_id, checks, before=positions[claim_id]
+            ),
+            confirmed_near=near,
+            counted=pipeline.counted_records(conn, checks),  # rules 0.11.0, rules 2d and 3g
+            expert_dismissed=frozenset(
+                i for i, s in statuses.items() if s == (EvidenceStatus.DISMISSED, "expert")
             ),
         )
         stored = pipeline.load_verdict(conn, claim_id, run["run_id"])
@@ -2454,7 +2486,7 @@ def _override_support(
             return "an override to Supported cites evidence the bundle does not hold"
         statuses = _statuses_at(conn, log, p["_seq"], cited)
         if any(
-            statuses[i] is not EvidenceStatus.ACCEPTED
+            statuses[i][0] is not EvidenceStatus.ACCEPTED
             or found[i].stance is not Stance.SUPPORTS
             or found[i].tier is not ProvenanceTier.OBSERVED
             for i in cited

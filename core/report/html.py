@@ -87,7 +87,7 @@ from functools import cached_property
 from pathlib import Path
 
 from core import build, pipeline
-from core.audit import case_events, challenge, invariants, rules, testability
+from core.audit import case_events, challenge, invariants, near_miss, rules, testability
 from core.audit.assumption_filler import WIDER_APPS
 from core.contracts import (
     AssumptionKind,
@@ -95,6 +95,7 @@ from core.contracts import (
     Fidelity,
     Stance,
     StipulationStatus,
+    Verdict,
     VerdictDecision,
     display_tier,
 )
@@ -281,7 +282,14 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   Limitations as set aside and not read, with who gave it and when (core.zones.set_aside_zones);
 #   the timeline says such a phone recorded more than one time zone or a change of zone, not that
 #   it states none.
-REPORT_VERSION = "0.48.0"
+# 0.49.0 (rules 0.9.0, rule 1c; after 0.46.0 to 0.48.0, which land first): a near miss is listed
+#   for the expert with what differs, and a claim an expert said is wrong about its own date
+#   says so, and what that does not mean, right under its verdict.
+# 0.50.0 (rules 0.10.0, rule 3e'): a supported claim that two sides exchanged messages says so when
+#   its count of a message from each side is still open.
+# 0.51.0 (rules 0.11.0, rules 2d and 3g): a claim that states a number says which counted records an
+#   expert dismissed, or why the accepted ones do not make the number.
+REPORT_VERSION = "0.51.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -588,6 +596,14 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
     return f"Local AI reviewer dismissed; no expert has decided it{later}"
 
 
+def _near_step(answer: near_miss.Answer | None) -> str:
+    """The expert step of a near miss the verdict rests on (rule 1c): it counts only because an
+    expert confirmed it."""
+    if answer is not None and answer.confirmed:
+        return f"Expert confirmed: {typed(answer.by)}"
+    return "An expert confirmed it for this verdict, and that answer no longer stands"
+
+
 def repair_marks(used: dict[str, testability.Used]) -> dict[str, str]:
     """Assumption id -> the line saying the shown audit used the testability step's proposal of
     it under an examiner's acceptance (testability.used_repairs, as the claim page reads it)."""
@@ -611,8 +627,11 @@ def verdict_trace(
     checks = {c.id: c for c in st.checks}
     stips = {s.id: s for s in pipeline.load_stipulations(conn)}
     assumptions = {a.id: a for a in st.assumptions}
+    near = {n.check.id: n.answer for n in st.near}
     marks = marks or {}
-    names = (names or case_names.Names(conn)).for_claim(st.claim.text)
+    names = (names or case_names.Names(conn)).for_claim(
+        st.claim.text, near_miss.record_texts(conn, st.checks)
+    )
 
     def row(label: str, cited: str, relied: bool = True) -> str:
         if cited in evidence:
@@ -628,6 +647,8 @@ def verdict_trace(
             what = f"Check {e(c.check_name)} {e(c.check_version)}: {e(c.outcome.value)}"
             who = "Code (deterministic, no model)"
             step = "None needed: a code result anyone can re-run"
+            if cited in near and cited in decision.cited_check_ids:
+                step = _near_step(near[cited])
         elif cited in stips:
             s = stips[cited]
             what = f"Stipulation: {q(s.statement)}"
@@ -1164,7 +1185,9 @@ def claim_appendix(
     decision = st.decision
     if decision is None:
         return ""
-    names = (names or case_names.Names(conn)).for_claim(st.claim.text)
+    names = (names or case_names.Names(conn)).for_claim(
+        st.claim.text, near_miss.record_texts(conn, st.checks)
+    )
     return (
         f"<div class='claim-ids' id='{e(appendix_anchor(st.claim.id))}'>"
         f"<h3>{e(st.name)} <span class='muted'>· <a href='#{e(st.claim.id)}'>back to the "
@@ -1258,7 +1281,9 @@ def _claim_block(
     assumptions that audit took from the testability step (repair_marks)."""
     marks = marks or {}
     claim, decision = st.claim, st.decision
-    names = (names or case_names.Names(conn)).for_claim(claim.text)
+    names = (names or case_names.Names(conn)).for_claim(
+        claim.text, near_miss.record_texts(conn, st.checks)
+    )
     out = [f'<div class="claim" id="{e(claim.id)}">']
     out.append(
         f"<h3>{e(st.name)} <span class='muted'>· {e(st.where)} · {e(claim.claim_type.value)} · "
@@ -1270,6 +1295,15 @@ def _claim_block(
         out.append(f"<p class='muted'>Claim id <span class='mono'>{e(claim.id)}</span></p>")
     nt = " v-nt" if st.untested else ""
     out.append(f'<p><span class="verdict {st.css}{nt}">{e(st.label)}</span></p>')
+    reasons = decision.reasons if decision is not None else ()
+    # only while the verdict is the one that reason gives: an expert's override has the last word
+    ruled = (
+        decision is not None
+        and decision.verdict is Verdict.CONTRADICTED
+        and decision.override_note is None
+    )
+    dates = [r for r in reasons if why.date_reason(r)] if ruled else []
+    out += [f"<p><strong>{names.html(why.date_reason(r))}</strong></p>" for r in dates]
     out.extend(
         f"<p class='gap'><strong>{e(topic)}:</strong> {e(text)}</p>"
         for topic, text in st.explain_lines()
@@ -1284,15 +1318,16 @@ def _claim_block(
             f"local AI reviewer and {st.open_support} not reviewed, waiting for an expert to agree "
             "or disagree. Until an expert accepts the key evidence, the claim stays unproven.</p>"
         )
-    out += [f"<p>{e(step)}</p>" for step in st.confirm_steps()]
+    out += [
+        f"<p>{e(step)}</p>" for step in (*st.confirm_steps(), *st.near_steps(), *st.open_steps())
+    ]
     if st.edited_after_run:
         out.append("<p><strong>The claim text changed after this audit.</strong> Re-run it.</p>")
     if decision is not None:
         # plain lines here, as on the claim page; the rules' exact words, with every id, and the
         # verdict trace are in the appendix (claim_appendix), one link away
-        plain = why.lines(
-            conn, decision.reasons, st.assumptions, st.checks, st.evidence, names=names
-        )
+        rest = [r for r in reasons if r not in dates]  # said under the verdict already
+        plain = why.lines(conn, rest, st.assumptions, st.checks, st.evidence, names=names)
         out.append("<ul>" + "".join(f"<li>{ln.html}</li>" for ln in plain) + "</ul>")
         out.append(
             f"<p class='muted'>The rules' exact words, the rule version and run, and how each "
