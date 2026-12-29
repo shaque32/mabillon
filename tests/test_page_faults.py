@@ -25,7 +25,7 @@ from core.report.letter import letter_body, request_letter
 from core.report.record_names import Labels, RecordNames
 from core.report.restore import NO_RELATED, exhibit_section
 from core.restore.fold import fold
-from core.restore.match import WORD_RE, Index, find, find_every, verify
+from core.restore.match import WORD_RE, Index, find, find_every, verify, whole_numbers
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
 from core.restore.view import related_threads
 from core.review import audit_log
@@ -851,6 +851,15 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
         ("000 by monday", "20\u202f000 by monday"),
         ("he paid 5", "he paid 5'000"),
         ("he paid 5", "he paid 5\u2019000 now"),
+        ("grab 2", "grab 2\uff0e5 kilos"),
+        ("grab 2", "grab 2\u200b.5 kilos"),
+        ("he is 5", "he is 5\u203210"),
+        ("500 to the lot", "bring \uff04500 to the lot"),
+        ("he took 50", "he took 50\uff05 of it"),
+        ("500 to the lot", "bring $ 500 to the lot"),
+        ("500 to the lot", "bring \u20ac\u00a0500 to the lot"),
+        ("1 kilo ok", "bring ½-1 kilo ok"),
+        ("we want ½", "we want ½-1 kilo"),
     ],
 )
 def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None:
@@ -861,8 +870,8 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
     (lk,) = exhibit_lookups(conn, ex.id, index)
     assert (lk.found, lk.loose) == (0, 0) and not lk.places
     assert "Exhibit 4: 1 of 1 quoted message not located" in request_letter(conn)
-    if "нужно" not in held and "..." not in quoted:
-        assert (lk.near, len(lk.hits)) == (1, 1)
+    if "..." not in quoted and "½" not in quoted:
+        assert (lk.near, len(lk.hits), lk.before) == (1, 1, "")
         assert "with other symbols or numbers are in 1 message" in lookup_note(lk)
         assert "with other symbols or numbers are in 1 message" in exhibit_section(conn, ex)
 
@@ -889,6 +898,12 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("table 5", "table 5\u00a0now"),
         ("open at 8:30", "open at 8:30 1/2/2026"),
         ("room 5", "room 5 12/25"),
+        ("be here at 8", "be here at 8 3/16"),
+        ("be here at 8", "be here At 8 1/4"),
+        ("20 back", "he paid 500 $ 20 back"),
+        ("$ 500 to the lot", "bring $ 500 to the lot"),
+        ("we want ½-1 kilo", "we want ½-1 kilo now"),
+        ("grab 2\uff0e5", "grab 2.5 kilos"),
         ("6 kilos", "5-6 kilos, no: 6 kilos"),
         ("we meet at 8", "we meet at 8 pm"),
         ("nuzhno 2", "нужно 2 кило"),
@@ -898,3 +913,17 @@ def test_a_whole_number_at_either_end_is_found(conn, quoted, held) -> None:
     _say(conn, held)
     index = Index.from_db(conn)
     assert find(quoted, index).total == find_every(quoted, index).total == 1
+
+
+def test_words_in_front_that_were_not_compared_are_said_for_another_number_too(conn) -> None:
+    _say(conn, "bring €500 to the lot")
+    section = exhibit_section(conn, _add(conn, "Tell him this: bring $500 to the lot"))
+    assert "are in 1 message. In at least one, " in section
+    assert "Tell him this:" in section.split("In at least one, ")[1].split("was not compared")[0]
+
+
+def test_no_message_text_stays_in_the_number_cache_once_a_case_is_locked() -> None:
+    whole_numbers("bring $500 to the lot")
+    assert whole_numbers.cache_info().currsize
+    encryption.forget_all()
+    assert not whole_numbers.cache_info().currsize

@@ -172,16 +172,18 @@ def reworded_text(conn: sqlite3.Connection, lk: Lookup) -> str:
     out = [
         "<p><span class='nf'>Not found word for word.</span> The same words with different "
         f"punctuation are in {n:,} message{'' if n == 1 else 's'}, so this line is not counted as "
-        "found."
-        + (
-            f" In at least one, {shown(lk.before)} in front of the words was not compared: "
-            "Mabillon cannot tell whether it is part of what the exhibit quotes."
-            if label_unsure(conn, lk)
-            else ""
-        )
-        + "</p><ul class='notes'>"
+        f"found.{_not_compared(conn, lk)}</p><ul class='notes'>"
     ]
     return "".join(out) + _listed(conn, lk.reworded) + "</ul>"
+
+
+def _not_compared(conn: sqlite3.Connection, lk: Lookup) -> str:
+    if not label_unsure(conn, lk):
+        return ""
+    return (
+        f" In at least one, {shown(lk.before)} in front of the words was not compared: "
+        "Mabillon cannot tell whether it is part of what the exhibit quotes."
+    )
 
 
 def other_symbols_text(conn: sqlite3.Connection, lk: Lookup) -> str:
@@ -189,8 +191,8 @@ def other_symbols_text(conn: sqlite3.Connection, lk: Lookup) -> str:
     ids = tuple(rid for rid in lk.hits if rid not in lk.reworded)
     return (
         "<p>The same words with other symbols or numbers are in "
-        f"{len(ids):,} message{'' if len(ids) == 1 else 's'}. Check this line against the "
-        f"exhibit.</p><ul class='notes'>{_listed(conn, ids)}</ul>"
+        f"{len(ids):,} message{'' if len(ids) == 1 else 's'}.{_not_compared(conn, lk)} Check this "
+        f"line against the exhibit.</p><ul class='notes'>{_listed(conn, ids)}</ul>"
     )
 
 

@@ -89,7 +89,9 @@ class Lookup:
     found: int = 0  # messages the matcher found the words in, in the whole case
     loose: int = 0  # more messages holding the same words with different punctuation
     near: int = 0  # more messages holding the same words, but other symbols or numbers
-    before: str = ""  # text in front of those words that some of these messages do not hold
+    # text in front of those words that some of these messages do not hold: of the loose ones, or
+    # of the near ones where there are no loose ones
+    before: str = ""
     skipped: str | None = None  # why the words were not looked up
     beside: bool = False  # what an exhibit prints beside a message, not counted as quoted
     part: bool = False  # only the words after a colon or dash were found, not the whole quote
@@ -351,10 +353,21 @@ def look_up(
     outcome, nets_found = looked[words, whole]
     matched = {f.record_id for f in outcome.found}
     loose = frozenset().union(*(n.same for n in nets_found)) - matched
-    near = frozenset().union(*(n.every for n in nets_found)) - matched - loose
+    held = [(n.start, n.every) for n in nets_found]
+    # held only by cutting a number short; in Cyrillic and Latin letters, the words alone miss it
+    held += [
+        (start, frozenset({rid}))
+        for rid, start in outcome.cut.items()
+        if not whole or (nets_found and start <= nets_found[0].start)
+    ]
+    near = frozenset().union(*(ids for _start, ids in held)) - matched - loose
     hits = tuple(sorted(matched | loose | near))
-    rest = loose - nets_found[0].same if nets_found else loose  # held only from after a label
-    before = next((words[: n.start].strip() for n in nets_found if n.same & rest), "")
+    if loose:
+        held = [(n.start, n.same) for n in nets_found]
+    first = nets_found[0].start if nets_found else 0
+    # held only from after a label
+    rest = (loose or near).difference(*(ids for start, ids in held if start <= first))
+    before = next((words[:start].strip() for start, ids in held if ids & rest), "")
     text = " ".join(words.split())
     part = (
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])

@@ -31,11 +31,11 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
-from math import gcd
 from typing import NamedTuple
 
+from core import encryption
 from core.contracts import MatchMethod, SourceRef
-from core.restore.fold import even_variants, fold, folded_text, has_cyrillic
+from core.restore.fold import even_variants, fold, folded_text, has_cyrillic, plain_form
 
 # 1.1.0: a name and time printed on the lines above a message, and a time printed after it, are
 # set aside like a label in front of it.
@@ -60,21 +60,25 @@ NUMBER = (
     rf"\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*(?:\s?(?:{_CUR}|[%\u2030])(?!\d))?"
 )
 # What is one number to a reader though a space, a dash or an apostrophe is inside it: "2 1/2",
-# "5-6", "555-1234", "5'000", and "20 000" where the space is one that holds a number together (an
-# ordinary space may stand between two numbers). "12-B" is not: no digit follows the dash.
-_FRACTION = "|".join(
-    [f"{a}[/\u2044]{b}" for b in (*range(2, 11), 12, 16) for a in range(1, b) if gcd(a, b) == 1]
+# "5-6", "555-1234", "5'000", "$ 500", and "20 000" where the space is one that holds a number
+# together (an ordinary space may stand between two numbers). "12-B" is not: no digit follows the
+# dash. "at 8 1/4" is not either: after such a word the fraction may be a date. Read in a text as
+# plain_marks leaves it.
+_FRACTION = r"(?:1/[2348]|2/3|3/[48]|[57]/8)(?![\d/])"
+_FRACTION_CHAR = "[\u00bc-\u00be\u2150-\u215e]"
+_GAP = r"[^\S\r\n]"
+_TIME_WORD = "".join(
+    rf"(?<!\b(?i:{w}){_GAP})" for w in ("at", "by", "on", "till", "until", "before", "after")
 )
+_AMOUNT = rf"(?<![\w.,:/])(?:[+-]|{_CUR}){{0,3}}"
 _MIXED = (
-    rf"(?<![\w.,:/\u2044])(?:{_DASH}|{_CUR}){{0,3}}\d+"
-    rf"[^\S\r\n]+(?:(?:{_FRACTION})(?![\d/\u2044])|[\u00bc-\u00be\u2150-\u215e])"
+    rf"{_AMOUNT}(?:\d+{_GAP}*{_FRACTION_CHAR}|{_TIME_WORD}\d+{_GAP}+{_FRACTION}|{_FRACTION_CHAR})"
 )
-_ONE = f"(?:{_MIXED}|{NUMBER})"
-_JOIN = (
-    r"(?:[\u2010-\u2015\u2212-]"
-    r"|(?<=\d)['\u2019\u02bc](?=\d)|(?<=\d)[\u00a0\u2007\u2009\u202f](?=\d{3}(?!\d)))"
-)
+_SPACED = rf"(?:(?<!\d)(?<!\d{_GAP})[+-]?{_CUR}{_GAP})?"  # "$ 500", but not "20 $ 500"
+_ONE = f"(?:{_MIXED}|{_SPACED}{NUMBER})"
+_JOIN = r"(?:-|(?<=\d)'(?=\d)|(?<=\d)\u00a0(?=\d{3}(?!\d)))"
 _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
+_HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
 WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'"), ("‘", "’"))
 CLOSING_MARKS = ".,;:!?"
 
@@ -137,6 +141,9 @@ class Outcome:
     total: int = 0  # verified matches before the MAX_MATCHES cap
     dropped: int = 0  # candidate matches that failed verification
     core: tuple[int, int] | None = None  # the part of the excerpt that was searched for, if found
+    # messages that hold the words but only by cutting a number short, so they are not found, and
+    # where in the excerpt those words start (find_every)
+    cut: dict[str, int] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- the excerpt side
@@ -270,11 +277,35 @@ def cores(excerpt: str) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------- the search
 
 
+def _plain_marks(text: str) -> tuple[str, Sequence[int]]:
+    """The text with every mark in its plain form, as in the tolerant fold ("．" is ".", an en dash
+    "-"), but with a space that holds a number together kept as one, and "½" as it is; and where
+    each character came from."""
+    if text.isascii():
+        return text, range(len(text))
+    out: list[str] = []
+    at: list[int] = []
+    for i, ch in enumerate(text):
+        if ch in _HOLDING_SPACES:
+            plain = "\u00a0"
+        else:
+            plain = plain_form(ch)
+            if "\u2044" in plain:  # "½", which would read as "21/2" after a 2, or the slash itself
+                plain = "/" if ch == "\u2044" else ch
+        out.append(plain)
+        at.extend([i] * len(plain))
+    return "".join(out), at
+
+
 @lru_cache(maxsize=64)
 def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
     """Where the numbers of a message are, each as a reader takes it. For the text as stored: the
     fold makes every space an ordinary one."""
-    return tuple(m.span() for m in _WHOLE_RE.finditer(text))
+    plain, at = _plain_marks(text)
+    return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _WHOLE_RE.finditer(plain)))
+
+
+encryption.on_lock(whole_numbers.cache_clear)  # no message text stays once a case is locked
 
 
 def _cuts_number(text: str, i: int, j: int) -> bool:
@@ -283,6 +314,10 @@ def _cuts_number(text: str, i: int, j: int) -> bool:
         k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
         if k and numbers[k - 1][1] > at:
             return True
+    return False
+
+
+def _never(_i: int, _j: int) -> bool:
     return False
 
 
@@ -368,7 +403,15 @@ class Index:
                 self._folded[level] = [folded_text(b.text) for b in self.bodies]
         return self._folded[level]
 
-    def search(self, excerpt: str, method: MatchMethod, segs: list[tuple[int, int]]) -> list[Found]:
+    def search(
+        self,
+        excerpt: str,
+        method: MatchMethod,
+        segs: list[tuple[int, int]],
+        cut: set[str] | None = None,
+    ) -> list[Found]:
+        """The messages that hold the pieces. With cut, it gets the ids of those that hold them
+        only by cutting a number of the message short, which are never returned."""
         out: list[Found] = []
         # a time was set aside after these words, so they count only at a message's end (verify)
         last = WORD_RE.search(excerpt, segs[-1][1]) is not None
@@ -381,6 +424,8 @@ class Index:
                 spans = _find_in_order(needles, body.text, last, cuts)
                 if spans:
                     out.append(Found(body.record_id, body.ref, method, tuple(spans), tuple(segs)))
+                elif cut is not None and _find_in_order(needles, body.text, last, _never):
+                    cut.add(body.record_id)
             return out
         level = _LEVEL[method]
         cyrillic_excerpt = any(has_cyrillic(excerpt[a:b]) for a, b in segs)
@@ -403,6 +448,8 @@ class Index:
             if spans:
                 mapped = tuple(f.span(i, j) for i, j in spans)
                 out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))
+            elif cut is not None and _find_in_order(needles, f.text, last, _never):
+                cut.add(body.record_id)
         return out
 
     def body_text(self, record_id: str) -> str | None:
@@ -438,6 +485,7 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
     with its first match: the fullest part, the strictest method. times: as in core_groups, for
     an exhibit's message, never for words a document quotes."""
     texts = index.texts
+    cut: dict[str, int] = {}
     for group in core_groups(excerpt, times):
         best: dict[str, Found] = {}
         dropped = 0
@@ -445,7 +493,10 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
         for core in group:
             segs = segments(excerpt, *core)
             for method in METHODS:
-                candidates = index.search(excerpt, method, segs)
+                short: set[str] = set()
+                candidates = index.search(excerpt, method, segs, short)
+                for rid in short:
+                    cut.setdefault(rid, core[0])
                 good = [c for c in candidates if verify(excerpt, texts[c.record_id], c)]
                 dropped += len(candidates) - len(good)
                 if good and decided is None:
@@ -454,8 +505,8 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
                     best.setdefault(c.record_id, c)
         if best:
             found = list(best.values())
-            return Outcome(found=found, total=len(found), dropped=dropped, core=decided)
-    return Outcome()
+            return Outcome(found=found, total=len(found), dropped=dropped, core=decided, cut=cut)
+    return Outcome(cut=cut)
 
 
 # ---------------------------------------------------------------- verification

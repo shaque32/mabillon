@@ -121,6 +121,14 @@ def fold(text: str, level: Level = "tolerant") -> Folded:
     return Folded("".join(chars), tuple(starts), tuple(ends))
 
 
+def plain_form(ch: str) -> str:
+    """One character as the tolerant fold reads it, letter case and spaces aside: "" for one that
+    is not seen."""
+    if ch in _IGNORABLE:
+        return ""
+    return "".join(_QUOTE_MAP.get(c, c) for c in unicodedata.normalize("NFKC", ch))
+
+
 class _Marked(Exception):
     """A combining mark: what it folds to depends on the character before it."""
 
