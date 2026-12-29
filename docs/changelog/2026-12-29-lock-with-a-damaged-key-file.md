@@ -14,6 +14,8 @@
 - Verified: new tests with a damaged and an unreadable `case.key` check that the key, the Selection
   index and the audit's records are gone, and that a running audit keeps no new copy; they fail
   without the fix. The same for each way the app closes a case.
-- Open: nothing known.
+- Open: a case left by opening another one stays unlocked, as before (the case list shows it as
+  open), until it is locked or Mabillon closes. The local model library may keep its last prompt's
+  tokens until the next prompt or until Mabillon closes; read in its source, not measured.
 - Affects: privacy
 - Status doc: no change

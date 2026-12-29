@@ -664,6 +664,40 @@ def test_screen_closes_a_case_whose_drive_went_away(app, open_case, monkeypatch,
     assert app.case is None and encryption.unlocked_key(key_id) is None
     page = get(app, "/cases")  # says why, and still lists the case
     assert page.status == 200 and "Case closed" in page.text and "cannot read" in page.text
+    assert "Not known" in page.text and "Not encrypted" not in page.text
+    post(app, "/case/open", case=case.folder.name)
+    assert "Not opened: the case cannot be read" in get(app, "/cases").text
+
+
+def test_screen_on_one_plain_database_opens_it_again_after_a_read_error(tmp_path, monkeypatch):
+    case = cases.create_case(tmp_path, "Synthetic single", EXPERT)
+    app = App(db_path=case.db, port=PORT, model_check=None)
+    post(app, "/expert", name="Test Expert")
+    assert app.case is not None and "action='/case/open'" not in get(app, "/cases").text
+    is_file = Path.is_file
+
+    def gone(p: Path) -> bool:
+        if p == case.db:
+            raise OSError(5, "Input/output error", str(p))
+        return is_file(p)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "is_file", gone)
+        get(app, "/setup")
+    assert app.case is None
+    assert "/case/open" in get(app, "/cases").text
+    post(app, "/case/open")
+    assert app.case is not None
+
+
+def test_a_case_that_could_not_be_made_keeps_no_key(tmp_path, monkeypatch):
+    def full(conn: sqlite3.Connection) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(cases, "apply_schema", full)
+    with pytest.raises(OSError, match="No space left"):
+        cases.create_case(tmp_path, "Synthetic full", EXPERT, passphrase=PASS)
+    assert not cases._new_recovery and not encryption._keys
 
 
 def test_screen_says_when_the_cases_folder_cannot_be_read(app, open_case, monkeypatch):
@@ -716,12 +750,13 @@ def test_screen_lock_says_what_still_opens_a_case_without_its_key_file(app, open
 
 
 def test_screen_lock_drops_a_refused_claim_and_the_names_the_filler_read(app, open_case):
-    post(app, "/claim/add", paragraph="1", text="Synthetic claim words", id="X1", type="none")
-    assert app._claim_draft is not None
+    typed = "Synthetic claim: guilty"  # a word the screen never says, so it keeps what was typed
+    post(app, "/claim/add", paragraph="1", text=typed, id="X1", type="none")
+    assert app._claim_draft is not None and typed in app._typed
     assumption_filler._identifier_patterns("synthetic_dana")
     assumption_filler._plain_main_clause_re(("Synthetic Dana",))
-    post(app, "/case/lock")
-    assert app.case is None and app._claim_draft is None
+    app._close_locked()  # as when its key file fails: no form follows to replace what was typed
+    assert app.case is None and app._claim_draft is None and not app._typed
     assert assumption_filler._identifier_patterns.cache_info().currsize == 0
     assert assumption_filler._plain_main_clause_re.cache_info().currsize == 0
 
@@ -735,7 +770,7 @@ def test_screen_locks_a_half_encrypted_case_whose_key_file_is_gone(app):
     assert protect.state(case) == "plain" and encryption.unlocked_key(key_id) is not None
     post(app, "/case/lock")
     assert app.case is None and encryption.unlocked_key(key_id) is None
-    assert "it opens without a passphrase" in get(app, "/cases").text
+    assert "no passphrase needed" in get(app, "/cases").text
 
 
 def test_screen_encrypts_an_existing_case_on_request_only(app, inputs, tmp_path):

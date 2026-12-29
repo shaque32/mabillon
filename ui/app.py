@@ -394,6 +394,7 @@ class App:
         self.recovery = None
         self.last_check = None
         self._claim_draft = None
+        self._typed = []
         self._forget(case)
 
     def _close_missing(self) -> str | None:
@@ -1347,11 +1348,12 @@ class App:
                     blocked = _chain_problem(single)
             except OSError as err:
                 blocked = f"cannot read: {err.strerror or err}"
-            return self._html(
-                pages.cases_page(page, None, [], str(single.db if single else ""), locked, blocked)
-            )
+            shut = single is not None and self.case is None and not locked and blocked is None
+            path = str(single.db if single else "")
+            return self._html(pages.cases_page(page, None, [], path, locked, blocked, shut))
         rows = []
         for c in listed:
+            lock = "unknown"
             try:
                 lock = _lock_state(c)
                 if lock in ("locked", "partial-locked"):
@@ -1366,8 +1368,10 @@ class App:
                             state = f"Review blocked: {err.problem}"
                     finally:
                         conn.close()
-            except (*db.Error, InvariantViolation, CaseLocked, EncryptionError, OSError) as err:
-                lock, state = "plain", f"cannot read: {err}"
+            except (CaseLocked, EncryptionError, OSError) as err:  # e.g. its key file is missing
+                lock, state = "unknown", f"cannot read: {err}"
+            except (*db.Error, InvariantViolation) as err:
+                state = f"cannot read: {err}"
             rows.append((c.folder.name, c.name, state, lock))
         return self._html(pages.cases_page(page, self.home, rows, None))
 
@@ -1430,17 +1434,19 @@ class App:
                 raise ReviewError("no such case")
             target = match[0]
         unlocked = False
-        if protect.is_locked(target):
-            try:
-                encryption.unlock(target.db, f.get("passphrase", ""))
-            except encryption.WrongSecret as err:
-                raise ReviewError(str(err)) from err
-            unlocked = True
         try:
+            if protect.is_locked(target):
+                encryption.unlock(target.db, f.get("passphrase", ""))
+                unlocked = True
             self.open_case(target)
-        except BaseException:
+        except BaseException as err:
             if unlocked:
                 self._forget(target)  # not opened, so its key does not stay in memory
+            if isinstance(err, encryption.WrongSecret):
+                raise ReviewError(str(err)) from err
+            if isinstance(err, OSError):
+                why = err.strerror or err
+                raise ReviewError(f"the case cannot be read ({why}). Is its drive there?") from err
             raise
         return f"Unlocked and opened {target.name}." if unlocked else f"Opened {target.name}."
 
@@ -1495,10 +1501,9 @@ class App:
             missing = (
                 f"Closed {case.name} and dropped its key, but its key file {kp.name} is missing"
             )
-            if encryption.database_is_plain(case.db):
-                return (
-                    f"{missing} and its database is not encrypted: it opens without a passphrase."
-                )
+            with contextlib.suppress(OSError):  # it is closed all the same
+                if encryption.database_is_plain(case.db):
+                    return f"{missing} and its database is not encrypted: no passphrase needed."
             return f"{missing}. Put it back beside the database to open the case again."
         return f"Locked {case.name}. Its passphrase or recovery key opens it again."
 

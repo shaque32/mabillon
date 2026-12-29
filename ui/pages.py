@@ -4294,6 +4294,7 @@ LOCK_LABEL = {
     "open": "Encrypted",
     "partial": "Encryption not finished: part of this case is still readable on disk",
     "partial-locked": "Encryption not finished: part of this case is still readable on disk",
+    "unknown": "Not known",
 }
 
 
@@ -4318,11 +4319,13 @@ def cases_page(
     single: str | None,
     single_locked: bool = False,
     single_blocked: str | None = None,
+    single_shut: bool = False,
 ) -> str:
-    """rows: (folder name, case name, one-line state, lock state: plain | locked | open).
+    """rows: (folder name, case name, one-line state, lock state: plain | locked | open | unknown).
     single: the database path when the screen was started on one case database (`--db`),
     which has no cases folder; single_locked when that database is encrypted and locked;
-    single_blocked: why that database cannot be opened for review (a broken audit log).
+    single_blocked: why that database cannot be opened for review (a broken audit log);
+    single_shut when it is neither, but closed (e.g. its drive went away and is back).
 
     The first screen after install: the case list, then one card to make a case. One button is
     primary, the likely next click: "Make the case" while there are no cases, a lone case's
@@ -4344,6 +4347,10 @@ def cases_page(
         if single_blocked:
             out.append(
                 f"<div class='flash err'><strong>Review blocked.</strong> {e(single_blocked)}</div>"
+            )
+        if single_shut:
+            out.append(
+                page.form("/case/open", "<button type='submit' class='primary'>Open</button>")
             )
         out.append("</div>")
         return page.wrap("Cases", "".join(out))
