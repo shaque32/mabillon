@@ -21,7 +21,7 @@ from collections.abc import Collection, Iterable
 from urllib.parse import quote as urlquote
 
 from core import pipeline
-from core.audit import challenge, claim_search, near_miss, testability
+from core.audit import challenge, claim_answer, near_miss, search_card, testability
 from core.audit.context import ContextLine, build_context
 from core.audit.record_search import RecordSearch
 from core.claims import guard as claim_guard
@@ -2716,7 +2716,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
     claim_flags = F.active_flags(conn, c.id)
     flagged = {f.evidence_id for f in claim_flags if f.evidence_id}
     groups = _groups(st)
-    searched = claim_search.shown(conn, pipeline.view_run(conn), c.id)  # None: it did not run
+    searched = search_card.shown(conn, pipeline.view_run(conn), c.id)  # None: it did not run
     decided_items = dict(groups).get(DECIDED_GROUP, [])
     by_assumption = {a.id: a for a in st.assumptions}
     # the lines as "What has to be true" lists them: core ones first, and among those the
@@ -3521,7 +3521,7 @@ def _model_words(text: str) -> str:
     return "".join([*out, e(text[at:])])
 
 
-def _finding_words(part: claim_search.claim_answer.Part) -> str:
+def _finding_words(part: claim_answer.Part) -> str:
     c = part.confirm
     if part.finding == "confirm" and c is not None:
         if c.account:
@@ -3546,7 +3546,7 @@ NO_ANSWER = {
 def _claim_search_card(
     page: Page,
     conn: sqlite3.Connection,
-    x: claim_search.Shown | None,
+    x: search_card.Shown | None,
     sources: screen_records.Sources,
     back: str,
 ) -> str:
@@ -3569,7 +3569,7 @@ def _claim_search_card(
         if x.parts
         else f"<p>{e(NO_ANSWER.get(x.outcome, NO_ANSWER['unfinished']))}</p>"
     )
-    asked = "".join(f"<li>{claim_search.search_words(a, q)}</li>" for a in x.searches)
+    asked = "".join(f"<li>{search_card.search_words(a, q)}</li>" for a in x.searches)
     files = "".join(f"<li>{q(sources.get(sid)[0])}: {e(holds)}.</li>" for sid, holds in x.files)
     return (
         "<section class='agent' id='claim-search'>"
@@ -3598,11 +3598,11 @@ def _kept_under(conn: sqlite3.Connection, ids: list[str]) -> list[tuple[str, str
 def _claim_part(
     page: Page,
     conn: sqlite3.Connection,
-    x: claim_search.Shown,
-    p: claim_search.ShownPart,
+    x: search_card.Shown,
+    p: search_card.ShownPart,
     sources: screen_records.Sources,
     back: str,
-    prev: claim_search.ShownPart | None = None,
+    prev: search_card.ShownPart | None = None,
 ) -> str:
     part, anchor = p.part, f"claim-part-{p.n}"
     out = [
@@ -3629,7 +3629,7 @@ def _claim_part(
         )
     if part.searches:
         used = "; ".join(
-            claim_search.search_words(
+            search_card.search_words(
                 {"search": s.search, "filters": s.filters, "found": s.found}, q
             )
             for s in part.searches

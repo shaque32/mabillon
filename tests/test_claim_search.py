@@ -19,6 +19,7 @@ import pytest
 
 from core import pipeline
 from core.audit import claim_search as cs
+from core.audit import search_card
 from core.audit._llm_json import (
     CloudPaused,
     load_prompt,
@@ -492,7 +493,7 @@ def test_a_model_that_stops_leaves_the_audit_complete(tmp_path):
     run = pipeline.last_run(conn)
     assert run is not None and set(run["manifest"]) == {"C05"}
     assert len(_log(conn, cs.ROUND_ACTION)) == 1 and _log(conn, cs.ANSWER_ACTION) == []
-    assert cs.shown(conn, run, "C05").outcome == "unfinished"
+    assert search_card.shown(conn, run, "C05").outcome == "unfinished"
     assert not failed(_verify(conn))
     conn.close()
 
@@ -556,14 +557,14 @@ def test_an_expert_decides_one_part_and_the_verdict_stays(audited, tmp_path):
     conn = _copy(audited[0], tmp_path)
     run = pipeline.last_run(conn)
     before = _tables(conn)
-    shas = [p.sha256 for p in cs.shown(conn, run, "C05").parts]
+    shas = [p.sha256 for p in search_card.shown(conn, run, "C05").parts]
     decide_claim_part(conn, "C05", shas[0], True, EXAMINER)
     decide_claim_part(conn, "C05", shas[1], False, EXAMINER, "Not in the files.")
-    got = cs.shown(conn, run, "C05")
+    got = search_card.shown(conn, run, "C05")
     assert [p.decided and p.decided.accepted for p in got.parts] == [True, False, None]
     assert got.undecided == 1
     decide_claim_part(conn, "C05", shas[0], False, EXAMINER)  # the latest one stands
-    assert cs.shown(conn, run, "C05").parts[0].decided.accepted is False
+    assert search_card.shown(conn, run, "C05").parts[0].decided.accepted is False
     assert _tables(conn) == before
     assert redecide(conn, EXAMINER) is not None
     assert _tables(conn)["evidence_items"] == before["evidence_items"]
@@ -572,13 +573,13 @@ def test_an_expert_decides_one_part_and_the_verdict_stays(audited, tmp_path):
     (first, *_) = _log(conn, cs.ACCEPT_ACTION)
     assert first["part_sha256"] == shas[0] and first["changes_verdict"] is False
     # the re-run verdicts still show the search of the audit they came from
-    assert cs.shown(conn, pipeline.last_run(conn), "C05").parts[1].decided.reason
+    assert search_card.shown(conn, pipeline.last_run(conn), "C05").parts[1].decided.reason
     conn.close()
 
 
 def test_only_an_expert_decides_and_only_what_is_on_screen(audited, tmp_path):
     conn = _copy(audited[0], tmp_path)
-    sha = cs.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
+    sha = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
     for actor in ("counsel:Lee Park", "system", "expert:"):
         with pytest.raises(ReviewError):
             decide_claim_part(conn, "C05", sha, True, actor)
@@ -592,12 +593,12 @@ def test_only_an_expert_decides_and_only_what_is_on_screen(audited, tmp_path):
 @pytest.mark.parametrize("what", ["record", "claim"])
 def test_a_decision_does_not_carry_over_to_a_changed_part(audited, tmp_path, what):
     conn = _copy(audited[0], tmp_path)
-    sha = cs.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
+    sha = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
     if what == "record":
         conn.execute("UPDATE messages SET body = 'need 2 more by friday ok' WHERE id = ?", (MSG,))
     else:
         set_claim_status(conn, "C05", ClaimStatus.EDITED, EXAMINER, text="Edited.")
-    assert not cs.shown(conn, pipeline.last_run(conn), "C05").parts[0].current
+    assert not search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].current
     with pytest.raises(ReviewError, match="changed after the claim search"):
         decide_claim_part(conn, "C05", sha, True, EXAMINER)
     conn.close()
@@ -790,7 +791,7 @@ def test_the_progress_page_counts_the_search_and_stop_ends_it_after_the_claim(tm
     run = pipeline.last_run(conn)
     assert run is not None and set(run["manifest"]) == {"C05", "C04"}
     assert [a["claim_id"] for a in _log(conn, cs.ANSWER_ACTION)] == ["C05"]
-    assert cs.shown(conn, run, "C04") is None
+    assert search_card.shown(conn, run, "C04") is None
     conn.close()
 
 
@@ -864,7 +865,7 @@ def _verify(conn) -> list:  # noqa: ANN001
 
 def test_verify_bundle_runs_the_searches_and_checks_again_without_a_model(audited, tmp_path):
     conn = _copy(audited[0], tmp_path)
-    sha = cs.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
+    sha = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
     decide_claim_part(conn, "C05", sha, True, EXAMINER)
     findings = verify_bundle(_export(conn, tmp_path / "b.zip"))
     assert not failed(findings), [f for f in findings if f.level == FAIL]
@@ -876,7 +877,7 @@ def test_verify_bundle_runs_the_searches_and_checks_again_without_a_model(audite
 @pytest.mark.parametrize("include", [None, ["prompts"], ["records"], ["records", "prompts"]])
 def test_a_scoped_bundle_still_verifies(audited, tmp_path, include):
     conn = _copy(audited[0], tmp_path)
-    sha = cs.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
+    sha = search_card.shown(conn, pipeline.last_run(conn), "C05").parts[0].sha256
     decide_claim_part(conn, "C05", sha, True, EXAMINER)
     path = _export(conn, tmp_path / "b.zip", include=include)
     findings = verify_bundle(path)
@@ -938,7 +939,7 @@ def test_a_decision_by_anyone_but_an_expert_or_on_no_part_fails(audited, tmp_pat
         folder.mkdir()
         conn = _copy(audited[0], folder)
         run = pipeline.last_run(conn)
-        real = cs.shown(conn, run, "C05").parts[0].sha256
+        real = search_card.shown(conn, run, "C05").parts[0].sha256
         with conn:
             audit_log.append(
                 conn,

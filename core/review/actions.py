@@ -205,10 +205,10 @@ def decide_claim_part(
     record needs a new one, and a page left open across either decides nothing. It is logged and
     does not change the verdict: nothing in core/audit/rules.py reads it."""
     from core import pipeline
-    from core.audit import claim_search
+    from core.audit import claim_search, search_card
 
     _expert(actor)
-    shown = claim_search.shown(conn, pipeline.view_run(conn), claim_id)
+    shown = search_card.shown(conn, pipeline.view_run(conn), claim_id)
     part = next((p for p in shown.parts if p.sha256 == part_sha256), None) if shown else None
     if shown is None or part is None:
         raise ReviewError(f"no such part in the claim search on screen for {claim_id}")
