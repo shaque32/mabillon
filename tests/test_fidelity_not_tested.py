@@ -217,3 +217,25 @@ def test_a_record_named_only_in_a_refused_answer_stays_out_of_the_bundle(tmp_pat
     row = conn.execute("SELECT rowid FROM messages WHERE id = ?", (mid,)).fetchone()[0]
     assert row not in p.keep["messages"]
     conn.close()
+
+
+def test_an_audit_stored_without_the_named_records_exports_without_them(tmp_path, monkeypatch):
+    append = pipeline.audit_log.append
+
+    def older(conn, when, actor, action, payload, *a, **k):  # noqa: ANN001, ANN002, ANN003, ANN202
+        payload = {k: v for k, v in payload.items() if k != "not_tested_records"}
+        return append(conn, when, actor, action, payload, *a, **k)
+
+    monkeypatch.setattr(pipeline.audit_log, "append", older)
+    case = _made(tmp_path / "case01.db", SPOKEN)
+    monkeypatch.undo()
+    conn = connect(case[2])
+    assert _logged(case).startswith(MAYBE_SPOKEN)
+    assert "not_tested_records" not in pipeline.view_run(conn)
+    out = tmp_path / "bundle.zip"
+    export.export_bundle(conn, out, "expert:Test Expert", counsel_confirmed=True)
+    assert not [f for f in verify_bundle(out) if f.level == FAIL]
+    with zipfile.ZipFile(out) as z:
+        for table in ("calls", "messages"):
+            assert not z.read(next(n for n in z.namelist() if n.endswith(f"tables/{table}.jsonl")))
+    conn.close()
