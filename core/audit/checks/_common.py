@@ -29,6 +29,7 @@ from core.contracts import (
     check_id,
 )
 from core.enrich.local_time import epoch_note
+from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded as forwarded_records
 from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
 from core.zones import device_zones, resolve_zone
@@ -1314,6 +1315,14 @@ def _ends_sentence(quote: str, tail: str) -> bool:
     return not first or first in _SENTENCE_ENDS or _is_emoji(first)
 
 
+def holds_quote(quote: str, body: str) -> bool:
+    """Whether the body contains the quote word-aligned, verbatim but for the fold (fold_text). A
+    record that writes two texts is stored with both, a bar between them (TEXTS_APART): the quote
+    must sit in one of them."""
+    want = fold_text(quote)
+    return any(find_quote(want, fold_text(t)) is not None for t in body.split(TEXTS_APART))
+
+
 def sentence_aligned(quote: str, body: str) -> bool:
     """True when some place the quote sits in the body (folded, word-aligned) begins and ends
     where a sentence or clause may: the whole message always does ("ok see you at 5"), as do
@@ -1321,7 +1330,11 @@ def sentence_aligned(quote: str, body: str) -> bool:
     "got the money" in "got the money, come get it". A quote that stops before more words with
     no mark between ("ok see you at 5" in "ok see you at 5 bring the stuff"), or starts inside
     a clause ("text me about it" in "dont text me about it"), does not: code cannot tell whether
-    the words left out change what the quoted ones say."""
+    the words left out change what the quoted ones say. Of two texts (holds_quote), one."""
+    return any(_aligned_in(quote, t) for t in body.split(TEXTS_APART))
+
+
+def _aligned_in(quote: str, body: str) -> bool:
     want, text = fold_text(quote).strip(), fold_text(body)
     # The same fold with each run of spaces that holds a line break kept as one line break: one
     # character for each run either way, so a match in one sits at the same place in the other.
@@ -1340,7 +1353,6 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
     (fold_text). Embedded copies stay in: a copy carrying the words makes a quote-picked check
     rest on a forwarded record, so it comes out inconclusive and names the copy, never a
     changed holds or fails."""
-    want = fold_text(text)
     # The longest piece the fold never changes narrows the scan; it sits in every match as is.
     piece = max(_FOLDED_AWAY.split(text), key=len, default="")
     if piece:
@@ -1348,9 +1360,7 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
     else:
         rows = data.conn.execute(_MSG_SQL + " ORDER BY m.id")
     return [
-        row
-        for row in (_message_row(r, data) for r in rows)
-        if find_quote(want, fold_text(row.text or ""))
+        row for row in (_message_row(r, data) for r in rows) if holds_quote(text, row.text or "")
     ]
 
 

@@ -9,8 +9,9 @@
     time, and the finer is kept. A time with no offset, a date alone or a value that cannot be read
     beside a time with an offset leaves that time where the two can be one.
   - Two texts: both kept, one under the other with a line holding "|" between them, so no quotation
-    matches words that run from one into the next, and the quote check refuses one that takes in the bar
-    (quote check 1.2.1). A call's two lengths: no length. Two receivers of a
+    matches words that run from one into the next, and neither the quote check (1.2.1)
+    nor a claim's own quotation matches words that take in the bar. A message that itself writes a line
+    with only "|" is read the same way: a quotation across that line matches nothing, and the claim stays open. A call's two lengths: no length. Two receivers of a
     message: both kept.
   - A name in one From column and an identifier in another are never joined: the first is kept, and
     where one only is marked the phone owner's there is no direction and no side.
@@ -23,6 +24,10 @@
     not read. The report's time zone is not given to a "Device local" column beside another time column.
   - "Timestamp: Date" and "Timestamp: Time" beside a "Timestamp" are read with it. A Date alone was not
     read and not named, and the two together hid the Timestamp and its offset, so no time was stored.
+  - The first time column too is read in the date format its name states ("Timestamp (DD/MM/YYYY)"), where
+    only the values, or another table of the report, decided. The coverage page says so, as for AXIOM.
+  - A placeholder time that no UTC date can hold (year 1 at UTC+3, year 9999 at UTC-3) stopped the whole import.
+    It is now kept as written, with no UTC time.
   - A From or To cell of one contact named "Acme, Inc." or "Reyes, M." is one party with that name, where
     "Inc." was read as a second one.
   - The line "more than one sender, where only the first was kept" no longer counts one sender
@@ -36,7 +41,7 @@
     twice against the record's own fields.
   Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
   tracer 0.8.2, quote check 1.2.1.
-- Where: branch `claude/project-thread-jc9qvd` (its own PR once #394 is on main)
+- Where: PR #398
 - Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 at e9cc8a1b, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
   27,500 random UFDR messages and calls that write fields up to three times: the three readers agree on

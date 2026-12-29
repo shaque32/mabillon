@@ -66,6 +66,7 @@ from core.ingest.cellebrite_common import (
     _Writer,
     coverage_payload,
     extraction_type,
+    named_once,
     norm,
     parse_parties,
     parse_time,
@@ -1208,7 +1209,7 @@ class _Mapper:
         if kind is RecordKind.CHATS and text(chat_id) is None:
             ps = parties.get("participants") or thread_parties(
                 parties.get("from", []),
-                parties.get("to", []),
+                named_once(parties.get("to", [])),
                 self.app or "unknown",
             )
             ids = sorted(p.identifier or f"name:{p.name}" for p in ps)

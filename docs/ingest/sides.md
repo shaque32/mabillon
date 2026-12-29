@@ -162,7 +162,8 @@ public test phones writes any field twice, so this rests on synthetic files):
   it (an Excel date cell at 00:00:00 may be one), or a value that cannot be read.
 - **Zone names are not applied**, so two times with two zone names are two times, and one with a zone
   name beside one with none is listed.
-- **Each time column is read as its own header says**, its offset and its order of day and month. The
+- **Each time column is read as its own header says**, its offset and its order of day and month, the
+  first or only one included. A placeholder no UTC date can hold (year 1 at UTC+3) is kept as written. The
   report's time zone is not given to a column whose header names another ("Device local") in a table
   with a further time column.
   Where a sheet has a Date column and several Time columns, each is read with the date. Two clocks
@@ -172,7 +173,8 @@ public test phones writes any field twice, so this rests on synthetic files):
   is kept and the record is listed. Where one only of the two is marked the owner's, who sent it is
   not known: M1' or C1'. Two lines of one Excel or AXIOM cell are one field, not two: a line with
   no identifier may be the rest of the name above it, so the first line is the sender, as before, and
-  the record is listed; two identifiers are two senders.
+  the record is listed; two identifiers are two senders. A name broken over the lines of one cell that
+  another column of that side writes whole ("Maria", "Reyes" beside "Maria Reyes") is that one name.
 - **AXIOM's `Sender ID` beside a filled `Sender`** is only compared, never stored: beside a name it adds no
   second sender, and one that is another identifier than Sender's lists the record. The owner's mark
   counts on either.
@@ -199,7 +201,7 @@ public test phones writes any field twice, so this rests on synthetic files):
   day or clock time, are listed when only another zone would show them so, and else give no time. Any
   other Date and Time beside a whole time ("Call Date" beside "Timestamp") are read as before, and the
   column not read is named. A UFDR call's StartTime is read only where it
-  writes no TimeStamp or DateTime. In AXIOM a time field of the same name with another zone or date
+  writes no TimeStamp or DateTime; beside one, two StartTimes that differ list the call. In AXIOM a time field of the same name with another zone or date
   format is read in its own.
 - A record that writes anything twice is never dropped as a copy of another.
 - A contact's or account's field written twice is only named on the coverage page, first value kept.

@@ -1431,6 +1431,24 @@ def parse_parties(cell: Cell, reflowed: bool = False) -> list[Party]:
     return out
 
 
+def _names_rejoined(cells: list[list[Party]]) -> list[Party]:
+    """The parties of every column of one side. A cell that breaks one name over its lines, where
+    another column writes the name whole ("Maria", "Reyes" beside "Maria Reyes"), names that one
+    party. Lines that no other column joins stay apart."""
+
+    def one(i: int, ps: list[Party]) -> list[Party]:
+        names = [p.name for p in ps]
+        if len(ps) < 2 or None in names or any(p.identifier is not None for p in ps[1:]):
+            return ps
+        whole = " ".join(str(n) for n in names)
+        others = (p for j, c in enumerate(cells) if j != i for p in c)
+        if not any(plain_name(p.name) == plain_name(whole) for p in others):
+            return ps
+        return [replace(ps[0], name=whole, owner=any(p.owner for p in ps))]
+
+    return [p for i, ps in enumerate(cells) for p in one(i, ps)]
+
+
 # ---------------------------------------------------------------- times
 
 
@@ -1560,13 +1578,6 @@ class DateOrder:
         return "undecided"
 
 
-def _to_ts(naive: datetime, offset_min: int | None, raw: str) -> Timestamp:
-    if offset_min is None:
-        return Timestamp(utc=None, offset_min=None, raw=raw)
-    aware = naive.replace(tzinfo=timezone(timedelta(minutes=offset_min)))
-    return Timestamp(utc=aware.astimezone(UTC), offset_min=offset_min, raw=raw)
-
-
 @dataclass
 class TimeResult:
     ts: Timestamp
@@ -1582,6 +1593,22 @@ def _no_utc(raw: str | None, problem: TimeProblem | None) -> TimeResult:
     return TimeResult(Timestamp(utc=None, offset_min=None, raw=raw), problem=problem)
 
 
+def _instant(aware: datetime, raw: str, from_fallback: bool = False) -> TimeResult:
+    """A time with an offset, as UTC. A placeholder at the edge of the calendar ('0001-01-01
+    00:00:00(UTC+3)') may have no UTC time a date can hold: it is no time, kept as written."""
+    offset = int(aware.utcoffset().total_seconds() // 60)  # type: ignore[union-attr]
+    try:
+        utc = aware.astimezone(UTC)
+    except OverflowError:
+        return _no_utc(raw, TimeProblem.UNPARSED)
+    ts = Timestamp(utc=utc, offset_min=offset, raw=raw)
+    return TimeResult(ts, offset_from_fallback=from_fallback)
+
+
+def _at_offset(naive: datetime, offset_min: int) -> datetime:
+    return naive.replace(tzinfo=timezone(timedelta(minutes=offset_min)))
+
+
 def parse_time(
     value: Cell, order: DateOrder, fallback_offset: int | None, raw_override: str | None = None
 ) -> TimeResult:
@@ -1592,8 +1619,7 @@ def parse_time(
     if isinstance(value, datetime):
         raw = raw_override or value.isoformat(sep=" ")
         if value.tzinfo is not None:
-            off = int(value.utcoffset().total_seconds() // 60)  # type: ignore[union-attr]
-            return TimeResult(Timestamp(utc=value.astimezone(UTC), offset_min=off, raw=raw))
+            return _instant(value, raw)
         return _with_fallback(value, fallback_offset, raw)
     if isinstance(value, int | float) and not isinstance(value, bool):
         return _no_utc(raw_override or text(value), TimeProblem.NUMERIC)
@@ -1607,8 +1633,7 @@ def parse_time(
     except ValueError:
         return _no_utc(raw, _diagnose(s, order))
     if iso.tzinfo is not None:
-        off = int(iso.utcoffset().total_seconds() // 60)  # type: ignore[union-attr]
-        return TimeResult(Timestamp(utc=iso.astimezone(UTC), offset_min=off, raw=raw))
+        return _instant(iso, raw)
     if len(s) <= 10:
         return _no_utc(raw, TimeProblem.DATE_ONLY)
     return _with_fallback(iso, fallback_offset, raw)
@@ -1630,7 +1655,7 @@ def _diagnose(s: str, order: DateOrder) -> TimeProblem:
 def _with_fallback(naive: datetime, fallback_offset: int | None, raw: str) -> TimeResult:
     if fallback_offset is None:
         return _no_utc(raw, TimeProblem.NO_OFFSET)
-    return TimeResult(_to_ts(naive, fallback_offset, raw), offset_from_fallback=True)
+    return _instant(_at_offset(naive, fallback_offset), raw, from_fallback=True)
 
 
 def _parse_match(
@@ -1669,9 +1694,9 @@ def _parse_match(
     except ValueError:
         return _no_utc(raw, TimeProblem.UNPARSED)
     if m.group("utc"):
-        return TimeResult(_to_ts(naive, parse_offset(m.group("off")), raw))
+        return _instant(_at_offset(naive, parse_offset(m.group("off"))), raw)
     if m.group("bare"):
-        return TimeResult(_to_ts(naive, parse_offset(m.group("bare")), raw))
+        return _instant(_at_offset(naive, parse_offset(m.group("bare"))), raw)
     return _with_fallback(naive, fallback_offset, raw)
 
 
@@ -1778,7 +1803,7 @@ class Row:
         """The parties a field names: of every From and every To column, else of the first
         filled one."""
         cells = self.every(f) if f in ("from", "to") else [self.get(f)]
-        return [p for c in cells for p in parse_parties(c, self.reflowed)]
+        return _names_rejoined([parse_parties(c, self.reflowed) for c in cells])
 
     def written(self, f: str) -> bool:
         """True when the record writes something under this party field, even something that
@@ -1863,7 +1888,8 @@ class TableCoverage:
     header_offsets: dict[str, int] = field(default_factory=dict)  # column -> offset applied
     header_zone_names: dict[str, str] = field(default_factory=dict)  # column -> zone, not applied
     date_order: str | None = None
-    date_order_basis: str | None = None  # 'this table', 'other tables in the report', 'none'
+    # 'this table', 'field name' (its time column's), 'other tables in the report', 'none'
+    date_order_basis: str | None = None
     time_problems: Counter[str] = field(default_factory=Counter)
     time_problem_locators: dict[str, list[str]] = field(default_factory=dict)
     app_from_title: str | None = None
@@ -2255,7 +2281,9 @@ def _clock_beside(value: Cell, used: str, whole: list[_Reading], tctx: TimeConte
     own = next(((r, at) for r in whole if (at := _as_written(r)) is not None), None)
     if _holds_date_and_time(value) or own is None:
         return _reading(value, used, tctx)
-    near = [own[1].date() + timedelta(days=n) for n in (0, -1, 1)]
+    on = own[1].date()
+    near = [on + timedelta(days=n) for n in (0, -1, 1)
+            if date.min.toordinal() <= on.toordinal() + n <= date.max.toordinal()]  # fmt: skip
     read = [_reading(f"{day.isoformat()} {text(value)}", used, tctx) for day in near]
     best = next((r for r in read if _agree([*whole, r])[0] is not None), read[0])
     ts = best.res.ts.model_copy(update={"raw": str(text(value))})
@@ -2511,14 +2539,37 @@ def _named_order(qualifier: str | None) -> str | None:
     return order if order in ("dmy", "mdy") else None
 
 
+def _table_order(rows: list[Row], hm: HeaderMap, cov: Coverage) -> tuple[DateOrder, str]:
+    """The day/month order a table's time columns are read with when none was stated at import,
+    and what decides it: the values of those whose name states no date format, else the first
+    name that states one. A value that can only be read against its column's name is counted."""
+    said = {c: o for c in TIME_FIELDS if (o := _named_order(hm.qualifiers.get(c)))}
+    votes = {c: DateOrder() for c in TIME_FIELDS}
+    for c, own in votes.items():
+        for v in _raw_time_values(rows, (c,)):
+            own.observe(v)
+    for c, o in said.items():
+        against = votes[c].mdy_votes if o == "dmy" else votes[c].dmy_votes
+        if against:
+            cov.counters["values_contradicting_field_date_format"] += against
+    order = DateOrder()
+    for c in votes.keys() - said.keys():
+        order = order.merged(votes[c])
+    if said and order.label == "undecided":
+        o = next(iter(said.values()))
+        return DateOrder(int(o == "dmy"), int(o == "mdy")), "field name"
+    return order, "this table"
+
+
 def _further_orders(rows: list[Row], hm: HeaderMap, table: DateOrder,
                     stated: bool) -> dict[str, DateOrder]:  # fmt: skip
-    """The day/month order each further time column is read with: the date format its name
-    states, else its own values', else the table's; the order stated at import wins."""
+    """The day/month order each time column is read with that has one of its own: the date format
+    its name states, else, for a further one, its own values', else the table's; the order stated
+    at import wins."""
     orders: dict[str, DateOrder] = {}
     for c in hm.fields if not stated else ():
-        if c.startswith(("ts#", "ts_time#", "ts_date#")):
-            said = _named_order(hm.qualifiers.get(c))
+        said = _named_order(hm.qualifiers.get(c)) if c.split("#", 1)[0] in TIME_FIELDS else None
+        if said is not None or c.startswith(("ts#", "ts_time#", "ts_date#")):
             own = DateOrder(int(said == "dmy"), int(said == "mdy"))
             for v in _raw_time_values(rows, (c,)) if said is None else ():
                 own.observe(v)
@@ -2904,7 +2955,7 @@ def _side_account(
     return w.account(app, p, locator, scope)
 
 
-def _named_once(to: list[Party]) -> list[Party]:
+def named_once(to: list[Party]) -> list[Party]:
     """A message's receivers, but for one a further To column gives by name alone that another
     names with an identifier: one receiver, not two (the record is listed). A name of which one
     only carries the owner's mark stays: which of the two is the owner is not known."""
@@ -2930,7 +2981,7 @@ def _messages(
     for r in rows:
         app = _app(r, app_hint or ("SMS" if kind is RecordKind.SMS else "unknown"))
         senders = r.parties("from")
-        to_parties = _named_once(r.parties("to"))
+        to_parties = named_once(r.parties("to"))
         participants = r.parties("participants")
         counterpart = r.parties("parties")
         owner_acct_parties = r.parties("owner_account")
@@ -3542,6 +3593,7 @@ def write_report(
     grouped: dict[RecordKind, list[tuple[list[Row], TimeContext, str | None]]] = defaultdict(list)
     for rkind, rows, order, hm, tc, table in parsed:
         effective = order
+        own, basis = _table_order(rows, hm, cov) if date_order is None else (order, "")
         if rkind not in (RecordKind.CONTACTS, RecordKind.ACCOUNTS) and "time" not in (
             tc.missing_key_fields
         ):
@@ -3553,8 +3605,8 @@ def write_report(
                     cov.counters["values_contradicting_stated_date_order"] += (
                         order.mdy_votes if date_order == "dmy" else order.dmy_votes
                     )
-            elif order.label != "undecided":
-                tc.date_order_basis = "this table"
+            elif own.label != "undecided":
+                effective, tc.date_order_basis = own, basis
             elif report_order.label in ("dmy", "mdy"):
                 effective = report_order
                 tc.date_order_basis = "other tables in the report"

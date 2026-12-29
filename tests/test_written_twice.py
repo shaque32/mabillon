@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from openpyxl import Workbook
 
-from core.audit.checks._common import sentence_aligned
+from core.audit.checks._common import holds_quote, sentence_aligned
 from core.audit.quotes import verify_record_quote
 from core.ingest import coverage, ufdr_check
 from core.ingest.axiom import AxiomImporter
@@ -305,6 +305,16 @@ CALLS: dict[str, tuple[list[str], tuple, str | None]] = {
     "two starts and no other time": (
         [ts_field("StartTime", T), ts_field("StartTime", LATER), field("Duration", "65")],
         ("incoming", A, 65, False),
+        None,
+    ),
+    "two starts beside the time": (
+        [TIME, ts_field("StartTime", T), ts_field("StartTime", LATER), field("Duration", "65")],
+        ("incoming", A, 65, True),
+        "field_written_twice",
+    ),
+    "one start twice beside the time": (
+        [TIME, ts_field("StartTime", T), ts_field("StartTime", T), field("Duration", "65")],
+        ("incoming", A, 65, True),
         None,
     ),
     "two callers": (
@@ -1778,3 +1788,93 @@ def test_a_receiver_a_further_to_column_repeats_by_name_is_one(tmp_path):
     (tmp_path / "o").mkdir()
     conn = _excel(tmp_path / "o", head, [*sent[:2], "Bob (owner)", *sent[3:]])
     assert len(_receivers(conn)) == 2
+
+
+# ---------------------------------------------------------------- found by the second PR review
+
+
+@pytest.mark.parametrize(
+    ("whole", "clock"),
+    [
+        ("0001-01-01 00:00:00(UTC+0)", "00:00:00"),
+        ("0001-01-01 00:00:00(UTC+0)", "23:00:00"),
+        ("9999-12-31 23:59:59(UTC+0)", "23:59:59"),
+    ],
+)
+def test_a_placeholder_date_beside_a_time_of_day_stops_nothing(tmp_path, whole, clock):
+    assert len(_rows(_two_columns(tmp_path, ("Timestamp", "Timestamp: Time"), (whole, clock)))) == 1
+
+
+@pytest.mark.parametrize(
+    ("edge", "zone"), [("0001-01-01 00:00:00", "UTC+3"), ("9999-12-31 23:59:59", "UTC-3")]
+)
+def test_a_placeholder_time_no_utc_time_can_hold_is_kept_as_written(tmp_path, edge, zone):
+    conn = _two_columns(tmp_path, ("Timestamp (UTC+0)", f"Timestamp ({zone})"), (edge, edge))
+    assert _rows(conn)[0][4].startswith(edge)
+    (tmp_path / "one").mkdir()
+    conn = _excel(tmp_path / "one", XL_HEAD, [*XL_ROW[:4], f"{edge}({zone})", *XL_ROW[5:]])
+    assert _rows(conn)[0][3:] == (None, f"{edge}({zone})")
+    (tmp_path / "ax").mkdir()
+    rest = [h for h in AX_HIT if h[0] != AX_TS]
+    sign = zone[3]
+    conn = _axiom(tmp_path / "ax", [*rest, (f"Message Date/Time - UTC{sign}03:00", edge)])
+    assert _rows(conn)[0][3:] == (None, edge)
+
+
+def test_no_claim_quotes_the_bar_between_two_texts(tmp_path):
+    head, row = [*XL_HEAD, "Text"], [*XL_ROW[:3], "send the money", *XL_ROW[4:], "tomorrow"]
+    conn = _excel(tmp_path, head, row)
+    ((body,),) = conn.execute("SELECT body FROM messages").fetchall()
+    assert holds_quote("send the  money", body)
+    assert holds_quote("tomorrow", body)
+    assert not holds_quote("send the money | tomorrow", body)
+    assert not sentence_aligned("send the money | tomorrow", body)
+    assert sentence_aligned("yes | no", "yes | no")  # a message that writes a bar itself
+    # a whole sentence of either text, not words from inside a longer one
+    two = "bring the money now\n|\nsee you at 5. ok"
+    assert sentence_aligned("bring the money now", two)
+    assert sentence_aligned("see you at 5", two)
+    assert not sentence_aligned("bring the money", two)
+    # one text that writes a line with only a bar is split too: words across it match nothing
+    assert not holds_quote("a | b", "a\n|\nb")
+
+
+def test_the_first_time_column_too_is_read_in_the_date_format_its_name_states(tmp_path):
+    head = [*XL_HEAD[:4], "Timestamp (DD/MM/YYYY)", "Timestamp (MM/DD/YYYY)"]
+    row = [*XL_ROW[:4], "05/03/2026 10:00:00(UTC+0)", "03/05/2026 10:00:00(UTC+0)"]
+    conn = _excel(tmp_path, head, row)
+    assert _rows(conn)[0][3] == "2026-03-05T10:00:00Z"
+    assert not _flags(_payload(conn))
+    # and the first alone, whatever the other tables of the report show
+    (tmp_path / "one").mkdir()
+    conn = _excel(tmp_path / "one", head[:5], row[:5])
+    assert _rows(conn)[0][3] == "2026-03-05T10:00:00Z"
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_name_broken_over_two_lines_is_the_one_another_column_writes_whole(tmp_path, turned):
+    two = ["Maria\nReyes", "Maria Reyes"]
+    cells = two[::-1] if turned else two
+    conn = _excel(
+        tmp_path,
+        ["From", "Sender", "To", "Body", "Timestamp", "Direction"],
+        [*cells, "+15550002", "hello", STAMP, "Incoming"],
+        [*[f"+15550001 {c}" for c in cells[:1]], cells[1], "+15550002", "hi", STAMP, "Incoming"],
+    )
+    assert [r[0] for r in _rows(conn)] == ["incoming", "incoming"]
+    assert {name for _i, name in _senders(conn)} == {"Maria Reyes"}
+    # two names of which neither writes the other's lines are two people still
+    (tmp_path / "o").mkdir()
+    conn = _excel(tmp_path / "o", ["From", "Sender", *XL_HEAD[2:]],
+                  ["Maria\nReyes", "Maria Lopez", *XL_ROW[2:]])  # fmt: skip
+    assert _rows(conn)[0][0] == "unknown"
+
+
+def test_an_axiom_quoted_copy_names_its_author_as_the_message_does(tmp_path):
+    rest = [h for h in AX_HIT if h[0] not in ("Sender", "Recipient")]
+    sides = [("Sender", "Maria Reyes"), ("Recipient", "+15550002 Bob"), ("Recipient", "Bob")]
+    quoted = [("Quoted Message", "bye"), ("Quoted Message Sender", "Maria Reyes")]
+    conn = _axiom(tmp_path, [*rest, *sides, *quoted])
+    said = "SELECT count(DISTINCT sender_account_id), count(*) FROM messages"
+    assert conn.execute(said).fetchone() == (1, 2)
+    assert conn.execute("SELECT count(*) FROM threads").fetchone() == (1,)

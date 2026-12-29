@@ -753,12 +753,14 @@ _BY_RULE = frozenset(
 
 def _other_twice(known_key: str, m: _Model, chat: _Model | None = None) -> str | None:
     """'yes' when another field Mabillon knows is written twice with two values: the record's own,
-    its chat's (id, name or app) or a name of one of its parties."""
+    its chat's (id, name or app), a name of one of its parties, or a call's StartTime beside the
+    time that is read (`_time`)."""
     names = m.more.keys() & _KNOWN[known_key] - _BY_RULE
     of_chat = ("source", *CHAT_ID_FIELDS, *CHAT_NAME_FIELDS)
     return (
         "yes"
         if any(m.differs(n) for n in names)
+        or (known_key == "Call" and m.differs("starttime") and bool(m.every(*TS_FIELDS)))
         or (chat is not None and any(chat.differs(n) for n in of_chat))
         or any(
             len({plain_name(v) for v in x.every("name")}) > 1
