@@ -189,6 +189,20 @@ def test_damaged_cut_or_reordered_files_fail_to_read(tmp_path):
     assert _read_all(enc) == data
 
 
+def test_a_lock_hook_that_fails_does_not_stop_the_next(monkeypatch):
+    ran = []
+
+    def fails() -> None:
+        ran.append("fails")
+        raise RuntimeError("synthetic")
+
+    with monkeypatch.context() as m:
+        m.setattr(encryption, "_lock_hooks", [fails, lambda: ran.append("next")])
+        with pytest.raises(RuntimeError, match="synthetic"):
+            encryption.forget_all()
+    assert ran == ["fails", "next"]
+
+
 def test_a_locked_case_key_reads_no_file(tmp_path):
     enc, key_id, _ = _encrypted(tmp_path, b"synthetic bytes" * 10)
     encryption.forget(key_id)

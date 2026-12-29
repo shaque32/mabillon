@@ -376,8 +376,15 @@ def on_lock(hook: Callable[[], None]) -> None:
 
 
 def _locked() -> None:
+    """Run every hook, also after one fails, then raise the first failure."""
+    failed: list[Exception] = []
     for hook in tuple(_lock_hooks):
-        hook()
+        try:
+            hook()
+        except Exception as e:  # noqa: BLE001 - raised below, once the others have run
+            failed.append(e)
+    if failed:
+        raise failed[0]
 
 
 def unlocked_key(key_id: str) -> bytes | None:
@@ -480,15 +487,18 @@ def unlock(db: Path, secret: str) -> bytes:
 
 
 def lock(db: Path) -> None:
-    """Forget the case's key, also when its key file is no longer there to name it."""
-    with _keys_lock:
-        noted = _key_of.pop(Path(db).absolute(), None)
-    if noted is not None:
-        forget(noted)
-    kp = key_path(db)
-    if kp.is_file():
-        forget(read_key_file(kp).key_id)
-    _locked()
+    """Forget the case's key, also when its key file is no longer there to name it. A key file that
+    cannot be read raises, after the case's text is gone from memory."""
+    try:
+        with _keys_lock:
+            noted = _key_of.pop(Path(db).absolute(), None)
+        if noted is not None:
+            forget(noted)
+        kp = key_path(db)
+        if kp.is_file():
+            forget(read_key_file(kp).key_id)
+    finally:
+        _locked()
 
 
 def case_key(db: Path) -> tuple[str, bytes]:

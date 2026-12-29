@@ -23,6 +23,7 @@ from core.contracts import (
     GoldClaim,
     ProvenanceTier,
 )
+from core.selection import audit as selection
 from eval import run_pipeline
 from eval.run_eval import load_jsonl
 from eval.simulated_expert import GoldKey
@@ -367,6 +368,32 @@ def test_locking_a_case_lets_go_of_the_text_for_the_rest_of_the_audit(locked_lat
     for again in (r, other):
         assert again.retrieve(_wants("tonight"), conn, 20) == before
         assert again._records is None
+
+
+@pytest.mark.parametrize("key_file", ["damaged", "unreadable"])
+def test_a_lock_whose_key_file_fails_still_lets_go_of_the_text(
+    locked_later, monkeypatch, key_file
+) -> None:
+    path, conn = locked_later
+    r = SqlRetriever()
+    r.retrieve(_wants("tonight"), conn, 20)
+    selection._index(conn)
+    assert r._records is not None and selection._INDEXES
+    key_id = encryption.read_key_file(encryption.key_path(path)).key_id
+    if key_file == "damaged":
+        encryption.key_path(path).write_text("{", encoding="utf-8")
+    else:
+
+        def refused(path: Path) -> None:
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(encryption, "read_key_file", refused)
+    with pytest.raises((encryption.EncryptionError, PermissionError)):
+        encryption.lock(path)
+    assert r._records is None and not selection._INDEXES
+    assert encryption.unlocked_key(key_id) is None
+    r.retrieve(_wants("tonight"), conn, 20)  # the claim in hand
+    assert r._records is None
 
 
 def test_a_lock_while_the_records_are_read_keeps_nothing(locked_later, monkeypatch) -> None:
