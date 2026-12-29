@@ -860,6 +860,14 @@ class Tally:
                 bool(f.party_twice & {"from", "to", "parties"}),
                 [i for h, i in f.party_idents if h in ("from", "to", "parties")],
                 _calls_app(_text(f.fields.get("source"))),
+            )
+            or any(
+                _marks_clash(side, _calls_app(_text(f.fields.get("source"))))
+                for side in (
+                    frm,
+                    to,
+                    [p for p in f.parties.get("parties", []) if p[2] not in ("from", "to")],
+                )
             ),
             callers=tuple((p[0], p[1], bool(p[3])) for p in frm),
             statuses=tuple(_written(f, "status")),
@@ -1018,6 +1026,15 @@ def _says_two(twice: bool, idents: Iterable[tuple[str, ...]], app: str) -> bool:
     """Whether a party says two things of itself: `twice`, or two identifiers that are not one
     in `app`."""
     return twice or any(len({ufdr.party_key(i, app) for i in some}) > 1 for some in idents)
+
+
+def _marks_clash(side: list[_Wrote], app: str) -> bool:
+    """Whether one party of a side is marked the owner's in one place and not in another."""
+    said: dict[object, set[str]] = {}
+    for ident, name, _role, owner, not_owner in side:
+        who = ("id", ufdr.party_key(ident, app)) if ident else ("name", _plain(name or ""))
+        said.setdefault(who, set()).update(["yes"] * owner + ["no"] * not_owner)
+    return {"yes", "no"} in said.values()
 
 
 def _again(f: _Frame) -> tuple[object, ...]:

@@ -488,10 +488,36 @@ _ONE_TIME = frozenset(
 _ITS_HALVES = frozenset({"timestamp: date", "timestamp: time"})
 
 
-def _compared(kind: RecordKind, f: str, name: str, used: str) -> bool:
+# What a time column's name may say in brackets that leaves it the same time: a zone, or a date
+# format. Any other ('Sent', 'Delivered', 'Read') tells one of the record's moments from another.
+_ZONE_WORDS_RE = re.compile(
+    r"(?:the )?(?:(?:device|phone|system|user|report|case|examiner)(?:'s)? )?"
+    r"(?:local|own)?(?: ?time)?(?: ?zone)?"
+    r"|device|phone|(?:[a-z.]+ ){1,3}(?:standard|daylight|summer|winter)(?: time)?"
+    r"|(?:eastern|central|mountain|pacific|atlantic|alaska|hawaii|moscow)(?: time)?"
+    r"|(?:africa|america|antarctica|arctic|asia|atlantic|australia|canada|etc|europe|indian|pacific|us)"
+    r"/[a-z0-9_+\-/]+"
+)
+_ZONE_CODES = frozenset(
+    "utc gmt z est edt et cst cdt ct mst mdt mt pst pdt pt akst akdt hst ast adt nst ndt wet west "
+    "bst ist cet cest eet eest msk trt gst pkt ict wib hkt sgt jst kst aest aedt acst acdt awst "
+    "nzst nzdt sast wat cat eat brt art clt".split()
+)
+
+
+def says_one_time(qualifier: str | None) -> bool:
+    """Whether what a time column's name says of it leaves it the record's time: nothing, a zone or
+    a date format. Written as a list of those: a word not on it may name another moment."""
+    q = " ".join((qualifier or "").casefold().split())
+    return not q or is_date_format(q) or q in _ZONE_CODES or _ZONE_WORDS_RE.fullmatch(q) is not None
+
+
+def _compared(
+    kind: RecordKind, f: str, name: str, used: str, qualifiers: tuple[str | None, ...] = ()
+) -> bool:
     """Whether a further column `name` of field `f` is read and compared with the one the field
-    is read from, `used`."""
-    if kind not in _COMPARED_COLUMNS:
+    is read from, `used`. `qualifiers`: what the two names add in brackets, for a time."""
+    if kind not in _COMPARED_COLUMNS or not all(says_one_time(q) for q in qualifiers):
         return False
     if name == used or f in _COMPARED_COLUMNS[kind]:
         return True
@@ -526,7 +552,7 @@ def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
                     hm.also(f, i)
                     hm.beside.add(raw)
                     continue
-                if not _compared(kind, f, n, used[f]):
+                if not _compared(kind, f, n, used[f], (hm.qualifiers.get(f), qualifier)):
                     continue
                 f = hm.also(f, i)
                 hm.compared.add(i)
@@ -553,7 +579,8 @@ def _split_beside_whole(hm: HeaderMap, used: dict[str, str], raw: dict[int, str]
     one is read, the Date and Time where both are there, and the other is named as not read."""
     halves = [f for f in hm.fields if f.split("#", 1)[0] in ("ts_date", "ts_time")]
     said = {i for _raw, _f, i in hm.duplicates}
-    if used["ts"] in _ONE_TIME and {used[f] for f in used if f in halves} <= _ITS_HALVES:
+    one = used["ts"] in _ONE_TIME and all(says_one_time(q) for q in hm.qualifiers.values())
+    if one and {used[f] for f in used if f in halves} <= _ITS_HALVES:
         for f in halves:
             if (i := hm.fields[f]) not in said:
                 hm.duplicates.append((raw[i], f, i))
@@ -875,7 +902,10 @@ def _two_people(a: Party, b: Party, app: str) -> bool:
     """Whether two parties written on one side cannot be one: two identifiers (party_key), or,
     in two fields, two names with an identifier on neither, or on one beside another name of its
     own, or a name and an identifier of which one only is marked the phone owner's. A line of one
-    cell that holds no identifier may be the rest of the name above it."""
+    cell that holds no identifier may be the rest of the name above it, and so may a word after
+    a comma ("Acme, v2")."""
+    if _one_cell(a, b) and b.maybe_name:
+        return False
     if a.identifier is not None and b.identifier is not None:
         return not same_party(a, b, app)
     if _one_cell(a, b):
@@ -934,6 +964,15 @@ def _in_full(side: list[Party], app: str) -> Party:
     owner = any(p.owner for p in again)
     name = next((p.name for p in again if p.name is not None), None)
     return replace(side[0], name=name, owner=owner)
+
+
+def marked_both_ways(side: list[Party], app: str) -> bool:
+    """Whether one party, written twice on a side, is marked the phone owner's in one writing and
+    not the owner's in the other."""
+    return any(
+        ((a.owner and b.not_owner) or (b.owner and a.not_owner)) and _one_party(a, b, app)
+        for a, b in combinations(side, 2)
+    )
 
 
 def _others_left_out(parties: list[Party], app: str) -> bool:
@@ -1320,7 +1359,9 @@ _IDENT_RE = re.compile(r"\+?\d[\d\-().]{3,}|[^@\s]+@[^@\s]+|@\w[\w.]*|\d{5,}")
 # Parties are separated by new lines, ';', or ', ' when the next party starts with an identifier
 # (a name like 'Smith, John' is not split).
 _PARTY_SPLIT_RE = re.compile(
-    r"[\n;]+|,\s*(?=\+?\d|[^\s,]+@|@|[A-Za-z0-9][\w]*[._\d][\w.]*(?:\s|$))"
+    r"[\n;]+|,\s*(?=\+?\d|[^\s,]+@|@"
+    # a word with a dot, a digit or '_' in it, but no initials or short form ('Acme, Inc.')
+    r"|(?!(?:[^\W\d_]+\.)+(?:\s|$))[A-Za-z0-9][\w]*[._\d][\w.]*(?:\s|$))"
 )
 # A lone token with no display name, such as an Instagram username 'm.reyes.auto'.
 _BARE_HANDLE_RE = re.compile(r"(?=[\w.]*[._\d])[A-Za-z0-9][\w.]*")
@@ -1338,6 +1379,8 @@ class Party:
     not_owner: bool = False
     # the text cell it is a line of: two parties of one cell are not a field written twice
     cell: object = field(default=None, compare=False, repr=False)
+    # a lone word after a comma in a cell that has just given a name: an account, or more of it
+    maybe_name: bool = field(default=False, compare=False, repr=False)
 
 
 def _starts_party(line: str) -> bool:
@@ -1361,7 +1404,8 @@ def parse_parties(cell: Cell, reflowed: bool = False) -> list[Party]:
         t = "\n".join(lines)
     out: list[Party] = []
     whole = object()
-    for piece in _PARTY_SPLIT_RE.split(t):
+    ends = [0, *(m.end() for m in _PARTY_SPLIT_RE.finditer(t))]
+    for start, piece in zip(ends, _PARTY_SPLIT_RE.split(t), strict=True):
         p = piece.strip()
         if not p:
             continue
@@ -1375,8 +1419,11 @@ def parse_parties(cell: Cell, reflowed: bool = False) -> list[Party]:
         if not p:
             continue
         tok, _, rest = p.partition(" ")
-        if _IDENT_RE.fullmatch(tok) or (not rest and _BARE_HANDLE_RE.fullmatch(tok)):
+        if _IDENT_RE.fullmatch(tok):
             out.append(Party(tok, rest.strip() or None, owner, role, cell=whole))
+        elif not rest and _BARE_HANDLE_RE.fullmatch(tok):
+            after_name = t[:start].rstrip().endswith(",") and out[-1:] and out[-1].name is not None
+            out.append(Party(tok, None, owner, role, cell=whole, maybe_name=bool(after_name)))
         else:
             out.append(Party(None, p, owner, role, cell=whole))
     return out
@@ -3141,7 +3188,8 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         # write no "not the owner" mark), so this is the same wherever the call sits
         why = call_sides_disagree(
             direction, frm, to, unroled, columns_disagree, _slug(app) in w.account_apps,
-            sides_written_twice(r, frm, calls_app(app)),
+            sides_written_twice(r, frm, calls_app(app))
+            or any(marked_both_ways(side, calls_app(app)) for side in (frm, to, unroled)),
         )  # fmt: skip
         unattributed = False
         if why is not None:

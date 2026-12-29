@@ -71,6 +71,7 @@ from core.ingest.cellebrite_common import (
     parse_time,
     plain_name,
     same_party,
+    says_one_time,
     text,
     thread_parties,
 )
@@ -214,6 +215,11 @@ def field_name(written: str) -> FieldName:
         fmt = (m.group("fmt") or "").strip() or None
         return FieldName(written, norm(m.group("base")), off, None if z else zone, fmt)
     return FieldName(written, norm(w))
+
+
+def _one_moment(a: FieldName, b: FieldName) -> bool:
+    """Whether two time fields of one name give one time: neither adds anything but a zone."""
+    return says_one_time(a.zone) and says_one_time(b.zone)
 
 
 def date_format_order(fmt: str | None) -> str | None:
@@ -734,7 +740,7 @@ class _Mapper:
 
         tc.duplicate_columns += [
             {"column": fn.written, "field": fn.base, "used": by_base[fn.base].written}
-            | again(fn.base)
+            | (again(fn.base) if _one_moment(by_base[fn.base], fn) else {})
             for fn in names
             if by_base[fn.base] is not fn
         ]
@@ -951,8 +957,10 @@ class _Mapper:
         return own if own.label != "undecided" else first
 
     def _same_time(self, ts: FieldName) -> list[FieldName]:
-        """The time field used, then every other of its name with another offset or format."""
-        return [ts, *(fn for fn in self.names if fn.base == ts.base and fn.written != ts.written)]
+        """The time field used, then every other of its name with another offset, zone or format.
+        One whose name adds something else ('- Delivered') may be another moment: not read."""
+        return [ts, *(fn for fn in self.names if fn.base == ts.base and fn.written != ts.written
+                      and _one_moment(ts, fn))]  # fmt: skip
 
     def _times(self, ts: FieldName | None, loc: str, hit: dict[str, Cell]) -> dict[str, Cell]:
         """Every value of the time field used, each under a name its offset is found by: 'ts',

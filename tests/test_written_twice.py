@@ -312,6 +312,16 @@ CALLS: dict[str, tuple[list[str], tuple, str | None]] = {
         ("unknown", None, 65, True),
         "call_sides_disagree",
     ),
+    "one caller marked not the owner's, then the owner's": (
+        [TIME, field("Duration", "65"), one("From", _p(A, False)), one("From", _p(A, True))],
+        ("unknown", None, 65, True),
+        "call_sides_disagree",
+    ),
+    "one callee marked not the owner's, then the owner's": (
+        [TIME, field("Duration", "65"), one("To", _p(ME, False)), one("To", _p(ME, True))],
+        ("unknown", None, 65, True),
+        "call_sides_disagree",
+    ),
 }
 
 
@@ -1592,3 +1602,84 @@ def test_a_time_column_that_may_be_another_moment_is_named_as_not_read(
     said = [i.plain for i in page.attention if i.code == "duplicate_column"]
     assert [x.split("column ")[1].split(" was not read")[0] for x in said] == unread
     assert not _flags(_payload(conn))
+
+
+# ---------------------------------------------------------------- found by the twelfth review
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "compared"),
+    [
+        ("Timestamp (Sent)", "Timestamp (Delivered)", False),
+        ("Date/Time (Sent)", "Date/Time (Read)", False),
+        ("Timestamp", "Timestamp (Delivered)", False),
+        ("Timestamp (Delivery time)", "Timestamp (Read time)", False),
+        ("Timestamp", "Timestamp (Device local)", True),
+        ("Timestamp", "Timestamp (Eastern Standard Time)", True),
+        ("Timestamp", "Timestamp (EST)", True),
+        ("Timestamp", "Timestamp (America/New_York)", True),
+        ("Timestamp (UTC)", "Timestamp (Local time)", True),
+        ("Timestamp", "Timestamp (MM/dd/yyyy)", True),
+    ],
+)
+def test_a_time_column_of_another_moment_is_not_the_time_written_twice(
+    tmp_path, first, second, compared
+):
+    """'Timestamp (Delivered)' names another moment of the message than 'Timestamp (Sent)': the
+    first is the time, as before, and the second is a column not read."""
+    late = STAMP.replace("21:31:00", "21:31:07")
+    conn = _two_columns(tmp_path, (first, second), (STAMP, late))
+    assert _rows(conn)[0][3] == (None if compared else AT)
+    (page,) = coverage.summaries(conn)
+    (said,) = [i.plain for i in page.attention + page.info if i.code == "duplicate_column"]
+    assert ("was compared" in said, "was not read" in said) == (compared, not compared)
+
+
+def test_a_date_column_of_another_moment_is_not_half_of_the_time(tmp_path):
+    head = [*XL_HEAD[:4], "Timestamp", "Timestamp: Date (Delivered)"]
+    conn = _excel(tmp_path, head, [*XL_ROW[:4], STAMP, "2026-03-09"])
+    assert _rows(conn)[0][3] == AT and not _flags(_payload(conn))
+
+
+def test_an_axiom_time_of_another_moment_is_not_the_time_written_twice(tmp_path):
+    hit = [(n, v) for n, v in AX_HIT if "Date/Time" not in n]
+    times = [
+        ("Message Date/Time - UTC+00:00 (yyyy-MM-dd)", "2026-03-06 02:31:00"),
+        ("Message Date/Time - Delivered (yyyy-MM-dd)", "2026-03-06 02:31:07"),
+    ]
+    conn = _axiom(tmp_path, [*hit, *times])
+    assert _rows(conn)[0][3] == AT and not _flags(_payload(conn))
+    (page,) = coverage.summaries(conn)
+    (said,) = [i.plain for i in page.attention + page.info if i.code == "duplicate_column"]
+    assert "Delivered (yyyy-MM-dd) was not read: another column, " in said
+
+
+@pytest.mark.parametrize(
+    ("name", "stored"),
+    [("Acme, Inc.", "Acme, Inc."), ("Reyes, M.", "Reyes, M."), ("Acme, S.A.", "Acme, S.A."),
+     ("Acme, v2", "Acme")],
+)  # fmt: skip
+def test_a_name_with_a_comma_is_one_sender(tmp_path, name, stored):
+    """What follows a comma in one cell may be the rest of the name: one sender, as before."""
+    row = [f"{SAM} {name}" if h == "From" else v for h, v in zip(XL_HEAD, XL_ROW, strict=True)]
+    conn = _excel(tmp_path, XL_HEAD, row)
+    assert _rows(conn)[0][:2] == ("incoming", SAM)
+    assert "sides_written_twice" not in _flags(_payload(conn))
+    names = conn.execute(
+        "SELECT display_name FROM accounts WHERE identifier = ?", (SAM,)
+    ).fetchone()
+    assert names == (stored,)
+    # what may be another account is listed
+    assert ("field_written_twice" in _flags(_payload(conn))) == (stored != name)
+
+
+def test_a_comma_between_two_accounts_still_names_two_senders(tmp_path):
+    for n, cell in enumerate(
+        (f"{SAM}, {PEER_CELL}", "ana.r, ben_k", f"{SAM} Ana, {PEER_CELL} Ben")
+    ):
+        d = tmp_path / str(n)
+        d.mkdir()
+        row = [cell if h == "From" else v for h, v in zip(XL_HEAD, XL_ROW, strict=True)]
+        conn = _excel(d, XL_HEAD, row)
+        assert _rows(conn)[0][:2] == ("unknown", None)
+        assert "sides_written_twice" in _flags(_payload(conn))

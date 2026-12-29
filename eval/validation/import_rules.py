@@ -381,6 +381,17 @@ def two_people(people: list[dict[str, Any]], app: str) -> bool:
     return False
 
 
+def owner_and_not(people: list[dict[str, Any]], app: str) -> bool:
+    """Whether a side writes one party twice, IsPhoneOwner true once and false once."""
+
+    def who(p: dict[str, Any]) -> tuple[bool, Any]:
+        known = p["ident"] is not None
+        return known, member_key(p["ident"], app) if known else plain(p["name"])
+
+    yes = {who(p) for p in people if p["owner"]}
+    return any(p["not_owner"] and who(p) in yes for p in people)
+
+
 def every(row: dict[str, Any], *names: str) -> list[str]:
     """The same, as compared for a service or a call kind (`squeezed`)."""
     return [s for v in written(row, *names) if (s := squeezed(v))]
@@ -1141,6 +1152,8 @@ def call_sides_disagree(
     both = model_list(row, "from", "to", "parties")
     if party_twice(both, numbers) or two_people(frm, numbers):
         return "sides_written_twice"  # C1'
+    if any(owner_and_not(side, numbers) for side in (frm, to, unroled)):
+        return "sides_written_twice"  # C1': one party, marked true and false
     known = any(p["owner"] for p in frm + to + unroled) or (
         slug(text(f, "source") or "unknown") in account_apps
     )

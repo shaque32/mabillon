@@ -181,6 +181,12 @@ public test phones writes any field twice, so this rests on synthetic files):
 - **The same party listed twice** in a call counts once, with the name and the owner's mark of either writing.
 - **A second Account column** (Excel, PDF): only the first filled value names the owner's account, and a
   record where the two differ is listed.
+- **A call's caller or callee written twice**, marked the owner's once and not the owner's once, says two
+  things of one party: C1'.
+- **A word after a comma in one cell** may be the rest of the name before it ("Acme, v2"): the first is the
+  sender, as before, and the record is listed. Initials and short forms ("Acme, Inc.") are the name.
+- **A time column whose name says anything else than a zone or a date format** ("Timestamp (Delivered)"
+  beside "Timestamp (Sent)") is another moment, listed as a column not read, in AXIOM too.
 - **Which columns are compared.** In Excel and PDF a second time column only when its name means the
   message's own time (Timestamp, Date/Time and the like); "Start Time", or a "Date" beside a Timestamp,
   may be another time and is listed as a column not read. "Timestamp: Date" and "Timestamp: Time" beside a

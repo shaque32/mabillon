@@ -22,6 +22,8 @@
     not read. The report's time zone is not given to a "Device local" column beside another time column.
   - "Timestamp: Date" and "Timestamp: Time" beside a "Timestamp" are read with it. A Date alone was not
     read and not named, and the two together hid the Timestamp and its offset, so no time was stored.
+  - A From or To cell of one contact named "Acme, Inc." or "Reyes, M." is one party with that name, where
+    "Inc." was read as a second one.
   - The line "more than one sender, where only the first was kept" no longer counts one sender
     written twice.
   - `mabillon ufdr-check` and the import check read the same rule on their own. Four checker faults
@@ -34,7 +36,7 @@
   Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
   tracer 0.8.2.
 - Where: branch `claude/project-thread-jc9qvd` (its own PR once #394 is on main)
-- Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-26 at e9cc8a1b, cloud container. tests/test_written_twice.py reads each case
+- Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 at e9cc8a1b, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
   27,500 random UFDR messages and calls that write fields up to three times: the three readers agree on
   all but one, where the import check does not know a sender named only by a name as the phone's owner
