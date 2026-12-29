@@ -635,7 +635,32 @@ def test_screen_stops_an_audit_when_the_key_file_cannot_be_read(app, open_case):
     assert app.case == case
 
 
-def test_screen_keeps_a_busy_case_open(app, open_case, monkeypatch):
+def test_screen_closes_a_case_whose_database_fails(app, open_case):
+    case, key_id = open_case
+    case.db.with_name(case.db.name + "-journal").mkdir()  # SQLite's own "cannot open" error
+    assert get(app, "/setup").header("Location") == "/cases"
+    assert app.case is None and encryption.unlocked_key(key_id) is None
+    assert "case.db cannot be read" in get(app, "/cases").text
+
+
+def test_screen_discards_an_upload_the_case_can_no_longer_take(app, open_case, inputs, monkeypatch):
+    case, _ = open_case
+    opened: list[Path] = []
+    real = db.connect_existing
+
+    def busy_second(path: Path) -> sqlite3.Connection:
+        opened.append(path)
+        if len(opened) == 2:
+            raise sqlite3.OperationalError("database is locked")
+        return real(path)
+
+    monkeypatch.setattr("ui.app.connect_existing", busy_second)
+    assert send_file(app, inputs["item1"], "report").status == 303
+    assert "Not imported: database is locked" in app.flash[0]
+    assert app.case == case and not list(case.inputs.iterdir())
+
+
+def test_screen_keeps_a_busy_case_open(app, open_case, inputs, monkeypatch):
     case, key_id = open_case
     job = app.jobs.current = jobs.Job("audit", case.db)
     monkeypatch.setattr(db, "BUSY_SECONDS", 0.1)
@@ -644,6 +669,8 @@ def test_screen_keeps_a_busy_case_open(app, open_case, monkeypatch):
     try:
         page = get(app, "/run")
         assert page.status == 500 and "locked" in page.text
+        assert send_file(app, inputs["item1"], "report").status == 303
+        assert app.flash is not None and "Not imported: database is locked" in app.flash[0]
     finally:
         writer.rollback()
         writer.close()

@@ -102,8 +102,10 @@ def open_encrypted(path: Path, dek: bytes) -> sqlite3.Connection:
         conn.execute("PRAGMA temp_store = MEMORY")  # sorts and temp tables never spill to disk
         try:
             conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
-        except _cipher.OperationalError:
-            raise  # busy, or its drive went away: that says nothing about the key
+        except _cipher.OperationalError as err:
+            if "is locked" in str(err):  # SQLite's word for busy: nothing about the key
+                raise
+            raise CaseLocked(f"{path.name} cannot be read: {err}") from err
         except _cipher.DatabaseError as err:
             raise CaseLocked(
                 f"{path.name} does not open with this case's key; its key file may belong to "

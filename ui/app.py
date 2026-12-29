@@ -1950,6 +1950,10 @@ class App:
             _drain(stream, length)
             self.flash = (f"Not imported: {err}", True)
             return self._redirect("/cases")
+        except db.Error as err:  # e.g. busy: an audit is saving a claim
+            _drain(stream, length)
+            self.flash = (f"Not imported: {err}. Try again in a moment.", True)
+            return self._redirect(self._setup_files())
         counted = _Counting(stream)
         written: list[Path] = []
 
@@ -1996,8 +2000,13 @@ class App:
             return self._redirect(self._setup_files())
         _drain(stream, length - counted.read_bytes)
         self._keep_typed({"file": up.file_name or ""})
-        conn = connect_existing(case.db)
-        conn.execute("PRAGMA busy_timeout = 10000")
+        try:
+            conn = connect_existing(case.db)
+            conn.execute("PRAGMA busy_timeout = 10000")
+        except (*db.Error, CaseLocked, EncryptionError, OSError) as err:  # the next page says more
+            cases.discard(up.path)  # type: ignore[arg-type]
+            self.flash = (f"Not imported: {err}", True)
+            return self._redirect(self._setup_files())
         try:
             got = cases.import_upload(
                 case,
