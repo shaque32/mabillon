@@ -69,6 +69,7 @@ class Job:
     components: pipeline.Components | None = None
     cloud: bool = False  # an audit whose stance labels come from the cloud model
     stop: threading.Event = field(default_factory=threading.Event)
+    stopped: str = ""  # why, when nobody pressed Stop: the audit log names the examiner otherwise
 
     @property
     def running(self) -> bool:
@@ -238,7 +239,8 @@ def audit_job(
             def progress(done: int, total: int, d: object) -> None:
                 job.done = done
                 if job.stop.is_set() and done < total:
-                    raise pipeline.RunStopped(f"stopped by {actor} after {done} of {total} claims")
+                    why = job.stopped or f"stopped by {actor}"
+                    raise pipeline.RunStopped(f"{why} after {done} of {total} claims")
 
             with keep_awake() as how:
                 job.awake = how

@@ -10,12 +10,15 @@
   words and the prompts of a finished local audit go too. Lock's message no longer says a
   passphrase opens a case whose key file is missing, and the case list shows a case or cases folder
   it cannot read instead of an error page. An encrypted case that is busy (an audit saving a claim)
-  is waited for up to 10 seconds, not 5, and then called busy, not locked with a wrong key.
+  is waited for up to 10 seconds, not 5, and then called busy, not locked with a wrong key. An
+  audit stopped because its case closed says so in the audit log, and names no examiner.
 - Where: PR #402
 - Verified: new tests with a damaged and an unreadable `case.key` check that the key, the Selection
   index and the audit's records are gone, and that a running audit keeps no new copy; they fail
   without the fix. The same for each way the app closes a case.
-- Open: a case left by opening another one stays unlocked, as before (the case list shows it as
+- Open: a recovery key the examiner has not yet said is written down stays in memory when a case
+  closes by itself, on purpose: it may be the only copy, and is shown again when the case opens. A
+  case left by opening another one stays unlocked, as before (the case list shows it as
   open), until it is locked or Mabillon closes. The local model library may keep its last prompt's
   tokens until the next prompt or until Mabillon closes; read in its source, not measured.
 - Affects: privacy

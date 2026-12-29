@@ -389,6 +389,8 @@ class App:
         stops after the claim or paragraph in hand), and drop its key and text from memory."""
         job = self.jobs.current
         if job is not None and job.running and job.db == case.db:
+            if not job.stop.is_set():
+                job.stopped = "stopped because the case closed"
             job.stop.set()
         self.case = None
         self.recovery = None

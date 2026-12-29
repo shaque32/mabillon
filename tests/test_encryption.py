@@ -14,10 +14,12 @@ import time
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from core import db, encryption
+from cli.main import main as cli_main
+from core import db, encryption, pipeline
 from core.audit import assumption_filler
 from core.casework import cases, jobs, protect
 from core.db import CaseLocked, connect
@@ -629,6 +631,7 @@ def test_screen_stops_an_audit_when_the_key_file_cannot_be_read(app, open_case):
     get(app, "/run")
     assert app.case is None and encryption.unlocked_key(key_id) is None
     assert job.stop.is_set()  # nobody could reach its Stop button with the case closed
+    assert job.stopped == "stopped because the case closed"  # the log blames no examiner
     job.end("stopped", "Stopped.")
     kp.write_bytes(kept)
     post(app, "/case/open", case=case.folder.name, passphrase=PASS)
@@ -660,7 +663,7 @@ def test_screen_discards_an_upload_the_case_can_no_longer_take(app, open_case, i
     assert app.case == case and not list(case.inputs.iterdir())
 
 
-def test_screen_keeps_a_busy_case_open(app, open_case, inputs, monkeypatch):
+def test_screen_keeps_a_busy_case_open(app, open_case, inputs, monkeypatch, capsys):
     case, key_id = open_case
     job = app.jobs.current = jobs.Job("audit", case.db)
     monkeypatch.setattr(db, "BUSY_SECONDS", 0.1)
@@ -671,6 +674,8 @@ def test_screen_keeps_a_busy_case_open(app, open_case, inputs, monkeypatch):
         assert page.status == 500 and "locked" in page.text
         assert send_file(app, inputs["item1"], "report").status == 303
         assert app.flash is not None and "Not imported: database is locked" in app.flash[0]
+        assert cli_main(["verify-log", "--db", str(case.db)]) == 2
+        assert "error: the case database is busy" in capsys.readouterr().err
     finally:
         writer.rollback()
         writer.close()
@@ -685,6 +690,28 @@ def test_a_claim_proposal_leaves_no_words_in_pythons_pattern_cache(tmp_path):
     assert "quoted" in str(list(re._cache))
     jobs.propose_job(extractor_for=lambda conn: None)(jobs.Job("propose", case.db))
     assert "quoted" not in str(list(re._cache)) + str(list(re._cache2))
+
+
+def test_the_log_names_no_examiner_when_a_closing_case_stops_its_audit(app, open_case, monkeypatch):
+    case, _ = open_case
+    said: list[str] = []
+
+    def closes_midway(conn, comps, *, progress, **kw: object) -> None:  # noqa: ANN001
+        app._close_locked()
+        try:
+            progress(1, 2, None)
+        except pipeline.RunStopped as stop:  # what run_audit writes to the log and the run
+            said.append(str(stop))
+            raise
+
+    monkeypatch.setattr(jobs.pipeline, "run_audit", closes_midway)
+    job = app.jobs.current = jobs.Job("audit", case.db)
+    comps = SimpleNamespace(label_settled=False, challenge=True)
+    jobs.audit_job(
+        actor=EXPERT, order=["C1", "C2"], components_for=lambda *_: comps, model_check=None
+    )(job)
+    assert job.state == "stopped"
+    assert said == ["stopped because the case closed after 1 of 2 claims"]
 
 
 def test_screen_drops_the_key_when_an_unlocked_case_does_not_open(app, open_case, monkeypatch):
