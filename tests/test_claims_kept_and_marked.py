@@ -1126,7 +1126,7 @@ def test_no_day_past_midnight_by_a_length_or_a_later(own) -> None:
 @pytest.mark.parametrize(
     "own",
     [
-        "Thirty minutes later, at 9:50 p.m., ROSS called VANN again.",
+        "Five minutes later, at 9:25 p.m., ROSS called VANN again.",
         "At 9:40 p.m. ROSS called VANN again, and ten minutes later VANN texted ROSS.",
         "At 9:50 p.m. ROSS called VANN again.",
     ],
@@ -1179,7 +1179,7 @@ def test_a_limit_of_the_counts_own_clause_is_marked(source, claim, mark) -> None
     assert mark in " ".join(_marks(source, claim, "count"))
 
 
-@pytest.mark.parametrize("app", [("WA", "WhatsApp"), ("TG", "Telegram")])
+@pytest.mark.parametrize("app", [("WA", "WhatsApp"), ("wa", "WhatsApp"), ("Tg", "Telegram")])
 def test_an_apps_short_name_leaves_the_claim_to_the_examiner(tmp_path, app) -> None:
     short, name = app
     why = _proposed(

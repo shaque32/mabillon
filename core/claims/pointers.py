@@ -123,21 +123,47 @@ def _unquoted(text: str) -> str:
     return "".join(out)
 
 
-# "5/7/2026", "2026/05/07", "on 5-7-2026", "on 5/7", "7MAY2026": days that core/timeline/stated.py
-# does not read. With dots or dashes only after "on" or "dated": "iOS 16.7.10" is a version
+# "5/7/2026", "2026/05/07", "5-7-2026", "on 5/7", "7MAY2026": days that core/timeline/stated.py does
+# not read. One with dots or dashes can be a version or a case number, so there the words before it
+# count
 _D, _M = r"(?:0?[1-9]|[12]\d|3[01])", r"(?:0?[1-9]|1[0-2])"
 _IN_DIGITS = re.compile(
-    rf"(?<![\w./-])(?:{_D}/{_D}/(?:\d{{4}}|\d{{2}})|(?:19|20)\d\d([/.-]){_M}\1{_D})(?![\w/-]|\.\d)"
-    rf"|(?:(?<=\bon )|(?<=\bdated )){_D}(?:([.-]){_D}\2(?:\d{{4}}|\d{{2}})|/{_D})(?![\w/-]|\.\d)"
-    rf"|(?<![\w./-])\d{{1,2}}([/-]?)(?:{stated._MON})\3(?:(?:19|20)\d\d|\d\d)\b",
+    rf"(?<![\w./])(?:(?P<sure>{_D}/{_D}/(?:\d{{4}}|\d{{2}}))(?![\w/]|\.\d)"
+    rf"|(?P<iso>(?:19|20)\d\d([/.-]){_M}\3{_D})(?![\w/-]|\.\d)"
+    rf"|(?P<full>{_D}([.-]){_D}\5(?:19|20)\d\d)(?![\w/-]|\.\d)"
+    rf"|(?P<short>{_D}([.-]){_D}\7\d\d|{_D}/{_D})(?![\w/-]|\.\d)"
+    rf"|(?P<name>\d{{1,2}}[ /-]?(?:{stated._MON})[ /-]?(?:19|20)\d\d"
+    rf"|\d{{1,2}}[/-]?(?:{stated._MON})[/-]?\d\d)\b)",
     re.IGNORECASE,
 )
+_SAYS_A_DATE = re.compile(
+    r"(?:\b(?:on|dated|or\s+about|around|between|since|until|(?:mon|tues|wednes|thurs|fri|satur|sun)"
+    r"day,?|date:?)|^(?:\s*\d{1,3}[.)])?)\s*$",
+    re.IGNORECASE,
+)
+_SAYS_A_NUMBER = re.compile(
+    r"\b(?:i?os|android|version|v|ver|build|release|firmware|number|num|no|nos|case|file|report|exhibit"
+    r"|item|serial|id|docket|warrant|complaint|incident)\b[.:#]?\s*(?:(?:number|no)\b[.:]?\s*)?#?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _days_in_digits(plain: str) -> list[tuple[int, int]]:
+    out = []
+    for m in _IN_DIGITS.finditer(plain):
+        before = plain[max(0, m.start() - 40) : m.start()]
+        if m["short"] and not _SAYS_A_DATE.search(before):
+            continue
+        if m["full"] and _SAYS_A_NUMBER.search(before):
+            continue
+        out.append(m.span())
+    return out
 
 
 def _written(text: str) -> list[tuple[int, int]]:
     """Where the text writes a day outside quoted words, in any of these forms."""
     spans = stated.date_spans(text)
-    more = [m.span() for m in _IN_DIGITS.finditer(_unquoted(text))]
+    more = _days_in_digits(_unquoted(text))
     return sorted([*spans, *(x for x in more if not any(x[0] < e and s < x[1] for s, e in spans))])
 
 

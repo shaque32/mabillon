@@ -138,8 +138,9 @@ def test_every_other_job_still_pauses_on_a_request_that_is_too_large(tmp_path):
 def test_an_answer_with_three_hundred_days_is_read(case):
     """170 characters a day is past the 20,000 every other job's answer may hold."""
     n = 300
-    rows = [SENT, *(f"{i}. {CALL}" for i in range(n))]
-    long_tie = CALL.removeprefix("At 3:40 p.m., ")
+    call = CALL.replace("ten minutes before", "right before")  # lengths are added up
+    rows = [SENT, *(f"{i}. {call}" for i in range(n))]
+    long_tie = call.removeprefix("At 3:40 p.m., ")
     answer = json.dumps({"days": [_answer(i, 1, "May 4, 2026", long_tie) for i in range(2, n + 2)]})
     assert len(answer) > 20_000
     doc = _doc([(str(i), t) for i, t in enumerate(rows, 1)])

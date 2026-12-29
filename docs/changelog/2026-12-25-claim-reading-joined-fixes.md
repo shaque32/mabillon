@@ -48,9 +48,9 @@
     date stays before 24:00; in doubt there is none. A range told as one of its ends, "before 9:05"
     told as 9:05, and the hours, the app or the kind of call lost from a count or an absence are
     marked. A cited table row comes with the table's column names.
-  - From a third and a fourth one: every time since the date is read in the order it is told. A time
-    earlier than the last, "12:15" with no a.m. or p.m., or any time from 10 p.m. on, told or reached
-    by a length, gives no day. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
+  - From three more: every time since the date is read in the order it is told. There is no day at a
+    time earlier than the last, at "12:15" with no a.m. or p.m., when the latest time and all lengths
+    told since, added up, come to 10 p.m., or when a length cannot be read ("lasted 2:55:10"). A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
     7, or "a WA message" as WhatsApp, is no longer dropped (the second is marked). A table or heading after a
     paragraph with no full stop is sent, and so is that paragraph's last sentence. A row on a
     table's later page comes without the end of the row before it. Set up no longer says "no date"
@@ -65,10 +65,10 @@
   only by meaning (another person's event); there the model decides, not this code, and the
   examiner sees every day taken. On the
   final code with #394 in it, two more new seeds of claims (10,080) and one of PDFs (500): 0 in every
-  row that must be 0, 1,618 of 1,921 days found (1,720 of 1,922 before the third review's stricter rule), 58 wrong only
+  row that must be 0, 1,627 of 1,919 days found (1,720 of 1,922 before the third review's stricter rule), 57 wrong only
   by meaning; no PDF lost, merged or moved text without a note. 30,000 cases told over a midnight,
-  some with times that lack a.m. or p.m.: 0 wrong days, 3,851 of 15,046 right days taken (the rule gives up any day told of from 10 p.m. on).
-  1,200 whole proposals on made-up PDFs with lines of digits, signs and phone numbers put in every
+  some with times that lack a.m. or p.m.: 0 wrong days, 3,242 of 14,430 right days taken (the rule gives up any day told of from 10 p.m. on).
+  2,000 whole proposals on made-up PDFs with lines of digits, signs and phone numbers put in every
   place, and a scripted model: 0 crashes. The fixers knew the shapes from other seeds, so these are no pass
   rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
   1,026 older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost days. Cloud

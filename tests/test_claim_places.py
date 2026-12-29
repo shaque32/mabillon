@@ -193,8 +193,28 @@ def test_a_date_in_digits_told_in_words_is_not_a_stray_one() -> None:
 )
 def test_a_date_in_any_short_form_is_not_a_stray_one(day) -> None:
     para = f"On {day}, ROSS answered the message quoted in paragraph 3."
-    assert places.stray_days("On May 7, 2026, ROSS answered the message.", para, ()) == []
-    assert places.stray_days("On May 8, 2026, ROSS answered the message.", para, ()) != []
+    year = "" if day == "5/7" else ", 2026"
+    assert places.stray_days(f"On May 7{year}, ROSS answered the message.", para, ()) == []
+    assert places.stray_days(f"On May 8{year}, ROSS answered the message.", para, ()) != []
+
+
+def test_a_range_in_digits_gives_both_days_and_a_day_without_its_year_gives_none() -> None:
+    for para, y in (("Between 5/7/2026-5/9/2026, ROSS wrote.", ", 2026"), ("5/7-5/9: ROSS.", "")):
+        assert places.stray_days(f"Between May 7{y} and May 9{y}, ROSS wrote.", para, ()) == []
+    claim = "On May 7, 2025, VANN answered."
+    assert places.stray_days(claim, "On 5/7, VANN answered.", ()) == ["May 7, 2025"]
+    assert places.stray_days(claim, "In 2025, on 5/7, VANN answered.", ()) == []
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["On or about 5-7-2026,", "On Thursday, 05-07-2026,", "Between 5-7-2026 and 5-9-2026,"]
+    + ["05-07-2026,", "On\n5-7-26,", "On 07MAY 2026,", "On 07-MAY26,", "From 5.7.2026 on,"],
+)
+def test_a_date_with_dashes_is_read_whatever_stands_before_it(said) -> None:
+    text = f"{said} at 9:15 p.m., VANN texted ROSS."
+    doc = _doc([("1", "On May 1, 2026, ROSS called VANN."), ("2", text)])
+    assert pointers(text, doc[-1].id, doc) == ()
 
 
 @pytest.mark.parametrize(

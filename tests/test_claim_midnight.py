@@ -36,6 +36,10 @@ NINE = f"On {D}, at 9:20 p.m., ROSS called VANN."
         # the time of the record named, not of what is told
         "VANN replied to ROSS's message of 11:55 p.m.",
         "In response to the message sent at 11:55 p.m., VANN drove to the lot.",
+        # lengths that follow one another, or are not read in full
+        "At 9:30 p.m. ROSS called VANN. The call lasted 2:55:10.",
+        "At 9:30 p.m. ROSS called VANN. The call lasted 9,900 seconds.",
+        "A couple of hours later VANN texted ROSS.",
         # noon or midnight, morning or evening
         "At 12:15, VANN texted ROSS.",
         "At 12:59, VANN texted ROSS.",
@@ -81,6 +85,32 @@ def test_a_length_counts_from_the_latest_time() -> None:
     assert _kept(source, own, D) is None
 
 
+@pytest.mark.parametrize(
+    ("source", "own"),
+    [
+        (
+            "at 5:00 p.m., ROSS met VANN. At 9:50 p.m., ROSS called VANN.",
+            "VANN texted ROSS about the 5:00 p.m. meeting three hours after that call.",
+        ),
+        (
+            "at 1:10 a.m., ROSS called VANN. At 9:00 a.m., the two men met.",
+            "Two hours before that call, VANN had texted ROSS about the 9:00 a.m. meeting.",
+        ),
+        (
+            "at 4:30 p.m., ROSS called VANN.",
+            "At 5:00 p.m., VANN drove four hours to Tacoma and waited four hours before he texted.",
+        ),
+        (
+            "at 5:00 p.m., VANN drove four hours to Tacoma and waited four hours for ROSS.",
+            "VANN texted ROSS after that wait.",
+        ),
+        ("at 5:20 p.m., ROSS called VANN. The call lasted 2:55:10.", "VANN texted ROSS after it."),
+    ],
+)
+def test_lengths_add_up_from_the_latest_time_and_back_from_the_earliest(source, own) -> None:
+    assert _kept(f"On {D}, {source}", own, D) is None
+
+
 def test_every_sentence_of_the_dated_paragraph_counts() -> None:
     own = "After the 9:20 p.m. call, during that meeting, VANN texted ROSS."
     source = f"{NINE} Three hours later VANN met ROSS. ROSS was arrested on May 9, 2026."
@@ -99,9 +129,10 @@ def test_a_day_written_without_spaces_counts(day) -> None:
     ("source", "own"),
     [
         (NINE, "At 9:50 p.m. ROSS called VANN again."),
-        (NINE, "Thirty minutes later, at 9:50 p.m., ROSS called VANN again."),
+        (NINE, "Five minutes later, at 9:25 p.m., ROSS called VANN again."),
         (NINE, "Ten minutes after that call, VANN texted ROSS."),
         (NINE, "Ten minutes after the 9:20 p.m. call, VANN texted ROSS."),
+        (f"On {D}, at 1712 hours, ROSS called VANN.", "At 1730 hours, VANN called for 9 minutes."),
         (NINE, "At 9:35 p.m. ROSS called VANN. The call lasted two minutes."),
         (f"On {D}, at 21:20, ROSS called VANN.", "At 21:55, VANN texted ROSS."),
         (f"On {D}, at 13:20, ROSS called VANN.", "Earlier that day, at 12:15, VANN texted ROSS."),
