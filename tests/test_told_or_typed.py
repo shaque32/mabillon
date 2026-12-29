@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import sys
@@ -9,13 +10,14 @@ import sys
 import pytest
 
 from core import pipeline
-from core.audit import told_or_typed
+from core.audit import plain_sentence, told_or_typed
 from core.audit.assumption_filler import LocalAssumptionFiller
 from core.audit.assumptions import Proposal, TemplateAssumptionBuilder
 from core.audit.checks import run_checks
 from core.audit.rules import decide_verdict
 from core.contracts import ClaimType, Verdict
 from core.db import apply_schema, connect
+from core.ingest.cellebrite_common import NO_SIDE_KEY, SEVERAL_ON_A_SIDE_KEY
 from tests.checks.helpers import stipulate
 from tests.fake_model import FakeModel
 from tests.test_affidavit_wording import claim, proposal
@@ -447,6 +449,49 @@ def test_a_group_chat_by_voice_is_a_group_call(way: str):
     conn = case(LATER, DAY)
     conn.execute("UPDATE calls SET from_account_id = 'a:reyes', to_account_id = 'a:orlov'")
     assert audit(conn, T.replace("2026, ", f"2026, in {way}, "))[0] is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("name", ["SAID", "ASKED", "DAY"])
+def test_a_stranger_in_capitals_is_refused_before_the_message(name: str):
+    for what in ("the message", "a Signal message,", "that"):
+        text = f'On June 2, 2026, Marcus Reyes sent {name} {what} "{QUOTE}".'
+        assert audit(case(DAY, None), text)[0] is Verdict.UNPROVEN
+    known = f'On June 2, 2026, Marcus Reyes sent DIAZ the message "{QUOTE}".'
+    assert audit(case(DAY, None), known, who=("Marcus Reyes", "DIAZ"))[0] is Verdict.SUPPORTED
+    for word in ("THE", "ONE"):  # a word in capitals for its weight is nobody
+        text = f"Marcus Reyes sent {word} message"
+        assert word not in [text[a:b] for a, b in plain_sentence.names(text)]
+
+
+LISTS = [SEVERAL_ON_A_SIDE_KEY, NO_SIDE_KEY]
+
+
+def _named(key: str, *people: str) -> sqlite3.Connection:
+    """The one call is REYES's to somebody else, or stored with no side, and the import lists all
+    these people on it."""
+    conn = case(LATER, DAY)
+    ids = [f"a:{who}" for who in people]
+    several = key == SEVERAL_ON_A_SIDE_KEY
+    sides = ("a:reyes", "a:orlov") if several else (None, None)
+    conn.execute("UPDATE calls SET from_account_id = ?, to_account_id = ?", sides)
+    code = {a: hashlib.sha256(a.encode()).hexdigest()[:16] for a in ids}
+    listed = {"callers": [code[ids[0]]], "callees": [code[a] for a in ids[1:]]}
+    payload = {key: {"c1": listed if several else sorted(code.values())}}
+    conn.execute(
+        "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+        " VALUES ('s', 'ufdr', '1', ?)",
+        (json.dumps(payload),),
+    )
+    return conn
+
+
+@pytest.mark.parametrize("key", LISTS)
+def test_a_call_whose_record_names_both_may_hold_the_words(key: str):
+    verdict, why = audit(_named(key, "reyes", "orlov", "diaz"), T)
+    assert verdict is Verdict.UNPROVEN and "c1" in why
+    assert audit(_named(key, "reyes", "orlov"), T)[0] is Verdict.CONTRADICTED
+    said = f'On June 2, 2026, DIAZ said, "{QUOTE}".'
+    assert audit(_named(key, "reyes", "diaz"), said, who=("DIAZ",))[0] is Verdict.UNPROVEN
 
 
 def _call(text: str = T, **set_: object) -> Verdict:
