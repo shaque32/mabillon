@@ -29,11 +29,15 @@
     the first, as before, and is now listed with everyone it names. "No contact" with one of the others could
     pass, "exactly 1 call" could be supported, and a claim about a call's length could be contradicted, though
     the call names them too. Such a claim now stays open and names the call (where it says who
-    called, only a call that person may have placed), and the report and the claim page name everyone beside a cited
-    call. Someone such a call names without a name gets the first name a later record gives. The caller and time checks still
+    called, only a call that person may have placed), and the report and the claim page name them beside a cited
+    call. Where one of two parties with no role is the phone's confirmed owner, and the direction says who the other
+    is, the call holds nothing open for a third person. Someone such a call names without a name gets the first name a later record gives. The caller and time checks still
     read the first only; reading everyone in full is a later change.
   - Every name of the field is read: a call's Callee beside To, a message's Recipient beside To, and AXIOM's
     Partner beside Phone Number, of which only the first was read.
+  - A side whose first column is blank is read from a further one only where that gives an identifier or a party
+    marked the phone's owner. A name alone may be the owner's own: such a side stays empty, as before, and the
+    record is listed. So does the other side of a text of which only a further column names several people.
   - A text (SMS or MMS) that names several people in one Parties field is stored as before, by the first, and is
     now listed. "No contact" can still pass for the others. Reading such texts in full is a later change.
   - The paired audit matches a record that writes two texts by either, and a call that writes two lengths by its
@@ -96,6 +100,12 @@
   checks, labels or pieces of evidence moved (150 and 106 claims, stored answers only). 663 stored claims
   checked again: no result and no wording changed. `make eval`
   prints the same numbers as before.
+  2,520 random calls, texts and chats, each in its own time window: what the caller, time, count and "no contact"
+  checks answer before and after, read against who each record names. One call newly passes "no contact" with
+  someone it names: it says another person called them. 18 texts and chats do, all read as a record that writes its
+  fields once: the person is named by a name alone or only in Parties, is another receiver or member
+  of the chat, or someone else sent it. Calls whose answer is lost are outgoing ones with
+  two callers, ones where a party is written two ways, or ones naming someone another record marks the owner.
 - Open: No real export that writes a field twice was seen: the rule rests on synthetic files, in every
   format. AXIOM's field names are assumed. A contact's or
   account's field written twice is named on the coverage page by column only, first value kept. Import

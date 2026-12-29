@@ -14,7 +14,7 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
@@ -943,6 +943,21 @@ def identified_first(side: list[Party]) -> list[Party]:
     return side
 
 
+def unsurely(side: list[Party], others: Sequence[Party] = ()) -> bool:
+    """Whether only a further field names a side, and anyone on it, or among the `others` who may be
+    on it, by a name alone with no owner's mark (`Callee` "Sam" beside a blank `To`). Whose name it
+    is is not known, the phone owner's perhaps, so the side stays as empty as the first field
+    leaves it: the checks then hold the record open. Its parties are recorded and the record is
+    listed."""
+    return any(
+        p.identifier is None
+        and not p.owner
+        and not any(q.identifier is not None and plain_name(q.name) == plain_name(p.name)
+                    and not _one_cell(p, q) for q in side)
+        for p in (*side, *others)
+    ) and bool(side) and all(p.further for p in side)  # fmt: skip
+
+
 def _one_cell(a: Party, b: Party) -> bool:
     """Whether two parties are lines of one text cell, of which the second may be the rest of the
     first: not where each line states its own role."""
@@ -1424,6 +1439,8 @@ class Party:
     cell: object = field(default=None, compare=False, repr=False)
     # a lone word after a comma in a cell that has just given a name: an account, or more of it
     maybe_name: bool = field(default=False, compare=False, repr=False)
+    # named only by a further field of its side, not by the one a record has always been read by
+    further: bool = field(default=False, compare=False, repr=False)
 
 
 def _starts_party(line: str) -> bool:
@@ -1841,11 +1858,23 @@ class Row:
         return f in self.fields
 
     def parties(self, f: str) -> list[Party]:
-        """The parties a field names: of every From, To and Parties column, else of the first
-        filled one."""
+        """The parties a field names, a From or To but for one named `unsurely`."""
+        named = self.named(f)
+        return [] if f in ("from", "to") and unsurely(named) else named
+
+    def named(self, f: str) -> list[Party]:
+        """The parties of every From, To and Parties column, else of the first filled one."""
         cells = self.every(f) if f in ("from", "to", "parties") else [self.get(f)]
-        named = _names_rejoined([parse_parties(c, self.reflowed) for c in cells])
+        blank = text(self.cell(f)) is None
+        named = _names_rejoined([
+            [replace(p, further=blank or i > 0) for p in parse_parties(c, self.reflowed)]
+            for i, c in enumerate(cells)
+        ])  # fmt: skip
         return identified_first(named) if f == "from" else named
+
+    def left_aside(self) -> list[Party]:
+        """The senders or receivers, callers or callees `parties` leaves out."""
+        return [p for f in ("from", "to") if unsurely(self.named(f)) for p in self.named(f)]
 
     def further_parties(self) -> bool:
         """Whether a From, To or Parties field is written more than once."""
@@ -1858,7 +1887,8 @@ class Row:
     def written(self, f: str) -> bool:
         """True when the record writes something under this party field, even something that
         names no party Mabillon can read (a To that is only the phone owner's mark)."""
-        return text(self.get(f)) is not None
+        sure = not unsurely(self.named(f)) or self.marked_owner(f)
+        return text(self.get(f)) is not None and sure
 
     def marked_owner(self, f: str) -> bool:
         """True when this party field carries the phone owner's mark, even on a party it names
@@ -3052,6 +3082,13 @@ def _messages(
         to_parties = named_once(r.parties("to"), app)
         participants = r.parties("participants")
         counterpart = named_once(r.parties("parties"), app)
+        aside = r.left_aside()
+        if theirs := [p for p in counterpart if not p.owner]:
+            if unsurely(theirs) or (all(p.further for p in theirs) and two_people(theirs, app)):
+                # a Phone Number that names no one, beside a column that names someone unsurely, or
+                # several people of whom a text stores one: the other side stays empty
+                aside += theirs
+                counterpart = [p for p in counterpart if not p.further]
         owner_acct_parties = r.parties("owner_account")
 
         # thread key
@@ -3077,6 +3114,7 @@ def _messages(
 
         for p in owner_acct_parties:
             w.account(app, replace(p, owner=True), r.locator, scope)
+        leave_aside(w, tc, r, app, scope, aside)
 
         # the record's statements about its sides disagree: stored with direction unknown and
         # no side, each party's account still recorded (docs/ingest/sides.md)
@@ -3320,6 +3358,34 @@ def _row_body(row: Row) -> tuple[str, bool]:
     return (bodies[0] if bodies else body_text(row.get("body"))), False
 
 
+def leave_aside(
+    w: _Writer, tc: TableCoverage, r: Row, app: str, scope: str, aside: list[Party]
+) -> None:
+    """Record the account of each party a record names `unsurely`, and list the record."""
+    for p in aside:
+        w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
+    if aside:
+        w.flag(tc, "side_named_unsurely", r.locator)
+
+
+def call_places(
+    frm: list[Party], to: list[Party], parties: list[Party], lead: list[Party],
+    direction: CallDirection,
+) -> tuple[list[Party], list[Party], list[Party]]:  # fmt: skip
+    """A call's callers, its callees and its parties with no role, of whom none is on a side yet.
+    `lead`: the Parties the field read first gives."""
+    callers = [*frm, *(p for p in parties if p.role == "from")]
+    callees = [*to, *(p for p in parties if p.role == "to")]
+    unroled = [p for p in parties if p.role is None]
+    if (callers or callees) and not (frm or to) and lead and all(p.role is None for p in lead):
+        # a Phone Number, say, beside a Parties column that gives roles: the number is the other
+        # side of the phone's, as where it stands alone (rows C8 to C11); with no direction,
+        # which side it is on is not known, and none is stored
+        placed = sides_by_direction(lead, direction)
+        callers, callees = ([*placed[0], *callers], [*placed[1], *callees]) if placed else ([], [])
+    return callers, callees, unroled
+
+
 def sides_by_direction(
     unroled: list[Party], direction: CallDirection
 ) -> tuple[list[Party], list[Party]] | None:
@@ -3354,31 +3420,24 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             # stated Incoming, with a status or type not read as connected
             cov.counters["incoming_calls_status_not_read"] += 1
         direction = direction or CallDirection.UNKNOWN
-        frm = r.parties("from")
-        to = r.parties("to")
-        parties = r.parties("parties")
+        parties = r.named("parties")
         name = r.text("name")
         nameless = all(p.name is None for p in parties)
         alone = len(r.lead(parties)) == 1 and parties[0].name is None
         if name and (alone or (parties and nameless and not two_people(parties, calls_app(app)))):
             parties = [replace(parties[0], name=name), *parties[1:]]
-        named_in_columns = bool(frm or to)
         # a party only a further field names gets its name from a later record that gives one
         more = r.further_parties()
-        for p in parties:
-            if p.role == "from":
-                frm.append(p)
-            elif p.role == "to":
-                to.append(p)
-        unroled = [p for p in parties if p.role is None]
-        lead = r.lead(parties)
-        if (frm or to) and not named_in_columns and all(p.role is None for p in lead):
-            # a Phone Number, say, beside a Parties column that gives roles: the number is the
-            # other side of the phone's, as where it stands alone (rows C8 to C11)
-            for p in lead:
-                w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
-            first = sides_by_direction(lead, direction) or ([], [])
-            frm, to = [*first[0], *frm], [*first[1], *to]
+        written = (r.named("from"), r.named("to"), parties)
+        frm, to, unroled = call_places(*written, r.lead(parties), direction)
+        unplaced = [p for p in unroled if not p.owner and not any(p is q for q in (*frm, *to))]
+        if any(unsurely(s, unplaced) for s in ((frm, to) if frm or to else (unplaced,))):
+            # the call is read by its first fields alone, as if the further ones were not there
+            leave_aside(w, tctx.tc, r, app, scope, [p for ps in written for p in ps if p.further])
+            firsts = [[p for p in ps if not p.further] for ps in written]
+            frm, to, unroled = call_places(*firsts, firsts[2], direction)
+        # those the first fields leave out of a side that a further one gives
+        filled = any(side and all(p.further for p in side) for side in (frm, to))
         frm, to = identified_first(frm), identified_first(to)
         callers = list(frm)  # as the record writes them
         # UserAccounts are read before any call (a UFDR reads them first; Excel and AXIOM
@@ -3410,18 +3469,26 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             else:
                 for p in unroled:
                     w.account(app, p, r.locator, scope)
+                for p in (p for ps in written for p in ps if p.role is not None):
+                    w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
                 cov.counters["calls_party_unattributed"] += 1
                 w.flag(tctx.tc, "call_party_unattributed", r.locator)
                 unattributed = True
+        # one with no role, where only a further field gives a side: they may be on either
+        loose = _once([p for p in unroled if filled and why is None and not p.owner
+                       and not any(_one_party(p, q, calls_app(app)) for q in (*frm, *to))],
+                      calls_app(app))  # fmt: skip
         several = any(two_people(side, calls_app(app)) for side in (frm, to))
-        if several:
+        if several or loose:
             # e.g. a group call, or a name in one To and a number in another: a call stores one
             # party on each side, the first. Each one's account is recorded and listed with the
-            # call, so no check reads the others as not on it (row C13)
+            # call, so no check reads the others as not on it (row C13); one who may be on either
+            # side is listed on both
             w.flag(tctx.tc, "call_side_names_several", r.locator)
             cov.several_on_a_side[f"call:{w.src}:{r.locator}"] = {
                 name: sorted(
                     {w.account(app, p, r.locator, scope, more or p is not side[0]) for p in side}
+                    | {w.account(app, p, r.locator, scope, beside=True) for p in loose}
                 )
                 for name, side in (("callers", frm), ("callees", to))
             }

@@ -32,7 +32,7 @@ import sqlite3
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO
@@ -720,7 +720,7 @@ class _ModelRow(Row):
     def further_parties(self) -> bool:
         return self.further
 
-    def parties(self, f: str) -> list[Party]:
+    def named(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
 
     def written(self, f: str) -> bool:
@@ -2469,8 +2469,15 @@ class _RecordMapper:
         if lengths and all(isinstance(v, str) for v in lengths):
             self.cov.counters["call_durations_unread"] += 1
             self._flag(table, "duration_unread", locator)
-        senders = [p for p, _r in _parties(m.side("from"))]
-        to = [p for p, _r in _parties(m.side("to"))]
+
+        def side(name: str) -> list[Party]:
+            """Its parties, those of any but the field the call is read by marked `further`."""
+            return [
+                replace(p, further=not m.read_first(name, x))
+                for x in m.side(name)
+                if (p := _party(x)) is not None
+            ]
+
         video = m.every("videocall")
         if m.text("source") is None:
             self._app_not_stated(table, locator, [m])
@@ -2494,9 +2501,9 @@ class _RecordMapper:
             "written_twice": _other_twice("Call", m),
         }
         parties = {
-            "from": senders,
-            "to": to,
-            "parties": [p for p, _r in _parties(m.side("parties"))],
+            "from": side("from"),
+            "to": side("to"),
+            "parties": side("parties"),
         }
         tc.rows_read += 1
         tc.rows_imported += 1
@@ -2505,9 +2512,7 @@ class _RecordMapper:
         row.further = any(
             len({x.place for x in m.models(f)}) > 1 for f in ("from", "to", "parties")
         )
-        row.leading = sum(
-            m.read_first("parties", x) for x in m.side("parties") if _party(x) is not None
-        )
+        row.leading = sum(not p.further for p in parties["parties"])
         _calls(self.w, [row], self.tctx["Call"], None)
 
     def contact(self, locator: str, m: _Model) -> None:

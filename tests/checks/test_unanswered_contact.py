@@ -282,6 +282,63 @@ def test_a_group_call_holds_nothing_open_for_someone_it_does_not_name():
     assert absent(conn).outcome is absent(plain).outcome is PASS
 
 
+def one_sided(way, side, *who):
+    """A call that lists A, the phone's owner, beside `who` on one side and no one on the other,
+    and stores the first of `who`."""
+    conn = group_call(way)
+    conn.execute("UPDATE calls SET from_account_id = NULL, to_account_id = NULL")
+    column = {"callers": "from", "callees": "to"}[side]
+    conn.execute(f"UPDATE calls SET {column}_account_id = ?", (who[0],))  # noqa: S608
+    sides = {"callers": [], "callees": []} | {side: ["a:p1:own", *who]}
+    return listing(conn, calls_naming_several_on_a_side={"call:p1:1": sides})
+
+
+def held_between_a_and_b(conn, **who):
+    """Whether a call that names several holds "no calls" and "exactly 0 calls" open."""
+    asks = {"person_ids": [A, B], "window": APRIL, "channels": ["call"], **who}
+    none = check(conn, "no_contact", **asks)
+    zero = check(conn, "message_count", device_ids=["dev:p1"], expected_count=0, count_op="eq",
+                 **asks)  # fmt: skip
+    held = SEVERAL in none.detail
+    assert held is (SEVERAL in zero.detail) is bool(none.record_ids)
+    assert zero.outcome is (OPEN if held else PASS)
+    # B's own phone holds no calls, so with nothing found "no calls" is not settled here either
+    assert held or none.detail.startswith("Found none")
+    return held
+
+
+@pytest.mark.parametrize(
+    ("way", "side", "held"),
+    [
+        # the owner received the one and placed the other: the empty side is theirs
+        ("incoming", "callers", False),
+        ("missed", "callers", False),
+        ("outgoing", "callees", False),
+        # somebody the record does not name called both, or was called by both: maybe B
+        ("incoming", "callees", True),
+        ("missed", "callees", True),
+        ("outgoing", "callers", True),
+        ("unknown", "callers", True),
+        ("unknown", "callees", True),
+    ],
+)
+def test_the_phones_own_number_beside_another_persons_on_one_side(way, side, held):
+    """Two parties with no role and no owner's mark are listed on one side. Where the direction
+    says that side is the other person's, the phone's owner (by the confirmed stipulation) is the
+    side left empty, and the call names no third person."""
+    assert held_between_a_and_b(one_sided(way, side, "a:p1:x")) is held
+
+
+@pytest.mark.parametrize(("way", "side"), [("incoming", "callers"), ("outgoing", "callees")])
+def test_the_phones_own_number_beside_two_others_holds_who_may_have_called(way, side):
+    """The third person is on the call; the direction says who of them and the owner placed it."""
+    conn = one_sided(way, side, "a:p1:x", "a:p1:b")
+    assert held_between_a_and_b(conn)
+    placed, other = (A, B) if way == "outgoing" else (B, A)
+    assert held_between_a_and_b(conn, called_by=[placed])
+    assert not held_between_a_and_b(conn, called_by=[other])
+
+
 @pytest.mark.parametrize("way", ["outgoing", "incoming"])
 def test_a_claim_about_who_called_is_held_by_a_group_call_that_person_may_have_placed(way):
     """A group call someone else placed is no call from the person the claim names."""

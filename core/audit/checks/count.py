@@ -741,6 +741,7 @@ class CountCheck(TemplateCheck):
             [source_id],
             sorted(apps) or [CALL_CHANNEL],
             p.window,
+            pids=pids,
             caller=None if caller_ids is None else int(caller_ids is b_ids),
             skip=[
                 *(r.id for r in unplaced),

@@ -2067,7 +2067,7 @@ def test_the_report_names_everyone_beside_a_cited_group_call(tmp_path, turned):
     item = EvidenceItem.model_construct(record_id=group, assumption_id="none", quote="call")
     note = item_note(on_disk, item)
     spans = ", ".join(f'<span class="q">{x}</span>' for x in (B, ME, A))
-    assert note.endswith(f"Everyone it names: {spans}.")
+    assert note.endswith(f"The callers and callees read on it, in no order: {spans}.")
     note = re.sub("<[^>]+>", "", note)
     assert item_note(on_disk, item.model_copy(update={"record_id": one_})) == ""
     traced = SimpleNamespace(facts=TracerFacts(tmp_path / "case.db", {}))
@@ -2651,7 +2651,8 @@ def test_a_name_a_later_record_gives_someone_on_a_group_call_is_kept(tmp_path, m
         ("Incoming", ["+15550001", "To: +15550002"], ("incoming", "+15550001", "+15550002")),
         ("Outgoing", ["+15550001", "From: +15550002"], ("outgoing", "+15550002", "+15550001")),
         ("Incoming", ["+15550001", "From: +15550009"], ("incoming", "+15550001", None)),
-        ("", ["+15550001", "To: +15550002"], ("unknown", None, "+15550002")),
+        # with no direction the number's side is not known, and no side is stored
+        ("", ["+15550001", "To: +15550002"], ("unknown", None, None)),
     ],
 )
 def test_a_number_beside_a_column_that_gives_roles_is_still_on_the_call(tmp_path, way, cells, want):
@@ -2668,3 +2669,148 @@ def _call(conn: sqlite3.Connection) -> tuple:
         " ON f.id = from_account_id LEFT JOIN accounts t ON t.id = to_account_id"
     ).fetchall()
     return got
+
+
+# found by the review of 30f54c9e, and by comparing the checks' answers on random records with
+# those of the version before 0.5.4
+
+UNSURE_CALLS = [
+    # columns, cells, direction -> direction, caller, callee
+    (["Phone Number", "Parties"], ["+15550001", "From: Sam Reyes\nTo: Bob"], "Outgoing",
+     ("outgoing", None, "+15550001")),
+    (["Phone Number", "Parties"], ["+15550001", "To: Sam Reyes"], "Incoming",
+     ("incoming", "+15550001", None)),
+    (["From", "To", "Callee"], ["+15550001", "", "Sam Reyes"], "Incoming",
+     ("incoming", "+15550001", None)),
+    (["From", "Caller", "To"], ["", "Sam Reyes", "+15550001"], "Outgoing",
+     ("outgoing", None, "+15550001")),
+    (["Parties", "Party"], ["From: +15550001", "To: Sam Reyes\nFrom: +15550001"], "Incoming",
+     ("incoming", "+15550001", None)),
+    (["Number", "Phone Number"], ["+15550009 (owner)", "Bob\n+15550001 Bob"], "Outgoing",
+     ("outgoing", "+15550009", None)),
+    # one name alone, whoever else that column names: the call is read without the column
+    (["Phone Number", "Parties"], ["", "From: +15550001\nTo: Sam Reyes"], "Incoming",
+     ("incoming", None, None)),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("head", "cells", "way", "want"), UNSURE_CALLS)
+def test_a_name_alone_in_a_further_column_leaves_a_calls_side_empty(
+    tmp_path, head, cells, way, want
+):
+    """It may be the phone owner's: stored, the call would no longer read as the owner's, and "no
+    contact" with the other person would pass."""
+    conn = _sheet(tmp_path, "Call Log", [*head, "Direction", "Date/Time"], [*cells, way, XL_ROW[4]])
+    assert _call(conn) == want
+    assert "side_named_unsurely" in _flags(_payload(conn))
+    names = {i or n for i, n in conn.execute("SELECT identifier, display_name FROM accounts")}
+    assert names & {"Sam Reyes", "Bob"}  # still an account of the case
+    (said,) = coverage.summaries(conn)
+    drawn = [coverage.render(x, str, str) for x in said.attention if x.code != "format_unverified"]
+    assert drawn == import_lines.lines(_payload(conn))
+
+
+@pytest.mark.parametrize("status", ["Blocked", "Established (Wi-Fi)"])
+def test_a_number_of_a_call_with_no_direction_read_leaves_both_sides_empty(tmp_path, status):
+    head = ["Phone Number", "Parties", "Direction", "Status", "Date/Time"]
+    row = ["+15550001", "From: Bob\nTo: +15550009 (owner)", "Incoming", status, XL_ROW[4]]
+    conn = _sheet(tmp_path, "Call Log", head, row)
+    assert _call(conn) == ("unknown", None, None)
+    assert "call_party_unattributed" in _flags(_payload(conn))
+    accounts = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    assert {"+15550001", "+15550009"} <= accounts
+
+
+UNSURE_TEXTS = [
+    # columns, cells, direction -> sender, receivers
+    (["Phone Number", "Parties"], ["", "+15550001\n+15550002"], "Incoming", None, []),
+    (["Phone Number", "Parties"], ["", "+15550001\n+15550002"], "Outgoing", None, []),
+    (["From", "To", "Recipient"], ["+15550001", "", "Sam Reyes"], "Incoming", "+15550001", []),
+    (["From", "Sender", "To"], ["", "Sam Reyes", "+15550001"], "Outgoing", None, ["+15550001"]),
+    (["From", "To", "Phone Number", "Parties"], ["+15550001", "", "", "Sam Reyes"], "Outgoing",
+     "+15550001", []),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("head", "cells", "way", "sender", "receivers"), UNSURE_TEXTS)
+def test_a_text_leaves_a_side_only_a_further_column_names_unsurely_empty(
+    tmp_path, head, cells, way, sender, receivers
+):
+    head = [*head, "Body", "Timestamp", "Direction"]
+    conn = _sheet(tmp_path, "SMS Messages", head, [*cells, "hello", XL_ROW[4], way])
+    assert _rows(conn)[0][:2] == (way.lower(), sender)
+    assert _receivers(conn) == receivers
+    assert set(_flags(_payload(conn))) == {"side_named_unsurely"}
+
+
+def test_one_person_a_further_column_names_for_certain_is_still_the_side(tmp_path):
+    head = ["From", "To", "Callee", "Direction", "Date/Time"]
+    for name, stored in (
+        ("+15550002", "+15550002"),
+        ("+15550002 Bob", "+15550002"),
+        ("Sam Reyes (owner)", "Sam Reyes"),
+    ):
+        row = ["+15550001", "", name, "Incoming", XL_ROW[4]]
+        conn = _sheet(tmp_path, "Call Log", head, row)
+        assert _call(conn) == ("incoming", "+15550001", stored)
+        assert not _flags(_payload(conn))
+
+
+UFDR_CALLS = {
+    # the last Parties field gives the call's sides; what a further one adds by a name alone is
+    # left out
+    "a name alone": (
+        [many("Parties", [_party(field("Name", "Bob"), field("Role", "To"))]),
+         many("Parties", [_p(ME, True, "From")])],
+        (ME, None), "side_named_unsurely", None),
+    "a name alone with no role": (
+        [many("Parties", [_party(field("Name", "Bob")), _p(A, None, "To")]),
+         many("Parties", [_p(ME, True, "From")])],
+        (ME, None), "side_named_unsurely", None),
+    # with no role beside others that have one: they may be on either side
+    "an identifier with no role": (
+        [many("Parties", [_p(B, None, "General"), _p(A, None, "To")]),
+         many("Parties", [_p(ME, True, "From")])],
+        (ME, A), "call_side_names_several", ([ME, B], [A, B])),
+    # as before 0.5.4 where one field says it all: the one with no role is on neither side
+    "one field": (
+        [many("Parties", [_p(ME, True, "From"), _p(A, None, "To"), _p(B, None, "General")])],
+        (ME, A), None, None),
+    # the last To names no one: only the owner's mark
+    "an owner's mark alone last": (
+        [one("From", _p(ME, None)), one("To", _party(field("Name", "Bob"))),
+         one("To", _party(field("IsPhoneOwner", "false")))],
+        (ME, None), "side_named_unsurely", None),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", UFDR_CALLS)
+def test_a_ufdr_call_side_only_a_further_field_names(tmp_path, name):
+    parts, (caller, callee), flag, listed = UFDR_CALLS[name]
+    call = model(
+        "Call", field("Source", "Signal"), *parts, field("Direction", "Outgoing"), TIME, id="k"
+    )
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    assert _call(conn) == ("outgoing", caller, callee)
+    assert flag is None or flag in _flags(payload)
+    named = payload.get("calls_naming_several_on_a_side") or {}
+    idents = dict(conn.execute("SELECT id, identifier FROM accounts"))
+    got = [
+        {side: {idents[i] for i in ids} for side, ids in sides.items()} for sides in named.values()
+    ]
+    assert got == ([{"callers": set(listed[0]), "callees": set(listed[1])}] if listed else [])
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["party"] == {"caller": caller, "callee": callee}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_an_axiom_side_only_a_further_name_names_stays_empty(tmp_path):
+    """`Recipient` blank and `To` a name alone: whose it is is not known."""
+    hit = [("Sender", SAM), ("Recipient", ""), ("To", "Sam Reyes"), ("Message", "hello"),
+           ("Direction", "Incoming")]  # fmt: skip
+    conn = _axiom(tmp_path, hit)
+    assert _rows(conn)[0][:2] == ("incoming", SAM) and _receivers(conn) == []
+    assert "side_named_unsurely" in _flags(_payload(conn))
+    hit[2] = ("To", OTHER)
+    assert _receivers(_axiom(tmp_path, hit)) == [OTHER]

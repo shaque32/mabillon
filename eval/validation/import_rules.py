@@ -225,12 +225,14 @@ def last_field_first(row: dict[str, Any], side: str) -> list[dict[str, Any]]:
         key=lambda m: (m.get("place") in last, m.get("place") or []),
         reverse=True,
     )
-    return [p for m in held if (p := party(m)) is not None]
+    return [p | {"read_first": m.get("place") in last} for m in held
+            if (p := party(m)) is not None]  # fmt: skip
 
 
 def last_fields(row: dict[str, Any], side: str) -> list[Any]:
-    """The places of the last list of that name and of the last field that holds one party."""
-    named = [m.get("place") for m in model_list(row, side) if party(m) is not None]
+    """The places of the last list of that name and of the last field that holds one party,
+    whether or not that party has a name or an identifier."""
+    named = [m.get("place") for m in model_list(row, side)]
     kinds = [[at for at in named if at and at[0] is many] for many in (True, False)]
     return [max(k) for k in kinds if k] or [None]
 
@@ -1151,30 +1153,46 @@ def _call_parties(
     row: dict[str, Any], direction: str | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """A call's callers (From, Parties with role From), callees (To, Parties with role To) and
-    parties with no From or To role."""
-    frm = last_field_first(row, "from")
-    to = last_field_first(row, "to")
-    unroled = []
-    for p in last_field_first(row, "parties"):
-        if p["role"] == "from":
-            frm.append(p)
-        elif p["role"] == "to":
-            to.append(p)
-        else:
-            unroled.append(p)
-    last = last_fields(row, "parties")
-    held = [m for m in model_list(row, "parties") if m.get("place") in last]
-    lead = [p for m in held if (p := party(m)) is not None]
-    if (frm or to) and not parties(row, "from", "to") and not any(
-        p["role"] in ("from", "to") for p in lead
-    ):  # fmt: skip
+    parties with no From or To role. Where only a further field names a side, and by a name
+    alone, the call is read by the last fields only."""
+
+    def not_known(side: list[dict[str, Any]], others: list[dict[str, Any]]) -> bool:
+        by_name = {plain(p["name"]) for p in side if p["ident"] is not None}
+        return bool(side) and not any(p["read_first"] for p in side) and any(
+            p["ident"] is None and not p["owner"] and plain(p["name"]) not in by_name
+            for p in side + others
+        )  # fmt: skip
+
+    frm, to, unroled = _places(row, direction, False)
+    # those with no role that no side holds: which one they are on is not said
+    others = [p for p in unroled if not p["owner"] and not any(p is q for q in frm + to)]
+    if any(not_known(side, others) for side in ([frm, to] if frm or to else [others])):
+        frm, to, unroled = _places(row, direction, True)
+    return with_identifier(frm), with_identifier(to), unroled
+
+
+def _places(
+    row: dict[str, Any], direction: str | None, last_only: bool
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    frm, to, both = (
+        [p for p in last_field_first(row, side) if p["read_first"] or not last_only]
+        for side in ("from", "to", "parties")
+    )
+    columns = bool(frm or to)
+    frm += [p for p in both if p["role"] == "from"]
+    to += [p for p in both if p["role"] == "to"]
+    unroled = [p for p in both if p["role"] not in ("from", "to")]
+    lead = [p for p in both if p["read_first"]]
+    if (frm or to) and lead and not columns and not any(p["role"] in ("from", "to") for p in lead):
         # the last Parties field gives no role and another does: it is read as if alone (C8-C11)
         mine, theirs = [p for p in lead if p["owner"]], [p for p in lead if not p["owner"]]
         if direction == "outgoing":
             frm, to = [*mine, *frm], [*theirs, *to]
         elif direction in ("incoming", "missed"):
             frm, to = [*theirs, *frm], [*mine, *to]
-    return with_identifier(frm), with_identifier(to), unroled
+        else:  # no direction says which side they are on: none is stored
+            frm, to = [], []
+    return frm, to, unroled
 
 
 def call_app(row: dict[str, Any]) -> str:

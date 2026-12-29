@@ -675,6 +675,12 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} {have}, or may have, more than one caller or more than one callee, of whom only the "
         "first was stored on the call; open each in {tool} to see who was on {them}.",
     ),
+    "side_named_unsurely": (
+        "attention",
+        "{n} {have} a sender, receiver, caller or callee that only another column names, by a name "
+        "alone or as one of several people, so that side was left empty; open each in {tool} to "
+        "see who was on {them}.",
+    ),
     "text_names_several": (
         "attention",
         "{n} name{s0}, or may name, several people as the other side, of whom only the first was "

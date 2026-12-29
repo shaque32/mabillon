@@ -257,6 +257,7 @@ class AbsenceCheck(TemplateCheck):
             sources,
             p.channels,
             p.window,
+            pids=pids,
             caller=None if caller_ids is None else int(caller_ids is b_ids),
             skip=[
                 *(r.id for r in unplaced + found),

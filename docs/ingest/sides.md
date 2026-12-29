@@ -195,6 +195,11 @@ public test phones writes any field twice, so this rests on synthetic files):
   21:31 may be the local evening of 02:31 UTC. It is kept as its own cell writes it.
 - **A receiver a further To column gives by name alone**, whom another To column names with an identifier, is
   one receiver. A UFDR's To holds many parties, so there each is kept.
+- **A message's From or To that only a further column gives, by a name alone** (`Recipient` "Sam" beside a blank
+  `To`), stays empty, as the first column leaves it: the name may be the phone owner's. So does the other side of a
+  text whose first Parties column (`Phone Number`) is blank, where a further one gives a name alone or several
+  people. Each is recorded and the record is listed (`side_named_unsurely`). An identifier, or a party marked the
+  phone's owner, is read.
 - **A chat member whom only a further From names** is no receiver, but stays in the case with its owner mark.
 - **A second Account column** (Excel, PDF): only the first filled value names the owner's account, and a
   record where the two differ is listed.
@@ -255,8 +260,19 @@ gives roles, is placed as where it stands alone (C8 to C11). Before, the others 
 counted, so a "no contact" claim about one of them could pass. The import now lists everyone such a call
 names, and "no contact", "exactly" or "at most" N calls, and a claim about a call's length stay open on a
 call that names the claim's party beside the first, and name it; where the claim says who called, only on a
-call that person may have placed. The report and the claim page name everyone beside a cited call. The caller and time checks still read the
+call that person may have placed. The report and the claim page name them beside a cited call. The caller and time checks still read the
 first only. None of the three public test phones has such a call.
+Two parties with no role and no owner's mark, one of them the phone's own number, are listed on one side too:
+where the phone's owner is confirmed and the direction says that side is the other person's, the checks read
+the empty side as the owner's, and the call holds nothing open for a third person.
+
+A side the call's first fields leave empty (the first From, To or Parties column; a UFDR's last field of that
+name) is filled from a further one only by an identifier or a party marked the phone's owner. Where a further
+field gives it a name alone, or a name alone with no role stands beside it, whose name it is is not known, the
+phone owner's perhaps: the call is read by its first fields only, everyone the further ones name is recorded,
+and it is listed (`side_named_unsurely`). One with an identifier and no role, beside a side that only a further
+field gives, may be on either side and is listed on both. A number whose direction is not read, beside a column
+that gives roles, leaves both sides empty (C12).
 
 Only a callee side whose every party is marked not the owner's disagrees (C5): a group call
 lists other callees marked not, beside the owner.

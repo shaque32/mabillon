@@ -1203,7 +1203,7 @@ def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
 
 GROUP_CALL = (
     "This call names, or may name, more than one caller or callee, and only the first of each is "
-    "shown as its caller and callee. Everyone it names:"
+    "shown as its caller and callee. The callers and callees read on it, in no order:"
 )
 
 

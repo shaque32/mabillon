@@ -744,7 +744,8 @@ class PageReader:
             return ""
         return (
             "This call names, or may name, more than one caller or callee, and only the first of"
-            " each is shown as its caller and callee. Everyone it names: "
+            " each is shown as its caller and callee. The callers and callees read on it, in no"
+            " order: "
             + ", ".join(map(self.facts.party, sorted({a for side in sides.values() for a in side})))
             + "."
         )

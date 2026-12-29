@@ -539,6 +539,7 @@ class TimeCheck(TemplateCheck):
             sources,
             sorted(apps) or [CALL_CHANNEL],
             window,
+            pids=[*p.person_ids, *([None] if p.account_ids or p.handles else [])],
             skip=[r.id for r in between],
         )
         if any(may_be_it(r) or r.id in _not_connected(data, several) for r in several):

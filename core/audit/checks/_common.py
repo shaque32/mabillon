@@ -696,6 +696,7 @@ def calls_also_naming(
     channels: Iterable[str],
     window: TimeWindow,
     *,
+    pids: list[str | None],
     caller: int | None = None,
     skip: Iterable[str] = (),
 ) -> tuple[list[Row], str]:
@@ -704,7 +705,10 @@ def calls_also_naming(
     no one on the other. The call stores the first only, so a check that reads the stored sides
     would pass over a call with the others. With `caller`, the side the claim says placed the call,
     only one the record may say that side placed: a caller it names, or one it does not name, and
-    the other side among its callees. Returns them and the line that says so ("" when none).
+    the other side among its callees. Where a person of the claim (`pids`) is the phone's owner, and
+    the record names them beside someone else among the callers of a call the phone received, or the
+    callees of one it placed, and no one on the other side, that other side is theirs: the call
+    names no one more. Returns them and the line that says so ("" when none).
     Rows in `skip`, already read as between the two, are left out."""
     if not data.several_on_a_side:
         return [], ""
@@ -714,18 +718,32 @@ def calls_also_naming(
     kept = set(sources)
     found = []
     everyone = {i for sides_named in listed.values() for side in sides_named for i in side}
+    devices = call_devices(data, list(listed))
+    ways = dict(
+        data.conn.execute(
+            "SELECT id, direction FROM calls WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(listed)),),
+        )
+    )
     for r in calls_for_accounts(data, everyone):
         if r.id not in listed or r.id in skipped or r.source_id not in kept:
             continue
         if not channel_ok(r, channels) or not (r.ts_utc is None or in_window(r.ts_utc, window)):
             continue
         callers, callees = listed[r.id]
+        # the phone owner's number among those on the side its direction says is the other's
+        at, way = phone_side(data, devices.get(r.id), pids), ways.get(r.id)
+        own, whole = wanted[at] if at is not None else set[str](), False
+        if way in ("incoming", "missed") and not callees and callers & own and callers - own:
+            callers, callees, whole = callers - own, callers & own, True
+        elif way == "outgoing" and not callers and callees & own and callees - own:
+            callers, callees, whole = callees & own, callees - own, True
         if caller is not None and r.side_sure:
             placed = not callers or callers & wanted[caller]
             if not placed or (callees and not callees & wanted[1 - caller]):
                 continue
         on = [bool((callers | callees | r.accounts) & w) for w in wanted]
-        if all(on) or (any(on) and incomplete(r)):
+        if all(on) or (any(on) and incomplete(r) and not whole):
             found.append(r)
     if not found:
         return [], ""
