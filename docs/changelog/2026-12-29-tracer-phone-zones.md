@@ -11,7 +11,7 @@
   - the stored detail of a held result: its result must be inconclusive, its zones the phone's own
     and others, its answers those given before the audit, and at least one of the other zones must
     really move the window the check read. A page that leaves any of these out is a mismatch.
-- Where: branch claude/project-thread-igghd5, with the phone-zone question
+- Where: PR #403, with the phone-zone question
 - Verified: 2026-12-29, on 3a565e76, cloud container, $0: 0 mismatches on the 962 pages of the three
   public development phones audited again with the question unanswered (v5: 15 held results; iOS 15:
   2; Android 13: none, its file states no zone). The same for v5 with the phones answered "No" and

@@ -1,4 +1,4 @@
-## 2026-12-29: a result another time zone would change waits for the examiner's answer about the phone (phone-zone hold 1.0.0, report 0.55.0)
+## 2026-12-29: a result another time zone would change waits for the examiner's answer about the phone (phone-zone hold 1.0.0, report 0.55.0) (#403)
 - Changed: a UFDR, Excel, AXIOM or LEAPP file can state one time zone for a phone without saying
   whether the phone was in another zone earlier, and a claim that writes no zone was read in that
   zone alone. Now each check that passes or fails on such a reading is judged again with the
@@ -32,7 +32,7 @@
   (`_common.reads_kept`). The eval and the scripted demo answer "Yes, it kept this zone" at setup
   (`eval/run_pipeline.run_once`, `eval/demo.build_scripted`); `make eval` prints one more line,
   what is decided with the question unanswered (`eval/zone_unanswered.py`).
-- Where: branch claude/project-thread-igghd5, on main 7a279d8d (#394)
+- Where: PR #403 (branch claude/project-thread-igghd5)
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12, 2026-12-29, model-free. Signed
   cases (case01 and case03 to case06, 181 claims): hold off and answered "kept" both give #394's
   verdicts exactly (39 decided, 0 wrong); unanswered, 23 decided, 0 wrong, the same 16 waits as
