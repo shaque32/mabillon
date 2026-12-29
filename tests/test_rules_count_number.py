@@ -351,7 +351,11 @@ def test_the_extra_records_dismissed_reach_the_report_and_the_bundle(tmp_path):
         out = tmp_path / f"{include}.zip"
         export.export_bundle(conn, out, WHO, counsel_confirmed=True, include=include)
         assert not [f for f in verify_bundle(out) if f.level == FAIL]
-    assert dismiss(*day[2:]) == Verdict.CONTRADICTED  # "no record supports a wrong number"
+    # one dismissed since the verdict was decided ships too, with its reason
+    actions.decide_evidence(conn, day[2].id, EvidenceStatus.DISMISSED, WHO, "a group chat")
+    conn.commit()
+    assert said.replace("2 ", "3 ", 1) in export.preview(conn, ())
+    assert dismiss(*day[3:]) == Verdict.CONTRADICTED  # "no record supports a wrong number"
 
 
 def test_the_page_lists_the_counted_records_no_item_shows(tmp_path):

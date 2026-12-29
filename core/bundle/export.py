@@ -186,7 +186,7 @@ class Plan:
     withheld: list[dict[str, Any]]  # the lines of withheld.jsonl
     log: dict[int, dict[str, str]]  # withheld audit-log entries, by seq
     left_out: dict[str, int]  # rows left out, by table
-    dismissed_kept: int = 0  # dismissed evidence items a count's verdict still rests on
+    dismissed_kept: int = 0  # evidence items dismissed by now that ship all the same
 
     @property
     def full(self) -> bool:
@@ -279,7 +279,6 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
     # Evidence: the audit's items, less those no verdict rests on.
     positions = verify._positions(log, run)
     left: dict[str, str] = {}
-    dismissed_kept: set[str] = set()
     # Support an override to Supported cites stays in, with its reviews, so the verifier can
     # check it was accepted when the override was made, whatever happened to it since.
     vids = {
@@ -308,12 +307,10 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                 and e.id not in override_cited
                 and at[e.id][0] is EvidenceStatus.DISMISSED
                 and e.status is EvidenceStatus.DISMISSED
-            ):
                 # rules 2d and 3g read a dismissed record of a count, so the verdict rests on it
-                if e.stance is Stance.SUPPORTS and (e.assumption_id, e.record_id) in counted:
-                    dismissed_kept.add(e.id)
-                else:
-                    left[e.id] = "dismissed"
+                and not (e.stance is Stance.SUPPORTS and (e.assumption_id, e.record_id) in counted)
+            ):
+                left[e.id] = "dismissed"
     named = {
         key: {i for items in manifest.values() for i in items[key]}
         for key in ("assumptions", "checks", "evidence")
@@ -484,9 +481,13 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             total = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
             if total - len(keep[table]):
                 left_out[table] = total - len(keep[table])
-    return Plan(
-        tuple(include), keep, lines, withheld_log, left_out, len(dismissed_kept - set(left))
-    )
+    dismissed = 0
+    if "dismissed" not in inc:  # else the list says they ship
+        dismissed = sum(
+            e.status is EvidenceStatus.DISMISSED
+            for e in pipeline.load_evidence(conn, sorted(kept_ev))
+        )
+    return Plan(tuple(include), keep, lines, withheld_log, left_out, dismissed)
 
 
 def _inputs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -745,7 +746,8 @@ def describe(counts: dict[str, int], scope: Plan | None = None) -> str:
         + (
             f" {n} dismissed evidence item{'s' if n > 1 else ''} stay{'' if n > 1 else 's'} in all "
             f"the same, with the expert's reasons and the model's prompts and answers behind "
-            f"{'them' if n > 1 else 'it'}: a count's verdict rests on {'them' if n > 1 else 'it'}."
+            f"{'them' if n > 1 else 'it'}: a count's verdict rests on {'them' if n > 1 else 'it'}, "
+            "the verdict was decided before the dismissal, or an override cites the item."
             if (n := scope.dismissed_kept)
             else ""
         )

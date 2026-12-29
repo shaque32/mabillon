@@ -361,7 +361,7 @@ def test_a_call_of_no_known_length_that_began_days_before_was_over():
     assert audit(conn, T)[0] is Verdict.CONTRADICTED
 
 
-@pytest.mark.parametrize("on", ["a Signal call", "a call"])
+@pytest.mark.parametrize("on", ["a Signal call", "a call", "a group call", "a Signal group call"])
 @pytest.mark.parametrize("channels", [["Signal"], []])
 def test_words_said_on_an_apps_call_are_not_typed_words(on: str, channels: list[str]):
     text = T.replace("2026, ", f"2026, on {on}, ")

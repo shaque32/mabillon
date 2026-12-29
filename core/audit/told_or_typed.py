@@ -39,6 +39,8 @@ _TYPED_KINDS = frozenset({"app", "message", "chat", "sent", "send"})
 _TYPED_VERBS_RE = re.compile(
     r"\b(?:wrote|written|writing|texted|messaged|e-?mailed|posted)\b", re.IGNORECASE
 )
+# what may stand before "call": "a Signal group call", "a WhatsApp voice call"
+_BESIDE_CALL = frozenset({"app", "chat", "kind", "way", "phone"})
 _NAMED = 3  # calls and messages the reason names one by one
 # how the reason opens; `pipeline.not_tested_reason` knows it by this, for records were searched
 SPOKEN = "the words may have been said on a call"
@@ -47,11 +49,11 @@ SPOKEN = "the words may have been said on a call"
 def names_a_message(text: str) -> bool:
     """True when a claim, its quotes blanked, says the words were typed: a word for a message
     or a chat, an app, or a verb of writing or sending. "Told", "asked" and "said" do not, and
-    neither does the app of a call ("on a Signal call", "in a WhatsApp voice call")."""
+    neither does the app of a call ("on a Signal call", "on a group call")."""
     kinds = [t.kind for t in plain_sentence.tokens(text, (0, 0, ""))]
     for i, kind in enumerate(kinds):
-        after = next((k for k in kinds[i + 1 :] if k not in ("kind", "way", "phone")), None)
-        if kind in _TYPED_KINDS and not (kind == "app" and after in ("call", "calls")):
+        after = next((k for k in kinds[i + 1 :] if k not in _BESIDE_CALL), None)
+        if kind in _TYPED_KINDS and not (kind in _BESIDE_CALL and after in ("call", "calls")):
             return True
     return _TYPED_VERBS_RE.search(text) is not None
 
