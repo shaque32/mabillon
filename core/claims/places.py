@@ -420,23 +420,33 @@ def _same_record(text: str, places: Sequence[Place]) -> bool:
     return bool(theirs & {c.at for c in _clocks(text) or []})
 
 
-_DIGITS = re.compile(
-    # "5/7/2026-5/9/2026" is two days
-    rf"(?:(?<![\w./])(?=\d+/)|(?<![\w./-]))(?:(\d{{1,2}})([/.-])(\d{{1,2}})(?:\2(\d{{4}}|\d{{2}}))?"
-    rf"|(\d{{1,2}})[/ -]?({stated._MON})[/ -]?(\d{{4}}|\d{{2}}))(?![\w/]|\.\d|-(?!\d+/))",
+_CHAIN = re.compile(r"(?<![\w.])\d{1,4}(?:\s?[/.\u2013-]\s?\d{1,4})+(?!\d)")
+_CLOSED_UP = re.compile(r"(?<!\d)((?:19|20)\d\d)([01]\d)([0-3]\d)(?!\d)")  # "20261012"
+_BY_NAME = re.compile(
+    rf"(?<![\w.])(?:(\d{{1,2}})\s?[\u2013-]\s?)?(\d{{1,2}})[/ -]?({stated._MON})"
+    r"(?:[/ -]?(\d{4}|\d{2}))?(?![^\W\d_]|\d)",
     re.IGNORECASE,
 )
 
 
 def _in_digits(text: str) -> list[DayKey]:
-    """The days written as "5/7/2026", "5/7" or "7MAY2026", the month first in digits unless there
-    is no such month. Read wide: it only says what a claim did not make up."""
+    """Every day that dates in digits may give, in any form: "5/7/2026", "10/12-14/2026", "5/7",
+    "12OCT2026-14OCT2026". The month stands first unless there is no such month. Read wide: it
+    only says what a claim did not make up, and Set up marks such a claim."""
     out: list[DayKey] = []
-    for m in _DIGITS.finditer(text):
-        a, b = int(m[1] or 0), int(m[3] or m[5])
-        month, day = (stated.MONTHS[m[6].lower()], b) if m[6] else (a, b) if a <= 12 else (b, a)
-        year = m[4] or m[7]
-        out.append((month, day, int(year) + (2000 if len(year) == 2 else 0) if year else None))
+    for m in _CHAIN.finditer(text):
+        ns = [int(n) for n in re.findall(r"\d+", m.group(0))]
+        years = [n if n > 99 else 2000 + n for n in ns if n > 1899 or (len(ns) > 2 and n < 100)]
+        pairs = [(a, b) for i, a in enumerate(ns) for b in ns[i + 1 :]]
+        if ns[0] > 12:
+            pairs += [(b, a) for a, b in pairs]
+        for a, b in pairs:
+            if 1 <= a <= 12 and 1 <= b <= 31:
+                out += [(a, b, y) for y in (years or [None])]
+    out += [(int(m[2]), int(m[3]), int(m[1])) for m in _CLOSED_UP.finditer(text)]
+    for m in _BY_NAME.finditer(text):
+        year = m[4] and int(m[4]) + (2000 if len(m[4]) == 2 else 0)
+        out += [(stated.MONTHS[m[3].lower()], int(d), year or None) for d in m.group(1, 2) if d]
     return out
 
 
@@ -455,9 +465,12 @@ def stray_days(text: str, paragraph: str, found: Sequence[Place]) -> list[str]:
     # a date inside quoted words too: "told VANN that he would be there May 9, 2026". Given as the
     # record's own day it is marked (limits.lost_limits)
     words = re.sub(r"[\"“”]", " ", paragraph)
-    have = [d.key for d in _days(words)] + [k for k in _in_digits(words) if k[2] is not None]
+    digits = [k for k in _in_digits(words) if k[2] is not None]
+    have = [d.key for d in _days(words)] + digits
     have = [
-        k for k in have if len(k) == 1 or k[2] is not None or not any(_same(k, g) for g in given)
+        k
+        for k in have
+        if len(k) == 1 or k[2] is not None or not any(_same(k, g) for g in (*given, *digits))
     ]
     # "5/7" gives a day and no year: a claim's year must stand in the paragraph or be given
     years = {int(y) for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", words)}
