@@ -378,13 +378,15 @@ class ZoneHold:
         w: TimeWindow,
     ) -> str | None:
         """Why the result waits: the first zone, then the first pair of zones, that gives
-        another outcome; None when every one gives this one."""
+        another outcome; None when every one gives this one. The phones in question are this
+        assumption's: a reread window names another zone, which no phone of these states."""
+        moved = self.moving(a)
         for z in self.others(w):
-            got = self._run(chk, with_window(a, reread(w, z)), conn, z)
+            got = self._run(chk, with_window(a, reread(w, z)), conn, z, moved)
             if got.outcome is not outcome:
                 return f"read in {z} it would be {got.outcome.value}"
         for x in self.pairs(w):
-            got = self._run(chk, with_window(a, x), conn, w.tz)
+            got = self._run(chk, with_window(a, x), conn, w.tz, moved)
             if got.outcome is not outcome:
                 return (
                     f"read with its start and its end in two zones it would be {got.outcome.value}"
@@ -397,9 +399,12 @@ class ZoneHold:
         one the examiner said kept its zone) stays as it is."""
         return [d for d in self.phones(a) if d not in self.kept]
 
-    def _run(self, chk: object, a: Assumption, conn: sqlite3.Connection, zone: str) -> CheckResult:
+    def _run(
+        self, chk: object, a: Assumption, conn: sqlite3.Connection, zone: str, moved: list[str]
+    ) -> CheckResult:
+        """chk run on `a` (its window reread) with the phones `moved` read as `zone`."""
         self.reruns += 1
-        with zones.read_as(zone, self.moving(a)):
+        with zones.read_as(zone, moved):
             return self.judge(chk, a, conn)
 
     def judge(self, chk: object, a: Assumption, conn: sqlite3.Connection) -> CheckResult:

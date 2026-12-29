@@ -163,15 +163,15 @@ class RefZoneHold:
         w = a.params.window
         if w is None:  # phones() is empty for an assumption with no window
             return r
-        why = None
+        why, moved = None, self.moving(a)  # the phones in question are the assumption's own
         for z in self.others(w):
-            got = self._run(chk, with_window(a, reread(w, z)), conn, z)
+            got = self._run(chk, with_window(a, reread(w, z)), conn, z, moved)
             if got.outcome is not r.outcome:
                 why = f"read in {z} it would be {got.outcome.value}"
                 break
         if why is None:
             for x in self.pairs(w):
-                got = self._run(chk, with_window(a, x), conn, w.tz)
+                got = self._run(chk, with_window(a, x), conn, w.tz, moved)
                 if got.outcome is not r.outcome:
                     why = (
                         "read with its start and its end in two zones it would be "
@@ -189,9 +189,11 @@ class RefZoneHold:
             }
         )
 
-    def _run(self, chk: object, a: Assumption, conn: sqlite3.Connection, zone: str) -> CheckResult:
+    def _run(
+        self, chk: object, a: Assumption, conn: sqlite3.Connection, zone: str, moved: list[str]
+    ) -> CheckResult:
         self.reruns += 1
-        with zones.read_as(zone, self.moving(a)):
+        with zones.read_as(zone, moved):
             return chk.run(a, conn)  # type: ignore[attr-defined]
 
     def after(
