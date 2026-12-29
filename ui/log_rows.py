@@ -267,7 +267,7 @@ class Rows:
                 "</small>"
             )
             data = (
-                "<dd><div class='mono lg-long' tabindex='0' role='region' "
+                "<dd><div class='mono lg-long' tabindex='0' role='group' "
                 f"aria-label='Data of entry {x.seq}'>{q(kept.raw)}</div></dd>"
             )
         before = f"<dd class='mono'>{e(kept.before)}</dd>"

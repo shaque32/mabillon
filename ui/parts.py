@@ -149,8 +149,9 @@ def facts(pairs: Iterable[tuple[str, str]], cls: str = "") -> str:
 
 def wide(table: str, name: str) -> str:
     """A table that can be wider than its box: the box scrolls, with the arrow keys too. name:
-    what the table holds, for a screen reader. Plain text."""
-    return f"<div class='pl-recs' tabindex='0' role='region' aria-label='{e(name)}'>{table}</div>"
+    what the table holds, for a screen reader. Plain text. A group and no region: a page can hold
+    several of one name, and a screen reader lists each region as a part of the page."""
+    return f"<div class='pl-recs' tabindex='0' role='group' aria-label='{e(name)}'>{table}</div>"
 
 
 def made_by(tool: str | None, version: str | None) -> str:
