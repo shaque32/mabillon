@@ -25,10 +25,14 @@ says no day, and Set up points that out (core/claims/pointers.py). The dated sen
 claim model as the paragraph's one earlier place (core/claims/places.py). That model may still
 leave the date out, and the claim page names the paragraph a date came from.
 
-The job runs only when its signed prompt is there, and only in a case on the cloud model: no local
-model has passed the test for it. When the call fails, or the document is too long for one call,
-it goes on without days and the end of the proposal says so. A key, credit, rate or network
-failure stops the proposal as in every other job. It never proposes, changes or judges a claim.
+OFF IN THE APP (`ON`, 2026-12-29): no request is sent and no day is taken from it. Each review found
+a new way to tell of a midnight that the last rule above did not know, and one that knows them all
+takes no day at all: 0 of 139 right days on realistic made-up passages, where this one takes 24.
+
+Switched on, it runs only when its signed prompt is there, and only in a case on the cloud model: no
+local model has passed the test for it. When the call fails, or the document is too long for one
+call, the proposal goes on without days and its end says so. A key, credit, rate or network failure
+stops the proposal as in every other job. It never proposes, changes or judges a claim.
 """
 
 from __future__ import annotations
@@ -59,6 +63,8 @@ from core.claims.places import Place
 from core.contracts import GovDocParagraph, ModelRun
 from core.timeline import stated
 
+# Off for launch: see the top. No setting turns it on; the tests of the job do.
+ON = False
 DAY_RULES_VERSION = "1.0.0"
 PROMPT_FILE = "claim_days.md"
 PURPOSE = "claim days"
@@ -978,7 +984,9 @@ def opened(
 
 
 def create(conn: sqlite3.Connection, **on: Any) -> DayFinder | None:
-    """None while the days prompt is not signed: its file is then not there."""
+    """None while the job is switched off, or its prompt is not signed (its file is not there)."""
+    if not ON:
+        return None
     signed = (PROMPTS_DIR / PROMPT_FILE).is_file()
     template = load_prompt(PROMPT_FILE, PROMPTS_DIR) if signed else None
     return opened(conn, DayFinder, PURPOSE, template, **on)

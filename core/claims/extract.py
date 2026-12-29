@@ -821,7 +821,7 @@ class LocalClaimExtractor:
         self.quote_ends: list[QuoteEnd] = []
         self.takes_place = PLACE in required_placeholders(self.template)
         self.places: dict[str, tuple[Place, ...]] = {}  # by paragraph id: what was sent beside it
-        # names a paragraph's day when an earlier one writes it (core/claims/days.py)
+        # a paragraph's day from an earlier one (core/claims/days.py); None in the app
         self.day_finder: DayFinder | None = None
         self.link_finder: LinkFinder | None = None
         # the labels the whole document defines (safe_type.defined_labels); propose_claims sets them

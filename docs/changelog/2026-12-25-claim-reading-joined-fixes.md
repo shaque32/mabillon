@@ -2,10 +2,10 @@
 - Changed: #383, #384, #385 and the quote-end marks are one pull request, on top of #388. Two code
   reviews, three fresh reviewers and two generators of made-up documents and claims, written by
   agents who had not seen the fixes, found faults in them. Fixed, each with a test:
-  - Days: a day is taken from an earlier paragraph only when each word that could speak of time or
-    doubt is on a closed list (`core/claims/day_words.py`), no nearer paragraph tells of the same
-    record on another day, and no length or reply crosses midnight. Table rows are found only by
-    their printed number.
+  - Days (the call is switched off, see below): a day is taken from an earlier paragraph only when
+    each word that could speak of time or doubt is on a closed list (`core/claims/day_words.py`), no
+    nearer paragraph tells of the same record on another day, and no length or reply crosses
+    midnight. Table rows are found only by their printed number.
   - Facts of another record: a date, time, length, count or number that the paragraph says of another
     record, of another row of a table, or only inside a quoted message is marked on Set up, and
     "Accept all" leaves the claim. So is a lost or added "not", "only", bound or "once".
@@ -47,47 +47,50 @@
   - From a second one: a range told as one of its ends, "before 9:05"
     told as 9:05, and the hours, the app or the kind of call lost from a count or an absence are
     marked. A cited table row comes with the table's column names.
-  - From seven more, which each found rare wrong days near midnight: one simple rule. A day is taken
-    only when no length of time is told since the date, every time stands in the order it is told,
-    and, within six hours of a midnight, each sentence of the paragraph gives a time or opens with
-    "that day", all before 10 p.m. Never at "12:15" with no a.m. or p.m., nor, when the date has no time, at a time
-    before noon. So "nine minutes after that text" now gets no day. On two sets of
-    realistic passages, spent before, 24 of 139 right days are taken (130 before these rules, 124 when #396 was opened) and 0
-    wrong of 394 passages that must give none. A number that may be a date ("7/11") is shown as such. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
-    7, or "a WA message" as WhatsApp, is no longer dropped (the second is marked). A table or heading after a
-    paragraph with no full stop is sent, and so is that paragraph's last sentence. A row on a
-    table's later page comes without the end of the row before it. Set up no longer says "no date"
-    beside "5-7-2026", nor marks a count for a limit of another clause.
+  - The days call is SWITCHED OFF in the app (`ON` in `core/claims/days.py`). Ten reviews in a row
+    each found a rare new way to a wrong day near midnight. The rule in the code now takes a day only
+    when no length of time is told since the date and every time stands in the order it is told,
+    and within six hours of a midnight only when each sentence gives its own time. It takes 24 of 139
+    right days on two sets of realistic passages (124 when #396 was opened), 0 wrong of 394 that must
+    give none, and a review still found wrong days by daylight ("VANN went to bed" between a call at
+    3:10 p.m. and a text with no time). A list of what may stand between, which has no such gap,
+    takes 0 of 139. So the call would cost money and add nothing. A claim whose paragraph writes no
+    date gets none, and Set up says so and shows the last date before it.
+  - From the same reviews: a number that may be a date ("7/11") is shown as such. A day written
+    "9MAR2026" counts. A claim that tells "5/7/2026" as May 7, or "a WA message" as WhatsApp, is no
+    longer dropped (the second is marked). A table or heading after a paragraph with no full stop is
+    sent, and so is that paragraph's last sentence. A row on a table's later page comes without the
+    end of the row before it. Set up no longer says "no date" beside "5-7-2026", nor marks a count
+    for a limit of another clause.
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
   header inside a paragraph 557 on main, 3 here. After the last fixes, 1,400 more PDFs: 0 crashes,
-  no text lost, 4 such documents, all but one noted on the claim page. 10,080 claims, days and table rows (main has no day
-  step): 0 crashes, 0 days wrong by the document's words, 1,720 of 1,911 days found, 0 wrong rows, 0
-  of 2,160 planted errors unmarked, 0 of 2,000 faithful claims marked or dropped. 92 days were wrong
-  only by meaning (another person's event); there the model decides, not this code, and the
-  examiner sees every day taken. On the
-  final code with #394 in it, two more new seeds of claims (10,080): 0 in every row that must be 0,
-  50 days wrong only by meaning. Right days taken: about 9 of 100, all of them without a length of
-  time (1,720 of 1,922 before the simple rule). One seed of PDFs (500): none
-  lost, merged or moved text without a note. 20,000 cases told over a midnight, some with times that
-  lack a.m. or p.m.: 0 wrong days, 374 of 9,457 right days taken; most tell a length or stand in the evening.
-  An earlier seed left one of 2,160 planted errors unmarked: 0826 told as "2026 hours" in a paragraph of the
-  year 2026.
-  2,900 whole proposals on made-up PDFs with lines of digits, signs and phone numbers put in every
-  place, and a scripted model: 0 crashes. The fixers knew the shapes from other seeds, so these are no pass
-  rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
-  1,026 older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost days. Cloud
-  container, 2026-12-25 to 2026-12-29. No model was run.
-- Open: the date step now adds little: it took 24 of 139 right days on those passages. Next, after v6: where a
-  day is unclear, Set up asks about it beside the claim and takes it only when the examiner says so. a document set with many words broken across lines gets many such marks, plain words among
-  them. An unusual wording can still pass the day check. Swapped people, "respectively" lists and
+  no text lost, 4 such documents, all but one noted on the claim page. With the days call on, 10,080
+  claims, days and table rows (main has no day step): 0 crashes, 0 days wrong by the document's
+  words, 1,720 of 1,911 days found, 0 wrong rows, 0 of 2,160 planted errors unmarked, 0 of 2,000
+  faithful claims marked or dropped. 92 days were wrong only by meaning (another person's event);
+  there the model decides, not this code, and the examiner sees every day taken. On the final code
+  with #394 in it, two more new seeds of claims (10,080): 0 in every row that must be 0, 50 days
+  wrong only by meaning. Right days taken: about 9 of 100, all of them without a length of time
+  (1,720 of 1,922 before the simple rule). One seed of PDFs (500): none lost, merged or moved text
+  without a note. 20,000 cases told over a midnight, some with times that lack a.m. or p.m.: 0 wrong
+  days, 374 of 9,457 right days taken; most tell a length or stand in the evening. An earlier seed
+  left one of 2,160 planted errors unmarked: 0826 told as "2026 hours" in a paragraph of the year
+  2026. 2,900 whole proposals on made-up PDFs with lines of digits, signs and phone numbers put in
+  every place, and a scripted model: 0 crashes. The fixers knew the shapes from other seeds, so
+  these are no pass rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of 1,026
+  older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost
+  days. Cloud container, 2026-12-25 to 2026-12-29. No model was run.
+- Open: a claim from a paragraph with no date has none until the examiner adds it. Next, after v6:
+  where a day is unclear, Set up asks about it beside the claim and takes it only when the examiner says so.
+  The texts Arsh approved for the days call (Fast on Set up, `docs/SECURITY_PRIVACY.md`) say the whole
+  document is sent once; with the call off it is not. New wording waits for Arsh.
+  A document set with many words broken across lines gets many such marks, plain words among
+  them. Swapped people, "respectively" lists and
   a table whose date stands only in its heading are not marked. Paragraphs with no number and
   hardly any space between them are joined without a note, as on main. A long log reads about five
   times slower than on main (8 seconds for 421 pages).
-  The days of a document are asked for in one request. When it times out or the account's limit
-  stops it, the proposal pauses like any cloud failure and the examiner chooses, so a document
-  whose request never goes through gets no claims on cloud AI.
 - Affects: capabilities (claim proposal, Set up, the affidavit reader). No verdict path. Privacy:
   as in the entry for #385.
 - Status doc: pending: in the claim proposal entry add "Set up marks a word the document breaks across a line, and a date, time, length, count or

@@ -268,6 +268,7 @@ def test_a_cloud_model_that_is_down_stops_the_proposal():
 
 def test_the_job_runs_only_on_the_cloud_model_and_only_once_signed(monkeypatch, tmp_path):
     (tmp_path / days.PROMPT_FILE).write_text(PROMPT, encoding="utf-8")
+    monkeypatch.setattr(days, "ON", True)
     monkeypatch.setattr(days, "PROMPTS_DIR", tmp_path)
     assert days.create(None) is None  # type: ignore[arg-type] - a local case: never opened
     monkeypatch.setattr(days, "PROMPTS_DIR", tmp_path / "none")
