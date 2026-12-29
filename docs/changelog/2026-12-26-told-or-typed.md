@@ -28,11 +28,11 @@
   and 181 signed ones, no verdict moved.
 - Open: a call of 0 seconds counts as such a call, so a claim beside a missed call stays open too. A
   call row that names nobody (but for a group call), or whose other number is tied to nobody, does
-  not count, though it may
-  be theirs: counting every such row would have left a rightly contradicted claim open. A claim with
-  no date is not held open by any call. Still contradicted beside such a call, as before: "told Signal
-  Mike" for a saved contact tied to no person, and "by call, text or Signal". "Over the period from" and "at various times between" stay
-  unread: reading them was taken out of this change, for later.
+  not count, though it may be theirs: counting every such row would have left a rightly contradicted
+  claim open. A claim with no date is not held open by any call. Still contradicted beside such a
+  call, as before: "told Signal Mike" for a saved contact tied to no person, and "by call, text or
+  Signal". "Over the period from" and "at various times between" stay unread: reading them was taken
+  out of this change, for later.
 - Affects: capabilities (fewer wrong "contradicted"; no claim about a stranger called "Said" or
   "DAY" supported).
 - Status doc: pending: section 2, filler 40: a claim that one party "told" the other some words
