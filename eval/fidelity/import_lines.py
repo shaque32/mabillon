@@ -8,6 +8,7 @@ fails the run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -48,20 +49,43 @@ def several_on_a_side(c: sqlite3.Connection) -> dict[str, dict[str, list[str]]]:
     if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
         return {}
     return {
-        i: sides
-        for (p,) in c.execute("SELECT payload_json FROM source_coverage")
+        i: {side: accounts_of(c, src, codes) for side, codes in sides.items()}
+        for src, p in c.execute("SELECT source_id, payload_json FROM source_coverage").fetchall()
         for i, sides in (json.loads(p).get("calls_naming_several_on_a_side") or {}).items()
     }
 
 
-def of_records(c: sqlite3.Connection, key: str) -> dict[str, list[str]]:
-    """What the import lists for single records under one key of its coverage."""
+def no_side(c: sqlite3.Connection) -> dict[str, list[str]]:
+    """The records the import stores with no side for what they write twice, with everyone they
+    name."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return {}
+    return {
+        i: accounts_of(c, src, codes)
+        for src, p in c.execute("SELECT source_id, payload_json FROM source_coverage").fetchall()
+        for i, codes in (json.loads(p).get("records_with_sides_written_twice") or {}).items()
+    }
+
+
+def accounts_of(c: sqlite3.Connection, source: str, codes: list[str]) -> list[str]:
+    """The source's accounts whose id's SHA-256 starts with one of the codes the import writes,
+    and each code that fits none as it is."""
+    stored = {
+        a: hashlib.sha256(a.encode()).hexdigest()
+        for (a,) in c.execute("SELECT id FROM accounts WHERE source_id = ?", (source,))
+    }
+    fits = {a for a, sha in stored.items() if sha.startswith(tuple(codes))}
+    return sorted(fits | {x for x in codes if not any(stored[a].startswith(x) for a in fits)})
+
+
+def lengths_written(c: sqlite3.Connection) -> dict[str, list[str]]:
+    """The calls that write two lengths, with each."""
     if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
         return {}
     return {
         i: said
         for (p,) in c.execute("SELECT payload_json FROM source_coverage")
-        for i, said in (json.loads(p).get(key) or {}).items()
+        for i, said in (json.loads(p).get("call_lengths_written") or {}).items()
     }
 
 

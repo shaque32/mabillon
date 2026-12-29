@@ -114,6 +114,7 @@ from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
+from core.ingest.account_codes import decoder
 from core.ingest.cellebrite_common import (
     LENGTHS_WRITTEN_KEY,
     NO_SIDE_KEY,
@@ -1190,7 +1191,8 @@ def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
     sides = _import_lists(conn, record_id, SEVERAL_ON_A_SIDE_KEY).get(SEVERAL_ON_A_SIDE_KEY)
     if not sides:
         return ""
-    return f"{e(GROUP_CALL)} {_accounts_named(conn, {*sides['callers'], *sides['callees']})}."
+    everyone = _accounts_named(conn, record_id, {*sides["callers"], *sides["callees"]})
+    return f"{e(GROUP_CALL)} {everyone}."
 
 
 def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
@@ -1199,7 +1201,7 @@ def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
     said = _import_lists(conn, record_id, NO_SIDE_KEY, LENGTHS_WRITTEN_KEY)
     lines = []
     if ids := said.get(NO_SIDE_KEY):
-        lines.append(f"{e(NO_SIDE)} {_accounts_named(conn, ids)}.")
+        lines.append(f"{e(NO_SIDE)} {_accounts_named(conn, record_id, ids)}.")
     if lengths := said.get(LENGTHS_WRITTEN_KEY):
         lines.append(f"{e(TWO_LENGTHS)} {', '.join(map(q, lengths))}.")
     return " ".join(lines)
@@ -1217,13 +1219,20 @@ def _import_lists(conn: sqlite3.Connection, record_id: str, *keys: str) -> dict:
     return {k: v for k in keys if (v := (payload.get(k) or {}).get(record_id))}
 
 
-def _accounts_named(conn: sqlite3.Connection, ids: Iterable[str]) -> str:
+def _accounts_named(conn: sqlite3.Connection, record_id: str, codes: Iterable[str]) -> str:
+    """The accounts the import lists for a record, as its words (core/ingest/account_codes.py)."""
+    table = "calls" if record_id.startswith("call:") else "messages"
+    (source_id,) = conn.execute(
+        f"SELECT source_id FROM {table} WHERE id = ?",  # noqa: S608
+        (record_id,),
+    ).fetchone()
     return ", ".join(
         q(f"{ident} ({name})" if ident and name and ident != name else ident or name or "unknown")
-        for i in sorted(ids)
+        for i in sorted(decoder(conn, source_id)(codes))
         for ident, name in conn.execute(
             "SELECT identifier, display_name FROM accounts WHERE id = ?", (i,)
-        )
+        ).fetchall()
+        or [(None, None)]
     )
 
 

@@ -40,7 +40,10 @@
     record is listed. So does the other side of a text of which only a further column names several people.
   - A record stored with no side because it writes two senders or callers, or one party in two ways, is shown
     with everyone it names, and a call that writes two lengths with both, beside the record in the report
-    and on the claim page. A bundle ships those accounts with the record.
+    and on the claim page. A bundle ships those accounts with the record. The import's coverage record goes into
+    every bundle whole, so its lists of accounts hold no number: each account is the start of the SHA-256 of
+    its id, as short as tells it from the source's others. Many numbers share such a code, but a reader who
+    already suspects a number can see that it fits a call the bundle leaves out.
   - A text (SMS or MMS) that names several people in one Parties field is stored as before, by the first, and is
     now listed. "No contact" can still pass for the others. Reading such texts in full is a later change.
   - The paired audit matches a record that writes two texts by either, and a call that writes two lengths by its

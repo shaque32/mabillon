@@ -64,6 +64,7 @@ from core.ingest.cellebrite_common import (
     _Writer,
     apply_deferred_owner_marks,
     calls_app,
+    code_listed_accounts,
     coverage_payload,
     identified_first,
     is_forwarded_label,
@@ -1305,6 +1306,7 @@ class UfdrImporter:
                         f"report.xml gave {scan.counts[t]} {t} records on the first read and "
                         f"{tc.rows_read} on the second; nothing was imported"
                     )
+            code_listed_accounts(conn, source.id, cov)
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,

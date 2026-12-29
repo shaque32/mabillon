@@ -64,6 +64,7 @@ from core.ingest.cellebrite_common import (
     _listed,
     _messages,
     _Writer,
+    code_listed_accounts,
     coverage_payload,
     extraction_type,
     identified_first,
@@ -1458,6 +1459,7 @@ class AxiomImporter:
             _attach_copies(w, mp)
             w.flush()
             forwarded.mark(conn, cov.forwarded_records, cov.forwarded_from)
+            code_listed_accounts(conn, source.id, cov)
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,

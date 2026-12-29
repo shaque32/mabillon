@@ -34,6 +34,7 @@ from core.contracts import (
 )
 from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded, rows_digest, tested
+from core.ingest.account_codes import encoder
 from core.ingest.source_file import SourceFile
 from core.review import audit_log
 
@@ -3655,10 +3656,11 @@ NUMBERED_COPIES_KEY = "numbered_copy_records"
 # calls whose record writes two different lengths: `answered`, both above 0, and `open`
 TWO_LENGTHS_KEY = "calls_with_two_lengths"
 # calls whose record names several callers or several callees, of whom the first is stored, and the
-# accounts of everyone the record names on each side: {call id: {callers: [...], callees: [...]}}
+# accounts of everyone the record names on each side: {call id: {callers: [...], callees: [...]}},
+# each written as a code (core/ingest/account_codes.py)
 SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
 # messages and calls stored with no side because the record writes two senders or callers, or one
-# party in two ways (rows M1', C1'), and the accounts of everyone its From and To name
+# party in two ways (rows M1', C1'), and the accounts of everyone its From and To name, as codes
 NO_SIDE_KEY = "records_with_sides_written_twice"
 # call id -> each length it writes, of which none is stored
 LENGTHS_WRITTEN_KEY = "call_lengths_written"
@@ -3907,6 +3909,7 @@ def write_report(
                     _messages(w, rkind, rows, tctx, app_hint)
         w.flush()
         forwarded.mark(conn, cov.forwarded_records, cov.forwarded_from)
+        code_listed_accounts(conn, source.id, cov)
         payload = coverage_payload(
             source, importer_name, tz_raw, rep_off, cov, sorted(grouped), report_order, date_order
         )
@@ -3925,6 +3928,19 @@ def write_report(
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z") if dt else None
+
+
+def code_listed_accounts(conn: sqlite3.Connection, source_id: str, cov: Coverage) -> None:
+    """Write the accounts listed by record as codes, once every account is stored: the coverage
+    record holds no phone number of a record a bundle leaves out (core/ingest/account_codes.py)."""
+    if not (cov.several_on_a_side or cov.no_side):
+        return
+    codes = encoder(conn, source_id)
+    cov.no_side = {i: codes(ids) for i, ids in cov.no_side.items()}
+    cov.several_on_a_side = {
+        i: {side: codes(ids) for side, ids in sides.items()}
+        for i, sides in cov.several_on_a_side.items()
+    }
 
 
 def coverage_payload(

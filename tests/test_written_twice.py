@@ -5,6 +5,7 @@ the package on their own."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 from dataclasses import replace
@@ -23,6 +24,7 @@ from core.audit.retrieval import _message_mirrors
 from core.contracts import EvidenceItem, ExcerptSplit
 from core.enrich.records import TEXTS_APART
 from core.ingest import coverage, ufdr, ufdr_check
+from core.ingest.account_codes import decoder, encoder
 from core.ingest.axiom import AxiomImporter
 from core.ingest.cellebrite_common import Row, _row_body, written_twice
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
@@ -2041,7 +2043,7 @@ def test_a_call_to_more_than_one_person_stores_the_first_and_lists_everyone(tmp_
     ((cid,),) = conn.execute("SELECT id FROM calls").fetchall()
     ids = dict(conn.execute("SELECT COALESCE(identifier, display_name), id FROM accounts"))
     everyone = {"callers": [ids.pop(ME)], "callees": sorted(ids.values())}
-    listed = payload.get("calls_naming_several_on_a_side")
+    listed = _several(conn, payload) or None
     assert listed == ({cid: everyone} if several else None)
     (expected,) = _plain_expectations(path, tmp_path / "plain").values()
     assert expected["party"] == {"caller": ME, "callee": callee}
@@ -2091,7 +2093,7 @@ def test_a_call_two_people_are_named_as_placing(tmp_path, way):
     assert conn.execute(sql).fetchall() == [(direction, None, None) if none else (direction, A, ME)]
     assert set(_flags(payload)) == {"call_sides_disagree" if none else "call_side_names_several"}
     ids = dict(conn.execute("SELECT identifier, id FROM accounts"))
-    listed = payload.get("calls_naming_several_on_a_side")
+    listed = _several(conn, payload) or None
     assert listed == (
         None if none else {conn.execute("SELECT id FROM calls").fetchone()[0]:
                            {"callers": sorted((ids[A], ids[B])), "callees": [ids[ME]]}}
@@ -2663,6 +2665,16 @@ def test_a_number_beside_a_column_that_gives_roles_is_still_on_the_call(tmp_path
     assert accounts == {"+15550001", cells[1].split()[-1]}
 
 
+def _several(conn: sqlite3.Connection, payload: dict) -> dict[str, dict[str, list[str]]]:
+    """The calls the import lists as naming several, with the accounts of each side."""
+    ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
+    accounts = decoder(conn, src)
+    return {
+        i: {side: sorted(accounts(codes)) for side, codes in sides.items()}
+        for i, sides in (payload.get("calls_naming_several_on_a_side") or {}).items()
+    }
+
+
 def _call(conn: sqlite3.Connection) -> tuple:
     (got,) = conn.execute(
         "SELECT direction, f.identifier, t.identifier FROM calls LEFT JOIN accounts f"
@@ -2765,7 +2777,7 @@ def test_a_phone_number_keeps_its_side_beside_a_further_column(
 ):
     conn = _sheet(tmp_path, "Call Log", [*head, "Direction", "Date/Time"], [*cells, way, XL_ROW[4]])
     assert _call(conn) == want
-    named = _payload(conn).get("calls_naming_several_on_a_side") or {}
+    named = _several(conn, _payload(conn))
     idents = dict(conn.execute("SELECT id, identifier FROM accounts"))
     got = [tuple(sorted(idents[i] for i in s[k]) for k in ("callers", "callees"))
            for s in named.values()]  # fmt: skip
@@ -2828,7 +2840,7 @@ def test_a_ufdr_call_side_only_a_further_field_names(tmp_path, name):
     conn, payload = _import(path)
     assert _call(conn) == ("outgoing", caller, callee)
     assert flag is None or flag in _flags(payload)
-    named = payload.get("calls_naming_several_on_a_side") or {}
+    named = _several(conn, payload)
     idents = dict(conn.execute("SELECT id, identifier FROM accounts"))
     got = [
         {side: {idents[i] for i in ids} for side, ids in sides.items()} for sides in named.values()
@@ -2880,7 +2892,9 @@ def test_everyone_named_by_a_record_with_no_side_stands_beside_it(
     twice, once = [i for (i,) in conn.execute(
         f"SELECT id FROM {'calls' if call else 'messages'} ORDER BY id"  # noqa: S608
     )]  # fmt: skip
-    listed = _payload(conn)["records_with_sides_written_twice"]
+    ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
+    codes = _payload(conn)["records_with_sides_written_twice"]
+    listed = {i: decoder(conn, src)(x) for i, x in codes.items()}
     names = {i: f"{n} ({d})" if d and d != n else n for i, n, d in conn.execute(
         "SELECT id, identifier, display_name FROM accounts")}  # fmt: skip
     assert {k: sorted(names[a] for a in v) for k, v in listed.items()} == {twice: who}
@@ -2925,3 +2939,56 @@ def test_a_spaced_number_and_name_in_one_cell_is_the_party_beside_it(tmp_path, n
     for another in ("(919) 555-0101 Sam", "(919) 555-0100 Bea" if "Sam" in other else "Bea 5"):
         row[1] = another
         assert _rows(_sheet(tmp_path, "SMS Messages", head, row))[0][:2] == ("unknown", None)
+
+
+def test_the_coverage_record_holds_no_number_of_the_people_it_lists(tmp_path):
+    """It and its copy in the audit log go into every bundle, whatever calls the bundle ships."""
+    numbers = ["+15550001", "+15550009", "+15550002"]
+    head = ["From", "Caller", "To", "Direction", "Date/Time"]
+    sheet = _sheet(tmp_path, "Call Log", head, [*numbers, "Incoming", XL_ROW[4]],
+                   [*numbers, "Outgoing", XL_ROW[4]])  # fmt: skip
+    call = model("Call", field("Source", "Signal"), many("From", [_p(A, None), _p(B, None)]),
+                 IN, TIME, id="k")  # fmt: skip
+    package = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    hit = [("Sender", "sam@x.org"), ("From", "bea@x.org"), ("Recipient", "cy@x.org"),
+           ("Message", "hello"), ("Direction", "Incoming")]  # fmt: skip
+    for conn, names, key in (
+        (sheet, numbers, "calls_naming_several_on_a_side"),
+        (sheet, numbers, "records_with_sides_written_twice"),
+        (_import(package)[0], [A, B], "calls_naming_several_on_a_side"),
+        (_axiom(tmp_path, hit), ["sam@x.org", "bea@x.org"], "records_with_sides_written_twice"),
+    ):
+        for table in ("source_coverage", "audit_log"):
+            said = " ".join(p for (p,) in conn.execute(f"SELECT payload_json FROM {table}"))  # noqa: S608
+            assert key in said
+            assert not [n for n in names if n in said], table
+
+
+def test_an_account_code_is_short_and_turns_back_into_the_account():
+    conn = _db()
+    conn.execute(
+        "INSERT INTO sources (id, kind, fidelity, extraction_type, file_name, sha256,"
+        " imported_at_utc) VALUES ('s', 'ufdr', 'unknown', 'logical', 'x', 'x', 'x')"
+    )
+    ids = [f"acct:s:SMS:+1919555{n:04d}" for n in range(2000)]
+
+    def add(i):
+        conn.execute(
+            "INSERT INTO accounts (id, source_id, locator, app, identifier)"
+            " VALUES (?, 's', 'x', 'SMS', ?)",
+            (i, i),
+        )
+
+    for i in ids:
+        add(i)
+    codes = {i: encoder(conn, "s")([i])[0] for i in ids[:50]}
+    # about 11 bits tell 2,000 accounts apart; a phone number has more than 30
+    assert max(map(len, codes.values())) <= 7
+    for i, code in codes.items():
+        assert decoder(conn, "s")([code]) == {i}
+    # one stored later that fits the same code is given too
+    first, code = ids[0], codes[ids[0]]
+    late = next(x for x in (f"acct:s:SMS:x{n}" for n in range(10**7))
+                if hashlib.sha256(x.encode()).hexdigest().startswith(code))  # fmt: skip
+    add(late)
+    assert decoder(conn, "s")([code]) == {first, late}

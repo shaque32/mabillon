@@ -11,6 +11,7 @@ from datetime import datetime as D
 import pytest
 
 from core.contracts import CheckOutcome
+from core.ingest.account_codes import encoder
 from eval.fidelity.check_statements import Statements
 from tests.checks.helpers import check, window
 from tests.checks.test_unit import A, B, build, without_undated_row
@@ -103,6 +104,11 @@ def listed(conn, **calls: list[str]):
 
 
 def listing(conn, **lists):
+    """`lists` as the import writes them: the accounts of a group call as codes."""
+    named = lists.get("calls_naming_several_on_a_side") or {}
+    codes = encoder(conn, "p1")
+    for i, sides in named.items():
+        named[i] = {side: codes(ids) for side, ids in sides.items()}
     payload = json.dumps(lists)
     conn.execute("DELETE FROM source_coverage WHERE source_id = 'p1'")
     conn.execute(
@@ -234,6 +240,8 @@ def group_call(way="outgoing", second="a:p1:b", first="a:p1:x", **lists):
     who is no party of the claim, and the import lists everyone."""
     conn = phone(("call:p1:1", way, 200))
     stranger(conn, first, "+15550008888")
+    if second == "a:p1:y":
+        stranger(conn, second, "+15550007777")
     side = "to" if way == "outgoing" else "from"
     conn.execute(f"UPDATE calls SET {side}_account_id = ?", (first,))  # noqa: S608
     sides = {"callers": ["a:p1:own"], "callees": sorted({first, second})}
@@ -274,7 +282,6 @@ def test_no_contact_stays_open_with_anyone_a_group_call_names(tmp_path, way):
 def test_a_group_call_holds_nothing_open_for_someone_it_does_not_name():
     """The record says who was on it, so a claim about anyone else is decided as before."""
     conn = group_call(second="a:p1:y")
-    stranger(conn, "a:p1:y", "+15550007777")
     for ask in (lambda: absent(conn, "call"), lambda: counted(conn, "eq", 0)):
         r = ask()
         assert SEVERAL not in r.detail and "call:p1:1" not in r.detail
@@ -313,6 +320,19 @@ def test_a_group_call_of_another_kind_holds_nothing_open(kind, claimed, held, na
                     **asks)):  # fmt: skip
         assert (SEVERAL in r.detail) is held
         assert not held or r.outcome is OPEN
+
+
+def test_a_listed_account_the_case_does_not_hold_may_be_anyones():
+    """In a damaged case: the code fits no account, so the call may be with the claim's person."""
+    conn = group_call()
+    stranger(conn, "a:p1:y", "+15550007777")
+    listing(conn, calls_naming_several_on_a_side={
+        "call:p1:1": {"callers": ["a:p1:own"], "callees": ["a:p1:x", "a:p1:y"]}})  # fmt: skip
+    for r in (absent(conn, "call"), counted(conn, "eq", 0)):
+        assert SEVERAL not in r.detail
+    conn.execute("DELETE FROM accounts WHERE id = 'a:p1:y'")
+    for r in (absent(conn, "call"), counted(conn, "eq", 0)):
+        assert r.outcome is OPEN and SEVERAL in r.detail
 
 
 def one_sided(way, side, *who):

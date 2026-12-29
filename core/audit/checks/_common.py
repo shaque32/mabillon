@@ -31,6 +31,7 @@ from core.contracts import (
 from core.enrich.local_time import epoch_note
 from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded as forwarded_records
+from core.ingest.account_codes import decoder
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
     NUMBERED_COPIES_KEY,
@@ -192,10 +193,13 @@ def calls_naming_several(conn: sqlite3.Connection) -> dict[str, tuple[set[str], 
     """The calls whose record names several callers or several callees, as the import listed them,
     with the accounts of every caller and every callee: the call itself stores the first of each."""
     out: dict[str, tuple[set[str], set[str]]] = {}
-    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+    for source_id, payload_json in conn.execute(
+        "SELECT source_id, payload_json FROM source_coverage"
+    ).fetchall():
         try:
             listed = json.loads(payload_json).get(SEVERAL_ON_A_SIDE_KEY) or {}
-            out |= {i: (set(x["callers"]), set(x["callees"])) for i, x in listed.items()}
+            named = decoder(conn, source_id) if listed else set
+            out |= {i: (named(x["callers"]), named(x["callees"])) for i, x in listed.items()}
         except (ValueError, AttributeError, KeyError, TypeError):
             continue
     return out
@@ -742,12 +746,14 @@ def calls_also_naming(
             callers, callees, whole = callers - own, callers & own, True
         elif way == "outgoing" and not callers and callees & own and callees - own:
             callers, callees, whole = callees & own, callees - own, True
+        # an account listed that the case does not hold may be anyone's
+        gone = [bool(side - data.accounts.keys()) for side in listed[r.id]]
         if caller is not None and r.side_sure:
-            placed = not callers or callers & wanted[caller]
-            if not placed or (callees and not callees & wanted[1 - caller]):
+            placed = not callers or callers & wanted[caller] or gone[0]
+            if not placed or (callees and not callees & wanted[1 - caller] and not gone[1]):
                 continue
         on = [bool((callers | callees | r.accounts) & w) for w in wanted]
-        if all(on) or (any(on) and incomplete(r) and not whole):
+        if all(on) or (any(on) and (any(gone) or (incomplete(r) and not whole))):
             found.append(r)
     if not found:
         return [], ""
