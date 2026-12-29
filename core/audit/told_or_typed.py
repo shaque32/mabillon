@@ -44,7 +44,14 @@ _TYPED_VERBS_RE = re.compile(
 _BESIDE_CALL = frozenset({"app", "chat", "kind", "way", "phone"})
 # spoken, whatever word follows: "in a video chat", "in a voice message", "on FaceTime"
 _SPOKEN_RE = re.compile(
-    r"\b(?:(?:video|voice|audio|(?:tele)?phone)[\s-]*(?:chat|message|note|memo)s?|facetime|zoom)\b",
+    r"\b(?:(?:video|voice|audio)[\s-]*(?P<a>group\s+)?(?:chat|message|note|memo)s?"
+    r"|(?:tele)?phone[\s-]*(?P<b>group\s+)?chats?|facetime|zoom)\b",
+    re.IGNORECASE,
+)
+# "REYES called or texted DIAZ, (quote)"
+_CALLED_OR_TYPED_RE = re.compile(
+    r"\b(?:(?:tele)?phoned|called)\s+or\s+(?:texted|messaged|wrote)\b"
+    r"|\b(?:texted|messaged|wrote)\s+or\s+(?:(?:tele)?phoned|called)\b",
     re.IGNORECASE,
 )
 # a row holds one account on each side, and such a call may have had more people on it
@@ -57,12 +64,37 @@ _NAMED = 3  # calls and messages the reason names one by one
 SPOKEN = "the words may have been said on a call"
 
 
+def _as_calls(text: str) -> str:
+    """The text with "phone chat", "video group chat" and the like as "call" or "group call"."""
+    return _SPOKEN_RE.sub(lambda m: "group call" if m["a"] or m["b"] else "call", text)
+
+
+def _either_way(kinds: list[str]) -> bool:
+    """ "By call or text", "by text or by phone", "in calls and messages": the claim does not say
+    which. "By text or phone message" says typed."""
+    for i, kind in enumerate(kinds):
+        spoken = {"call", "calls", "phone"} if kind == "or" else {"call", "calls"}
+        if kind not in ("or", "and") or i == 0:
+            continue
+        left, right = kinds[i - 1], [k for k in kinds[i + 1 :] if k not in _WHERE][:2]
+        if right[:1] == ["phone"] and right[1:] in (["call"], ["calls"]):
+            right = right[1:]
+        elif right[:1] == ["phone"] and right[1:] and right[1] in _TYPED_KINDS:
+            continue
+        for one, other in ((left, right[:1]), (right[0] if right else "", [left])):
+            if one in spoken and other and other[0] in _TYPED_KINDS:
+                return True
+    return False
+
+
 def names_a_message(text: str) -> bool:
     """True when a claim, its quotes blanked, says the words were typed: a word for a message
     or a chat, an app, or a verb of writing or sending. "Told", "asked" and "said" do not, and
     neither does the app of a call ("on a Signal call", "on a group call")."""
-    text = _SPOKEN_RE.sub("call", text)
+    text = _as_calls(text)
     kinds = [t.kind for t in plain_sentence.tokens(text, (0, 0, ""))]
+    if _either_way(kinds) or _CALLED_OR_TYPED_RE.search(text):
+        return False
     for i, kind in enumerate(kinds):
         before = next((k for k in reversed(kinds[:i]) if k not in _WHERE), None)
         if kind == "app" and before in ("call", "calls"):
@@ -99,7 +131,7 @@ def maybe_spoken(
     if not failed:
         return None
     speaker = next((a.params for a in quoted if a.template_id == "sender"), None)
-    group = _GROUP_CALL_RE.search(text) is not None
+    group = _GROUP_CALL_RE.search(_as_calls(text)) is not None
     for a in times:
         # "REYES said, (quote)": the time row may name nobody, and the sender row names REYES
         who = next((x.params for x in (a, *quoted) if party_count(x.params)), None)

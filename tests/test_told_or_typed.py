@@ -412,6 +412,43 @@ def test_a_stranger_in_capitals_is_refused_after_sent_and_at_the_start(name: str
         assert audit(case(DAY, None), text)[0] is Verdict.UNPROVEN
 
 
+@pytest.mark.parametrize(
+    ("way", "open_"),
+    [
+        ("by call or text", True),
+        ("by phone or text", True),
+        ("by phone or Signal", True),
+        ("by text or by phone", True),
+        ("by text message or phone call", True),
+        ("in calls or messages", True),
+        ("in calls and messages", True),
+        ("in a call or a text message", True),
+        ("in a video group chat", True),
+        ("in a phone message", False),
+        ("by phone message", False),
+        ("by text or phone message", False),
+        ("by text", False),
+    ],
+)
+def test_a_claim_that_leaves_open_whether_words_were_said_or_typed(way: str, open_: bool):
+    text = f'On June 2, 2026, {way}, Marcus Reyes told DIAZ, "{QUOTE}".'
+    assert told_or_typed.names_a_message(text.replace(QUOTE, "")) is not open_
+    if open_:
+        assert audit(case(LATER, DAY), text)[0] is Verdict.UNPROVEN
+
+
+def test_called_or_texted_does_not_say_which():
+    assert not told_or_typed.names_a_message("REYES called or texted DIAZ,")
+    assert told_or_typed.names_a_message("REYES called and texted DIAZ,")
+
+
+@pytest.mark.parametrize("way", ["a group phone chat", "a video group chat", "a group video chat"])
+def test_a_group_chat_by_voice_is_a_group_call(way: str):
+    conn = case(LATER, DAY)
+    conn.execute("UPDATE calls SET from_account_id = 'a:reyes', to_account_id = 'a:orlov'")
+    assert audit(conn, T.replace("2026, ", f"2026, in {way}, "))[0] is Verdict.UNPROVEN
+
+
 def test_nobody_says_an_emoji_on_a_call(monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "QUOTE", "ok \N{THUMBS UP SIGN}")
     text = f'On June 2, 2026, Marcus Reyes told DIAZ, "{QUOTE}".'
