@@ -96,7 +96,8 @@ def audited(tmp_path: Path, inputs: dict[str, Path]) -> App:  # noqa: F811
         para = conn.execute("SELECT paragraph_id FROM claims WHERE id = 'C05'").fetchone()[0]
     finally:
         conn.close()
-    post(app, "/claim/add", id="C21", paragraph=para, type="event", text=CLAIM_TEXT)
+    claim = {"id": "C21", "paragraph": para, "type": "event", "text": CLAIM_TEXT}
+    post(app, "/claim/add", **claim, as_written="1")  # it does not say which message it means
     meta = json.loads((run_pipeline.synthetic_dir("case01") / "case.json").read_text())
     for d in meta["devices"]:
         device = f"dev:Quokkaline-phone-canary-{d['source_id'][-1]}"

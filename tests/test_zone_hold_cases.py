@@ -102,7 +102,7 @@ def test_the_demo_case_screen_shows_the_scripted_answer(demo_cases):
     app.open_case(case)
     page = app.handle(Request("GET", "/", {}, dict(HOST))).body.decode()
     assert page.count("Yes, it kept this zone</strong>, answered by") == 2
-    assert "Demo examiner (scripted: each phone kept the zone its file states)" in page
+    assert "Demo examiner (scripted, each phone kept the zone its file states)" in page
 
 
 def test_the_demo_unanswered_holds_what_another_zone_would_change(demo_cases):

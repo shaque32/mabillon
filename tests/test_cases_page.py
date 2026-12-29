@@ -269,6 +269,7 @@ def _standing(
     partial: bool = False,
     proposed: int = 0,
     document: bool = False,
+    zones: frozenset[str] = frozenset(),
 ) -> S.Standing:
     def claim(status: str) -> SimpleNamespace:
         return SimpleNamespace(claim=SimpleNamespace(status=SimpleNamespace(value=status)))
@@ -283,6 +284,8 @@ def _standing(
         to_confirm=states[:to_confirm],
         partial=partial,
         ready=(SimpleNamespace(step="files", ok=document),),
+        zones=zones,
+        zones_wait=S.Standing.zones_wait.fget(SimpleNamespace(zones=zones)),  # type: ignore[attr-defined]
     )
 
 
@@ -322,6 +325,16 @@ def _standing(
             _standing(S.AUDIT, waiting=2),
             "The verdicts need a new audit. Next: run the audit again on Set up and run. "
             "2 claims need you.",
+        ),
+        (
+            _standing(S.AUDIT, zones=frozenset({"dev:a"})),
+            "Results wait for your answer about a phone's time zone. Next: answer on Case "
+            "overview.",
+        ),
+        (
+            _standing(S.AUDIT, zones=frozenset({"dev:a", "dev:b"}), waiting=2),
+            "Results wait for your answers about 2 phones' time zones. Next: answer on Case "
+            "overview. 2 claims need you.",
         ),
         (_standing(S.RERUN), "The verdicts are out of date. Next: re-run them."),
         (_standing(S.REVIEW, waiting=1), "1 claim needs you"),

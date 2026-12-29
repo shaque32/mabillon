@@ -61,11 +61,11 @@ def _paragraph(app: App, tmp_path: Path) -> str:
 def test_a_used_claim_id_is_refused_plainly_and_the_text_kept(app, tmp_path):
     para = _paragraph(app, tmp_path)
     post(app, "/claim/add", id="C01", paragraph=para, type="event", text="First claim.")
-    r = post(app, "/claim/add", id="C01", paragraph=para, type="event", text="My long text.")
+    r = post(app, "/claim/add", id="C01", paragraph=para, type="event", text="My long sentence.")
     assert r.status == 303
     form = html.unescape(get(app, "/claim/new", paragraph=para).text)
     assert "Not added yet: C01 is taken." in form and "UNIQUE" not in form
-    assert "My long text.</textarea>" in form
+    assert "My long sentence.</textarea>" in form
     # The field says which number was refused, and holds the next one that is free.
     assert "C01 is taken (a removed claim keeps its number)." in form
     assert "name='id' required maxlength='20' size='5' value='C02'" in form
@@ -77,8 +77,8 @@ def test_a_used_claim_id_is_refused_plainly_and_the_text_kept(app, tmp_path):
     assert words in form.split("<div class='k-doc'>", 1)[1].split("</div>", 1)[0]
     assert "value='event' required checked" in form
     # It goes once the examiner has moved on.
-    assert "My long text." not in get(app, "/claim/new").text
-    assert "My long text." not in get(app, "/claim/new", paragraph=para).text
+    assert "My long sentence." not in get(app, "/claim/new").text
+    assert "My long sentence." not in get(app, "/claim/new", paragraph=para).text
 
 
 def test_a_name_change_is_logged_and_the_name_is_remembered(app, tmp_path):
