@@ -210,4 +210,6 @@ def test_with_no_time_beside_the_date_none_before_noon(own, before) -> None:
 )
 def test_what_is_told_as_before_the_small_hours_gets_no_day(own) -> None:
     assert _kept(f"On {D}, at 12:20 a.m., ROSS called VANN.", own, D) is None
+    six = own.replace("12:20", "6:00")
+    assert _kept(f"On {D}, at 6:00 a.m., ROSS called VANN.", six, D) is None
     assert _kept(f"On {D}, at 9:20 a.m., ROSS called VANN.", own.replace("12:20", "9:20"), D) == D

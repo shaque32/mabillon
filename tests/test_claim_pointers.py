@@ -243,6 +243,8 @@ def test_every_word_shown_is_the_documents():
         ("between 1/4 and 1/2 ounce of it", [], []),
         ("about 1/2 of the calls", [], []),
         ("iOS 16.1.2 phone, used 24/7", [], []),
+        ("On 01-02-26 a full extraction was made.", [], ["01-02-26"]),
+        ("VANN's date of release 05-07-2026 was set.", [], ["05-07-2026"]),
     ],
 )
 def test_a_number_that_may_be_a_date_is_told_apart(said, sure, may) -> None:
@@ -289,3 +291,7 @@ def test_the_defining_sentence_is_shown_when_its_date_is_in_digits() -> None:
     claim = "ROSS called VANN after the SEARCH."
     (p,) = pointers(claim, _at(2), _doc([("1", text), ("2", claim)]), ())
     assert (p.kind, p.words) == ("defined", (said,))
+    # "7/11" does not date an event, and hides no date
+    text = 'They met at the 7/11. On May 9, 2026, they went in. They searched it (the "SEARCH").'
+    (p,) = pointers(claim, _at(2), _doc([("1", text), ("2", claim)]), ())
+    assert (p.kind, p.words) == ("defined", ("On May 9, 2026, they went in.",))

@@ -165,12 +165,14 @@ def _days_in_digits(plain: str) -> tuple[Spans, Spans]:
         before = plain[max(0, m.start() - 40) : m.start()]
         if m["short"]:
             a, b = (int(n) for n in re.findall(r"\d+", m["short"])[:2])
-            if m["short"] == "24/7" or ((a, b) in _PARTS and _A_PART.match(plain, m.end())):
+            if m["short"] == "24/7" or (
+                "/" in m["short"] and (a, b) in _PARTS and _A_PART.match(plain, m.end())
+            ):
                 continue
         elif not m["full"] or not (before.endswith("-") or _SAYS_A_NUMBER.search(before)):
             sure.append(m.span())
             continue
-        if not _SAYS_A_VERSION.search(before):
+        if m["full"] or not _SAYS_A_VERSION.search(before):
             unsure.append(m.span())
     return sure, unsure
 
@@ -290,10 +292,11 @@ def _defined(plain: str, doc: Sequence[GovDocParagraph], dates: Dates) -> Pointe
                 rf"{_COUNTS_FROM}{re.escape(label)}(?![\w'’])", plain
             ):
                 continue
-            dated = [_sentence(p.text, s) for s, _ in _spans(p, dates, or_may=True)]
+            dated = [_sentence(p.text, s) for s, _ in _spans(p, dates)]
             if dated:
                 said = _sentence(p.text, m.start())
-                return Pointer("defined", label, p.id, (said if said in dated else dated[0],))
+                own = said in dated or _both(said)[1]  # "On 1/2, officers searched a unit"
+                return Pointer("defined", label, p.id, (said if own else dated[0],))
     return None
 
 

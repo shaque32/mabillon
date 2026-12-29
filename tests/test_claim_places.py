@@ -284,3 +284,6 @@ def test_a_long_run_of_numbers_is_read_quickly() -> None:
 def test_a_day_first_date_after_a_paragraph_number_is_read() -> None:
     para = "12. 25.04.2026, at 9:15 p.m., ROSS called VANN."
     assert places.stray_days("On April 25, 2026, ROSS called VANN.", para, ()) == []
+    para = "45. 10.07.2026, at 9:15 p.m., ROSS called VANN."
+    for day in ("July 10", "October 7"):  # nothing says which stands first
+        assert places.stray_days(f"On {day}, 2026, ROSS called VANN.", para, ()) == []

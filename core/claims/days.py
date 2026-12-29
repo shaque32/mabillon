@@ -623,7 +623,7 @@ def _past_a_midnight(told: Sequence[_Told], own: Sequence[_Told], timed: bool) -
     - with no time beside the date, at a time before noon;
     - within six hours of a midnight, or when it is told as an evening or night, unless each
       sentence of the paragraph gives a time or opens with "that day", all of them before 10 p.m.;
-    - where the words also go back from a time before 6 a.m."""
+    - where the words also go back from such a time in the morning."""
     said = [*told, *own]
     if _which_half(said) or any(x.length for x in said):
         return True
@@ -638,7 +638,7 @@ def _past_a_midnight(told: Sequence[_Told], own: Sequence[_Told], timed: bool) -
                 return True
             seen.append(c.at)
             placed[-1] = True
-    small_hours = min(seen, default=24 * 60) < 6 * 60
+    small_hours = min(seen, default=24 * 60) <= 6 * 60
     if (not timed and min(seen, default=24 * 60) < 12 * 60) or (
         small_hours and any(x.back for x in said)
     ):
