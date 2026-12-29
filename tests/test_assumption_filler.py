@@ -4323,7 +4323,7 @@ def test_a_phone_app_or_a_short_name_is_read_in_the_joins(tmp_path):
     assert filler._apps_named_together(texted) == []
 
 
-@pytest.mark.parametrize("said", ["sent @northstar an SMS", "sent @northstar an iMessage"])
+@pytest.mark.parametrize("said", ["sent an SMS", "sent @northstar an iMessage"])
 def test_one_phone_app_on_an_app_holding_both_waits_for_an_expert(tmp_path, said):
     # "Native Messages" holds iMessage and SMS together, as LEAPP and a UFDR store them: a row
     # searched there finds an iMessage for "sent an SMS", and no check reads which of the two a
@@ -4338,6 +4338,10 @@ def test_one_phone_app_on_an_app_holding_both_waits_for_an_expert(tmp_path, said
     assert {a.template_id for a in made} == {"record_time", "sender", "event"}
     (event,) = [a for a in made if a.template_id == "event"]
     assert event.is_core and is_code_made(event.text)
+    # with a handle, "SMS" may be either app, so whom the message went to stays untested, as
+    # after "wrote to @northstar" (Arsh, 2026-11-10: a checked SUPPORTED proves who received it)
+    to = 'On March 12, 2026, PETROV sent @northstar an SMS: "need 2 more by friday".'
+    assert build_text(c, to, ClaimType.COMMUNICATION, answer)[0] == []
     plain = 'On March 12, 2026, PETROV wrote to @northstar: "need 2 more by friday".'
     made, _ = build_text(c, plain, ClaimType.COMMUNICATION, answer)
     assert sorted(a.template_id for a in made) == ["record_time", "sender"]
