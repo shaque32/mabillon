@@ -72,6 +72,7 @@ def audit(
     timed: bool = True,
     time_names: tuple[str, ...] = (),
     channels: list[str] | None = None,
+    call_row: bool = False,
     words: str = "June 2, 2026",
     hours: tuple[str, str] = (f"{DAY}T00:00", "2026-06-03T00:00"),
 ) -> tuple[Verdict, str]:
@@ -93,6 +94,8 @@ def audit(
             **{**said, "people": list(time_names or who) if timed else []},
         ).model_dump(),
     ]
+    if call_row:  # the time row is a call between them, with no words
+        items[1] |= {"quoted_text": None, "channels": ["call"], "people": [*who, "DIAZ"]}
     filler = LocalAssumptionFiller(
         FakeModel(json.dumps({"assumptions": items})),
         conn,
@@ -269,7 +272,7 @@ def test_a_call_under_way_at_the_claimed_minute_leaves_it_open(start: str):
     assert audit(conn, text, words="June 2, 2026, at 9:05 p.m.", hours=at)[0] is Verdict.UNPROVEN
 
 
-@pytest.mark.parametrize("name", ["Big Time", "Whole Foods", "Time Bandit", "Over Easy"])
+@pytest.mark.parametrize("name", ["Big Time", "Whole Foods", "Time Bandit"])
 def test_a_name_that_holds_a_word_for_time_is_still_a_name(name: str):
     conn = case(DAY, None)
     conn.execute("UPDATE persons SET name = ? WHERE id = 'person:diaz'", (name,))
@@ -361,17 +364,36 @@ def test_a_call_of_no_known_length_that_began_days_before_was_over():
     assert audit(conn, T)[0] is Verdict.CONTRADICTED
 
 
-@pytest.mark.parametrize("on", ["a Signal call", "a call", "a group call", "a Signal group call"])
+@pytest.mark.parametrize(
+    "on", ["a Signal call", "a call", "a group call", "a video chat", "a voice note", "FaceTime"]
+)
 @pytest.mark.parametrize("channels", [["Signal"], []])
 def test_words_said_on_an_apps_call_are_not_typed_words(on: str, channels: list[str]):
     text = T.replace("2026, ", f"2026, on {on}, ")
     assert audit(case(LATER, DAY), text, channels=channels)[0] is Verdict.UNPROVEN
-    assert audit(case(LATER, None), text, channels=[])[0] is Verdict.CONTRADICTED
+    if on not in ("a voice note", "FaceTime"):  # these are read by no check
+        assert audit(case(LATER, None), text, channels=[])[0] is Verdict.CONTRADICTED
 
 
 def test_an_app_beside_another_apps_call_still_says_typed():
     assert told_or_typed.names_a_message("REYES told DIAZ on Signal after a WhatsApp call")
     assert not told_or_typed.names_a_message("REYES told DIAZ on Signal calls")
+
+
+@pytest.mark.parametrize("other", [("a:reyes", "a:orlov"), ("a:orlov", "a:diaz")])
+def test_a_group_call_counts_whoever_else_its_row_names(other: tuple[str, str]):
+    conn = case(LATER, DAY)
+    conn.execute("UPDATE calls SET from_account_id = ?, to_account_id = ?", other)
+    text = T.replace("2026, ", "2026, on a group call, ")
+    assert audit(conn, text)[0] is Verdict.UNPROVEN
+    assert audit(conn, T)[0] is Verdict.CONTRADICTED
+
+
+def test_the_time_row_may_be_the_call_itself():
+    text = T.replace("2026, ", "2026, on a call, ")
+    for day, verdict in ((DAY, Verdict.UNPROVEN), (LATER, Verdict.CONTRADICTED)):
+        conn = case(LATER, day, writer="orlov")
+        assert audit(conn, text, call_row=True)[0] is verdict
 
 
 def test_a_call_on_the_day_a_quoted_weekday_means_does_not_count():

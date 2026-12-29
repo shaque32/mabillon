@@ -41,6 +41,14 @@ _TYPED_VERBS_RE = re.compile(
 )
 # what may stand before "call": "a Signal group call", "a WhatsApp voice call"
 _BESIDE_CALL = frozenset({"app", "chat", "kind", "way", "phone"})
+# spoken, whatever word follows: "in a video chat", "in a voice message", "on FaceTime"
+_SPOKEN_RE = re.compile(
+    r"\b(?:(?:video|voice|audio)[\s-]*(?:chat|message|note|memo)s?|facetime|zoom)\b", re.IGNORECASE
+)
+# a row holds one account on each side, and such a call may have had more people on it
+_GROUP_CALL_RE = re.compile(
+    r"\b(?:group|conference|multi-?party|(?:three|3)-way)(?:\s+\w+){0,2}\s+calls?\b", re.IGNORECASE
+)
 _NAMED = 3  # calls and messages the reason names one by one
 # how the reason opens; `pipeline.not_tested_reason` knows it by this, for records were searched
 SPOKEN = "the words may have been said on a call"
@@ -50,6 +58,7 @@ def names_a_message(text: str) -> bool:
     """True when a claim, its quotes blanked, says the words were typed: a word for a message
     or a chat, an app, or a verb of writing or sending. "Told", "asked" and "said" do not, and
     neither does the app of a call ("on a Signal call", "on a group call")."""
+    text = _SPOKEN_RE.sub("call", text)
     kinds = [t.kind for t in plain_sentence.tokens(text, (0, 0, ""))]
     for i, kind in enumerate(kinds):
         after = next((k for k in kinds[i + 1 :] if k not in _BESIDE_CALL), None)
@@ -69,21 +78,24 @@ def maybe_spoken(
     do, when no call may hold the words, or when the claim says the words were typed."""
     if names_a_message(text):
         return None
-    quoted = [a for a in _built(claim_id, proposals) if a.is_core and a.params.quoted_text]
-    # not the day "Monday" in the quote means (weekday_date)
-    times = [a for a in quoted if a.template_id == "record_time"]
+    core = [a for a in _built(claim_id, proposals) if a.is_core]
+    quoted = [a for a in core if a.params.quoted_text]
+    # when the words were said, or the call they were said on ("on a call, REYES told DIAZ"). Not
+    # the day "Monday" in the quote means (weekday_date)
+    times = [a for a in core if a.template_id in ("record_time", "caller")]
     if not times:
         return None
     failed = [r for a in quoted for r in run_checks(a, conn) if r.outcome is CheckOutcome.FAIL]
     if not failed:
         return None
     speaker = next((a.params for a in quoted if a.template_id == "sender"), None)
+    group = _GROUP_CALL_RE.search(text) is not None
     for a in times:
         # "REYES said, (quote)": the time row may name nobody, and the sender row names REYES
         who = next((x.params for x in (a, *quoted) if party_count(x.params)), None)
         if who is None or a.params.window is None:
             continue
-        if calls := _calls(data, who, a.params.window, speaker):
+        if calls := _calls(data, who, a.params.window, speaker, group):
             typed = list(dict.fromkeys(i for r in failed for i in r.record_ids))
             found = f" ({_some(typed)})" if typed else ""
             return (
@@ -107,14 +119,19 @@ def _built(claim_id: str, proposals: Iterable[Proposal]) -> Iterator[Assumption]
 
 
 def _calls(
-    data: CaseData, p: AssumptionParams, window: TimeWindow, speaker: AssumptionParams | None
+    data: CaseData,
+    p: AssumptionParams,
+    window: TimeWindow,
+    speaker: AssumptionParams | None,
+    group: bool,
 ) -> list[str]:
     """The calls in the time range that are, or may be, between two of the parties, one of them
     the speaker (the claim's sender row) where it names one: each side the row gives is a party's
     account, or one that may write the same phone number on another app. A blank side may be
     anyone, but not on a phone that is only a third person's, and a row that names nobody shows no
     call between two parties (Android logs hold many). With one party in all, any call of theirs,
-    whoever's phone holds it, and any call on their own phone. A call under way in the range
+    whoever's phone holds it, and any call on their own phone. On a `group` call, any call of any of
+    them. A call under way in the range
     counts, and one with no usable time."""
 
     def accounts(q: AssumptionParams) -> list[set[str]]:
@@ -143,6 +160,8 @@ def _calls(
         own = {d for d, who in owners.items() if who & people}
         own |= {x.device_id for x in data.accounts.values() if x.id in sides[0] and x.device_id}
         return list(dict.fromkeys([*(r.id for r in rows), *_on_own(data, own, sources, window)]))
+    if group:
+        return list(dict.fromkeys(r.id for r in rows))
     # "REYES told DIAZ and ORLOV": a call of REYES with either, not one between the two of them
     pairs = [two for two in permutations(sides, 2) if not said or (two[0] | two[1]) & said]
     devices = call_devices(data, [r.id for r in rows])

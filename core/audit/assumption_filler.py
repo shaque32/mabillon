@@ -354,11 +354,9 @@ MAX_PROPOSALS = 8
 #      kept a date or a length unread (37, 38): "with pictures he took on June 2", "spoke to him
 #      for two minutes with ORLOV" were on none of them. Every name in such a claim must be one the
 #      case knows ("the FBI received the message on June 2", `_check_names`).
-#  40: "over the period from June 2 to June 9", "in the time period from", "in the period of time
-#      from", "at various times between" and "on several occasions between" are read as the range
-#      they write. "On June 2, REYES told DIAZ, (quote)" names no message and no app: when the
-#      typed words fail it and the log holds a call that day that may be theirs, it stays unproven
-#      (`told_or_typed.py`).
+#  40: "On June 2, REYES told DIAZ, (quote)" names no message and no app: when the typed words fail
+#      it and the log holds a call that day that may be theirs, it stays unproven
+#      (`told_or_typed.py`). "Told Said", "told DAY": a listed word is a name where a person stands.
 FILLER_VERSION = "40"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)

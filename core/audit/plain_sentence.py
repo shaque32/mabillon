@@ -41,17 +41,15 @@ _WORDS: dict[str, str] = {
     "not": "not never",
     "num": (
         "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
-        "sixteen seventeen eighteen nineteen twenty thirty forty fifty many some "
+        "sixteen seventeen eighteen nineteen twenty thirty forty fifty several multiple many some "
         "few exactly just only least most than total fewer"
     ),
-    "several": "several multiple",
     "more": "more other further another additional",
     "about": "about approximately around roughly",
     "hedge": (
-        "nearly almost under below above barely slightly little bit hair touch less longer "
+        "nearly almost over under below above barely slightly little bit hair touch less longer "
         "shorter upward upwards excess exceeding shy much marginally well far quite"
     ),
-    "over": "over",
     "nth": "first second third last single",
     "way": "incoming outgoing inbound outbound cell cellular mobile direct private encrypted",
     "kind": "voice video audio brief short unanswered",
@@ -96,10 +94,6 @@ _WORDS: dict[str, str] = {
     "prior": "prior",
     "opens": "starting beginning commencing",
     "period": "period",
-    "time": "time",
-    "whole": "whole entire same",
-    "various": "various different numerous",
-    "occasions": "occasions",
     "night": "night",
     "part": "day date evening morning afternoon hour hours month start end",
     "early": "early late",
@@ -159,21 +153,17 @@ _WORDS: dict[str, str] = {
     "reading": "reading saying stating asking writing read stated containing",
 }
 _KIND = {word: kind for kind, words in _WORDS.items() for word in words.split()}
-# words for a time that a name may hold: "told Big Time", "Time Bandit called". "Over" opens a
-# sentence too: "Over the period from June 2"
-_IN_NAMES = frozenset({"over", "time", "whole", "various", "occasions"})
 # apps and messages whose name is in capitals, never "HOLD" or "FIRST" of a person's label
 _CAPITALS = frozenset({"SMS", "MMS", "RCS", "ID", "PHONE"})
 _KIND["rcs"] = "message"
 # where a listed word with a capital is somebody's name: "told Said on June 2", "to DAY, (quote)"
-_BEFORE_A_NAME = frozenset(
-    "told wrote called contacted answered missed sent to from with between and or by for".split()
-)
+_BEFORE_A_NAME = frozenset({"told", "wrote", "to", "and", "or", "with", "from"})
 _AFTER_A_NAME = frozenset(
-    "comma colon stop quote poss and or on at in by for from to with during that about".split()
+    "comma colon stop quote and or on at in by for from to with during that about".split()
 )
 _NO_NAMES = frozenset(  # "by Text", "to Him", "from Mobile": things and pronouns
-    "app message chat phone holder record records log contacts entry way kind him her they".split()
+    "app message chat phone holder call calls record records log contacts entry way kind him her "
+    "they".split()
 )
 
 _ZONE = (
@@ -287,9 +277,6 @@ def tokens(text: str, marked: tuple[int, int, str]) -> list[Token]:
         kind = _PARTS[int((m.lastgroup or "p0")[1:])][0]
         if kind == "word":
             kind = _of_a_word(m.group(0))
-            opens = not out or out[-1].kind == "stop"
-            if kind in _IN_NAMES and m.group(0)[0].isupper() and not (opens and kind == "over"):
-                kind = "name"
         if kind != "space":
             out.append(Token(kind, m.start(), m.end()))
         if kind == "clock" and m.group(0)[-1] == "." and _NEXT_RE.match(text, m.end()):
@@ -320,31 +307,26 @@ ALSO = (comma | at) THE? KIN* colon? address comma?
      | comma THE KIN+ (saved as? | THE call log names) (name+ | quote) comma?
 WHOM = WHO ((comma | and | or | comma and) WHO)*
 
-NUM = num | several
-HEDGE = (about | more | hedge | over | KIND | NUM | THE | in | of | not (hedge | over))*
+HEDGE = (about | more | hedge | KIND | num | THE | in | of | not hedge)*
 LEN = HEDGE length | own
-CLOCK = (about | hedge | over)* clock (zone | comma zone | lp zone rp)?
+CLOCK = (about | hedge)* clock (zone | comma zone | lp zone rp)?
 TIME = at? CLOCK
      | about? between CLOCK and CLOCK
      | about? from CLOCK (to | before) CLOCK
      | shortly? before CLOCK (and before CLOCK)?
-     | NUM before CLOCK
+     | num before CLOCK
      | by CLOCK
 SOON = (HEDGE length | shortly) later comma?
 PART = THE? that? early* (part | night)+ of
 DAY = (weekday comma?)? date
-# never "on fewer than three occasions": no contact at all would fit it
-AT_TIMES = (several | various) (times | occasions)
 OPEN = (weekday comma?)? openday
 RANGE = (weekday comma?)? range
 ON = (on | in | during) PART? DAY
-   | on? that NUM? (part | night)+ comma DAY
+   | on? that num? (part | night)+ comma DAY
    | on THE? holiday (part | night)? comma DAY
    | (between | from | during | in | on | for)? RANGE
    | (between | from) CLOCK on RANGE
-   | (during | in | for | via | over) THE (whole | KIND | NUM)* (time? period | period of time)
-     (of | from | between)? RANGE
-   | (at | on) AT_TIMES (from | between) RANGE
+   | (during | in | for | via) THE (KIND | num)* period (of | from | between)? RANGE
    | (on | in) PART? OPEN
    | prior to OPEN
    | (on or)? (before | by | from | opens | opens (on | in)) OPEN
@@ -354,7 +336,7 @@ BARE = PART? DAY AFTER_DATE
 AFTER_DATE = (comma THE weekday comma?)? (comma? TIME)?
              (comma? zone | lp zone rp)? (comma? in THE? zone)? (comma? inclusive)? (FALLS | comma)?
 FALLS = comma FALL comma | comma later that part comma
-FALL = (THE | NUM | about)* (part | night | days) (before | of) THING
+FALL = (THE | num | about)* (part | night | days) (before | of) THING
 THING = (THE | her | name+ poss) (name | other)
 WHEN = DATED | lp (DATED | BARE) rp | TIME
 
@@ -369,7 +351,7 @@ MAPP = (on | by | via | using | in) either? THE? her? KIND* OWNER?
      | (on | via) (THE | her)? OWNER?
        (KIND? name+ phone? | item | KIN* (holder | contact) | address)
      | (on | via) OWNER KIN* phone
-QTY = (NUM | nth | no | about NUM | (hedge | over) NUM | at NUM)+
+QTY = (num | nth | no | about num | hedge num | at num)+
 COUNT = (THE | OWNER)? QTY?
 TEXTS = (OWNER QTY?)? NOTES
 NOTES = THE? NOTE
@@ -378,17 +360,17 @@ MESSAGES = CLOCK? (way | records)* app* way* message+
 CALLS = COUNT more? CLOCK?
         (KIND | joined | records | app | phone | own | length | early | part | night | weekday)*
         (call | calls) (of LEN)?
-CONTACT = COUNT app* (contact | contacts) (of no NUM? sort)? none?
+CONTACT = COUNT app* (contact | contacts) (of no num? sort)? none?
 HISTORY = COUNT (call | calls) log
 QUOTE = (that | and)? (reading | said)? (comma? in share)?
         THE? (words | holder)? comma? colon? quote
 # what may stand around an act: who, where, on what app and when
 BIT = comma? (to | from | with | by | between) WHOM | comma? at DEVICE
-    | comma? (small | NUM? times | APP | WHEN | (via | using) WHO comma)
+    | comma? (small | num? times | APP | WHEN | (via | using) WHO comma)
 BITS = BIT* comma?
 # and, for a message, its own words; words said on a call are no message's
 SAID = (comma? (to | from | with | by | between) WHOM | comma? at DEVICE | comma? QUOTE
-     | colon quote | comma? (small | NUM? times | MAPP | WHEN | (via | using) WHO comma))* comma?
+     | colon quote | comma? (small | num? times | MAPP | WHEN | (via | using) WHO comma))* comma?
 
 # what a sender's own message says of itself. "Sent DIAZ the messages from ORLOV" passes on
 # someone else's, so after the message only a phone, a number or an account follows "from"
@@ -397,7 +379,7 @@ SENDS = WHOM ((with | from) WHOM)? OUT (from WHO OUT)? OWN?
 TO = to WHOM OUT
 OWN = (a | her)? NOTE OUT (from DEVICE OUT)? | the NOTE OUT (from (the | her) DEVICE OUT)?
 OUT = (comma? QUOTE | colon quote | comma? by THE (app | KIND)* message to WHOM
-    | comma? (small | NUM? times | MAPP | WHEN | (via | using) WHO comma))* comma?
+    | comma? (small | num? times | MAPP | WHEN | (via | using) WHO comma))* comma?
 DEVICE = (THE | her)? OWNER? (KIN+ | name+ phone) ALSO* | item | address
 
 WROTE = WHOM ADV* (wrote | told | said | sent) SENDS
@@ -420,7 +402,7 @@ SHARED = WHOM ADV* exchanged WHOM? SAID TEXTS SAID
        | WHOM DID* contacted WHOM BITS
        | WHOM ADV* communicated BITS
        | WHOM ADV* did not communicate BITS TEXTS? BITS
-       | WHOM DID* placed (NUM | THE)* app* contact BITS
+       | WHOM DID* placed (num | THE)* app* contact BITS
        | WHOM ADV* had BITS (no NOTE SAID | (CONTACT | HISTORY) BITS)
 THERE = there was BITS (QTY MESSAGES SAID | CALLS BITS SPLIT? | (CONTACT | HISTORY) BITS)
 LOGGED = LOGS SAID TEXTS SAID ((exchanged | sent | received) SAID)?
@@ -441,8 +423,8 @@ NOUN = TEXTS SAID (WAS | took place | arrived)? SAID
 WAS = was ADV* (answered | missed | KIND | joined | sent | received | placed | exchanged
           | records | wrote)?
 OF_THE_DAY = (THE | OWNER) date (KIND | app | phone)*
-SPLIT = (comma | colon) NUM KIND and NUM KIND
-      | comma NUM of him (CALLS | placed by WHOM)
+SPLIT = (comma | colon) num KIND and num KIND
+      | comma num of him (CALLS | placed by WHOM)
 # how long a call lasted, that it was answered, and how it ended
 THEN = comma? (that | and)? (was? (answered | joined) and)? LASTED BITS HUNG?
      | comma? and THE call LASTED BITS HUNG?
@@ -453,14 +435,14 @@ THEN = comma? (that | and)? (was? (answered | joined) and)? LASTED BITS HUNG?
      | comma? that was? (answered | missed | KIND | joined)
      | comma? and left THE KIND* voicemail
      | comma? HUNG
-THEY = they | THE NUM
-SPOKE = (small | NUM)* spoke | was? joined | stayed? on THE (line | phone | call)
+THEY = they | THE num
+SPOKE = (small | num)* spoke | was? joined | stayed? on THE (line | phone | call)
 WITH = (to | with | between) NAMED ((comma | and) NAMED)* | small
 NAMED = him | THE? KIN* (saved as? | as)? ID ALSO* | THE? (name+ phone? | item) poss KIN+
 LASTED = (lasted | lasting) LEN
 HUNG = and hung up | and ended TIME
-DID = small | NUM | nth | KIND | adv
-ADV = more | not | small | NUM | KIND | adv | comma using WHO comma
+DID = small | num | nth | KIND | adv
+ADV = more | not | small | num | KIND | adv | comma using WHO comma
 
 ACT = WROTE | GOT | CALLED | SHARED | THERE | LOGGED | NOUN
 FRAME = LOGS that
@@ -593,20 +575,21 @@ def names(text: str) -> list[tuple[int, int]]:
     """Where the text writes a name: words the grammar takes for one by their capitals. A word on
     the lists ("Said", "DAY") is one only where a person stands: "told Said on June 2"."""
     parts = tokens(text, (0, 0, ""))
-    kinds = ["start", "start", *(t.kind for t in parts), "stop"]
+    kinds = ["start", *(t.kind for t in parts), "stop"]
     out = []
-    for i, t in enumerate(parts, 2):
+    for i, t in enumerate(parts, 1):
         word = text[t.start : t.end]
-        if not listed(word):
-            if t.kind == "name":
-                out.append((t.start, t.end))
-            continue
-        if not word[0].isupper() or word in _CAPITALS or _KIND[word.casefold()] in _NO_NAMES:
-            continue
-        two, before, after = kinds[i - 2], kinds[i - 1], kinds[i + 1]
-        if (before in _BEFORE_A_NAME and after in _AFTER_A_NAME) or (
-            (two, before) == ("name", "comma") and after in ("comma", "and", "or")
-        ):
+        if listed(word):
+            person = (
+                word[0].isupper()
+                and word not in _CAPITALS
+                and _KIND[word.casefold()] not in _NO_NAMES
+                and kinds[i - 1] in _BEFORE_A_NAME
+                and kinds[i + 1] in _AFTER_A_NAME
+            )
+        else:
+            person = t.kind == "name"
+        if person:
             out.append((t.start, t.end))
     return out
 
@@ -619,10 +602,6 @@ def unread(text: str, parts: Sequence[Token]) -> str | None:
     kinds = [t.kind for t in parts]
     if "quote" in kinds and "not" in kinds[: kinds.index("quote")]:
         return "not"  # "did not send DIAZ (quote)": the words were sent some other day, or never
-    if "range" in kinds and {"no", "not", "none"} & set(kinds):
-        lead = [k for k in kinds[: kinds.index("range")] if k not in ("weekday", "comma")]
-        if {"times", "occasions"} & set(lead[-2:]):
-            return "various times"  # "had no contact at various times": they may have had some
     reader = _Reader(kinds)
     if len(parts) in reader.line("WHOLE", 0):
         return None

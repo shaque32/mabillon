@@ -33,7 +33,10 @@ _REASON = re.compile(
     r" fit the claim; the claim stays unproven(?=; |\.$| \(and \d+ more\)\.$)"
 )
 _NAMED = 3  # records the reason names before it counts the rest
-_QUOTED = re.compile('["“”«»„]([^"“”«»„]+)["“”«»„]')
+# in double marks, or in single ones, where an apostrophe inside a word closes nothing
+_QUOTED = re.compile(
+    "[\"“”«»„]([^\"“”«»„]+)[\"“”«»„]|(?<!\\w)['‘‚‹]((?:[^'’›]|['’](?=\\w))+)['’›](?!\\w)"
+)
 
 
 def lead(logged: str) -> str:
@@ -69,7 +72,7 @@ def untrue(c: sqlite3.Connection, claim: str, logged: str) -> list[str]:
         for x in m["calls"].split(", ")
         if c.execute(calls, (x,)).fetchone() is None
     ]
-    quotes = [q for x in _QUOTED.findall(claim) if (q := _letters(x))]
+    quotes = [q for a, b in _QUOTED.findall(claim) if (q := _letters(a or b))]
     for x in m["typed"].split(", "):
         row = c.execute("SELECT body FROM messages WHERE id = ?", (x,)).fetchone()
         if row is None:

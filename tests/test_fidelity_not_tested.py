@@ -166,6 +166,8 @@ def test_the_messages_named_hold_the_words_the_claim_quotes(spoken):
     c = connect(spoken[2])
     other = SPOKEN.replace(QUOTE, "bring the van round")
     assert any("holds none of the words" in x for x in untrue(c, other, _logged(spoken)))
+    for open_, close in ("‘’", "''", "“”"):  # the filler reads single marks as a quote too
+        assert not untrue(c, SPOKEN.replace(f'"{QUOTE}"', open_ + QUOTE + close), _logged(spoken))
     second = f"{NOT_SET_UP} Refused: no person; {_logged(spoken).partition('Refused: ')[2]}"
     assert untrue(c, SPOKEN, second) == ["the reason that a call may hold the words is not first"]
     c.close()
