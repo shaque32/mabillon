@@ -216,26 +216,12 @@ class RefZoneHold:
         held = [a for a in claim if self.phones(a)]
         if not out or not held:
             return out
-        w0 = held[0].params.window
-        if w0 is None:
-            return out
-        tries: list[tuple[str, Callable[[TimeWindow], TimeWindow]]] = [
-            (z, lambda w, z=z: reread(w, z)) for z in self.others(w0)
-        ]
-        for x in self.pairs(w0):
-            tries.append(
-                (
-                    w0.tz,
-                    lambda w, x=x: (
-                        x if (w.start_utc, w.end_utc) == (w0.start_utc, w0.end_utc) else w
-                    ),
-                )
-            )
+        tries = zone_hold.near_tries(self, claim)  # type: ignore[arg-type]
         keep = list(out)
         for zone, move in tries:
             if not keep:
                 break
-            made = [with_window(a, move(a.params.window)) if a.params.window else a for a in claim]
+            made = [move(a) for a in claim]
             with zones.read_as(zone):
                 self.reruns += 1
                 got = chk.after(made, run_all(made), conn)  # type: ignore[attr-defined]

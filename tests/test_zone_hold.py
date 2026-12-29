@@ -461,3 +461,34 @@ def test_a_result_read_in_a_file_that_says_utc_waits_like_any_other(case01):
         actions.answer_zone_question(case01, did, zone_hold.KEPT, EXAMINER)
     hold = zone_hold.ZoneHold.build(case01)
     assert hold.check(Fake(_flips), a, case01).outcome is CheckOutcome.PASS
+
+
+# ---------------------------------------------------------------- the near miss's tries
+# (Claude review of #403: only held windows move, and every held window's zones and pairs)
+
+
+def test_the_near_miss_tries_never_move_a_window_that_writes_its_own_zone(case01):
+    own = TimeWindow(
+        start_utc=datetime(2026, 3, 5, 2, 14, tzinfo=UTC),
+        end_utc=datetime(2026, 3, 5, 2, 14, 59, 999999, tzinfo=UTC),
+        tz=NY,
+        raw="At 9:14 p.m. EST on March 4, 2026",
+    )
+    a1, a2 = _asm(own), _asm(MINUTE)
+    hold = zone_hold.ZoneHold.build(case01)
+    assert hold.phones(a1) == [] and hold.phones(a2)
+    tries = zone_hold.near_tries(hold, [a1, a2])
+    assert tries
+    for _zone, move in tries:
+        assert move(a1) == a1  # its own zone: never read in another
+    assert any(move(a2) != a2 for _zone, move in tries)
+
+
+def test_the_near_miss_tries_every_held_window_s_zones_and_pairs(case01):
+    a1, a2 = _asm(MINUTE), _asm(MONTH)
+    hold = zone_hold.ZoneHold.build(case01)
+    tries = zone_hold.near_tries(hold, [a1, a2])
+    zones_tried = {z for z, move in tries if move(a1) != a1}
+    assert set(hold.others(MINUTE)) | set(hold.others(MONTH)) <= zones_tried
+    pairs = {move(a2).params.window for _z, move in tries if move(a1) == a1 and move(a2) != a2}
+    assert pairs >= set(hold.pairs(MONTH)) and hold.pairs(MONTH)

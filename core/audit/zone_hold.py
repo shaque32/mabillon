@@ -97,9 +97,10 @@ class Answer:
     at_utc: str
 
 
-def answers(conn: sqlite3.Connection) -> dict[str, Answer]:
-    """Device id -> the examiner's newest answer for it. An answer is for the zone it named: once
-    the file states another zone for the phone (a new import), the question is asked again."""
+def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, Answer]:
+    """Device id -> the examiner's newest answer for it (given at or before `by`, when given).
+    An answer is for the zone it named: once the file states another zone for the phone (a new
+    import), the question is asked again."""
     newest: dict[str, Answer] = {}
     try:
         rows = conn.execute(
@@ -113,6 +114,8 @@ def answers(conn: sqlite3.Connection) -> dict[str, Answer]:
     except db.OperationalError:  # a database without the audit log
         return {}
     for actor, at, payload in rows:
+        if by is not None and (_parse(at) or by) > by:
+            continue
         p = json.loads(payload)
         did = str(p["device_id"])
         newest[did] = Answer(
@@ -468,26 +471,12 @@ class ZoneHold:
         out: list[CheckResult],
         held: list[Assumption],
     ) -> list[CheckResult]:
-        w0 = held[0].params.window
-        if w0 is None:
-            return out
-        tries: list[tuple[str, Callable[[TimeWindow], TimeWindow]]] = [
-            (z, lambda w, z=z: reread(w, z)) for z in self.others(w0)
-        ]
-        for x in self.pairs(w0):
-            tries.append(
-                (
-                    w0.tz,
-                    lambda w, x=x: (
-                        x if (w.start_utc, w.end_utc) == (w0.start_utc, w0.end_utc) else w
-                    ),
-                )
-            )
+        tries = near_tries(self, claim)
         keep = list(out)
         for zone, move in tries:
             if not keep:
                 break
-            made = [with_window(a, move(a.params.window)) if a.params.window else a for a in claim]
+            made = [move(a) for a in claim]
             with zones.read_as(zone):
                 self.reruns += 1
                 got = chk.after(made, run_all(made), conn)  # type: ignore[attr-defined]
@@ -496,11 +485,51 @@ class ZoneHold:
         for r in out:
             if r not in keep:
                 self.held[r.id] = "another zone gives another nearest record, or none"
-                for a in held:
-                    if a.id == r.assumption_id:
-                        mine = [d for d in self.phones(a) if d not in self.kept]
-                        self.near_held[a.id] = sorted({*self.near_held.get(a.id, ()), *mine})
+                # the phones the moved windows are read in: the near miss's own assumption's,
+                # or, for one whose window did not move, those of every window that did
+                own = [a for a in held if a.id == r.assumption_id] or held
+                mine = {d for a in own for d in self.phones(a) if d not in self.kept}
+                got = {*self.near_held.get(r.assumption_id, ()), *mine}
+                self.near_held[r.assumption_id] = sorted(got)
         return keep
+
+
+def near_tries(
+    hold: ZoneHold, claim: Sequence[Assumption]
+) -> list[tuple[str, Callable[[Assumption], Assumption]]]:
+    """The tries the near miss is held by: (zone to read the phones as, how each assumption of
+    the claim is moved). Only the windows the hold reads in a zone a file states move (never one
+    that writes its own zone or one the examiner settled). Each zone tried for any of those
+    windows rereads all of them in that zone; each pair of zones a window over an hour is tried
+    in moves that window alone."""
+    held = [a for a in claim if a.params.window is not None and hold.phones(a)]
+    ids = {a.id for a in held}
+    windows: list[TimeWindow] = []
+    for a in held:
+        w = a.params.window
+        if w is not None and w not in windows:
+            windows.append(w)
+    zones_tried: list[str] = []
+    for w in windows:
+        zones_tried += [z for z in hold.others(w) if z not in zones_tried]
+
+    def reread_held(z: str) -> Callable[[Assumption], Assumption]:
+        def move(a: Assumption) -> Assumption:
+            w = a.params.window
+            return with_window(a, reread(w, z)) if a.id in ids and w is not None else a
+
+        return move
+
+    def pair_one(w0: TimeWindow, x: TimeWindow) -> Callable[[Assumption], Assumption]:
+        def move(a: Assumption) -> Assumption:
+            return with_window(a, x) if a.id in ids and a.params.window == w0 else a
+
+        return move
+
+    tries = [(z, reread_held(z)) for z in zones_tried]
+    for w in windows:
+        tries += [(w.tz, pair_one(w, x)) for x in hold.pairs(w)]
+    return tries
 
 
 def _leapp_covered(conn: sqlite3.Connection) -> dict[str, tuple[datetime, datetime]]:

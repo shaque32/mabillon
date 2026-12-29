@@ -275,3 +275,21 @@ def test_the_claim_page_after_each_answer(app, answer):  # noqa: F811
         )
         assert all(said in html.unescape(x) for x in lines)
     assert "an answer about a phone's time zone" in text  # Not current says what to run
+
+
+def test_an_answer_changed_after_the_audit_lists_the_one_the_audit_used_too(case01):
+    _answer(case01, zone_hold.KEPT)
+    _audit(case01)
+    _answer(case01, zone_hold.OTHER)
+    items = _limits(render_report(case01))
+    assert len(items) == 4  # per phone: the answer the audit read, then the newer one
+    for did in PHONES:
+        mine = [x for x in items if f"({did})" in x]
+        assert f"\u201c{WORDS[zone_hold.KEPT]}\u201d" in mine[0]
+        assert mine[0].endswith(
+            "Results that another zone would change stand as read in that zone."
+        )
+        assert f"\u201c{WORDS[zone_hold.OTHER]}\u201d" in mine[1]
+        assert mine[1].endswith(
+            "The audit in this report ran before this answer and did not use it."
+        )

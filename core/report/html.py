@@ -917,18 +917,25 @@ def zone_answers(
     words = dict(zone_hold.CHOICES)
     given = zone_hold.answers(conn)
     started, entries = _audit_started(conn)
-    for did, a in sorted(given.items()):
+    # the answers the audit read: each phone's newest given by the time it started
+    used = zone_hold.answers(conn, started) if started is not None else {}
+
+    def item(did: str, a: zone_hold.Answer, means: str) -> str:
         label = device_labels.get(did) or a.label or did
-        at = _utc(a.at_utc)
-        late = started is not None and at is not None and at > started
-        means = _ZONE_ANSWER_AFTER if late else _ZONE_ANSWER_MEANS[a.answer]
-        items.append(
+        return (
             "<li><strong>The answer about a phone's time zone is an expert statement, not a "
             f"finding.</strong> The file of {q(label)} ({e(did)}) states one time zone, "
             f"{e(a.zone)}. Asked \u201c{e(zone_hold.QUESTION.format(zone=a.zone))}\u201d, "
             f"{e(a.actor)} answered on {e(a.at_utc)}: \u201c{e(words[a.answer])}\u201d. "
             f"Mabillon did not verify it. {e(means)}</li>"
         )
+
+    for did, a in sorted(given.items()):
+        at = _utc(a.at_utc)
+        late = started is not None and at is not None and at > started
+        if late and did in used:  # the answer this audit did use, then the newer one
+            items.append(item(did, used[did], _ZONE_ANSWER_MEANS[used[did].answer]))
+        items.append(item(did, a, _ZONE_ANSWER_AFTER if late else _ZONE_ANSWER_MEANS[a.answer]))
     ids = {st.claim.id for st in states}
     near = [d for p in entries if p.get("claim_id") in ids for d in p.get(zone_hold.NEAR_HELD, ())]
     waiting = zone_hold.held_phones(conn, ((st.assumptions, st.checks) for st in states), near)
