@@ -78,28 +78,36 @@
   name whose change the audit log could not take was used all the same.
 - Where: PR #397
 - Verified: the 20 pages drawn in Chromium at 1440 and 390 px on synthetic case01 and compared with
-  the accepted drawings, state by state. Claims, 400 claim pages and Timeline give the same HTML
-  as without this change, and the top bar is the same on 975 pages but one (`/report`, now a page
-  of its own). `packaging/first_case_ui.py`, from no case to a saved report with a stand-in for
-  the AI: 10 steps, 47 clicks, no page or console error. From that audit on, pressing only the
-  solid button of each page: 50 records decided, the 19 verdicts still open confirmed and the
-  report saved, no error.
+  the accepted drawings, state by state. On 2026-12-29, with #396, #398, #399 and #403 taken in,
+  against the same code without this change: Claims, 400 claim pages and Timeline give the same HTML
+  in three saved cases, and the top bar is the same on 975 pages but one (`/report`, now a page of
+  its own). `packaging/first_case_ui.py`, from no case to a saved report with a stand-in for the
+  AI: 10 steps, 51 clicks, no page or console error. From that audit on (at edc69bf6), pressing
+  only the solid button of each page: 50 records decided, the 19 verdicts still open confirmed and
+  the report saved, no error. Six pages opened in 160 mixes of what can happen after an audit (a
+  phone report added, a record decided, a claim reworded, added or proposed, a phone's zone
+  answered): the same next step on each in 157; in the other three, one record was decided or
+  nothing waits, and a page leads to the same step from another place. 526 pages of four public
+  phones opened, none failed. axe-core on 140 drawn pages at both widths: 39 findings, 167 without
+  this change.
   New tests for every page, `ui/standing.py`, `ui/visits.py` and `core/identity/set_aside.py`.
   Speed on a phone of 200,000 messages (`eval/large_phone.py`'s case, a Linux container with 4
   cores, 2026-12-25), first opening and again: `/report` 0.1 and 0.1 s, was 27 and 22 s, which the
   report itself still takes at `/report/read`; Quoted messages about 4 and 1 s, was 8.7 and 4.1 s;
   opened after a claim's page, one record 1.1 and 0.2 s, was 0.1 s, and one exhibit 1.7 and
-  1.5 s, was 0.8 s; Claims, one claim, Timeline, Gaps and People as before. The names an exhibit
+  1.5 s, was 0.8 s; Exhibits 2 to 3.5 and 0.3 s, was 0.5 s; Claims, one claim, Timeline, Gaps and
+  People as before (looked at again on 2026-12-29). The names an exhibit
   may print are read once each (`core/restore/store.py`), with the same answers on 44,002 texts.
   The identity links proposed before and after are the same, in the same order, with the same
   records for and against: 6,534 on the four practice phones (their own people and 760 more names
-  taken from the phones) and 707 on the five open synthetic cases. Setting a name aside leaves
-  every stored row, verdict and check as it was, also in an audit made meanwhile (test).
-  Audited again with no model, against the same code without this change (at 8c017632,
-  2026-12-25, the same container): 663 stored claims on the practice phones and synthetic cases,
-  with the same assumptions, checks and verdicts; 181 claims of the open synthetic cases with the
-  simulated examiner, with the same verdicts and the same exported report but for its times, run
-  ids and hashes.
+  taken from the phones) and 712 on the five open synthetic cases (2026-12-29). Setting a name
+  aside leaves every stored row, verdict and check as it was, also in an audit made meanwhile
+  (test).
+  Audited again with no model, against the same code without this change (2026-12-29, the same
+  container): 663 stored claims on the practice phones and synthetic cases, with the same
+  assumptions, checks and verdicts; 181 claims of the open synthetic cases with the simulated
+  examiner, with the same verdicts and the same exported report but for its times, run ids and
+  hashes.
   The whole suite, lint and eval: CI on the PR, which now runs the Windows tests in five parts of
   at most 45 minutes: one of four had run past its 30 minutes, and one of five on a slow machine.
 - Open: looked at in Chromium only; Safari, the Mac and Windows windows and a printed page
