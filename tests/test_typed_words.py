@@ -75,6 +75,8 @@ def _forms(conn: sqlite3.Connection, name: str) -> list[tuple[str, dict[str, str
     held = _one(conn, "SELECT body FROM messages WHERE length(body) > 20 ORDER BY id")
     event = {"first_day": "2026-03-14", "paragraph": para}
     exhibit = {"split": "block", "paragraph": para}
+    # added as written: "messages" in a claim makes the page ask which one it means
+    typed = {"type": "event", "paragraph": para, "as_written": "1"}
     device = _one(conn, "SELECT id FROM devices")
     return [
         ("/exhibit/add", exhibit | {"label": name, "text": "we never spoke of this at all"}),
@@ -94,9 +96,9 @@ def _forms(conn: sqlite3.Connection, name: str) -> list[tuple[str, dict[str, str
         ("/verdict", {"claim": claim, "action": "confirm", "note": name}),
         ("/verdict", {"claim": other, "verdict": "unproven", "note": name}),
         ("/claim/edit", {"claim": third, "status": "edited", "text": f"They said {name}."}),
-        ("/claim/add", event | {"id": name, "text": f"He is {name}.", "type": "event"}),
+        ("/claim/add", typed | {"id": name, "text": f"He is {name}."}),
         # other words than the claim before it, which can be in the case by now
-        ("/claim/add", event | {"id": "D1", "text": f"He was {name}.", "type": "event"}),
+        ("/claim/add", typed | {"id": "D1", "text": f"He was {name}."}),
         ("/redecide", {}),
     ]
 
