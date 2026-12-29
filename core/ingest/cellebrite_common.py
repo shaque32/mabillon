@@ -3213,8 +3213,10 @@ def _messages(
             recips = []
             # a record whose statements disagree gives no owner mark from the member that is
             # its sender (overseer's ruling, 2026-12-16)
+            # someone else its one From cell names, whose message this is not, is read as before
+            named = [x for x in senders if disagree or _one_party(x, s, app)]
             for p in participants:
-                if not any(_one_party(p, x, app) for x in senders):
+                if not any(_one_party(p, x, app) for x in named):
                     recips.append(p)
                 elif p.identifier == s.identifier and (p.identifier or p.name == s.name):
                     # the sender's own account: its name and owner mark are kept, as before
@@ -3225,8 +3227,9 @@ def _messages(
                         deferred.append((sender_id, None))
                     else:
                         w.mark_owner(sender_id)
-                elif not _one_party(p, s, app):
-                    # named by a further From alone: no receiver, but the member stays in the case
+                else:
+                    # the sender written another way, or named by a further From alone: no
+                    # receiver, but the member, its number and its name stay in the case
                     _side_account(w, app, p, r.locator, scope, *held)
             cov.counters["recipients_from_participants"] += 1
         else:
@@ -3242,7 +3245,8 @@ def _messages(
         # gives no "not the owner" mark, so it never needs it
         owner_named = r.text("owner_named") == "yes" or r.text("sender_owner") is None
         written_sender, written_recips = sender_id, tuple(recip_ids)
-        no_side |= {*([sender_id] if sender_id else []), *(recip_ids if to_parties else [])}
+        no_side |= {*([sender_id] if sender_id else []), *recip_ids}
+        way = direction  # as the record states it
         alone = not disagree and direction is not None and status_only(r)
         notice = app_notice(senders)
         status_out = alone and direction is MessageDirection.OUTGOING
@@ -3324,7 +3328,17 @@ def _messages(
             party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart if not p.owner
         )
         if (why == _SIDES_TWICE or (why and r.sides_repeated())) and (counterpart_id or no_side):
-            cov.no_side[mid] = sorted(no_side | ({counterpart_id} if counterpart_id else set()))
+            # sent by no one, or to no one, that it names: a check holds it open beside anyone
+            whole = (written_sender or (counterpart_id and way is MessageDirection.INCOMING)) and (
+                written_recips or (counterpart_id and way is MessageDirection.OUTGOING)
+            )
+            cov.no_side[mid] = sorted(
+                {
+                    *no_side,
+                    *([counterpart_id] if counterpart_id else []),
+                    *(() if whole else (UNREAD,)),
+                }
+            )
         if w.keeps_copy_sig and others:
             w.copy_others[mid] = others
         if w.keeps_copy_sig and (disagree or pending is not None):
@@ -3505,6 +3519,13 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             if why != "direction_columns_disagree":  # counted above, with its values
                 cov.counters[f"calls_{why}"] += 1
             w.flag(tctx.tc, "call_sides_disagree", r.locator)
+            # a caller or callee it does not name is the phone's owner where its direction says so
+            # (the checks read it that way), and may be anyone where it does not
+            placed = (frm, to) if frm or to else sides_by_direction(unroled, direction)
+            whole = placed is None or (
+                (placed[0] or direction is CallDirection.OUTGOING)
+                and (placed[1] or direction in (CallDirection.INCOMING, CallDirection.MISSED))
+            )
             direction = CallDirection.UNKNOWN
             named = {
                 w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
@@ -3512,7 +3533,9 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 for p in side
             }
             if (why == _SIDES_TWICE or r.sides_repeated()) and named:
-                cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(named)
+                cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(
+                    named if whole else {*named, UNREAD}
+                )
             frm, to, unattributed = [], [], True
         elif unroled and not frm and not to:
             sides = sides_by_direction(unroled, direction)
@@ -3702,8 +3725,12 @@ TWO_LENGTHS_KEY = "calls_with_two_lengths"
 SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
 # messages and calls stored with no side because the record writes two senders or callers, or one
 # party in two ways (rows M1', C1'), or writes a side or its direction more than once and its
-# statements disagree, and the accounts of everyone its From and To name, as codes
+# statements disagree, and the accounts of everyone its From and To name, as codes, with UNREAD
+# where it names no sender or no receiver
 NO_SIDE_KEY = "records_with_sides_written_twice"
+# stands in that list for someone on the record whom Mabillon could not read. It is no account, so
+# the checks hold the record open beside anyone (`naming_both`)
+UNREAD = "someone who could not be read from it"
 # call id -> each length it writes, of which none is stored
 LENGTHS_WRITTEN_KEY = "call_lengths_written"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
@@ -3978,7 +4005,10 @@ def code_listed_accounts(conn: sqlite3.Connection, source_id: str, cov: Coverage
     if not (cov.several_on_a_side or cov.no_side):
         return
     codes = encoder(conn, source_id)
-    cov.no_side = {i: codes(ids) for i, ids in cov.no_side.items()}
+    cov.no_side = {
+        i: [*codes(x for x in ids if x != UNREAD), *(x for x in ids if x == UNREAD)]
+        for i, ids in cov.no_side.items()
+    }
     cov.several_on_a_side = {
         i: {side: codes(ids) for side, ids in sides.items()}
         for i, sides in cov.several_on_a_side.items()

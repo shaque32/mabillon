@@ -1821,6 +1821,27 @@ def test_a_member_only_a_further_from_names_stays_in_the_case(tmp_path):
     assert "sides_written_twice" in _flags(_payload(conn))
 
 
+def test_a_member_written_another_way_in_the_from_keeps_its_number_and_name(tmp_path):
+    """Review of 10e460b9: the member was in no account, so no one could link it."""
+    head = ["From", "Participants", "Body", "Timestamp"]
+    members = "+19195550101 Sam Reyes\n+19195550100 Owner (owner)"
+    conn = _excel(tmp_path, head, ["(919) 555-0101", members, "hello", STAMP])
+    assert {(ident, name) for ident, name, _owner in _accounts(conn)} == {
+        ("+19195550100", "Owner"),
+        ("+19195550101", "Sam Reyes"),
+        ("(919) 555-0101", "(919) 555-0101"),
+    }
+    assert _receivers(conn) == ["+19195550100"]
+
+
+def test_a_second_person_in_one_from_cell_is_still_the_chats_member(tmp_path):
+    """Only the first is stored as the sender, so the owner still received the message."""
+    head = ["From", "Participants", "Body", "Timestamp", "Direction"]
+    row = ["+19195550101\nOwner (owner)", "Owner (owner)\n+19195550103", "hi", STAMP, "Incoming"]
+    conn = _excel(tmp_path, head, row)
+    assert sorted(_receivers(conn)) == ["+19195550103", "Owner"]
+
+
 def test_no_quotation_takes_in_the_bar_between_two_texts(tmp_path):
     head = [*XL_HEAD, "Text"]
     conn = _excel(
@@ -3044,7 +3065,7 @@ def test_an_account_a_kept_message_with_no_side_names_stays_when_a_copy_goes(tmp
     ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
     held = {i for (i,) in conn.execute("SELECT id FROM accounts")}
     named = decoder(conn, src)(payload["records_with_sides_written_twice"][mid])
-    assert named <= held and {i.rsplit(":", 1)[-1] for i in named} == {"Bea", "z-id"}
+    assert named <= held and {i.rsplit(":", 1)[-1] for i in named} == {"Bea", "z-id", "me-id"}
 
 
 def test_a_name_read_beside_a_dropped_owners_mark_is_still_stored(tmp_path, monkeypatch):

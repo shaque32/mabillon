@@ -11,9 +11,13 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from openpyxl import Workbook
 
 from core.contracts import CheckOutcome
+from core.ingest.cellebrite_common import UNREAD
+from core.ingest.cellebrite_excel import CellebriteExcelImporter
 from core.ingest.ufdr import UfdrImporter
+from core.report.html import written_twice_note
 from eval.synthetic.ufdr import field, model, one, report_xml, ts_field, write_package
 from tests.checks.helpers import check, stipulate, window
 from tests.test_sides_table import _db
@@ -49,8 +53,17 @@ def phone(path: Path, models: dict[str, list[str]], full: bool = False) -> sqlit
     package = write_package(path / "p.ufdr", report_xml(models))
     conn = _db()
     UfdrImporter(source_id="s").import_source(package, conn)
-    if full:  # no UFDR is one today: what the check would say if it were
+    return people(conn, full)  # no UFDR is full today: what the check would say if one were
+
+
+def people(conn: sqlite3.Connection, full: bool = False) -> sqlite3.Connection:
+    """The phone's owner, and everyone else linked to a person."""
+    if full:
         conn.execute("UPDATE sources SET fidelity = 'full_extraction'")
+    if not conn.execute("SELECT 1 FROM devices").fetchone():  # an Excel file states none
+        conn.execute("INSERT INTO devices VALUES ('dev:s','s','x','phone',NULL,NULL,'UTC')")
+        for table in ("threads", "calls"):
+            conn.execute(f"UPDATE {table} SET device_id = 'dev:s'")  # noqa: S608
     stipulate(conn, "person:owner", "Owner", conn.execute("SELECT id FROM devices").fetchone()[0])
     for person in PEOPLE.values():
         conn.execute("INSERT INTO persons VALUES (?, ?, 'expert:test')", (person, person))
@@ -195,3 +208,61 @@ def test_a_text_with_no_side_in_other_peoples_chat_holds_their_claims_open(tmp_p
     for result in (counted(conn, "eq", 0, ["Signal"]), absent(conn, "Signal")):
         assert result.outcome is (OPEN if held else PASS)
         assert (rid in result.detail) is held
+
+
+@pytest.mark.parametrize("full", [False, True], ids=["as imported", "if it were full"])
+@pytest.mark.parametrize(
+    ("record", "held"),
+    [([side("From", A), side("From", C), OUT], True),
+     ([side("From", C), side("From", D), OUT], False),
+     ([one("From", party(A, field("Identifier", C))), IN], False)],
+    ids=["two callers", "two callers, neither the claim's", "received, so the owner was called"],
+)  # fmt: skip
+def test_a_call_with_no_side_that_names_no_one_called_may_be_to_anyone(
+    tmp_path, record, held, full
+):
+    """As the same call with one caller (review of 10e460b9). Of a call the phone received, the
+    owner is the one called."""
+    conn = calls(tmp_path, call(*record), full=full)
+    rid = no_side_id(conn)
+    listed = json.loads(conn.execute("SELECT payload_json FROM source_coverage").fetchone()[0])
+    assert (UNREAD in listed["records_with_sides_written_twice"][rid]) is (OUT in record)
+    for result in (counted(conn, "eq", 0), absent(conn)):
+        assert (rid in result.detail) is held
+        if held or full:
+            assert result.outcome is (OPEN if held else PASS)
+
+
+def chats_of(path: Path, *rows: tuple, members: str | None = None) -> sqlite3.Connection:
+    """An Excel sheet of one chat: (day, From, Sender, To)."""
+    sheet = Workbook()
+    ws = sheet.active
+    ws.title = "Chats"
+    ws.append(["Chat #", "Source", "Participants", "From", "Sender", "To", "Date/Time", "Body"])
+    around = [(d, n, None, OWNER) for d, n in ((1, A), (1, B), (1, C), (9, D))]
+    for i, (day, *sides) in enumerate((*around, *rows)):
+        chat = (1, members) if day in range(2, 9) else (10 + i, None)
+        when = f"3/{day}/2026 1:0{i}:00 PM(UTC+0)"
+        ws.append([chat[0], "WhatsApp", chat[1], *sides, when, f"text {i}"])
+    sheet.save(path / "c.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="s").import_source(path / "c.xlsx", conn)
+    return people(conn, full=True)
+
+
+@pytest.mark.parametrize("members", [None, "\n".join((A, B, C, D))], ids=["no members", "members"])
+@pytest.mark.parametrize("second", [None, C], ids=["one sender", "two senders"])
+def test_a_message_with_two_senders_and_no_to_holds_what_one_with_one_does(
+    tmp_path, second, members
+):
+    """To anyone, or to the chat's members (review of 10e460b9)."""
+    conn = chats_of(tmp_path, (2, D, None, OWNER), (4, A, second, None), members=members)
+    for result in (counted(conn, "eq", 0, ["WhatsApp"]), absent(conn, "WhatsApp")):
+        assert result.outcome is not PASS
+
+
+def test_the_note_beside_it_says_someone_on_it_could_not_be_read(tmp_path):
+    conn = calls(tmp_path, call(side("From", A), side("From", C), OUT))
+    note = written_twice_note(conn, no_side_id(conn))
+    assert A in note and C in note
+    assert note.endswith(f", and {UNREAD}.") and "unknown" not in note

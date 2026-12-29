@@ -104,7 +104,7 @@ column (M9, M10) is still read as stated.
 - The sender is the first From (or Parties with role From).
 - The receivers are the To parties (and Parties with role To, Cc or Bcc). A To that names no one
   gives no receivers. With no To at all, the receivers are the chat's members other than the
-  sender, whichever From names them.
+  sender, whichever From names them (a second person in the one From cell is still a member).
 - A top-level SMS or MMS adds its counterpart (a party with no role, not marked the owner's) on
   the side its direction gives: a receiver of an outgoing message, the sender of an incoming one
   that names none (several of them: "Written twice").
@@ -152,7 +152,9 @@ public test phones writes any field twice, so this rests on synthetic files):
 
 - **A record stored with no side** by row M1' or C1', or by any other row (C12 too) where a further field
   writes a side or its direction, is in that same list. "No contact", "exactly" or "at most" N, and the caller check
-  stay open on it for any two people it names, whoever owns the phone.
+  stay open on it for any two people it names, whoever owns the phone. Where it names no sender or no receiver, they
+  stay open for anyone beside a person it names, as where it is written once: the list holds "someone who could not
+  be read from it" in that place. Of a call, not where its direction says that side is the phone owner's.
 - **A text (SMS or MMS) that names several people in `Parties`** (AXIOM `Partner`), in one field or two: only
   the first who is not marked the phone's owner is read there, as the receiver of an outgoing text or the sender of
   an incoming one. The record is listed (`text_names_several`) when it names anyone else who is not in its From or

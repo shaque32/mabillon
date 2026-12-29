@@ -744,7 +744,13 @@ class PageReader:
         ids = self.facts.no_side.get(f.id)
         if not ids:
             return ""
-        named = ", ".join(map(self.facts.party, sorted(ids)))
+        unread = "someone who could not be read from it"  # the import's words, not an account
+        named = ", ".join(
+            [
+                *map(self.facts.party, sorted(x for x in ids if x != unread)),
+                *([f"and {unread}"] if unread in ids else []),
+            ]
+        )
         return (
             "This record writes who is on it, or which way it went, more than once, and which side"
             " each is on could not be read from it, so it is stored with no direction and no one on"

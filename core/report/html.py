@@ -119,6 +119,7 @@ from core.ingest.cellebrite_common import (
     LENGTHS_WRITTEN_KEY,
     NO_SIDE_KEY,
     SEVERAL_ON_A_SIDE_KEY,
+    UNREAD,
 )
 from core.llm.cloud import is_cloud_sha
 from core.report import hypotheses as alternatives_html
@@ -1226,14 +1227,16 @@ def _accounts_named(conn: sqlite3.Connection, record_id: str, codes: Iterable[st
         f"SELECT source_id FROM {table} WHERE id = ?",  # noqa: S608
         (record_id,),
     ).fetchone()
-    return ", ".join(
+    ids = decoder(conn, source_id)(codes)
+    named = [
         q(f"{ident} ({name})" if ident and name and ident != name else ident or name or "unknown")
-        for i in sorted(decoder(conn, source_id)(codes))
+        for i in sorted(ids - {UNREAD})
         for ident, name in conn.execute(
             "SELECT identifier, display_name FROM accounts WHERE id = ?", (i,)
         ).fetchall()
         or [(None, None)]
-    )
+    ]
+    return ", ".join([*named, *([e(f"and {UNREAD}")] if UNREAD in ids else [])])
 
 
 GROUP_CALL = (
