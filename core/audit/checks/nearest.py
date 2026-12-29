@@ -57,6 +57,7 @@ from core.audit.checks._common import (
     _ts,
     call_devices,
     calls_for_accounts,
+    calls_with_no_side,
     channel_maybe,
     channel_ok,
     fmt_key,
@@ -634,7 +635,9 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     calls = {r.id: r for r in calls_for_accounts(data, set().union(*sides))}
     # a call that names no one may be the claim's too, also at another length or on another app,
     # which the caller check leaves out
-    calls |= {r.id: r for r in _calls_by_id(data, {*unsettled, *_no_sides(data)} - set(calls))}
+    calls |= {r.id: r for r in _calls_by_id(data, set(unsettled) - set(calls))}
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    calls |= {r.id: r for r in calls_with_no_side(data, sources, p.device_ids, pids)}
     if not set(named) <= set(calls) or not _one_call(data, [calls[i] for i in named]):
         return None
     first, *more = (calls[i] for i in named)
@@ -703,12 +706,6 @@ def _calls_by_id(data: CaseData, ids: set[str]) -> list[Row]:
             (json.dumps(sorted(ids)),),
         )
     ]
-
-
-def _no_sides(data: CaseData) -> set[str]:
-    """Every call whose log names neither side."""
-    sql = "SELECT id FROM calls WHERE from_account_id IS NULL AND to_account_id IS NULL"
-    return {cid for (cid,) in data.conn.execute(sql)}
 
 
 def _way(data: CaseData, r: Row) -> str:

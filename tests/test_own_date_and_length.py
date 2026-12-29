@@ -788,6 +788,12 @@ def test_an_unknown_word_at_any_place_leaves_the_date_unread(text):
         ("in the period of time {}", True),
         ("at various times {}", True),
         ("on several occasions {}", True),
+        ("on multiple occasions {}", True),
+        ("on numerous occasions {}", True),
+        ("on fewer than three occasions {}", False),
+        ("on at most three occasions {}", False),
+        ("on few occasions {}", False),
+        ("on two occasions {}", False),
         ("over the trip {}", False),
         ("over the same call {}", False),
         ("in the time {}", False),
@@ -805,6 +811,25 @@ def test_a_range_is_read_after_plain_words_for_its_time(lead, read, dates):
         f"{lead[0].upper()}{lead[1:]} {dates}, REYES called DIAZ.",
         f"REYES called DIAZ {lead} {dates}.",
     ):
+        at = text.index(dates)
+        got = another_acts_date(text, at, at + len(dates), ranged=True)
+        assert (got is None) is read, text
+
+
+@pytest.mark.parametrize("act", ["had no contact with", "did not call", "did not communicate with"])
+def test_no_contact_at_various_times_is_not_read_as_none_in_the_whole_range(act: str):
+    dates = "June 2 and June 9, 2026"
+    for lead, read in (
+        ("Between", True),
+        ("Over the period between", True),
+        ("At various times between", False),
+        ("On several occasions between", False),
+    ):
+        text = f"{lead} {dates}, REYES {act} DIAZ."
+        at = text.index(dates)
+        got = another_acts_date(text, at, at + len(dates), ranged=True)
+        assert (got is None) is read, text
+        text = f"REYES {act} DIAZ {lead[0].lower()}{lead[1:]} {dates}."
         at = text.index(dates)
         got = another_acts_date(text, at, at + len(dates), ranged=True)
         assert (got is None) is read, text

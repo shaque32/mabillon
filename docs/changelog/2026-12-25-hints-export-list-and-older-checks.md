@@ -5,7 +5,7 @@
     be matched on the other. It also finds the closest words of a very long message without
     slowing down with the square of its length.
   - A call whose row names neither side now keeps such a hint silent at any length and in any app,
-    since it could be the call the claim means.
+    since it could be the call the claim means. One on a phone that is only a third person's does not.
   - Of one message stored on both sides of midnight, the hint names the copy inside the claim's
     time, whatever order the rows are stored in.
   - The list an examiner reads before an export says how many dismissed evidence items stay in the

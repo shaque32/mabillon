@@ -66,6 +66,7 @@ def audit(
     conn: sqlite3.Connection,
     text: str,
     *,
+    who: tuple[str, ...] = ("Marcus Reyes",),
     timed: bool = True,
     words: str = "June 2, 2026",
     hours: tuple[str, str] = (f"{DAY}T00:00", "2026-06-03T00:00"),
@@ -78,12 +79,12 @@ def audit(
         "end": hours[1],
         "zone": "phone",
     }
-    said = {"quoted_text": QUOTE, "people": ["Marcus Reyes"], "accounts": [], "phones": []}
+    said = {"quoted_text": QUOTE, "people": list(who[:1]), "accounts": [], "phones": []}
     said["channels"] = ["Signal"] if "Signal" in text else []
     items = [
         proposal("sender", **said).model_dump(),
         proposal(
-            "record_time", window=window, **(said if timed else {**said, "people": []})
+            "record_time", window=window, **{**said, "people": list(who) if timed else []}
         ).model_dump(),
     ]
     filler = LocalAssumptionFiller(
@@ -266,3 +267,33 @@ def test_a_name_that_holds_a_word_for_time_is_still_a_name(name: str):
     conn = case(DAY, None)
     conn.execute("UPDATE persons SET name = ? WHERE id = 'person:diaz'", (name,))
     assert audit(conn, T.replace("DIAZ", name))[0] is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("name", ["Time Bandit", "Whole Foods", "Various Artists"])
+def test_such_a_name_may_open_the_claim(name: str):
+    conn = case(DAY, None)
+    conn.execute("UPDATE persons SET name = ? WHERE id = 'person:reyes'", (name,))
+    text = TOLD[3].replace("Marcus Reyes", name)
+    assert audit(conn, text, who=(name,))[0] is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("ends", [("reyes", "diaz"), ("reyes", "orlov"), ("diaz", "reyes")])
+def test_words_told_to_two_people_may_have_been_said_to_either(ends: tuple[str, str]):
+    text = T.replace("told DIAZ", "told DIAZ and ORLOV")
+    who = ("Marcus Reyes", "DIAZ", "ORLOV")
+    conn = case(LATER, DAY)
+    conn.execute("INSERT INTO message_recipients VALUES ('m1','a:orlov',NULL)")
+    sides = [f"a:{e}" for e in ends]
+    conn.execute("UPDATE calls SET from_account_id = ?, to_account_id = ?", sides)
+    assert audit(conn, text, who=who)[0] is Verdict.UNPROVEN
+    conn.execute("DELETE FROM calls")
+    assert audit(conn, text, who=who)[0] is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize("other", ["'a:orlov'", "NULL"])
+def test_one_persons_call_on_somebody_elses_phone_is_still_their_call(other: str):
+    conn = other_call(f"to_account_id = {other}")
+    conn.execute("UPDATE accounts SET device_id = NULL")
+    conn.execute("UPDATE accounts SET device_id = 'd' WHERE id = 'a:orlov'")
+    text = f'On June 2, 2026, Marcus Reyes said, "{QUOTE}".'
+    assert audit(conn, text, timed=False)[0] is Verdict.UNPROVEN

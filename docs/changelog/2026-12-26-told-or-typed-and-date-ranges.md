@@ -11,12 +11,13 @@
     The testability step does the same (0.3.0 to 0.4.0; still off by default).
   - "Over the period from June 2 to June 9", "in the time period from", "in the period of time
     from", "at various times between" and "on several occasions between" are read as the range they
-    write (`core/audit/plain_sentence.py`).
+    write (`core/audit/plain_sentence.py`). Not "on fewer than three occasions", which no contact at
+    all would fit, and not "had no contact at various times", which leaves room for some.
 - Where: PR #399
 - Verified: `tests/test_told_or_typed.py`, `tests/test_own_date_and_length.py`. 4,000 random logs
   against such claims, checked on the raw rows and a hidden list of what was said aloud: 216 wrong
   "contradicted" before, 0 now, and the same claims supported. Free replay (no model call, cloud
-  container, 2026-12-26): 663 stored claims and 181 signed ones, no verdict moved.
+  container, 2026-12-29): 663 stored claims and 181 signed ones, no verdict moved.
 - Open: a call of 0 seconds counts as such a call, so a claim beside a missed call stays open too.
   A call row that names nobody, or whose other number is tied to nobody, does not count, though
   it may be theirs: counting every such row would have left a rightly contradicted claim open. A claim

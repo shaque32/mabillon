@@ -14,6 +14,7 @@ import re
 import sqlite3
 from collections.abc import Iterable, Iterator
 from datetime import timedelta
+from itertools import permutations
 
 from core.audit import about_a_day, plain_sentence
 from core.audit.assumptions import Proposal, from_proposal, party_count
@@ -86,11 +87,12 @@ def _built(claim_id: str, proposals: Iterable[Proposal]) -> Iterator[Assumption]
 
 
 def _calls(data: CaseData, p: AssumptionParams, window: TimeWindow) -> list[str]:
-    """The calls in the time range that are, or may be, between the parties (or a call of the one
-    party named): each side the row gives is a party's account, or one that may write the same
-    phone number on another app. A blank side may be anyone, but not on a phone that is only a
-    third person's. A row that names nobody shows no call of theirs (Android logs hold many), so it
-    does not count. A call under way in the range counts, and one with no usable time."""
+    """The calls in the time range that are, or may be, between two of the parties: each side the
+    row gives is a party's account, or one that may write the same phone number on another app. A
+    blank side may be anyone, but not on a phone that is only a third person's. With one party
+    named, any call of theirs, whoever's phone holds it. A row that names nobody shows no call of
+    theirs (Android logs hold many), so it does not count. A call under way in the range counts,
+    and one with no usable time."""
     found = parties(data, p)
     if not found:
         return []
@@ -115,15 +117,15 @@ def _calls(data: CaseData, p: AssumptionParams, window: TimeWindow) -> list[str]
         return bool(owners) and not owners & set(people)
 
     def theirs(r: Row) -> bool:
+        if len(sides) == 1:
+            return True
         ends = [{r.sender} if r.sender else set(), set(r.recipients)]
         if not all(ends) and a_third_persons(devices.get(r.id)):
             return False
-        if len(sides) == 1:
-            return True
-        a, b = sides[0], sides[1]
+        # "told DIAZ and ORLOV": a call between any two of them
         return any(
-            all(not end or end & s for end, s in zip(ends, x, strict=True))
-            for x in ((a, b), (b, a))
+            all(not end or end & s for end, s in zip(ends, two, strict=True))
+            for two in permutations(sides, 2)
         )
 
     return list(dict.fromkeys(r.id for r in rows if theirs(r)))
