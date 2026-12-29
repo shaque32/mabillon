@@ -221,9 +221,12 @@ class CaseQuotes:
 
     @staticmethod
     def copies(x: Fact, y: Fact) -> bool:
+        """The same text on two phones at about one time. Of a record that writes two texts,
+        either one."""
+        one, two = ({" ".join(t.split()) for t in texts_in(f.words)} for f in (x, y))
         return (
             x.source != y.source
-            and " ".join(x.words.split()) == " ".join(y.words.split())
+            and bool(one & two)
             and x.utc is not None
             and y.utc is not None
             and abs(x.utc - y.utc) <= COPY

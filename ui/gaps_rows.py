@@ -20,7 +20,7 @@ from core.ingest import forwarded
 from core.ingest.govdoc import whole_paragraphs
 from core.report.fmt import e, q
 from core.review.status import claim_name, claim_sort_key
-from core.selection.picks import Facts, same_message
+from core.selection.picks import Facts, folded_texts, same_message
 from core.timeline.check import fmt_delta
 from core.timeline.gaps import Gap, _stated_in
 from core.timeline.records import CaseRecords, Phone, Record, zone
@@ -562,4 +562,4 @@ def _same_gap(g: Gap, other: Gap) -> bool:
 
 def _copy(r: Record) -> Facts:
     """What decides whether two messages are copies of one message."""
-    return Facts(r.id, r.thread_id or "", r.source_id, " ".join(r.what.split()), r.ts_utc)
+    return Facts(r.id, r.thread_id or "", r.source_id, folded_texts(r.what), r.ts_utc)

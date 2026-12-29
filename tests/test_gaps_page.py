@@ -21,6 +21,7 @@ import pytest
 from core.casework import cases
 from core.casework.jobs import Job
 from core.db import connect
+from core.enrich.records import TEXTS_APART
 from core.report import timeline as report
 from core.report.fmt import e, q
 from core.timeline.gaps import MIN_EXPECTED, Gap, Strip, strips
@@ -383,6 +384,21 @@ def test_an_opened_gap_says_what_a_reader_needs_to_judge_it(app, views) -> None:
     same = "Apple iPhone 13 has the same gap, between the same two messages."
     assert same in _words(_opened(page, other))
     assert page.count("has the same gap, between the same two messages.") == 2
+
+
+def test_a_copy_whose_record_writes_two_texts_still_makes_the_gap_the_same(changed) -> None:
+    """The other phone's copy of the last message before the gap also writes other words."""
+    app = changed(
+        f"UPDATE messages SET body = body || '{TEXTS_APART}other words'"
+        " WHERE id = 'msg:item2:Chats!847' AND body = 'night'"
+    )
+    (g,) = [
+        g
+        for g in _gaps(app)
+        if (g.series.source_id, g.series.app, g.series.scope) == ("item1", "WhatsApp", "app")
+    ]
+    row = _words(_opened(_get(app), g))
+    assert "Samsung Galaxy S22 has the same gap, between the same two messages." in row
 
 
 def test_what_the_phone_holds_in_the_same_days_is_counted_from_its_records(app, views) -> None:
