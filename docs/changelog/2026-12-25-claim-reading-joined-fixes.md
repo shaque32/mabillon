@@ -84,8 +84,7 @@
   days. Cloud container, 2026-12-25 to 2026-12-29. No model was run.
 - Open: a claim from a paragraph with no date has none until the examiner adds it. Next, after v6:
   where a day is unclear, Set up asks about it beside the claim and takes it only when the examiner says so.
-  The texts Arsh approved for the days call (Fast on Set up, `docs/SECURITY_PRIVACY.md`) say the whole
-  document is sent once; with the call off it is not. New wording waits for Arsh.
+  When the days call comes back, the privacy texts must say again that the whole document is sent once.
   A document set with many words broken across lines gets many such marks, plain words among
   them. Swapped people, "respectively" lists and
   a table whose date stands only in its heading are not marked. Paragraphs with no number and
