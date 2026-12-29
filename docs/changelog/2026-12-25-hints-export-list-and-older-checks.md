@@ -9,7 +9,8 @@
   - Of one message stored on both sides of midnight, the hint names the copy inside the claim's
     time, whatever order the rows are stored in.
   - The list an examiner reads before an export says how many dismissed evidence items stay in the
-    bundle when "dismissed" is left out, and why: the verdict on a count rests on them.
+    bundle when "dismissed" is left out, and why: a count's verdict rests on them, the verdict was
+    decided before the dismissal, or an override cites them.
   - Re-running the verdicts of an audit made under older rules now says that the checks are that
     audit's, and that a check added since runs only in a full audit (app and `mabillon redecide`).
 - Where: PR #399

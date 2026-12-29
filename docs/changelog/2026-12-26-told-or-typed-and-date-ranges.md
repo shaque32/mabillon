@@ -8,8 +8,8 @@
     in another app, when it was under way in the claimed time, or when it has no usable time. A
     call between two listeners, without the speaker, does not count. "REYES said, (quote)" names one
     person, so any call of theirs, or on their phone, counts. With no such call, with an app or a
-    word for a message in the claim ("told DIAZ on Signal", not "on a Signal call" or "on a group call"; "wrote to
-    DIAZ"), or with the words typed that day, nothing changes (`core/audit/told_or_typed.py`).
+    word for a message in the claim ("told DIAZ on Signal", not "on a Signal call"
+    or "on a group call"; "wrote to DIAZ"), or with the words typed that day, nothing changes (`core/audit/told_or_typed.py`).
     The testability step does the same (0.3.0 to 0.4.0; still off by default).
     An identity link decided after an audit makes verify-bundle say its tries were not re-run.
   - Such a claim's page and report say that typed words were found and do not fit, and that a call
