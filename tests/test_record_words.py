@@ -586,8 +586,13 @@ WRITTEN = {
     # and the word list its parser takes apart
     "core/ingest/ufdr_check.py": {*COLUMN_NAMES, STATES},
 }
-# the files whose patterns read a claim's own words, which may say one
-CLAIM_READERS = {"core/audit/assumption_filler.py"}
+# the files whose patterns read a claim's or a paragraph's own words, which may say one
+# ("deleted 88 messages")
+CLAIM_READERS = {
+    "core/audit/assumption_filler.py",
+    "core/claims/limits.py",
+    "core/claims/safe_type.py",
+}
 
 
 def _strings(tree: ast.AST) -> Iterator[tuple[ast.Constant, list[ast.AST]]]:

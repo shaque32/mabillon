@@ -16,7 +16,7 @@
   - Such a claim's page and report say that typed words were found and do not fit, and that a call
     may hold the words, not "no record was searched". The next step, the label's second part and
     rule 3a's plain line now say "no check settles" the claim for every untested one (report
-    0.54.1).
+    0.54.2).
   - Everyone the import lists on a call counts, not only the first person it stores.
   - An export without the "records" part holds the call and the messages that reason names. The run
     stores their ids beside the reason (`not_tested_records` in the audit log); they are never read
