@@ -6,6 +6,7 @@ only, with scripted models; case02 is the held-out case and is never used.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -18,7 +19,12 @@ import pytest
 
 from core import pipeline
 from core.audit import claim_search as cs
-from core.audit._llm_json import CloudPaused, PromptMissingError, required_placeholders
+from core.audit._llm_json import (
+    CloudPaused,
+    load_prompt,
+    prompt_body,
+    required_placeholders,
+)
 from core.audit.claim_answer import AnswerCheck
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import RecordSearch
@@ -37,7 +43,7 @@ from eval import run_pipeline as rp
 from tests.fake_model import FakeModel
 from tests.test_testability import _components, _copy
 
-DRAFT = cs.draft_prompt()
+PROMPT = load_prompt(cs.PROMPT_FILE)
 EXAMINER = "expert:Dana Reyes"
 C05 = 'On March 12, 2026, PETROV wrote to @northstar: "need 2 more by friday".'
 MSG = "msg:item1:Chats!948"
@@ -98,25 +104,28 @@ def claim(conn, cid: str = "C05") -> Claim:  # noqa: ANN001
 
 def search(conn, *replies, **kw) -> tuple[cs.Outcome, FakeModel]:  # noqa: ANN001
     model = FakeModel(*replies)
-    step = cs.ClaimSearch(model, conn, template=DRAFT, **kw)
+    step = cs.ClaimSearch(model, conn, template=PROMPT, **kw)
     return step.search(claim(conn)), model
 
 
 # ---------------------------------------------------------------- the prompt
 
 
-def test_the_draft_prompt_has_every_placeholder_and_there_is_no_signed_copy(case):
-    assert required_placeholders(DRAFT) >= cs.PLACEHOLDERS
-    assert not re.search(r"look\.py|northstar|petrov|5551234", DRAFT, re.I)
-    signed = cs.PROMPTS_DIR / cs.PROMPT_FILE
-    if not signed.is_file():  # until Arsh signs, the app cannot start the step
-        with pytest.raises(PromptMissingError):
-            cs.create(case, model=RuntimeFake())
+def test_the_signed_prompt_is_the_draft_arsh_signed_and_has_every_placeholder():
+    draft = Path("docs/prompts/claim_search_v1.md").read_text(encoding="utf-8")
+    assert hashlib.sha256(draft.encode()).hexdigest().startswith("bddc6814")  # signed 2026-12-29
+    assert prompt_body(draft) == PROMPT
+    assert required_placeholders(PROMPT) >= cs.PLACEHOLDERS
+    assert not re.search(r"look\.py|northstar|petrov|5551234", PROMPT, re.I)
+
+
+def test_nothing_turns_the_step_on_although_its_prompt_is_signed():
+    assert pipeline.Components.__dataclass_fields__["claim_search"].default is None
 
 
 def test_the_prompt_names_every_search_and_filter_the_code_runs():
     for kind, names in cs.FILTERS.items():
-        line = next(x for x in DRAFT.split("\n- ") if x.startswith(f'"{kind}"'))
+        line = next(x for x in PROMPT.split("\n- ") if x.startswith(f'"{kind}"'))
         assert all(re.search(rf"\b{n}\b", line) for n in names), kind
 
 
@@ -266,7 +275,7 @@ def test_a_local_model_gets_its_window_and_room_for_the_answer(conn):
             seen.append((len(prompt), params.max_tokens))
             return super().generate_json(prompt, schema, params)
 
-    step = cs.create(conn, model=Local(respond=lambda p: json.dumps(GOOD)), template=DRAFT)
+    step = cs.create(conn, model=Local(respond=lambda p: json.dumps(GOOD)), template=PROMPT)
     assert step.max_prompt_tokens == 16384 - 2048
     assert step.search(claim(conn)).outcome == "answered"
     assert seen[0][1] == cs.LOCAL_ANSWER_TOKENS
@@ -403,7 +412,7 @@ def _run(conn, respond=None, ids=("C05", "C10")):  # noqa: ANN001, ANN202
 
     comps = _components(conn, on=False)
     comps.claim_search = cs.create(
-        conn, model=RuntimeFake(respond=respond or script), template=DRAFT
+        conn, model=RuntimeFake(respond=respond or script), template=PROMPT
     )
     return pipeline.run_audit(conn, comps, claim_ids=list(ids))
 
@@ -516,7 +525,7 @@ def test_a_cloud_request_is_logged_before_it_is_sent(tmp_path):
     conn = rp.build_case("case01", tmp_path / "c.db")
     model = _Cloud(conn, [ASK, GOOD])
     comps = _components(conn, on=False)
-    comps.claim_search = cs.create(conn, cloud_model=model, template=DRAFT)
+    comps.claim_search = cs.create(conn, cloud_model=model, template=PROMPT)
     result = pipeline.run_audit(conn, comps, claim_ids=["C05"])
     assert result.claim_search["C05"].outcome == "answered"
     assert [a for a, _ in model.sent] == ["cloud.sent", "cloud.sent"]
@@ -528,13 +537,13 @@ def test_a_cloud_request_is_logged_before_it_is_sent(tmp_path):
 def test_a_cloud_model_that_goes_away_pauses_and_a_resumed_search_reuses_its_answers(tmp_path):
     conn = rp.build_case("case01", tmp_path / "c.db")
     down = cloud.CloudError("the API is down", sticky=True)
-    first = cs.create(conn, cloud_model=_Cloud(conn, [ASK, down]), template=DRAFT)
+    first = cs.create(conn, cloud_model=_Cloud(conn, [ASK, down]), template=PROMPT)
     pipeline.run_audit(conn, _components(conn, on=False), claim_ids=["C05"])
     run_id = pipeline.last_run(conn)["run_id"]
     with pytest.raises(CloudPaused):
         first.run(conn, run_id, [claim(conn)])
     again = _Cloud(conn, [GOOD])  # one call only: round 1 comes from the case
-    second = cs.create(conn, cloud_model=again, template=DRAFT)
+    second = cs.create(conn, cloud_model=again, template=PROMPT)
     assert second.run(conn, run_id, [claim(conn)])["C05"].outcome == "answered"
     assert again.replies == []
     conn.close()
@@ -719,7 +728,7 @@ def _audit_on_screen(folder: Path, respond, ids=("C05", "C04")):  # noqa: ANN001
 
     def build(conn, ai_review):  # noqa: ANN001, ANN202
         comps = _components(conn, on=False)
-        comps.claim_search = cs.create(conn, model=RuntimeFake(respond=respond), template=DRAFT)
+        comps.claim_search = cs.create(conn, model=RuntimeFake(respond=respond), template=PROMPT)
         return comps
 
     app = App(db, "Dana Reyes", 8765, model_check=None)

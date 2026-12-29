@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from core.audit import claim_search as cs
-from core.audit._llm_json import MAX_OUTPUT_CHARS
+from core.audit._llm_json import MAX_OUTPUT_CHARS, load_prompt
 from core.audit.claim_answer import AnswerCheck, ClaimAnswer
 from core.audit.record_search import MAX_EITHER, RecordSearch, SearchError
 from core.contracts import Claim, ClaimStatus, ClaimType
@@ -37,7 +37,7 @@ def _run(p: Phone, claim: str, *replies: str) -> tuple[cs.Outcome, cs.Outcome]:
         "INSERT INTO claims (id, paragraph_id, text, claim_type, status) VALUES (?, ?, ?, ?, ?)",
         (c.id, c.paragraph_id, c.text, c.claim_type.value, c.status.value),
     )
-    step = cs.ClaimSearch(FakeModel(*replies), p.conn, template=cs.draft_prompt())
+    step = cs.ClaimSearch(FakeModel(*replies), p.conn, template=load_prompt(cs.PROMPT_FILE))
     out = step.run(p.conn, "run:1", [c])["C1"]
     calls = [r.call for r in out.rounds if r.call]
     stored = [(x.raw_output, x.outcome.value, x.error) for x in calls]

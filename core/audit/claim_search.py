@@ -1,7 +1,7 @@
 """The claim search: the case's model looks through the records for what one claim is about and
 proposes what they show, part by part. Off by default (`Components.claim_search`): no review
-screen audit and no `mabillon audit` runs it until its prompt, the CLAUDE.md agent line and the
-privacy text are signed.
+screen audit and no `mabillon audit` runs it. Arsh signed its prompt and texts on 2026-12-29, on for
+the v6 run and off for customers until v6 has passed.
 
 It runs after an audit, on the claims the rules left UNPROVEN. Each round is one stateless call
 to the case's model through the port every other job uses (`JsonModel.generate`), so a case on
@@ -61,7 +61,6 @@ from core.audit._llm_json import (
     load_prompt,
     model_run_id,
     parse_json_object,
-    prompt_body,
     prompt_version,
     required_placeholders,
     run_json_call,
@@ -74,8 +73,7 @@ from core.contracts import Claim, ModelCall, ModelRun, canonical_json
 
 VERSION = "0.7.0"
 PURPOSE = "claim_search"
-PROMPT_FILE = "claim_search.md"  # the signed copy in core/audit/prompts/, once there is one
-DRAFT_PROMPT = Path(__file__).parents[2] / "docs" / "prompts" / "claim_search_v1.md"
+PROMPT_FILE = "claim_search.md"  # in core/audit/prompts/, signed by Arsh on 2026-12-29
 PLACEHOLDERS = frozenset({"marker", "claim", "document", "overview", "searches", "refused", "turn"})
 ROUND_ACTION = "claim_search.round"
 ANSWER_ACTION = "claim_search.answer"
@@ -875,12 +873,6 @@ class _WithRoom:
 
     def generate_json(self, prompt: str, schema: Mapping[str, Any], params: Any = None) -> Any:
         return self._model.generate_json(prompt, schema, params or self.params)
-
-
-def draft_prompt() -> str:
-    """The unsigned draft, for development runs and tests. The app loads only the signed copy
-    (`create` with no template), so it cannot run this step before there is one."""
-    return prompt_body(DRAFT_PROMPT.read_text(encoding="utf-8"))
 
 
 def create(

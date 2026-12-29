@@ -1,4 +1,4 @@
-## 2026-12-25: Claim search in the app, off, with its prompt unsigned (#377)
+## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
   `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.11.0). It runs after the
@@ -64,9 +64,10 @@
     verdict, and the line on the page says so.
   - On an untested claim's page, "No record was searched for this claim" (the other change in this
     PR) gives way to a link to the card once the search looked for it.
-  - Off: `Components.claim_search` is None, nothing in the app or `mabillon audit` sets it, and it
-    cannot load its prompt until a signed copy is in `core/audit/prompts/`. The draft is
-    `docs/prompts/claim_search_v1.md`.
+  - Off: `Components.claim_search` is None, and nothing in the app or `mabillon audit` sets it. Its
+    prompt is signed (`core/audit/prompts/claim_search.md` v1.0, 2026-12-29, the draft in
+    `docs/prompts/claim_search_v1.md` word for word), and `docs/SECURITY_PRIVACY.md` has the signed
+    text on what the step sends.
 - Where: PR #377
 - Verified: `tests/test_claim_search.py` (synthetic case01) and `tests/test_claim_search_checks.py`
   (a small made-up case; each check with an answer it refuses and one it lets through),
@@ -143,16 +144,18 @@
   A second reading of each checked answer by the same model, which could only turn a part to open,
   was tried on 1,227 stored answers on 2026-12-25 (Opus 5.5, session readers, no API): it turned
   43 right answers to open and stopped no wrong one, so it was left out.
-- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature. He
-  chose on 2026-12-29 that the step goes on for v6 after three missed runs. The first unseen test of the checker as
-  it stands would be the paid check on 100 sealed claims. No real model has run the step in the
+- Open: Arsh signed the prompt, the privacy text, the CLAUDE.md line and rules 0.12.0 on 2026-12-29,
+  after three missed runs: on for the v6 run, off for customers until v6 has passed. The rules, the
+  CLAUDE.md line and the examiner's Accept that reaches a verdict are a PR of their own. The setup
+  page's text on what a cloud case sends must name this step before any case turns it on. The first
+  unseen test of the checker as it stands would be the paid check on 100 sealed claims. No real model has run the step in the
   app, so its quality there is unverified. A cloud request would carry search results: names, numbers, record ids (which
   hold the record's place in its file) and file names, more than the other steps send. The local
   model at its 8,192-token window has no room for this prompt: on synthetic case01 the step ends all
   20 claims with "no room" and asks it nothing, so today only a cloud case could use it.
 - Affects: none while off (capabilities and privacy once signed and turned on)
 - Status doc: pending: section 8, after the "Testability step" bullet and its go/no-go bullet, add
-  the bullet "**Claim search (built, off, prompt unsigned):** after an audit the case's model
+  the bullet "**Claim search (built, off, prompt signed 2026-12-29):** after an audit the case's model
   searches the records for each claim the rules leave Unproven and proposes what they show, part by
   part; code checks each answer, an examiner accepts or rejects each part on the claim page, and no
   verdict reads it (`core/audit/claim_search.py` 0.7.0). Nothing in the app or `mabillon audit` turns
