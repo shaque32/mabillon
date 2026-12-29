@@ -203,6 +203,9 @@ def test_with_no_time_beside_the_date_none_before_noon(own, before) -> None:
         "Shortly before the 12:20 a.m. call, VANN texted ROSS.",
         "Before that call, VANN texted ROSS.",
         "VANN texted ROSS before that call.",
+        "VANN texted ROSS until the 12:20 a.m. call.",
+        "VANN sent ROSS a text ahead of that call.",
+        "The 12:20 a.m. call followed a text from VANN to ROSS.",
     ],
 )
 def test_what_is_told_as_before_the_small_hours_gets_no_day(own) -> None:

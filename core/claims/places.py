@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Literal
 
 from core.claims import guard, pointers, written
@@ -443,11 +444,12 @@ def _in_digits(text: str) -> set[DayKey]:
     for m in _CHAIN.finditer(text):
         ns = [int(n) for n in re.findall(r"\d+", m.group(0))][:40]  # no list of days is longer
         long = {n for n in ns if 1900 <= n < 2100}
+        day_first = any(12 < a <= 31 and b <= 12 for a, b in pairwise(ns))
         for i, a in enumerate(ns):
             for j, b in enumerate(ns[i + 1 :], i + 1):
                 for year in long | {2000 + n for n in ns[j + 1 : j + 2] if n < 100} or {None}:
                     add(a, b, year)
-                    if ns[0] > 12:
+                    if day_first:
                         add(b, a, year)
     for m in _CLOSED_UP.finditer(text):
         add(int(m[2]), int(m[3]), int(m[1]))

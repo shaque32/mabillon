@@ -139,12 +139,6 @@ _IN_DIGITS = re.compile(
     rf"|\d{{1,2}}[/-]?(?:{stated._MON})[/-]?\d\d)\b)",
     re.IGNORECASE,
 )
-_SAYS_A_DATE = re.compile(
-    r"(?:\b(?:on|dated|(?:or\s+)?about|around|between|since|until|from|to|by|before|after|through|and"
-    r"|(?:day|night|morning|evening|afternoon|date)\s+of"
-    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day,?|date:?)|[\u2013-])\s*$",
-    re.IGNORECASE,
-)
 # "1/2 ounce", "between 1/4 and 1/2 ounce", "about 1/2 of it"
 _A_PART = re.compile(
     r"(?:\s*(?:and|or|to|through|[\u2013-])\s*\d{1,2}/\d{1,2})*[\s-]*(?:an?\s+)?"
@@ -161,27 +155,22 @@ _SAYS_A_NUMBER = re.compile(
     re.IGNORECASE,
 )
 _SAYS_A_VERSION = re.compile(rf"\b(?:{_SOFTWARE})\s*$", re.IGNORECASE)
-_OF_THAT_DATE = re.compile(r"\b(?:dated|date\s+of(?:\s+(?:the\s+)?\w+)?):?\s*$", re.IGNORECASE)
 
 
 def _days_in_digits(plain: str) -> tuple[Spans, Spans]:
-    """The dates in digits, and the numbers that may be dates: "5/7", "Complaint 12-05-2026"."""
+    """The dates in digits, and the numbers that may be dates or not. No word beside it settles
+    "5/7", "05-07-26" or "Complaint 12-05-2026": lists of such words always lacked one."""
     sure, unsure = [], []
     for m in _IN_DIGITS.finditer(plain):
         before = plain[max(0, m.start() - 40) : m.start()]
-        named = _SAYS_A_NUMBER.search(before) is not None
         if m["short"]:
             a, b = (int(n) for n in re.findall(r"\d+", m["short"])[:2])
-            part = "/" in m["short"] and (a, b) in _PARTS
-            if (part and _A_PART.match(plain, m.end())) or m["short"] == "24/7":
+            if m["short"] == "24/7" or ((a, b) in _PARTS and _A_PART.match(plain, m.end())):
                 continue
-            # "about 1/2 block", "by 1/2": a part after such a word may be a date or none
-            good = _SAYS_A_DATE.search(before) and not part
-        else:
-            good = not (m["full"] and named) or _OF_THAT_DATE.search(before)
-        if good:
+        elif not m["full"] or not (before.endswith("-") or _SAYS_A_NUMBER.search(before)):
             sure.append(m.span())
-        elif not _SAYS_A_VERSION.search(before):
+            continue
+        if not _SAYS_A_VERSION.search(before):
             unsure.append(m.span())
     return sure, unsure
 
@@ -301,7 +290,7 @@ def _defined(plain: str, doc: Sequence[GovDocParagraph], dates: Dates) -> Pointe
                 rf"{_COUNTS_FROM}{re.escape(label)}(?![\w'’])", plain
             ):
                 continue
-            dated = [_sentence(p.text, s) for s, _ in _spans(p, dates)]
+            dated = [_sentence(p.text, s) for s, _ in _spans(p, dates, or_may=True)]
             if dated:
                 said = _sentence(p.text, m.start())
                 return Pointer("defined", label, p.id, (said if said in dated else dated[0],))
@@ -310,6 +299,12 @@ def _defined(plain: str, doc: Sequence[GovDocParagraph], dates: Dates) -> Pointe
 
 def _sentence(text: str, at: int) -> str:
     return next(_fold(text[s:e]) for s, e in stated.sentences(text) if s <= at < e)
+
+
+def _shown(p: GovDocParagraph, span: tuple[int, int]) -> str:
+    """The sentence of a date, or the date alone out of a table or a list."""
+    words = _sentence(p.text, span[0])
+    return words if len(words) <= MAX_WORDS else _fold(p.text[slice(*span)])
 
 
 def _date(
@@ -329,19 +324,14 @@ def _date(
         return _defined(named, doc, dates) or Pointer("event", named, None)
     maybe: Pointer | None = None  # the nearest number that may be a date
     for p in reversed(doc[: doc.index(own)]):
-        spans = _spans(p, dates)
-        if not spans and (maybe or not _spans(p, dates, or_may=True)):
-            continue
-        s, e = (spans or _spans(p, dates, or_may=True))[-1]
-        words = _sentence(p.text, s)
-        if len(words) > MAX_WORDS:
-            words = _fold(p.text[s:e])
-        if not spans:
-            maybe = Pointer("may_before", said, p.id, (words,))
-        elif maybe:
-            return Pointer("may_before", said, maybe.paragraph_id, (words, *maybe.words))
-        else:
-            return Pointer("date_before", said, p.id, (words,))
+        sure, every = _spans(p, dates), _spans(p, dates, or_may=True)
+        if every and not maybe and every[-1:] != sure[-1:]:
+            maybe = Pointer("may_before", said, p.id, (_shown(p, every[-1]),))
+        if sure and maybe:
+            both = dict.fromkeys((_shown(p, sure[-1]), *maybe.words))
+            return Pointer("may_before", said, maybe.paragraph_id, tuple(both))
+        if sure:
+            return Pointer("date_before", said, p.id, (_shown(p, sure[-1]),))
     if maybe:
         return maybe
     return Pointer("no_date", said, None)
