@@ -3,14 +3,14 @@
   before the case's text was dropped from memory (the Selection tab's index of messages, and the
   records a running audit holds). Its text is now dropped first and the error still raised
   (`core/encryption.py`, `lock`). One part that fails to drop its text no longer stops the next.
-  In the app, Lock, opening a page and adding a file only closed such a case and left its key and
-  text in memory, also when `case.key` was missing; all three now drop both (`ui/app.py`). A
-  `case.key` this account cannot read now closes the case with a message instead of an error.
+  In the app, a case closed because its `case.key` was damaged, unreadable or missing, because its
+  drive went away, or because it unlocked but did not open, left its key and text in memory. Every
+  way the app closes a case now drops both and stops a running job on it (`ui/app.py`). The names
+  and identifiers the assumption filler read, and a refused claim's typed words, go too.
 - Where: PR #402
 - Verified: new tests with a damaged and an unreadable `case.key` check that the key, the Selection
   index and the audit's records are gone, and that a running audit keeps no new copy; they fail
-  without the fix. The app's three ways are each tested with a damaged, unreadable and missing
-  `case.key`.
+  without the fix. The same for each way the app closes a case.
 - Open: nothing known.
 - Affects: privacy
 - Status doc: no change

@@ -373,39 +373,42 @@ class App:
     def _forget(case: cases.Case) -> None:
         """Drop the case's key and text from memory. A key file that cannot be read stops neither:
         both are gone before the error is raised, and opening the case again reports it."""
-        with contextlib.suppress(EncryptionError):
+        with contextlib.suppress(EncryptionError, OSError):
             protect.lock(case)
 
     def _close_locked(self) -> None:
-        """Close the open case because its key is locked, or its key file is missing or cannot be
+        """Close the open case because it was locked, or its key file is missing or cannot be
         read; its key and text may still be in memory, so they are dropped."""
-        case, self.case = self.case, None
-        if case is not None:
-            self._forget(case)
+        if self.case is not None:
+            recovery = self.recovery  # perhaps the only copy: shown again when the case is back
+            self._close_broken(self.case)
+            self.recovery = recovery
 
     def _close_broken(self, case: cases.Case) -> None:
-        """Close the open case whose log no longer verifies, stop a background job on it (it
-        stops after the claim or paragraph in hand), and lock the case if it is encrypted."""
+        """Close the open case (e.g. its log no longer verifies), stop a background job on it (it
+        stops after the claim or paragraph in hand), and drop its key and text from memory."""
         job = self.jobs.current
         if job is not None and job.running and job.db == case.db:
             job.stop.set()
         self.case = None
         self.recovery = None
         self.last_check = None
-        if protect.state(case) != "plain":
-            self._forget(case)
+        self._claim_draft = None
+        self._forget(case)
 
     def _close_missing(self) -> str | None:
         """Close the open case if its database is no longer where it was (the folder was moved,
         a drive was unplugged), and say so; None when it is there. An encrypted case is locked. A
         recovery key not yet written down is kept: it is the only copy, shown again when the case
         is back."""
-        if self.case is None or self.case.db.is_file():
+        if self.case is None:
             return None
+        with contextlib.suppress(OSError):  # e.g. its network drive went away: not there either
+            if self.case.db.is_file():
+                return None
         case, recovery = self.case, self.recovery
         why = str(CaseFileMissing(case.db))
         self._close_broken(case)
-        self._forget(case)  # its key file may be gone too, so its state can read as plain
         self.recovery = recovery
         self._gone = case
         return f"Case closed: {why}. Mabillon put no file in its place."
@@ -1421,9 +1424,9 @@ class App:
             unlocked = True
         try:
             self.open_case(target)
-        except audit_log.ChainBroken:
+        except BaseException:
             if unlocked:
-                protect.lock(target)  # not opened, so its key does not stay in memory
+                self._forget(target)  # not opened, so its key does not stay in memory
             raise
         return f"Unlocked and opened {target.name}." if unlocked else f"Opened {target.name}."
 
@@ -1460,18 +1463,19 @@ class App:
 
     def _lock(self) -> str:
         case = self._open()
-        # without its key file an encrypted case reads as plain, so the database is asked too
-        if protect.state(case) == "plain" and not encryption.database_needs_key(case.db):
+        # without its key file an encrypted case reads as plain
+        if (
+            protect.state(case) == "plain"
+            and not encryption.database_needs_key(case.db)
+            and not encryption.holds_key(case.db)
+        ):
             raise ReviewError("this case is not encrypted, so there is nothing to lock")
         if self._recovery_for_open() is not None:
             raise ReviewError(
                 'write down the recovery key at the top of this page and press "I have written '
                 'it down" first. Locking now would lose the only copy of it'
             )
-        self._forget(case)
-        self.case = None
-        self.recovery = None
-        self.last_check = None
+        self._close_broken(case)
         return f"Locked {case.name}. Its passphrase or recovery key opens it again."
 
     def _change_passphrase(self, f: dict[str, str]) -> str:

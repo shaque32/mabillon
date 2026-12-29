@@ -359,6 +359,13 @@ def _note(db: Path, key_id: str) -> None:
         _key_of[Path(db).absolute()] = key_id
 
 
+def holds_key(db: Path) -> bool:
+    """This process unlocked this database's key and still has it, whatever became of the key
+    file."""
+    with _keys_lock:
+        return _key_of.get(Path(db).absolute()) in _keys
+
+
 def forget_all() -> None:
     with _keys_lock:
         _keys.clear()

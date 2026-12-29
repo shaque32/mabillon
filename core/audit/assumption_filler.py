@@ -112,6 +112,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
+from core import encryption
 from core.audit import (
     about_a_day,
     call_tally,
@@ -728,6 +729,9 @@ def _identifier_patterns(ident: str) -> tuple[re.Pattern[str], ...]:
     if len(ident) >= 6:
         out.append(re.compile(rf"(?<![\w.:@-]){tail}"))
     return tuple(out)
+
+
+encryption.on_lock(_identifier_patterns.cache_clear)  # they hold the case's identifiers
 
 
 def _ident_spans(text: str, ident: str) -> list[tuple[int, int]]:
@@ -3674,6 +3678,9 @@ def _plain_main_clause_re(names: tuple[str, ...]) -> re.Pattern[str]:
         r"\s*[,:]?\s*",
         re.IGNORECASE,
     )
+
+
+encryption.on_lock(_plain_main_clause_re.cache_clear)  # they hold the case's names
 
 
 # Beside the shape, a refusal over the whole main clause, in any case: a date, weekday, month,

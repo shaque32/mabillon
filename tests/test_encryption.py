@@ -18,7 +18,8 @@ from pathlib import Path
 import pytest
 
 from core import db, encryption
-from core.casework import cases, protect
+from core.audit import assumption_filler
+from core.casework import cases, jobs, protect
 from core.db import CaseLocked, connect
 from core.encryption import EncryptionError, WrongSecret
 from core.review import audit_log
@@ -582,14 +583,10 @@ def test_screen_makes_an_encrypted_case_shows_its_recovery_key_once_and_locks(ap
 @pytest.mark.parametrize("way", ["lock", "page", "upload"])
 @pytest.mark.parametrize("key_file", ["damaged", "unreadable", "missing"])
 def test_screen_drops_the_key_and_text_when_the_key_file_fails(
-    app, inputs, monkeypatch, key_file, way
+    app, open_case, inputs, monkeypatch, key_file, way
 ):
-    post(app, "/case/new", name="Synthetic screen", encrypt="1", passphrase=PASS,
-         passphrase2=PASS)  # fmt: skip
-    post(app, "/case/recovery/done", next="/setup")
-    case = app.case
+    case, key_id = open_case
     kp = encryption.key_path(case.db)
-    key_id = encryption.read_key_file(kp).key_id
     dropped: list[bool] = []
     monkeypatch.setattr(encryption, "_lock_hooks", [lambda: dropped.append(True)])
     if key_file == "damaged":
@@ -612,6 +609,81 @@ def test_screen_drops_the_key_and_text_when_the_key_file_fails(
     assert r.status == 303 and r.header("Location") == "/cases"
     assert app.case is None and dropped
     assert encryption.unlocked_key(key_id) is None
+
+
+@pytest.fixture
+def open_case(app) -> tuple[cases.Case, str]:
+    """An open encrypted case whose recovery key is written down, and its key's id."""
+    post(app, "/case/new", name="Synthetic screen", encrypt="1", passphrase=PASS,
+         passphrase2=PASS)  # fmt: skip
+    post(app, "/case/recovery/done", next="/setup")
+    return app.case, encryption.read_key_file(encryption.key_path(app.case.db)).key_id
+
+
+def test_screen_stops_an_audit_when_the_key_file_cannot_be_read(app, open_case):
+    case, key_id = open_case
+    kp = encryption.key_path(case.db)
+    job = app.jobs.current = jobs.Job("audit", case.db)
+    kept = kp.read_bytes()
+    kp.write_text("{", encoding="utf-8")  # for a moment
+    get(app, "/run")
+    assert app.case is None and encryption.unlocked_key(key_id) is None
+    assert job.stop.is_set()  # nobody could reach its Stop button with the case closed
+    job.end("stopped", "Stopped.")
+    kp.write_bytes(kept)
+    post(app, "/case/open", case=case.folder.name, passphrase=PASS)
+    assert app.case == case
+
+
+def test_screen_drops_the_key_when_an_unlocked_case_does_not_open(app, open_case, monkeypatch):
+    case, key_id = open_case
+    post(app, "/case/lock")
+
+    def refused(path: Path) -> None:
+        raise CaseLocked("does not open with this case's key")
+
+    with monkeypatch.context() as m:
+        m.setattr("ui.app.connect_existing", refused)
+        post(app, "/case/open", case=case.folder.name, passphrase=PASS)
+    assert app.case is None and encryption.unlocked_key(key_id) is None
+
+
+@pytest.mark.parametrize("path", ["/case/lock", "/setup"])
+def test_screen_closes_a_case_whose_drive_went_away(app, open_case, monkeypatch, path):
+    case, key_id = open_case
+    stat = Path.stat
+
+    def gone(p: Path, **kw: bool) -> os.stat_result:
+        if p.is_relative_to(case.folder):
+            raise OSError(5, "Input/output error", str(p))
+        return stat(p, **kw)
+
+    monkeypatch.setattr(Path, "stat", gone)
+    r = post(app, path) if path == "/case/lock" else get(app, path)
+    assert r.header("Location") == "/cases"
+    assert app.case is None and encryption.unlocked_key(key_id) is None
+
+
+def test_screen_lock_drops_a_refused_claim_and_the_names_the_filler_read(app, open_case):
+    post(app, "/claim/add", paragraph="1", text="Synthetic claim words", id="X1", type="none")
+    assert app._claim_draft is not None
+    assumption_filler._identifier_patterns("synthetic_dana")
+    assumption_filler._plain_main_clause_re(("Synthetic Dana",))
+    post(app, "/case/lock")
+    assert app.case is None and app._claim_draft is None
+    assert assumption_filler._identifier_patterns.cache_info().currsize == 0
+    assert assumption_filler._plain_main_clause_re.cache_info().currsize == 0
+
+
+def test_screen_locks_a_half_encrypted_case_whose_key_file_is_gone(app):
+    post(app, "/case/new", name="Synthetic half")
+    case = app.case
+    encryption.create_key(case.db, PASS)  # the encryption stopped here: the database is plain
+    key_id = encryption.read_key_file(encryption.key_path(case.db)).key_id
+    encryption.key_path(case.db).unlink()
+    assert protect.state(case) == "plain" and encryption.unlocked_key(key_id) is not None
+    post(app, "/case/lock")
+    assert app.case is None and encryption.unlocked_key(key_id) is None
 
 
 def test_screen_encrypts_an_existing_case_on_request_only(app, inputs, tmp_path):
