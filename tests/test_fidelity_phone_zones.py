@@ -35,6 +35,7 @@ Case = tuple[PageReader, dict[str, str], Path]
 def _made(db: Path, before: tuple[str, ...], after: tuple[str, ...] = ()) -> Case:
     """The case with these answers, a phone each, given before its audit and after it."""
     conn = run_pipeline.build_case("case01", db)
+    conn.execute("UPDATE claims SET status = 'removed' WHERE id != 'C10'")
     for phone, answer in zip(PHONES, before, strict=False):
         actions.answer_zone_question(conn, phone, answer, EXAMINER)
     pipeline.run_audit(conn, _components(conn), claim_ids=["C10"])
@@ -47,7 +48,12 @@ def _made(db: Path, before: tuple[str, ...], after: tuple[str, ...] = ()) -> Cas
     def get(path: str, **query: str) -> str:
         return app.handle(Request("GET", path, dict(query), {"host": "127.0.0.1:8765"})).text
 
-    pages = {"home": get("/"), "claim": get("/claim", id="C10"), "report": get("/report")}
+    pages = {
+        "home": get("/"),
+        "claim": get("/claim", id="C10"),
+        "report": get("/report/read"),
+        "front": get("/report"),  # the page before the report
+    }
     r = tc.page_reader(db, ZONES)
     assert r is not None
     return r, pages, db
@@ -96,12 +102,12 @@ def _bad(case: Case, sql: str = "", *values: str) -> list[str]:
     return [what for _, what in s.bad if OURS.search(what)]
 
 
-@pytest.mark.parametrize("kind", ["home", "claim", "report"])
+@pytest.mark.parametrize("kind", ["home", "claim", "report", "front"])
 def test_every_sentence_about_the_zone_is_read(unanswered, answered, kind):
     assert not _about(unanswered, kind)
     assert not _about(answered, kind)
     said = html.unescape(unanswered[1][kind])
-    assert ("Was this phone in" in said) == (kind != "claim")
+    assert ("Was this phone in" in said) == (kind in ("home", "report"))
 
 
 @pytest.mark.parametrize("answers", [("kept", "kept"), ("other",), ("unknown", "kept")])
@@ -110,7 +116,8 @@ def test_each_answer_is_read_and_so_is_one_newer_than_the_audit(tmp_path, answer
     late = _made(tmp_path / "late.db", (), answers)
     assert "ran before this answer" in late[1]["report"]
     for case in (early, late):
-        assert not _about(case, "home")
+        # nor the next step of a case that was changed after its audit, only the question
+        assert not [f for f in _about(case, "home") if not f[1].startswith("Next: ")]
         # the tracer does not read a claim that is "Not current", only the limitations beside it
         assert not [f for f in _about(case, "report") if not f[1].startswith("Not current: ")]
         assert not _bad(case)
@@ -154,8 +161,20 @@ def test_the_phones_a_window_waits_for(unanswered):
         ("home", "<h2>Each phone's time zone</h2>", "<h2>The phones</h2>"),
         ("home", "Was this phone in America/New_York", "Was this phone in America/Chicago"),
         ("home", "Yes, it kept this zone", "Yes, it kept a zone"),
-        ("home", "value='other' required><span>No,", "value='kept' required><span>No,"),
+        ("home", "value='other' required", "value='kept' required"),
         ("home", "name='device' value='dev:item1'", "name='device' value='dev:item2'"),
+        ("home", "in another zone earlier. A result", "in another zone. A result"),
+        ("home", "Results wait for your answers about 2", "Results wait for your answers about 3"),
+        ("home", "Answer about 2 phones", "Answer about 3 phones"),
+        ("home", "an answer counts only in an audit", "an answer counts at once"),
+        ("home", "href='#zone-question'>Go to the questions", "href='#record'>Go to the questions"),
+        ("home", "Go to the questions", "Go to the question"),
+        ("front", "results wait for your answers about 2", "results wait for your answers about 1"),
+        ("front", "href='/#zone-question'", "href='/#record'"),
+        ("front", "Steps 5 to 8", "Steps 6 to 8"),
+        ("front", "Answer first, then run", "Run"),
+        ("front", "The audit sets each verdict", "Up to date"),
+        ("front", "lists what is not answered", "lists what is answered"),
         ("claim", "one time zone for this phone, America/New_York", "one time zone, UTC"),
         ("claim", "in another zone on March 5, 2026", "in another zone on March 6, 2026"),
         ("claim", "so it waits for your answer", "so it stands without your answer"),
@@ -174,6 +193,8 @@ def test_a_changed_word_before_an_answer_is_a_fault(unanswered, kind, old, new):
     [
         ("home", "<strong>No, it was in another zone", "<strong>Yes, it kept this zone"),
         ("home", "Mabillon cannot read another zone", "Mabillon can read another zone"),
+        ("home", "<span class='vh'> for ", "<span class='vh'> of "),
+        ("home", "A change applies when you", "It applies when you"),
         ("claim", "so this result is not used", "so this result is used"),
         ("claim", "“I don&#x27;t know”, so", "“Yes, it kept this zone”, so"),
         ("report", "Mabillon does not read another zone", "Mabillon reads another zone"),

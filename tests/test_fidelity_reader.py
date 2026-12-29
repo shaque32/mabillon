@@ -567,8 +567,18 @@ def test_a_cited_message_that_holds_two_texts_is_read_as_the_pages_say_it(case, 
         said.append(page.text)
         return _faults(r, name, page.text)
 
-    pages = [("report.html", "/report", {}), (f"claim_{cid}.html", "/claim", {"id": cid}),
-             ("selection.html", "/selection", {})]  # fmt: skip
+    read = tc.page_reader(db, ZONES)
+    cited = [
+        it for c_ in read.words.claims.values() for it in c_.items if it.stance != "irrelevant"
+    ]
+    own = next(it.id for it in cited if it.record == mid)
+    thread = read.facts.recs[mid].thread
+    beside_it = next(
+        it.id for it in cited if it.record != mid and read.facts.recs[it.record].thread == thread
+    )
+    pages = [("report.html", "/report/read", {}), (f"claim_{cid}.html", "/claim", {"id": cid})]
+    pages += [("evidence_1.html", "/evidence", {"id": i}) for i in (own, beside_it)]
+    pages.append(("selection.html", "/selection", {}))
     said: list[str] = []
     before = [drawn(n, p, **q) for n, p, q in pages]
     assert not any("two different texts" in x for x in said)
@@ -586,7 +596,7 @@ def test_a_cited_message_that_holds_two_texts_is_read_as_the_pages_say_it(case, 
     assert beside == {TWO_TEXTS}
     assert all(TWO_TEXTS in html.unescape(x) for x in said[:2])
     counts = Counts(db, ZONES)
-    counts.selection("selection.html", said[-1])
+    counts.selection("report.html", said[0])
     assert counts.read["of two texts"] and counts.read["quoted in part"]
     assert not [x for x in counts.bad if "two texts" in x[2] or "in part" in x[2]]
 

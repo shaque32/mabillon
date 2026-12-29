@@ -11,6 +11,8 @@ import re
 
 from eval.fidelity.case_accounts import unplaced
 from eval.fidelity.case_standing import (
+    AUDIT,
+    CONFIRM_STEP,
     REVIEW,
     STEPS,
     UNPROVEN,
@@ -26,7 +28,7 @@ from eval.fidelity.case_standing import (
 from eval.fidelity.case_timeline import FLAGGED
 from eval.fidelity.check_counts import Stretch
 from eval.fidelity.page_tree import Node
-from eval.fidelity.read_case import COVERAGE, KINDS, words
+from eval.fidelity.read_case import COVERAGE, KINDS, words, zone_question
 from eval.fidelity.read_gaps import Gaps, long
 from eval.fidelity.read_words import GO, PageReader, rule
 
@@ -76,6 +78,9 @@ def _overview(r: PageReader, n: Node) -> object:
         ("header.k-head", _head(s)),
         ("div.ov-top", f"{_next(s)} {_results(s)}"),
     ]
+    zones = [("section.zone-question", None)] * bool(r.zones.stated)
+    if s.zones:
+        want += zones
     if s.withheld:
         want.append(("div", _withheld(s)))
     said = _steps(s)
@@ -88,13 +93,18 @@ def _overview(r: PageReader, n: Node) -> object:
             " and the report prints them.",
         ),
         ("ul.k-list", None),
+        *([] if s.zones else zones),
         ("div.k-gh", None),
         ("div.k-folds", None),
     ]
     kids = stack(r, n, want)
     if len(kids) != len(want):
         return None
-    steps, beyond, record, folds = kids[-5], kids[-3], kids[-2], kids[-1]
+    at = [kind for kind, _ in want]
+    steps, beyond = (kids[at.index(kind)] for kind in ("ol.k-steps", "ul.k-list"))
+    record, folds = kids[-2:]
+    if zones:
+        zone_question(r, kids[at.index("section.zone-question")])
     r.each(steps, steps.find("li"), [f"{mark} {name} {body}" for mark, name, body in said])
     r.each(beyond, beyond.find("li"), [f"{k} {v} ⟦Open {k}⟧" for k, v in _beyond(s)])
     r.same(record, _record(r, record))
@@ -109,7 +119,9 @@ def _overview(r: PageReader, n: Node) -> object:
 def _head(s: Standing) -> str:
     n, k = len(s.claims), len(s.waiting)
     said = (
-        f"{k} of {counted(n, 'claim')} {'needs' if k == 1 else 'need'} you"
+        f"{s.zones_wait} Audited {day(s.w.run[1])}."
+        if s.zones
+        else f"{k} of {counted(n, 'claim')} {'needs' if k == 1 else 'need'} you"
         f" Audited {day(s.w.run[1])}. The verdicts are up to date."
         if k
         else f"{len(s.judged)} of {counted(len(s.judged), 'verdict')}"
@@ -123,6 +135,13 @@ def _head(s: Standing) -> str:
 def _next(s: Standing) -> str:
     c, n = s.next, len(s.claims)
     see = f"See {'the claim' if n == 1 else f'all {n:,} claims'}"
+    if s.zones:
+        return (
+            f"Next: step 5 of 9 Answer about {s.whose} Answer below, and make any other change you"
+            " need. Then run the audit again, once: an answer counts only in an audit."
+            f" {s.go} See the claims After this: review the records, confirm each verdict, save the"
+            " report."
+        )
     at = f"{c.text} {c.id} is next: {s.r.place_of(c.paragraph)} of the government's document."
     if s.step == REVIEW:
         ask = s.ask(c)
@@ -184,7 +203,7 @@ def _withheld(s: Standing) -> str:
 def _done(s: Standing) -> int:
     """The steps that are done. Where the AI runs is a setting, not a record of the case, so its
     mark is taken as the page has it."""
-    return 4 + _ai_set(s.r) + (s.step != REVIEW) * 2
+    return {AUDIT: 3, REVIEW: 4}.get(s.step, 6) + _ai_set(s.r)
 
 
 def _ai_step(r: PageReader) -> Node | None:
@@ -211,9 +230,8 @@ def _ai(r: PageReader) -> str:
 def _steps(s: Standing) -> list[tuple[str, str, str]]:
     """Each step's mark, name and what it holds."""
     n, k = len(s.claims), len(s.waiting)
-    ready = (
-        {1, 3, 4, 5} | ({2} if _ai_set(s.r) else set()) | ({6, 7} if s.step != REVIEW else set())
-    )
+    ready = {1, 3, 4} | ({2} if _ai_set(s.r) else set())
+    ready |= {AUDIT: set(), REVIEW: {5}}.get(s.step, {5, 6, 7})
     which = f"All {counted(n, 'claim')}" if len(s.judged) == n else (
         f"{len(s.judged)} of {counted(n, 'claim')}"
     )  # fmt: skip
@@ -222,7 +240,7 @@ def _steps(s: Standing) -> list[tuple[str, str, str]]:
         _ai(s.r),
         f"{counted(n, 'claim')} from the document",
         _phones(s),
-        f"{which} audited {clock(s.w.run[1])}",
+        f"{which} audited {clock(s.w.run[1])}{f' {s.zones_wait}' if s.zones else ''}",
         _review(s) if k else "Every record is decided",
         "Up to date. A new decision changes a verdict only after the next update."
         if k
@@ -472,14 +490,17 @@ def _links(r: PageReader, n: Node, s: Standing) -> None:
     see = f"See {'the claim' if all_ == 1 else f'all {all_:,} claims'}"
     first = "Review the next claim" if s.step == REVIEW else "Confirm the next verdict"
     want = [(first, open_ if s.step == REVIEW else f"{open_}#verdict"), (see, "/claims")]
-    want += [("open it as it stands", "/report/read")] if s.step != REVIEW else []
+    want += [("open it as it stands", "/report/read")] if s.step == CONFIRM_STEP else []
+    if s.zones:
+        want = [(s.go, "#zone-question"), ("See the claims", "/claims")]
     want.append(("What the words mean", "/help#words"))
     want += [("Contradicted", "/claims#con")] if s.by_label("contradicted") else []
     want += [("Unproven", "/claims#unp")] if s.by_label("unproven") else []
     want += [(label, "/claims#sup") for label in s.by_label("supported")]
     places = [
         *("/setup?open=files#files", "/setup?open=model#model", "/setup?open=claims#claims"),
-        *("/setup?open=owners#owners", "/run", "/claims", "/claims", "/claims", "/report"),
+        *("/setup?open=owners#owners", "/setup?open=run#run" if s.zones else "/run"),
+        *("/claims", "/claims", "/claims", "/report"),
     ]
     steps = list(zip(STEPS, places, strict=True))
     if s.curated or s.unknown:

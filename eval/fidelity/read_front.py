@@ -102,7 +102,12 @@ def _front(r: PageReader, n: Node) -> object:
             ("header.k-head", _head(s)),
             (
                 "div.k-gh",
-                "Still open Steps 6 to 8 of 9. A copy saved now prints each of these as it stands.",
+                f"Still open Steps {min(s.step, REVIEW)} to 8 of 9. A copy saved now prints"
+                + (
+                    " the verdicts as the last update left them."
+                    if s.zones
+                    else " each of these as it stands."
+                ),
             ),
             ("div.k-aside", None),
             ("div.rep-two", None),
@@ -118,7 +123,7 @@ def _front(r: PageReader, n: Node) -> object:
     if len(kids) != 6:
         return None
     for box, want in (
-        (kids[2], [("ol.rep-steps", None), ("section.k-card", _save(r, kids[2]))]),
+        (kids[2], [("ol.rep-steps", None), ("section.k-card", _save(r, kids[2], s))]),
         (kids[3], [("section", None), ("section", None)]),
     ):
         inner = stack(r, box, want)
@@ -143,6 +148,8 @@ def _head(s: Standing) -> str:
         "Report Read the report What you hand to the lawyer: each claim, its verdict, and the"
         " records behind it. Not finished: "
     )
+    if s.zones:
+        return f"{out}{s.zones_wait[:1].lower()}{s.zones_wait[1:]} {s.go}"
     if s.step == REVIEW:
         need = "needs" if k == 1 else "need"
         return f"{out}{counted(k, 'claim')} {need} you Review the next claim"
@@ -153,13 +160,17 @@ def _head(s: Standing) -> str:
 
 
 def _steps(s: Standing) -> list[str]:
-    """The three steps left, each with how it stands, and the claims the first open one is on."""
+    """The steps left, each with how it stands, and the claims the first open one is on."""
     of, k = len(s.judged), len(s.waiting)
     all_ = counted(of, "claim" if of == len(s.claims) else "audited claim")
     done = f"0 of {of} confirmed. The report prints your name and the time beside each verdict you"
     done += " confirm."
     first = f"6 Review the records {k} of {all_} left {_claims(s, s.waiting, True)}"
     third = f"8 Confirm each verdict {done}"
+    if s.zones:
+        again = f"5 Run the audit {s.zones_wait}. Answer first, then run the audit again."
+        first = first if k else "6 Review the records No claim waits for you now"
+        return [again, first, "7 Re-run verdicts The audit sets each verdict", third]
     if s.step != REVIEW:
         first = "Done Review the records Every record is decided."
         third += f" {_claims(s, s.judged)}"
@@ -175,15 +186,21 @@ def _claims(s: Standing, claims: list[Claim], records: bool = False) -> str:
     return " ".join(rows) + (f" {more} more. See all on Claims" if more > 0 else "")
 
 
-def _save(r: PageReader, box: Node) -> str:
+def _save(r: PageReader, box: Node, s: Standing) -> str:
     """Step 9. The file is named after the case and the day it would be saved, which is not a
     record of the case: it cannot lie before the audit."""
     slug = re.sub(r"[^a-z0-9]+", "-", r.facts.case.lower()).strip("-")[:60].strip("-") or "case"
     m = re.search(rf" mabillon-report-{re.escape(slug)}-(\d{{4}}-\d\d-\d\d)\.html\. ", r.said(box))
     start = utc(r.words.run[1])
     ok = m is not None and start is not None and m[1] >= f"{start.astimezone():%Y-%m-%d}"
+    now = (
+        "Answer and run the audit again first. A copy saved now lists what is not answered in its"
+        " Limitations."
+        if s.zones
+        else "Save a copy any time. It shows the case as it stands now."
+    )
     return (
-        "9 Save the report Save a copy any time. It shows the case as it stands now. The saved file"
+        f"9 Save the report {now} The saved file"
         " is not encrypted, even when the case is. It holds quoted messages, names and phone"
         " numbers. Save the report One file that opens in any browser. Your browser saves it, in"
         " its Downloads folder unless you chose another, as"
@@ -219,7 +236,7 @@ def _rests(s: Standing, name: str, claims: list[Claim]) -> str:
         return f"Counts as Unproven until an expert accepts its record{'s' * (len(held) != 1)}"
     return {
         CONFIRM: "Counts as Unproven until an expert confirms what contradicts it",
-        UNTESTED: "No record was searched",
+        UNTESTED: f"No check settles {'it' if len(claims) == 1 else 'them'}",
         "Unproven": UNPROVEN,
         CHECKED: "Every key part passed Mabillon's code checks. No AI label and no reviewer was"
         " used.",
@@ -302,8 +319,10 @@ def _each_limit(s: Standing) -> list[str]:
 def _links(r: PageReader, n: Node, s: Standing) -> None:
     end = "" if s.step == REVIEW else "#verdict"
     first = "Review the next claim" if s.step == REVIEW else "Confirm the next verdict"
-    claims = s.waiting or s.judged
+    claims = s.waiting or ([] if s.zones else s.judged)
     want = [("Read the report", "/report/read"), (first, f"/claim?id={s.next.id}{end}")]
+    if s.zones:
+        end, want[1] = "", (s.go, "/#zone-question")
     want.append(("A copy saved now", "#save"))
     want += [(c.id, f"/claim?id={c.id}{end}") for c in claims[:LISTED]]
     want += [("See all on Claims", "/claims")] if len(claims) > LISTED else []

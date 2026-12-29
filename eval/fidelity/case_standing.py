@@ -33,7 +33,9 @@ STEPS = (
     "Confirm each verdict",
     "Save the report",
 )
-REVIEW, CONFIRM_STEP = 6, 8  # the steps that can be next in a case with nothing reviewed
+# the steps that can be next in a case with nothing reviewed; the audit again, once a question
+# about a phone's time zone that a result waits for is answered
+AUDIT, REVIEW, CONFIRM_STEP = 5, 6, 8
 NOUN = {"message": "message", "call": "call", "contact": "contact"}
 UNPROVEN = "Not established either way. It does not mean the claim is false."
 
@@ -68,11 +70,28 @@ class Standing:
         self.claims = sorted(claims, key=lambda c: (self.s.priority(c), by_name(c.id)))
         self.waiting = [self.w.claims[i] for i in self.s.waiting]
         self.judged = [c for c in self.claims if c.verdict is not None]
-        self.step = REVIEW if self.waiting else CONFIRM_STEP
+        self.zones = r.zones.waits()
+        self.step = AUDIT if self.zones else REVIEW if self.waiting else CONFIRM_STEP
         self.next = (self.waiting or self.judged or [None])[0]
         self.phones = sorted(
             (s for s in r.facts.sources.values() if s.kind != "govdoc"), key=lambda s: s.id
         )
+
+    # ---- the question about a phone's time zone
+
+    @property
+    def zones_wait(self) -> str:
+        """What waits for an answer about a phone's zone."""
+        return f"Results wait for your answer{'s' * (len(self.zones) != 1)} about {self.whose}"
+
+    @property
+    def whose(self) -> str:
+        n = len(self.zones)
+        return "a phone's time zone" if n == 1 else f"{n:,} phones' time zones"
+
+    @property
+    def go(self) -> str:
+        return f"Go to the question{'s' * (len(self.zones) != 1)}"
 
     # ---- what a claim asks
 

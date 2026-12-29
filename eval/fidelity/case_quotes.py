@@ -106,7 +106,7 @@ class Marks:
             said = listed(sure)
             out = f"P{said[1:]}{'' if ' of ' in said else ' of the document'}"
         if maybe:
-            out += f" May also be in {listed(maybe)}" if sure else f"May be in {maybe[0]}"
+            out += f" May also be in {listed(maybe)}" if sure else f"May be in {listed(maybe)}"
         return out
 
     def quotes_words(self, i: str, marked: str) -> bool:

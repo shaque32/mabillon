@@ -354,12 +354,13 @@ def unplaced(r: PageReader) -> list[tuple[str, list[str]]]:
             uses.setdefault(k, set()).add(claim)
             said.setdefault(k, " ".join(left).strip(" '’-"))
 
-    for i, c in r.words.claims.items():
+    claims = {i: r.words.claims[i] for i in r.words.order}  # a removed claim uses none
+    for i, c in claims.items():
         for m in _CAPITALS.finditer(c.text):
             use(m[0], i)
     for i, names in r.words.read_people.items():
         for name in names:
-            at = r.words.claims.get(i)
+            at = claims.get(i)
             if at and holds_word(nfc(name).casefold(), nfc(at.text).casefold()):
                 use(name, i)
     named = {" ".join(name_words(x)) for p in r.facts.phones.values() for x in p.names}

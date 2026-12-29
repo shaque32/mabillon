@@ -5,8 +5,9 @@ Part of the citation tracer (trace_citations.py); imports nothing from core/ or 
 
 from __future__ import annotations
 
+from eval.fidelity.case_standing import stack
 from eval.fidelity.page_tree import Node
-from eval.fidelity.phone_zones import ANSWERS, ON_CASE_PAGE, QUESTION
+from eval.fidelity.phone_zones import ANSWERS, ON_CASE_PAGE, QUESTION, WHY
 from eval.fidelity.read_words import GO, PageReader, rule
 
 KINDS = {
@@ -46,30 +47,35 @@ def _menu(r: PageReader, n: Node) -> object:
     return GO
 
 
-@rule("home", "section.zone-question")
-def _zone_question(r: PageReader, n: Node) -> object:
-    """The question about each phone's time zone, once for a phone whose file states one, with the
-    answer given."""
+def zone_question(r: PageReader, n: Node) -> None:
+    """The question about each phone's time zone, once for a phone whose file states one: the form
+    with its three answers, or the answer given with the form folded under it."""
     z = r.zones
-    if n is not r.root.find("section", "zone-question")[0]:
-        r.fault("wrong text", n, "the question again", "the question once")
-    r.each(n, n.find("h2"), ["Each phone's time zone"])
+    why = f" {WHY}" if z.stated.keys() - z.now.keys() else ""
+    kids = stack(r, n, [("div.k-gh", f"Each phone's time zone{why}"), ("div.zq-list", None)])
+    if len(kids) != 2:
+        return
     choices = " ".join(f"⟦{k}⟧{v}" for k, v in ANSWERS.items())  # what each saves, and says
-    want = []
-    for i, zone in z.stated.items():
-        said = f"{r.facts.phones[i].label} {i} "
+    applies = (
+        "A change applies when you run the audit again."
+        if r.words.run
+        else "It applies when you run the audit."
+    )
+    boxes = stack(r, kids[1], [("div.zone-phone", None)] * len(z.stated))
+    for (i, zone), box in zip(z.stated.items(), boxes, strict=False):
+        label = r.facts.phones[i].label
+        want = [("p.zq-phone", f"{label} {i}"), ("p.zq-ask", QUESTION.format(zone))]
         if i in z.now:
             answer, by, at = z.now[i]
-            said += (
-                f"{ANSWERS[answer]}, answered by {by.removeprefix('expert:')} on {r.stamp(at)}."
-                f" {ON_CASE_PAGE.get(answer, '')} You can change it. A change applies when you run"
-                " the audit again. "
-            )
-        want.append(f"{said}{QUESTION.format(zone)} {choices} Save")
-    boxes = n.find("div", "zone-phone")
-    r.each(n, boxes, want)
-    for i, box in zip(z.stated, boxes, strict=False):
+            by = by.removeprefix("expert:")
+            want.append(("p.zone-answer", f"{ANSWERS[answer]}, answered by {by} on {r.stamp(at)}."))
+            if means := ON_CASE_PAGE.get(answer):
+                want.append(("div.k-limit", means))
+            fold = f"Change the answer for {label} You can change it. {applies} {choices} Save"
+            want.append(("details.zq-change", fold))
+        else:
+            want.append(("form.zq-form", f"{choices} Save"))
+        stack(r, box, want)
         named = [x.attrs.get("value") for x in box.find("input") if x.attrs.get("name") == "device"]
-        if named != [i]:
+        if named != [i] or box.attrs.get("id") != f"zone-{i}":
             r.fault("wrong text", box, ", ".join(map(str, named)), f"a form for {i}")
-    return GO

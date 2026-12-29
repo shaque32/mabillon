@@ -21,6 +21,7 @@ from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, rule
 
 NUMBERS = "zero one two three four five six seven eight nine".split()
+NAMED = 3  # quotes the line on records of two texts names one by one; more are counted
 ROWS = 8  # the quotes that need a look in view, when more than two past these fold
 CUT = 90  # the letters of a message a line cites
 WHY = {NAME: "A name in the case", ONE_WORD: "A single word", NO_WORDS: "No letters or digits"}
@@ -88,6 +89,7 @@ def _quoted(r: PageReader, n: Node) -> object:
         ("p.pl-say", _finding(q)),
     ]
     want += [("div.pl-card", None)] if units else []
+    want += [("p.pl-note", said)] if (said := _two_texts(r, units)) else []
     first, rest = (look, []) if len(look) <= ROWS + 2 else (look[:ROWS], look[ROWS:])
     if look:
         count = number(len(look))
@@ -193,6 +195,25 @@ def _paragraphs(r: PageReader, box: Node, units: list[tuple[Paragraph, int]]) ->
         _leads(r, row, p, [x.sure for x in xs])
         if row.attrs.get("id") != f"sel-{p.id}":
             r.fault("wrong text", row, row.attrs.get("id", ""), f"sel-{p.id}")
+
+
+def _two_texts(r: PageReader, units: list[tuple[Paragraph, int]]) -> str:
+    """Under the table: the quotes placed in a record that holds two texts."""
+    each = dict.fromkeys(
+        x.words
+        for p, _ in units
+        for x in r.quotes.quotes[p.id]
+        if any(r.two_texts(r.facts.recs[i]) for i in x.sure)
+    )
+    these = (
+        listed([f"“{x}”" for x in each]) if len(each) <= NAMED else f"{len(each)} of these quotes"
+    )
+    if not each:
+        return ""
+    return (
+        f"{these} {'is' if len(each) == 1 else 'are each'} in a record that holds two different"
+        " texts. Which one was sent is not known."
+    )
 
 
 def bare_label(q: CaseQuotes, p: Paragraph) -> str:

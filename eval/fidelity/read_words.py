@@ -782,15 +782,20 @@ class PageReader:
     def beside(self, it: Item) -> str:
         """What stands beside a cited record: that it holds two texts, and that it is from another
         day than an approximate date writes."""
-        f = self.facts.recs[it.record]
-        two = (
-            f"This record holds two different texts, apart by a line with {BAR}, and the words"
-            " quoted may be in only one of them. Which one was sent is not known: open the record"
-            " in the tool that made the export."
-            if f.kind == "message" and len(texts_in(f.words)) > 1
-            else ""
-        )
+        two = self.two_texts(self.facts.recs[it.record])
         return " ".join(x for x in (two, self.day_note(it)) if x)
+
+    @staticmethod
+    def two_texts(f: Fact, quoted: bool = True) -> str:
+        """What stands beside a message whose record holds two texts; "" beside any other. quoted:
+        the page quotes words from it."""
+        if f.kind != "message" or len(texts_in(f.words)) < 2:
+            return ""
+        words = ", and the words quoted may be in only one of them" if quoted else ""
+        return (
+            f"This record holds two different texts, apart by a line with {BAR}{words}. Which one"
+            " was sent is not known: open the record in the tool that made the export."
+        )
 
     def label_note(self, it: Item) -> str:
         """Which model labeled an item, and its words."""

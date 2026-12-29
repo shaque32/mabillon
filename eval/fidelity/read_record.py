@@ -255,7 +255,10 @@ def _each_part_there(r: PageReader, n: Node, x: Record) -> None:
         (".k-ask", cards),
         ("section.cv", int(_has_talk(x))),
         ("section.rc-about", 1),
-        ("div.k-note", sum(r.states.withheld(p) is not None for p in x.parts)),
+        (
+            "div.k-note",
+            bool(r.two_texts(x.f)) + sum(r.states.withheld(p) is not None for p in x.parts),
+        ),
     ):
         way = steps(sel)
         have = sum(fits(b, way) for b in n.all())
@@ -377,11 +380,16 @@ def _state(x: Record) -> str:
 
 @rule("evidence", "div.k-note")
 def _held(r: PageReader, n: Node) -> object:
-    """A model's reason that is not shown, one note for each part it was given for."""
+    """That the record holds two texts, then a model's reason that is not shown, one note for each
+    part it was given for."""
     x = r.record
     held = [p for p in x.parts if r.states.withheld(p)] if x is not None else []
     notes = [b for b in r.root.find("div", "k-note")]
     k = notes.index(n)
+    if x is not None and (two := r.two_texts(x.f)):
+        if not k:
+            return r.same(n, two)
+        k -= 1
     if x is None or k >= len(held):
         return GO  # no note this reader knows
     return r.same(n, f"{x.lead(held[k])}{r.withheld(held[k])}")
@@ -419,7 +427,7 @@ def _source(r: PageReader, c: Claim) -> str:
 
 def _part(x: Record, p: Item) -> str:
     own = "" if x.alike or p.stance == "irrelevant" else _waits(x, p)
-    note = x.r.day_note(p)
+    note = x.r.day_note(p)  # that it holds two texts stands over the form
     yes, no = {
         "contradicts": ("Confirm: it does", "Dismiss: it does not"),
         "irrelevant": ("Accept", "Dismiss"),
@@ -523,7 +531,7 @@ def _aside(x: Record) -> list[tuple[str, str]]:
 
 def _shows(x: Record, p: Item) -> str:
     a, f = x.rests(p), x.f
-    if f.kind not in ("message", "call"):
+    if f.kind not in ("message", "call") or x.r.two_texts(f):
         return ""
     if a.template == ("caller" if f.kind == "call" else "sender"):
         return _shows_sender(x, a)
@@ -788,14 +796,15 @@ def _row(x: Record, f: Fact, target: Fact, many: bool, place: str) -> str:
     if on:
         its = "This record is its attachment" if x.f.kind == "attachment" else "This record"
         marks.append(its)
-    marks += r.quotes.marks().said(f.id)
+    held = r.quotes.marks()
+    marks += [*held.said(f.id), r.two_texts(f, quoted=on or f.id in held.words)]
     if place:
         marks.append(place)
     printed = f"{f.raw}{f.seconds_note}" if f.raw else "not given"
     sent = f"Sent to {', '.join(people.ident(a) for a in to)} " if to else ""
     return (
         f"⟦{r.facts.local(f)}⟧{clock} {who} {', '.join(s for s in small if s)}"
-        f" {f.words if f.kind == 'call' else box_words(r, f)} {' '.join(marks)}"
+        f" {f.words if f.kind == 'call' else box_words(r, f)} {' '.join(filter(None, marks))}"
         f" {_filed_as(r, f)} UTC {stored_utc(f)} As printed {printed} {sent}{_placed(r, f)}"
         f"Record id {f.id}"
     )
