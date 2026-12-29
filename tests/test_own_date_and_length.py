@@ -816,8 +816,9 @@ def test_a_range_is_read_after_plain_words_for_its_time(lead, read, dates):
         assert (got is None) is read, text
 
 
+@pytest.mark.parametrize("weekday", ["", "Tuesday, ", "Tuesday "])
 @pytest.mark.parametrize("act", ["had no contact with", "did not call", "did not communicate with"])
-def test_no_contact_at_various_times_is_not_read_as_none_in_the_whole_range(act: str):
+def test_no_contact_at_various_times_is_not_read_as_none_in_the_whole_range(act, weekday):
     dates = "June 2 and June 9, 2026"
     for lead, read in (
         ("Between", True),
@@ -825,11 +826,11 @@ def test_no_contact_at_various_times_is_not_read_as_none_in_the_whole_range(act:
         ("At various times between", False),
         ("On several occasions between", False),
     ):
-        text = f"{lead} {dates}, REYES {act} DIAZ."
+        text = f"{lead} {weekday}{dates}, REYES {act} DIAZ."
         at = text.index(dates)
         got = another_acts_date(text, at, at + len(dates), ranged=True)
         assert (got is None) is read, text
-        text = f"REYES {act} DIAZ {lead[0].lower()}{lead[1:]} {dates}."
+        text = f"REYES {act} DIAZ {lead[0].lower()}{lead[1:]} {weekday}{dates}."
         at = text.index(dates)
         got = another_acts_date(text, at, at + len(dates), ranged=True)
         assert (got is None) is read, text

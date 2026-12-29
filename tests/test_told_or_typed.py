@@ -14,6 +14,7 @@ from core.audit.checks import run_checks
 from core.audit.rules import decide_verdict
 from core.contracts import ClaimType, Verdict
 from core.db import apply_schema, connect
+from tests.checks.helpers import stipulate
 from tests.fake_model import FakeModel
 from tests.test_affidavit_wording import claim, proposal
 
@@ -202,6 +203,7 @@ def other_call(sql: str) -> sqlite3.Connection:
         "to_account_id = NULL",  # the phone's own side blank
         "ts_utc = NULL",
         "duration_s = NULL",
+        "ts_utc = '2026-06-01T23:50:00Z', duration_s = NULL",  # how long it lasted is not known
         "ts_utc = '2026-06-01T23:50:00Z', duration_s = 1800",  # under way when the day began
     ],
 )
@@ -297,3 +299,21 @@ def test_one_persons_call_on_somebody_elses_phone_is_still_their_call(other: str
     conn.execute("UPDATE accounts SET device_id = 'd' WHERE id = 'a:orlov'")
     text = f'On June 2, 2026, Marcus Reyes said, "{QUOTE}".'
     assert audit(conn, text, timed=False)[0] is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("tied", ["link", "stipulation", None])
+def test_one_persons_call_on_their_own_phone_may_leave_their_side_blank(tied: str | None):
+    conn = other_call("from_account_id = NULL, to_account_id = 'a:orlov', direction = 'outgoing'")
+    conn.execute("UPDATE accounts SET device_id = NULL")
+    if tied == "link":
+        conn.execute("UPDATE accounts SET device_id = 'd' WHERE id = 'a:reyes'")
+    elif tied == "stipulation":
+        stipulate(conn, "person:reyes", "Marcus Reyes", "d")
+    text = f'On June 2, 2026, Marcus Reyes said, "{QUOTE}".'
+    want = Verdict.UNPROVEN if tied else Verdict.CONTRADICTED
+    assert audit(conn, text, timed=False)[0] is want
+
+
+def test_a_call_of_no_known_length_that_began_days_before_was_over():
+    conn = other_call("ts_utc = '2026-05-30T12:00:00Z', duration_s = NULL")
+    assert audit(conn, T)[0] is Verdict.CONTRADICTED

@@ -593,8 +593,8 @@ def unread(text: str, parts: Sequence[Token]) -> str | None:
     if "quote" in kinds and "not" in kinds[: kinds.index("quote")]:
         return "not"  # "did not send DIAZ (quote)": the words were sent some other day, or never
     if "range" in kinds and {"no", "not", "none"} & set(kinds):
-        lead = kinds[max(0, kinds.index("range") - 2) : kinds.index("range")]
-        if {"times", "occasions"} & set(lead):
+        lead = [k for k in kinds[: kinds.index("range")] if k not in ("weekday", "comma")]
+        if {"times", "occasions"} & set(lead[-2:]):
             return "various times"  # "had no contact at various times": they may have had some
     reader = _Reader(kinds)
     if len(parts) in reader.line("WHOLE", 0):

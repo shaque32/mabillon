@@ -10,10 +10,11 @@ With no such call the check's answer stands, as it does when the claim says the 
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import permutations
 
 from core.audit import about_a_day, plain_sentence
@@ -22,12 +23,14 @@ from core.audit.checks import run_checks
 from core.audit.checks._common import (
     CaseData,
     Row,
+    _ts,
     call_devices,
     calls_for_accounts,
     other_forms,
     parties,
     tied_people,
 )
+from core.audit.checks.caller import LONGEST_S
 from core.contracts import Assumption, AssumptionParams, CheckOutcome, TimeWindow
 
 # The words that say a quote was typed: kinds of `plain_sentence`, and the verbs it holds in one
@@ -89,39 +92,36 @@ def _built(claim_id: str, proposals: Iterable[Proposal]) -> Iterator[Assumption]
 def _calls(data: CaseData, p: AssumptionParams, window: TimeWindow) -> list[str]:
     """The calls in the time range that are, or may be, between two of the parties: each side the
     row gives is a party's account, or one that may write the same phone number on another app. A
-    blank side may be anyone, but not on a phone that is only a third person's. With one party
-    named, any call of theirs, whoever's phone holds it. A row that names nobody shows no call of
-    theirs (Android logs hold many), so it does not count. A call under way in the range counts,
-    and one with no usable time."""
+    blank side may be anyone, but not on a phone that is only a third person's, and a row that
+    names nobody shows no call between two parties (Android logs hold many). With one party named,
+    any call of theirs, whoever's phone holds it, and any call on their own phone. A call under way
+    in the range counts, and one with no usable time."""
     found = parties(data, p)
     if not found:
         return []
     sides = [data.account_ids(x.keys) | other_forms(data, x.keys) for x in found]
-    people: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
     sources = set(data.sources_for(p.device_ids))
-    rows = [r for r in calls_for_accounts(data, set().union(*sides)) if r.source_id in sources]
     if about_a_day.words(window.raw):
         window = about_a_day.reach(window)
-    rows = [r for r in rows if _under_way(r, window)]
+    rows = [
+        r
+        for r in calls_for_accounts(data, set().union(*sides))
+        if r.source_id in sources and _under_way(r.ts_utc, r.duration_s, window)
+    ]
+    people = set(p.person_ids)
+    owners = _phone_people(data)
+    if len(sides) == 1:
+        own = {d for d, who in owners.items() if who & people}
+        own |= {x.device_id for x in data.accounts.values() if x.id in sides[0] and x.device_id}
+        return list(dict.fromkeys([*(r.id for r in rows), *_on_own(data, own, sources, window)]))
     devices = call_devices(data, [r.id for r in rows])
-    ties = tied_people(data)
-
-    def a_third_persons(device_id: str | None) -> bool:
-        """True for a phone confirmed facts tie to people, none of them a party."""
-        if device_id is None or None in people:
-            return False
-        own = [ties.get(x.key, set()) for x in data.accounts.values() if x.device_id == device_id]
-        owners = set().union(
-            *own, *({q} for _, d, q, s in data.stipulations if (d, s) == (device_id, "confirmed"))
-        )
-        return bool(owners) and not owners & set(people)
+    named = not (p.account_ids or p.handles)  # every party is a person
 
     def theirs(r: Row) -> bool:
-        if len(sides) == 1:
-            return True
         ends = [{r.sender} if r.sender else set(), set(r.recipients)]
-        if not all(ends) and a_third_persons(devices.get(r.id)):
-            return False
+        holders = owners.get(devices.get(r.id) or "", set())
+        if not all(ends) and named and holders and not holders & people:
+            return False  # the blank side is the third person whose phone it is
         # "told DIAZ and ORLOV": a call between any two of them
         return any(
             all(not end or end & s for end, s in zip(ends, two, strict=True))
@@ -131,11 +131,40 @@ def _calls(data: CaseData, p: AssumptionParams, window: TimeWindow) -> list[str]
     return list(dict.fromkeys(r.id for r in rows if theirs(r)))
 
 
-def _under_way(r: Row, window: TimeWindow) -> bool:
-    if r.ts_utc is None:
+def _phone_people(data: CaseData) -> dict[str, set[str]]:
+    """Each phone's people by confirmed facts: its confirmed owner, and whoever a confirmed link
+    ties to one of its own accounts."""
+    out: dict[str, set[str]] = {}
+    for _, device_id, person, status in data.stipulations:
+        if status == "confirmed":
+            out.setdefault(device_id, set()).add(person)
+    ties = tied_people(data)
+    for x in data.accounts.values():
+        if x.device_id is not None:
+            out.setdefault(x.device_id, set()).update(ties.get(x.key, set()))
+    return out
+
+
+def _on_own(data: CaseData, own: set[str], sources: set[str], window: TimeWindow) -> list[str]:
+    """The calls on the one named party's own phones that leave a side blank: many logs do not
+    write the phone's own side, and a call on that phone is a call of theirs."""
+    rows = data.conn.execute(
+        "SELECT id, ts_utc, duration_s FROM calls"
+        " WHERE (from_account_id IS NULL OR to_account_id IS NULL)"
+        " AND device_id IN (SELECT value FROM json_each(?))"
+        " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        (json.dumps(sorted(own)), json.dumps(sorted(sources))),
+    )
+    return [cid for cid, ts, dur in rows if _under_way(_ts(ts), dur, window)]
+
+
+def _under_way(ts: datetime | None, duration_s: int | None, window: TimeWindow) -> bool:
+    """True for a call that may have been under way in the range: one with no usable time, and
+    one that began before it with no length, up to the longest call."""
+    if ts is None:
         return True
-    ended = r.ts_utc + timedelta(seconds=r.duration_s or 0)
-    return r.ts_utc <= window.end_utc and ended >= window.start_utc
+    ended = ts + timedelta(seconds=LONGEST_S if duration_s is None else duration_s)
+    return ts <= window.end_utc and ended >= window.start_utc
 
 
 __all__ = ("maybe_spoken", "names_a_message")
