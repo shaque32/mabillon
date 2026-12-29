@@ -8,11 +8,10 @@
     meets a line it does not know, in a bundle of another format, names the commit to verify with.
   - `export-bundle` exits 3, and says that the bundle was written, when its report could not show a
     claim. It exited 1, the same as when nothing is written.
-- Where: PR #388, on top of PR #380
+- Where: main (#388, merged 2026-12-25)
 - Verified: `tests/test_record_words.py` and `tests/test_bundle.py`, on synthetic case01.
 - Open: a Mabillon from before this one fails a scoped bundle that lists such a name and does not
   name the commit, since its code is fixed. A bundle without such a name still verifies there.
 - Affects: capabilities (what the export list says, the exit code) and privacy (counsel now sees
   every name that leaves the case). No verdict, check or report text changes.
-- Status doc: pending: bundle format 1.4.0 wherever 1.3.0 is given, and in the export's row "the list
-  before the confirmation gives the names and quotes of left-out records the report has to list".
+- Status doc: applied 2026-12-25

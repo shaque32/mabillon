@@ -68,6 +68,9 @@ unread. It is not an error; the import still holds everything it could read.
 | `merged_cells_not_filled` | Merged cells down text, time, attachment or flag columns; only the first row has the value |
 | `body_at_excel_cell_limit` | Text exactly 32,767 characters long, Excel's cell limit; it may be cut off |
 | `calls_with_extra_parties_dropped`, `messages_with_multiple_senders_first_kept`, `calls_party_unattributed`, `calls_with_no_party`, `values_contradicting_stated_date_order` | Information a row held that the canonical record cannot carry |
+| `service_not_read`, `service_columns_disagree` | A message service Mabillon does not read, or two columns stating different ones; no service is stored |
+| `call_kind_not_read` | A value about voice or video Mabillon does not read; no kind is stored |
+| `call_kind_columns_disagree` | Columns that disagree on whether a call was voice, video or a voicemail; no kind is stored |
 
 Info codes include `category_not_imported` (Timeline, Locations and other categories Mabillon does
 not import), `categories_not_found` (the report has no section for chats, SMS, calls, contacts

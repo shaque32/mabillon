@@ -161,6 +161,12 @@ def _held(n: int | None) -> int | None:
     return n if n is None or 0 <= n <= MAX_SQLITE_INT else None
 
 
+# iLEAPP's own words for a message's service and a call's type (docs/ingest/leapp.md); any
+# other value is stored as none, and so is a Google Messages row's service.
+IOS_SERVICES = {"imessage": "imessage", "sms": "sms", "rcs": "rcs"}
+IOS_CALL_KINDS = {"phone call": "voice", "facetime audio": "voice", "facetime video": "video"}
+
+
 def _message(
     sender: str | None,
     recips: list[str],
@@ -168,6 +174,7 @@ def _message(
     ts: dict[str, Any],
     body: str,
     app: str = NATIVE_MESSAGES,
+    service: str | None = None,
 ) -> dict[str, Any]:
     # a receiver that is the sender's own account is not stored as a receiver
     to = sorted({r for r in recips if r and r != sender})
@@ -177,13 +184,14 @@ def _message(
         **ts,
         "text": body,
         "app": app,
+        "service": service,
     }
 
 
 def _call(app: str, frm: str | None, to: str | None, direction: str, ts: dict[str, Any],
-          length: int | None) -> dict[str, Any]:  # fmt: skip
+          length: int | None, kind: str | None = None) -> dict[str, Any]:  # fmt: skip
     return {"party": {"caller": frm, "callee": to}, "direction": direction, **ts,
-            "duration": length, "app": app}  # fmt: skip
+            "duration": length, "app": app, "kind": kind}  # fmt: skip
 
 
 def _contact(name: str | None, idents: list[str]) -> dict[str, Any]:
@@ -219,7 +227,17 @@ def ios_sms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         else:
             direction, sender, recips = "unknown", None, []
         body = str(r.get("Message") or "").replace(OBJECT_REPLACEMENT, "")
-        yield loc, _message(sender, recips, direction, time(r.get("Message Timestamp")), body)
+        yield (
+            loc,
+            _message(
+                sender,
+                recips,
+                direction,
+                time(r.get("Message Timestamp")),
+                body,
+                service=IOS_SERVICES.get((text(r.get("Service")) or "").lower()),
+            ),
+        )
 
 
 def _sms_direction(v: object) -> str:
@@ -234,7 +252,7 @@ def android_sms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         sender = other if direction == "incoming" else None
         recips = [other] if direction != "incoming" and other else []
         yield loc, _message(sender, recips, direction, time(r.get("Date")),
-                            str(r.get("Body") or ""))  # fmt: skip
+                            str(r.get("Body") or ""), service="sms")  # fmt: skip
 
 
 def android_mms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -249,7 +267,10 @@ def android_mms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         # text parts joined in order; a part's file path ALEAPP wrote as Body is no text
         texts = [str(x["Body"]) for _, x in group
                  if (b := text(x.get("Body"))) and not _MMS_PART_PATH.match(b)]  # fmt: skip
-        yield loc, _message(sender, to, direction, time(r.get("Date")), "\n".join(texts))
+        yield (
+            loc,
+            _message(sender, to, direction, time(r.get("Date")), "\n".join(texts), service="mms"),
+        )
 
 
 def google_messages(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -289,8 +310,18 @@ def ios_calls(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
             direction, frm, to = "missed" if missed else "incoming", other, None
         else:
             direction, frm, to = "unknown", None, None
-        yield loc, _call(app, frm, to, direction, time(r.get("Starting Timestamp")),
-                         duration(r.get("Call Duration")))  # fmt: skip
+        yield (
+            loc,
+            _call(
+                app,
+                frm,
+                to,
+                direction,
+                time(r.get("Starting Timestamp")),
+                duration(r.get("Call Duration")),
+                IOS_CALL_KINDS.get((text(r.get("Call Type")) or "").lower()),
+            ),
+        )
 
 
 def android_calls(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -308,8 +339,18 @@ def android_calls(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]
             frm, to = owner, other
         else:
             frm, to = other, owner
-        yield loc, _call(NATIVE_CALLS, frm, to, direction, time(r.get("Call Date")),
-                         whole_seconds(r.get("Duration in Secs")))  # fmt: skip
+        yield (
+            loc,
+            _call(
+                NATIVE_CALLS,
+                frm,
+                to,
+                direction,
+                time(r.get("Call Date")),
+                whole_seconds(r.get("Duration in Secs")),
+                "voicemail" if text(r.get("Raw Call Type (as stored)")) == "4" else None,
+            ),
+        )
 
 
 def _entries(v: object) -> list[str]:

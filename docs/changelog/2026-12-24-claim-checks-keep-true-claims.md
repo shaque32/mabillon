@@ -14,7 +14,7 @@
   - Sentence splitting no longer ends a sentence at "Feb. 20" or "Det. Smith". The report's
     Timeline prints that sentence, so it is report 0.48.0, one number
     for the pull requests that merged with it: a bundle made by an older build is told apart by its version.
-- Where: PR #379
+- Where: main (#379 via #388, merged 2026-12-25)
 - Verified: replay of stored model answers, no new model calls. In the re-test's two passes the old
   checks dropped 37 of 816 proposals; 21 come through and 16 are still dropped, each for a full stop
   or comma inside a closing quote mark. Those 16 are the only ones dropped of the 1,842 stored
@@ -37,11 +37,4 @@
 - Affects: capabilities (Set up page, claim proposal, the sentence shown in the report's Timeline;
   report 0.48.0); no verdict path, no network use, no
   customer-facing claim
-- Status doc: pending: in the Report version line, add "0.48.0 a Timeline sentence no longer ends
-  at a short month before its day or at a rank (#379)"; in row 4 (Claims), add that Accept all
-  also leaves out claims that write a name or number their paragraph does not; in the Claim
-  proposal paragraph, replace what it says about names with "a claim
-  with a name, number, date or time its paragraph does not write is marked and left out of Accept
-  all; handles, accounts, files, labels and quotes that do not match still drop it", add "Set up
-  lists each paragraph where a proposal was left out and each sentence with no proposed claim", and
-  record that the 2026-12-24 extraction re-test failed 6 of 8 bars
+- Status doc: applied 2026-12-25

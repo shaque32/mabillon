@@ -30,6 +30,7 @@ from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.case_words import Assumption, CaseWords, Claim, Item, shown
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.claim_state import R0, R1, ClaimStates
+from eval.fidelity.near_misses import day_note
 from eval.fidelity.page_tree import (
     GAP,
     INLINE,
@@ -147,6 +148,7 @@ class PageReader:
             page_sentences,
             read_case,
             read_claim,
+            read_claim_words,
             read_claims,
             read_evidence,
             read_leads,
@@ -159,6 +161,7 @@ class PageReader:
         self.pages = (
             read_case,
             read_claim,
+            read_claim_words,
             read_claims,
             read_evidence,
             read_leads,
@@ -175,6 +178,8 @@ class PageReader:
         # each claim's leads as its own page gives them, and as the report does
         self.leads: dict[str, dict[str, list[str]]] = {"claim": {}, "report": {}}
         self.report_read = False
+        self.services_told = True
+        self.claim_words = 0  # the lists of a claim's own words on the page being read
         self.out: list[Fault] = []
         self.done: set[int] = set()
 
@@ -183,6 +188,7 @@ class PageReader:
         self.heard: Counter[int] = Counter()  # how often the page says each fixed sentence
         self.fired: Counter[str] = Counter()  # how many elements each rule read
         self.claim = self.words.claims.get(claim or "")
+        self.claim_words = 0
         if kind == "report":
             self.leads["report"], self.report_read = {}, True
         elif kind == "claim":
@@ -195,6 +201,9 @@ class PageReader:
             m[1] if (m := re.search(p + r" (\d+\.\d+\.\d+)\b", said)) else "?"
             for p in ("· report", r"Other explanations \(code\)")
         )
+        # since #364 it says of a message's service what the record's own line may add; one report
+        # is worded all in the old way or all in the new
+        self.services_told = "own line says which service" in said or "SMS, MMS or RCS" in said
         self.rules = [*RULES.get(kind, ()), *RULES.get("any", ())]
         self.walk(self.root)
         self.links()
@@ -713,6 +722,11 @@ class PageReader:
 
     def assumption_text(self, aid: str) -> str:
         return shown(self.words.assumptions[aid].text)
+
+    def day_note(self, it: Item) -> str:
+        """What stands beside a record from another day than an approximate date writes."""
+        window = self.words.assumptions[it.assumption].params.get("window")
+        return day_note(window, self.facts.recs[it.record].utc) or ""
 
     def label_note(self, it: Item) -> str:
         """Which model labeled an item, and its words."""

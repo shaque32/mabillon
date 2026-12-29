@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator
 from eval.fidelity.page_tree import Node, pattern
 from eval.fidelity.read_leads import summary_holds
 from eval.fidelity.read_selection import COVERAGE
-from eval.fidelity.read_timeline import summary
+from eval.fidelity.read_timeline import AS_WRITTEN, summary
 from eval.fidelity.read_words import PageReader, Step, steps
 
 Check = Callable[[PageReader, Node, str], bool]
@@ -34,7 +34,7 @@ def _here(r: PageReader, n: Node, v: str) -> bool:
 def _linked_claim(r: PageReader, n: Node, v: str) -> bool:
     """The claim a link names is the one it opens."""
     a = n if n.tag == "a" else n.one("a")
-    return v in r.words.claims and (a is None or f"id={v}" in a.attrs.get("href", ""))
+    return v in r.words.claims and (a is None or r.opens(a) == [v])
 
 
 def _beside(step: int) -> Check:
@@ -273,8 +273,10 @@ say(
     "No evidence item to decide.",
     "No relevant evidence items.",
     "Selection audit",
-    "Native Messages holds iMessages and SMS together. Its records do not say which kind a"
-    " message is, so a record from Native Messages may be either, whatever word the claim uses.",
+    # the second wording is #364's
+    "Native Messages holds iMessages and SMS together. (Its records do not say which kind a message"
+    " is, so a record from Native Messages|Unless a record's own line says which service it was"
+    " stored as, it) may be either, whatever word the claim uses.",
     "Who is behind an account The identity link the claim states is not established.",
     "Time The time the claim states is not established.",
     "Event or role The event or role the claim states is not established.",
@@ -286,6 +288,9 @@ say(
     "A check on the phone records failed on a core part of this claim, so the verdict rules"
     " contradict it whatever the evidence says. The records that check cites, below, are the"
     " evidence; the model was not asked to label any.",
+    "The count of the phone's records does not match the number the claim states, so the verdict"
+    " rules contradict it. These are the records that were counted. The items to review do not show"
+    " them all.",
     "Add the name on Identities; the next audit can then test the claim.",
     "{n#} retrieved records were labeled irrelevant",
     "Mabillon found {n#} record(s|) it reads as support. Check each one: accept the ones you"
@@ -486,15 +491,19 @@ say(
     " (words|characters), so (it is|they are) marked as may be quoted.)?",
     "⟨note⟩ Not found in the messages searched. This does not show that the message was never sent"
     " or received.",
-    "⟨note⟩ Not found as printed. The same words with different punctuation are in {n#} messages?,"
+    "⟨note⟩ Not found as printed. The same words with (different punctuation|other symbols or"
+    " numbers) are in {n#} messages?,( and with other symbols or numbers in {m#} more messages?,)?"
     " so it is not placed and (it is|they are) marked as may be quoted.",
     "⟨note⟩ The whole quote was not found. Only the words after a colon or dash were found, in"
     " {n#} messages?, so it is not placed.( The same words with different punctuation are in {m#}"
-    " more messages?.)?",
+    " more messages?.)?( The same words with other symbols or numbers are in {k#} more"
+    " messages?.)?",
     "⟨note⟩ Found in {n#} messages, too many to tell which one is meant. Not placed.( The same"
-    " words with different punctuation are in {m#} more messages?.)?",
-    "⟨note⟩ Found in {n#} messages?, and the same words with different punctuation in {m#} more"
-    " messages?. Code does not decide which one is meant. Not placed.",
+    " words with different punctuation are in {m#} more messages?.)?( The same words with other"
+    " symbols or numbers are in {k#} more messages?.)?",
+    "⟨note⟩ Found in {n#} messages?, and the same words with (different punctuation|other symbols"
+    " or numbers) in {m#} more messages?( and with other symbols or numbers in {k#} more"
+    " messages?)?. Code does not decide which one is meant. Not placed.",
     "⟨note⟩ Found in {n#} messages. Code cannot confirm they are one message seen on different"
     " phones, so it does not decide which one is meant. Not placed.",
     "⟨note⟩ Found in 1 message. (Exact match: character for character|Tolerant match).",
@@ -519,7 +528,8 @@ say(
     "Request for the full extraction",
     "Every evidence source in this case is recorded as {all_full}, so no request for one is"
     " drafted.",
-    "This audit covers what the supplied reports contain: {asked}. Records an examiner left out of"
+    "(This audit covers what the supplied reports contain|Not recorded as a full extraction):"
+    " {asked}. Records an examiner left out of"
     " a curated report were not available to Mabillon, so a finding here can change once the full"
     " extraction is reviewed. Below is a draft request for the full extraction and the extraction"
     " summary, for counsel to review. It is not legal advice and Mabillon does not send it.",
@@ -557,6 +567,7 @@ say(
     "Timeline",
     "Read more: about the comparisons",
     "{timeline}",
+    AS_WRITTEN,
     "How Mabillon reads the dates",
     "Code reads the dates and ties a record to a statement only by the quoted words or call number"
     " in the same sentence. Times without a zone are read in the phone's own zone, never in the"

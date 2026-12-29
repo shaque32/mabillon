@@ -48,14 +48,17 @@ from weakref import WeakSet
 from pydantic import BaseModel, ConfigDict
 
 from core import encryption
-from core.audit.checks._common import SERVICE_CHANNELS, phone_message_app
+from core.audit import about_a_day
+from core.audit.checks._common import SERVICE_CHANNELS, key, phone_message_app
 from core.audit.context import DEFAULT_WINDOW, context_ids
 from core.audit.record_index import Entry, Records, parse_ts
 from core.contracts import Assumption, EvidenceCandidate, ProvenanceTier, SourceRef
 from core.enrich.records import call_text
 from core.enrich.text import digits, extract_terms, normalize, quoted
 
-RETRIEVER_VERSION = "0.3.0"
+# 0.4.1: two spellings the checks read as one account ("live:..." and "8:live:..." on Skype) are one
+# account here too, so a check never rests on a record the expert is not shown.
+RETRIEVER_VERSION = "0.4.1"
 ALL_KINDS = ("message", "call", "contact", "attachment")
 QUOTE_EDGE = timedelta(hours=24)  # quoted text this close outside a window is still returned
 MAX_QUOTE_EDGES = 4
@@ -82,6 +85,8 @@ class RetrievalQuery(BaseModel):
     apps: tuple[str, ...] = ()  # limit to these channels ('Telegram', 'SMS'); empty = all
     start_utc: datetime | None = None  # inclusive
     end_utc: datetime | None = None  # inclusive, as in contracts.TimeWindow
+    # "on or about March 13": the claimed range itself, whose records come before the days near it
+    claimed: tuple[datetime, datetime] | None = None
     keywords: tuple[str, ...] = ()  # normalized words or phrases
     quote: str | None = None  # normalized params.quoted_text
     kinds: tuple[str, ...] = ALL_KINDS
@@ -117,6 +122,11 @@ def _same_number(a: str, b: str) -> bool:
 
 def _same_identifier(a: str, b: str) -> bool:
     return normalize(a) == normalize(b) or _same_number(digits(a), digits(b))
+
+
+def _same_account(app: str, a: str, b: str) -> bool:
+    """Two identifiers on one app: the same as written, or one account to the checks (`key`)."""
+    return _same_identifier(a, b) or key(app, a) == key(app, b)
 
 
 def resolve_identifiers(
@@ -213,7 +223,7 @@ def same_identifier_accounts(conn: sqlite3.Connection, account_ids: Iterable[str
     out = list(ids)
     for aid, app, ident in rows:
         if aid not in named and any(
-            app.casefold() == napp and _same_identifier(ident, nident)
+            app.casefold() == napp and _same_account(app, ident, nident)
             for napp, nident in named.values()
         ):
             out.append(aid)
@@ -307,7 +317,11 @@ def query_for(
     elif not p.person_ids:
         acc, thr, con, found_unresolved = resolve_identifiers(conn, handles, numbers, names)
         unresolved += found_unresolved
-    window = p.window
+    window, claimed = p.window, None
+    if window is not None and about_a_day.words(window.raw):
+        # "on or about March 13": an expert sees the days near it
+        claimed = (window.start_utc.astimezone(UTC), window.end_utc.astimezone(UTC))
+        window = about_a_day.reach(window)
     return RetrievalQuery(
         account_ids=acc,
         thread_ids=thr,
@@ -317,6 +331,7 @@ def query_for(
         apps=_channel_apps(conn, p.channels),
         start_utc=window.start_utc.astimezone(UTC) if window else None,
         end_utc=window.end_utc.astimezone(UTC) if window else None,
+        claimed=claimed,
         keywords=tuple(keywords),
         quote=quote or None,
         unresolved=_uniq(unresolved),
@@ -468,7 +483,9 @@ class _Matches:
 
     def inside(self) -> Iterator[_Hit]:
         """The kept records inside the window, best first: by side, then the share of keywords,
-        then rank order. Yielded one at a time, because a search stops at k."""
+        then rank order. Yielded one at a time, because a search stops at k. For an approximate
+        date the records are few (days, not the case), and the day it writes comes before the
+        days near it."""
         q, times = self.q, self.records.times if self.q.has_window else None
 
         def fits(i: int) -> bool:
@@ -476,8 +493,19 @@ class _Matches:
 
         ranked = sorted((-t, -self.held[i], i) for i, t in self.tiers.items() if fits(i))
         plain = ((-PARTY, 0, i) for i in self._plain(self.party) if fits(i))
-        for _, _, i in merge(ranked, plain):
+        best = merge(ranked, plain)
+        if q.claimed is not None:
+            best = iter(sorted(best, key=lambda x: (*x[:2], *self._from_claimed(x[2]), x[2])))
+        for _, _, i in best:
             yield self.hit(i)
+
+    def _from_claimed(self, i: int) -> tuple[bool, bool, timedelta]:
+        """Contacts first and records with no time last, as in rank order; between them, how far
+        a record is from the days an approximate date writes."""
+        at, away = self.records.times[i], timedelta(0)
+        if at is not None and self.q.claimed is not None:
+            away = max(self.q.claimed[0] - at, at - self.q.claimed[1], away)
+        return self.records.entries[i].kind != "contact", at is None, away
 
     def hit(self, i: int) -> _Hit:
         e, q = self.records.entries[i], self.q
@@ -630,8 +658,8 @@ def _call_mirrors(conn: sqlite3.Connection, cid: str) -> list[str]:
         if (r[1] or "").casefold() == (app or "").casefold()
         and r[3] is not None
         and r[4] is not None
-        and _same_identifier(r[3], frm)
-        and _same_identifier(r[4], to)
+        and _same_account(app or "", r[3], frm)
+        and _same_account(app or "", r[4], to)
         and (dur is None or r[2] is None or abs(r[2] - dur) <= MIRROR_DURATION_S)
     ]
 

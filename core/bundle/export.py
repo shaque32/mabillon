@@ -291,14 +291,22 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
     }
     for claim_id, items in manifest.items():
         at = verify._statuses_at(conn, log, positions[claim_id], items["evidence"])
+        counted = {
+            (c.assumption_id, rid)
+            for c in pipeline.load_checks(conn, items["checks"])
+            if c.check_name == "count"
+            for rid in c.record_ids
+        }
         for e in pipeline.load_evidence(conn, items["evidence"]):
             if e.stance is Stance.IRRELEVANT and "irrelevant" not in inc:
                 left[e.id] = "irrelevant"
             elif (
                 "dismissed" not in inc
                 and e.id not in override_cited
-                and at.get(e.id) is EvidenceStatus.DISMISSED
+                and at[e.id][0] is EvidenceStatus.DISMISSED
                 and e.status is EvidenceStatus.DISMISSED
+                # rules 2d and 3g read a dismissed record of a count, so the verdict rests on it
+                and not (e.stance is Stance.SUPPORTS and (e.assumption_id, e.record_id) in counted)
             ):
                 left[e.id] = "dismissed"
     named = {

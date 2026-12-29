@@ -1,5 +1,5 @@
-"""Retrieval's search as it was before the records were kept in memory (main eca12685), copied
-unchanged: every query reads and scores every record. tests/test_retrieval_same.py holds
+"""Retrieval's search as it was before the records were kept in memory (retriever 0.4.1, #394),
+copied unchanged: every query reads and scores every record. tests/test_retrieval_same.py holds
 core/audit/retrieval.py to it. Not a test file, and nothing in the product uses it."""
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from core.audit.retrieval import (
     PARTY,
     QUOTE_EDGE,
     RetrievalQuery,
+    _same_account,
     _same_identifier,
 )
 from core.contracts import EvidenceCandidate, ProvenanceTier, SourceRef
@@ -200,10 +201,16 @@ FINDERS = {
 }
 
 
-def _rank_key(h: _Hit) -> tuple[object, ...]:
+def _rank_key(h: _Hit, q: RetrievalQuery) -> tuple[object, ...]:
     # Between sides, then keyword share; contacts (few, and about the account itself) before
-    # timed records; then time, then id, so ties are stable.
-    return (-h.tier, -h.kw, not h.id.startswith("contact:"), h.ts is None, h.ts or "", h.id)
+    # timed records; then the day an approximate date writes before the days near it; then time,
+    # then id, so ties are stable.
+    away = timedelta(0)
+    if q.claimed is not None and h.ts is not None:
+        at = _ts(h.ts)
+        away = max(q.claimed[0] - at, at - q.claimed[1], away)
+    contact = h.id.startswith("contact:")
+    return (-h.tier, -h.kw, not contact, h.ts is None, away, h.ts or "", h.id)
 
 
 def _edges(q: RetrievalQuery, outside: list[_Hit]) -> list[_Hit]:
@@ -328,8 +335,8 @@ def _call_mirrors(conn: sqlite3.Connection, cid: str) -> list[str]:
         if (r[1] or "").casefold() == (app or "").casefold()
         and r[3] is not None
         and r[4] is not None
-        and _same_identifier(r[3], frm)
-        and _same_identifier(r[4], to)
+        and _same_account(app or "", r[3], frm)
+        and _same_account(app or "", r[4], to)
         and (dur is None or r[2] is None or abs(r[2] - dur) <= MIRROR_DURATION_S)
     ]
 
@@ -350,7 +357,7 @@ def search(
     if k <= 0 or not (q.has_party_filter or q.keywords):
         return []
     hits = [h for kind in q.kinds for h in FINDERS[kind](conn, q)]
-    inside = sorted((h for h in hits if _in_window(q, h.ts)), key=_rank_key)
+    inside = sorted((h for h in hits if _in_window(q, h.ts)), key=lambda h: _rank_key(h, q))
     edges = _edges(q, [h for h in hits if not _in_window(q, h.ts)]) if q.has_window else []
     allowed = {_PREFIX_BY_KIND[kind] for kind in q.kinds}
     picked: list[_Hit] = []

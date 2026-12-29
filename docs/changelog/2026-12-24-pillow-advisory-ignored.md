@@ -9,12 +9,10 @@
   Python the installer ships; the held-out case's files are not opened) reaches Pillow another way,
   if the installer ships a directory of Python the test does not scan, or if the workflow ignores
   an advisory the test does not list.
-- Where: PR #382
+- Where: main (#382, merged 2026-12-25)
 - Verified: pip-audit on pillow 13.0.0 names the advisory without the ignore and passes with it;
   the new tests pass; the workflow runs on this PR, since it changes the workflow file.
 - Open: remove the ignore and raise the Pillow floor in `pyproject.toml` once a fixed Pillow is
   out. Only Mabillon's own code is checked for how it reaches Pillow, not its other packages.
 - Affects: none (CI only)
-- Status doc: pending: in section 10, after "CI also runs pip-audit (`dependency-audit` workflow)",
-  add ", which ignores one Pillow advisory (CVE-2026-137940) that Mabillon's code never reaches
-  and that has no fixed version yet (#382),"
+- Status doc: applied 2026-12-25

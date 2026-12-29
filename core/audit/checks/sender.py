@@ -41,7 +41,7 @@ def _tied_people(data: CaseData) -> dict[Key, set[str]]:
     return out
 
 
-def _someone_else(
+def someone_else(
     data: CaseData, row: Row, expected: set[Key], tied: dict[Key, set[str]]
 ) -> str | None:
     """Why a copy whose sender is not an expected account is from someone else, or None when
@@ -72,7 +72,7 @@ def _someone_else(
 
 class SenderCheck(TemplateCheck):
     """Pass if every message carrying the words came from the party's accounts. Fail if every
-    one came from someone else, which a record or a confirmed fact must show (_someone_else):
+    one came from someone else, which a record or a confirmed fact must show (someone_else):
     an account no confirmed link ties to anyone is unknown, never someone else. Mixed or
     unknown senders are inconclusive. Display names are
     never compared: two handles on one user id are one sender, one name on two numbers is two.
@@ -82,7 +82,7 @@ class SenderCheck(TemplateCheck):
     name = "sender"
     # 1.0.2: curly quotes and runs of spaces fold (TEXT_MATCH). 1.1.0: a copy from an account
     # that is not the party's fails only when a record or a confirmed fact says it is someone
-    # else's (_someone_else); otherwise it is unknown.
+    # else's (someone_else); otherwise it is unknown.
     # 1.2.0: a copy that holds the words only inside a longer sentence (sentence_aligned) is
     # unknown.
     # 1.3.0 (contracts 0.10.0): a copy that may be on the service the channels name but is not
@@ -93,7 +93,10 @@ class SenderCheck(TemplateCheck):
     # 1.4.1: wording only: a copy that may name one phone line twice is said to, not to have
     # no recorded sender
     # (fidelity check, 2026-12-22).
-    version = "1.4.1"
+    # 1.4.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # services apart (`_common.py`).
+    # 1.4.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    version = "1.4.3"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)
@@ -192,7 +195,7 @@ class SenderCheck(TemplateCheck):
                     f"{fmt_key(acc.key)} may write {party.label}'s number in a spelling the checks"
                     " do not read as the same number, so who sent it is open"
                 )
-            elif why := _someone_else(data, row, party.keys, tied):
+            elif why := someone_else(data, row, party.keys, tied):
                 bad.append(row.id)
                 lines.append(why)
             else:

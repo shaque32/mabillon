@@ -31,7 +31,7 @@ def build() -> sqlite3.Connection:
     conn = connect(":memory:")
     apply_schema(conn)
     conn.execute(
-        "INSERT INTO sources VALUES ('p1', 'synthetic', 'full_extraction', 'file_system', 'f',"
+        "INSERT INTO sources VALUES ('p1', 'leapp', 'full_extraction', 'file_system', 'f',"
         " '0', NULL, NULL, NULL, '2026-05-01T00:00:00Z')"
     )
     conn.execute("INSERT INTO devices VALUES ('dev:p1', 'p1', 'x', 'phone', NULL, NULL, ?)",
@@ -515,3 +515,102 @@ def test_the_other_app_reading_never_calls_a_message_of_unknown_service_outside_
     assert {f.record_id for f in alt.fits} == {"msg:p1:3"}
     assert "other services, apps or calls" in alt.summary
     assert any("stored as sms" in f.note for f in alt.fits)
+
+
+# ---------------------------------------------------------------- imports that keep app names
+
+
+def _textra(kind: str) -> sqlite3.Connection:
+    """A source that stores services, beside a text on March 20 on an SMS app, with none."""
+    conn = build()
+    conn.execute("UPDATE sources SET kind = ? WHERE id = 'p1'", (kind,))
+    conn.execute("INSERT INTO threads VALUES ('t2', 'p1', 'x', NULL, 'Textra', NULL)")
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', ?, 'Textra', ?, NULL)",
+        [("t:own", "dev:p1", "+15550000001"), ("t:x", None, "+15550000009")],
+    )
+    conn.execute(
+        "INSERT INTO messages (id, source_id, locator, thread_id, sender_account_id, direction,"
+        " ts_utc, body) VALUES ('msg:p1:t', 'p1', 'x', 't2', 't:x', 'incoming',"
+        " '2026-03-20T15:00:00Z', 'on my way')"
+    )
+    conn.execute("INSERT INTO message_recipients (message_id, account_id) VALUES"
+                 " ('msg:p1:t', 't:own')")  # fmt: skip
+    return conn
+
+
+@pytest.mark.parametrize("service", ["sms", "imessage", "rcs"])
+@pytest.mark.parametrize("kind", ["ufdr", "cellebrite_excel", "cellebrite_pdf", "axiom"])
+def test_an_sms_app_holds_a_service_open_where_the_import_keeps_app_names(kind, service) -> None:
+    """These imports keep the source app's name, so a text on Textra may be of any service even
+    where other messages state theirs (Claude review on #364)."""
+    conn = _textra(kind)
+    both = {"account_ids": ["a:x", "t:x"], "person_ids": [A], "channels": [service]}
+    r = check(conn, "no_contact", window=day(20), device_ids=["dev:p1"], **both)
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:t" in r.record_ids, text(r)
+    if service == "imessage":
+        r = count(conn, 1, window=MARCH, **both)
+        assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:t" in r.record_ids, text(r)
+
+
+def test_a_message_stored_as_mms_may_be_rcs_but_not_imessage() -> None:
+    """Android keeps some RCS chats in its MMS store, which a UFDR calls 'Mms' (#364)."""
+    conn = build()
+    conn.execute("UPDATE message_services SET service = 'mms', raw = 'Mms'"
+                 " WHERE message_id = 'msg:p1:3'")  # fmt: skip
+    conn.execute("UPDATE message_services SET service = 'rcs' WHERE message_id = 'msg:p1:1'")
+    r = check(conn, "no_contact", window=day(11), device_ids=["dev:p1"],
+              **msgs(channels=["rcs"]))  # fmt: skip
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and "msg:p1:3" in r.record_ids, text(r)
+    assert count(conn, 1, "ge", window=day(11), **msgs(channels=["mms"])).outcome is (
+        CheckOutcome.INCONCLUSIVE
+    )
+    r = check(conn, "no_contact", window=day(11), device_ids=["dev:p1"],
+              **msgs(channels=["imessage"]))  # fmt: skip
+    assert r.outcome is CheckOutcome.PASS, text(r)
+
+
+def test_an_mms_row_from_a_table_of_mms_only_is_mms_for_certain() -> None:
+    # ALEAPP's MMS table holds only MMS: the service is stored with no source word (raw NULL),
+    # so a count of MMS takes it and an absence of MMS fails on it
+    def stored(raw: str | None) -> sqlite3.Connection:
+        conn = build()
+        conn.execute("UPDATE message_services SET service = 'mms', raw = ?"
+                     " WHERE message_id = 'msg:p1:3'", (raw,))  # fmt: skip
+        return conn
+
+    for op in ("eq", "ge"):
+        r = count(stored(None), 1, op, window=MARCH, **msgs(channels=["mms"]))
+        assert r.outcome is CheckOutcome.PASS, text(r)
+        assert count(stored("Mms"), 1, op, window=MARCH, **msgs(channels=["mms"])).outcome is (
+            CheckOutcome.INCONCLUSIVE
+        )
+    r = check(stored(None), "no_contact", window=day(11), **msgs(channels=["mms"]))
+    assert r.outcome is CheckOutcome.FAIL and r.record_ids == ("msg:p1:3",), text(r)
+
+
+@pytest.mark.parametrize(
+    ("app", "service", "proves"),
+    [("SMS", "imessage", False), ("SMS", "rcs", False), ("SMS", "sms", True), ("SMS", "mms", False),
+     ("SMS", None, True), ("iMessage", "sms", False), ("iMessage", "imessage", True)],
+)  # fmt: skip
+def test_a_message_on_an_app_named_for_another_service_never_proves_it(
+    app: str, service: str | None, proves: bool
+) -> None:
+    """An AXIOM export files SMS, MMS and iMessage under one app "SMS": a message stored as an
+    iMessage or an MMS there is no proof of an SMS, and none that there was none (Claude reviews
+    on #364)."""
+    conn = build()
+    _on_app(conn, app, "msg:p1:s", "2026-03-22T15:00:00Z", "see you at the pier")
+    if service is not None:
+        conn.execute("INSERT INTO message_services VALUES ('msg:p1:s', ?, 'x')", (service,))
+    q = msgs(channels=[app])
+    on_phone = {**q, "device_ids": ["dev:p1"]}
+    hit, held = CheckOutcome.PASS, CheckOutcome.INCONCLUSIVE
+    r = check(conn, "record_time", window=day(22), quoted_text="see you at the pier", **on_phone)
+    assert r.outcome is (hit if proves else held), text(r)
+    for n, op in ((1, "ge"), (1, "eq")):
+        r = count(conn, n, op, window=day(22), **q)
+        assert r.outcome is (hit if proves else held), text(r)
+    r = check(conn, "no_contact", window=day(22), **on_phone)
+    assert r.outcome is (CheckOutcome.FAIL if proves else held), text(r)

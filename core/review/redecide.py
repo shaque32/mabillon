@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db, pipeline
-from core.audit import invariants, rules, testability
+from core.audit import invariants, near_miss, rules, testability
 from core.contracts import (
     CONTRACTS_VERSION,
     PipelineRunStatus,
@@ -260,6 +260,10 @@ def redecide(
     priors = _priors(conn, src["run_id"])
     try:
         with conn:
+            # an answer given while this runs waits for it, so no claim is decided on the answers
+            # before it and stored after it
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
             stipulations = pipeline.load_stipulations(conn)
             for claim in pipeline.load_claims(conn):
                 items = manifest_in.get(claim.id)
@@ -280,6 +284,9 @@ def redecide(
                     stipulations,
                     result.run_id,
                     **testability.verdict_inputs(conn, accepted, claim.id, checks),
+                    confirmed_near=near_miss.confirmed(conn, claim.id, assumptions, checks),
+                    expert_dismissed=pipeline.expert_dismissed(conn, items["evidence"]),
+                    counted=pipeline.counted_records(conn, checks),
                 ).model_copy(update={"decided_at_utc": now})  # the run's clock, not rules.py's
                 invariants.check_decision(
                     conn,

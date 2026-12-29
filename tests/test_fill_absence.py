@@ -465,6 +465,7 @@ def test_a_second_period_after_throughout_is_refused(conn):
     assert _refused(conn, claim, prop)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     ("words", "refused"),
     [
@@ -631,6 +632,26 @@ def test_a_call_only_absence_stays_open_on_a_call_naming_neither_side(
     assert "call:item1:vm" in r.record_ids and "Found none" not in r.detail
 
 
+@pytest.mark.parametrize("said", ["never called", "placed no calls to"])
+def test_an_absence_of_calls_one_side_placed_names_that_side(conn, said):
+    # refused until filler 28, which names the side as called_by (core/audit/call_tally.py)
+    claim = f"The TARGET PHONE {said} (212) 555-0144 on March 14, 2026."
+    prop = P(accounts=[acc("(212) 555-0144", "Phone")], phones=["TARGET PHONE"],
+             channels=["call"], window=MARCH_14)  # fmt: skip
+    (a,), _ = build(conn, claim, prop)
+    p = a.params
+    assert p.channels == ("call",) and p.called_by == p.person_ids and len(p.person_ids) == 1
+    r = run(conn, a)
+    # the one call that day, 19:53 UTC: the phone placed it
+    (cid,) = r.record_ids
+    frm = conn.execute(
+        "SELECT a.device_id, c.direction FROM calls c JOIN accounts a ON a.id = c.from_account_id"
+        " WHERE c.id = ?",
+        (cid,),
+    ).fetchone()
+    assert tuple(frm) == ("dev:item1", "outgoing") and r.outcome is CheckOutcome.FAIL, text(r)
+
+
 def test_a_call_only_absence_fails_on_the_call(conn):
     # The TARGET PHONE logged a call with (212) 555-0144 on March 14, 2026 (19:53 UTC).
     claim = "The TARGET PHONE has no call history with (212) 555-0144 on March 14, 2026."
@@ -648,9 +669,7 @@ def test_a_call_only_absence_fails_on_the_call(conn):
     "claim",
     [
         # one side of a call: the absence check reads calls both ways
-        "The TARGET PHONE never called (212) 555-0144 on March 14, 2026.",
         "There were no calls from (212) 555-0144 to the TARGET PHONE on March 14, 2026.",
-        "The TARGET PHONE placed no calls to (212) 555-0144 on March 14, 2026.",
         "The TARGET PHONE received no calls from (212) 555-0144 on March 14, 2026.",
         # a direction word away from "calls" (Claude review on #287)
         "There is no call record from (212) 555-0144 to the TARGET PHONE on March 14, 2026.",

@@ -217,7 +217,7 @@ def _glance(audit: SelectionAudit) -> list[str]:
         t = totals([u], audit.same)
         out.append(
             f"{exhibit_name(u.label, True)}: {u.placed:,} of "
-            f"{_n(len(u.lookups), 'quoted message')} "
+            f"{_n(sum(1 for lk in u.lookups if not lk.skipped), 'quoted message')} "
             "placed"
             + (
                 f"; {_n(t.left_out, 'message')} in their exchanges "
@@ -610,6 +610,10 @@ def _paragraph_html(
     return "".join(out)
 
 
+def _exhibit_part(lk: Lookup) -> str:
+    return f"Part {lk.seq}, not counted" if lk.skipped else f"Quoted message {lk.seq}"
+
+
 def _exhibit_html(
     unit: Unit, marks: dict[str, list[Mark]], links: Links, same: dict[str, str]
 ) -> str:
@@ -618,8 +622,7 @@ def _exhibit_html(
         f"<h3>{exhibit_name(unit.label, True)}{_badge(unit, same)}</h3>"
         "<ul class='sel-quotes'>"
         + "".join(
-            f"<li class='muted'>Quoted message {lk.seq}:</li>{_lookup_html(lk)}"
-            for lk in unit.lookups
+            f"<li class='muted'>{_exhibit_part(lk)}:</li>{_lookup_html(lk)}" for lk in unit.lookups
         )
         + "</ul>",
         _passages(unit, marks, links),

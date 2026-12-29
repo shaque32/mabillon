@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from core.report.timeline import NOT_FOUND, compute, timeline_summary
+from core.report.timeline import DATES_AS_WRITTEN, NOT_FOUND, compute, timeline_summary
 from core.timeline.check import FLAGGED, STATUS_TEXT, TimelineRow
 from core.timeline.gaps import MIN_EXPECTED
 from core.timeline.settings import GAP_RANGE, TOLERANCE_RANGE, Settings
@@ -50,9 +50,9 @@ def _settings_form(page: Page, s: Settings, back: str) -> str:
 
 def counts_line(rows: list[TimelineRow]) -> str:
     """The page's summary in one line: each status as its chip names it, with its count, so
-    the words read the same for one row and for many: "19 dates or times: Differs 1, Order
-    differs 1, Matches 6, No record tied 11." The full sentence (timeline_summary) is in the
-    Read more under it."""
+    the words read the same for one row and for many: "19 dates or times: Not at
+    the stated time 1, Order differs 1, At the stated time 6, No record tied 11." The full
+    sentence (timeline_summary) is in the Read more under it."""
     n = len(rows)
     each = [
         f"{STATUS_TEXT[status]} {k}"
@@ -102,6 +102,7 @@ def timeline_page(conn: sqlite3.Connection, page: Page, s: Settings) -> str:
     out.append(
         f"<p class='tl-summary'>{e(counts_line(rows))}</p>"
         + read_more("", f"<p>{e(timeline_summary(rows, s))}</p>", "about the comparisons")
+        + f"<p class='muted'>{e(DATES_AS_WRITTEN)}</p>"
         + f"<p class='muted cited-note'>{note}</p>"
     )
     out.append(folds)

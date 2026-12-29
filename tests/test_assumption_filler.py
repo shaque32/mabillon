@@ -962,6 +962,7 @@ def test_unknown_person_is_dropped(conn):
     assert "matches no person" in filler.drops[0].reason
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_meaning_claim_without_a_meaning_assumption_gets_it_from_its_quote(conn):
     # C06: the model checks only the easy part (who sent it, when) and skips the meaning.
     # Code adds the meaning of the one quoted message, which only the expert can accept.
@@ -973,6 +974,7 @@ def test_meaning_claim_without_a_meaning_assumption_gets_it_from_its_quote(conn)
     assert got == {"sender": quote, "record_time": quote, "meaning": quote}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_meaning_claim_keeps_meaning(conn):
     quote = "the package will be at marcs"
     sent = P(
@@ -1026,6 +1028,7 @@ def test_code_adds_the_sender_the_claim_names(conn):
     assert sender.params.quoted_text == "need 2 more by friday"
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_any_claim_that_quotes_a_message_needs_its_sender(conn):
     # A content claim quoting a message is not tested with its writer unchecked.
     quote = "need 2 more by friday"
@@ -1302,6 +1305,7 @@ def test_words_that_are_only_part_of_the_claims_length_are_refused(words, claim)
         duration_range(words, claim)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_the_whole_length_and_lengths_beside_other_words_still_read():
     from core.audit.assumption_filler import duration_range
 
@@ -1322,6 +1326,7 @@ def test_the_whole_length_and_lengths_beside_other_words_still_read():
     )
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_no_more_and_no_less_than_stay_bounds():
     from core.audit.assumption_filler import duration_range
 
@@ -1343,11 +1348,88 @@ def test_the_claims_whole_lead_counts_when_the_models_words_carry_part_of_it():
     no_more, no_less = "a call of no more than two minutes", "a call of no less than two minutes"
     assert duration_range("more than two minutes", no_more) == (1, 120)
     assert duration_range("less than two minutes", no_less) == (120, 86400)
-    assert duration_range("over two minutes", "a call of just over two minutes") == (121, 86400)
+    # "just over" is near the number, so it has a far end; the whole lead decides (filler 27)
+    assert duration_range("over two minutes", "a call of just over two minutes") == (114, 179)
     assert duration_range("more than two minutes", "a call of more than two minutes") == (
         121,
         86400,
     )
+
+
+_NEAR = ["just", "only just", "a little", "little", "a bit", "slightly", "barely", "marginally",
+         "a touch", "a hair"]  # fmt: skip
+_FAR = ["well", "far", "much", "way", "considerably", "significantly", "substantially"]
+_ABOVE = ["over", "more than", "longer than", "above"]
+_BELOW = ["under", "less than", "shorter than", "below"]
+
+
+def _near(lead_is_above: bool, n: int, minutes: bool) -> tuple[int, int]:
+    """The range a word near the number gives, worked out apart from the code: 25% on its own
+    side (above a length in minutes, at least the minute stated) and 5%, at least 5 seconds, on
+    the other side of the number."""
+    slack = max(5, round(n * 0.05))
+    if lead_is_above:
+        far = max(round(n * 1.25), n + 59 if minutes else 0, n + 10)
+        return max(1, n - slack), far
+    return max(1, min(round(n * 0.75), n - 10)), n + slack
+
+
+@pytest.mark.parametrize("model", ["whole", "bound", "length"])
+def test_a_lead_near_the_number_has_a_far_end_on_its_own_side(model):
+    """ "Spoke for just over a minute" was read as 61 seconds to a day, so a call of 30 minutes
+    passed; "just under ten minutes" was passed by a call of one second."""
+    from core.audit.assumption_filler import duration_range
+
+    def read(near: str, side: str, length: str) -> tuple[int, int]:
+        lead = f"{near} {side}"
+        words = {"whole": f"{lead} {length}", "bound": f"{side} {length}", "length": length}
+        return duration_range(words[model], f"PETROV called REYES and spoke for {lead} {length}.")
+
+    lengths = [("one minute", 60, True), ("two minutes", 120, True), ("ten minutes", 600, True),
+               ("30 seconds", 30, False), ("one hour", 3600, True)]  # fmt: skip
+    for near in _NEAR:
+        for length, n, minutes in lengths:
+            for side in _ABOVE:
+                assert read(near, side, length) == _near(True, n, minutes), (near, side, length)
+            for side in _BELOW:
+                assert read(near, side, length) == _near(False, n, minutes), (near, side, length)
+    assert _near(True, 60, True) == (55, 119) and _near(True, 600, True) == (570, 750)
+    assert _near(False, 120, True) == (90, 126) and _near(False, 600, True) == (450, 630)
+
+
+@pytest.mark.parametrize("lead", ["nearly", "almost", "just shy of", "just short of"])
+def test_nearly_and_almost_are_below_the_number(lead):
+    from core.audit.assumption_filler import duration_range
+
+    # read as "about" before: a call of 2 minutes 30 seconds passed "almost two minutes"
+    assert duration_range(f"{lead} two minutes") == (90, 126)
+    assert duration_range("two minutes", f"a call of {lead} two minutes") == (90, 126)
+
+
+def test_a_lead_far_from_the_number_stays_open():
+    from core.audit.assumption_filler import duration_range
+
+    for far in _FAR:
+        for side in _ABOVE:
+            assert duration_range(f"{far} {side} two minutes") == (121, 86400), (far, side)
+        for side in _BELOW:
+            assert duration_range(f"{far} {side} two minutes") == (1, 119), (far, side)
+
+
+def test_the_shortest_near_lengths_are_real_ranges():
+    from core.audit.assumption_filler import duration_range
+
+    for n in range(1, 200):
+        lo, hi = duration_range(f"just over {n} seconds")
+        assert 1 <= lo <= n < hi
+        if n > 1:
+            lo, hi = duration_range(f"just under {n} seconds")
+            assert 1 <= lo < n < hi
+    with pytest.raises(Reject):
+        duration_range("just under one second")
+    assert duration_range("just under 24 hours")[1] == 86400
+    with pytest.raises(Reject):  # no call this check reads is longer than a day
+        duration_range("just over 24 hours")
 
 
 @pytest.mark.parametrize(
@@ -1591,6 +1673,7 @@ def test_a_code_made_sender_stays_on_the_phones_messages_when_the_claim_names_th
 # ---------------------------------------------------------------- PAST-30 fills (validation)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_dated_quote_with_no_writer_gets_its_time_from_code(conn):
     # Fill a: the claim names no one who sent the words, so code tests when the message was
     # sent, on the app the claim names, with no party; meaning is the model's or code's.
@@ -1683,6 +1766,7 @@ def _sender(assumptions):
     return next((a.params for a in assumptions if a.template_id == "sender"), None)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_the_one_who_instructed_is_the_writer(conn):
     # Fill b: 'X instructed Y by App to <errand>, writing "..."' names X as the writer.
     text = (
@@ -2008,6 +2092,7 @@ def test_a_call_on_no_app_is_refused_without_a_number_as_its_party(call_log, tex
     assert any(w in d.reason for d in filler.drops for w in why), filler.drops
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_code_made_assumptions_say_so_and_model_ones_do_not(conn):
     # Fill g: an assumption code filled from the claim's wording says so in its text, which the
     # expert reads before accepting it; one the model filled whole does not.
@@ -2068,6 +2153,7 @@ def test_a_count_of_calls_is_read_and_made_from_a_calls_time(call_log):
     assert "calls between" in by["message_count"].text
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_no_count_is_made_from_the_time_of_one_call_among_them(call_log):
     # A time that dates one of the calls is not the count's span (Codex on #169).
     text = (
@@ -2606,6 +2692,7 @@ def test_a_stated_count_of_exchanged_messages_is_still_compared(conn):
     assert CHECKS["count"].run(a, conn).outcome is CheckOutcome.PASS
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "text",
     [
@@ -2725,6 +2812,7 @@ def test_a_direction_is_not_read_when_the_claim_writes_a_phone_the_count_leaves_
     assert not any(a.params.each_way or a.params.sent_by for a in made), [a.params for a in made]
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "text, value",
     [
@@ -2778,6 +2866,7 @@ def test_a_direction_is_not_read_with_a_range_of_counts(conn, text):
     assert not any(a.params.each_way or a.params.sent_by for a in made), [a.params for a in made]
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "text, value",
     [
@@ -3571,6 +3660,7 @@ def test_a_plain_claim_gets_no_event(conn):
         " over two hours",
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_words_no_check_reads_add_an_event_only_an_expert_carries(conn, tail):
     # Each was a SUPPORTED on its checks alone on Android 13 (v5 failure hunt, 2026-11-16).
     text = C05_TEXT[:-1] + tail + "."
@@ -3717,6 +3807,7 @@ def test_by_phone_is_one_kind_of_contact_on_a_case_with_a_phone_named_phone(tmp_
     assert any("one kind of contact" in d.reason for d in filler.drops), filler.drops
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_video_is_a_word_no_check_reads(conn):
     # "video" was blanked as a calling app's name, so "sent a video" passed on the sender and
     # time checks alone (CodeRabbit on #265).
@@ -3995,6 +4086,7 @@ def test_a_quoted_date_or_year_is_never_the_claims(conn):
     assert w.end_utc.astimezone(ZoneInfo("America/New_York")).date().isoformat() == "2026-03-11"
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_words_inside_a_kept_range_are_still_read(conn):
     # The model may keep "On March 12, 2026, while driving" as the day's range; "while
     # driving" is still a word no check reads (Greptile on #265).
@@ -4045,6 +4137,7 @@ def test_a_model_chosen_plain_word_app_gets_no_absence(conn, monkeypatch):
         filler._bind_named_app(c, out)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_person_reading_a_message_is_a_word_no_check_reads(conn):
     # "PETROV read: ..." is an act; only "a message that read: ..." names the words
     # (CodeRabbit on #265).
@@ -4107,6 +4200,7 @@ def test_an_app_the_case_lacks_stays_unproven_on_rows_the_model_scoped(conn):
     assert any("also names an app" in d.reason for d in filler.drops)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "tail",
     [
@@ -4154,6 +4248,7 @@ def test_a_message_on_two_apps_named_together_waits_for_an_expert(tmp_path):
     assert filler._apps_named_together(text.replace(" and Viber", "")) == []
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_hyphenated_app_name_reads_its_join_like_binding(tmp_path):
     # "Telegram or Line-Business" binds both apps; the join scan read only "Line Business", so
     # the app counted as unwritten and the claim got an event (CodeRabbit on #265).
@@ -4182,6 +4277,7 @@ def test_a_hyphenated_app_name_reads_its_join_like_binding(tmp_path):
     assert "event" in {a.template_id for a in made}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     ("apps", "together"),
     [
@@ -4348,6 +4444,7 @@ _Q = '"need 2 more by friday"'
         (f"On March 12, 2026, PETROV wrote back to @northstar: {_Q}.", False),
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_reply_is_read_only_when_it_is_the_quoted_message(conn, text, event):
     made, _ = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
     assert ("event" in {a.template_id for a in made}) is event
@@ -4479,6 +4576,7 @@ def test_more_findings_on_5da573d(tmp_path, conn):
     assert sms.claim_apps(claim.format("SMS")) == {"telegram", "sms"}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_more_findings_on_37917c7(tmp_path):
     # CodeRabbit on #265, on 37917c7.
     (tmp_path / "a").mkdir()
@@ -4537,6 +4635,7 @@ def test_more_findings_on_37917c7(tmp_path):
     assert not any("to the second" in d.reason for d in wrapped.drops)
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_more_findings_on_e3062bf(tmp_path):
     # CodeRabbit on #265, on e3062bf.
     (tmp_path / "a").mkdir()
@@ -4587,6 +4686,7 @@ def test_more_findings_on_e3062bf(tmp_path):
     assert {a.template_id for a in made} >= {"sender", "record_time", "event"}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_plain_word_app_written_lowercase_binds_no_row(tmp_path):
     # "his second line" names no Line (CodeRabbit on #265): a row on no app, the model's or
     # code's own, is never bound to Line, where a true message on another app would go
@@ -4636,6 +4736,7 @@ def test_a_plain_word_app_written_lowercase_binds_no_row(tmp_path):
     assert filler.claim_apps(beside) == frozenset({"telegram"})
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_round_on_4a9bc77(tmp_path):
     # Five findings from CodeRabbit's review of 4a9bc77 on #265.
     c = _case_with(
@@ -4717,6 +4818,7 @@ def test_coderabbit_round_on_4a9bc77(tmp_path):
     assert {a.template_id for a in made} == {"sender", "record_time"}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_round_on_4ecf6d3(tmp_path):
     # Findings from CodeRabbit's review of 4ecf6d3 on #265.
     c = _case_with(
@@ -4896,6 +4998,7 @@ def test_a_phone_named_after_an_app_off_the_case_keeps_code_s_sender(tmp_path):
     assert "sender" not in {a.template_id for a in made}
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_a_phone_named_only_by_a_message_kind_gives_code_no_sender(tmp_path):
     # a phone the expert named "the SMS": "sent an SMS on the SMS" cannot tell the phone from
     # the kind, so code's own sender searches no app and the claim stays the expert's
@@ -5006,6 +5109,7 @@ def test_a_phone_named_only_by_an_app_the_case_lacks_gives_code_no_sender(tmp_pa
         ' more by friday".',
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_claude_review_on_9f84acb_more_than_the_checks_read(conn, text):
     # The Claude review of 9f84acb on #265: each of these kept only the sender and time rows
     # and could be SUPPORTED on them alone.
@@ -5072,6 +5176,7 @@ def test_coderabbit_on_822d9d7_subjects_and_count_copies(conn):
     assert "a second count" not in filler.unread_words(dozen, (), {"count"}, expected={12})
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_on_822d9d7_two_copies_of_one_count_cover_one_number(conn):
     def kept(text: str) -> list[str]:
         copy = P("message_count", count={"value": 3}, people=["PETROV", "REYES"], window=MAR21,
@@ -5146,6 +5251,7 @@ def test_coderabbit_on_087536e_pronoun_after_an_address(conn):
 # ---------------------------------------------------------------- Claude review on e60eb11
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("unit", ["each day", "a day", "per day", "in one day", "every hour"])
 def test_claude_review_on_e60eb11_a_rate_or_one_day_is_no_total(conn, unit):
     # 13 messages spread over March 10-31 are no "13 each day" nor 13 "in one day"
@@ -5154,6 +5260,7 @@ def test_claude_review_on_e60eb11_a_rate_or_one_day_is_no_total(conn, unit):
     assert "event" in {a.template_id for a in made}, text
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "words",
     [
@@ -5284,9 +5391,10 @@ def test_coderabbit_on_22b0736_a_count_on_an_app_the_claim_does_not_name_is_refu
         filler._bind_named_app(c, [row])
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_on_22b0736_a_second_date_no_range_covers_is_read(conn):
-    # the range covers March 12 alone, so March 13 goes to an expert-only event; a range over
-    # both dates reads them both
+    # the range covers March 12 alone, so March 13 goes to an expert-only event. So does a range
+    # over both dates: a message on one of the days alone would pass it (filler 35).
     text = (
         "On March 12, 2026 and on March 13, 2026, PETROV wrote to @northstar: "
         '"need 2 more by friday".'
@@ -5297,14 +5405,12 @@ def test_coderabbit_on_22b0736_a_second_date_no_range_covers_is_read(conn):
     both = "On March 12, 2026 and on March 13, 2026"
     for start, end, event in (
         ("2026-03-12T00:00", "2026-03-13T00:00", True),
-        ("2026-03-12T00:00", "2026-03-14T00:00", False),
+        ("2026-03-12T00:00", "2026-03-14T00:00", True),
     ):
         answer = [C05_ANSWER[0], {**C05_ANSWER[1], "window": W(both, start, end)}]
         made, filler = build_text(conn, text, ClaimType.COMMUNICATION, answer)
         rows = {a.template_id for a in made}
         assert ("event" in rows) is event, (start, end, rows, filler.drops)
-        if not event:
-            assert "record_time" in rows, filler.drops
     made, _ = build_text(conn, C05_TEXT, ClaimType.COMMUNICATION, C05_ANSWER)
     assert sorted(a.template_id for a in made) == ["record_time", "sender"]
 
@@ -5320,6 +5426,7 @@ def test_coderabbit_on_22b0736_only_the_unread_words_event_is_marked(conn):
     assert not is_unread_event("event", "PETROV met REYES. Filled from the claim's wording.")
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_on_cd16272_a_models_plain_word_app_is_dropped(conn, monkeypatch):
     # the case holds Outlook: a model's Outlook on "about the outlook" is dropped from the
     # message rows, so no Outlook record passes for them; "on Outlook" keeps it
@@ -5338,6 +5445,7 @@ def test_coderabbit_on_cd16272_a_models_plain_word_app_is_dropped(conn, monkeypa
 # --------------------------------------------------------------- Claude review on e5423ad
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "text",
     [
@@ -5457,6 +5565,7 @@ def test_coderabbit_on_e5104e2_a_possessive_ending_in_an_apostrophe_is_read(conn
     assert "event" in {a.template_id for a in made}, filler.drops
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_coderabbit_on_e5104e2_a_phone_is_searched_only_when_every_checked_row_searches_it(conn):
     # the claim names both phones; the sender row searches Item 2 and the time row Item 1, so
     # neither phone is one every checked row searches
@@ -5474,6 +5583,7 @@ def test_coderabbit_on_e5104e2_a_phone_is_searched_only_when_every_checked_row_s
 # --------------------------------------------------------------- Claude review on 76ef80b
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize(
     "text",
     [
@@ -5508,6 +5618,7 @@ def test_claude_review_on_76ef80b_what_no_row_reads_gets_an_event(conn, text):
         'On March 12, 2026, PETROV texted @northstar and asked: "need 2 more by friday".',
     ],
 )
+@pytest.mark.usefixtures("any_date_or_length")
 def test_claude_review_on_76ef80b_a_plain_claim_still_gets_no_event(conn, text):
     made, filler = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
     assert sorted(a.template_id for a in made) == ["record_time", "sender"], (text, filler.drops)
@@ -5718,3 +5829,75 @@ def test_words_that_say_which_way_a_call_went_need_a_row_that_reads_it(conn, tex
 def test_a_direction_free_call_claim_reads_whole_on_a_call_row(conn, text):
     filler = LocalAssumptionFiller(FakeModel("{}"), conn, template=DRAFT)
     assert filler.unread_words(text, (), {"call"}) == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["at least just over", "at least a little over", "no more than just over", "up to just under",
+     "at least about", "almost exactly", "about exactly", "barely", "within", "between one and",
+     "just over two to", "one or", "1 -"],
+)  # fmt: skip
+def test_a_length_with_words_no_list_reads_whole_is_refused(words):
+    """Read from the nearest word alone, "at least just over two minutes" failed a call of 400 s."""
+    from core.audit.assumption_filler import duration_range
+
+    with pytest.raises(Reject):
+        duration_range("three minutes", f"The call lasted {words} three minutes.")
+
+
+@pytest.mark.parametrize(
+    ("words", "same"),
+    [("upwards of", "over"), ("in excess of", "over"), ("close to", "about"),
+     ("shy of", "just under"), ("not quite", "nearly"), ("exactly", ""), ("a full", "")],
+)  # fmt: skip
+def test_more_words_for_a_bound_read_as_the_plain_one(words, same):
+    from core.audit.assumption_filler import duration_range
+
+    got, want = (
+        duration_range("two minutes", f"The call lasted {w} two minutes.") for w in (words, same)
+    )
+    assert got == want
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'On March 12, 2026, the FBI received the Telegram message "need 2 more by friday" from'
+        " PETROV.",
+        'On March 12, 2026, Agent Smith recorded the Telegram message "need 2 more by friday" from'
+        " PETROV.",
+        'The Telegram message "need 2 more by friday" from PETROV was received by the FBI on March'
+        " 12, 2026.",
+        'On March 12, 2026, PETROV told Agent Smith "need 2 more by friday".',
+        'PETROV wrote "need 2 more by friday" on a Post-it on March 12, 2026.',
+        'On March 12, 2026, PETROV sent the FBI the Telegram message "need 2 more by friday".',
+    ],
+)
+def test_a_name_the_case_does_not_know_leaves_the_date_unread(conn, text):
+    # each is a whole plain sentence, and the day is the FBI's, not the message's: read as the
+    # message's own, it contradicted a message of another day (own review of PR 394, filler 39)
+    made, filler = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
+    assert not any(a.template_id == "record_time" for a in made)
+    assert any("whom the case does not know" in d.reason for d in filler.drops), filler.drops
+
+
+@pytest.mark.parametrize("name", ["Mrs. PETROV", "PETROV Jr.", "Ana PETROV"])
+def test_a_title_or_a_first_name_the_case_does_not_know_is_somebody_else(conn, name):
+    text = f'On March 12, 2026, {name} wrote to @northstar on Telegram: "need 2 more by friday".'
+    made, filler = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
+    assert made == [], filler.drops
+
+
+def test_a_saved_contact_no_row_searches_leaves_the_claim_unproven(tmp_path):
+    # "from PETROV to @northstar was sent to Kay on March 12": the day is the sending to Kay
+    c = _case_with(
+        tmp_path,
+        "INSERT INTO accounts (id, source_id, locator, device_id, app, identifier, display_name)"
+        " VALUES ('acct:kay', 'item1', 'x', 'dev:item1', 'Phone', '2125550133', 'Kay')",
+    )
+    text = (
+        'On March 12, 2026, Kay received the Telegram message "need 2 more by friday" from PETROV.'
+    )
+    made, filler = build_text(c, text, ClaimType.COMMUNICATION, C05_ANSWER)
+    assert made == []
+    assert any("names 'Kay' but no assumption" in d.reason for d in filler.drops), filler.drops

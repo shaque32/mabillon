@@ -43,7 +43,8 @@ _UNEXPECTED_PAGE = (
     "</title></head><body style='font-family:system-ui,sans-serif;max-width:40rem;margin:3rem "
     "auto;padding:0 1rem;line-height:1.5'><h1>Something went wrong</h1><p>"
     + UNEXPECTED
-    + "</p><p>Nothing in the case changed because of this error.</p><p><a href='/help'>Save a"
+    + "</p><p>If you were saving something, check whether it was saved before you do it "
+    "again.</p><p><a href='/help'>Save a"
     " bug report</a> &middot; <a href='/'>Back to Mabillon</a> (or use your browser's Back"
     " button)</p></body></html>"
 )

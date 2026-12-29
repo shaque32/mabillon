@@ -4,21 +4,21 @@ The technical source of truth for what Mabillon (formerly Baker) does today. Eve
 checked against code, tests or recorded runs. Where something exists only on an unmerged branch,
 or is only reported in a changelog entry or project record, it says so.
 
-- **As of:** 2026-12-24 (status refresh after #373)
-- **main:** `eca1268` (merge of #373, 2026-12-24). Everything merged through #375 and #373 is covered.
+- **As of:** 2026-12-25 (status refresh after #388 and #387)
+- **main:** `21654f0` (merge of #387, 2026-12-25). Everything merged through #388 and #387 is covered.
 - **Verified on:** main `45ffb96` for every version below, read from the code at that commit,
   except the constants changed since, re-read at main `ab3978e` or later: rules 0.8.1 (#335, re-read at `3cae9a2`),
   claims prompt v1.1 with the claim proposal checks and 1,500-character limit (#305, re-read at `4eb28b0`),
-  citation tracer 0.3.0 (#331), and the versions #289 set, re-read at `1c3e59c`: contracts and
-  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`; 0.4.2 since #307, re-read at `bf703c0`), report 0.45.0 (0.45.2 since #370, re-read at `906655e`), assumption filler 20 (21 since #311, re-read at `2063484`; 22 since #354, re-read at `aed8800`; 23 since #312, re-read at `fd4bb2a`; 24 since #332, re-read at `4125399`; 25 since #303, re-read at `7192e65`; 26 since #304, re-read at `8d25ce0`), retriever 0.3.0,
+  citation tracer 0.5.1 (#331; 0.3.1 since #369, 0.5.0 since #376, 0.5.1 since #388, re-read at `21654f0`), and the versions #289 set, re-read at `1c3e59c`: contracts and
+  schema 0.10.0, `leapp` 0.4.0 (0.4.1 since #341, re-read at `0d41274`; 0.4.2 since #307, re-read at `bf703c0`; 0.4.3 since #369 and 0.4.4 since #336, re-read at `21654f0`), report 0.45.0 (0.45.2 since #370, re-read at `906655e`; 0.47.0 since #369 and 0.48.0 since #388, re-read at `21654f0`), assumption filler 20 (21 since #311, re-read at `2063484`; 22 since #354, re-read at `aed8800`; 23 since #312, re-read at `fd4bb2a`; 24 since #332, re-read at `4125399`; 25 since #303, re-read at `7192e65`; 26 since #304, re-read at `8d25ce0`), retriever 0.3.0,
   alternatives 1.1.0 (1.2.0 since #323, re-read at `418c014`) and the check versions (count 1.5.0, absence 1.2.0, sender 1.3.0, time 1.3.0
   (1.4.0 since #307, re-read at `bf703c0`; 1.5.0 since #304, re-read at `8d25ce0`; count 1.5.1, absence 1.2.1 and caller 1.0.1 since #308,
   re-read at `38a4eb3`), weekday 1.1.1, same_account 1.0.2; absence 1.3.0, caller 1.1.0, count 1.6.0, sender 1.4.0, time 1.6.0 and
-  weekday 1.2.0 since #323, re-read at `418c014`), affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`, validation scorer 1.8.0 since #367, re-read at `8380143`, and absence 1.3.1, caller 1.1.1, count 1.6.1, sender 1.4.1, time 1.6.1, weekday 1.2.1 and alternatives 1.2.1 since #372, re-read at `906655e`. The 2026-12-17
+  weekday 1.2.0 since #323, re-read at `418c014`), affidavit reader govdoc-pdf/5 since #365, re-read at `d382116`, validation scorer 1.8.0 since #367, re-read at `8380143`, and absence 1.3.1, caller 1.1.1, count 1.6.1, sender 1.4.1, time 1.6.1, weekday 1.2.1 and alternatives 1.2.1 since #372, re-read at `906655e`, and import check 1.3.2 since #369, bundle format 1.4.0 since #388 and rules 0.8.1 again, re-read at `21654f0`. The 2026-12-17
   refresh applied the 52 pending `docs/changelog/` edits of the PRs merged from #248 to #325, set
   `Where:` to main on the 77 entries of the PRs merged from #246 to #325, and took each PR's
   merge date from GitHub; the 2026-12-19 refreshes applied the pending edits of #326, #302, #329,
-  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304, and the 2026-12-22 refreshes those of #323 and #365, and the 2026-12-24 refreshes those of #367, #372 and #370 (#358, #359, #363, #371 and #373 record no status change; #328 and #340 change a developer review
+  #316, #337 and #334, and the 2026-12-20 refreshes those of #335, #305, #289, #344, #341, #346, #350, #307, #308, #311, #354, #312 and #332, and the 2026-12-21 refreshes those of #303 and #304, and the 2026-12-22 refreshes those of #323 and #365, and the 2026-12-24 refreshes those of #367, #372 and #370, and the 2026-12-25 refresh those of #382, #369, #376, #380, #379, #336, #386 and #388 (#358, #359, #363, #371, #373 and #381 record no status change; #387 adds the CodeRabbit review steps to CLAUDE.md, with no entry; #328 and #340 change a developer review
   skill and #330 adds a design doc, none with an entry; #331 and #345 record no status change). None re-ran `make check` or `make eval` (section 10 is still the 2026-11-08
   run, with later figures marked reported), re-ran any timing, benchmark or validation figure
   (each is marked reported, with its hardware and date), or re-checked line numbers outside
@@ -37,7 +37,7 @@ or is only reported in a changelog entry or project record, it says so.
   (`core/audit/quotes.py`, `VERSION`). Since #91 it also appears, with the Mabillon build and
   rule versions, in the report's top line, on the case overview screen and in the eval's
   `run.json`, and each model run's seed is in the report's versions table.
-- **Report version:** **0.45.2 on main** (`core/report/html.py`, `REPORT_VERSION`). Since 0.10.0
+- **Report version:** **0.48.0 on main** (`core/report/html.py`, `REPORT_VERSION`). Since 0.10.0
   (#108): 0.11.0 a scoped bundle's report says what it left out (#104); 0.12.0 Examiner activity
   section (#111); 0.13.0 the product named Mabillon (#127); 0.14.0 each verdict traced and "What
   can be checked again" (#131); 0.15.0 states the local repeat-check result for the tested model
@@ -57,25 +57,36 @@ or is only reported in a changelog entry or project record, it says so.
   counsel's (#299); 0.44.0 a paragraph read whole across page breaks and footnotes (#300); 0.45.0 message services
   and call kinds (#289); 0.45.1 explanation lines say only what their rows show, wording only (#372);
   0.45.2 what two phones each hold of one exchange is counted by pairing the messages one to one,
-  by words and time (#370). Each
+  by words and time (#370); 0.47.0 a time LEAPP holds as a bare count of seconds is named beside the
+  value ("printed 1706799845 (UTC epoch seconds)"), not inside it (#369; 0.46.0 was set aside for
+  another change); 0.48.0, one number for the PRs merged together in #388: a name that holds a word
+  Mabillon never prints is listed under the claim as a record's value (#380), a Timeline sentence no
+  longer ends at a short month before its day or at a rank (#379), and a zone the expert gave a phone
+  the import found to have changed zone is listed in Limitations as set aside, with who gave it and
+  when (#336). Each
   entry in `docs/changelog/` names its own bump.
 - **Importers (main):** Cellebrite UFDR `ufdr` 0.4.4 (`core/ingest/ufdr.py`; 0.3.0 #117,
   0.3.1 #130, 0.3.2 #145, 0.4.0 #297, 0.4.1 #299, 0.4.2 #318, 0.4.3 #322, 0.4.4 #325);
   Cellebrite Excel and PDF 0.4.4 (`core/ingest/cellebrite_common.py`; 0.3.0 #129, 0.3.1 #139,
   0.3.2 #145, 0.4.0 #297, 0.4.1 #299, 0.4.2 #318, 0.4.3 #322, 0.4.4 #325); Magnet AXIOM 0.3.4
   (`core/ingest/axiom.py`; 0.2.0 #116, 0.2.1 #145, 0.3.0 #297, 0.3.1 #299, 0.3.2 #318, 0.3.3
-  #322, 0.3.4 #325); iLEAPP and ALEAPP output `leapp` 0.4.2 (`core/ingest/leapp.py`; 0.1.0
+  #322, 0.3.4 #325); iLEAPP and ALEAPP output `leapp` 0.4.4 (`core/ingest/leapp.py`; 0.1.0
   #264, 0.2.0 #268, 0.3.0 #274, 0.3.1 #297, 0.3.2 #299, 0.3.3 #337: an ALEAPP phone with no
   battery-table zone takes it from Samsung Digital Wellbeing's zone change log when that log
   names one zone only; 0.4.0 #289: message services and call kinds; 0.4.1 #341: a database
   LEAPP read under two paths, such as a Magisk mirror, stores each record once; 0.4.2 #307: a sent MMS's From is the phone's own account only when it is a number of 7 or more
-  digits that no SMS, MMS or Google Messages row on the phone names as a party, at most two such numbers, and every messages table was read): phone messages, calls and
+  digits that no SMS, MMS or Google Messages row on the phone names as a party, at most two such numbers, and every messages table was read; 0.4.3 #369: raw times and message texts exactly
+  as LEAPP wrote them, and an output where one message id names two messages is refused in plain words;
+  0.4.4 #336: every zone source of the pinned parsers): phone messages, calls and
   contacts,
   and the chat and app call tables that matched a UFDR of the same public phone; every other
   artifact is listed as not imported, and a table missing a column it reads is not read; a LAVA
   database over 2 GB (or a smaller one the computer lacks memory to load) is read from a
   temporary plain copy, removed (best effort) when the import ends; the Android zone is read from
-  ALEAPP battery usage v4 and v9; zone names that are one clock over the phone's records (the
+  ALEAPP battery usage v4 and v9; since 0.4.4 also from iLEAPP Biome Device.TimeZone, ALEAPP Device
+  Health Services battery tables and a bug report's zone, and a powerlog name whose stated offset it
+  lacks sets no zone; a phone with no one zone has its known zone spans recorded and listed on the
+  coverage page, not yet read by checks (#336); zone names that are one clock over the phone's records (the
   same UTC offset at every instant from its first to its last dated record) set one zone, the
   name recorded last, with every name on the coverage page (#297). Since #145 each records
   `format_check` and an `import.format` audit entry (format notice version 1.1.0,
@@ -126,12 +137,12 @@ or is only reported in a changelog entry or project record, it says so.
   `govdoc-pdf/5` (`core/ingest/govdoc.py`, #300, #365); challenge step 1.0.0
   (`core/audit/challenge.py`); testability step 0.3.0 (`core/audit/testability.py`, #265);
   pipeline 0.2.1 (`core/pipeline.py`; 0.2.0 #104, 0.2.1 #299); reproducibility bundle format
-  1.3.0 (`core/bundle/export.py`, #299); validation scorer 1.8.0
+  1.4.0 (`core/bundle/export.py`; 1.3.0 #299, 1.4.0 #388); validation scorer 1.8.0
   (`eval/validation/score_hickman.py`; 1.4.0 #259, 1.4.1 #262, 1.5.0 #263, 1.6.0 #271, 1.7.0
   decided recall and the always-Unproven baseline on the card, `--plan v5|v6` bars, #294; 1.8.0 #367);
-  import check 1.3.1 (`eval/validation/import_check.py`, eval only; #319, #321, #322, #324,
-  #325);
-  citation tracer 0.3.0 (`eval/fidelity/trace_citations.py`, eval only; #299, #320, #331);
+  import check 1.3.2 (`eval/validation/import_check.py`, eval only; #319, #321, #322, #324,
+  #325, #369);
+  citation tracer 0.5.1 (`eval/fidelity/trace_citations.py`, eval only; #299, #320, #331, #369, #376, #388);
   key-evidence loss report 1.0.0 (`eval/loss_report.py`, #148).
 - **Build stamp:** before #91, the version a report printed was `PIPELINE_VERSION`
   ("0.1.0", `core/pipeline.py`), a constant that cannot tell two builds apart. #91 (merged
@@ -177,7 +188,7 @@ coverage: one wrong "supported" is the failure that counts most.
 | 1. Import | Opens each input read-only and SHA-256 hashes it. The browser case workflow also copies it into the case folder, and the importer refuses to store a copy whose bytes no longer match the upload's hash (nothing is stored; `tests/test_import_changed.py`, #88); `mabillon import` on the CLI reads the original path and keeps no copy. In an encrypted case each copy is renamed input-<random> once its import is stored; the real name is in the encrypted database (#230). Every evidence source shows a format notice (#145, section 8 item 1) | `core/ingest/`, `core/casework/cases.py`, `cli/main.py` | No |
 | 2. Normalize | Writes canonical rows; every row has a `source_ref`; times stored UTC with the original offset and raw value | `core/ingest/`, `core/schema.sql` | No |
 | 3. Enrich | Full-text search, local time, derived record text | `core/enrich/` | No |
-| 4. Claims | Splits the document into paragraphs; the case's model proposes atomic claims; the expert edits the list. "Accept all" leaves communication and timing proposals with no quote, clock time, telephone number, account or file name for one-by-one decisions (`core/claims/guard.py`, #301) | `core/claims/` | Case's model: local 14B, or Opus 5.5 on a Fast case (#254) |
+| 4. Claims | Splits the document into paragraphs; the case's model proposes atomic claims; the expert edits the list. "Accept all" leaves communication and timing proposals with no quote, clock time, telephone number, account or file name for one-by-one decisions (`core/claims/guard.py`, #301), and claims that write a name, number, date or time their paragraph does not (#379) | `core/claims/` | Case's model: local 14B, or Opus 5.5 on a Fast case (#254) |
 | 5. Assumptions | Fills fixed templates per claim type; values must be tied to the document or case data, or the proposal is refused. A message's quoted words must sit inside quotation marks; a party the claim writes only as the one written to is never the sender; coverage is judged only on proposals that fit their template (#160). A count of "times" is refused; counts of calls (#169) and of one side's messages ("X sent Y three messages") or "exchanged" messages (at least one each way, never failed on one side's silence; #172) are filled, though #160 first refused them; a phone the claim writes as one side of such a count is its exact owner, an "exchanged" claim the model gave as one event is read as that count, and a direction count whose claim quotes anything but a side's name is refused (#255). Code adds a meaning assumption on the claim's one quoted message (a message quote may follow its recipient and app, 'wrote to Y on App'; none when the claim quotes two messages; #255) and a sender for the writer the claim names; every quoted message needs a sender; runs record the filler version. Code reads a call's parties from the claim on the one app it names; the time check reads a call with an app as that app's calls only. stated_sender reads more wordings of a message's writer; a phone written as an account is its own accounts on the named app; counts may be written in words (#164). It also reads native calls by number, one number written several ways as one party, a text message's number written on no app on the case's one app of a phone's own messages (never in the call log, never for a count or an absence), bare digits as the WhatsApp id holding exactly those digits (#255), writers from "instructed ..., writing" and "after receiving it from", part-day ranges on a stated day, and open no-contact ranges ("never", "before", "since") to the extraction's first or last dated record; a no-contact claim between one phone and one other party reads the phone as its own accounts, through its exact owner by confirmed stipulation, with the other party read from the claim's words (a number on every app the claim leaves open, an address only on an app it names), and refuses otherwise (#255); code-made assumptions say "Filled from the claim's wording." (#169). A person is read by their name or by an alias the expert entered (whole only; an alias two persons share matches neither) (#186). It reads a whole day tied to an event the expert entered (the day of, the day before or after, N days before or after; one-day events only; schema 0.7.0, #201). Code reads who placed a call from a claim's plain wording ("placed a call to", "called", "received a call from", "missed a call from") as a caller assumption (identity), with a core event assumption beside a missed call; a phone written as one side of a plain call clause counts as a side for a call count (#255). A communication, timing or count claim is tested only when every person it names, the one a quoted message went to included, is tied to the records its assumptions test, and a day it dates from another day has a time range (#257). A claim that times one act from another ("six minutes later"), or times what a message refers to, gets no time range from its stated time (#261). A communication, timing or count claim with words no check reads gets a code-made event that only an expert can carry; a message row gets the app the claim names; a row a check reads gets no minute range for a time stated to the second (#265). The filler refuses a person_identity naming no account, handle, time or quoted message, on a communication, timing or count claim, only when it names one person, the one confirmed owner of a phone whose accounts are exactly theirs, and every phone and app it names is one of their phones or an app their phones' accounts hold (a shared owner, another phone or another app keeps the row); reads "connected" beside a tested call length; reads a call 'that was answered (or connected) and lasted ...', 'placed a call from the TARGET PHONE to ...' (its exact owner only) and an unlabelled id beside a name (one account only) for its caller row; and times 'a call from SUBJECT-2's number, (919) ...' as the number when a core identity row ties them, with a core event row for the rest (#273). It reads who placed a call written with an ordinal ('a second Signal call', the ordinal keeping a core event) or with the other side named by what the log shows ('the party displayed as "X"', an account side only), and reads a stated length as tested only where it is the length a row tests, so any other stated length ('a 30 second call that lasted about two minutes') keeps a core event and the claim stays Unproven (#279). More ways to name a call's other side as a saved contact or a phone number ('the phone number "X"', '"X" (a number)', '"X", who is his contact') keep a core event, so such a claim stays Unproven until an expert accepts that part (#282). It reads no clock time for the second of two acts a claim joins in order (', after which X wrote', 'followed by', 'and then'), nor gives a quoted message that an answer answered the answer's time, and a row with no quote in a claim of two acts keeps no clock time unless the claim puts both acts at one time, so such a claim goes untested rather than tested in a borrowed window (v5 fidelity audit, V150; #283, #285). The claim's paragraph is read whole across page breaks and footnotes (filler 19, #300). A claim writing only "iMessage" or only "SMS" reads that stored service on an app holding both (filler 20, schema 0.10.0, #289). Every quoted span of a claim is read whole: words, digits or symbols no row's quoted words cover keep a core event, though added sentence punctuation (. , ; : or a lone dash or apostrophe) does not; an added ? or ! inside the quote holds the claim (filler 22, #354; filler 23, #312) | `core/audit/assumption_filler.py` | Case's model (#254) |
 | 6. Checks | Deterministic checks: sender, identity, caller (#255), timing, weekday, count, absence. The sender check fails only when a record or a confirmed fact says the sender is someone else (a phone's own account, a confirmed link, or a copy the owner's phone received), and the sender and time checks never judge words that are only part of a sentence of a message (#257). The time check reads a call row that leaves the phone's side blank as the phone owner's call, by the one confirmed device_owner stipulation (#273), and reads a received phone message from a LEAPP source (iLEAPP or ALEAPP) with no stored receiver as to the phone's owner by the device_owner stipulation (#307). A call row that names neither side holds an absence, an exact or at-most call count and a caller open, and is cited; a call row that names only the phone's own side, or on a phone no party owns one that sets only one party's side, holds a caller open (#308). The absence check is inconclusive, never a pass, when a party holds no account on an app the claim names (#255); absences scoped to calls alone are tested on every app's calls, and call counts with no app named on the phone's own call log (#287). Rows that may hold a party's number in another spelling or form ("+1 X", "1X", "X", "tel:", an extension, seven digits, a chat app) hold absences, exact and at-most counts, the caller, time (a quote, or a call's length, also with one party and the phone) and weekday checks open; no two spellings are read as one party's, a phone's own line written another way is held the same way, and a row that may name one line twice, in two spellings, never decides (#323). A call's stated length or 'answered' fails when every call between the two sides in the window has another recorded length (policy P1); a call that may fit with a number tied to no one keeps it open (time check 1.5.0, #304) | `core/audit/checks/` | No |
 | 7. Retrieval | Structured filters plus keyword ranking, with surrounding messages and the other phone's copy | `core/audit/retrieval.py` | No |
@@ -187,7 +198,7 @@ coverage: one wrong "supported" is the failure that counts most.
 | 11. Verdict | `decide_verdict` applies rules 0.8.1 (0.5.0 #228, 0.6.0 #275, 0.7.0 #288, 0.8.0 #316, 0.8.1 #335) | `core/audit/rules.py` | No |
 | 12. Invariants | Re-checks each decision against stored records; a violation rolls back the claim and fails the run | `core/audit/invariants.py` | No |
 | 13. Review | Expert accepts, dismisses or reopens evidence and confirms verdicts; hash-chained audit log. Each page the examiner opens is logged as a page view; Activity tab, CSV and `mabillon activity` (`core/review/activity.py`, #111). The expert acknowledges each withheld model rationale before confirming or overriding the claim's verdict (`rationale.acknowledge` in the audit log, #138) | `core/review/` | No |
-| 14. Report | HTML report with findings, limitations, source hashes, model runs and rule version. Each decided claim traces its verdict per core assumption: what the rules relied on, who proposed it (model, code or expert) and the expert's step; a "What can be checked again" section says verdicts re-derive from recorded labels and decisions, and that a hosted model's labels cannot be regenerated exactly (#131). A stance rationale that uses a forbidden word is withheld from its row and listed under Withheld model rationales; Mabillon's own text is still checked whole (#138). Same inputs, versions and expert decisions give the same report hash, time fields masked; it agrees with the review screen on each claim's status, verdict and evidence ids (`tests/test_report_consistency.py`, synthetic case01) | `core/report/` | No |
+| 14. Report | HTML report with findings, limitations, source hashes, model runs and rule version. Each decided claim traces its verdict per core assumption: what the rules relied on, who proposed it (model, code or expert) and the expert's step; a "What can be checked again" section says verdicts re-derive from recorded labels and decisions, and that a hosted model's labels cannot be regenerated exactly (#131). A stance rationale that uses a forbidden word is withheld from its row and listed under Withheld model rationales; Mabillon's own text is still checked whole (#138). A name that holds a word Mabillon never prints is listed under the claim as a record's value and never stands in one of Mabillon's sentences; if one of Mabillon's own lines ever held such a word, that claim is named as not shown and the rest is written (report 0.48.0, #380). Same inputs, versions and expert decisions give the same report hash, time fields masked; it agrees with the review screen on each claim's status, verdict and evidence ids (`tests/test_report_consistency.py`, synthetic case01) | `core/report/` | No |
 
 Each claim is committed when it finishes, so the expert can review early claims while the audit
 runs, and a stopped run resumes from stored model outputs (`core/pipeline.py`,
@@ -448,9 +459,14 @@ communication and timing proposals with no quote, clock time, telephone number, 
 name for one-by-one decisions (`core/claims/guard.py`), and the Claims table shows each proposed
 claim's paragraph in a fold, open for those claims. Since #305 (claims.md v1.1, unmeasured: the
 check above was on v1.0), a proposed claim is dropped when a double-quoted span in it, or a single-quoted span of three
-or more words, is not in its paragraph as whole words ("quote not verbatim in paragraph") or when it writes a capitalized
-name, handle, email address or file name its paragraph does not ("name not in paragraph"), and
-the length limit is 1,500 characters (`core/claims/extract.py`).
+or more words, is not in its paragraph as whole words ("quote not verbatim in paragraph"), and the length limit is
+1,500 characters (`core/claims/extract.py`). Since #379, a claim with a name, or a number, date or time whose
+digits all appear in its paragraph but not as the claim writes them, is marked and left out of Accept
+all; a claim with digits found nowhere in its paragraph is still dropped ("numbers not in
+paragraph"), and handles, accounts, files, labels and quotes that do not match still drop it. Set up lists each paragraph where a proposal was left
+out and each sentence with no proposed claim (#379). A claim extraction re-test on 2026-12-24
+failed six of eight bars (reported in the description of #379; not re-run here, and the bars have not been
+re-measured on new documents since #379).
 
 **Local 14B speed (one timed case01 run on 2026-12-07; the other figures are per call or projected)**
 - Measured 2026-10-09: 43.0 s per stance call (plain runtime), MacBook Air M4 24 GB.
@@ -610,6 +626,9 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    "Files and their SHA-256 hashes (chain of custody)". An Activity tab lists the examiner's page
    views, and the report has an Examiner activity section whose table is opt-in per case, off by
    default (#111).
+   Enter in a text box never records a decision; the examiner clicks the button (since 2026-12-25,
+   #386). Cases reviewed before that can hold an accepted evidence item, a confirmed identity link
+   or an accepted agent proposal that was entered by Enter.
 4. **Analysis pages (code only, never change verdicts):** Identities (proposed account-to-person
    links, expert confirms), Timeline check and Gaps, Selection audit (what the document left
    out), Context Restore (find pasted exhibit quotes, draft the full-extraction request), Other
@@ -634,7 +653,8 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    them as the expert's statement (schema 0.7.0, #201).
    The examiner can give a phone's time zone when its extraction records none (an IANA place
    name; `mabillon set-device-zone` or the devices table; listed in Limitations as the
-   examiner's statement; #253).
+   examiner's statement; #253). Not for a phone the LEAPP import found to have changed zone: none
+   can be given, and its timed claims stay untested; a zone given before is listed as set aside (#336).
    Case backup: `mabillon backup` and "Back up this case" make a verified copy of a case folder
    (`core/casework/backup.py`, #230), logged as case.backup; claim moves are logged as
    claim.move (#230). From the first-run walkthrough (#223): re-run verdicts keeps an expert's
@@ -655,11 +675,13 @@ a Wilson 95% interval. On case01 0 false supported of 12 non-supported claims al
    review, logged with its SHA-256, encrypted for an encrypted case; opt-in parts include
    "activity") and `mabillon verify-bundle` (offline; re-derives every verdict of the exported
    run from recorded labels and expert decisions; for a bundle from another report or bundle
-   version it names the commit to verify with; `docs/bundle.md`); CLI only. Bundle format 1.3.0
-   (#299): verify-bundle binds each import's rows (import.rows), claim progress rows, time
+   version it names the commit to verify with; `docs/bundle.md`); CLI only. Bundle format 1.4.0
+   (1.3.0 #299, 1.4.0 #388): verify-bundle binds each import's rows (import.rows), claim progress rows, time
    format, verdict JSON and exhibit matches, and lists what it does not bind (`docs/bundle.md`,
    "What no check binds"). A scoped bundle lists the message services and call kinds it leaves
-   out by hash too (#370); before that, the default export refused most LEAPP cases.
+   out by hash too (#370); before that, the default export refused most LEAPP cases. The list
+   before the confirmation gives the names and quotes of left-out records the report has to list
+   (#388).
 7. **Pilot support (#92):** a Help tab on every screen page with the support contact, a short
    what-Mabillon-does, and a bug report shown in full before it is saved (`/help/bug-report.json`,
    `mabillon bug-report`), built from an allowlist with no case names, paths, text or hashes
@@ -785,12 +807,24 @@ their rows show, wording only, absence 1.3.1, caller 1.1.1, count 1.6.1, sender 
 weekday 1.2.1, alternatives 1.2.1, report 0.45.1 (#372); the default bundle of a LEAPP case exports
 again, and what two phones each hold of one exchange is counted by text and time, report 0.45.2 (#370); status refresh (#375);
 app look: one font, one pill, flat cards, one column, no status change (#373).
+Merged 2026-12-25: the dependency audit ignores one Pillow advisory with no fixed version, CI only (#382);
+LEAPP import 0.4.3, raw times and texts as written and a repeated message id refused, import check 1.3.2,
+report 0.47.0 (#369); claim pages and the report open faster on a large phone, no status change (#381);
+one merge train (#388) that merged citation tracer 0.5.0, eval only (#376), a record's own words never
+block the report or a page (#380), claim checks keep true claims and Set up names what a proposal left
+out (#379), LEAPP import 0.4.4 reads every zone source (#336) and Enter never records a decision (#386),
+with report 0.48.0, bundle format 1.4.0 and citation tracer 0.5.1; the CodeRabbit review steps in
+CLAUDE.md, no status change (#387).
 Closed without merging: #238 and #239 (the counsel review actor and counsel guidance; the
 counsel-as-examiner direction was dropped 2026-11-07), #245 (the plan C CLAUDE.md wording,
 replaced by #250), #50 (small stance model, parked), and #191, #233, #237.
-Open on 2026-12-24:
-#336 (LEAPP zone sources), #376 (citation tracer 0.5.0, eval only); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
-#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports), #369 (LEAPP import 0.4.3), #377 (records nearest an untested claim); Dependabot #242. None
+Open on 2026-12-25:
+#383 (claim types, limits and vague wording checked by code before Accept all), #384 (affidavit reader
+govdoc-pdf/6), #385 (claim proposal takes the day from an earlier paragraph); drafts #203 (site), #240 (per-claim guidance), #241 (hosted agent bench, eval only),
+#244 (plan C model server pieces), #364 (message services and call kinds on Cellebrite and AXIOM imports), #377 (records nearest an untested claim),
+#389 (five page lines that could be untrue), #390 (validation scorer, v6 readiness marks, eval only), #391 (rules 0.9.0
+to 0.11.0 and caller 1.2.0), #392 (citation tracer 0.6.0, eval only), #393 (a large phone's audit reads its records
+once), #394 (second merge group); Dependabot #242. None
 of them is described above as on main. PRs #70, #80, #90 and #100 are empty Grok Product review
 PRs, never merged.
 
@@ -931,7 +965,8 @@ Windows, 2 on Ubuntu) and a last job that checks the parts together ran every co
 exactly once (#314). A first-case workflow (`first-case`, Ubuntu and Windows) walks an
 examiner's first case in headless Chromium against the real screen with scripted model answers,
 from a new encrypted case to the saved report and unlocking with the recovery key, from a source
-checkout and from the installed copy on Windows and Mac (#295). CI also runs pip-audit (`dependency-audit` workflow) and Dependabot
+checkout and from the installed copy on Windows and Mac (#295). CI also runs pip-audit (`dependency-audit` workflow), which ignores one Pillow advisory
+(CVE-2026-137940) that Mabillon's code never reaches and that has no fixed version yet (#382), and Dependabot
 opens monthly update PRs (#230). Greptile reviews every PR, and its clean pass is the merge gate
 (#227, `docs/MERGING.md`).
 

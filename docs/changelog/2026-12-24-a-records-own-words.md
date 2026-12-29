@@ -35,16 +35,17 @@
     left-out name and left-out quoted words that say the same are two items in it. The check takes
     only the kinds of name an export writes, and the report prints a kind as text, never as markup.
     Report 0.48.0.
-- Where: PR #380
+- Where: main (#380 via #388, merged 2026-12-25)
 - Verified: `tests/test_record_words.py`, on synthetic case01. The four words in 36 text fields, and
   six names in every name field and as the examiner's: no page and no bundle refused, no claim left
-  out, and none of the words outside a cited or typed span. The 23 lines that five reviews of the PR
-  got printed or named: each is refused, or says the label. A name of every field can be listed
+  out, and none of the words outside a cited or typed span. The 26 lines that the reviews of the PR
+  and of #388 got printed or named: each is refused, or says the label. A name of every field can be listed
   with its records, and every page that prints an event's name opens. One of the words planted between two of
   Mabillon's own in every stored check line, search line and link note, while every one of those
   fields holds it too: all refused. Outside the suite: 145 runs with a name in one field at a time
   (case01 and case05) and 80 cases of random awkward names (case01, case03, case05, case06; the
-  overseer's probe), none refused after the last fix. For case01 and case05, whose names hold none of
+  overseer's probe), none refused after the last fix then. Both were run before a3956219 (#388), which
+  can refuse more lines that hold an ordinary name with double quotes in it. For case01 and case05, whose names hold none of
   the words, the report, both bundles and every page crawled are the same bytes as main's but for
   the version, times and hashes.
 - Open: names and quotes are found by the words around them, not marked where a line is written. So
@@ -56,7 +57,4 @@
   each line is written is planned for later, with labels a stored text cannot imitate. A name listed for a record the bundle leaves out cannot be compared with that record.
 - Affects: capabilities (the report, the pages and the bundles open for cases they refused) and the
   bundle's `withheld.jsonl`. No verdict, check, quote or time changes.
-- Status doc: pending: in the report's description, add "a name that holds a word Mabillon never
-  prints is listed under the claim as a record's value and never stands in one of Mabillon's
-  sentences; if one of Mabillon's own lines ever held such a word, that claim is named as not shown
-  and the rest is written (report 0.48.0)."
+- Status doc: applied 2026-12-25

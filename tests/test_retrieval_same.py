@@ -33,7 +33,7 @@ WORDS = (
     # The last word folds further the second time it is normalized.
     "?? 👍🏽 \u0345a re-send \u1e9e\u0323\u0307gym"
 ).split()
-APPS = ("Telegram", "WhatsApp", "SMS", "Native Messages")
+APPS = ("Telegram", "WhatsApp", "SMS", "Native Messages", "Skype")
 T0 = datetime(2026, 3, 1, tzinfo=UTC)
 
 
@@ -71,6 +71,8 @@ def _phones(rng: random.Random) -> sqlite3.Connection:
         for n in range(6):
             app = rng.choice(APPS)
             ident = rng.choice(["@north", f"@u{n}", f"+1212555010{n}", f"212555010{n}", "User Ёж"])
+            if app == "Skype":  # one account under two spellings
+                ident = rng.choice(["live:.cid.a1", "8:live:.cid.a1", "live:.cid.b2"])
             aid = f"acc:{s}:{n}"
             conn.execute(
                 "INSERT INTO accounts (id, source_id, locator, device_id, app, identifier)"
@@ -173,7 +175,10 @@ def _query(rng: random.Random, conn: sqlite3.Connection) -> RetrievalQuery:
     if near and rng.random() < 0.4:  # a window that ends exactly a day before some message
         end = parse_ts(rng.choice(near)) - rng.choice([timedelta(0), retrieval.QUOTE_EDGE])
         start = end - timedelta(hours=rng.randrange(0, 30))
-    windowed = rng.random()
+    windowed, claimed = rng.random(), None
+    if windowed < 0.5 and rng.random() < 0.4:  # "on or about": the window reaches past the days
+        reach = timedelta(hours=rng.choice([1, 24, 72]))
+        claimed, start, end = (start, end), start - reach, end + reach
     return RetrievalQuery(
         account_ids=accounts,
         thread_ids=some("SELECT id FROM threads ORDER BY id", 1),
@@ -185,6 +190,7 @@ def _query(rng: random.Random, conn: sqlite3.Connection) -> RetrievalQuery:
         else (),
         start_utc=start if windowed < 0.6 else None,
         end_utc=end if windowed < 0.5 or windowed > 0.95 else None,
+        claimed=claimed,
         keywords=tuple(keywords),
         quote=quote,
         kinds=retrieval.ALL_KINDS
@@ -206,6 +212,31 @@ def test_random_queries_on_random_phones_get_the_same_answer() -> None:
             filled += bool(want)
         conn.close()
     assert filled > 1000  # most answers are not empty
+
+
+def test_a_call_on_two_phones_comes_with_its_copy_under_the_other_skype_spelling() -> None:
+    conn = _phones(random.Random(5))  # noqa: S311
+    conn.execute("DELETE FROM calls")
+    first, second = (r[0] for r in conn.execute("SELECT id FROM sources ORDER BY id LIMIT 2"))
+    for s, own, other in ((first, "live:.cid.a1", "live:.cid.b2"),
+                          (second, "8:live:.cid.a1", "8:live:.cid.b2")):  # fmt: skip
+        for n, ident in enumerate((own, other)):
+            conn.execute(
+                "INSERT INTO accounts (id, source_id, locator, app, identifier)"
+                " VALUES (?, ?, 'a', 'Skype', ?)",
+                (f"acc:{s}:skype{n}", s, ident),
+            )
+        conn.execute(
+            "INSERT INTO calls (id, source_id, locator, app, from_account_id, to_account_id,"
+            " direction, ts_utc, duration_s) VALUES (?, ?, 'c', 'Skype', ?, ?, 'incoming',"
+            " '2026-03-01T00:00:00Z', 30)",
+            (f"call:{s}:skype", s, f"acc:{s}:skype0", f"acc:{s}:skype1"),
+        )
+    q = RetrievalQuery(account_ids=(f"acc:{first}:skype0",), kinds=("call",))
+    got = search(conn, q, 5, 3)
+    assert [c.record_id for c in got] == [f"call:{first}:skype", f"call:{second}:skype"]
+    assert got == retrieval_reference.search(conn, q, 5, window=3)
+    conn.close()
 
 
 # ---------------------------------------------------------------- how long the records are kept

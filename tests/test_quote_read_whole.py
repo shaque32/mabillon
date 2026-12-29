@@ -134,6 +134,7 @@ def test_a_quote_longer_than_the_rows_read_holds_the_claim(case03, claim_id):
     assert decision.verdict is Verdict.UNPROVEN
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(LEAD_QUOTES))
 def test_a_second_quote_after_a_blanked_lead_holds_the_claim(case03, claim_id):
     # the glued form was SUPPORTED on main 30970e5 ("..., reading'with the cash'")
@@ -149,6 +150,7 @@ def test_the_rows_exact_words_still_stand(case03, claim_id):
     assert decision.verdict is Verdict.SUPPORTED
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 @pytest.mark.parametrize("claim_id", sorted(NO_QUOTE_ROW))
 def test_a_quote_no_row_reads_holds_a_claim_with_no_quote_row(case03, claim_id):
     # claim-wide (overseer, 2026-12-20): SUPPORTED on main on the call's time row alone

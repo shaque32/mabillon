@@ -95,10 +95,11 @@ from eval.fidelity.case_words import CaseWords  # noqa: E402
 from eval.fidelity.check_counts import Counts  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
+from eval.fidelity.claim_state import ClaimStates  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.5.1"
+VERSION = "0.8.1"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -490,6 +491,12 @@ class Rec:
     names: dict[str, str] = field(default_factory=dict)
 
 
+def _utc_said(r: Rec) -> str:
+    """A record's stored time as a check words it, to the second."""
+    t = parse_ts(r.ts_utc)
+    return f"{t.astimezone(UTC):%Y-%m-%d %H:%M:%S}" if t is not None else ""
+
+
 def case_records(case_db: Path) -> dict[str, Rec]:
     c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
     acct = dict(c.execute("SELECT id, identifier FROM accounts"))
@@ -740,6 +747,7 @@ def unbalanced(span: str) -> bool:
 _Q_RE = re.compile(r'<span class="q">(.*?)</span>', re.S)
 _JOIN_RE = re.compile(r'</span>(\s*|(?:</?mark>)+)<span class="q">')
 _OPTION_RE = re.compile(r"<option\b.*?</option>", re.S)
+_WORDS_BLOCK = "<details class='why-tech claim-words'>"
 _Q_OPEN = '<span class="q">'
 
 
@@ -954,7 +962,16 @@ _NEAREST = re.compile(
     r" is [^<()]*? (?:before|after) it \((?P<local>" + _LOCAL + "|" + _READING + r")\)",
     re.S,
 )
+# "The record is within the stated time (<time>)", "the record is 4 h after it (<time>)"
+_PLACED = re.compile(
+    r"\b[Tt]he record is (?:within the stated time|\d[^<()]*? (?:before|after) it)"
+    r" \((?P<local>" + _LOCAL + "|" + _READING + r")\)"
+)
 # a record under "Other explanations to check": its words, what was read, then its own line
+_AS_STORED = re.compile(
+    r"Time as stored: (?:<[^>]*>)?(?P<raw>[^<]*?)(?:<[^>]*>)?"
+    r" \((?P<utc>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\)"
+)
 _ALTERNATIVE = re.compile(
     r"<li>(?P<said>(?:(?!</li>|<li>).)*?)<span class='meta'>(?P<local>" + _LOCAL + r") \(printed "
     r"(?P<raw>[^<;:()]+(?: \([^<()]*\))?|[^<()]+(?: \([^<()]*\))?)\) · [^<]*?· (?P<id>"
@@ -1215,6 +1232,8 @@ class Tracer:
             self.searched,
             self.dated_records,
             self.nearest,
+            self.placed,
+            self.stored_time,
             self.alternatives,
             self.irrelevant,
             self.claim_page,
@@ -2630,6 +2649,25 @@ class Tracer:
                     f"no {m.group('what')} of the case is that one",
                 )
 
+    def placed(self, page: str, text: str, rep: Report) -> None:
+        """Where the Timeline says a record is, beside a time it is not compared with. Which record
+        the sentence means is read_timeline.py's to work out."""
+        for m in _PLACED.finditer(text):
+            rep.counts["records placed beside a stated time"] += 1
+            self._read.append(m.span("local"))
+            if not any(m["local"] in self._forms(r) for r in self.recs.values()):
+                rep.add(WRONG_TIME, page, _text(m[0]), "no record of the case has that time")
+
+    def stored_time(self, page: str, text: str, rep: Report) -> None:
+        """The time a near miss gives as its record stores it: as exported, and in UTC."""
+        for m in _AS_STORED.finditer(text):
+            rep.counts["times given as stored"] += 1
+            self._read.append(m.span())
+            raw = html.unescape(m["raw"])
+            at = {x.ts_raw or "not kept" for x in self.recs.values() if _utc_said(x) == m["utc"]}
+            if raw not in at:
+                rep.add(WRONG_TIME, page, _text(m[0]), "no record of the case stores that")
+
     def alternatives(self, page: str, text: str, rep: Report) -> None:
         """A record under "Other explanations to check": its own line, and each time in the
         sentence above it, which reads that record's time on this clock or another."""
@@ -3020,6 +3058,13 @@ def floor(tracer: Tracer, pages: dict[str, str], rep: Report) -> None:
         if n.startswith("evidence_")
         for x in re.findall(r"id='(ev:[^']+)'", t)
     }
+    if tracer.reader is not None:
+        # since #377 an untested claim's page lists the claim's own words (read_claim_words.py)
+        bare_claims = [c.id for c in tracer.reader.words.claims.values() if ClaimStates.untested(c)]
+        shown = [i for i in bare_claims if _WORDS_BLOCK in pages.get(f"claim_{i}.html", "")]
+        rep.counts["untested claims whose words are listed"] = len(shown)
+        for i in sorted(set(bare_claims) - set(shown)) if shown else []:
+            rep.add(MISSING_TEXT, f"claim_{i}.html", "nothing", "the lists of the claim's words")
     items = {e for by in tracer.items.values() for e in by}
     rep.counts["evidence pages expected"] = len(items)
     for e in sorted(items - own):

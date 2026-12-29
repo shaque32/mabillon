@@ -18,9 +18,10 @@ from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
 from eval.fidelity.import_lines import headline, lines
+from eval.fidelity.near_misses import steps
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_selection import unplaced
-from eval.fidelity.read_timeline import NOT_FOUND, summary
+from eval.fidelity.read_timeline import AS_WRITTEN, NOT_FOUND, summary
 from eval.fidelity.read_words import CASE_NAME, GO, PageReader, bare, rule
 
 Cells = list[list[str]]
@@ -350,7 +351,7 @@ def _import(r: PageReader, file: str, p: dict) -> list[str]:
                 " Reader before it is relied on.",
             }.get(str(p.get("importer")), UNREADABLE.format("this kind of file"))
         )
-    if left := lines(p):
+    if left := lines(p, r.services_told):
         out.append(
             f"Mabillon did not read all of {file}: {headline(p)} Records in the parts listed here"
             " are not in the evidence Mabillon reviewed, and times it could not read are not used."
@@ -459,8 +460,15 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
     for app in sorted(apps, key=lambda a: (a.casefold(), a)):
         if app.casefold() in WIDER:
             out.append(
-                f"{app} holds {WIDER[app.casefold()]} together. Its records do not say which kind a"
-                f" message is, so a record from {app} may be either, whatever word the claim uses."
+                f"{app} holds {WIDER[app.casefold()]} together."
+                + (
+                    " Unless a record's own line says which service it was stored as, it may be"
+                    " either"
+                    if r.services_told
+                    else " Its records do not say which kind a message is, so a record from"
+                    f" {app} may be either"
+                )
+                + ", whatever word the claim uses."
             )
     if v is None:
         return [*out, UNREADABLE.format("a claim that has no verdict")]
@@ -472,6 +480,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         )
     if s.to_confirm(c):
         out += [t.removeprefix(f"{CONFIRM}. ") for _, t in s.needs(c) if t.startswith(CONFIRM)]
+    out += steps(s.near_waiting(c))
     out.append(s.why(c))
     out.append(
         "The rules' exact words, the rule version and run, and how each core assumption was"
@@ -518,7 +527,7 @@ def _item(r: PageReader, it: Item) -> list[str]:
     if held := r.withheld(it):
         note = f"{note.split('. ')[0]}. {held.partition(' Acknowledge the withheld')[0]}"
     return [
-        f"{it.quote} {r.facts.exported(f)} {note}",
+        f"{it.quote} {r.facts.exported(f)}{r.day_note(it)} {note}",
         it.stance,
         it.tier,
         "Not reviewed",
@@ -658,7 +667,8 @@ def _timeline(r: PageReader) -> list[Part]:
     return [
         f"{summary(r)} Tolerance {r.timeline.minutes} min. Code reads the dates and ties a record"
         " to a statement only by the quoted words or call number in the same sentence. These"
-        " findings do not change any verdict."
+        " findings do not change any verdict.",
+        *([AS_WRITTEN] if r.timeline.rows else []),
     ]
 
 
@@ -881,9 +891,13 @@ def _table(r: PageReader, n: Node) -> object:
 
 @rule("report", "pre.letter")
 def _letter(r: PageReader, n: Node) -> object:
-    """The draft request: each file it asks for, as the case holds it."""
+    """The draft request: what it says was produced, and each file it asks for as the case holds
+    it. Its lines about exhibits are not read: see _restore."""
     db = r.facts.db
-    asked, full = [], []
+    m = re.search(r"\(Mabillon request draft ([\d.]+)\)", r.said(n))
+    first = m is not None and m[1] == "1.1.0"  # the letter as it was before 1.2.0
+    blank = "[not stated in the report]"
+    asked, full, kinds = [], [], []
     for sid, file, fidelity, extraction, sha, tool, at in db.execute(
         "SELECT id, file_name, fidelity, extraction_type, sha256, TRIM(COALESCE(tool_name, '') ||"
         " ' ' || COALESCE(tool_version, '')), extracted_at_utc FROM sources"
@@ -892,49 +906,88 @@ def _letter(r: PageReader, n: Node) -> object:
         if fidelity == "full_extraction":
             full.append(file)
             continue
+        kinds.append(fidelity == "curated_report")
         phones = [p for (p,) in db.execute("SELECT label FROM devices WHERE source_id=?", (sid,))]
-        how = (
-            "examiner-curated report"
-            if fidelity == "curated_report"
-            else "coverage not stated in the file"
-        )
-        blank = "[not stated in the report]"
+        how = "examiner-curated report" if kinds[-1] else "coverage not stated in the file"
+        kind = extraction.replace("_", " ")
         asked.append(
             f"{len(asked) + 1}. {file} ({how}) Device: {'; '.join(phones) or blank} Extraction type"
-            f" as reported: {extraction.replace('_', ' ')} Tool as reported: {tool or blank}"
-            f" Extraction date as reported: {f'{at} (UTC)' if at else '[not stated]'} SHA-256 of"
-            f" the file received: {sha}"
+            f" as reported: {kind if first or kind != 'unknown' else blank} Tool as reported:"
+            f" {tool or blank} Extraction date as reported:"
+            f" {f'{at} (UTC)' if at else '[not stated]'} SHA-256 of the file received: {sha}"
         )
     whole = (
         f"A full extraction was already produced for: {'; '.join(full)}. This request covers the"
         " other sources only."
     )
-    return r.same(n, f"{LETTER} {' '.join(asked)} {whole if full else ''} {SIGNED}")
+    if first:
+        said = f"{OPENING} {PRODUCED} {ASKS} listed: {WANTED} Reports produced so far:"
+    else:
+        said = (
+            f"{OPENING} {_produced(kinds)} {ASKS} listed, except what has already been produced:"
+            f" {WANTED} Files this request covers:"
+        )
+    return r.same(
+        n,
+        " ".join(
+            [said, *asked, *([whole] if full else []), SIGNED]
+            + [f"(Mabillon request draft {'1.1.0' if first else '1.2.0'})"]
+        ),
+    )
 
 
-LETTER = (
+def _produced(curated: list[bool]) -> str:
+    """What the files listed are, as far as each says."""
+
+    def which(held: bool) -> tuple[str, bool]:
+        ns = [str(i) for i, k in enumerate(curated, 1) if k == held]
+        if len(ns) == len(curated):
+            return "It" if len(ns) == 1 else "Each", False
+        return f"Item{'s' if len(ns) > 1 else ''} {', '.join(ns)}", len(ns) > 1
+
+    out = (
+        "The phone evidence produced in discovery so far includes the"
+        f" file{'' if len(curated) == 1 else 's'} listed below."
+    )
+    if any(curated):
+        who, many = which(True)
+        are = "are examiner-generated reports" if many else "is an examiner-generated report"
+        out += f" {who} {are}. {CHOSEN}"
+    if not all(curated):
+        who, many = which(False)
+        out += (
+            f" {who} {'do' if many else 'does'} not state whether everything in the extraction is"
+            " included."
+        )
+    return out
+
+
+OPENING = (
     "DRAFT FOR COUNSEL'S REVIEW. Generated by Mabillon from the imported sources. Not legal advice."
-    " Check every detail against the discovery before sending. [Date] [Name], [Title] [Office"
-    " of the"
-    " prosecuting attorney] [Address] Re: [Case caption], [Case number]. Request for complete phone"
-    " extractions and extraction documentation Dear [Name]: The phone evidence produced in"
-    " discovery"
-    " so far consists of the examiner-generated report(s) listed below. A report of this kind"
-    " contains only the records the examiner chose to include, so it does not show the full"
-    " contents"
-    " of the extraction it was generated from. To review that evidence completely, the defense"
-    " requests the following for each device listed: 1. The complete forensic extraction in its"
-    " native format (for example the full extraction package or image produced by the acquisition"
-    " tool, and any reader package made from it), with its hash values. 2. The extraction"
-    " summary or"
-    " acquisition report: acquisition method and extraction type, tool name and version, date and"
-    " time of acquisition, the examiner, and the hash verification results. 3. A description of how"
-    " the report was produced from the extraction: the filters, search terms, categories, date"
-    " ranges, tags or bookmarks used to select records, and the time zone and display settings"
-    " applied. 4. The examiner's notes and any processing logs for the extraction and the report."
-    " Reports produced so far:"
+    " Check every detail against the discovery before sending. [Date] [Name], [Title] [Office of"
+    " the prosecuting attorney] [Address] Re: [Case caption], [Case number]. Request for complete"
+    " phone extractions and extraction documentation Dear [Name]:"
+)
+CHOSEN = (
+    "A report of this kind contains only the records the examiner chose to include, so it does not"
+    " show the full contents of the extraction it was generated from."
+)
+PRODUCED = (
+    "The phone evidence produced in discovery so far consists of the examiner-generated report(s)"
+    f" listed below. {CHOSEN}"
+)
+ASKS = "To review that evidence completely, the defense requests the following for each device"
+WANTED = (
+    "1. The complete forensic extraction in its native format (for example the full extraction"
+    " package or image produced by the acquisition tool, and any reader package made from it), with"
+    " its hash values. 2. The extraction summary or acquisition report: acquisition method and"
+    " extraction type, tool name and version, date and time of acquisition, the examiner, and the"
+    " hash verification results. 3. A description of how the report was produced from the"
+    " extraction: the filters, search terms, categories, date ranges, tags or bookmarks used to"
+    " select records, and the time zone and display settings applied. 4. The examiner's notes and"
+    " any processing logs for the extraction and the report."
 )
 SIGNED = (
     "Please let me know when these materials will be available, or contact me to arrange a time to"
-    " inspect them. Sincerely, [Name] [Counsel for the defendant] (Mabillon request draft 1.1.0)"
+    " inspect them. Sincerely, [Name] [Counsel for the defendant]"
 )
