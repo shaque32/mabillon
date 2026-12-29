@@ -9,13 +9,15 @@
   numbers, as the Selection audit already said; the request letter still lists the line as not
   located. Matcher 1.2.0, report 0.56.0.
 - Where: PR #401
-- Verified: `tests/test_page_faults.py` (43 cut numbers, 38 whole ones), and the exhibit, selection
+- Verified: `tests/test_page_faults.py` (49 cut numbers, 43 whole ones), and the exhibit, selection
   and report tests.
 - Open: a range with spaces around its dash ("5 - 6 kilos") and a number with an ordinary space in
   it ("20 000") are still read as two numbers. After a word of time a fraction may be a date, so
   "at 8" is still found in "at 8 1/2" (not in "at 8 1/2 hours"). "€ 5" beside "€5" still reads as
   another symbol. "$500 for the car: call me now" beside "€500 for the car: call me now" is still
   found by the words after the colon, with the note that the words in front were not compared, as
-  before. An exhibit added before this change asks to be searched again once.
+  before. An exhibit added before this change asks to be searched again once. A line the exhibit
+  prints with a time after it is compared with that time for other symbols, so its near message is
+  not shown.
 - Affects: capabilities, customer-facing claims (fewer lines count as found; none is new)
 - Status doc: no change

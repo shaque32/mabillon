@@ -86,16 +86,19 @@ _NO_TIME_WORD = "(?<!@)" + "".join(
 _MEASURE = (
     r"(?=[^\S\r\n]?(?i:k|kgs?|kilos?|g|gs|grams?|mgs?|oz|ounces?|lbs?|pounds?|tons?|bricks?|bags?"
     r"|hours?|hrs?|minutes?|mins?|days?|weeks?|months?|years?|miles?|kms?|feet|foot|ft|inch|inches"
-    r"|in|yards?|liters?|litres?|gallons?|cups?|million|m|mil|grand|percent|times)\b)"
+    r"|yards?|liters?|litres?|gallons?|cups?|million|mil|grand|percent)\b)"
 )
 _MIXED = (
-    rf"(?<![\w.,:/])(?:[+-]|{_CUR}){{0,3}}(?:\d+{_GAP}*{_FRACTION_CHAR}"
-    rf"|{_NO_TIME_WORD}\d+{_GAP}+{_FRACTION}|\d+{_GAP}+{_FRACTION}{_MEASURE}|{_FRACTION_CHAR})"
+    rf"(?<![\w.,:/])(?:[+-]|{_CUR}){{0,3}}(?:\d+{_GAP}?{_FRACTION_CHAR}"
+    rf"|{_NO_TIME_WORD}\d+{_GAP}{_FRACTION}|\d+{_GAP}\d{{1,2}}/\d{{1,3}}(?![\d/]){_MEASURE}"
+    rf"|{_FRACTION_CHAR})"
 )
 _ONE = f"(?:{_MIXED}|{_WRITTEN})"
 _JOIN = r"(?:-|(?<=\d)'(?=\d)|(?<=\d)\u00a0(?=\d{3}(?!\d)))"
 _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
+_PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066b": ".", "\u066c": ","}  # Arabic marks
+_RUN_RE = re.compile(r"[^\S\r\n]{2}|[\t\v\f]")
 WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'"), ("‘", "’"))
 CLOSING_MARKS = ".,;:!?"
 
@@ -295,22 +298,28 @@ def cores(excerpt: str) -> list[tuple[int, int]]:
 
 
 def _plain_marks(text: str) -> tuple[str, Sequence[int]]:
-    """The text with every mark in its plain form, as in the tolerant fold ("．" is ".", an en dash
-    "-"), but with a space that holds a number together kept as one, and "½" as it is; and where
-    each character came from."""
-    if text.isascii():
+    """The text with every mark in its plain form and runs of spaces closed up, as in the tolerant
+    fold (an en dash is "-"), but with line breaks, an em dash (it parts two clauses), a space
+    that holds a number together and "½" kept; and where each character came from."""
+    if text.isascii() and not _RUN_RE.search(text):
         return text, range(len(text))
     out: list[str] = []
     at: list[int] = []
     for i, ch in enumerate(text):
-        if ch in _HOLDING_SPACES:
-            plain = "\u00a0"
+        if ch.isspace() and ch not in "\r\n":
+            if out and out[-1] in (" ", "\u00a0"):
+                out[-1] = " "
+                continue
+            plain = "\u00a0" if ch in _HOLDING_SPACES else " "
+        elif ch in _PLAIN:
+            plain = _PLAIN[ch]
         else:
             plain = plain_form(ch)
             if "\u2044" in plain:  # "½", which would read as "21/2" after a 2, or the slash itself
                 plain = "/" if ch == "\u2044" else ch
-        out.append(plain)
-        at.extend([i] * len(plain))
+        if plain:
+            out.append(plain)
+            at.extend([i] * len(plain))
     return "".join(out), at
 
 
