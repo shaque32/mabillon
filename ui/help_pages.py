@@ -323,8 +323,14 @@ def _first(states: Iterable[ClaimState]) -> ClaimState | None:
 
 
 def _by_check(x: ClaimState) -> bool:
-    """Contradicted by Mabillon's code checks alone, with nothing on it decided by anyone."""
-    return grounds(x) == GROUNDS[:1] and not x.expert_decided
+    """Contradicted by Mabillon's code checks alone: no AI label, and nothing decided by anyone."""
+    d = x.decision
+    return (
+        d is not None
+        and grounds(x) == GROUNDS[:1]
+        and not d.cited_evidence_ids
+        and not x.expert_decided
+    )
 
 
 def _box_shows(st: S.Standing) -> bool:
