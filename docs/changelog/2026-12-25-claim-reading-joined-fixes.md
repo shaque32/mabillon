@@ -16,7 +16,7 @@
   - Reader: no crash on a page without text after footnotes; body text, table rows, list items
     and quoted messages at the foot of a page stay in the body; Roman and bracketed page numbers are
     page numbers; a nested list does not take the document's paragraph numbers, and a number that
-    stands twice says so on the claim page and in the report (report 0.54.0).
+    stands twice says so on the claim page and in the report (report 0.54.1).
   - Each paid answer is stored as it comes, so a proposal that stops goes on without paying again.
     The re-test tool gets `--resume`; its spend cap counts every send at the product's 600 seconds,
     and two runs cannot share one cap.

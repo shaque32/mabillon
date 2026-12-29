@@ -116,6 +116,14 @@ def about(window: dict | None) -> str | None:
     return " ".join(m[1].lower().split()) if m else None
 
 
+BAR = "‖"  # alone on a line between the two texts of a message its record writes twice
+
+
+def texts_in(body: str) -> list[str]:
+    """The texts a message holds: one, or each of those its record writes."""
+    return re.split(rf"\n{BAR}\n", body)
+
+
 def day_note(window: dict | None, at: datetime | None) -> str | None:
     """What stands beside a record from another day than such a date writes: which day it is, and
     how far off."""

@@ -23,7 +23,7 @@ from core.contracts import ExcerptSplit, Exhibit, ExhibitExcerpt, ExhibitMatch, 
 from core.ingest import forwarded
 from core.report.fmt import e, q, value
 from core.restore.fold import differences
-from core.restore.match import MAX_MATCHES, omitted
+from core.restore.match import MAX_MATCHES, around, omitted, texts_of
 from core.restore.store import (
     FIDELITY_WORDS,
     Tally,
@@ -139,8 +139,13 @@ def match_notes(
             + "; ".join(shown(g.strip()) for g in gaps)
             + "."
         )
-    if body[: m.spans[0][0]].strip() or body[m.spans[-1][1] :].strip():
+    if any(t.strip() for t in around(body, m.spans)):
         notes.append("<strong>The exhibit quotes only part of this message.</strong>")
+    if len(texts_of(body)) > 1:
+        notes.append(
+            "<strong>This record holds two texts, apart by a line with ‖.</strong> The exhibit "
+            "quotes one of them. Open the record in the tool that made the export to see both."
+        )
     return notes
 
 
