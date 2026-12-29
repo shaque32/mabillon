@@ -579,6 +579,41 @@ def test_screen_makes_an_encrypted_case_shows_its_recovery_key_once_and_locks(ap
     assert app.case == case and "Unlocked and opened" in get(app, "/setup").text
 
 
+@pytest.mark.parametrize("way", ["lock", "page", "upload"])
+@pytest.mark.parametrize("key_file", ["damaged", "unreadable", "missing"])
+def test_screen_drops_the_key_and_text_when_the_key_file_fails(
+    app, inputs, monkeypatch, key_file, way
+):
+    post(app, "/case/new", name="Synthetic screen", encrypt="1", passphrase=PASS,
+         passphrase2=PASS)  # fmt: skip
+    post(app, "/case/recovery/done", next="/setup")
+    case = app.case
+    kp = encryption.key_path(case.db)
+    key_id = encryption.read_key_file(kp).key_id
+    dropped: list[bool] = []
+    monkeypatch.setattr(encryption, "_lock_hooks", [lambda: dropped.append(True)])
+    if key_file == "damaged":
+        kp.write_text("{", encoding="utf-8")
+    elif key_file == "missing":
+        kp.unlink()
+    else:
+        read_bytes = Path.read_bytes
+
+        def refused(path: Path) -> bytes:
+            if path == kp:
+                raise PermissionError(13, "Permission denied", str(path))
+            return read_bytes(path)
+
+        monkeypatch.setattr(Path, "read_bytes", refused)
+    if way == "upload":
+        r = send_file(app, inputs["item1"], "report")
+    else:
+        r = post(app, "/case/lock") if way == "lock" else get(app, "/setup")
+    assert r.status == 303 and r.header("Location") == "/cases"
+    assert app.case is None and dropped
+    assert encryption.unlocked_key(key_id) is None
+
+
 def test_screen_encrypts_an_existing_case_on_request_only(app, inputs, tmp_path):
     post(app, "/case/new", name="Synthetic old case")  # unchecked box: a plain case
     case = app.case

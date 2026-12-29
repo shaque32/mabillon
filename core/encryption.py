@@ -298,6 +298,8 @@ def key_path(db: Path) -> Path:
 def read_key_file(path: Path) -> KeyFile:
     try:
         kf = KeyFile.model_validate_json(path.read_bytes())
+    except OSError as err:  # e.g. this account may not read it, or its drive went away
+        raise EncryptionError(f"{path.name} cannot be read ({err.strerror or err})") from err
     except ValueError as err:
         raise EncryptionError(f"{path.name} is not a Mabillon case key file ({err})") from err
     if kf.format != KEY_FORMAT:

@@ -35,6 +35,7 @@ the screen. Another web page open in the same browser can send requests to 127.0
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hmac
 import html
@@ -368,6 +369,20 @@ class App:
         self.case = case
         self.last_check = None
 
+    @staticmethod
+    def _forget(case: cases.Case) -> None:
+        """Drop the case's key and text from memory. A key file that cannot be read stops neither:
+        both are gone before the error is raised, and opening the case again reports it."""
+        with contextlib.suppress(EncryptionError):
+            protect.lock(case)
+
+    def _close_locked(self) -> None:
+        """Close the open case because its key is locked, or its key file is missing or cannot be
+        read; its key and text may still be in memory, so they are dropped."""
+        case, self.case = self.case, None
+        if case is not None:
+            self._forget(case)
+
     def _close_broken(self, case: cases.Case) -> None:
         """Close the open case whose log no longer verifies, stop a background job on it (it
         stops after the claim or paragraph in hand), and lock the case if it is encrypted."""
@@ -378,7 +393,7 @@ class App:
         self.recovery = None
         self.last_check = None
         if protect.state(case) != "plain":
-            protect.lock(case)
+            self._forget(case)
 
     def _close_missing(self) -> str | None:
         """Close the open case if its database is no longer where it was (the folder was moved,
@@ -390,7 +405,7 @@ class App:
         case, recovery = self.case, self.recovery
         why = str(CaseFileMissing(case.db))
         self._close_broken(case)
-        protect.lock(case)  # its key file may be gone too, so its state can read as plain
+        self._forget(case)  # its key file may be gone too, so its state can read as plain
         self.recovery = recovery
         self._gone = case
         return f"Case closed: {why}. Mabillon put no file in its place."
@@ -463,7 +478,7 @@ class App:
                 return self._cases()
             return self._post(None, req)
         if protect.is_locked(self.case):
-            self.case = None
+            self._close_locked()
             self.flash = ("The case is locked. Open it with its passphrase.", True)
             return self._redirect("/cases")
         if req.method == "POST" and req.path not in NO_CASE_POST:  # opening a case is fine
@@ -476,8 +491,8 @@ class App:
         try:
             conn = connect_existing(self.case.db)
             conn.execute("PRAGMA busy_timeout = 10000")  # an audit may be saving a claim
-        except CaseLocked as err:
-            self.case = None
+        except (CaseLocked, EncryptionError) as err:
+            self._close_locked()
             self.flash = (str(err), True)
             return self._redirect("/cases")
         except db.Error as err:
@@ -1445,14 +1460,15 @@ class App:
 
     def _lock(self) -> str:
         case = self._open()
-        if protect.state(case) == "plain":
+        # without its key file an encrypted case reads as plain, so the database is asked too
+        if protect.state(case) == "plain" and not encryption.database_needs_key(case.db):
             raise ReviewError("this case is not encrypted, so there is nothing to lock")
         if self._recovery_for_open() is not None:
             raise ReviewError(
                 'write down the recovery key at the top of this page and press "I have written '
                 'it down" first. Locking now would lose the only copy of it'
             )
-        protect.lock(case)
+        self._forget(case)
         self.case = None
         self.recovery = None
         self.last_check = None
@@ -1889,11 +1905,11 @@ class App:
                 audit_log.require_intact(conn, audit_log.anchors_path(case.db))
             finally:
                 conn.close()
-        except (audit_log.ChainBroken, CaseLocked) as err:
+        except (audit_log.ChainBroken, CaseLocked, EncryptionError) as err:
             if isinstance(err, audit_log.ChainBroken):  # stop a job first, then drain
                 self._close_broken(case)
             else:
-                self.case = None
+                self._close_locked()
             _drain(stream, length)
             self.flash = (f"Not imported: {err}", True)
             return self._redirect("/cases")
@@ -1916,9 +1932,9 @@ class App:
 
         try:
             wrap = cases.input_writer(case)
-        except CaseLocked as err:
+        except (CaseLocked, EncryptionError) as err:
             _drain(stream, length)
-            self.case = None
+            self._close_locked()
             self.flash = (f"Not imported: {err}", True)
             return self._redirect("/cases")
         try:
