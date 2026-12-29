@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from core.claims.pointers import Pointer, pointers
+import pytest
+
+from core.claims.pointers import Pointer, _written, pointers
 from core.contracts import GovDocParagraph
 
 DOC = [
@@ -221,3 +223,25 @@ def test_every_word_shown_is_the_documents():
         for text in (para.text, "At 9 p.m., ROSS called about row 2 of Table 2 and paragraph 3."):
             for p in pointers(text, para.id, doc):
                 assert all(w in folded[p.paragraph_id] for w in p.words)
+
+
+@pytest.mark.parametrize(
+    ("said", "sure", "may"),
+    [
+        ("On 5/7 he called VANN.", ["5/7"], ["5/7"]),
+        ("On or about 5/7 officers met.", ["5/7"], ["5/7"]),
+        ("Around 5/7, ROSS called VANN.", ["5/7"], ["5/7"]),
+        ("On 1/2 he called VANN.", ["1/2"], ["1/2"]),
+        ("From 5/7 to 5/9 ROSS called.", ["5/7", "5/9"], ["5/7", "5/9"]),
+        ("Date of report 05-07-2026", ["05-07-2026"], ["05-07-2026"]),
+        # a number that may be a date: shown as the paragraph's words, never as a date elsewhere
+        ("See Complaint 12-05-2026.", [], ["12-05-2026"]),
+        ("VANN bought a total of 1/2, and left.", [], ["1/2"]),
+        ("between 1/4 and 1/2 ounce of it", [], []),
+        ("about 1/2 of the calls", [], []),
+        ("iOS 16.1.2 phone, used 24/7", [], []),
+    ],
+)
+def test_a_number_that_may_be_a_date_is_told_apart(said, sure, may) -> None:
+    assert [said[a:b] for a, b in _written(said)] == sure
+    assert [said[a:b] for a, b in _written(said, or_may=True)] == may

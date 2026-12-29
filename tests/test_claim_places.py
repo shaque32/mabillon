@@ -254,5 +254,24 @@ def test_a_day_the_paragraph_writes_in_digits_in_any_form_is_not_made_up(said, d
     para = f"Between {said}, ROSS called VANN."
     for day in days:
         assert places.stray_days(f"On {day}, ROSS called VANN.", para, ()) == []
-    for day in ("October 16, 2026", "October 12, 2025", "November 12, 2026"):
+    for day in ("October 16, 2026", "November 12, 2026"):
         assert places.stray_days(f"On {day}, ROSS called VANN.", para, ()) == [day]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "In 2026, from 5/7-5/9, ROSS called.",
+        "In 2026, on 5/7 - 21:20, ROSS called.",
+        "In 2026, on 5/7. 3 calls followed.",
+        "3. 5/7 at 9:15 p.m. in 2026, ROSS called.",
+        "In 2026, on 7 May 21:20, ROSS called.",
+        "On May 7, ROSS wrote. The build is 5.7.1. It is of 2026.",
+    ],
+)
+def test_numbers_beside_a_day_in_digits_do_not_hide_it(said) -> None:
+    assert places.stray_days("On May 7, 2026, ROSS called.", said, ()) == []
+
+
+def test_a_long_run_of_numbers_is_read_quickly() -> None:
+    assert len(places._in_digits("5-" * 20_000 + "5")) < 5

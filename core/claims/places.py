@@ -429,24 +429,35 @@ _BY_NAME = re.compile(
 )
 
 
-def _in_digits(text: str) -> list[DayKey]:
+def _in_digits(text: str) -> set[DayKey]:
     """Every day that dates in digits may give, in any form: "5/7/2026", "10/12-14/2026", "5/7",
-    "12OCT2026-14OCT2026". The month stands first unless there is no such month. Read wide: it
-    only says what a claim did not make up, and Set up marks such a claim."""
-    out: list[DayKey] = []
+    "12OCT2026-14OCT2026", each with its year and without one. The month stands first unless there
+    is no such month. Read wide: it only says what a claim did not make up, and Set up marks
+    such a claim."""
+    out: set[DayKey] = set()
+
+    def add(month: int, day: int, year: int | None) -> None:
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            out.update({(month, day, year), (month, day, None)})
+
     for m in _CHAIN.finditer(text):
         ns = [int(n) for n in re.findall(r"\d+", m.group(0))]
-        years = [n if n > 99 else 2000 + n for n in ns if n > 1899 or (len(ns) > 2 and n < 100)]
-        pairs = [(a, b) for i, a in enumerate(ns) for b in ns[i + 1 :]]
-        if ns[0] > 12:
-            pairs += [(b, a) for a, b in pairs]
-        for a, b in pairs:
-            if 1 <= a <= 12 and 1 <= b <= 31:
-                out += [(a, b, y) for y in (years or [None])]
-    out += [(int(m[2]), int(m[3]), int(m[1])) for m in _CLOSED_UP.finditer(text)]
+        for i, a in enumerate(ns):
+            for j in (i + 1, i + 2):
+                if j >= len(ns):
+                    break
+                # the year stands after the day or before the month
+                near = [*ns[j + 1 : j + 2], *ns[max(0, i - 1) : i]]
+                years = [n for n in near if 1900 <= n < 2100]
+                years += [2000 + n for n in ns[j + 1 : j + 2] if n < 100]
+                for year in years or [None]:
+                    add(*((ns[j], a) if a > 12 else (a, ns[j])), year)
+    for m in _CLOSED_UP.finditer(text):
+        add(int(m[2]), int(m[3]), int(m[1]))
     for m in _BY_NAME.finditer(text):
-        year = m[4] and int(m[4]) + (2000 if len(m[4]) == 2 else 0)
-        out += [(stated.MONTHS[m[3].lower()], int(d), year or None) for d in m.group(1, 2) if d]
+        year = int(m[4]) + (2000 if len(m[4]) == 2 else 0) if m[4] else None
+        for day in filter(None, m.group(1, 2)):
+            add(stated.MONTHS[m[3].lower()], int(day), year)
     return out
 
 
@@ -465,17 +476,15 @@ def stray_days(text: str, paragraph: str, found: Sequence[Place]) -> list[str]:
     # a date inside quoted words too: "told VANN that he would be there May 9, 2026". Given as the
     # record's own day it is marked (limits.lost_limits)
     words = re.sub(r"[\"“”]", " ", paragraph)
-    digits = [k for k in _in_digits(words) if k[2] is not None]
-    have = [d.key for d in _days(words)] + digits
+    digits = _in_digits(words)
+    have = [d.key for d in _days(words)] + [k for k in digits if k[2] is not None]
     have = [
-        k
-        for k in have
-        if len(k) == 1 or k[2] is not None or not any(_same(k, g) for g in (*given, *digits))
+        k for k in have if len(k) == 1 or k[2] is not None or not any(_same(k, g) for g in given)
     ]
     # "5/7" gives a day and no year: a claim's year must stand in the paragraph or be given
     years = {int(y) for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", words)}
     years |= {k[2] for k in (*have, *given) if len(k) > 2 and isinstance(k[2], int)}
-    short = [k for k in _in_digits(words) if k[2] is None]
+    short = [k for k in digits if k[2] is None]
 
     def written(k: DayKey) -> bool:
         if any(_same(k, h) for h in (*have, *given)):

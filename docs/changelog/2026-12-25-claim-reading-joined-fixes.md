@@ -47,13 +47,11 @@
   - From a second one: a range told as one of its ends, "before 9:05"
     told as 9:05, and the hours, the app or the kind of call lost from a count or an absence are
     marked. A cited table row comes with the table's column names.
-  - From four more, which each found rare wrong days near midnight: one simple rule for them. Every time
-    and length told since the date is read. By day a day is taken when the latest time and all
-    lengths, taken as often as the largest number of things told of, stay before 6 p.m. From then on
-    it is taken only when no length is told, each sentence of the paragraph gives a time or opens
-    with "that day", and none is at 10 p.m. or later. Never with a length code cannot read, a time
-    earlier than the last, "12:15" with no a.m. or p.m., or, when the date has no time, anything
-    before noon or an hour or more told. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
+  - From five more, which each found rare wrong days near midnight: one simple rule. A day is taken
+    only when no length of time is told since the date, every time stands in the order it is told,
+    and, from 6 p.m. on, each sentence of the paragraph gives a time or opens with "that day", all
+    before 10 p.m. Never at "12:15" with no a.m. or p.m., nor, when the date has no time, at a time
+    before noon. So "nine minutes after that text" now gets no day. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
     7, or "a WA message" as WhatsApp, is no longer dropped (the second is marked). A table or heading after a
     paragraph with no full stop is sent, and so is that paragraph's last sentence. A row on a
     table's later page comes without the end of the row before it. Set up no longer says "no date"
@@ -67,13 +65,14 @@
   of 2,160 planted errors unmarked, 0 of 2,000 faithful claims marked or dropped. 92 days were wrong
   only by meaning (another person's event); there the model decides, not this code, and the
   examiner sees every day taken. On the
-  final code with #394 in it, two more new seeds of claims (10,080): 0 in every row that must be 0
-  but one of 2,160 planted errors (0826 told as "2026 hours" in a paragraph of the year 2026, unmarked
-  on main too), 1,434 of 1,924 days found (1,720 of 1,922 before the simple rule), 49 wrong
-  only by meaning. One of PDFs (500): none lost, merged or moved text without a note. 30,000 cases
-  told over a midnight, some with times that lack a.m. or p.m.: 0 wrong days, 2,489 of 14,136 right
-  days taken; nearly all of these are told in the evening, where the rule gives most days up.
-  2,600 whole proposals on made-up PDFs with lines of digits, signs and phone numbers put in every
+  final code with #394 in it, two more new seeds of claims (10,080): 0 in every row that must be 0,
+  50 days wrong only by meaning. Right days taken: each of the 174 whose paragraphs tell no length of
+  time, none of the 1,747 others (1,720 of 1,922 before the simple rule). One seed of PDFs (500): none
+  lost, merged or moved text without a note. 40,000 cases told over a midnight, some with times that
+  lack a.m. or p.m.: 0 wrong days, 1,201 of 18,877 right days taken; most tell a length or stand in the evening.
+  An earlier seed left one of 2,160 planted errors unmarked: 0826 told as "2026 hours" in a paragraph of the
+  year 2026.
+  2,900 whole proposals on made-up PDFs with lines of digits, signs and phone numbers put in every
   place, and a scripted model: 0 crashes. The fixers knew the shapes from other seeds, so these are no pass
   rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
   1,026 older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost days. Cloud

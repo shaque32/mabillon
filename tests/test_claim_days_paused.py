@@ -18,7 +18,7 @@ from tests.test_claim_days_long import CLAIM, _run, _store, case  # noqa: F401 -
 from tests.test_cloud import FakeCloud
 
 DAY = json.dumps({"days": [_answer(3, 1, "May 4, 2026"), _answer(2, 1, "May 9, 2026")]})
-DOC = [SENT, "He left ten minutes before the deposit.", CALL]
+DOC = [SENT, "He left right before the deposit.", CALL]
 DOWN = cloud.CloudError("no credit", sticky=True)
 
 
