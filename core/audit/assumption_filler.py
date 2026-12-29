@@ -357,6 +357,8 @@ MAX_PROPOSALS = 8
 #  40: "On June 2, REYES told DIAZ, (quote)" names no message and no app: when the typed words fail
 #      it and the log holds a call that day that may be theirs, it stays unproven
 #      (`told_or_typed.py`). "Told Said", "told DAY": a listed word is a name where a person stands.
+#      "DIAZ sent REYES a message", "asked REYES": the name after any act the grammar lists is the
+#      one it was done to, so a sender row naming REYES is refused (`_done_to`), as after "told".
 FILLER_VERSION = "40"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -4998,6 +5000,51 @@ _ADDRESSED_RE = re.compile(
     re.IGNORECASE,
 )
 
+# A party right after an act the grammar lists ("DIAZ sent REYES a message", "asked REYES",
+# "answered both ORLOV and REYES") is the one it was done to, whichever act it is.
+_ACT_WORDS = "|".join(re.escape(w) for w in sorted(plain_sentence.DONE_TO, key=len, reverse=True))
+_A_NAME = r"(?:@[\w.-]+|[A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){0,3})"
+_DONE_TO_RE = re.compile(
+    rf"(?<![\w-])(?i:(?P<act>{_ACT_WORDS})|(?<!according )to|with)\s+"
+    r"(?i:(?:back|also|then|briefly|directly|both|either)\s+){0,2}"
+    rf"(?:{_A_NAME}(?:\s*,\s*{_A_NAME})*\s*,?\s+(?:and|or)\s+)?"
+    rf"(?i:(?:the|his|her|their|a|an|co-?defendant)\s+(?:(?!(?:{_NOT_BETWEEN})\b)[\w-]+\s+){{0,2}})?"
+    r"[\"“‘']?$"
+)
+# "DIAZ said REYES wrote (quote)", "when DIAZ asked REYES wrote": the party did the next act
+_THEN_WROTE_RE = re.compile(
+    rf"[\"”’']?\s+(?:(?:had|has|have|also|later)\s+)?(?:{_ACT_WORDS}|typed|posted|stated)\b",
+    re.IGNORECASE,
+)
+# "REYES was sent (quote) by DIAZ", "REYES received (quote)": done to REYES, unless REYES then acts
+# ("REYES was asked by DIAZ and wrote (quote)"). "Was said to" is no such act.
+_WAS_DONE_TO_RE = re.compile(
+    rf"[\"”’']?\s+(?:(?:was|were|is|has\s+been|had\s+been)\s+(?:(?:also|then|later)\s+)?"
+    rf"(?!said\b)(?:{_ACT_WORDS})|(?:also\s+|then\s+|later\s+)?(?:received|got))\b",
+    re.IGNORECASE,
+)
+_ACTED_RE = re.compile(rf"\b(?:{_ACT_WORDS}|typed|posted|stated)\b", re.IGNORECASE)
+
+# "DIAZ answered REYES's 'here yet?' message": the message is REYES's. Not "sent REYES's phone"
+_THEIR_WORDS_RE = re.compile(
+    r"[\"”]?(?:['’]s|(?<=s)['’](?!\w))(?!\s+(?:[\w-]+\s+)?(?:phone|cell|number|account|user|handle)\b)",
+    re.IGNORECASE,
+)
+
+
+def _done_to(text: str, start: int, end: int, quoted: str = "") -> bool:
+    """True when the words at `start` to `end` name the one an act was done to. '(quote), asked
+    REYES' is the other way round: right after the quoted message, the act is REYES's own."""
+    if was := _WAS_DONE_TO_RE.match(text, end):
+        quotes = (q.start() for q in _QUOTE_SPAN_RE.finditer(text, was.end()))
+        return not _ACTED_RE.search(text, was.end(), next(quotes, len(text)))
+    m = _DONE_TO_RE.search(text[:start])
+    if m is None or _THEN_WROTE_RE.match(text, end) or _THEIR_WORDS_RE.match(text, end):
+        return False
+    before = re.sub(r"[\s,]*(?:\b(?:also|later|then)\s*)?$", "", text[: m.start()])
+    said = next((q for q in _QUOTE_SPAN_RE.finditer(text) if q.end() == len(before)), None)
+    return m["act"] is None or said is None or quoted not in said.group(0)
+
 
 def only_addressed(value: str, text: str, quoted: str | None) -> bool:
     """True when every place the claim writes this party is as the one written to, so it
@@ -5019,7 +5066,9 @@ def only_addressed(value: str, text: str, quoted: str | None) -> bool:
             places.append(span[0])
         at = t.find(v, at + 1)
     return bool(places) and all(
-        _ADDRESSED_RE.search(t[:p]) and not _WHO_WROTE_RE.match(t[p + len(v) :]) for p in places
+        (_ADDRESSED_RE.search(t[:p]) or _done_to(t, p, p + len(v), q))
+        and not _WHO_WROTE_RE.match(t[p + len(v) :])
+        for p in places
     )
 
 
@@ -7583,6 +7632,7 @@ class LocalAssumptionFiller:
                 _RECEIVED_AFTER_RE.match(bare, e)
                 or _TO_BEFORE_RE.search(bare[:s])
                 or _ADDRESSED_RE.search(bare[:s])
+                or _done_to(bare, s, e)
                 or _TOLD_RE.search(bare[:s])
             )
         ]
@@ -8831,7 +8881,11 @@ class LocalAssumptionFiller:
                 found.append({"person_ids": [pid]})
         for m in _HANDLE_RE.finditer(bare):
             s, e = m.span()
-            if _TO_BEFORE_RE.search(bare[:s]) or _ADDRESSED_RE.search(bare[:s]):
+            if (
+                _TO_BEFORE_RE.search(bare[:s])
+                or _ADDRESSED_RE.search(bare[:s])
+                or _done_to(bare, s, e)
+            ):
                 found.append({"handles": [m.group(0)]})
         if self._numbers_named(bare) or any(
             phone_digits(m.group(0).strip(" .,-")) is not None for m in _PHONE_RE.finditer(bare)
