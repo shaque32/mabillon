@@ -576,6 +576,7 @@ class _Told:
     clocks: tuple[tuple[places._Clock, bool, bool], ...]
     halves: bool  # a time in it has a.m. or p.m.
     length: bool  # it tells a length of time
+    back: bool  # "earlier", "before"
     evening: bool  # "that night"
     that_day: bool  # it opens with "that day"
 
@@ -594,6 +595,7 @@ def _sentences(text: str) -> tuple[_Told, ...]:
                 tuple(clocks),
                 re.search(r"\d\s*[ap]\.?\s?m\b", said, re.IGNORECASE) is not None,
                 _tells_a_length(said),
+                _BEFORE_IT.search(said) is not None,
                 _EVENING.search(said) is not None,
                 _OPENS_THAT_DAY.match(said) is not None,
             )
@@ -619,6 +621,7 @@ def _past_a_midnight(told: Sequence[_Told], own: Sequence[_Told], timed: bool) -
     - at a time earlier than the one told before it, "the 9:20 p.m. call" again and "4:10 p.m.
       that day" aside;
     - with no time beside the date, at a time before noon;
+    - where the words go back from a time before 6 a.m.: "before the 12:20 a.m. call";
     - from 6 p.m. on, or when it is told as an evening or night, unless each sentence of the
       paragraph gives a time or opens with "that day", all of them before 10 p.m."""
     said = [*told, *own]
@@ -635,7 +638,8 @@ def _past_a_midnight(told: Sequence[_Told], own: Sequence[_Told], timed: bool) -
                 return True
             seen.append(c.at)
             placed[-1] = True
-    if not timed and min(seen, default=24 * 60) < 12 * 60:
+    earliest = min(seen, default=24 * 60)
+    if earliest < (12 if not timed else 6 if any(x.back for x in said) else 0) * 60:
         return True
     if max(seen, default=0) < 18 * 60 and not any(x.evening for x in said):
         return False

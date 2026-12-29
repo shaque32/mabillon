@@ -32,6 +32,7 @@ from core.timeline import stated
 Kind = Literal[
     "date_here",  # no date in the claim; its own paragraph writes these
     "date_before",  # none in the paragraph either; the last dated sentence before it
+    "may_before",  # the same, and a nearer number that may be a date: "7/11", "Unit 5/12"
     "event",  # the day is named only by an event with no definition: no date is shown
     "no_date",  # no date anywhere before it
     "defined",  # dated by an event the document defines
@@ -41,7 +42,9 @@ Kind = Literal[
 ]
 
 
-Dates = dict[tuple[str, bool], list[tuple[int, int]]]  # by paragraph id: where it writes a date
+Spans = list[tuple[int, int]]
+# by paragraph id: where it writes a date, and with the numbers that may be one
+Dates = dict[str, tuple[Spans, Spans]]
 
 
 @dataclass(frozen=True)
@@ -137,9 +140,9 @@ _IN_DIGITS = re.compile(
     re.IGNORECASE,
 )
 _SAYS_A_DATE = re.compile(
-    r"(?:\b(?:on|dated|(?:or\s+)?about|around|between|since|until|(?:day|night|morning|evening"
-    r"|afternoon|date)\s+of|(?:mon|tues|wednes|thurs|fri|satur|sun)day,?|date:?)"
-    r"|^(?:\s*\d{1,3}[.)])?)\s*$",
+    r"(?:\b(?:on|dated|(?:or\s+)?about|around|between|since|until|from|to|by|before|after|through|and"
+    r"|(?:day|night|morning|evening|afternoon|date)\s+of"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day,?|date:?)|[\u2013-])\s*$",
     re.IGNORECASE,
 )
 # "1/2 ounce", "between 1/4 and 1/2 ounce", "about 1/2 of it"
@@ -161,7 +164,7 @@ _SAYS_A_VERSION = re.compile(rf"\b(?:{_SOFTWARE})\s*$", re.IGNORECASE)
 _OF_THAT_DATE = re.compile(r"\b(?:dated|date\s+of(?:\s+(?:the\s+)?\w+)?):?\s*$", re.IGNORECASE)
 
 
-def _days_in_digits(plain: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+def _days_in_digits(plain: str) -> tuple[Spans, Spans]:
     """The dates in digits, and the numbers that may be dates: "5/7", "Complaint 12-05-2026"."""
     sure, unsure = [], []
     for m in _IN_DIGITS.finditer(plain):
@@ -172,7 +175,8 @@ def _days_in_digits(plain: str) -> tuple[list[tuple[int, int]], list[tuple[int, 
             part = "/" in m["short"] and (a, b) in _PARTS
             if (part and _A_PART.match(plain, m.end())) or m["short"] == "24/7":
                 continue
-            good = _SAYS_A_DATE.search(before) or ("/" in m["short"] and not part and not named)
+            # "about 1/2 block", "by 1/2": a part after such a word may be a date or none
+            good = _SAYS_A_DATE.search(before) and not part
         else:
             good = not (m["full"] and named) or _OF_THAT_DATE.search(before)
         if good:
@@ -182,13 +186,20 @@ def _days_in_digits(plain: str) -> tuple[list[tuple[int, int]], list[tuple[int, 
     return sure, unsure
 
 
-def _written(text: str, or_may: bool = False) -> list[tuple[int, int]]:
-    """Where the text writes a day outside quoted words, in any of these forms. With `or_may` and
-    no such day, where it writes a number that may be one, so that no page says it writes none."""
+def _both(text: str) -> tuple[Spans, Spans]:
+    """Where the text writes a day outside quoted words, in any of these forms; and the same with
+    the numbers that may be one, so that no page says it writes none."""
     spans = stated.date_spans(text)
     sure, unsure = _days_in_digits(_unquoted(text))
-    more = [x for x in sure if not any(x[0] < e and s < x[1] for s, e in spans)]
-    return sorted([*spans, *more]) or (unsure if or_may else [])
+    a, b = (
+        sorted([*spans, *(x for x in more if not any(x[0] < e and s < x[1] for s, e in spans))])
+        for more in (sure, [*sure, *unsure])
+    )
+    return a, b
+
+
+def _written(text: str, or_may: bool = False) -> Spans:
+    return _both(text)[or_may]
 
 
 def _dated(text: str) -> bool:
@@ -270,10 +281,10 @@ def table_head(
     return [] if at is None else [m.span() for m in lines[at:]]
 
 
-def _spans(p: GovDocParagraph, dates: Dates, or_may: bool = False) -> list[tuple[int, int]]:
-    if (p.id, or_may) not in dates:
-        dates[p.id, or_may] = _written(p.text, or_may)
-    return dates[p.id, or_may]
+def _spans(p: GovDocParagraph, dates: Dates, or_may: bool = False) -> Spans:
+    if p.id not in dates:
+        dates[p.id] = _both(p.text)
+    return dates[p.id][or_may]
 
 
 def _defined(plain: str, doc: Sequence[GovDocParagraph], dates: Dates) -> Pointer | None:
@@ -316,14 +327,23 @@ def _date(
     if event:
         named = _fold(event.group(0))
         return _defined(named, doc, dates) or Pointer("event", named, None)
+    maybe: Pointer | None = None  # the nearest number that may be a date
     for p in reversed(doc[: doc.index(own)]):
         spans = _spans(p, dates)
-        if spans:
-            s, e = spans[-1]
-            words = _sentence(p.text, s)
-            if len(words) > MAX_WORDS:
-                words = _fold(p.text[s:e])
+        if not spans and (maybe or not _spans(p, dates, or_may=True)):
+            continue
+        s, e = (spans or _spans(p, dates, or_may=True))[-1]
+        words = _sentence(p.text, s)
+        if len(words) > MAX_WORDS:
+            words = _fold(p.text[s:e])
+        if not spans:
+            maybe = Pointer("may_before", said, p.id, (words,))
+        elif maybe:
+            return Pointer("may_before", said, maybe.paragraph_id, (words, *maybe.words))
+        else:
             return Pointer("date_before", said, p.id, (words,))
+    if maybe:
+        return maybe
     return Pointer("no_date", said, None)
 
 
@@ -394,7 +414,7 @@ def pointers(
     plain = _unquoted(text)
     rows = _rows(plain, doc, own)
     out = [*_cited(plain, doc, own), *rows, *_before(plain, doc[:at], own)]
-    if not _dated(text) and not any(r.words for r in rows):
+    if not (_dated(text) or _written(text, or_may=True)) and not any(r.words for r in rows):
         if any(case_events.spans(name, plain) for name in entered):
             return tuple(out)  # the audit reads the event's day
         when = _defined(plain, doc, dates) or _date(plain, doc, own, dates)

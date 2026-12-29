@@ -5888,6 +5888,12 @@ def _points(conn: sqlite3.Connection, found: tuple[Pointer, ...]) -> str:
                 f"may be another day. Check, {reword}"
             )
             fold = f"Last date before it ({place})"
+        elif p.kind == "may_before":
+            line = (
+                "This claim has no date, and neither has its paragraph. Before it stands a number "
+                f"that may be a date. Check, {reword}"
+            )
+            fold = f"Dates and numbers before it (up to {place})"
         elif p.kind == "event":
             line = (
                 f"This claim has no date. Its paragraph gives the day only as {said}. Find that "

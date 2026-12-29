@@ -267,6 +267,8 @@ def test_a_day_the_paragraph_writes_in_digits_in_any_form_is_not_made_up(said, d
         "3. 5/7 at 9:15 p.m. in 2026, ROSS called.",
         "In 2026, on 7 May 21:20, ROSS called.",
         "On May 7, ROSS wrote. The build is 5.7.1. It is of 2026.",
+        "On 5/5-6-7/2026, ROSS called.",
+        "Between 25/04/2026 - 07/05/2026, ROSS called.",
     ],
 )
 def test_numbers_beside_a_day_in_digits_do_not_hide_it(said) -> None:

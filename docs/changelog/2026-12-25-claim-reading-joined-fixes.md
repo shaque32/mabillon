@@ -47,11 +47,13 @@
   - From a second one: a range told as one of its ends, "before 9:05"
     told as 9:05, and the hours, the app or the kind of call lost from a count or an absence are
     marked. A cited table row comes with the table's column names.
-  - From five more, which each found rare wrong days near midnight: one simple rule. A day is taken
+  - From six more, which each found rare wrong days near midnight: one simple rule. A day is taken
     only when no length of time is told since the date, every time stands in the order it is told,
     and, from 6 p.m. on, each sentence of the paragraph gives a time or opens with "that day", all
     before 10 p.m. Never at "12:15" with no a.m. or p.m., nor, when the date has no time, at a time
-    before noon. So "nine minutes after that text" now gets no day. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
+    before noon. So "nine minutes after that text" now gets no day. On two sets of
+    realistic passages, spent before, 25 of 139 right days are taken (130 before these rules) and 0
+    wrong of 394 passages that must give none. A number that may be a date ("7/11") is shown as such. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May
     7, or "a WA message" as WhatsApp, is no longer dropped (the second is marked). A table or heading after a
     paragraph with no full stop is sent, and so is that paragraph's last sentence. A row on a
     table's later page comes without the end of the row before it. Set up no longer says "no date"
