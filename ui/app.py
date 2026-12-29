@@ -494,7 +494,7 @@ class App:
         try:
             conn = connect_existing(self.case.db)
             conn.execute("PRAGMA busy_timeout = 10000")  # an audit may be saving a claim
-        except (CaseLocked, EncryptionError) as err:
+        except (CaseLocked, EncryptionError, OSError) as err:
             self._close_locked()
             self.flash = (str(err), True)
             return self._redirect("/cases")
@@ -561,9 +561,7 @@ class App:
             return None
         meant = sent
         if self.home is not None:
-            meant = next(
-                (c.name for c in cases.list_cases(self.home) if _case_key(c) == sent), sent
-            )
+            meant = next((c.name for c in self._listed() if _case_key(c) == sent), sent)
         return (
             f"Nothing was saved: that page was for the case {meant}, but {self.case.name} is "
             "open now (it was opened in another tab or window). Open the right case from Cases "
@@ -1328,19 +1326,32 @@ class App:
 
     # -- cases
 
+    def _listed(self) -> list[cases.Case]:
+        """The cases in the cases folder; none, and a message, while the folder cannot be read."""
+        try:
+            return [] if self.home is None else cases.list_cases(self.home)
+        except OSError as err:
+            if self.flash is None:
+                why = err.strerror or err
+                self.flash = (f"The cases folder cannot be read ({why}). Is its drive there?", True)
+            return []
+
     def _cases(self) -> Response:
+        listed = self._listed()
         page = self._page()
         if self.home is None:
-            single = self.single
-            locked = single is not None and protect.is_locked(single)
-            blocked = None
-            if single is not None and not locked and self.case is None:
-                blocked = _chain_problem(single)
+            single, locked, blocked = self.single, False, None
+            try:
+                locked = single is not None and protect.is_locked(single)
+                if single is not None and not locked and self.case is None:
+                    blocked = _chain_problem(single)
+            except OSError as err:
+                blocked = f"cannot read: {err.strerror or err}"
             return self._html(
                 pages.cases_page(page, None, [], str(single.db if single else ""), locked, blocked)
             )
         rows = []
-        for c in cases.list_cases(self.home):
+        for c in listed:
             try:
                 lock = _lock_state(c)
                 if lock in ("locked", "partial-locked"):
@@ -1355,7 +1366,7 @@ class App:
                             state = f"Review blocked: {err.problem}"
                     finally:
                         conn.close()
-            except (*db.Error, InvariantViolation, CaseLocked, EncryptionError) as err:
+            except (*db.Error, InvariantViolation, CaseLocked, EncryptionError, OSError) as err:
                 lock, state = "plain", f"cannot read: {err}"
             rows.append((c.folder.name, c.name, state, lock))
         return self._html(pages.cases_page(page, self.home, rows, None))
@@ -1369,15 +1380,18 @@ class App:
             if passphrase != f.get("passphrase2", ""):
                 raise ReviewError("the two passphrases do not match")
         case = cases.create_case(self.home, f.get("name", ""), self.actor, passphrase=passphrase)
+        key = cases.recovery_key_for(case)
         try:
             self.open_case(case)
-        except audit_log.ChainBroken as err:  # e.g. its anchor file cannot be written
-            cases.recovery_key_for(case)  # drop the key from memory with the case
-            if protect.state(case) != "plain":
-                protect.lock(case)
+        except BaseException as err:
+            self._forget(case)  # not opened, so its key does not stay in memory
+            if not isinstance(err, audit_log.ChainBroken):  # the case is made, but shut
+                if key is not None and self.recovery is None:
+                    self.recovery = (case.db, key)  # shown once the case opens
+                raise
+            # e.g. its anchor file cannot be written
             shutil.rmtree(case.folder, ignore_errors=True)  # made just now; nothing else in it
             raise ReviewError(f"the case was not made, because {err.problem}") from err
-        key = cases.recovery_key_for(case)
         if key is not None:
             self.recovery = (case.db, key)
             return (
@@ -1411,7 +1425,7 @@ class App:
             target = self.single
         else:
             slug = f.get("case", "")
-            match = [c for c in cases.list_cases(self.home) if c.folder.name == slug]
+            match = [c for c in self._listed() if c.folder.name == slug]
             if not match:
                 raise ReviewError("no such case")
             target = match[0]
@@ -1463,11 +1477,11 @@ class App:
 
     def _lock(self) -> str:
         case = self._open()
-        # without its key file an encrypted case reads as plain
+        # its key file may be gone, or its database unreadable: a key in memory is enough to lock
         if (
-            protect.state(case) == "plain"
+            not encryption.holds_key(case.db)
+            and protect.state(case) == "plain"
             and not encryption.database_needs_key(case.db)
-            and not encryption.holds_key(case.db)
         ):
             raise ReviewError("this case is not encrypted, so there is nothing to lock")
         if self._recovery_for_open() is not None:
@@ -1476,6 +1490,16 @@ class App:
                 'it down" first. Locking now would lose the only copy of it'
             )
         self._close_broken(case)
+        kp = encryption.key_path(case.db)
+        if not encryption.is_encrypted_case(case.db):
+            missing = (
+                f"Closed {case.name} and dropped its key, but its key file {kp.name} is missing"
+            )
+            if encryption.database_is_plain(case.db):
+                return (
+                    f"{missing} and its database is not encrypted: it opens without a passphrase."
+                )
+            return f"{missing}. Put it back beside the database to open the case again."
         return f"Locked {case.name}. Its passphrase or recovery key opens it again."
 
     def _change_passphrase(self, f: dict[str, str]) -> str:
@@ -1909,7 +1933,7 @@ class App:
                 audit_log.require_intact(conn, audit_log.anchors_path(case.db))
             finally:
                 conn.close()
-        except (audit_log.ChainBroken, CaseLocked, EncryptionError) as err:
+        except (audit_log.ChainBroken, CaseLocked, EncryptionError, OSError) as err:
             if isinstance(err, audit_log.ChainBroken):  # stop a job first, then drain
                 self._close_broken(case)
             else:
@@ -2176,7 +2200,7 @@ class App:
         """The names a person chose that a page may print and the case may not hold, each with what
         it is: the examiner's, and each case's with its place on this computer."""
         names = [(self.expert or "", "examiner"), (str(self.home or ""), "folder")]
-        listed = cases.list_cases(self.home) if self.home is not None else []
+        listed = self._listed()
         for c in (*listed, *(x for x in (self.case, self.single, self._gone) if x is not None)):
             names += [(c.name, "case name"), (c.folder.name, "folder")]
             names += [(str(c.folder), "folder"), (str(c.db), "file name")]

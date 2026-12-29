@@ -108,9 +108,17 @@ def list_cases(home: Path) -> list[Case]:
     if not home.is_dir():
         return []
     return sorted(
-        (Case(d / DB_NAME) for d in home.iterdir() if (d / DB_NAME).is_file()),
+        (Case(d / DB_NAME) for d in home.iterdir() if _is_case(d)),
         key=lambda c: c.name.lower(),
     )
+
+
+def _is_case(folder: Path) -> bool:
+    """Its database is there, or cannot be read: such a case is listed as one, never left out."""
+    try:
+        return (folder / DB_NAME).is_file()
+    except OSError:
+        return True
 
 
 def _slug(name: str) -> str:

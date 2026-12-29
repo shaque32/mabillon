@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from core import db, encryption, pipeline
-from core.audit import retrieval
+from core.audit import assumption_filler, retrieval
 from core.audit.record_index import Records, parse_ts
 from core.audit.retrieval import RetrievalQuery, SqlRetriever, query_for, search
 from core.contracts import (
@@ -497,6 +497,8 @@ def _stopped_and_started_again(path: Path, retriever: SqlRetriever) -> tuple[lis
         conn.commit()
 
     def progress(done: int, _total: int, _decision: object) -> None:
+        assumption_filler._identifier_patterns("synthetic_dana")
+        assumption_filler._plain_main_clause_re(("Synthetic Dana",))
         if done == 3:
             add("during")
         if done == 9:
@@ -508,6 +510,8 @@ def _stopped_and_started_again(path: Path, retriever: SqlRetriever) -> tuple[lis
     with pytest.raises(pipeline.RunStopped):
         pipeline.run_audit(conn, comps, clock=clock, progress=progress)
     assert retriever._records is None  # nothing is kept from the stopped run
+    assert assumption_filler._identifier_patterns.cache_info().currsize == 0
+    assert assumption_filler._plain_main_clause_re.cache_info().currsize == 0
     add("between")
     pipeline.run_audit(conn, comps, clock=clock)
     assert retriever._records is None

@@ -283,6 +283,7 @@ def test_an_encrypted_local_case_leaves_nothing_outside_its_folder_and_sends_not
         for f in _files(home, skip=case.folder) + _files(tmp):
             assert _found(f.read_bytes(), markers) == [], f"{f.name} holds case text while open"
         assert b.post("/case/lock")[0] == 303 and app.case is None
+        assert job.components is None  # nor do the audit's prompts stay in memory
     finally:
         server.shutdown()
         server.server_close()

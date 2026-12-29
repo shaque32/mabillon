@@ -731,9 +731,6 @@ def _identifier_patterns(ident: str) -> tuple[re.Pattern[str], ...]:
     return tuple(out)
 
 
-encryption.on_lock(_identifier_patterns.cache_clear)  # they hold the case's identifiers
-
-
 def _ident_spans(text: str, ident: str) -> list[tuple[int, int]]:
     """Where the text writes this identifier whole, in any case: not inside a longer one
     ("7001002" is not in "70010023" or "dp_garage" in "dp_garage2")."""
@@ -3680,7 +3677,14 @@ def _plain_main_clause_re(names: tuple[str, ...]) -> re.Pattern[str]:
     )
 
 
-encryption.on_lock(_plain_main_clause_re.cache_clear)  # they hold the case's names
+def forget_names() -> None:
+    """Drop the case's names and identifiers kept in memory: on a lock, and when an audit ends (an
+    audit still on its claim when the case is locked reads them once more)."""
+    _identifier_patterns.cache_clear()
+    _plain_main_clause_re.cache_clear()
+
+
+encryption.on_lock(forget_names)
 
 
 # Beside the shape, a refusal over the whole main clause, in any case: a date, weekday, month,

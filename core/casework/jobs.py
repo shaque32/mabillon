@@ -81,7 +81,7 @@ class Job:
 
     def seconds_per_call(self) -> float | None:
         """Mean seconds per new model call in this job so far, once a few calls are made."""
-        comps = self.components  # read once: a finished cloud job drops it
+        comps = self.components  # read once: a finished job drops it
         return None if comps is None else measured_seconds(comps)
 
 
@@ -285,8 +285,7 @@ def audit_job(
             )
         finally:
             conn.close()
-            if cloud_opt_in:  # the cloud labeler holds the API key; locking must not leave it
-                job.components = None
+            job.components = None  # they hold the prompts sent, and on the cloud the API key
 
     return run
 
