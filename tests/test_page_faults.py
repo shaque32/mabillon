@@ -870,6 +870,9 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
         ("we want 2", "we want 2  1/2"),
         ("500 to the lot", "bring $  500 to the lot"),
         ("he took 50", "he took 50 \t% of it"),
+        ("we want about 2", "we want about 2 1/2 thousand"),
+        ("we want 2", "we want 2 3/5 thousand"),
+        ("he took about 2", "he took about 2 1/2% of it"),
         ("paid \u0662", "paid \u0662\u066b\u0665 now"),
         ("20 now ok", "he owes 5 $20 now ok"),
     ],
@@ -924,6 +927,7 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("be here at 8", "be here at 8 1/4 in the morning"),
         ("be here at 8", "be here at 8\u20142 cars are coming"),
         ("table 5", "table 5\n\n½ kilo"),
+        ("table 5", "table 5\u20281/2 kilo of it"),
         ("he owes 20", "he owes 20 \u00a0000 now"),
         ("be here around 8", "be here around 8 1/4 ok"),
         ("be here til 8", "be here til 8 1/4 ok"),
@@ -940,6 +944,39 @@ def test_a_whole_number_at_either_end_is_found(conn, quoted, held) -> None:
     _say(conn, held)
     index = Index.from_db(conn)
     assert find(quoted, index).total == find_every(quoted, index).total == 1
+
+
+@pytest.mark.parametrize("before", ["", "$", "€ ", "-", "-$", "$  ", "\uff04", "$\u200e"])
+@pytest.mark.parametrize("after", ["", "%", " %", "€", " €", "  \u200f€", "\uff05"])
+@pytest.mark.parametrize("glue", ["for ", "for,", "for:", "for\n"])
+def test_no_cut_of_any_written_number_is_found(before, after, glue) -> None:
+    """Every number form with every sign: found whole, and never by a piece of it."""
+    forms = {
+        "2.5": "2 5",
+        "1,500": "1 500",
+        "8:30": "8 30",
+        "5-6": "5 6",
+        "5\u20136": "5 6",
+        "5'000": "5 000",
+        "20\u202f000": "20 000",
+        "2 1/2": "2 1/2",
+        "2  ½": "2 ½",
+        "2½-3": "2½ 3",
+        "555-1234": "555 1234",
+    }
+    for form, pieces in forms.items():
+        number = before + form + after
+        index = _index(f"ask him{glue}{number} ok now")
+        assert find(f"him{glue}{number} ok", index).total == 1, number
+        first, last = pieces.split(" ", 1)
+        cuts = [f"him{glue}{before}{first}", f"{last}{after} ok now"]
+        if before:
+            cuts.append(f"{form}{after} ok now")
+        if after:
+            cuts.append(f"him{glue}{before}{form}")
+        for quote in cuts:
+            assert not find(quote, index).found, (quote, number)
+            assert not find_every(quote, index).found, (quote, number)
 
 
 def test_words_in_front_that_were_not_compared_are_said_for_another_number_too(conn) -> None:

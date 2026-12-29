@@ -65,10 +65,11 @@ NUMBER = (
 # dash. A sign between two numbers ("500 $ 20") may be of either, so it is of neither. Read in a
 # text as _plain_marks leaves it.
 _GAP = r"[^\S\r\n]"
-_WRITTEN = (  # as NUMBER, but a comma never starts it (",5 more") and a sign is on the same line
-    rf"(?:(?<![\w-])[+-])?(?:{_CUR}[+-]?|(?<!\d)(?<!\d{_GAP}){_CUR}{_GAP})?(?:(?<![\w.])\.)?"
-    rf"\d[^\W_]*(?:[.,:/]\d[^\W_]*)*(?:{_CUR}(?!\d)|{_GAP}{_CUR}(?!{_GAP}?\d)|{_GAP}?[%\u2030])?"
-)
+# what may stand in front of a number and behind it, on the same line
+_LEAD = rf"(?:(?<![\w-])[+-])?(?:{_CUR}[+-]?|(?<!\d)(?<!\d{_GAP}){_CUR}{_GAP})?"
+_TRAIL = rf"(?:{_CUR}(?!\d)|{_GAP}{_CUR}(?!{_GAP}?\d)|{_GAP}?[%\u2030])?"
+# as in NUMBER, but a comma never starts it (",5 more")
+_WRITTEN = r"(?:(?<![\w.])\.)?\d[^\W_]*(?:[.,:/]\d[^\W_]*)*"
 # A fraction after a whole number, "2 1/2". Behind a word of time it may be a date ("at 8 1/4"), so
 # there it is one number only when a measure follows ("about 2 1/2 kilos").
 _FRACTION = r"(?:1/[2348]|2/3|3/[48]|[57]/8)(?![\d/])"
@@ -84,21 +85,29 @@ _NO_TIME_WORD = "(?<!@)" + "".join(
     )
 )
 _MEASURE = (
-    r"(?=[^\S\r\n]?(?i:k|kgs?|kilos?|g|gs|grams?|mgs?|oz|ounces?|lbs?|pounds?|tons?|bricks?|bags?"
-    r"|hours?|hrs?|minutes?|mins?|days?|weeks?|months?|years?|miles?|kms?|feet|foot|ft|inch|inches"
-    r"|yards?|liters?|litres?|gallons?|cups?|million|mil|grand|percent)\b)"
+    rf"(?={_GAP}?(?:[%\u2030]|{_CUR}(?!{_GAP}?\d)|(?i:"
+    + "|".join(
+        """k kgs? kilos? kilograms? g gs grams? mgs? milligrams? oz ounces? lbs? pounds? tons?
+        tonnes? bricks? bags? blocks? units? pieces? pcs packs? packets? boxes box cases?
+        bottles? pills? tabs? tablets? caps? capsules? zips? stacks? racks? bands? quarts? qts?
+        pints? gallons? cups? liters? litres? hours? hrs? minutes? mins? seconds? secs? days?
+        weeks? months? years? yrs? miles? kms? kilometers? kilometres? meters? metres? cms?
+        centimeters? mms? feet foot ft inch inches yards? acres? dozen hundred thousand million
+        mil billion bil grand percent pct dollars? bucks? euros? pesos?""".split()
+    )
+    + r")\b))"
 )
 _MIXED = (
-    rf"(?<![\w.,:/])(?:[+-]|{_CUR}){{0,3}}(?:\d+{_GAP}?{_FRACTION_CHAR}"
-    rf"|{_NO_TIME_WORD}\d+{_GAP}{_FRACTION}|\d+{_GAP}\d{{1,2}}/\d{{1,3}}(?![\d/]){_MEASURE}"
-    rf"|{_FRACTION_CHAR})"
+    rf"(?<!\w)(?<!\d[.,:/])(?:\d+{_GAP}?{_FRACTION_CHAR}|{_NO_TIME_WORD}\d+{_GAP}{_FRACTION}"
+    rf"|\d+{_GAP}\d{{1,2}}/\d{{1,3}}(?![\d/]){_MEASURE}|{_FRACTION_CHAR})"
 )
-_ONE = f"(?:{_MIXED}|{_WRITTEN})"
+_ONE = f"(?:{_LEAD}(?:{_MIXED}|{_WRITTEN}){_TRAIL})"
 _JOIN = r"(?:-|(?<=\d)'(?=\d)|(?<=\d)\u00a0(?=\d{3}(?!\d)))"
 _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
 _PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066b": ".", "\u066c": ","}  # Arabic marks
-_RUN_RE = re.compile(r"[^\S\r\n]{2}|[\t\v\f]")
+_BREAKS = "\n\r\v\f\x85\u2028\u2029"
+_RUN_RE = re.compile(r"[^\S\r\n]{2}|[^\S\r\n ]")
 WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'"), ("‘", "’"))
 CLOSING_MARKS = ".,;:!?"
 
@@ -306,7 +315,11 @@ def _plain_marks(text: str) -> tuple[str, Sequence[int]]:
     out: list[str] = []
     at: list[int] = []
     for i, ch in enumerate(text):
-        if ch.isspace() and ch not in "\r\n":
+        if ch in _BREAKS:
+            plain = "\n"
+        elif unicodedata.category(ch) == "Cf":  # a mark for text direction, or one not seen
+            plain = ""
+        elif ch.isspace():
             if out and out[-1] in (" ", "\u00a0"):
                 out[-1] = " "
                 continue
