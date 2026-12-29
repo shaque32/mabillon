@@ -26,16 +26,19 @@ VERSION is the version of the whole quote check: the text a quote is checked aga
 audit run records it (core.pipeline) and the report prints it beside the rule version.
 1.2.0 (#76): contacts and calls are checked as the labeler sees them, and a quote of Mabillon's
 words or placeholders alone fails.
+1.2.1: a record that writes two texts is stored with both, a bar on a line between them: a quote
+that takes in any of that line is no quotation of either, and fails.
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 
 from core.enrich import records
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 
 def _is_word_char(ch: str) -> bool:
@@ -50,12 +53,13 @@ def find_quotes(quote: str, record_text: str) -> Iterator[tuple[int, int]]:
     q, text = quote, record_text
     if not any(ch.isalnum() for ch in q):
         return
+    bars = [m.span() for m in re.finditer(re.escape(records.TEXTS_APART), text)]
     start = text.find(q)
     while start != -1:
         end = start + len(q)
         left_ok = start == 0 or not (_is_word_char(text[start - 1]) and _is_word_char(q[0]))
         right_ok = end == len(text) or not (_is_word_char(text[end]) and _is_word_char(q[-1]))
-        if left_ok and right_ok:
+        if left_ok and right_ok and not any(start < b and a < end for a, b in bars):
             yield start, end
         start = text.find(q, start + 1)
 

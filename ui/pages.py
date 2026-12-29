@@ -57,9 +57,9 @@ from core.report.html import (
     claim_format_notices,
     format_notice,
     forwarded_warning,
+    item_note,
     labelled_by,
     mixed_app_note,
-    near_day_note,
     quote_check_label,
     rationale_html,
     record_line,
@@ -1698,8 +1698,8 @@ def evidence_card(
     caution = screen_records.warning(conn, item.record_id, found)
     if caution:
         rec += f"<br><strong class='warn'>{caution}</strong>"
-    if near := near_day_note(conn, item):
-        rec += f"<br><strong>{e(near)}</strong>"
+    if near := item_note(conn, item):
+        rec += f"<br><strong>{near}</strong>"
     folds = ""  # a settled item's disclosures open on the card's last line
     if settled:
         folds = (
@@ -2514,7 +2514,7 @@ def _viewer_item(
         f"<div class='v-facts'>{_tier_badge(item, st.last_reviewer.get(item.id))}"
         + _src_crumbs(sources, item.ref.source_id, item.ref.locator)
         + (f"<strong class='warn'>{caution}</strong>" if caution else "")
-        + (f"<strong>{e(near)}</strong>" if (near := near_day_note(conn, item)) else "")
+        + (f"<strong>{near}</strong>" if (near := item_note(conn, item)) else "")
         + "<details class='more'><summary>Exported values and model note</summary>"
         # the card's time is the phone's local time; this keeps the export's own values, as
         # the report prints them
@@ -2668,8 +2668,8 @@ def _decided_rows(
                 # each row says its own quote when the record's rows do not all quote the same
                 + ("" if one_quote else f"<p class='ev-q'>Quoted: {q(x.quote)}</p>")
                 + (
-                    f"<p class='ev-rec'><strong>{e(near)}</strong></p>"
-                    if (near := near_day_note(conn, x))
+                    f"<p class='ev-rec'><strong>{near}</strong></p>"
+                    if (near := item_note(conn, x))
                     else ""
                 )
                 + (

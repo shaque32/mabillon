@@ -31,8 +31,8 @@ import re
 import sqlite3
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO
@@ -63,12 +63,16 @@ from core.ingest.cellebrite_common import (
     _slug,
     _Writer,
     apply_deferred_owner_marks,
+    calls_app,
+    code_listed_accounts,
     coverage_payload,
+    identified_first,
     is_forwarded_label,
     message_sides_disagree,
     norm,
     parse_time,
     party_key,
+    plain_name,
     settle_owner_directions,
     stash_owner_pending,
 )
@@ -93,7 +97,9 @@ IMPORTER_NAME = "ufdr"
 # 0.5.2: a call's Status "Unknown" no longer clears the direction it states, and every
 # Direction, Type and Status is read for one (shared mapper, cellebrite 0.5.2).
 # 0.5.3: a second Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
-IMPORTER_VERSION = "0.5.3"
+# 0.5.4: a field, From or To written twice is read in full, never the first (or last) alone
+# (shared mapper, cellebrite 0.5.4).
+IMPORTER_VERSION = "0.5.4"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -248,7 +254,7 @@ class _El:
 
 @dataclass
 class _Model:
-    """One decoded model: its attributes, simple fields (first value), and nested models."""
+    """One decoded model: its attributes, simple fields (first filled value), and nested models."""
 
     type: str
     attrs: dict[str, str]
@@ -257,8 +263,10 @@ class _Model:
     duplicates: list[str] = field(default_factory=list)  # a field name given twice
     # lowercased name -> the values after the first, of a field written twice
     more: dict[str, list[str]] = field(default_factory=dict)
-    one: dict[str, _Model] = field(default_factory=dict)  # modelField
-    many: dict[str, list[_Model]] = field(default_factory=dict)  # multiModelField
+    # lowercased name -> the models of every modelField and multiModelField of it, as written
+    held: dict[str, list[_Model]] = field(default_factory=dict)
+    # which field of the record holding it this model is in: a list or not, then its place
+    place: tuple[bool, int] = (False, 0)
     multi_values: dict[str, list[str]] = field(default_factory=dict)  # multiField
 
     def raw(self, *names: str) -> str | None:
@@ -281,18 +289,37 @@ class _Model:
         found = [v for n in names for v in (self.fields.get(n), *self.more.get(n, ()))]
         return [v.strip() for v in found if v is not None and v.strip()]
 
+    def raws(self, *names: str) -> list[str]:
+        """The non-blank value of each of these fields exactly as written, one written twice
+        included; with none, the first one written, blank as it is."""
+        found = [v for n in names for v in (self.fields.get(n), *self.more.get(n, ()))]
+        filled = [v for v in found if v is not None and v.strip()]
+        first = self.raw(*names)
+        return filled or ([first] if first is not None else [])
+
     def models(self, *names: str) -> list[_Model]:
-        out: list[_Model] = []
-        for n in names:
-            out += self.many.get(n, [])
-            if n in self.one:
-                out.append(self.one[n])
-        return out
+        """Every model of these fields, in the order written, one written twice included."""
+        return [m for n in names for m in self.held.get(n, ())]
+
+    def side(self, name: str) -> list[_Model]:
+        """Every model of a call's From, To or Parties, those the call has always been read from
+        first, for it stores one party on each side: the last list of that name, then the last
+        single party; any other field's follow."""
+        held = self.models(name)
+        return sorted(held, key=lambda m: (self.read_first(name, m), m.place), reverse=True)
+
+    def read_first(self, name: str, m: _Model) -> bool:
+        """Whether this party stands in the last list, or is the last single one, of its field."""
+        return m.place == max(x.place for x in self.models(name) if x.place[0] is m.place[0])
+
+    def differs(self, name: str) -> bool:
+        """Whether the record writes this field twice with two values."""
+        return len(set(self.every(name))) > 1
 
 
 def _model(el: _El) -> _Model:
     m = _Model(type=el.attrs.get("type", ""), attrs=el.attrs)
-    for ch in el.children:
+    for at, ch in enumerate(el.children):
         name = ch.attrs.get("name", "")
         key = name.lower()
         if ch.tag == "field":
@@ -301,7 +328,11 @@ def _model(el: _El) -> _Model:
             if key in m.fields:
                 m.duplicates.append(name)
                 if values:
-                    m.more.setdefault(key, []).append(values[0].joined())
+                    again = values[0].joined()
+                    if not m.fields[key].strip() and again.strip():
+                        # a blank value says nothing: the first filled one is the field's
+                        m.fields[key], again = again, m.fields[key]
+                    m.more.setdefault(key, []).append(again)
                 continue
             if values:
                 m.fields[key] = values[0].joined()
@@ -312,22 +343,15 @@ def _model(el: _El) -> _Model:
                 m.multi_values.setdefault(key, []).extend(values)
             else:
                 m.multi_values[key] = values
-        elif ch.tag in ("modelField", "multiModelField") and key in (
-            "embeddedinstantmessage",
-            "messageextradata",
-        ):
+        elif ch.tag in ("modelField", "multiModelField"):
             # every model of every field of this name, in the order written: the reader numbers
-            # embedded messages that way (/Embedded[n]), and any extra data can mark a forward
+            # embedded messages that way (/Embedded[n]), any extra data can mark a forward, and a
+            # second From never hides the first
             m.field_names.append(name)
-            m.many.setdefault(key, []).extend(_model(c) for c in ch.children if c.tag == "model")
-        elif ch.tag == "modelField":
-            m.field_names.append(name)
-            sub = [c for c in ch.children if c.tag == "model"]
-            if sub:
-                m.one[key] = _model(sub[0])
-        elif ch.tag == "multiModelField":
-            m.field_names.append(name)
-            m.many[key] = [_model(c) for c in ch.children if c.tag == "model"]
+            models = [_model(c) for c in ch.children if c.tag == "model"]
+            for x in models:
+                x.place = (ch.tag == "multiModelField", at)
+            m.held.setdefault(key, []).extend(models)
         elif name:
             # Any other named child (a nodeField, say) is not read; naming it puts it among the
             # fields Mabillon does not read in coverage instead of passing it over in silence.
@@ -688,8 +712,20 @@ class _ModelRow(Row):
     party_lists: dict[str, list[Party]] = field(default_factory=dict)
     # party fields the record writes, readable or not (a To that is only the owner's mark)
     written_parties: frozenset[str] = frozenset()
+    further: bool = False  # a call that writes its From, To or Parties field more than once
+    repeated: bool = False  # it writes who is on it, or which way it went, in more than one field
+    leading: int = 0  # how many of a call's Parties the last field of that name gives
 
-    def parties(self, f: str) -> list[Party]:
+    def lead(self, parties: list[Party]) -> list[Party]:
+        return parties[: self.leading]
+
+    def further_parties(self) -> bool:
+        return self.further
+
+    def sides_repeated(self) -> bool:
+        return self.repeated
+
+    def named(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
 
     def written(self, f: str) -> bool:
@@ -717,7 +753,59 @@ def _row(
     )
 
 
+def _sides_repeated(m: _Model) -> bool:
+    """Whether the record writes a From, To or Parties field, or one that states its direction, more
+    than once."""
+    return any(len({x.place for x in m.models(f)}) > 1 for f in ("from", "to", "parties")) or any(
+        len(m.every(f)) > 1 for f in ("direction", "type", "folder", "status")
+    )
+
+
 _RECEIVER_ROLES = ("to", "cc", "bcc")
+
+
+def _party_twice(parties: list[_Model], app: str) -> str | None:
+    """'yes' when one of these parties writes its identifier, role or owner mark (or, with no
+    identifier, its name) twice with two values: the record then says two things about its sides
+    (row M1' of docs/ingest/sides.md). Each is compared as it is read: an identifier as
+    party_key compares two in `app`, a mark by whether it says true or false."""
+    for x in parties:
+        idents = {party_key(v, app) for v in x.every("identifier")}
+        marks = {m in _TRUE if m in _TRUE | _FALSE else m
+                 for m in (v.lower() for v in x.every("isphoneowner"))}  # fmt: skip
+        roles = {v.lower() for v in x.every("role")}
+        if len(idents) > 1 or len(marks) > 1 or len(roles) > 1:
+            return "yes"
+        if not idents and len({plain_name(v) for v in x.every("name")}) > 1:
+            return "yes"
+    return None
+
+
+# Fields of a message or call the mapper reads in full, by a rule of their own; any other field it
+# reads that is written twice with two values is listed (`_other_twice`)
+_BY_RULE = frozenset(
+    {"direction", "folder", "status", "type", "messagetype", "videocall", "duration",
+     *BODY_FIELDS, *CALL_TS_FIELDS}
+)  # fmt: skip
+
+
+def _other_twice(known_key: str, m: _Model, chat: _Model | None = None) -> str | None:
+    """'yes' when another field Mabillon knows is written twice with two values: the record's own,
+    its chat's (id, name or app), a name of one of its parties, or a call's StartTime beside the
+    time that is read (`_time`)."""
+    names = m.more.keys() & _KNOWN[known_key] - _BY_RULE
+    of_chat = ("source", *CHAT_ID_FIELDS, *CHAT_NAME_FIELDS)
+    return (
+        "yes"
+        if any(m.differs(n) for n in names)
+        or (known_key == "Call" and m.differs("starttime") and bool(m.every(*TS_FIELDS)))
+        or (chat is not None and any(chat.differs(n) for n in of_chat))
+        or any(
+            len({plain_name(v) for v in x.every("name")}) > 1
+            for x in m.models("from", "to", "parties", "participants")
+        )
+        else None
+    )
 
 
 def _sender_owner(
@@ -749,7 +837,7 @@ def _sender_owner(
             if first.identifier is not None:
                 if ident is None or party_key(ident, app) != party_key(first.identifier, app):
                     continue
-            elif ident is not None or x.text("name") != first.name:
+            elif ident is not None or plain_name(x.text("name")) != plain_name(first.name):
                 continue
         mark = (x.text("isphoneowner") or "").lower()
         if mark in _TRUE:
@@ -867,12 +955,19 @@ class _StreamWriter(_Writer):
         if self.names_journal is not None:
             self.names_journal.append((aid, name))
 
-    def account(self, app: str, party: Party, locator: str, scope: str) -> str:
+    def account(
+        self, app: str, party: Party, locator: str, scope: str, beside: bool = False
+    ) -> str:
         known = len(self.accounts)
-        aid = super().account(app, party, locator, scope)
+        aid = super().account(app, party, locator, scope, beside)
         if len(self.accounts) != known:
             self.new_accounts.append(aid)
         return aid
+
+    def fill_name(self, aid: str, name: str) -> None:
+        super().fill_name(aid, name)
+        if aid in self.written_accounts:
+            self.dirty_accounts.add(aid)
 
     def mark_owner(self, aid: str) -> None:
         super().mark_owner(aid)
@@ -899,8 +994,8 @@ class _StreamWriter(_Writer):
         self.written_accounts.update(self.new_accounts)
         self.new_accounts.clear()
         c.executemany(
-            "UPDATE accounts SET device_id = ? WHERE id = ?",
-            [(self.dev, aid) for aid in sorted(self.dirty_accounts)],
+            "UPDATE accounts SET device_id = ?, display_name = ? WHERE id = ?",
+            [(*self.accounts[aid][3:], aid) for aid in sorted(self.dirty_accounts)],
         )
         self.dirty_accounts.clear()
         c.executemany(
@@ -1223,6 +1318,7 @@ class UfdrImporter:
                         f"report.xml gave {scan.counts[t]} {t} records on the first read and "
                         f"{tc.rows_read} on the second; nothing was imported"
                     )
+            code_listed_accounts(conn, source.id, cov)
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,
@@ -1453,7 +1549,7 @@ _CALL_KIND_NAMES = ("direction", "type", "status")
 _READ_IN_FULL = {"message": _SERVICE_NAMES, "Call": (*_CALL_KIND_NAMES, "videocall")}
 
 
-def _numbered(key: str, values: list[str]) -> dict[str, Cell]:
+def _numbered(key: str, values: Sequence[Cell]) -> dict[str, Cell]:
     """key, key#2, key#3 ... -> each value (Row.texts reads them all)."""
     return {key if n == 1 else f"{key}#{n}": v for n, v in enumerate(values, 1)}
 
@@ -1635,10 +1731,12 @@ class _RecordMapper:
         tc = self.tables[table]
         for n in m.duplicates:
             if all(d["column"] != n for d in tc.duplicate_columns):
-                every = _READ_IN_FULL.get(known_key, ())
+                every, name = _READ_IN_FULL.get(known_key, ()), n.lower()
+                compare = known_key in ("message", "Call") and name in known
                 tc.duplicate_columns.append(
-                    {"column": n, "field": n.lower(), "used": n}
-                    | ({"read_for": "kind"} if n.lower() in every else {})
+                    {"column": n, "field": name, "used": n}
+                    | ({"read_for": "compare"} if compare else {})
+                    | ({"read_for": "kind"} if name in every else {})
                 )
 
     def _flags(
@@ -1689,12 +1787,16 @@ class _RecordMapper:
                     self._flag(table, "embedded_message_not_imported", locator)
         return state
 
-    def _time(self, table: str, m: _Model, locator: str, names: tuple[str, ...]) -> str | None:
-        """The record's time as written; a record with none is listed, never given one."""
-        raw = m.raw(*names)
-        if raw is None or not raw.strip():
+    def _time(self, table: str, m: _Model, locator: str, names: tuple[str, ...]) -> dict[str, Cell]:
+        """The record's time as written, every one when it writes several; a record with none is
+        listed, never given one. A call's StartTime is read only where it writes no other time: it
+        may be another moment of the call, not its time written twice."""
+        raws = m.raws(*TS_FIELDS)
+        if not any(v.strip() for v in raws):
+            raws = m.raws(*names)
+        if not any(v.strip() for v in raws):
             self._flag(table, "no_time", locator)
-        return raw
+        return _numbered("ts", raws)
 
     def _maybe_write(self) -> None:
         if self.w.pending() >= BATCH:
@@ -2022,6 +2124,8 @@ class _RecordMapper:
             else:
                 kept.append(a)
         w.attachments[a0:] = kept
+        for mid in drop:
+            self.cov.no_side.pop(mid, None)
         # a dropped copy is never forwarded or carrying an embedded message (_Copy.marked), so
         # no forwarded list names one
         # an account first made for a dropped copy, which no message kept names, goes too
@@ -2039,9 +2143,8 @@ class _RecordMapper:
         waiting = {aid for c in w.owner_deferred.values() for (aid, _i), n in c.items() if n > 0}
         for aid in {a for x in dropped for a in x.owners} - gone:
             w.owner_accounts.discard(aid)
-            # not owner before this row, so the row alone made it dirty: the next batch must
-            # not write the mark (Claude review on #297)
-            w.dirty_accounts.discard(aid)
+            # taken back below, so the next batch writes no mark (Claude review on #297); the
+            # account stays in `dirty_accounts` for a name another record gave it
             if aid in w.accounts:
                 loc_, app_, ident_, _dev, name_ = w.accounts[aid]
                 w.accounts[aid] = (loc_, app_, ident_, None, name_)
@@ -2188,6 +2291,7 @@ class _RecordMapper:
                 senders.append(p)
             elif role in ("to", "cc", "bcc"):
                 to.append(p)
+        senders = identified_first(senders)
         participants = [p for p, _r in _parties(chat.models("participants"))] if chat else []
         if embedded_in is not None and chat is None:
             participants = [p for p, _r in _parties(embedded_in.models("from", "to", "parties"))]
@@ -2206,14 +2310,18 @@ class _RecordMapper:
             "owner_named": "yes" if _owner_named(m, chat, *own) else None,
             "chat_name": chat.text(*CHAT_NAME_FIELDS) if chat else None,
             "participants": "\n".join(_party_text(p) for p in participants) or None,
-            "body": m.raw(*BODY_FIELDS),
+            **_numbered("body", m.raws(*BODY_FIELDS)),
             # an embedded copy takes no time: the original's time is not when this phone held
-            # it, and it must not sit on the timeline as if sent then
-            "ts": None if embedded_in is not None else self._time(table, m, locator, TS_FIELDS),
-            # an embedded original never takes a stated direction: the shared mapper decides
-            "direction": None if embedded_in is not None else m.text("direction"),
-            "folder": m.text("folder"),
-            "status": m.text("status"),
+            # it, and it must not sit on the timeline as if sent then; and never a stated
+            # direction: the shared mapper decides
+            **({} if embedded_in is not None else self._time(table, m, locator, TS_FIELDS)),
+            **_numbered("direction", [] if embedded_in is not None else m.every("direction")),
+            **_numbered("folder", m.every("folder")),
+            **_numbered("status", m.every("status")),
+            "sides_twice": _party_twice(
+                m.models(*own) + (chat.models("participants") if chat else []), app or "unknown"
+            ),
+            "written_twice": _other_twice("message", m, chat),
             "deleted": state,
             **_numbered("service", m.every(*_SERVICE_NAMES)),
         }
@@ -2223,6 +2331,7 @@ class _RecordMapper:
             self._note_ident(locator, m)
         row = _row(locator, values, parties, self.attachments(table, locator, m),
                    _to_written(m, "parties"))  # fmt: skip
+        row.repeated = _sides_repeated(m)
         self._flag_sides(table, row)
         self._end_row(locator, snap)
         return row
@@ -2265,6 +2374,8 @@ class _RecordMapper:
             _forwarded(m)
             or bool(m.models("embeddedinstantmessage"))
             or any(_recovery(m.attrs, m.text("carved", "iscarved")))
+            # writes something twice with two values: the kept row might not show it
+            or bool(_said_twice(m))
         )
         self.msg_ident[locator] = _Ident(
             m.text("identifier"), kind, _deleted_state(m), marked, _service_said(m)
@@ -2284,6 +2395,7 @@ class _RecordMapper:
                 to.append(p)
             else:
                 counterpart.append(p)
+        senders = identified_first(senders)
         # no _app_not_stated here: a top-level SMS or MMS naming no app is stored under SMS
         own = ("from", "to", "parties", "participants")
         owner = _sender_owner(m, None, senders, m.text("source") or "SMS", *own)
@@ -2291,11 +2403,13 @@ class _RecordMapper:
             "app": m.text("source"),
             "sender_owner": owner,
             "owner_named": "yes" if _owner_named(m, None, *own) else None,
-            "body": m.raw(*BODY_FIELDS),
-            "ts": self._time(table, m, locator, TS_FIELDS),
-            "direction": m.text("direction"),
-            "folder": m.text("folder"),
-            "status": m.text("status"),
+            **_numbered("body", m.raws(*BODY_FIELDS)),
+            **self._time(table, m, locator, TS_FIELDS),
+            **_numbered("direction", m.every("direction")),
+            **_numbered("folder", m.every("folder")),
+            **_numbered("status", m.every("status")),
+            "sides_twice": _party_twice(m.models(*own), m.text("source") or "SMS"),
+            "written_twice": _other_twice("message", m),
             "deleted": state,
             **_numbered("service", m.every(*_SERVICE_NAMES)),
         }
@@ -2305,6 +2419,7 @@ class _RecordMapper:
         self._record_embedded(locator, m)  # their copies match them, as in message_rows
         row = _row(locator, values, parties, self.attachments(table, locator, m),
                    _to_written(m, "parties", "participants"))  # fmt: skip
+        row.repeated = _sides_repeated(m)
         self._flag_sides(table, row)
         self._end_row(locator, snap)
         return row
@@ -2364,13 +2479,22 @@ class _RecordMapper:
         self._fields(table, "Call", m)
         state = self._flags(table, m, locator)
         tc = self.tables[table]
-        raw_duration = m.text("duration")
-        duration = _duration(raw_duration)
-        if raw_duration is not None and duration is None:
+        # one not read stays unread, so it never passes for the same length as another
+        lengths: list[Cell] = [
+            f"not read: {v}" if (d := _duration(v)) is None else d for v in m.every("duration")
+        ]
+        if lengths and all(isinstance(v, str) for v in lengths):
             self.cov.counters["call_durations_unread"] += 1
             self._flag(table, "duration_unread", locator)
-        senders = [p for p, _r in _parties(m.models("from"))]
-        to = [p for p, _r in _parties(m.models("to"))]
+
+        def side(name: str) -> list[Party]:
+            """Its parties, those of any but the field the call is read by marked `further`."""
+            return [
+                replace(p, further=not m.read_first(name, x))
+                for x in m.side(name)
+                if (p := _party(x)) is not None
+            ]
+
         video = m.every("videocall")
         if m.text("source") is None:
             self._app_not_stated(table, locator, [m])
@@ -2380,24 +2504,34 @@ class _RecordMapper:
                 video = [v for v in video if v.lower() not in ("false", "no")]
         values: dict[str, Cell] = {
             "app": m.text("source"),
-            "ts": self._time(table, m, locator, CALL_TS_FIELDS),
-            "duration": duration,
+            **self._time(table, m, locator, CALL_TS_FIELDS),
+            **_numbered("duration", lengths),
             "direction": m.text("direction"),
             "type": m.text("type"),
             **_numbered("status", m.every("status")),
             "deleted": state,
             **_numbered("kind", m.every("direction", "type")),  # every Status is above
             **_numbered("video_call", video),
+            "sides_twice": _party_twice(
+                m.models("from", "to", "parties"), calls_app(m.text("source"))
+            ),
+            "written_twice": _other_twice("Call", m),
         }
         parties = {
-            "from": senders,
-            "to": to,
-            "parties": [p for p, _r in _parties(m.models("parties"))],
+            "from": side("from"),
+            "to": side("to"),
+            "parties": side("parties"),
         }
         tc.rows_read += 1
         tc.rows_imported += 1
         self._record_key(locator, m)
-        _calls(self.w, [_row(locator, values, parties)], self.tctx["Call"], None)
+        row = _row(locator, values, parties)
+        row.further = any(
+            len({x.place for x in m.models(f)}) > 1 for f in ("from", "to", "parties")
+        )
+        row.repeated = _sides_repeated(m)
+        row.leading = sum(not p.further for p in parties["parties"])
+        _calls(self.w, [row], self.tctx["Call"], None)
 
     def contact(self, locator: str, m: _Model) -> None:
         self._fields("Contact", "Contact", m)
@@ -2460,6 +2594,39 @@ def _forwarded(m: _Model) -> bool:
 EMBEDDED_STEP = forwarded.COPY_STEP  # locator step of a message embedded in another
 
 
+def _said_twice(m: _Model) -> list[tuple[str, tuple[str, ...]]]:
+    """Every field the record, or a party of it, writes again with another value, with its values
+    after the first; a text or a time in two fields of its own (Body and Content) and a second
+    sender included. One that only repeats the first, or is blank, says nothing more."""
+    parties = m.models("from", "to", "parties", "participants")
+    said = [
+        (k, tuple(v[1:])) for x in (m, *parties) for k in x.more if len(v := _apart(x.raws(k))) > 1
+    ]
+    for names in (BODY_FIELDS, TS_FIELDS):
+        if len(again := _apart(m.raws(*names))) > 1:
+            said.append((names[0], tuple(again[1:])))
+    froms = [p for p, _r in _parties(m.models("from"))]
+    froms += [p for p, role in _parties(m.models("parties")) if role == "from"]
+    said += [
+        ("from", (p.identifier or "", p.name or "", str(p.owner)))
+        for p in froms[1:]
+        if p.identifier != froms[0].identifier
+        or p.name not in (None, froms[0].name)
+        # a mark the first does not carry
+        or (p.owner, p.not_owner) not in ((False, False), (froms[0].owner, froms[0].not_owner))
+    ]
+    return sorted(said)
+
+
+def _apart(values: list[str]) -> list[str]:
+    """These values as written, one of each: two that differ only in the spaces at their ends are
+    one."""
+    one: dict[str, str] = {}
+    for v in values:
+        one.setdefault(v.strip(), v)
+    return list(one.values())
+
+
 def _content_key(m: _Model) -> bytes:
     """What a record says, as one hash: a copy under RelatedModels with the same key says the
     same thing. Every field the record's mapper reads is in it, as written: messages: app,
@@ -2481,7 +2648,7 @@ def _content_key(m: _Model) -> bytes:
         key: tuple[object, ...] = (
             m.type,
             m.raw("source"),
-            m.raw(*CALL_TS_FIELDS),
+            _apart(m.raws(*CALL_TS_FIELDS)),
             m.raw("duration"),
             # every field the call mapper reads a direction from (stated_call_direction)
             # or a kind from (stated_call_kind)
@@ -2522,8 +2689,8 @@ def _content_key(m: _Model) -> bytes:
         key = (
             m.type,  # SMS and chat messages map differently
             m.raw("source"),
-            m.raw(*BODY_FIELDS),
-            m.raw(*TS_FIELDS),
+            _apart(m.raws(*BODY_FIELDS)),  # the mapper reads every one of these
+            _apart(m.raws(*TS_FIELDS)),
             # every field the message mapper reads a direction from (stated_message_direction)
             (m.raw("direction"), m.raw("folder"), m.raw("status")),
             _service_said(m),
@@ -2538,6 +2705,7 @@ def _content_key(m: _Model) -> bytes:
             [_content_key(e) for e in m.models("embeddedinstantmessage")],
             _recovery(m.attrs, m.text("carved", "iscarved")),
         )
+    key = (*key, _said_twice(m))  # what it writes twice, whatever the field
     return hashlib.blake2b(repr(key).encode("utf-8", "surrogatepass"), digest_size=16).digest()
 
 
@@ -2574,7 +2742,7 @@ def _chat_context(chat: _Model) -> bytes:
     # a member of only the owner's mark names the owner for its messages (row M12)
     unnamed = [x for x in _unnamed_marks(chat) if x[0] == "participants"]
     ctx = (chat.raw("source"), chat.raw(*CHAT_ID_FIELDS), chat.raw(*CHAT_NAME_FIELDS), parts,
-           unnamed)  # fmt: skip
+           unnamed, _said_twice(chat))  # fmt: skip
     return repr(ctx).encode("utf-8", "surrogatepass")
 
 

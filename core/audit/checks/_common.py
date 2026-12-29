@@ -12,7 +12,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -34,8 +34,16 @@ from core.contracts import (
     check_id,
 )
 from core.enrich.local_time import epoch_note
+from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded as forwarded_records
-from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
+from core.ingest.account_codes import decoder
+from core.ingest.cellebrite_common import (
+    APPS_READ_KEY,
+    NO_SIDE_KEY,
+    NUMBERED_COPIES_KEY,
+    SEVERAL_ON_A_SIDE_KEY,
+    TWO_LENGTHS_KEY,
+)
 from core.zones import device_zones, reading_as, reading_phones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
@@ -173,6 +181,52 @@ def numbered_copies(conn: sqlite3.Connection) -> set[str]:
     return out
 
 
+def calls_with_two_lengths(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """The calls whose record writes two different lengths, so that none is stored, as the import
+    listed them: `answered`, each above 0, and `open`, one of them 0 or not read."""
+    out: dict[str, set[str]] = {"answered": set(), "open": set()}
+    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+        try:
+            listed = json.loads(payload_json).get(TWO_LENGTHS_KEY) or {}
+            for k, ids in out.items():
+                ids.update(listed.get(k) or [])
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
+def calls_naming_several(conn: sqlite3.Connection) -> dict[str, tuple[set[str], set[str]]]:
+    """The calls whose record names several callers or several callees, as the import listed them,
+    with the accounts of every caller and every callee: the call itself stores the first of each."""
+    out: dict[str, tuple[set[str], set[str]]] = {}
+    for source_id, payload_json in conn.execute(
+        "SELECT source_id, payload_json FROM source_coverage"
+    ).fetchall():
+        try:
+            listed = json.loads(payload_json).get(SEVERAL_ON_A_SIDE_KEY) or {}
+            named = decoder(conn, source_id) if listed else set
+            out |= {i: (named(x["callers"]), named(x["callees"])) for i, x in listed.items()}
+        except (ValueError, AttributeError, KeyError, TypeError):
+            continue
+    return out
+
+
+def named_with_no_side(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """The messages and calls stored with no side because what they write twice does not agree, as
+    the import listed them, with the accounts of everyone read on each."""
+    out: dict[str, set[str]] = {}
+    for source_id, payload_json in conn.execute(
+        "SELECT source_id, payload_json FROM source_coverage"
+    ).fetchall():
+        try:
+            listed = json.loads(payload_json).get(NO_SIDE_KEY) or {}
+            named = decoder(conn, source_id) if listed else set
+            out |= {i: named(codes) for i, codes in listed.items()}
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
 def read_sources(conn: sqlite3.Connection) -> dict[str, SourceInfo]:
     """Every evidence source, with its phones and the zone their times are read in (the one
     part of CaseData that `zones.read_as` changes)."""
@@ -188,6 +242,9 @@ def read_sources(conn: sqlite3.Connection) -> dict[str, SourceInfo]:
         tz = next((t for _, t in devs if t), None)
         out[sid] = SourceInfo(sid, Fidelity(fidelity), tz, tuple(d for d, _ in devs))
     return out
+
+
+ANY_LENGTH_S = 86_400  # the end of a range with no longest length ("at least two minutes")
 
 
 class CaseData:
@@ -213,6 +270,17 @@ class CaseData:
         # twice, so no count may pass or fail on them
         self.numbered_copies: set[str] = (
             numbered_copies(conn) if "source_coverage" in tables else set()
+        )
+        self.two_lengths: dict[str, set[str]] = (
+            calls_with_two_lengths(conn)
+            if "source_coverage" in tables
+            else {"answered": set(), "open": set()}
+        )
+        self.several_on_a_side: dict[str, tuple[set[str], set[str]]] = (
+            calls_naming_several(conn) if "source_coverage" in tables else {}
+        )
+        self.named_with_no_side: dict[str, set[str]] = (
+            named_with_no_side(conn) if "source_coverage" in tables else {}
         )
         # source id -> the apps it read in full, for a source that read only some apps
         self.apps_read: dict[str, frozenset[str]] = (
@@ -420,6 +488,21 @@ def keep[T](data: CaseData, k: tuple, make: Callable[[], T]) -> T:
 def keep_rows(data: CaseData, k: tuple, make: Callable[[], list[Row]]) -> list[Row]:
     """A list of rows `keep` keeps, as a list of its own."""
     return list(keep(data, k, make))
+
+
+def length_fits(data: CaseData, call_id: str, seconds: int | None, length: tuple[int, int]) -> bool:
+    """Whether a call is shown to have lasted `length`. One that writes two lengths, both above 0,
+    stores none: it is shown to have been answered (a length from one second, with no longest),
+    and nothing else about its length."""
+    if seconds is None:
+        any_length = length[0] <= 1 and length[1] >= ANY_LENGTH_S
+        return any_length and call_id in data.two_lengths["answered"]
+    return length[0] <= seconds <= length[1]
+
+
+def writes_two_lengths(data: CaseData, call_id: str) -> bool:
+    """Whether the call's record writes two different lengths, so that none is stored."""
+    return any(call_id in ids for ids in data.two_lengths.values())
 
 
 # ---------------------------------------------------------------- parties
@@ -730,6 +813,34 @@ def side_forms(
     return (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
 
 
+def naming_both(
+    data: CaseData,
+    sides: tuple[set[Key], set[Key]],
+    side_ids: tuple[set[str], set[str]],
+    kinds: Iterable[CallKind | str] = (),
+) -> set[str]:
+    """The records stored with no side, for what they write twice, that name a party of each side
+    among all they name (`CaseData.named_with_no_side`), in any spelling `other_forms` finds. An
+    account listed that the case does not hold may be anyone's, beside a party of one side. Each may
+    be contact between the two, whoever owns the phone, so no check passes over it; who placed such
+    a call is not known. With `kinds`, not a call of a kind the source gives and the claim does not
+    name."""
+    if not data.named_with_no_side:
+        return set()
+    forms = side_forms(data, sides, side_ids)
+    wanted = [side_ids[i] | forms[i] for i in (0, 1)]
+    of_kind = {str(k) for k in kinds}
+    out = set()
+    for i, named in data.named_with_no_side.items():
+        on = [bool(named & w) for w in wanted]
+        if not (all(on) or (any(on) and named - data.accounts.keys())):
+            continue
+        kind = data.call_kinds.get(i)
+        if not of_kind or kind is None or kind in of_kind:
+            out.add(i)
+    return out
+
+
 def other_form_rows(
     data: CaseData,
     sides: tuple[set[Key], set[Key]],
@@ -776,6 +887,81 @@ def other_form_rows(
     ]
     return found, ". ".join(
         form_lines(data, found, every, side_ids, "rows", "they may be contact between the two")
+    )
+
+
+def calls_also_naming(
+    data: CaseData,
+    sides: tuple[set[Key], set[Key]],
+    side_ids: tuple[set[str], set[str]],
+    sources: Iterable[str],
+    channels: Iterable[str],
+    window: TimeWindow,
+    *,
+    pids: list[str | None],
+    caller: int | None = None,
+    kinds: Iterable[CallKind | str] = (),
+    skip: Iterable[str] = (),
+) -> tuple[list[Row], str]:
+    """The calls on the sources and channels, in the window or undated, whose record names several
+    callers or callees and a party of each side among all it names, or of one side where it names
+    no one on the other. The call stores the first only, so a check that reads the stored sides
+    would pass over a call with the others. With `caller`, the side the claim says placed the call,
+    only one the record may say that side placed: a caller it names, or one it does not name, and
+    the other side among its callees. Where a person of the claim (`pids`) is the phone's owner, and
+    the record names them beside someone else among the callers of a call the phone received, or the
+    callees of one it placed, and no one on the other side, that other side is theirs: the call
+    names no one more. With `kinds`, not one of a kind the source gives and the claim does not
+    name. Returns them and the line that says so ("" when none).
+    Rows in `skip`, already read as between the two, are left out."""
+    if not data.several_on_a_side:
+        return [], ""
+    forms = side_forms(data, sides, side_ids)
+    wanted = [side_ids[i] | forms[i] for i in (0, 1)]
+    listed, skipped = data.several_on_a_side, set(skip)
+    kept = set(sources)
+    found = []
+    everyone = {i for sides_named in listed.values() for side in sides_named for i in side}
+    devices = call_devices(data, list(listed))
+    ways = dict(
+        data.conn.execute(
+            "SELECT id, direction FROM calls WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(listed)),),
+        )
+    )
+    for r in calls_for_accounts(data, everyone):
+        if r.id not in listed or r.id in skipped or r.source_id not in kept:
+            continue
+        if not (kind_ok(r, kinds) or kind_maybe(r, kinds)):
+            continue
+        if not channel_ok(r, channels) or not (r.ts_utc is None or in_window(r.ts_utc, window)):
+            continue
+        callers, callees = listed[r.id]
+        # the phone owner's number among those on the side its direction says is the other's
+        at, way = phone_side(data, devices.get(r.id), pids), ways.get(r.id)
+        own, whole = wanted[at] if at is not None else set[str](), False
+        if way in ("incoming", "missed") and not callees and callers & own and callers - own:
+            callers, callees, whole = callers - own, callers & own, True
+        elif way == "outgoing" and not callers and callees & own and callees - own:
+            callers, callees, whole = callees & own, callees - own, True
+        # an account listed that the case does not hold may be anyone's
+        gone = [bool(side - data.accounts.keys()) for side in listed[r.id]]
+        if caller is not None and r.side_sure:
+            placed = not callers or callers & wanted[caller] or gone[0]
+            if not placed or (callees and not callees & wanted[1 - caller] and not gone[1]):
+                continue
+        on = [bool((callers | callees | r.accounts) & w) for w in wanted]
+        if all(on) or (any(on) and (any(gone) or (incomplete(r) and not whole))):
+            found.append(r)
+    if not found:
+        return [], ""
+    shown = "; ".join(f"{r.id} at {local_str(data, r)}" for r in found[:SIDELESS_SHOWN])
+    more = f" and {len(found) - SIDELESS_SHOWN} more" if len(found) > SIDELESS_SHOWN else ""
+    one = len(found) == 1
+    return found, (
+        f"{len(found)} {'call names' if one else 'calls name'}, or may name, several people on one "
+        f"side, of whom only the first is stored, so {'it' if one else 'each'} may be a call "
+        f"between the parties: {shown}{more}"
     )
 
 
@@ -1373,22 +1559,25 @@ def apps_not_read(data: CaseData, source_id: str, apps: set[str]) -> str | None:
     return None
 
 
-def incomplete_beside(data: CaseData, account_ids: set[str]) -> list[Row]:
+def incomplete_beside(
+    data: CaseData, account_ids: set[str], *, also: Iterable[str] = ()
+) -> list[Row]:
     """Every message with no sender or no receiver in a chat that holds a message an account in
     the set sent or received: a phone's own message in that chat often names neither side. Also
     every message in a chat where no message names any side (such as an iOS chat whose rows do
     not say who sent them): nothing places it, so it may be between anyone (CodeRabbit on #264).
-    """
+    And the messages in `also` (`naming_both`), whatever their chat holds."""
     if not account_ids:
         return []
+    also = frozenset(also)
     return keep_rows(
         data,
-        ("incomplete_beside", frozenset(account_ids)),
-        lambda: _incomplete_beside(data, account_ids),
+        ("incomplete_beside", frozenset(account_ids), also),
+        lambda: _incomplete_beside(data, account_ids, also),
     )
 
 
-def _incomplete_beside(data: CaseData, account_ids: set[str]) -> list[Row]:
+def _incomplete_beside(data: CaseData, account_ids: set[str], also: Collection[str]) -> list[Row]:
     ids = json.dumps(sorted(account_ids))
     rows = data.conn.execute(
         _MSG_SQL  # noqa: S608  (constant SQL; values are bound)
@@ -1401,9 +1590,10 @@ def _incomplete_beside(data: CaseData, account_ids: set[str]) -> list[Row]:
         "  OR NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id)))"
         " OR NOT EXISTS (SELECT 1 FROM messages x WHERE x.thread_id = m.thread_id"
         "  AND (x.sender_account_id IS NOT NULL"
-        "   OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = x.id))))"
+        "   OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = x.id)))"
+        " OR m.id IN (SELECT value FROM json_each(?)))"
         f" AND {NOT_COPY} ORDER BY m.id",
-        (ids, ids),
+        (ids, ids, json.dumps(sorted(also))),
     )
     return [_message_row(r, data) for r in rows]
 
@@ -1485,6 +1675,23 @@ def _ends_sentence(quote: str, tail: str) -> bool:
     return not first or first in _SENTENCE_ENDS or _is_emoji(first)
 
 
+def holds_quote(quote: str, body: str) -> bool:
+    """Whether the body contains the quote word-aligned, verbatim but for the fold (fold_text). A
+    record that writes two texts is stored with both, a bar between them (TEXTS_APART): the quote
+    must sit in one of them."""
+    want = fold_text(quote)
+    return any(find_quote(want, fold_text(t)) is not None for t in body.split(TEXTS_APART))
+
+
+def two_texts(row: Row) -> str | None:
+    """Why a message's words settle nothing, when its record writes two different texts
+    (TEXTS_APART): which of them it said is not known, so no check on quoted words passes or fails
+    on it. None for a record with one text."""
+    if TEXTS_APART not in (row.text or ""):
+        return None
+    return f"{row.id} holds two different texts, so what it said is open; it reads {row.text!r}"
+
+
 def sentence_aligned(quote: str, body: str) -> bool:
     """True when some place the quote sits in the body (folded, word-aligned) begins and ends
     where a sentence or clause may: the whole message always does ("ok see you at 5"), as do
@@ -1492,7 +1699,11 @@ def sentence_aligned(quote: str, body: str) -> bool:
     "got the money" in "got the money, come get it". A quote that stops before more words with
     no mark between ("ok see you at 5" in "ok see you at 5 bring the stuff"), or starts inside
     a clause ("text me about it" in "dont text me about it"), does not: code cannot tell whether
-    the words left out change what the quoted ones say."""
+    the words left out change what the quoted ones say. Of two texts (holds_quote), one."""
+    return any(_aligned_in(quote, t) for t in body.split(TEXTS_APART))
+
+
+def _aligned_in(quote: str, body: str) -> bool:
     want, text = fold_text(quote).strip(), fold_text(body)
     # The same fold with each run of spaces that holds a line break kept as one line break: one
     # character for each run either way, so a match in one sits at the same place in the other.
@@ -1515,7 +1726,6 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
 
 
 def _messages_with_text(data: CaseData, text: str) -> list[Row]:
-    want = fold_text(text)
     # The longest piece the fold never changes narrows the scan; it sits in every match as is.
     piece = max(_FOLDED_AWAY.split(text), key=len, default="")
     if piece:
@@ -1523,9 +1733,7 @@ def _messages_with_text(data: CaseData, text: str) -> list[Row]:
     else:
         rows = data.conn.execute(_MSG_SQL + " ORDER BY m.id")
     return [
-        row
-        for row in (_message_row(r, data) for r in rows)
-        if find_quote(want, fold_text(row.text or ""))
+        row for row in (_message_row(r, data) for r in rows) if holds_quote(text, row.text or "")
     ]
 
 
@@ -1596,14 +1804,17 @@ def calls_with_no_side(
     source_ids: Iterable[str],
     device_ids: Iterable[str] = (),
     pids: Iterable[str | None] = (),
+    *,
+    also: Iterable[str] = (),
 ) -> list[Row]:
     """Every call in the sources that names neither side: no account is stored on either side
     of the row, though the source row may state a number (an Android voicemail row in a LEAPP
     export). It may be a call between any two parties. Only on the devices
     named, if any; and when every party is a person (`pids` holds no None), not on a phone
     whose one confirmed device_owner is none of them and none of whose own accounts a
-    confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308)."""
-    args = (tuple(source_ids), tuple(device_ids), tuple(pids))
+    confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308), but
+    for the calls in `also`, whose record names a party of each side (`naming_both`)."""
+    args = (tuple(source_ids), tuple(device_ids), tuple(pids), frozenset(also))
     return keep_rows(data, ("calls_with_no_side", *args), lambda: _calls_with_no_side(data, *args))
 
 
@@ -1612,6 +1823,7 @@ def _calls_with_no_side(
     source_ids: Iterable[str],
     device_ids: Iterable[str],
     pids: Iterable[str | None],
+    both: Collection[str],
 ) -> list[Row]:
     ids = json.dumps(sorted(set(source_ids)))
     wanted = set(device_ids)
@@ -1636,7 +1848,7 @@ def _calls_with_no_side(
             " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
             (ids,),
         )
-        if (not wanted or dev in wanted) and not elsewhere(dev)
+        if (not wanted or dev in wanted) and (cid in both or not elsewhere(dev))
     ]
     return [
         Row(

@@ -23,6 +23,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.near_misses import BAR
 from eval.fidelity.signs import LABEL_END, holds, same_signs
 
 HOUR = timedelta(hours=1)
@@ -486,12 +487,16 @@ class Counts:
         self.same(
             page, "not quoted, by another sender", pair, (others if senders else 0, n_left), line
         )
-        cut = sum(
-            any(words(x) for x in re.split(r"<mark>.*?</mark>", _body(x), flags=re.S))
-            and "<mark>" in x
-            for k, _, x in shown
-            if k == " pick"
+        picked = [re.split(rf"\n{BAR}\n", _body(x)) for k, _, x in shown if k == " pick"]
+        cut = 0
+        for held in picked:  # of a message of two texts, those the words were found in
+            marked = [t for t in held if "<mark>" in t]
+            rest = [re.split(r"<mark>.*?</mark>", t, flags=re.S) for t in marked]
+            cut += bool(marked) and all(any(words(x) for x in parts) for parts in rest)
+        two = says(
+            r"(\d+) (?:tagged )?messages? (?:[^.]{1,60}? quotes? )?holds? two different texts"
         )
+        self.same(page, "of two texts", two, sum(len(held) > 1 for held in picked), line)
         self.same(page, "quoted in part", says(r"quotes only part of (\d+) messages?"), cut, line)
         self.pauses(page, line, th, a, b)
         self.dividers(page, shown, th, a, b)

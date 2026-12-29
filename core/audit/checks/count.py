@@ -9,6 +9,7 @@ from core.audit.checks._common import (
     Party,
     Row,
     apps_not_read,
+    calls_also_naming,
     calls_for_accounts,
     calls_with_no_side,
     channel_maybe,
@@ -23,6 +24,7 @@ from core.audit.checks._common import (
     may_be_between,
     messages_for_accounts,
     names_line_twice,
+    naming_both,
     only_on_others,
     other_form_rows,
     owners_calls,
@@ -34,10 +36,12 @@ from core.audit.checks._common import (
     why_service,
     why_unplaced,
     window_str,
+    writes_two_lengths,
     zone_notes,
 )
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, Fidelity
+from core.enrich.records import TEXTS_APART
 from core.enrich.text import digits
 
 _OPS = {"eq": "exactly", "ge": "at least", "le": "at most"}
@@ -67,25 +71,31 @@ def look_alike_groups(rows: list[Row]) -> list[list[Row]]:
     seconds of the one before, in groups of two or more in time order: rows a count may hold
     as one message. Rows with no words (a picture-only MMS, an attachment) repeat one another
     too: one such message stored twice would otherwise count as two, and "at least 2" pass on
-    it (count 1.4.1, import check 2026-12-19). The rows chain on purpose: a group only holds a
+    it (count 1.4.1, import check 2026-12-19). A record that holds two different texts
+    (`two_texts`) repeats a row with either. The rows chain on purpose: a group only holds a
     count open, never passes or fails it, so a longer group errs toward the expert (CodeRabbit
     on #265).
     The app, sender and direction are left out on purpose: one message's copies in two stores
     can carry different labels ("Native Messages" in one, a number written "9198887386" or no
     sender at all in the other, as on the Android 13 development phone), so a group may be one
     message of any sender in it."""
-    last: dict[str, list[Row]] = {}
-    groups: list[list[Row]] = []
-    for r in sorted((r for r in rows if r.ts_utc is not None), key=lambda r: r.ts_utc):
-        words = " ".join((r.text or "").casefold().split())
-        group = last.get(words)
-        if group is not None and (r.ts_utc - group[-1].ts_utc).total_seconds() <= TWIN_S:
-            group.append(r)  # rows are in time order, so the latest copy is the nearest
-        else:
-            group = [r]
-            groups.append(group)
-        last[words] = group
-    return [g for g in groups if len(g) > 1]
+    timed = sorted((r for r in rows if r.ts_utc is not None), key=lambda r: r.ts_utc)
+    group_of = list(range(len(timed)))
+    last: dict[str, int] = {}  # rows are in time order, so the latest copy is the nearest
+    for i, r in enumerate(timed):
+        texts = {" ".join(t.casefold().split()) for t in (r.text or "").split(TEXTS_APART)}
+        near = [last[t] for t in sorted(texts) if t in last]
+        beside = sorted({group_of[j] for j in near
+                         if (r.ts_utc - timed[j].ts_utc).total_seconds() <= TWIN_S})  # fmt: skip
+        if beside:
+            group_of[i] = beside[0]
+            if beside[1:]:  # each of its two texts repeats a row of another group: all are one
+                group_of = [beside[0] if g in beside else g for g in group_of]
+        last |= dict.fromkeys(texts, i)
+    groups: dict[int, list[Row]] = {}
+    for g, r in zip(group_of, timed, strict=True):
+        groups.setdefault(g, []).append(r)
+    return [g for g in groups.values() if len(g) > 1]
 
 
 def look_alike(rows: list[Row]) -> int:
@@ -239,7 +249,11 @@ class CountCheck(TemplateCheck):
     # placed it (`_side_borne_out`).
     # 1.6.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.6.5: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
-    version = "1.6.5"
+    # 1.6.6: a record that holds two different texts is a look-alike of a row with either. A call
+    # written with two lengths above 0 is read as connected, as one with a plain length is. A
+    # record stored with no side for what it writes twice holds "exactly" and "at most" open where
+    # it names both (`naming_both`).
+    version = "1.6.6"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -273,6 +287,7 @@ class CountCheck(TemplateCheck):
             )
         (source_id,) = sources
         source = data.sources[source_id]
+        both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids))
 
         def read() -> tuple[list[Row], list[Row], list[Row], list[Row], list[Row], list[Row]]:
             """The rows read, none of them by the window, so while reads are kept (`keep`) they
@@ -289,7 +304,7 @@ class CountCheck(TemplateCheck):
             seen = {r.id for r in pool}
             beside = [
                 r
-                for r in incomplete_beside(data, a_ids | b_ids)
+                for r in incomplete_beside(data, a_ids | b_ids, also=both)
                 if r.id not in seen and r.source_id == source_id and channel_ok(r, p.channels)
             ]
             open_rows = [
@@ -299,7 +314,7 @@ class CountCheck(TemplateCheck):
                 {
                     r.id: r
                     for r in messages_for_accounts(data, a_ids | b_ids)
-                    + incomplete_beside(data, a_ids | b_ids)
+                    + incomplete_beside(data, a_ids | b_ids, also=both)
                     if r.source_id == source_id
                     and channel_maybe(r, p.channels)
                     and (
@@ -311,7 +326,14 @@ class CountCheck(TemplateCheck):
             look = list({r.id: r for r in rows + open_rows}.values())
             return pool, rows, beside, open_rows, maybe_service, look
 
-        k = ("count", frozenset(a_ids), frozenset(b_ids), source_id, tuple(p.channels))
+        k = (
+            "count",
+            frozenset(a_ids),
+            frozenset(b_ids),
+            source_id,
+            tuple(p.channels),
+            frozenset(both),
+        )
         pool, rows, beside, open_rows, maybe_service, look = keep(data, k, read)
         # Rows that may be messages between the two sides but name no sender or no receiver
         # (a LEAPP chat names a sender only, and a phone's own message often neither side).
@@ -723,13 +745,30 @@ class CountCheck(TemplateCheck):
         # package's rows, since that takes every chat app off the read-in-full list
         # (`apps_not_read`; Claude duet on acf65b2).
         pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+        both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids), p.call_kinds)
         sideless = [
             r
-            for r in calls_with_no_side(data, [source_id], p.device_ids, pids)
+            for r in calls_with_no_side(data, [source_id], p.device_ids, pids, also=both)
             if (not apps or r.app.strip().lower() in apps)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
         unplaced += sideless[:SIDELESS_SHOWN]
+        # one whose record names several people on a side stores the first (`calls_also_naming`)
+        several, several_line = calls_also_naming(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            sorted(apps) or [CALL_CHANNEL],
+            p.window,
+            pids=pids,
+            caller=None if caller_ids is None else int(caller_ids is b_ids),
+            kinds=p.call_kinds,
+            skip=[
+                *(r.id for r in unplaced),
+                *(r.id for r in pool if r.id in owner_rows or involves_all(r, [a_ids, b_ids])),
+            ],
+        )
         open_kind = [
             r for r in rows if uncertain(r) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
@@ -781,9 +820,20 @@ class CountCheck(TemplateCheck):
                 f"state a number), so they may be among them: {shown}{more}"
             )
         lines += why_held(open_kind, p.call_kinds, "between them", "may be among them")
+        if several and op != "ge":
+            lines.append(several_line)
         # A row with no length, or a zero length, may be a call that never connected, so it
-        # cannot count toward "spoke N times".
-        unconnected = sum(1 for r in counted if not r.duration_s)
+        # cannot count toward "spoke N times". One written with two lengths, both above 0, was
+        # answered whichever is right (`CaseData.two_lengths`), unless it is logged missed.
+        sql = "SELECT id FROM calls WHERE direction = 'missed'"
+        answered = data.two_lengths["answered"] - {i for (i,) in data.conn.execute(sql)}
+        silent = [r.id for r in counted if not r.duration_s and r.id not in answered]
+        two = sum(1 for i in silent if writes_two_lengths(data, i))
+        if two:
+            # one of the two is 0, or the call is logged missed
+            calls = "counted call writes" if two == 1 else "counted calls write"
+            lines.append(f"{two} {calls} two different lengths and may not have connected")
+        unconnected = len(silent) - two
         if unconnected:
             lines.append(
                 f"{unconnected} counted calls have no length or a zero length, so they may not "
@@ -810,8 +860,8 @@ class CountCheck(TemplateCheck):
         if (
             twins
             or no_time
-            or unconnected
-            or ((unplaced or unread or elsewhere or open_kind) and op != "ge")
+            or silent
+            or ((unplaced or unread or elsewhere or open_kind or several) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":
@@ -830,7 +880,9 @@ class CountCheck(TemplateCheck):
         # (CodeRabbit on #287).
         ids = [
             r.id
-            for r in counted + no_time + ((unplaced + elsewhere + open_kind) if held_open else [])
+            for r in counted
+            + no_time
+            + ((unplaced + elsewhere + open_kind + several[:SIDELESS_SHOWN]) if held_open else [])
         ]
         return self.done(
             assumption_id,

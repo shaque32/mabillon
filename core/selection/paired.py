@@ -13,7 +13,8 @@ when the report's extraction time is not known, nothing is listed.
 
 Matching fails closed. Each record of the report is:
 - matched: exactly one record of the larger source has the same app, direction, text (Unicode
-  and spacing normalized) and a time at most MATCH_WINDOW apart, and no other report record could
+  and spacing normalized; either one of a record that writes two) or call length (any, for a call
+  that writes two) and a time at most MATCH_WINDOW apart, and no other report record could
   be that same record;
 - ambiguous: more than one record could be it, or another report record could be the same one.
   Code does not decide which; every candidate is "may be in the report", never counted left out;
@@ -50,7 +51,9 @@ from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Literal
 
+from core.audit.checks._common import calls_with_two_lengths
 from core.enrich.local_time import parse_utc
+from core.enrich.records import TEXTS_APART
 from core.review.status import ClaimState
 from core.selection.audit import EXCHANGE_GAP, SelectionAudit
 from core.zones import device_zones, resolve_zone
@@ -82,13 +85,30 @@ class Rec:
     thread_id: str | None = None
     thread_title: str | None = None
     duration_s: int | None = None
+    two_lengths: bool = False  # a call that writes two different lengths, so none is stored
 
-    def key(self) -> tuple[object, ...]:
+    def texts(self) -> set[str]:
+        """The message's text, or each of the two different ones the record writes."""
+        return {norm(t) for t in self.text.split(TEXTS_APART)}
+
+    def keys(self) -> set[tuple[object, ...]]:
+        """What the record is filed under: records that share one may be one."""
+        app = self.app.casefold()
         if self.kind == "message":
-            return ("message", self.app.casefold(), norm(self.text))
+            return {("message", app, t) for t in self.texts()}
         if self.kind == "call":
-            return ("call", self.app.casefold(), self.duration_s)
-        return ("contact", norm(self.party or "").casefold(), norm(self.text))
+            length = "two lengths" if self.two_lengths else self.duration_s
+            return {("call", app, length), ("call", app, "any length")}
+        return {("contact", norm(self.party or "").casefold(), norm(self.text))}
+
+    def sought(self) -> set[tuple[object, ...]]:
+        """The keys it is looked up by. A call of two lengths may be one of any length."""
+        app = self.app.casefold()
+        if self.kind != "call":
+            return self.keys()
+        if self.two_lengths:
+            return {("call", app, "any length")}
+        return {("call", app, self.duration_s), ("call", app, "two lengths")}
 
 
 @dataclass(frozen=True)
@@ -302,6 +322,7 @@ def _own_accounts(conn: sqlite3.Connection, source_id: str) -> set[tuple[str, st
 
 def _records(conn: sqlite3.Connection, source_id: str) -> list[Rec]:
     recs = []
+    twice = set().union(*calls_with_two_lengths(conn).values())
     for row in conn.execute(
         "SELECT m.id, m.locator, t.app, m.direction, m.ts_utc, m.ts_raw, m.body,"
         " COALESCE(m.sender_raw, a.display_name, a.identifier), m.thread_id, t.title"
@@ -326,7 +347,7 @@ def _records(conn: sqlite3.Connection, source_id: str) -> list[Rec]:
         cid, loc, app, direction, ts, raw, dur, other = row
         recs.append(
             Rec(cid, "call", source_id, loc, app, direction, parse_utc(ts), raw, "", other,
-                duration_s=dur)
+                duration_s=dur, two_lengths=cid in twice)
         )  # fmt: skip
     for cid, loc, name, ident in conn.execute(
         "SELECT id, locator, name, identifier FROM contacts WHERE source_id = ? ORDER BY id",
@@ -367,16 +388,20 @@ def match(
     may be in it, or not in it. Pure function of the two record lists."""
     grouped: dict[tuple[object, ...], list[Rec]] = defaultdict(list)
     for f in full:
-        grouped[f.key()].append(f)
+        for k in f.keys():
+            grouped[k].append(f)
     index = {k: _ByTime(v) for k, v in grouped.items()}
     cands: dict[str, list[str]] = {}
     claimed: dict[str, list[str]] = defaultdict(list)  # full id -> report ids that could be it
     for r in report:
-        pool = index.get(r.key())
-        found = (
-            sorted(f.id for f in pool.near(r.ts, MATCH_WINDOW) if _dir_ok(r.direction, f.direction))
-            if pool is not None
-            else []
+        found = sorted(
+            {
+                f.id
+                for k in r.sought()
+                if (pool := index.get(k)) is not None
+                for f in pool.near(r.ts, MATCH_WINDOW)
+                if _dir_ok(r.direction, f.direction)
+            }
         )
         cands[r.id] = found
         for fid in found:
@@ -408,7 +433,8 @@ def match(
     for r in lost:
         by_app[(r.kind, r.app.casefold())].append(r)
         if r.kind == "message":
-            by_text[(r.app.casefold(), norm(r.text))].append(r)
+            for t in r.texts():
+                by_text[(r.app.casefold(), t)].append(r)
     near = {k: _ByTime(v) for k, v in by_app.items()}
     for f in full:
         if state[f.id] != "not_in_report" or f.kind == "contact":
@@ -416,7 +442,7 @@ def match(
         pool = near.get((f.kind, f.app.casefold()))
         close = pool.near(f.ts, NEAR) if pool is not None else []
         if f.kind == "message":
-            close = close + by_text.get((f.app.casefold(), norm(f.text)), [])
+            close = close + [x for t in f.texts() for x in by_text.get((f.app.casefold(), t), [])]
         if any(_dir_ok(r.direction, f.direction) for r in close):
             state[f.id] = "may_be"
             why[f.id] = "near_unmatched"

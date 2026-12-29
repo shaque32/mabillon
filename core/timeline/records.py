@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from core.audit.checks._common import calls_with_two_lengths
 from core.zones import device_zones, recorded_spans, resolve_zone
 
 
@@ -131,6 +132,7 @@ class CaseRecords:
                     self._tz(sid),
                 )  # fmt: skip
             )
+        twice = set().union(*calls_with_two_lengths(conn).values())
         for r in conn.execute(
             "SELECT c.id, c.source_id, c.locator, c.app, c.direction, c.duration_s, c.ts_utc,"
             " c.ts_raw, c.ts_offset_min, fa.identifier, fa.display_name, ta.identifier,"
@@ -140,7 +142,11 @@ class CaseRecords:
         ):
             cid, sid, loc, app, direction, dur, ts, raw, off, fi, fn, ti, tn = r
             what = f"{direction} call from {_who(fi, fn)} to {_who(ti, tn)}" + (
-                f", {dur} s" if dur is not None else ", duration not given"
+                f", {dur} s"
+                if dur is not None
+                else ", two different lengths"
+                if cid in twice
+                else ", duration not given"
             )
             self.records.append(
                 Record(

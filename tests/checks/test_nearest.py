@@ -4,6 +4,7 @@ shows nothing. Every value is invented."""
 
 from __future__ import annotations
 
+import json
 from datetime import datetime as D
 from itertools import permutations
 from typing import Any
@@ -416,3 +417,50 @@ def test_a_near_record_on_another_persons_phone_is_not_between_the_two():
         instantiate("C1", "record_time", {**both, "channels": ["call"], "window": NOON}),
     ):
         assert not NearestRecordCheck().after([a], run_checks(a, conn), conn)
+
+
+def test_a_record_of_two_texts_is_no_near_miss_and_leaves_none_to_name():
+    """Which text it holds is open, so it is not offered to confirm, nor is a message beside it
+    that would be the only one close."""
+    close, far = "bring the small van tonight", "see you at the store"
+    assert quoted([msg(1, close)]) is not None
+    for body in (f"{close}\n‖\n{far}", f"{far}\n‖\n{close}"):
+        assert quoted([msg(1, body)]) is None
+        assert quoted([msg(1, body), msg(2, close)]) is None
+    # nor do words that run from one text into the next make one
+    assert quoted([msg(1, "bring the big\n‖\nvan tonight")]) is None
+    # one whose texts are both unlike the claim's changes nothing
+    r = quoted([msg(1, close), msg(2, f"{far}\n‖\nwho is this")])
+    assert r is not None and r.record_ids == ("msg:1",)
+    # the claim's exact words in one of two texts, at another time
+    lone, both = msg(1, QUOTE, LATER, to=None), f"{QUOTE}\n‖\n{far}"
+    assert quoted([lone]) is not None
+    assert quoted([msg(1, both, LATER, to=None)]) is None
+    assert quoted([lone, msg(2, both, LATER, to=None)]) is None
+
+
+@pytest.mark.parametrize(("kind", "named"), [("answered", True), ("open", False)])
+def test_a_near_call_of_two_lengths_above_0_fits_a_claim_that_it_was_answered(kind, named):
+    """Two lengths above 0 agree that the call was answered; a claim of its length stays open."""
+    rows = [{**call(1, "2026-06-02T15:00:30Z"), "s": None}]
+
+    def near(length: tuple[int, int]):  # noqa: ANN202
+        conn = case(rows)
+        conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+        lengths = {"answered": [], "open": [], kind: ["call:1"]}
+        payload = json.dumps({"calls_with_two_lengths": lengths})
+        conn.execute("DELETE FROM source_coverage")
+        conn.execute(
+            "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+            " SELECT id, 'ufdr', '1', ? FROM sources LIMIT 1",
+            (payload,),
+        )
+        a = instantiate("C1", "record_time", {
+            "person_ids": [Y, OWNER], "channels": ["call"], "window": NOON, "duration_s": length,
+        })  # fmt: skip
+        return NearestRecordCheck().after([a], run_checks(a, conn), conn)
+
+    got = near((1, 86_400))
+    assert bool(got) is named
+    assert not named or "One call is close: call:1" in got[0].detail
+    assert near((60, 90)) == []

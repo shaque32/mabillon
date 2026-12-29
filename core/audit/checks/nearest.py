@@ -64,6 +64,7 @@ from core.audit.checks._common import (
     fold_text,
     in_window,
     keep_rows,
+    length_fits,
     local_str,
     messages_with_text,
     names_line_twice,
@@ -72,7 +73,9 @@ from core.audit.checks._common import (
     result,
     sentences,
     tied_people,
+    two_texts,
     window_str,
+    writes_two_lengths,
 )
 from core.audit.checks.caller import CallerCheck
 from core.audit.checks.sender import someone_else
@@ -83,6 +86,7 @@ from core.contracts import (
     CheckResult,
     TimeWindow,
 )
+from core.enrich.records import TEXTS_APART
 from core.zones import reading_as, reading_phones, resolve_zone
 
 MOST_WORDS = 2  # words that may differ
@@ -218,6 +222,11 @@ def _closest_words(quote: list[_Word], text: str) -> list[_Change] | None:
     return best
 
 
+def _texts(row: Row) -> list[str]:
+    """What a message says: its text, or each of the two different ones it holds."""
+    return (row.text or "").split(TEXTS_APART)
+
+
 def _in_range(row: Row, windows: Sequence[TimeWindow]) -> bool:
     return row.ts_utc is not None and all(in_window(row.ts_utc, w) for w in windows)
 
@@ -271,7 +280,8 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
     others = [
         r
         for r in _messages(data, sources)
-        if r.id not in held and _holds(_folded(r.text or ""), [w.folded for w in quote])
+        if r.id not in held
+        and any(_holds(_folded(t), [w.folded for w in quote]) for t in _texts(r))
     ]
     if exact and not others:
         return _elsewhere(data, a, claim, quote, exact, windows, borrowed)
@@ -287,8 +297,12 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
         # so does one of any time when the claim gives these words none
         if windows and r.ts_utc is not None and not any(in_window(r.ts_utc, w) for w in looked):
             continue
-        changes = _closest_words(quote, r.text or "")
-        if changes is not None:
+        for t in _texts(r):
+            changes = _closest_words(quote, t)
+            if changes is None:
+                continue
+            if two_texts(r):  # which of them it said is not known, so it may be the claim's
+                return None
             near.append((r, changes))
     if not _one_message(data, [r for r, _ in near]):
         return None
@@ -591,9 +605,10 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
                     close.append((r, f"{said} {way}"))
     # a call of another length is not the claim's; one of no recorded length may be
     if (length := p.duration_s) is not None:
-        if any(r.duration_s is None for r, _ in close):
+        fit = [(r, s) for r, s in close if length_fits(data, r.id, r.duration_s, length)]
+        if any(r.duration_s is None for r, s in close if (r, s) not in fit):
             return None
-        close = [(r, s) for r, s in close if length[0] <= (r.duration_s or 0) <= length[1]]
+        close = fit
     lasting = f" lasting {length[0]} to {length[1]} s" if length else ""
     # one call logged twice (the phone's log and the app's) begins in one minute
     if len({_minute(r) for r, _ in close}) != 1:
@@ -656,7 +671,13 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     def listed(ids: list[str]) -> str:
         return ", ".join(
             _at(data, calls[i])
-            + (" (no recorded length)" if length and calls[i].duration_s is None else "")
+            + (
+                ""
+                if not length or calls[i].duration_s is not None
+                else " (two different lengths)"
+                if writes_two_lengths(data, i)
+                else " (no recorded length)"
+            )
             for i in ids
         )
 
@@ -772,7 +793,9 @@ class NearestRecordCheck:
     name: ClassVar[str] = "nearest_record"
     # 1.1.0: shape 4, a call in the stated minute that the other side placed (rules draft 3)
     # 1.1.1: another time is no near miss when the claim's date is approximate (`about_a_day`)
-    version: ClassVar[str] = "1.1.1"
+    # 1.1.2: each text of a record that holds two different ones is compared alone, and beside one
+    # that is close nothing is named (`two_texts`).
+    version: ClassVar[str] = "1.1.2"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False
