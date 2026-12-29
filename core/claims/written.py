@@ -115,15 +115,16 @@ APP_NAMES = (
 _APP = re.compile(rf"\b{APP_NAMES}(?=s?\b)")
 
 
-# short names of an app. "TG" and "WA" are other things too, so such a claim is marked, not dropped
+# short names of an app. "wa" is a state too, but the claim is then marked, not dropped
 _SHORT = {
     "facebook": "fb",
     "instagram": "ig|insta",
     "snapchat": "snap",
-    "whatsapp": "wa",
-    "telegram": "tg",
     "imessage": "imsg",
 }
+
+
+_OTHER_THINGS_TOO = {"whatsapp": "wa", "telegram": "tg"}
 
 
 def apps_not_in(text: str, paragraph: str) -> list[str]:
@@ -134,6 +135,9 @@ def apps_not_in(text: str, paragraph: str) -> list[str]:
 
     def written(app: str) -> bool:
         low = app.casefold()
+        other = _OTHER_THINGS_TOO.get(low)
+        if other and re.search(rf"(?<!\w){other}(?!\w)", have):
+            return True
         loose = r"[\s'’\x02\u00ad\u2010-]{0,3}".join(low)
         short = f"|{_SHORT[low]}" if low in _SHORT else ""
         return re.search(rf"\b{low}|(?<!\w)(?:{loose}{short})s?(?!\w)", have) is not None

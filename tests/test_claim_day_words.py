@@ -201,7 +201,7 @@ def test_no_day_when_a_length_or_a_time_may_cross_midnight(at, own):
     [
         ("9:50 a.m.", "Two hours later ROSS called VANN."),
         ("8:20 p.m.", "Within ten minutes ROSS called VANN."),
-        ("8:20 p.m.", "At 8:05 p.m., before that text, ROSS called VANN."),
+        ("8:20 p.m.", "At 8:05 p.m. that day, before that text, ROSS called VANN."),
         ("1:30 in the afternoon", "At 1:45 p.m. ROSS called VANN."),
         ("3:10 p.m. EST", "At 3:15 p.m. EST ROSS called VANN."),
     ],

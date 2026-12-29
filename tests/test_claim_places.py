@@ -189,6 +189,45 @@ def test_a_date_in_digits_told_in_words_is_not_a_stray_one() -> None:
 
 
 @pytest.mark.parametrize(
+    "day", ["7MAY2026", "07MAY26", "7/May/2026", "7-May-26", "5/7", "05.07.2026"]
+)
+def test_a_date_in_any_short_form_is_not_a_stray_one(day) -> None:
+    para = f"On {day}, ROSS answered the message quoted in paragraph 3."
+    year = "" if day == "5/7" else ", 2026"
+    assert places.stray_days(f"On May 7{year}, ROSS answered the message.", para, ()) == []
+    assert places.stray_days(f"On May 8{year}, ROSS answered the message.", para, ()) != []
+
+
+def test_a_range_in_digits_gives_both_days_and_a_day_without_its_year_gives_none() -> None:
+    for para, y in (("Between 5/7/2026-5/9/2026, ROSS wrote.", ", 2026"), ("5/7-5/9: ROSS.", "")):
+        assert places.stray_days(f"Between May 7{y} and May 9{y}, ROSS wrote.", para, ()) == []
+    claim = "On May 7, 2025, VANN answered."
+    assert places.stray_days(claim, "On 5/7, VANN answered.", ()) == ["May 7, 2025"]
+    assert places.stray_days(claim, "In 2025, on 5/7, VANN answered.", ()) == []
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["On or about 5-7-2026,", "On Thursday, 05-07-2026,", "Between 5-7-2026 and 5-9-2026,"]
+    + ["05-07-2026,", "On\n5-7-26,", "On 07MAY 2026,", "On 07-MAY26,", "From 5.7.2026 on,"],
+)
+def test_a_date_with_dashes_is_read_whatever_stands_before_it(said) -> None:
+    text = f"{said} at 9:15 p.m., VANN texted ROSS."
+    doc = _doc([("1", "On May 1, 2026, ROSS called VANN."), ("2", text)])
+    assert pointers(text, doc[-1].id, doc) == ()
+
+
+@pytest.mark.parametrize(
+    "thing", ["running iOS 16.7.10", "with version 7.10.22", "in case number 24-12-1234"]
+)
+def test_a_version_or_a_case_number_is_no_date(thing) -> None:
+    rows = ("On May 1, 2026, ROSS called VANN.", f"The phone, {thing}, was read.")
+    doc = _doc([("1", rows[0]), ("2", rows[1]), ("3", "At 9:15 p.m., VANN texted ROSS.")])
+    (p,) = pointers(doc[-1].text, doc[-1].id, doc)
+    assert p.paragraph_id == doc[0].id
+
+
+@pytest.mark.parametrize(
     "day", ["5-7-2026", "05.07.2026", "2026/05/07", "5/7", "7MAY2026", "5/7/2026"]
 )
 def test_set_up_never_says_no_date_beside_a_date_in_digits(day) -> None:

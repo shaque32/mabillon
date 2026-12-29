@@ -420,16 +420,23 @@ def _same_record(text: str, places: Sequence[Place]) -> bool:
     return bool(theirs & {c.at for c in _clocks(text) or []})
 
 
-_DIGITS = re.compile(r"(?<![\w./-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\w/-]|\.\d)")
+_DIGITS = re.compile(
+    # "5/7/2026-5/9/2026" is two days
+    rf"(?:(?<![\w./])(?=\d+/)|(?<![\w./-]))(?:(\d{{1,2}})([/.-])(\d{{1,2}})(?:\2(\d{{4}}|\d{{2}}))?"
+    rf"|(\d{{1,2}})[/ -]?({stated._MON})[/ -]?(\d{{4}}|\d{{2}}))(?![\w/]|\.\d|-(?!\d+/))",
+    re.IGNORECASE,
+)
 
 
 def _in_digits(text: str) -> list[DayKey]:
-    """The days written as "5/7/2026", the month first unless there is no such month."""
+    """The days written as "5/7/2026", "5/7" or "7MAY2026", the month first in digits unless there
+    is no such month. Read wide: it only says what a claim did not make up."""
     out: list[DayKey] = []
     for m in _DIGITS.finditer(text):
-        a, b, year = int(m[1]), int(m[3]), int(m[4])
-        month, day = (a, b) if a <= 12 else (b, a)
-        out.append((month, day, year + 2000 if year < 100 else year))
+        a, b = int(m[1] or 0), int(m[3] or m[5])
+        month, day = (stated.MONTHS[m[6].lower()], b) if m[6] else (a, b) if a <= 12 else (b, a)
+        year = m[4] or m[7]
+        out.append((month, day, int(year) + (2000 if len(year) == 2 else 0) if year else None))
     return out
 
 
@@ -448,10 +455,18 @@ def stray_days(text: str, paragraph: str, found: Sequence[Place]) -> list[str]:
     # a date inside quoted words too: "told VANN that he would be there May 9, 2026". Given as the
     # record's own day it is marked (limits.lost_limits)
     words = re.sub(r"[\"“”]", " ", paragraph)
-    have = [d.key for d in _days(words)] + _in_digits(words)
+    have = [d.key for d in _days(words)] + [k for k in _in_digits(words) if k[2] is not None]
     have = [
         k for k in have if len(k) == 1 or k[2] is not None or not any(_same(k, g) for g in given)
     ]
-    return [
-        text[d.s : d.e] for d in _days(text) if not any(_same(d.key, k) for k in (*have, *given))
-    ]
+    # "5/7" gives a day and no year: a claim's year must stand in the paragraph or be given
+    years = {int(y) for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", words)}
+    years |= {k[2] for k in (*have, *given) if len(k) > 2 and isinstance(k[2], int)}
+    short = [k for k in _in_digits(words) if k[2] is None]
+
+    def written(k: DayKey) -> bool:
+        if any(_same(k, h) for h in (*have, *given)):
+            return True
+        return any(_same(k, h) for h in short) and (k[-1] is None or k[-1] in years)
+
+    return [text[d.s : d.e] for d in _days(text) if not written(d.key)]
