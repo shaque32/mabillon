@@ -2478,3 +2478,20 @@ def test_every_page_says_a_call_of_two_lengths_writes_two(tmp_path):
     assert "two different lengths" in known.said(fact) and "two different lengths" in known.said(
         fact, screen=False
     )
+
+
+@pytest.mark.parametrize("cells", [("Bob", f"{OTHER} Bob"), (f"{OTHER} Bob", "Bob")])
+def test_a_name_beside_the_identifier_that_carries_it_is_not_counted_as_another(tmp_path, cells):
+    """The coverage page says that a further sender or caller was left out: none was."""
+    for title, more in (("SMS Messages", ("Body", "hello")), ("Call Log", ("Duration", "60"))):
+        head = ["From", "From", "To", "Direction", "Date/Time", more[0]]
+        conn = _sheet(tmp_path, title, head, [*cells, SAM, "Incoming", XL_ROW[4], more[1]])
+        (said,) = coverage.summaries(conn)
+        assert not [x for x in said.attention if "than one" in coverage.render(x, str, str)]
+
+
+def test_two_callers_in_one_cell_are_still_counted(tmp_path):
+    head = ["From", "To", "Direction", "Date/Time", "Body"]
+    row = [f"{OTHER} Bob\nAmy", SAM, "Incoming", XL_ROW[4], "hello"]
+    (said,) = coverage.summaries(_sheet(tmp_path, "SMS Messages", head, row))
+    assert [x for x in said.attention if "than one" in coverage.render(x, str, str)]

@@ -276,20 +276,16 @@ class TimeCheck(TemplateCheck):
             and r.kind == "call"
             and writes_two_lengths(data, r.id)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+            and r not in rows
         ]
+        length_open = "Writes two different lengths in one record, so how long it lasted is open: "
+        length_open += "; ".join(f"{r.id} at {local_str(data, r)}" for r in twice)
         if not rows and twice:
             return self.done(
                 assumption_id,
                 CheckOutcome.INCONCLUSIVE,
                 searched,
-                sentences(
-                    [
-                        owner_note,
-                        "Writes two different lengths in one record, so how long it lasted is "
-                        "open: " + "; ".join(f"{r.id} at {local_str(data, r)}" for r in twice),
-                    ],
-                    notes,
-                ),
+                sentences([owner_note, length_open], notes),
                 [r.id for r in twice],
                 sources,
             )
@@ -381,6 +377,9 @@ class TimeCheck(TemplateCheck):
             if outside and other_service:
                 lines += why_service(other_service, p.channels, "messages with the words")
                 ids = list(dict.fromkeys(ids + [r.id for r in other_service]))
+            if twice:  # a call in the window that may be the claim's, beside one outside it
+                lines.append(length_open)
+                ids += [r.id for r in twice]
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
         return self.done(assumption_id, outcome, searched, sentences(lines, notes), ids, sources)

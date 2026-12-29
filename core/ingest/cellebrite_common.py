@@ -1010,8 +1010,13 @@ def marked_both_ways(side: list[Party], app: str) -> bool:
 
 
 def _others_left_out(parties: list[Party], app: str) -> bool:
-    """Whether a side names anyone beside its first party, not only that party again."""
-    return any(not _one_party(parties[0], p, app) for p in parties[1:])  # none: False
+    """Whether a side names anyone beside its first party, not only that party again: a name
+    in one field may be that of the identifier in another (`_two_people`)."""
+    return any(
+        not _one_party(parties[0], p, app)
+        and (_one_cell(parties[0], p) or _two_people(parties[0], p, app))
+        for p in parties[1:]
+    )
 
 
 def written_twice(row: Row, app: str, senders: list[Party], direction: bool = True) -> bool:

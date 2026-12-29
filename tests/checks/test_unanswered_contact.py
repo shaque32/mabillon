@@ -199,6 +199,17 @@ def test_a_call_of_two_lengths_beside_one_that_fits_leaves_the_fitting_one_to_de
         assert (r.outcome, r.record_ids, r.detail) == (PASS, ("call:2",), alone.detail)
 
 
+def test_a_call_of_two_lengths_in_the_window_is_named_beside_a_fitting_one_outside_it():
+    conn = phone(("call:1", "incoming", None), ("call:2", "incoming", 75))
+    conn.execute("UPDATE calls SET ts_utc = '2026-06-05T12:00:00Z' WHERE id = 'call:2'")
+    for kind in ("answered", "open"):
+        listed(conn, **{"answered": [], "open": [], kind: ["call:1"]})
+        r = check(conn, "record_time", duration_s=(60, 90), **ASKED)
+        assert r.outcome is OPEN and set(r.record_ids) == {"call:1", "call:2"}
+        assert r.detail.count("Writes two different lengths in one record") == 1
+        assert "Outside the window: call:2" in r.detail
+
+
 def test_the_tracer_reads_the_counts_of_calls_with_no_length_and_of_two(tmp_path):
     """Its own reading of the count check's lines, against the case the check read."""
     conn = phone(*((f"call:p1:{k}", "incoming", None) for k in range(1, 5)))
