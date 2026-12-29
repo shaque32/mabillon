@@ -112,7 +112,7 @@ def test_a_contradicted_claim_shows_the_records_its_failed_check_cites(app):
 def test_an_untested_claim_leads_with_the_plain_reason_and_points_to_its_paragraph(app):
     body = _get(app, "/claim", id="D03")
     plain = body.index("Not tested: Mabillon could not set up what to check")
-    assert body.index("Why code could not set it up") > plain
+    assert body.index("Why it was not tested") > plain
     assert "Other claims from the same paragraph:" in body and ">C09</a>" in body
 
 

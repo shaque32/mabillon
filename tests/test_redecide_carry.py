@@ -87,3 +87,13 @@ def test_a_claim_whose_verdict_changed_lapses_and_is_named(reviewed):
     result = redecide(conn, EXPERT, lambda: START + timedelta(hours=7))
     assert "C05" in result.lapsed and "C05" not in result.carried
     assert _stored(conn, "C05").confirmed_by is None
+
+
+def test_a_rerun_of_an_older_audits_checks_says_so(reviewed):
+    # CodeRabbit on #391: a check added since the audit never ran, and the re-run cannot run it
+    conn = reviewed
+    result = redecide(conn, EXPERT)
+    assert result.older_checks == ""
+    conn.execute("UPDATE pipeline_runs SET rule_version = '0.8.1'")
+    said = redecide(conn, EXPERT).older_checks
+    assert "made under rules 0.8.1" in said and "only the full audit runs it" in said

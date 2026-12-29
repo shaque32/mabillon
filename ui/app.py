@@ -2701,6 +2701,8 @@ class App:
             )
         if result.skipped:
             msg += " Needs a full audit: " + ", ".join(claim_names(conn, result.skipped)) + "."
+        if result.older_checks:
+            msg += " " + result.older_checks
         if changed - set(result.lapsed):  # in words too: the row's mark fades
             msg += (
                 " Verdict changed on "

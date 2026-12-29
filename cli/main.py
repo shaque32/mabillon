@@ -686,6 +686,8 @@ def cmd_redecide(a: argparse.Namespace) -> int:
     for d in result.decisions:
         tally[d.verdict.value] = tally.get(d.verdict.value, 0) + 1
     print(f"{result.run_id} (rules only, evidence from {result.from_run}): {tally}")
+    if result.older_checks:
+        print(f"  {result.older_checks}")
     for cid, why in sorted(result.skipped.items()):
         print(f"  {cid}: {why}")
     return 0

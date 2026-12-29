@@ -1949,6 +1949,8 @@ _REPAIR_INPUTS = frozenset(
         case_events.REMOVE_ACTION,
         "stipulation.confirm",
         "stipulation.withdraw",
+        "identity.link",  # the filler reads whose call may hold words "told" (told_or_typed)
+        "identity.decide",
         "device.names",
         "device.timezone",  # the filler reads a phone's time ranges in the expert's zone
         "account.names",  # the filler reads a claim's number by the expert's names for it

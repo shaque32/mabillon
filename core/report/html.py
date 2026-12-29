@@ -317,7 +317,10 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   raised number in a sentence, which may be a footnote's mark (govdoc.page_break_note).
 # 0.54.1: beside a cited message that holds two different texts, a line says so (`item_note`), and
 #   an exhibit matched in one of them says that the record holds two.
-REPORT_VERSION = "0.54.1"
+# 0.54.2: a claim whose typed words do not fit it, beside a call that may hold them, says so, not
+#   "no record was searched"; "no check settles" for the other untested claims' step and rule 3a.
+#   0.54.0 and 0.54.1 are PRs #396 and #398, merged before.
+REPORT_VERSION = "0.54.2"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator
 
+from eval.fidelity.not_tested import MAYBE_SPOKEN, NOT_SET_UP
 from eval.fidelity.page_tree import Node, pattern
 from eval.fidelity.read_leads import summary_holds
 from eval.fidelity.read_selection import COVERAGE
@@ -263,9 +264,9 @@ say(
     "Save new wording",
     "⟦not_sure⟧Not sure⟦{verdict1}⟧{verdict2}⟦{verdict3}⟧{verdict4}",
     "⟦not_sure⟧Not sure⟦{stance1}⟧{stance2}⟦{stance3}⟧{stance4}⟦{stance5}⟧{stance6}",
-    "Not tested: Mabillon could not set up what to check for this claim, so no record was"
-    " searched and the claim stays unproven.",
-    "Why code could not set it up",
+    NOT_SET_UP,
+    MAYBE_SPOKEN,
+    "Why it was not tested",
     "Sources in this case",
     "{holding}",
     "Rules' working",

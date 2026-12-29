@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 
 from eval.fidelity.case_words import Claim
+from eval.fidelity.not_tested import NOT_SET_UP, lead
 from eval.fidelity.page_sentences import WRITTEN
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_timeline import AS_WRITTEN
@@ -130,8 +131,9 @@ def _claim(r: PageReader) -> Iterator[Want]:
     if c.assumptions:
         yield from ((x, 1) for x in ("What has to be true", "Rules' working", "Assumptions"))
     if untested:
-        yield "Not tested: Mabillon could not", 1
-        yield "Why code could not set it up", 1
+        told = str(r.words.logged.get(c.id, {}).get("not_tested") or NOT_SET_UP)
+        yield lead(told), 1
+        yield "Why it was not tested", 1
         yield "Sources in this case", 1
     if c.checks:
         yield "Checks", 1

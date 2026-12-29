@@ -421,7 +421,7 @@ def test_overview_groups_claims_and_says_why_each_unproven_claim_is_unproven(roo
     assert "id=D03" in first and html.escape(AGENT_STEP, quote=True) in first
     assert "Assumptions proposed by agent</span>" in first
     assert "<span class='note'>Nothing is used until you accept</span>" in first
-    assert "<span>not tested</span><span>no record was searched</span>" in first
+    assert "<span>not tested</span><span>no check settles it</span>" in first
     assert "Verdict not yet confirmed" not in page
     assert re.search(
         r"<a class='button' href='/claim/new'><svg [^>]*>.*?</svg>Add a claim</a>", page

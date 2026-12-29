@@ -156,6 +156,16 @@ _KIND = {word: kind for kind, words in _WORDS.items() for word in words.split()}
 # apps and messages whose name is in capitals, never "HOLD" or "FIRST" of a person's label
 _CAPITALS = frozenset({"SMS", "MMS", "RCS", "ID", "PHONE"})
 _KIND["rcs"] = "message"
+# where a listed word with a capital is somebody's name: "told Said on June 2", "to DAY, (quote)"
+_BEFORE_A_NAME = frozenset({"told", "wrote", "sent", "to", "and", "or", "with", "from"})
+_AFTER_A_NAME = frozenset(
+    "comma colon stop quote and or on at in by for from to with during that about via using".split()
+)
+_ACTS = frozenset("told wrote said sent called exchanged spoke contacted communicated".split())
+_NO_NAMES = frozenset(  # "by Text", "to Him", "from Mobile": things and pronouns
+    "app message chat phone holder call calls record records log contacts entry way kind him her "
+    "they".split()
+)
 
 _ZONE = (
     r"(?:UTC|GMT)(?:\s?[+\u2212-]\s?\d{1,2}(?::?\d{2})?)?|AK[SD]T|HST|[ECMP][SD]?T|"
@@ -557,14 +567,37 @@ class _Reader:
         return frozenset(seen)
 
 
-def known(word: str) -> bool:
+def listed(word: str) -> bool:
     """True for a word on the lists, in any case."""
     return word.casefold() in _KIND
 
 
 def names(text: str) -> list[tuple[int, int]]:
-    """Where the text writes a name: words the grammar takes for one by their capital letter."""
-    return [(t.start, t.end) for t in tokens(text, (0, 0, "")) if t.kind == "name"]
+    """Where the text writes a name: words the grammar takes for one by their capitals. A word on
+    the lists ("Said", "DAY") is one only where a person stands: "told Said on June 2"."""
+    parts = tokens(text, (0, 0, ""))
+    kinds = ["start", *(t.kind for t in parts), "stop"]
+    out = []
+    for i, t in enumerate(parts, 1):
+        word = text[t.start : t.end]
+        before, after = kinds[i - 1], kinds[i + 1]
+        if listed(word):
+            person = (
+                word[0].isupper()
+                and word not in _CAPITALS
+                and _KIND[word.casefold()] not in _NO_NAMES
+                and (
+                    (before in _BEFORE_A_NAME and (after in _AFTER_A_NAME or after in _ACTS))
+                    # "told DIAZ, DAY, and ORLOV", "On June 2, DAY told DIAZ", "DIAZ (DAY)"
+                    or (before == "comma" and (after in ("comma", "and") or after in _ACTS))
+                    or (before == "lp" and after == "rp")
+                )
+            )
+        else:
+            person = t.kind == "name"
+        if person:
+            out.append((t.start, t.end))
+    return out
 
 
 def unread(text: str, parts: Sequence[Token]) -> str | None:

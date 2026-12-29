@@ -125,7 +125,8 @@ from core.review.device_names import logged_names, name_key
 # and the sheet check leaves out the apps code binds from the claim's words (`claim_apps`) and
 # code's event for words no check reads (`code_events`), so a 0.2.0 try is noted as not re-run
 # rather than failing verify-bundle (CodeRabbit and the Claude review on #265).
-VERSION = "0.3.0"
+# 0.4.0: a repair of "X told Y, (quote)" is refused when a call may hold the words (filler 40).
+VERSION = "0.4.0"
 PROMPT_FILE = "agent_testability.md"  # signed copy only; the eval may name the draft
 PLACEHOLDERS = frozenset({"claim", "paragraph", "templates", "channels", "lookups", "refused"})
 REPAIR_ACTION = "testability.repair"
@@ -620,7 +621,7 @@ def check_answer(
     kept = filler.code_fills(claim, para, kept, allowed, None)
     reasons += [d.reason for d in filler.drops[before:]]
     del filler.drops[before:]  # this try's refusals are the step's, not the first pass's
-    gap = filler.gap(claim, kept)
+    gap = filler.gap(claim, kept) or filler.maybe_spoken(claim, kept)
     if gap:
         return "refused", [*reasons, gap], Named(), []
     out: dict[str, Assumption] = {}
