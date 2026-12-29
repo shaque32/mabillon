@@ -12,6 +12,7 @@ import json
 from datetime import datetime
 
 from core.audit.checks._common import (
+    ANY_LENGTH_S,
     CALL_CHANNEL,
     TEXT_MATCH,
     CaseData,
@@ -30,6 +31,7 @@ from core.audit.checks._common import (
     in_window,
     incomplete,
     involves_all,
+    length_fits,
     local_str,
     may_be_between,
     may_be_same_line,
@@ -45,6 +47,7 @@ from core.audit.checks._common import (
     why_service,
     why_unplaced,
     window_str,
+    writes_two_lengths,
     zone_notes,
 )
 from core.audit.checks.base import TemplateCheck
@@ -108,7 +111,9 @@ class TimeCheck(TemplateCheck):
     # 1.6.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.6.5: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
     # 1.6.6: a call logged at 0 seconds never fails a claim that gives only a longest length.
-    # 1.6.7: a record that holds two different texts is never the message found (`two_texts`).
+    # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
+    # call that writes two different lengths was answered when both are above 0 (`length_fits`);
+    # beside any other length it is named and stays open.
     version = "1.6.7"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -201,7 +206,7 @@ class TimeCheck(TemplateCheck):
             # With one party named, a message from anyone may be to that party (CodeRabbit on
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
-            and (length is None or _fits(r, length))
+            and (length is None or _fits(data, r, length))
         ]
         # A message with the words on an account that may write a party's number in a
         # another spelling or form (`other_forms`) may be the one described too, so it
@@ -217,7 +222,7 @@ class TimeCheck(TemplateCheck):
         held: list[Row] = []
         if length is not None:
             # A call with no recorded duration never matches a stated duration.
-            rows = [r for r in rows if _fits(r, length)]
+            rows = [r for r in rows if _fits(data, r, length)]
             # A call the phone logged as neither incoming nor outgoing (missed, or direction
             # unknown, as an Android voicemail row imports) may hold a recording's length, not
             # the call's: it never passes a stated length or "answered", and it holds the
@@ -256,12 +261,36 @@ class TimeCheck(TemplateCheck):
                         "Fits the length but logged as neither incoming nor outgoing, so its "
                         "length may be a voicemail's, not the call's: "
                         + "; ".join(
-                            f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in held
+                            f"{r.id} at {local_str(data, r)}, {_lasted(data, r)}" for r in held
                         ),
                     ],
                     notes,
                 ),
                 [r.id for r in held],
+                sources,
+            )
+        twice = [
+            r
+            for r in between
+            if length is not None
+            and r.kind == "call"
+            and writes_two_lengths(data, r.id)
+            and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+        ]
+        if not rows and twice:
+            return self.done(
+                assumption_id,
+                CheckOutcome.INCONCLUSIVE,
+                searched,
+                sentences(
+                    [
+                        owner_note,
+                        "Writes two different lengths in one record, so how long it lasted is "
+                        "open: " + "; ".join(f"{r.id} at {local_str(data, r)}" for r in twice),
+                    ],
+                    notes,
+                ),
+                [r.id for r in twice],
                 sources,
             )
         if not rows and length is not None and two_sides:
@@ -387,7 +416,7 @@ class TimeCheck(TemplateCheck):
         if not timed or any(r.duration_s is None for r in timed):
             return None
         # "called for less than a minute": a call logged at 0 seconds may be that call
-        if lo == 1 and hi < _ANY_LENGTH_S and any(r.duration_s == 0 for r in timed):
+        if lo == 1 and hi < ANY_LENGTH_S and any(r.duration_s == 0 for r in timed):
             return None
         # A missed or direction-unknown row's length may be a voicemail's, not the call's, so it
         # never shows the call had another length (Claude review on #304).
@@ -472,7 +501,7 @@ class TimeCheck(TemplateCheck):
                     "A call that may name one phone line twice, in two spellings, does not show "
                     "who else was on it, so it may be the claim's call: "
                     + "; ".join(
-                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in doubled
+                        f"{r.id} at {local_str(data, r)}, {_lasted(data, r)}" for r in doubled
                     ),
                 ],
                 [r.id for r in doubled],
@@ -525,7 +554,7 @@ class TimeCheck(TemplateCheck):
                 ),
             ):
                 if group:
-                    calls = (f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in group)
+                    calls = (f"{r.id} at {local_str(data, r)}, {_lasted(data, r)}" for r in group)
                     lines.append(f"{reason}: " + "; ".join(calls))
             return CheckOutcome.INCONCLUSIVE, lines, [r.id for r in held_forms]
         if untied:
@@ -537,7 +566,7 @@ class TimeCheck(TemplateCheck):
                     "A call with a number no confirmed link or stipulation ties to anyone may be "
                     "the claim's call: "
                     + "; ".join(
-                        f"{r.id} at {local_str(data, r)}, {r.duration_s} s" for r in untied
+                        f"{r.id} at {local_str(data, r)}, {_lasted(data, r)}" for r in untied
                     ),
                 ],
                 [r.id for r in untied],
@@ -711,8 +740,6 @@ def _calls_with_one_side(
     ]
 
 
-_ANY_LENGTH_S = 86_400  # the end of a range with no longest length ("at least two minutes")
-
 # the phone's own call log, as an import lists it among the apps it read in full
 # (core/ingest/leapp.py apps_read_in_full)
 _NATIVE_CALL_LOG = "unknown"
@@ -735,5 +762,9 @@ def _not_connected(data: CaseData, rows: list[Row]) -> set[str]:
     return {cid for (cid,) in found}
 
 
-def _fits(row: Row, length: tuple[int, int]) -> bool:
-    return row.duration_s is not None and length[0] <= row.duration_s <= length[1]
+def _fits(data: CaseData, row: Row, length: tuple[int, int]) -> bool:
+    return length_fits(data, row.id, row.duration_s, length)
+
+
+def _lasted(data: CaseData, row: Row) -> str:
+    return "two different lengths" if writes_two_lengths(data, row.id) else f"{row.duration_s} s"

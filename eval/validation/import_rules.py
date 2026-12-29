@@ -49,9 +49,8 @@ Rules, field by field:
     both have an Identifier and the two are the same (on the phone's own messaging, PHONE_APPS,
     a number by its digits with the 1 of a +1 eleven-digit number dropped, an e-mail in lower
     case), or when neither has one and their Names are the same. A top-level SMS or MMS with a
-    party of no role (the counterpart): each such party not marked IsPhoneOwner is a
-    recipient of an outgoing message, and one alone is the sender of an incoming one that names
-    none; of several, which one sent it is not known.
+    party of no role (the counterpart): the first such party not marked IsPhoneOwner is a
+    recipient of an outgoing message and the sender of an incoming one that names none.
   - The owner's accounts (Owners), wherever in the file they are named: a UserAccount's app
     and identifier (its Username, else its first UserID entry, else its first other entry), or
     a party a record, not one whose statements disagree, marks IsPhoneOwner on a sender,
@@ -1095,8 +1094,8 @@ def _message(
     else:
         if other:
             if direction == "outgoing":
-                recip_ids += [account(p) for p in other]
-            elif direction == "incoming" and sender_id is None and not two_people(other, app):
+                recip_ids.append(account(other[0]))
+            elif direction == "incoming" and sender_id is None:
                 sender_id = account(other[0])
         party_value = {"sender": sender_id, "recipients": sorted(set(recip_ids))}
     return {**common, "direction": direction, "party": party_value}

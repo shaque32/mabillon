@@ -183,6 +183,9 @@ def calls_with_two_lengths(conn: sqlite3.Connection) -> dict[str, set[str]]:
     return out
 
 
+ANY_LENGTH_S = 86_400  # the end of a range with no longest length ("at least two minutes")
+
+
 class CaseData:
     """Small lookups, loaded once per check run. Read-only."""
 
@@ -298,6 +301,21 @@ class CaseData:
             return ZoneInfo(source.tz)
         except (ZoneInfoNotFoundError, ValueError):
             return None
+
+
+def length_fits(data: CaseData, call_id: str, seconds: int | None, length: tuple[int, int]) -> bool:
+    """Whether a call is shown to have lasted `length`. One that writes two lengths, both above 0,
+    stores none: it is shown to have been answered (a length from one second, with no longest),
+    and nothing else about its length."""
+    if seconds is None:
+        any_length = length[0] <= 1 and length[1] >= ANY_LENGTH_S
+        return any_length and call_id in data.two_lengths["answered"]
+    return length[0] <= seconds <= length[1]
+
+
+def writes_two_lengths(data: CaseData, call_id: str) -> bool:
+    """Whether the call's record writes two different lengths, so that none is stored."""
+    return any(call_id in ids for ids in data.two_lengths.values())
 
 
 # ---------------------------------------------------------------- parties

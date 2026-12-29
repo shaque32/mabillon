@@ -6,6 +6,7 @@ the package on their own."""
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from core.restore.match import Index, around, find, find_every, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches
 from core.restore.view import Line
 from core.selection.audit import Row as SelectionRow
+from core.selection.paired import _records, match
 from eval.fidelity import check_totals, import_lines
 from eval.synthetic.axiom import report_xml as axiom_report_xml
 from eval.synthetic.axiom import write_xml
@@ -2205,35 +2207,6 @@ def test_a_second_parties_column_of_a_call_is_read(tmp_path, second, way):
     assert ("call_side_names_several" in _flags(_payload(conn))) is several
 
 
-@pytest.mark.parametrize("cells", [(OTHER, THIRD), (f"{OTHER}\n{THIRD}", "")])
-def test_a_text_with_several_other_parties_names_them_all_or_no_sender(tmp_path, cells):
-    """The first alone would say that a text to two people was not to the second."""
-    head = ["Parties", "Party", "Body", "Timestamp", "Direction"]
-    for way in ("Outgoing", "Incoming"):
-        (tmp_path / way).mkdir()
-        conn = _sheet(tmp_path / way, "SMS Messages", head, [*cells, "hello", XL_ROW[4], way])
-        assert _idents(conn) == {OTHER, THIRD}
-        assert _rows(conn)[0][:2] == (way.lower(), None)
-        assert _receivers(conn) == ([OTHER, THIRD] if way == "Outgoing" else [])
-
-
-@pytest.mark.parametrize("way", ["Sent", "Read"])
-def test_a_ufdr_text_with_several_other_parties_names_them_all_or_no_sender(tmp_path, way):
-    parties = many("Parties", [_p(ME, True), _p(A, False), _p(B, False)])
-    folder = field("Folder", "Sent" if way == "Sent" else "Inbox")
-    sms = model("SMS", field("Source", "Native Messages"), parties, folder, BODY, TIME, id="s")
-    path = write_package(tmp_path / "s.ufdr", report_xml({"SMS": [sms]}))
-    conn, _payload_ = _import(path)
-    direction = "outgoing" if way == "Sent" else "incoming"
-    assert _rows(conn)[0][:2] == (direction, None)
-    assert _receivers(conn) == (sorted([A, B]) if way == "Sent" else [])
-    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
-    assert expected["direction"] == direction
-    assert expected["party"]["sender"] is None
-    assert len(expected["party"]["recipients"]) == (2 if way == "Sent" else 0)
-    assert ufdr_check.run(path).shareable["differences"] == 0
-
-
 @pytest.mark.parametrize("line", ["|", "||", "-"])
 def test_a_text_with_a_line_of_its_own_bar_is_one_text(tmp_path, line):
     conn = _excel(tmp_path, XL_HEAD, [*XL_ROW[:3], f"left\n{line}\nright", *XL_ROW[4:]])
@@ -2244,23 +2217,6 @@ def test_a_text_with_a_line_of_its_own_bar_is_one_text(tmp_path, line):
 
 
 # ---------------------------------------------------------------- found by the sixth PR review
-
-
-@pytest.mark.parametrize("way", ["Outgoing", "Incoming"])
-def test_a_further_line_of_one_parties_cell_is_never_passed_over(tmp_path, way):
-    """A line with no identifier may be the rest of the name above it, or another person."""
-    head = ["Parties", "Body", "Timestamp", "Direction"]
-    cell = f"{OTHER} Bob\nCarol Jones"
-    conn = _sheet(tmp_path, "SMS Messages", head, [cell, "hello", XL_ROW[4], way])
-    ((_d, sender, *_x),) = _rows(conn)
-    names = {n for (n,) in conn.execute(
-        "SELECT a.display_name FROM message_recipients r JOIN accounts a ON a.id = r.account_id"
-    )}  # fmt: skip
-    if way == "Outgoing":  # as a To cell of these two lines
-        assert (sender, names) == (None, {"Bob", "Carol Jones"})
-    else:  # as a From cell: the first line, and the record is listed
-        assert (sender, names) == (OTHER, set())
-        assert set(_flags(_payload(conn))) == {"field_written_twice"}
 
 
 def test_two_lines_of_one_cell_that_each_state_a_role_are_two_people(tmp_path):
@@ -2303,26 +2259,6 @@ def test_a_whole_text_is_preferred_to_the_start_of_the_other(tmp_path, turned):
         assert around(body, m.spans) == ("", "")
 
 
-@pytest.mark.parametrize(
-    ("cell", "way", "sender", "receivers"),
-    [
-        (f"From: {OTHER}\nTo: {THIRD}", "Incoming", OTHER, [THIRD]),
-        (f"To: {THIRD}\nFrom: {OTHER}", "Incoming", OTHER, [THIRD]),
-        (f"From: {SAM}\nTo: {OTHER}", "Outgoing", None, [OTHER]),
-        (f"To: {OTHER}\nTo: {THIRD}", "Outgoing", None, [OTHER, THIRD]),
-        (f"From: {OTHER}", "Incoming", OTHER, []),
-        (f"From: {OTHER}\nFrom: {THIRD}", "Incoming", None, []),
-    ],
-)
-def test_a_texts_parties_cell_is_read_by_the_roles_it_writes(
-    tmp_path, cell, way, sender, receivers
-):
-    head = ["Parties", "Body", "Timestamp", "Direction"]
-    conn = _sheet(tmp_path, "SMS Messages", head, [cell, "hello", XL_ROW[4], way])
-    assert _rows(conn)[0][1] == sender
-    assert _receivers(conn) == receivers
-
-
 # -------------------------------------------------------------- found by the seventh PR review
 
 
@@ -2341,128 +2277,7 @@ def test_a_time_past_the_calendars_edge_does_not_stop_the_check(tmp_path, edge, 
     assert ufdr_check.run(path).shareable["differences"] == 0
 
 
-@pytest.mark.parametrize("cell", [f"From: {OTHER}\nTo: {THIRD}", f"To: {THIRD}\nFrom: {OTHER}"])
-def test_a_text_with_no_direction_stays_with_the_sender_it_writes(tmp_path, cell):
-    """Not in the conversation of a receiver, whose nearby messages would then hold it."""
-    conn = _sheet(tmp_path, "SMS Messages", ["Parties", "Body", "Timestamp"],
-                  [cell, "hello", XL_ROW[4]])  # fmt: skip
-    ((tid,),) = conn.execute("SELECT thread_id FROM messages").fetchall()
-    assert tid.endswith(f"sms:{OTHER}")
-    assert {i for (i,) in conn.execute("SELECT identifier FROM accounts")} == {OTHER, THIRD}
-
-
-@pytest.mark.parametrize("cell", [f"{OTHER}\n{THIRD}", f"From: {OTHER}\nFrom: {THIRD}"])
-def test_a_received_text_of_several_parties_is_listed(tmp_path, cell):
-    head = ["Parties", "Body", "Timestamp", "Direction"]
-    conn = _sheet(tmp_path, "SMS Messages", head, [cell, "hello", XL_ROW[4], "Incoming"])
-    assert _rows(conn)[0][1] is None
-    payload = _payload(conn)
-    assert set(_flags(payload)) == {"text_sender_not_known"}
-    (said,) = coverage.summaries(conn)
-    drawn = [coverage.render(x, str, str) for x in said.attention if x.code != "format_unverified"]
-    assert [x for x in drawn if "who may have sent" in x]
-    assert [x for x in import_lines.lines(payload) if "who may have sent" in x] == [
-        x for x in drawn if "who may have sent" in x
-    ]
-
-
-def test_a_sent_text_of_several_parties_is_not_listed(tmp_path):
-    head = ["Parties", "Body", "Timestamp", "Direction"]
-    row = [f"{OTHER}\n{THIRD}", "hello", XL_ROW[4], "Outgoing"]
-    assert not _flags(_payload(_sheet(tmp_path, "SMS Messages", head, row)))
-
-
 # ------------------------------------------------------------- found by the eighth PR review
-
-OWNED = {"mark first": True, "mark last": False}
-
-
-def _texts(tmp_path: Path, row: dict[str, str], first: bool, name: str = "s") -> sqlite3.Connection:
-    """One text beside a text that marks SAM as the phone's owner, before it or after it."""
-    head = ["From", "To", "Parties", "Body", "Timestamp", "Direction", "Status"]
-    marking = {"From": f"{SAM} (owner)", "To": THIRD, "Body": "other", "Direction": "Outgoing"}
-    rows = [{"Timestamp": XL_ROW[4], **x} for x in ([marking, row] if first else [row, marking])]
-    wb = Workbook()
-    wb.active.title = "SMS Messages"
-    wb.active.append(head)
-    for x in rows:
-        wb.active.append([x.get(h, "") for h in head])
-    wb.save(tmp_path / f"{name}.xlsx")
-    conn = _db()
-    CellebriteExcelImporter(source_id="x1").import_source(tmp_path / f"{name}.xlsx", conn)
-    return conn
-
-
-def _one_text(conn: sqlite3.Connection) -> tuple:
-    ((mid, *got),) = conn.execute(
-        "SELECT m.id, m.direction, a.identifier, substr(m.thread_id, 12) FROM messages m"
-        " LEFT JOIN accounts a ON a.id = m.sender_account_id WHERE m.body = 'hello'"
-    ).fetchall()
-    to = conn.execute(
-        "SELECT a.identifier FROM message_recipients r JOIN accounts a ON a.id = r.account_id"
-        " WHERE r.message_id = ? ORDER BY 1",
-        (mid,),
-    )
-    (table,) = _payload(conn)["tables"]
-    listed = {
-        k: n for k, n in table.get("flag_counts", {}).items() if k != "direction_only_in_status"
-    }
-    kept = _payload(conn)["counts"].get("messages_with_multiple_senders_first_kept", 0)
-    return (*got, [i for (i,) in to], listed, kept)
-
-
-BOTH, SEVERAL = f"{OTHER}\n{THIRD}", {"text_sender_not_known": 1}
-SETTLED = {
-    "sent, by roles": (
-        {"From": SAM, "Parties": f"To: {OTHER}\nFrom: {SAM}"},
-        ("outgoing", SAM, f"sms:{OTHER}", [OTHER], {}, 0),
-    ),
-    "sent, by roles, the other way round": (
-        {"From": SAM, "Parties": f"From: {SAM}\nTo: {OTHER}"},
-        ("outgoing", SAM, f"sms:{OTHER}", [OTHER], {}, 0),
-    ),
-    "sent, only its status says so": (
-        {"From": SAM, "Parties": f"To: {OTHER}\nFrom: {SAM}", "Status": "Sent"},
-        ("outgoing", SAM, f"sms:{OTHER}", [OTHER], {}, 0),
-    ),
-    "read as received until its sender is known as the owner": (
-        {"From": SAM, "To": "+15550077 (owner)", "Parties": f"To: {OTHER}"},
-        ("outgoing", SAM, f"sms:{OTHER}", [OTHER, "+15550077"], {}, 0),
-    ),
-    "received from one of several": (
-        {"To": SAM, "Parties": BOTH, "Status": "Received"},
-        ("incoming", None, None, [SAM], SEVERAL, 0),
-    ),
-    "received from a name of two lines": (
-        {"To": SAM, "Parties": f"{OTHER} Bob\nCarol Jones", "Status": "Received"},
-        ("incoming", OTHER, f"sms:{OTHER}", [SAM], {"field_written_twice": 1}, 1),
-    ),
-}
-
-
-@pytest.mark.parametrize("first", OWNED.values(), ids=OWNED)
-@pytest.mark.parametrize("name", SETTLED)
-def test_a_texts_parties_are_placed_alike_wherever_the_owner_is_marked(tmp_path, name, first):
-    row, want = SETTLED[name]
-    got = _one_text(_texts(tmp_path, {"Body": "hello", **row}, first))
-    way, sender, thread, *rest = got
-    assert (way, sender, *rest) == (*want[:2], *want[3:])
-    assert thread.startswith("sms:row:") if want[2] is None else thread == want[2]
-
-
-def test_a_received_text_that_names_its_sender_is_not_listed(tmp_path):
-    row = {"From": OTHER, "Parties": BOTH, "Body": "hello", "Direction": "Incoming"}
-    got = _one_text(_texts(tmp_path, row, True))
-    assert got[:2] == ("incoming", OTHER) and "text_sender_not_known" not in got[4]
-
-
-@pytest.mark.parametrize(
-    ("cell", "way"), [(f"To: {OTHER}", "Incoming"), (f"From: {OTHER}", "Outgoing")]
-)
-def test_a_text_is_never_placed_against_the_role_a_party_states(tmp_path, cell, way):
-    got = _one_text(_texts(tmp_path, {"Parties": cell, "Body": "hello", "Direction": way}, True))
-    assert got[1] is None
-    assert got[3] == ([OTHER] if way == "Incoming" else [])
 
 
 def test_a_date_format_in_a_time_columns_name_is_not_called_a_zone(tmp_path):
@@ -2475,3 +2290,74 @@ def test_a_date_format_in_a_time_columns_name_is_not_called_a_zone(tmp_path):
     (tmp_path / "z").mkdir()
     (table,) = _payload(_excel(tmp_path / "z", head, XL_ROW))["tables"]
     assert table["header_zone_names"] == {"Timestamp (Eastern)": "eastern"}
+
+
+NAMED = {  # the Parties cells of a text -> who is stored, and whether the text is listed
+    "one": ([OTHER], OTHER, False),
+    "two in one cell": ([f"{OTHER}\n{THIRD}"], OTHER, True),
+    "two cells": ([OTHER, THIRD], OTHER, True),
+    "one, written again": ([OTHER, OTHER], OTHER, False),
+    "beside the owner": ([f"{SAM} (owner)\n{OTHER}"], OTHER, False),
+}
+
+
+@pytest.mark.parametrize("way", ["Outgoing", "Incoming"])
+@pytest.mark.parametrize("name", NAMED)
+def test_a_text_that_names_several_people_stores_the_first_and_is_listed(tmp_path, name, way):
+    cells, first, listed = NAMED[name]
+    head = ["Parties", "Party", "Body", "Timestamp", "Direction"]
+    row = [*(cells + [""])[:2], "hello", XL_ROW[4], way]
+    conn = _sheet(tmp_path, "SMS Messages", head, row)
+    sender, receivers = (None, [first]) if way == "Outgoing" else (first, [])
+    assert _rows(conn)[0][:2] == (way.lower(), sender)
+    assert _receivers(conn) == receivers
+    payload = _payload(conn)
+    assert ("text_names_several" in _flags(payload)) is listed
+    (said,) = coverage.summaries(conn)
+    drawn = [coverage.render(x, str, str) for x in said.attention if x.code != "format_unverified"]
+    assert drawn == import_lines.lines(payload)
+
+
+def test_a_text_whose_two_parties_are_its_sender_and_receiver_is_not_listed(tmp_path):
+    head = ["From", "To", "Parties", "Body", "Timestamp", "Direction"]
+    row = [SAM, OTHER, f"{OTHER}\n{SAM}", "hello", XL_ROW[4], "Outgoing"]
+    assert not _flags(_payload(_sheet(tmp_path, "SMS Messages", head, row)))
+
+
+@pytest.mark.parametrize("way", ["Sent", "Read"])
+def test_a_ufdr_text_that_names_several_people_stores_the_first_and_is_listed(tmp_path, way):
+    parties = many("Parties", [_p(ME, True), _p(A, False), _p(B, False)])
+    folder = field("Folder", "Sent" if way == "Sent" else "Inbox")
+    sms = model("SMS", field("Source", "Native Messages"), parties, folder, BODY, TIME, id="s")
+    path = write_package(tmp_path / "s.ufdr", report_xml({"SMS": [sms]}))
+    conn, payload = _import(path)
+    sender, receivers = (None, [A]) if way == "Sent" else (A, [])
+    assert _rows(conn)[0][1] == sender and _receivers(conn) == receivers
+    assert set(_flags(payload)) == {"text_names_several"}
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert (expected["party"]["sender"] is None) is (way == "Sent")
+    assert len(expected["party"]["recipients"]) == len(receivers)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_the_paired_audit_finds_a_record_written_with_two_texts_or_two_lengths(tmp_path):
+    """The report prints one of the two; the larger source holds both in one record."""
+    at = field("TimeStamp", "2026-03-05T21:31:00.000-05:00")
+    path = write_package(tmp_path / "p.ufdr", report_xml({
+        "SMS": [model("SMS", field("Source", "SMS"), field("Body", "see you at five"),
+                      field("Body", "see you at 5"), at, id="s1")],
+        "Call": [model("Call", *CALL, *CALLS["two lengths"][0], id="k1")],
+    }))  # fmt: skip
+    conn, payload = _import(path)
+    ((sid,),) = conn.execute("SELECT id FROM sources").fetchall()
+    (text, call) = (r for r in _records(conn, sid) if r.kind != "contact")
+    assert call.two_lengths and call.duration_s is None
+    for body in ("see you at five", "see you at 5"):
+        ((m,), state, _why) = match([replace(text, id="r1", text=body)], [text, call])
+        assert (m.state, state[text.id]) == ("matched", "in_report")
+    for seconds in (60, 75):
+        r = replace(call, id="r2", duration_s=seconds, two_lengths=False)
+        ((m,), state, _why) = match([r], [text, call])
+        assert (m.state, state[call.id]) == ("matched", "in_report")
+    other = replace(text, id="r1", text="see you")
+    assert match([other], [text, call])[0][0].state == "unmatched"

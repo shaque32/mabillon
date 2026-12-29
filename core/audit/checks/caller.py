@@ -21,6 +21,7 @@ from core.audit.checks._common import (
     form_lines,
     in_window,
     involves_all,
+    length_fits,
     local_str,
     may_be_same_line,
     other_form_rows,
@@ -29,6 +30,7 @@ from core.audit.checks._common import (
     sentences,
     side_forms,
     window_str,
+    writes_two_lengths,
     zone_notes,
 )
 from core.audit.checks.base import TemplateCheck
@@ -86,7 +88,9 @@ class CallerCheck(TemplateCheck):
     # holds a fail open.
     # 1.2.2: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.2.3: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
-    version = "1.2.3"
+    # 1.2.4: a call that writes two different lengths, both above 0, was answered (`length_fits`);
+    # beside any other length the line says that it writes two.
+    version = "1.2.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         return self._read(assumption_id, p, data)[0]
@@ -163,11 +167,10 @@ class CallerCheck(TemplateCheck):
                 continue
             if apps and r["app"].strip().lower() not in apps:
                 continue
-            no_length = p.duration_s is not None and r["duration_s"] is None
-            if p.duration_s is not None and not no_length:
-                lo, hi = p.duration_s
-                if not lo <= r["duration_s"] <= hi:
-                    continue
+            fits = p.duration_s is None or length_fits(data, r["id"], r["duration_s"], p.duration_s)
+            no_length = not fits and r["duration_s"] is None
+            if not fits and not no_length:
+                continue
             phone_at = phone_side(data, r["device_id"], pids)
             ts = r["ts"]
             when_at[r["id"]] = ts
@@ -206,7 +209,9 @@ class CallerCheck(TemplateCheck):
             if no_length:
                 # a call of unknown length may be the claimed one, so it never lets a fail stand
                 unread.append(r["id"])
-                lines.append(f"{r['id']} at {when} has no recorded length, so it may be this call")
+                two = writes_two_lengths(data, r["id"])
+                has = "two different lengths" if two else "no recorded length"
+                lines.append(f"{r['id']} at {when} has {has}, so it may be this call")
                 continue
             if phone_at is None:
                 unread.append(r["id"])

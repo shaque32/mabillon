@@ -310,9 +310,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
 #   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
 #   or words about time Mabillon does not read says so and how far it is.
-# 0.54.1: beside a cited message that holds two different texts, a line says so (`item_note`), and
+# 0.54.0: beside a cited message that holds two different texts, a line says so (`item_note`), and
 #   an exhibit matched in one of them says that the record holds two.
-REPORT_VERSION = "0.54.1"
+REPORT_VERSION = "0.54.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
