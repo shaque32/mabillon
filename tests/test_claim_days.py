@@ -15,8 +15,8 @@ from tests.test_claim_pointers import _at, _doc
 
 PROMPT = "Days.\n{document}\nJSON only."
 SENT = "On May 4, 2026 at 3:10 p.m., VANN texted ROSS."
-CALL = "At 3:40 p.m., ten minutes before the deposit, ROSS called VANN."
-TIE = "ten minutes before the deposit"
+CALL = "At 3:40 p.m., right before the deposit, ROSS called VANN."
+TIE = "right before the deposit"
 
 
 def _finder(*answers: dict[str, object] | str) -> DayFinder:
@@ -212,7 +212,7 @@ def test_a_midnight_may_pass_in_a_paragraph_between():
     [
         ("On May 4, 2026, at 7:50 p.m.", "Later that night, at 9:15 p.m., VANN called ROSS."),
         ("On May 4, 2026, at 7:50 p.m.", "The night of the robbery, at 9:15 p.m., VANN called."),
-        ("On May 4, 2026, at 2:50 p.m.", "Ten minutes later, VANN called ROSS from 7th Street."),
+        ("On May 4, 2026, at 2:50 p.m.", "After that, VANN called ROSS from 7th Street."),
         ("On May 4, 2026, at 7:50 p.m.", "On the second phone, a call was made at 9:15 p.m."),
         ("On May 4, 2026, at 7:50 p.m.", 'At 9:15 p.m. VANN wrote "tomorrow, on the 7th".'),
         ("On Monday evening, May 4, 2026", AT_915),

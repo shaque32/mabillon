@@ -1131,11 +1131,11 @@ def test_no_day_past_midnight_by_a_length_or_a_later(own) -> None:
         "At 9:50 p.m. ROSS called VANN again.",
     ],
 )
-def test_a_length_costs_no_day_by_day_and_costs_it_from_the_evening_on(own) -> None:
-    by_day = own.replace("9:", "3:")
-    assert _kept(NINE.replace("9:", "3:"), by_day, "March 5, 2026") == "March 5, 2026"
+def test_a_length_told_in_the_paragraph_leaves_no_day(own) -> None:
     alone = "minutes" not in own
-    assert (_kept(NINE, own, "March 5, 2026") is not None) == alone
+    for hour in ("9:", "3:"):
+        source, text = NINE.replace("9:", hour), own.replace("9:", hour)
+        assert (_kept(source, text, "March 5, 2026") is not None) == alone
 
 
 def test_a_length_told_between_the_two_paragraphs_counts() -> None:

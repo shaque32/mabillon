@@ -41,7 +41,7 @@ Kind = Literal[
 ]
 
 
-Dates = dict[str, list[tuple[int, int]]]  # by paragraph id: where it writes a date
+Dates = dict[tuple[str, bool], list[tuple[int, int]]]  # by paragraph id: where it writes a date
 
 
 @dataclass(frozen=True)
@@ -137,42 +137,58 @@ _IN_DIGITS = re.compile(
     re.IGNORECASE,
 )
 _SAYS_A_DATE = re.compile(
-    r"(?:\b(?:on|dated|or\s+about|between|since|until|of|from|to|before|after|by|and|through"
-    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day,?|date:?)|^(?:\s*\d{1,3}[.)])?|[\u2013-])\s*$",
+    r"(?:\b(?:on|dated|(?:or\s+)?about|around|between|since|until|(?:day|night|morning|evening"
+    r"|afternoon|date)\s+of|(?:mon|tues|wednes|thurs|fri|satur|sun)day,?|date:?)"
+    r"|^(?:\s*\d{1,3}[.)])?)\s*$",
     re.IGNORECASE,
 )
-# "1/2 ounce", "between 1/4 and 1/2 ounce", "1/2 of it": a day is followed by none of these
-_AFTER_A_DAY = re.compile(
-    r"(?:\s*(?:and|or|to|through|[\u2013-])\s*\d{1,2}/\d{1,2})*"
-    r"(?=\s*(?:$|[,;:)]|\.(?!\d))|\s+(?:at|until|around|about|between|in|when|while"
-    r"|(?:and|or|to|through)(?!\s*\d{1,2}/))\b"
-    r"|\s+(?-i:[A-Z]))",
+# "1/2 ounce", "between 1/4 and 1/2 ounce", "about 1/2 of it"
+_A_PART = re.compile(
+    r"(?:\s*(?:and|or|to|through|[\u2013-])\s*\d{1,2}/\d{1,2})*[\s-]*(?:an?\s+)?"
+    r"(?:of\b|full\b|(?:oz|ounce|gram|kilo|kilogram|pound|lb|kg|g|gallon|liter|inch|foot|ft|mile|ton|cup"
+    r"|pill|tablet|share|part|price|size|time)s?\b)",
     re.IGNORECASE,
 )
+# the numbers people also write for a part: "1/2", "3/4"
+_PARTS = {(1, 2), (1, 3), (2, 3), (1, 4), (3, 4), (1, 8), (3, 8), (5, 8), (7, 8), (1, 10), (1, 16)}
+_SOFTWARE = r"i?os|android|version|v|ver|build|release|firmware"
 _SAYS_A_NUMBER = re.compile(
-    r"\b(?:i?os|android|version|v|ver|build|release|firmware|number|num|no|nos|case|file|exhibit|item"
-    r"|serial|id|docket)\b[.:#]?\s*#?\s*$",
+    rf"\b(?:{_SOFTWARE}|number|num|no|nos|case|file|exhibit|item|serial|id|docket|incident|report"
+    r"|warrant|complaint)\b[.:#]?\s*#?\s*$",
     re.IGNORECASE,
 )
+_SAYS_A_VERSION = re.compile(rf"\b(?:{_SOFTWARE})\s*$", re.IGNORECASE)
+_OF_THAT_DATE = re.compile(r"\b(?:dated|date\s+of(?:\s+(?:the\s+)?\w+)?):?\s*$", re.IGNORECASE)
 
 
-def _days_in_digits(plain: str) -> list[tuple[int, int]]:
-    out = []
+def _days_in_digits(plain: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """The dates in digits, and the numbers that may be dates: "5/7", "Complaint 12-05-2026"."""
+    sure, unsure = [], []
     for m in _IN_DIGITS.finditer(plain):
         before = plain[max(0, m.start() - 40) : m.start()]
-        if m["short"] and not (_SAYS_A_DATE.search(before) and _AFTER_A_DAY.match(plain, m.end())):
-            continue
-        if m["full"] and _SAYS_A_NUMBER.search(before):
-            continue
-        out.append(m.span())
-    return out
+        named = _SAYS_A_NUMBER.search(before) is not None
+        if m["short"]:
+            a, b = (int(n) for n in re.findall(r"\d+", m["short"])[:2])
+            part = "/" in m["short"] and (a, b) in _PARTS
+            if (part and _A_PART.match(plain, m.end())) or m["short"] == "24/7":
+                continue
+            good = _SAYS_A_DATE.search(before) or ("/" in m["short"] and not part and not named)
+        else:
+            good = not (m["full"] and named) or _OF_THAT_DATE.search(before)
+        if good:
+            sure.append(m.span())
+        elif not _SAYS_A_VERSION.search(before):
+            unsure.append(m.span())
+    return sure, unsure
 
 
-def _written(text: str) -> list[tuple[int, int]]:
-    """Where the text writes a day outside quoted words, in any of these forms."""
+def _written(text: str, or_may: bool = False) -> list[tuple[int, int]]:
+    """Where the text writes a day outside quoted words, in any of these forms. With `or_may` and
+    no such day, where it writes a number that may be one, so that no page says it writes none."""
     spans = stated.date_spans(text)
-    more = _days_in_digits(_unquoted(text))
-    return sorted([*spans, *(x for x in more if not any(x[0] < e and s < x[1] for s, e in spans))])
+    sure, unsure = _days_in_digits(_unquoted(text))
+    more = [x for x in sure if not any(x[0] < e and s < x[1] for s, e in spans)]
+    return sorted([*spans, *more]) or (unsure if or_may else [])
 
 
 def _dated(text: str) -> bool:
@@ -254,10 +270,10 @@ def table_head(
     return [] if at is None else [m.span() for m in lines[at:]]
 
 
-def _spans(p: GovDocParagraph, dates: Dates) -> list[tuple[int, int]]:
-    if p.id not in dates:
-        dates[p.id] = _written(p.text)
-    return dates[p.id]
+def _spans(p: GovDocParagraph, dates: Dates, or_may: bool = False) -> list[tuple[int, int]]:
+    if (p.id, or_may) not in dates:
+        dates[p.id, or_may] = _written(p.text, or_may)
+    return dates[p.id, or_may]
 
 
 def _defined(plain: str, doc: Sequence[GovDocParagraph], dates: Dates) -> Pointer | None:
@@ -293,7 +309,7 @@ def _date(
     if said is None and event is None:
         return None
     said = said or _fold(event.group(0))  # type: ignore[union-attr]
-    here = [_fold(own.text[s:e]) for s, e in _spans(own, dates)]
+    here = [_fold(own.text[s:e]) for s, e in _spans(own, dates, or_may=True)]
     if here:
         return Pointer("date_here", said, own.id, tuple(dict.fromkeys(here)))
     event = event or _EVENT_DAY.search(_unquoted(own.text))

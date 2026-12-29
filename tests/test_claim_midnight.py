@@ -131,11 +131,10 @@ def test_a_day_written_without_spaces_counts(day) -> None:
     ("source", "own"),
     [
         (NINE, "At 9:50 p.m. ROSS called VANN again."),
-        (THREE, "Ten minutes after that call, VANN texted ROSS."),
-        (THREE, "Ten minutes after the 3:10 p.m. call, VANN sent ROSS three messages."),
-        (THREE, "At 3:35 p.m. ROSS called VANN. The call lasted two minutes. VANN then left."),
-        (UNTIMED, "At 3:35 p.m., ten minutes after the robbery, VANN texted ROSS."),
-        (f"On {D}, at 1712 hours, ROSS called VANN.", "At 1730 hours, VANN called for 9 minutes."),
+        (THREE, "After that call, VANN sent ROSS three messages."),
+        (THREE, "The second call came at 4:10 p.m."),
+        (UNTIMED, "At 3:35 p.m., after the robbery, VANN texted ROSS."),
+        (f"On {D}, at 1712 hours, ROSS called VANN.", "At 1730 hours, VANN called him."),
         (f"On {D}, at 21:20, ROSS called VANN.", "At 21:55, VANN texted ROSS."),
         (f"On {D}, at 13:20, ROSS called VANN.", "Earlier that day, at 12:15, VANN texted ROSS."),
         (f"On {D}, at 0920 hours, ROSS called VANN.", "At 1215 hours, VANN texted ROSS."),
@@ -151,52 +150,48 @@ def test_a_day_that_no_midnight_can_part_is_kept(source, own) -> None:
 @pytest.mark.parametrize(
     "own",
     [
-        # from 6 p.m. on: no length at all, and a time in every sentence
-        "Five minutes later, at 9:25 p.m., ROSS called VANN again.",
-        "Ten minutes after that call, VANN texted ROSS.",
-        "At 9:35 p.m. ROSS called VANN. The call lasted two minutes.",
+        # from 6 p.m. on each sentence gives a time
         "Once the bar closed, VANN texted ROSS.",
         "When VANN finished his shift, he texted ROSS.",
         "At 9:35 p.m. ROSS called VANN again. VANN later confirmed by text.",
-        "At 9:35 p.m. ROSS called VANN again. VANN then slept for 10800s.",
+        "After that call, VANN texted ROSS.",
     ],
 )
-def test_from_the_evening_on_each_sentence_gives_a_time_and_none_a_length(own) -> None:
+def test_from_the_evening_on_each_sentence_gives_a_time(own) -> None:
     assert _kept(NINE, own, D) is None
 
 
 @pytest.mark.parametrize(
-    "own",
+    "told",
     [
-        f"After {x} VANN texted ROSS."
-        for x in (
-            "10800s,",
-            "9,900 seconds,",
-            "185m,",
-            "175m 10s,",
-            "a call of 175:10,",
-            "six calls of 45 minutes each,",
-            "ten 45-minute calls,",
-            "several calls of 50 minutes,",
-            "a call every five minutes,",
-            "six calls an hour apart,",
-        )
-    ]
-    + ["VANN made six calls. The calls lasted 80 minutes. VANN then texted ROSS."],
-)
-def test_by_day_a_length_not_read_in_full_or_told_of_many_things_leaves_no_day(own) -> None:
-    assert _kept(THREE, own, D) is None
-
-
-@pytest.mark.parametrize(
-    "own",
-    [
-        "At 12:40 a.m., VANN texted ROSS.",
-        "At 9:54 a.m., VANN texted ROSS.",
-        "Two hours after the robbery, at 2:40 p.m., VANN texted ROSS.",
+        "Ten minutes after that call",
+        "Ten minutes after the 3:10 p.m. call",
+        "At 3:19 p.m., nine minutes after that call",
+        "Half an hour later",
+        "Within a few seconds",
+        "After 10800s",
+        "After 9,900 seconds",
+        "After 185m",
+        "After 175m 10s",
+        "After a call of 175:10",
+        "After a call of 2:55:10",
+        "After six calls of 45 minutes each",
+        "After six (6) calls. The calls lasted 80 minutes. Then",
+        "After several calls. The calls lasted 80 minutes. Then",
+        "After ten\n45-minute calls",
+        "After a call every five minutes",
+        "After six calls an hour apart",
+        "After hourly calls",
     ],
 )
-def test_with_no_time_beside_the_date_none_before_noon_and_no_hour(own) -> None:
-    assert _kept(UNTIMED, own, D) is None
-    between = "At 12:14 a.m., ROSS answered."
-    assert _kept(UNTIMED, "At 6:03 a.m., ROSS called VANN.", D, between) is None
+def test_a_length_of_any_kind_leaves_no_day(told) -> None:
+    assert _kept(THREE, f"{told} VANN texted ROSS.", D) is None
+    assert _kept(THREE, "After that call, VANN texted ROSS.", D, f"{told} VANN left.") is None
+
+
+@pytest.mark.parametrize("own", ["At 12:40 a.m., VANN texted ROSS.", "At 9:54 a.m., VANN left."])
+@pytest.mark.parametrize("before", ["", "The bar opens at 9:00 a.m. "])
+def test_with_no_time_beside_the_date_none_before_noon(own, before) -> None:
+    assert _kept(before + UNTIMED, own, D) is None
+    assert _kept(UNTIMED, "At 6:03 p.m., ROSS called VANN.", D, "At 12:14 a.m., ROSS left.") is None
+    assert _kept(UNTIMED, "At 2:40 p.m., VANN texted ROSS.", D) == D

@@ -96,7 +96,7 @@ def test_words_of_time_that_are_not_listed_give_no_day(said):
         "Investigators saw ROSS leave the shop at 3:40 p.m. in a gray van.",
         "Mr. Ross's niece, who kept the books, heard his side of the 3:10 p.m. call.",
         "While VANN was still at the yard, at 3:40 p.m., ROSS called him.",
-        "Nine minutes after the robbery, ROSS called VANN.",
+        "Soon after the robbery, ROSS called VANN.",
         "At 3:40 p.m. ROSS told VANN that he would bring the money.",
         "In reply, at 3:40 p.m., ROSS called VANN.",
         "The night clerk saw ROSS at 3:40 p.m.",
@@ -153,8 +153,8 @@ BOTH = "On May 4, 2026, at 3:10 p.m., VANN texted ROSS. "
 @pytest.mark.parametrize(
     ("other", "own", "want"),
     [
-        ("VANN was arrested on May 9, 2026.", "At 3:19 p.m., nine minutes after that text", True),
-        ("Item 1 was seized on May 9, 2026.", "Nine minutes after the 3:10 p.m. text", True),
+        ("VANN was arrested on May 9, 2026.", "At 3:19 p.m., nine minutes after that text", False),
+        ("Item 1 was seized on May 9, 2026.", "Right after the 3:10 p.m. text", True),
         ("On May 9, 2026, at 4:12 p.m., he did so again.", "Soon after the 3:10 p.m. text", True),
         # the times do not show it, or the other date may be the text's too
         ("VANN was arrested on May 9, 2026.", "At 3:40 p.m., nine minutes after that text", False),
@@ -199,20 +199,20 @@ def test_no_day_when_a_length_or_a_time_may_cross_midnight(at, own):
 @pytest.mark.parametrize(
     ("at", "own"),
     [
-        ("9:50 a.m.", "Two hours later ROSS called VANN."),
-        ("5:20 p.m.", "Within ten minutes ROSS called VANN."),
+        ("9:50 a.m.", "Later that morning ROSS called VANN."),
+        ("5:20 p.m.", "Soon after ROSS called VANN."),
         ("8:20 p.m.", "At 8:05 p.m. that day, before that text, ROSS called VANN."),
         ("1:30 in the afternoon", "At 1:45 p.m. ROSS called VANN."),
         ("3:10 p.m. EST", "At 3:15 p.m. EST ROSS called VANN."),
     ],
 )
-def test_a_length_or_a_time_within_the_day_costs_no_day(at, own):
+def test_a_time_within_the_day_costs_no_day(at, own):
     assert _kept(f"On May 4, 2026, at {at}, VANN texted ROSS.", own, DAY) == DAY
 
 
 def test_a_record_told_of_before_the_date_does_not_take_it():
     report = "The extraction report was signed on May 9, 2026."
-    own = "At 3:19 p.m., nine minutes after that voicemail, ROSS called VANN."
+    own = "At 3:19 p.m., soon after that voicemail, ROSS called VANN."
     rows = ["On May 4, 2026, at 3:10 p.m., VANN left ROSS a voicemail.", report, own]
     assert _found(rows, _answer(3, 1, DAY, "after that voicemail"))[0] is not None
     got, why = _found(rows, _answer(3, 2, "May 9, 2026", "after that voicemail"))
