@@ -8,10 +8,9 @@
   - Two different times: no time, both kept as written. One written without its seconds is the same
     time, and the finer is kept. A time with no offset, a date alone or a value that cannot be read
     beside a time with an offset leaves that time where the two can be one.
-  - Two texts: both kept, one under the other with a line holding "|" between them, so no quotation
+  - Two texts: both kept, one under the other with a line holding "‖" between them, so no quotation
     matches words that run from one into the next, and neither the quote check (1.2.1)
-    nor a claim's own quotation matches words that take in the bar. A message that itself writes a line
-    with only "|" is read the same way: a quotation across that line matches nothing, and the claim stays open. A call's two lengths: no length. Two receivers of a
+    nor a claim's own quotation matches words that take in the bar. A call's two lengths: no length. Two receivers of a
     message: both kept.
     Which of the two the message said is not known: the sender, time and weekday checks (1.4.4, 1.6.7, 1.2.5)
     stay open on a claim that quotes either and say that the record holds two texts. The count check (1.6.6)
@@ -25,6 +24,10 @@
     each one's account. This is also so for a group call and for two parties with no role and no owner's mark,
     where the first was stored: "no contact" could pass for the others, whom the call names too. Such a claim
     now stays open, and so does one about the person named first, which was decided before.
+  - Every name of the field is read: a call's Callee beside To, a message's Recipient beside To, and AXIOM's
+    Partner beside Phone Number, of which only the first was read. A text (SMS or MMS) whose parties have no
+    role and are several names each as a receiver when sent, and no sender when received, where only the first
+    was stored.
   - A name in one From column and an identifier in another are never joined: whether they are one sender is
     not known, so there is no direction and no side, and a "no contact" claim stays open on it. An identifier
     that carries the same name is the one sender.
@@ -46,6 +49,8 @@
     It is now kept as written, with no UTC time.
   - A From or To cell of one contact named "Acme, Inc." or "Reyes, M." is one party with that name, where
     "Inc." was read as a second one.
+  - An AXIOM field filled under two of its names (Chat ID beside Thread ID) is named on the coverage page
+    as a column not read.
   - The line "more than one sender, where only the first was kept" no longer counts one sender
     written twice.
   - `mabillon ufdr-check` and the import check read the same rule on their own. Four checker faults

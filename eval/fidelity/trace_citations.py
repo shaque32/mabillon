@@ -223,7 +223,7 @@ class Row:
 
     def whole(self, body: str) -> bool:
         """Whether a stored text holds each of the texts the record itself writes, and no other."""
-        return {x.strip() for x in body.split("\n|\n")} == self.own
+        return {x.strip() for x in body.split("\n‖\n")} == self.own
 
     def times(self) -> list[tuple[str, datetime]]:
         out = []
@@ -2892,7 +2892,7 @@ class Tracer:
                     f"{rid} body {(rec.body or '')[:60]!r}",
                     "its record writes two texts that differ, and not all of them are kept",
                 )
-            elif rec.body and any(row.twice(rec.body, _TEXT_FIELDS, "\n|\n") for row in rows):
+            elif rec.body and any(row.twice(rec.body, _TEXT_FIELDS, "\n‖\n") for row in rows):
                 rep.counts["texts a record writes twice"] += 1
             elif rec.body and rec.body not in texts and self._joined(rec):
                 rep.counts["texts joined from rows of one second"] += 1

@@ -1037,10 +1037,10 @@ def summary(unit: Unit, p: Passage) -> list[str]:
     if two := sum(1 for r in p.rows if r.role == "picked" and r.two_texts):
         lines.append(
             f"{_n(two, 'message')} {who} quotes {'holds' if two == 1 else 'hold'} two different "
-            "texts, apart by a line with |. Which one was sent is not known; both are shown."
+            "texts, apart by a line with ‖. Which one was sent is not known; both are shown."
             if unit.kind != "tags"
             else f"{_n(two, 'tagged message')} {'holds' if two == 1 else 'hold'} two different "
-            "texts, apart by a line with |. Which one was sent is not known; both are shown."
+            "texts, apart by a line with ‖. Which one was sent is not known; both are shown."
         )
     return lines
 

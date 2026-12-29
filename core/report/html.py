@@ -1170,7 +1170,7 @@ def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
 
 
 TWO_TEXTS = (
-    "This record holds two different texts, apart by a line with |, and the words quoted may be "
+    "This record holds two different texts, apart by a line with ‖, and the words quoted may be "
     "in only one of them. Which one was sent is not known: open the record in the tool that made "
     "the export."
 )

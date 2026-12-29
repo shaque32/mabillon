@@ -647,7 +647,7 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "body_written_twice": (
         "attention",
         "{n} {have} two different texts in one record. Both were kept, one under the other with a "
-        "line holding | between them; open each in {tool} before relying on what {they} say{s0}.",
+        "line holding ‖ between them; open each in {tool} before relying on what {they} say{s0}.",
     ),
     "duration_written_twice": (
         "attention",

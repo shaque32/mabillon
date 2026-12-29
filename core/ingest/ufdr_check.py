@@ -1086,7 +1086,7 @@ def _whole_body(f: _Frame) -> str | None:
     both, one under the other with a bar on a line between them."""
     texts = _filled(f, BODY)
     if len({v.strip() for v in texts}) > 1:
-        return "\n|\n".join(texts)
+        return "\n‖\n".join(texts)
     return texts[0] if texts else _first_raw(f.fields, BODY)
 
 

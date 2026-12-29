@@ -143,7 +143,7 @@ def match_notes(
         notes.append("<strong>The exhibit quotes only part of this message.</strong>")
     if len(texts_of(body)) > 1:
         notes.append(
-            "<strong>This record holds two texts, apart by a line with |.</strong> The exhibit "
+            "<strong>This record holds two texts, apart by a line with ‖.</strong> The exhibit "
             "quotes one of them. Open the record in the tool that made the export to see both."
         )
     return notes

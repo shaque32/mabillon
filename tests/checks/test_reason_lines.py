@@ -627,7 +627,7 @@ def test_a_record_that_holds_two_texts_settles_no_check_on_its_words() -> None:
     known, so a claim quoting either stays open, and the line says why."""
     whole = results(case([held("m", "m:1", LINKED, OWN, body=WORDS)]))
     assert whole["time"].outcome is whole["sender"].outcome is CheckOutcome.PASS
-    for body in (f"{WORDS}\n|\nnever meet me", f"never meet me\n|\n{WORDS}"):
+    for body in (f"{WORDS}\n‖\nnever meet me", f"never meet me\n‖\n{WORDS}"):
         conn = case([held("m", "m:1", LINKED, OWN, body=body)])
         got = results(conn)
         for name in ("time", "sender", "weekday"):
@@ -641,7 +641,7 @@ def test_a_record_that_holds_two_texts_settles_no_check_on_its_words() -> None:
 
 
 def test_a_record_of_two_texts_beside_a_whole_one_is_the_only_one_left_open() -> None:
-    torn = held("m", "m:2", LINKED, OWN, body=f"{WORDS}\n|\nnever meet me")
+    torn = held("m", "m:2", LINKED, OWN, body=f"{WORDS}\n‖\nnever meet me")
     got = results(case([held("m", "m:1", LINKED, OWN, body=WORDS), torn]))
     assert got["time"].outcome is CheckOutcome.PASS and got["time"].record_ids == ("m:1",)
     # the sender check passes only when every copy came from the person: one is open
@@ -650,7 +650,7 @@ def test_a_record_of_two_texts_beside_a_whole_one_is_the_only_one_left_open() ->
 
 
 def test_a_record_of_two_texts_from_someone_else_contradicts_no_sender() -> None:
-    body = f"{WORDS}\n|\nnever meet me"
+    body = f"{WORDS}\n‖\nnever meet me"
     assert results(case([held("m", "m:1", OWN, LINKED, body=WORDS)]))["sender"].outcome is (
         CheckOutcome.FAIL
     )

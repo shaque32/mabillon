@@ -107,7 +107,7 @@ column (M9, M10) is still read as stated.
   sender, whichever From names them.
 - A top-level SMS or MMS adds its counterpart (a party with no role, not marked the owner's) on
   the side its direction gives: a receiver of an outgoing message, the sender of an incoming one
-  that names none.
+  that names none (several of them: "Written twice").
 
 Shapes from the scored import check of 2026-12-16 (run 2, SHAPES_BASELINE.md in project files)
 and the row that now decides each:
@@ -145,11 +145,17 @@ public test phones writes any field twice, so this rests on synthetic files):
 | Time | the same instant, the same text, or with no offset the same clock time; one written to the minute or second agrees with a finer one it cuts short, and the finer is the time | no UTC time; both kept as written, joined by " \| " (time problem `written_twice`) |
 | From, or a call's caller (every pair) | one identifier (as O compares them), one name (capitals and spaces aside), or a name beside an identifier that carries it | M1' or C1': no direction, no side; each one's account is recorded |
 | A party's Identifier, Role or owner mark (its Name, when it has no Identifier) | one identifier (as O compares them); the same role; both marks true or both false | M1' or C1' (a chat member's: every message of the chat) |
-| Text | the same but for spaces at the ends | both kept, one under the other with a line holding \\| between them, which no quotation may take in, and listed (`body_written_twice`). The sender, time and weekday checks on quoted words stay open on such a message, a count holds it as a possible copy of a row with either text, no near miss is named beside it, and an exhibit is matched in one of its texts |
+| Text | the same but for spaces at the ends | both kept, one under the other with a line holding ‖ between them, which no quotation may take in, and listed (`body_written_twice`). The sender, time and weekday checks on quoted words stay open on such a message, a count holds it as a possible copy of a row with either text, no near miss is named beside it, and an exhibit is matched in one of its texts |
 | Duration | the same length | no length, and listed (`duration_written_twice`). A call with two lengths above 0 was answered (`calls_with_two_lengths`), so it still speaks against "no contact"; with one of them 0, that is open |
-| To | | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call that names two callees who are not one: C13 |
+| To, or a party with no role (Excel and PDF `Parties`, `Party`, `Number`, `Phone Number`; AXIOM `Partner`, `Phone Number`, `Number`), under any of the field's names | one party (as From) | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call that names two callees who are not one: C13; a text's parties with no role, below |
 | Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
 
+- **A text (SMS or MMS) with several parties that have no role** and are not the owner's, in one field or
+  two: each receives an outgoing one. Which of them sent an incoming one is not known, so it names no
+  sender, each one's account is recorded, and the text has a thread of its own.
+- **A chat's members** under two AXIOM names (`Partner` beside `Participants`) are all members.
+- **Any other AXIOM field under two of its names** (`Chat ID` beside `Thread ID`) is read from the first,
+  and the other is named on the coverage page as not read.
 - **Two times of which neither can be read** (day and month unclear, a date with no time) keep that as the
   reason; both are kept as written, and the record is listed.
 - A blank value says nothing, so the first filled one counts.

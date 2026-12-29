@@ -17,7 +17,7 @@ Rules, field by field:
   but where a rule below reads them all. A call's StartTime counts only where it writes no
   TimeStamp or DateTime. A model field written twice gives the models of both,
   in the order written.
-- Written twice with two values: two texts are kept, a line holding | between them; two times
+- Written twice with two values: two texts are kept, a line holding ‖ between them; two times
   that are not one instant (at the precision of the one written less finely; the finer counts) give
   no UTC time, and both as written, joined by " | " (one with no offset agrees with an instant that
   a zone from UTC-12 to UTC+14, in quarter hours, shows as it); two lengths give none; two senders
@@ -49,8 +49,9 @@ Rules, field by field:
     both have an Identifier and the two are the same (on the phone's own messaging, PHONE_APPS,
     a number by its digits with the 1 of a +1 eleven-digit number dropped, an e-mail in lower
     case), or when neither has one and their Names are the same. A top-level SMS or MMS with a
-    party of no role (the counterpart): the first such party not marked IsPhoneOwner is a
-    recipient of an outgoing message and the sender of an incoming one that names none.
+    party of no role (the counterpart): each such party not marked IsPhoneOwner is a
+    recipient of an outgoing message, and one alone is the sender of an incoming one that names
+    none; of several, which one sent it is not known.
   - The owner's accounts (Owners), wherever in the file they are named: a UserAccount's app
     and identifier (its Username, else its first UserID entry, else its first other entry), or
     a party a record, not one whose statements disagree, marks IsPhoneOwner on a sender,
@@ -343,7 +344,7 @@ def body_of(row: dict[str, Any]) -> str:
     """The text as written; two that differ, both, a line holding a bar between them."""
     texts = written(row, *BODY)
     if len({t.strip() for t in texts}) > 1:
-        return "\n|\n".join(texts)
+        return "\n‖\n".join(texts)
     return texts[0] if texts else raw(row.get("fields") or {}, *BODY) or ""
 
 
@@ -1093,9 +1094,9 @@ def _message(
         party_value = NOT_CHECKED  # where the counterpart goes depends on the direction
     else:
         if other:
-            if direction == "outgoing" and account(other[0]) not in recip_ids:
-                recip_ids.append(account(other[0]))
-            elif direction == "incoming" and sender_id is None:
+            if direction == "outgoing":
+                recip_ids += [account(p) for p in other]
+            elif direction == "incoming" and sender_id is None and not two_people(other, app):
                 sender_id = account(other[0])
         party_value = {"sender": sender_id, "recipients": sorted(set(recip_ids))}
     return {**common, "direction": direction, "party": party_value}

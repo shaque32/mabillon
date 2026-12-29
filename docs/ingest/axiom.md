@@ -69,13 +69,13 @@ noted in coverage.
 
 Field names are matched case-insensitively, with a time field's zone and format removed. The
 first name present wins; a second field for the same thing is listed in coverage, and for a message's
-or call's sender, text, direction, status, time and length it is read and compared, record by record
+or call's parties, text, direction, status, time and length it is read and compared, record by record
 (docs/ingest/sides.md, "Written twice").
 
 | Kind | Fields read |
 |---|---|
 | chats, SMS | `Sender` + `Sender Name`; `Recipient(s)`/`Receiver` + their name fields; `Partner` + `Partner Name` (chat participants, or the SMS counterpart); `Chat ID`/`Conversation ID`/`Thread ID` (thread key); `Conversation Name` (title); `Message`/`Message Body`/`Text`; the time (below); `Direction`/`Message Direction` (SMS also `Type`); SMS only: the message service from `Service`/`Message Service` or `Type`; `Message Status`; `Deleted`; `Tags` (examiner tag); `Attachment(s)` (file names, one per line) |
-| calls | `Partner` + `Partner Name`; `Direction`/`Call Type`; the call's kind from `Call Type`/`Type`, `Call Status` and `Video Call`; `Call Date/Time`; `Call Duration` (`hh:mm:ss`, `d.hh:mm:ss`, `mm:ss` or seconds) |
+| calls | `Partner`/`Phone Number`/`Number` + `Partner Name`; `Caller`/`From`; `Callee`/`To`; `Direction`/`Call Type`; the call's kind from `Call Type`/`Type`, `Call Status` and `Video Call`; `Call Date/Time`; `Call Duration` (`hh:mm:ss`, `d.hh:mm:ss`, `mm:ss` or seconds) |
 | contacts | `Display Name` (else `First Name` + `Last Name`); `Phone Number(s)`, `Email`, `User Name` (one identifier per line; a `Label:` prefix is dropped) |
 | accounts | `Phone Number`/`User Name`/`Account ID`/`Email`; `WhatsApp Name`/`Display Name`/`Name` |
 | device | `Device Name`/`Model`; `Manufacturer`; `OS Version`; `Time Zone` |

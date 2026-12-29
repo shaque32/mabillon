@@ -180,6 +180,7 @@ READ = re.compile(
 # How each line on an import's own counts starts, by the name the import stored the count under.
 _IMPORT_NOTES = {
     "tagged_file_ids_repeated": "File ids listed more than once",
+    "calls_side_names_several": "Calls that name more than one caller",
     "calls_with_extra_parties_dropped": "Calls listing more than one caller",
     "messages_with_multiple_senders_first_kept": "Messages listing more than one sender",
     "calls_party_unattributed": "Calls naming a party without saying",

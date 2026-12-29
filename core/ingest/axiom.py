@@ -66,6 +66,7 @@ from core.ingest.cellebrite_common import (
     _Writer,
     coverage_payload,
     extraction_type,
+    identified_first,
     named_once,
     norm,
     parse_parties,
@@ -320,6 +321,8 @@ _READ_IN_FULL: dict[str, tuple[str, ...]] = {
 # values is listed
 _SENDER_ID = "sender id"
 _COMPARED = ("from_id", "body", "direction", "status", "duration")
+# the other sides of a record, read from every name and repeat too: a second one is another party
+_SIDES = ("to_id", "partner_id")
 _BY_RULE = frozenset({"ts", "type", "service", "kind", "video_call"})
 _MESSAGES_AND_CALLS = (RecordKind.CHATS.value, RecordKind.SMS.value, RecordKind.CALLS.value)
 _CONTACT_FIELDS: dict[str, tuple[str, ...]] = {
@@ -731,7 +734,7 @@ class _Mapper:
         # a message's or call's field that is read, written twice, is compared record by record
         # (_row); one Mabillon does not know, or a time field another stands before, is not
         read = {fn.base for fn in used.values()}
-        read |= {a for key in _COMPARED for a in aliases.get(key, ())}
+        read |= {a for key in (*_COMPARED, *_SIDES) for a in aliases.get(key, ())}
 
         def again(base: str) -> dict[str, str]:
             if base in every:
@@ -745,13 +748,16 @@ class _Mapper:
             for fn in names
             if by_base[fn.base] is not fn
         ]
-        for key in _COMPARED if kind in _MESSAGES_AND_CALLS else ():
-            for a in aliases.get(key, ()):
+        # one field under two of its names: compared where every name is read, else named as a
+        # column not read (each time field is read in its turn, and named in a note)
+        for key in aliases if kind in _MESSAGES_AND_CALLS else ():
+            compared = {"read_for": "compare"} if key in (*_COMPARED, *_SIDES) else {}
+            for a in aliases[key] if key not in _BY_RULE else ():
                 if a in by_base and by_base[a] is not used[key] and a not in every:
                     tc.duplicate_columns.append(
-                        {"column": by_base[a].written, "field": a, "used": used[key].written,
-                         "read_for": "compare"}
-                    )  # fmt: skip
+                        {"column": by_base[a].written, "field": a, "used": used[key].written}
+                        | compared
+                    )
         known = {a for options in aliases.values() for a in options} | IGNORED_FIELDS
         tc.unknown_columns = [fn.written for fn in names if fn.base not in known]
         notes = []
@@ -993,10 +999,10 @@ class _Mapper:
         ids = [p for v in cells for p in parse_parties(v)]
         stated = self._all("from_id", loc, hit, but=_SENDER_ID)
         if not stated or not ids:  # one field names the sender, and Sender Name beside it
-            out = _all_parties(stated or cells, name)
+            out = identified_first(_all_parties(stated or cells, name))
             other = text(name) if out else None
             return out, other is not None and plain_name(other) != plain_name(out[0].name)
-        out = _all_parties(stated, name)
+        out = identified_first(_all_parties(stated, name))
         if not out:  # a Sender that names no one, or holds only the owner's mark
             marked = any(_OWNER_RE.search(str(text(v))) for v in stated)
             return [replace(p, owner=p.owner or marked) for p in ids], False
@@ -1026,13 +1032,19 @@ class _Mapper:
         return [v for v in found if text(v) is not None]
 
     def _other_twice(
-        self, used: dict[str, FieldName], loc: str, hit: dict[str, Cell]
+        self, kind: RecordKind, used: dict[str, FieldName], loc: str, hit: dict[str, Cell]
     ) -> str | None:
-        """'yes' when another field read from the hit is written twice with two values."""
+        """'yes' when another field read from the hit is written twice with two values. A chat's
+        Partner beside its Participants is no such field: each names members, and all are kept."""
         for key, fn in used.items():
             if key in _COMPARED or key in _BY_RULE:
                 continue
-            if len({text(v) for v in self._every(key, (fn.base,), loc, hit).values()}) > 1:
+            members = key == "partner_id" and kind is RecordKind.CHATS
+            if key in _SIDES and not members:
+                said = self._all(key, loc, hit)
+            else:
+                said = list(self._every(key, (fn.base,), loc, hit).values())
+            if len({text(v) for v in said}) > 1:
                 return "yes"
         return None
 
@@ -1068,11 +1080,6 @@ class _Mapper:
             # a blank value says nothing: the first filled one of the field is its value
             return next(iter(self._every(key, (fn.base,), loc, hit).values()), first)
 
-        def again(key: str) -> list[Cell]:
-            """Every filled value of the field used, one written twice included."""
-            fn = used.get(key)
-            return list(self._every(key, (fn.base,), loc, hit).values()) if fn else []
-
         rec = text(get("recovery"))
         if rec is not None:
             self.recovery_values[rec] += 1
@@ -1085,9 +1092,9 @@ class _Mapper:
         attachments: list[str] = []
         if kind in (RecordKind.CHATS, RecordKind.SMS):
             senders, id_apart = self._senders(loc, hit, get("from_name"))
-            to_ids = again("to_id")
+            to_ids = self._all("to_id", loc, hit)
             to = _all_parties(to_ids, get("to_name"))
-            partner = _parties(get("partner_id"), get("partner_name"))
+            partner = _all_parties(self._all("partner_id", loc, hit), get("partner_name"))
             parties = {"from": senders, "to": to}
             to_cells = "\n".join(t for v in (*to_ids, get("to_name")) if (t := text(v)))
             if to_cells:
@@ -1108,7 +1115,7 @@ class _Mapper:
                 **_numbered("status", self._all("status", loc, hit)),
                 "deleted": get("deleted"),
                 "tag": get("tag"),
-                "written_twice": "yes" if id_apart else self._other_twice(used, loc, hit),
+                "written_twice": "yes" if id_apart else self._other_twice(kind, used, loc, hit),
             }
             att = text(get("attachment"))
             attachments = [a for a in (att or "").splitlines() if a.strip()]
@@ -1116,10 +1123,10 @@ class _Mapper:
                 self._flag(artifact, tc, "no_time", loc)
             self._forwarded(artifact, kind, tc, loc, get, values, parties)
         elif kind is RecordKind.CALLS:
-            partner = _parties(get("partner_id"), get("partner_name"))
+            partner = _all_parties(self._all("partner_id", loc, hit), get("partner_name"))
             parties = {
                 "from": _all_parties(self._all("from_id", loc, hit), None),
-                "to": _all_parties(again("to_id"), None),
+                "to": _all_parties(self._all("to_id", loc, hit), None),
                 "parties": partner,
             }
             lengths = self._all("duration", loc, hit)
@@ -1139,7 +1146,7 @@ class _Mapper:
                 "deleted": get("deleted"),
                 **self._every("kind", _CALL_FIELDS["direction"], loc, hit),
                 **self._every("video_call", _CALL_FIELDS["video_call"], loc, hit),
-                "written_twice": self._other_twice(used, loc, hit),
+                "written_twice": self._other_twice(kind, used, loc, hit),
             }
             if read and all(d is None for d in read):
                 self.cov.counters["call_durations_unread"] += 1

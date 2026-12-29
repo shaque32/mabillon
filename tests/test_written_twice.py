@@ -26,7 +26,7 @@ from core.restore.match import Index, around, find, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches
 from core.restore.view import Line
 from core.selection.audit import Row as SelectionRow
-from eval.fidelity import import_lines
+from eval.fidelity import check_totals, import_lines
 from eval.synthetic.axiom import report_xml as axiom_report_xml
 from eval.synthetic.axiom import write_xml
 from eval.synthetic.ufdr import field, many, model, one, report_xml, ts_field, write_package
@@ -87,7 +87,7 @@ MESSAGES: dict[str, tuple[list[str], tuple, str | None]] = {
     "a blank text, then one": ([FROM, TO, IN, field("Body", ""), BODY, TIME], STORED, None),
     "two texts": (
         [FROM, TO, IN, BODY, field("Body", "bye"), TIME],
-        ("incoming", A, "hello\n|\nbye", True),
+        ("incoming", A, "hello\n‖\nbye", True),
         "body_written_twice",
     ),
     "one sender twice": ([FROM, FROM, TO, IN, BODY, TIME], STORED, None),
@@ -418,7 +418,7 @@ XL: list[tuple[str, str, tuple, str | None]] = [
     ("Sender", "+15550009 Bea", ("unknown", None, "hello", True), "sides_written_twice"),
     ("Sender", "Sam", ("incoming", SAM, "hello", True), None),
     ("To", "+15550003", ("incoming", SAM, "hello", True), "field_written_twice"),
-    ("Message Text", "bye", ("incoming", SAM, "hello\n|\nbye", True), "body_written_twice"),
+    ("Message Text", "bye", ("incoming", SAM, "hello\n‖\nbye", True), "body_written_twice"),
     ("Chat #", "2", ("incoming", SAM, "hello", True), "field_written_twice"),
 ]  # fmt: skip
 
@@ -475,7 +475,7 @@ AX: list[tuple[str, str, tuple, str | None]] = [
     ("Message Date/Time - UTC-05:00 (M/d/yyyy)", "3/5/2026 9:41:00 PM",
      ("incoming", SAM, "hello", False), None),
     ("Sender", "+15550009", ("unknown", None, "hello", True), "sides_written_twice"),
-    ("Message", "bye", ("incoming", SAM, "hello\n|\nbye", True), "body_written_twice"),
+    ("Message", "bye", ("incoming", SAM, "hello\n‖\nbye", True), "body_written_twice"),
     # another field's identifier: the app's own number of the account, or another person
     ("Sender ID", "+15550009", ("incoming", SAM, "hello", True), "field_written_twice"),
     ("Sender ID", SAM, ("incoming", SAM, "hello", True), None),
@@ -1529,6 +1529,20 @@ def test_the_tracer_expects_the_lines_the_page_prints_for_a_field_written_twice(
     assert len(import_lines.lines(payload)) == len(drawn) == (second == "bye")
 
 
+def test_the_tracer_expects_the_lines_the_page_prints_for_a_group_call(tmp_path):
+    parties = many("Parties", [_p(A, False, "To"), _p(B, False, "To")])
+    call = model("Call", field("Source", "Signal"), one("From", _p(ME, True)), parties,
+                 field("Direction", "Outgoing"), TIME, id="k")  # fmt: skip
+    conn, payload = _import(write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]})))
+    (page,) = coverage.summaries(conn)
+    drawn = [x for x in page.attention if x.code != "format_unverified"]
+    said = import_lines.lines(payload)
+    assert len(said) == len(drawn) == 2
+    assert not any("cannot read" in str(x) for x in said)
+    (counted,) = [x for x in drawn if x.code == "calls_side_names_several"]
+    assert check_totals._IMPORT_NOTES[counted.code] in counted.plain
+
+
 # ---------------------------------------------------------------- found by the eleventh review
 
 
@@ -1792,10 +1806,10 @@ def test_no_quotation_takes_in_the_bar_between_two_texts(tmp_path):
         tmp_path, head, ["1", SAM, "+15550002", "send the money", STAMP, "Incoming", "tomorrow"]
     )
     ((mid, body),) = conn.execute("SELECT id, body FROM messages").fetchall()
-    assert body == "send the money\n|\ntomorrow"
+    assert body == "send the money\n‖\ntomorrow"
     for quote in ("send the money", "the money", "tomorrow"):
         assert verify_record_quote(conn, mid, quote)
-    for quote in (body, "money\n|\ntomorrow", "money\n|", "|\ntomorrow", "money\n"):
+    for quote in (body, "money\n‖\ntomorrow", "money\n‖", "‖\ntomorrow", "money\n"):
         assert not verify_record_quote(conn, mid, quote)
 
 
@@ -1865,12 +1879,12 @@ def test_no_claim_quotes_the_bar_between_two_texts(tmp_path):
     assert not sentence_aligned("send the money | tomorrow", body)
     assert sentence_aligned("yes | no", "yes | no")  # a message that writes a bar itself
     # a whole sentence of either text, not words from inside a longer one
-    two = "bring the money now\n|\nsee you at 5. ok"
+    two = "bring the money now\n‖\nsee you at 5. ok"
     assert sentence_aligned("bring the money now", two)
     assert sentence_aligned("see you at 5", two)
     assert not sentence_aligned("bring the money", two)
     # one text that writes a line with only a bar is split too: words across it match nothing
-    assert not holds_quote("a | b", "a\n|\nb")
+    assert not holds_quote("a | b", "a\n‖\nb")
 
 
 def test_the_first_time_column_too_is_read_in_the_date_format_its_name_states(tmp_path):
@@ -2056,12 +2070,12 @@ def test_an_axiom_sender_id_that_does_not_name_the_sender_lists_the_record(
         ("bring the money", ((0, 5),), True),
         ("bring the money", ((0, 5), (10, 15)), True),
         ("bring ... money", ((0, 5), (10, 15)), False),
-        ("bring the money\n|\nsee you at 5", ((0, 15),), False),
-        ("see you at 5\n|\nbring the money", ((15, 30),), False),
-        ("see you at 5\n|\nbring the money", ((15, 20),), True),
-        ("bring it\n|\nBring it", ((0, 8), (11, 19)), False),  # the words found in both
-        ("bring it\n|\nBring it now", ((0, 8), (11, 19)), False),  # the whole of the first
-        ("bring it on\n|\nBring it now", ((0, 8), (14, 22)), True),
+        ("bring the money\n‖\nsee you at 5", ((0, 15),), False),
+        ("see you at 5\n‖\nbring the money", ((15, 30),), False),
+        ("see you at 5\n‖\nbring the money", ((15, 20),), True),
+        ("bring it\n‖\nBring it", ((0, 8), (11, 19)), False),  # the words found in both
+        ("bring it\n‖\nBring it now", ((0, 8), (11, 19)), False),  # the whole of the first
+        ("bring it on\n‖\nBring it now", ((0, 8), (14, 22)), True),
     ],
 )
 def test_a_quote_of_one_whole_text_of_two_is_not_part_of_a_message(body, spans, partial):
@@ -2095,3 +2109,135 @@ def test_an_axiom_date_format_its_own_values_contradict_places_no_unclear_date(t
         "3/5/2026 9:31:00 PM": None,
     }
     assert _payload(conn)["counts"]["values_contradicting_field_date_format"] == 1
+
+
+# ---------------------------------------------------------------- found by the fifth PR review
+
+AX_CALL_TS = "Call Date/Time - UTC+00:00 (M/d/yyyy)"
+OTHER, THIRD = "+15550002", "+15550009"
+
+
+def _axiom_calls(tmp_path: Path, *sides: tuple[str, str]) -> sqlite3.Connection:
+    hit = [*sides, (AX_CALL_TS, "3/6/2026 2:31:00 AM"), ("Direction", "Outgoing")]
+    path = write_xml(tmp_path / "a.xml", axiom_report_xml([("Android Call Logs", [hit])]))
+    conn = _db()
+    AxiomImporter(source_id="ax1").import_source(path, conn)
+    return conn
+
+
+def _idents(conn: sqlite3.Connection) -> set[str]:
+    return {i for (i,) in conn.execute("SELECT identifier FROM accounts") if i}
+
+
+@pytest.mark.parametrize(
+    "names", [("Callee", "To"), ("Partner", "Phone Number"), ("Partners", "Number")]
+)
+@pytest.mark.parametrize("second", [OTHER, THIRD])
+def test_an_axiom_calls_other_party_is_read_under_every_name(tmp_path, names, second):
+    first, further = names
+    conn = _axiom_calls(tmp_path, (first, OTHER), (further, second))
+    ((callee,),) = conn.execute(
+        "SELECT a.identifier FROM calls LEFT JOIN accounts a ON a.id = to_account_id"
+    ).fetchall()
+    same = second == OTHER
+    assert callee == (OTHER if same else None)
+    assert _idents(conn) == {OTHER, second}
+    assert ("call_side_names_several" in _flags(_payload(conn))) is not same
+    (table,) = _payload(conn)["tables"]
+    (listed,) = [d for d in table["duplicate_columns"] if d["column"] == further]
+    assert (listed["used"], listed["read_for"]) == (first, "compare")
+
+
+@pytest.mark.parametrize("second", [OTHER, THIRD])
+def test_an_axiom_receiver_is_read_under_every_name(tmp_path, second):
+    conn = _axiom(tmp_path, [*AX_HIT, ("To", second)])
+    assert _receivers(conn) == sorted({OTHER, second})
+    assert set(_flags(_payload(conn))) == (set() if second == OTHER else {"field_written_twice"})
+
+
+def test_an_axiom_field_filled_under_a_name_not_read_is_named_on_the_page(tmp_path):
+    conn = _axiom(tmp_path, [*AX_HIT, ("Chat ID", "c1"), ("Thread ID", "77")])
+    (table,) = _payload(conn)["tables"]
+    said = {d["column"]: (d["used"], d.get("read_for")) for d in table["duplicate_columns"]}
+    assert said == {"Thread ID": ("Chat ID", None)}
+
+
+@pytest.mark.parametrize("sender_id", [None, SAM])
+def test_an_axiom_sender_named_first_and_then_with_a_number_is_stored_by_the_number(
+    tmp_path, sender_id
+):
+    rest = [h for h in AX_HIT if h[0] != "Sender"]
+    further = [("Sender ID", sender_id)] if sender_id else []
+    conn = _axiom(tmp_path, [("Sender", "Sam"), ("From", f"{SAM} Sam"), *further, *rest])
+    assert _senders(conn) == [(SAM, "Sam")]
+
+
+@pytest.mark.parametrize("further", ["To", "Recipients"])
+def test_a_second_excel_receiver_is_read_under_every_name(tmp_path, further):
+    conn = _excel(tmp_path, [*XL_HEAD, further], [*XL_ROW, THIRD])
+    assert _receivers(conn) == [OTHER, THIRD]
+    assert set(_flags(_payload(conn))) == {"field_written_twice"}
+
+
+def _sheet(tmp_path: Path, title: str, head: list[str], row: list[str]) -> sqlite3.Connection:
+    wb = Workbook()
+    wb.active.title = title
+    wb.active.append(head)
+    wb.active.append(row)
+    wb.save(tmp_path / "s.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x1").import_source(tmp_path / "s.xlsx", conn)
+    return conn
+
+
+@pytest.mark.parametrize("second", [OTHER, f"{OTHER} Bob", THIRD])
+@pytest.mark.parametrize("way", ["Outgoing", "Incoming"])
+def test_a_second_parties_column_of_a_call_is_read(tmp_path, second, way):
+    head = ["Parties", "Party", "Timestamp", "Direction"]
+    conn = _sheet(tmp_path, "Call Log", head, [OTHER, second, XL_ROW[4], way])
+    side = "to_account_id" if way == "Outgoing" else "from_account_id"
+    ((party,),) = conn.execute(
+        f"SELECT a.identifier FROM calls LEFT JOIN accounts a ON a.id = {side}"  # noqa: S608
+    ).fetchall()
+    several = second == THIRD
+    assert party == (None if several else OTHER)
+    assert _idents(conn) == ({OTHER, THIRD} if several else {OTHER})
+    assert ("call_side_names_several" in _flags(_payload(conn))) is several
+
+
+@pytest.mark.parametrize("cells", [(OTHER, THIRD), (f"{OTHER}\n{THIRD}", "")])
+def test_a_text_with_several_other_parties_names_them_all_or_no_sender(tmp_path, cells):
+    """The first alone would say that a text to two people was not to the second."""
+    head = ["Parties", "Party", "Body", "Timestamp", "Direction"]
+    for way in ("Outgoing", "Incoming"):
+        (tmp_path / way).mkdir()
+        conn = _sheet(tmp_path / way, "SMS Messages", head, [*cells, "hello", XL_ROW[4], way])
+        assert _idents(conn) == {OTHER, THIRD}
+        assert _rows(conn)[0][:2] == (way.lower(), None)
+        assert _receivers(conn) == ([OTHER, THIRD] if way == "Outgoing" else [])
+
+
+@pytest.mark.parametrize("way", ["Sent", "Read"])
+def test_a_ufdr_text_with_several_other_parties_names_them_all_or_no_sender(tmp_path, way):
+    parties = many("Parties", [_p(ME, True), _p(A, False), _p(B, False)])
+    folder = field("Folder", "Sent" if way == "Sent" else "Inbox")
+    sms = model("SMS", field("Source", "Native Messages"), parties, folder, BODY, TIME, id="s")
+    path = write_package(tmp_path / "s.ufdr", report_xml({"SMS": [sms]}))
+    conn, _payload_ = _import(path)
+    direction = "outgoing" if way == "Sent" else "incoming"
+    assert _rows(conn)[0][:2] == (direction, None)
+    assert _receivers(conn) == (sorted([A, B]) if way == "Sent" else [])
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["direction"] == direction
+    assert expected["party"]["sender"] is None
+    assert len(expected["party"]["recipients"]) == (2 if way == "Sent" else 0)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize("line", ["|", "||", "-"])
+def test_a_text_with_a_line_of_its_own_bar_is_one_text(tmp_path, line):
+    conn = _excel(tmp_path, XL_HEAD, [*XL_ROW[:3], f"left\n{line}\nright", *XL_ROW[4:]])
+    ((mid, body),) = conn.execute("SELECT id, body FROM messages").fetchall()
+    item = EvidenceItem.model_construct(record_id=mid, assumption_id="none", quote="left")
+    assert item_note(conn, item) == ""
+    assert holds_quote(f"left {line} right", body)

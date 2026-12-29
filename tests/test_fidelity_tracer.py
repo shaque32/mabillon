@@ -943,15 +943,15 @@ def test_a_text_or_a_time_a_ufdr_record_writes_twice_is_held_by_its_row():
     when = {"TimeStamp": "2026-03-05T21:31:00Z", "TimeStamp#2": "2026-03-05T22:31:00Z"}
     row = tc.Row("Chat[1]/Messages[1]", cells | when)
     both = " | ".join(when.values())
-    assert row.twice("hello\n|\nbye", tc._TEXT_FIELDS, "\n|\n")
+    assert row.twice("hello\n‖\nbye", tc._TEXT_FIELDS, "\n‖\n")
     assert row.twice(both, tc._WHEN_FIELDS, " | ")
-    for wrong in ("hello", "hello\n|\nbyes", "Sam\n|\nbye", "hello\n|\n", "hello\nbye", both):
-        assert not row.twice(wrong, tc._TEXT_FIELDS, "\n|\n")
+    for wrong in ("hello", "hello\n‖\nbyes", "Sam\n‖\nbye", "hello\n‖\n", "hello\nbye", both):
+        assert not row.twice(wrong, tc._TEXT_FIELDS, "\n‖\n")
     assert not row.twice(both.replace("22", "23"), tc._WHEN_FIELDS, " | ")
 
 
 @pytest.mark.parametrize(
-    ("stored", "faults"), [("hello\n|\nbye", 0), ("hello", 1), ("bye", 1), ("hello\n|\nquoted", 1)]
+    ("stored", "faults"), [("hello\n‖\nbye", 0), ("hello", 1), ("bye", 1), ("hello\n‖\nquoted", 1)]
 )
 def test_a_text_kept_alone_where_its_record_writes_two_is_a_fault(tmp_path, stored, faults):
     """The quoted message's own text is no second text of the message that quotes it."""

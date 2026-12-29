@@ -20,7 +20,7 @@ from core.contracts import SourceRef
 
 # What stands between two texts of one record that writes both (docs/ingest/sides.md, "Written
 # twice"). Mabillon's own words: no quotation may take it in.
-TEXTS_APART = "\n|\n"
+TEXTS_APART = "\n‖\n"
 
 KIND_BY_PREFIX = {"msg": "message", "call": "call", "contact": "contact", "att": "attachment"}
 NO_NAME = "(no name)"
