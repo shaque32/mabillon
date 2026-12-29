@@ -740,6 +740,13 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     global FILE_ZONE, ANSWER
     FILE_ZONE, ANSWER = a.file_zone, a.answer
+    try:
+        return _main(a)
+    finally:  # a caller in the same process (a test) builds plain logs after this run
+        FILE_ZONE, ANSWER = None, None
+
+
+def _main(a: argparse.Namespace) -> int:
     seeds = range(a.seed, a.seed + a.logs)
     t0 = time.time()
     with multiprocessing.Pool(a.jobs) as pool:
