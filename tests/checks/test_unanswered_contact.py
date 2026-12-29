@@ -31,6 +31,15 @@ def phone(*calls):
     return conn
 
 
+def counted(conn, op, n):
+    return check(conn, "message_count", person_ids=[A, B], device_ids=["dev:p1"], window=APRIL,
+                 channels=["call"], expected_count=n, count_op=op)  # fmt: skip
+
+
+def at_least_two(conn):
+    return counted(conn, "ge", 2)
+
+
 def absent(conn, *channels):
     return check(conn, "no_contact", person_ids=[A, B], window=APRIL, channels=list(channels))
 
@@ -100,6 +109,26 @@ def test_a_call_written_with_two_lengths_above_none_was_answered():
     # logged missed, it is not shown answered whatever it writes
     conn = listed(phone(("call:1", "missed", None)), answered=["call:1"], open=[])
     assert absent(conn).outcome is OPEN
+
+
+def test_a_call_written_with_two_lengths_above_none_connected():
+    """The count check reads it as the absence check does: it was answered, whichever is right."""
+    conn = phone(("call:1", "incoming", 60), ("call:2", "incoming", None))
+    conn.execute("UPDATE calls SET ts_utc = '2026-04-06T12:00:00Z' WHERE id = 'call:2'")
+    assert at_least_two(conn).outcome is OPEN
+    r = at_least_two(listed(conn, answered=["call:2"], open=[]))
+    assert r.outcome is PASS, r.detail
+    conn.execute("UPDATE calls SET direction = 'missed' WHERE id = 'call:2'")
+    assert at_least_two(conn).outcome is OPEN
+    r = at_least_two(listed(conn, answered=[], open=["call:2"]))
+    assert r.outcome is OPEN and "may not have connected" in r.detail
+
+
+@pytest.mark.parametrize(("op", "n"), [("eq", 1), ("eq", 2), ("le", 1), ("le", 0), ("ge", 1)])
+def test_one_call_of_two_lengths_counts_as_one_of_a_plain_length(op, n):
+    plain = counted(phone(("call:1", "incoming", 75)), op, n)
+    two = counted(listed(phone(("call:1", "incoming", None)), answered=["call:1"], open=[]), op, n)
+    assert (two.outcome, two.detail) == (plain.outcome, plain.detail)
 
 
 def test_a_call_whose_two_lengths_disagree_on_an_answer_says_so():

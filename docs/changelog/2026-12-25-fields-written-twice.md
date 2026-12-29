@@ -19,7 +19,9 @@
     in each text on its own, and prefers one the exhibit quotes whole. The report (0.54.1) and the claim page say beside a cited record that it holds
     two texts.
   - A call with two lengths that are both above 0 was answered, whichever is right, so it still contradicts
-    "no contact" (absence 1.4.3). With one of them 0 the claim stays open, and the check says why.
+    "no contact" (absence 1.4.3), and it counts as a connected call, which can make "at least 2 calls"
+    supported where it would stay open (count 1.6.6). With one of them 0 the claim stays open, and the check
+    says why.
   - A call that names two callers or two callees who are not one person stores nobody on that side, and keeps
     each one's account. This is also so for a group call and for two parties with no role and no owner's mark,
     where the first was stored: "no contact" could pass for the others, whom the call names too. Such a claim

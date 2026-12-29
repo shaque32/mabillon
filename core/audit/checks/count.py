@@ -245,7 +245,8 @@ class CountCheck(TemplateCheck):
     # placed it (`_side_borne_out`).
     # 1.6.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.6.5: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
-    # 1.6.6: a record that holds two different texts is a look-alike of a row with either.
+    # 1.6.6: a record that holds two different texts is a look-alike of a row with either. A call
+    # written with two lengths above 0 is read as connected, as one with a plain length is.
     version = "1.6.6"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -782,8 +783,11 @@ class CountCheck(TemplateCheck):
             )
         lines += why_held(open_kind, p.call_kinds, "between them", "may be among them")
         # A row with no length, or a zero length, may be a call that never connected, so it
-        # cannot count toward "spoke N times".
-        unconnected = sum(1 for r in counted if not r.duration_s)
+        # cannot count toward "spoke N times". One written with two lengths, both above 0, was
+        # answered whichever is right (`CaseData.two_lengths`), unless it is logged missed.
+        sql = "SELECT id FROM calls WHERE direction = 'missed'"
+        answered = data.two_lengths["answered"] - {i for (i,) in data.conn.execute(sql)}
+        unconnected = sum(1 for r in counted if not r.duration_s and r.id not in answered)
         if unconnected:
             lines.append(
                 f"{unconnected} counted calls have no length or a zero length, so they may not "
