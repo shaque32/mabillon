@@ -367,18 +367,30 @@ def plain(name: str | None) -> str:
 
 
 def two_people(people: list[dict[str, Any]], app: str) -> bool:
-    """Whether any two parties written on one side are not one: two identifiers, two names
-    (capitals and spaces aside), or an identifier and a name that IsPhoneOwner tells apart."""
+    """Whether any two parties written on one side are not shown to be one: two identifiers, two
+    names (capitals and spaces aside), an identifier and a name it is written without, or the two
+    told apart by IsPhoneOwner."""
     for n, a in enumerate(people):
         for b in people[n + 1 :]:
             if a["ident"] is not None and b["ident"] is not None:
                 if member_key(a["ident"], app) != member_key(b["ident"], app):
                     return True
-            elif None not in (a["name"], b["name"]) and plain(a["name"]) != plain(b["name"]):
+            elif plain(a["name"]) != plain(b["name"]):
                 return True
             elif {a["ident"], b["ident"]} != {None} and a["owner"] != b["owner"]:
                 return True
     return False
+
+
+def with_identifier(side: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A side whose first party is a name alone, that name's own identifier written elsewhere on
+    the side put first; any other side as it is."""
+    if not side or side[0]["ident"] is not None:
+        return side
+    named = [
+        p for p in side if p["ident"] is not None and plain(p["name"]) == plain(side[0]["name"])
+    ]
+    return named[:1] + [p for p in side if p is not (named[0] if named else None)]
 
 
 def owner_and_not(people: list[dict[str, Any]], app: str) -> bool:
@@ -848,7 +860,7 @@ def _sides(
         elif sms:
             counterpart.append(p)
     participants = parties(chat, "participants") if chat else []
-    sender = senders[0] if senders else None
+    sender = next(iter(with_identifier(senders)), None)
     if to:
         recips = list(to)
     elif to_written:
@@ -1131,7 +1143,7 @@ def _call_parties(
             to.append(p)
         else:
             unroled.append(p)
-    return frm, to, unroled
+    return with_identifier(frm), to, unroled
 
 
 def call_sides_disagree(

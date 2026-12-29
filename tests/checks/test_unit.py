@@ -562,7 +562,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     participants), so every check resolving handles records a bumped version."""
     r = check(build(), "sender", quoted_text="see you at noon", person_ids=[B],
               device_ids=["dev:p2"])  # fmt: skip
-    assert r.id.endswith("|sender@1.4.3")
+    assert r.id.endswith("|sender@1.4.4")
     # The last bump of each: a Skype id is one id with and without its "8:" (2026-12-22).
     # same_account 1.0.2: a service channel finds its accounts on "Native Messages" too (#289)
     # 1.0.4: a name that is part of the other never tells two accounts apart
@@ -581,16 +581,16 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # keeps them from passing or failing as if it were not there (#264).
     # weekday 1.1.0: a message that may be on the service named holds it open; 1.1.1: never
     # passes on such messages alone (#289).
-    assert CHECKS["weekday"].version == "1.2.4"
+    assert CHECKS["weekday"].version == "1.2.5"
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
-    assert CHECKS["sender"].version == "1.4.3"
+    assert CHECKS["sender"].version == "1.4.4"
     # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
     # case; 1.4.0: a received message is to the phone's owner (#307); 1.5.0: a stated call
     # length no call in the window has fails (policy P1); 1.6.0: a copy or call on another
     # spelling of a party's number keeps it from failing (#323).
-    assert CHECKS["time"].version == "1.6.6"
+    assert CHECKS["time"].version == "1.6.7"
     # and counts calls (validation fill f), holds "at most" and "exactly" open on rows that
     # name no side (1.2.1), never passes or fails on look-alike rows (1.3.0, 1.3.1), and counts
     # a call naming only the other side through the phone's owner (1.4.0), holds rows with no

@@ -143,9 +143,9 @@ public test phones writes any field twice, so this rests on synthetic files):
 |---|---|---|
 | Direction, Folder, Status (a message) | they state the same direction, or only one states any | sent and received: M1. A value that states nothing changes nothing; the record is listed (`field_written_twice`) |
 | Time | the same instant, the same text, or with no offset the same clock time; one written to the minute or second agrees with a finer one it cuts short, and the finer is the time | no UTC time; both kept as written, joined by " \| " (time problem `written_twice`) |
-| From, or a call's caller (every pair) | one identifier (as O compares them), or one name (capitals and spaces aside) | M1' or C1': no direction, no side; each one's account is recorded |
+| From, or a call's caller (every pair) | one identifier (as O compares them), one name (capitals and spaces aside), or a name beside an identifier that carries it | M1' or C1': no direction, no side; each one's account is recorded |
 | A party's Identifier, Role or owner mark (its Name, when it has no Identifier) | one identifier (as O compares them); the same role; both marks true or both false | M1' or C1' (a chat member's: every message of the chat) |
-| Text | the same but for spaces at the ends | both kept, one under the other with a line holding \\| between them, which no quotation may take in, and listed (`body_written_twice`) |
+| Text | the same but for spaces at the ends | both kept, one under the other with a line holding \\| between them, which no quotation may take in, and listed (`body_written_twice`). The sender, time and weekday checks on quoted words stay open on such a message, and an exhibit is matched in one of its texts |
 | Duration | the same length | no length, and listed (`duration_written_twice`) |
 | To | | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call stores its first callee and counts the others |
 | Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
@@ -163,15 +163,16 @@ public test phones writes any field twice, so this rests on synthetic files):
 - **Zone names are not applied**, so two times with two zone names are two times, and one with a zone
   name beside one with none is listed.
 - **Each time column is read as its own header says**, its offset and its order of day and month, the
-  first or only one included. A placeholder no UTC date can hold (year 1 at UTC+3) is kept as written. The
+  first or only one included. Where a column's own values contradict the date format its name states, a
+  date that could be read either way is not read. A placeholder no UTC date can hold (year 1 at UTC+3) is kept as written. The
   report's time zone is not given to a column whose header names another ("Device local") in a table
   with a further time column.
   Where a sheet has a Date column and several Time columns, each is read with the date. Two clocks
   whose zones put them on two days give no time: the date is the day of one, and which is not
   written. Full values in the Time columns need the Date to be the day of one of them.
-- **A name in one From and an identifier in another** contradict nothing and are never joined: the first
-  is kept and the record is listed. Where one only of the two is marked the owner's, who sent it is
-  not known: M1' or C1'. Two lines of one Excel or AXIOM cell are one field, not two: a line with
+- **A name in one From and an identifier in another** are never joined: whether the two are one sender is
+  not known, so M1' or C1', with both kept as accounts. Only an identifier that carries that very name is
+  the same sender, stored by the identifier, unless one only of the two is marked the owner's. Two lines of one Excel or AXIOM cell are one field, not two: a line with
   no identifier may be the rest of the name above it, so the first line is the sender, as before, and
   the record is listed; two identifiers are two senders. A name broken over the lines of one cell that
   another column of that side writes whole ("Maria", "Reyes" beside "Maria Reyes") is that one name.

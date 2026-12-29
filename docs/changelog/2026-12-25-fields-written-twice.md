@@ -13,8 +13,12 @@
     nor a claim's own quotation matches words that take in the bar. A message that itself writes a line
     with only "|" is read the same way: a quotation across that line matches nothing, and the claim stays open. A call's two lengths: no length. Two receivers of a
     message: both kept.
-  - A name in one From column and an identifier in another are never joined: the first is kept, and
-    where one only is marked the phone owner's there is no direction and no side.
+    Which of the two the message said is not known: the sender, time and weekday checks (1.4.4, 1.6.7, 1.2.5)
+    stay open on a claim that quotes either, and the exhibit matcher (1.1.1) looks in each text on its own
+    and says the record holds another.
+  - A name in one From column and an identifier in another are never joined: whether they are one sender is
+    not known, so there is no direction and no side, and a "no contact" claim stays open on it. An identifier
+    that carries the same name is the one sender.
   - Any other such field (app, chat id) keeps its first filled value.
   A record that writes something twice is never dropped as a copy of another.
   Also changed on the way:
@@ -26,6 +30,7 @@
     read and not named, and the two together hid the Timestamp and its offset, so no time was stored.
   - The first time column too is read in the date format its name states ("Timestamp (DD/MM/YYYY)"), where
     only the values, or another table of the report, decided. The coverage page says so, as for AXIOM.
+    Where the column's own values contradict its name, a date that could be read either way is not read.
   - A placeholder time that no UTC date can hold (year 1 at UTC+3, year 9999 at UTC-3) stopped the whole import.
     It is now kept as written, with no UTC time.
   - A From or To cell of one contact named "Acme, Inc." or "Reyes, M." is one party with that name, where
@@ -40,7 +45,8 @@
   - The citation tracer reads the coverage page's new lines word for word, and a text or a time kept
     twice against the record's own fields.
   Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
-  tracer 0.8.2, quote check 1.2.1.
+  tracer 0.8.2, quote check 1.2.1, sender check 1.4.4, time check 1.6.7, weekday check 1.2.5, exhibit
+  matcher 1.1.1.
 - Where: PR #398
 - Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 at e9cc8a1b, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
@@ -63,4 +69,6 @@
   customer-facing claims none.
 - Status doc: pending: importer lines `cellebrite` 0.5.3 -> 0.5.4, `ufdr` 0.5.3 -> 0.5.4, `axiom` 0.4.3 ->
   0.4.4 (a field written twice with two values is never settled by the first); quote check 1.2.0 -> 1.2.1 (no
-  quote takes in the bar between two texts of one record).
+  quote takes in the bar between two texts of one record), exhibit matcher 1.1.0 -> 1.1.1, sender check
+  1.4.3 -> 1.4.4, time check 1.6.6 -> 1.6.7, weekday check 1.2.4 -> 1.2.5 (open on a record that holds two
+  texts).

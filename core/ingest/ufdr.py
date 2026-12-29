@@ -65,6 +65,7 @@ from core.ingest.cellebrite_common import (
     apply_deferred_owner_marks,
     calls_app,
     coverage_payload,
+    identified_first,
     is_forwarded_label,
     message_sides_disagree,
     norm,
@@ -2244,6 +2245,7 @@ class _RecordMapper:
                 senders.append(p)
             elif role in ("to", "cc", "bcc"):
                 to.append(p)
+        senders = identified_first(senders)
         participants = [p for p, _r in _parties(chat.models("participants"))] if chat else []
         if embedded_in is not None and chat is None:
             participants = [p for p, _r in _parties(embedded_in.models("from", "to", "parties"))]
@@ -2346,6 +2348,7 @@ class _RecordMapper:
                 to.append(p)
             else:
                 counterpart.append(p)
+        senders = identified_first(senders)
         # no _app_not_stated here: a top-level SMS or MMS naming no app is stored under SMS
         own = ("from", "to", "parties", "participants")
         owner = _sender_owner(m, None, senders, m.text("source") or "SMS", *own)

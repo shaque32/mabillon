@@ -762,7 +762,7 @@ class Tally:
         # its sides: a Participants of its own names them only in a top-level SMS or MMS
         senders, recips, _others = _placed(f, f.top and f.type in ("SMS", "MMS"))
         body = _whole_body(f)
-        s = senders[0] if senders else None
+        s = _first_named(senders)
         return MessageRec(
             locator=f.locator or "",
             type=f.type,
@@ -850,6 +850,7 @@ class Tally:
                 to.append(p)
             else:
                 unroled.append(((p[0] or p[1] or ""), p[3]))
+        caller = _first_named(frm)
         self.calls[f.locator] = CallRec(
             locator=f.locator,
             model_id=f.attrs.get("id"),
@@ -872,7 +873,7 @@ class Tally:
             callers=tuple((p[0], p[1], bool(p[3])) for p in frm),
             statuses=tuple(_written(f, "status")),
             stated=tuple(_written(f, "direction", "type")),
-            sender=(frm[0][0] or frm[0][1]) if frm else None,
+            sender=(caller[0] or caller[1]) if caller else None,
             recipient=(to[0][0] or to[0][1]) if to else None,
             state=_state(f),
             sender_owner=any(p[3] for p in frm),
@@ -880,7 +881,7 @@ class Tally:
             unroled=tuple(unroled),
             sender_not_owner=_every_marked_not_owner(f, "from"),
             recipient_not_owner=_every_marked_not_owner(f, "to"),
-            sender_ident=frm[0][0] if frm else None,
+            sender_ident=caller[0] if caller else None,
             recipient_ident=to[0][0] if to else None,
             app=_text(f.fields.get("source")),
             app_not_named=(_text(f.fields.get("source")) or "").lower() == "unspecified app call"
@@ -925,6 +926,15 @@ def _placed(f: _Frame, participants: bool) -> tuple[list[_Wrote], list[_Wrote], 
         else:
             others.append(p)
     return senders, recips, others
+
+
+def _first_named(side: list[_Wrote]) -> _Wrote | None:
+    """The sender or caller to be stored: the first written, or, where that is a name with no
+    identifier, the first that writes the same name with one."""
+    if side and not side[0][0]:
+        name = _plain(side[0][1] or "")
+        return next((p for p in side if p[0] and _plain(p[1] or "") == name), side[0])
+    return side[0] if side else None
 
 
 def _state(f: _Frame) -> str | None:
@@ -1125,14 +1135,15 @@ def _plain(name: str) -> str:
 
 
 def _two_people(people: list[_Named], app: str) -> bool:
-    """Whether any two of a side's parties name different people (capitals and spaces in a name
-    aside), or a name and an identifier are not marked the phone owner's alike."""
+    """Whether any two of a side's parties are not shown to be one: two identifiers, two names
+    (capitals and spaces aside), a name and an identifier written without it, or the two not
+    marked the phone owner's alike."""
     for n, (first_ident, first_name, first_owner) in enumerate(people):
         for ident, name, owner in people[n + 1 :]:
             if ident is not None and first_ident is not None:
                 if ufdr.party_key(ident, app) != ufdr.party_key(first_ident, app):
                     return True
-            elif name and first_name and _plain(name) != _plain(first_name):
+            elif _plain(name or "") != _plain(first_name or ""):
                 return True
             elif (ident is None) != (first_ident is None) and owner != first_owner:
                 return True

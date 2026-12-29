@@ -14,10 +14,14 @@ from openpyxl import Workbook
 
 from core.audit.checks._common import holds_quote, sentence_aligned
 from core.audit.quotes import verify_record_quote
+from core.contracts import ExcerptSplit
 from core.ingest import coverage, ufdr_check
 from core.ingest.axiom import AxiomImporter
 from core.ingest.cellebrite_common import Row, _row_body, written_twice
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
+from core.report.restore import match_notes
+from core.restore.match import Index, around, find, verify
+from core.restore.store import add_exhibit, load_excerpts, load_matches
 from eval.fidelity import import_lines
 from eval.synthetic.axiom import report_xml as axiom_report_xml
 from eval.synthetic.axiom import write_xml
@@ -87,6 +91,28 @@ MESSAGES: dict[str, tuple[list[str], tuple, str | None]] = {
         [FROM, one("From", _p(B, False)), TO, IN, BODY, TIME],
         NO_SIDES,
         "sides_written_twice",
+    ),
+    "a sender's name, then an identifier without it": (
+        [one("From", _party(field("Name", "Sam"))), one("From", _p(A)), TO, IN, BODY, TIME],
+        NO_SIDES,
+        "sides_written_twice",
+    ),
+    "an identifier, then a sender's name": (
+        [one("From", _p(A)), one("From", _party(field("Name", "Sam"))), TO, IN, BODY, TIME],
+        NO_SIDES,
+        "sides_written_twice",
+    ),
+    "a sender's name, then the same name with an identifier": (
+        [
+            one("From", _party(field("Name", "Sam"))),
+            one("From", _party(field("Identifier", A), field("Name", "sam"))),
+            TO,
+            IN,
+            BODY,
+            TIME,
+        ],
+        STORED,
+        None,
     ),
     "two senders in one field": (
         [many("From", [_p(A, False), _p(B, False)]), TO, IN, BODY, TIME],
@@ -307,6 +333,11 @@ CALLS: dict[str, tuple[list[str], tuple, str | None]] = {
         ("incoming", A, 65, False),
         None,
     ),
+    "a caller's name, then an identifier without it": (
+        [TIME, one("From", _party(field("Name", "Sam"))), field("Duration", "65")],
+        ("unknown", None, 65, True),
+        "call_sides_disagree",
+    ),
     "two starts beside the time": (
         [TIME, ts_field("StartTime", T), ts_field("StartTime", LATER), field("Duration", "65")],
         ("incoming", A, 65, True),
@@ -510,11 +541,13 @@ def _senders(conn: sqlite3.Connection) -> list[tuple]:
 
 
 def test_a_senders_name_in_one_column_and_an_id_in_the_other_are_not_joined(tmp_path):
-    """The first is kept and the record listed: Mabillon links no identities itself."""
+    """Mabillon links no identities itself: whether the two are one sender is not known, so no
+    side is stored, and both stay in the case."""
     head = ["From", *XL_HEAD[2:], "Sender"]
     conn = _excel(tmp_path, head, ["Sam", *XL_ROW[2:], SAM])
-    assert _senders(conn) == [("Sam", "Sam")]
-    assert set(_flags(_payload(conn))) == {"field_written_twice"}
+    assert _rows(conn)[0][:2] == ("unknown", None)
+    assert set(_flags(_payload(conn))) == {"sides_written_twice"}
+    assert {("Sam", "Sam", 0), (SAM, None, 0)} <= set(_accounts(conn))
     # one of the two is marked the phone owner's: who sent it is not known
     conn = _excel(tmp_path, head, ["Me (owner)", *XL_ROW[2:5], "", SAM])
     assert _rows(conn)[0][:2] == ("unknown", None)
@@ -529,13 +562,6 @@ def test_a_second_to_column_keeps_every_receiver_and_the_owners_mark(tmp_path):
     assert _receivers(conn) == ["+15550002", "+15550003"]
     assert _rows(conn)[0][0] == "incoming"  # a receiver is marked the owner's
     assert set(_flags(_payload(conn))) == {"field_written_twice"}
-
-
-def test_a_ufdr_sender_given_by_name_then_by_id_is_listed(tmp_path):
-    parts = [one("From", _party(field("Name", "Sam"))), one("From", _p(A)), TO, IN, BODY, TIME]
-    conn, payload = _import(_package(tmp_path / "n.ufdr", {"n": parts}))
-    assert _senders(conn) == [("Sam", "Sam")]
-    assert set(_flags(payload)) == {"field_written_twice"}
 
 
 @pytest.mark.parametrize(
@@ -1202,9 +1228,8 @@ def test_an_excel_date_cell_with_no_time_is_a_day_alone(tmp_path, first, second,
 
 
 @pytest.mark.parametrize("turned", [False, True])
-@pytest.mark.parametrize("name", ["Bob", "bob roy"])
-def test_no_name_of_the_sender_is_a_receiver_among_the_members(tmp_path, name, turned):
-    second = SAM if name == "Bob" else "Bob Roy"
+@pytest.mark.parametrize(("name", "second"), [("Bob", f"{SAM} Bob"), ("bob roy", "Bob Roy")])
+def test_no_name_of_the_sender_is_a_receiver_among_the_members(tmp_path, name, second, turned):
     pair = (second, name) if turned else (name, second)
     head = ["Chat #", "From", "Sender", "Participants", "Body", "Timestamp"]
     row = ["1", *pair, f"{second}\n+15550002", "hello", XL_ROW[4]]
@@ -1747,9 +1772,13 @@ def test_a_member_only_a_further_from_names_stays_in_the_case(tmp_path):
     head = ["From", "Sender", "Participants", "Body", "Timestamp"]
     row = ["Alice", "+15550001", "+15550001 Alice (owner)\n+15550002 Bob", "hello", STAMP]
     conn = _excel(tmp_path, head, row)
-    assert ("+15550001", "Alice", 1) in _accounts(conn)
-    assert _receivers(conn) == ["+15550002"]
-    assert "field_written_twice" in _flags(_payload(conn))
+    assert {ident for ident, _name, _owner in _accounts(conn)} == {
+        "+15550001",
+        "+15550002",
+        "Alice",
+    }
+    assert _receivers(conn) == []  # whether Alice is +15550001 is not known: no side
+    assert "sides_written_twice" in _flags(_payload(conn))
 
 
 def test_no_quotation_takes_in_the_bar_between_two_texts(tmp_path):
@@ -1878,3 +1907,55 @@ def test_an_axiom_quoted_copy_names_its_author_as_the_message_does(tmp_path):
     said = "SELECT count(DISTINCT sender_account_id), count(*) FROM messages"
     assert conn.execute(said).fetchone() == (1, 2)
     assert conn.execute("SELECT count(*) FROM threads").fetchone() == (1,)
+
+
+# ---------------------------------------------------------------- found by the third PR review
+
+
+def test_a_caller_named_first_and_then_with_a_number_is_stored_by_the_number(tmp_path):
+    froms = [
+        one("From", _party(field("Name", "Sam"))),
+        one("From", _party(field("Identifier", A), field("Name", "Sam"))),
+    ]
+    call = model("Call", field("Source", "Signal"), *froms, TO, IN, TIME, id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, _p_ = _import(path)
+    sql = "SELECT direction, a.identifier FROM calls c JOIN accounts a ON a.id = c.from_account_id"
+    assert conn.execute(sql).fetchall() == [("incoming", A)]
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["party"]["caller"] == A
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize("further", [False, True])
+def test_a_date_format_its_own_values_contradict_places_no_unclear_date(tmp_path, further):
+    name = "Timestamp (DD/MM/YYYY)"
+    head = [*XL_HEAD[:4], *(["Timestamp"] if further else []), name]
+    first = [""] if further else []
+    days = ("3/25/2026", "3/28/2026", "3/5/2026")
+    conn = _excel(tmp_path, head, *([*XL_ROW[:4], *first, f"{d} 21:31(UTC+0)"] for d in days))
+    assert [r[3] for r in _rows(conn)] == ["2026-03-25T21:31:00Z", "2026-03-28T21:31:00Z", None]
+
+
+def test_an_exhibit_is_matched_in_one_text_of_a_record_that_writes_two(tmp_path):
+    first, second = "bring the money tonight", "dont bring it to the dock"
+    conn = _excel(tmp_path, [*XL_HEAD, "Text"], [*XL_ROW[:3], first, *XL_ROW[4:], second])
+    index = Index.from_db(conn)
+    ((body,),) = conn.execute("SELECT body FROM messages").fetchall()
+    for excerpt, method in ((first, "exact"), (second, "exact"), (second.upper(), "tolerant")):
+        out = find(excerpt, index)
+        (m,) = out.found
+        assert (out.total, m.method.value) == (1, method)
+        ((a, b),) = m.spans
+        assert body[a:b].casefold() == excerpt.casefold()
+        assert around(body, m.spans) == ("", "")  # the whole of that text
+        assert verify(excerpt, body, m)
+    assert not find("bring the money ... to the dock", index).found
+    assert not find("tonight dont bring it", index).found
+    # a time printed after the words counts at the end of their own text
+    assert find(f"{first} 8:03 PM", index).total == 1
+    ex = add_exhibit(conn, "Exhibit 1", first, ExcerptSplit.LINE, "expert:dana")
+    ((x, m),) = [(x, m) for x in load_excerpts(conn, ex.id) for m in load_matches(conn, x.id)]
+    notes = " ".join(match_notes(x, m, body))
+    assert "This record holds two texts" in notes
+    assert "quotes only part of this message" not in notes

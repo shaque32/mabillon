@@ -900,20 +900,31 @@ def plain_name(name: str | None) -> str | None:
 
 
 def _two_people(a: Party, b: Party, app: str) -> bool:
-    """Whether two parties written on one side cannot be one: two identifiers (party_key), or,
-    in two fields, two names with an identifier on neither, or on one beside another name of its
-    own, or a name and an identifier of which one only is marked the phone owner's. A line of one
-    cell that holds no identifier may be the rest of the name above it, and so may a word after
-    a comma ("Acme, v2")."""
+    """Whether two parties written on one side are not shown to be one: two identifiers
+    (party_key), or, in two fields, two names, or a name beside an identifier that does not carry
+    that name, or that alone carries the phone owner's mark. A line of one cell that holds no
+    identifier may be the rest of the name above it, and so may a word after a comma
+    ("Acme, v2")."""
     if _one_cell(a, b) and b.maybe_name:
         return False
     if a.identifier is not None and b.identifier is not None:
         return not same_party(a, b, app)
     if _one_cell(a, b):
         return False
-    if a.name is not None and b.name is not None and plain_name(a.name) != plain_name(b.name):
+    if plain_name(a.name) != plain_name(b.name):
         return True
     return (a.identifier is None) != (b.identifier is None) and a.owner != b.owner
+
+
+def identified_first(side: list[Party]) -> list[Party]:
+    """The senders or callers of a record, the one it stores first: the first written, but where
+    that is a name alone and another field gives the name with an identifier, that one."""
+    if side and side[0].identifier is None:
+        for p in side[1:]:
+            same = plain_name(p.name) == plain_name(side[0].name)
+            if p.identifier is not None and same and not _one_cell(p, side[0]):
+                return [p, *(x for x in side if x is not p)]
+    return side
 
 
 def _one_cell(a: Party, b: Party) -> bool:
@@ -943,9 +954,10 @@ def two_people(parties: list[Party], app: str) -> bool:
 def thread_parties(senders: list[Party], to: list[Party], app: str) -> list[Party]:
     """The parties a message with no chat id is grouped by: a receiver written twice counts
     once, and so does the sender, by the first of its fields (a name in one and an identifier in
-    another are one sender, whom a reply names once). The lines of one cell all count, as in the
-    To cell of a reply."""
-    if not two_people(senders, app):
+    another may be one sender, whom a reply names once). The lines of one cell all count, as in
+    the To cell of a reply."""
+    if not (two_people([p for p in senders if p.identifier is not None], app)
+            or two_people([p for p in senders if p.name is not None], app)):  # fmt: skip
         senders = [p for p in senders if p is senders[0] or _one_cell(p, senders[0])]
     return _once(senders, app) + _once(to, app)
 
@@ -1803,7 +1815,8 @@ class Row:
         """The parties a field names: of every From and every To column, else of the first
         filled one."""
         cells = self.every(f) if f in ("from", "to") else [self.get(f)]
-        return _names_rejoined([parse_parties(c, self.reflowed) for c in cells])
+        named = _names_rejoined([parse_parties(c, self.reflowed) for c in cells])
+        return identified_first(named) if f == "from" else named
 
     def written(self, f: str) -> bool:
         """True when the record writes something under this party field, even something that
@@ -2556,8 +2569,8 @@ def _table_order(rows: list[Row], hm: HeaderMap, cov: Coverage) -> tuple[DateOrd
     for c in votes.keys() - said.keys():
         order = order.merged(votes[c])
     if said and order.label == "undecided":
-        o = next(iter(said.values()))
-        return DateOrder(int(o == "dmy"), int(o == "mdy")), "field name"
+        c, o = next(iter(said.items()))
+        return DateOrder(int(o == "dmy"), int(o == "mdy")).merged(votes[c]), "field name"
     return order, "this table"
 
 
@@ -2571,8 +2584,8 @@ def _further_orders(rows: list[Row], hm: HeaderMap, table: DateOrder,
         said = _named_order(hm.qualifiers.get(c)) if c.split("#", 1)[0] in TIME_FIELDS else None
         if said is not None or c.startswith(("ts#", "ts_time#", "ts_date#")):
             own = DateOrder(int(said == "dmy"), int(said == "mdy"))
-            for v in _raw_time_values(rows, (c,)) if said is None else ():
-                own.observe(v)
+            for v in _raw_time_values(rows, (c,)):
+                own.observe(v)  # one that its name contradicts leaves the unclear dates unread
             orders[c] = own if own.label != "undecided" else table
     return orders
 
@@ -3274,6 +3287,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 frm.append(p)
             elif p.role == "to":
                 to.append(p)
+        frm = identified_first(frm)
         unroled = [p for p in parties if p.role is None]
         callers = list(frm)  # as the record writes them
         # UserAccounts are read before any call (a UFDR reads them first; Excel and AXIOM

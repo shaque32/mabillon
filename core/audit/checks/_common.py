@@ -1323,6 +1323,15 @@ def holds_quote(quote: str, body: str) -> bool:
     return any(find_quote(want, fold_text(t)) is not None for t in body.split(TEXTS_APART))
 
 
+def two_texts(row: Row) -> str | None:
+    """Why a message's words settle nothing, when its record writes two different texts
+    (TEXTS_APART): which of them it said is not known, so no check on quoted words passes or fails
+    on it. None for a record with one text."""
+    if TEXTS_APART not in (row.text or ""):
+        return None
+    return f"{row.id} holds two different texts, so what it said is open; it reads {row.text!r}"
+
+
 def sentence_aligned(quote: str, body: str) -> bool:
     """True when some place the quote sits in the body (folded, word-aligned) begins and ends
     where a sentence or clause may: the whole message always does ("ok see you at 5"), as do

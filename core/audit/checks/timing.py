@@ -41,6 +41,7 @@ from core.audit.checks._common import (
     parties,
     sentence_aligned,
     sentences,
+    two_texts,
     why_service,
     why_unplaced,
     window_str,
@@ -107,7 +108,8 @@ class TimeCheck(TemplateCheck):
     # 1.6.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.6.5: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
     # 1.6.6: a call logged at 0 seconds never fails a claim that gives only a longest length.
-    version = "1.6.6"
+    # 1.6.7: a record that holds two different texts is never the message found (`two_texts`).
+    version = "1.6.7"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -290,8 +292,11 @@ class TimeCheck(TemplateCheck):
         outside: list[Row] = []
         unknown: list[Row] = []
         partial: list[Row] = []  # the words only inside a longer sentence: never pass or fail
+        torn: list[Row] = []  # a record of two texts: the same (two_texts)
         for row in rows:
-            if by_text and not sentence_aligned(p.quoted_text or "", row.text or ""):
+            if by_text and two_texts(row):
+                torn.append(row)
+            elif by_text and not sentence_aligned(p.quoted_text or "", row.text or ""):
                 partial.append(row)
             elif row.ts_utc is None:
                 unknown.append(row)
@@ -316,13 +321,17 @@ class TimeCheck(TemplateCheck):
                 f" {r.text!r}"
                 for r in partial
             ),
+            *(two_texts(r) for r in torn),
         ]
         # record_ids are the records the outcome rests on.
-        ids = [r.id for r in inside + outside + unknown + partial]
+        ids = [r.id for r in inside + outside + unknown + partial + torn]
         if inside:
             outcome, ids = CheckOutcome.PASS, [r.id for r in inside]
         elif (
-            outside and not unknown and not partial and by_text and not (unplaced or other_service)
+            outside
+            and not (unknown or partial or torn)
+            and by_text
+            and not (unplaced or other_service)
         ):
             outcome = CheckOutcome.FAIL
         else:
