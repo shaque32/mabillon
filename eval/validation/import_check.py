@@ -925,8 +925,8 @@ def ufdr_written_so(
             sender, recips, counterpart = rules._sides(row, chat)
             app = rules.message_app(row, chat)
             # recipients from the chat's members never include the sender, so any here is one
-            # the record's own To names; a top-level SMS's counterparts are receivers too
-            others = recips + [p for p in counterpart if not p["owner"]]
+            # the record's own To names; a top-level SMS's counterpart is a receiver too
+            others = recips + [p for p in counterpart if not p["owner"]][:1]
             if any(twice(sender, p, stored, app) for p in others):
                 out.add(loc)
         for loc, stored in hits.get("call", {}).items():

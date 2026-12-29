@@ -75,6 +75,7 @@ from core.audit.checks._common import (
     tied_people,
     two_texts,
     window_str,
+    writes_two_lengths,
 )
 from core.audit.checks.caller import CallerCheck
 from core.audit.checks.sender import someone_else
@@ -690,7 +691,13 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     def listed(ids: list[str]) -> str:
         return ", ".join(
             _at(data, calls[i])
-            + (" (no recorded length)" if length and calls[i].duration_s is None else "")
+            + (
+                ""
+                if not length or calls[i].duration_s is not None
+                else " (two different lengths)"
+                if writes_two_lengths(data, i)
+                else " (no recorded length)"
+            )
             for i in ids
         )
 

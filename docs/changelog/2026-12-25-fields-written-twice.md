@@ -16,20 +16,25 @@
     stay open on a claim that quotes either and say that the record holds two texts. The count check (1.6.6)
     holds such a record as a possible copy of a row with either text. A record of two texts gives no near-miss
     hint, and none is named beside one that is close (nearest_record 1.1.2). The exhibit matcher (1.1.1) looks
-    in each text on its own, and prefers one the exhibit quotes whole. The report (0.54.1) and the claim page say beside a cited record that it holds
+    in each text on its own, and prefers one the exhibit quotes whole. The report (0.54.0) and the claim page say beside a cited record that it holds
     two texts.
   - A call with two lengths that are both above 0 was answered, whichever is right, so it still contradicts
     "no contact" (absence 1.4.3), and it counts as a connected call, which can make "at least 2 calls"
-    supported where it would stay open (count 1.6.6). With one of them 0 the claim stays open, and the check
+    supported where it would stay open (count 1.6.6). The time and caller checks read it as answered too, so
+    "answered" can pass on it as on a call of one length; any other stated length stays open and the check says
+    that the call writes two (caller 1.2.4). With one of them 0 the claim stays open, and the check
     says why.
   - A call that names two callers or two callees who are not one person stores nobody on that side, and keeps
     each one's account. This is also so for a group call and for two parties with no role and no owner's mark,
     where the first was stored: "no contact" could pass for the others, whom the call names too. Such a claim
     now stays open, and so does one about the person named first, which was decided before.
   - Every name of the field is read: a call's Callee beside To, a message's Recipient beside To, and AXIOM's
-    Partner beside Phone Number, of which only the first was read. A text (SMS or MMS) whose parties have no
-    role and are several names each as a receiver when sent, and no sender when received, where only the first
-    was stored. An Excel or PDF text's Parties cell is read by the roles its lines state.
+    Partner beside Phone Number, of which only the first was read.
+  - A text (SMS or MMS) that names several people in one Parties field is stored as before, by the first, and is
+    now listed. "No contact" can still pass for the others. Reading such texts in full is a later change.
+  - The paired audit matches a record that writes two texts by either, and a call that writes two lengths by its
+    time, app and direction, so it does not call such a record "not found in the larger source".
+  - A date format in a time column's name is no longer listed as a zone that was not applied.
   - An AXIOM message with no time that fills only a field's other names (Text, where others fill Message) was
     skipped as empty, and is imported.
   - A name in one From column and an identifier in another are never joined: whether they are one sender is
@@ -67,7 +72,7 @@
     twice against the record's own fields.
   Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
   tracer 0.8.2, quote check 1.2.1, sender check 1.4.4, time check 1.6.7, weekday check 1.2.5, count
-  check 1.6.6, absence check 1.4.3, nearest_record 1.1.2, exhibit matcher 1.1.1, report 0.54.1.
+  check 1.6.6, caller check 1.2.4, absence check 1.4.3, nearest_record 1.1.2, exhibit matcher 1.1.1, report 0.54.0.
 - Where: PR #398
 - Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 at e9cc8a1b, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
@@ -93,5 +98,5 @@
   quote takes in the bar between two texts of one record), exhibit matcher 1.1.0 -> 1.1.1, sender check
   1.4.3 -> 1.4.4, time check 1.6.6 -> 1.6.7, weekday check 1.2.4 -> 1.2.5 (open on a record that holds two
   texts); count check 1.6.5 -> 1.6.6 and nearest_record 1.1.1 -> 1.1.2 (the same record), absence check 1.4.2 ->
-  1.4.3 (a call of two lengths above 0 was answered), report 0.54.0 -> 0.54.1 (says when a cited record holds
+  1.4.3 (a call of two lengths above 0 was answered), report 0.53.0 -> 0.54.0 (says when a cited record holds
   two texts). A call that names several people on one side stores nobody there.

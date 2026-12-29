@@ -137,13 +137,59 @@ def test_a_call_whose_two_lengths_disagree_on_an_answer_says_so():
     assert "call:1 writes two different lengths, so whether it was answered is open" in r.detail
 
 
-def test_a_claim_about_the_length_of_a_call_of_two_lengths_stays_open():
-    """Answered is all the two lengths agree on: neither one settles how long the call was."""
-    asked = dict(person_ids=[A, B], device_ids=["dev:p1"], window=APRIL, channels=["call"])
-    plain = phone(("call:1", "incoming", 75))
-    assert check(plain, "record_time", duration_s=(60, 90), **asked).outcome is PASS
-    for lengths in ({"answered": ["call:1"], "open": []}, {"answered": [], "open": ["call:1"]}):
-        conn = listed(phone(("call:1", "incoming", None)), **lengths)
-        for span in ((60, 90), (300, 400)):
-            r = check(conn, "record_time", duration_s=span, **asked)
-            assert r.outcome is OPEN, r.detail
+ASKED = dict(person_ids=[A, B], device_ids=["dev:p1"], window=APRIL, channels=["call"])
+ANSWERED_CALL = (1, 86400)  # the range the filler gives "answered"
+
+
+def of_two(direction="incoming", kind="answered"):
+    lengths = {"answered": [], "open": [], kind: ["call:1"]}
+    return listed(phone(("call:1", direction, None)), **lengths)
+
+
+def by_b(conn, **length):
+    """The caller check: person B placed the call."""
+    return check(conn, "caller", sent_by=[B], **{**ASKED, "person_ids": [B, A]}, **length)
+
+
+@pytest.mark.parametrize("kind", ["answered", "open"])
+@pytest.mark.parametrize("span", [(60, 90), (300, 400), (2, 86400), (1, 59)])
+def test_a_claim_about_the_length_of_a_call_of_two_lengths_stays_open(kind, span):
+    """Answered is all that two lengths above 0 agree on: neither settles how long it was."""
+    assert check(phone(("call:1", "incoming", 75)), "record_time", duration_s=(60, 90),
+                 **ASKED).outcome is PASS  # fmt: skip
+    conn = of_two(kind=kind)
+    for r in (check(conn, "record_time", duration_s=span, **ASKED), by_b(conn, duration_s=span)):
+        assert r.outcome is OPEN and r.record_ids == ("call:1",)
+        assert "two different lengths" in r.detail and "None found" not in r.detail
+
+
+@pytest.mark.parametrize("direction", ["incoming", "outgoing", "missed", "unknown"])
+def test_a_claim_that_a_call_was_answered_reads_two_lengths_as_one(direction):
+    """As a call of one length above 0, in the time check and the caller check."""
+    plain = phone(("call:1", direction, 75))
+    for ask in (
+        lambda c: check(c, "record_time", duration_s=ANSWERED_CALL, **ASKED),
+        lambda c: by_b(c, duration_s=ANSWERED_CALL),
+    ):
+        was, now = ask(plain), ask(of_two(direction))
+        assert (now.outcome, now.record_ids) == (was.outcome, was.record_ids)
+        assert now.detail == was.detail.replace("75 s", "two different lengths")
+        assert " None s" not in now.detail
+        if direction == "incoming":
+            assert now.outcome is PASS
+
+
+def test_one_length_of_0_leaves_a_claim_that_the_call_was_answered_open():
+    conn = of_two(kind="open")
+    for r in (check(conn, "record_time", duration_s=ANSWERED_CALL, **ASKED),
+              by_b(conn, duration_s=ANSWERED_CALL)):  # fmt: skip
+        assert r.outcome is OPEN and "two different lengths" in r.detail
+
+
+def test_a_call_of_two_lengths_beside_one_that_fits_leaves_the_fitting_one_to_decide():
+    plain, two = ("call:2", "incoming", 75), ("call:1", "incoming", None)
+    alone = check(phone(plain), "record_time", duration_s=(60, 90), **ASKED)
+    for kind in ("answered", "open"):
+        conn = listed(phone(two, plain), **{"answered": [], "open": [], kind: ["call:1"]})
+        r = check(conn, "record_time", duration_s=(60, 90), **ASKED)
+        assert (r.outcome, r.record_ids, r.detail) == (PASS, ("call:2",), alone.detail)
