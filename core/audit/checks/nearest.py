@@ -57,6 +57,7 @@ from core.audit.checks._common import (
     _ts,
     call_devices,
     calls_for_accounts,
+    calls_with_no_side,
     case_data,
     channel_maybe,
     channel_ok,
@@ -175,14 +176,22 @@ def _one_message(data: CaseData, rows: list[Row]) -> bool:
         keys = {data.accounts[x].key for x in ids if x in data.accounts}
         return keys | {pid for k in keys for pid in tied.get(k, set())}
 
-    def ends(r: Row) -> tuple[set[object], set[object]]:
-        """Who sent it and who got it: the phone's own side, when the row leaves it out."""
+    def same_people(a: list[set[object]], b: list[set[object]]) -> bool:
+        """Each one on either side is on the other: a message to one more person is another."""
+        return bool(a and b) and all(
+            any(x & y for y in others) for one, others in ((a, b), (b, a)) for x in one
+        )
+
+    def ends(r: Row) -> tuple[list[set[object]], list[set[object]]]:
+        """Who sent it and who got it, each as every name they are known by. The phone's own side,
+        whatever its accounts, when the row leaves it out."""
         info = data.sources.get(r.source_id)
         phones = set(info.device_ids) if info else set()
         own = {x.id for x in data.accounts.values() if x.is_owner and x.device_id in phones}
-        sent = {r.sender} if r.sender else own if r.direction == "outgoing" else set()
-        got = r.recipients or (own if r.direction == "incoming" else ())
-        return known(sent), known(got)
+        out, into = r.direction == "outgoing", r.direction == "incoming"
+        sent = [known([r.sender])] if r.sender else [known(own)] if out else []
+        got = [known([x]) for x in r.recipients] or ([known(own)] if into else [])
+        return sent, got
 
     def same(a: Row, b: Row) -> bool:
         return (
@@ -191,25 +200,33 @@ def _one_message(data: CaseData, rows: list[Row]) -> bool:
             and a.ts_utc is not None
             and b.ts_utc is not None
             and abs(a.ts_utc - b.ts_utc) <= SAME_MESSAGE
-            and all(x & y for x, y in zip(ends(a), ends(b), strict=True))
+            and all(same_people(x, y) for x, y in zip(ends(a), ends(b), strict=True))
         )
 
     return bool(rows) and all(same(a, b) for a, b in combinations(rows, 2))
+
+
+def _stored_first(row: Row) -> tuple[bool, str, str]:
+    """Which copy of one message is named: the earlier, whatever order they are stored in."""
+    return row.ts_utc is None, row.ts_utc.isoformat() if row.ts_utc else "", row.id
 
 
 def _closest_words(quote: list[_Word], text: str) -> list[_Change] | None:
     """The smallest difference between the quote and a run of whole sentences of the message
     (the whole message included), when it is small enough; None otherwise."""
     ends = [m.start() for m in _SENTENCE_END.finditer(text)] + [len(text)]
-    words, parts = _words(text), []
-    for a, b in zip([0, *ends], ends, strict=False):
-        if part := [w for w in words if a <= w.start < b]:
-            parts.append(part)
+    words, parts, at = _words(text), [], 0
+    for end in ends:
+        begin = at
+        while at < len(words) and words[at].start < end:
+            at += 1
+        if at > begin:
+            parts.append(words[begin:at])
     best: list[_Change] | None = None
     for i in range(len(parts)):
         run: list[_Word] = []
-        for part in parts[i:]:
-            run = run + part
+        for k in range(i, len(parts)):
+            run = run + parts[k]
             if len(run) > len(quote) + MOST_WORDS:
                 break
             if len(run) < len(quote) - MOST_WORDS:
@@ -306,7 +323,7 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
             near.append((r, changes))
     if not _one_message(data, [r for r, _ in near]):
         return None
-    row, changes = near[0]
+    row, changes = min(near, key=lambda x: _stored_first(x[0]))
     if (windows or borrowed) and not all(_in_range(r, [*windows, *borrowed]) for r, _ in near):
         return None
     other = _whose(data, a, claim, row)
@@ -454,7 +471,8 @@ def _elsewhere(
     p = a.params
     if not _one_message(data, exact) or len(quote) < LEAST_EXACT:
         return None
-    row = exact[0]
+    # of a message stored on both sides of midnight, the copy inside the claim's own time
+    row = min(exact, key=lambda r: (not _in_range(r, windows), *_stored_first(r)))
     if _folded(row.text or "") != [w.folded for w in quote]:
         return None  # the words stand inside a longer message
     channels = [c for c in p.channels if c.strip().lower() != CALL_CHANNEL]
@@ -641,7 +659,11 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
     sources = data.sources_for(p.device_ids)
     sides = [data.account_ids(side.keys) for side in parties(data, p)]
     calls = {r.id: r for r in calls_for_accounts(data, set().union(*sides))}
+    # a call that names no one may be the claim's too, also at another length or on another app,
+    # which the caller check leaves out
     calls |= {r.id: r for r in _calls_by_id(data, set(unsettled) - set(calls))}
+    pids: list[str | None] = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+    calls |= {r.id: r for r in calls_with_no_side(data, sources, p.device_ids, pids)}
     if not set(named) <= set(calls) or not _one_call(data, [calls[i] for i in named]):
         return None
     first, *more = (calls[i] for i in named)
@@ -795,7 +817,9 @@ class NearestRecordCheck:
     # 1.1.1: another time is no near miss when the claim's date is approximate (`about_a_day`)
     # 1.1.2: each text of a record that holds two different ones is compared alone, and beside one
     # that is close nothing is named (`two_texts`).
-    version: ClassVar[str] = "1.1.2"
+    # 1.1.3: two stored copies are one message only when everybody on either is matched, the copy
+    # inside the claim's time is the one named, and a call that names neither side keeps it silent
+    version: ClassVar[str] = "1.1.3"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False

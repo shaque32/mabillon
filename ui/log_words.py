@@ -169,7 +169,7 @@ def _pipeline_claim(p: dict) -> str:
     gaps = [
         words
         for key, words in (
-            ("not_tested", "Nothing was checked for it"),
+            ("not_tested", "No check settles it"),
             ("unlabeled", "Its evidence was not labeled"),
         )
         if _s(p, key).strip()
@@ -227,6 +227,12 @@ def _claim_status(p: dict) -> str:
     if isinstance(p.get("text"), str) and p["text"] != _s(p, "was_text"):
         return f"Reworded{which}."
     return f"Changed{which}."
+
+
+def _claim_type(p: dict) -> str:
+    was, now = (_s(p, k).replace("_", " ") for k in ("was", "claim_type"))
+    back = f" from {q(was)} back to {q(now)}" if was and now else " back"
+    return f"Set the type of{_claim(p) or ' a claim'}{back}, the type the model gave it."
 
 
 def _claim_move(p: dict) -> str:
@@ -287,6 +293,7 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "import.rows": _import_rows,
     "claim.add": lambda p: f"Added{_claim(p) or ' a claim'}.",
     "claim.status": _claim_status,
+    "claim.type": _claim_type,
     "claim.move": _claim_move,
     "stipulation.confirm": lambda p: f"Confirmed a stipulation: {q(_s(p, 'statement'))}",
     "stipulation.withdraw": lambda p: "Withdrew a stipulation.",

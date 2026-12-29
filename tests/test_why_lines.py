@@ -184,7 +184,7 @@ def test_an_unconfirmed_owner_says_who_uses_the_phone_is_not_confirmed(conn):
 
 def test_nothing_tested_and_a_missing_central_point(conn):
     d = decide([])
-    assert plain(conn, d, []) == ["Nothing was tested: no part of this claim could be checked."]
+    assert plain(conn, d, []) == ["No check settles any part of this claim."]
     a = asm(1)
     timing = CLAIM.model_copy(update={"claim_type": c.ClaimType.TIMING})
     d = decide([a], [ev(1, a)], claim=timing)

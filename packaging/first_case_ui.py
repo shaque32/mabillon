@@ -286,10 +286,10 @@ def step_claims(w: Walk) -> None:
     w.wait_for("/setup", lambda b: "is proposing claims" not in b, 300, "claim proposal")
     proposed = w.page.locator("form[action='/claims/accept_all']")
     need(proposed.count() == 1, "no 'Accept all' after claim proposal: " + w.text()[:400])
-    # Every proposed claim, including any Accept all leaves for the examiner: a communication
-    # or timing claim that names no record of its own (no quote, clock time, number, account
-    # or file name) waits to be decided one by one (core/claims/guard.py), and so does a claim
-    # that writes a name its paragraph does not (core/claims/left_out.py).
+    # Every proposed claim, including any Accept all leaves for the examiner one by one: a claim
+    # that does not say which record it means (core/claims/guard.py), leaves out a limit its
+    # paragraph gives (core/claims/limits.py) or writes a name its paragraph does not
+    # (core/claims/left_out.py).
     listed = proposed.locator("input[name=claims]").get_attribute("value") or ""
     total = len([c for c in listed.split(",") if c])
     if w.claims is not None:

@@ -477,7 +477,7 @@ def _review(r: PageReader, n: Node) -> object:
 
 @rule("claim", "details.why-tech>p.muted")
 def _refused(r: PageReader, n: Node) -> object:
-    """Why code could not set the claim up, as the run logged it."""
+    """Why the claim was not tested, as the run logged it."""
     assert r.claim is not None  # noqa: S101
     told = str(r.words.logged.get(r.claim.id, {}).get("not_tested") or "")
     return r.same(n, "Refused:" + told.partition("Refused:")[2]) if told else GO

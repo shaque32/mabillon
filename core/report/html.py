@@ -321,6 +321,13 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 # 0.54.0: beside a cited message that holds two different texts, a line says so (`item_note`), and
 #   an exhibit matched in one of them says that the record holds two. Beside a cited call that names
 #   several callers or callees, a line names them all (`group_call_note`).
+# 0.54.1 (the claim-reading pull request, in place of #383 to #385):
+#   A claim whose type the examiner set back after the audit says so, in place of "The claim text
+#   changed". Reader govdoc-pdf/6: a paragraph that opens mid-sentence, or that may be the rest of
+#   the numbered paragraph on the page before, says so beside its place, and so does one with a
+#   raised number in a sentence, which may be a footnote's mark (govdoc.page_break_note).
+# 0.54.2: a claim whose typed words do not fit it, beside a call that may hold them, says so, not
+#   "no record was searched"; "no check settles" for the other untested claims' step and rule 3a.
 # 0.55.0 (the phone-zone hold, signed 2026-12-25,
 #   core/audit/zone_hold.py): each answer about a phone's time zone is listed in Limitations like
 #   a given zone, with the signed question and answer and who gave it and when; a phone answered
@@ -1555,7 +1562,9 @@ def _claim_block(
         f"<p>{e(step)}</p>" for step in (*st.confirm_steps(), *st.near_steps(), *st.open_steps())
     ]
     if st.edited_after_run:
-        out.append("<p><strong>The claim text changed after this audit.</strong> Re-run it.</p>")
+        out.append(
+            f"<p><strong>The claim {st.changed} changed after this audit.</strong> Re-run it.</p>"
+        )
     if decision is not None:
         # plain lines here, as on the claim page; the rules' exact words, with every id, and the
         # verdict trace are in the appendix (claim_appendix), one link away
