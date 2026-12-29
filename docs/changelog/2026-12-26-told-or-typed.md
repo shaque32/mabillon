@@ -18,9 +18,11 @@
     rule 3a's plain line now say "no check settles" the claim for every untested one (report
     0.54.1).
   - Everyone the import lists on a call counts, not only the first person it stores.
-  - An export without the "records" part holds the call and the messages that reason names.
+  - An export without the "records" part holds the call and the messages that reason names. The run
+    stores their ids beside the reason (`not_tested_records` in the audit log); they are never read
+    out of its words, which may repeat a refused answer of the model.
   - A word the program knows ("Said", "An", "DAY", "Time") is read as somebody's name where a person
-    stands: "told Said on June 2", "sent SAID the message". There a claim about a stranger of
+    stands: "told Said on June 2", "sent SAID the message", "SAID asked REYES". There a claim about a stranger of
     that name is refused; before, it could come out Supported. Known, open: in other places of a
     sentence such a name may still be read as a plain word.
 - Where: PR #399

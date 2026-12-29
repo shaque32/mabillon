@@ -611,6 +611,14 @@ def names(text: str) -> list[tuple[int, int]]:
                         and before in ("told", "sent", "to")
                         and not text[parts[i - 2].start : parts[i - 2].end].isupper()
                     )
+                    # "SAID asked REYES, (quote)": two acts cannot open a sentence
+                    or (
+                        word.isupper()
+                        and _KIND[word.casefold()] in _ACTS
+                        and before == "start"
+                        and after in _ACTS
+                        and not text[parts[i].start : parts[i].end].isupper()
+                    )
                     or (before == "lp" and after == "rp")
                 )
             )
