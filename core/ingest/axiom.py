@@ -916,7 +916,8 @@ class _Mapper:
         self, tc: TableCoverage, kind: RecordKind, own: DateOrder, ts: FieldName | None
     ) -> DateOrder:
         """The day/month order times are read with: stated at import, else the date format in
-        the time field's name, else the table's own values. Never assumed."""
+        the time field's name, else the table's own values. Never assumed: where a value can only
+        be read against the field's name, one that can be read both ways has no time."""
         if kind in (RecordKind.CONTACTS, RecordKind.ACCOUNTS) or ts is None:
             return own
         header = date_format_order(ts.date_format)
@@ -925,7 +926,7 @@ class _Mapper:
             tc.date_order_basis = "stated at import"
             want = self.stated
         elif header in ("dmy", "mdy"):
-            eff = DateOrder(int(header == "dmy"), int(header == "mdy"))
+            eff = DateOrder(int(header == "dmy"), int(header == "mdy")).merged(own)
             tc.date_order_basis = "field name"
             want = header
         else:
@@ -948,13 +949,17 @@ class _Mapper:
         """The day/month order a further time field is read with, as `_order` gives the first's:
         stated at import, else its own name's date format, else its own values,
         else the first's."""
-        said = self.stated or date_format_order(ts.date_format)
-        if said in ("dmy", "mdy"):
-            return DateOrder(int(said == "dmy"), int(said == "mdy"))
-        own = DateOrder()
+        if self.stated is not None:
+            return DateOrder(int(self.stated == "dmy"), int(self.stated == "mdy"))
+        said = date_format_order(ts.date_format)
+        own = DateOrder(int(said == "dmy"), int(said == "mdy"))
         for r in rows:
             if isinstance(v := r.cell(column), str):
                 own.observe(v)
+        if said in ("dmy", "mdy"):
+            against = own.mdy_votes if said == "dmy" else own.dmy_votes
+            if against:
+                self.cov.counters["values_contradicting_field_date_format"] += against
         return own if own.label != "undecided" else first
 
     def _same_time(self, ts: FieldName) -> list[FieldName]:
@@ -977,11 +982,12 @@ class _Mapper:
 
     def _senders(self, loc: str, hit: dict[str, Cell], name: Cell) -> tuple[list[Party], bool]:
         """A message's senders, and whether its Sender ID is another identifier than theirs, or
-        names them otherwise: the record is then listed, not read as two senders (Sender may
-        hold a handle and Sender ID the app's own number for the same account). An identifier
-        beside a name is not added to it: a reply names the person by the name alone. The phone
-        owner's mark counts in either; on a Sender ID that is another identifier than Sender's,
-        with none on Sender, who sent it is not known, and both are returned."""
+        does not carry the name they are written by: the record is then listed, not read as two
+        senders (Sender may hold a handle and Sender ID the app's own number for the same
+        account). An identifier beside a name is not added to it: a reply names the person by the
+        name alone. The phone owner's mark counts in either; on a Sender ID that is another
+        identifier than Sender's, with none on Sender, who sent it is not known, and both are
+        returned."""
         app = self.app or "unknown"
         cells = list(self._every("id", (_SENDER_ID,), loc, hit).values())
         ids = [p for v in cells for p in parse_parties(v)]
@@ -998,7 +1004,8 @@ class _Mapper:
         one_id = ids[0].identifier is not None and all(same_party(p, ids[0], app) for p in ids)
         if first.identifier is None and one_id and all(same_party(p, first, app) for p in out):
             owner = any(p.owner for p in (*out, *ids))
-            return [replace(first, owner=owner)], ids[0].name not in (None, first.name)
+            named = plain_name(ids[0].name) == plain_name(first.name)
+            return [replace(first, owner=owner)], not named
         apart = [p for p in ids if not any(same_party(p, q, app) for q in out)]
         out = [replace(q, owner=q.owner or any(p.owner and same_party(p, q, app) for p in ids))
                for q in out]  # fmt: skip

@@ -118,7 +118,8 @@ Day and month order comes from, in order: the order the expert states at import
 (`date_order`), the date format in the field's name (`M/d/yyyy` month first, `d/M/yyyy` or
 `dd.MM.yyyy` day first), then the values that decide it. It is never assumed. Values that can
 only be read the other way round from the stated order, or from the field's date format, are
-counted for review, each under its own heading. The case sheet's acquisition time key may carry
+counted for review, each under its own heading. Where a field's values contradict its own name, a date
+that could be read either way gets no UTC time. The case sheet's acquisition time key may carry
 a zone and format too, and they are applied the same way.
 
 ### Parties and the phone's own accounts

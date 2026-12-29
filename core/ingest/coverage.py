@@ -127,6 +127,11 @@ _ATTENTION_COUNTERS = {
         "File ids listed more than once in taggedFiles with different paths; attachments naming "
         "them were not linked to any file, so those files were not hashed"
     ),
+    "calls_side_names_several": (
+        "Calls that name more than one caller or more than one callee (a group call, or a name in "
+        "one field and a number in another); that side was left empty, because a call stores one "
+        "party on each side, and each one's account was recorded"
+    ),
     "calls_with_extra_parties_dropped": (
         "Calls listing more than one caller or callee, where only the first of each was kept"
     ),
@@ -668,6 +673,11 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "owner marks against the stated direction, the owner on both sides, or one "
         "party on both sides), so {they} {have} no direction and no caller or callee; open "
         "each in {tool}.",
+    ),
+    "call_side_names_several": (
+        "attention",
+        "{n} {have} more than one caller or more than one callee, so that side was left empty; "
+        "open each in {tool} to see who was on {them}.",
     ),
     "call_party_unattributed": (
         "attention",

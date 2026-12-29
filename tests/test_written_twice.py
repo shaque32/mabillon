@@ -14,14 +14,18 @@ from openpyxl import Workbook
 
 from core.audit.checks._common import holds_quote, sentence_aligned
 from core.audit.quotes import verify_record_quote
-from core.contracts import ExcerptSplit
+from core.contracts import EvidenceItem, ExcerptSplit
+from core.enrich.records import TEXTS_APART
 from core.ingest import coverage, ufdr_check
 from core.ingest.axiom import AxiomImporter
 from core.ingest.cellebrite_common import Row, _row_body, written_twice
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
+from core.report.html import item_note
 from core.report.restore import match_notes
 from core.restore.match import Index, around, find, verify
 from core.restore.store import add_exhibit, load_excerpts, load_matches
+from core.restore.view import Line
+from core.selection.audit import Row as SelectionRow
 from eval.fidelity import import_lines
 from eval.synthetic.axiom import report_xml as axiom_report_xml
 from eval.synthetic.axiom import write_xml
@@ -623,7 +627,8 @@ def test_an_axiom_sender_id_beside_a_name_adds_no_second_sender(tmp_path):
     conn = _axiom(tmp_path, [("Sender", "Sam Smith"), ("Sender ID", SAM), *rest])
     assert [name for _ident, name in _senders(conn)] == ["Sam Smith"]
     assert _rows(conn)[0][0] == "incoming"
-    assert not _flags(_payload(conn))
+    # its number is not stored, so the record is listed
+    assert set(_flags(_payload(conn))) == {"field_written_twice"}
 
 
 def test_an_axiom_blank_recipient_never_hides_the_filled_one(tmp_path):
@@ -1959,3 +1964,134 @@ def test_an_exhibit_is_matched_in_one_text_of_a_record_that_writes_two(tmp_path)
     notes = " ".join(match_notes(x, m, body))
     assert "This record holds two texts" in notes
     assert "quotes only part of this message" not in notes
+
+
+# ---------------------------------------------------------------- found by the fourth PR review
+
+SAM_ALONE, BEA = _party(field("Name", "Sam")), _p(B, False)
+CALLEES = {
+    "a name, then an identifier": ([one("To", SAM_ALONE), one("To", BEA)], None, {"Sam", B}),
+    "two identifiers": ([one("To", _p(A, False)), one("To", BEA)], None, {A, B}),
+    "a group call": ([many("Parties", [_p(A, False, "To"), _p(B, False, "To")])], None, {A, B}),
+    "one identifier twice": ([one("To", BEA), one("To", BEA)], B, {B}),
+    "a name, then that name with an identifier": (
+        [one("To", SAM_ALONE), one("To", _party(field("Identifier", A), field("Name", "Sam")))],
+        A,
+        {A},
+    ),
+}
+
+
+@pytest.mark.parametrize("name", CALLEES)
+def test_a_call_to_more_than_one_person_stores_no_callee_and_keeps_each(tmp_path, name):
+    """Which of them a claim means is open: the first alone would let "no contact" pass for the
+    second, whom the call names too."""
+    to, callee, known = CALLEES[name]
+    caller, out = one("From", _p(ME, True)), field("Direction", "Outgoing")
+    call = model("Call", field("Source", "Signal"), caller, *to, out, TIME, id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    sql = (
+        "SELECT direction, f.identifier, t.identifier FROM calls c"
+        " LEFT JOIN accounts f ON f.id = c.from_account_id"
+        " LEFT JOIN accounts t ON t.id = c.to_account_id"
+    )
+    assert conn.execute(sql).fetchall() == [("outgoing", ME, callee)]
+    accounts = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    assert accounts == {ME, *known}
+    several = callee is None
+    assert set(_flags(payload)) == ({"call_side_names_several"} if several else set())
+    assert payload["counts"].get("calls_side_names_several", 0) == int(several)
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["party"] == {"caller": ME, "callee": callee}
+    assert expected["direction"] == "outgoing"
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_an_incoming_call_with_two_others_and_no_role_names_no_caller(tmp_path):
+    parties = many("Parties", [_p(A, False), _p(ME, True), _p(B, False)])
+    call = model("Call", field("Source", "Signal"), parties, IN, TIME, id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, _payload_ = _import(path)
+    sql = "SELECT direction, from_account_id, a.identifier FROM calls JOIN accounts a"
+    assert conn.execute(f"{sql} ON a.id = to_account_id").fetchall() == [("incoming", None, ME)]
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["party"] == {"caller": None, "callee": ME}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize(
+    ("lengths", "kept"),
+    [
+        (("00:01:00", "00:01:15"), {"answered": ["call:u1:Call[1]"], "open": []}),
+        (("0", "65"), {"answered": [], "open": ["call:u1:Call[1]"]}),
+        (("65", "65"), None),
+    ],
+)
+def test_a_call_with_two_lengths_says_whether_both_are_above_none(tmp_path, lengths, kept):
+    call = model("Call", *CALL, TIME, *(field("Duration", v) for v in lengths), id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    ((cid,),) = conn.execute("SELECT id FROM calls").fetchall()
+    want = kept and {k: [cid for _ in v] for k, v in kept.items()}
+    assert payload.get("calls_with_two_lengths") == want
+
+
+@pytest.mark.parametrize(
+    ("sender_id", "listed"), [(SAM, True), (f"{SAM} Sam Smith", False), ("Sam Smith", False)]
+)
+def test_an_axiom_sender_id_that_does_not_name_the_sender_lists_the_record(
+    tmp_path, sender_id, listed
+):
+    rest = [h for h in AX_HIT if h[0] != "Sender"]
+    conn = _axiom(tmp_path, [("Sender", "Sam Smith"), ("Sender ID", sender_id), *rest])
+    assert [name for _ident, name in _senders(conn)] == ["Sam Smith"]
+    assert ("field_written_twice" in _flags(_payload(conn))) == listed
+
+
+@pytest.mark.parametrize(
+    ("body", "spans", "partial"),
+    [
+        ("bring the money", ((0, 15),), False),
+        ("bring the money", ((0, 5),), True),
+        ("bring the money", ((0, 5), (10, 15)), True),
+        ("bring ... money", ((0, 5), (10, 15)), False),
+        ("bring the money\n|\nsee you at 5", ((0, 15),), False),
+        ("see you at 5\n|\nbring the money", ((15, 30),), False),
+        ("see you at 5\n|\nbring the money", ((15, 20),), True),
+        ("bring it\n|\nBring it", ((0, 8), (11, 19)), False),  # the words found in both
+        ("bring it\n|\nBring it now", ((0, 8), (11, 19)), False),  # the whole of the first
+        ("bring it on\n|\nBring it now", ((0, 8), (14, 22)), True),
+    ],
+)
+def test_a_quote_of_one_whole_text_of_two_is_not_part_of_a_message(body, spans, partial):
+    line = Line("msg:1", "u1", "x", "Sam", None, "incoming", "", "", None, body, "observed")
+    row = SelectionRow("picked", line, spans=spans)
+    assert row.partial is partial
+    assert row.two_texts is (TEXTS_APART in body)
+
+
+def test_the_report_and_the_page_say_when_a_cited_record_holds_two_texts(tmp_path):
+    conn = _excel(tmp_path, [*XL_HEAD, "Text"], [*XL_ROW, "bye"], [*XL_ROW, "hello"])
+    two, one_ = [r for (r,) in conn.execute("SELECT id FROM messages ORDER BY locator")]
+    item = EvidenceItem.model_construct(record_id=two, assumption_id="none", quote="hello")
+    assert "holds two different texts" in item_note(conn, item)
+    assert item_note(conn, item.model_copy(update={"record_id": one_})) == ""
+
+
+@pytest.mark.parametrize("further", [False, True])
+def test_an_axiom_date_format_its_own_values_contradict_places_no_unclear_date(tmp_path, further):
+    """One day in the 13th "month" shows the name is wrong of this field: 3/5/2026 is then a day
+    in March or in May."""
+    name = "Message Date/Time - UTC+00:00 (d/M/yyyy)"
+    rest = [h for h in AX_HIT if h[0] != AX_TS]
+    first = [(AX_TS, "")] if further else []
+    days = ("3/25/2026", "28/3/2026", "3/5/2026")
+    conn = _axiom(tmp_path, *([*rest, *first, (name, f"{d} 9:31:00 PM")] for d in days))
+    got = {r[4]: r[3] for r in _rows(conn)}
+    assert got == {
+        "3/25/2026 9:31:00 PM": "2026-03-25T21:31:00Z",
+        "28/3/2026 9:31:00 PM": "2026-03-28T21:31:00Z",
+        "3/5/2026 9:31:00 PM": None,
+    }
+    assert _payload(conn)["counts"]["values_contradicting_field_date_format"] == 1

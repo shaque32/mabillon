@@ -45,7 +45,7 @@ from zoneinfo import ZoneInfo
 from core import encryption
 from core.contracts import short_hash
 from core.enrich.local_time import device_zone, parse_utc
-from core.restore.match import Index
+from core.restore.match import Index, texts_of
 from core.restore.store import known_label, load_excerpts, load_matches, searched_statement, tally
 from core.restore.view import Line, ThreadInfo, message_lines, thread_info
 from core.selection.picks import (
@@ -104,10 +104,19 @@ class Row:
         """The unit quotes words from this message, and the message holds more than them."""
         if self.line is None or not self.spans:
             return False
-        body, spans = self.line.body, self.spans
-        rest = [body[: spans[0][0]], body[spans[-1][1] :]]
-        rest += [body[spans[i][1] : spans[i + 1][0]] for i in range(len(spans) - 1)]
-        return any(ch.isalnum() for part in rest for ch in part)
+        body, more = self.line.body, []
+        for a, b in texts_of(body):  # of two different texts, the whole of either is no part
+            here = [s for s in self.spans if a <= s[0] and s[1] <= b]
+            if here:
+                edges = [a, *(x for s in here for x in s), b]
+                rest = "".join(body[x:y] for x, y in zip(edges[::2], edges[1::2], strict=True))
+                more.append(any(ch.isalnum() for ch in rest))
+        return bool(more) and all(more)
+
+    @property
+    def two_texts(self) -> bool:
+        """The record writes two different texts, both shown."""
+        return self.line is not None and len(texts_of(self.line.body)) > 1
 
 
 @dataclass(frozen=True)
@@ -1024,6 +1033,14 @@ def summary(unit: Unit, p: Passage) -> list[str]:
         lines.append(
             f"{who} quotes only part of {_n(p.partial, 'message')}; the whole message is shown, "
             "the quoted words marked."
+        )
+    if two := sum(1 for r in p.rows if r.role == "picked" and r.two_texts):
+        lines.append(
+            f"{_n(two, 'message')} {who} quotes {'holds' if two == 1 else 'hold'} two different "
+            "texts, apart by a line with |. Which one was sent is not known; both are shown."
+            if unit.kind != "tags"
+            else f"{_n(two, 'tagged message')} {'holds' if two == 1 else 'hold'} two different "
+            "texts, apart by a line with |. Which one was sent is not known; both are shown."
         )
     return lines
 

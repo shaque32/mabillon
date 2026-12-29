@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
-from itertools import combinations
+from itertools import chain, combinations
 
 from core import db
 from core.contracts import (
@@ -1955,6 +1955,7 @@ class Coverage:
     forwarded_records: dict[str, list[str]] = field(default_factory=dict)
     # message ids the tool numbered as a copy of another row, in full (count check reads them)
     numbered_copy_records: list[str] = field(default_factory=list)
+    two_lengths: dict[str, list[str]] = field(default_factory=dict)  # TWO_LENGTHS_KEY
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
 
@@ -3287,7 +3288,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 frm.append(p)
             elif p.role == "to":
                 to.append(p)
-        frm = identified_first(frm)
+        frm, to = identified_first(frm), identified_first(to)
         unroled = [p for p in parties if p.role is None]
         callers = list(frm)  # as the record writes them
         # UserAccounts are read before any call (a UFDR reads them first; Excel and AXIOM
@@ -3327,6 +3328,17 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 cov.counters["calls_party_unattributed"] += 1
                 w.flag(tctx.tc, "call_party_unattributed", r.locator)
                 unattributed = True
+        several = [side for side in (frm, to) if two_people(side, calls_app(app))]
+        if several:
+            # e.g. a group call, or a name in one To and a number in another: a call stores one
+            # party on each side, and the first alone would say the others were not on it. That
+            # side is left open, and each one's account is recorded (row C13)
+            cov.counters["calls_side_names_several"] += 1
+            w.flag(tctx.tc, "call_side_names_several", r.locator)
+            for p in chain(*several):
+                w.account(app, p, r.locator, scope)
+            frm, to = ([] if any(s is side for s in several) else side for side in (frm, to))
+            unattributed = True
         from_id = w.account(app, _in_full(frm, calls_app(app)), r.locator, scope) if frm else None
         to_id = w.account(app, _in_full(to, calls_app(app)), r.locator, scope) if to else None
         if from_id is None and to_id is None and not unattributed:
@@ -3346,6 +3358,10 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         duration, two_durations = _row_duration(r)
         if two_durations:
             w.flag(tctx.tc, "duration_written_twice", r.locator)
+            above = all((parse_duration(c) or 0) > 0 for c in r.every("duration"))
+            cov.two_lengths.setdefault("answered" if above else "open", []).append(
+                f"call:{w.src}:{r.locator}"
+            )
         if _time_unsure(r, tctx) or written_twice(
             r, calls_app(app), callers if why is None else [], direction=False
         ):
@@ -3461,6 +3477,8 @@ def _header_like(cells: list[Cell]) -> bool:
 # Physical Analyzer numbers a record it lists again '3(1)' after '3': in a rooted Android
 # extraction the same database is read twice, at its own path and under /sbin/.magisk/mirror/.
 NUMBERED_COPIES_KEY = "numbered_copy_records"
+# calls whose record writes two different lengths: `answered`, both above 0, and `open`
+TWO_LENGTHS_KEY = "calls_with_two_lengths"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
 # apps whose records it read in full under this key, and the absence check treats every other app,
 # and a search on every channel, as not covered by that source.
@@ -3764,6 +3782,8 @@ def coverage_payload(
         payload[forwarded.PAYLOAD_KEY] = {
             k: list(dict.fromkeys(v)) for k, v in sorted(cov.forwarded_records.items())
         }
+    if cov.two_lengths:
+        payload[TWO_LENGTHS_KEY] = {k: cov.two_lengths.get(k, []) for k in ("answered", "open")}
     if cov.numbered_copy_records:
         payload[NUMBERED_COPIES_KEY] = list(dict.fromkeys(cov.numbered_copy_records))
     return payload

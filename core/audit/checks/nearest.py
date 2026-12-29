@@ -70,6 +70,7 @@ from core.audit.checks._common import (
     result,
     sentences,
     tied_people,
+    two_texts,
     window_str,
 )
 from core.audit.checks.caller import CallerCheck
@@ -81,6 +82,7 @@ from core.contracts import (
     CheckResult,
     TimeWindow,
 )
+from core.enrich.records import TEXTS_APART
 from core.zones import resolve_zone
 
 MOST_WORDS = 2  # words that may differ
@@ -216,6 +218,11 @@ def _closest_words(quote: list[_Word], text: str) -> list[_Change] | None:
     return best
 
 
+def _texts(row: Row) -> list[str]:
+    """What a message says: its text, or each of the two different ones it holds."""
+    return (row.text or "").split(TEXTS_APART)
+
+
 def _in_range(row: Row, windows: Sequence[TimeWindow]) -> bool:
     return row.ts_utc is not None and all(in_window(row.ts_utc, w) for w in windows)
 
@@ -267,7 +274,8 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
     others = [
         r
         for r in _messages(data, sources)
-        if r.id not in held and _holds(_folded(r.text or ""), [w.folded for w in quote])
+        if r.id not in held
+        and any(_holds(_folded(t), [w.folded for w in quote]) for t in _texts(r))
     ]
     if exact and not others:
         return _elsewhere(data, a, claim, quote, exact, windows, borrowed)
@@ -283,8 +291,12 @@ def _quoted(data: CaseData, a: Assumption, claim: Sequence[Assumption]) -> _Foun
         # so does one of any time when the claim gives these words none
         if windows and r.ts_utc is not None and not any(in_window(r.ts_utc, w) for w in looked):
             continue
-        changes = _closest_words(quote, r.text or "")
-        if changes is not None:
+        for t in _texts(r):
+            changes = _closest_words(quote, t)
+            if changes is None:
+                continue
+            if two_texts(r):  # which of them it said is not known, so it may be the claim's
+                return None
             near.append((r, changes))
     if not _one_message(data, [r for r, _ in near]):
         return None
@@ -761,7 +773,9 @@ class NearestRecordCheck:
     name: ClassVar[str] = "nearest_record"
     # 1.1.0: shape 4, a call in the stated minute that the other side placed (rules draft 3)
     # 1.1.1: another time is no near miss when the claim's date is approximate (`about_a_day`)
-    version: ClassVar[str] = "1.1.1"
+    # 1.1.2: each text of a record that holds two different ones is compared alone, and beside one
+    # that is close nothing is named (`two_texts`).
+    version: ClassVar[str] = "1.1.2"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False

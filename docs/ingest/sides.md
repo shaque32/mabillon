@@ -145,9 +145,9 @@ public test phones writes any field twice, so this rests on synthetic files):
 | Time | the same instant, the same text, or with no offset the same clock time; one written to the minute or second agrees with a finer one it cuts short, and the finer is the time | no UTC time; both kept as written, joined by " \| " (time problem `written_twice`) |
 | From, or a call's caller (every pair) | one identifier (as O compares them), one name (capitals and spaces aside), or a name beside an identifier that carries it | M1' or C1': no direction, no side; each one's account is recorded |
 | A party's Identifier, Role or owner mark (its Name, when it has no Identifier) | one identifier (as O compares them); the same role; both marks true or both false | M1' or C1' (a chat member's: every message of the chat) |
-| Text | the same but for spaces at the ends | both kept, one under the other with a line holding \\| between them, which no quotation may take in, and listed (`body_written_twice`). The sender, time and weekday checks on quoted words stay open on such a message, and an exhibit is matched in one of its texts |
-| Duration | the same length | no length, and listed (`duration_written_twice`) |
-| To | | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call stores its first callee and counts the others |
+| Text | the same but for spaces at the ends | both kept, one under the other with a line holding \\| between them, which no quotation may take in, and listed (`body_written_twice`). The sender, time and weekday checks on quoted words stay open on such a message, a count holds it as a possible copy of a row with either text, no near miss is named beside it, and an exhibit is matched in one of its texts |
+| Duration | the same length | no length, and listed (`duration_written_twice`). A call with two lengths above 0 was answered (`calls_with_two_lengths`), so it still speaks against "no contact"; with one of them 0, that is open |
+| To | | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call that names two callees who are not one: C13 |
 | Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
 
 - **Two times of which neither can be read** (day and month unclear, a date with no time) keep that as the
@@ -177,8 +177,10 @@ public test phones writes any field twice, so this rests on synthetic files):
   the record is listed; two identifiers are two senders. A name broken over the lines of one cell that
   another column of that side writes whole ("Maria", "Reyes" beside "Maria Reyes") is that one name.
 - **AXIOM's `Sender ID` beside a filled `Sender`** is only compared, never stored: beside a name it adds no
-  second sender, and one that is another identifier than Sender's lists the record. The owner's mark
-  counts on either.
+  second sender, and the record is listed unless the Sender ID carries that name too; one that is another
+  identifier than Sender's lists it as well. The number is not made an account: an account with no message
+  would let "no contact" pass for it, where a party with none on the app holds the claim open. The owner's
+  mark counts on either.
 - **A phone call's numbers** (a call naming no app, or "Phone") are compared as O compares those of the
   phone's own messages: +1 919 555 0100 and 919 555 0100 are one caller.
 - **The same party listed twice** in a call counts once, with the name and the owner's mark of either writing.
@@ -227,16 +229,21 @@ says only "not identified as the owner", as for messages (M12').
 | C4 | any | a caller and the first callee have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
 | C5 | incoming or missed | the owner's mark on a caller, or every callee marked not (owner known) | unknown | none | `calls_direction_disagrees_with_owner_marks`, flag `call_sides_disagree` |
 | C6 | outgoing | the owner's mark on a callee, or every caller marked not (owner known) | unknown | none | same as C5 |
-| C7 | as read | From or To roles written | as read | the first of each, as written | |
-| C8 | outgoing | no role; one marked the owner's | outgoing | the owner, the first other party | |
-| C9 | incoming or missed | no role; one marked the owner's | as read | the first other party, the owner | |
-| C10 | outgoing | no role; none marked the owner's | outgoing | none, the first party | |
-| C11 | incoming or missed | no role; none marked the owner's | as read | the first party, none | |
+| C7 | as read | From or To roles written | as read | the one of each, as written | |
+| C8 | outgoing | no role; one marked the owner's | outgoing | the owner, the other party | |
+| C9 | incoming or missed | no role; one marked the owner's | as read | the other party, the owner | |
+| C10 | outgoing | no role; none marked the owner's | outgoing | none, the party | |
+| C11 | incoming or missed | no role; none marked the owner's | as read | the party, none | |
 | C12 | unknown or none | no role | unknown | none | `calls_party_unattributed`, flag `call_party_unattributed` |
+| C13 | as read | after C7 to C11, a side that names two people or more who are not shown to be one ("Written twice"): a group call, a name in one To and a number in another, or two parties with no role and no owner's mark | as read | none on that side, the other side as read; each one's account is recorded | `calls_side_names_several`, flag `call_side_names_several` |
 
 Every counter shows on the import's coverage with its count (attention, except C1's, an info
 line listing the values), and every flag lists the records to open, in each format (one test
 per counter in tests/test_sides_table.py; the Excel reader in tests/test_cellebrite_excel.py).
+
+C13 (cellebrite 0.5.4): a call stores one party on each side. Before, the first was stored and the others
+were only counted, so a "no contact" claim about one of the others could pass. A side left empty holds
+such a claim open. None of the three public test phones has such a call.
 
 Only a callee side whose every party is marked not the owner's disagrees (C5): a group call
 lists other callees marked not, beside the owner.

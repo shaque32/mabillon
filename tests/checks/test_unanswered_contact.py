@@ -4,6 +4,7 @@ calls alone still fails on it. Invented data."""
 
 from __future__ import annotations
 
+import json
 from datetime import datetime as D
 
 import pytest
@@ -77,3 +78,31 @@ def test_a_message_is_contact_beside_an_unanswered_call():
 
 def test_with_no_call_the_absence_passes_as_before():
     assert absent(phone()).outcome is PASS
+
+
+def listed(conn, **calls: list[str]):
+    payload = json.dumps({"calls_with_two_lengths": calls})
+    conn.execute("DELETE FROM source_coverage WHERE source_id = 'p1'")
+    conn.execute(
+        "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+        " VALUES ('p1', 'ufdr', '1', ?)",
+        (payload,),
+    )
+    return conn
+
+
+def test_a_call_written_with_two_lengths_above_none_was_answered():
+    """The record writes 1:00 and 1:15, so no length is stored; either way it was answered."""
+    conn = phone(("call:1", "incoming", None))
+    assert absent(conn).outcome is OPEN
+    r = absent(listed(conn, answered=["call:1"], open=[]))
+    assert r.outcome is FAIL and r.record_ids == ("call:1",)
+    # logged missed, it is not shown answered whatever it writes
+    conn = listed(phone(("call:1", "missed", None)), answered=["call:1"], open=[])
+    assert absent(conn).outcome is OPEN
+
+
+def test_a_call_whose_two_lengths_disagree_on_an_answer_says_so():
+    r = absent(listed(phone(("call:1", "incoming", None)), answered=[], open=["call:1"]))
+    assert r.outcome is OPEN and r.record_ids == ("call:1",)
+    assert "call:1 writes two different lengths, so whether it was answered is open" in r.detail

@@ -31,7 +31,7 @@ from core.contracts import (
 from core.enrich.local_time import epoch_note
 from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded as forwarded_records
-from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
+from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY, TWO_LENGTHS_KEY
 from core.zones import device_zones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
@@ -169,6 +169,20 @@ def numbered_copies(conn: sqlite3.Connection) -> set[str]:
     return out
 
 
+def calls_with_two_lengths(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """The calls whose record writes two different lengths, so that none is stored, as the import
+    listed them: `answered`, each above 0, and `open`, one of them 0 or not read."""
+    out: dict[str, set[str]] = {"answered": set(), "open": set()}
+    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+        try:
+            listed = json.loads(payload_json).get(TWO_LENGTHS_KEY) or {}
+            for k, ids in out.items():
+                ids.update(listed.get(k) or [])
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
 class CaseData:
     """Small lookups, loaded once per check run. Read-only."""
 
@@ -202,6 +216,11 @@ class CaseData:
         # twice, so no count may pass or fail on them
         self.numbered_copies: set[str] = (
             numbered_copies(conn) if "source_coverage" in tables else set()
+        )
+        self.two_lengths: dict[str, set[str]] = (
+            calls_with_two_lengths(conn)
+            if "source_coverage" in tables
+            else {"answered": set(), "open": set()}
         )
         # source id -> the apps it read in full, for a source that read only some apps
         self.apps_read: dict[str, frozenset[str]] = (

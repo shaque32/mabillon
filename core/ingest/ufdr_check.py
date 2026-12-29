@@ -305,19 +305,20 @@ class CallRec:
     ts_raw: str | None
     times: tuple[str, ...]  # each filled time and each filled length as written
     durations: tuple[str, ...]
-    # one of its parties says two things of itself; its callers, as (identifier, name)
+    # one of its parties says two things of itself; its callers and its callees
     party_twice: bool
     callers: tuple[_Named, ...]
+    callees: tuple[_Named, ...]
     statuses: tuple[str, ...]  # each Status, as written
     stated: tuple[str, ...]  # each Direction and Type, as written
     sender: str | None
     recipient: str | None
     state: str | None
-    # the owner's mark on the stated caller and callee, and the parties with no role, as
-    # (identifier, else name; says IsPhoneOwner), in the order written
+    # the owner's mark on the stated caller and callee, and the parties with no role, in the
+    # order written
     sender_owner: bool = False
     recipient_owner: bool = False
-    unroled: tuple[tuple[str, bool], ...] = ()
+    unroled: tuple[_Named, ...] = ()
     # the stated caller and callee written IsPhoneOwner false
     sender_not_owner: bool = False
     recipient_not_owner: bool = False
@@ -849,8 +850,8 @@ class Tally:
             elif p[2] == "to":
                 to.append(p)
             else:
-                unroled.append(((p[0] or p[1] or ""), p[3]))
-        caller = _first_named(frm)
+                unroled.append((p[0], p[1], bool(p[3])))
+        caller, callee = _first_named(frm), _first_named(to)
         self.calls[f.locator] = CallRec(
             locator=f.locator,
             model_id=f.attrs.get("id"),
@@ -871,10 +872,11 @@ class Tally:
                 )
             ),
             callers=tuple((p[0], p[1], bool(p[3])) for p in frm),
+            callees=tuple((p[0], p[1], bool(p[3])) for p in to),
             statuses=tuple(_written(f, "status")),
             stated=tuple(_written(f, "direction", "type")),
             sender=(caller[0] or caller[1]) if caller else None,
-            recipient=(to[0][0] or to[0][1]) if to else None,
+            recipient=(callee[0] or callee[1]) if callee else None,
             state=_state(f),
             sender_owner=any(p[3] for p in frm),
             recipient_owner=any(p[3] for p in to),
@@ -882,7 +884,7 @@ class Tally:
             sender_not_owner=_every_marked_not_owner(f, "from"),
             recipient_not_owner=_every_marked_not_owner(f, "to"),
             sender_ident=caller[0] if caller else None,
-            recipient_ident=to[0][0] if to else None,
+            recipient_ident=callee[0] if callee else None,
             app=_text(f.fields.get("source")),
             app_not_named=(_text(f.fields.get("source")) or "").lower() == "unspecified app call"
             or not _text(f.fields.get("source"))
@@ -1320,14 +1322,15 @@ def call_sides(
     known = (
         x.sender_owner
         or x.recipient_owner
-        or any(o for _p, o in x.unroled)
+        or any(o for _i, _n, o in x.unroled)
         or any(s == slug for s, _i in owner_keys or ())
     )
     stated = call_direction(x)
     disagree = call_columns_disagree(x) or (x.sender_owner and x.recipient_owner)
     disagree = disagree or x.party_twice or _two_people(list(x.callers), _calls_app(x.app))
     roled = x.sender is not None or x.recipient is not None
-    if not roled and len({p for p, o in x.unroled if o}) > 1:  # one party written twice is one
+    # one party written twice is one
+    if not roled and len({i or n for i, n, o in x.unroled if o}) > 1:
         disagree = True
     if x.recipient_ident is not None and x.recipient_ident in {c[0] for c in x.callers}:
         disagree = True  # one identifier on both sides
@@ -1337,16 +1340,27 @@ def call_sides(
         disagree = True
     if disagree:
         return "unknown", None, None
-    if roled or not x.unroled:
-        return None
-    owners = [p for p, o in x.unroled if o]
-    others = [p for p, o in x.unroled if not o]
-    first = next(iter(others), None)
-    if stated == "outgoing":
-        return stated, (owners[0] if owners else None), (first if owners else x.unroled[0][0])
-    if stated in ("incoming", "missed"):
-        return stated, (first if owners else x.unroled[0][0]), (owners[0] if owners else None)
+    if roled:
+        if not _two_people(list(x.callees), _calls_app(x.app)):
+            return None
+        return stated or "unknown", x.sender, None  # row C13: a callee that is no one person
+    owners = [p for p in x.unroled if p[2]]
+    others = [p for p in x.unroled if not p[2]]
+    theirs, phones = _only(others, x.app), _only(owners, x.app)
+    if x.unroled and stated == "outgoing":
+        return stated, phones, theirs
+    if x.unroled and stated in ("incoming", "missed"):
+        return stated, theirs, phones
     return None
+
+
+def _only(side: list[_Named], app: str | None) -> str | None:
+    """The one party a call stores on a side: none where it names nobody, or two or more that are
+    not shown to be one (row C13)."""
+    if not side or _two_people(side, _calls_app(app)):
+        return None
+    ident, name, _owner = side[0]
+    return ident or name or ""
 
 
 # Stated message directions, read separately from the importer: Direction, Folder and Status,

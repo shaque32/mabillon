@@ -1143,7 +1143,14 @@ def _call_parties(
             to.append(p)
         else:
             unroled.append(p)
-    return with_identifier(frm), to, unroled
+    return with_identifier(frm), with_identifier(to), unroled
+
+
+def call_app(row: dict[str, Any]) -> str:
+    """The app a call's parties are compared as: a phone call names none, and its numbers are
+    compared as the phone's own texts compare them."""
+    app = text(row.get("fields") or {}, "source") or "unknown"
+    return "sms" if app.strip().lower() in ("unknown", "phone") else app
 
 
 def call_sides_disagree(
@@ -1158,9 +1165,7 @@ def call_sides_disagree(
     if columns:
         return "direction_columns_disagree"  # C1
     frm, to, unroled = _call_parties(row)
-    app = text(f, "source") or "unknown"
-    # a phone call names no app: its numbers are compared as the phone's own texts compare them
-    numbers = "sms" if app.strip().lower() in ("unknown", "phone") else app
+    numbers = call_app(row)
     both = model_list(row, "from", "to", "parties")
     if party_twice(both, numbers) or two_people(frm, numbers):
         return "sides_written_twice"  # C1'
@@ -1189,18 +1194,24 @@ def call_sides_disagree(
 def _call_sides(
     row: dict[str, Any], direction: str, account_apps: frozenset[str] = frozenset()
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Caller and callee by rows C7-C12 (none on a call rows C1-C6 decide)."""
+    """Caller and callee by rows C7-C13 (none on a call rows C1-C6 decide)."""
     if call_sides_disagree(row, account_apps):
         return None, None
+    app = call_app(row)
+
+    def only(side: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """C13: a side that names two parties not shown to be one stores neither."""
+        return None if not side or two_people(side, app) else side[0]
+
     frm, to, unroled = _call_parties(row)
     if frm or to or not unroled:
-        return (frm[0] if frm else None), (to[0] if to else None)  # C7
+        return only(frm), only(to)  # C7
     owners = [p for p in unroled if p["owner"]]
     others = [p for p in unroled if not p["owner"]]
     if direction == "outgoing":
-        return (owners[0], next(iter(others), None)) if owners else (None, unroled[0])  # C8, C10
+        return only(owners), only(others)  # C8, C10
     if direction in ("incoming", "missed"):
-        return (next(iter(others), None), owners[0]) if owners else (unroled[0], None)  # C9, C11
+        return only(others), only(owners)  # C9, C11
     return None, None  # C12
 
 

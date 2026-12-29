@@ -109,7 +109,7 @@ from core.contracts import (
     display_tier,
 )
 from core.enrich.local_time import epoch_note
-from core.enrich.records import side_row
+from core.enrich.records import TEXTS_APART, side_row
 from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
@@ -310,7 +310,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
 #   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
 #   or words about time Mabillon does not read says so and how far it is.
-REPORT_VERSION = "0.53.0"
+# 0.54.1: beside a cited message that holds two different texts, a line says so (`item_note`), and
+#   an exhibit matched in one of them says that the record holds two.
+REPORT_VERSION = "0.54.1"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1167,6 +1169,21 @@ def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     return about_a_day.record_note(window, at) or ""
 
 
+TWO_TEXTS = (
+    "This record holds two different texts, apart by a line with |, and the words quoted may be "
+    "in only one of them. Which one was sent is not known: open the record in the tool that made "
+    "the export."
+)
+
+
+def item_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
+    """What Mabillon says beside a cited record: that it holds two different texts, or is from a
+    day near the claim's (`near_day_note`); "" for every other record."""
+    text = invariants.record_text(conn, item.record_id) or ""
+    two = TWO_TEXTS if item.record_id.startswith("msg:") and TEXTS_APART in text else ""
+    return " ".join(x for x in (two, near_day_note(conn, item)) if x)
+
+
 def record_line(
     conn: sqlite3.Connection, record_id: str, found: dict[str, str] | None = None
 ) -> str:
@@ -1433,7 +1450,7 @@ def _claim_block(
             out.append(
                 f"<tr id='{e(x.id)}'><td><blockquote>{q(x.quote)}</blockquote>"
                 f"{record_line(conn, x.record_id, found)}"
-                + (f"<br><strong>{e(near)}</strong>" if (near := near_day_note(conn, x)) else "")
+                + (f"<br><strong>{e(near)}</strong>" if (near := item_note(conn, x)) else "")
                 + f"<br><span class='muted'>{e(labelled_by(conn, x.model_run_id))}. "
                 f"{rationale_html(x, withheld.get(x.id))}</span>"
                 + (

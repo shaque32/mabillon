@@ -360,7 +360,7 @@ def test_a_name_that_holds_the_other_name_whole_never_tells_two_accounts_apart(
 def test_run_checks_ids_follow_the_contract() -> None:
     a = instantiate("C1", "no_contact", {"person_ids": [A, B], "window": MARCH})
     (r,) = run_checks(a, build())
-    assert r.id == f"chk:{a.id}|absence@1.4.2"
+    assert r.id == f"chk:{a.id}|absence@1.4.3"
     assert r.assumption_id == a.id and r.searched
 
 
@@ -574,7 +574,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # time 1.6.0, weekday 1.2.0): a party's number in another spelling holds them open (no two
     # spellings are read as one), and a recipient writing the sender's number in another
     # spelling leaves a row with no receiver (import check F1)
-    assert CHECKS["absence"].version == "1.4.2"
+    assert CHECKS["absence"].version == "1.4.3"
     assert CHECKS["caller"].version == "1.2.3"
     # The checks that match a quote's text record the fold (curly quotes, runs of spaces).
     # weekday 1.0.3, time 1.1.1 and count 1.2.1: a row that names no sender or no receiver
@@ -596,7 +596,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # a call naming only the other side through the phone's owner (1.4.0), holds rows with no
     # words as look-alikes too (1.4.1), and reads a service, a call's side and kind (1.5.0);
     # 1.5.1: a call that names neither side holds "exactly" and "at most" open
-    assert CHECKS["count"].version == "1.6.5"
+    assert CHECKS["count"].version == "1.6.6"
 
 
 def _typed(conn: sqlite3.Connection, body: str) -> sqlite3.Connection:
