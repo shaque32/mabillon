@@ -141,7 +141,7 @@ READ = re.compile(
             rf"{N} messages? (?:more of this exchange (?:before|after)|more in between), not shown",
             rf"{N} more messages? in this exchange (?:is|are|may be) quoted",
             rf"quotes only part of {N} messages?",
-            rf"{N} (?:tagged )?messages? (?:[^.]{1, 60}? quotes? )?holds? two different texts",
+            rf"{N} (?:tagged )?messages? (?:[^.]{{1,60}}? quotes? )?holds? two different texts",
             rf"within an hour of this exchange: (?:{N} of )?{N} messages?",
             rf"lists {N} quiet",
             rf"puts {N} sets of words in quotation marks, in {N} paragraphs?",

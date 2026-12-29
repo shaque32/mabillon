@@ -679,6 +679,11 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "{n} {have} more than one caller or more than one callee, so that side was left empty; "
         "open each in {tool} to see who was on {them}.",
     ),
+    "text_sender_not_known": (
+        "attention",
+        "{n} {have} more than one party who may have sent {them}, so no sender was stored; "
+        "open each in {tool} to see who was on {them}.",
+    ),
     "call_party_unattributed": (
         "attention",
         "{n} {have} parties with no caller or callee role and no stated direction, so {they} "

@@ -135,3 +135,15 @@ def test_a_call_whose_two_lengths_disagree_on_an_answer_says_so():
     r = absent(listed(phone(("call:1", "incoming", None)), answered=[], open=["call:1"]))
     assert r.outcome is OPEN and r.record_ids == ("call:1",)
     assert "call:1 writes two different lengths, so whether it was answered is open" in r.detail
+
+
+def test_a_claim_about_the_length_of_a_call_of_two_lengths_stays_open():
+    """Answered is all the two lengths agree on: neither one settles how long the call was."""
+    asked = dict(person_ids=[A, B], device_ids=["dev:p1"], window=APRIL, channels=["call"])
+    plain = phone(("call:1", "incoming", 75))
+    assert check(plain, "record_time", duration_s=(60, 90), **asked).outcome is PASS
+    for lengths in ({"answered": ["call:1"], "open": []}, {"answered": [], "open": ["call:1"]}):
+        conn = listed(phone(("call:1", "incoming", None)), **lengths)
+        for span in ((60, 90), (300, 400)):
+            r = check(conn, "record_time", duration_s=span, **asked)
+            assert r.outcome is OPEN, r.detail

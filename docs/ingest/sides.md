@@ -152,10 +152,12 @@ public test phones writes any field twice, so this rests on synthetic files):
 
 - **A text (SMS or MMS) with several parties that have no role** and are not the owner's, in one field or
   two: each receives an outgoing one. Which of them sent an incoming one is not known, so it names no
-  sender, each one's account is recorded, and the text has a thread of its own. A further line of one
+  sender, is listed (`text_sender_not_known`), each one's account is recorded, and the text has a thread of
+  its own. A further line of one
   `Parties` cell with no identifier may be the rest of the name above it: it receives an outgoing text, as in a
   To cell, and of an incoming one the first line is the sender and the record is listed. Lines that state a
-  role ("From: ...", "To: ...") stand on their own sides, and two of one role are two people.
+  role ("From: ...", "To: ...") stand on their own sides, and two of one role are two people. With no direction, the text is grouped with
+  the sender it writes.
 - **A chat's members** under two AXIOM names (`Partner` beside `Participants`) are all members.
 - **Any other AXIOM field under two of its names** (`Chat ID` beside `Thread ID`) is read from the first,
   and the other is named on the coverage page as not read.
