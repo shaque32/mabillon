@@ -1893,10 +1893,13 @@ class Row:
         return any(len(self.every(f)) > 1 for f in ("from", "to", "parties"))
 
     def sides_repeated(self) -> bool:
-        """Whether a field that says who is on the record, or which way it went, is written more
-        than once."""
-        ways = ("direction", "type", "folder", "status")
-        return self.further_parties() or any(len(self.every(f)) > 1 for f in ways)
+        """Whether a further field that says who is on the record, or which way it went, is
+        filled, the first of it blank or not."""
+        bases = {"from", "to", "parties", "direction", "type", "folder", "status"}
+        return self.further_parties() or any(
+            "#" in f and f.split("#", 1)[0] in bases and text(self.cell(f)) is not None
+            for f in self.fields
+        )
 
     def lead(self, parties: list[Party]) -> list[Party]:
         """Those of a call's Parties the field read first gives: the first filled column."""
@@ -3109,6 +3112,18 @@ def _messages(
                 # several people of whom a text stores one: the other side stays empty
                 aside += theirs
                 counterpart = [p for p in counterpart if not p.further]
+        first = next((p for p in theirs if not p.further), None)
+        if (
+            first is not None
+            and senders
+            and all(p.further and not p.owner for p in senders)
+            and not any(_one_party(p, first, app) for p in senders)
+            and stated_message_direction(r)[0] is MessageDirection.INCOMING
+        ):
+            # a From that only a further column gives, beside the other side's number in the first:
+            # the number stays the sender, as where it stands alone. No account is made of the From
+            senders = []
+            w.flag(tc, "text_names_several", r.locator)
         owner_acct_parties = r.parties("owner_account")
 
         # thread key
@@ -3280,7 +3295,18 @@ def _messages(
                     ):
                         # who sent it, and who else received it, is not read (its own change)
                         w.flag(tc, "text_names_several", r.locator)
-                    counterpart_id = w.account(app, p, r.locator, scope)
+                    if (
+                        p.further
+                        and senders
+                        and direction is not MessageDirection.OUTGOING
+                        and not any(_one_party(p, x, app) for x in (*senders, *to_parties))
+                    ):
+                        # beside the sender the From gives, someone only a further column names is
+                        # on no side: listed, with no account, or a check would read them as not
+                        # on the record
+                        w.flag(tc, "text_names_several", r.locator)
+                    else:
+                        counterpart_id = w.account(app, p, r.locator, scope)
                     sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_id)
             else:
                 chat_key = f"row:{r.locator}"
@@ -3488,10 +3514,14 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             if sides is not None:
                 frm, to = sides
             else:
-                for p in unroled:
-                    w.account(app, p, r.locator, scope)
-                for p in (p for ps in written for p in ps if p.role is not None):
+                named = {w.account(app, p, r.locator, scope) for p in unroled} | {
                     w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
+                    for ps in written
+                    for p in ps
+                    if p.role is not None
+                }
+                if r.sides_repeated():
+                    cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(named)
                 cov.counters["calls_party_unattributed"] += 1
                 w.flag(tctx.tc, "call_party_unattributed", r.locator)
                 unattributed = True

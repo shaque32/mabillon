@@ -713,6 +713,7 @@ class _ModelRow(Row):
     # party fields the record writes, readable or not (a To that is only the owner's mark)
     written_parties: frozenset[str] = frozenset()
     further: bool = False  # a call that writes its From, To or Parties field more than once
+    repeated: bool = False  # it writes who is on it, or which way it went, in more than one field
     leading: int = 0  # how many of a call's Parties the last field of that name gives
 
     def lead(self, parties: list[Party]) -> list[Party]:
@@ -720,6 +721,9 @@ class _ModelRow(Row):
 
     def further_parties(self) -> bool:
         return self.further
+
+    def sides_repeated(self) -> bool:
+        return self.repeated
 
     def named(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
@@ -746,6 +750,14 @@ def _row(
         list(range(len(values), len(cells))),
         party_lists=parties,
         written_parties=written,
+    )
+
+
+def _sides_repeated(m: _Model) -> bool:
+    """Whether the record writes a From, To or Parties field, or one that states its direction, more
+    than once."""
+    return any(len({x.place for x in m.models(f)}) > 1 for f in ("from", "to", "parties")) or any(
+        len(m.every(f)) > 1 for f in ("direction", "type", "folder", "status")
     )
 
 
@@ -2319,6 +2331,7 @@ class _RecordMapper:
             self._note_ident(locator, m)
         row = _row(locator, values, parties, self.attachments(table, locator, m),
                    _to_written(m, "parties"))  # fmt: skip
+        row.repeated = _sides_repeated(m)
         self._flag_sides(table, row)
         self._end_row(locator, snap)
         return row
@@ -2406,6 +2419,7 @@ class _RecordMapper:
         self._record_embedded(locator, m)  # their copies match them, as in message_rows
         row = _row(locator, values, parties, self.attachments(table, locator, m),
                    _to_written(m, "parties", "participants"))  # fmt: skip
+        row.repeated = _sides_repeated(m)
         self._flag_sides(table, row)
         self._end_row(locator, snap)
         return row
@@ -2515,6 +2529,7 @@ class _RecordMapper:
         row.further = any(
             len({x.place for x in m.models(f)}) > 1 for f in ("from", "to", "parties")
         )
+        row.repeated = _sides_repeated(m)
         row.leading = sum(not p.further for p in parties["parties"])
         _calls(self.w, [row], self.tctx["Call"], None)
 

@@ -3075,3 +3075,57 @@ def test_an_account_the_case_does_not_hold_still_gets_a_code():
     conn = _db()
     (code,) = encoder(conn, "s")(["acct:s:SMS:+19195550100"])
     assert code and decoder(conn, "s")([code]) == {code}
+
+
+# ---------------------------------------------------------------- found by the review of bb5b2ac6
+
+
+@pytest.mark.parametrize(
+    ("head", "cells", "way", "who"),
+    [
+        (["Phone Number", "Parties"], ["+15550004", "From: +15550001\nTo: +15550002"], None,
+         {"+15550001", "+15550002", "+15550004"}),
+        (["Parties", "Party"], [None, "+15550001\n+15550002"], None, {"+15550001", "+15550002"}),
+        (["From", "To", "Callee"], ["+15550001", None, "+15550001\n+15550002"], "Incoming",
+         {"+15550001", "+15550002"}),
+    ],
+)  # fmt: skip
+def test_a_call_a_further_column_leaves_with_no_side_lists_everyone(
+    tmp_path, head, cells, way, who
+):
+    """A call with no side is passed over on a phone that is neither person's, but for this list."""
+    row = [*cells, way, XL_ROW[4], "00:01:05"]
+    conn = _sheet(tmp_path, "Call Log", [*head, "Direction", "Timestamp", "Duration"], row)
+    ((cid, *sides),) = conn.execute("SELECT id, from_account_id, to_account_id FROM calls")
+    ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
+    assert sides == [None, None]
+    named = decoder(conn, src)(_payload(conn)["records_with_sides_written_twice"][cid])
+    assert {i for a in named for (i,) in conn.execute(
+        "SELECT identifier FROM accounts WHERE id = ?", (a,))} == who  # fmt: skip
+
+
+def test_a_texts_phone_number_stays_its_sender_beside_a_from_only_a_further_column_gives(tmp_path):
+    """As where the first From column alone is read: the number is not passed over for another."""
+    head = ["Sender", "Phone Number", "From", "To", "Direction", "Timestamp", "Body"]
+    row = [None, "+15550004", "+15550001", "+15550002", "Incoming", XL_ROW[4], "hello"]
+    conn = _sheet(tmp_path, "SMS Messages", head, row)
+    sql = "SELECT identifier FROM accounts JOIN messages ON sender_account_id = accounts.id"
+    assert conn.execute(sql).fetchall() == [("+15550004",)]
+    assert set(_flags(_payload(conn))) == {"text_names_several"}
+    # no account of the other: a claim about them stays open, as one about somebody not in the case
+    assert "+15550001" not in {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    # one person in both columns is one sender
+    same = _sheet(tmp_path, "SMS Messages", head, [None, "+15550001", *row[2:]])
+    assert same.execute(sql).fetchall() == [("+15550001",)] and not _flags(_payload(same))
+
+
+def test_someone_only_a_texts_further_parties_column_names_beside_its_sender_gets_no_account(
+    tmp_path,
+):
+    """They are on no side, so "no contact" with them would pass on this very text."""
+    head = ["Phone Number", "Parties", "From", "To", "Direction", "Timestamp", "Body"]
+    row = [None, "From: +15550001", "+15550004", "+15550002", "Incoming", XL_ROW[4], "hello"]
+    conn = _sheet(tmp_path, "SMS Messages", head, row)
+    held = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    assert held == {"+15550002", "+15550004"}
+    assert set(_flags(_payload(conn))) == {"text_names_several"}

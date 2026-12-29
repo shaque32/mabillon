@@ -26,8 +26,12 @@ ON_4TH = window(datetime(2026, 3, 4), datetime(2026, 3, 5), "March 4", tz="UTC")
 OUT, IN = field("Direction", "Outgoing"), field("Direction", "Incoming")
 
 
+def party(number: str, *more: str) -> str:
+    return model("Party", field("Identifier", number), *more)
+
+
 def side(name: str, number: str, *more: str) -> str:
-    return one(name, model("Party", field("Identifier", number), *more))
+    return one(name, party(number, *more))
 
 
 def owner(yes: bool) -> str:
@@ -90,6 +94,7 @@ NAMING_BOTH = {
     "a caller with two numbers": [side("From", A, field("Identifier", D)), side("To", B), IN],
     "a second callee marked the owner": [
         side("From", B, owner(False)), side("To", OWNER, owner(True)), side("To", A), OUT],
+    "two directions": [side("From", A), side("To", B), IN, OUT],
 }  # fmt: skip
 
 
@@ -156,7 +161,12 @@ def test_a_call_of_a_kind_the_claim_does_not_name_holds_nothing(tmp_path, kind, 
     assert (rid in counted(conn, "eq", 0, call_kinds=["video"]).detail) is held
 
 
-@pytest.mark.parametrize(("second", "held"), [(A, True), (D, False)])
+@pytest.mark.parametrize(
+    ("second", "held"),
+    [([side("From", A)], True), ([side("From", D)], False),
+     ([side("From", A), side("To", OWNER, owner(True))], True)],
+    ids=["two senders", "two senders, one a stranger", "sent, with the owner among the receivers"],
+)  # fmt: skip
 def test_a_text_with_no_side_in_other_peoples_chat_holds_their_claims_open(tmp_path, second, held):
     """No other message of its chat names either of them, so only the list ties it to them."""
 
@@ -171,9 +181,10 @@ def test_a_text_with_no_side_in_other_peoples_chat_holds_their_claims_open(tmp_p
                      f"{inside}</multiModelField>", id=name)  # fmt: skip
 
     to_owner = side("To", OWNER, owner(True))
+    first = [side("From", C)] if len(second) == 1 else []
     chats = [
         chat("c1", text(1, side("From", C), to_owner, IN),
-             text(4, side("From", C), side("From", second), side("To", B), OUT)),
+             text(4, *first, *second, side("To", B), OUT)),
         chat("c2", text(2, side("From", A), to_owner, IN)),
         chat("c3", text(8, side("From", D), to_owner, IN)),
     ]  # fmt: skip
