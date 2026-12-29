@@ -5604,13 +5604,29 @@ def test_coderabbit_on_e5104e2_a_phone_is_searched_only_when_every_checked_row_s
         'On March 12, 2026, PETROV last wrote to @northstar: "need 2 more by friday".',
         # the party written first is the one the message went to
         'On March 12, 2026, PETROV received from @northstar: "need 2 more by friday".',
-        'On March 12, 2026, PETROV was sent a message by @northstar: "need 2 more by friday".',
-        'On March 12, 2026, PETROV was texted by @northstar: "need 2 more by friday".',
     ],
 )
 def test_claude_review_on_76ef80b_what_no_row_reads_gets_an_event(conn, text):
     made, filler = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
     assert "event" in {a.template_id for a in made}, (text, filler.drops)
+
+
+@pytest.mark.usefixtures("any_date_or_length")
+@pytest.mark.parametrize("act", ["sent a message", "texted"])
+def test_claude_review_on_76ef80b_a_passive_gets_an_event_from_its_sender_only(conn, act):
+    text = f'On March 12, 2026, PETROV was {act} by @northstar: "need 2 more by friday".'
+    right = [
+        {k: v for k, v in p.items() if k != "people"} | {"handles": ["@northstar"]}
+        if p["template_id"] == "sender"
+        else p
+        for p in C05_ANSWER
+    ]
+    made, filler = build_text(conn, text, ClaimType.COMMUNICATION, right)
+    assert "event" in {a.template_id for a in made}, (text, filler.drops)
+    # C05's own answer names PETROV as the sender, whom the message went to: nothing is tested
+    # (Claude duet on #399)
+    made, filler = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
+    assert made == [] and any("not its sender" in d.reason for d in filler.drops)
 
 
 @pytest.mark.parametrize(

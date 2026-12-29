@@ -8,8 +8,9 @@
     in another app, when it was under way in the claimed time, or when it has no usable time. A call
     between two listeners, without the speaker, does not count. On a "group call", a call of any of
     them does, since a row names two people, and so does one whose row names nobody. "REYES said,
-    (quote)" names one person, so any call of theirs, or on their phone, counts. With no such call, with an app or a word for a message in the
-    claim ("told DIAZ on Signal", not "on a Signal call" or "on a group call"; "wrote to DIAZ"), or
+    (quote)" names one person, so any call of theirs, or on their phone, counts. With no such call,
+    with an app or a word for a message in the claim ("told DIAZ on Signal", not "on a Signal call"
+    or "on a group call"; "wrote to DIAZ"), or
     with the words typed that day, nothing changes (`core/audit/told_or_typed.py`).
     The testability step does the same (0.3.0 to 0.4.0; still off by default).
     An identity link decided after an audit makes verify-bundle say its tries were not re-run.
@@ -32,7 +33,8 @@
     REYES's own message could make "DIAZ asked REYES, (quote)" supported, and a right "REYES sent
     DIAZ (quote)" contradicted. "REYES was sent (quote) by DIAZ" and "REYES received (quote) from
     DIAZ" are read the same way. A phone number or handle written there must be tested as whom the
-    message went to.
+    message went to; "sent @northstar an SMS" is not tested where "SMS" may mean two apps, as
+    "texted @northstar an SMS" already was not.
 - Where: PR #399
 - Verified: `tests/test_told_or_typed.py`. 4,000 random logs against such claims, checked on the raw
   rows and a hidden list of what was said aloud: 216 wrong "contradicted" before, 0 now, and the
