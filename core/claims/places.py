@@ -256,9 +256,8 @@ def _rows(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place | No
         return None
     p, rows = hits[0]
     spans = [rows[n] for n in sorted(numbers)]
-    head = re.match(r"[^\n]*", p.text)
-    if head and not re.match(r"\s*\d", head.group(0)):
-        spans.insert(0, head.span())
+    top = min(s for s, _ in rows.values())  # the table's name and its column names stand above
+    spans[:0] = [m.span() for m in re.finditer(r"[^\n]+", p.text[:top]) if m.group(0).strip()]
     return _place("row", p, spans, f"Table {name}")
 
 

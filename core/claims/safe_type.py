@@ -1266,7 +1266,171 @@ _FILMED = re.compile(
 )
 
 
+# A phone that people sent, received, exchanged or changed is a thing, not a record: "exchanged 14
+# messages and phones", "sent DIAZ a phone", "an exchange of phones".
+_THING = re.compile(
+    r"(?:(?:cell|smart|i|tele)?-?phones?|ipads?|handsets?|devices?|tablets?|computers?|laptops?|sims?)",
+    re.I,
+)
+_HANDS_OVER = re.compile(
+    r"exchang(?:e[sd]?|ing)|sen(?:ds?|t|ding)|receiv(?:e[sd]?|ing)|shar(?:e[sd]?|ing)|gets?|got"
+    r"|forward(?:s|ed|ing)?|post(?:s|ed|ing)?|chang(?:e[sd]?|ing)|return(?:s|ed|ing)?|receipt",
+    re.I,
+)
+_ON_ITS_WAY = _w(
+    "between among on from to via using with by over through in of across at for inside per under"
+)
+_CLAUSE_WORDS = _w(
+    "that which who when where while before after during until since called texted "
+    "messaged emailed dialed dialled phoned rang contacted answered replied reached shows showed "
+    "show was were is are had has have"
+)
+_ARTICLES = _w("the a an his her their its my our your this that these those another")
+_AMOUNTS = _w(
+    "one two three four five six seven eight nine ten second third both several some any all each"
+)
+_JOINS = frozenset(("and", "or", ",", "&"))
+_BEING = _w("was were been being is are be")
+_ACTS = re.compile(  # a clause goes on after its subject: "and the phone received nine"
+    r"(?!(?:used|named|called|labeled|marked)$)\w+ed|sent|was|were|is|are|had|has|have|did|does"
+    r"|shows?|contains?|holds?|got|made|rang",
+    re.I,
+)
+
+
+def _handed_over(bare: str) -> str | None:
+    """The words that say a phone or a like thing changed hands; None for a phone that a message
+    went between, from or to, one that a record goes with ("a phone call", "sent the phone two
+    texts"), and one that itself did something ("and the other phone received nine"). In doubt it
+    did: a person then reads the claim, where checks on the messages alone would settle it."""
+    words = [w for w in _TOKEN.findall(_undated(bare).replace("\u2019", "'")) if w != "-"]
+    plain = [w.strip(".'\"").casefold() for w in words]
+    size = len(words)
+
+    def stops(at: int) -> bool:
+        """A sentence or a part of one ends here."""
+        w = plain[at]
+        return w in ("", ";", ":", "(", ")") or (words[at].endswith(".") and len(w) > 3)
+
+    def counts(at: int) -> bool:
+        """An article or a number that opens a noun's own words; not the 1 of "Item 1"."""
+        w = plain[at]
+        named = at > 0 and plain[at - 1] in ("item", "exhibit", "device", "phone", "no")
+        return w in _ARTICLES or w in _AMOUNTS or (w.isdigit() and not named)
+
+    def record_next(at: int) -> bool:
+        """A record follows with no word that parts it from the phone ("the phone two texts")."""
+        if plain[at : at + 2] == ["ending", "in"]:
+            at += 3  # "the phone ending in 0134 six texts"
+        for n in range(at, min(at + 5, size)):
+            if plain[n] in _RECORDS or plain[n] in ("number", "numbers", "data", "nothing"):
+                return True
+            if stops(n) or plain[n] in _ON_ITS_WAY | _CLAUSE_WORDS | _JOINS:
+                return False
+        return False
+
+    def handed(at: int) -> bool:
+        """A verb of handing over, with an adverb or two before it, and no record after it."""
+        for n in range(at, min(at + 4, size)):
+            if _HANDS_OVER.fullmatch(plain[n]):
+                return not record_next(n + 1)
+            if stops(n) or plain[n] in _ON_ITS_WAY | _JOINS:
+                return False
+        return False
+
+    for at in range(size):
+        # "Item 1 was returned", "sent Item 1 to DIAZ": the item is the phone itself
+        item = plain[at] in ("item", "exhibit") and at + 1 < size and plain[at + 1][:1].isdigit()
+        if not (item or _THING.fullmatch(plain[at])) or "'" in words[at + item].strip("'"):
+            continue
+        end = at + 1 + (item or plain[at + 1 : at + 2] in (["card"], ["cards"]))
+        ends = end >= size or words[end - 1].endswith(".") or stops(end)
+        # the phone's own words ("one of his old phones") begin at `head`
+        head = at
+        while head > 0 and at - head < 8:
+            prev = plain[head - 1]
+            if head < at and counts(head):
+                if prev == "of" and head > 1 and counts(head - 2):
+                    head -= 2
+                    continue
+                if not counts(head - 1):
+                    break
+            elif prev in _ON_ITS_WAY | (_CLAUSE_WORDS - _ARTICLES) | _JOINS:
+                break
+            elif stops(head - 1) or _HANDS_OVER.fullmatch(prev):
+                break
+            head -= 1
+        own = plain[head:at]
+        lead = plain[head - 1] if head else ""
+        # back to the verb, or to where another clause begins
+        k = head - 1
+        while k >= 0 and head - k <= 14 and not _HANDS_OVER.fullmatch(plain[k]):
+            if plain[k] in _CLAUSE_WORDS or stops(k):
+                break
+            k -= 1
+        between = plain[k + 1 : head]
+        ways = [w for w in between if w in _ON_ITS_WAY]
+        after = "" if ends else plain[end]
+        # "from Item 1 and the phone" is where they came from; "and a phone" is a thing
+        a_thing = not own or any(counts(n) and plain[n] != "the" for n in range(head, at))
+        at_an_end = lead in _ON_ITS_WAY or (
+            lead in _JOINS and ways != [] and not (a_thing and ways[-1] not in ("between", "among"))
+        )
+        # "the phone he received from PETROV"
+        if not ends:
+            who = end + (after in ("that", "which", ","))
+            if who < size and (
+                plain[who] in ("he", "she", "they", "i", "we") or words[who][:1].isupper()
+            ):
+                for n in range(who + 1, min(who + 5, size)):
+                    if stops(n) or plain[n] in _ON_ITS_WAY | _JOINS:
+                        break
+                    if _HANDS_OVER.fullmatch(plain[n]):
+                        if not record_next(n + 1) and "," not in plain[end:n]:
+                            return " ".join(words[head : n + 1])
+                        break
+        # "on the phone sent to him by PETROV", never "14 messages on the phone sent to DIAZ"
+        if not ends and not item and lead in _ON_ITS_WAY and end + 1 < size:
+            of_a_record = head > 1 and plain[head - 2] in _RECORDS - {"times"}
+            if (
+                _HANDS_OVER.fullmatch(after)
+                and plain[end + 1] in ("to", "from", "by")
+                and (a_thing or not of_a_record)
+            ):
+                return " ".join(words[head : end + 1])
+        # "phones were exchanged", "phones and 14 messages had been sent to DIAZ"; "and the phone
+        # was returned" is about the phone, "from Item 1 and the phone were" about what they sent
+        plural = "was" not in plain[end : end + 4] and not (own and a_thing)
+        if not ends and lead not in _ON_ITS_WAY and not (lead in _JOINS and ways and plural):
+            for n in range(end, min(end + 9, size)):
+                if stops(n) or plain[n] in _ON_ITS_WAY or (n > end + 1 and plain[n] == "that"):
+                    break
+                if plain[n] in _BEING and (after in _JOINS or plain[n - 1] not in _RECORDS):
+                    if handed(n + 1):
+                        return " ".join(words[head : n + 2])
+        if k < 0 or not _HANDS_OVER.fullmatch(plain[k]) or record_next(end):
+            continue
+        if item and k != head - 1:
+            continue
+        said = " ".join(words[k:end])
+        if between == ["of"] and not plain[k].endswith("ed"):
+            return said  # "an exchange of phones"
+        if after == "of":  # "and the phone of DIAZ sent two"
+            after = next((w for w in plain[end + 1 : end + 5] if _ACTS.fullmatch(w)), "")
+        if lead in _JOINS:
+            if own and _ACTS.fullmatch(after):
+                continue
+            if not at_an_end or (after in ("to", "from") and ways[-1] not in ("between", "among")):
+                return said
+        elif not at_an_end and (_HANDS_OVER.fullmatch(lead) or not _ACTS.fullmatch(lead)):
+            if lead not in _PAST or lead == "sent":
+                return said  # "sent DIAZ a phone", "sent to DIAZ the phone"
+    return None
+
+
 def _done_to_the_phone(bare: str) -> str | None:
+    if words := _handed_over(bare):
+        return words
     for m in itertools.chain(_DONE_TO_IT.finditer(bare), _TO_IT_BY.finditer(bare)):
         if m.group("done") not in _REACHES_IT:
             return " ".join(m.group(0).split())

@@ -9,7 +9,7 @@ import time
 import pytest
 
 from core.audit._llm_json import CloudPaused
-from core.claims import extract, left_out, limits, places, written
+from core.claims import extract, guard, left_out, limits, places, written
 from core.claims.extract import names_not_in, quotes_in, whole_words
 from core.claims.places import Place, stray_days
 from core.claims.propose import load_paragraphs, propose_claims
@@ -647,9 +647,18 @@ IF = 'On March 3, 2026, ROSS wrote VANN: "If you pay I will bring the car."'
         (SENT, "ROSS sent VANN a message on March 3, 2026.", []),
         (SENT, "ROSS replied to VANN on March 3, 2026.", []),
         (SENT, "ROSS paid VANN on March 3, 2026.", ["reworded", "lost"]),
+        (SENT, "ROSS pays VANN on March 3, 2026.", ["reworded", "lost"]),
+        (SENT, "ROSS made a payment to VANN on March 3, 2026.", ["reworded", "lost"]),
+        (SENT, "The communication from ROSS to VANN occurred on March 3, 2026.", []),
+        (SENT, "The recipient of ROSS's message of March 3, 2026 was VANN.", []),
+        (
+            'On March 3, 2026, ROSS wrote VANN: "I did not send the money and did not meet DIAZ."',
+            "ROSS wrote VANN on March 3, 2026 that he did not send money and did not meet DIAZ.",
+            ["reworded"],
+        ),
         (
             SENT,
-            "ROSS wrote VANN that he did not send it and did not meet DIAZ.",
+            "ROSS wrote VANN on March 3, 2026 that he did not send it and did not meet DIAZ.",
             ["reworded", "added"],
         ),
         (IF, "ROSS told VANN on March 3, 2026 that he would bring the car.", ["reworded", "lost"]),
@@ -694,3 +703,424 @@ def test_a_word_that_only_looks_like_a_condition_does_not_hide_a_lost_one():
         claim, "On March 3, 2026, ROSS sent money to VANN if DIAZ paid.", "event"
     )
     assert [x.words for x in found] == ["if"]
+
+
+HANDED = """REYES and DIAZ exchanged 14 messages and phones on March 5, 2026.
+REYES sent DIAZ 14 messages and phones on March 5, 2026.
+REYES received phones from DIAZ on March 5, 2026.
+REYES and DIAZ exchanged two phones on March 5, 2026.
+REYES sent DIAZ a phone on March 5, 2026.
+REYES sent to DIAZ two phones on March 5, 2026.
+REYES sent messages to DIAZ and a phone on March 5, 2026.
+REYES sent DIAZ a SIM card on March 5, 2026.
+REYES changed phones on March 5, 2026.
+14 messages and two phones were exchanged on March 5, 2026.
+A phone was sent to DIAZ on March 5, 2026."""
+BETWEEN_PHONES = """REYES and DIAZ exchanged 14 messages between their phones on March 5, 2026.
+The two phones exchanged 14 messages on March 5, 2026.
+REYES received a phone call from DIAZ on March 5, 2026.
+Item 1 sent the second device two texts on March 5, 2026.
+Item 1 received calls from two phones on March 5, 2026.
+The phone was sent 14 messages on March 5, 2026.
+Item 1 received 14 messages, and the other phone received nine on March 5, 2026."""
+
+
+@pytest.mark.parametrize("kind", ["count", "communication"])
+def test_a_phone_that_changed_hands_is_no_record(kind):
+    """The phones went with the messages, and checks alone could settle the whole claim."""
+    for claim in HANDED.splitlines():
+        moved = rests_outside(claim, kind)
+        assert moved is not None and moved[0] is ClaimType.EVENT, claim
+    for claim in BETWEEN_PHONES.splitlines():
+        assert rests_outside(claim, kind) is None, claim
+
+
+@pytest.mark.parametrize(
+    ("claim", "paragraph", "kind", "lost"),
+    [
+        ("Item 1 shows 14 calls to DIAZ.", "Item 1 shows 14 calls to DIAZ on March 5, 2026.",
+         "count", ["March 5, 2026"]),
+        ("No calls to DIAZ appear on Item 1.",
+         "No calls to DIAZ appear on Item 1 in March 2026.", "absence", ["March 2026"]),
+        ("No calls to DIAZ appear on Item 1.",
+         "That night, no calls to DIAZ appear on Item 1.", "absence", ["That night"]),
+        ("Item 1 shows 14 calls to DIAZ in March 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 5, 2026.", "count", []),
+        ("Item 1 shows 14 calls to DIAZ.", "Item 1 shows 14 calls to DIAZ.", "count", []),
+    ],
+)  # fmt: skip
+def test_a_count_or_an_absence_that_lost_its_day_is_marked(claim, paragraph, kind, lost):
+    """ "Accept all" took it, and the audit tested it against every day on the phone."""
+    assert [x.words for x in limits.lost_limits(claim, paragraph, kind)] == lost
+
+
+def test_a_condition_that_opens_the_sentence_is_marked_too():
+    claim = "REYES called DIAZ at 9:05 p.m. on March 5, 2026."
+    for lead in ("If", "Unless"):
+        said = f"{lead} {claim[:-1]}, the log is wrong."
+        assert [x.words for x in limits.lost_limits(claim, said, "communication")] == [lead]
+    assert not limits.lost_limits(claim, f"In Case No. 26-cr-1, {claim}", "communication")
+
+
+def test_a_range_of_hours_is_no_date():
+    assert guard.names_no_record("REYES called DIAZ between 2130-2245 hours.", "communication")
+    assert guard.names_no_record("REYES called DIAZ from 2130-2245.", "communication")
+    assert not guard.names_no_record("REYES called DIAZ at 21:30 on 2026-03-05.", "communication")
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("Item 1 shows 14 calls to DIAZ on that date.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ that same day.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ on 3/5.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ during 2026.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ over the weekend.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ in March.", "Item 1 shows 14 calls to DIAZ."),
+        ("On March 5, 2026, REYES made 14 calls to DIAZ after 9 p.m.",
+         "REYES made 14 calls to DIAZ after 9 p.m."),
+        ("Item 1 shows 14 calls to DIAZ on March 5 and March 7, 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 5, 2026."),
+        ("Item 1 shows 14 calls to DIAZ on March 5, 6 and 7, 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 5, 2026."),
+        ("Item 1 shows 14 calls to DIAZ on March 5th and 7th, 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 5, 2026."),
+        ("Item 1 shows 14 calls to DIAZ on March 5, 2026 and on March 7, 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 7, 2026."),
+        ("Item 1 shows 14 calls to DIAZ on Friday and Saturday.",
+         "Item 1 shows 14 calls to DIAZ on Friday."),
+        ("Item 1 shows 14 calls to DIAZ in March and April.",
+         "Item 1 shows 14 calls to DIAZ in March."),
+        ("Item 1 shows 14 calls to DIAZ over three days in March 2026.",
+         "Item 1 shows 14 calls to DIAZ over three days."),
+        ("REYES made 14 calls to DIAZ on March 5, 2026, and agents arrested him.",
+         "REYES made 14 calls to DIAZ."),
+        ("On March 5, 2026, the day he was arrested, REYES made 14 calls to DIAZ.",
+         "REYES made 14 calls to DIAZ."),
+        ("I examined the phone for March 5, 2026 and found 14 calls to DIAZ.",
+         "The phone has 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ on March 5 and April 5, 2026.",
+         "Item 1 shows 14 calls to DIAZ on April 5, 2026."),
+        ("Item 1 shows 14 calls to DIAZ in March 2025 and March 2026.",
+         "Item 1 shows 14 calls to DIAZ in March 2026."),
+        ("Item 1 shows 14 calls to DIAZ on 5 March and 7 March 2026.",
+         "Item 1 shows 14 calls to DIAZ on 5 March 2026."),
+        ("Item 1 shows 14 calls to DIAZ on March 5, 2026 as well as March 7, 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 5, 2026."),
+        ("Item 1 shows 14 calls to DIAZ the day before.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ a week later.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ on March 5, 2026.",
+         "Item 1 shows 14 calls to DIAZ during the period."),
+        ("In early March REYES made 14 calls to DIAZ.", "REYES made 14 calls to DIAZ."),
+        ("In late April REYES made 14 calls to DIAZ.", "REYES made 14 calls to DIAZ."),
+        ("Between March and May REYES made 14 calls to DIAZ.", "REYES made 14 calls to DIAZ."),
+        ("Last March REYES made 14 calls to DIAZ.", "REYES made 14 calls to DIAZ."),
+    ],
+)  # fmt: skip
+def test_a_count_that_lost_its_day_is_marked(source, claim) -> None:
+    assert _marks(source, claim, "count")
+    none = source.replace("14 calls", "no calls"), claim.replace("14 calls", "no calls")
+    assert _marks(*none, "absence")
+    assert not _marks(source, source, "count")
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("Item 1, seized on March 5, 2026, contains 14 calls to DIAZ.",
+         "Item 1 contains 14 calls to DIAZ."),
+        ("On March 5, 2026, I reviewed Item 1, which contains 14 calls to DIAZ.",
+         "Item 1 contains 14 calls to DIAZ."),
+        ("Item 1 contains 14 calls to April JONES.", "Item 1 contains 14 calls to JONES."),
+        ("Item 1 contains 14 calls between DIAZ and April JONES.",
+         "Item 1 contains 14 calls between DIAZ and JONES."),
+        ("On March 5, 2026, pursuant to a search warrant, I reviewed Item 1, which contains 14"
+         " calls to DIAZ.", "Item 1 contains 14 calls to DIAZ."),
+        ("I reviewed Item 1 on March 5, 2026 and found 14 calls to DIAZ.",
+         "Item 1 contains 14 calls to DIAZ."),
+        ("On March 5, 2026, Detective DOE examined Item 1, which contains 14 calls to DIAZ.",
+         "Item 1 contains 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ on 3/5 and 3/7.",
+         "Item 1 shows 14 calls to DIAZ on March 5 and March 7."),
+        ("Item 1 shows 14 calls on March 5, 2026 and nine texts on March 7, 2026.",
+         "Item 1 shows nine texts on March 7, 2026."),
+        ("Item 1 contains 14 calls that may be to DIAZ on March 5, 2026.",
+         "Item 1 contains 14 calls that may be to DIAZ on March 5, 2026."),
+    ],
+)  # fmt: skip
+def test_the_day_a_phone_was_seized_or_read_is_not_the_day_of_its_calls(source, claim) -> None:
+    assert _marks(source, claim, "count") == []
+
+
+def test_the_day_of_the_calls_reviewed_is_kept() -> None:
+    source = "I reviewed 14 calls to DIAZ on March 5, 2026."
+    assert _marks(source, "Item 1 shows 14 calls to DIAZ.", "count") == ["March 5, 2026"]
+
+
+@pytest.mark.parametrize(
+    ("message", "claim"),
+    [
+        ("I was not there", "ROSS was there"),
+        ("I never had it", "ROSS had it"),
+        ("I did not do it", "ROSS did it"),
+        ("Never send it", "ROSS requested it from VANN on March 3, 2026"),
+    ],
+)
+def test_the_opposite_of_a_quoted_message_is_marked(message, claim) -> None:
+    source = f'On March 3, 2026, ROSS texted VANN, "{message}."'
+    marks = {x.kind for x in limits.lost_limits(f"{claim}.", source, ClaimType.EVENT, source)}
+    assert "reworded" in marks
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The first message from ROSS to VANN was on March 3, 2026.",
+        "ROSS authored a message to VANN on March 3, 2026.",
+        "ROSS texted VANN on March 3, 2026.",
+        "VANN heard from ROSS on March 3, 2026.",
+    ],
+)
+def test_a_claim_that_only_a_message_was_sent_tells_nothing_of_it(claim) -> None:
+    source = 'On March 3, 2026, ROSS texted VANN for the first time, "Never send it."'
+    assert _marks(source, claim, "communication", source) == []
+
+
+@pytest.mark.parametrize(
+    ("opening", "marked"),
+    [
+        ("IF", True), ("UNLESS", True), ("Assuming", True), ("Assuming that", True), ("Had", True),
+        ("In case", True), ("In case file 12,", False), ("In Case No. 12,", False),
+    ],
+)  # fmt: skip
+def test_a_condition_that_opens_a_sentence(opening, marked) -> None:
+    source = f"{opening} REYES called DIAZ on March 5, 2026, the meeting took place."
+    assert bool(_marks(source, "REYES called DIAZ on March 5, 2026.")) is marked
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "REYES and DIAZ exchanged 14 messages and iPhones",
+        "REYES sent DIAZ an iPhone",
+        "REYES sent DIAZ the SUBJECT PHONE",
+        "REYES and DIAZ exchanged 14 messages and the phones",
+        "REYES and DIAZ exchanged 14 messages and the SIM card",
+        "REYES sent messages to DIAZ and a second phone",
+        "REYES sent messages to DIAZ and four phones",
+        "REYES and DIAZ exchanged phones twice",
+        "There was an exchange of phones between REYES and DIAZ",
+        "Phones and 14 messages were exchanged by REYES and DIAZ",
+        "REYES called DIAZ twice, and the phone had been returned to him",
+        "The SUBJECT PHONE was later returned to REYES",
+        "The phones were exchanged after two calls",
+        "REYES sent DIAZ a phone after the call",
+        "REYES sent one of his phones to DIAZ",
+        "REYES sent 14 messages to DIAZ and the phone to PETROV",
+        "REYES called DIAZ from the phone he received from PETROV",
+        "REYES sent to DIAZ the phone",
+        "REYES received a call from DIAZ, and the phone was returned to DIAZ",
+        "14 messages were exchanged between REYES and DIAZ, and two phones were exchanged",
+        "After two calls from DIAZ, the phone was returned to him",
+        "REYES called DIAZ 14 times on the phone sent to him by PETROV",
+        "REYES texted DIAZ nine times using a phone received from PETROV",
+        "REYES sent 14 messages from Item 1, and Item 1 was returned to DIAZ",
+    ],
+)
+def test_a_phone_that_changed_hands_however_it_is_said(act) -> None:
+    assert rests_outside(f"{act} on March 5, 2026.", ClaimType.COUNT)
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "REYES sent DIAZ a message and then called his phone at 9:05 p.m.",
+        "REYES texted DIAZ, received no reply and called DIAZ's phone",
+        "Item 1 sent DIAZ a message and called two phones",
+        "Item 1 received 14 messages from Item 2 and the SUBJECT PHONE",
+        "Item 1 received 14 messages and the SUBJECT PHONE received nine",
+        "Item 1 sent nine texts and the phone of DIAZ sent two",
+        "Item 1 received a call from the phone and a text from the tablet",
+        "14 messages were sent to the phone and received by the tablet",
+        "The phone received a call and messages were exchanged",
+        "The SUBJECT PHONE was sent two texts",
+        "Item 1 was sent two texts",
+        "Item 1 and Item 2 exchanged 14 messages",
+        "Item 1 shows 14 messages on the phone sent to DIAZ",
+        "Item 1 received 14 calls from DIAZ, and Item 2 received nine",
+        "REYES sent DIAZ 14 texts from one of his phones",
+        "Messages between Item 1 and the SUBJECT PHONE were exchanged",
+    ],
+)
+def test_a_phone_that_a_message_went_to_did_not_change_hands(act) -> None:
+    assert rests_outside(f"{act} on March 5, 2026.", ClaimType.COMMUNICATION) is None
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("In March 2026, REYES sent an average of 45 messages a day to DIAZ.",
+         "REYES sent 45 messages to DIAZ in March 2026."),
+        ("In March 2026, REYES sent 45 messages per day to DIAZ.",
+         "REYES sent 45 messages to DIAZ in March 2026."),
+        ("In March 2026, REYES averaged 45 messages to DIAZ.",
+         "REYES sent 45 messages to DIAZ in March 2026."),
+        ("In March 2026, REYES sent DIAZ 45 messages, excluding deleted messages.",
+         "REYES sent DIAZ 45 messages in March 2026."),
+        ("In March 2026, REYES sent DIAZ 45 messages, not counting group chats.",
+         "REYES sent DIAZ 45 messages in March 2026."),
+        ("REYES sent DIAZ 14 messages on May 2-4, 2026.",
+         "REYES sent DIAZ 14 messages on May 2, 2026."),
+        ("REYES sent DIAZ 14 messages over the holiday weekend.", "REYES sent DIAZ 14 messages."),
+    ],
+)  # fmt: skip
+def test_a_rate_an_exclusion_or_a_run_of_days_lost_from_a_count_is_marked(source, claim) -> None:
+    assert _marks(source, claim, "count")
+    assert not _marks(source, source, "count")
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("On March 5, 2026, REYES sent DIAZ 45 messages in a day.",
+         "On March 5, 2026, REYES sent DIAZ 45 messages."),
+        ("On March 5, 2026, REYES sent DIAZ 45 messages, and each was read.",
+         "On March 5, 2026, REYES sent DIAZ 45 messages."),
+    ],
+)  # fmt: skip
+def test_a_count_that_is_no_rate_is_not_marked(source, claim) -> None:
+    assert _marks(source, claim, "count") == []
+
+
+@pytest.mark.parametrize(
+    ("source", "marked"),
+    [
+        ("It is unclear whether REYES called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("Agents are looking into whether REYES called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("Presumably REYES called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES presumably called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES is believed to have called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES or LUNA called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES called DIAZ or LUNA at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES called DIAZ at 9:05 p.m. on March 5, 2026.", False),
+    ],
+)
+def test_what_the_document_leaves_open_is_not_told_as_a_fact(source, marked) -> None:
+    claim = "REYES called DIAZ at 9:05 p.m. on March 5, 2026."
+    assert bool(_marks(source, claim)) is marked
+
+
+def test_two_names_of_one_person_are_not_two_people() -> None:
+    source = 'Item 1 was seized from PAVEL ORLOV ("ORLOV" or "SUBJECT-1"), also known as "PASHA".'
+    assert _marks(source, 'PAVEL ORLOV is also known as "PASHA".', "event") == []
+
+
+def test_a_denial_of_either_is_a_denial_of_each() -> None:
+    source = "On March 5, 2026, REYES did not call DIAZ or LUNA."
+    assert _marks(source, "On March 5, 2026, REYES did not call DIAZ.", "absence") == []
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("On March 5, 2026, ROSS called VANN two or three times.",
+         "On March 5, 2026, ROSS called VANN 3 times."),
+        ("On March 5, 2026, ROSS called VANN 2 to 3 times.",
+         "On March 5, 2026, ROSS called VANN two times."),
+        ("On March 5, 2026, ROSS called VANN between 2 and 3 times.",
+         "On March 5, 2026, ROSS called VANN 2 times."),
+        ("On March 5, 2026, ROSS sent VANN no messages after 9:05 p.m.",
+         "On March 5, 2026, ROSS sent VANN no messages."),
+        ("Between March 1 and March 5, 2026, ROSS sent VANN 45 messages between 11 p.m. and 5 a.m.",
+         "Between March 1 and March 5, 2026, ROSS sent VANN 45 messages."),
+        ("On March 5, 2026, there were no Signal calls between ROSS and VANN.",
+         "On March 5, 2026, there were no calls between ROSS and VANN."),
+        ("On March 5, 2026, there were 45 calls between ROSS and VANN over Signal.",
+         "On March 5, 2026, there were 45 calls between ROSS and VANN."),
+        ("On March 5, 2026, there were 45 unanswered calls between ROSS and VANN.",
+         "On March 5, 2026, there were 45 calls between ROSS and VANN."),
+        ("On March 5, 2026, ROSS sent VANN 45 messages a night.",
+         "On March 5, 2026, ROSS sent VANN 45 messages."),
+        ("On March 5, 2026, ROSS sent VANN 45 messages an hour.",
+         "On March 5, 2026, ROSS sent VANN 45 messages."),
+        ("In 2026, ROSS sent VANN 45 messages a month.", "In 2026, ROSS sent VANN 45 messages."),
+        ("On average, in March 2026 ROSS sent VANN 45 messages.",
+         "In March 2026 ROSS sent VANN 45 messages."),
+        ("Excluding group chats, in March 2026 ROSS sent VANN 45 messages.",
+         "In March 2026 ROSS sent VANN 45 messages."),
+    ],
+)  # fmt: skip
+def test_a_range_an_hour_an_app_or_a_rate_lost_from_a_set_is_marked(source, claim) -> None:
+    kind = "absence" if " no " in claim else "count"
+    assert _marks(source, claim, kind)
+    assert not _marks(source, source, kind)
+
+
+@pytest.mark.parametrize(
+    ("source", "marked"),
+    [
+        ("On March 5, 2026, ROSS called VANN before 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN after 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN no later than 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN prior to 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN between 9:05 p.m. and 9:20 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN for 10 to 15 minutes at 9:05 p.m.", False),
+        ("On March 5, 2026, either ROSS or LUNA called VANN at 9:05 p.m.", True),
+        ("On March 5, 2026, ROSS called VANN at 9:05 p.m.", False),
+        ("On March 5, 2026, ROSS called VANN at 9:05 p.m., a day later than planned.", False),
+    ],
+)
+def test_a_time_given_only_as_a_limit_is_not_told_as_the_time(source, marked) -> None:
+    assert bool(_marks(source, "On March 5, 2026, ROSS called VANN at 9:05 p.m.")) is marked
+
+
+def test_a_length_given_as_a_range_is_not_told_as_one_end() -> None:
+    source = "The call on March 5, 2026 lasted 10 to 15 minutes."
+    assert _marks(source, "The call on March 5, 2026 lasted 15 minutes.") == ["10 to 15 minutes"]
+    assert _marks(source, "The call on March 5, 2026 lasted 10 minutes.")[-1:] == [
+        "10 to 15 minutes"
+    ]
+    assert _marks(source, "The call on March 5, 2026 lasted between 10 and 15 minutes.") == []
+
+
+def test_a_rate_in_other_words_is_the_same_rate() -> None:
+    a, b = ("ROSS sent VANN 45 messages per day.", "ROSS sent VANN 45 messages a day.")
+    assert _marks(a, b, "count") == [] and _marks(b, a, "count") == []
+
+
+NINE = "On March 5, 2026, at 9:20 p.m., ROSS called VANN."
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        "At 11:50 p.m. ROSS called VANN again, and thirty minutes later VANN texted ROSS.",
+        "At 11:50 p.m. ROSS called VANN again. 30 minutes later VANN texted ROSS.",
+        "At 11:50 p.m. ROSS called VANN again, and later VANN texted ROSS.",
+        "At 10:45 p.m. ROSS called VANN again. Eighty minutes after that call, VANN texted ROSS.",
+        "At 10:45 p.m. ROSS called VANN again. Seventy-five minutes later VANN texted ROSS.",
+        "At 10:45 p.m. ROSS called VANN again. One hundred minutes later VANN texted ROSS.",
+        "At 10:45 p.m. ROSS called VANN again. Several dozen minutes later VANN texted ROSS.",
+        "At 9:40 p.m. ROSS called VANN again, and three hours later VANN texted ROSS.",
+    ],
+)
+def test_no_day_past_midnight_by_a_length_or_a_later(own) -> None:
+    assert _kept(NINE, own, "March 5, 2026") is None
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        "Thirty minutes later, at 9:50 p.m., ROSS called VANN again.",
+        "At 9:50 p.m. ROSS called VANN again, and ten minutes later VANN texted ROSS.",
+        "At 9:50 p.m. ROSS called VANN again.",
+    ],
+)
+def test_a_length_that_stays_before_midnight_costs_no_day(own) -> None:
+    assert _kept(NINE, own, "March 5, 2026") == "March 5, 2026"
+
+
+def test_a_length_told_between_the_two_paragraphs_counts() -> None:
+    own = "During that meeting, VANN texted ROSS."
+    between = "Three hours after that call, VANN met ROSS at the lot."
+    assert _kept(NINE, own, "March 5, 2026", between) is None

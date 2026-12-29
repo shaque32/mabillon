@@ -587,8 +587,8 @@ WRITTEN = {
     # and the word list its parser takes apart
     "core/ingest/ufdr_check.py": {*COLUMN_NAMES, STATES},
 }
-# the files whose patterns read a claim's or a paragraph's own words, which may say one ("deleted
-# 88 messages")
+# the files whose patterns read a claim's or a paragraph's own words, which may say one
+# ("deleted 88 messages")
 CLAIM_READERS = {
     "core/audit/assumption_filler.py",
     "core/claims/limits.py",

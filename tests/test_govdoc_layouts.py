@@ -1196,6 +1196,34 @@ def _notes(conn, r: GovDocIngestResult) -> dict[str, str | None]:
     return {flat(p.text): page_break_note(conn, p.id) for p in r.paragraphs}
 
 
+def test_a_stamp_does_not_hide_that_a_paragraph_may_run_on(tmp_path, conn):
+    """It is read after the page's first paragraph, here the only one, so it stood between the two
+    and nothing said that the second may be the first's rest."""
+    first = body(["2. The log shows four calls that night."])
+    rest = "The last call took place on June 28, 2026."
+    for name, stamp in (("plain", []), ("stamped", [T(400, 60, "FILED 08/14/2026 CLERK")])):
+        path = write(
+            tmp_path / f"{name}.pdf", [body([MET]), [*first, *stamp], body([rest, RETURNED])]
+        )
+        r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(path, conn)
+        if stamp:
+            assert "FILED 08/14/2026 CLERK" in [flat(p.text) for p in r.paragraphs]
+            assert len(r.aside) == 1
+        assert "may be the rest of paragraph 2" in (_notes(conn, r)[rest] or ""), name
+
+
+def test_a_paragraphs_own_last_line_read_as_a_stamp_still_marks_it_cut(tmp_path, conn):
+    """Drawn first and at the foot, the line looks like a stamp; the rest must not look whole."""
+    tail = "but the call was not answered."
+    text = body(["2. Two calls were made.", "3. REYES called DIAZ at 9:05 p.m."], top=679)
+    pages = [body([MET]), [T(72, 715, tail), *text], body(["4. The phone was returned."])]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "t.pdf", pages), conn)
+    assert len(r.aside) == 1
+    (cut,) = [p for p in r.paragraphs if "REYES" in p.text]
+    assert {n for n, c in cut_ends(conn, r.govdoc.id).items() if c.ends} == {cut.para_no}
+    assert "ends mid-sentence" in (_notes(conn, r)[flat(cut.text)] or "")
+
+
 def test_both_halves_of_a_cut_sentence_say_so(tmp_path, conn):
     """A header the reader cannot tell from text stands between the halves."""
     pages = [body([MET, "2. None of"]), [T(72, 40, "Affidavit of J. Doe"), *body(["the calls was"
@@ -1419,3 +1447,21 @@ def test_a_raised_number_at_a_paragraphs_end_does_not_hide_the_next_number(tmp_p
     p += body(["3. He left."], top=118)
     r = parse(write(tmp_path / "t.pdf", [p]))
     assert [x.label for x in r.paragraphs] == ["1", "2", "3"]
+
+
+@pytest.mark.parametrize("apart", [True, False])
+def test_a_table_right_under_its_paragraph_is_no_cut_sentence(tmp_path, conn, apart):
+    """Its rows have no full stop. Taken for half a sentence, the whole table was never sent."""
+    rows = [("REYES", "DIAZ", "Mar 5", f"9:0{i} PM") for i in range(1, 7)]
+    head = body(["2. Table 1 lists the calls that the examiner found on Item 1."])
+    if apart:
+        table = [
+            T(72 + 90 * j, 104 + 14 * i, c) for i, r in enumerate(rows) for j, c in enumerate(r)
+        ]
+    else:
+        table = [T(72, 104 + 14 * i, " ".join(row)) for i, row in enumerate(rows)]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(
+        write(tmp_path / "t.pdf", [body([MET]), [*head, *table], body([RETURNED])]), conn
+    )
+    assert any("Table 1" in p.text and "9:06 PM" in p.text for p in r.paragraphs)
+    assert cut_ends(conn, r.govdoc.id) == {}

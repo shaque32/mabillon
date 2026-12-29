@@ -58,7 +58,7 @@ _MONTH = (
 # a calendar date of the claim's own, in words or digits ("March 13", "13 March", "3/19/26")
 _DAY = re.compile(
     rf"\b{_MONTH}\s+\d{{1,2}}\b|\b\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH}(?![\w])"
-    r"|\b\d{4}[-./]\d{1,2}[-./]?\d{1,2}\b"
+    r"|\b\d{4}[-./]\d{1,2}[-./]\d{1,2}\b"  # never "2130-2245 hours"
     r"|(?<!\+)\b\d{1,2}[-./ ]\d{1,2}[-./ ]\d{2,4}\b(?![-. ]\d{3})",  # never "+44 20 7946 0958"
     re.IGNORECASE,
 )

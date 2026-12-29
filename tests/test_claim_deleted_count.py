@@ -99,5 +99,6 @@ def test_88_messages_never_support_that_someone_deleted_them(case03, name):
     for kind in ("event", "count"):  # as stored now, and if the rule had missed it
         made, checks, decision = _audit(case03, f"{name}_{kind}", [COUNT])
         assert decision.verdict is Verdict.UNPROVEN, (kind, [a.text for a in made])
-        if kind == "count":  # the 88 are there: it is not the number that fails
-            assert CheckOutcome.PASS in [c.outcome for c in checks]
+        # never because the number fails (the 88 are there): the audit makes no count of a claim
+        # that tells of deleting, and one it made would pass
+        assert {c.outcome for c in checks} <= {CheckOutcome.PASS}, kind

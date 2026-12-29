@@ -30,8 +30,24 @@
     unless that form also stands whole in the document or it is built like a plain English word
     and no account, profile or app is named near it. "Accept all" leaves the claim.
   - A claim that puts a quoted message in its own words is marked with the message ("he sent the
-    money" or "he paid" of "I did not send the money" had no mark), and a "not" or "if" it lost is named. So is a
+    money", "he paid" or "his payment" of "I did not send the money" had no mark), and a "not" or "if" it lost is named. So is a
     lost "planned to", "tried to", "allegedly", "would", "if" or "unless" outside quotes.
+  - From the last review: phones, SIM cards and other devices that people sent, received or exchanged
+    are no record, so "exchanged 14 messages and phones" (it kept a type that checks alone can
+    settle) becomes an event. A count or an absence that lost its day or month, and a sentence that
+    opens with "If" or "Unless" told as a fact, are marked. "2130-2245 hours" is no date. A stamp
+    no longer hides that a paragraph may go on from the page before. A claim that says the opposite
+    of a quoted message ("ROSS was there" of "I was not there") is marked. Locking an encrypted case
+    empties what the claim reading kept in memory. A claim whose text and type both changed after
+    the audit says so.
+  - From the code review of the whole change: a rate, an average or an exclusion lost from a count
+    ("45 messages a day"), a "whether" or "believed to have" told as a fact, and one of "REYES or
+    LUNA" are marked. The day of a warrant, a seizure or an interview is not taken as the day of a
+    call. A table right under its paragraph is no longer taken for half a sentence and left unsent.
+  - From a second one: near midnight a day is taken only when every time and length told since the
+    date stays before 24:00; in doubt there is none. A range told as one of its ends, "before 9:05"
+    told as 9:05, and the hours, the app or the kind of call lost from a count or an absence are
+    marked. A cited table row comes with the table's column names.
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
@@ -40,17 +56,23 @@
   step): 0 crashes, 0 days wrong by the document's words, 1,720 of 1,911 days found, 0 wrong rows, 0
   of 2,160 planted errors unmarked, 0 of 2,000 faithful claims marked or dropped. 92 days were wrong
   only by meaning (another person's event); there the model decides, not this code, and the
-  examiner sees every day taken. After the last two
-  groups of fixes above, 5,040 more on a new seed: 0 in every row that must be 0, 860 of 959 days
-  found, 44 wrong only by meaning; the reader is unchanged since the PDF runs. The shapes were known to the fixers from other seeds, so these
-  are no pass rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
-  1,026 older ones, 84 lose or change a limit against 57 before the rule on reworded messages. Cloud
-  container, 2026-12-25. No model was run.
+  examiner sees every day taken. On the
+  final code with #394 in it, two more new seeds of claims (10,080) and one of PDFs (500): 0 in every
+  row that must be 0, 1,720 of 1,922 days found, 49 wrong only by meaning; no PDF lost, merged or
+  moved text without a note. 30,000
+  cases told between 9 p.m. and 3 a.m.: 0 wrong days (211 of 6,000 before the midnight fix), 7,744 of
+  14,340 right days taken. The fixers knew the shapes from other seeds, so these are no pass
+  rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
+  1,026 older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost days. Cloud
+  container, 2026-12-25 to 2026-12-29. No model was run.
 - Open: a document set with many words broken across lines gets many such marks, plain words among
   them. An unusual wording can still pass the day check. Swapped people, "respectively" lists and
   a table whose date stands only in its heading are not marked. Paragraphs with no number and
   hardly any space between them are joined without a note, as on main. A long log reads about five
   times slower than on main (8 seconds for 421 pages).
+  The days of a document are asked for in one request. When it times out or the account's limit
+  stops it, the proposal pauses like any cloud failure and the examiner chooses, so a document
+  whose request never goes through gets no claims on cloud AI.
 - Affects: capabilities (claim proposal, Set up, the affidavit reader). No verdict path. Privacy:
   as in the entry for #385.
 - Status doc: pending: in the claim proposal entry add "Set up marks a word the document breaks across a line, and a date, time, length, count or

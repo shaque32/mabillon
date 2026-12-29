@@ -166,5 +166,6 @@ def test_no_claim_gets_an_id_that_holds_a_word() -> None:
     into = {p for p in files if re.search(r"INSERT[^\"]* INTO claims\b", p.read_text("utf-8"))}
     assert into == {Path(actions.__file__), Path(propose.__file__)}
     made = Path(extract.__file__).read_text("utf-8")
-    assert 'id=f"claim:{paragraph.id}:{len(out) + 1}"' in made
+    assert 'claim_id, kind = f"claim:{paragraph.id}:{len(out) + 1}"' in made
+    assert "id=claim_id," in made
     assert 'id=f"para:{key}:{r.page}:{r.para_no}"' in Path(govdoc.__file__).read_text("utf-8")
