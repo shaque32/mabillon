@@ -318,17 +318,17 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
 #   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
 #   or words about time Mabillon does not read says so and how far it is.
-# 0.54.0 (the claim-reading pull request, in place of #383 to #385):
+# 0.54.0: beside a cited message that holds two different texts, a line says so (`item_note`), and
+#   an exhibit matched in one of them says that the record holds two. Beside a cited call that names
+#   several callers or callees, a line names them all (`group_call_note`).
+# 0.54.1 (the claim-reading pull request, in place of #383 to #385):
 #   A claim whose type the examiner set back after the audit says so, in place of "The claim text
 #   changed". Reader govdoc-pdf/6: a paragraph that opens mid-sentence, or that may be the rest of
 #   the numbered paragraph on the page before, says so beside its place, and so does one with a
 #   raised number in a sentence, which may be a footnote's mark (govdoc.page_break_note).
-# 0.54.1: beside a cited message that holds two different texts, a line says so (`item_note`), and
-#   an exhibit matched in one of them says that the record holds two. Beside a cited call that names
-#   several callers or callees, a line names them all (`group_call_note`).
 # 0.54.2: a claim whose typed words do not fit it, beside a call that may hold them, says so, not
 #   "no record was searched"; "no check settles" for the other untested claims' step and rule 3a.
-#   0.54.0 and 0.54.1 are PRs #396 and #398, merged before.
+#   0.54.0 and 0.54.1 are PRs #398 and #396, merged before.
 # 0.55.0 (the phone-zone hold, signed 2026-12-25,
 #   core/audit/zone_hold.py): each answer about a phone's time zone is listed in Limitations like
 #   a given zone, with the signed question and answer and who gave it and when; a phone answered

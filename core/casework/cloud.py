@@ -61,10 +61,12 @@ LOCAL = "On this computer"
 # item 6): the earlier text left out that claim proposal sends each paragraph of the
 # government's document (core/audit/prompts/claims.md) and that assumption filling sends the
 # case's app names (assumptions.md), which docs/SECURITY_PRIVACY.md section 5 already lists.
+# The claim proposal sentence approved 2026-12-29 22:11Z
+# (plans/claims-prompt-v1.2/DAYS_OFF_WORDING.md).
 FAST_EXPLAINED = (
     "With Fast, Mabillon sends one question at a time to Anthropic. To propose claims, it sends "
-    "the whole text of the government's document once, then each paragraph on its own with the "
-    "earlier sentences it needs. To test a claim, it sends the claim and its "
+    "each paragraph of the government's document on its own, with the earlier sentences or table "
+    "rows it cites. To test a claim, it sends the claim and its "
     "paragraph, the assumption being tested, one record and the messages around it, the names "
     "of the case's apps, and for a group chat its member list. The phone extractions themselves "
     "and the case database never leave this computer. Under a zero-retention account Anthropic "

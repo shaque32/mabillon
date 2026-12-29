@@ -1,7 +1,7 @@
 ## 2026-12-24: The day an earlier paragraph gives is built and switched off; "Not covered" lists words that point back
 - Changed: claims prompt v1.2, the days prompt v1.0 and the links prompt v1.0 (eval only) are
-  signed: Arsh approved their exact text, the privacy wording below and one paid re-test on
-  2026-12-25. By code alone:
+  signed: Arsh approved their exact text, the privacy wording of then and one paid re-test
+  on 2026-12-25. By code alone:
   - "Not covered" on Set up lists the paragraphs whose claims use words that stand for something
     said earlier ("VOSS's number", "the day VOSS reported"; `core/claims/back.py`). It holds no
     claim back.
@@ -32,9 +32,10 @@
   - Eval: `eval/probe/claim_extraction.py` 1.1.0 proposes a fresh document as a cloud case, records
     each prompt's sha256, and can run a second arm with links (`--links-from`), for information only.
     The next re-measure's eight PDFs are allowed by hash.
-  - Privacy wording, approved with the prompts: `docs/SECURITY_PRIVACY.md`, the explanation of Fast
-    on Set up and `site/privacy.html` now say that the government document's whole text is sent
-    once. With the days call off that request is never sent, so these texts name more than goes out.
+  - Privacy wording: `docs/SECURITY_PRIVACY.md`, the explanation of Fast on Set up and
+    `site/privacy.html` say that each paragraph is sent on its own with the earlier sentences or
+    table rows it cites. Arsh approved it on 2026-12-29, in place of the wording of 2026-12-25 for the
+    days call, which is off.
 - Where: PR #396, in place of #385
 - Verified: with Claude Code stand-ins, not the product's model, and two blind graders:
   - Days, last unseen set: 0 wrong in 194 passages where no day may be taken, 0 wrong among 91

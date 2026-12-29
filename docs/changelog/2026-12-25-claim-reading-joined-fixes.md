@@ -16,7 +16,7 @@
   - Reader: no crash on a page without text after footnotes; body text, table rows, list items
     and quoted messages at the foot of a page stay in the body; Roman and bracketed page numbers are
     page numbers; a nested list does not take the document's paragraph numbers, and a number that
-    stands twice says so on the claim page and in the report (report 0.54.0).
+    stands twice says so on the claim page and in the report (report 0.54.1).
   - Each paid answer is stored as it comes, so a proposal that stops goes on without paying again.
     The re-test tool gets `--resume`; its spend cap counts every send at the product's 600 seconds,
     and two runs cannot share one cap.
@@ -84,8 +84,7 @@
   days. Cloud container, 2026-12-25 to 2026-12-29. No model was run.
 - Open: a claim from a paragraph with no date has none until the examiner adds it. Next, after v6:
   where a day is unclear, Set up asks about it beside the claim and takes it only when the examiner says so.
-  The texts Arsh approved for the days call (Fast on Set up, `docs/SECURITY_PRIVACY.md`) say the whole
-  document is sent once; with the call off it is not. New wording waits for Arsh.
+  When the days call comes back, the privacy texts must say again that the whole document is sent once.
   A document set with many words broken across lines gets many such marks, plain words among
   them. Swapped people, "respectively" lists and
   a table whose date stands only in its heading are not marked. Paragraphs with no number and
