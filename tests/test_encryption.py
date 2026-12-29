@@ -229,6 +229,25 @@ def test_a_new_database_beside_a_key_file_is_encrypted(tmp_path):
     assert connect(dbp).execute("SELECT x FROM t").fetchone() == ("SYNTHETIC-MARKER-7731",)
 
 
+@pytest.mark.parametrize("key_file", ["there", "damaged", "gone"])
+def test_locking_needs_no_key_file_to_name_the_key(tmp_path, monkeypatch, key_file):
+    """The key goes, and what is kept of the case's content with it, whatever became of the file
+    that names it. A plain case is told apart."""
+    dropped = []
+    monkeypatch.setattr(encryption, "_lock_hooks", [lambda: dropped.append("content")])
+    dbp = tmp_path / "case.db"
+    encryption.create_key(dbp, PASS)
+    kp = encryption.key_path(dbp)
+    key_id = encryption.read_key_file(kp).key_id
+    if key_file == "damaged":
+        kp.write_text("{", encoding="utf-8")
+    elif key_file == "gone":
+        kp.unlink()
+    assert encryption.lock(dbp) is True
+    assert encryption.unlocked_key(key_id) is None and dropped == ["content"]
+    assert encryption.lock(tmp_path / "plain.db") is False
+
+
 def test_a_key_file_from_another_case_does_not_open_the_database(tmp_path):
     a, b = tmp_path / "a" / "case.db", tmp_path / "b" / "case.db"
     a.parent.mkdir()
@@ -566,8 +585,10 @@ def test_screen_makes_an_encrypted_case_shows_its_recovery_key_once_and_locks(ap
     assert app.case == case and "Unlocked and opened" in get(app, "/setup").text
 
 
-def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs):
-    """What a page read in the case, and what was typed into it and refused, go with its key."""
+@pytest.mark.parametrize("locked_by", ["the button", "its folder is gone", "its key file is gone"])
+def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs, tmp_path, locked_by):
+    """What a page read in the case, and what was typed into it and refused, go with its key: also
+    when a drive is unplugged and takes the key file along."""
     from ui import overview_page
 
     post(app, "/case/new", name="Synthetic memory", encrypt="1", passphrase=PASS, passphrase2=PASS)
@@ -584,8 +605,18 @@ def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs):
     assert len(kept) == 4, kept
     app.expert = "Test Expert"
     get(app, "/cases")
-    post(app, "/case/lock")
-    assert app.case is None
+    case, key = app.case, encryption.key_path(app.case.db)
+    key_id = encryption.read_key_file(key).key_id
+    assert encryption.unlocked_key(key_id) is not None
+    if locked_by == "the button":
+        post(app, "/case/lock")
+    elif locked_by == "its folder is gone":
+        case.folder.rename(tmp_path / "unplugged")
+        get(app, "/exhibits")
+    else:
+        key.rename(tmp_path / "case.key")
+        get(app, "/exhibits")
+    assert app.case is None and encryption.unlocked_key(key_id) is None
     assert [name for name, x in vars(app).items() if typed in repr(x)] == []
     assert not overview_page._COUNTED
 

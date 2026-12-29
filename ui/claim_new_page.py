@@ -237,6 +237,10 @@ def offers(text: str) -> list[tuple[int, int]]:
     """Where a paragraph itself names a message or a call, as the guard reads it: quoted words, a
     clock time, a phone number, a file name, an account. A claim that holds any one of them is not
     asked about."""
+
+    def handle(name: str) -> bool:
+        return guard._account(name) and not name[1:].isdigit()  # the "@9" of "@9:05 p.m."
+
     clocks = []
     for m in guard._CLOCK.finditer(text):
         later = _MERIDIEM.match(text, m.end())  # the guard stops at "10:05"; a reader needs p.m.
@@ -248,11 +252,12 @@ def offers(text: str) -> list[tuple[int, int]]:
             phones.append((m.start() - 1 if bracket else m.start(), m.end()))
     found = [
         *(m.span() for m in guard._QUOTE.finditer(text) if guard._quote(m[0])),
+        # a name comes before what stands in it: "scan_2" of scan_2.PDF would pass for an account,
+        # and the number in 2125550182.jpg or roe2125550182@example.com for a phone's
+        *(m.span() for m in guard._FILE.finditer(text)),
+        *(m.span() for m in guard._ACCOUNT.finditer(text) if handle(m[0])),
         *clocks,
         *phones,
-        # before the accounts: "scan_2" of scan_2.PDF would pass for one
-        *(m.span() for m in guard._FILE.finditer(text)),
-        *(m.span() for m in guard._ACCOUNT.finditer(text) if guard._account(m[0])),
     ]
     out: list[tuple[int, int]] = []
     for a, b in found:  # an account inside quoted words is marked with them
