@@ -30,6 +30,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import combinations
@@ -51,6 +52,7 @@ from core.restore.match import (
     core_groups,
     find_every,
     segments,
+    whole_numbers,
 )
 from core.restore.store import load_excerpts, load_exhibits, tally
 
@@ -218,23 +220,43 @@ def whole_messages(words: str, index: Index) -> tuple[str, ...]:
     return tuple(sorted(w.short.get(key, ())))
 
 
-def _parts(folded: str) -> str:
+def _tokens(folded: str) -> Iterator[tuple[str, int, int]]:
     """A folded text's words, numbers and symbols (emoji, currency, "+", "%", "&", ":)") in
-    order, ' p1 p2 p3 '. Every other mark is punctuation and is left out."""
-    out = []
+    order, each with where it is. Every other mark is punctuation and is left out."""
     for m in _PART_RE.finditer(folded):
         part = "".join(m.group().split()).replace("\u2044", "/")
         mark = len(part) == 1 and not part.isalnum()
         if mark and part not in "%\u2030&" and unicodedata.category(part) not in ("So", "Sm", "Sc"):
             continue
-        out.append(part)
-    return " " + " ".join(out) + " "
+        yield part, m.start(), m.end()
 
 
-def _in_order(pieces: list[str], seq: str) -> bool:
+def _parts(folded: str) -> str:
+    """The tokens of a folded text, ' p1 p2 p3 '."""
+    return " " + " ".join(part for part, _a, _b in _tokens(folded)) + " "
+
+
+def _held_whole(parts: list[str], text: str) -> bool:
+    """The parts are in a message's text in order, and none begins or ends inside a number of it
+    ("have, 2" is not in "have 2 1/2")."""
+    f = fold(text)
+    numbers = whole_numbers(text)
+    seq, inside, end = " ", set(), 0
+    for part, a, b in _tokens(f.text):
+        start, stop = f.span(a, b)
+        if any(x < end and start < y for x, y in numbers):
+            inside.add(len(seq) - 1)  # the space before this part is within one number
+        seq += part + " "
+        end = stop
+    return _in_order(parts, seq, inside)
+
+
+def _in_order(pieces: list[str], seq: str, inside: Collection[int] = ()) -> bool:
     pos = 0
     for piece in pieces:
         i = seq.find(piece, pos)
+        while i >= 0 and (i in inside or i + len(piece) - 1 in inside):
+            i = seq.find(piece, i + 1)
         if i < 0:
             return False
         pos = i + len(piece) - 1  # its closing space opens the next piece
@@ -260,7 +282,7 @@ def _net(text: str, start: int, end: int, index: Index) -> _Net:
     for body, seq, folded in bodies:
         if pieces[0] in seq and _in_order(pieces, seq):
             every.append(body.record_id)
-            if _in_order(parts, _parts(folded)):
+            if _in_order(parts, _parts(folded)) and _held_whole(parts, body.text):
                 same.append(body.record_id)
     return _Net(start, frozenset(same), frozenset(every))
 

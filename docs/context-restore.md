@@ -25,8 +25,8 @@ message, and **Open in context** for the conversation around a match.
      same message, and the screen shows the words that were left out.
 3. Every match is checked again from the stored message body before it is stored: the paired
    spans must agree under the method's own rule, start and end on word boundaries, and cut no
-   number short: "need 2" is not found in "need 2.5 kilos", nor "500" in "$500". A match that
-   fails is dropped and counted in the audit log, never shown.
+   number short: "need 2" is not found in "need 2.5 kilos" or "need 2 1/2", nor "500" in
+   "$500", nor "6 kilos" in "5-6 kilos". A match that fails is dropped and counted in the audit log, never shown.
 
 **The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
 used by the Exhibits page, the exhibit's page, the report and the request letter. A line or

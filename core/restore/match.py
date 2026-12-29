@@ -27,9 +27,11 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Sequence
+from bisect import bisect_left
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import lru_cache, partial
+from math import gcd
 from typing import NamedTuple
 
 from core.contracts import MatchMethod, SourceRef
@@ -37,7 +39,8 @@ from core.restore.fold import even_variants, fold, folded_text, has_cyrillic
 
 # 1.1.0: a name and time printed on the lines above a message, and a time printed after it, are
 # set aside like a label in front of it.
-# 1.2.0: words that cut a number of the message short are not found: "need 2" in "need 2.5".
+# 1.2.0: words that cut a number of the message short are not found: "need 2" in "need 2.5",
+# "6 kilos" in "5-6 kilos".
 MATCHER_VERSION = "1.2.0"
 MAX_MATCHES = 25  # per excerpt; more than this and the text is too common to place
 LABEL_SCAN = 120  # a printed label (time, sender) is looked for in this many leading characters
@@ -56,7 +59,22 @@ NUMBER = (
     rf"(?:(?<![\w\u2010-\u2015\u2212-]){_DASH})?(?:{_CUR}{_DASH}?)?(?:(?<![\w.])[.,])?"
     rf"\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*(?:\s?(?:{_CUR}|[%\u2030])(?!\d))?"
 )
-_NUMBER_RE = re.compile(NUMBER)
+# What is one number to a reader though a space, a dash or an apostrophe is inside it: "2 1/2",
+# "5-6", "555-1234", "5'000", and "20 000" where the space is one that holds a number together (an
+# ordinary space may stand between two numbers). "12-B" is not: no digit follows the dash.
+_FRACTION = "|".join(
+    [f"{a}[/\u2044]{b}" for b in (*range(2, 11), 12, 16) for a in range(1, b) if gcd(a, b) == 1]
+)
+_MIXED = (
+    rf"(?<![\w.,:/\u2044])(?:{_DASH}|{_CUR}){{0,3}}\d+"
+    rf"[^\S\r\n]+(?:(?:{_FRACTION})(?![\d/\u2044])|[\u00bc-\u00be\u2150-\u215e])"
+)
+_ONE = f"(?:{_MIXED}|{NUMBER})"
+_JOIN = (
+    r"(?:[\u2010-\u2015\u2212-]"
+    r"|(?<=\d)['\u2019\u02bc](?=\d)|(?<=\d)[\u00a0\u2007\u2009\u202f](?=\d{3}(?!\d)))"
+)
+_WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
 WRAPPERS = (('"', '"'), ("“", "”"), ("„", "“"), ("«", "»"), ("'", "'"), ("‘", "’"))
 CLOSING_MARKS = ".,;:!?"
 
@@ -253,35 +271,45 @@ def cores(excerpt: str) -> list[tuple[int, int]]:
 
 
 @lru_cache(maxsize=64)
-def _numbers(text: str) -> tuple[tuple[int, int], ...]:
-    return tuple(m.span() for m in _NUMBER_RE.finditer(text))
+def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
+    """Where the numbers of a message are, each as a reader takes it. For the text as stored: the
+    fold makes every space an ordinary one."""
+    return tuple(m.span() for m in _WHOLE_RE.finditer(text))
+
+
+def _cuts_number(text: str, i: int, j: int) -> bool:
+    numbers = whole_numbers(text)
+    for at in (i, j):
+        k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
+        if k and numbers[k - 1][1] > at:
+            return True
+    return False
 
 
 def _aligned(hay: str, i: int, j: int) -> bool:
-    """hay[i:j] cuts no word and no number short at either end."""
     left_ok = i == 0 or not (_word_char(hay[i - 1]) and _word_char(hay[i]))
     right_ok = j == len(hay) or not (_word_char(hay[j]) and _word_char(hay[j - 1]))
-    return left_ok and right_ok and not any(a < i < b or a < j < b for a, b in _numbers(hay))
+    return left_ok and right_ok
 
 
-def _find_aligned(needle: str, hay: str, start: int) -> int:
+def _find_aligned(needle: str, hay: str, start: int, cuts: Callable[[int, int], bool]) -> int:
     i = hay.find(needle, start)
     while i != -1:
-        if _aligned(hay, i, i + len(needle)):
+        if _aligned(hay, i, i + len(needle)) and not cuts(i, i + len(needle)):
             return i
         i = hay.find(needle, i + 1)
     return -1
 
 
 def _find_in_order(
-    needles: Sequence[str], hay: str, last: bool = False
+    needles: Sequence[str], hay: str, last: bool, cuts: Callable[[int, int], bool]
 ) -> list[tuple[int, int]] | None:
-    """Leftmost word-aligned placement of each needle, in order, not overlapping. With last, the
-    final needle is placed where it occurs last."""
+    """Leftmost word-aligned placement of each needle, in order, not overlapping, that cuts no
+    number of the message short. With last, the final needle is placed where it occurs last."""
     spans: list[tuple[int, int]] = []
     pos = 0
     for n in needles:
-        i = _find_aligned(n, hay, pos)
+        i = _find_aligned(n, hay, pos, cuts)
         if i == -1:
             return None
         spans.append((i, i + len(n)))
@@ -289,7 +317,7 @@ def _find_in_order(
     if last:
         n, (at, _) = needles[-1], spans[-1]
         i = hay.rfind(n)
-        while i > at and not _aligned(hay, i, i + len(n)):
+        while i > at and (not _aligned(hay, i, i + len(n)) or cuts(i, i + len(n))):
             i = hay.rfind(n, 0, i + len(n) - 1)
         if i > at:
             spans[-1] = (i, i + len(n))
@@ -349,7 +377,8 @@ class Index:
             for body in self.bodies:
                 if needles[0] not in body.text:
                     continue
-                spans = _find_in_order(needles, body.text, last)
+                cuts = partial(_cuts_number, body.text)
+                spans = _find_in_order(needles, body.text, last, cuts)
                 if spans:
                     out.append(Found(body.record_id, body.ref, method, tuple(spans), tuple(segs)))
             return out
@@ -368,7 +397,9 @@ class Index:
             ):
                 continue  # same script on both sides: not a transliteration
             f = fold(body.text, level)  # type: ignore[arg-type]
-            spans = _find_in_order(needles, f.text, last)
+            spans = _find_in_order(
+                needles, f.text, last, lambda i, j, f=f, b=body: _cuts_number(b.text, *f.span(i, j))
+            )
             if spans:
                 mapped = tuple(f.span(i, j) for i, j in spans)
                 out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))
@@ -453,6 +484,8 @@ def verify(excerpt: str, body: str, m: Found) -> bool:
     for (a, b), (c, d) in zip(m.excerpt_spans, m.spans, strict=True):
         x, y = excerpt[a:b], body[c:d]
         if not any(ch.isalnum() for ch in x) or not _aligned(body, c, d):
+            return False
+        if _cuts_number(body, c, d):
             return False
         if m.method is MatchMethod.EXACT:
             ok = x == y

@@ -15,6 +15,7 @@ from core.restore.match import (
     Body,
     Found,
     Index,
+    _cuts_number,
     _find_in_order,
     cores,
     find,
@@ -308,7 +309,9 @@ def _slow_search(index: Index, excerpt: str, method: MatchMethod, segs) -> list[
         f = fold(body.text, level)
         if level == "transliteration" and not (cyrillic or has_cyrillic(body.text)):
             continue
-        if spans := _find_in_order(needles, f.text):
+        if spans := _find_in_order(
+            needles, f.text, False, lambda i, j, f=f, b=body: _cuts_number(b.text, *f.span(i, j))
+        ):
             mapped = tuple(f.span(i, j) for i, j in spans)
             out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))
     return out
