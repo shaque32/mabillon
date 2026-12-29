@@ -234,25 +234,22 @@ def test_every_word_shown_is_the_documents():
 @pytest.mark.parametrize(
     ("said", "sure", "may"),
     [
-        ("On 5/7 he called VANN.", ["5/7"], ["5/7"]),
-        ("On or about 5/7 officers met.", ["5/7"], ["5/7"]),
-        ("Around 5/7, ROSS called VANN.", ["5/7"], ["5/7"]),
-        ("On 1/2 he called VANN.", [], ["1/2"]),
+        ("On 05/07/2026 he called VANN.", ["05/07/2026"], ["05/07/2026"]),
+        ("Date of incident: 05-07-2026", [], ["05-07-2026"]),
+        ("On 05-07-2026 ROSS left.", ["05-07-2026"], ["05-07-2026"]),
+        # no word settles these: shown as the paragraph's words, never as the date before a claim
+        ("On 5/7 he called VANN.", [], ["5/7"]),
+        ("From 5/7 to 5/9 ROSS called.", [], ["5/7", "5/9"]),
+        ("ROSS left from 05-07-26 to 05-09-26.", [], ["05-07-26", "05-09-26"]),
         ("About 1/2 block from the 7/11 on Main Street", [], ["1/2", "7/11"]),
-        ("On 05-07-26 he wrote. After 1/2, he left.", ["05-07-26"], ["05-07-26", "1/2"]),
-        (
-            "ROSS left from 05-07-26 to 05-09-26.",
-            ["05-07-26", "05-09-26"],
-            ["05-07-26", "05-09-26"],
-        ),
-        ("From 5/7 to 5/9 ROSS called.", ["5/7", "5/9"], ["5/7", "5/9"]),
-        ("Date of report 05-07-2026", ["05-07-2026"], ["05-07-2026"]),
-        # a number that may be a date: shown as the paragraph's words, never as a date elsewhere
         ("See Complaint 12-05-2026.", [], ["12-05-2026"]),
+        ("The case number is CR-05-07-26, not CR-05-07-2027.", [], ["05-07-26", "05-07-2027"]),
         ("VANN bought a total of 1/2, and left.", [], ["1/2"]),
         ("between 1/4 and 1/2 ounce of it", [], []),
         ("about 1/2 of the calls", [], []),
         ("iOS 16.1.2 phone, used 24/7", [], []),
+        ("On 01-02-26 a full extraction was made.", [], ["01-02-26"]),
+        ("VANN's date of release 05-07-2026 was set.", [], ["05-07-2026"]),
     ],
 )
 def test_a_number_that_may_be_a_date_is_told_apart(said, sure, may) -> None:
@@ -274,6 +271,27 @@ def test_a_nearer_number_that_may_be_a_date_is_shown_beside_the_last_date() -> N
 def test_a_claim_with_a_number_that_may_be_a_date_is_not_said_to_have_none() -> None:
     claim = "ROSS called VANN after 1/2, at 9:15 p.m."
     assert pointers(claim, _at(1), _doc([("1", claim)]), ()) == ()
+
+
+def test_a_later_number_in_the_dated_paragraph_is_shown_too() -> None:
+    claim, words = (
+        "At 9:15 p.m., ROSS called VANN.",
+        ("On May 4, 2026, VANN left.", "On 1/2 he came."),
+    )
+    (p,) = pointers(claim, _at(2), _doc([("1", " ".join(words)), ("2", claim)]), ())
+    assert (p.kind, p.paragraph_id, p.words) == ("may_before", _at(1), words)
+
+
+def test_the_defining_sentence_is_shown_when_its_date_is_in_digits() -> None:
+    said = 'On 1/2, officers searched a unit (the "SEARCH").'
+    text = f"{said} The report was signed on May 9, 2026."
+    claim = "ROSS called VANN after the SEARCH."
+    (p,) = pointers(claim, _at(2), _doc([("1", text), ("2", claim)]), ())
+    assert (p.kind, p.words) == ("defined", (said,))
+    # "7/11" does not date an event, and hides no date
+    text = 'They met at the 7/11. On May 9, 2026, they went in. They searched it (the "SEARCH").'
+    (p,) = pointers(claim, _at(2), _doc([("1", text), ("2", claim)]), ())
+    assert (p.kind, p.words) == ("defined", ("On May 9, 2026, they went in.",))
 
 
 NO_DATE = "No date in this claim or its paragraph."

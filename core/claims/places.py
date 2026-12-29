@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Literal
 
 from core.claims import guard, pointers, written
@@ -420,7 +421,7 @@ def _same_record(text: str, places: Sequence[Place]) -> bool:
     return bool(theirs & {c.at for c in _clocks(text) or []})
 
 
-_CHAIN = re.compile(r"(?<![\w.])\d{1,4}(?:\s?[/.\u2013-]\s?\d{1,4})+(?!\d)")
+_CHAIN = re.compile(r"(?<![\w.])\d{1,4}(?:(?:\s?[/\u2013-]\s?|\.)\d{1,4})+(?!\d)")
 _CLOSED_UP = re.compile(r"(?<!\d)((?:19|20)\d\d)([01]\d)([0-3]\d)(?!\d)")  # "20261012"
 _BY_NAME = re.compile(
     rf"(?<![\w.])(?:(\d{{1,2}})\s?[\u2013-]\s?)?(\d{{1,2}})[/ -]?({stated._MON})"
@@ -432,8 +433,8 @@ _BY_NAME = re.compile(
 def _in_digits(text: str) -> set[DayKey]:
     """Every day that dates in digits may give, in any form: "5/7/2026", "10/12-14/2026", "5/7",
     "12OCT2026-14OCT2026", each with its year and without one. The month stands first unless there
-    is no such month. Read wide: it only says what a claim did not make up, and Set up marks
-    such a claim."""
+    is no such month, or dots stand between them (then either may). Read wide: it only says what
+    a claim did not make up."""
     out: set[DayKey] = set()
 
     def add(month: int, day: int, year: int | None) -> None:
@@ -443,11 +444,13 @@ def _in_digits(text: str) -> set[DayKey]:
     for m in _CHAIN.finditer(text):
         ns = [int(n) for n in re.findall(r"\d+", m.group(0))][:40]  # no list of days is longer
         long = {n for n in ns if 1900 <= n < 2100}
+        # "10.07.2026" is a day first in most places that write it so
+        day_first = "." in m.group(0) or any(12 < a <= 31 and b <= 12 for a, b in pairwise(ns))
         for i, a in enumerate(ns):
             for j, b in enumerate(ns[i + 1 :], i + 1):
                 for year in long | {2000 + n for n in ns[j + 1 : j + 2] if n < 100} or {None}:
                     add(a, b, year)
-                    if ns[0] > 12:
+                    if day_first:
                         add(b, a, year)
     for m in _CLOSED_UP.finditer(text):
         add(int(m[2]), int(m[3]), int(m[1]))

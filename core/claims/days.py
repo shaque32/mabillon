@@ -621,9 +621,9 @@ def _past_a_midnight(told: Sequence[_Told], own: Sequence[_Told], timed: bool) -
     - at a time earlier than the one told before it, "the 9:20 p.m. call" again and "4:10 p.m.
       that day" aside;
     - with no time beside the date, at a time before noon;
-    - where the words go back from a time before 6 a.m.: "before the 12:20 a.m. call";
-    - from 6 p.m. on, or when it is told as an evening or night, unless each sentence of the
-      paragraph gives a time or opens with "that day", all of them before 10 p.m."""
+    - within six hours of a midnight, or when it is told as an evening or night, unless each
+      sentence of the paragraph gives a time or opens with "that day", all of them before 10 p.m.;
+    - where the words also go back from such a time in the morning."""
     said = [*told, *own]
     if _which_half(said) or any(x.length for x in said):
         return True
@@ -638,10 +638,12 @@ def _past_a_midnight(told: Sequence[_Told], own: Sequence[_Told], timed: bool) -
                 return True
             seen.append(c.at)
             placed[-1] = True
-    earliest = min(seen, default=24 * 60)
-    if earliest < (12 if not timed else 6 if any(x.back for x in said) else 0) * 60:
+    small_hours = min(seen, default=24 * 60) <= 6 * 60
+    if (not timed and min(seen, default=24 * 60) < 12 * 60) or (
+        small_hours and any(x.back for x in said)
+    ):
         return True
-    if max(seen, default=0) < 18 * 60 and not any(x.evening for x in said):
+    if max(seen, default=0) < 18 * 60 and not small_hours and not any(x.evening for x in said):
         return False
     return max(seen, default=0) >= LATE or not all(placed[len(told) :])
 
