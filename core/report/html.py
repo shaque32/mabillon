@@ -310,9 +310,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
 #   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
 #   or words about time Mabillon does not read says so and how far it is.
-# 0.55.0: under an exhibit line not found, the messages holding the same words with another symbol
+# 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
-REPORT_VERSION = "0.55.0"
+REPORT_VERSION = "0.56.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
