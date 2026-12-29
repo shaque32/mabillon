@@ -10,9 +10,11 @@
     time, whatever order the rows are stored in.
   - The list an examiner reads before an export says how many dismissed evidence items stay in the
     bundle when "dismissed" is left out, and why: a count's verdict rests on them, the verdict was
-    decided before the dismissal, or an override cites them.
+    decided before the dismissal, an override cites them, or, with "history" in, they belong to an
+    earlier audit.
   - Re-running the verdicts of an audit made under older rules now says that the checks are that
     audit's, and that a check added since runs only in a full audit (app and `mabillon redecide`).
+    It says the like when only a check or the assumption filler has changed since.
 - Where: PR #399
 - Verified: `tests/checks/test_nearest.py`, `tests/checks/test_stated_minute.py`,
   `tests/test_rules_count_number.py`, `tests/test_redecide_carry.py`. Free replay (no model call,

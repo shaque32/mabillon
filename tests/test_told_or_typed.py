@@ -418,6 +418,24 @@ def test_nobody_says_an_emoji_on_a_call(monkeypatch):
     assert audit(case(LATER, DAY), text)[0] is Verdict.CONTRADICTED
 
 
+@pytest.mark.parametrize(
+    "sign", ["don\N{ACUTE ACCENT}t", "70\N{DEGREE SIGN}", "Coke\N{TRADE MARK SIGN}"]
+)
+def test_a_plain_sign_is_no_emoji(monkeypatch, sign: str):
+    monkeypatch.setattr(sys.modules[__name__], "QUOTE", f"it is {sign} out here")
+    text = f'On June 2, 2026, Marcus Reyes told DIAZ, "{QUOTE}".'
+    assert audit(case(LATER, DAY), text)[0] is Verdict.UNPROVEN
+
+
+def test_a_persons_name_does_not_say_the_words_were_typed():
+    conn, name = case(LATER, DAY), "Signal Mike"
+    conn.execute("UPDATE persons SET name = ? WHERE id = 'person:diaz'", (name,))
+    text = f'On June 2, 2026, Marcus Reyes told {name}, "{QUOTE}".'
+    assert audit(conn, text)[0] is Verdict.UNPROVEN
+    typed = f'On June 2, 2026, Marcus Reyes told {name} on Signal, "{QUOTE}".'
+    assert audit(conn, typed)[0] is Verdict.CONTRADICTED
+
+
 def test_words_received_were_typed_and_words_of_a_call_received_were_not():
     got = f'On June 2, 2026, DIAZ received "{QUOTE}" from Marcus Reyes.'
     who = ("Marcus Reyes", "DIAZ")

@@ -40,7 +40,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db, pipeline
-from core.audit import invariants, near_miss, rules, testability
+from core.audit import checks, invariants, near_miss, rules, testability
+from core.audit._local_model import CODE_VERSION_PARAM
+from core.audit.assumption_filler import FILLER_VERSION
 from core.contracts import (
     CONTRACTS_VERSION,
     PipelineRunStatus,
@@ -198,6 +200,22 @@ def _new_run_id(conn: sqlite3.Connection, now: datetime) -> str:
     return run_id
 
 
+def _older_versions(conn: sqlite3.Connection, evidence_from: str, manifest: dict) -> bool:
+    """True when a check the audit stored, or its assumption filler, has another version now."""
+    now = {c.name: c.version for c in checks.create(conn)}
+    stored = pipeline.load_checks(conn, [i for m in manifest.values() for i in m["checks"]])
+    if any(now.get(c.check_name, c.check_version) != c.check_version for c in stored):
+        return True
+    return any(
+        json.loads(params or "{}").get(CODE_VERSION_PARAM, FILLER_VERSION) != FILLER_VERSION
+        for (params,) in conn.execute(
+            "SELECT params_json FROM model_runs WHERE pipeline_run_id = ? AND purpose ="
+            " 'assumptions'",
+            (evidence_from,),
+        )
+    )
+
+
 def redecide(
     conn: sqlite3.Connection, requested_by: str, clock: Clock | None = None
 ) -> RedecideResult:
@@ -230,6 +248,11 @@ def redecide(
         result.older_checks = (
             f"The checks are those of the audit made under rules {made[0]}. A check added since "
             f"has not run: only the full audit runs it."
+        )
+    elif _older_versions(conn, evidence_from, src["manifest"]):
+        result.older_checks = (
+            "The assumptions and checks were made by an older version of the code. Only the full "
+            "audit makes them again."
         )
     cfg = {
         "mode": MODE,

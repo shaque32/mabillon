@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import zipfile
 from collections import Counter
 from pathlib import Path
 
@@ -18,6 +19,8 @@ import pytest
 from core import pipeline
 from core.audit.assumption_filler import LocalAssumptionFiller
 from core.audit.assumptions import TemplateAssumptionBuilder
+from core.bundle import export
+from core.bundle.verify import FAIL, verify_bundle
 from core.contracts import ClaimStatus
 from core.db import connect
 from core.review.actions import set_claim_status
@@ -184,3 +187,16 @@ def test_the_messages_named_hold_the_words_the_claim_quotes(spoken):
     second = f"{NOT_SET_UP} Refused: no person; {_logged(spoken).partition('Refused: ')[2]}"
     assert untrue(c, SPOKEN, second) == ["the reason that a call may hold the words is not first"]
     c.close()
+
+
+def test_the_bundle_holds_the_call_and_the_message_the_reason_names(spoken, tmp_path):
+    conn = connect(spoken[2])
+    out = tmp_path / "bundle.zip"
+    export.export_bundle(conn, out, "expert:Test Expert", counsel_confirmed=True)
+    assert not [f for f in verify_bundle(out) if f.level == FAIL]
+    with zipfile.ZipFile(out) as z:
+        for table in ("calls", "messages"):
+            rows = z.read(next(n for n in z.namelist() if n.endswith(f"tables/{table}.jsonl")))
+            ids = [json.loads(line)["id"] for line in rows.decode().splitlines()]
+            assert ids and all(i in _logged(spoken) for i in ids)
+    conn.close()

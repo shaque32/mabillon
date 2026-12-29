@@ -6741,6 +6741,13 @@ class LocalAssumptionFiller:
         """Why the words may have been said on a call, so no typed message settles the claim
         (`told_or_typed`), or None."""
         text = _unquoted(_nfc(claim.text))
+        try:
+            named = [sp for spans in self._person_spans(text).values() for sp in spans]
+        except Reject:
+            named = []
+        for start, end in [*named, *((st, en) for _, st, en in self._phone_spans(text))]:
+            # "told Signal Mike": a name does not say the words were typed
+            text = text[:start] + "X" * (end - start) + text[end:]
         return told_or_typed.maybe_spoken(claim.id, text, proposals, self.data, self.conn)
 
     def gap(self, claim: Claim, proposals: list[Proposal]) -> str | None:
