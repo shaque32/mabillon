@@ -1048,14 +1048,10 @@ def _claim_words(conn: sqlite3.Connection, s: _Shown, now: str = "") -> str:
     title = f" {q(row[0])}" if row is not None and several else ""
     edited = ""
     if s.st.edited_after_run:
-        did, was = (
-            ("claim's type was set back", "type")
-            if s.st.type_changed
-            else ("claim was reworded", "words")
-        )
+        did, was = standing.changed(s.st)
         edited = (
-            f"<p class='rc-fine'>The {did} after this audit, so it needs the full audit again. The "
-            f"parts below come from its earlier {was}.</p>"
+            f"<p class='rc-fine'>The claim{did} after this audit, so it needs the full audit "
+            f"again. The parts below come from its earlier {was}.</p>"
         )
     return (
         f"<div><p class='k-doc'>{q(s.st.claim.text)}</p>"
@@ -2294,7 +2290,7 @@ def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Rec
         return Recorded(what, then, "")
     then = "Re-run the verdicts when you are ready; the verdict does not change until then."
     if on.st.edited_after_run:
-        did = "'s type was set back" if on.st.type_changed else " was reworded"
+        did, _ = standing.changed(on.st)
         then = f"{on.st.name}{did}, so its verdict waits for the full audit."
     return Recorded(what, then, link("/claim", id=on.st.claim.id))
 

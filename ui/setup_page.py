@@ -397,8 +397,9 @@ def _claims_row(s: Setup, st: S.Standing) -> str:
             "Change",
         )
     changed = [x for x in st.judged if x.edited_after_run]
-    retyped = sum(1 for x in changed if x.type_changed)
-    reworded = len(changed) - retyped
+    # a claim changed both ways counts in both
+    reworded = sum(x.text_changed for x in changed)
+    retyped = sum(x.type_changed for x in changed)
     said = k.count(n, "claim")
     said += f", {new:,} not audited yet" if new else ""
     said += f", {reworded:,} reworded since the audit" if reworded else ""

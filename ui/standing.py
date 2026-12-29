@@ -93,6 +93,19 @@ def to_review(st: ClaimState) -> bool:
     return asks > 0 or st.css == "v-supai" or st.ai_dismissed > 0
 
 
+_CHANGED = {
+    "text": (" was reworded", "words"),
+    "type": ("'s type was set back", "type"),
+    "text and type": (" was reworded and its type set back", "words and type"),
+}
+
+
+def changed(st: ClaimState) -> tuple[str, str]:
+    """What was done to the claim itself after the audit, to follow its name, and what of it that
+    changed. Plain text."""
+    return _CHANGED[st.changed]
+
+
 _NOUN = {"msg": "message", "call": "call", "contact": "contact"}
 
 
@@ -130,7 +143,7 @@ def ask(st: ClaimState) -> str:
     if near:
         return near
     if st.edited_after_run:
-        return f"Its {'type' if st.type_changed else 'words'} changed: run the audit again"
+        return f"Its {changed(st)[1]} changed: run the audit again"
     if st.stale:
         return "Re-run the verdicts"
     return "Check who used the phone" if st.owner_only and needs_you(st) else ""

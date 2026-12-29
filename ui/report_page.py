@@ -586,7 +586,8 @@ def _behind(page: Page, each: list[ClaimState], later: dict[str, tuple[str, str]
     new = [x for x in each if x.edited_after_run]
     if new:
         its = "its" if len(new) == 1 else "their"
-        what = " or ".join(sorted({"type" if x.type_changed else "words" for x in new}))
+        each_way = {S.changed(x)[1] for x in new}
+        what = each_way.pop() if len(each_way) == 1 else "words or type"
         out.append(f"{_which(new)} not current: {its} {what} changed after the last audit.")
     old = [x for x in each if x.decided_after_run and not x.edited_after_run]
     if old:

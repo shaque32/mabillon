@@ -192,6 +192,27 @@ def test_a_type_set_back_needs_a_new_audit_and_every_page_says_which_claim(conn)
     assert "reworded" not in record
 
 
+def test_a_claim_reworded_and_set_back_is_said_to_be_both(conn):
+    """What an examiner does who follows the note under such a claim. The parts on screen come
+    from words and a type it no longer has."""
+    cid = _retype(conn, "communication", "content_meaning", audited=True)
+    app = _screen(conn)
+    text = next(x.claim.text for x in S.standing(conn).states if x.claim.id == cid)
+    post(app, "/claim/edit", claim=cid, status="edited", text=text.rstrip(".") + ", as printed.")
+    post(app, "/claim/type", claim=cid)
+    mine = next(x for x in S.standing(conn).states if x.claim.id == cid)
+    assert S.ask(mine) == "Its words and type changed: run the audit again"
+    said = "1 reworded since the audit, 1 with its type set back since the audit"
+    assert said in _words(app, "/setup")
+    said = f"{mine.name} is not current: its words and type changed after the last audit."
+    assert said in _words(app, "/report")
+    said = (
+        "The claim was reworded and its type set back after this audit, so it needs the full audit "
+        "again. The parts below come from its earlier words and type."
+    )
+    assert said in _words(app, "/evidence", id=mine.evidence[0].id)
+
+
 def test_a_phone_report_added_after_the_audit_needs_a_new_one(conn):
     """No verdict rests on it, and running the rules again would not change that: only an audit
     looks up the records. Every page that says what is next says so."""
