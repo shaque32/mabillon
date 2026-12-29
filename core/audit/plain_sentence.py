@@ -161,6 +161,11 @@ _BEFORE_A_NAME = frozenset({"told", "wrote", "sent", "to", "and", "or", "with", 
 _AFTER_A_NAME = frozenset(
     "comma colon stop quote and or on at in by for from to with during that about via using".split()
 )
+# a noun of the lists in full capitals, with no "the" before it: "sent DAY a message"
+_SURNAMES = frozenset(
+    "part night party long place shows early small line days times words names share sort period "
+    "duration saved dump voicemail".split()
+)
 _ACTS = frozenset("told wrote said sent called exchanged spoke contacted communicated".split())
 _NO_NAMES = frozenset(  # "by Text", "to Him", "from Mobile": things and pronouns
     "app message chat phone holder call calls record records log contacts entry way kind him her "
@@ -589,7 +594,16 @@ def names(text: str) -> list[tuple[int, int]]:
                 and (
                     (before in _BEFORE_A_NAME and (after in _AFTER_A_NAME or after in _ACTS))
                     # "told DIAZ, DAY, and ORLOV", "On June 2, DAY told DIAZ", "DIAZ (DAY)"
-                    or (before == "comma" and (after in ("comma", "and") or after in _ACTS))
+                    or (
+                        before == "comma"
+                        and (after in ("comma", "and") or after in _ACTS)
+                        and _KIND[word.casefold()] != "reading"
+                    )
+                    or (
+                        word.isupper()
+                        and _KIND[word.casefold()] in _SURNAMES
+                        and before not in ("the", "a", "her", "poss", "name")
+                    )
                     or (before == "lp" and after == "rp")
                 )
             )

@@ -23,6 +23,7 @@ from core.audit.checks import run_checks
 from core.audit.checks._common import (
     CaseData,
     Row,
+    _is_emoji,
     _ts,
     call_devices,
     calls_for_accounts,
@@ -43,12 +44,14 @@ _TYPED_VERBS_RE = re.compile(
 _BESIDE_CALL = frozenset({"app", "chat", "kind", "way", "phone"})
 # spoken, whatever word follows: "in a video chat", "in a voice message", "on FaceTime"
 _SPOKEN_RE = re.compile(
-    r"\b(?:(?:video|voice|audio)[\s-]*(?:chat|message|note|memo)s?|facetime|zoom)\b", re.IGNORECASE
+    r"\b(?:(?:video|voice|audio|(?:tele)?phone)[\s-]*(?:chat|message|note|memo)s?|facetime|zoom)\b",
+    re.IGNORECASE,
 )
 # a row holds one account on each side, and such a call may have had more people on it
 _GROUP_CALL_RE = re.compile(
     r"\b(?:group|conference|multi-?party|(?:three|3)-way)(?:\s+\w+){0,2}\s+calls?\b", re.IGNORECASE
 )
+_WHERE = frozenset({"on", "in", "via", "using", "by", "over", "comma", "the", "a"})
 _NAMED = 3  # calls and messages the reason names one by one
 # how the reason opens; `pipeline.not_tested_reason` knows it by this, for records were searched
 SPOKEN = "the words may have been said on a call"
@@ -61,6 +64,9 @@ def names_a_message(text: str) -> bool:
     text = _SPOKEN_RE.sub("call", text)
     kinds = [t.kind for t in plain_sentence.tokens(text, (0, 0, ""))]
     for i, kind in enumerate(kinds):
+        before = next((k for k in reversed(kinds[:i]) if k not in _WHERE), None)
+        if kind == "app" and before in ("call", "calls"):
+            continue  # "in a voice call, on Signal"
         after = next((k for k in kinds[i + 1 :] if k not in _BESIDE_CALL), None)
         if kind in _TYPED_KINDS and not (kind in _BESIDE_CALL and after in ("call", "calls")):
             return True
@@ -82,6 +88,8 @@ def maybe_spoken(
         return None
     core = [a for a in _built(claim_id, proposals) if a.is_core]
     quoted = [a for a in core if a.params.quoted_text]
+    if any(_is_emoji(ch) for a in quoted for ch in a.params.quoted_text or ""):
+        return None  # nobody says one aloud
     # when the words were said, or the call they were said on ("on a call, REYES told DIAZ"). Not
     # the day "Monday" in the quote means (weekday_date)
     times = [a for a in core if a.template_id in ("record_time", "caller")]

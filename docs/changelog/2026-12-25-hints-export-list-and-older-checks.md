@@ -1,6 +1,6 @@
 ## 2026-12-25: Four small fixes from CodeRabbit's review of #391: hints, the export list, older checks (#399)
 - Changed: what its review of the signed rules' PR found outside the rules:
-  - The hint that names the nearest record (check 1.1.1 to 1.1.2) took two stored copies for one
+  - The hint that names the nearest record (check 1.1.3) took two stored copies for one
     message when their sender matched and any one recipient did. Now everybody on either copy must
     be matched on the other. It also finds the closest words of a very long message without
     slowing down with the square of its length.

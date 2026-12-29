@@ -142,14 +142,19 @@ class Statements:
             is None
         ):
             return
-        last = {
-            p["claim_id"]: p.get("not_tested")
-            for (x,) in self.c.execute(
-                "SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim' ORDER BY seq"
-            )
-            if (p := json.loads(x))
-        }
-        texts = dict(self.c.execute("SELECT id, text FROM claims"))
+        last: dict[str, str | None] = {}
+        audited: dict[str, str] = {}  # the claim's words then, where they were edited since
+        for action, x in self.c.execute(
+            "SELECT action, payload_json FROM audit_log"
+            " WHERE action IN ('pipeline.claim', 'claim.status') ORDER BY seq"
+        ):
+            p = json.loads(x)
+            if action == "pipeline.claim":
+                last[p["claim_id"]] = p.get("not_tested")
+                audited.pop(p["claim_id"], None)
+            elif p.get("text") is not None and p.get("was_text") is not None:
+                audited.setdefault(p["claim_id"], p["was_text"])
+        texts = dict(self.c.execute("SELECT id, text FROM claims")) | audited
         for claim, logged in last.items():
             if logged:
                 self.read["why a claim was not tested"] += 1

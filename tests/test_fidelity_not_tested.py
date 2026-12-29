@@ -18,7 +18,9 @@ import pytest
 from core import pipeline
 from core.audit.assumption_filler import LocalAssumptionFiller
 from core.audit.assumptions import TemplateAssumptionBuilder
+from core.contracts import ClaimStatus
 from core.db import connect
+from core.review.actions import set_claim_status
 from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.check_statements import Statements
@@ -160,6 +162,17 @@ def test_a_reason_that_is_not_so_is_found(spoken, old, new, what):
     assert not untrue(c, SPOKEN, logged)
     assert any(what in x for x in untrue(c, SPOKEN, logged.replace(old, new, 1)))
     c.close()
+
+
+def test_a_claim_edited_since_is_held_to_the_words_it_was_audited_with(spoken, tmp_path):
+    db = tmp_path / "edited.db"
+    db.write_bytes(spoken[2].read_bytes())
+    conn = connect(db)
+    text = SPOKEN.replace(QUOTE, "bring the van round")
+    set_claim_status(conn, "C09", ClaimStatus.EDITED, "expert:t", text=text)
+    conn.commit()
+    conn.close()
+    assert not _untrue((spoken[0], spoken[1], db))
 
 
 def test_the_messages_named_hold_the_words_the_claim_quotes(spoken):
