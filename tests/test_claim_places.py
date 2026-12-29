@@ -287,3 +287,7 @@ def test_a_day_first_date_after_a_paragraph_number_is_read() -> None:
     para = "45. 10.07.2026, at 9:15 p.m., ROSS called VANN."
     for day in ("July 10", "October 7"):  # nothing says which stands first
         assert places.stray_days(f"On {day}, 2026, ROSS called VANN.", para, ()) == []
+    for number in (5, 25, 45):  # the dot after a paragraph's number is no such dot
+        para = f"{number}. 5/7/2026 at 9:15 p.m., ROSS called VANN."
+        assert places.stray_days("On July 5, 2026, ROSS called VANN.", para, ()) == ["July 5, 2026"]
+        assert places.stray_days("On May 7, 2026, ROSS called VANN.", para, ()) == []

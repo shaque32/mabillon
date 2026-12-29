@@ -421,7 +421,7 @@ def _same_record(text: str, places: Sequence[Place]) -> bool:
     return bool(theirs & {c.at for c in _clocks(text) or []})
 
 
-_CHAIN = re.compile(r"(?<![\w.])\d{1,4}(?:\s?[/.\u2013-]\s?\d{1,4})+(?!\d)")
+_CHAIN = re.compile(r"(?<![\w.])\d{1,4}(?:(?:\s?[/\u2013-]\s?|\.)\d{1,4})+(?!\d)")
 _CLOSED_UP = re.compile(r"(?<!\d)((?:19|20)\d\d)([01]\d)([0-3]\d)(?!\d)")  # "20261012"
 _BY_NAME = re.compile(
     rf"(?<![\w.])(?:(\d{{1,2}})\s?[\u2013-]\s?)?(\d{{1,2}})[/ -]?({stated._MON})"
