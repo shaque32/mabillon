@@ -3276,6 +3276,7 @@ def cut_ends(conn: sqlite3.Connection, govdoc_id: str) -> dict[int, CutEnds]:
             ends.add(a.para_no)
         if cut.opens:
             opens.add(b.para_no)
+    ends |= _goes_on_aside(everything, aside)
     if paras and paras[-1].label is not None and _unfinished(paras[-1].last):
         ends.add(paras[-1].para_no)
     for i, p in enumerate(everything):  # such a line is read beside the paragraphs it stands by
@@ -3284,6 +3285,21 @@ def cut_ends(conn: sqlite3.Connection, govdoc_id: str) -> dict[int, CutEnds]:
             opens |= {p.para_no} if cut.opens else set()
             ends |= {p.para_no} if cut.ends else set()
     return {n: CutEnds(n in opens, n in ends) for n in sorted(opens | ends)}
+
+
+def _goes_on_aside(everything: list[_BodyPara], aside: frozenset[int]) -> set[int]:
+    """The paragraphs (by para_no) that a line set apart may go on with, in the middle of their
+    sentence: what looks like a stamp can be a paragraph's own last line. Such a line opens in
+    lower case, and stands at the foot of its page or, at the head, after the page before."""
+    out: set[int] = set()
+    text = [p for p in everything if p.para_no not in aside]
+    for s in everything:
+        if s.para_no not in aside or not _opens_lower(s.first):
+            continue
+        before = [p for p in text if p.first_page < s.first_page][-1:]
+        here = [p for p in text if p.first_page == s.first_page][-1:]
+        out |= {p.para_no for p in before + here if _cut_between(p, s).ends}
+    return out
 
 
 def _cut_at(paras: list[_BodyPara], i: int) -> CutEnds:
@@ -3353,6 +3369,8 @@ def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
         body = _body_paragraphs(conn, row[0])
     at = next((i for i, p in enumerate(body) if p.para_no == row[1]), None)
     cut = CutEnds() if at is None else _cut_at(body, at)
+    if row[1] in _goes_on_aside(_body_paragraphs(conn, row[0]), _aside(conn, row[0])):
+        cut = CutEnds(cut.opens, True)
     if cut.opens:
         notes.append(
             f"opens mid-sentence on page {parts[0][0]}, so words before it may be missing;"

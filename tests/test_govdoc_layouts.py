@@ -1212,6 +1212,18 @@ def test_a_stamp_does_not_hide_that_a_paragraph_may_run_on(tmp_path, conn):
         assert "may be the rest of paragraph 2" in (_notes(conn, r)[rest] or ""), name
 
 
+def test_a_paragraphs_own_last_line_read_as_a_stamp_still_marks_it_cut(tmp_path, conn):
+    """Drawn first and at the foot, the line looks like a stamp; the rest must not look whole."""
+    tail = "but the call was not answered."
+    text = body(["2. Two calls were made.", "3. REYES called DIAZ at 9:05 p.m."], top=679)
+    pages = [body([MET]), [T(72, 715, tail), *text], body(["4. The phone was returned."])]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(write(tmp_path / "t.pdf", pages), conn)
+    assert len(r.aside) == 1
+    (cut,) = [p for p in r.paragraphs if "REYES" in p.text]
+    assert {n for n, c in cut_ends(conn, r.govdoc.id).items() if c.ends} == {cut.para_no}
+    assert "ends mid-sentence" in (_notes(conn, r)[flat(cut.text)] or "")
+
+
 def test_both_halves_of_a_cut_sentence_say_so(tmp_path, conn):
     """A header the reader cannot tell from text stands between the halves."""
     pages = [body([MET, "2. None of"]), [T(72, 40, "Affidavit of J. Doe"), *body(["the calls was"

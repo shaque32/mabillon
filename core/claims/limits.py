@@ -440,13 +440,14 @@ _HEDGE_KEPT = re.compile(
 )
 # "if" and "unless", but not "asked if he was home"
 _CONDITION = re.compile(
-    r"(?<!\bas )\b(?:[Uu]nless|[Pp]rovided\s+that|[Oo]n\s+condition\s+that"
-    r"|[Ii]n\s+case(?!\s+(?:no\b|number|\d))"
+    r"(?<!\bas )\b(?:[Uu]nless|UNLESS|[Pp]rovided\s+that|[Oo]n\s+condition\s+that|IF"
+    r"|[Ii]n\s+case(?!\s+(?:(?i:no|numbers?|files?|reports?|dockets?|records?|law)\b|\d))"
+    r"|[Aa]ssuming\s+(?:that\s+)?(?=[A-Z])|(?:(?<=^)|(?<=[.;]\s))Had\s+(?=(?:he|she|they|the|[A-Z]))"
     r"|(?<!ask )(?<!asked )(?<!asking )(?<!asks )(?<!know )(?<!see )(?<!determine )(?<!him )"
     r"(?<!her )(?<!them )(?<!me )(?<!even )[Ii]f)\b"
 )
 _CONDITION_KEPT = re.compile(
-    r"\b(?:if|unless|provided\s+that|in\s+case|condition\w*|would)\b", re.I
+    r"\b(?:if|unless|provided\s+that|in\s+case|assuming|condition\w*|would)\b", re.I
 )
 _ATTRIBUTED = re.compile(
     r"\baccording\s+to\s+(?:[\w'\u2019-]+\s*){1,4}"
@@ -507,10 +508,33 @@ _A_TIME = re.compile(
     r"|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?)(?:\s+\d{1,2}(?:st|nd|rd|th)?\b(?!:))?"
     r"(?:,?\s+(?:of\s+)?\d{4}\b(?!\s+h))?"
     r"|\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b"
-    r"|\b(?:that|the\s+same|the\s+next|the\s+following|the\s+previous)"
-    r"\s+(?:day|night|morning|evening|afternoon|week|weekend|month|year)\b|\bin\s+\d{4}\b(?!\s+h)",
+    r"|\bon\s+\d{1,2}/\d{1,2}\b"
+    r"|\b(?:that(?:\s+same)?|the\s+(?:same|next|following|previous|prior))"
+    r"\s+(?:day|date|night|morning|evening|afternoon|week|weekend|month|year)\b"
+    r"|\bthe\s+weekend\b|\b(?:in|during|throughout)\s+\d{4}\b(?!\s+h)",
     re.I,
 )
+# a month with no day or year is one only in such places: "in March", never "April JONES"
+_BARE_MONTH = re.compile(r"[a-z]+\.?", re.I)
+_BEFORE_A_MONTH = re.compile(
+    r"\b(?:in|of|during|for|from|since|until|through|throughout|and|or|to|by|early|late|mid|all)[\s-]+$",
+    re.I,
+)
+_IN_A_MONTH = ("in", "of", "during", "throughout", "since", "until")
+# a claim that says which day it speaks of, with or without a date
+_SAYS_WHICH_DAY = re.compile(r"\b(?:days?|dates?|weeks?|months?|years?|period|window)\b", re.I)
+_DAYS_APART = re.compile(  # "on March 5 and March 7, 2026", "March 5, 6 and 7"
+    rf"\b{guard._MONTH}\.?\s+\d{{1,2}}\b(?!:)(?:,?\s+\d{{4}}\b)?"
+    rf"(?:\s*(?:,\s*(?:and\s+|or\s+)?|\band\s+|\bor\s+|&\s*)(?:{guard._MONTH}\.?\s+)?\d{{1,2}}\b(?!:|\s+(?!and\b|or\b)[a-z])"
+    r"(?:,?\s+\d{4}\b)?)+",
+    re.I,
+)
+_TAKEN = (  # what is done to the phone or its export, on a day of its own
+    r"(?:seized|recovered|extracted|imaged|obtained|searched|examined|reviewed|analyzed|arrested"
+    r"|executed|received|collected|prepared|produced)"
+)
+_TAKEN_BEFORE = re.compile(rf"\b{_TAKEN}\b([^;:.]{{0,60}})$", re.I)
+_TAKEN_AFTER = re.compile(rf"^,?\s+(?:I|we|[\w'\u2019 ]{{2,40}}?)\s+{_TAKEN}\b", re.I)
 _CALLS = re.compile(r"\bcalls?\b", re.I)
 # "all seven texts", "the messages between X and Y": said of every record, so its limits matter
 _EVERY = re.compile(
@@ -715,7 +739,7 @@ _OF_A_RECORD = {  # words that say only that there was a message or another reco
     " forwarded missed connected lasted contained included showed quoted used said told stated had"
     " has have was were is are did dated timed addressed recorded stored attached asked"
     " occurred happened referred communication conversation contact message text call recipient"
-    " sender statement request reply user".split()
+    " sender statement reply user heard authored first last next earlier later".split()
 }
 
 
@@ -744,6 +768,10 @@ def _reworded(text: str, claim: str, paragraph: str, from_: Sequence[str]) -> li
                 continue
             shared = (said & stems(q)) - outside
             told = shared or acts or (not mine and _TELLS.search(claim))
+            # "ROSS was there" for "I was not there"
+            told = told or (
+                turn and not _stems(claim) & _OF_A_RECORD - _stems("had was were is did")
+            )
             if part in from_ and told or len(shared) > 1:
                 out.append(Limit("reworded", q))
                 if turn and not (_TURNS.search(claim) or _DENIAL.search(claim)):
@@ -1158,6 +1186,28 @@ def _moments(s: str) -> set[str]:
     return {re.sub(r"^([a-z]{3})[a-z]*", r"\1", x) for x in said}
 
 
+def _times(s: str) -> list[re.Match[str]]:
+    """The days, months and the like that the records of a sentence are limited to; not a month
+    that is a name or a verb, nor the day the phone was seized or read."""
+    out = []
+    for m in _A_TIME.finditer(s):
+        before, after = s[: m.start()], s[m.end() :]
+        if _BARE_MONTH.fullmatch(m.group(0)) and not re.search("day$", m.group(0), re.I):
+            if not (b := _BEFORE_A_MONTH.search(before)):
+                continue
+            if re.match(r"\s+[A-Z]", after) and b.group(0).split()[0].lower() not in _IN_A_MONTH:
+                continue  # "calls to April JONES"
+        taken = _TAKEN_BEFORE.search(before)
+        if taken and not safe_type._names_a_record(safe_type._words(taken.group(1))):
+            continue
+        if (t := _TAKEN_AFTER.search(after)) and not safe_type._names_a_record(
+            safe_type._words(t.group(0))
+        ):
+            continue
+        out.append(m)
+    return out
+
+
 def _scope(claim: str, source: str, of_a_set: bool) -> list[Limit]:
     """The period, app and phone a count, an absence or an "all of them" is limited to; a single
     day or month only for a count or an absence (`of_a_set`)."""
@@ -1171,9 +1221,14 @@ def _scope(claim: str, source: str, of_a_set: bool) -> list[Limit]:
         and (when := safe_type._outside_event(source))
     ):
         out.append(Limit("lost", when))
-    elif of_a_set and not _TIMED.search(claim) and not _A_TIME.search(claim):
-        given = [m for m in _A_TIME.finditer(source) if m.group(0) not in ("may", "march")]  # verbs
-        out += [Limit("lost", _said(m)) for m in given[:1]]
+    elif of_a_set and not _SAYS_WHICH_DAY.search(claim) and not _times(claim):
+        out += [Limit("lost", _said(m)) for m in _times(source)[:1]]
+    if of_a_set and not out:
+        for m in _DAYS_APART.finditer(source):
+            days = set(re.findall(r"\b\d{1,2}\b", m.group(0)))
+            if 0 < len(days & set(re.findall(r"\b\d{1,2}\b(?!:)", claim))) < len(days):
+                out.append(Limit("lost", _said(m)))
+                break
     if (app := _APP.search(source)) and not _APP.search(claim) and not _CALLS.search(claim):
         out.append(Limit("lost", _said(app)))
     held = _HELD_ON.search(source)

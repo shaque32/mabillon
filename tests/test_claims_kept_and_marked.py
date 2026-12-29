@@ -770,3 +770,125 @@ def test_a_range_of_hours_is_no_date():
     assert guard.names_no_record("REYES called DIAZ between 2130-2245 hours.", "communication")
     assert guard.names_no_record("REYES called DIAZ from 2130-2245.", "communication")
     assert not guard.names_no_record("REYES called DIAZ at 21:30 on 2026-03-05.", "communication")
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("Item 1 shows 14 calls to DIAZ on that date.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ that same day.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ on 3/5.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ during 2026.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ over the weekend.", "Item 1 shows 14 calls to DIAZ."),
+        ("Item 1 shows 14 calls to DIAZ in March.", "Item 1 shows 14 calls to DIAZ."),
+        ("On March 5, 2026, REYES made 14 calls to DIAZ after 9 p.m.",
+         "REYES made 14 calls to DIAZ after 9 p.m."),
+        ("Item 1 shows 14 calls to DIAZ on March 5 and March 7, 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 5, 2026."),
+        ("Item 1 shows 14 calls to DIAZ on March 5, 6 and 7, 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 5, 2026."),
+    ],
+)  # fmt: skip
+def test_a_count_that_lost_its_day_is_marked(source, claim) -> None:
+    assert _marks(source, claim, "count")
+    none = source.replace("14 calls", "no calls"), claim.replace("14 calls", "no calls")
+    assert _marks(*none, "absence")
+    assert not _marks(source, source, "count")
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("Item 1, seized on March 5, 2026, contains 14 calls to DIAZ.",
+         "Item 1 contains 14 calls to DIAZ."),
+        ("On March 5, 2026, I reviewed Item 1, which contains 14 calls to DIAZ.",
+         "Item 1 contains 14 calls to DIAZ."),
+        ("Item 1 contains 14 calls to April JONES.", "Item 1 contains 14 calls to JONES."),
+        ("Item 1 contains 14 calls that may be to DIAZ on March 5, 2026.",
+         "Item 1 contains 14 calls that may be to DIAZ on March 5, 2026."),
+    ],
+)  # fmt: skip
+def test_the_day_a_phone_was_seized_or_read_is_not_the_day_of_its_calls(source, claim) -> None:
+    assert _marks(source, claim, "count") == []
+
+
+def test_the_day_of_the_calls_reviewed_is_kept() -> None:
+    source = "I reviewed 14 calls to DIAZ on March 5, 2026."
+    assert _marks(source, "Item 1 shows 14 calls to DIAZ.", "count") == ["March 5, 2026"]
+
+
+@pytest.mark.parametrize(
+    ("message", "claim"),
+    [
+        ("I was not there", "ROSS was there"),
+        ("I never had it", "ROSS had it"),
+        ("I did not do it", "ROSS did it"),
+        ("Never send it", "ROSS requested it from VANN on March 3, 2026"),
+    ],
+)
+def test_the_opposite_of_a_quoted_message_is_marked(message, claim) -> None:
+    source = f'On March 3, 2026, ROSS texted VANN, "{message}."'
+    marks = {x.kind for x in limits.lost_limits(f"{claim}.", source, ClaimType.EVENT, source)}
+    assert "reworded" in marks
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The first message from ROSS to VANN was on March 3, 2026.",
+        "ROSS authored a message to VANN on March 3, 2026.",
+        "ROSS texted VANN on March 3, 2026.",
+        "VANN heard from ROSS on March 3, 2026.",
+    ],
+)
+def test_a_claim_that_only_a_message_was_sent_tells_nothing_of_it(claim) -> None:
+    source = 'On March 3, 2026, ROSS texted VANN for the first time, "Never send it."'
+    assert _marks(source, claim, "communication", source) == []
+
+
+@pytest.mark.parametrize(
+    ("opening", "marked"),
+    [
+        ("IF", True), ("UNLESS", True), ("Assuming", True), ("Assuming that", True), ("Had", True),
+        ("In case", True), ("In case file 12,", False), ("In Case No. 12,", False),
+    ],
+)  # fmt: skip
+def test_a_condition_that_opens_a_sentence(opening, marked) -> None:
+    source = f"{opening} REYES called DIAZ on March 5, 2026, the meeting took place."
+    assert bool(_marks(source, "REYES called DIAZ on March 5, 2026.")) is marked
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "REYES and DIAZ exchanged 14 messages and iPhones",
+        "REYES sent DIAZ an iPhone",
+        "REYES sent DIAZ the SUBJECT PHONE",
+        "REYES and DIAZ exchanged 14 messages and the phones",
+        "REYES and DIAZ exchanged 14 messages and the SIM card",
+        "REYES sent messages to DIAZ and a second phone",
+        "REYES sent messages to DIAZ and four phones",
+        "REYES and DIAZ exchanged phones twice",
+        "There was an exchange of phones between REYES and DIAZ",
+        "Phones and 14 messages were exchanged by REYES and DIAZ",
+    ],
+)
+def test_a_phone_that_changed_hands_however_it_is_said(act) -> None:
+    assert rests_outside(f"{act} on March 5, 2026.", ClaimType.COUNT)
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        "REYES sent DIAZ a message and then called his phone at 9:05 p.m.",
+        "REYES texted DIAZ, received no reply and called DIAZ's phone",
+        "Item 1 sent DIAZ a message and called two phones",
+        "Item 1 received 14 messages from Item 2 and the SUBJECT PHONE",
+        "Item 1 received 14 messages and the SUBJECT PHONE received nine",
+        "Item 1 sent nine texts and the phone of DIAZ sent two",
+        "Item 1 received a call from the phone and a text from the tablet",
+        "14 messages were sent to the phone and received by the tablet",
+    ],
+)
+def test_a_phone_that_a_message_went_to_did_not_change_hands(act) -> None:
+    assert rests_outside(f"{act} on March 5, 2026.", ClaimType.COMMUNICATION) is None

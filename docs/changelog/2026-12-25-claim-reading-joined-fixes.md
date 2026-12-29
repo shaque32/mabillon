@@ -36,7 +36,10 @@
     are no record, so "exchanged 14 messages and phones" (it kept a type that checks alone can
     settle) becomes an event. A count or an absence that lost its day or month, and a sentence that
     opens with "If" or "Unless" told as a fact, are marked. "2130-2245 hours" is no date. A stamp
-    no longer hides that a paragraph may go on from the page before.
+    no longer hides that a paragraph may go on from the page before. A claim that says the opposite
+    of a quoted message ("ROSS was there" of "I was not there") is marked. Locking an encrypted case
+    empties what the claim reading kept in memory. A claim whose text and type both changed after
+    the audit says so.
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a

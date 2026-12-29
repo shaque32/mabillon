@@ -1267,44 +1267,114 @@ _FILMED = re.compile(
 
 
 # A phone that people sent, received, exchanged or changed is a thing, not a record: "exchanged 14
-# messages and phones", "sent DIAZ a phone". Not one that a message went between, from or to, nor
-# one that a record goes with ("a phone call", "sent the phone two texts").
-_THING = (
-    r"(?:(?:cell|smart|i|tele)?[ -]?phones?|handsets?|devices?|tablets?|computers?|laptops?"
-    r"|(?:SIM|sim)s?(?:\s+cards?)?|memory\s+cards?)"
-)
-_GOES = (
-    r"(?:on|at|in|to|from|by|with|during|before|after|between|via|for|through|and|or|that|which)"
-)
-_ON_ITS_WAY = (
-    r"(?:between|among|on|from|to|via|using|with|by|over|through|in|of|across|at|for|inside|that|which"
-    r"|when|where|while|who|was|were|is|are|had|has|and\s+the|show(?:s|ed)?|;|\.\s)"
-)
-_HANDS_OVER = (
-    r"\b(?:exchang(?:e[sd]?|ing)|sen(?:ds?|t|ding)|receiv(?:e[sd]?|ing)|shar(?:e[sd]?|ing)"
-    r"|gets?|got|forward(?:s|ed|ing)?|post(?:s|ed|ing)?|chang(?:e[sd]?|ing)|return(?:s|ed|ing)?"
-    r")\s+"
-)
-_HANDED_OVER = re.compile(
-    rf"{_HANDS_OVER}(?:"
-    # "sent to DIAZ two phones"
-    r"(?:(?:to|from)\s+(?:(?!the\b)[\w.-]+\s+){1,3}(?=(?:an?|the|his|her|their|two|three|\d+)\s))?"
-    rf"(?:(?!{_ON_ITS_WAY}\b)[\w'\u2019,-]+\s+){{0,9}}?"
-    # "sent messages to DIAZ and a phone"
-    r"|(?:(?!between\b)[\w'\u2019,-]+\s+){0,12}?and\s+(?:(?:an?|his|her|their|another|two|three|\d+)\s+)?)"
-    rf"{_THING}(?=\s+{_GOES}\b|\s*[.,;)]|\s*$)"
-)
-_WAS_HANDED_OVER = re.compile(
-    rf"(?:^|[,;.]\s+|\band\s+)(?:(?!{_ON_ITS_WAY}\b)[\w'\u2019,-]+\s+){{0,5}}?{_THING}\s+"
-    r"(?:was|were|had\s+been)\s+(?:exchanged|sent|received|shared|forwarded|posted|returned|changed)"
-    rf"(?=\s+{_GOES}\b|\s*[.,;)]|\s*$)",
+# messages and phones", "sent DIAZ a phone", "an exchange of phones".
+_THING = re.compile(
+    r"(?:(?:cell|smart|i|tele)?-?phones?|ipads?|handsets?|devices?|tablets?|computers?|laptops?|sims?)",
     re.I,
 )
+_HANDS_OVER = re.compile(
+    r"exchang(?:e[sd]?|ing)|sen(?:ds?|t|ding)|receiv(?:e[sd]?|ing)|shar(?:e[sd]?|ing)|gets?|got"
+    r"|forward(?:s|ed|ing)?|post(?:s|ed|ing)?|chang(?:e[sd]?|ing)|return(?:s|ed|ing)?|receipt",
+    re.I,
+)
+_ON_ITS_WAY = _w(
+    "between among on from to via using with by over through in of across at for inside per under"
+)
+_NEW_CLAUSE = _w(
+    "that which who when where while called calls texted messaged emailed dialed dialled phoned "
+    "rang contacted answered replied reached shows showed show was were is are had has have"
+)
+_ITS_OWN = _w("a an his her their another one two three four five six seven eight nine ten second")
+_STARTS_A_CLAUSE = re.compile(
+    r"\w+ed|sent|was|were|is|are|had|has|have|did|does|shows?|contains?|holds?|got|made|rang", re.I
+)
+
+
+def _handed_over(bare: str) -> str | None:
+    """The words that say a phone or a like thing changed hands; None for a phone that a message
+    went between, from or to, one that a record goes with ("a phone call", "sent the phone two
+    texts"), and one that itself did something ("and the other phone received nine")."""
+    words = [w for w in _TOKEN.findall(_undated(bare).replace("\u2019", "'")) if w != "-"]
+    plain = [w.strip(".'\"").casefold() for w in words]
+
+    def record_next(at: int) -> bool:
+        """A record follows with no word that parts it from the phone ("the phone two texts")."""
+        for w in plain[at : at + 4]:
+            if w in _RECORDS or w in ("number", "numbers", "data"):
+                return True
+            if not w.strip(",;:()") or w in _ON_ITS_WAY or w in ("and", "or"):
+                return False
+        return False
+
+    for at, word in enumerate(words):
+        if not _THING.fullmatch(plain[at]) or "'" in word.strip("'"):
+            continue
+        end = at + 1 + (plain[at + 1 : at + 2] in (["card"], ["cards"]))
+        # "phones were exchanged", "phones and 14 messages were sent to DIAZ"
+        before, k = [], at - 1
+        while (
+            k >= 0 and plain[k] not in _NEW_CLAUSE and plain[k].strip(",;:()") and len(before) < 8
+        ):
+            before.insert(0, plain[k])
+            k -= 1
+        be = next(
+            (n for n in range(end, min(end + 7, len(words))) if plain[n] in ("was", "were")), 0
+        )
+        between = plain[end:be] if be else []
+        if (
+            be
+            and not {*before} & _ON_ITS_WAY
+            and (not between or between[0] in ("and", ",", "or") or plain[be - 1] == "had")
+            and not {*between} & (_ON_ITS_WAY | _NEW_CLAUSE)
+            and _HANDS_OVER.fullmatch(plain[be + 1] if be + 1 < len(words) else "")
+            and not record_next(be + 2)
+        ):
+            return " ".join(words[max(k + 1, 0) : be + 2])
+        # back to the verb, or to where another clause begins
+        k, seen = at - 1, list[str]()
+        while k >= 0 and at - k <= 16:
+            w = plain[k]
+            if _HANDS_OVER.fullmatch(w):
+                break
+            if w in _NEW_CLAUSE or w in (";", ":") or (words[k].endswith(".") and len(w) > 3):
+                k = -1
+                break
+            seen.insert(0, w)
+            k -= 1
+        if k < 0 or at - k > 16 or record_next(end):
+            continue
+        noun = [w for w in seen if w in _ON_ITS_WAY]
+        if plain[k] in ("exchange", "receipt", "change", "return") and seen[:1] == ["of"]:
+            noun = noun[1:]
+            seen = seen[1:]
+        joined = "and" in seen or "," in seen or "or" in seen
+        after = plain[end] if end < len(words) else ""
+        if after == "of":  # "and the phone of DIAZ sent two"
+            after = next((w for w in plain[end + 1 : end + 5] if _STARTS_A_CLAUSE.fullmatch(w)), "")
+        bare_noun = not seen or seen[-1] in ("and", ",", "or")
+        if joined and not bare_noun and _STARTS_A_CLAUSE.fullmatch(after):
+            continue
+        if not noun:
+            return " ".join(words[k:end])
+        if noun[-1] in ("between", "among"):
+            continue
+        # "sent messages to DIAZ and a phone"; "from Item 1 and the phone" is where they came from
+        last = max(n for n, w in enumerate(seen) if w in _ON_ITS_WAY)
+        tail = seen[last + 1 :]
+        cut = max((n for n, w in enumerate(tail) if w in ("and", ",", "or")), default=None)
+        if cut is not None and (cut + 1 == len(tail) or tail[cut + 1] in _ITS_OWN):
+            return " ".join(words[k:end])
+        # "sent to DIAZ two phones"
+        named = words[k + 1 + last + 1 : at]
+        if len(named) > 1 and named[0][:1].isupper() and not named[0].endswith("'s"):
+            if tail[-1] in _ITS_OWN or tail[-1].isdigit():
+                return " ".join(words[k:end])
+    return None
 
 
 def _done_to_the_phone(bare: str) -> str | None:
-    if m := _HANDED_OVER.search(bare) or _WAS_HANDED_OVER.search(bare):
-        return " ".join(m.group(0).split())
+    if words := _handed_over(bare):
+        return words
     for m in itertools.chain(_DONE_TO_IT.finditer(bare), _TO_IT_BY.finditer(bare)):
         if m.group("done") not in _REACHES_IT:
             return " ".join(m.group(0).split())
