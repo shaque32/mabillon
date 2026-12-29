@@ -32,6 +32,7 @@ from core.contracts import (
     SourceKind,
     Timestamp,
 )
+from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded, rows_digest, tested
 from core.ingest.source_file import SourceFile
 from core.review import audit_log
@@ -1360,8 +1361,9 @@ _IDENT_RE = re.compile(r"\+?\d[\d\-().]{3,}|[^@\s]+@[^@\s]+|@\w[\w.]*|\d{5,}")
 # (a name like 'Smith, John' is not split).
 _PARTY_SPLIT_RE = re.compile(
     r"[\n;]+|,\s*(?=\+?\d|[^\s,]+@|@"
-    # a word with a dot, a digit or '_' in it, but no initials or short form ('Acme, Inc.')
-    r"|(?!(?:[^\W\d_]+\.)+(?:\s|$))[A-Za-z0-9][\w]*[._\d][\w.]*(?:\s|$))"
+    # a word with a dot, a digit or '_' in it, but no initials or short form that ends the name
+    # ('Acme, Inc.'; 'Bob, Dr. Smith' are two)
+    r"|(?!(?:[^\W\d_]+\.)+\s*(?:\(owner\)\s*)?(?:$|[\n;,]))[A-Za-z0-9][\w]*[._\d][\w.]*(?:\s|$))"
 )
 # A lone token with no display name, such as an Instagram username 'm.reyes.auto'.
 _BARE_HANDLE_RE = re.compile(r"(?=[\w.]*[._\d])[A-Za-z0-9][\w.]*")
@@ -2171,6 +2173,8 @@ class _Reading:
     zone: str | None = None
     day: date | None = None
     midnight: date | None = None
+    # a time of day whose day another column gives; its raw value is its own cell's
+    day_of: str | None = None
 
 
 # not the '05:30' of an offset
@@ -2247,11 +2251,15 @@ def _day_alone(value: Cell, used: str, tctx: TimeContext) -> _Reading:
 
 def _clock_beside(value: Cell, used: str, whole: list[_Reading], tctx: TimeContext) -> _Reading:
     """A Time column beside a whole time, with no Date: a time of day is read on the day the whole
-    time writes."""
-    days = [at.date().isoformat() for r in whole if (at := _as_written(r)) is not None]
-    if _holds_date_and_time(value) or not days:
+    time writes, or on the day before or after, where another zone's clock may stand."""
+    own = next(((r, at) for r in whole if (at := _as_written(r)) is not None), None)
+    if _holds_date_and_time(value) or own is None:
         return _reading(value, used, tctx)
-    return _reading(f"{days[0]} {text(value)}", used, tctx)
+    near = [own[1].date() + timedelta(days=n) for n in (0, -1, 1)]
+    read = [_reading(f"{day.isoformat()} {text(value)}", used, tctx) for day in near]
+    best = next((r for r in read if _agree([*whole, r])[0] is not None), read[0])
+    ts = best.res.ts.model_copy(update={"raw": str(text(value))})
+    return replace(best, res=replace(best.res, ts=ts), day_of=str(own[0].res.ts.raw))
 
 
 def _as_written(r: _Reading) -> datetime | None:
@@ -2384,7 +2392,11 @@ def _row_time(row: Row, tctx: TimeContext, cov: Coverage) -> Timestamp:
         used = "ts_time" if _split(row) else "ts"
         why = found[0].res.problem if unsure else TimeProblem.WRITTEN_TWICE
         return _counted(_no_utc(raw, why), used, row, tctx, cov)
-    return _counted(best.res, best.used, row, tctx, cov)
+    res = best.res
+    if best.day_of is not None:  # its day and its time stand in two cells: both are kept
+        ts = res.ts.model_copy(update={"raw": f"{best.day_of} | {res.ts.raw}"})
+        res = replace(res, ts=ts)
+    return _counted(res, best.used, row, tctx, cov)
 
 
 def _header_offset(used: str, tctx: TimeContext) -> int | None:
@@ -2491,15 +2503,24 @@ def _local_columns(hm: HeaderMap) -> frozenset[str]:
     return frozenset(cols & named if cols - named else set())
 
 
-def _further_orders(rows: list[Row], fields: dict[str, int], table: DateOrder,
+def _named_order(qualifier: str | None) -> str | None:
+    """The day/month order a date format in a column's name states: 'DD/MM/YYYY' is 'dmy'."""
+    if qualifier is None or not is_date_format(qualifier):
+        return None
+    order = "".join(dict.fromkeys(re.findall("[dmy]", qualifier.casefold())))
+    return order if order in ("dmy", "mdy") else None
+
+
+def _further_orders(rows: list[Row], hm: HeaderMap, table: DateOrder,
                     stated: bool) -> dict[str, DateOrder]:  # fmt: skip
-    """The day/month order each further time column is read with: its own values', else the
-    table's; the order stated at import wins."""
+    """The day/month order each further time column is read with: the date format its name
+    states, else its own values', else the table's; the order stated at import wins."""
     orders: dict[str, DateOrder] = {}
-    for c in fields if not stated else ():
+    for c in hm.fields if not stated else ():
         if c.startswith(("ts#", "ts_time#", "ts_date#")):
-            own = DateOrder()
-            for v in _raw_time_values(rows, (c,)):
+            said = _named_order(hm.qualifiers.get(c))
+            own = DateOrder(int(said == "dmy"), int(said == "mdy"))
+            for v in _raw_time_values(rows, (c,)) if said is None else ():
                 own.observe(v)
             orders[c] = own if own.label != "undecided" else table
     return orders
@@ -2883,6 +2904,24 @@ def _side_account(
     return w.account(app, p, locator, scope)
 
 
+def _named_once(to: list[Party]) -> list[Party]:
+    """A message's receivers, but for one a further To column gives by name alone that another
+    names with an identifier: one receiver, not two (the record is listed). A name of which one
+    only carries the owner's mark stays: which of the two is the owner is not known."""
+
+    def again(p: Party) -> bool:
+        return p.identifier is None and any(
+            q.identifier is not None
+            and None not in (p.cell, q.cell)
+            and not _one_cell(p, q)
+            and plain_name(p.name) == plain_name(q.name)
+            and p.owner == q.owner
+            for q in to
+        )
+
+    return [p for p in to if not again(p)]
+
+
 def _messages(
     w: _Writer, kind: RecordKind, rows: list[Row], tctx: TimeContext, app_hint: str | None
 ) -> None:
@@ -2891,7 +2930,7 @@ def _messages(
     for r in rows:
         app = _app(r, app_hint or ("SMS" if kind is RecordKind.SMS else "unknown"))
         senders = r.parties("from")
-        to_parties = r.parties("to")
+        to_parties = _named_once(r.parties("to"))
         participants = r.parties("participants")
         counterpart = r.parties("parties")
         owner_acct_parties = r.parties("owner_account")
@@ -2986,6 +3025,9 @@ def _messages(
                         deferred.append((sender_id, None))
                     else:
                         w.mark_owner(sender_id)
+                elif not _one_party(p, s, app):
+                    # named by a further From alone: no receiver, but the member stays in the case
+                    _side_account(w, app, p, r.locator, scope, *held)
             cov.counters["recipients_from_participants"] += 1
         else:
             recips = []
@@ -3140,7 +3182,6 @@ def _messages(
 
 # Between two texts of one record: a line of its own with a bar, as between two times, so that no
 # quotation matches words that run from one text into the next.
-TEXTS_APART = "\n|\n"
 
 
 def _row_body(row: Row) -> tuple[str, bool]:
@@ -3520,7 +3561,7 @@ def write_report(
             else:
                 tc.date_order_basis = "none"
             tc.date_order = effective.label
-        orders = _further_orders(rows, hm.fields, effective, date_order is not None)
+        orders = _further_orders(rows, hm, effective, date_order is not None)
         tctx = TimeContext(effective, rep_off, hm.offsets, tc, orders, _local_columns(hm))
         grouped[rkind].append((rows, tctx, table.app_hint))
 

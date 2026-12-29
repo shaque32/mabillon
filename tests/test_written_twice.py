@@ -1683,3 +1683,98 @@ def test_a_comma_between_two_accounts_still_names_two_senders(tmp_path):
         conn = _excel(d, XL_HEAD, row)
         assert _rows(conn)[0][:2] == ("unknown", None)
         assert "sides_written_twice" in _flags(_payload(conn))
+
+
+# ---------------------------------------------------------------- found by the thirteenth review
+
+
+@pytest.mark.parametrize(
+    ("head", "cells", "utc", "raw", "listed"),
+    [
+        # the local evening of a UTC time that is past midnight
+        (("Timestamp", "Timestamp: Time"), ("2026-03-06 02:31:00(UTC+0)", "21:31:00"),
+         AT, "2026-03-06 02:31:00(UTC+0)", True),
+        (("Timestamp", "Timestamp: Time (UTC-5)"), ("2026-03-06 02:31:00(UTC+0)", "21:31:00"),
+         AT, "2026-03-06 02:31:00(UTC+0)", False),
+        # the finer of the two, each cell as written
+        (("Timestamp (UTC-5)", "Timestamp: Time (UTC-5)"), ("2026-03-05 21:31", "21:31:27"),
+         "2026-03-06T02:31:27Z", "2026-03-05 21:31 | 21:31:27", False),
+        # no zone shows the one as the other
+        (("Timestamp", "Timestamp: Time"), ("2026-03-06 02:31:00(UTC+0)", "21:33:00"),
+         None, "2026-03-06 02:31:00(UTC+0) | 21:33:00", False),
+    ],
+)  # fmt: skip
+def test_a_time_of_day_beside_a_timestamp_may_stand_on_the_next_day(
+    tmp_path, head, cells, utc, raw, listed
+):
+    conn = _two_columns(tmp_path, head, cells)
+    assert _rows(conn)[0][3:] == (utc, raw)
+    assert ("field_written_twice" in _flags(_payload(conn))) == listed
+
+
+@pytest.mark.parametrize(
+    ("cell", "stored"),
+    [
+        ("Bob Reyes, Dr. Smith", ["Bob Reyes", "Dr. Smith"]),
+        ("+15550002 Bob, bea.k", ["+15550002", "bea.k"]),
+        ("+15550002 Bob, Dr. Smith", ["+15550002", "Dr. Smith"]),
+        ("+15550002 Acme, Inc.; +15550003 Bea", ["+15550002", "+15550003"]),
+        ("+15550002 Acme, Inc., bea.k", ["+15550002", "bea.k"]),
+        ("+15550002 Acme, Inc. (owner)", ["+15550002"]),
+    ],
+)
+def test_receivers_in_one_cell(tmp_path, cell, stored):
+    row = [cell if h == "To" else v for h, v in zip(XL_HEAD, XL_ROW, strict=True)]
+    assert _receivers(_excel(tmp_path, XL_HEAD, row)) == stored
+
+
+def _accounts(conn: sqlite3.Connection) -> list[tuple]:
+    sql = "SELECT identifier, display_name, device_id IS NOT NULL FROM accounts ORDER BY identifier"
+    return conn.execute(sql).fetchall()
+
+
+def test_a_member_only_a_further_from_names_stays_in_the_case(tmp_path):
+    head = ["From", "Sender", "Participants", "Body", "Timestamp"]
+    row = ["Alice", "+15550001", "+15550001 Alice (owner)\n+15550002 Bob", "hello", STAMP]
+    conn = _excel(tmp_path, head, row)
+    assert ("+15550001", "Alice", 1) in _accounts(conn)
+    assert _receivers(conn) == ["+15550002"]
+    assert "field_written_twice" in _flags(_payload(conn))
+
+
+def test_no_quotation_takes_in_the_bar_between_two_texts(tmp_path):
+    head = [*XL_HEAD, "Text"]
+    conn = _excel(
+        tmp_path, head, ["1", SAM, "+15550002", "send the money", STAMP, "Incoming", "tomorrow"]
+    )
+    ((mid, body),) = conn.execute("SELECT id, body FROM messages").fetchall()
+    assert body == "send the money\n|\ntomorrow"
+    for quote in ("send the money", "the money", "tomorrow"):
+        assert verify_record_quote(conn, mid, quote)
+    for quote in (body, "money\n|\ntomorrow", "money\n|", "|\ntomorrow", "money\n"):
+        assert not verify_record_quote(conn, mid, quote)
+
+
+def test_a_further_time_column_is_read_in_the_date_format_its_name_states(tmp_path):
+    head = [*XL_HEAD[:4], "Timestamp (MM/DD/YYYY)", "Timestamp (DD/MM/YYYY)"]
+    conn = _excel(
+        tmp_path, head,
+        [*XL_ROW[:4], "03/13/2026 10:00:00(UTC+0)", ""],
+        [*XL_ROW[:4], "03/05/2026 10:00:00(UTC+0)", "05/03/2026 10:00:00(UTC+0)"],
+    )  # fmt: skip
+    assert [r[3] for r in _rows(conn)] == ["2026-03-13T10:00:00Z", "2026-03-05T10:00:00Z"]
+    assert not _flags(_payload(conn))
+
+
+def test_a_receiver_a_further_to_column_repeats_by_name_is_one(tmp_path):
+    head = ["From", "To", "To", "Body", "Timestamp"]
+    sent = ["+15550001 Alice", "+15550002 Bob", "Bob", "hello", STAMP]
+    back = ["+15550002 Bob", "+15550001 Alice", "", "hi", STAMP]
+    conn = _excel(tmp_path, head, sent, back)
+    assert _receivers(conn) == ["+15550001", "+15550002"]
+    assert conn.execute("SELECT count(DISTINCT thread_id) FROM messages").fetchone() == (1,)
+    assert "field_written_twice" in _flags(_payload(conn))
+    # which of the two is the owner is not known: both stay
+    (tmp_path / "o").mkdir()
+    conn = _excel(tmp_path / "o", head, [*sent[:2], "Bob (owner)", *sent[3:]])
+    assert len(_receivers(conn)) == 2

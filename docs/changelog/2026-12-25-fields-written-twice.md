@@ -9,7 +9,8 @@
     time, and the finer is kept. A time with no offset, a date alone or a value that cannot be read
     beside a time with an offset leaves that time where the two can be one.
   - Two texts: both kept, one under the other with a line holding "|" between them, so no quotation
-    matches words that run from one into the next. A call's two lengths: no length. Two receivers of a
+    matches words that run from one into the next, and the quote check refuses one that takes in the bar
+    (quote check 1.2.1). A call's two lengths: no length. Two receivers of a
     message: both kept.
   - A name in one From column and an identifier in another are never joined: the first is kept, and
     where one only is marked the phone owner's there is no direction and no side.
@@ -34,7 +35,7 @@
   - The citation tracer reads the coverage page's new lines word for word, and a text or a time kept
     twice against the record's own fields.
   Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
-  tracer 0.8.2.
+  tracer 0.8.2, quote check 1.2.1.
 - Where: branch `claude/project-thread-jc9qvd` (its own PR once #394 is on main)
 - Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 at e9cc8a1b, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).
@@ -56,4 +57,5 @@
   sender, time or length on one of two values). Verdict rules, privacy, performance and
   customer-facing claims none.
 - Status doc: pending: importer lines `cellebrite` 0.5.3 -> 0.5.4, `ufdr` 0.5.3 -> 0.5.4, `axiom` 0.4.3 ->
-  0.4.4 (a field written twice with two values is never settled by the first).
+  0.4.4 (a field written twice with two values is never settled by the first); quote check 1.2.0 -> 1.2.1 (no
+  quote takes in the bar between two texts of one record).

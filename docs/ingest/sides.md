@@ -145,7 +145,7 @@ public test phones writes any field twice, so this rests on synthetic files):
 | Time | the same instant, the same text, or with no offset the same clock time; one written to the minute or second agrees with a finer one it cuts short, and the finer is the time | no UTC time; both kept as written, joined by " \| " (time problem `written_twice`) |
 | From, or a call's caller (every pair) | one identifier (as O compares them), or one name (capitals and spaces aside) | M1' or C1': no direction, no side; each one's account is recorded |
 | A party's Identifier, Role or owner mark (its Name, when it has no Identifier) | one identifier (as O compares them); the same role; both marks true or both false | M1' or C1' (a chat member's: every message of the chat) |
-| Text | the same but for spaces at the ends | both kept, one under the other with a line holding \\| between them, and listed (`body_written_twice`) |
+| Text | the same but for spaces at the ends | both kept, one under the other with a line holding \\| between them, which no quotation may take in, and listed (`body_written_twice`) |
 | Duration | the same length | no length, and listed (`duration_written_twice`) |
 | To | | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call stores its first callee and counts the others |
 | Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
@@ -179,6 +179,11 @@ public test phones writes any field twice, so this rests on synthetic files):
 - **A phone call's numbers** (a call naming no app, or "Phone") are compared as O compares those of the
   phone's own messages: +1 919 555 0100 and 919 555 0100 are one caller.
 - **The same party listed twice** in a call counts once, with the name and the owner's mark of either writing.
+- **A time of day beside a whole time**, with no Date, is read on that day or on the one before or after:
+  21:31 may be the local evening of 02:31 UTC. It is kept as its own cell writes it.
+- **A receiver a further To column gives by name alone**, whom another To column names with an identifier, is
+  one receiver. A UFDR's To holds many parties, so there each is kept.
+- **A chat member whom only a further From names** is no receiver, but stays in the case with its owner mark.
 - **A second Account column** (Excel, PDF): only the first filled value names the owner's account, and a
   record where the two differ is listed.
 - **A call's caller or callee written twice**, marked the owner's once and not the owner's once, says two
