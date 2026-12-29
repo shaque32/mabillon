@@ -743,14 +743,10 @@ class CountCheck(TemplateCheck):
             p.window,
             pids=pids,
             caller=None if caller_ids is None else int(caller_ids is b_ids),
+            kinds=p.call_kinds,
             skip=[
                 *(r.id for r in unplaced),
                 *(r.id for r in pool if r.id in owner_rows or involves_all(r, [a_ids, b_ids])),
-                *(
-                    r.id
-                    for r in pool
-                    if not (kind_ok(r, p.call_kinds) or kind_maybe(r, p.call_kinds))
-                ),
             ],
         )
         open_kind = [

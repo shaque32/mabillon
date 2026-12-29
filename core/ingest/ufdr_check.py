@@ -968,7 +968,8 @@ def _call_places(
         return held if only is None else [p for p in held if any(p is q for q in only)]
 
     frm, to, parties = named("from"), named("to"), named("parties")
-    columns = bool(frm or to)
+    first = [*_of_last_field(f, "from"), *_of_last_field(f, "to")]
+    columns = any(p is q for p in frm + to for q in first)
     frm += [p for p in parties if p[2] == "from"]
     to += [p for p in parties if p[2] == "to"]
     unroled = [p for p in parties if p[2] not in ("from", "to")]

@@ -926,10 +926,21 @@ def _one_number(a: Party, b: Party, app: str) -> bool:
         return False
     if a.identifier is not None and b.identifier is not None:
         return False  # two identifiers are compared as `same_party` does
-    x, y = (p.identifier if p.identifier is not None else p.name or "" for p in (a, b))
+    (x, m), (y, n) = (
+        (p.identifier, p.name) if p.identifier is not None else _number_led(p.name) for p in (a, b)
+    )
     if not (_PHONE_RE.fullmatch(x.strip()) and _PHONE_RE.fullmatch(y.strip())):
         return False
+    if m and n and m not in (x, y) and n not in (x, y) and plain_name(m) != plain_name(n):
+        return False  # "+19195550100 Sam" beside "(919) 555-0100 Bea"
     return party_key(x, "sms") == party_key(y, "sms")
+
+
+def _number_led(name: str | None) -> tuple[str, str | None]:
+    """The spaced phone number a cell read whole as a name starts with, and the name after it:
+    "(919) 555-0100 Sam"."""
+    got = re.match(r"(\+?[\d\s().\-]{6,}\d)\s+([^\d\s].*)", name or "")
+    return (got[1], got[2]) if got else (name or "", None)
 
 
 def identified_first(side: list[Party]) -> list[Party]:
@@ -2025,6 +2036,8 @@ class Coverage:
     two_lengths: dict[str, list[str]] = field(default_factory=dict)  # TWO_LENGTHS_KEY
     # SEVERAL_ON_A_SIDE_KEY
     several_on_a_side: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    lengths_written: dict[str, list[str]] = field(default_factory=dict)  # LENGTHS_WRITTEN_KEY
+    no_side: dict[str, list[str]] = field(default_factory=dict)  # NO_SIDE_KEY
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
 
@@ -3114,7 +3127,8 @@ def _messages(
 
         for p in owner_acct_parties:
             w.account(app, replace(p, owner=True), r.locator, scope)
-        leave_aside(w, tc, r, app, scope, aside)
+        if aside:  # listed, and no account made of one: a check would read them as not on it
+            w.flag(tc, "side_named_unsurely", r.locator)
 
         # the record's statements about its sides disagree: stored with direction unknown and
         # no side, each party's account still recorded (docs/ingest/sides.md)
@@ -3127,6 +3141,7 @@ def _messages(
         defer = not disagree and owner_said == "no"
         deferred: list[tuple[str, str | None]] = []
         held = (disagree, defer, deferred)
+        no_side: set[str] = set()  # everyone the From, To and Phone Number name
         if senders:
             # a record that contradicts itself gives no owner mark (overseer, 2026-12-16)
             first = replace(senders[0], owner=False) if disagree else senders[0]
@@ -3136,7 +3151,7 @@ def _messages(
                 # so does another name the one sender is written with
                 if disagree or _one_party(p, senders[0], app):
                     said = replace(p, owner=p.owner and not disagree)
-                    w.account(app, said, r.locator, scope, beside=True)
+                    no_side.add(w.account(app, said, r.locator, scope, beside=True))
                     if p.owner and not disagree and defer:
                         deferred.append((sender_id, None))
                     elif p.owner and not disagree:  # the mark is the sender's, however written
@@ -3202,6 +3217,7 @@ def _messages(
         # gives no "not the owner" mark, so it never needs it
         owner_named = r.text("owner_named") == "yes" or r.text("sender_owner") is None
         written_sender, written_recips = sender_id, tuple(recip_ids)
+        no_side |= {*([sender_id] if sender_id else []), *(recip_ids if to_parties else [])}
         alone = not disagree and direction is not None and status_only(r)
         notice = app_notice(senders)
         status_out = alone and direction is MessageDirection.OUTGOING
@@ -3269,6 +3285,8 @@ def _messages(
         others = frozenset(  # the owner's own party is no counterpart (Claude review, #325)
             party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart if not p.owner
         )
+        if why == _SIDES_TWICE and (counterpart_id or no_side):
+            cov.no_side[mid] = sorted(no_side | ({counterpart_id} if counterpart_id else set()))
         if w.keeps_copy_sig and others:
             w.copy_others[mid] = others
         if w.keeps_copy_sig and (disagree or pending is not None):
@@ -3358,16 +3376,6 @@ def _row_body(row: Row) -> tuple[str, bool]:
     return (bodies[0] if bodies else body_text(row.get("body"))), False
 
 
-def leave_aside(
-    w: _Writer, tc: TableCoverage, r: Row, app: str, scope: str, aside: list[Party]
-) -> None:
-    """Record the account of each party a record names `unsurely`, and list the record."""
-    for p in aside:
-        w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
-    if aside:
-        w.flag(tc, "side_named_unsurely", r.locator)
-
-
 def call_places(
     frm: list[Party], to: list[Party], parties: list[Party], lead: list[Party],
     direction: CallDirection,
@@ -3377,10 +3385,11 @@ def call_places(
     callers = [*frm, *(p for p in parties if p.role == "from")]
     callees = [*to, *(p for p in parties if p.role == "to")]
     unroled = [p for p in parties if p.role is None]
-    if (callers or callees) and not (frm or to) and lead and all(p.role is None for p in lead):
-        # a Phone Number, say, beside a Parties column that gives roles: the number is the other
-        # side of the phone's, as where it stands alone (rows C8 to C11); with no direction,
-        # which side it is on is not known, and none is stored
+    columns = any(not p.further for p in (*frm, *to))
+    if (callers or callees) and not columns and lead and all(p.role is None for p in lead):
+        # a Phone Number, say, beside a further To or a Parties column that gives roles: the
+        # number is the other side of the phone's, and the one stored, as where it stands alone
+        # (rows C8 to C11); with no direction, its side is not known, and none is stored
         placed = sides_by_direction(lead, direction)
         callers, callees = ([*placed[0], *callers], [*placed[1], *callees]) if placed else ([], [])
     return callers, callees, unroled
@@ -3432,8 +3441,9 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         frm, to, unroled = call_places(*written, r.lead(parties), direction)
         unplaced = [p for p in unroled if not p.owner and not any(p is q for q in (*frm, *to))]
         if any(unsurely(s, unplaced) for s in ((frm, to) if frm or to else (unplaced,))):
-            # the call is read by its first fields alone, as if the further ones were not there
-            leave_aside(w, tctx.tc, r, app, scope, [p for ps in written for p in ps if p.further])
+            # the call is read by its first fields alone, as if the further ones were not there.
+            # No account is made of one they name: a check would read them as not on the call
+            w.flag(tctx.tc, "side_named_unsurely", r.locator)
             firsts = [[p for p in ps if not p.further] for ps in written]
             frm, to, unroled = call_places(*firsts, firsts[2], direction)
         # those the first fields leave out of a side that a further one gives
@@ -3458,9 +3468,13 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 cov.counters[f"calls_{why}"] += 1
             w.flag(tctx.tc, "call_sides_disagree", r.locator)
             direction = CallDirection.UNKNOWN
-            for side in (frm, to, unroled):
-                for p in side:
-                    w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
+            named = {
+                w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
+                for side in (frm, to, unroled)
+                for p in side
+            }
+            if why == _SIDES_TWICE and named:
+                cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(named)
             frm, to, unattributed = [], [], True
         elif unroled and not frm and not to:
             sides = sides_by_direction(unroled, direction)
@@ -3516,6 +3530,10 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             above = all((parse_duration(c) or 0) > 0 for c in r.every("duration"))
             cov.two_lengths.setdefault("answered" if above else "open", []).append(
                 f"call:{w.src}:{r.locator}"
+            )
+            seconds = (parse_duration(c) for c in r.every("duration"))
+            cov.lengths_written[f"call:{w.src}:{r.locator}"] = list(
+                dict.fromkeys(f"{s} s" for s in seconds if s is not None)
             )
         if (
             _time_unsure(r, tctx)
@@ -3639,6 +3657,11 @@ TWO_LENGTHS_KEY = "calls_with_two_lengths"
 # calls whose record names several callers or several callees, of whom the first is stored, and the
 # accounts of everyone the record names on each side: {call id: {callers: [...], callees: [...]}}
 SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
+# messages and calls stored with no side because the record writes two senders or callers, or one
+# party in two ways (rows M1', C1'), and the accounts of everyone its From and To name
+NO_SIDE_KEY = "records_with_sides_written_twice"
+# call id -> each length it writes, of which none is stored
+LENGTHS_WRITTEN_KEY = "call_lengths_written"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
 # apps whose records it read in full under this key, and the absence check treats every other app,
 # and a search on every channel, as not covered by that source.
@@ -3950,6 +3973,10 @@ def coverage_payload(
         payload[TWO_LENGTHS_KEY] = {k: cov.two_lengths.get(k, []) for k in ("answered", "open")}
     if cov.several_on_a_side:
         payload[SEVERAL_ON_A_SIDE_KEY] = dict(sorted(cov.several_on_a_side.items()))
+    if cov.no_side:
+        payload[NO_SIDE_KEY] = dict(sorted(cov.no_side.items()))
+    if cov.lengths_written:
+        payload[LENGTHS_WRITTEN_KEY] = dict(sorted(cov.lengths_written.items()))
     if cov.numbered_copy_records:
         payload[NUMBERED_COPIES_KEY] = list(dict.fromkeys(cov.numbered_copy_records))
     return payload

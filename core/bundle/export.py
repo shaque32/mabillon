@@ -74,7 +74,7 @@ from core.contracts import CONTRACTS_VERSION, EvidenceStatus, Stance, canonical_
 from core.db import apply_schema
 from core.enrich.records import kind_of
 from core.ingest import rows_digest
-from core.ingest.cellebrite_common import SEVERAL_ON_A_SIDE_KEY
+from core.ingest.cellebrite_common import NO_SIDE_KEY, SEVERAL_ON_A_SIDE_KEY
 from core.llm import cloud
 from core.report import html as report_html
 from core.report.record_names import RecordNames
@@ -383,7 +383,11 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                         if val is not None:
                             want[parent].add(str(val))
         for (payload,) in conn.execute("SELECT payload_json FROM source_coverage"):
-            # everyone a shipped call names, whom the report shows beside it (`group_call_note`)
+            # everyone a shipped group call, or a shipped record with no side, names: the report
+            # shows them beside it (`item_note`)
+            no_side = json.loads(payload).get(NO_SIDE_KEY) or {}
+            for i in no_side.keys() & (want["messages"] | want["calls"]):
+                want["accounts"].update(no_side[i])
             listed = json.loads(payload).get(SEVERAL_ON_A_SIDE_KEY) or {}
             for i in listed.keys() & want["calls"]:
                 want["accounts"].update(a for side in listed[i].values() for a in side)

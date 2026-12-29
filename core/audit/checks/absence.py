@@ -259,15 +259,8 @@ class AbsenceCheck(TemplateCheck):
             p.window,
             pids=pids,
             caller=None if caller_ids is None else int(caller_ids is b_ids),
-            skip=[
-                *(r.id for r in unplaced + found),
-                *(
-                    r.id
-                    for r in rows
-                    if r.kind == "call"
-                    and not (kind_ok(r, p.call_kinds) or kind_maybe(r, p.call_kinds))
-                ),
-            ],
+            kinds=p.call_kinds,
+            skip=[r.id for r in unplaced + found],
         )
 
         # "no contact" is not contradicted by a call nobody is shown to have answered

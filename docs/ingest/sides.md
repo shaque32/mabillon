@@ -143,10 +143,10 @@ public test phones writes any field twice, so this rests on synthetic files):
 |---|---|---|
 | Direction, Folder, Status (a message) | they state the same direction, or only one states any | sent and received: M1. A value that states nothing changes nothing; the record is listed (`field_written_twice`) |
 | Time | the same instant, the same text, or with no offset the same clock time; one written to the minute or second agrees with a finer one it cuts short, and the finer is the time | no UTC time; both kept as written, joined by " \| " (time problem `written_twice`) |
-| From, or the caller of an outgoing call (every pair) | one identifier (as O compares them), one name (capitals and spaces aside), a name beside an identifier that carries it, or in Excel, PDF and AXIOM one phone number of which one writing holds a space | M1' or C1': no direction, no side; each one's account is recorded |
+| From, or the caller of an outgoing call (every pair) | one identifier (as O compares them), one name (capitals and spaces aside), a name beside an identifier that carries it, or in Excel, PDF and AXIOM one phone number of which one writing holds a space, with no other name beside it | M1' or C1': no direction, no side; each one's account is recorded, listed with the record (`records_with_sides_written_twice`), named beside it in the report and shipped with it in a bundle |
 | A party's Identifier, Role or owner mark (its Name, when it has no Identifier) | one identifier (as O compares them); the same role; both marks true or both false | M1' or C1' (a chat member's: every message of the chat) |
 | Text | the same but for spaces at the ends | both kept, one under the other with a line holding ‖ between them, which no quotation may take in, and listed (`body_written_twice`). The sender, time and weekday checks on quoted words stay open on such a message, a count holds it as a possible copy of a row with either text, no near miss is named beside it, and an exhibit is matched in one of its texts |
-| Duration | the same length. Beside one that cannot be read the first is kept (none, when that is the first), and the record is listed (`field_written_twice`) | two that can be read: no length, and listed (`duration_written_twice`). A call with two lengths above 0 was answered (`calls_with_two_lengths`), so it still speaks against "no contact"; with one of them 0, that is open |
+| Duration | the same length. Beside one that cannot be read the first is kept (none, when that is the first), and the record is listed (`field_written_twice`) | two that can be read: no length, and listed (`duration_written_twice`), and the report gives both beside the call (`call_lengths_written`). A call with two lengths above 0 was answered (`calls_with_two_lengths`), so it still speaks against "no contact"; with one of them 0, that is open |
 | To, the caller of any other call, or a party with no role (Excel and PDF `Parties`, `Party`, `Number`, `Phone Number`; AXIOM `Partner`, `Phone Number`, `Number`), under any of the field's names | one party (as From) | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call that names two callees, or (unless outgoing) two callers, who are not one: C13; a text that names several, below |
 | Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
 
@@ -198,8 +198,8 @@ public test phones writes any field twice, so this rests on synthetic files):
 - **A message's From or To that only a further column gives, by a name alone** (`Recipient` "Sam" beside a blank
   `To`), stays empty, as the first column leaves it: the name may be the phone owner's. So does the other side of a
   text whose first Parties column (`Phone Number`) is blank, where a further one gives a name alone or several
-  people. Each is recorded and the record is listed (`side_named_unsurely`). An identifier, or a party marked the
-  phone's owner, is read.
+  people. No account is made of them, and the record is listed (`side_named_unsurely`). An identifier, or a party
+  marked the phone's owner, is read.
 - **A chat member whom only a further From names** is no receiver, but stays in the case with its owner mark.
 - **A second Account column** (Excel, PDF): only the first filled value names the owner's account, and a
   record where the two differ is listed.
@@ -269,8 +269,9 @@ the empty side as the owner's, and the call holds nothing open for a third perso
 A side the call's first fields leave empty (the first From, To or Parties column; a UFDR's last field of that
 name) is filled from a further one only by an identifier or a party marked the phone's owner. Where a further
 field gives it a name alone, or a name alone with no role stands beside it, whose name it is is not known, the
-phone owner's perhaps: the call is read by its first fields only, everyone the further ones name is recorded,
-and it is listed (`side_named_unsurely`). One with an identifier and no role, beside a side that only a further
+phone owner's perhaps: the call is read by its first fields only, no account is made of those only the further
+ones name, and it is listed (`side_named_unsurely`). A number with no role in the first Parties field keeps the
+side the direction gives it, and is the one stored, beside a From or To that only a further field gives. One with an identifier and no role, beside a side that only a further
 field gives, may be on either side and is listed on both. A number whose direction is not read, beside a column
 that gives roles, leaves both sides empty (C12).
 

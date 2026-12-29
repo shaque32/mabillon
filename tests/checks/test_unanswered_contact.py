@@ -282,6 +282,39 @@ def test_a_group_call_holds_nothing_open_for_someone_it_does_not_name():
     assert absent(conn).outcome is absent(plain).outcome is PASS
 
 
+@pytest.mark.parametrize(
+    ("kind", "claimed", "held"),
+    [
+        ("voice", ["video"], False),
+        ("voice", ["voice"], True),
+        ("voice", [], True),
+        (None, ["video"], True),  # the source does not say which it was
+    ],
+)
+@pytest.mark.parametrize("named", [True, False])
+def test_a_group_call_of_another_kind_holds_nothing_open(kind, claimed, held, named):
+    """`named`: whether the record names its caller, or leaves the phone's owner out."""
+    conn = group_call()
+    if not named:
+        conn.execute("UPDATE calls SET from_account_id = NULL")
+        listing(conn, calls_naming_several_on_a_side={
+            "call:p1:1": {"callers": [], "callees": ["a:p1:b", "a:p1:x"]}})  # fmt: skip
+    if kind:
+        conn.execute("INSERT INTO call_kinds VALUES ('call:p1:1', ?, 'x')", (kind,))
+    # beside a call of the kind claimed, so that the phone holds some
+    conn.execute(
+        "INSERT INTO calls (id, source_id, locator, device_id, app, from_account_id, to_account_id,"
+        " direction, ts_utc, duration_s) SELECT 'call:p1:2', source_id, 'y', device_id, app,"
+        " from_account_id, to_account_id, direction, '2026-06-05T12:00:00Z', 60 FROM calls"
+    )
+    asks = {"person_ids": [A, B], "window": APRIL, "channels": ["call"], "call_kinds": claimed}
+    for r in (check(conn, "no_contact", **asks),
+              check(conn, "message_count", device_ids=["dev:p1"], expected_count=0, count_op="eq",
+                    **asks)):  # fmt: skip
+        assert (SEVERAL in r.detail) is held
+        assert not held or r.outcome is OPEN
+
+
 def one_sided(way, side, *who):
     """A call that lists A, the phone's owner, beside `who` on one side and no one on the other,
     and stores the first of `who`."""

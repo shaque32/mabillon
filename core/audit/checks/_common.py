@@ -698,6 +698,7 @@ def calls_also_naming(
     *,
     pids: list[str | None],
     caller: int | None = None,
+    kinds: Iterable[CallKind | str] = (),
     skip: Iterable[str] = (),
 ) -> tuple[list[Row], str]:
     """The calls on the sources and channels, in the window or undated, whose record names several
@@ -708,7 +709,8 @@ def calls_also_naming(
     the other side among its callees. Where a person of the claim (`pids`) is the phone's owner, and
     the record names them beside someone else among the callers of a call the phone received, or the
     callees of one it placed, and no one on the other side, that other side is theirs: the call
-    names no one more. Returns them and the line that says so ("" when none).
+    names no one more. With `kinds`, not one of a kind the source gives and the claim does not
+    name. Returns them and the line that says so ("" when none).
     Rows in `skip`, already read as between the two, are left out."""
     if not data.several_on_a_side:
         return [], ""
@@ -727,6 +729,8 @@ def calls_also_naming(
     )
     for r in calls_for_accounts(data, everyone):
         if r.id not in listed or r.id in skipped or r.source_id not in kept:
+            continue
+        if not (kind_ok(r, kinds) or kind_maybe(r, kinds)):
             continue
         if not channel_ok(r, channels) or not (r.ts_utc is None or in_window(r.ts_utc, window)):
             continue

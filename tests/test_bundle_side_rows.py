@@ -242,3 +242,24 @@ def test_everyone_a_shipped_group_call_names_is_shipped_with_it(case):
         )
         kept = export.plan(conn, pipeline.view_run(conn), ()).keep
         assert (ids[other] in kept["accounts"]) is there
+
+
+def test_everyone_a_shipped_record_with_no_side_names_is_shipped_with_it(case):
+    """It stores no sender and no receiver, and the report names them beside it."""
+    conn = sqlite3.connect(":memory:")
+    case.backup(conn)
+    kept = export.plan(conn, pipeline.view_run(conn), ()).keep
+    ids = dict(conn.execute("SELECT id, rowid FROM accounts").fetchall())
+    other = next(i for i, r in ids.items() if r not in kept["accounts"])
+    rows = [(t, i, r) for t in ("messages", "calls")
+            for i, r in conn.execute(f"SELECT id, rowid FROM {t}")]  # fmt: skip  # noqa: S608
+    for there in (True, False):
+        for table in ("messages", "calls"):
+            some = [i for t, i, r in rows if t == table and (r in kept[table]) is there]
+            assert some
+            conn.execute(
+                "UPDATE source_coverage SET payload_json = json_set(payload_json, ?, json(?))",
+                ("$.records_with_sides_written_twice", json.dumps({i: [other] for i in some})),
+            )
+            now = export.plan(conn, pipeline.view_run(conn), ()).keep
+            assert (ids[other] in now["accounts"]) is there

@@ -38,6 +38,9 @@
   - A side whose first column is blank is read from a further one only where that gives an identifier or a party
     marked the phone's owner. A name alone may be the owner's own: such a side stays empty, as before, and the
     record is listed. So does the other side of a text of which only a further column names several people.
+  - A record stored with no side because it writes two senders or callers, or one party in two ways, is shown
+    with everyone it names, and a call that writes two lengths with both, beside the record in the report
+    and on the claim page. A bundle ships those accounts with the record.
   - A text (SMS or MMS) that names several people in one Parties field is stored as before, by the first, and is
     now listed. "No contact" can still pass for the others. Reading such texts in full is a later change.
   - The paired audit matches a record that writes two texts by either, and a call that writes two lengths by its
@@ -85,7 +88,8 @@
     twice against the record's own fields.
   Versions: Cellebrite 0.5.4, `ufdr` 0.5.4, AXIOM 0.4.4, ufdr-check 0.6.4, import check 1.4.4, citation
   tracer 0.8.2, quote check 1.2.1, sender check 1.4.4, time check 1.6.7, weekday check 1.2.5, count
-  check 1.6.6, caller check 1.2.4, absence check 1.4.3, nearest_record 1.1.2, exhibit matcher 1.1.1, report 0.54.0.
+  check 1.6.6, caller check 1.2.4, absence check 1.4.3, nearest_record 1.1.2, exhibit matcher 1.1.1,
+  retriever 0.4.2, report 0.54.0.
 - Where: PR #398
 - Verified: 2026-12-25 on #394 at 12323e4d and again 2026-12-29 on main at 6b7ae2b6, cloud container. tests/test_written_twice.py reads each case
   (a UFDR by the importer, ufdr-check and the import check's rules; Excel and AXIOM by their importers).

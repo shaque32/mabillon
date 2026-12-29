@@ -80,7 +80,7 @@ import html
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
@@ -114,7 +114,11 @@ from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
-from core.ingest.cellebrite_common import SEVERAL_ON_A_SIDE_KEY
+from core.ingest.cellebrite_common import (
+    LENGTHS_WRITTEN_KEY,
+    NO_SIDE_KEY,
+    SEVERAL_ON_A_SIDE_KEY,
+)
 from core.llm.cloud import is_cloud_sha
 from core.report import hypotheses as alternatives_html
 from core.report import names as case_names
@@ -1183,22 +1187,44 @@ def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
     callees: the call itself stores the first of each. The names are the record's words, printed
     as cited spans, with no side: a call that gives its parties no role does not say who called
     whom. "" for any other record."""
-    row = conn.execute(
-        "SELECT s.payload_json FROM calls c JOIN source_coverage s ON s.source_id = c.source_id"
-        " WHERE c.id = ?",
-        (record_id,),
-    ).fetchone()
-    sides = (json.loads(row[0]).get(SEVERAL_ON_A_SIDE_KEY) or {}).get(record_id) if row else None
+    sides = _import_lists(conn, record_id, SEVERAL_ON_A_SIDE_KEY).get(SEVERAL_ON_A_SIDE_KEY)
     if not sides:
         return ""
-    names = [
+    return f"{e(GROUP_CALL)} {_accounts_named(conn, {*sides['callers'], *sides['callees']})}."
+
+
+def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
+    """What a record writes twice and Mabillon stores none of, as HTML: everyone it names, where
+    it is stored with no side for that, and a call's two lengths. "" for any other record."""
+    said = _import_lists(conn, record_id, NO_SIDE_KEY, LENGTHS_WRITTEN_KEY)
+    lines = []
+    if ids := said.get(NO_SIDE_KEY):
+        lines.append(f"{e(NO_SIDE)} {_accounts_named(conn, ids)}.")
+    if lengths := said.get(LENGTHS_WRITTEN_KEY):
+        lines.append(f"{e(TWO_LENGTHS)} {', '.join(map(q, lengths))}.")
+    return " ".join(lines)
+
+
+def _import_lists(conn: sqlite3.Connection, record_id: str, *keys: str) -> dict:
+    """What the import listed for a record under each of these keys of its coverage."""
+    table = "calls" if record_id.startswith("call:") else "messages"
+    row = conn.execute(
+        f"SELECT s.payload_json FROM {table} r JOIN source_coverage s"  # noqa: S608
+        " ON s.source_id = r.source_id WHERE r.id = ?",
+        (record_id,),
+    ).fetchone()
+    payload = json.loads(row[0]) if row else {}
+    return {k: v for k in keys if (v := (payload.get(k) or {}).get(record_id))}
+
+
+def _accounts_named(conn: sqlite3.Connection, ids: Iterable[str]) -> str:
+    return ", ".join(
         q(f"{ident} ({name})" if ident and name and ident != name else ident or name or "unknown")
-        for i in sorted({*sides["callers"], *sides["callees"]})
+        for i in sorted(ids)
         for ident, name in conn.execute(
             "SELECT identifier, display_name FROM accounts WHERE id = ?", (i,)
         )
-    ]
-    return f"{e(GROUP_CALL)} {', '.join(names)}."
+    )
 
 
 GROUP_CALL = (
@@ -1207,14 +1233,22 @@ GROUP_CALL = (
 )
 
 
+NO_SIDE = (
+    "This record names two different senders or callers, or writes one party in two ways, so it is "
+    "stored with no direction and no one on either side. Those read on it, in no order:"
+)
+TWO_LENGTHS = "This call writes two different lengths, and none is stored:"
+
+
 def item_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     """What Mabillon says beside a cited record: as HTML: that it holds two different texts, that
-    it is a call naming several people, or that it is from a day near the claim's
-    (`near_day_note`); "" for every other record."""
+    it is a call naming several people, what it writes twice with none stored, or that it is from a
+    day near the claim's (`near_day_note`); "" for every other record."""
     text = invariants.record_text(conn, item.record_id) or ""
     two = TWO_TEXTS if item.record_id.startswith("msg:") and TEXTS_APART in text else ""
     several = group_call_note(conn, item.record_id) if item.record_id.startswith("call:") else ""
-    return " ".join(x for x in (e(two), several, e(near_day_note(conn, item))) if x)
+    twice = written_twice_note(conn, item.record_id)
+    return " ".join(x for x in (e(two), several, twice, e(near_day_note(conn, item))) if x)
 
 
 def record_line(

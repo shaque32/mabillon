@@ -725,7 +725,8 @@ class PageReader:
 
     def beside(self, it: Item) -> str:
         """What stands beside a cited record: that it holds two texts, that it is a group call,
-        and that it is from another day than an approximate date writes."""
+        what it writes twice with none stored, and that it is from another day than an
+        approximate date writes."""
         f = self.facts.recs[it.record]
         window = self.words.assumptions[it.assumption].params.get("window")
         two = (
@@ -735,7 +736,26 @@ class PageReader:
             if f.kind == "message" and len(texts_in(f.words)) > 1
             else ""
         )
-        return " ".join(x for x in (two, self.group_call(f), day_note(window, f.utc)) if x)
+        lines = (two, self.group_call(f), self.no_side(f), self.lengths(f), day_note(window, f.utc))
+        return " ".join(x for x in lines if x)
+
+    def no_side(self, f: Fact) -> str:
+        """Everyone a record names that is stored with no side, as the import lists them."""
+        ids = self.facts.no_side.get(f.id)
+        if not ids:
+            return ""
+        return (
+            "This record names two different senders or callers, or writes one party in two ways,"
+            " so it is stored with no direction and no one on either side. Those read on it, in no"
+            f" order: {', '.join(map(self.facts.party, sorted(ids)))}."
+        )
+
+    def lengths(self, f: Fact) -> str:
+        """Both lengths of a call that stores none for that."""
+        said = self.facts.lengths.get(f.id)
+        if not said:
+            return ""
+        return f"This call writes two different lengths, and none is stored: {', '.join(said)}."
 
     def group_call(self, f: Fact) -> str:
         """Everyone a call names, where the import lists it as naming several on a side."""

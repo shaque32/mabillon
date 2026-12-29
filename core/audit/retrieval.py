@@ -60,7 +60,8 @@ from core.enrich.text import digits, extract_terms, normalize, quoted
 
 # 0.4.1: two spellings the checks read as one account ("live:..." and "8:live:..." on Skype) are one
 # account here too, so a check never rests on a record the expert is not shown.
-RETRIEVER_VERSION = "0.4.1"
+# 0.4.2: a copy on another phone is found by either text of a record that writes two.
+RETRIEVER_VERSION = "0.4.2"
 ALL_KINDS = ("message", "call", "contact", "attachment")
 QUOTE_EDGE = timedelta(hours=24)  # quoted text this close outside a window is still returned
 MAX_QUOTE_EDGES = 4

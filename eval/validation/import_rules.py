@@ -1178,7 +1178,7 @@ def _places(
         [p for p in last_field_first(row, side) if p["read_first"] or not last_only]
         for side in ("from", "to", "parties")
     )
-    columns = bool(frm or to)
+    columns = any(p["read_first"] for p in frm + to)
     frm += [p for p in both if p["role"] == "from"]
     to += [p for p in both if p["role"] == "to"]
     unroled = [p for p in both if p["role"] not in ("from", "to")]

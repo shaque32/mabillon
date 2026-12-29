@@ -54,6 +54,17 @@ def several_on_a_side(c: sqlite3.Connection) -> dict[str, dict[str, list[str]]]:
     }
 
 
+def of_records(c: sqlite3.Connection, key: str) -> dict[str, list[str]]:
+    """What the import lists for single records under one key of its coverage."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return {}
+    return {
+        i: said
+        for (p,) in c.execute("SELECT payload_json FROM source_coverage")
+        for i, said in (json.loads(p).get(key) or {}).items()
+    }
+
+
 def many(n: int, word: str) -> str:
     return f"{n:,} {word}{'' if n == 1 else 's'}"
 
