@@ -19,6 +19,7 @@ from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
 from eval.fidelity.import_lines import headline, lines
 from eval.fidelity.near_misses import steps
+from eval.fidelity.not_tested import NOT_SET_UP
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_selection import unplaced
 from eval.fidelity.read_timeline import AS_WRITTEN, NOT_FOUND, summary
@@ -34,12 +35,8 @@ HEADS = {
     "trace": "Core assumption||Evidence, check or stipulation|Proposed by|Expert step",
 }
 WIDER = {"native messages": "iMessages and SMS"}
-NOT_TESTED = (
-    "Not tested: Mabillon could not set up what to check for this claim, so no record was searched"
-    " and the claim stays unproven."
-)
 HOLDINGS = (
-    "Mabillon checks claims against records on the phones. When it could not set up a check,"
+    "Mabillon checks claims against records on the phones. When no check settles one,"
     " compare the claim with what this case holds:"
 )
 TIERS = (
@@ -509,7 +506,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
     if why := (run.get("unlabeled") or {}).get(c.id):
         out.append(shown(why))
     if s.untested(c):
-        out += [(run.get("not_tested") or {}).get(c.id) or NOT_TESTED, HOLDINGS, r.held_files()]
+        out += [(run.get("not_tested") or {}).get(c.id) or NOT_SET_UP, HOLDINGS, r.held_files()]
     cited = _cited(c)
     if cited:
         out.append((HEADS["items"].split("|"), [_item(r, x) for x in cited]))
