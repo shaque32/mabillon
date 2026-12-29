@@ -85,6 +85,17 @@ def fields(m):
     return out
 
 
+def further(m):
+    """Name (lower case) -> the values after the first, of a simple field written twice: each
+    field's first value, as `fields` reads it."""
+    out = {}
+    for c in m:
+        v = c.find(NS + "value") if t(c) == "field" else None
+        if v is not None:
+            out.setdefault((c.get("name") or "").lower(), []).append(v.text or "")
+    return {n: vs[1:] for n, vs in out.items() if len(vs) > 1}
+
+
 def models(m, skip=()):
     """Every model field but `skip` (lower case), by name as written: "many", the models of
     its multiModelField (of one written twice, the last), and "one", the first model of its
@@ -127,6 +138,7 @@ def plain(m, locator, order, skip=()):
         "order": order,
         "attrs": dict(m.attrib),
         "fields": fields(m),
+        "further": further(m),
         "models": models(m, skip),
         "embedded": embedded(m),
     }

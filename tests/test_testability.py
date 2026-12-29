@@ -1334,6 +1334,7 @@ def test_both_passes_counts_only_claims_that_leave_no_sheet_row_out(conn):
     }
 
 
+@pytest.mark.usefixtures("any_date_or_length")
 def test_code_s_event_for_unread_words_is_no_mismatch_under_the_parties_check(conn):
     """Claude review on #265: the event filler 12 adds for words no check reads names nothing
     the claim's other rows do not, and only an expert carries it, so SHEET_CHECK_PARTIES does

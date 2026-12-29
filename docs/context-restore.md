@@ -7,7 +7,7 @@ decides one. Screenshot OCR is not part of this version: the expert types or pas
 On the review screen: **Exhibits** (`/exhibits`) to add one, then open it to see each quoted
 message, and **Open in context** for the conversation around a match.
 
-## How a quoted message is found (`core/restore/match.py`, matcher 1.0.0)
+## How a quoted message is found (`core/restore/match.py`, matcher 1.1.0)
 
 1. The exhibit is split into quoted messages: one per line, or one per paragraph (blank line
    between messages) when a message runs over several lines.
@@ -15,6 +15,9 @@ message, and **Open in context** for the conversation around a match.
    - the quote as pasted; if nothing matches, the text after a label the exhibit printed in front
      of it (`3/12/2026 4:15 PM PETROV: ...`), at least two words; then the same without a closing
      period or comma. Wrapping quotation marks are set aside;
+   - a label may also be the line or lines above the message, when they hold only a time or date
+     and a name (`Petrov 8:03 PM`). Last, the same without a time printed after the message
+     (`need 2 more by friday 8:03 PM`), which counts only where the phone's message ends there too;
    - exact (character for character), then tolerant (letter case, spacing and line breaks,
      quote and dash styles, Unicode form), then Cyrillic-Latin transliteration, which counts only
      when one side is written in Cyrillic. The first that finds anything decides.
@@ -23,6 +26,29 @@ message, and **Open in context** for the conversation around a match.
 3. Every match is checked again from the stored message body before it is stored: the paired
    spans must agree under the method's own rule and start and end on word boundaries. A match
    that fails is dropped and counted in the audit log, never shown.
+
+**The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
+used by the Exhibits page, the exhibit's page, the report and the request letter. A line or
+paragraph that is only a name in the case, a time, or one word printed beside them is not counted
+as a quoted message, unless it is the whole text of a message found. A short real
+message can read like that ("Meet 7:30?"), so the draft request tells counsel how many parts are not
+counted. Each is still listed, as "not
+counted". A name the case does not hold, alone on its line, still counts as a quoted message not
+found.
+
+Text beside a match that is more than a time and a known name in front of it (a time after the
+words, or a name or words the case does not hold) may be part of what the exhibit quotes: "meet me
+at 8:03 PM" matches a message "meet me at". The match counts as found, and the count and the match
+both say that the match does not cover that text and that Mabillon cannot tell which it is. An
+exhibit whose search is out of date shows no count until it is searched again.
+
+A line not found word for word, whose words are in a message with other punctuation (or that has
+one stray quotation mark), is not counted as found. Its emoji, currency signs, percent signs and
+numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says so and names the
+message, and the request letter does not list the line as not located. A bracketed note in the
+letter counts such lines for counsel, and names each exhibit that prints words or a time beside a
+quote that were not compared, so counsel can ask for those too. `reworded` in
+`core/selection/audit.py` decides this for both, with the lookup the Selection audit uses.
 
 Every match shows how it was found, what the tolerant step set aside, the exhibit text that was
 not compared (a printed time or sender), the words the exhibit left out, and whether the message
@@ -37,8 +63,9 @@ is too common to place on its own.
   direction and the tier. The match itself is tier derived.
 - Related threads between the same participants, on any phone: identifiers compared as the
   sources show them (phone numbers by their digits), plus identity links an expert confirmed. A
-  thread on another phone needs two shared identifiers, so the other phone's owner alone does not
-  make every thread there related. Their messages from the same period are shown.
+  thread on another phone needs two shared identifiers (the page says so when it lists none), so
+  the other phone's owner alone does not make every thread there related, and an account and the
+  person confirmed behind it count as one. Their messages from the same period are shown.
 
 ## Not found
 
@@ -56,8 +83,10 @@ When any evidence source is a curated report or of unknown coverage, the report'
 section ends with, and the screen's **Request letter** page carries, a draft request for each
 phone's full extraction, the extraction summary, how the report was produced from it, and the
 examiner's notes. It lists each report with its device, extraction type, tool, extraction date
-and SHA-256, and any exhibit whose quoted messages were not located. Bracketed fields are for
-counsel. It is a draft, not legal advice, and Mabillon never sends it anywhere.
+and SHA-256, and any exhibit whose quoted messages were not located. Only a curated report is said
+to hold what an examiner chose; a file that does not state its coverage is said not to state it,
+and the request leaves out what was already produced. An exhibit whose search is out of date is
+named in a bracketed note instead of counted. Bracketed fields are for counsel. It is a draft, not legal advice, and Mabillon never sends it anywhere.
 
 ## Storage
 

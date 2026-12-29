@@ -50,6 +50,8 @@ words were found and places nothing:
   "Code does not decide which one is meant";
 - not found as printed, but the same words with different punctuation are in a message: that
   message is marked "may be quoted";
+- the same words, but with other emoji, currency signs or numbers ("$500" for "€500"): said as
+  such, never as other punctuation, not placed, and that message is marked "may be quoted" too;
 - found in more than 4 messages: too many to tell;
 - only the words after a colon or dash found (the matcher reads what comes before as a printed
   label): the whole quote was not found;

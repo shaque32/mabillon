@@ -32,8 +32,10 @@ TESTED_IN_THE_RUN = 5  # what the Mac run itself got, before code read the state
 # 10 and 12 before the guards: ¶12.1 counted as tested through a sender naming two parties,
 # which the builder drops, and ¶13.1 searched a paraphrase ("he was worried about Marcus") as
 # message text. Neither tested what the claim says.
-TESTED_NOW = 8
-TESTED_WITH_NAMES = 10  # after the expert adds ALEXANDER SOKOLOV on the Identities page
+# 8 and 10 before filler 38: ¶6.2 dates "the message ... which contained ...", and code reads a
+# date only when the claim tells one act.
+TESTED_NOW = 7
+TESTED_WITH_NAMES = 9  # after the expert adds ALEXANDER SOKOLOV on the Identities page
 
 
 def _name(c: dict) -> str:

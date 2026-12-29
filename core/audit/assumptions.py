@@ -260,9 +260,18 @@ def _same_account_rule(p: AssumptionParams) -> str | None:
 
 
 def _contact_rule(p: AssumptionParams) -> str | None:
-    if len(p.device_ids) != 1 or len(p.account_ids) != 1:
-        return "name one device and the one account that holds the number"
+    if len(p.device_ids) != 1 or len(p.account_ids) + len(p.handles) != 1:
+        return (
+            "name one device and either the one account that holds the number or, as a handle,"
+            " the one number or e-mail address the claim writes"
+        )
     return None
+
+
+def _saved_as(p: AssumptionParams, n: Names) -> str:
+    if p.handles:
+        return f"with the {'e-mail address' if '@' in p.handles[0] else 'number'} {p.handles[0]}"
+    return f"with the number of {n.accounts(p.account_ids[:1])[0]}"
 
 
 def _none(_: AssumptionParams) -> str | None:
@@ -383,13 +392,10 @@ TEMPLATES: dict[str, Template] = {
             AssumptionKind.IDENTITY,
             _ALL,
             ("contact",),
-            frozenset({"device_ids", "quoted_text", "account_ids"}),
-            frozenset({"device_ids", "quoted_text", "account_ids"}),
+            frozenset({"device_ids", "quoted_text"}),
+            frozenset({"device_ids", "quoted_text", "account_ids", "handles"}),
             _contact_rule,
-            lambda p, n: (
-                f'{_phones(p, n)} has a contact "{p.quoted_text}" with the number of '
-                f"{n.accounts(p.account_ids[:1])[0]}"
-            ),
+            lambda p, n: f'{_phones(p, n)} has a contact "{p.quoted_text}" {_saved_as(p, n)}',
         ),
         Template(
             "weekday_date",

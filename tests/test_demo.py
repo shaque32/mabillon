@@ -735,7 +735,9 @@ def test_supported_green_is_opt_in_follows_the_weakest_claim_and_leaves_a_stale_
     assert any("class='d-ok'" in bodies[i] for i in around)
     assert all(chips[i].startswith("<span class='chip '>No record tied") for i in around)
     matched = [i for i, chip in enumerate(chips) if chip.startswith("<span class='chip ok'>")]
-    assert matched and all(chips[i].startswith("<span class='chip ok'>Matches") for i in matched)
+    assert matched and all(
+        chips[i].startswith("<span class='chip ok'>At the stated time") for i in matched
+    )
     assert any("class='d-ok'" in bodies[i] for i in matched)
     # an identity decision after the run: no verdict is current, so none is green
     with conn:

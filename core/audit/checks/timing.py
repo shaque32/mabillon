@@ -100,7 +100,14 @@ class TimeCheck(TemplateCheck):
     # 1.6.1: wording only: held rows are named each with its own reason, and calls are
     # called calls
     # (fidelity check, 2026-12-22).
-    version = "1.6.1"
+    # 1.6.2: wording only: a time LEAPP holds as a bare number is named beside it, "(printed
+    # 1706799845 (UTC epoch seconds))" (`local_str`, #392).
+    # 1.6.3: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
+    # services apart (`_common.py`).
+    # 1.6.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
+    # 1.6.5: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
+    # 1.6.6: a call logged at 0 seconds never fails a claim that gives only a longest length.
+    version = "1.6.6"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -369,6 +376,9 @@ class TimeCheck(TemplateCheck):
 
         timed = [r for r in between if r.ts_utc is not None and in_window(r.ts_utc, window)]
         if not timed or any(r.duration_s is None for r in timed):
+            return None
+        # "called for less than a minute": a call logged at 0 seconds may be that call
+        if lo == 1 and hi < _ANY_LENGTH_S and any(r.duration_s == 0 for r in timed):
             return None
         # A missed or direction-unknown row's length may be a voicemail's, not the call's, so it
         # never shows the call had another length (Claude review on #304).
@@ -691,6 +701,8 @@ def _calls_with_one_side(
         )
     ]
 
+
+_ANY_LENGTH_S = 86_400  # the end of a range with no longest length ("at least two minutes")
 
 # the phone's own call log, as an import lists it among the apps it read in full
 # (core/ingest/leapp.py apps_read_in_full)

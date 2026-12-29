@@ -1114,10 +1114,20 @@ def test_ufdr_check_reads_an_app_sender_exactly_as_written(tmp_path, monkeypatch
 
 _NOT_READ_AS_CONNECTED = [
     {"direction": "Incoming", "status": s}
-    for s in ("Cancelled", "Busy", "Failed", "NoReply", "Hung up", "Unknown", "Wi-Fi Call Missed")
+    for s in (
+        "Cancelled",
+        "Busy",
+        "Failed",
+        "NoReply",
+        "Hung up",
+        "Unknown error",
+        "Wi-Fi Call Missed",
+    )
 ] + [
     {"direction": "Incoming", "type": "Outgoing"},
     {"direction": "Incoming", "status": "Dialed"},
+    # only a Status says nothing with "Unknown"; a Type is read as before
+    {"direction": "Incoming", "type": "Unknown"},
 ]
 
 
@@ -1137,6 +1147,11 @@ def test_an_incoming_call_with_a_status_not_read_as_connected_has_no_direction(v
         {"direction": "Received", "status": "Connected"},
         {"direction": "Incoming", "status": "Accepted"},
         {"direction": "Incoming"},
+        # a Status "Unknown" says no more than a blank one (overseer, 2026-12-25)
+        {"direction": "Incoming", "status": "Unknown"},
+        {"direction": "Incoming", "status": " unknown "},
+        {"type": "Incoming", "status": "Unknown"},
+        {"direction": "Incoming", "type": "Voice", "status": "Unknown"},
     ],
 )
 def test_an_incoming_call_stated_connected_stays_incoming(values):
@@ -1144,7 +1159,7 @@ def test_an_incoming_call_stated_connected_stays_incoming(values):
 
 
 def test_the_import_counts_an_unread_incoming_status_and_ufdr_check_agrees(tmp_path):
-    calls = [_call("Incoming", s) for s in ("Unknown", "Cancelled", "Busy")]
+    calls = [_call("Incoming", s) for s in ("Failed", "Cancelled", "Busy")]
     calls += [_call("Incoming", "Established", "Outgoing"), _call("Incoming", "Established")]
     path = write_package(tmp_path / "u.ufdr", report_xml({"Call": calls}))
     conn = _db()
@@ -1156,7 +1171,7 @@ def test_the_import_counts_an_unread_incoming_status_and_ufdr_check_agrees(tmp_p
     # Type Outgoing on an Incoming call is a direction the import reads: the columns disagree
     assert p["counts"]["incoming_calls_status_not_read"] == 3
     assert p["counts"]["calls_direction_columns_disagree"] == 1
-    assert set(p["unmapped_direction_values"]) == {"Unknown", "Cancelled", "Busy", "Outgoing"}
+    assert set(p["unmapped_direction_values"]) == {"Failed", "Cancelled", "Busy", "Outgoing"}
     d = ufdr_check.run(path).shareable
     assert d["differences"] == 0
     (check,) = [c for c in d["checks"] if c["record"] == "calls" and c["check"] == "direction"]

@@ -87,10 +87,19 @@ from functools import cached_property
 from pathlib import Path
 
 from core import build, pipeline
-from core.audit import case_events, challenge, invariants, near_miss, rules, testability
+from core.audit import (
+    about_a_day,
+    case_events,
+    challenge,
+    invariants,
+    near_miss,
+    rules,
+    testability,
+)
 from core.audit.assumption_filler import WIDER_APPS
 from core.contracts import (
     AssumptionKind,
+    AssumptionParams,
     EvidenceItem,
     Fidelity,
     Stance,
@@ -289,7 +298,19 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   its count of a message from each side is still open.
 # 0.51.0 (rules 0.11.0, rules 2d and 3g): a claim that states a number says which counted records an
 #   expert dismissed, or why the accepted ones do not make the number.
-REPORT_VERSION = "0.51.0"
+# 0.53.0 (the second merge group; 0.52.0 was never used), with what each PR changes:
+#   #389: an exhibit's count of quoted messages leaves out the names and times it prints beside
+#   them and says how many; where no related thread is listed, what that means; the draft request
+#   (letter 1.2.0) says only what the case shows.
+#   #364: the note on an app that holds iMessages and SMS together no longer says its records do
+#   not say which: a record whose service is stored says so on its line.
+#   A record from another day than the one an approximate date writes ("on or about March 13") says
+#   so beside it.
+#   Dates and order words: the timeline's chips say where the record is ("At the stated time", "Not
+#   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
+#   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
+#   or words about time Mabillon does not read says so and how far it is.
+REPORT_VERSION = "0.53.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1101,7 +1122,7 @@ def forwarded_warning(conn: sqlite3.Connection, st: ClaimState) -> str:
 def mixed_app_note(conn: sqlite3.Connection, st: ClaimState) -> str:
     """A note when the claim's assumptions name, or its records come from, an app that holds
     more than one kind of message (assumption_filler.WIDER_APPS). Whatever word the claim uses,
-    a record from it may be either kind: the records do not say which."""
+    a record from it may be either kind unless its line gives a stored service (record_line)."""
     apps = {ch for a in st.assumptions for ch in a.params.channels}
     ids = [r for r in claim_record_ids(st) if r.startswith("msg:")]
     if ids:
@@ -1119,10 +1140,31 @@ def mixed_app_note(conn: sqlite3.Connection, st: ClaimState) -> str:
             named.setdefault(app.casefold(), app)
     return "".join(
         f"<p class='warn mixed-app'><strong>{e(app)} holds {e(WIDER_APPS[key])} "
-        f"together.</strong> Its records do not say which kind a message is, so a record from "
-        f"{e(app)} may be either, whatever word the claim uses.</p>"
+        f"together.</strong> Unless a record's own line says which service it was stored as, it "
+        f"may be either, whatever word the claim uses.</p>"
         for key, app in named.items()
     )
+
+
+def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
+    """The line beside a record from a day near the one the claim writes "on or about", with how
+    many days off it is; "" for every other record (core/audit/about_a_day.py)."""
+    row = conn.execute(
+        "SELECT params_json FROM assumptions WHERE id = ?", (item.assumption_id,)
+    ).fetchone()
+    window = AssumptionParams.model_validate_json(row[0]).window if row else None
+    if window is None or about_a_day.words(window.raw) is None:
+        return ""
+    table = {"msg": "messages", "call": "calls"}.get(item.record_id.split(":", 1)[0])
+    got = (
+        table
+        and conn.execute(
+            f"SELECT ts_utc FROM {table} WHERE id = ?",  # noqa: S608
+            (item.record_id,),
+        ).fetchone()
+    )
+    at = datetime.fromisoformat(got[0]) if got and got[0] else None
+    return about_a_day.record_note(window, at) or ""
 
 
 def record_line(
@@ -1391,7 +1433,8 @@ def _claim_block(
             out.append(
                 f"<tr id='{e(x.id)}'><td><blockquote>{q(x.quote)}</blockquote>"
                 f"{record_line(conn, x.record_id, found)}"
-                f"<br><span class='muted'>{e(labelled_by(conn, x.model_run_id))}. "
+                + (f"<br><strong>{e(near)}</strong>" if (near := near_day_note(conn, x)) else "")
+                + f"<br><span class='muted'>{e(labelled_by(conn, x.model_run_id))}. "
                 f"{rationale_html(x, withheld.get(x.id))}</span>"
                 + (
                     f"<br><span class='muted'>{e(challenge.FOUND_MARK.capitalize())}: code's "
