@@ -179,6 +179,40 @@ def test_a_refused_answer_gets_one_more_try_with_the_reasons(conn):
     assert out.outcome == "refused" and out.answer is None and len(model.prompts) == 2
 
 
+def _with(last: str, n: int = 2) -> dict:
+    """The good answer with its nth part called something else."""
+    parts = [dict(p) for p in GOOD["answer"]["parts"]]
+    parts[n]["finding"] = last
+    return {"answer": {"parts": parts}}
+
+
+def test_words_that_code_refused_cannot_come_back_on_the_other_side(conn):
+    # the quote stands in the record, so code refuses "differs"; that shows nobody that it is so
+    out, model = search(conn, _with("differs"), GOOD)
+    assert out.outcome == "refused" and out.answer is None
+    assert "cannot come back as the opposite" in model.prompts[1]
+    assert any("first answer called these words differs" in r for r in out.rounds[1].reasons)
+    out, _ = search(conn, _with("differs"), _with("open"))
+    assert out.outcome == "answered"
+    # nor does "shown" that code refused turn into "differs"
+    out, _ = search(conn, _with("shown", 1), _with("differs", 1))
+    assert any("first answer called these words shown" in r for r in out.rounds[1].reasons)
+    out, _ = search(conn, _with("shown", 1), GOOD)
+    assert out.outcome == "answered"
+
+
+def test_a_refused_part_is_known_again_however_the_claim_is_cut(conn):
+    cut = json.loads(json.dumps(GOOD))
+    whole = cut["answer"]["parts"].pop()
+    cut["answer"]["parts"] += [
+        {**whole, "words": ': "need 2'},
+        {**whole, "words": ' more by friday".'},
+    ]
+    assert search(conn, cut)[0].outcome == "answered"  # so it is a fair answer in itself
+    out, _ = search(conn, _with("differs"), cut)
+    assert out.outcome == "refused"
+
+
 def test_an_unusable_reply_uses_the_same_one_retry(conn):
     both = {"searches": [SEARCH], **GOOD}
     for bad in ("not json", both, {"searches": []}, {"answer": {"parts": [{"words": "x"}]}}):

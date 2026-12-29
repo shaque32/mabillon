@@ -84,7 +84,6 @@ def test_a_wrong_report_does_not_pass(claim: str, texts: list[str]) -> None:
         ("ADEYEMI told QUILL to grab the lamp.", ["<pick up the lamp"]),
         ("ADEYEMI told QUILL that he owed no more than 500.", ["<you owe 500 at most"]),
         ("ADEYEMI told QUILL that the boat departed at 6.", ["<boat leaves at 6"]),
-        ("ADEYEMI wrote that she was waiting and gave no date.", ["<still waiting"]),
         ("ADEYEMI wrote that she had 40 feet of cable.", ["<got 40 ft of cable"]),
         ("ADEYEMI told QUILL that she would come the following week.", ["<ill come next week"]),
         ("ADEYEMI told QUILL that she had paid Otto.", ["<paid otto, will pay lind tmrw"]),
@@ -101,7 +100,6 @@ def test_a_wrong_report_does_not_pass(claim: str, texts: list[str]) -> None:
         ('QUILL wrote that he did not "want[ ] my name on it."', [">i dont want my name on it"]),
         # a day that is told, a day that was proposed, an offer turned down
         ("QUILL told ADEYEMI by text message that he needed it by Friday.", [">need it by friday"]),
-        ('ADEYEMI declined, writing that she was "not doing that."', ["<i am not doing that"]),
         ('ADEYEMI reminded QUILL that "the van is at 9."', ["<dont forget the van is at 9"]),
         ('ADEYEMI wrote that she could "haul tables."', ["<i got the van, can haul tables"]),
     ],

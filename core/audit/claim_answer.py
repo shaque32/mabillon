@@ -28,6 +28,7 @@ from core.audit import (
     claim_confirm,
     claim_counts,
     claim_days,
+    claim_denials,
     claim_events,
     claim_named,
     claim_one,
@@ -53,7 +54,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 
 
 class _Strict(BaseModel):
@@ -756,6 +757,7 @@ class AnswerCheck:
                 cut = cut or claim_quotes.marked(claim, p.words, self._rows(p))
                 cut = cut or claim_confirm.saved_as(self, p)
                 cut = cut or claim_sentences.remark(self, claim, p, self._rows(p))
+                cut = cut or claim_denials.problem(reach, p)
                 why = [cut] if cut else []
             why = [*why, *claim_saved.problems(self, claim, p)]
             out += [f"part {label!r}: {x}" for x in why]
