@@ -710,7 +710,7 @@ def _ways_on(v: _View, x: Entry) -> str:
         words = "Paragraphs found"
     top = address(find=v.find, unclaimed=v.unclaimed)
     return k.back(f"{top}#{at.anchor}" if at else top, words) + k.pager(
-        e(_capital(x.name)),
+        value(_capital(x.name)),
         address(before.id, v.find, v.unclaimed) if before else None,
         address(after.id, v.find, v.unclaimed) if after else None,
         "paragraph",

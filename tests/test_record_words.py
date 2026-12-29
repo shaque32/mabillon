@@ -46,6 +46,7 @@ from core.restore.store import add_exhibit
 from core.review import actions, activity, flags
 from core.review.redecide import redecide
 from core.review.status import claim_state
+from core.selection.audit import selection_audit
 from eval.simulated_expert import GoldKey
 from tests.test_start_case import get, multipart
 from ui.app import App, Request, Response, report_said
@@ -194,6 +195,38 @@ def test_a_word_in_any_record_field_never_refuses_a_page(tmp_path, only_word_ref
     _plant(conn, fields, how, list(GROUPS).index(group) + 2 * (how == "whole"))
     _audit(conn)
     _open_everywhere(conn, tmp_path, "Dana Reyes")
+
+
+def test_a_paragraph_numbered_with_a_word_opens_on_every_page_that_names_it(tmp_path):
+    """The crawl above opens one page of each kind; which one it is depends on the case."""
+    conn = _case(tmp_path)
+    _audit(conn)
+    conn.execute("UPDATE govdoc_paragraphs SET label = 'Guilty' WHERE label IS NOT NULL")
+    conn.commit()
+    app = App(tmp_path / "case01.db", "Dana Reyes", 8765, model_check=None)
+    paras = [x for (x,) in conn.execute("SELECT paragraph_id FROM claims GROUP BY paragraph_id")]
+    quoted = _quoted_items(conn)
+    assert len(paras) > 5 and quoted
+    for path, key, ids in (
+        ("/claim/new", "paragraph", paras),
+        ("/setup", "para", paras),
+        ("/evidence", "id", quoted),
+    ):
+        for x in ids:
+            page = get(app, path, **{key: x}, **({"open": "claims"} if path == "/setup" else {}))
+            text = page.body.decode()
+            assert page.status == 200, (path, x)
+            assert '<span class="q">Guilty</span>' in text and not FORBIDDEN_WORDS.search(
+                _own(text)
+            )
+
+
+def _quoted_items(conn: sqlite3.Connection) -> list[str]:
+    """An item for each message that a paragraph of the document quotes, the first five."""
+    lookups = [lk for u in selection_audit(conn).units if u.kind == "document" for lk in u.lookups]
+    found = {place.record_id for lk in lookups for place in lk.places}
+    rows = conn.execute("SELECT min(id), record_id FROM evidence_items GROUP BY record_id")
+    return [item for item, record in rows if record in found][:5]
 
 
 # Every name a review of PR 380 let a line through with, or is likely to.

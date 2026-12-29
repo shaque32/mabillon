@@ -36,7 +36,7 @@ from core.claims.propose import PROPOSE_ACTION, load_paragraphs
 from core.contracts import Claim, ClaimType
 from core.ingest.govdoc import WholeParagraph, whole_paragraphs
 from core.llm.cloud import is_cloud_sha
-from core.report.fmt import e, q, typed
+from core.report.fmt import e, q, typed, value
 from core.review.status import claim_name, claim_sort_key
 from ui import parts as k
 from ui import standing as S
@@ -430,12 +430,12 @@ def _strips(c: Claims, para: WholeParagraph | None) -> str:
             here = p.first.id == open_
             done = not c.open_in(p.first.id)
             page_ = f", page {p.first.page}" if same[label(p)] > 1 else ""
-            name = f"Paragraph {label(p)}{page_}{', decided' if done else ''}"
+            name = f"paragraph {label(p)}{page_}{', decided' if done else ''}"
             cls = " class='ok'" if done and not here else ""
             return (
                 f"<a href='{e(address(p))}'{cls}{' aria-current=page' if here else ''}"
                 f" aria-label='{e(name)}'>{icon('check') if done and not here else ''}"
-                f"{e(label(p))}</a>"
+                f"{value(label(p))}</a>"
             )
 
         name = q(c.titles[doc]) + ", paragraph" if several else "Paragraph"
@@ -811,7 +811,7 @@ def _counted(paras: list[WholeParagraph]) -> tuple[list[WholeParagraph], list[Wh
 def _title(paras: list[WholeParagraph]) -> str:
     """ "No claim came from 4 paragraphs: 1, 2, 3 and 16"."""
     main, _ = _counted(paras)
-    names = [e(label(p)) for p in main]
+    names = [value(label(p)) for p in main]
     if len(names) == 1:
         return f"No claim came from paragraph {names[0]}"
     listed = f": {k.listed(names)}" if len(names) <= SHOWN_NUMBERS else ""
@@ -905,7 +905,7 @@ def _unread_note(page: Page, s: Setup, unread: list[WholeParagraph]) -> str:
     if not unread:
         return ""
     main, _ = _counted(unread)
-    names = [e(label(p)) for p in main]
+    names = [value(label(p)) for p in main]
     one = len(names) == 1
     listed = f": {k.listed(names)}" if len(names) <= SHOWN_NUMBERS else ""
     which = f"paragraph {names[0]}" if one else f"{len(names):,} paragraphs{listed}"

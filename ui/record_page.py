@@ -1525,7 +1525,7 @@ def _read_marks(conn: sqlite3.Connection) -> _Marks:
                 if u.kind == "exhibit":
                     of, name = exhibits.setdefault(rid, {}), (u.id, exhibit_name(u.label))
                 else:
-                    of, name = quoted.setdefault(rid, {}), f"paragraph {e(u.label.lstrip('¶'))}"
+                    of, name = quoted.setdefault(rid, {}), f"paragraph {value(u.label.lstrip('¶'))}"
                     name += f" of {q(u.title)}" if u.title else ""
                     spans.setdefault(rid, set()).update(placed.get(rid, ()))
                 of[name] = of.get(name, False) or rid in placed
