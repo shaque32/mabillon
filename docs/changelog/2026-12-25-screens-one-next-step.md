@@ -52,9 +52,9 @@
   phones with no answer, and says that an answer after the audit can need a second audit.
   (13) A claim that no check settles is called that on Help, Audit progress, the Audit log and the
   Report page (`2026-12-26-told-or-typed.md`). A record that holds two texts
-  (`2026-12-25-fields-written-twice.md`) says so on One record, Messages around a quote, One
-  exhibit and one line of an exhibit, in the report's own sentence where words are quoted; under
-  the table of Quoted messages, a line names the quotes that are in such a record.
+  (`2026-12-25-fields-written-twice.md`) says so on One record, People and accounts, Messages
+  around a quote, One exhibit and one line of an exhibit, in the report's own sentence where words
+  are quoted; under the table of Quoted messages, a line names the quotes that are in such a record.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
   verdict rests on it; a report that does not name its tool was listed as made by "None"; while
   Claude read the claims, the time left was worked out at this computer's speed; a claim number
