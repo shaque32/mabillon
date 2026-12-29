@@ -261,7 +261,7 @@ def _each_part_there(r: PageReader, n: Node, x: Record) -> None:
         ("section.rc-about", 1),
         (
             "div.k-note",
-            bool(r.two_texts(x.f)) + sum(r.states.withheld(p) is not None for p in x.parts),
+            bool(_twice(r, x.f)) + sum(r.states.withheld(p) is not None for p in x.parts),
         ),
     ):
         way = steps(sel)
@@ -346,7 +346,7 @@ def _box(x: Record, page: Node) -> str:
 
 
 def _whose(x: Record) -> str:
-    f, unknown = x.f, "an account the file does not name"
+    f, unknown = x.f, "an unknown account"
     if f.kind == "contact":
         phone = x.r.facts.phones.get(f.phone or "")
         return f"A contact saved on {phone.label if phone else 'a phone the file does not name'}"
@@ -355,10 +355,17 @@ def _whose(x: Record) -> str:
         return f"From {frm} to {x.told(f.to[0]) if f.to else unknown}"
     if x.m is None:
         return "The file does not say which message it was attached to"
-    who = x.told(x.m.sender) if x.m.sender else "Sender not given"
+    file = f.kind == "attachment"
+    who = x.told(x.m.sender) if x.m.sender else unknown if file else "Sender not known"
     if not x.r.facts.follows(x.m):
         who += f" · {way_said(x.m)}"
-    return f"Attached to a message from {who}" if f.kind == "attachment" else who
+    return f"Attached to a message from {who}" if file else who
+
+
+def _twice(r: PageReader, f: Fact) -> str:
+    """What a record writes more than once, or names more people for than the case stores."""
+    lines = (r.two_texts(f), r.group_call(f), r.no_side(f), r.lengths(f))
+    return " ".join(x for x in lines if x)
 
 
 def _waits(x: Record, p: Item) -> str:
@@ -384,13 +391,13 @@ def _state(x: Record) -> str:
 
 @rule("evidence", "div.k-note")
 def _held(r: PageReader, n: Node) -> object:
-    """That the record holds two texts, then a model's reason that is not shown, one note for each
-    part it was given for."""
+    """What the record writes more than once, then a model's reason that is not shown, one note for
+    each part it was given for."""
     x = r.record
     held = [p for p in x.parts if r.states.withheld(p)] if x is not None else []
     notes = [b for b in r.root.find("div", "k-note")]
     k = notes.index(n)
-    if x is not None and (two := r.two_texts(x.f)):
+    if x is not None and (two := _twice(r, x.f)):
         if not k:
             return r.same(n, two)
         k -= 1
@@ -535,7 +542,7 @@ def _aside(x: Record) -> list[tuple[str, str]]:
 
 def _shows(x: Record, p: Item) -> str:
     a, f = x.rests(p), x.f
-    if f.kind not in ("message", "call") or x.r.two_texts(f):
+    if f.kind not in ("message", "call") or _twice(x.r, f):
         return ""
     if a.template == ("caller" if f.kind == "call" else "sender"):
         return _shows_sender(x, a)
@@ -555,7 +562,7 @@ def _shows_sender(x: Record, a: Assumption) -> str:
     f, people = x.f, x.people
     verb = "Placed" if f.kind == "call" else "Sent"
     if not f.sender:
-        return f"The file does not say which account {verb.lower()} it."
+        return f"Which account {verb.lower()} it is not known."
     if not people.own(f.sender):
         return f"{verb} from {people.ident(f.sender)}. {people.tie(f.sender)}"
     phone = people.phone_of_account(f.sender)
@@ -778,7 +785,7 @@ def _row(x: Record, f: Fact, target: Fact, many: bool, place: str) -> str:
         t = f.utc.astimezone(z) if z else f.utc
         half = "AM" if t.hour < 12 else "PM"
         clock = f"{t.hour % 12 or 12}:{t:%M:%S} {half} {t.tzname() if z else 'UTC'}"
-    who, small = "Sender not given", []
+    who, small = "Sender not known", []
     if f.sender and people.own(f.sender):
         who = "This phone"
         small = [people.ident(f.sender), people.called(x.names(f.sender))] if on else []
@@ -802,7 +809,8 @@ def _row(x: Record, f: Fact, target: Fact, many: bool, place: str) -> str:
         marks.append(its)
     held = r.quotes.marks()
     cited = on and x.f.kind != "attachment"  # whose words the page quotes: a file's name is none
-    marks += [*held.said(f.id), r.two_texts(f, quoted=cited or f.id in held.words)]
+    twice = _twice(r, f) if cited else r.two_texts(f, quoted=f.id in held.words)
+    marks += [*held.said(f.id), twice]
     if place:
         marks.append(place)
     printed = f"{f.raw}{f.seconds_note}" if f.raw else "not given"
@@ -959,7 +967,7 @@ def _facts(x: Record) -> list[tuple[str, str]]:
 
 def _side(x: Record, ids: list[str]) -> str:
     if not ids:
-        return "The file does not say"
+        return "Not known Mabillon could not read it from the file"
     if len(ids) > 1:
         each = ", ".join(x.people.ident(a) for a in ids)
         return f"{counted(len(ids), 'account')} {each}"

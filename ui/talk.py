@@ -513,8 +513,8 @@ def sender(m: Msg) -> str:
     if m.sent:
         return f"{who}, marked sent" if who and who != "This phone" else "This phone"
     if ln.direction == "incoming":
-        return "This phone, marked received" if who == "This phone" else who or "Sender not named"
-    return f"{who or 'Sender not named'}, direction not known"
+        return "This phone, marked received" if who == "This phone" else who or "Sender not known"
+    return f"{who or 'Sender not known'}, direction not known"
 
 
 def _sent_files(files: Sequence[str | None], also: str = "") -> str:
@@ -737,7 +737,7 @@ def _values(files: Files, m: Msg, named: bool) -> _Values:
         m.utc,
         q(ln.raw) + e(ln.raw_note) if ln.raw else "not given",
         f"{q(m.app)} with {records.titled(m.title)}" if named else "",
-        account(ln, m.app, whole=True) or "not named",
+        account(ln, m.app, whole=True) or "not known",
         _WAYS.get(ln.direction, "Direction not known"),
         words(m),
         files.sources.zones.get(m.device) is not None,

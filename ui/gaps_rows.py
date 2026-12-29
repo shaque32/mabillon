@@ -192,8 +192,8 @@ def _senders(conn: sqlite3.Connection, ids: set[str]) -> dict[str, Sender]:
             elif way != "incoming":
                 more.append(e(screen_records.way_words(way)))
             out[mid] = Sender(
-                "This phone" if mine else q(known) if known else "Sender not given",
-                (q(account) if account else "no account given")
+                "This phone" if mine else q(known) if known else "Sender not known",
+                (q(account) if account else "account not known")
                 + (f" ({', '.join(more)})" if more else ""),
             )
     return out

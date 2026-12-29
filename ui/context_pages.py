@@ -530,9 +530,9 @@ def _sent(files: Files, m: Msg) -> str:
         said = f"Sent by {who}{at}."
     else:
         said = f"Received{at}." if known else f"Recorded{at}."
-        said += " The file does not name who sent it."
+        said += " Who sent it is not known."
     if not known:
-        said += " The file does not say which way it went."
+        said += " Which way it went is not known."
     return f"{said} {untimed(m)}".rstrip()
 
 

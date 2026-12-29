@@ -49,9 +49,11 @@ from core.report.html import (
     STANCE_LABEL,
     _side_note,
     ai_reason,
+    group_call_note,
     labelled_by,
     near_day_note,
     rationale_html,
+    written_twice_note,
 )
 from core.report.names import Names
 from core.report.restore import highlighted
@@ -322,7 +324,7 @@ class _Shown(_Judged):
     people: _People
     members: tuple[str, ...]  # the accounts of its conversation, this phone's own first
     copied: Mapping[str, str]  # message id -> why its words may be another's (forwarded.py)
-    caution: str  # that the record is a forwarded copy, or holds two texts, as HTML
+    caution: str  # that it is a forwarded copy, or writes something twice, as HTML
     sources: screen_records.Sources
     draft: Draft | None
 
@@ -579,8 +581,7 @@ def _open(
     people = _people(conn, sources, ids, _title_names(conn, rec.message, members))
     members.sort(key=lambda a: (not people.accounts[a].phone, a))
     copied = forwarded.affected(conn)
-    two = screen_records.two_texts(rec.words, True) if rec.noun == "message" else ""
-    cautions = screen_records.warning(conn, rec.id, copied), e(two)
+    cautions = screen_records.warning(conn, rec.id, copied), _twice(conn, rec)
     return _Shown(
         **vars(on),
         page=page,
@@ -592,6 +593,20 @@ def _open(
         sources=sources,
         draft=draft,
     )
+
+
+def _twice(conn: sqlite3.Connection, rec: _Record) -> str:
+    """What the record writes more than once, or names more people for than the case stores, in
+    the report's own words, as HTML (core/report/html.py item_note)."""
+    message, call = rec.noun == "message", rec.noun == "call"
+    if not (message or call):
+        return ""
+    said = (
+        e(screen_records.two_texts(rec.words, True)) if message else "",
+        group_call_note(conn, rec.id) if call else "",
+        written_twice_note(conn, rec.id),
+    )
+    return " ".join(x for x in said if x)
 
 
 # ---------------------------------------------------------------- the page and its head
@@ -710,17 +725,18 @@ def _whose(s: _Shown) -> str:
     if rec.noun == "contact":
         phone = people.labels.get(rec.phone, "a phone the file does not name")
         return f"A contact saved on {phone}"
-    unknown = "an account the file does not name"
+    unknown = "an unknown account"  # the file may name several, and no side be read from it
     if rec.noun == "call":
         frm = people.told(rec.sender) if rec.sender else unknown
         return f"From {frm} to {people.told(rec.to[0]) if rec.to else unknown}"
     if not rec.message:
         return "The file does not say which message it was attached to"
-    who = people.told(rec.sender) if rec.sender else "Sender not given"
+    file = rec.noun == "attachment"
+    who = people.told(rec.sender) if rec.sender else unknown if file else "Sender not known"
     own = bool(rec.sender and people.accounts[rec.sender].phone)
     if not rec.sender or rec.way != ("outgoing" if own else "incoming"):
         who += f" · {e(screen_records.way_words(rec.way))}"
-    return f"Attached to a message from {who}" if rec.noun == "attachment" else who
+    return f"Attached to a message from {who}" if file else who
 
 
 # ---------------------------------------------------------------- how the decision stands
@@ -1398,7 +1414,8 @@ def _did(rec: _Record) -> str:
 def _shows(conn: sqlite3.Connection, s: _Shown, p: _Part) -> str:
     """What the record shows for one part, as a sentence worked out from stored values; "" where
     they do not settle it. It says what the record is, never that the part is true. A copy
-    carried in another message settles nothing: who first wrote it, and when, is not recorded."""
+    carried in another message settles nothing: who first wrote it, and when, is not recorded.
+    Nor does a record with a caution of its own, which says what is not known of it."""
     a, rec = p.rests, s.rec
     if a is None or not rec.held or s.caution or rec.noun not in ("message", "call"):
         return ""
@@ -1415,7 +1432,7 @@ def _shows_sender(s: _Shown, a: Assumption) -> str:
     rec, people = s.rec, s.people
     verb = "Placed" if rec.noun == "call" else "Sent"
     if not rec.sender:
-        return f"The file does not say which account {verb.lower()} it."
+        return f"Which account {verb.lower()} it is not known."
     acc = people.accounts[rec.sender]
     ident = value(acc.identifier)
     if not acc.phone:
@@ -1815,7 +1832,7 @@ def _sender(t: _Talk, ln: Line, target: bool) -> str:
     is given as that."""
     aid = t.senders.get(ln.record_id)
     acc = t.people.accounts.get(aid or "")
-    who, small = "Sender not given", []
+    who, small = "Sender not known", []
     if acc is not None and acc.phone:
         who = "This phone"
         small = [value(acc.identifier), t.people.called(aid or "")] if target else []
@@ -2062,8 +2079,8 @@ def _sides(s: _Shown) -> list[tuple[str, str]]:
 
 
 def _side(s: _Shown, ids: Sequence[str]) -> str:
-    if not ids:
-        return "The file does not say"
+    if not ids:  # the file names none, or more than one, or its words were not read
+        return "Not known<small>Mabillon could not read it from the file</small>"
     if len(ids) > 1:
         return k.term(k.count(len(ids), "account"), _accounts(s.people, ids))
     acc, called = s.people.accounts[ids[0]], s.people.called(ids[0])

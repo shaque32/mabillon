@@ -58,7 +58,11 @@
   around a quote, One exhibit and one line of an exhibit, in the report's own sentence where words
   are quoted; under the table of Quoted messages, a line names the quotes that are in such a record.
   A call whose record writes two different lengths is called that on One record, on Messages around
-  a quote and in the comparison with a larger file of the same phone.
+  a quote and in the comparison with a larger file of the same phone. A call that names several
+  callers or callees, and a record that writes who is on it or its direction more than once, has the
+  report's sentence with everyone read on it on One record, between the record and the form. Where
+  the case holds no sender, receiver, caller, callee or direction, these pages say it is not known,
+  never that the file does not give it: the file may name two people, of whom neither was stored.
   (14) Every box or table that scrolls sideways or down can be scrolled with the keyboard and has a
   name a screen reader says.
   Fixed on the way: after a phone report was added to an audited case, no page said that no

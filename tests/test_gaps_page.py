@@ -1018,7 +1018,7 @@ def test_names_the_file_does_not_give_are_said_to_be_missing(changed) -> None:
     assert "WhatsApp, item1.xlsx March 19 to 24" in _in_view(page)  # the file stands for it
     assert "WhatsApp, Phone March 19 to 24" in _in_view(page)  # without its model number
     row = _words(_opened(page, next(g for g in _gaps(app) if g.series.scope == "app")))
-    assert "Sender not given (no text)" in row
+    assert "Sender not known (no text)" in row
 
 
 def test_two_phones_of_one_name_are_told_apart_by_their_files(changed) -> None:

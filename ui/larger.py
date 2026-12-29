@@ -175,7 +175,7 @@ def _call(r: Rec, p: Pair) -> Call:
     at = r.ts.astimezone(zone) if r.ts and zone else r.ts
     return Call(
         r.id, r.source_id, r.locator, r.app, r.direction, at, r.ts, r.ts_raw, r.duration_s,
-        r.party or "not named", named=True, two_lengths=r.two_lengths,
+        r.party or "an unknown account", named=True, two_lengths=r.two_lengths,
     )  # fmt: skip
 
 

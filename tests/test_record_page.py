@@ -24,14 +24,15 @@ from core.casework.jobs import Job
 from core.contracts import EvidenceStatus, ExcerptSplit
 from core.db import connect
 from core.enrich.records import TEXTS_APART
-from core.report.html import TWO_TEXTS
+from core.ingest.account_codes import encoder
+from core.report.html import TWO_TEXTS, group_call_note, written_twice_note
 from core.restore.store import add_exhibit
 from core.review import actions, activity, audit_log
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
 from core.review.status import claim_state
 from eval import demo
-from tests.test_quote_pages import two_lengths
+from tests.test_quote_pages import import_lists, two_lengths
 from ui import record_page
 from ui.app import App, Request, Response
 
@@ -1064,9 +1065,14 @@ def test_a_call_stands_among_the_messages_near_it_and_each_names_its_own(app, co
     assert _text(_fact(_page(app, eid), "Length")) == "Not given"
     with conn:
         two_lengths(conn, rid)
-    assert _text(_fact(_page(app, eid), "Length")) == (
+    twice = _page(app, eid)
+    assert _text(_fact(twice, "Length")) == (
         "The record writes two different lengths Which one is right is not known: open the "
         "record in the tool that made the export"
+    )
+    # and both stand before the form, in the report's own words
+    assert _noted(twice) == (
+        "This call writes two different lengths, and none is stored: 62 s, 75 s."
     )
     assert "+12125550122, account name Marc Garage" in _text(_fact(page, "To"))
     talk = _text(_talk(page))
@@ -1080,6 +1086,79 @@ def test_a_call_stands_among_the_messages_near_it_and_each_names_its_own(app, co
     # and whom each one this phone sent went to
     out = [r for r in others if r.startswith("<li class='cv-m out")]
     assert out and all("This phone to " in _text(r) for r in out)
+
+
+def _noted(page: str) -> str:
+    """What stands between the record and the form."""
+    note = re.search(r"<div class='k-note[^']*'>(.*?)</div>", page.split("<form", 1)[0], re.S)
+    return _text(note[1]) if note else ""
+
+
+def test_a_call_that_names_several_people_names_them_all_before_the_form(app, conn) -> None:
+    """The case stores the first of each side. The report's own note with everyone stands between
+    the record and the form and on the call's own row, and nothing is worked out from who is
+    stored."""
+    eid, rid = _any(conn, "call")
+    assert _noted(_page(app, eid)) == ""
+    frm, to = conn.execute(
+        "SELECT from_account_id, to_account_id FROM calls WHERE id = ?", (rid,)
+    ).fetchone()
+    more, number = conn.execute(
+        "SELECT id, identifier FROM accounts WHERE source_id = 'item1' AND app = 'Phone'"
+        " AND id NOT IN (?, ?) ORDER BY id",
+        (frm, to),
+    ).fetchone()
+    code = encoder(conn, "item1")
+    sides = {"callers": code([frm]), "callees": code([to, more])}
+    with conn:
+        import_lists(conn, rid, {"calls_naming_several_on_a_side": {rid: sides}})
+    page = _page(app, eid)
+    note = _text(group_call_note(conn, rid))
+    assert note.startswith("This call names, or may name, more than one caller or callee")
+    assert "+12125550122" in note and number in note
+    assert _noted(page) == note
+    (row,) = [row for row in _rows(page) if rid in row]
+    assert note in _text(row)
+    assert "Placed Mar 9, 2026" not in _text(page) and "Placed from" not in _text(page)
+
+
+@pytest.mark.parametrize("kind", ["message", "call"])
+def test_a_record_that_writes_its_sides_twice_never_reads_as_naming_nobody(app, conn, kind) -> None:
+    """The case stores such a record with no side and no direction, though its file names people:
+    the page gives the report's note with everyone read on it, and says a side is not known,
+    never that the file does not say."""
+    if kind == "call":
+        eid, rid = _any(conn, "call")
+        table, sides = "calls", "from_account_id = NULL, to_account_id = NULL"
+    else:
+        eid, rid = _items(conn, "C05", M948)[0], M948
+        table, sides = "messages", "sender_account_id = NULL, sender_raw = NULL"
+    two = [
+        a for (a,) in conn.execute("SELECT id FROM accounts WHERE source_id = 'item1' ORDER BY id")
+    ][:2]
+    listed = [*encoder(conn, "item1")(two), "someone who could not be read from it"]
+    with conn:
+        conn.execute(f"UPDATE {table} SET direction = 'unknown', {sides} WHERE id = ?", (rid,))
+        conn.execute("DELETE FROM message_recipients WHERE message_id = ?", (rid,))
+        import_lists(conn, rid, {"records_with_sides_written_twice": {rid: listed}})
+    page = _page(app, eid)
+    note = _text(written_twice_note(conn, rid))
+    assert note.startswith("This record writes who is on it, or which way it went, more than once")
+    assert note.endswith("and someone who could not be read from it.")
+    assert _noted(page) == note
+    names = ("From", "To") if kind == "call" else ("Sent by", "Sent to")
+    for name in names:
+        assert _text(_fact(page, name)) == "Not known Mabillon could not read it from the file"
+    shown = _text(_between(page, "<div class='rc-msg'>", "<h2"))
+    if kind == "call":
+        assert "From an unknown account to an unknown account" in shown
+    else:
+        assert "Sender not known · direction unknown" in shown
+        (row,) = [row for row in _rows(page) if "target" in row.split(">", 1)[0]]
+        assert "Sender not known" in _text(row) and note in _text(row)
+    words = _text(page)
+    for untrue in ("does not say", "does not name", "Sender not given"):
+        assert untrue not in words, untrue
 
 
 def test_a_call_with_no_message_near_it_says_what_was_looked_at(app, conn, monkeypatch) -> None:

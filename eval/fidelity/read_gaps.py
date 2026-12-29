@@ -394,8 +394,8 @@ def _sender(v: Gaps, f: Fact) -> tuple[str, str]:
         way = f.direction
         more.append(way if way == "outgoing" else f"direction {way}")
     return (
-        "This phone" if mine else known or "Sender not given",
-        (f.ident or "no account given") + (f" ({', '.join(more)})" if more else ""),
+        "This phone" if mine else known or "Sender not known",
+        (f.ident or "account not known") + (f" ({', '.join(more)})" if more else ""),
     )
 
 

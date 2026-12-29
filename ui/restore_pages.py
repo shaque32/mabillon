@@ -684,7 +684,7 @@ def _said(r: _Read, x: Quoted, m: ExhibitMatch, talk: Talk, msg: Msg) -> str:
             said = _active(talk, msg, f"the same words, {how}," if how else "the same words")
             out.append(f"{said if at else said.rstrip(',')}{at}.")
     if msg.line.direction not in ("incoming", "outgoing"):
-        out.append("The file does not say which way it went.")
+        out.append("Which way it went is not known.")
     if msg.at is None:
         out.append(untimed(msg))
     out.append(_doubt(x, msg))

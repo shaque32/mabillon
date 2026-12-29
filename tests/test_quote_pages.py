@@ -225,13 +225,13 @@ def test_who_sent_a_message_is_said_without_a_guess(db, conn) -> None:  # noqa: 
     assert sent["need 2 more by friday"] == "This phone"
     assert sent["friday hard. saturday"] == "5551234, direction not known"
     assert sent["fine"] == "This phone, marked received"
-    assert sent["the package will be at marcs"] == "Sender not named"
+    assert sent["the package will be at marcs"] == "Sender not known"
+    # the file may name two senders, or state two directions, and Mabillon then stores none: the
+    # page says what is not known, never that the file does not say it
     assert finding(draw(db, "/selection/context", id=M(951))).startswith(
-        "Received on March 12, 2026, at 8:11 PM. The file does not name who sent it."
+        "Received on March 12, 2026, at 8:11 PM. Who sent it is not known."
     )
-    assert "The file does not say which way it went." in finding(
-        draw(db, "/selection/context", id=M(949))
-    )
+    assert "Which way it went is not known." in finding(draw(db, "/selection/context", id=M(949)))
 
 
 def test_a_message_that_is_only_a_file_names_the_file(db, conn) -> None:  # noqa: F811
@@ -349,12 +349,24 @@ def test_a_message_at_the_edge_of_a_gap_says_so_first(db) -> None:  # noqa: F811
 def two_lengths(case: sqlite3.Connection, *calls: str) -> None:
     """Calls of one file as the import stores those whose record writes two different lengths:
     with none, and listed among the calls that write two."""
-    lists = json.dumps({"calls_with_two_lengths": {"answered": calls, "open": []}})
     case.executemany("UPDATE calls SET duration_s = NULL WHERE id = ?", [(c,) for c in calls])
+    import_lists(
+        case,
+        calls[0],
+        {
+            "calls_with_two_lengths": {"answered": calls, "open": []},
+            "call_lengths_written": {c: ["62 s", "75 s"] for c in calls},
+        },
+    )
+
+
+def import_lists(case: sqlite3.Connection, record_id: str, lists: dict) -> None:
+    """What the import says of some records in the coverage of their file, beside what it says."""
+    table = "calls" if record_id.startswith("call:") else "messages"
     case.execute(
         "UPDATE source_coverage SET payload_json = json_patch(payload_json, ?)"
-        " WHERE source_id = (SELECT source_id FROM calls WHERE id = ?)",
-        (lists, calls[0]),
+        f" WHERE source_id = (SELECT source_id FROM {table} WHERE id = ?)",
+        (json.dumps(lists), record_id),
     )
 
 
