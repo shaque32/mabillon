@@ -16,11 +16,13 @@ import pytest
 from core import pipeline
 from core.audit import zone_hold
 from core.casework import cases
+from core.contracts import EvidenceStatus
 from core.db import connect
+from core.review import actions
 from core.review.status import claim_states
 from eval import demo, run_pipeline
 from tests.test_read_more_setup import at_work
-from ui import zone_question
+from ui import standing, zone_question
 from ui.app import App, Request
 from ui.pages import NO_ENTER
 
@@ -324,6 +326,72 @@ def test_every_page_that_says_what_is_next_names_the_question(app, path):
     if path != "/cases":  # there the button opens the case
         there = "#zone-question" if path == "/" else "/#zone-question"
         assert leads == [(there, "Go to the questions")]
+
+
+def _late(app: App) -> None:
+    """One phone report came in after the audit."""
+    conn = connect(app.case.db)
+    conn.execute("UPDATE sources SET imported_at_utc = '2099-01-01T00:00:00Z' WHERE id = 'item2'")
+    conn.commit()
+    conn.close()
+
+
+def _decide(app: App) -> None:
+    """The examiner decides on a record after the audit."""
+    conn = connect(app.case.db)
+    item = next(x for st in claim_states(conn) for x in standing.open_items(st))
+    actions.decide_evidence(conn, item.id, EvidenceStatus.ACCEPTED, "expert:Test Expert", "Read.")
+    conn.close()
+
+
+def _audit_step(app: App) -> str:
+    """What Set up says of the audit: its own row."""
+    return _words(_page(app, "/setup").split("<li id='run'>", 1)[1].split("</li>", 1)[0])
+
+
+def _after_a_decision(app: App) -> str:
+    """What Set up offers after a decision on a record, as HTML."""
+    row = _page(app, "/setup").split("<b>A decision on a record", 1)[1]
+    return row.split("<div class='r'>", 1)[1].split("</div>", 1)[0]
+
+
+def _audited(app: App) -> str:
+    """What Case overview says of the audit: its own step."""
+    return _words(_page(app, "/").split("claims audited", 1)[1].split("</li>", 1)[0])
+
+
+CHANGED = "Something it rests on changed after it"
+
+
+def test_a_waiting_result_puts_no_verdict_out_of_date(app):
+    """Nothing came in or changed after the audit, so only what waits is named."""
+    but = "up to date, except for the results that wait for your answers."
+    assert but in _audit_step(app) and "out of date" not in _audit_step(app)
+    assert _after_a_decision(app) == "Up to date now"
+    assert WAITS in _audited(app) and CHANGED not in _audited(app)
+    card = _words(_page(app, "/report").split("id='save'", 1)[1])
+    assert "A copy saved now lists what is not answered in its Limitations." in card
+
+
+def test_a_phone_report_that_came_in_while_a_result_waits_is_named_and_the_question_is_first(app):
+    _late(app)
+    page = _page(app, "/setup")
+    said = f"This case is audited. A phone report was added since. {WAITS} Go to the questions"
+    assert said in _words(page)
+    assert "<a class='button primary' href='/#zone-question'>Go to the questions</a>" in page
+    assert page.count("primary") == 1  # not the audit, which would hold the same results again
+    assert "now out of date." in _audit_step(app)
+    assert _after_a_decision(app) == "Only a full audit brings them up to date"
+    assert WAITS in _audited(app) and CHANGED in _audited(app)
+
+
+def test_a_decision_made_while_a_result_waits_is_not_said_to_be_in_the_verdicts(app):
+    _decide(app)
+    assert "now out of date." in _audit_step(app)
+    assert "Re-run verdicts</button>" in _after_a_decision(app)
+    card = _words(_page(app, "/report").split("id='save'", 1)[1])
+    assert "Answer and run the audit again first." in card
+    assert "A copy saved now prints verdicts that are out of date, and says so." in card
 
 
 def test_the_step_that_starts_an_audit_says_to_answer_first(app):

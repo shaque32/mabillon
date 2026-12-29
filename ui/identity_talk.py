@@ -24,7 +24,16 @@ from core.restore.view import Line
 from ui import parts as k
 from ui.icons import icon
 from ui.identity_facts import Facts, names_on
-from ui.records import CHUNK, UNKNOWN_SENDERS, _lines, follows, local_day, reading, way_words
+from ui.records import (
+    CHUNK,
+    UNKNOWN_SENDERS,
+    _lines,
+    follows,
+    local_day,
+    reading,
+    two_texts,
+    way_words,
+)
 
 CARDS = 6  # conversations drawn; the page says how many more there are
 MARKS = 6  # messages that use a name in view in one conversation; the others are in its folds
@@ -336,8 +345,8 @@ def _row(f: Facts, m: _Message, line: Line, files: list[str]) -> str:
         what = q(name) if name else "the file gives no name"
         said += f"<div class='f'>{icon('doc')}<span>Attachment: {what}</span></div>"
     marks = [m.mark] if m.mark else []
-    if copy := copy_label(line.locator):
-        marks.append(e(copy))
+    notes = copy_label(line.locator), two_texts(line.body, bool(m.mark))
+    marks += [e(x) for x in notes if x]
     if marks:
         said += "<div class='g'>" + "".join(f"<span>{x}</span>" for x in marks) + "</div>"
     return (

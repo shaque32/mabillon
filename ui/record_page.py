@@ -1877,7 +1877,8 @@ def _on(t: _Talk, ln: Line, target: bool) -> list[tuple[str, bool]]:
     elif mid in s.copied:
         words = forwarded.copy_label(ln.locator) or COPIED.get(s.copied[mid], "")
         out.append((e(words), False))
-    if not target and (two := screen_records.two_texts(ln.body, mid in t.marks.spans)):
+    in_caution = target and s.rec.noun == "message"  # an attachment's caution is the file's own
+    if not in_caution and (two := screen_records.two_texts(ln.body, mid in t.marks.spans)):
         out.append((e(two), False))
     if mid in t.places:
         out.append((t.places[mid], False))

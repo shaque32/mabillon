@@ -797,7 +797,8 @@ def _row(x: Record, f: Fact, target: Fact, many: bool, place: str) -> str:
         its = "This record is its attachment" if x.f.kind == "attachment" else "This record"
         marks.append(its)
     held = r.quotes.marks()
-    marks += [*held.said(f.id), r.two_texts(f, quoted=on or f.id in held.words)]
+    cited = on and x.f.kind != "attachment"  # whose words the page quotes: a file's name is none
+    marks += [*held.said(f.id), r.two_texts(f, quoted=cited or f.id in held.words)]
     if place:
         marks.append(place)
     printed = f"{f.raw}{f.seconds_note}" if f.raw else "not given"

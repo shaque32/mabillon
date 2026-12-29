@@ -995,6 +995,10 @@ def test_the_cloud_models_name_reads_as_anthropic_writes_it():
          "zone", "Go to the question"),
         (S.AUDIT, {"judged": 1, "zones": 2}, "Results wait for your answers about 2 phones' time "
          "zones", "Go to the questions"),
+        (S.AUDIT, {"judged": 3, "zones": 1, "late": 1}, "A phone report was added since. Results "
+         "wait for your answer about a phone's time zone", "Go to the question"),
+        (S.AUDIT, {"judged": 3, "zones": 1, "proposed": 1}, "Results wait for your answer about a "
+         "phone's time zone", "Go to the question"),
         (S.SAVE, {"judged": 3}, "Every verdict is confirmed", "Go to the report"),
         (S.SAVE, {"late": 2}, "2 phone reports were added since", "Run the full audit again"),
         (S.AUDIT, {"judged": 3, "proposed": 1, "late": 1}, "1 proposed claim needs your decision",

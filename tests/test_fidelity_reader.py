@@ -601,6 +601,39 @@ def test_a_cited_message_that_holds_two_texts_is_read_as_the_pages_say_it(case, 
     assert not [x for x in counts.bad if "two texts" in x[2] or "in part" in x[2]]
 
 
+def test_the_message_of_an_attachment_is_read_when_it_holds_two_texts(case, tmp_path):
+    """The page is about the file, so the note on its message's row speaks of no quoted words."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    att, mid, name = c.execute("SELECT id, message_id, file_name FROM attachments").fetchone()
+    # no claim of the stand-in case cites its one attachment: a message's item is copied for it
+    c.execute(
+        "INSERT INTO evidence_items SELECT 'ev:att', x.assumption_id, x.source_id, m.locator, ?,"
+        " x.stance, ?, x.rationale, x.tier, x.model_run_id FROM evidence_items x, messages m"
+        " WHERE m.id = ? AND x.source_id = m.source_id AND x.record_id LIKE 'msg:%' LIMIT 1",
+        (att, name, mid),
+    )
+    c.commit()
+
+    def drawn() -> tuple[str, Counter]:
+        r = tc.page_reader(db, ZONES)
+        page = App(str(db), expert="Test Expert", port=8765).handle(
+            Request("GET", "/evidence", {"id": "ev:att"}, dict(HOST))
+        )
+        return page.text, _faults(r, "evidence_1.html", page.text)
+
+    before, faults = drawn()
+    c.execute("UPDATE messages SET body = body || ? WHERE id = ?", ("\n‖\nsee you never", mid))
+    c.commit()
+    c.close()
+    after, now = drawn()
+    assert "two different texts" not in before and after.count("two different texts") == 1
+    assert "the words quoted may be" not in after
+    assert now.total() == faults.total()
+    assert not any("two different texts" in " ".join(f) for f in now)
+
+
 def test_the_timeline_names_the_phones_it_cannot_place(case, tmp_path):
     """One with no zone, and one whose import found a change of zone (#336)."""
     db = tmp_path / "case01.db"

@@ -659,10 +659,9 @@ def _audited(conn: sqlite3.Connection, st: S.Standing) -> str:
     at = k.clock(S.audited_at(conn, st.run)[0])
     n, all_ = len(st.judged), len(st.states)
     which = f"All {k.count(n, 'claim')}" if n == all_ else f"{n} of {k.count(all_, 'claim')}"
-    again = "<p>Something it rests on changed after it</p>" if st.again else ""
-    if st.zones:
-        again = f"<p>{e(st.zones_wait)}</p>"
-    return f"<p>{which} audited {e(at)}</p>{again}"
+    since = "<p>Something it rests on changed after it</p>" if st.overtaken else ""
+    waits = f"<p>{e(st.zones_wait)}</p>" if st.zones else ""
+    return f"<p>{which} audited {e(at)}</p>{since}{waits}"
 
 
 def _review(st: S.Standing) -> str:

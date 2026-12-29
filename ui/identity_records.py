@@ -350,9 +350,10 @@ def _introduced(f: Facts, person: L.Person, s: L.Signal) -> Record:
     level = L.match_level(list(person.words), given[:1])
     if len(given) > 1 and level in (L.Level.FIRST, L.Level.SHORT) and given[-1] != person.words[-1]:
         says += ": the same first name, a different surname"
+    two = records.two_texts(s.quote, True)
     return Record(
         f"<span class='msg'>{q(s.quote)}</span>",
-        f"{says}.",
+        f"{says}.{f' {e(two)}' if two else ''}",
         q(s.quote),
         [_sent(f, s.record_id), place(f, s.source_id, s.locator)],
         [s.record_id],

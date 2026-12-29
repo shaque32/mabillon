@@ -223,14 +223,20 @@ class Standing:
         return self.rebuild or any(st.edited_after_run for st in self.judged)
 
     @cached_property
-    def again(self) -> bool:
+    def overtaken(self) -> bool:
         """Only a new full audit brings the verdicts up to date: a phone report or a claim was
         added, a claim was reworded, or a name, an account link, a phone's zone or an event changed
-        after the audit. A result can also wait for an answer about a phone's zone (`zones`): the
-        answer comes first then, and the audit after it."""
+        after the audit."""
         if self.empty or self.partial:
             return False
-        return bool(self.late) or bool(self.zones) or self.changed_since or not self.audited
+        return bool(self.late) or self.changed_since or not self.audited
+
+    @cached_property
+    def again(self) -> bool:
+        """One more audit is due: the verdicts are overtaken, or a result waits for an answer about
+        a phone's zone (`zones`). The answer comes first then, and the audit after it. A result
+        that waits puts no verdict out of date."""
+        return self.overtaken or bool(self.zones and not self.empty and not self.partial)
 
     @property
     def why_changed(self) -> str:

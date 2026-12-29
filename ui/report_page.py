@@ -415,7 +415,7 @@ def _save_card(st: S.Standing, save: Save) -> str:
             )
         elif st.busy:
             old = "A copy saved now prints the verdicts of the last one that finished."
-        elif st.zones and not (st.late or st.changed_since):
+        elif st.zones and not (st.overtaken or st.stale):
             old = "A copy saved now lists what is not answered in its Limitations."
         said = f"<b>{first}.</b> {old}"
     else:

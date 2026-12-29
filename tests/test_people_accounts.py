@@ -26,8 +26,10 @@ from core.casework import cases
 from core.casework.jobs import Job
 from core.contracts import ClaimType, IdentityLinkStatus
 from core.db import connect
+from core.enrich.records import TEXTS_APART
 from core.identity import links as L
 from core.identity import set_aside
+from core.report.html import TWO_TEXTS
 from core.review import actions, activity, audit_log
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
@@ -623,6 +625,30 @@ def test_a_conversation_is_drawn_whole_with_the_messages_that_use_a_name_in_view
         assert "<b>observed</b> Read straight from" in talk
     assert 'Gives the name "sasha"' in words(talks[0])
     assert 'Uses the name "sasha"' in words(talks[1])
+
+
+def test_a_message_of_two_texts_says_which_was_sent_is_not_known(app, conn):
+    """In the conversation and beside the record against the link, since the name may be in only
+    one of the texts; a message with no name marked says nothing of quoted words."""
+    add_sokolov(conn)
+    given, other = "msg:item1:Chats!938", "msg:item1:Chats!939"
+    with conn:
+        conn.execute(
+            "UPDATE messages SET body = body || ? WHERE id IN (?, ?)",
+            (f"{TEXTS_APART}another text", given, other),
+        )
+    page = get(app, link=FIRST)
+    rows = {
+        words(x.split("<dt>Record id</dt>", 1)[1].split("</dd>", 1)[0]): words(x)
+        for x in _talks(page)[0].split("<li class='cv-m")[1:]
+    }
+    assert 'Gives the name "sasha"' in rows[given] and TWO_TEXTS in rows[given]
+    short = TWO_TEXTS.replace(", and the words quoted may be in only one of them", "")
+    assert "the name" not in rows[other] and short in rows[other]
+    assert sum("two different texts" in x for x in rows.values()) == 2
+    against = page.split("<h3>Against, or pointing elsewhere</h3>", 1)[1].split("</ul>", 1)[0]
+    (said,) = [x for x in against.split("<li>")[1:] if "another text" in x]
+    assert f'gives the name "sasha". {TWO_TEXTS}' in words(said)
 
 
 def test_a_long_conversation_says_how_much_of_it_is_not_drawn(app, conn):

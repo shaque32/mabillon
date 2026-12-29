@@ -1105,6 +1105,22 @@ def test_an_attachment_stands_on_the_message_it_came_with(app, conn) -> None:
     assert "Its message's record id msg:item1:Chats!672" in filed
 
 
+def test_the_message_of_an_attachment_says_when_it_holds_two_texts(app, conn) -> None:
+    """The page asks about the file, so its caution says nothing of the message's words: the note
+    stands on the message's own row, and speaks of no quoted words."""
+    with conn:
+        conn.execute(
+            "UPDATE messages SET body = body || ? WHERE id = 'msg:item1:Chats!672'",
+            (f"{TEXTS_APART}the other text",),
+        )
+    page = _page(app, _items(conn, "C20", "att:item1:Chats!672:1")[0])
+    (target,) = [row for row in _rows(page) if "target" in row.split(">", 1)[0]]
+    short = TWO_TEXTS.replace(", and the words quoted may be in only one of them", "")
+    assert "the other text" in _text(target)
+    assert _marks(target)[0] == "This record is its attachment" and short in _marks(target)
+    assert short not in _text(page.split("<section class='cv", 1)[0])
+
+
 def test_the_file_and_row_and_an_untested_format_are_always_in_view(demo_app) -> None:
     for claim, record in (("C05", M948), ("C05", M947), ("C03", M946)):
         filed = _text(_fact(_page(demo_app, _first(demo_app, claim, record)), "In the file"))

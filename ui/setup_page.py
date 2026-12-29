@@ -269,6 +269,9 @@ def _stands(page: Page, s: Setup, st: S.Standing) -> tuple[str, str]:
     says = "This case is audited. "
     if not st.states:
         return f"{says}Every claim was removed", k.button(at(S.CLAIMS), "Go to the claims", True)
+    if now == S.AUDIT and st.zones:  # one more audit alone would hold the same results again
+        since = f"{first(were_added(s.late))} since. " if s.late else ""
+        return f"{says}{since}{st.zones_wait}", k.button(S.ZONES, zone_question.go(st.zones), True)
     if n := _proposed(st):  # no audit can start before they are decided
         return (
             f"{says}{k.count(n, 'proposed claim')} {'needs' if n == 1 else 'need'} your decision",
@@ -294,8 +297,6 @@ def _stands(page: Page, s: Setup, st: S.Standing) -> tuple[str, str]:
             f"{'it' if n == 1 else 'them'}",
             k.button(S.claim_href(st.next_claim), "Confirm the next verdict", True),
         )
-    if now == S.AUDIT and st.zones:  # one more audit alone would hold the same results again
-        return says + st.zones_wait, k.button(S.ZONES, zone_question.go(st.zones), True)
     if now == S.AUDIT:
         n = len(st.states) - len(st.judged)
         what = (
@@ -483,12 +484,14 @@ def _audit_row(conn: sqlite3.Connection, s: Setup, st: S.Standing) -> str:
     """When the case was audited, on this computer's clock and in UTC, and whether the verdicts
     hold everything decided and added since."""
     began, again = S.audited_at(conn, st.run)
-    current = not (st.stale or st.again)
+    current = not (st.stale or st.overtaken)
+    answers = "answer" if len(st.zones) == 1 else "answers"
+    but = f", except for the results that wait for your {answers}" if st.zones and current else ""
     if again:
-        updated = _later(began, again)
-        said = f"Verdicts updated {updated}, {'and up to date' if current else 'now out of date'}."
+        now = "and up to date" if current else "now out of date"
+        said = f"Verdicts updated {_later(began, again)}, {now}{but}."
     else:
-        said = f"The verdicts are {'up to date' if current else 'out of date'}."
+        said = f"The verdicts are {'up to date' if current else 'out of date'}{but}."
     return _row(
         S.AUDIT,
         not st.again,
@@ -532,7 +535,7 @@ def _after_a_change(page: Page, s: Setup, st: S.Standing) -> str:
         )
     current = (
         "Only a full audit brings them up to date"
-        if st.again
+        if st.overtaken
         else _rerun(page, False)
         if st.stale
         else "Up to date now"
