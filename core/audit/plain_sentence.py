@@ -165,7 +165,16 @@ _IN_NAMES = frozenset({"over", "time", "whole", "various", "occasions"})
 # apps and messages whose name is in capitals, never "HOLD" or "FIRST" of a person's label
 _CAPITALS = frozenset({"SMS", "MMS", "RCS", "ID", "PHONE"})
 _KIND["rcs"] = "message"
-_LABEL_OPENS = frozenset({"the", "a", "her", "poss"})  # "the SECOND PHONE", "DIAZ's WORK NUMBER"
+# where a listed word with a capital is somebody's name: "told Said on June 2", "to DAY, (quote)"
+_BEFORE_A_NAME = frozenset(
+    "told wrote called contacted answered missed sent to from with between and or by for".split()
+)
+_AFTER_A_NAME = frozenset(
+    "comma colon stop quote poss and or on at in by for from to with during that about".split()
+)
+_NO_NAMES = frozenset(  # "by Text", "to Him", "from Mobile": things and pronouns
+    "app message chat phone holder record records log contacts entry way kind him her they".split()
+)
 
 _ZONE = (
     r"(?:UTC|GMT)(?:\s?[+\u2212-]\s?\d{1,2}(?::?\d{2})?)?|AK[SD]T|HST|[ECMP][SD]?T|"
@@ -581,26 +590,24 @@ def listed(word: str) -> bool:
 
 
 def names(text: str) -> list[tuple[int, int]]:
-    """Where the text may write a name: words the grammar takes for one by their capitals, and a
-    listed word written with one inside a sentence ("told Said", "called DAY"). A listed word of
-    a label is none: "the SECOND PHONE", "his WORK NUMBER"."""
+    """Where the text writes a name: words the grammar takes for one by their capitals. A word on
+    the lists ("Said", "DAY") is one only where a person stands: "told Said on June 2"."""
     parts = tokens(text, (0, 0, ""))
+    kinds = ["start", "start", *(t.kind for t in parts), "stop"]
     out = []
-    for i, t in enumerate(parts):
+    for i, t in enumerate(parts, 2):
         word = text[t.start : t.end]
-        if t.kind != "name" and (
-            not word[:1].isupper() or not listed(word) or t.kind == "app" or word in _CAPITALS
-        ):
+        if not listed(word):
+            if t.kind == "name":
+                out.append((t.start, t.end))
             continue
-        if listed(word):
-            if t.kind != "name" and (i == 0 or parts[i - 1].kind == "stop"):
-                continue  # the first word of a sentence
-            at = i
-            while at and text[parts[at - 1].start].isupper():
-                at -= 1
-            if at and parts[at - 1].kind in _LABEL_OPENS:
-                continue
-        out.append((t.start, t.end))
+        if not word[0].isupper() or word in _CAPITALS or _KIND[word.casefold()] in _NO_NAMES:
+            continue
+        two, before, after = kinds[i - 2], kinds[i - 1], kinds[i + 1]
+        if (before in _BEFORE_A_NAME and after in _AFTER_A_NAME) or (
+            (two, before) == ("name", "comma") and after in ("comma", "and", "or")
+        ):
+            out.append((t.start, t.end))
     return out
 
 

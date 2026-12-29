@@ -7,9 +7,10 @@ import sqlite3
 
 import pytest
 
+from core import pipeline
 from core.audit import told_or_typed
 from core.audit.assumption_filler import LocalAssumptionFiller
-from core.audit.assumptions import TemplateAssumptionBuilder
+from core.audit.assumptions import Proposal, TemplateAssumptionBuilder
 from core.audit.checks import run_checks
 from core.audit.rules import decide_verdict
 from core.contracts import ClaimType, Verdict
@@ -70,6 +71,7 @@ def audit(
     who: tuple[str, ...] = ("Marcus Reyes",),
     timed: bool = True,
     time_names: tuple[str, ...] = (),
+    channels: list[str] | None = None,
     words: str = "June 2, 2026",
     hours: tuple[str, str] = (f"{DAY}T00:00", "2026-06-03T00:00"),
 ) -> tuple[Verdict, str]:
@@ -82,7 +84,7 @@ def audit(
         "zone": "phone",
     }
     said = {"quoted_text": QUOTE, "people": list(who[:1]), "accounts": [], "phones": []}
-    said["channels"] = ["Signal"] if "Signal" in text else []
+    said["channels"] = channels if channels is not None else ["Signal"] if "Signal" in text else []
     items = [
         proposal("sender", **said).model_dump(),
         proposal(
@@ -357,3 +359,60 @@ def test_one_persons_call_on_their_own_phone_may_leave_their_side_blank(tied: st
 def test_a_call_of_no_known_length_that_began_days_before_was_over():
     conn = other_call("ts_utc = '2026-05-30T12:00:00Z', duration_s = NULL")
     assert audit(conn, T)[0] is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize("on", ["a Signal call", "a call"])
+@pytest.mark.parametrize("channels", [["Signal"], []])
+def test_words_said_on_an_apps_call_are_not_typed_words(on: str, channels: list[str]):
+    text = T.replace("2026, ", f"2026, on {on}, ")
+    assert audit(case(LATER, DAY), text, channels=channels)[0] is Verdict.UNPROVEN
+    assert audit(case(LATER, None), text, channels=[])[0] is Verdict.CONTRADICTED
+
+
+def test_an_app_beside_another_apps_call_still_says_typed():
+    assert told_or_typed.names_a_message("REYES told DIAZ on Signal after a WhatsApp call")
+    assert not told_or_typed.names_a_message("REYES told DIAZ on Signal calls")
+
+
+def test_a_call_on_the_day_a_quoted_weekday_means_does_not_count():
+    conn = case("2026-06-05", "2026-06-08", writer="orlov")
+    conn.execute("UPDATE messages SET body = 'see you Monday'")
+    said = {"quoted_text": "see you Monday", "person_ids": ["person:reyes"]}
+    day = {"start_utc": "2026-06-08T00:00:00Z", "end_utc": "2026-06-09T00:00:00Z"}
+    day |= {"tz": "UTC", "raw": "June 8, 2026"}
+    data = LocalAssumptionFiller(
+        FakeModel("{}"), conn, template="{claim} {paragraph} {templates} {channels}"
+    ).data
+    text = "Marcus Reyes told DIAZ       (June 8, 2026)."
+    for template, held in (("weekday_date", False), ("record_time", True)):
+        made = [Proposal("sender", said), Proposal(template, {**said, "window": day})]
+        why = told_or_typed.maybe_spoken("claim:1", text, made, data, conn)
+        assert (why is not None) is held
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        T.replace("told DIAZ", "wrote to DIAZ via Signal Message"),
+        T.replace("told DIAZ", "wrote to DIAZ by Text"),
+        T.replace("On June", "The Records show that on June"),
+        T.replace("On June", "The Phone Records show that on June"),
+        T.replace("On June", "The records show that On June"),
+        T.replace("told DIAZ", "Told DIAZ"),
+        T.replace("told DIAZ", "wrote To DIAZ Via Signal message"),
+        T.replace("told DIAZ,", "sent a text to DIAZ SAYING"),
+    ],
+)
+def test_a_thing_written_with_a_capital_is_nobodys_name(text: str):
+    assert audit(case(DAY, None), text)[0] is Verdict.SUPPORTED
+
+
+def test_the_screens_say_that_typed_words_were_found():
+    reason = audit(case(LATER, DAY), T)[1]
+    assert "(m1)" in reason and "(c1)" in reason
+    lead = pipeline.not_tested_reason([reason])
+    assert lead.startswith(pipeline.MAYBE_SPOKEN) and "no record was searched" not in lead
+    many = pipeline.not_tested_reason([*(f"refusal {n}" for n in range(6)), reason])
+    assert many.startswith(f"{pipeline.MAYBE_SPOKEN} Refused: {reason[:40]}")
+    assert "(and 3 more)" in many
+    assert pipeline.not_tested_reason(["no person"]).startswith(pipeline.NOT_TESTED)

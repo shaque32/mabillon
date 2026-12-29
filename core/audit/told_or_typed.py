@@ -39,14 +39,21 @@ _TYPED_KINDS = frozenset({"app", "message", "chat", "sent", "send"})
 _TYPED_VERBS_RE = re.compile(
     r"\b(?:wrote|written|writing|texted|messaged|e-?mailed|posted)\b", re.IGNORECASE
 )
-_NAMED_CALLS = 3  # calls the reason names one by one
+_NAMED = 3  # calls and messages the reason names one by one
+# how the reason opens; `pipeline.not_tested_reason` knows it by this, for records were searched
+SPOKEN = "the words may have been said on a call"
 
 
 def names_a_message(text: str) -> bool:
     """True when a claim, its quotes blanked, says the words were typed: a word for a message
-    or a chat, an app, or a verb of writing or sending. "Told", "asked" and "said" do not."""
-    kinds = {t.kind for t in plain_sentence.tokens(text, (0, 0, ""))}
-    return bool(kinds & _TYPED_KINDS) or _TYPED_VERBS_RE.search(text) is not None
+    or a chat, an app, or a verb of writing or sending. "Told", "asked" and "said" do not, and
+    neither does the app of a call ("on a Signal call", "in a WhatsApp voice call")."""
+    kinds = [t.kind for t in plain_sentence.tokens(text, (0, 0, ""))]
+    for i, kind in enumerate(kinds):
+        after = next((k for k in kinds[i + 1 :] if k not in ("kind", "way", "phone")), None)
+        if kind in _TYPED_KINDS and not (kind == "app" and after in ("call", "calls")):
+            return True
+    return _TYPED_VERBS_RE.search(text) is not None
 
 
 def maybe_spoken(
@@ -61,10 +68,12 @@ def maybe_spoken(
     if names_a_message(text):
         return None
     quoted = [a for a in _built(claim_id, proposals) if a.is_core and a.params.quoted_text]
-    times = [a for a in quoted if a.params.window is not None and not a.params.channels]
-    if not times or not any(
-        r.outcome is CheckOutcome.FAIL for a in quoted for r in run_checks(a, conn)
-    ):
+    # not the day "Monday" in the quote means (weekday_date)
+    times = [a for a in quoted if a.template_id == "record_time"]
+    if not times:
+        return None
+    failed = [r for a in quoted for r in run_checks(a, conn) if r.outcome is CheckOutcome.FAIL]
+    if not failed:
         return None
     speaker = next((a.params for a in quoted if a.template_id == "sender"), None)
     for a in times:
@@ -73,13 +82,18 @@ def maybe_spoken(
         if who is None or a.params.window is None:
             continue
         if calls := _calls(data, who, a.params.window, speaker):
-            more = len(calls) - _NAMED_CALLS
-            named = ", ".join(calls[:_NAMED_CALLS]) + (f" and {more} more" if more > 0 else "")
+            typed = list(dict.fromkeys(i for r in failed for i in r.record_ids))
+            found = f" ({_some(typed)})" if typed else ""
             return (
-                "the claim does not say the words were typed, no message settles it, and they may"
-                f" have been said on a call the log holds in that time ({named})"
+                f"{SPOKEN} the log holds that was, or may have been, in that time"
+                f" ({_some(calls)}), and the typed words found{found} do not fit the claim"
             )
     return None
+
+
+def _some(ids: list[str]) -> str:
+    more = len(ids) - _NAMED
+    return ", ".join(ids[:_NAMED]) + (f" and {more} more" if more > 0 else "")
 
 
 def _built(claim_id: str, proposals: Iterable[Proposal]) -> Iterator[Assumption]:

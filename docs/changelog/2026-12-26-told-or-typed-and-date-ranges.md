@@ -7,14 +7,18 @@
     contradicted. A call counts when its other side is blank, when it is on the same phone numbers
     in another app, when it was under way in the claimed time, or when it has no usable time. A
     call between two listeners, without the speaker, does not count. "REYES said, (quote)" names one
-    person, so any call of theirs, or on their phone, counts. With no such
-    call, with an app or a word for a message in the claim ("told DIAZ on Signal", "wrote
-    to DIAZ"), or with the words typed that day, nothing changes (`core/audit/told_or_typed.py`).
+    person, so any call of theirs, or on their phone, counts. With no such call, with an app or a
+    word for a message in the claim ("told DIAZ on Signal", not "on a Signal call"; "wrote to
+    DIAZ"), or with the words typed that day, nothing changes (`core/audit/told_or_typed.py`).
     The testability step does the same (0.3.0 to 0.4.0; still off by default).
     An identity link decided after an audit makes verify-bundle say its tries were not re-run.
-    A word the program knows ("Said", "An", "DAY", "Time") written with a capital inside a sentence
-    is now read as somebody's name, so a claim about a stranger of that name is refused. Before,
-    such a claim could come out Supported.
+  - Such a claim's page and report say that typed words were found and do not fit, and that a call
+    may hold the words, not "no record was searched". The next step, the label's second part and
+    rule 3a's plain line now say "no check settles" the claim for every untested one (report
+    0.54.1).
+  - A word the program knows ("Said", "An", "DAY", "Time") is read as somebody's name where a person
+    stands: "told Said on June 2". A claim about a stranger of that name is refused. Before, it
+    could come out Supported.
   - "Over the period from June 2 to June 9", "in the time period from", "in the period of time
     from", "at various times between" and "on several occasions between" are read as the range they
     write (`core/audit/plain_sentence.py`). Not "on fewer than three occasions", which no contact at

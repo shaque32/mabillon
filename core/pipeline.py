@@ -86,7 +86,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db
-from core.audit import challenge, invariants, near_miss, quotes, rules, stance
+from core.audit import challenge, invariants, near_miss, quotes, rules, stance, told_or_typed
 from core.audit import testability as testability_mod
 from core.audit._llm_json import ModelUnavailable
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, asks_the_records
@@ -563,14 +563,24 @@ NOT_TESTED = (
     "searched and the claim stays unproven."
 )
 
+# the typed words were searched and failed the claim, and a call may hold them (told_or_typed)
+MAYBE_SPOKEN = (
+    "Not tested: the typed words Mabillon found do not fit this claim, but the words may have been "
+    "said on a call, and a call log does not show what was said on it. So the claim stays "
+    "unproven."
+)
+
 
 def not_tested_reason(refused: Sequence[str], limit: int = 4) -> str:
     """The sentence the screen and report show for a claim with no core assumption."""
     seen = list(dict.fromkeys(r.strip() for r in refused if r and r.strip()))
     if not seen:
         return NOT_TESTED
+    spoken = [r for r in seen if r.startswith(told_or_typed.SPOKEN)]
+    lead = MAYBE_SPOKEN if spoken else NOT_TESTED
+    seen = [*spoken, *(r for r in seen if r not in spoken)]  # the reason the lead gives is shown
     more = f" (and {len(seen) - limit} more)" if len(seen) > limit else ""
-    return f"{NOT_TESTED} Refused: {'; '.join(seen[:limit])}{more}."
+    return f"{lead} Refused: {'; '.join(seen[:limit])}{more}."
 
 
 def iso(dt: datetime | None) -> str | None:
