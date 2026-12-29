@@ -9,6 +9,7 @@ that must leave every claim unproven until an expert accepts evidence.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import hashlib
 import html
 import io
@@ -20,6 +21,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import get_args, get_type_hints
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -33,6 +35,7 @@ from core.claims import extract, propose
 from core.claims.days import PURPOSE, DayFinder
 from core.claims.left_out import Alone
 from core.claims.limits import Limit
+from core.claims.places import Place
 from core.contracts import (
     GoldClaim,
     ModelRun,
@@ -1154,6 +1157,23 @@ def test_a_claim_with_several_marks_lists_them_and_a_vague_one_says_so():
         "<div class='su-you'><div>This claim quotes part of \u201ci did not take it\u201d. The "
         "words it leaves out can change what the message says.</div></div>"
     )
+
+
+def test_every_reason_a_claim_waits_for_is_said_on_set_up():
+    """A reason that is added to core/claims/left_out.py or limits.py must get words here too: a
+    claim that waits for a reason nobody reads would look like a fault."""
+    ways = {
+        **{f.name: Alone(**{f.name: ("VOSS",)}) for f in dataclasses.fields(Alone)},
+        "unclear": Alone(unclear=True),
+        "limits": Alone(limits=(Limit("lost", "VOSS"),)),
+        "places": Alone(places=(Place("date", "para:1", "paragraph 1", ((0, 4),), "VOSS"),)),
+    }
+    kinds = get_args(get_type_hints(Limit)["kind"])
+    # one that the paragraph may say of another record is Alone's own field
+    ways |= {x: Alone(limits=(Limit(x, "VOSS"),)) for x in kinds if x != "elsewhere"}
+    for name, why in ways.items():
+        shown = html.unescape(re.sub(r"<[^>]*>", "", _claim_marks(why)))
+        assert ("VOSS" in shown) is (name != "unclear") and len(shown) > 30, name
 
 
 def test_set_up_asks_for_a_quote_whose_closing_mark_code_moved():
