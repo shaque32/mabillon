@@ -924,12 +924,8 @@ def _blocked(v: View) -> tuple[str, str] | None:
     if not unmet:
         return None
     step = S._READY[unmet[0].step]
-    waits = sum(1 for x in v.st.states if x.claim.status.value == "proposed")
-    why = (
-        f"{k.count(waits, 'proposed claim')} {'waits' if waits == 1 else 'wait'} for you to check."
-        if step == S.CLAIMS and waits
-        else e(unmet[0].text)
-    )
+    waits = step == S.CLAIMS and v.st.undecided
+    why = f"{v.st.undecided_wait}." if waits else e(unmet[0].text)
     return k.button(S.HREF[step], f"Go to step {step}, {S.STEPS[step]}", True), why
 
 
@@ -1218,6 +1214,9 @@ def _what_now(v: View) -> tuple[str, str]:
             f"{done} and every verdict is confirmed.",
             k.button(S.HREF[S.SAVE], "Go to the report", True) + see,
         )
+    if st.next_step == S.CLAIMS:
+        go = k.button(S.HREF[S.CLAIMS], "Check the claims", True)
+        return f"{done}. {st.undecided_wait}.", go + see
     if st.zones:
         return (
             f"{done}. {e(st.why_again)}",
@@ -1383,6 +1382,7 @@ def _steps(v: View) -> str:
     """The steps from here on, numbered as on Case overview, with a line each."""
     st = v.st
     follow = {
+        S.CLAIMS: (S.CLAIMS, S.AUDIT, S.REVIEW),
         S.AUDIT: (S.AUDIT, S.REVIEW, S.RERUN),
         S.REVIEW: (S.REVIEW, S.RERUN, S.CONFIRM),
         S.RERUN: (S.RERUN, S.REVIEW, S.CONFIRM) if st.to_review else (S.RERUN, S.CONFIRM, S.SAVE),
@@ -1390,6 +1390,7 @@ def _steps(v: View) -> str:
         S.SAVE: (S.SAVE,),
     }[st.next_step]
     lines = {
+        S.CLAIMS: "Accept, reword or remove each proposed one. No audit can start before that.",
         S.AUDIT: "Answer first, then run it again once: an answer counts only in an audit."
         if st.zones
         else "Only an audit looks up the records again. Make every change first, then run it once.",

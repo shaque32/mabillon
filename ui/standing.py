@@ -18,7 +18,7 @@ from functools import cached_property
 from core import pipeline
 from core.audit import near_miss
 from core.casework.cases import Ready
-from core.contracts import EvidenceItem, EvidenceStatus, Stance
+from core.contracts import ClaimStatus, EvidenceItem, EvidenceStatus, Stance
 from core.ingest import tested
 from core.review.status import (
     AGAINST,
@@ -174,6 +174,7 @@ class Standing:
     late: frozenset[str] = frozenset()  # phone reports that came in after it (came_after)
     # the phones whose time zone a result waits to be told of (ui/zone_question.py waits)
     zones: frozenset[str] = frozenset()
+    cleared: bool = False  # the case had claims, and every one was removed
 
     @cached_property
     def waiting(self) -> tuple[ClaimState, ...]:
@@ -238,6 +239,18 @@ class Standing:
         that waits puts no verdict out of date."""
         return self.overtaken or bool(self.zones and not self.empty and not self.partial)
 
+    @cached_property
+    def undecided(self) -> int:
+        """The claims the AI proposed that nobody has accepted, reworded or removed yet. No audit
+        can start while one waits (core/casework/cases.py readiness)."""
+        return sum(1 for st in self.states if st.claim.status == ClaimStatus.PROPOSED)
+
+    @property
+    def undecided_wait(self) -> str:
+        """ "2 proposed claims wait for you to check". Plain text."""
+        n = self.undecided
+        return f"{count(n, 'proposed claim')} {'waits' if n == 1 else 'wait'} for you to check"
+
     @property
     def why_changed(self) -> str:
         """What came in or changed after the last audit, in a sentence; "" when nothing did.
@@ -300,13 +313,15 @@ class Standing:
         """The one step to do now. Before an audit, the first set-up step that is not done; a
         finished audit does not go back to one (the demo never chose where the AI runs). After it,
         whatever makes the verdicts current comes first, as the screen's banners put it, then the
-        records, then the verdicts."""
+        records, then the verdicts. When that is an audit, the claims proposed since come before
+        it: it cannot start until they are decided."""
         if self.run is None and not self.busy:
             return next((s for s in (FILES, AI, CLAIMS, PHONES) if not self.done(s)), AUDIT)
         if self.empty and not self.busy:
             return CLAIMS  # every claim was removed, so there is nothing to audit or to confirm
         if self.busy or not self.done(AUDIT):
-            return AUDIT
+            asks = self.zones and not self.partial  # the answer about a phone's zone is first
+            return CLAIMS if self.undecided and not self.busy and not asks else AUDIT
         if self.stale:
             return RERUN
         return next((s for s in (REVIEW, CONFIRM) if not self.done(s)), SAVE)
@@ -340,6 +355,7 @@ def standing(
         rebuild=run is not None and needs_full_audit(conn, run),
         late=came_after(conn, run),
         zones=frozenset() if busy else zone_question.waits(conn, run, states),
+        cleared=not states and conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone() is not None,
     )
 
 

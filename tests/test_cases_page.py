@@ -286,6 +286,8 @@ def _standing(
         ready=(SimpleNamespace(step="files", ok=document),),
         zones=zones,
         zones_wait=S.Standing.zones_wait.fget(SimpleNamespace(zones=zones)),  # type: ignore[attr-defined]
+        undecided=proposed,
+        undecided_wait=S.Standing.undecided_wait.fget(SimpleNamespace(undecided=proposed)),  # type: ignore[attr-defined]
     )
 
 
@@ -318,8 +320,22 @@ def _standing(
             "1 claim needs you.",
         ),
         (
+            _standing(S.CLAIMS, claims=23, judged=5, partial=True, proposed=2),
+            "The audit stopped after 5 of 23 claims. Next: check 2 proposed claims, then resume it "
+            "on Set up and run.",
+        ),
+        (
             _standing(S.AUDIT, judged=2),
             "1 claim has no verdict yet. Next: run the audit again on Set up and run.",
+        ),
+        (
+            _standing(S.CLAIMS, judged=2, proposed=1, waiting=2),
+            "1 proposed claim waits for you to check. Next: check it on Set up and run. "
+            "2 claims need you.",
+        ),
+        (
+            _standing(S.CLAIMS, judged=1, proposed=2),
+            "2 proposed claims wait for you to check. Next: check them on Set up and run.",
         ),
         (
             _standing(S.AUDIT, waiting=2),

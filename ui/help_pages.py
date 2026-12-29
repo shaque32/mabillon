@@ -200,13 +200,11 @@ def _stands(page: Page, st: S.Standing) -> str:
     elif step == S.AI:
         words, act = "The AI has nowhere to run yet", "Choose where the AI runs"
     elif step == S.CLAIMS:
-        new = sum(1 for x in st.states if x.claim.status.value == "proposed")
-        words = (
-            f"{k.count(new, 'proposed claim')} {_waits(new)} for you to check"
-            if new
-            else "The document is not split into claims yet"
-        )
-        act = "Check the claims" if new else "Go to Claims"
+        words, act = "The document is not split into claims yet", "Go to Claims"
+        if st.undecided:
+            words, act = st.undecided_wait, "Check the claims"
+        elif st.cleared:
+            words = "This case has no claims left"
     elif step == S.PHONES:
         words, act = "A phone has no named user yet", "Say who used each phone"
     elif step == S.AUDIT and st.zones:

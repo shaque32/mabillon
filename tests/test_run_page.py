@@ -575,7 +575,18 @@ def test_an_audit_that_cannot_resume_yet_says_what_is_missing(screen):
     assert 'action="/audit/start"' not in page
     assert "1 proposed claim waits for you to check." in words(page)
     assert f"href='{S.HREF[S.CLAIMS]}'>Go to step 3, Claims</a>" in page
+    # the other pages say so too, and none leads to an audit that cannot go on
+    for path in ("/", "/help", "/report"):
+        there = get(app, path).text.split("<main", 1)[1]
+        assert re.findall(r"<a class='button primary' href='([^']+)'>([^<]+)<", there) == [
+            (S.HREF[S.CLAIMS], "Check the claims")
+        ], path
+    assert "After this: finish the audit." in words(get(app, "/").text)
+    assert "Check the claims and finish the audit first." in words(get(app, "/report").text)
+    said = "Next: check 1 proposed claim, then resume it on Set up and run."
+    assert said in words(get(app, "/cases").text)
     change(app, "UPDATE claims SET status = 'accepted' WHERE id = 'C20'")
+    assert "Finish the audit first." in words(get(app, "/report").text)
     # a phone nobody has said who used: the examiner may go on, and says so
     change(app, "DELETE FROM stipulations")
     page = run(app)

@@ -136,10 +136,9 @@ def _stands(st: S.Standing, held: S.Held) -> tuple[str, str]:
     if st.next_step == S.AI:
         return "Choose where the AI runs", "The files are in."
     if st.next_step == S.CLAIMS:
-        waits = sum(1 for x in st.states if x.claim.status.value == "proposed")
-        if waits:
-            return f"{k.count(waits, 'proposed claim')} {_wait(waits)} for you to check", ""
-        if st.run is not None:
+        if st.undecided:
+            return st.undecided_wait, audited
+        if st.cleared:
             return "This case has no claims left", "Every one was removed."
         return "The document is not split into claims yet", "The files are in."
     if st.next_step == S.PHONES:
@@ -234,16 +233,25 @@ def _next(page: Page, st: S.Standing, held: S.Held) -> str:
             after=after,
         )
     if step == S.CLAIMS:
-        waits = any(x.claim.status.value == "proposed" for x in st.states)
+        if st.run is not None:  # proposed after an audit, or every claim it read was removed
+            after = f"After this: {'finish the audit' if st.partial else 'run the audit again'}."
+        if st.cleared:
+            return _card(
+                where,
+                "Put a claim back, or add one",
+                "<p>Every claim was removed, so there is nothing to audit.</p>",
+                k.button(S.HREF[step], "Go to Claims", True),
+                after=after,
+            )
         return _card(
             where,
             "Check the claims",
             "<p>Read each proposed claim beside its paragraph, then accept it, reword it or "
             "remove it. Mabillon audits only the claims you keep.</p>"
-            if waits
+            if st.undecided
             else "<p>The AI splits the document into claims, one statement each, and you accept, "
             "reword or remove every one. You can also write them yourself.</p>",
-            k.button(S.HREF[step], "Check the claims" if waits else "Go to Claims", True),
+            k.button(S.HREF[step], "Check the claims" if st.undecided else "Go to Claims", True),
             after=after,
         )
     if step == S.PHONES:
@@ -603,11 +611,13 @@ def _ai(st: S.Standing, cloud: object | None) -> str:
 
 def _claims(st: S.Standing) -> str:
     n = len(st.states)
+    if st.cleared:
+        return "<p>No claim is left: every one was removed</p>"
     if not n:
         return (
             "<p>The AI splits the document into claims. You accept, reword or remove each one.</p>"
         )
-    waits = sum(1 for x in st.states if x.claim.status.value == "proposed")
+    waits = st.undecided
     left = f"<p>{waits} still {_wait(waits)} for you to check</p>" if waits else ""
     return f"<p>{k.count(n, 'claim')} from the document</p>{left}"
 

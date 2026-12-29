@@ -16,8 +16,10 @@
   check stands beside it (every reason of `core/claims/left_out.py`), then where the document
   says what it leaves open, then its own button. A claim whose type code changed says so in a
   fold with the button that sets it back, and after an audit every page that names the claim
-  says that its type changed. Add a claim gives each type the meaning the signed claims prompt
-  (v1.2) gives it, and marks the paragraph's own details that the check on typed claims accepts.
+  says that its type changed. Claims proposed after an audit come before the next one on every page:
+  no audit can start until they are decided. Add a claim gives each type the meaning the signed
+  claims prompt (v1.2) gives it, and marks the paragraph's own details that the check on typed
+  claims accepts.
   (3) One record (`/evidence`) asks about every part of a claim the record is judged for at once: a
   choice for each part, one reason, one button. All decisions are stored, or none, and only while
   the page still shows what is stored.

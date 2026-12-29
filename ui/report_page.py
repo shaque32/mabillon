@@ -225,6 +225,9 @@ def _stands(page: Page, st: S.Standing) -> str:
             why = st.zones_wait[:1].lower() + st.zones_wait[1:]
             go = k.button(S.ZONES, zone_question.go(st.zones), lead)
         return k.state(f"Not finished: {why}", go, you=True)
+    if st.next_step == S.CLAIMS:  # no audit can start before they are decided
+        go = k.button(S.HREF[S.CLAIMS], "Check the claims", lead)
+        return k.state(f"Not finished: {st.undecided_wait}", go, you=True)
     if st.next_step == S.SAVE:
         n = len(st.judged)
         said = f"{n} of {k.count(n, 'verdict')} {_settled(st.judged)}"
@@ -252,7 +255,10 @@ def _settled(states: Iterable[ClaimState]) -> str:
 
 def _as_it_stands(st: S.Standing, save: Save) -> str:
     """The line over the steps: which ones, and what a copy saved before they are done says."""
-    first = S.AUDIT if st.next_step == S.AUDIT else S.REVIEW
+    again = st.next_step in (S.CLAIMS, S.AUDIT)
+    left = f"{S.AUDIT if again else S.REVIEW} to {S.CONFIRM} of {len(S.STEPS)}"
+    if st.next_step == S.CLAIMS:
+        left = f"{S.CLAIMS} and {left}"
     now = "<a href='#save'>A copy saved now</a>"
     unread = len(st.states) - len(st.judged)
     if st.next_step == S.RERUN and st.decided:
@@ -260,15 +266,15 @@ def _as_it_stands(st: S.Standing, save: Save) -> str:
         what = f"your {_decided(st)}" if counted else "what you decided since"
         one = not counted or (len(st.decided) == 1 and st.decided[0].startswith("1 "))
         said = f"{now} shows {what}, but its verdicts do not count {'it' if one else 'them'} yet."
-    elif st.next_step == S.AUDIT and unread:
+    elif again and unread:
         said = f"{now} prints {k.count(unread, 'claim')} with no verdict."
-    elif st.next_step in (S.AUDIT, S.RERUN):
+    elif again or st.next_step == S.RERUN:
         said = f"{now} prints the verdicts as the last update left them."
     elif save.current:
         said = "The copy you saved prints each of these as it stands."
     else:
         said = f"{now} prints each of these as it stands."
-    return f"Steps {first} to {S.CONFIRM} of {len(S.STEPS)}. {said}"
+    return f"Steps {left}. {said}"
 
 
 def _steps(st: S.Standing) -> str:
@@ -280,8 +286,12 @@ def _steps(st: S.Standing) -> str:
         (S.RERUN, audited and not st.stale, _rerun(st), ""),
         (S.CONFIRM, st.done(S.CONFIRM), _confirm(st), ""),
     ]
-    if st.next_step == S.AUDIT:
+    if st.next_step in (S.CLAIMS, S.AUDIT):
         rows.insert(0, (S.AUDIT, False, _audit(st), ""))
+    if st.next_step == S.CLAIMS:
+        they = "it is" if st.undecided == 1 else "they are"
+        said = f"{st.undecided_wait}. No audit can start before {they} decided."
+        rows.insert(0, (S.CLAIMS, False, said, ""))
     if st.next_step == S.CONFIRM:
         rows[-1] = (*rows[-1][:3], _claims(st.to_confirm))
     now = next((n for n, done, *_ in rows if not done), None)
@@ -399,16 +409,16 @@ def _save_card(st: S.Standing, save: Save) -> str:
     old = "A copy saved now prints verdicts that are out of date, and says so."
     if st.next_step == S.RERUN:
         said = f"<b>Re-run the verdicts first.</b> {old}"
-    elif st.next_step == S.AUDIT:
-        first = (
-            "The audit is running"
-            if st.busy
-            else "Finish the audit first"
-            if st.partial
-            else "Answer and run the audit again first"
-            if st.zones
-            else "Run the audit again first"
-        )
+    elif st.next_step in (S.CLAIMS, S.AUDIT):
+        audit = "finish the audit" if st.partial else "run the audit again"
+        if st.busy:
+            first = "The audit is running"
+        elif st.next_step == S.CLAIMS:
+            first = f"Check the claims and {audit} first"
+        elif st.zones and not st.partial:
+            first = f"Answer and {audit} first"
+        else:
+            first = f"{audit[:1].upper()}{audit[1:]} first"
         if unread:
             old = (
                 f"A copy saved now prints {k.count(unread, 'claim')} with no verdict, and says so."
@@ -864,7 +874,7 @@ def _nothing(page: Page, st: S.Standing, held: S.Held) -> str:
         step = st.next_step
     elif st.states:
         title = "No claim has a verdict yet, so there is nothing to report"
-        step = S.AUDIT
+        step = st.next_step  # the audit, or the claims proposed since, which come before it
     else:
         title = "This case has no claims, so there is no verdict to report"
         step = S.CLAIMS

@@ -272,7 +272,7 @@ def _stands(page: Page, s: Setup, st: S.Standing) -> tuple[str, str]:
     if now == S.AUDIT and st.zones:  # one more audit alone would hold the same results again
         since = f"{first(were_added(s.late))} since. " if s.late else ""
         return f"{says}{since}{st.zones_wait}", k.button(S.ZONES, zone_question.go(st.zones), True)
-    if n := _proposed(st):  # no audit can start before they are decided
+    if n := st.undecided:  # no audit can start before they are decided
         return (
             f"{says}{k.count(n, 'proposed claim')} {'needs' if n == 1 else 'need'} your decision",
             k.button(at(S.CLAIMS), "Go to the claims", True),
@@ -306,11 +306,6 @@ def _stands(page: Page, s: Setup, st: S.Standing) -> tuple[str, str]:
         )
         return says + what, k.button(_run_again(s), "Run the full audit again", True)
     return f"{says}Every verdict is confirmed", k.button("/report", "Go to the report", True)
-
-
-def _proposed(st: S.Standing) -> int:
-    """The claims of an audited case that nobody has accepted, reworded or removed yet."""
-    return sum(1 for x in st.states if x.claim.status.value == "proposed")
 
 
 def _rerun(page: Page, solid: bool) -> str:
@@ -424,7 +419,7 @@ def _claims_row(s: Setup, st: S.Standing) -> str:
         if (rows := by[g])
     )
     yours = setup_claims.missed(s)
-    if waits := _proposed(st):
+    if waits := st.undecided:
         need = "needs" if waits == 1 else "need"
         yours.insert(0, f"{k.count(waits, 'proposed claim')} still {need} your decision")
     body = f"<p class='d'>{said}</p><p class='su-tally'>{tally}</p>{''.join(map(_yours, yours))}"

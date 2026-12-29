@@ -1001,7 +1001,7 @@ def test_the_cloud_models_name_reads_as_anthropic_writes_it():
          "phone's time zone", "Go to the question"),
         (S.SAVE, {"judged": 3}, "Every verdict is confirmed", "Go to the report"),
         (S.SAVE, {"late": 2}, "2 phone reports were added since", "Run the full audit again"),
-        (S.AUDIT, {"judged": 3, "proposed": 1, "late": 1}, "1 proposed claim needs your decision",
+        (S.CLAIMS, {"judged": 3, "proposed": 1, "late": 1}, "1 proposed claim needs your decision",
          "Go to the claims"),
     ],
 )  # fmt: skip
@@ -1020,6 +1020,7 @@ def test_an_audited_case_says_what_it_needs_now_with_one_button(next_step, count
     st = SimpleNamespace(
         next_step=next_step, next_claim=claim, zones=asks.zones, zones_wait=asks.zones_wait,
         states=[claim] * 3 + [asked] * counts.get("proposed", 0),
+        undecided=counts.get("proposed", 0),
         **{name: [claim] * counts.get(name, 0) for name in ("waiting", "to_confirm", "judged")},
     )  # fmt: skip
     case = SimpleNamespace(choice={"chosen": True}, late=range(counts.get("late", 0)))

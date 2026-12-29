@@ -92,6 +92,13 @@ def test_a_first_case_walks_the_nine_steps_in_order(tmp_path, monkeypatch):
     conn = connect(app.case.db)
     claims = [r[0] for r in conn.execute("SELECT id FROM claims")]
     for cid in claims:
+        actions.set_claim_status(conn, cid, ClaimStatus.REMOVED, EXPERT)
+    # the document was split into claims: what is said is that none is left
+    assert (_standing(app).next_step, _solid(app)) == (S.CLAIMS, ["Go to Claims"])
+    for path in ("/", "/help"):
+        said = _words(app, path)
+        assert "This case has no claims left" in said and "not split into claims" not in said
+    for cid in claims:
         actions.set_claim_status(conn, cid, ClaimStatus.ACCEPTED, EXPERT)
     assert (_standing(app).next_step, _solid(app)) == (S.PHONES, ["Say who used each phone"])
     owners = json.loads((tmp_path / "inputs" / "owners.json").read_text(encoding="utf-8"))
@@ -251,13 +258,63 @@ def test_a_claim_and_a_report_added_after_the_audit_are_both_named(conn):
     assert S.standing(conn).why_again == said
 
 
+def _propose(conn: sqlite3.Connection, *ids: str) -> None:
+    """Claims the AI proposed from a document added after the audit, which nobody has decided."""
+    para = conn.execute("SELECT id FROM govdoc_paragraphs ORDER BY id LIMIT 1").fetchone()[0]
+    conn.executemany(
+        "INSERT INTO claims (id, paragraph_id, text, claim_type, status)"
+        " VALUES (?, ?, 'Reyes had a phone.', 'event', 'proposed')",
+        [(i, para) for i in ids],
+    )
+    conn.commit()
+
+
+def _leads(app: App, path: str) -> list[tuple[str, str]]:
+    """The page's solid buttons: where each goes, and its words."""
+    main = html.unescape(get(app, path).text.split("<main", 1)[1])
+    return re.findall(r"<a class='button primary' href='([^']+)'>([^<]+)</a>", main)
+
+
+CHECK = [(S.HREF[S.CLAIMS], "Check the claims")]
+
+
+def test_claims_proposed_after_an_audit_are_decided_before_the_next_one(conn):
+    """No audit can start while one waits, so every page that says what is next leads to the
+    claims, as Set up does, and none to an audit that could not start."""
+    _propose(conn, "X1")
+    st = S.standing(conn)
+    assert st.again and st.undecided == 1 and st.next_step == S.CLAIMS
+    app = _screen(conn)
+    said = "1 proposed claim waits for you to check"
+    home = _words(app, "/")
+    assert f"{said} Audited " in home and "Next: step 3 of 9 Check the claims" in home
+    assert "After this: run the audit again." in home
+    assert said in _words(app, "/help")
+    assert f"The audit is finished. {said}." in _words(app, "/run")
+    report = _words(app, "/report")
+    assert f"Not finished: {said}" in report and "Steps 3 and 5 to 8 of 9." in report
+    assert f"3 Claims {said}. No audit can start before it is decided." in report
+    assert "Check the claims and run the audit again first." in report
+    assert "A copy saved now prints 1 claim with no verdict, and says so." in report
+    for path in ("/", "/help", "/report", "/run"):
+        assert _leads(app, path) == CHECK, path
+    assert "This case is audited. 1 proposed claim needs your decision" in _words(app, "/setup")
+    assert _leads(app, "/setup") == [("/setup?open=claims", "Go to the claims")]
+    actions.set_claim_status(conn, "X1", ClaimStatus.ACCEPTED, EXPERT)
+    assert S.standing(conn).next_step == S.AUDIT
+    assert _leads(app, "/") == [(S.HREF[S.AUDIT], "Go to Run the audit")]
+
+
 def test_a_case_whose_claims_were_all_removed_goes_back_to_the_claims(conn):
     for x in S.standing(conn).states:
         actions.set_claim_status(conn, x.claim.id, ClaimStatus.REMOVED, EXPERT)
     st = S.standing(conn)
     assert st.run is not None and not st.states and st.next_step == S.CLAIMS
     home = _words(_screen(conn), "/")
-    assert "This case has no claims left" in home
+    assert "This case has no claims left Every one was removed." in home
+    assert "Every claim was removed, so there is nothing to audit. Go to Claims" in home
+    assert "After this: run the audit again." in home
+    assert "This case has no claims left Go to Claims" in _words(_screen(conn), "/help")
     assert "0 of 0" not in home and "All 0" not in home and "Every record is decided" not in home
     assert not any(st.done(n) for n in (S.AUDIT, S.REVIEW, S.RERUN, S.CONFIRM))
     # Audit progress says the same, leads to the same step, and keeps what the audit read

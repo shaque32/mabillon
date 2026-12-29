@@ -340,12 +340,18 @@ def needs(st: S.Standing) -> str:
     if not st.states:
         return _you("No claims are left in this case.", "Next: add the claims to check.")
     if st.partial:
+        first = "resume it"
+        if st.undecided:
+            first = f"check {k.count(st.undecided, 'proposed claim')}, then resume it"
         return _you(
             f"The audit stopped after {len(st.judged)} of {k.count(len(st.states), 'claim')}.",
-            f"Next: resume it on Set up and run.{also}",
+            f"Next: {first} on Set up and run.{also}",
         )
     if st.next_step == S.AUDIT and st.zones:
         return _you(f"{st.zones_wait}.", f"Next: answer on Case overview.{also}")
+    if st.next_step == S.CLAIMS:
+        them = "it" if st.undecided == 1 else "them"
+        return _you(f"{st.undecided_wait}.", f"Next: check {them} on Set up and run.{also}")
     if st.next_step == S.AUDIT:
         new = len(st.states) - len(st.judged)
         return _you(
@@ -373,14 +379,13 @@ def _set_up(st: S.Standing) -> str:
         return _you("Ready for the audit.", "Next: start it on Set up and run.")
     # the document's line comes before the phone reports' (core/casework/cases.py readiness)
     document = next((r.ok for r in st.ready if r.step == "files"), False)
-    proposed = sum(1 for x in st.states if x.claim.status.value == "proposed")
     then = {
         S.FILES: "import at least one phone report"
         if document
         else "import the government's document",
         S.AI: "choose where the AI runs",
-        S.CLAIMS: f"check {k.count(proposed, 'proposed claim')}"
-        if proposed
+        S.CLAIMS: f"check {k.count(st.undecided, 'proposed claim')}"
+        if st.undecided
         else "add the claims to check",
         S.PHONES: "say who used each phone",
     }[st.next_step]
