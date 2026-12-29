@@ -66,6 +66,7 @@ _CLOCK = re.compile(
 )
 _BARE_FIRST = re.compile(rf"(?<![\d:./-])\d{{1,2}}\s+{_JOIN}\s+(?=\d{{1,2}}(?::\d{{2}})?\s*[ap]\.?\s?m\b)", re.I)  # fmt: skip  # noqa: E501
 
+_HOURS_SAID = re.compile(r"\s*(?:hours|hrs)\b", re.IGNORECASE)
 _HALF_SAID = re.compile(  # "1:30 in the afternoon"
     r"\s+(?:in\s+the|that|the\s+same)\s+(?:(?P<a>morning)|afternoon|evening)\b", re.IGNORECASE
 )
@@ -76,6 +77,7 @@ class _Clock:
     at: int  # minutes of the day
     s: int
     e: int
+    bare: bool = False  # "12:15", read as on a 24-hour clock
 
 
 def _clocks(text: str) -> list[_Clock] | None:
@@ -88,6 +90,7 @@ def _clocks(text: str) -> list[_Clock] | None:
     if _BARE_FIRST.search(plain):
         return None
     for i, m in enumerate(found):
+        bare = False
         if m.group("word"):
             at = 12 * 60 if m.group("word").lower() == "noon" else 0
         elif m.group("mil"):
@@ -109,8 +112,10 @@ def _clocks(text: str) -> list[_Clock] | None:
                 h = h % 12 + (12 if half.lower() == "p" else 0)
             elif halves or len(m.group("h")) == 1 or h > 23:
                 return None
+            else:
+                bare = h <= 12 and not _HOURS_SAID.match(plain, m.end())
             at = h * 60 + int(m.group("m") or 0)
-        out.append(_Clock(at, m.start(), m.end()))
+        out.append(_Clock(at, m.start(), m.end(), bare))
     return out
 
 
@@ -256,8 +261,7 @@ def _rows(own: GovDocParagraph, before: Sequence[GovDocParagraph]) -> Place | No
         return None
     p, rows = hits[0]
     spans = [rows[n] for n in sorted(numbers)]
-    top = min(s for s, _ in rows.values())  # the table's name and its column names stand above
-    spans[:0] = [m.span() for m in re.finditer(r"[^\n]+", p.text[:top]) if m.group(0).strip()]
+    spans[:0] = pointers.table_head(p, rows, before[opens[0]])
     return _place("row", p, spans, f"Table {name}")
 
 
@@ -416,6 +420,19 @@ def _same_record(text: str, places: Sequence[Place]) -> bool:
     return bool(theirs & {c.at for c in _clocks(text) or []})
 
 
+_DIGITS = re.compile(r"(?<![\w./-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\w/-]|\.\d)")
+
+
+def _in_digits(text: str) -> list[DayKey]:
+    """The days written as "5/7/2026", the month first unless there is no such month."""
+    out: list[DayKey] = []
+    for m in _DIGITS.finditer(text):
+        a, b, year = int(m[1]), int(m[3]), int(m[4])
+        month, day = (a, b) if a <= 12 else (b, a)
+        out.append((month, day, year + 2000 if year < 100 else year))
+    return out
+
+
 def stray_days(text: str, paragraph: str, found: Sequence[Place]) -> list[str]:
     """Each date the claim writes that it may not: not its paragraph's, not the one day a place was
     picked for, and not of a cited or linked record the claim is about."""
@@ -430,7 +447,8 @@ def stray_days(text: str, paragraph: str, found: Sequence[Place]) -> list[str]:
                 given += [d.key for d in _days(p.words)]
     # a date inside quoted words too: "told VANN that he would be there May 9, 2026". Given as the
     # record's own day it is marked (limits.lost_limits)
-    have = [d.key for d in _days(re.sub(r"[\"“”]", " ", paragraph))]
+    words = re.sub(r"[\"“”]", " ", paragraph)
+    have = [d.key for d in _days(words)] + _in_digits(words)
     have = [
         k for k in have if len(k) == 1 or k[2] is not None or not any(_same(k, g) for g in given)
     ]

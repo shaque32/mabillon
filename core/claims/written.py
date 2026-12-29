@@ -115,8 +115,15 @@ APP_NAMES = (
 _APP = re.compile(rf"\b{APP_NAMES}(?=s?\b)")
 
 
-# short names of an app; "TG" and "WA" are left out, since they are other things too
-_SHORT = {"facebook": "fb", "instagram": "ig|insta", "snapchat": "snap"}
+# short names of an app. "TG" and "WA" are other things too, so such a claim is marked, not dropped
+_SHORT = {
+    "facebook": "fb",
+    "instagram": "ig|insta",
+    "snapchat": "snap",
+    "whatsapp": "wa",
+    "telegram": "tg",
+    "imessage": "imsg",
+}
 
 
 def apps_not_in(text: str, paragraph: str) -> list[str]:

@@ -17,7 +17,9 @@ Code keeps an answer only when
   week"), and where words of time stand, in either sentence, only words known to keep to the day
   ("possibly on", "usually at" are not among them: core/claims/day_words.py); and
 - no time told since the date may lie past a midnight, by the clock or by a length ("within four
-  hours of that call"), and each can be placed ("1:15" cannot).
+  hours of that call"), and each can be placed ("1:15" cannot). Times are read in the order they
+  are told (`_past_a_midnight`): one earlier than the last is another day, unless the words go
+  back, and after 10 p.m. nothing without a time of its own keeps the day.
 Everything else is dropped, right days among them: a wrong day is worse than none. The claim then
 says no day, and Set up points that out (core/claims/pointers.py). The dated sentence goes to the
 claim model as the paragraph's one earlier place (core/claims/places.py). That model may still
@@ -201,6 +203,9 @@ _A_DAY = re.compile(
     r"|\b(?i:on)\s+\d{1,2}[.-]\d{1,2}(?![\d:])"
     r"|(?<![\d/.-])(?:\d{1,4}/\d{1,2}(?:/\d{1,4})?|\d{1,4}[.-]\d{1,2}[.-]\d{2,4}|20\d{6})"
     r"(?![\d/-]|\.\d)"
+    # "9MAR2026", "09 MAR26", "MAR9"
+    r"|(?:\d|(?<![^\W\d_]))(?i:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)(?=\d)"
+    r"|\d(?i:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)\b"
     r"|\b(?i:in|of|since|during|from|until|by|early|late|mid|before|after|or|and|to|through)[\s-]+"
     r"(?:19|20)\d\d\b(?!\s*(?i:hours|hrs)|\s+[A-Z])"
 )
@@ -514,6 +519,9 @@ def _lengths(plain: str) -> list[int | None]:
     ]
 
 
+LATE = 22 * 60  # what is told with no time of its own after this may lie past midnight
+
+
 def _midnight_between(own: str, told: Sequence[_Hours]) -> bool:
     """True when a midnight may lie between what was told and a sentence of the paragraph that
     gives no time of its own: "within fifteen minutes of that voicemail", left at 11:55 p.m."""
@@ -521,20 +529,40 @@ def _midnight_between(own: str, told: Sequence[_Hours]) -> bool:
     then = [t for h in told for t in h.at or ()]
     evening = any(h.evening for h in told)
     here = [c.at for c in places._clocks(own) or ()]
-    if not here and (max(then, default=0) >= 22 * 60 or (evening and not then and _lengths(plain))):
+    if not here and (max(then, default=0) >= LATE or (evening and not then and _lengths(plain))):
         return True
-    return _lengths_pass(own, [*then, *here])
+    return False
 
 
 _LEADS_UP = re.compile(  # "thirty minutes later, at 9:50 p.m.": the clock gives the length's end
-    r"\s*(?:later|earlier|(?:after|before|prior|into)\b[^,;.]{0,40})?,?\s*(?:and\s+)?"
+    r"\s*(?:(?:later|earlier),?\s*(?:and\s+)?|(?:after|before|prior|into)\b[^,;.\d]{0,40},\s*)"
     r"(?:(?:at|around|about|by|approximately)\s+){0,2}",
     re.IGNORECASE,
 )
+_LEADS_BACK = re.compile(r"\s*(?:before|earlier|prior)\b", re.IGNORECASE)
 _LATER = re.compile(
     r"\b(?:later|afterwards?|thereafter|subsequently|after\s+that(?=\s*[,.;]))\b"
     r"(?!\s+(?:that|the\s+same)\s+(?:day|evening|afternoon)\b)",
     re.IGNORECASE,
+)
+# "the 9:20 p.m. call", "after 9:20 p.m.": a time told of before, not when this happened
+_THE = re.compile(
+    r"\b(?:the|that|this|those|these|his|her|their|its|same|earlier)\s+$", re.IGNORECASE
+)
+_NOT_ITS_TIME = re.compile(
+    r"(?:\b(?:the|that|this|those|these|his|her|their|its|same|earlier|after|since|from|until|till"
+    r"|past|before|following|by)|['\u2019]s)\s+(?:about\s+|around\s+|approximately\s+)?$"
+    r"|\b(?:after|having|once|since|following|because|when)\b[^,;]*$",  # "Having called at 11:55"
+    re.IGNORECASE,
+)
+# after a late time: something else that happened, with no time of its own
+_THEN_TOO = re.compile(
+    r"\b(?:then|soon|shortly|next|moments?|once|until|till|before|follow\w*|and\s+after|while|when|who|which"
+    r"|prompting|causing|leading|triggering"
+    r"|and(?!\s+[A-Z][\w'-]*\s*(?:[,.;]|$)))\b|;",
+)
+_ONLY_LASTED = re.compile(
+    r"\W*(?:\d{1,3}[.)]\s*)?(?:The|That|This)\s+(?:\w+\s+)?(?:call|conversation|voicemail)\s+lasted\b[^,;]*$"
 )
 
 
@@ -544,88 +572,122 @@ def _laters(said: str) -> list[re.Match[str]]:
     return [m for m in _LATER.finditer(said) if len(said[: m.start()].rstrip()) not in ends]
 
 
-def _runs_past(said: str, clocks: Sequence[places._Clock], known: list[int]) -> bool:
-    """True when a sentence that writes a clock time also tells of something a length or a "later"
-    away from it that may lie past midnight: "At 11:50 p.m. ROSS called, and thirty minutes later
-    VANN texted"."""
-    for m in _LENGTH.finditer(said):
-        if _NO_LENGTH.match(said, m.start()):
-            continue
-        after = next((c for c in clocks if c.s >= m.end()), None)
-        if after and _LEADS_UP.fullmatch(said[m.end() : after.s]):
-            continue
-        n = None if m["part"] and _AND_A.search(said[: m.start()]) else _minutes(m)
-        if n is None:
-            return True
-        before = [c.at for c in clocks if c.s < m.start()]
-        to = max(before or [c.at for c in clocks]) + n
-        if to >= 24 * 60:
-            return True
-        known.append(to)
-        if _BEFORE_IT.search(said) and min(c.at for c in clocks) - n < 0:
-            return True
-    late = [c for c in clocks if c.at >= 21 * 60]
-    return any(
-        any(c.s < m.start() for c in late) and not any(c.s > m.start() for c in clocks)
-        for m in _laters(said)
-    )
+@dataclass(frozen=True)
+class _Told:
+    """One sentence, as the walk below reads it."""
+
+    clocks: tuple[places._Clock, ...]
+    again: tuple[bool, ...]  # by clock: "the 9:20 p.m. call", maybe told of before
+    timed: bool  # it gives a time of its own
+    halves: bool  # a time in it has a.m. or p.m.
+    lengths: tuple[tuple[int, int | None, bool], ...]  # where, minutes, "before" right after it
+    back: bool  # "earlier", "before"
+    same_day: bool  # "that day"
+    later: bool  # a "later" with no length, and no time after it
+    lasted: bool  # "The call lasted two minutes."
+    goes_on: bool  # something else follows its last time: "and then VANN texted"
 
 
-def _lengths_pass(own: str, known: list[int]) -> bool:
-    """True when a length or a "later" of the paragraph may lead past midnight from a known time
-    (minutes of the day). Where a length leads to is known from then on: one can follow another."""
-    plain = pointers._unquoted(own)
-    for s, e in places._parts(own):
+def _sentences(text: str) -> tuple[_Told, ...]:
+    out, plain = [], pointers._unquoted(text)
+    for s, e in places._parts(text):
         said = plain[s:e]
-        clocks = places._clocks(own[s:e])
-        if clocks != []:
-            if clocks and _runs_past(said, clocks, known):
+        clocks = tuple(places._clocks(text[s:e]) or ())
+        before = [said[max(0, c.s - 200) : c.s] for c in clocks]
+        lengths, tail = [], clocks[-1].e if clocks else 0
+        for m in _LENGTH.finditer(said):
+            after = next((c for c in clocks if c.s >= m.end()), None)
+            if _NO_LENGTH.match(said, m.start()) or (
+                after and _LEADS_UP.fullmatch(said[m.end() : after.s])
+            ):
+                continue
+            n = None if m["part"] and _AND_A.search(said[: m.start()]) else _minutes(m)
+            tail = max(tail, m.end())  # "and five minutes later VANN texted" has its time
+            lengths.append((m.start(), n, _LEADS_BACK.match(said, m.end()) is not None))
+        out.append(
+            _Told(
+                clocks,
+                tuple(_THE.search(b) is not None for b in before),
+                any(not _NOT_ITS_TIME.search(b) for b in before),
+                re.search(r"\d\s*[ap]\.?\s?m\b", said, re.IGNORECASE) is not None,
+                tuple(lengths),
+                _BEFORE_IT.search(said) is not None,
+                _SAME_DAY.search(said) is not None,
+                any(not any(c.s > m.start() for c in clocks) for m in _laters(said)),
+                _ONLY_LASTED.match(said) is not None,
+                bool(clocks) and _THEN_TOO.search(said, tail) is not None,
+            )
+        )
+    return tuple(out)
+
+
+def _which_half(said: Sequence[_Told]) -> bool:
+    """True when a time may be noon or midnight, morning or evening: "At 12:15" with no a.m. or
+    p.m., where another time has one, or where none is past 13:00 on a 24-hour clock."""
+    each = [c for x in said for c in x.clocks]
+    if any(x.halves for x in said):
+        return any(c.bare for c in each)
+    twelve = any(c.bare and c.at >= 10 * 60 for c in each)  # "09:55" is a morning
+    return twelve and not any(c.at >= 13 * 60 for c in each)
+
+
+def _past_a_midnight(told: Sequence[_Told], own: Sequence[_Told]) -> bool:
+    """True when a midnight may lie between the dated words and what the paragraph tells. Every
+    time is read in the order it is told, and a length is counted on from the times before it.
+    A midnight may have passed
+    - at a morning time told after a later one, or at any time earlier than the one before it,
+      unless the words go back ("earlier", "that day");
+    - at a length that leads past midnight, on or back;
+    - in the paragraph itself, at anything told with no time of its own once it is late."""
+    if _which_half([*told, *own]):
+        return True
+    low, high, last = 24 * 60, -1, -1  # the first, the latest and the newest time known so far
+    seen: set[int] = set()
+    for i, x in enumerate([*told, *own]):
+        for c, again in zip(x.clocks, x.again, strict=True):
+            if again and c.at in seen:
+                continue
+            if c.at < last and (c.at < 12 * 60 <= last or not (x.back or x.same_day)):
                 return True
+            last = c.at
+            seen.add(c.at)
+            low, high = min(low, c.at), max(high, c.at)
+        here = max((c.at for c in x.clocks), default=None)
+        for at, n, before in x.lengths:
+            base = max((c.at for c in x.clocks if c.s < at), default=here)
+            base = high if base is None else base
+            if n is None or (n >= 60 and base < 0):
+                return True
+            if base < 0:
+                continue
+            if x.back:
+                low = min(low, min((c.at for c in x.clocks), default=low) - n)
+                if low < 0:
+                    return True
+            if not before:
+                if base + n >= 24 * 60:
+                    return True
+                high = max(high, base + n)
+        if x.back and not x.clocks and low < 2 * 60:
+            return True
+        if x.later and high >= 21 * 60:
+            return True
+        if i < len(told) or x.lasted:
             continue
-        if _laters(said) and max(known, default=0) >= 21 * 60:
+        if not x.timed and not x.lengths and high >= LATE:
             return True
-        back = _BEFORE_IT.search(said) is not None
-        if back and min(known, default=12 * 60) < 2 * 60:
+        if x.goes_on and here is not None and here >= LATE:
             return True
-        for n in _lengths(said):
-            if n is None or (n >= 60 and not known):
-                return True
-            if known and (max(known) + n >= 24 * 60 or (back and min(known) - n < 0)):
-                return True
-            if known and not back:
-                known.append(max(known) + n)
     return False
-
-
-def _told_until(told: Sequence[str]) -> list[int] | None:
-    """The minutes of the day that the texts tell of, one after the other, a length counted on from
-    the time before it; None when they may go past midnight: "Three hours after that call, VANN met
-    ROSS", where the call was at 9:50 p.m."""
-    known: list[int] = []
-    for text in told:
-        here = [c.at for c in places._clocks(text) or ()]
-        if known and max(known) >= 12 * 60 and any(t < 12 * 60 and t < min(known) for t in here):
-            return None  # a morning told after an evening
-        known += here
-        if _lengths_pass(text, known):
-            return None
-    return known
-
-
-def _may_go_past(own: str, told: Sequence[str]) -> bool:
-    """The same with the undated paragraph at the end."""
-    known = _told_until(told)
-    if known is None:
-        return True
-    here = [c.at for c in places._clocks(own) or ()]
-    if not here and max(known, default=0) >= 22 * 60:
-        return True
-    return _lengths_pass(own, [*known, *here])
 
 
 def _past_midnight(own: str, told: str) -> bool:
     then = [_hours(told)]
-    return _crosses(_hours(own), then) or _midnight_between(own, then)
+    return (
+        _crosses(_hours(own), then)
+        or _midnight_between(own, then)
+        or _past_a_midnight(_sentences(told), _sentences(own))
+    )
 
 
 def _goes_back(own: str, source: str) -> bool:
@@ -682,11 +744,21 @@ def _same_weekday(own: str, day: places._Day) -> str:
     return own
 
 
+def _without_other_days(text: str, day: places._Day) -> str:
+    """The dated paragraph, same length, without the sentences that write another date."""
+    for d in places._days(text):
+        if not places._same(d.key, day.key):
+            s, e = places._statement(text, d.s)
+            text = text[:s] + " " * (e - s) + text[e:]
+    return text
+
+
 def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[str, Place | str]:
     """By paragraph id: the dated sentence, or why the model's answer is not kept."""
     out: dict[str, Place | str] = {}
     read: dict[int, _Hours] = {}
     moves: dict[int, bool] = {}
+    walked: dict[int, tuple[_Told, ...]] = {}
 
     def told(first: int, last: int) -> list[_Hours]:
         """The dated paragraph and those after it: a night may pass between them."""
@@ -694,6 +766,12 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
             if i not in read:
                 read[i] = _hours(doc[i].text)
         return [read[i] for i in range(first, last)]
+
+    def between(first: int, last: int) -> list[_Told]:
+        for i in range(first, last):
+            if i not in walked:
+                walked[i] = _sentences(doc[i].text)
+        return [x for i in range(first, last) for x in walked[i]]
 
     def another_day(first: int, last: int) -> bool:
         """True when a paragraph between the two tells of another day."""
@@ -755,7 +833,7 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
             then = told(a.source - 1, a.paragraph - 1)
             opening = source.text
             if any(not places._same(d.key, day.key) for d in places._days(source.text)):
-                opening = source.text[slice(*places._statement(source.text, day.s))]
+                opening = _without_other_days(source.text, day)
                 then[0] = _hours(opening)
             if _told_before(text, doc[a.source - 1 : a.paragraph - 1], doc[: a.source - 1]):
                 out[own.id] = "the record it follows is told of before that date"
@@ -769,7 +847,9 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
                 _crosses(_hours(text), then)
                 or _midnight_between(text, then)
                 or _goes_back(text, source.text)
-                or _may_go_past(text, [opening, *(p.text for p in doc[a.source : a.paragraph - 1])])
+                or _past_a_midnight(
+                    [*_sentences(opening), *between(a.source, a.paragraph - 1)], _sentences(text)
+                )
             ):
                 out[own.id] = "a time may be past midnight"
             elif not day_words.keeps_to_the_day(text, tie.start() if tie else None, source.text):

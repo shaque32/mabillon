@@ -7,8 +7,9 @@ removed one) is skipped, so proposing again never duplicates or revives a claim.
 
 A sentence the reader found cut (core/ingest/govdoc.cut_ends) is not sent to the model: half of
 "none of the messages was sent" says the opposite of the whole. One that lacks only its full stop,
-the next number right after it, is sent (`_lacks_only_its_stop`). The rest of its paragraph is
-sent, and the audit-log entry says where the sentence stands, for the expert to read by hand.
+with the next number, a table or a heading right after it, is sent (`_lacks_only_its_stop`). The
+rest of its paragraph is sent, and the audit-log entry says where the sentence stands, for the
+expert to read by hand.
 
 What is proposed is stored in one transaction: the claims and one audit-log entry naming them,
 the drops (their model calls are stored too), and each claim whose type
@@ -205,17 +206,44 @@ def _blanked(paragraph: GovDocParagraph, cut: Sequence[CutSentence]) -> GovDocPa
     return paragraph.model_copy(update={"text": text}) if cut else paragraph
 
 
-def _lacks_only_its_stop(a: _BodyPara, b: _BodyPara) -> bool:
-    """The paragraph ends with no full stop and nothing is missing: the next number follows on the
-    same page, and its last word, quotes and marks leave no sentence open."""
-    numbers = [x.label or "" for x in (a, b)]
-    if a.last_page != b.first_page or not all(re.fullmatch(r"\d{1,4}", n) for n in numbers):
+_A_TITLE = re.compile(
+    r"\s*(?:(?:Table|TABLE|Figure|FIGURE|Exhibit|EXHIBIT|Appendix|APPENDIX|Attachment|ATTACHMENT)"
+    r"\s+(?:\d+|[A-Z])(?=\s*$|\s*[.:(\u2013\u2014-]|\s+[A-Z])"
+    r"|(?:[A-Z]|[IVXLC]+|\d{1,2})[.)]\s+[A-Z]\w)"
+)
+_IN_A_TITLE = frozenset("a an and at between by for from in of on or the to with".split())
+
+
+def _is_title(b: _BodyPara) -> bool:
+    """A table's name or a heading, which goes on with no sentence: "Table 1. Calls", "B. The
+    Second Phone", "CONCLUSION", "Messages With Diaz"."""
+    line = b.first.strip().split("\n", 1)[0]
+    if b.label is not None:
         return False
+    if _A_TITLE.match(line) or (line.isupper() and len(line) < 120):
+        return True
+    words = re.findall(r"[^\W\d_][\w'’-]*", line)
+    alone = "\n" not in b.first.strip() and b.first_page == b.last_page and len(line) < 80
+    capitals = all(w[0].isupper() or w in _IN_A_TITLE for w in words) and words[0][0].isupper()
+    return alone and len(words) > 1 and capitals and not re.search(r"[.,;:?!]$", line)
+
+
+def _lacks_only_its_stop(a: _BodyPara, b: _BodyPara | None) -> bool:
+    """The paragraph ends with no full stop and nothing is missing: the next number, a table or a
+    heading follows on the same page, or the document ends there, and its last word, quotes and
+    marks leave no sentence open."""
+    if b is not None:
+        numbers = [x.label or "" for x in (a, b)]
+        counts_on = all(re.fullmatch(r"\d{1,4}", n) for n in numbers) and (
+            int(numbers[1]) == int(numbers[0]) + 1
+        )
+        if a.last_page != b.first_page or b.first.lstrip()[:1].islower():
+            return False
+        if not (counts_on or _is_title(b)):
+            return False
     text = a.last.rstrip()
     return (
-        int(numbers[1]) == int(numbers[0]) + 1
-        and not b.first.lstrip()[:1].islower()
-        and re.search(r"[^\W_][)\]\"”%]*$", text) is not None
+        re.search(r"[^\W_][)\]\"”%]*$", text) is not None
         and not (_UNFINISHED.search(text) or _TITLE_END.search(text) or ends_in_abbreviation(text))
         and not _open_quotes(text, CutEnds(ends=True))
     )
@@ -228,9 +256,11 @@ def _cut_ends_of(
     for d in {p.govdoc_id for p in paragraphs}:
         cuts[d] = cut_ends(conn, d)
         body = in_the_text(conn, d)
-        for a, b in zip(body, body[1:], strict=False):
+        for a, b in zip(body, [*body[1:], None], strict=True):
             if a.para_no in cuts[d] and _lacks_only_its_stop(a, b):
                 cuts[d][a.para_no] = replace(cuts[d][a.para_no], ends=False)
+            if b is not None and b.para_no in cuts[d] and _is_title(b):
+                cuts[d][b.para_no] = replace(cuts[d][b.para_no], opens=False)
     return {p.id: cuts[p.govdoc_id].get(p.para_no, CutEnds()) for p in paragraphs}
 
 

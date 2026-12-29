@@ -489,7 +489,7 @@ _APP = re.compile(
 )
 _APP_CALLS = re.compile(  # an app that the calls themselves went over
     rf"(?:{_APP.pattern})\s+(?:(?:voice|video|audio)\s+)?calls?\b"
-    rf"|\bcalls?\b[^.;,]{{0,60}}?\b(?:on|via|over|through|using|in)\s+(?:the\s+)?(?:{_APP.pattern})",
+    rf"|\bcalls?\b(?:(?!(?-i:\band\s+[a-z]))[^.;,]){{0,60}}?\b(?:on|via|over|through|using|in)\s+(?:the\s+)?(?:{_APP.pattern})",
     re.I,
 )
 _HELD_ON = re.compile(
@@ -1218,6 +1218,7 @@ _RATE_AFTER = re.compile(
     re.I,
 )
 _RATE_BEFORE = re.compile(r"\b(?:average[ds]?|averaging|typically|usually)\b[^,;.\d]{0,25}$", re.I)
+_ON_AVERAGE = re.compile(r"\bon\s+average\b(?=(?:(?!(?-i:\band\s+[a-z]))[^;.])*$)", re.I)
 _RATE_KEPT = re.compile(
     r"\b(?:averag\w+|typically|usually|per|each|every|daily|nightly|weekly|monthly|hourly|apiece"
     r"|an?\s+(?:day|night|week|month|hour|minute|morning|evening|afternoon|year))\b",
@@ -1253,9 +1254,9 @@ def _rates(claim: str, source: str) -> list[Limit]:
         after = re.split(r"[;:]|\.\s", source[x.end : until])[0]
         if not _RATE_KEPT.search(claim):
             rate = (
-                _RATE_BEFORE.search(source[: x.at])
+                _RATE_BEFORE.search(source[max(0, x.at - 60) : x.at])
                 or _RATE_AFTER.search(after.split(",")[0])
-                or re.search(r"\bon\s+average\b", source, re.I)
+                or _ON_AVERAGE.search(source[max(0, x.at - 300) : x.at])
             )
             if rate:
                 return [Limit("lost", _said(rate))]
@@ -1295,7 +1296,8 @@ def _one_end(claim: str, source: str, paragraph: str) -> list[Limit]:
     for x, y in zip(theirs, theirs[1:], strict=False):
         gap = source[x.end : y.at]
         if not _JOINS_A_RANGE.fullmatch(gap) and not (
-            _BETWEEN.search(source[: x.at]) and re.fullmatch(r"\s*and\s*", gap, re.I)
+            re.fullmatch(r"\s*and\s*", gap, re.I)
+            and _BETWEEN.search(source[max(0, x.at - 60) : x.at])
         ):
             continue
         low = x.key
@@ -1310,10 +1312,16 @@ def _one_end(claim: str, source: str, paragraph: str) -> list[Limit]:
     return []
 
 
+_NEXT_CLAUSE = re.compile(r";|,\s+(?:and|but|while|whereas)\s", re.I)
+
+
 def _hours_of_a_set(claim: str, source: str) -> list[Limit]:
     """The clock times that a count or an absence is limited to: "no messages after 9:05 p.m."
     told as no messages that day."""
     mine = {n.key for n in _numbers(claim) if n.key[0] == "clock"}
+    said = _content(claim)
+    parts = _NEXT_CLAUSE.split(source)
+    source = max(parts, key=lambda part: len(_content(part) & said))  # the count's own clause
     for m in _RANGE.finditer(source):
         clocks = {n.key for n in _numbers(source[m.start() : m.end()]) if n.key[0] == "clock"}
         if clocks and not clocks <= mine:
@@ -1321,8 +1329,16 @@ def _hours_of_a_set(claim: str, source: str) -> list[Limit]:
     return []
 
 
-_KIND = r"(?:missed|unanswered|answered|completed|deleted|unread|user-generated|outgoing|incoming)"
 _ONE_WAY = re.compile(r"\b(?:from|to|by|made|placed|sent|received|called)\b", re.I)
+
+
+_KIND = rf"(?:{_WHICH_KIND.pattern}|\banswered\b)"
+_NOT_AND = r"(?!(?:and|or|but|plus|while)\b)"
+_OF_THIS_KIND = re.compile(
+    rf"\s+(?:{_NOT_AND}[a-z-]+\s+){{0,2}}?({_KIND})"
+    rf"|\s+(?:{_NOT_AND}[a-z-]+\s+){{1,3}}?(?:that\s+)?(?:were|went|was)\s+({_KIND})",
+    re.I,
+)
 
 
 def _kind_of_a_count(claim: str, source: str) -> list[Limit]:
@@ -1333,12 +1349,7 @@ def _kind_of_a_count(claim: str, source: str) -> list[Limit]:
     for n in _numbers(source):
         if n.key not in mine:
             continue
-        m = re.match(
-            rf"\s+(?:[a-z-]+\s+){{0,2}}?({_KIND})\b|\s+(?:[\w-]+\s+){{1,3}}?(?:that\s+)?"
-            rf"(?:were|went|was)\s+({_KIND})\b",
-            source[n.end :],
-            re.I,
-        )
+        m = _OF_THIS_KIND.match(source, n.end)
         kind = m and (m.group(1) or m.group(2)).casefold()
         if kind and not (kind in ("outgoing", "incoming") and _ONE_WAY.search(claim)):
             return [Limit("lost", kind)]
@@ -1368,7 +1379,8 @@ def _times(s: str) -> list[re.Match[str]]:
     that is a name or a verb, nor the day the phone was seized or read."""
     out = []
     for m in _A_TIME.finditer(s):
-        before, after = s[: m.start()], s[m.end() :]
+        # near words only: the whole text before each date takes too long in a long one
+        before, after = s[max(0, m.start() - 200) : m.start()], s[m.end() : m.end() + 200]
         if _BARE_MONTH.fullmatch(m.group(0)):
             if not m.group(0)[0].isupper() or not _BEFORE_A_MONTH.search(before):
                 continue
@@ -1545,7 +1557,7 @@ def _facts(text: str) -> tuple[_Fact, ...]:
                 kind, value = "s", [_length(said)]
         if kind == "s" and _GAP.match(text, x.end):
             kind = "gap"
-        elif _A_UNIT.match(text, x.at) and _RATED.search(text[: x.at]):
+        elif _A_UNIT.match(text, x.at) and _RATED.search(text[max(0, x.at - 60) : x.at]):
             continue  # "45 messages a day" (_rates)
         more = x.year or x.half or (halves.get(tuple(value), "") if kind == "clock" else "")  # type: ignore[call-overload]
         if kind == "n" and value[0] == 1 and x.at not in ones:

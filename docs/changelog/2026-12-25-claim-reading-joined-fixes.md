@@ -48,6 +48,13 @@
     date stays before 24:00; in doubt there is none. A range told as one of its ends, "before 9:05"
     told as 9:05, and the hours, the app or the kind of call lost from a count or an absence are
     marked. A cited table row comes with the table's column names.
+  - From a third one: every time since the date is read in the order it is told, and a time earlier
+    than the last, "12:15" with no a.m. or p.m., or anything after 10 p.m. with no time of its own
+    gives no day. A day written "9MAR2026" counts. A claim that tells "5/7/2026" as May 7, or "a WA
+    message" as WhatsApp, is no longer dropped (the second is marked). A table or heading after a
+    paragraph with no full stop is sent, and so is that paragraph's last sentence. A row on a
+    table's later page comes without the end of the row before it. Set up no longer says "no date"
+    beside "5-7-2026", nor marks a count for a limit of another clause.
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
@@ -58,10 +65,9 @@
   only by meaning (another person's event); there the model decides, not this code, and the
   examiner sees every day taken. On the
   final code with #394 in it, two more new seeds of claims (10,080) and one of PDFs (500): 0 in every
-  row that must be 0, 1,720 of 1,922 days found, 49 wrong only by meaning; no PDF lost, merged or
-  moved text without a note. 30,000
-  cases told between 9 p.m. and 3 a.m.: 0 wrong days (211 of 6,000 before the midnight fix), 7,744 of
-  14,340 right days taken. The fixers knew the shapes from other seeds, so these are no pass
+  row that must be 0, 1,639 of 1,915 days found (1,720 of 1,922 before the third review's stricter rule), 57 wrong only
+  by meaning; no PDF lost, merged or moved text without a note. 30,000 cases told over a midnight,
+  some with times that lack a.m. or p.m.: 0 wrong days, 6,514 of 15,005 right days taken. The fixers knew the shapes from other seeds, so these are no pass
   rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
   1,026 older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost days. Cloud
   container, 2026-12-25 to 2026-12-29. No model was run.
