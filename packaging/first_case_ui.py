@@ -6,7 +6,8 @@ The steps are the ones docs/PILOT_ONBOARDING.md section 4 gives an examiner, in 
 
  1. name       enter a name on the first page, in the form that makes the case
  2. new-case   make an encrypted case; the recovery key is shown once, then hidden
- 3. files      import the government document (PDF) and the two phone reports
+ 3. files      import the government document (PDF) and the two phone reports, and answer the
+               question about each phone's time zone
  4. cloud      choose the cloud with the statement it needs, and paste a key
  5. claims     let the case's AI propose claims, then accept them paragraph by paragraph
  6. owners     stipulate who used each phone
@@ -243,6 +244,18 @@ def _import(w: Walk, kind: str, path: Path) -> None:
     w.submit(f)
 
 
+def _zones(w: Walk, phones: int) -> None:
+    """Answer the question about each phone's time zone, asked as soon as its file is in: case01's
+    phones kept the zone their files state."""
+    for left in range(phones, 0, -1):
+        asked = w.page.locator("form[action='/device/zone-answer']:visible")
+        n = asked.count()
+        need(n == left, f"{n} phones wait for an answer about their time zone, wanted {left}")
+        w.click(asked.first.get_by_text("Yes, it kept this zone", exact=True))
+        w.submit(asked.first)
+    w.says("Yes, it kept this zone, answered by " + EXPERT)
+
+
 def step_files(w: Walk) -> None:
     inputs = w.inputs
     _import(w, "govdoc", inputs / "affidavit.pdf")
@@ -255,7 +268,10 @@ def step_files(w: Walk) -> None:
     body = w.text()
     for p in [inputs / "affidavit.pdf", *reports]:
         need(p.name in body, f"Set up does not list {p.name}")
-    w.step.notes.append(f"{1 + len(reports)} files imported")
+    _zones(w, len(reports))
+    w.step.notes.append(
+        f"{1 + len(reports)} files imported, and the time zones of {len(reports)} phones answered"
+    )
 
 
 def step_cloud(w: Walk) -> None:
