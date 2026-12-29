@@ -9,7 +9,8 @@
   (`ui/app.py`). The names and identifiers the assumption filler read, a refused claim's typed
   words and the prompts of a finished local audit go too. Lock's message no longer says a
   passphrase opens a case whose key file is missing, and the case list shows a case or cases folder
-  it cannot read instead of an error page.
+  it cannot read instead of an error page. An encrypted case that is busy (an audit saving a claim)
+  is waited for up to 10 seconds, not 5, and then called busy, not locked with a wrong key.
 - Where: PR #402
 - Verified: new tests with a damaged and an unreadable `case.key` check that the key, the Selection
   index and the audit's records are gone, and that a running audit keeps no new copy; they fail

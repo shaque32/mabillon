@@ -296,6 +296,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
 
     def run(job: Job) -> None:
         from core.audit._llm_json import PromptMissingError
+        from core.audit.assumption_filler import forget_names
         from core.claims.left_out import repeats_a_kept_claim
         from core.claims.propose import has_claims, load_paragraphs, propose_claims
 
@@ -342,6 +343,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
             job.end("failed", f"Claim proposal stopped after {job.done} paragraphs: {e}.")
         finally:
             conn.close()
+            forget_names()  # the case may have closed while the last paragraph was read
 
     return run
 

@@ -635,6 +635,31 @@ def test_screen_stops_an_audit_when_the_key_file_cannot_be_read(app, open_case):
     assert app.case == case
 
 
+def test_screen_keeps_a_busy_case_open(app, open_case, monkeypatch):
+    case, key_id = open_case
+    job = app.jobs.current = jobs.Job("audit", case.db)
+    monkeypatch.setattr(db, "BUSY_SECONDS", 0.1)
+    writer = connect(case.db)
+    writer.execute("BEGIN EXCLUSIVE")  # as an audit saving a large claim
+    try:
+        page = get(app, "/run")
+        assert page.status == 500 and "locked" in page.text
+    finally:
+        writer.rollback()
+        writer.close()
+    assert app.case == case and encryption.unlocked_key(key_id) is not None
+    assert not job.stop.is_set()
+    assert get(app, "/setup").status == 200
+
+
+def test_a_claim_proposal_leaves_no_words_in_pythons_pattern_cache(tmp_path):
+    case = cases.create_case(tmp_path, "Synthetic words", EXPERT)
+    re.compile(re.escape("synthetic quoted words"))
+    assert "quoted" in str(list(re._cache))
+    jobs.propose_job(extractor_for=lambda conn: None)(jobs.Job("propose", case.db))
+    assert "quoted" not in str(list(re._cache)) + str(list(re._cache2))
+
+
 def test_screen_drops_the_key_when_an_unlocked_case_does_not_open(app, open_case, monkeypatch):
     case, key_id = open_case
     post(app, "/case/lock")

@@ -86,19 +86,24 @@ def connect_existing(path: Path | str) -> sqlite3.Connection:
     return connect(path)
 
 
+BUSY_SECONDS = 10.0  # an audit may be saving a claim when a page opens the case
+
+
 def open_encrypted(path: Path, dek: bytes) -> sqlite3.Connection:
     if _cipher is None:
         raise CaseLocked(
             "this case is encrypted and this install of Mabillon cannot open encrypted cases "
             "(the sqlcipher3 package is missing); run Mabillon's installer again"
         )
-    conn = _cipher.connect(str(path))
+    conn = _cipher.connect(str(path), timeout=BUSY_SECONDS)
     try:
         conn.execute("PRAGMA cipher_log_level = NONE")
         conn.execute(f'PRAGMA key = "{encryption.sqlcipher_key(dek)}"')
         conn.execute("PRAGMA temp_store = MEMORY")  # sorts and temp tables never spill to disk
         try:
             conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except _cipher.OperationalError:
+            raise  # busy, or its drive went away: that says nothing about the key
         except _cipher.DatabaseError as err:
             raise CaseLocked(
                 f"{path.name} does not open with this case's key; its key file may belong to "
