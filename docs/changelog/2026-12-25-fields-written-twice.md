@@ -120,7 +120,10 @@
   contact" newly passes, a third person placed or sent it to both, or both to a third, or one of them is only a
   member of the chat or the second line of a cell. The same record written once passes on main too: a text from the owner to A and B, asked
   about A and B, passes "exactly 0" there and here.
-- Open: No real export that writes a field twice was seen: the rule rests on synthetic files, in every
+- Open: A call whose one To, From or Parties cell lists two entries, either of them a name alone ("Alice", then
+  "+19195550102 Bob" on the next line), stores the first and does not list the other, as before this change: a count
+  or a "no contact" claim about the other can still pass beside it. This is on the follow-up list.
+  No real export that writes a field twice was seen: the rule rests on synthetic files, in every
   format. AXIOM's field names are assumed. A contact's or
   account's field written twice is named on the coverage page by column only, first value kept. Import
   check run 3 (45ffb96) does not cover this; the fresh import check does.

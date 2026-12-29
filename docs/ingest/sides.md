@@ -271,6 +271,9 @@ names, and "no contact", "exactly" or "at most" N calls, and a claim about a cal
 call that names the claim's party beside the first, and name it; where the claim says who called, only on a
 call that person may have placed. The report and the claim page name them beside a cited call. The caller and time checks still read the
 first only. None of the three public test phones has such a call.
+One such call is still not listed, as before: where a cell lists two entries and either is a name alone
+("Alice", then "+19195550102 Bob" on the next line), the second may be the rest of the first, so the call stores
+the first and does not list the other. A count or a "no contact" claim about the other can still pass beside it.
 Two parties with no role and no owner's mark, one of them the phone's own number, are listed on one side too:
 where the phone's owner is confirmed and the direction says that side is the other person's, the checks read
 the empty side as the owner's, and the call holds nothing open for a third person.
