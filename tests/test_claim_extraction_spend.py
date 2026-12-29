@@ -224,10 +224,17 @@ def test_only_the_calls_that_read_the_whole_document_get_the_long_limit() -> Non
     assert api.request("p", {}) == cloud.ClaudeModel(CC).request("p", {})
 
 
+AS_SHIPPED_AND_ON = pytest.mark.parametrize("on", [False, True], ids=["as shipped", "days on"])
+
+
+@AS_SHIPPED_AND_ON
 def test_a_run_from_the_command_line_uses_those_limits_and_keeps_its_spend(
-    tmp_path, monkeypatch, pdf
+    tmp_path, monkeypatch, pdf, on
 ) -> None:
-    """The whole command: the days call goes out on the long limit, a paragraph's on the usual."""
+    """The whole command, as the app ships: no days call, a paragraph's call on the usual limit.
+    With the days call switched on, that one goes out on the long limit."""
+    assert days.ON is False
+    monkeypatch.setattr(days, "ON", on)
     limits: dict[str, set[float]] = {}
 
     def client(self):  # noqa: ANN001, ANN202
@@ -247,24 +254,28 @@ def test_a_run_from_the_command_line_uses_those_limits_and_keeps_its_spend(
     args = ["run", "--out", str(out), "--cases", "", "--max-usd", "5", "--doc", "n0=x.pdf",
             "--spend", str(spend)]  # fmt: skip
     assert ce.main(args) == 0
-    assert limits == {"claims": {120.0}, "days": {600.0}}
+    assert limits == {"claims": {120.0}} | ({"days": {600.0}} if on else {})
     res = json.loads((out / "run.json").read_text())
-    assert res["cases"]["n0"]["days"] == "ran"
+    assert res["cases"]["n0"]["days"] == ("ran" if on else "off")
     assert float(spend.read_text()) >= res["usage_total"]["cost_usd"] > 0
     (out / "run.json").unlink()
     with pytest.raises(SystemExit, match="already holds a run's spend"):
         ce.main(args)
 
 
-def test_a_bar_case_is_proposed_as_a_cloud_case(tmp_path) -> None:
-    """The days job runs for it as in the app, and run.json says so."""
+@AS_SHIPPED_AND_ON
+def test_a_bar_case_is_proposed_as_a_cloud_case(tmp_path, monkeypatch, on) -> None:
+    """The days job runs for it only when it does in the app, and run.json says which."""
+    monkeypatch.setattr(days, "ON", on)
     client = Client(None)
     res = ce.run(["case03"], _model(client, 100.0), tmp_path, {"model": CC.model})
     sent = [r["output_config"]["format"]["schema"]["required"][0] for r in client.requests]
-    assert sent.count("days") == 1 and sent.count("claims") == res["case03"]["usage"]["calls"] - 1
-    assert res["case03"]["days"] == "ran"
+    assert sent.count("days") == on
+    assert sent.count("claims") == res["case03"]["usage"]["calls"] - on
+    said = "ran" if on else "off"
+    assert res["case03"]["days"] == said
     listed = json.loads((tmp_path / "run.json").read_text())["cases"]["case03"]
-    assert listed["days"] == "ran"
+    assert listed["days"] == said
 
 
 def test_a_local_model_is_asked_for_no_days(tmp_path) -> None:
@@ -281,7 +292,10 @@ def test_a_local_model_is_asked_for_no_days(tmp_path) -> None:
     assert model.prompts
 
 
-def test_a_bar_case_whose_days_call_is_down_is_set_aside(tmp_path) -> None:
+@AS_SHIPPED_AND_ON
+def test_a_bar_case_whose_first_call_is_down_is_set_aside(tmp_path, monkeypatch, on) -> None:
+    """The first call is a paragraph's, or the days call when that is switched on."""
+    monkeypatch.setattr(days, "ON", on)
     with pytest.raises(ModelUnavailable):
         ce.run(["case03"], _model(Client(ApiStatusError(401)), 100.0), tmp_path)
     assert (tmp_path / "case03.db.aborted").exists() and not (tmp_path / "case03.db").exists()
