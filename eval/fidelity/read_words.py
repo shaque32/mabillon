@@ -744,10 +744,11 @@ class PageReader:
         ids = self.facts.no_side.get(f.id)
         if not ids:
             return ""
+        named = ", ".join(map(self.facts.party, sorted(ids)))
         return (
-            "This record says who is on it, or which way it went, more than once, and what it says"
-            " does not agree, so it is stored with no direction and no one on either side. Those"
-            f" read on it, in no order: {', '.join(map(self.facts.party, sorted(ids)))}."
+            "This record writes who is on it, or which way it went, more than once, and which side"
+            " each is on could not be read from it, so it is stored with no direction and no one on"
+            f" either side. Those read on it, in no order: {named}."
         )
 
     def lengths(self, f: Fact) -> str:

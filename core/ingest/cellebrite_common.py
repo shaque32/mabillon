@@ -1390,13 +1390,15 @@ def call_columns_disagree(row: Row) -> bool:
 
 def _row_duration(row: Row) -> tuple[int | None, bool, bool]:
     """A call's length, whether the record writes two that differ (then none is stored), and
-    whether a value that can be read stands beside one that cannot: the first is then kept."""
+    whether it writes two of which one cannot be read, or neither: the first is then kept, and
+    whether they are one length is not known."""
     cells = row.every("duration")
     read = {n for c in cells if (n := parse_duration(c)) is not None}
     unread = {row.compared(str(c)) for c in cells if parse_duration(c) is None}
-    if len(read) > 1 or (not read and len(unread) > 1):
+    if len(read) > 1:
         return None, True, False
-    return (parse_duration(cells[0]) if cells else None), False, bool(read and unread)
+    unsure = bool(unread) and len(read) + len(unread) > 1
+    return (parse_duration(cells[0]) if cells else None), False, unsure
 
 
 def direction_columns_disagree(value: str) -> bool:
@@ -3113,6 +3115,7 @@ def _messages(
                 aside += theirs
                 counterpart = [p for p in counterpart if not p.further]
         first = next((p for p in theirs if not p.further), None)
+        several = False  # whether the text names someone it is not read with (text_names_several)
         if (
             first is not None
             and senders
@@ -3123,7 +3126,7 @@ def _messages(
             # a From that only a further column gives, beside the other side's number in the first:
             # the number stays the sender, as where it stands alone. No account is made of the From
             senders = []
-            w.flag(tc, "text_names_several", r.locator)
+            several = True
         owner_acct_parties = r.parties("owner_account")
 
         # thread key
@@ -3294,7 +3297,7 @@ def _messages(
                         for q in other[1:]
                     ):
                         # who sent it, and who else received it, is not read (its own change)
-                        w.flag(tc, "text_names_several", r.locator)
+                        several = True
                     if (
                         p.further
                         and senders
@@ -3304,12 +3307,14 @@ def _messages(
                         # beside the sender the From gives, someone only a further column names is
                         # on no side: listed, with no account, or a check would read them as not
                         # on the record
-                        w.flag(tc, "text_names_several", r.locator)
+                        several = True
                     else:
                         counterpart_id = w.account(app, p, r.locator, scope)
                     sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_id)
             else:
                 chat_key = f"row:{r.locator}"
+        if several:
+            w.flag(tc, "text_names_several", r.locator)
 
         title = r.text("chat_name") or r.text("participants")
         tid = w.thread(app, chat_key, r.locator, title)

@@ -1495,7 +1495,7 @@ def test_two_lengths_that_cannot_be_read_are_listed(tmp_path, lengths, flagged):
     conn = _db()
     CellebriteExcelImporter(source_id="x").import_source(tmp_path / "c.xlsx", conn)
     assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(None,)]
-    assert ("duration_written_twice" in _flags(_payload(conn))) is flagged
+    assert ("field_written_twice" in _flags(_payload(conn))) is flagged
 
 
 def test_one_text_wrapped_two_ways_on_a_pdf_page_is_one():
@@ -2866,7 +2866,7 @@ def test_an_axiom_side_only_a_further_name_names_stays_empty(tmp_path):
 # found by the outside review of 30f54c9e
 
 
-NO_SIDE = "says who is on it, or which way it went, more than once"
+NO_SIDE = "writes who is on it, or which way it went, more than once"
 
 
 @pytest.mark.parametrize(
@@ -3152,3 +3152,26 @@ def test_an_axiom_call_a_further_field_leaves_with_no_side_lists_everyone(tmp_pa
     named = decoder(conn, "ax1")(_payload(conn)["records_with_sides_written_twice"][cid])
     assert {i for a in named for (i,) in conn.execute(
         "SELECT identifier FROM accounts WHERE id = ?", (a,))} == who  # fmt: skip
+
+
+# ---------------------------------------------------------------- found by the review of ed49f7c5
+
+
+def test_two_lengths_no_one_can_read_are_not_said_to_be_two(tmp_path):
+    """ "1 min 5 s" and "65 seconds" are one length, and Mabillon reads neither."""
+    head = ["From", "To", "Timestamp", "Direction", "Duration", "Call Duration"]
+    row = [SAM, "+15550002", XL_ROW[4], "Incoming", "1 min 5 s", "65 seconds"]
+    conn = _sheet(tmp_path, "Call Log", head, row)
+    payload = _payload(conn)
+    flags = _flags(payload)
+    assert "field_written_twice" in flags and "duration_written_twice" not in flags
+    assert "calls_with_two_lengths" not in payload and "call_lengths_written" not in payload
+
+
+def test_one_text_that_names_people_twice_over_is_listed_once(tmp_path):
+    head = ["Sender", "Phone Number", "From", "To", "Direction", "Timestamp", "Body"]
+    row = [None, "+15550004\n+15550003", "+15550001", "+15550002", "Incoming", XL_ROW[4], "hello"]
+    payload = _payload(_sheet(tmp_path, "SMS Messages", head, row))
+    (table,) = payload["tables"]
+    assert table["flag_counts"]["text_names_several"] == 1
+    assert _flags(payload)["text_names_several"] == ["SMS Messages!2"]
