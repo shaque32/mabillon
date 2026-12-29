@@ -102,7 +102,8 @@ demo to a clean copy.
 3. **Set up and run**, in order:
    1. **Files.** Upload the government document (PDF) and the phone reports. Each is copied into
       the case, hashed and made read-only. Your originals are never touched. Check each file's
-      record count and what it says it cannot show.
+      record count and what it says it cannot show. Where it asks, say whether a phone kept the
+      time zone its file states: a result that another zone would change waits for your answer.
    2. **Where the AI runs.** In the cloud, if the protective order and your client allow it: make
       the statement and save the AI key. Or on this computer: press **Check the model now**.
    3. **Claims.** Let the case's AI propose claims, then accept, reword or remove them, one
