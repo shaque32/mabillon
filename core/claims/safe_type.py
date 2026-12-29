@@ -1281,7 +1281,7 @@ _ON_ITS_WAY = _w(
     "between among on from to via using with by over through in of across at for inside per under"
 )
 _CLAUSE_WORDS = _w(
-    "that which who when where while before after during until since called calls texted "
+    "that which who when where while before after during until since called texted "
     "messaged emailed dialed dialled phoned rang contacted answered replied reached shows showed "
     "show was were is are had has have"
 )
@@ -1320,6 +1320,8 @@ def _handed_over(bare: str) -> str | None:
 
     def record_next(at: int) -> bool:
         """A record follows with no word that parts it from the phone ("the phone two texts")."""
+        if plain[at : at + 2] == ["ending", "in"]:
+            at += 3  # "the phone ending in 0134 six texts"
         for n in range(at, min(at + 5, size)):
             if plain[n] in _RECORDS or plain[n] in ("number", "numbers", "data", "nothing"):
                 return True

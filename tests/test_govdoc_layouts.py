@@ -1447,3 +1447,21 @@ def test_a_raised_number_at_a_paragraphs_end_does_not_hide_the_next_number(tmp_p
     p += body(["3. He left."], top=118)
     r = parse(write(tmp_path / "t.pdf", [p]))
     assert [x.label for x in r.paragraphs] == ["1", "2", "3"]
+
+
+@pytest.mark.parametrize("apart", [True, False])
+def test_a_table_right_under_its_paragraph_is_no_cut_sentence(tmp_path, conn, apart):
+    """Its rows have no full stop. Taken for half a sentence, the whole table was never sent."""
+    rows = [("REYES", "DIAZ", "Mar 5", f"9:0{i} PM") for i in range(1, 7)]
+    head = body(["2. Table 1 lists the calls that the examiner found on Item 1."])
+    if apart:
+        table = [
+            T(72 + 90 * j, 104 + 14 * i, c) for i, r in enumerate(rows) for j, c in enumerate(r)
+        ]
+    else:
+        table = [T(72, 104 + 14 * i, " ".join(row)) for i, row in enumerate(rows)]
+    r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(
+        write(tmp_path / "t.pdf", [body([MET]), [*head, *table], body([RETURNED])]), conn
+    )
+    assert any("Table 1" in p.text and "9:06 PM" in p.text for p in r.paragraphs)
+    assert cut_ends(conn, r.govdoc.id) == {}

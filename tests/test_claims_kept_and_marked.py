@@ -958,3 +958,67 @@ def test_a_phone_that_changed_hands_however_it_is_said(act) -> None:
 )
 def test_a_phone_that_a_message_went_to_did_not_change_hands(act) -> None:
     assert rests_outside(f"{act} on March 5, 2026.", ClaimType.COMMUNICATION) is None
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("In March 2026, REYES sent an average of 45 messages a day to DIAZ.",
+         "REYES sent 45 messages to DIAZ in March 2026."),
+        ("In March 2026, REYES sent 45 messages per day to DIAZ.",
+         "REYES sent 45 messages to DIAZ in March 2026."),
+        ("In March 2026, REYES averaged 45 messages to DIAZ.",
+         "REYES sent 45 messages to DIAZ in March 2026."),
+        ("In March 2026, REYES sent DIAZ 45 messages, excluding deleted messages.",
+         "REYES sent DIAZ 45 messages in March 2026."),
+        ("In March 2026, REYES sent DIAZ 45 messages, not counting group chats.",
+         "REYES sent DIAZ 45 messages in March 2026."),
+        ("REYES sent DIAZ 14 messages on May 2-4, 2026.",
+         "REYES sent DIAZ 14 messages on May 2, 2026."),
+        ("REYES sent DIAZ 14 messages over the holiday weekend.", "REYES sent DIAZ 14 messages."),
+    ],
+)  # fmt: skip
+def test_a_rate_an_exclusion_or_a_run_of_days_lost_from_a_count_is_marked(source, claim) -> None:
+    assert _marks(source, claim, "count")
+    assert not _marks(source, source, "count")
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("On March 5, 2026, REYES sent DIAZ 45 messages in a day.",
+         "On March 5, 2026, REYES sent DIAZ 45 messages."),
+        ("On March 5, 2026, REYES sent DIAZ 45 messages, and each was read.",
+         "On March 5, 2026, REYES sent DIAZ 45 messages."),
+    ],
+)  # fmt: skip
+def test_a_count_that_is_no_rate_is_not_marked(source, claim) -> None:
+    assert _marks(source, claim, "count") == []
+
+
+@pytest.mark.parametrize(
+    ("source", "marked"),
+    [
+        ("It is unclear whether REYES called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("Agents are looking into whether REYES called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("Presumably REYES called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES presumably called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES is believed to have called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES or LUNA called DIAZ at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES called DIAZ or LUNA at 9:05 p.m. on March 5, 2026.", True),
+        ("REYES called DIAZ at 9:05 p.m. on March 5, 2026.", False),
+    ],
+)
+def test_what_the_document_leaves_open_is_not_told_as_a_fact(source, marked) -> None:
+    claim = "REYES called DIAZ at 9:05 p.m. on March 5, 2026."
+    assert bool(_marks(source, claim)) is marked
+
+
+def test_two_names_of_one_person_are_not_two_people() -> None:
+    source = 'Item 1 was seized from PAVEL ORLOV ("ORLOV" or "SUBJECT-1"), also known as "PASHA".'
+    assert _marks(source, 'PAVEL ORLOV is also known as "PASHA".', "event") == []
+
+
+def test_a_denial_of_either_is_a_denial_of_each() -> None:
+    source = "On March 5, 2026, REYES did not call DIAZ or LUNA."
+    assert _marks(source, "On March 5, 2026, REYES did not call DIAZ.", "absence") == []

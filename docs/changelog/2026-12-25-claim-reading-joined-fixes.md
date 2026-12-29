@@ -40,6 +40,10 @@
     of a quoted message ("ROSS was there" of "I was not there") is marked. Locking an encrypted case
     empties what the claim reading kept in memory. A claim whose text and type both changed after
     the audit says so.
+  - From the code review of the whole change: a rate, an average or an exclusion lost from a count
+    ("45 messages a day"), a "whether" or "believed to have" told as a fact, and one of "REYES or
+    LUNA" are marked. The day of a warrant, a seizure or an interview is not taken as the day of a
+    call. A table right under its paragraph is no longer taken for half a sentence and left unsent.
 - Where: PR #396
 - Verified: made-up cases on seeds no fixer had seen, main at 55df6292 against this branch. 2,000
   PDFs: documents with a crash, lost text, text in a footnote, a merged or missing paragraph, or a
@@ -50,7 +54,7 @@
   only by meaning (another person's event); there the model decides, not this code, and the
   examiner sees every day taken. On the
   final code with #394 in it, two more new seeds of claims (10,080) and one of PDFs (500): 0 in every
-  row that must be 0, 1,720 of 1,922 days found, 92 wrong only by meaning; no PDF lost, merged or
+  row that must be 0, 1,720 of 1,921 days found, 53 wrong only by meaning; no PDF lost, merged or
   moved text without a note. The fixers knew the shapes from other seeds, so these are no pass
   rates on real documents. Replay of 1,842 stored proposals: 0 dropped; of
   1,026 older ones, 96 lose or change a limit against 57 before the rules on reworded messages and lost days. Cloud

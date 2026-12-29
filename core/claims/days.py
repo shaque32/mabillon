@@ -294,7 +294,16 @@ def _tells_of(tie: str) -> re.Pattern[str] | None:
 # warrant, in one of these words, gives no time, and does not count itself to the first.
 _ELSEWHERE = re.compile(
     r"\b(?:signed|dated|arrested|interviewed|examined|born|issued|seized|charged|booked|obtained"
-    r"|opened|rented|leased|sent\s+to\s+the\s+(?:\w+\s+)?lab(?:oratory)?|report\s+(?:was|is))\b",
+    r"|opened|rented|leased|reviewed|extracted|subpoenaed|executed|sworn|sent\s+to\s+the\s+(?:\w+\s+)?lab(?:oratory)?|report\s+(?:was|is))\b",
+    re.IGNORECASE,
+)
+_TELLS_A_RECORD = re.compile(
+    r"\b(?:messages?|messaged|texts?|texted|calls?|called|voicemails?|e-?mail\w*|wrote|repl(?:y|ied)"
+    r"|answer\w*|chat\w*|phoned|telephoned|contacted|sent|received)\b",
+    re.IGNORECASE,
+)
+_SAME_DAY = re.compile(
+    r"\b(?:that|same)\s+(?:\w+\s+)?(?:day|date|night|morning|afternoon|evening|weekend|\w+day)\b",
     re.IGNORECASE,
 )
 _COUNTS_ON = re.compile(
@@ -611,6 +620,17 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
                 return True
         return moved and not (tells and tells.search(pointers._unquoted(doc[first - 1].text)))
 
+    def of_no_record(source: str, day: places._Day, tie: str) -> bool:
+        """The date is of an arrest, a warrant or an interview, no call or message is told of with
+        it, and the paragraph does not say "that day"."""
+        plain = pointers._unquoted(source)
+        said = plain[slice(*places._statement(source, day.s))]
+        return bool(
+            _ELSEWHERE.search(said)
+            and not _TELLS_A_RECORD.search(said)
+            and not _SAME_DAY.search(tie)
+        )
+
     named = [a.paragraph for a in answers]
     for a in answers:
         if not 1 <= a.paragraph <= len(doc):
@@ -656,6 +676,8 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
                 out[own.id] = "a time may be past midnight"
             elif not day_words.keeps_to_the_day(text, tie.start() if tie else None, source.text):
                 out[own.id] = "the paragraph may tell of another day"
+            elif of_no_record(source.text, day, pointing):
+                out[own.id] = "the date is of something else"
             else:
                 out[own.id] = places._date_place(source, places._statement(source.text, day.s), day)
     return out

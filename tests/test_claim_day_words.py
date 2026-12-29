@@ -224,3 +224,19 @@ def test_a_day_that_passes_in_between_needs_words_that_point_back():
     assert _kept(TEXT, own, DAY, "He left.") is not None
     assert _kept(TEXT, own, DAY, "A week passed.") is None
     assert _kept(TEXT, "After that text ROSS called VANN.", DAY, "A week passed.") is not None
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "The warrant was signed on May 4, 2026.",
+        "Agents seized the phone on May 4, 2026.",
+        "ROSS was interviewed on May 4, 2026.",
+    ],
+)
+def test_the_day_of_a_warrant_or_an_arrest_is_not_the_day_of_a_call(source):
+    own = "At 3:40 p.m., during the call, ROSS told VANN to wait."
+    got, why = _found([source, own], _answer(2, 1, DAY, "during the call"))
+    assert got is None and why == ["the date is of something else"]
+    own = "At 3:40 p.m. that day, ROSS called VANN."
+    assert _found([source, own], _answer(2, 1, DAY, "that day"))[0] is not None

@@ -426,14 +426,16 @@ _BELIEF_KEPT = re.compile(
     re.I,
 )
 _HEDGE = re.compile(
-    r"\b(?:appear(?:s|ed)?\s+to|it\s+appears|apparently|likely|probably|possibly|may|might|could"
+    r"\b(?:appear(?:s|ed)?\s+to|it\s+appears|[Aa]pparently|likely|[Pp]robably|[Pp]ossibly|may|might|could"
+    r"|(?:unclear|unknown|uncertain|undetermined|known|clear|certain|sure|into|determin\w+|verif\w+"
+    r"|confirm\w*|establish\w*|learn\w*|investigat\w+|question)\s+(?:\w+\s+)?whether|[Pp]resumably|(?:believed|thought|said|reported|alleged)\s+to\s+(?:be|have)"
     r"|consistent\s+with|purportedly|reportedly|allegedly|supposedly|seem(?:s|ed)?\s+to"
     r"|suggest(?:s|ed)?|would|going\s+to|(?:plan(?:s|ned)|tri(?:es|ed)|attempt(?:s|ed)|inten(?:ds|ded)"
     r"|want(?:s|ed)|hope(?:s|d)|agree(?:s|d)|offer(?:s|ed)|promise(?:s|d)|threaten(?:s|ed)"
     r"|arrange(?:s|d)|prepare(?:s|d)|asked)\s+to)\b"
 )  # lower case only: "May" is a month
 _HEDGE_KEPT = re.compile(
-    r"\b(?:appear\w*|apparent\w*|likely|probabl\w+|possibl\w+|may|might|could|consistent|purported\w*"
+    r"\b(?:whether|unclear|unknown|presum\w+|thought|said|appear\w*|apparent\w*|likely|probabl\w+|possibl\w+|may|might|could|consistent|purported\w*"
     r"|reported\w*|alleged\w*|supposed\w*|seem\w*|suggest\w*|believ\w+|would|will|going\s+to"
     r"|plan\w*|tr(?:y|ied|ies|ying)|attempt\w*|inten\w+|want\w*|hop(?:e|es|ed|ing)|agree\w*|offer\w*"
     r"|promis\w+|threat\w*|arrang\w+|prepar\w+|ask\w*|unable|fail\w*|not|never|\w+n['\u2019]t)\b"
@@ -442,7 +444,7 @@ _HEDGE_KEPT = re.compile(
 _CONDITION = re.compile(
     r"(?<!\bas )\b(?:[Uu]nless|UNLESS|[Pp]rovided\s+that|[Oo]n\s+condition\s+that|IF"
     r"|[Ii]n\s+case(?!\s+(?:(?i:no|numbers?|files?|reports?|dockets?|records?|law)\b|\d))"
-    r"|[Aa]ssuming\s+(?:that\s+)?(?=[A-Z])|(?:(?<=^)|(?<=[.;]\s))Had\s+(?=(?:he|she|they|the|[A-Z]))"
+    r"|[Aa]ssuming\s+(?:that\b|(?=(?:the|this|his|her|their)\s|[A-Z]))|(?:(?<=^)|(?<=[.;]\s))Had\s+(?=(?:he|she|they|the|[A-Z]))"
     r"|(?<!ask )(?<!asked )(?<!asking )(?<!asks )(?<!know )(?<!see )(?<!determine )(?<!him )"
     r"(?<!her )(?<!them )(?<!me )(?<!even )[Ii]f)\b"
 )
@@ -513,7 +515,7 @@ _A_TIME = re.compile(
     r"\s+(?:day|date|night|morning|evening|afternoon|week|weekend|month|year)\b"
     r"|\b(?:the|a|one|two|three|four|several|\d+)\s+(?:days?|nights?|weeks?|months?)"
     r"\s+(?:before|after|later|earlier|prior)\b"
-    r"|\bthe\s+weekend\b|\b(?:in|during|throughout)\s+\d{4}\b(?!\s+h)",
+    r"|\bthe\s+(?:\w+\s+)?weekend\b|\b(?:in|during|throughout)\s+\d{4}\b(?!\s+h)",
     re.I,
 )
 # a month with no day or year is one only in such places: "in March", never "April JONES"
@@ -538,7 +540,7 @@ _A_DATE = (
 )
 _DAYS_APART = re.compile(  # "on March 5 and March 7, 2026", "March 5th, 6th and 7th", "3/5 and 3/7"
     rf"(?<![\w/]){_A_DATE}(?:(?:\s*,)?\s*"
-    r"(?:\b(?:and|or|through|to|as\s+well\s+as)\s+|&\s*|(?<=,)\s*)(?:on\s+|in\s+)?"
+    r"(?:\b(?:and|or|through|to|as\s+well\s+as)\s+|[&\u2013\u2014-]\s*|(?<=,)\s*)(?:on\s+|in\s+)?"
     rf"(?:{_A_DATE}|\d{{1,2}}(?:st|nd|rd|th)?\b(?!:|/|\s+(?!and\b|or\b|through\b|to\b)[a-z])"
     r"(?:,?\s+\d{4}\b)?))+",
     re.I,
@@ -1197,6 +1199,67 @@ def _framed(claim: str, source: str) -> list[Limit]:
     return out
 
 
+_RATE_AFTER = re.compile(
+    r"(?<!\bin)(?<!\bwithin)(?<!\bover)(?<!\bduring)\s+(?:a|an|per|each|every)\s+"
+    r"(?:day|night|week|month|hour|minute|morning|evening|afternoon|year)\b"
+    r"(?!\s+(?:later|earlier|before|after|prior|or\s+so))"
+    r"|\s(?:daily|nightly|weekly|monthly|hourly|each|apiece|on\s+average)\b",
+    re.I,
+)
+_RATE_BEFORE = re.compile(r"\b(?:average[ds]?|averaging|typically|usually)\b[^,;.\d]{0,25}$", re.I)
+_RATE_KEPT = re.compile(
+    r"\b(?:averag\w+|typically|usually|per|each|every|daily|nightly|weekly|monthly|hourly|apiece"
+    r"|an?\s+(?:day|night|week|month|hour|minute|morning|evening|afternoon|year))\b",
+    re.I,
+)
+_LEFT_OUT = re.compile(
+    r"\b(?:exclud(?:ing|es|ed)|not\s+(?:including|counting)|exclusive\s+of|leaving\s+out|omitting"
+    r"|other\s+than|except(?:ing)?|apart\s+from|aside\s+from|besides)\b(?:\s+[\w'\u2019-]+){0,3}",
+    re.I,
+)
+_LEFT_OUT_KEPT = re.compile(
+    r"\b(?:exclu\w+|includ\w+|count(?:ing|ed)|without|leaving|omit\w+|other\s+than|except\w*|apart"
+    r"|aside|besides)\b",
+    re.I,
+)
+
+
+def _rates(claim: str, source: str) -> list[Limit]:
+    """What stands at a count and changes what it counts: "45 messages a day", "an average of 45",
+    "14 each", "14 calls, excluding missed calls"."""
+    mine = {n.key for n in _numbers(claim) if n.key[0] == "n"}
+    theirs = _numbers(source)
+    for i, x in enumerate(theirs):
+        if x.key not in mine:
+            continue
+        until = theirs[i + 1].at if i + 1 < len(theirs) else len(source)
+        after = re.split(r"[;:]|\.\s", source[x.end : until])[0]
+        if not _RATE_KEPT.search(claim):
+            rate = _RATE_BEFORE.search(source[: x.at]) or _RATE_AFTER.search(after.split(",")[0])
+            if rate:
+                return [Limit("lost", _said(rate))]
+        if (m := _LEFT_OUT.search(after)) and not _LEFT_OUT_KEPT.search(claim):
+            return [Limit("lost", _said(m))]
+    return []
+
+
+_A_NAME = r"(?:Item\s+\d+|[A-Z][\w'\u2019-]*[A-Za-z\d](?:\s+[A-Z][\w'\u2019-]*[A-Za-z\d])?)"
+_ONE_OR_OTHER = re.compile(rf"\b(?P<a>{_A_NAME}),?\s+or\s+(?P<b>{_A_NAME})\b")
+
+
+def _one_of_two(claim: str, source: str) -> list[Limit]:
+    """ "REYES or LUNA called DIAZ" told as "REYES called DIAZ". "Did not call REYES or LUNA"
+    says it of both, and days have their own check."""
+    for m in _ONE_OR_OTHER.finditer(source):
+        a, b = m["a"], m["b"]
+        before = source[: m.start()].rstrip(' "\u201c')
+        if before.endswith("(") or _DATES.search(m.group(0)) or _NOT.search(before):
+            continue  # ("ORLOV" or "SUBJECT-1") gives one person two names
+        if (a in claim) != (b in claim) and not re.search(r"\bor\b", claim):
+            return [Limit("lost", _said(m))]
+    return []
+
+
 def _only(claim: str, source: str) -> list[Limit]:
     if _ONLY_KEPT.search(claim):
         return []
@@ -1693,6 +1756,8 @@ def lost_limits(
     out += _elsewhere(text, paragraph, from_, span)
     out += _only(claim, source)
     out += _framed(claim, source)
+    out += _rates(claim, source)
+    out += _one_of_two(claim, source)
     if (m := _CONDITION.search(source)) and not _CONDITION_KEPT.search(claim):
         out.append(Limit("lost", _said(m)))
     kind = ClaimType(claim_type)

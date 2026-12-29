@@ -3209,10 +3209,22 @@ class CutEnds:
     ends: bool = False  # its last sentence goes on in words that are not in it
 
 
+def _row_shape(line: str) -> list[str]:
+    """A line's words with every name as one mark and every digit as another; none for a line that
+    does not look like a table's row."""
+    words = [re.sub(r"[^\W\d_]+", "a", re.sub(r"\d+", "0", w)) for w in line.split()]
+    numbers = sum("0" in w for w in words)
+    return words if len(words) > 2 and numbers and not _SENTENCE_END.search(line) else []
+
+
 def _is_open_list(text: str) -> bool:
     """The paragraph ends with a list or a table whose lines have no full stops: an item, or
-    lines under words that end in a colon."""
+    lines under words that end in a colon, or the last row of a table."""
     lines = text.rstrip().split("\n")
+    if len(re.split(r" {2,}", lines[-1].strip())) > 2:
+        return True  # its cells stand apart; a table has no full stops
+    if len(lines) > 1 and (row := _row_shape(lines[-1])) and row == _row_shape(lines[-2]):
+        return True  # "REYES DIAZ Mar 5 9:05 PM" under another line built like it
     if _ITEM.match(lines[-1]) or _BRACKET_ITEM.match(lines[-1]):
         return True
     for ln in reversed(lines[:-1]):
