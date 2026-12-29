@@ -62,20 +62,37 @@ NUMBER = (
 # What is one number to a reader though a space, a dash or an apostrophe is inside it: "2 1/2",
 # "5-6", "555-1234", "5'000", "$ 500", and "20 000" where the space is one that holds a number
 # together (an ordinary space may stand between two numbers). "12-B" is not: no digit follows the
-# dash. "at 8 1/4" is not either: after such a word the fraction may be a date. Read in a text as
-# plain_marks leaves it.
+# dash. A sign between two numbers ("500 $ 20") may be of either, so it is of neither. Read in a
+# text as _plain_marks leaves it.
+_GAP = r"[^\S\r\n]"
+_WRITTEN = (  # as NUMBER, but a comma never starts it (",5 more") and a sign is on the same line
+    rf"(?:(?<![\w-])[+-])?(?:{_CUR}[+-]?|(?<!\d)(?<!\d{_GAP}){_CUR}{_GAP})?(?:(?<![\w.])\.)?"
+    rf"\d[^\W_]*(?:[.,:/]\d[^\W_]*)*(?:{_CUR}(?!\d)|{_GAP}{_CUR}(?!{_GAP}?\d)|{_GAP}?[%\u2030])?"
+)
+# A fraction after a whole number, "2 1/2". Behind a word of time it may be a date ("at 8 1/4"), so
+# there it is one number only when a measure follows ("about 2 1/2 kilos").
 _FRACTION = r"(?:1/[2348]|2/3|3/[48]|[57]/8)(?![\d/])"
 _FRACTION_CHAR = "[\u00bc-\u00be\u2150-\u215e]"
-_GAP = r"[^\S\r\n]"
-_TIME_WORD = "".join(
-    rf"(?<!\b(?i:{w}){_GAP})" for w in ("at", "by", "on", "till", "until", "before", "after")
+_NO_TIME_WORD = "(?<!@)" + "".join(
+    rf"(?<!{w}{_GAP})"
+    for w in (
+        "@",
+        *(
+            rf"\b(?i:{x})"
+            for x in "at by on til till until before after from since around about abt".split()
+        ),
+    )
 )
-_AMOUNT = rf"(?<![\w.,:/])(?:[+-]|{_CUR}){{0,3}}"
+_MEASURE = (
+    r"(?=[^\S\r\n]?(?i:k|kgs?|kilos?|g|gs|grams?|mgs?|oz|ounces?|lbs?|pounds?|tons?|bricks?|bags?"
+    r"|hours?|hrs?|minutes?|mins?|days?|weeks?|months?|years?|miles?|kms?|feet|foot|ft|inch|inches"
+    r"|in|yards?|liters?|litres?|gallons?|cups?|million|m|mil|grand|percent|times)\b)"
+)
 _MIXED = (
-    rf"{_AMOUNT}(?:\d+{_GAP}*{_FRACTION_CHAR}|{_TIME_WORD}\d+{_GAP}+{_FRACTION}|{_FRACTION_CHAR})"
+    rf"(?<![\w.,:/])(?:[+-]|{_CUR}){{0,3}}(?:\d+{_GAP}*{_FRACTION_CHAR}"
+    rf"|{_NO_TIME_WORD}\d+{_GAP}+{_FRACTION}|\d+{_GAP}+{_FRACTION}{_MEASURE}|{_FRACTION_CHAR})"
 )
-_SPACED = rf"(?:(?<!\d)(?<!\d{_GAP})[+-]?{_CUR}{_GAP})?"  # "$ 500", but not "20 $ 500"
-_ONE = f"(?:{_MIXED}|{_SPACED}{NUMBER})"
+_ONE = f"(?:{_MIXED}|{_WRITTEN})"
 _JOIN = r"(?:-|(?<=\d)'(?=\d)|(?<=\d)\u00a0(?=\d{3}(?!\d)))"
 _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
@@ -456,16 +473,30 @@ class Index:
         return next((b.text for b in self.bodies if b.record_id == record_id), None)
 
 
+def _cut_before(c: Found, cut: dict[str, int], core: tuple[int, int]) -> bool:
+    """The message holds a fuller part of the excerpt, but for a number it cuts short. What stands
+    in front of this part is then no printed label, so the message is not found by the rest."""
+    return cut.get(c.record_id, core[0]) < core[0]
+
+
 def find(excerpt: str, index: Index) -> Outcome:
     """Search for one excerpt. Only verified matches are returned."""
     texts = index.texts
+    cut: dict[str, int] = {}
     for core in cores(excerpt):
         segs = segments(excerpt, *core)
         for method in METHODS:
-            candidates = index.search(excerpt, method, segs)
+            short: set[str] = set()
+            candidates = index.search(excerpt, method, segs, short)
+            for rid in short:
+                cut.setdefault(rid, core[0])
             if not candidates:
                 continue
-            good = [c for c in candidates if verify(excerpt, texts[c.record_id], c)]
+            good = [
+                c
+                for c in candidates
+                if verify(excerpt, texts[c.record_id], c) and not _cut_before(c, cut, core)
+            ]
             if not good:
                 continue
             return Outcome(
@@ -497,7 +528,11 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
                 candidates = index.search(excerpt, method, segs, short)
                 for rid in short:
                     cut.setdefault(rid, core[0])
-                good = [c for c in candidates if verify(excerpt, texts[c.record_id], c)]
+                good = [
+                    c
+                    for c in candidates
+                    if verify(excerpt, texts[c.record_id], c) and not _cut_before(c, cut, core)
+                ]
                 dropped += len(candidates) - len(good)
                 if good and decided is None:
                     decided = core

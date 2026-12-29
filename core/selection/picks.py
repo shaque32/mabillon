@@ -352,7 +352,13 @@ def look_up(
         )
     outcome, nets_found = looked[words, whole]
     matched = {f.record_id for f in outcome.found}
-    loose = frozenset().union(*(n.same for n in nets_found)) - matched
+    # a message that holds more of the quote, but for a number it cuts short, is not held by the
+    # words after a label alone (as in find_every)
+    same = [
+        (n.start, frozenset(r for r in n.same if outcome.cut.get(r, n.start) >= n.start))
+        for n in nets_found
+    ]
+    loose = frozenset().union(*(ids for _start, ids in same)) - matched
     held = [(n.start, n.every) for n in nets_found]
     # held only by cutting a number short; in Cyrillic and Latin letters, the words alone miss it
     held += [
@@ -363,7 +369,7 @@ def look_up(
     near = frozenset().union(*(ids for _start, ids in held)) - matched - loose
     hits = tuple(sorted(matched | loose | near))
     if loose:
-        held = [(n.start, n.same) for n in nets_found]
+        held = same
     first = nets_found[0].start if nets_found else 0
     # held only from after a label
     rest = (loose or near).difference(*(ids for start, ids in held if start <= first))
