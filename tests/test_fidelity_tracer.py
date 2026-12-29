@@ -281,6 +281,8 @@ def test_a_timeline_call_line_gives_its_records_length_and_parties(tracer):
     )
     assert tc.WRONG_VALUE not in _kinds(_check(tracer, given))
     assert tc.WRONG_VALUE in _kinds(_check(tracer, twice))
+    stored = _timeline(TL_CALL.replace("1 min 36 s", "duration unknown"))
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, stored))
     # a record the import lists as writing two lengths says so, and nothing else
     tracer.recs["call:p1:sms/message_row_id=7"].two_lengths = True
     assert tc.WRONG_VALUE not in _kinds(_check(tracer, twice))

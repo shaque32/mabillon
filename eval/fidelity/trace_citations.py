@@ -1735,9 +1735,6 @@ class Tracer:
             return bool(quote.strip()) and _fold(whole) == _fold(entry)
         if rec.kind == "call":
             probe = Report()
-            # the line under a card's quote writes a missing length its own way
-            none = ", two different lengths" if rec.two_lengths else ", duration not given"
-            whole = whole.replace(", duration unknown", none)
             self._call_line("", whole, rec, self.rows_of(rec.id), probe)
             return bool(quote.strip()) and probe.ok()
         return bool(quote.strip()) and quote.strip() in (rec.body or "")
@@ -2077,8 +2074,10 @@ class Tracer:
     def _call_line(self, page: str, what: str, rec: Rec, rows: list[Row], rep: Report) -> None:
         """A call's line Mabillon wrote: its length is its record's, and each number or handle
         it shows is in its original row."""
-        length = _READ_LENGTH.search(what)
         none = ", two different lengths" if rec.two_lengths else ", duration not given"
+        # a card's quote and a check's table write a missing length as the stored words do
+        what = re.sub(r", duration unknown$", none, what)
+        length = _READ_LENGTH.search(what)
         shown = None
         if length is not None and length.group(0) != none:
             # the other wording is no length a record can have
