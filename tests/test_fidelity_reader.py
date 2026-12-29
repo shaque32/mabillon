@@ -1020,7 +1020,7 @@ def test_words_about_time_are_shown_as_the_document_has_them():
 
 
 TWICE = {  # what a record writes twice -> the start of its line in the report
-    "two senders": "name{s0} two different senders",
+    "two senders": "name{s0}, or may name, two different senders",
     "two texts": "{have} two different texts",
     "two times": "{be} written twice in one record",
     "a further direction not known": "{have} another field written twice",

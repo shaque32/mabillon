@@ -91,8 +91,19 @@ def test_with_no_call_the_absence_passes_as_before():
     assert absent(phone()).outcome is PASS
 
 
+def on_disk(conn, path):
+    disk = sqlite3.connect(path)
+    conn.commit()
+    conn.backup(disk)
+    disk.close()
+
+
 def listed(conn, **calls: list[str]):
-    payload = json.dumps({"calls_with_two_lengths": calls})
+    return listing(conn, calls_with_two_lengths=calls)
+
+
+def listing(conn, **lists):
+    payload = json.dumps(lists)
     conn.execute("DELETE FROM source_coverage WHERE source_id = 'p1'")
     conn.execute(
         "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
@@ -210,6 +221,42 @@ def test_a_call_of_two_lengths_in_the_window_is_named_beside_a_fitting_one_outsi
         assert "Outside the window: call:2" in r.detail
 
 
+def test_a_call_whose_side_is_left_empty_for_naming_several_says_so(tmp_path):
+    """A group call stores no one on the side of several: no check may let it read as a record
+    that names no one there."""
+    conn = phone(("call:p1:1", "incoming", 75), ("call:p1:2", "incoming", 75))
+    conn.execute("UPDATE calls SET from_account_id = NULL WHERE id = 'call:p1:1'")
+    conn.execute("UPDATE calls SET ts_utc = '2026-06-05T12:00:00Z' WHERE id = 'call:p1:2'")
+    said = (
+        "More than one caller or callee is, or may be, named, so no one is stored on that side:"
+        " call:p1:1. "
+    )
+    asks = (
+        lambda: absent(conn),
+        lambda: absent(conn, "call"),
+        lambda: counted(conn, "ge", 1),
+        lambda: by_b(conn),
+        lambda: check(conn, "record_time", **ASKED),
+    )
+    before = [ask() for ask in asks]
+    assert not any("More than one caller" in r.detail for r in before)
+    listing(conn, calls_naming_several_on_a_side=["call:p1:1"])
+    after = [ask() for ask in asks]
+    for was, now in zip(before, after, strict=True):
+        assert "call:p1:1" in was.detail
+        assert now.detail.startswith(was.detail) and said in now.detail[len(was.detail) :]
+        assert (now.outcome, now.record_ids) == (was.outcome, was.record_ids)
+    # the tracer reads the line against the import's list
+    on_disk(conn, tmp_path / "case.db")
+    s = Statements(tmp_path / "case.db")
+    for r in after:
+        s.check("C1 x", r.detail, r.searched, list(r.record_ids))
+    assert s.bad == [] and s.read["calls that name several people on one side"] == len(after)
+    s.check("C1 x", said.replace("p1:1", "p1:2"), "", [])
+    assert len(s.bad) == 1
+    s.close()
+
+
 def test_the_tracer_reads_the_counts_of_calls_with_no_length_and_of_two(tmp_path):
     """Its own reading of the count check's lines, against the case the check read."""
     conn = phone(*((f"call:p1:{k}", "incoming", None) for k in range(1, 5)))
@@ -221,10 +268,7 @@ def test_the_tracer_reads_the_counts_of_calls_with_no_length_and_of_two(tmp_path
     said = ("1 counted call writes two different lengths and may not have connected",
             "2 counted calls have no length or a zero length")  # fmt: skip
     assert r.outcome is OPEN and all(x in r.detail for x in said), r.detail
-    disk = sqlite3.connect(tmp_path / "case.db")
-    conn.commit()
-    conn.backup(disk)
-    disk.close()
+    on_disk(conn, tmp_path / "case.db")
     for detail, wrong in (
         (r.detail, 0),
         (r.detail.replace(said[0], said[0].replace("1", "2", 1)), 1),

@@ -2025,6 +2025,8 @@ def test_a_call_to_more_than_one_person_stores_no_callee_and_keeps_each(tmp_path
     several = callee is None
     assert set(_flags(payload)) == ({"call_side_names_several"} if several else set())
     assert payload["counts"].get("calls_side_names_several", 0) == int(several)
+    ((cid,),) = conn.execute("SELECT id FROM calls").fetchall()
+    assert payload.get("calls_naming_several_on_a_side") == ([cid] if several else None)
     (expected,) = _plain_expectations(path, tmp_path / "plain").values()
     assert expected["party"] == {"caller": ME, "callee": callee}
     assert expected["direction"] == "outgoing"

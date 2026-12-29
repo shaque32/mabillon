@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from eval.fidelity.check_near import NearMiss, weekday
-from eval.fidelity.import_lines import two_lengths
+from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
@@ -426,6 +426,17 @@ class Statements:
             "records inside the window",
             rf"Found (?P<n>\d+) inside the window: (?P<ids>{_ROWS})",
             placed(True),
+        )
+
+        # the line on calls that name several people on one side, which every check may end with
+        each(
+            "calls that name several people on one side",
+            rf"no one is stored on that side: (?P<ids>{_IDS})",
+            lambda m: [
+                f"{i} is not one, or stores both sides"
+                for i in re.findall(ID, m["ids"])
+                if i not in several_on_a_side(self.c) or all(self.sides(i))
+            ],
         )
 
         # what a count check counted: the records it cites, less those it could not place

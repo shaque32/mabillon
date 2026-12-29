@@ -27,7 +27,8 @@
   - A call that names two callers or two callees who are not one person stores nobody on that side, and keeps
     each one's account. This is also so for a group call and for two parties with no role and no owner's mark,
     where the first was stored: "no contact" could pass for the others, whom the call names too. Such a claim
-    now stays open, and so does one about the person named first, which was decided before.
+    now stays open, and so does one about the person named first, which was decided before. The absence, count,
+    caller and time checks say of such a call that its record names several and no one is stored on that side.
   - Every name of the field is read: a call's Callee beside To, a message's Recipient beside To, and AXIOM's
     Partner beside Phone Number, of which only the first was read.
   - A text (SMS or MMS) that names several people in one Parties field is stored as before, by the first, and is

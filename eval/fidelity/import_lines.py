@@ -43,6 +43,17 @@ def two_lengths(c: sqlite3.Connection) -> dict[str, str]:
     return {i: kind for x in listed for kind, ids in x.items() for i in ids}
 
 
+def several_on_a_side(c: sqlite3.Connection) -> set[str]:
+    """The calls the import lists as naming several callers or callees, a side left empty."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return set()
+    return {
+        i
+        for (p,) in c.execute("SELECT payload_json FROM source_coverage")
+        for i in json.loads(p).get("calls_naming_several_on_a_side") or []
+    }
+
+
 def many(n: int, word: str) -> str:
     return f"{n:,} {word}{'' if n == 1 else 's'}"
 

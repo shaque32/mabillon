@@ -1982,6 +1982,7 @@ class Coverage:
     # message ids the tool numbered as a copy of another row, in full (count check reads them)
     numbered_copy_records: list[str] = field(default_factory=list)
     two_lengths: dict[str, list[str]] = field(default_factory=dict)  # TWO_LENGTHS_KEY
+    several_on_a_side: list[str] = field(default_factory=list)  # SEVERAL_ON_A_SIDE_KEY
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
 
@@ -3369,6 +3370,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             # side is left open, and each one's account is recorded (row C13)
             cov.counters["calls_side_names_several"] += 1
             w.flag(tctx.tc, "call_side_names_several", r.locator)
+            cov.several_on_a_side.append(f"call:{w.src}:{r.locator}")
             for p in chain(*several):
                 w.account(app, p, r.locator, scope)
             frm, to = ([] if any(s is side for s in several) else side for side in (frm, to))
@@ -3515,6 +3517,8 @@ def _header_like(cells: list[Cell]) -> bool:
 NUMBERED_COPIES_KEY = "numbered_copy_records"
 # calls whose record writes two different lengths: `answered`, both above 0, and `open`
 TWO_LENGTHS_KEY = "calls_with_two_lengths"
+# calls whose record names several callers or several callees, so that side was left empty
+SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
 # apps whose records it read in full under this key, and the absence check treats every other app,
 # and a search on every channel, as not covered by that source.
@@ -3824,6 +3828,8 @@ def coverage_payload(
         }
     if cov.two_lengths:
         payload[TWO_LENGTHS_KEY] = {k: cov.two_lengths.get(k, []) for k in ("answered", "open")}
+    if cov.several_on_a_side:
+        payload[SEVERAL_ON_A_SIDE_KEY] = list(dict.fromkeys(cov.several_on_a_side))
     if cov.numbered_copy_records:
         payload[NUMBERED_COPIES_KEY] = list(dict.fromkeys(cov.numbered_copy_records))
     return payload

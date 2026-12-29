@@ -31,7 +31,12 @@ from core.contracts import (
 from core.enrich.local_time import epoch_note
 from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded as forwarded_records
-from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY, TWO_LENGTHS_KEY
+from core.ingest.cellebrite_common import (
+    APPS_READ_KEY,
+    NUMBERED_COPIES_KEY,
+    SEVERAL_ON_A_SIDE_KEY,
+    TWO_LENGTHS_KEY,
+)
 from core.zones import device_zones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
@@ -183,6 +188,18 @@ def calls_with_two_lengths(conn: sqlite3.Connection) -> dict[str, set[str]]:
     return out
 
 
+def calls_naming_several(conn: sqlite3.Connection) -> set[str]:
+    """The calls whose record names several callers or several callees, as the import listed them:
+    a call stores one party on each side, so that side is empty."""
+    out: set[str] = set()
+    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+        try:
+            out.update(json.loads(payload_json).get(SEVERAL_ON_A_SIDE_KEY) or [])
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
 ANY_LENGTH_S = 86_400  # the end of a range with no longest length ("at least two minutes")
 
 
@@ -224,6 +241,9 @@ class CaseData:
             calls_with_two_lengths(conn)
             if "source_coverage" in tables
             else {"answered": set(), "open": set()}
+        )
+        self.several_on_a_side: set[str] = (
+            calls_naming_several(conn) if "source_coverage" in tables else set()
         )
         # source id -> the apps it read in full, for a source that read only some apps
         self.apps_read: dict[str, frozenset[str]] = (
