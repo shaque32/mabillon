@@ -52,7 +52,8 @@ def _rows(text: str) -> str:
 def _made(db: Path, text: str) -> Case:
     conn = run_pipeline.build_case("case01", db)
     conn.execute("UPDATE claims SET text = ? WHERE id = 'C09'", (text,))
-    conn.execute("UPDATE claims SET status = 'removed' WHERE id != 'C09'")
+    for (cid,) in conn.execute("SELECT id FROM claims WHERE id != 'C09'").fetchall():
+        set_claim_status(conn, cid, ClaimStatus.REMOVED, "expert:t")  # logged, as a bundle asks
     filler = LocalAssumptionFiller(
         FakeModel(_rows(text)), conn, template="{claim} {paragraph} {templates} {channels}"
     )

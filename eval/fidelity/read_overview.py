@@ -240,7 +240,9 @@ def _steps(s: Standing) -> list[tuple[str, str, str]]:
         _ai(s.r),
         f"{counted(n, 'claim')} from the document",
         _phones(s),
-        f"{which} audited {clock(s.w.run[1])}{f' {s.zones_wait}' if s.zones else ''}",
+        f"{which} audited {clock(s.w.run[1])}"
+        f"{' Something it rests on changed after it' if s.overtaken else ''}"
+        f"{f' {s.zones_wait}' if s.zones else ''}",
         _review(s) if k else "Every record is decided",
         "Up to date. A new decision changes a verdict only after the next update."
         if k

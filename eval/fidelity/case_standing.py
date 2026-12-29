@@ -71,6 +71,8 @@ class Standing:
         self.waiting = [self.w.claims[i] for i in self.s.waiting]
         self.judged = [c for c in self.claims if c.verdict is not None]
         self.zones = r.zones.waits()
+        # an answer about a phone's zone given since: the one change after an audit known here
+        self.overtaken = r.zones.now != r.zones.at_audit
         self.step = AUDIT if self.zones else REVIEW if self.waiting else CONFIRM_STEP
         self.next = (self.waiting or self.judged or [None])[0]
         self.phones = sorted(
