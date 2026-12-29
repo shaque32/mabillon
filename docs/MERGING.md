@@ -22,7 +22,7 @@ one comment on the PR, and go on to the next PR.
 2. **CI green on the latest commit.** Every check run on the PR's current head commit has
    finished and passed. Required: the `checks` workflow (`make check` on Linux and Windows:
    lint, tests and the eval gate, which needs case01 accuracy of at least 0.80 and zero false
-   supported). Its tests run in parts at once (2 on Linux, 4 on Windows); its last job,
+   supported). Its tests run in parts at once (2 on Linux, 5 on Windows); its last job,
    `make-check (all parts, every test once)`, passes only when every part passed and the parts
    together ran every collected test exactly once, so a green `checks` needs that job green.
    `clean-install`, `windows-installer` and `dependency-audit` (pip-audit on the installed
