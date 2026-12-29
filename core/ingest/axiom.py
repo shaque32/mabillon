@@ -655,6 +655,14 @@ class _HitRow(Row):
     def named(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
 
+    def sides_repeated(self) -> bool:
+        """As Row's, its parties marked `further` where a further field gives them, and a call's
+        every Direction and Type in `kind`."""
+        sides = (p for f in ("from", "to", "parties") for p in self.party_lists.get(f, []))
+        return (
+            super().sides_repeated() or len(self.every("kind")) > 1 or any(p.further for p in sides)
+        )
+
     def written(self, f: str) -> bool:
         sure = not unsurely(self.named(f)) or self.marked_owner(f)
         return sure and (bool(self.party_lists.get(f)) or f in self.written_cells)

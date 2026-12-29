@@ -3129,3 +3129,26 @@ def test_someone_only_a_texts_further_parties_column_names_beside_its_sender_get
     held = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
     assert held == {"+15550002", "+15550004"}
     assert set(_flags(_payload(conn))) == {"text_names_several"}
+
+
+@pytest.mark.parametrize(
+    ("hit", "who"),
+    [
+        ([("Caller", OTHER), ("Callee", THIRD), ("Direction", "Incoming"),
+          ("Call Direction", "Outgoing")], {OTHER, THIRD}),
+        ([("Partner", OTHER), ("Phone Number", THIRD)], {OTHER, THIRD}),
+        ([("Caller", OTHER), ("Callee", OTHER), ("To", THIRD), ("Direction", "Incoming")],
+         {OTHER, THIRD}),
+    ],
+    ids=["two directions", "two partners, no direction", "the caller among the callees"],
+)  # fmt: skip
+def test_an_axiom_call_a_further_field_leaves_with_no_side_lists_everyone(tmp_path, hit, who):
+    hit = [*hit, (AX_CALL_TS, "3/6/2026 2:31:00 AM")]
+    path = write_xml(tmp_path / "a.xml", axiom_report_xml([("Android Call Logs", [hit])]))
+    conn = _db()
+    AxiomImporter(source_id="ax1").import_source(path, conn)
+    ((cid, *sides),) = conn.execute("SELECT id, from_account_id, to_account_id FROM calls")
+    assert sides == [None, None]
+    named = decoder(conn, "ax1")(_payload(conn)["records_with_sides_written_twice"][cid])
+    assert {i for a in named for (i,) in conn.execute(
+        "SELECT identifier FROM accounts WHERE id = ?", (a,))} == who  # fmt: skip

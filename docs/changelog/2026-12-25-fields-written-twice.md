@@ -116,7 +116,7 @@
   fields once: the person is named by a name alone or only in Parties, is another receiver or member
   of the chat, or someone else sent it. Calls whose answer is lost are outgoing ones with
   two callers, ones where a party is written two ways, or ones naming someone another record marks the owner.
-  3,900 more, each in a file of its own, asked about every two people: where a record names both and "no
+  6,150 more, each in a file of its own (2,250 of them AXIOM), asked about every two people: where a record names both and "no
   contact" newly passes, a third person placed or sent it to both, or both to a third, or one of them is only a
   member of the chat or the second line of a cell. The same record written once passes on main too: a text from the owner to A and B, asked
   about A and B, passes "exactly 0" there and here.
