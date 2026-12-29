@@ -26,7 +26,12 @@
   of #394's last replay (5720a384). v5: 0 mismatches. Android 13 and iOS 15: one fault each, a real
   one in the page: Case overview's file list printed "None" where a file states no tool version
   (fixed in this PR). All 2,522 accounts match their rows.
-  tests/test_fidelity_reader.py, test_fidelity_tracer.py and test_check_counts.py: 299 passed.
+  2026-12-29, with #396, #398, #399 and #403 taken in, a cloud container, $0: 965 pages of those
+  phones audited and drawn at d96ab779 (v5 312, Android 13 302, iOS 15 351): 0 mismatches. At
+  c9e4f4be, which has this PR's last code: 962 pages (v5 312, Android 13 299, iOS 15 351), drawn
+  from cases audited on #403's head: 0 mismatches. The three pages fewer are the evidence of D148,
+  which #399 no longer tests.
+  tests/test_fidelity_*.py and test_check_counts.py: 456 passed.
 - Open: `/run`, `/request-letter`, `/selection/context` and the Exhibits screens are not read, nor
   Set up, Audit log, Activity and Help. On People and accounts: an account question with records for
   and against (`/identities?link=`), another name given to a person, a name set aside, and a case of
