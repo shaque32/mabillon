@@ -260,9 +260,9 @@ def want_call(
         owner = "p" if a is True else "q" if b is True else None
         other = "q" if owner == "p" else "p"
         if stated == "outgoing":
-            return ("outgoing", owner, other, "C8") if owner else ("outgoing", None, None, "C13")
+            return ("outgoing", owner, other, "C8") if owner else ("outgoing", None, "p", "C13")
         if stated in ("incoming", "missed"):
-            return (stated, other, owner, "C9") if owner else (stated, None, None, "C13")
+            return (stated, other, owner, "C9") if owner else (stated, "p", None, "C13")
         return "unknown", None, None, "C12"
     if a is True and b is True:
         return "unknown", None, None, "C2"
@@ -320,7 +320,7 @@ def test_every_call_combination_is_stored_as_the_table_says(tmp_path, account):
         ("calls_owner_marks_disagree", {"C2", "C3"}),
         ("calls_one_party_both_sides", {"C4"}),
         ("calls_direction_disagrees_with_owner_marks", {"C5", "C6"}),
-        ("calls_side_names_several", {"C13"}),
+        ("calls_with_extra_parties_dropped", {"C13"}),
     ):
         assert counts.get(counter, 0) == sum(x in named for x in rows), counter
     (table,) = [t for t in payload["tables"] if t["record_type"] == "Call"]
@@ -544,7 +544,7 @@ COUNTERS = [
     ("messages_sides_written_twice", "sides_written_twice",
      _one_message(many("From", [_p("a1"), _p("c1")]), many("To", [_p("b1")]))),
     ("calls_sides_written_twice", "call_sides_disagree",
-     _one_call(field("Direction", "Incoming"),
+     _one_call(field("Direction", "Outgoing"),
                many("Parties", [_p("a1", None, "From"), _p("c1", None, "From")]))),
     ("messages_owner_marks_disagree", "owner_marks_disagree",
      _one_message(one("From", _p("a1", True)), many("To", [_p("b1")]),

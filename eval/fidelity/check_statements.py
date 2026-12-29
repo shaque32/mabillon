@@ -22,7 +22,7 @@ from pathlib import Path
 
 from eval.fidelity.case_facts import utc
 from eval.fidelity.check_near import NearMiss, weekday
-from eval.fidelity.import_lines import two_lengths
+from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
 from eval.fidelity.not_tested import untrue
 from eval.fidelity.phone_zones import HELD, WRITTEN, PhoneZones, ends, reread
@@ -509,12 +509,29 @@ class Statements:
             placed(True),
         )
 
+        # calls whose record names several people on one side, of whom the call stores the first
+        several = several_on_a_side(self.c) if "several people on one side" in detail else {}
+        on_a_side = (
+            r"(?P<n>\d+) calls? names?, or may name, several people on one side, of whom only the "
+            r"first is stored"
+            rf"[^:]*: (?P<ids>{_ROWS}){_MORE}"
+        )
+        each(
+            "calls that name several people on one side",
+            on_a_side,
+            lambda m: (
+                listed(m)
+                + [f"{i} names no several" for i in re.findall(ID, m["ids"]) if i not in several]
+            ),
+        )
+
         # what a count check counted: the records it cites, less those it could not place
         apart = {
             i
             for m in re.finditer(rf"\d+ (?:rows|calls|messages) [^:]*: ({_IDS})", detail)
             for i in re.findall(ID, m.group(1))
         }
+        apart |= {i for m in re.finditer(on_a_side, detail) for i in re.findall(ID, m["ids"])}
         counted = [i for i in cited if i not in apart]
         each(
             "counts",

@@ -14,6 +14,7 @@ from datetime import datetime
 from core.audit.checks._common import (
     ANY_LENGTH_S,
     CALL_CHANNEL,
+    SIDELESS_SHOWN,
     TEXT_MATCH,
     CaseData,
     Key,
@@ -22,6 +23,7 @@ from core.audit.checks._common import (
     _ts,
     apps_not_read,
     call_devices,
+    calls_also_naming,
     calls_for_accounts,
     calls_with_no_side,
     channel_maybe,
@@ -276,20 +278,16 @@ class TimeCheck(TemplateCheck):
             and r.kind == "call"
             and writes_two_lengths(data, r.id)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
+            and r not in rows
         ]
+        length_open = "Writes two different lengths in one record, so how long it lasted is open: "
+        length_open += "; ".join(f"{r.id} at {local_str(data, r)}" for r in twice)
         if not rows and twice:
             return self.done(
                 assumption_id,
                 CheckOutcome.INCONCLUSIVE,
                 searched,
-                sentences(
-                    [
-                        owner_note,
-                        "Writes two different lengths in one record, so how long it lasted is "
-                        "open: " + "; ".join(f"{r.id} at {local_str(data, r)}" for r in twice),
-                    ],
-                    notes,
-                ),
+                sentences([owner_note, length_open], notes),
                 [r.id for r in twice],
                 sources,
             )
@@ -381,6 +379,9 @@ class TimeCheck(TemplateCheck):
             if outside and other_service:
                 lines += why_service(other_service, p.channels, "messages with the words")
                 ids = list(dict.fromkeys(ids + [r.id for r in other_service]))
+            if twice:  # a call in the window that may be the claim's, beside one outside it
+                lines.append(length_open)
+                ids += [r.id for r in twice]
             if outside and not by_text:
                 lines.append("Calls are matched by their parties only, so these may be other calls")
         return self.done(assumption_id, outcome, searched, sentences(lines, notes), ids, sources)
@@ -530,6 +531,20 @@ class TimeCheck(TemplateCheck):
         )
         form_odd = _not_connected(data, form_rows)
         held_forms = [r for r in form_rows if may_fit(r) or r.id in form_odd]
+        # nor does one that names several people on a side, the first of them stored
+        several, several_line = calls_also_naming(
+            data,
+            sides,
+            side_ids,
+            sources,
+            sorted(apps) or [CALL_CHANNEL],
+            window,
+            pids=[*p.person_ids, *([None] if p.account_ids or p.handles else [])],
+            skip=[r.id for r in between],
+        )
+        if any(may_be_it(r) or r.id in _not_connected(data, several) for r in several):
+            ids = [r.id for r in several[:SIDELESS_SHOWN]]
+            return CheckOutcome.INCONCLUSIVE, [owner_note, several_line], ids
         if held_forms:
             own = side_ids[0] | side_ids[1]
             on = set().union(*(r.accounts for r in held_forms))

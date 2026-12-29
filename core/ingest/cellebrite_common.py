@@ -14,11 +14,11 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
-from itertools import chain, combinations
+from itertools import combinations
 
 from core import db
 from core.contracts import (
@@ -34,6 +34,7 @@ from core.contracts import (
 )
 from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded, rows_digest, tested
+from core.ingest.account_codes import encoder
 from core.ingest.source_file import SourceFile
 from core.review import audit_log
 
@@ -924,10 +925,23 @@ def _one_number(a: Party, b: Party, app: str) -> bool:
     space: "(919) 555-0100" beside "+19195550100"."""
     if a.cell is None or b.cell is None:  # a UFDR states which of the two a value is
         return False
-    x, y = (p.identifier if p.identifier is not None else p.name or "" for p in (a, b))
+    if a.identifier is not None and b.identifier is not None:
+        return False  # two identifiers are compared as `same_party` does
+    (x, m), (y, n) = (
+        (p.identifier, p.name) if p.identifier is not None else _number_led(p.name) for p in (a, b)
+    )
     if not (_PHONE_RE.fullmatch(x.strip()) and _PHONE_RE.fullmatch(y.strip())):
         return False
-    return party_key(x, app) == party_key(y, app)
+    if m and n and m not in (x, y) and n not in (x, y) and plain_name(m) != plain_name(n):
+        return False  # "+19195550100 Sam" beside "(919) 555-0100 Bea"
+    return party_key(x, "sms") == party_key(y, "sms")
+
+
+def _number_led(name: str | None) -> tuple[str, str | None]:
+    """The spaced phone number a cell read whole as a name starts with, and the name after it:
+    "(919) 555-0100 Sam"."""
+    got = re.match(r"(\+?[\d\s().\-]{6,}\d)\s+([^\d\s].*)", name or "")
+    return (got[1], got[2]) if got else (name or "", None)
 
 
 def identified_first(side: list[Party]) -> list[Party]:
@@ -939,6 +953,21 @@ def identified_first(side: list[Party]) -> list[Party]:
             if p.identifier is not None and same and not _one_cell(p, side[0]):
                 return [p, *(x for x in side if x is not p)]
     return side
+
+
+def unsurely(side: list[Party], others: Sequence[Party] = ()) -> bool:
+    """Whether only a further field names a side, and anyone on it, or among the `others` who may be
+    on it, by a name alone with no owner's mark (`Callee` "Sam" beside a blank `To`). Whose name it
+    is is not known, the phone owner's perhaps, so the side stays as empty as the first field
+    leaves it: the checks then hold the record open. Its parties are recorded and the record is
+    listed."""
+    return any(
+        p.identifier is None
+        and not p.owner
+        and not any(q.identifier is not None and plain_name(q.name) == plain_name(p.name)
+                    and not _one_cell(p, q) for q in side)
+        for p in (*side, *others)
+    ) and bool(side) and all(p.further for p in side)  # fmt: skip
 
 
 def _one_cell(a: Party, b: Party) -> bool:
@@ -1010,8 +1039,13 @@ def marked_both_ways(side: list[Party], app: str) -> bool:
 
 
 def _others_left_out(parties: list[Party], app: str) -> bool:
-    """Whether a side names anyone beside its first party, not only that party again."""
-    return any(not _one_party(parties[0], p, app) for p in parties[1:])  # none: False
+    """Whether a side names anyone beside its first party, not only that party again: a name
+    in one field may be that of the identifier in another (`_two_people`)."""
+    return any(
+        not _one_party(parties[0], p, app)
+        and (_one_cell(parties[0], p) or _two_people(parties[0], p, app))
+        for p in parties[1:]
+    )
 
 
 def written_twice(row: Row, app: str, senders: list[Party], direction: bool = True) -> bool:
@@ -1306,11 +1340,12 @@ def call_sides_disagree(
     twice: bool = False,
 ) -> str | None:
     """Why a call's statements about its sides and direction disagree, or None
-    (docs/ingest/sides.md, the call table): its direction columns disagree; it writes two
-    callers, or one party's identifier, role or mark twice (`twice`); the owner's mark is
-    on both sides, or on more than one party with no role; one identifier is both caller and
-    callee; or the owner's marks contradict the direction (the caller marked the owner's, or the
-    every callee marked not, on an incoming or missed call; the reverse on an outgoing one). A
+    (docs/ingest/sides.md, the call table): its direction columns disagree; the phone placed it
+    and it writes two callers, or it writes one party's identifier, role or mark twice (`twice`);
+    the owner's mark is on both sides, or on more than one party with no role; one identifier is
+    both caller and callee; or the owner's marks contradict the direction (the caller marked the
+    owner's, or every callee marked not, on an incoming or missed call; the reverse on an outgoing
+    one). A
     party marked not the owner's says so only where the owner is known for the call's app: a
     party of the call marked the owner's, or a UserAccount for the app (`account_known`), as
     for messages (row M12; a tool may mark every party it has not identified false)."""
@@ -1325,8 +1360,8 @@ def call_sides_disagree(
         not frm and not to and len({p.identifier or (p.name,) for p in unroled if p.owner}) > 1
     ):
         return "owner_marks_disagree"
-    if to and to[0].identifier is not None and any(p.identifier == to[0].identifier for p in frm):
-        return "one_party_both_sides"
+    if frm and to and frm[0].identifier is not None and frm[0].identifier == to[0].identifier:
+        return "one_party_both_sides"  # the two the call stores; a group call may repeat others
     known = account_known or any(p.owner for p in frm + to + unroled)
     received = direction in (CallDirection.INCOMING, CallDirection.MISSED)
     if received and (from_owner or (known and to and all(p.not_owner for p in to))):
@@ -1355,13 +1390,15 @@ def call_columns_disagree(row: Row) -> bool:
 
 def _row_duration(row: Row) -> tuple[int | None, bool, bool]:
     """A call's length, whether the record writes two that differ (then none is stored), and
-    whether the length stands beside another value that cannot be read."""
+    whether it writes two of which one cannot be read, or neither: the first is then kept, and
+    whether they are one length is not known."""
     cells = row.every("duration")
     read = {n for c in cells if (n := parse_duration(c)) is not None}
     unread = {row.compared(str(c)) for c in cells if parse_duration(c) is None}
-    if len(read) > 1 or (not read and len(unread) > 1):
+    if len(read) > 1:
         return None, True, False
-    return next(iter(read), None), False, bool(read and unread)
+    unsure = bool(unread) and len(read) + len(unread) > 1
+    return (parse_duration(cells[0]) if cells else None), False, unsure
 
 
 def direction_columns_disagree(value: str) -> bool:
@@ -1416,6 +1453,8 @@ class Party:
     cell: object = field(default=None, compare=False, repr=False)
     # a lone word after a comma in a cell that has just given a name: an account, or more of it
     maybe_name: bool = field(default=False, compare=False, repr=False)
+    # named only by a further field of its side, not by the one a record has always been read by
+    further: bool = field(default=False, compare=False, repr=False)
 
 
 def _starts_party(line: str) -> bool:
@@ -1833,16 +1872,46 @@ class Row:
         return f in self.fields
 
     def parties(self, f: str) -> list[Party]:
-        """The parties a field names: of every From, To and Parties column, else of the first
-        filled one."""
+        """The parties a field names, a From or To but for one named `unsurely`."""
+        named = self.named(f)
+        return [] if f in ("from", "to") and unsurely(named) else named
+
+    def named(self, f: str) -> list[Party]:
+        """The parties of every From, To and Parties column, else of the first filled one."""
         cells = self.every(f) if f in ("from", "to", "parties") else [self.get(f)]
-        named = _names_rejoined([parse_parties(c, self.reflowed) for c in cells])
+        blank = text(self.cell(f)) is None
+        named = _names_rejoined([
+            [replace(p, further=blank or i > 0) for p in parse_parties(c, self.reflowed)]
+            for i, c in enumerate(cells)
+        ])  # fmt: skip
         return identified_first(named) if f == "from" else named
+
+    def left_aside(self) -> list[Party]:
+        """The senders or receivers, callers or callees `parties` leaves out."""
+        return [p for f in ("from", "to") if unsurely(self.named(f)) for p in self.named(f)]
+
+    def further_parties(self) -> bool:
+        """Whether a From, To or Parties field is written more than once."""
+        return any(len(self.every(f)) > 1 for f in ("from", "to", "parties"))
+
+    def sides_repeated(self) -> bool:
+        """Whether a further field that says who is on the record, or which way it went, is
+        filled, the first of it blank or not."""
+        bases = {"from", "to", "parties", "direction", "type", "folder", "status"}
+        return self.further_parties() or any(
+            "#" in f and f.split("#", 1)[0] in bases and text(self.cell(f)) is not None
+            for f in self.fields
+        )
+
+    def lead(self, parties: list[Party]) -> list[Party]:
+        """Those of a call's Parties the field read first gives: the first filled column."""
+        return [p for p in parties if p.cell is parties[0].cell]
 
     def written(self, f: str) -> bool:
         """True when the record writes something under this party field, even something that
         names no party Mabillon can read (a To that is only the phone owner's mark)."""
-        return text(self.get(f)) is not None
+        sure = not unsurely(self.named(f)) or self.marked_owner(f)
+        return text(self.get(f)) is not None and sure
 
     def marked_owner(self, f: str) -> bool:
         """True when this party field carries the phone owner's mark, even on a party it names
@@ -1977,6 +2046,10 @@ class Coverage:
     # message ids the tool numbered as a copy of another row, in full (count check reads them)
     numbered_copy_records: list[str] = field(default_factory=list)
     two_lengths: dict[str, list[str]] = field(default_factory=dict)  # TWO_LENGTHS_KEY
+    # SEVERAL_ON_A_SIDE_KEY
+    several_on_a_side: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    lengths_written: dict[str, list[str]] = field(default_factory=dict)  # LENGTHS_WRITTEN_KEY
+    no_side: dict[str, list[str]] = field(default_factory=dict)  # NO_SIDE_KEY
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
 
@@ -2006,6 +2079,9 @@ class _Writer:
         self.cov = cov
         self.accounts: dict[str, tuple[str, str, str, str | None, str | None]] = {}
         self.account_names: dict[str, list[str]] = defaultdict(list)
+        # accounts first named, with no name, beside the party their record stores: the first
+        # name any later record gives is theirs, as if that record had been the first
+        self.unnamed_beside: set[str] = set()
         self.owner_accounts: set[str] = set()
         self.owner_idents: set[tuple[str, str]] = set()  # (app slug, identifier)
         self.account_apps: set[str] = set()  # apps a UserAccount names the owner on (row M12)
@@ -2057,10 +2133,13 @@ class _Writer:
 
     # accounts ------------------------------------------------------------
 
-    def account(self, app: str, party: Party, locator: str, scope: str) -> str:
+    def account(
+        self, app: str, party: Party, locator: str, scope: str, beside: bool = False
+    ) -> str:
         """Account id for a party. Exact identifier match within this source and app only.
         A name-only party is scoped to `scope` (its thread) so two people who share a
-        display name are never collapsed into one account."""
+        display name are never collapsed into one account. `beside`: the record names this party
+        beside the one it stores (`unnamed_beside`)."""
         slug = _slug(app)
         if party.identifier is not None:
             ident = party.identifier
@@ -2076,6 +2155,11 @@ class _Writer:
                 None,
                 party.name,
             )
+            if beside and not party.name:
+                self.unnamed_beside.add(aid)
+        elif party.name and aid in self.unnamed_beside:
+            self.unnamed_beside.remove(aid)
+            self.fill_name(aid, party.name)
         if party.name and party.name not in self.account_names[aid]:
             self.account_names[aid].append(party.name)
             self.name_added(aid, party.name)
@@ -2086,6 +2170,9 @@ class _Writer:
     def name_added(self, aid: str, name: str) -> None:
         """Called when a display name is first seen for an account (UFDR undoes it for a
         message dropped as held twice)."""
+
+    def fill_name(self, aid: str, name: str) -> None:
+        self.accounts[aid] = (*self.accounts[aid][:4], name)
 
     def mark_owner(self, aid: str) -> None:
         loc, app, ident, _dev, name = self.accounts[aid]
@@ -3020,6 +3107,26 @@ def _messages(
         to_parties = named_once(r.parties("to"), app)
         participants = r.parties("participants")
         counterpart = named_once(r.parties("parties"), app)
+        aside = r.left_aside()
+        if theirs := [p for p in counterpart if not p.owner]:
+            if unsurely(theirs) or (all(p.further for p in theirs) and two_people(theirs, app)):
+                # a Phone Number that names no one, beside a column that names someone unsurely, or
+                # several people of whom a text stores one: the other side stays empty
+                aside += theirs
+                counterpart = [p for p in counterpart if not p.further]
+        first = next((p for p in theirs if not p.further), None)
+        several = False  # whether the text names someone it is not read with (text_names_several)
+        if (
+            first is not None
+            and senders
+            and all(p.further and not p.owner for p in senders)
+            and not any(_one_party(p, first, app) for p in senders)
+            and stated_message_direction(r)[0] is MessageDirection.INCOMING
+        ):
+            # a From that only a further column gives, beside the other side's number in the first:
+            # the number stays the sender, as where it stands alone. No account is made of the From
+            senders = []
+            several = True
         owner_acct_parties = r.parties("owner_account")
 
         # thread key
@@ -3045,6 +3152,8 @@ def _messages(
 
         for p in owner_acct_parties:
             w.account(app, replace(p, owner=True), r.locator, scope)
+        if aside:  # listed, and no account made of one: a check would read them as not on it
+            w.flag(tc, "side_named_unsurely", r.locator)
 
         # the record's statements about its sides disagree: stored with direction unknown and
         # no side, each party's account still recorded (docs/ingest/sides.md)
@@ -3057,6 +3166,7 @@ def _messages(
         defer = not disagree and owner_said == "no"
         deferred: list[tuple[str, str | None]] = []
         held = (disagree, defer, deferred)
+        no_side: set[str] = set()  # everyone the From, To and Phone Number name
         if senders:
             # a record that contradicts itself gives no owner mark (overseer, 2026-12-16)
             first = replace(senders[0], owner=False) if disagree else senders[0]
@@ -3065,7 +3175,8 @@ def _messages(
                 # every sender named stays in the case when none is stored as the sender, and
                 # so does another name the one sender is written with
                 if disagree or _one_party(p, senders[0], app):
-                    w.account(app, replace(p, owner=p.owner and not disagree), r.locator, scope)
+                    said = replace(p, owner=p.owner and not disagree)
+                    no_side.add(w.account(app, said, r.locator, scope, beside=True))
                     if p.owner and not disagree and defer:
                         deferred.append((sender_id, None))
                     elif p.owner and not disagree:  # the mark is the sender's, however written
@@ -3102,8 +3213,10 @@ def _messages(
             recips = []
             # a record whose statements disagree gives no owner mark from the member that is
             # its sender (overseer's ruling, 2026-12-16)
+            # someone else its one From cell names, whose message this is not, is read as before
+            named = [x for x in senders if disagree or _one_party(x, s, app)]
             for p in participants:
-                if not any(_one_party(p, x, app) for x in senders):
+                if not any(_one_party(p, x, app) for x in named):
                     recips.append(p)
                 elif p.identifier == s.identifier and (p.identifier or p.name == s.name):
                     # the sender's own account: its name and owner mark are kept, as before
@@ -3114,8 +3227,9 @@ def _messages(
                         deferred.append((sender_id, None))
                     else:
                         w.mark_owner(sender_id)
-                elif not _one_party(p, s, app):
-                    # named by a further From alone: no receiver, but the member stays in the case
+                else:
+                    # the sender written another way, or named by a further From alone: no
+                    # receiver, but the member, its number and its name stay in the case
                     _side_account(w, app, p, r.locator, scope, *held)
             cov.counters["recipients_from_participants"] += 1
         else:
@@ -3131,6 +3245,8 @@ def _messages(
         # gives no "not the owner" mark, so it never needs it
         owner_named = r.text("owner_named") == "yes" or r.text("sender_owner") is None
         written_sender, written_recips = sender_id, tuple(recip_ids)
+        no_side |= {*([sender_id] if sender_id else []), *recip_ids}
+        way = direction  # as the record states it
         alone = not disagree and direction is not None and status_only(r)
         notice = app_notice(senders)
         status_out = alone and direction is MessageDirection.OUTGOING
@@ -3159,7 +3275,20 @@ def _messages(
         counterpart_id: str | None = None
 
         sms_keys: tuple[str, str | None, str, str] | None = None
+        named_beside = counterpart
         if kind is RecordKind.SMS:
+            asides = [p for p in named_beside if not p.owner]
+            if (
+                asides
+                and asides[0].further
+                and senders
+                and direction is not MessageDirection.OUTGOING
+                and not any(_one_party(asides[0], x, app) for x in (*senders, *to_parties))
+            ):
+                # beside the sender the From gives, someone only a further column names is on no
+                # side: listed, with no account, or a check would read them as not on the record.
+                # Its conversation is the sender's, as if that column were not there
+                several, counterpart = True, []
             other = counterpart or (
                 to_parties if direction is MessageDirection.OUTGOING else senders
             )
@@ -3185,19 +3314,33 @@ def _messages(
                         for q in other[1:]
                     ):
                         # who sent it, and who else received it, is not read (its own change)
-                        w.flag(tc, "text_names_several", r.locator)
+                        several = True
                     counterpart_id = w.account(app, p, r.locator, scope)
                     sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_id)
             else:
                 chat_key = f"row:{r.locator}"
+        if several:
+            w.flag(tc, "text_names_several", r.locator)
 
         title = r.text("chat_name") or r.text("participants")
         tid = w.thread(app, chat_key, r.locator, title)
         ts = _row_time(r, tctx, cov)
         mid = f"msg:{w.src}:{r.locator}"
         others = frozenset(  # the owner's own party is no counterpart (Claude review, #325)
-            party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart if not p.owner
+            party_key(p.identifier, app) or f"name:{p.name}" for p in named_beside if not p.owner
         )
+        if (why == _SIDES_TWICE or (why and r.sides_repeated())) and (counterpart_id or no_side):
+            # sent by no one, or to no one, that it names: a check holds it open beside anyone
+            whole = (written_sender or (counterpart_id and way is MessageDirection.INCOMING)) and (
+                written_recips or (counterpart_id and way is MessageDirection.OUTGOING)
+            )
+            cov.no_side[mid] = sorted(
+                {
+                    *no_side,
+                    *([counterpart_id] if counterpart_id else []),
+                    *(() if whole else (UNREAD,)),
+                }
+            )
         if w.keeps_copy_sig and others:
             w.copy_others[mid] = others
         if w.keeps_copy_sig and (disagree or pending is not None):
@@ -3287,6 +3430,41 @@ def _row_body(row: Row) -> tuple[str, bool]:
     return (bodies[0] if bodies else body_text(row.get("body"))), False
 
 
+def call_places(
+    frm: list[Party], to: list[Party], parties: list[Party], lead: list[Party],
+    direction: CallDirection,
+) -> tuple[list[Party], list[Party], list[Party]]:  # fmt: skip
+    """A call's callers, its callees and its parties with no role, of whom none is on a side yet.
+    `lead`: the Parties the field read first gives."""
+    callers = [*frm, *(p for p in parties if p.role == "from")]
+    callees = [*to, *(p for p in parties if p.role == "to")]
+    unroled = [p for p in parties if p.role is None]
+    columns = any(not p.further for p in (*frm, *to))
+    if (callers or callees) and not columns and lead and all(p.role is None for p in lead):
+        # a Phone Number, say, beside a further To or a Parties column that gives roles: the
+        # number is the other side of the phone's, and the one stored, as where it stands alone
+        # (rows C8 to C11); with no direction, its side is not known, and none is stored
+        placed = sides_by_direction(lead, direction)
+        callers, callees = ([*placed[0], *callers], [*placed[1], *callees]) if placed else ([], [])
+    return callers, callees, unroled
+
+
+def sides_by_direction(
+    unroled: list[Party], direction: CallDirection
+) -> tuple[list[Party], list[Party]] | None:
+    """The callers and callees among a call's parties with no role (rows C8 to C11 of
+    docs/ingest/sides.md), None when no direction is stated. Where the phone's owner is marked
+    among them (UFDR Role General), the owner placed an outgoing call and the others received it
+    (G1 of the scored import check); with none marked, all are the other side."""
+    owners = [p for p in unroled if p.owner]
+    others = [p for p in unroled if not p.owner]
+    if direction is CallDirection.OUTGOING:
+        return owners, others
+    if direction in (CallDirection.INCOMING, CallDirection.MISSED):
+        return others, owners
+    return None
+
+
 def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None) -> None:
     cov = w.cov
     for r in rows:
@@ -3305,26 +3483,35 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             # stated Incoming, with a status or type not read as connected
             cov.counters["incoming_calls_status_not_read"] += 1
         direction = direction or CallDirection.UNKNOWN
-        frm = r.parties("from")
-        to = r.parties("to")
-        parties = r.parties("parties")
+        parties = r.named("parties")
         name = r.text("name")
         nameless = all(p.name is None for p in parties)
-        if name and parties and nameless and not two_people(parties, calls_app(app)):
+        alone = len(r.lead(parties)) == 1 and parties[0].name is None
+        if name and (alone or (parties and nameless and not two_people(parties, calls_app(app)))):
             parties = [replace(parties[0], name=name), *parties[1:]]
-        for p in parties:
-            if p.role == "from":
-                frm.append(p)
-            elif p.role == "to":
-                to.append(p)
+        # a party only a further field names gets its name from a later record that gives one
+        more = r.further_parties()
+        written = (r.named("from"), r.named("to"), parties)
+        frm, to, unroled = call_places(*written, r.lead(parties), direction)
+        unplaced = [p for p in unroled if not p.owner and not any(p is q for q in (*frm, *to))]
+        if any(unsurely(s, unplaced) for s in ((frm, to) if frm or to else (unplaced,))):
+            # the call is read by its first fields alone, as if the further ones were not there.
+            # No account is made of one they name: a check would read them as not on the call
+            w.flag(tctx.tc, "side_named_unsurely", r.locator)
+            firsts = [[p for p in ps if not p.further] for ps in written]
+            frm, to, unroled = call_places(*firsts, firsts[2], direction)
+        # someone on a side whom the first fields leave out and a further one gives
+        filled = any(p.further for side in (frm, to) for p in side)
         frm, to = identified_first(frm), identified_first(to)
-        unroled = [p for p in parties if p.role is None]
         callers = list(frm)  # as the record writes them
         # UserAccounts are read before any call (a UFDR reads them first; Excel and AXIOM
         # write no "not the owner" mark), so this is the same wherever the call sits
         why = call_sides_disagree(
             direction, frm, to, unroled, columns_disagree, _slug(app) in w.account_apps,
-            sides_written_twice(r, frm, calls_app(app))
+            # only a call the phone placed cannot have two callers: any other is read by row C13
+            sides_written_twice(
+                r, frm if direction is CallDirection.OUTGOING else [], calls_app(app)
+            )
             or any(marked_both_ways(side, calls_app(app)) for side in (frm, to, unroled)),
         )  # fmt: skip
         unattributed = False
@@ -3334,42 +3521,64 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             if why != "direction_columns_disagree":  # counted above, with its values
                 cov.counters[f"calls_{why}"] += 1
             w.flag(tctx.tc, "call_sides_disagree", r.locator)
+            # a caller or callee it does not name is the phone's owner where its direction says so
+            # (the checks read it that way), and may be anyone where it does not
+            placed = (frm, to) if frm or to else sides_by_direction(unroled, direction)
+            whole = placed is None or (
+                (placed[0] or direction is CallDirection.OUTGOING)
+                and (placed[1] or direction in (CallDirection.INCOMING, CallDirection.MISSED))
+            )
             direction = CallDirection.UNKNOWN
-            for p in (*frm, *to, *unroled):
-                w.account(app, replace(p, owner=False), r.locator, scope)
+            named = {
+                w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
+                for side in (frm, to, unroled)
+                for p in side
+            }
+            if (why == _SIDES_TWICE or r.sides_repeated()) and named:
+                cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(
+                    named if whole else {*named, UNREAD}
+                )
             frm, to, unattributed = [], [], True
         elif unroled and not frm and not to:
-            owners = [p for p in unroled if p.owner]
-            others = [p for p in unroled if not p.owner]
-            if owners and direction is CallDirection.OUTGOING:
-                # the phone's owner is marked among parties with no role (UFDR Role General):
-                # the owner placed it, the others received it (G1 of the scored import check)
-                frm, to = owners, others
-            elif owners and direction in (CallDirection.INCOMING, CallDirection.MISSED):
-                frm, to = others, owners
-            elif direction in (CallDirection.INCOMING, CallDirection.MISSED):
-                frm = unroled
-            elif direction is CallDirection.OUTGOING:
-                to = unroled
+            sides = sides_by_direction(unroled, direction)
+            if sides is not None:
+                frm, to = sides
             else:
-                for p in unroled:
-                    w.account(app, p, r.locator, scope)
+                named = {w.account(app, p, r.locator, scope) for p in unroled} | {
+                    w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
+                    for ps in written
+                    for p in ps
+                    if not any(p is q for q in unroled)
+                }
+                if r.sides_repeated():
+                    cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(named)
                 cov.counters["calls_party_unattributed"] += 1
                 w.flag(tctx.tc, "call_party_unattributed", r.locator)
                 unattributed = True
-        several = [side for side in (frm, to) if two_people(side, calls_app(app))]
-        if several:
+        # one with no role, where only a further field gives a side: they may be on either
+        loose = _once([p for p in unroled if filled and why is None and not p.owner
+                       and not any(_one_party(p, q, calls_app(app)) for q in (*frm, *to))],
+                      calls_app(app))  # fmt: skip
+        several = any(two_people(side, calls_app(app)) for side in (frm, to))
+        if several or loose:
             # e.g. a group call, or a name in one To and a number in another: a call stores one
-            # party on each side, and the first alone would say the others were not on it. That
-            # side is left open, and each one's account is recorded (row C13)
-            cov.counters["calls_side_names_several"] += 1
+            # party on each side, the first. Each one's account is recorded and listed with the
+            # call, so no check reads the others as not on it (row C13); one who may be on either
+            # side is listed on both
             w.flag(tctx.tc, "call_side_names_several", r.locator)
-            for p in chain(*several):
-                w.account(app, p, r.locator, scope)
-            frm, to = ([] if any(s is side for s in several) else side for side in (frm, to))
-            unattributed = True
-        from_id = w.account(app, _in_full(frm, calls_app(app)), r.locator, scope) if frm else None
-        to_id = w.account(app, _in_full(to, calls_app(app)), r.locator, scope) if to else None
+            cov.several_on_a_side[f"call:{w.src}:{r.locator}"] = {
+                name: sorted(
+                    {w.account(app, p, r.locator, scope, more or p is not side[0]) for p in side}
+                    | {w.account(app, p, r.locator, scope, beside=True) for p in loose}
+                    # one who may be on either side does not make an empty side whole
+                    | ({UNREAD} if loose and not side else set())
+                )
+                for name, side in (("callers", frm), ("callees", to))
+            }
+        from_id, to_id = (
+            w.account(app, _in_full(side, calls_app(app)), r.locator, scope, more) if side else None
+            for side in (frm, to)
+        )
         if from_id is None and to_id is None and not unattributed:
             # No caller or callee at all (an iOS Teams call with no Party element): kept, but no
             # check can tie it to anyone, so the expert is told (overseer 12-15).
@@ -3391,10 +3600,14 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             cov.two_lengths.setdefault("answered" if above else "open", []).append(
                 f"call:{w.src}:{r.locator}"
             )
+            seconds = (parse_duration(c) for c in r.every("duration"))
+            cov.lengths_written[f"call:{w.src}:{r.locator}"] = list(
+                dict.fromkeys(f"{s} s" for s in seconds if s is not None)
+            )
         if (
             _time_unsure(r, tctx)
             or beside_unread
-            or written_twice(r, calls_app(app), callers if why is None else [], direction=False)
+            or written_twice(r, calls_app(app), [] if several or why else callers, direction=False)
         ):
             w.flag(tctx.tc, "field_written_twice", r.locator)
         w.calls.append(
@@ -3510,6 +3723,20 @@ def _header_like(cells: list[Cell]) -> bool:
 NUMBERED_COPIES_KEY = "numbered_copy_records"
 # calls whose record writes two different lengths: `answered`, both above 0, and `open`
 TWO_LENGTHS_KEY = "calls_with_two_lengths"
+# calls whose record names several callers or several callees, of whom the first is stored, and the
+# accounts of everyone the record names on each side: {call id: {callers: [...], callees: [...]}},
+# each written as a code (core/ingest/account_codes.py)
+SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
+# messages and calls stored with no side because the record writes two senders or callers, or one
+# party in two ways (rows M1', C1'), or writes a side or its direction more than once and its
+# statements disagree, and the accounts of everyone its From and To name, as codes, with UNREAD
+# where it names no sender or no receiver
+NO_SIDE_KEY = "records_with_sides_written_twice"
+# stands in either list for someone on the record whom Mabillon could not read. It is no account, so
+# the checks hold the record open beside anyone (`naming_both`, `calls_also_naming`)
+UNREAD = "someone who could not be read from it"
+# call id -> each length it writes, of which none is stored
+LENGTHS_WRITTEN_KEY = "call_lengths_written"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
 # apps whose records it read in full under this key, and the absence check treats every other app,
 # and a search on every channel, as not covered by that source.
@@ -3755,6 +3982,7 @@ def write_report(
                     _messages(w, rkind, rows, tctx, app_hint)
         w.flush()
         forwarded.mark(conn, cov.forwarded_records, cov.forwarded_from)
+        code_listed_accounts(conn, source.id, cov)
         payload = coverage_payload(
             source, importer_name, tz_raw, rep_off, cov, sorted(grouped), report_order, date_order
         )
@@ -3773,6 +4001,23 @@ def write_report(
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z") if dt else None
+
+
+def code_listed_accounts(conn: sqlite3.Connection, source_id: str, cov: Coverage) -> None:
+    """Write the accounts listed by record as codes, once every account is stored: the coverage
+    record holds no phone number of a record a bundle leaves out (core/ingest/account_codes.py)."""
+    if not (cov.several_on_a_side or cov.no_side):
+        return
+    encode = encoder(conn, source_id)
+
+    def codes(ids: list[str]) -> list[str]:
+        return [*encode(x for x in ids if x != UNREAD), *(x for x in ids if x == UNREAD)]
+
+    cov.no_side = {i: codes(ids) for i, ids in cov.no_side.items()}
+    cov.several_on_a_side = {
+        i: {side: codes(ids) for side, ids in sides.items()}
+        for i, sides in cov.several_on_a_side.items()
+    }
 
 
 def coverage_payload(
@@ -3819,6 +4064,12 @@ def coverage_payload(
         }
     if cov.two_lengths:
         payload[TWO_LENGTHS_KEY] = {k: cov.two_lengths.get(k, []) for k in ("answered", "open")}
+    if cov.several_on_a_side:
+        payload[SEVERAL_ON_A_SIDE_KEY] = dict(sorted(cov.several_on_a_side.items()))
+    if cov.no_side:
+        payload[NO_SIDE_KEY] = dict(sorted(cov.no_side.items()))
+    if cov.lengths_written:
+        payload[LENGTHS_WRITTEN_KEY] = dict(sorted(cov.lengths_written.items()))
     if cov.numbered_copy_records:
         payload[NUMBERED_COPIES_KEY] = list(dict.fromkeys(cov.numbered_copy_records))
     return payload

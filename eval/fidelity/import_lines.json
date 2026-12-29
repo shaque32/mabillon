@@ -26,7 +26,7 @@
   "direction_columns_disagree": "{n} {have} direction columns that disagree (one says sent, another received), so {they} {have} no direction and no sender or receiver; open each in {tool}.",
   "direction_disagrees_with_owner_marks": "{n} {have} a stated direction that disagrees with the phone owner's marks (such as Status Sent on a message the owner did not send), so {they} {have} no direction and no sender or receiver; open each in {tool} before reading who sent {them}.",
   "sender_also_receiver": "{n} {be} written with the sender also among the receivers, so {they} {have} no direction and no sender or receiver; open each in {tool} before reading who sent {them}.",
-  "call_sides_disagree": "{n} {have} statements that disagree on who called whom (direction columns that disagree, two callers, one party's identifier, role or mark written twice, owner marks against the stated direction, the owner on both sides, or one party on both sides), so {they} {have} no direction and no caller or callee; open each in {tool}.",
+  "call_sides_disagree": "{n} {have} statements that disagree on who called whom (direction columns that disagree, two callers or what may be two on an outgoing call, one party's identifier, role or mark written twice, owner marks against the stated direction, the owner on both sides, or one party on both sides), so {they} {have} no direction and no caller or callee; open each in {tool}.",
   "call_party_unattributed": "{n} {have} parties with no caller or callee role and no stated direction, so {they} {have} no caller or callee; open each in {tool}.",
   "direction_only_in_status": "{n} {have} a direction only the Status column states, with no owner mark saying the same, so {they} {have} no direction; open each in {tool} before reading which way {they} went.",
   "app_given_only_as_service_id": "{n} name{s0} no app but give{s0} a service id (such as net.whatsapp.WhatsApp), so {they} {be} under app unknown and no check reads {them} as that app; open each in {tool} to see the app.",
@@ -68,18 +68,18 @@
   "media_file_not_in_extraction": "{n} name{s0} a media file that the parser did not find in the extraction, so only its name was recorded as the attachment.",
   "no_time": "{n} {have} no time in the {container}, so no time was set.",
   "duration_not_readable": "{n} {have} a call length in the {container} that Mabillon could not read as whole seconds, so {they} {be} imported with length unknown.",
-  "sides_written_twice": "{n} name{s0} two different senders, or write{s0} one party's identifier, role or owner mark twice with two different values, so {they} {have} no direction and no sender or receiver; open each in {tool} before reading who sent {them}.",
+  "sides_written_twice": "{n} name{s0}, or may name, two different senders, or write{s0} one party's identifier, role or owner mark twice with two different values, so {they} {have} no direction and no sender or receiver; open each in {tool} before reading who sent {them}.",
   "body_written_twice": "{n} {have} two different texts in one record. Both were kept, one under the other with a line holding ‖ between them; open each in {tool} before relying on what {they} say{s0}.",
-  "call_side_names_several": "{n} {have} more than one caller or more than one callee, so that side was left empty; open each in {tool} to see who was on {them}.",
+  "call_side_names_several": "{n} {have}, or may have, more than one caller or more than one callee, of whom only the first was stored on the call; open each in {tool} to see who was on {them}.",
+  "side_named_unsurely": "{n} {have} a sender, receiver, caller or callee that only another column names, by a name alone or as one of several people, so that side was left empty; open each in {tool} to see who was on {them}.",
   "text_names_several": "{n} name{s0}, or may name, several people as the other side, of whom only the first was read there; open each in {tool} to see who sent {them} and who received {them}.",
   "duration_written_twice": "{n} {have} two different lengths in one record, so no length was set; open each in {tool}.",
-  "field_written_twice": "{n} {have} another field written twice with two different values (such as the app, the status, the receiver, or a time whose second value has no offset or cannot be read). Two receivers of a message were both kept; of any other field, one was read. Open each in {tool} to see both."
+  "field_written_twice": "{n} {have} another field written twice with two different values (such as the app, the status, the receiver, or a time whose second value has no offset or cannot be read). Two receivers of a message were both kept; of any other field, at most one was used. Open each in {tool} to see both."
  },
  "counted": {
   "tagged_file_ids_repeated": "File ids listed more than once in taggedFiles with different paths; attachments naming them were not linked to any file, so those files were not hashed",
   "calls_with_extra_parties_dropped": "Calls listing more than one caller or callee, where only the first of each was kept",
   "messages_with_multiple_senders_first_kept": "Messages listing more than one sender, where only the first was kept",
-  "calls_side_names_several": "Calls that name more than one caller or more than one callee (a group call, or a name in one field and a number in another); that side was left empty, because a call stores one party on each side, and each one's account was recorded",
   "calls_party_unattributed": "Calls naming a party without saying whether it called or was called (the party's account is kept, but the call names no caller or callee, so no check ties it to anyone)",
   "calls_with_no_party": "Calls that name no party at all (no caller or callee), so no check ties them to anyone",
   "values_contradicting_field_date_format": "Time values that can only be read the other way round from the date format their field name states (each was read as written; compare with the tool that made the report)",
@@ -97,8 +97,8 @@
   "calls_one_party_both_sides": "Calls naming one party as both caller and callee, imported with no direction and no caller or callee",
   "records_app_given_only_as_service_id": "Messages and calls that name no app but give a service id (such as net.whatsapp.WhatsApp), imported under app unknown, so no check reads them as that app",
   "owner_marks_only_on_messages_held_twice": "Accounts the package marks as the phone owner's only on a message held twice and not imported, so they are stored as not the owner's (the message kept does not say so)",
-  "messages_sides_written_twice": "Messages that name two different senders, or write one party's identifier, role or owner mark twice with two different values, imported with no direction and no sender or receiver",
-  "calls_sides_written_twice": "Calls that name two different callers, or write one party's identifier, role or owner mark twice with two different values, imported with no direction and no caller or callee"
+  "messages_sides_written_twice": "Messages that name, or may name, two different senders, or write one party's identifier, role or owner mark twice with two different values, imported with no direction and no sender or receiver",
+  "calls_sides_written_twice": "Outgoing calls that name, or may name, two different callers, or calls that write one party's identifier, role or owner mark twice with two different values, imported with no direction and no caller or callee"
  },
  "second_column": {
   "said": "column {column} was not read: another column, {used}, holds the same field.",

@@ -102,9 +102,11 @@ def models(m, skip=()):
     """Every model field but `skip` (lower case), by name as written: "many", the models of
     its multiModelFields, and "one", those of its modelFields, each in the order written, one
     written twice included, and where a record has both, "all" of them in order; each model with
-    its type, fields (and any written twice) and model fields."""
+    its type, fields (and any written twice), model fields and, where several fields have the
+    name, its place (in a list or not, then the field's)."""
     out, written = {}, {}
-    for c in m:
+    named = [(c.get("name") or "").lower() for c in m if t(c) in ("multiModelField", "modelField")]
+    for at, c in enumerate(m):
         tag = t(c)
         name = c.get("name") or ""
         if tag not in ("multiModelField", "modelField") or name.lower() in skip:
@@ -115,6 +117,11 @@ def models(m, skip=()):
                 "fields": fields(x),
                 "models": models(x),
                 **({"further": again} if (again := further(x)) else {}),
+                **(
+                    {"place": [tag == "multiModelField", at]}
+                    if named.count(name.lower()) > 1
+                    else {}
+                ),
             }
             for x in c.findall(NS + "model")
         ]

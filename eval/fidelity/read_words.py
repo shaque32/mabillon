@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
@@ -140,6 +140,14 @@ def rule(kinds: str, selector: str) -> Callable[[Rule], Rule]:
         return f
 
     return add
+
+
+def everyone(facts: Facts, ids: Collection[str]) -> str:
+    """Everyone in one of the import's lists for a record. Its words for someone it could not read
+    are no account."""
+    unread = "someone who could not be read from it"
+    read = [*map(facts.party, sorted(set(ids) - {unread}))]
+    return ", ".join([*read, *([f"and {unread}"] if unread in ids else [])])
 
 
 class PageReader:
@@ -780,10 +788,42 @@ class PageReader:
         return day_note(window, f.utc) or ""
 
     def beside(self, it: Item) -> str:
-        """What stands beside a cited record: that it holds two texts, and that it is from another
-        day than an approximate date writes."""
-        two = self.two_texts(self.facts.recs[it.record])
-        return " ".join(x for x in (two, self.day_note(it)) if x)
+        """What stands beside a cited record: that it holds two texts, that it is a group call,
+        what it writes twice with none stored, and that it is from another day than an
+        approximate date writes."""
+        f = self.facts.recs[it.record]
+        two = self.two_texts(f)
+        lines = (two, self.group_call(f), self.no_side(f), self.lengths(f), self.day_note(it))
+        return " ".join(x for x in lines if x)
+
+    def no_side(self, f: Fact) -> str:
+        """Everyone a record names that is stored with no side, as the import lists them."""
+        ids = self.facts.no_side.get(f.id)
+        if not ids:
+            return ""
+        return (
+            "This record writes who is on it, or which way it went, more than once, and which side"
+            " each is on could not be read from it, so it is stored with no direction and no one on"
+            f" either side. Those read on it, in no order: {everyone(self.facts, ids)}."
+        )
+
+    def lengths(self, f: Fact) -> str:
+        """Both lengths of a call that stores none for that."""
+        said = self.facts.lengths.get(f.id)
+        if not said:
+            return ""
+        return f"This call writes two different lengths, and none is stored: {', '.join(said)}."
+
+    def group_call(self, f: Fact) -> str:
+        """Everyone a call names, where the import lists it as naming several on a side."""
+        sides = self.facts.several.get(f.id)
+        if not sides:
+            return ""
+        return (
+            "This call names, or may name, more than one caller or callee, and only the first of"
+            " each is shown as its caller and callee. The callers and callees read on it, in no"
+            f" order: {everyone(self.facts, {a for side in sides.values() for a in side})}."
+        )
 
     @staticmethod
     def two_texts(f: Fact, quoted: bool = True) -> str:

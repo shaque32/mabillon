@@ -64,6 +64,7 @@ from core.ingest.cellebrite_common import (
     _listed,
     _messages,
     _Writer,
+    code_listed_accounts,
     coverage_payload,
     extraction_type,
     identified_first,
@@ -76,6 +77,7 @@ from core.ingest.cellebrite_common import (
     says_one_time,
     text,
     thread_parties,
+    unsurely,
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
@@ -650,11 +652,20 @@ class _HitRow(Row):
     # names no party readable still reads as written (F1 of the scored import check)
     written_cells: dict[str, str] = field(default_factory=dict)
 
-    def parties(self, f: str) -> list[Party]:
+    def named(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
 
+    def sides_repeated(self) -> bool:
+        """As Row's, its parties marked `further` where a further field gives them, and a call's
+        every Direction and Type in `kind`."""
+        sides = (p for f in ("from", "to", "parties") for p in self.party_lists.get(f, []))
+        return (
+            super().sides_repeated() or len(self.every("kind")) > 1 or any(p.further for p in sides)
+        )
+
     def written(self, f: str) -> bool:
-        return bool(self.party_lists.get(f)) or f in self.written_cells
+        sure = not unsurely(self.named(f)) or self.marked_owner(f)
+        return sure and (bool(self.party_lists.get(f)) or f in self.written_cells)
 
     def marked_owner(self, f: str) -> bool:
         t = self.written_cells.get(f)
@@ -663,10 +674,15 @@ class _HitRow(Row):
         )
 
 
-def _all_parties(idents: list[Cell], name: Cell) -> list[Party]:
-    """The parties of every value of an identifier field, the name field's beside the first."""
+def _all_parties(idents: list[Cell], name: Cell, blank: bool = False) -> list[Party]:
+    """The parties of every value of an identifier field, the name field's beside the first.
+    `blank`: the field read first is blank in this hit, so its name field alone may name anyone."""
     first, *rest = idents or [None]
-    return [*_parties(first, name), *(p for cell in rest for p in parse_parties(cell))]
+    beside = _parties(first, name)
+    if blank and text(name) is None:
+        beside = [replace(p, further=True) for p in beside]
+    others = (p for cell in rest for p in parse_parties(cell))
+    return [*beside, *(replace(p, further=True) for p in others)]
 
 
 def _numbered(key: str, values: list[Cell]) -> dict[str, Cell]:
@@ -988,7 +1004,9 @@ class _Mapper:
             out |= {f"ts#{i}.{n}": v for n, v in enumerate(again, 1)}
         return out
 
-    def _senders(self, loc: str, hit: dict[str, Cell], name: Cell) -> tuple[list[Party], bool]:
+    def _senders(
+        self, loc: str, hit: dict[str, Cell], name: Cell, blank: bool
+    ) -> tuple[list[Party], bool]:
         """A message's senders, and whether its Sender ID is another identifier than theirs, or
         does not carry the name they are written by: the record is then listed, not read as two
         senders (Sender may hold a handle and Sender ID the app's own number for the same
@@ -1001,10 +1019,10 @@ class _Mapper:
         ids = [p for v in cells for p in parse_parties(v)]
         stated = self._all("from_id", loc, hit, but=_SENDER_ID)
         if not stated or not ids:  # one field names the sender, and Sender Name beside it
-            out = identified_first(_all_parties(stated or cells, name))
+            out = identified_first(_all_parties(stated or cells, name, blank))
             other = text(name) if out else None
             return out, other is not None and plain_name(other) != plain_name(out[0].name)
-        out = identified_first(_all_parties(stated, name))
+        out = identified_first(_all_parties(stated, name, blank))
         if not out:  # a Sender that names no one, or holds only the owner's mark
             marked = any(_OWNER_RE.search(str(text(v))) for v in stated)
             return [replace(p, owner=p.owner or marked) for p in ids], False
@@ -1082,6 +1100,10 @@ class _Mapper:
             # a blank value says nothing: the first filled one of the field is its value
             return next(iter(self._every(key, (fn.base,), loc, hit).values()), first)
 
+        def blank(key: str) -> bool:
+            """Whether the field read first for it is blank in this hit."""
+            return key in used and not _filled(hit.get(used[key].written))
+
         rec = text(get("recovery"))
         if rec is not None:
             self.recovery_values[rec] += 1
@@ -1093,10 +1115,12 @@ class _Mapper:
         written: dict[str, str] = {}
         attachments: list[str] = []
         if kind in (RecordKind.CHATS, RecordKind.SMS):
-            senders, id_apart = self._senders(loc, hit, get("from_name"))
+            senders, id_apart = self._senders(loc, hit, get("from_name"), blank("from_id"))
             to_ids = self._all("to_id", loc, hit)
-            to = _all_parties(to_ids, get("to_name"))
-            partner = _all_parties(self._all("partner_id", loc, hit), get("partner_name"))
+            to = _all_parties(to_ids, get("to_name"), blank("to_id"))
+            partner = _all_parties(
+                self._all("partner_id", loc, hit), get("partner_name"), blank("partner_id")
+            )
             parties = {"from": senders, "to": to}
             to_cells = "\n".join(t for v in (*to_ids, get("to_name")) if (t := text(v)))
             if to_cells:
@@ -1125,10 +1149,12 @@ class _Mapper:
                 self._flag(artifact, tc, "no_time", loc)
             self._forwarded(artifact, kind, tc, loc, get, values, parties)
         elif kind is RecordKind.CALLS:
-            partner = _all_parties(self._all("partner_id", loc, hit), get("partner_name"))
+            partner = _all_parties(
+                self._all("partner_id", loc, hit), get("partner_name"), blank("partner_id")
+            )
             parties = {
-                "from": _all_parties(self._all("from_id", loc, hit), None),
-                "to": _all_parties(self._all("to_id", loc, hit), None),
+                "from": _all_parties(self._all("from_id", loc, hit), None, blank("from_id")),
+                "to": _all_parties(self._all("to_id", loc, hit), None, blank("to_id")),
                 "parties": partner,
             }
             lengths = self._all("duration", loc, hit)
@@ -1441,6 +1467,7 @@ class AxiomImporter:
             _attach_copies(w, mp)
             w.flush()
             forwarded.mark(conn, cov.forwarded_records, cov.forwarded_from)
+            code_listed_accounts(conn, source.id, cov)
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,

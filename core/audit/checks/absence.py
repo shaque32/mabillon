@@ -16,6 +16,7 @@ from core.audit.checks._common import (
     CaseData,
     Party,
     Row,
+    calls_also_naming,
     calls_for_accounts,
     calls_with_no_side,
     channel_maybe,
@@ -30,6 +31,7 @@ from core.audit.checks._common import (
     local_str,
     may_be_between,
     messages_for_accounts,
+    naming_both,
     other_form_rows,
     owners_calls,
     parties,
@@ -81,7 +83,8 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.1: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.4.2: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
     # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
-    # length of it is stored (`CaseData.two_lengths`).
+    # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
+    # writes twice holds it open where it names both (`naming_both`).
     version = "1.4.3"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -155,6 +158,8 @@ class AbsenceCheck(TemplateCheck):
             searched += f" Only calls {side.describe()} placed."
 
         everyone = a_ids | b_ids
+        # records stored with no side whose import list names both
+        both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids), p.call_kinds)
 
         def read() -> tuple[list[Row], set[str], list[tuple[Row, bool, bool]], list[Row]]:
             """The rows read, the owner's calls among them, each row the window places (with
@@ -198,7 +203,7 @@ class AbsenceCheck(TemplateCheck):
             seen = {r.id for r in rows}
             rows += [
                 r
-                for r in incomplete_beside(data, everyone)
+                for r in incomplete_beside(data, everyone, also=both)
                 if r.id not in seen
                 and r.source_id in sources
                 and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
@@ -238,6 +243,7 @@ class AbsenceCheck(TemplateCheck):
             None if caller_ids is None else frozenset(caller_ids),
             tuple(p.person_ids),
             bool(p.account_ids or p.handles),
+            frozenset(both),
         )
         rows, owner_rows, placed, named = keep(data, k, read)
         found: list[Row] = []
@@ -272,9 +278,24 @@ class AbsenceCheck(TemplateCheck):
         pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
         sideless = [
             r
-            for r in calls_with_no_side(data, sources, p.device_ids, pids)
+            for r in calls_with_no_side(data, sources, p.device_ids, pids, also=both)
             if channel_ok(r, p.channels) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
+
+        # A call whose record names several people on one side stores the first: with the others it
+        # is a call too, so the absence stays open and the call is named.
+        several, several_line = calls_also_naming(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            sources,
+            p.channels,
+            p.window,
+            pids=pids,
+            caller=None if caller_ids is None else int(caller_ids is b_ids),
+            kinds=p.call_kinds,
+            skip=[r.id for r in unplaced + found],
+        )
 
         # "no contact" is not contradicted by a call nobody is shown to have answered
         names_calls = CALL_CHANNEL in {c.strip().lower() for c in p.channels}
@@ -330,7 +351,15 @@ class AbsenceCheck(TemplateCheck):
         between_ids, form_ids = {r.id for r in between}, {r.id for r in forms}
         unsure = [r for r in between if r.id not in form_ids]
         untied = [r for r in unplaced if r.id not in between_ids]
-        both_named = between or any(in_window(r.ts_utc, p.window) for r in named)  # type: ignore[arg-type]
+        both_named = (
+            between
+            or several
+            or any(
+                r.id in both and r.ts_utc is not None and in_window(r.ts_utc, p.window)
+                for r in unplaced + sideless
+            )
+            or any(in_window(r.ts_utc, p.window) for r in named)  # type: ignore[arg-type]
+        )
         gaps = _coverage_gaps(data, p.window, p.channels, sources)
         gaps += _party_gaps(data, p.channels, sources, [(a.label, a_ids), (b.label, b_ids)])
         lines = (
@@ -340,7 +369,7 @@ class AbsenceCheck(TemplateCheck):
                 if both_named
                 else "No record inside the window names both parties"
             ]
-            if unplaced or sideless
+            if unplaced or sideless or several
             else ["Found none"]
         )
         messages = [r for r in unsure if r.kind == "message"]
@@ -366,7 +395,9 @@ class AbsenceCheck(TemplateCheck):
                 f"though the source row may state a number), so any of them may be a call "
                 f"between the parties: {shown}{more}"
             )
-        if not unplaced and not sideless and not gaps:
+        if several:
+            lines.append(several_line)
+        if not unplaced and not sideless and not several and not gaps:
             lines.append("Every source is a full extraction whose records span the window")
             return self.done(
                 assumption_id, CheckOutcome.PASS, searched, sentences(lines, notes), [], sources
@@ -378,7 +409,7 @@ class AbsenceCheck(TemplateCheck):
             CheckOutcome.INCONCLUSIVE,
             searched,
             sentences(lines, notes),
-            [r.id for r in unplaced + sideless[:SIDELESS_SHOWN]],
+            [r.id for r in unplaced + sideless[:SIDELESS_SHOWN] + several[:SIDELESS_SHOWN]],
             sources,
         )
 

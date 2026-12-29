@@ -5,21 +5,27 @@ the package on their own."""
 
 from __future__ import annotations
 
+import hashlib
+import itertools
+import re
 import sqlite3
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from openpyxl import Workbook
 
 from core.audit.checks._common import holds_quote, sentence_aligned
+from core.audit.invariants import check_report_text
 from core.audit.quotes import verify_record_quote
 from core.audit.record_index import Records
 from core.audit.retrieval import _message_mirrors
 from core.contracts import EvidenceItem, ExcerptSplit
 from core.enrich.records import TEXTS_APART
-from core.ingest import coverage, ufdr_check
+from core.ingest import coverage, ufdr, ufdr_check
+from core.ingest.account_codes import decoder, encoder
 from core.ingest.axiom import AxiomImporter
 from core.ingest.cellebrite_common import Row, _row_body, written_twice
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
@@ -36,6 +42,7 @@ from core.selection.picks import facts, same_message
 from core.timeline.records import CaseRecords
 from eval.fidelity import check_totals, import_lines
 from eval.fidelity.case_facts import Facts as TracerFacts
+from eval.fidelity.read_words import PageReader
 from eval.synthetic.axiom import report_xml as axiom_report_xml
 from eval.synthetic.axiom import write_xml
 from eval.synthetic.ufdr import field, many, model, one, report_xml, ts_field, write_package
@@ -348,8 +355,8 @@ CALLS: dict[str, tuple[list[str], tuple, str | None]] = {
     ),
     "a caller's name, then an identifier without it": (
         [TIME, one("From", _party(field("Name", "Sam"))), field("Duration", "65")],
-        ("unknown", None, 65, True),
-        "call_sides_disagree",
+        ("incoming", "Sam", 65, True),  # an account of the name alone
+        "call_side_names_several",
     ),
     "two starts beside the time": (
         [TIME, ts_field("StartTime", T), ts_field("StartTime", LATER), field("Duration", "65")],
@@ -363,8 +370,8 @@ CALLS: dict[str, tuple[list[str], tuple, str | None]] = {
     ),
     "two callers": (
         [TIME, field("Duration", "65"), one("From", _p(B, False))],
-        ("unknown", None, 65, True),
-        "call_sides_disagree",
+        ("incoming", B, 65, True),  # the last of them, as before
+        "call_side_names_several",
     ),
     "one caller marked not the owner's, then the owner's": (
         [TIME, field("Duration", "65"), one("From", _p(A, False)), one("From", _p(A, True))],
@@ -1405,12 +1412,12 @@ def test_an_axiom_notice_with_a_sender_id_is_still_sent_by_no_one(tmp_path):
     assert _rows(_axiom(tmp_path, [*rest, *notice]))[0][0] == "unknown"
 
 
-@pytest.mark.parametrize(
-    ("app", "direction"), [(None, "incoming"), ("Phone", "incoming"), ("Signal", "unknown")]
-)
+@pytest.mark.parametrize(("app", "one_party"), [(None, True), ("Phone", True), ("Signal", False)])
 def test_a_phone_calls_caller_written_with_and_without_the_country_code_is_one(
-    tmp_path, app, direction
+    tmp_path, app, one_party
 ):
+    """On another app they may be two: two callers are listed and the first kept; one party that
+    writes two identifiers leaves the call no side."""
     froms = [one("From", _p("+19195550100")),
              many("Parties", [_p("9195550100", role="From")])]  # fmt: skip
     twice = _party(field("Identifier", "+19195550100"), field("Identifier", "9195550100"))
@@ -1420,11 +1427,13 @@ def test_a_phone_calls_caller_written_with_and_without_the_country_code_is_one(
         for n, who in enumerate((froms, [one("From", twice)]))
     ]
     path = write_package(tmp_path / "k.ufdr", report_xml({"Call": calls}))
-    conn, _payload_ = _import(path)
-    assert conn.execute("SELECT direction FROM calls").fetchall() == [(direction,)] * 2
+    conn, payload = _import(path)
+    want = ["incoming", "incoming" if one_party else "unknown"]
+    assert [d for (d,) in conn.execute("SELECT direction FROM calls ORDER BY locator")] == want
+    assert ("call_side_names_several" in _flags(payload)) is not one_party
     assert ufdr_check.run(path).shareable["differences"] == 0
-    for expected in _plain_expectations(path, tmp_path / "plain").values():
-        assert expected["direction"] == direction
+    plain = _plain_expectations(path, tmp_path / "plain")
+    assert [plain[loc]["direction"] for loc in sorted(plain)] == want
 
 
 @pytest.mark.parametrize("turned", [False, True])
@@ -1486,7 +1495,7 @@ def test_two_lengths_that_cannot_be_read_are_listed(tmp_path, lengths, flagged):
     conn = _db()
     CellebriteExcelImporter(source_id="x").import_source(tmp_path / "c.xlsx", conn)
     assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(None,)]
-    assert ("duration_written_twice" in _flags(_payload(conn))) is flagged
+    assert ("field_written_twice" in _flags(_payload(conn))) is flagged
 
 
 def test_one_text_wrapped_two_ways_on_a_pdf_page_is_one():
@@ -1510,14 +1519,14 @@ def test_a_date_that_no_time_bears_out_still_disagrees(tmp_path, second):
 
 @pytest.mark.parametrize("kind", ["Chats", "Call Log"])
 @pytest.mark.parametrize(
-    ("cell", "direction"),
+    ("cell", "people"),
     [
-        (f"{SAM} Sam Smith\nSmith Plumbing", "incoming"),  # a name with a line break
-        ("Sam Smith\nSmith Plumbing", "incoming"),
-        (f"{SAM} Sam\n+15550009 Bea", "unknown"),  # two people
+        (f"{SAM} Sam Smith\nSmith Plumbing", 1),  # a name with a line break
+        ("Sam Smith\nSmith Plumbing", 1),
+        (f"{SAM} Sam\n+15550009 Bea", 2),
     ],
 )
-def test_a_name_with_a_line_break_in_one_cell_is_one_sender(tmp_path, kind, cell, direction):
+def test_a_name_with_a_line_break_in_one_cell_is_one_sender(tmp_path, kind, cell, people):
     book = Workbook()
     book.active.title = kind
     book.active.append(["From", "To", "Direction", "Date/Time", "Body"])
@@ -1526,7 +1535,10 @@ def test_a_name_with_a_line_break_in_one_cell_is_one_sender(tmp_path, kind, cell
     conn = _db()
     CellebriteExcelImporter(source_id="x").import_source(tmp_path / "c.xlsx", conn)
     table = "messages" if kind == "Chats" else "calls"
-    assert conn.execute(f"SELECT direction FROM {table}").fetchall() == [(direction,)]  # noqa: S608
+    want = "unknown" if (kind, people) == ("Chats", 2) else "incoming"
+    assert conn.execute(f"SELECT direction FROM {table}").fetchall() == [(want,)]  # noqa: S608
+    listed = "call_side_names_several" in _flags(_payload(conn))
+    assert listed is ((kind, people) == ("Call Log", 2))  # and it stores the first
 
 
 @pytest.mark.parametrize("second", ["hello", "bye"])
@@ -1548,7 +1560,7 @@ def test_the_tracer_expects_the_lines_the_page_prints_for_a_group_call(tmp_path)
     said = import_lines.lines(payload)
     assert len(said) == len(drawn) == 2
     assert not any("cannot read" in str(x) for x in said)
-    (counted,) = [x for x in drawn if x.code == "calls_side_names_several"]
+    (counted,) = [x for x in drawn if x.code == "calls_with_extra_parties_dropped"]
     assert check_totals._IMPORT_NOTES[counted.code] in counted.plain
 
 
@@ -1809,6 +1821,36 @@ def test_a_member_only_a_further_from_names_stays_in_the_case(tmp_path):
     assert "sides_written_twice" in _flags(_payload(conn))
 
 
+def test_a_member_written_another_way_in_the_from_keeps_its_number_and_name(tmp_path):
+    """Review of 10e460b9: the member was in no account, so no one could link it."""
+    head = ["From", "Participants", "Body", "Timestamp"]
+    members = "+19195550101 Sam Reyes\n+19195550100 Owner (owner)"
+    conn = _excel(tmp_path, head, ["(919) 555-0101", members, "hello", STAMP])
+    assert {(ident, name) for ident, name, _owner in _accounts(conn)} == {
+        ("+19195550100", "Owner"),
+        ("+19195550101", "Sam Reyes"),
+        ("(919) 555-0101", "(919) 555-0101"),
+    }
+    assert _receivers(conn) == ["+19195550100"]
+
+
+def test_a_second_person_in_one_from_cell_is_still_the_chats_member(tmp_path):
+    """Only the first is stored as the sender, so the owner still received the message."""
+    head = ["From", "Participants", "Body", "Timestamp", "Direction"]
+    row = ["+19195550101\nOwner (owner)", "Owner (owner)\n+19195550103", "hi", STAMP, "Incoming"]
+    conn = _excel(tmp_path, head, row)
+    assert sorted(_receivers(conn)) == ["+19195550103", "Owner"]
+
+
+def test_a_text_stays_in_its_senders_conversation_beside_a_further_partys_name(tmp_path):
+    """Review of ffc42fde: it was filed in the conversation of the person beside its sender."""
+    head = ["From", "Phone Number", "Parties", "Body", "Timestamp", "Direction"]
+    a, b = "+19195550101", "+19195550102"
+    rows = [[a, None, b, "one", STAMP, way] for way in ("Incoming", None)]
+    conn = _sheet(tmp_path, "SMS Messages", head, *rows, [a, None, None, "two", STAMP, "Incoming"])
+    assert len(conn.execute("SELECT DISTINCT thread_id FROM messages").fetchall()) == 1
+
+
 def test_no_quotation_takes_in_the_bar_between_two_texts(tmp_path):
     head = [*XL_HEAD, "Text"]
     conn = _excel(
@@ -1993,9 +2035,14 @@ def test_an_exhibit_is_matched_in_one_text_of_a_record_that_writes_two(tmp_path)
 
 SAM_ALONE, BEA = _party(field("Name", "Sam")), _p(B, False)
 CALLEES = {
-    "a name, then an identifier": ([one("To", SAM_ALONE), one("To", BEA)], None, {"Sam", B}),
-    "two identifiers": ([one("To", _p(A, False)), one("To", BEA)], None, {A, B}),
-    "a group call": ([many("Parties", [_p(A, False, "To"), _p(B, False, "To")])], None, {A, B}),
+    # of a side written in two fields the last is the call's, as before
+    "a name, then an identifier": ([one("To", SAM_ALONE), one("To", BEA)], B, {"Sam", B}),
+    "an identifier, then a name": ([one("To", BEA), one("To", SAM_ALONE)], "Sam", {"Sam", B}),
+    "two identifiers": ([one("To", _p(A, False)), one("To", BEA)], B, {A, B}),
+    "two lists": ([many("To", [BEA]), many("To", [_p(A, False), BEA])], A, {A, B}),
+    "a list, then a party": ([many("To", [_p(A, False), BEA]), one("To", BEA)], A, {A, B}),
+    "one list": ([many("To", [_p(A, False), BEA])], A, {A, B}),
+    "a group call": ([many("Parties", [_p(A, False, "To"), _p(B, False, "To")])], A, {A, B}),
     "one identifier twice": ([one("To", BEA), one("To", BEA)], B, {B}),
     "a name, then that name with an identifier": (
         [one("To", SAM_ALONE), one("To", _party(field("Identifier", A), field("Name", "Sam")))],
@@ -2006,40 +2053,98 @@ CALLEES = {
 
 
 @pytest.mark.parametrize("name", CALLEES)
-def test_a_call_to_more_than_one_person_stores_no_callee_and_keeps_each(tmp_path, name):
-    """Which of them a claim means is open: the first alone would let "no contact" pass for the
-    second, whom the call names too."""
+def test_a_call_to_more_than_one_person_stores_the_first_and_lists_everyone(tmp_path, name):
+    """The list holds "no contact" open for the others, whom the call names too."""
     to, callee, known = CALLEES[name]
     caller, out = one("From", _p(ME, True)), field("Direction", "Outgoing")
     call = model("Call", field("Source", "Signal"), caller, *to, out, TIME, id="k")
     path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
     conn, payload = _import(path)
     sql = (
-        "SELECT direction, f.identifier, t.identifier FROM calls c"
+        "SELECT direction, f.identifier, COALESCE(t.identifier, t.display_name) FROM calls c"
         " LEFT JOIN accounts f ON f.id = c.from_account_id"
         " LEFT JOIN accounts t ON t.id = c.to_account_id"
     )
     assert conn.execute(sql).fetchall() == [("outgoing", ME, callee)]
     accounts = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
     assert accounts == {ME, *known}
-    several = callee is None
+    several = len(known) > 1
     assert set(_flags(payload)) == ({"call_side_names_several"} if several else set())
-    assert payload["counts"].get("calls_side_names_several", 0) == int(several)
+    assert payload["counts"].get("calls_with_extra_parties_dropped", 0) == int(several)
+    ((cid,),) = conn.execute("SELECT id FROM calls").fetchall()
+    ids = dict(conn.execute("SELECT COALESCE(identifier, display_name), id FROM accounts"))
+    everyone = {"callers": [ids.pop(ME)], "callees": sorted(ids.values())}
+    listed = _several(conn, payload) or None
+    assert listed == ({cid: everyone} if several else None)
     (expected,) = _plain_expectations(path, tmp_path / "plain").values()
     assert expected["party"] == {"caller": ME, "callee": callee}
     assert expected["direction"] == "outgoing"
     assert ufdr_check.run(path).shareable["differences"] == 0
 
 
-def test_an_incoming_call_with_two_others_and_no_role_names_no_caller(tmp_path):
+@pytest.mark.parametrize("turned", [False, True])
+def test_the_report_names_everyone_beside_a_cited_group_call(tmp_path, turned):
+    """The call shows the first caller only: a claim that rests on it shows both, as the tracer
+    reads them from the import's list."""
+    two = [_p(A, False, "From"), _p(B, False, "From")]
+    said = many("Parties", [*(two[::-1] if turned else two), _p(ME, True, "To")])
+    plain = many("Parties", [_p(A, False, "From"), _p(ME, True, "To")])
+    calls = [
+        model("Call", field("Source", "Signal"), x, IN, TIME, id=f"k{n}")
+        for n, x in enumerate((said, plain))
+    ]
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": calls}))
+    on_disk = sqlite3.connect(tmp_path / "case.db")
+    _import(path)[0].backup(on_disk)
+    group, one_ = [r for (r,) in on_disk.execute("SELECT id FROM calls ORDER BY locator")]
+    item = EvidenceItem.model_construct(record_id=group, assumption_id="none", quote="call")
+    note = item_note(on_disk, item)
+    spans = ", ".join(f'<span class="q">{x}</span>' for x in (B, ME, A))
+    assert note.endswith(f"The callers and callees read on it, in no order: {spans}.")
+    note = re.sub("<[^>]+>", "", note)
+    assert item_note(on_disk, item.model_copy(update={"record_id": one_})) == ""
+    traced = SimpleNamespace(facts=TracerFacts(tmp_path / "case.db", {}))
+    for cid, want in ((group, note), (one_, "")):
+        assert PageReader.group_call(traced, traced.facts.recs[cid]) == want
+
+
+@pytest.mark.parametrize("way", ["Incoming", "Missed", "Outgoing", None])
+def test_a_call_two_people_are_named_as_placing(tmp_path, way):
+    """A group call a tool lists with two callers keeps its direction and stores the first, as
+    before; one the phone's owner placed cannot have two callers, so it has no side."""
+    said = [_p(A, False, "From"), _p(B, False, "From"), _p(ME, True, "To")]
+    parts = [many("Parties", said), *([field("Direction", way)] if way else []), TIME]
+    call = model("Call", field("Source", "Signal"), *parts, id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    sql = "SELECT direction, f.identifier, t.identifier FROM calls LEFT JOIN accounts f"
+    sql += " ON f.id = from_account_id LEFT JOIN accounts t ON t.id = to_account_id"
+    none = way == "Outgoing"
+    direction = "unknown" if none or way is None else way.lower()
+    assert conn.execute(sql).fetchall() == [(direction, None, None) if none else (direction, A, ME)]
+    assert set(_flags(payload)) == {"call_sides_disagree" if none else "call_side_names_several"}
+    ids = dict(conn.execute("SELECT identifier, id FROM accounts"))
+    listed = _several(conn, payload) or None
+    assert listed == (
+        None if none else {conn.execute("SELECT id FROM calls").fetchone()[0]:
+                           {"callers": sorted((ids[A], ids[B])), "callees": [ids[ME]]}}
+    )  # fmt: skip
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["party"] == {"caller": None if none else A, "callee": None if none else ME}
+    assert expected["direction"] == direction
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_an_incoming_call_with_two_others_and_no_role_stores_the_first(tmp_path):
     parties = many("Parties", [_p(A, False), _p(ME, True), _p(B, False)])
     call = model("Call", field("Source", "Signal"), parties, IN, TIME, id="k")
     path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
     conn, _payload_ = _import(path)
-    sql = "SELECT direction, from_account_id, a.identifier FROM calls JOIN accounts a"
-    assert conn.execute(f"{sql} ON a.id = to_account_id").fetchall() == [("incoming", None, ME)]
+    sql = "SELECT direction, f.identifier, a.identifier FROM calls JOIN accounts a"
+    sql += " ON a.id = to_account_id JOIN accounts f ON f.id = from_account_id"
+    assert conn.execute(sql).fetchall() == [("incoming", A, ME)]
     (expected,) = _plain_expectations(path, tmp_path / "plain").values()
-    assert expected["party"] == {"caller": None, "callee": ME}
+    assert expected["party"] == {"caller": A, "callee": ME}
     assert ufdr_check.run(path).shareable["differences"] == 0
 
 
@@ -2149,7 +2254,7 @@ def test_an_axiom_calls_other_party_is_read_under_every_name(tmp_path, names, se
         "SELECT a.identifier FROM calls LEFT JOIN accounts a ON a.id = to_account_id"
     ).fetchall()
     same = second == OTHER
-    assert callee == (OTHER if same else None)
+    assert callee == OTHER
     assert _idents(conn) == {OTHER, second}
     assert ("call_side_names_several" in _flags(_payload(conn))) is not same
     (table,) = _payload(conn)["tables"]
@@ -2188,11 +2293,11 @@ def test_a_second_excel_receiver_is_read_under_every_name(tmp_path, further):
     assert set(_flags(_payload(conn))) == {"field_written_twice"}
 
 
-def _sheet(tmp_path: Path, title: str, head: list[str], row: list[str]) -> sqlite3.Connection:
+def _sheet(tmp_path: Path, title: str, head: list[str], *rows: list[str]) -> sqlite3.Connection:
     wb = Workbook()
     wb.active.title = title
-    wb.active.append(head)
-    wb.active.append(row)
+    for row in (head, *rows):
+        wb.active.append(row)
     wb.save(tmp_path / "s.xlsx")
     conn = _db()
     CellebriteExcelImporter(source_id="x1").import_source(tmp_path / "s.xlsx", conn)
@@ -2209,7 +2314,7 @@ def test_a_second_parties_column_of_a_call_is_read(tmp_path, second, way):
         f"SELECT a.identifier FROM calls LEFT JOIN accounts a ON a.id = {side}"  # noqa: S608
     ).fetchall()
     several = second == THIRD
-    assert party == (None if several else OTHER)
+    assert party == OTHER
     assert _idents(conn) == ({OTHER, THIRD} if several else {OTHER})
     assert ("call_side_names_several" in _flags(_payload(conn))) is several
 
@@ -2230,7 +2335,8 @@ def test_two_lines_of_one_cell_that_each_state_a_role_are_two_people(tmp_path):
     cell = "To: Bob Smith\nTo: Carol Jones"
     head = ["Parties", "Timestamp", "Direction"]
     conn = _sheet(tmp_path, "Call Log", head, [cell, XL_ROW[4], "Outgoing"])
-    assert conn.execute("SELECT to_account_id FROM calls").fetchall() == [(None,)]
+    sql = "SELECT display_name FROM calls JOIN accounts a ON a.id = to_account_id"
+    assert conn.execute(sql).fetchall() == [("Bob Smith",)]
     names = {n for (n,) in conn.execute("SELECT display_name FROM accounts")}
     assert names == {"Bob Smith", "Carol Jones"}
     assert set(_flags(_payload(conn))) == {"call_side_names_several"}
@@ -2381,6 +2487,7 @@ def test_a_number_written_with_spaces_beside_the_same_number_is_one_party(tmp_pa
     row = [number, written, SAM, "Incoming", XL_ROW[4]]
     for title, more, table, side in (
         ("Call Log", (["Duration"], ["60"]), "calls", "from_account_id"),
+        ("Call Log", (["Duration", "Source"], ["60", "WhatsApp"]), "calls", "from_account_id"),
         ("SMS Messages", (["Body"], ["hello"]), "messages", "sender_account_id"),
     ):
         conn = _sheet(tmp_path, title, head + more[0], row + more[1])
@@ -2396,14 +2503,21 @@ def test_a_name_beside_another_number_is_still_two_parties(tmp_path):
     head = ["From", "From", "To", "Direction", "Date/Time", "Duration"]
     row = ["+19195550100", "(919) 555-0199", SAM, "Incoming", XL_ROW[4], "60"]
     conn = _sheet(tmp_path, "Call Log", head, row)
-    assert conn.execute("SELECT from_account_id FROM calls").fetchall() == [(None,)]
+    sql = "SELECT identifier FROM calls c JOIN accounts a ON a.id = from_account_id"
+    assert conn.execute(sql).fetchall() == [("+19195550100",)]
+    assert "call_side_names_several" in _flags(_payload(conn))
 
 
-@pytest.mark.parametrize("lengths", [("00:03:20", "3 min 20"), ("3 min 20", "00:03:20")])
-def test_a_length_beside_one_that_cannot_be_read_is_kept_and_listed(tmp_path, lengths):
+@pytest.mark.parametrize(
+    ("lengths", "stored"), [(("00:03:20", "3 min 20"), 200), (("3 min 20", "00:00:30"), None)]
+)
+def test_beside_a_length_that_cannot_be_read_the_first_is_kept_and_listed(
+    tmp_path, lengths, stored
+):
+    """A claim of 3 min 20 is never contradicted by the 30 seconds beside it."""
     head = ["From", "To", "Direction", "Date/Time", "Duration", "Duration"]
     conn = _sheet(tmp_path, "Call Log", head, [SAM, OTHER, "Incoming", XL_ROW[4], *lengths])
-    assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(200,)]
+    assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(stored,)]
     flags = _flags(_payload(conn))
     assert "field_written_twice" in flags and "duration_written_twice" not in flags
 
@@ -2478,3 +2592,616 @@ def test_every_page_says_a_call_of_two_lengths_writes_two(tmp_path):
     assert "two different lengths" in known.said(fact) and "two different lengths" in known.said(
         fact, screen=False
     )
+
+
+@pytest.mark.parametrize("cells", [("Bob", f"{OTHER} Bob"), (f"{OTHER} Bob", "Bob")])
+def test_a_name_beside_the_identifier_that_carries_it_is_not_counted_as_another(tmp_path, cells):
+    """The coverage page says that a further sender or caller was left out: none was."""
+    for title, more in (("SMS Messages", ("Body", "hello")), ("Call Log", ("Duration", "60"))):
+        head = ["From", "From", "To", "Direction", "Date/Time", more[0]]
+        conn = _sheet(tmp_path, title, head, [*cells, SAM, "Incoming", XL_ROW[4], more[1]])
+        (said,) = coverage.summaries(conn)
+        assert not [x for x in said.attention if "than one" in coverage.render(x, str, str)]
+
+
+def test_two_callers_in_one_cell_are_still_counted(tmp_path):
+    head = ["From", "To", "Direction", "Date/Time", "Body"]
+    row = [f"{OTHER} Bob\nAmy", SAM, "Incoming", XL_ROW[4], "hello"]
+    (said,) = coverage.summaries(_sheet(tmp_path, "SMS Messages", head, row))
+    assert [x for x in said.attention if "than one" in coverage.render(x, str, str)]
+
+
+# ---------------------------------------------------------------- found by the review of 891fc086
+
+
+@pytest.mark.parametrize("way", ["Incoming", "Missed"])
+def test_a_further_caller_who_is_also_the_callee_leaves_the_call_its_sides(tmp_path, way):
+    parts = [many("From", [_p(A), _p(ME)]), one("To", _p(ME)), field("Direction", way), TIME]
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [model("Call", *parts, id="k")]}))
+    conn, _payload_ = _import(path)
+    assert _call(conn) == (way.lower(), A, ME)
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert (expected["direction"], *expected["party"].values()) == (way.lower(), A, ME)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize("two", [(A, B), (B, A)])
+@pytest.mark.parametrize("role", ["To", None])
+def test_of_two_parties_fields_the_last_is_the_calls(tmp_path, two, role):
+    fields = [many("Parties", [_p(x, None, role)]) for x in two]
+    owner = [one("From", _p(ME))] if role else []
+    parts = [*owner, *fields, field("Direction", "Outgoing"), TIME]
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [model("Call", *parts, id="k")]}))
+    conn, payload = _import(path)
+    assert _call(conn) == ("outgoing", ME if role else None, two[1])
+    assert set(_flags(payload)) == {"call_side_names_several"}
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["party"] == {"caller": ME if role else None, "callee": two[1]}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_a_name_in_the_line_on_a_group_call_is_the_records_word(tmp_path):
+    """A contact named "Leader" is no word of Mabillon's: the claim is still printed."""
+    leader = _party(field("Identifier", A), field("Name", "Leader"), field("Role", "From"))
+    said = many("Parties", [leader, _p(B, None, "From"), _p(ME, True, "To")])
+    call = model("Call", field("Source", "Signal"), said, IN, TIME, id="k")
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, _payload_ = _import(path)
+    ((cid,),) = conn.execute("SELECT id FROM calls").fetchall()
+    note = item_note(
+        conn, EvidenceItem.model_construct(record_id=cid, assumption_id="none", quote="call")
+    )
+    assert "Leader" in note
+    check_report_text(f"<p>{note}</p>")
+
+
+@pytest.mark.parametrize("batch", [1, 5000])
+def test_a_name_a_later_record_gives_someone_on_a_group_call_is_kept(tmp_path, monkeypatch, batch):
+    """As before, when only the call's first person had an account."""
+    monkeypatch.setattr(ufdr, "BATCH", batch)
+    group = many("Parties", [_p(A, None, "From"), _p(B, None, "From"), _p(ME, True, "To")])
+    named = _party(field("Identifier", B), field("Name", "Bob"))
+    calls = [
+        model("Call", field("Source", "Signal"), *x, IN, TIME, id=f"k{n}")
+        for n, x in enumerate(([group], [one("From", named), one("To", _p(ME, True))]))
+    ]
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": calls}))
+    names = "SELECT identifier, display_name FROM accounts"
+    assert dict(_import(path)[0].execute(names).fetchall()) == {A: None, B: "Bob", ME: None}
+
+    head = ["From", "To", "Direction", "Date/Time"]
+    rows = [
+        ["+15550001\n+15550009", "+15550002", "Incoming", XL_ROW[4]],
+        ["+15550009 Bob", "+15550002", "Incoming", XL_ROW[4]],
+    ]
+    conn = _sheet(tmp_path, "Call Log", head, *rows)
+    assert dict(conn.execute(names).fetchall())["+15550009"] == "Bob"
+
+
+@pytest.mark.parametrize(
+    ("way", "cells", "want"),
+    [
+        ("Incoming", ["+15550001", "To: +15550002"], ("incoming", "+15550001", "+15550002")),
+        ("Outgoing", ["+15550001", "From: +15550002"], ("outgoing", "+15550002", "+15550001")),
+        ("Incoming", ["+15550001", "From: +15550009"], ("incoming", "+15550001", None)),
+        # with no direction the number's side is not known, and no side is stored
+        ("", ["+15550001", "To: +15550002"], ("unknown", None, None)),
+    ],
+)
+def test_a_number_beside_a_column_that_gives_roles_is_still_on_the_call(tmp_path, way, cells, want):
+    head = ["Phone Number", "Parties", "Direction", "Date/Time"]
+    conn = _sheet(tmp_path, "Call Log", head, [*cells, way, XL_ROW[4]])
+    assert _call(conn) == want
+    accounts = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    assert accounts == {"+15550001", cells[1].split()[-1]}
+
+
+def _several(conn: sqlite3.Connection, payload: dict) -> dict[str, dict[str, list[str]]]:
+    """The calls the import lists as naming several, with the accounts of each side."""
+    ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
+    accounts = decoder(conn, src)
+    return {
+        i: {side: sorted(accounts(codes)) for side, codes in sides.items()}
+        for i, sides in (payload.get("calls_naming_several_on_a_side") or {}).items()
+    }
+
+
+def _call(conn: sqlite3.Connection) -> tuple:
+    (got,) = conn.execute(
+        "SELECT direction, f.identifier, t.identifier FROM calls LEFT JOIN accounts f"
+        " ON f.id = from_account_id LEFT JOIN accounts t ON t.id = to_account_id"
+    ).fetchall()
+    return got
+
+
+# found by the review of 30f54c9e, and by comparing the checks' answers on random records with
+# those of the version before 0.5.4
+
+UNSURE_CALLS = [
+    # columns, cells, direction -> direction, caller, callee
+    (["Phone Number", "Parties"], ["+15550001", "From: Sam Reyes\nTo: Bob"], "Outgoing",
+     ("outgoing", None, "+15550001")),
+    (["Phone Number", "Parties"], ["+15550001", "To: Sam Reyes"], "Incoming",
+     ("incoming", "+15550001", None)),
+    (["From", "To", "Callee"], ["+15550001", "", "Sam Reyes"], "Incoming",
+     ("incoming", "+15550001", None)),
+    (["From", "Caller", "To"], ["", "Sam Reyes", "+15550001"], "Outgoing",
+     ("outgoing", None, "+15550001")),
+    (["Parties", "Party"], ["From: +15550001", "To: Sam Reyes\nFrom: +15550001"], "Incoming",
+     ("incoming", "+15550001", None)),
+    (["Number", "Phone Number"], ["+15550009 (owner)", "Bob\n+15550001 Bob"], "Outgoing",
+     ("outgoing", "+15550009", None)),
+    # one name alone, whoever else that column names: the call is read without the column
+    (["Phone Number", "Parties"], ["", "From: +15550001\nTo: Sam Reyes"], "Incoming",
+     ("incoming", None, None)),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("head", "cells", "way", "want"), UNSURE_CALLS)
+def test_a_name_alone_in_a_further_column_leaves_a_calls_side_empty(
+    tmp_path, head, cells, way, want
+):
+    """It may be the phone owner's: stored, the call would no longer read as the owner's, and "no
+    contact" with the other person would pass."""
+    conn = _sheet(tmp_path, "Call Log", [*head, "Direction", "Date/Time"], [*cells, way, XL_ROW[4]])
+    assert _call(conn) == want
+    assert "side_named_unsurely" in _flags(_payload(conn))
+    # no account of the case: "no calls with Sam Reyes" would pass on this very call
+    names = {i or n for i, n in conn.execute("SELECT identifier, display_name FROM accounts")}
+    assert not names & {"Sam Reyes", "Bob"}
+    (said,) = coverage.summaries(conn)
+    drawn = [coverage.render(x, str, str) for x in said.attention if x.code != "format_unverified"]
+    assert drawn == import_lines.lines(_payload(conn))
+
+
+@pytest.mark.parametrize("status", ["Blocked", "Established (Wi-Fi)"])
+def test_a_number_of_a_call_with_no_direction_read_leaves_both_sides_empty(tmp_path, status):
+    head = ["Phone Number", "Parties", "Direction", "Status", "Date/Time"]
+    row = ["+15550001", "From: Bob\nTo: +15550009 (owner)", "Incoming", status, XL_ROW[4]]
+    conn = _sheet(tmp_path, "Call Log", head, row)
+    assert _call(conn) == ("unknown", None, None)
+    assert "call_party_unattributed" in _flags(_payload(conn))
+    accounts = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    assert {"+15550001", "+15550009"} <= accounts
+
+
+UNSURE_TEXTS = [
+    # columns, cells, direction -> sender, receivers
+    (["Phone Number", "Parties"], ["", "+15550001\n+15550002"], "Incoming", None, []),
+    (["Phone Number", "Parties"], ["", "+15550001\n+15550002"], "Outgoing", None, []),
+    (["From", "To", "Recipient"], ["+15550001", "", "Sam Reyes"], "Incoming", "+15550001", []),
+    (["From", "Sender", "To"], ["", "Sam Reyes", "+15550001"], "Outgoing", None, ["+15550001"]),
+    (["From", "To", "Phone Number", "Parties"], ["+15550001", "", "", "Sam Reyes"], "Outgoing",
+     "+15550001", []),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("head", "cells", "way", "sender", "receivers"), UNSURE_TEXTS)
+def test_a_text_leaves_a_side_only_a_further_column_names_unsurely_empty(
+    tmp_path, head, cells, way, sender, receivers
+):
+    head = [*head, "Body", "Timestamp", "Direction"]
+    conn = _sheet(tmp_path, "SMS Messages", head, [*cells, "hello", XL_ROW[4], way])
+    assert _rows(conn)[0][:2] == (way.lower(), sender)
+    assert _receivers(conn) == receivers
+    assert set(_flags(_payload(conn))) == {"side_named_unsurely"}
+    names = {i or n for i, n in conn.execute("SELECT identifier, display_name FROM accounts")}
+    assert names == {x for x in (sender, *receivers) if x}
+
+
+@pytest.mark.parametrize(
+    ("head", "cells", "way", "want", "listed"),
+    [
+        # a blank To, a Callee and a Phone Number: the number is the callee, as before 0.5.4
+        (["To", "Callee", "Phone Number"], ["", "+15550002", "+15550001"], "Outgoing",
+         ("outgoing", None, "+15550001"), ([], ["+15550001", "+15550002"])),
+        (["From", "Caller", "Phone Number"], ["", "+15550002", "+15550001"], "Incoming",
+         ("incoming", "+15550001", None), (["+15550001", "+15550002"], [])),
+        (["From", "Caller", "Phone Number"], ["", "+15550009 (owner)", "+15550001"], "Outgoing",
+         ("outgoing", "+15550009", "+15550001"), None),
+        (["To", "Callee", "Phone Number"], ["", "+15550002", "+15550001"], "",
+         ("unknown", None, None), None),
+    ],
+)  # fmt: skip
+def test_a_phone_number_keeps_its_side_beside_a_further_column(
+    tmp_path, head, cells, way, want, listed
+):
+    conn = _sheet(tmp_path, "Call Log", [*head, "Direction", "Date/Time"], [*cells, way, XL_ROW[4]])
+    assert _call(conn) == want
+    named = _several(conn, _payload(conn))
+    idents = dict(conn.execute("SELECT id, identifier FROM accounts"))
+    got = [tuple(sorted(idents[i] for i in s[k]) for k in ("callers", "callees"))
+           for s in named.values()]  # fmt: skip
+    assert got == ([tuple(listed)] if listed else [])
+
+
+def test_one_person_a_further_column_names_for_certain_is_still_the_side(tmp_path):
+    head = ["From", "To", "Callee", "Direction", "Date/Time"]
+    for name, stored in (
+        ("+15550002", "+15550002"),
+        ("+15550002 Bob", "+15550002"),
+        ("Sam Reyes (owner)", "Sam Reyes"),
+    ):
+        row = ["+15550001", "", name, "Incoming", XL_ROW[4]]
+        conn = _sheet(tmp_path, "Call Log", head, row)
+        assert _call(conn) == ("incoming", "+15550001", stored)
+        assert not _flags(_payload(conn))
+
+
+UFDR_CALLS = {
+    # the last Parties field gives the call's sides; what a further one adds by a name alone is
+    # left out
+    "a name alone": (
+        [many("Parties", [_party(field("Name", "Bob"), field("Role", "To"))]),
+         many("Parties", [_p(ME, True, "From")])],
+        (ME, None), "side_named_unsurely", None),
+    "a name alone with no role": (
+        [many("Parties", [_party(field("Name", "Bob")), _p(A, None, "To")]),
+         many("Parties", [_p(ME, True, "From")])],
+        (ME, None), "side_named_unsurely", None),
+    # with no role beside others that have one: they may be on either side
+    "an identifier with no role": (
+        [many("Parties", [_p(B, None, "General"), _p(A, None, "To")]),
+         many("Parties", [_p(ME, True, "From")])],
+        (ME, A), "call_side_names_several", ([ME, B], [A, B])),
+    # the last Parties field gives a number with no role: it keeps the side it had before 0.5.4
+    "a further To beside a number": (
+        [one("To", _p(B, None)), one("To", _party(field("IsPhoneOwner", "false"))),
+         one("Parties", _p(A, None))],
+        (None, A), "call_side_names_several", ([], [A, B])),
+    # as before 0.5.4 where one field says it all: the one with no role is on neither side
+    "one field": (
+        [many("Parties", [_p(ME, True, "From"), _p(A, None, "To"), _p(B, None, "General")])],
+        (ME, A), None, None),
+    # the last To names no one: only the owner's mark
+    "an owner's mark alone last": (
+        [one("From", _p(ME, None)), one("To", _party(field("Name", "Bob"))),
+         one("To", _party(field("IsPhoneOwner", "false")))],
+        (ME, None), "side_named_unsurely", None),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("name", UFDR_CALLS)
+def test_a_ufdr_call_side_only_a_further_field_names(tmp_path, name):
+    parts, (caller, callee), flag, listed = UFDR_CALLS[name]
+    call = model(
+        "Call", field("Source", "Signal"), *parts, field("Direction", "Outgoing"), TIME, id="k"
+    )
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    assert _call(conn) == ("outgoing", caller, callee)
+    assert flag is None or flag in _flags(payload)
+    named = _several(conn, payload)
+    idents = dict(conn.execute("SELECT id, identifier FROM accounts"))
+    got = [
+        {side: {idents[i] for i in ids} for side, ids in sides.items()} for sides in named.values()
+    ]
+    assert got == ([{"callers": set(listed[0]), "callees": set(listed[1])}] if listed else [])
+    (expected,) = _plain_expectations(path, tmp_path / "plain").values()
+    assert expected["party"] == {"caller": caller, "callee": callee}
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+def test_an_axiom_side_only_a_further_name_names_stays_empty(tmp_path):
+    """`Recipient` blank and `To` a name alone: whose it is is not known."""
+    hit = [("Sender", SAM), ("Recipient", ""), ("To", "Sam Reyes"), ("Message", "hello"),
+           ("Direction", "Incoming")]  # fmt: skip
+    conn = _axiom(tmp_path, hit)
+    assert _rows(conn)[0][:2] == ("incoming", SAM) and _receivers(conn) == []
+    assert "side_named_unsurely" in _flags(_payload(conn))
+    hit[2] = ("To", OTHER)
+    assert _receivers(_axiom(tmp_path, hit)) == [OTHER]
+
+
+# found by the outside review of 30f54c9e
+
+
+NO_SIDE = "writes who is on it, or which way it went, more than once"
+
+
+@pytest.mark.parametrize(
+    ("sheet", "head", "cells", "who"),
+    [
+        ("Chats", ["From", "Sender", "To"], ["+15550001 Sam", "+15550009 Bea", "+15550002"],
+         ["+15550001 (Sam)", "+15550002", "+15550009 (Bea)"]),
+        ("SMS Messages", ["From", "Sender", "Phone Number"],
+         ["+15550001", "+15550009", "+15550002"], ["+15550001", "+15550002", "+15550009"]),
+        ("Call Log", ["From", "Caller", "To"], ["+15550001 Sam", "+15550009", "+15550002"],
+         ["+15550001 (Sam)", "+15550002", "+15550009"]),
+    ],
+)  # fmt: skip
+def test_everyone_named_by_a_record_with_no_side_stands_beside_it(
+    tmp_path, sheet, head, cells, who
+):
+    """It stores no side, so without the import's list neither the report nor a bundle of the
+    claim's records alone would say who the record names."""
+    call = sheet == "Call Log"
+    head = [*head, "Direction", "Timestamp", *([] if call else ["Body"])]
+    row = [*cells, "Outgoing", XL_ROW[4], *([] if call else ["hello"])]
+    plain = [cells[0], None, cells[2], *row[3:]]
+    conn = _sheet(tmp_path, sheet, head, row, plain)
+    twice, once = [i for (i,) in conn.execute(
+        f"SELECT id FROM {'calls' if call else 'messages'} ORDER BY id"  # noqa: S608
+    )]  # fmt: skip
+    ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
+    codes = _payload(conn)["records_with_sides_written_twice"]
+    listed = {i: decoder(conn, src)(x) for i, x in codes.items()}
+    names = {i: f"{n} ({d})" if d and d != n else n for i, n, d in conn.execute(
+        "SELECT id, identifier, display_name FROM accounts")}  # fmt: skip
+    assert {k: sorted(names[a] for a in v) for k, v in listed.items()} == {twice: who}
+    on_disk = sqlite3.connect(tmp_path / "case.db")
+    conn.backup(on_disk)
+    item = EvidenceItem.model_construct(record_id=twice, assumption_id="none", quote="x")
+    note = item_note(on_disk, item)
+    spans = ", ".join(f'<span class="q">{x}</span>' for x in who)
+    assert NO_SIDE in note and note.endswith(f"Those read on it, in no order: {spans}.")
+    assert item_note(on_disk, item.model_copy(update={"record_id": once})) == ""
+    traced = SimpleNamespace(facts=TracerFacts(tmp_path / "case.db", {}))
+    for rid, want in ((twice, re.sub("<[^>]+>", "", note)), (once, "")):
+        assert PageReader.no_side(traced, traced.facts.recs[rid]) == want
+
+
+def test_both_lengths_of_a_call_stand_beside_it(tmp_path):
+    """None is stored, so the case has to say what the record writes."""
+    call = model("Call", field("Source", "Signal"), one("From", _p(A, None)), IN, TIME,
+                 field("Duration", "00:01:05"), field("Duration", "00:02:00"), id="k")  # fmt: skip
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    conn, payload = _import(path)
+    ((cid,),) = conn.execute("SELECT id FROM calls").fetchall()
+    assert payload["call_lengths_written"] == {cid: ["65 s", "120 s"]}
+    on_disk = sqlite3.connect(tmp_path / "case.db")
+    conn.backup(on_disk)
+    note = item_note(
+        on_disk, EvidenceItem.model_construct(record_id=cid, assumption_id="none", quote="x")
+    )
+    plain = re.sub("<[^>]+>", "", note)
+    assert plain == ("This call writes two different lengths, and none is stored: 65 s, 120 s.")
+    traced = SimpleNamespace(facts=TracerFacts(tmp_path / "case.db", {}))
+    assert PageReader.lengths(traced, traced.facts.recs[cid]) == plain
+
+
+@pytest.mark.parametrize("name", ["(919) 555-0100 Sam", "919 555 0100 Sam", "+1 919 555 0100 sam"])
+@pytest.mark.parametrize("other", ["+19195550100 Sam", "+19195550100"])
+def test_a_spaced_number_and_name_in_one_cell_is_the_party_beside_it(tmp_path, name, other):
+    head = ["From", "Sender", "To", "Body", "Timestamp", "Direction"]
+    row = [other, name, "+19195550199", "hello", XL_ROW[4], "Incoming"]
+    conn = _sheet(tmp_path, "SMS Messages", head, row)
+    assert _rows(conn)[0][:2] == ("incoming", "+19195550100")
+    for another in ("(919) 555-0101 Sam", "(919) 555-0100 Bea" if "Sam" in other else "Bea 5"):
+        row[1] = another
+        assert _rows(_sheet(tmp_path, "SMS Messages", head, row))[0][:2] == ("unknown", None)
+
+
+def test_the_coverage_record_holds_no_number_of_the_people_it_lists(tmp_path):
+    """It and its copy in the audit log go into every bundle, whatever calls the bundle ships."""
+    numbers = ["+15550001", "+15550009", "+15550002"]
+    head = ["From", "Caller", "To", "Direction", "Date/Time"]
+    sheet = _sheet(tmp_path, "Call Log", head, [*numbers, "Incoming", XL_ROW[4]],
+                   [*numbers, "Outgoing", XL_ROW[4]])  # fmt: skip
+    call = model("Call", field("Source", "Signal"), many("From", [_p(A, None), _p(B, None)]),
+                 IN, TIME, id="k")  # fmt: skip
+    package = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
+    hit = [("Sender", "sam@x.org"), ("From", "bea@x.org"), ("Recipient", "cy@x.org"),
+           ("Message", "hello"), ("Direction", "Incoming")]  # fmt: skip
+    for conn, names, key in (
+        (sheet, numbers, "calls_naming_several_on_a_side"),
+        (sheet, numbers, "records_with_sides_written_twice"),
+        (_import(package)[0], [A, B], "calls_naming_several_on_a_side"),
+        (_axiom(tmp_path, hit), ["sam@x.org", "bea@x.org"], "records_with_sides_written_twice"),
+    ):
+        for table in ("source_coverage", "audit_log"):
+            said = " ".join(p for (p,) in conn.execute(f"SELECT payload_json FROM {table}"))  # noqa: S608
+            assert key in said
+            assert not [n for n in names if n in said], table
+
+
+def test_an_account_code_is_short_and_turns_back_into_the_account():
+    conn = _db()
+    conn.execute(
+        "INSERT INTO sources (id, kind, fidelity, extraction_type, file_name, sha256,"
+        " imported_at_utc) VALUES ('s', 'ufdr', 'unknown', 'logical', 'x', 'x', 'x')"
+    )
+    ids = [f"acct:s:SMS:+1919555{n:04d}" for n in range(2000)]
+
+    def add(i):
+        conn.execute(
+            "INSERT INTO accounts (id, source_id, locator, app, identifier)"
+            " VALUES (?, 's', 'x', 'SMS', ?)",
+            (i, i),
+        )
+
+    for i in ids:
+        add(i)
+    codes = {i: encoder(conn, "s")([i])[0] for i in ids[:50]}
+    # about 11 bits tell 2,000 accounts apart; a phone number has more than 30
+    assert max(map(len, codes.values())) <= 7
+    for i, code in codes.items():
+        assert decoder(conn, "s")([code]) == {i}
+    # one stored later that fits the same code is given too
+    first, code = ids[0], codes[ids[0]]
+    late = next(x for x in (f"acct:s:SMS:x{n}" for n in range(10**7))
+                if hashlib.sha256(x.encode()).hexdigest().startswith(code))  # fmt: skip
+    add(late)
+    assert decoder(conn, "s")([code]) == {first, late}
+
+
+# ---------------------------------------------------------------- a chat held twice
+
+
+GUID = "ABCD1234-0000-4000-8000-00000000AAAA"
+_IDS = itertools.count(1)
+
+
+def _imessage(guid: str, *parts: str, kind: str = "iMessage") -> str:
+    return model("InstantMessage", field("Source", kind), *parts, field("Identifier", guid),
+                 field("Type", kind), id=f"m{next(_IDS)}")  # fmt: skip
+
+
+def _chats(*chats: tuple[list[str], list[str]]) -> dict[str, list[str]]:
+    return {"Chat": [
+        model("Chat", field("Source", "iMessage"), field("Id", f"c{n}"),
+              many("Participants", members), many("Messages", said, "InstantMessage"), id=f"c{n}")
+        for n, (members, said) in enumerate(chats, 1)
+    ]}  # fmt: skip
+
+
+TWO_IDS = _party(field("Identifier", "x-id"), field("Identifier", "y-id"))
+
+
+def test_a_dropped_copy_of_a_message_with_no_side_is_not_listed(tmp_path):
+    """The accounts made for it alone go with it: the import stopped at the list of them."""
+    chat = [([TWO_IDS], [_imessage(GUID, one("From", _party(field("Name", "Bea"))), BODY, TIME)])
+            for _ in range(2)]  # fmt: skip
+    path = write_package(tmp_path / "c.ufdr", report_xml(_chats(*chat)))
+    conn, payload = _import(path)
+    ((mid,),) = conn.execute("SELECT id FROM messages").fetchall()
+    assert len(payload["ufdr"]["held_twice"]) == 1
+    assert list(payload["records_with_sides_written_twice"]) == [mid]
+
+
+def test_an_account_a_kept_message_with_no_side_names_stays_when_a_copy_goes(tmp_path):
+    """The copy read first made it, and the message kept names it on no side but in the list."""
+    bea = one("From", _party(field("Name", "Bea")))  # an account of each chat's own
+    other = field("Body", "another"), ts_field("TimeStamp", LATER)
+    first, again = (_imessage(GUID, bea, BODY, TIME) for _ in range(2))
+    later = _imessage(GUID[:-1] + "B", bea, one("From", _p("z-id", None)), *other)
+    path = write_package(
+        tmp_path / "c.ufdr",
+        report_xml(_chats(([_p(ME, True)], [first]), ([_p(ME, True)], [again, later]))),
+    )
+    conn, payload = _import(path)
+    ((mid,),) = conn.execute("SELECT id FROM messages WHERE body = 'another'").fetchall()
+    ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
+    held = {i for (i,) in conn.execute("SELECT id FROM accounts")}
+    named = decoder(conn, src)(payload["records_with_sides_written_twice"][mid])
+    assert named <= held and {i.rsplit(":", 1)[-1] for i in named} == {"Bea", "z-id", "me-id"}
+
+
+def test_a_name_read_beside_a_dropped_owners_mark_is_still_stored(tmp_path, monkeypatch):
+    monkeypatch.setattr(ufdr, "BATCH", 3)
+    source = field("Source", "iMessage")
+    calls = [
+        model("Call", source, one("From", _p(ME, None)),
+              many("To", [_p(A, None), _p("x-id", None)]), field("Direction", "Outgoing"),
+              TIME, id=f"k{n}")
+        for n in range(3)]  # fmt: skip
+
+    def to_x(*mark: str) -> str:
+        x = _party(field("Identifier", "x-id"), field("Name", "Xavier"), *mark)
+        return _imessage(GUID, one("From", _p(A, None)), one("To", x), IN, BODY, TIME)
+
+    members = [_p(A, None), _p("x-id", None)]
+    chats = _chats((members, [to_x()]), (members, [to_x(field("IsPhoneOwner", "true"))]))
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": calls} | chats))
+    conn, payload = _import(path)
+    sql = "SELECT display_name, device_id FROM accounts WHERE identifier = 'x-id'"
+    assert (conn.execute(sql).fetchall(), len(payload["ufdr"]["held_twice"])) == (
+        [("Xavier", None)], 1
+    )  # fmt: skip
+
+
+def test_an_account_the_case_does_not_hold_still_gets_a_code():
+    """So a fault elsewhere never stops an import: the code then fits nobody, and holds open."""
+    conn = _db()
+    (code,) = encoder(conn, "s")(["acct:s:SMS:+19195550100"])
+    assert code and decoder(conn, "s")([code]) == {code}
+
+
+# ---------------------------------------------------------------- found by the review of bb5b2ac6
+
+
+@pytest.mark.parametrize(
+    ("head", "cells", "way", "who"),
+    [
+        (["Phone Number", "Parties"], ["+15550004", "From: +15550001\nTo: +15550002"], None,
+         {"+15550001", "+15550002", "+15550004"}),
+        (["Parties", "Party"], [None, "+15550001\n+15550002"], None, {"+15550001", "+15550002"}),
+        (["From", "To", "Callee"], ["+15550001", None, "+15550001\n+15550002"], "Incoming",
+         {"+15550001", "+15550002"}),
+    ],
+)  # fmt: skip
+def test_a_call_a_further_column_leaves_with_no_side_lists_everyone(
+    tmp_path, head, cells, way, who
+):
+    """A call with no side is passed over on a phone that is neither person's, but for this list."""
+    row = [*cells, way, XL_ROW[4], "00:01:05"]
+    conn = _sheet(tmp_path, "Call Log", [*head, "Direction", "Timestamp", "Duration"], row)
+    ((cid, *sides),) = conn.execute("SELECT id, from_account_id, to_account_id FROM calls")
+    ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
+    assert sides == [None, None]
+    named = decoder(conn, src)(_payload(conn)["records_with_sides_written_twice"][cid])
+    assert {i for a in named for (i,) in conn.execute(
+        "SELECT identifier FROM accounts WHERE id = ?", (a,))} == who  # fmt: skip
+
+
+def test_a_texts_phone_number_stays_its_sender_beside_a_from_only_a_further_column_gives(tmp_path):
+    """As where the first From column alone is read: the number is not passed over for another."""
+    head = ["Sender", "Phone Number", "From", "To", "Direction", "Timestamp", "Body"]
+    row = [None, "+15550004", "+15550001", "+15550002", "Incoming", XL_ROW[4], "hello"]
+    conn = _sheet(tmp_path, "SMS Messages", head, row)
+    sql = "SELECT identifier FROM accounts JOIN messages ON sender_account_id = accounts.id"
+    assert conn.execute(sql).fetchall() == [("+15550004",)]
+    assert set(_flags(_payload(conn))) == {"text_names_several"}
+    # no account of the other: a claim about them stays open, as one about somebody not in the case
+    assert "+15550001" not in {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    # one person in both columns is one sender
+    same = _sheet(tmp_path, "SMS Messages", head, [None, "+15550001", *row[2:]])
+    assert same.execute(sql).fetchall() == [("+15550001",)] and not _flags(_payload(same))
+
+
+def test_someone_only_a_texts_further_parties_column_names_beside_its_sender_gets_no_account(
+    tmp_path,
+):
+    """They are on no side, so "no contact" with them would pass on this very text."""
+    head = ["Phone Number", "Parties", "From", "To", "Direction", "Timestamp", "Body"]
+    row = [None, "From: +15550001", "+15550004", "+15550002", "Incoming", XL_ROW[4], "hello"]
+    conn = _sheet(tmp_path, "SMS Messages", head, row)
+    held = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
+    assert held == {"+15550002", "+15550004"}
+    assert set(_flags(_payload(conn))) == {"text_names_several"}
+
+
+@pytest.mark.parametrize(
+    ("hit", "who"),
+    [
+        ([("Caller", OTHER), ("Callee", THIRD), ("Direction", "Incoming"),
+          ("Call Direction", "Outgoing")], {OTHER, THIRD}),
+        ([("Partner", OTHER), ("Phone Number", THIRD)], {OTHER, THIRD}),
+        ([("Caller", OTHER), ("Callee", OTHER), ("To", THIRD), ("Direction", "Incoming")],
+         {OTHER, THIRD}),
+    ],
+    ids=["two directions", "two partners, no direction", "the caller among the callees"],
+)  # fmt: skip
+def test_an_axiom_call_a_further_field_leaves_with_no_side_lists_everyone(tmp_path, hit, who):
+    hit = [*hit, (AX_CALL_TS, "3/6/2026 2:31:00 AM")]
+    path = write_xml(tmp_path / "a.xml", axiom_report_xml([("Android Call Logs", [hit])]))
+    conn = _db()
+    AxiomImporter(source_id="ax1").import_source(path, conn)
+    ((cid, *sides),) = conn.execute("SELECT id, from_account_id, to_account_id FROM calls")
+    assert sides == [None, None]
+    named = decoder(conn, "ax1")(_payload(conn)["records_with_sides_written_twice"][cid])
+    assert {i for a in named for (i,) in conn.execute(
+        "SELECT identifier FROM accounts WHERE id = ?", (a,))} == who  # fmt: skip
+
+
+# ---------------------------------------------------------------- found by the review of ed49f7c5
+
+
+def test_two_lengths_no_one_can_read_are_not_said_to_be_two(tmp_path):
+    """ "1 min 5 s" and "65 seconds" are one length, and Mabillon reads neither."""
+    head = ["From", "To", "Timestamp", "Direction", "Duration", "Call Duration"]
+    row = [SAM, "+15550002", XL_ROW[4], "Incoming", "1 min 5 s", "65 seconds"]
+    conn = _sheet(tmp_path, "Call Log", head, row)
+    payload = _payload(conn)
+    flags = _flags(payload)
+    assert "field_written_twice" in flags and "duration_written_twice" not in flags
+    assert "calls_with_two_lengths" not in payload and "call_lengths_written" not in payload
+
+
+def test_one_text_that_names_people_twice_over_is_listed_once(tmp_path):
+    head = ["Sender", "Phone Number", "From", "To", "Direction", "Timestamp", "Body"]
+    row = [None, "+15550004\n+15550003", "+15550001", "+15550002", "Incoming", XL_ROW[4], "hello"]
+    payload = _payload(_sheet(tmp_path, "SMS Messages", head, row))
+    (table,) = payload["tables"]
+    assert table["flag_counts"]["text_names_several"] == 1
+    assert _flags(payload)["text_names_several"] == ["SMS Messages!2"]

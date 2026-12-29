@@ -127,11 +127,6 @@ _ATTENTION_COUNTERS = {
         "File ids listed more than once in taggedFiles with different paths; attachments naming "
         "them were not linked to any file, so those files were not hashed"
     ),
-    "calls_side_names_several": (
-        "Calls that name more than one caller or more than one callee (a group call, or a name in "
-        "one field and a number in another); that side was left empty, because a call stores one "
-        "party on each side, and each one's account was recorded"
-    ),
     "calls_with_extra_parties_dropped": (
         "Calls listing more than one caller or callee, where only the first of each was kept"
     ),
@@ -163,13 +158,14 @@ _ATTENTION_COUNTERS = {
         "guessed)"
     ),
     "messages_sides_written_twice": (
-        "Messages that name two different senders, or write one party's identifier, role or owner "
-        "mark twice with two different values, imported with no direction and no sender or "
-        "receiver"
+        "Messages that name, or may name, two different senders, or write one party's "
+        "identifier, role or owner mark twice with two different values, imported with no "
+        "direction and no sender or receiver"
     ),
     "calls_sides_written_twice": (
-        "Calls that name two different callers, or write one party's identifier, role or owner "
-        "mark twice with two different values, imported with no direction and no caller or callee"
+        "Outgoing calls that name, or may name, two different callers, or calls that write one "
+        "party's identifier, role or owner mark twice with two different values, imported with no "
+        "direction and no caller or callee"
     ),
     "messages_not_owner_mark_without_known_owner": (
         "Messages whose sender is marked not the phone owner on an app where the package names "
@@ -640,9 +636,9 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     ),
     "sides_written_twice": (
         "attention",
-        "{n} name{s0} two different senders, or write{s0} one party's identifier, role or owner "
-        "mark twice with two different values, so {they} {have} no direction and no sender or "
-        "receiver; open each in {tool} before reading who sent {them}.",
+        "{n} name{s0}, or may name, two different senders, or write{s0} one party's identifier, "
+        "role or owner mark twice with two different values, so {they} {have} no direction and "
+        "no sender or receiver; open each in {tool} before reading who sent {them}.",
     ),
     "body_written_twice": (
         "attention",
@@ -658,8 +654,8 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "attention",
         "{n} {have} another field written twice with two different values (such as the app, the "
         "status, the receiver, or a time whose second value has no offset or cannot be read). "
-        "Two receivers of a message were both kept; of any other field, one was read. Open each "
-        "in {tool} to see both.",
+        "Two receivers of a message were both kept; of any other field, at most one was used. "
+        "Open each in {tool} to see both.",
     ),
     "sender_also_receiver": (
         "attention",
@@ -669,15 +665,21 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "call_sides_disagree": (
         "attention",
         "{n} {have} statements that disagree on who called whom (direction columns that "
-        "disagree, two callers, one party's identifier, role or mark written twice, "
-        "owner marks against the stated direction, the owner on both sides, or one "
-        "party on both sides), so {they} {have} no direction and no caller or callee; open "
-        "each in {tool}.",
+        "disagree, two callers or what may be two on an outgoing call, one party's "
+        "identifier, role or mark written twice, owner marks against the stated direction, the "
+        "owner on both sides, or one party on both sides), so {they} {have} no "
+        "direction and no caller or callee; open each in {tool}.",
     ),
     "call_side_names_several": (
         "attention",
-        "{n} {have} more than one caller or more than one callee, so that side was left empty; "
-        "open each in {tool} to see who was on {them}.",
+        "{n} {have}, or may have, more than one caller or more than one callee, of whom only the "
+        "first was stored on the call; open each in {tool} to see who was on {them}.",
+    ),
+    "side_named_unsurely": (
+        "attention",
+        "{n} {have} a sender, receiver, caller or callee that only another column names, by a name "
+        "alone or as one of several people, so that side was left empty; open each in {tool} to "
+        "see who was on {them}.",
     ),
     "text_names_several": (
         "attention",

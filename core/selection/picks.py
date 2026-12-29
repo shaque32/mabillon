@@ -210,10 +210,10 @@ def whole_messages(words: str, index: Index) -> tuple[str, ...]:
     w = _words_of(index)
     if not key:
         marks = _marks(folded)
-        return tuple(sorted(w.marks.get(marks, ()))) if marks else ()
+        return tuple(sorted(set(w.marks.get(marks, ())))) if marks else ()
     if len(key) > SHORT_WORDS:
         return ()
-    return tuple(sorted(w.short.get(key, ())))
+    return tuple(sorted(set(w.short.get(key, ()))))  # its two texts may read the same
 
 
 def _parts(folded: str) -> str:

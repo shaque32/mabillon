@@ -76,6 +76,8 @@ from core.contracts import CONTRACTS_VERSION, EvidenceStatus, Stance, canonical_
 from core.db import apply_schema
 from core.enrich.records import kind_of
 from core.ingest import rows_digest
+from core.ingest.account_codes import decoder
+from core.ingest.cellebrite_common import NO_SIDE_KEY, SEVERAL_ON_A_SIDE_KEY
 from core.llm import cloud
 from core.report import html as report_html
 from core.report.record_names import RecordNames
@@ -399,6 +401,18 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                     for (_c, parent), val in zip(cols, row[1:], strict=True):
                         if val is not None:
                             want[parent].add(str(val))
+        listing = conn.execute("SELECT source_id, payload_json FROM source_coverage").fetchall()
+        for source_id, payload in listing:
+            # everyone a shipped group call, or a shipped record with no side, names: the report
+            # shows them beside it (`item_note`)
+            no_side = json.loads(payload).get(NO_SIDE_KEY) or {}
+            listed = json.loads(payload).get(SEVERAL_ON_A_SIDE_KEY) or {}
+            codes = {a for i in no_side.keys() & (want["messages"] | want["calls"])
+                     for a in no_side[i]}  # fmt: skip
+            for i in listed.keys() & want["calls"]:
+                codes.update(a for side in listed[i].values() for a in side)
+            if codes:
+                want["accounts"].update(decoder(conn, source_id)(codes))
         for table in ("messages", "calls", "contacts", "attachments", "threads", "accounts"):
             keep[table] = {r for i, r in _ids(conn, table).items() if i in want[table]}
         for table in ("locations", "message_recipients", "translations"):

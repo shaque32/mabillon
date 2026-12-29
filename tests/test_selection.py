@@ -23,6 +23,7 @@ from core.audit.context import context_ids
 from core.audit.invariants import check_report_text
 from core.contracts import ExcerptSplit
 from core.db import connect
+from core.enrich.records import TEXTS_APART
 from core.report.html import render_report
 from core.report.selection import Links, Totals, claim_note, selection_html, totals
 from core.restore.store import add_exhibit
@@ -273,6 +274,20 @@ def test_names_and_redactions_are_not_looked_up(conn) -> None:
     # ¶13 quotes the contact name "Катя"; until the affidavit PDF embedded a Cyrillic font it read
     # back as "■■■■", which was skipped for having no letters.
     assert _unit(audit, "¶13").lookups[0].skipped == "a name in the case, not a quoted message"
+
+
+def test_a_message_whose_two_texts_read_the_same_is_one_message(conn) -> None:
+    """Its record writes "tmrw" twice, with and without a mark."""
+    with conn:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET text = text || ' REYES answered \"tmrw\".'"
+            " WHERE label = '12'"
+        )
+        conn.execute(
+            "UPDATE messages SET body = ? WHERE body = 'tmrw'", (f"Tmrw.{TEXTS_APART}tmrw",)
+        )
+    word = _unit(selection_audit(conn), "¶12").lookups[-1]
+    assert len(word.hits) == len(set(word.hits)) == 2  # the reply on both phones
 
 
 def test_a_message_that_is_just_a_quoted_single_word_is_never_counted_as_left_out(conn) -> None:

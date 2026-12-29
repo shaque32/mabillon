@@ -216,6 +216,27 @@ def party(m: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def last_field_first(row: dict[str, Any], side: str) -> list[dict[str, Any]]:
+    """The parties of a call's From, To or Parties: of one written in several fields those of
+    the last first (a list before a single party), which is the call's; the others after."""
+    last = last_fields(row, side)
+    held = sorted(
+        model_list(row, side),
+        key=lambda m: (m.get("place") in last, m.get("place") or []),
+        reverse=True,
+    )
+    return [p | {"read_first": m.get("place") in last} for m in held
+            if (p := party(m)) is not None]  # fmt: skip
+
+
+def last_fields(row: dict[str, Any], side: str) -> list[Any]:
+    """The places of the last list of that name and of the last field that holds one party,
+    whether or not that party has a name or an identifier."""
+    named = [m.get("place") for m in model_list(row, side)]
+    kinds = [[at for at in named if at and at[0] is many] for many in (True, False)]
+    return [max(k) for k in kinds if k] or [None]
+
+
 def parties(row: dict[str, Any], *names: str) -> list[dict[str, Any]]:
     return [p for m in model_list(row, *names) if (p := party(m)) is not None]
 
@@ -317,9 +338,9 @@ def one_time(value: str | None) -> dict[str, Any]:
 
 
 def duration(row: dict[str, Any]) -> int | None:
-    """The call's length; None when it writes two that differ (one not read left aside)."""
-    lengths = {one_duration(v.strip()) for v in written(row, "duration")} - {None}
-    return lengths.pop() if len(lengths) == 1 else None
+    """The call's length as its first value gives it; None when two that can be read differ."""
+    lengths = [one_duration(v.strip()) for v in written(row, "duration")]
+    return lengths[0] if lengths and len({*lengths} - {None}) == 1 else None
 
 
 def one_duration(t: str) -> int | None:
@@ -1129,21 +1150,49 @@ def record_state(row: dict[str, Any]) -> str | None:
 
 
 def _call_parties(
-    row: dict[str, Any],
+    row: dict[str, Any], direction: str | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """A call's callers (From, Parties with role From), callees (To, Parties with role To) and
-    parties with no From or To role."""
-    frm = parties(row, "from")
-    to = parties(row, "to")
-    unroled = []
-    for p in parties(row, "parties"):
-        if p["role"] == "from":
-            frm.append(p)
-        elif p["role"] == "to":
-            to.append(p)
-        else:
-            unroled.append(p)
+    parties with no From or To role. Where only a further field names a side, and by a name
+    alone, the call is read by the last fields only."""
+
+    def not_known(side: list[dict[str, Any]], others: list[dict[str, Any]]) -> bool:
+        by_name = {plain(p["name"]) for p in side if p["ident"] is not None}
+        return bool(side) and not any(p["read_first"] for p in side) and any(
+            p["ident"] is None and not p["owner"] and plain(p["name"]) not in by_name
+            for p in side + others
+        )  # fmt: skip
+
+    frm, to, unroled = _places(row, direction, False)
+    # those with no role that no side holds: which one they are on is not said
+    others = [p for p in unroled if not p["owner"] and not any(p is q for q in frm + to)]
+    if any(not_known(side, others) for side in ([frm, to] if frm or to else [others])):
+        frm, to, unroled = _places(row, direction, True)
     return with_identifier(frm), with_identifier(to), unroled
+
+
+def _places(
+    row: dict[str, Any], direction: str | None, last_only: bool
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    frm, to, both = (
+        [p for p in last_field_first(row, side) if p["read_first"] or not last_only]
+        for side in ("from", "to", "parties")
+    )
+    columns = any(p["read_first"] for p in frm + to)
+    frm += [p for p in both if p["role"] == "from"]
+    to += [p for p in both if p["role"] == "to"]
+    unroled = [p for p in both if p["role"] not in ("from", "to")]
+    lead = [p for p in both if p["read_first"]]
+    if (frm or to) and lead and not columns and not any(p["role"] in ("from", "to") for p in lead):
+        # the last Parties field gives no role and another does: it is read as if alone (C8-C11)
+        mine, theirs = [p for p in lead if p["owner"]], [p for p in lead if not p["owner"]]
+        if direction == "outgoing":
+            frm, to = [*mine, *frm], [*theirs, *to]
+        elif direction in ("incoming", "missed"):
+            frm, to = [*theirs, *frm], [*mine, *to]
+        else:  # no direction says which side they are on: none is stored
+            frm, to = [], []
+    return frm, to, unroled
 
 
 def call_app(row: dict[str, Any]) -> str:
@@ -1164,10 +1213,10 @@ def call_sides_disagree(
     direction, columns = call_reading(row)
     if columns:
         return "direction_columns_disagree"  # C1
-    frm, to, unroled = _call_parties(row)
+    frm, to, unroled = _call_parties(row, direction)
     numbers = call_app(row)
     both = model_list(row, "from", "to", "parties")
-    if party_twice(both, numbers) or two_people(frm, numbers):
+    if party_twice(both, numbers) or (direction == "outgoing" and two_people(frm, numbers)):
         return "sides_written_twice"  # C1'
     if any(owner_and_not(side, numbers) for side in (frm, to, unroled)):
         return "sides_written_twice"  # C1': one party, marked true and false
@@ -1178,7 +1227,7 @@ def call_sides_disagree(
         return "owner_marks_disagree"  # C2
     if not frm and not to and len({account(p) for p in unroled if p["owner"]}) > 1:
         return "owner_marks_disagree"  # C3
-    if to and to[0]["ident"] is not None and to[0]["ident"] in [p["ident"] for p in frm]:
+    if frm and to and to[0]["ident"] is not None and to[0]["ident"] == frm[0]["ident"]:
         return "one_party_both_sides"  # C4
     if direction in ("incoming", "missed") and (
         any(p["owner"] for p in frm) or (known and to and all(p["not_owner"] for p in to))
@@ -1197,13 +1246,12 @@ def _call_sides(
     """Caller and callee by rows C7-C13 (none on a call rows C1-C6 decide)."""
     if call_sides_disagree(row, account_apps):
         return None, None
-    app = call_app(row)
 
     def only(side: list[dict[str, Any]]) -> dict[str, Any] | None:
-        """C13: a side that names two parties not shown to be one stores neither."""
-        return None if not side or two_people(side, app) else side[0]
+        """C13: of a side that names several, the first."""
+        return side[0] if side else None
 
-    frm, to, unroled = _call_parties(row)
+    frm, to, unroled = _call_parties(row, direction)
     if frm or to or not unroled:
         return only(frm), only(to)  # C7
     owners = [p for p in unroled if p["owner"]]
