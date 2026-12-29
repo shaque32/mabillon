@@ -302,7 +302,7 @@ def _limits(r: PageReader) -> list[Part]:
                 f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
                 " in that zone."
             )
-    out += aside
+    out += aside + r.zones.limits()
     for x in w.links:
         if x["status"] == "confirmed":
             app, ident, _, _ = f.accounts[x["account_id"]]
@@ -486,6 +486,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         "The rules' exact words, the rule version and run, and how each core assumption was"
         f" covered: Appendix, {c.id}."
     )
+    out += [x for x, _ in r.zones.lines(r.zones.held(c))]
     if c.assumptions:
         out.append(
             (

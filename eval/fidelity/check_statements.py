@@ -13,13 +13,17 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 
+from eval.fidelity.case_facts import utc
 from eval.fidelity.check_near import NearMiss, weekday
 from eval.fidelity.near_misses import DATE, RECORD
+from eval.fidelity.phone_zones import HELD, WRITTEN, PhoneZones, ends, reread
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
 _IDS = rf"(?:{ID}(?:, {ID})*)"
@@ -54,7 +58,8 @@ SENTENCE = re.compile(
 class Statements:
     """The checks of one case, read against its records."""
 
-    def __init__(self, case_db: Path) -> None:
+    def __init__(self, case_db: Path, zones: PhoneZones | None = None) -> None:
+        self.zones = zones
         self.c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
         self.account = {
             i: f"{app} {ident}".casefold()
@@ -116,15 +121,63 @@ class Statements:
     # ---- the sentences
 
     def run(self) -> None:
-        for claim, name, searched, ids, detail, params in self.c.execute(
+        for claim, name, searched, ids, detail, params, outcome in self.c.execute(
             "SELECT a.claim_id, r.check_name, r.searched, r.record_ids_json, r.detail,"
-            " a.params_json FROM check_results r JOIN assumptions a ON a.id = r.assumption_id"
+            " a.params_json, r.outcome FROM check_results r"
+            " JOIN assumptions a ON a.id = r.assumption_id"
             " ORDER BY r.id"
         ).fetchall():
             if name in (RECORD, DATE):
                 self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
                 continue
             self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
+            self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome)
+
+    def zone(self, where: str, params: dict, detail: str, outcome: str) -> None:
+        """A result not used because another time zone would change it: the zone is the one its
+        window is read in and a phone's file states, no words of the claim write one, the answers
+        were as it says when the audit began, and its window holds other records in the other
+        zone."""
+        if not re.search(r"Waits for the examiner|Not used, as the answer", detail):
+            return
+        self.read["results another zone would change"] += 1
+        m, at = HELD.search(detail), ends(params)
+        if m is None or at is None or self.zones is None:
+            self.bad.append((where, f"a held result in a form no check reads: {detail[-200:]!r}"))
+            return
+        w, z = params["window"], self.zones
+        mine = z.phones(params, z.at_audit)
+        bad = [] if outcome == "inconclusive" else [f"stored as {outcome}"]
+        bad += [] if m["zone"] == w["tz"] else [f"its window is read in {w['tz']}"]
+        bad += [] if mine else ["no phone waits for an answer about this zone"]
+        bad += ["the other result is the same one"] * (m["was"] == m["would"])
+        if WRITTEN.search(str(w.get("raw") or "")):
+            bad.append(f"the claim writes its own zone: {w['raw']!r}")
+        if (m["said"] or "") != z.said(mine, z.at_audit):
+            bad.append(f"the answers were {z.said(mine, z.at_audit) or 'not given'}")
+        if m["two"] and at[1] - at[0] <= timedelta(hours=1):
+            bad.append("its window is no longer than an hour")
+        if m["other"]:
+            try:
+                there = reread(*at, w["tz"], m["other"], m["other"])
+            except (ValueError, KeyError):
+                there = at
+            if self.inside(*at) == self.inside(*there):
+                bad.append(f"the window holds the same records in {m['other']}")
+        self.bad += [(where, f"{x}: {m[0]!r}") for x in bad]
+
+    def inside(self, a: datetime, b: datetime) -> tuple[int, int]:
+        """Where a window falls among the times of the case's records."""
+        return bisect_left(self.times, a), bisect_right(self.times, b)
+
+    @cached_property
+    def times(self) -> list[datetime]:
+        got = [
+            utc(x)
+            for table in ("messages", "calls", "locations")
+            for (x,) in self.c.execute(f"SELECT ts_utc FROM {table}")  # noqa: S608
+        ]
+        return sorted(t for t in got if t is not None)
 
     def near(self, where: str, params: dict, searched: str, detail: str, ids: list[str]) -> None:
         """A near miss, whole: every sentence of it is known and true."""
