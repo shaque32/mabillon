@@ -223,9 +223,11 @@ def _is_title(b: _BodyPara) -> bool:
     if _A_TITLE.match(line) or (line.isupper() and len(line) < 120):
         return True
     words = re.findall(r"[^\W\d_][\w'’-]*", line)
-    alone = "\n" not in b.first.strip() and b.first_page == b.last_page and len(line) < 80
-    capitals = all(w[0].isupper() or w in _IN_A_TITLE for w in words) and words[0][0].isupper()
-    return alone and len(words) > 1 and capitals and not re.search(r"[.,;:?!]$", line)
+    if len(words) < 2 or len(line) >= 80 or b.first_page != b.last_page:
+        return False
+    if "\n" in b.first.strip() or re.search(r"[.,;:?!]$", line):
+        return False
+    return words[0][0].isupper() and all(w[0].isupper() or w in _IN_A_TITLE for w in words)
 
 
 def _lacks_only_its_stop(a: _BodyPara, b: _BodyPara | None) -> bool:

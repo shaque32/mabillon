@@ -420,16 +420,22 @@ def _same_record(text: str, places: Sequence[Place]) -> bool:
     return bool(theirs & {c.at for c in _clocks(text) or []})
 
 
-_DIGITS = re.compile(r"(?<![\w./-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\w/-]|\.\d)")
+_DIGITS = re.compile(
+    rf"(?<![\w./-])(?:(\d{{1,2}})([/.-])(\d{{1,2}})(?:\2(\d{{4}}|\d{{2}}))?"
+    rf"|(\d{{1,2}})[/ -]?({stated._MON})[/ -]?(\d{{4}}|\d{{2}}))(?![\w/-]|\.\d)",
+    re.IGNORECASE,
+)
 
 
 def _in_digits(text: str) -> list[DayKey]:
-    """The days written as "5/7/2026", the month first unless there is no such month."""
+    """The days written as "5/7/2026", "5/7" or "7MAY2026", the month first in digits unless there
+    is no such month. Read wide: it only says what a claim did not make up."""
     out: list[DayKey] = []
     for m in _DIGITS.finditer(text):
-        a, b, year = int(m[1]), int(m[3]), int(m[4])
-        month, day = (a, b) if a <= 12 else (b, a)
-        out.append((month, day, year + 2000 if year < 100 else year))
+        a, b = int(m[1] or 0), int(m[3] or m[5])
+        month, day = (stated.MONTHS[m[6].lower()], b) if m[6] else (a, b) if a <= 12 else (b, a)
+        year = m[4] or m[7]
+        out.append((month, day, int(year) + (2000 if len(year) == 2 else 0) if year else None))
     return out
 
 

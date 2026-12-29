@@ -27,14 +27,30 @@ NINE = f"On {D}, at 9:20 p.m., ROSS called VANN."
         "At 11:50 p.m. ROSS called VANN, who called LUNA.",
         "Having called ROSS at 11:55 p.m., VANN texted LUNA.",
         "VANN texted LUNA after ROSS called at 11:55 p.m.",
+        # a length that says how long, or who came first, and not when
+        "At 11:55 p.m. ROSS called VANN again. ROSS arrived at the lot ten minutes before VANN.",
+        "At 10:40 p.m., VANN texted ROSS. ROSS arrived at the motel two hours before LUNA.",
+        "At 11:50 p.m. ROSS called VANN again. VANN met LUNA and they spoke for five minutes.",
+        "At 11:50 p.m. ROSS called VANN, who then drove to the lot and waited five minutes.",
+        "At 11:55 p.m. ROSS called VANN. The call lasted two minutes and VANN then drove off.",
+        # the time of the record named, not of what is told
+        "VANN replied to ROSS's message of 11:55 p.m.",
+        "In response to the message sent at 11:55 p.m., VANN drove to the lot.",
         # noon or midnight, morning or evening
         "At 12:15, VANN texted ROSS.",
         "At 12:59, VANN texted ROSS.",
         "At 10:15, VANN texted ROSS.",
         "At 09:55, VANN texted ROSS.",
+        # any time from 10 p.m. on, whatever is said of it
+        "At 10:00 p.m., VANN texted ROSS.",
+        "Forty minutes later, VANN texted ROSS.",
+        "VANN slept from 9:40 p.m. to 10:30 p.m.",
         # an earlier time told later
         "At 9:00 a.m. ROSS called VANN again.",
         "At 4:10 p.m. ROSS called VANN again.",
+        "At 4:10 p.m., ROSS called VANN and they spoke for two minutes before hanging up.",
+        "At 4:10 p.m., VANN asked ROSS what had happened that night.",
+        "At 4:10 p.m., VANN texted LUNA about that night.",
     ],
 )
 def test_no_day_once_a_midnight_may_have_passed(own) -> None:
@@ -59,6 +75,12 @@ def test_a_night_told_between_two_mornings_counts() -> None:
     assert _kept(source, "At 10:00 p.m. ROSS called VANN.", D) is None
 
 
+def test_a_length_counts_from_the_latest_time() -> None:
+    source = f"On {D}, at 8:00 p.m., ROSS met VANN. At 11:30 p.m., ROSS called VANN."
+    own = "An hour after that call, VANN texted ROSS about the 8:00 p.m. meeting."
+    assert _kept(source, own, D) is None
+
+
 def test_every_sentence_of_the_dated_paragraph_counts() -> None:
     own = "After the 9:20 p.m. call, during that meeting, VANN texted ROSS."
     source = f"{NINE} Three hours later VANN met ROSS. ROSS was arrested on May 9, 2026."
@@ -77,17 +99,17 @@ def test_a_day_written_without_spaces_counts(day) -> None:
     ("source", "own"),
     [
         (NINE, "At 9:50 p.m. ROSS called VANN again."),
-        (NINE, "At 11:50 p.m. ROSS called VANN again."),
         (NINE, "Thirty minutes later, at 9:50 p.m., ROSS called VANN again."),
         (NINE, "Ten minutes after that call, VANN texted ROSS."),
         (NINE, "Ten minutes after the 9:20 p.m. call, VANN texted ROSS."),
-        (NINE, "At 11:05 p.m. ROSS called VANN. The call lasted two minutes."),
+        (NINE, "At 9:35 p.m. ROSS called VANN. The call lasted two minutes."),
         (f"On {D}, at 21:20, ROSS called VANN.", "At 21:55, VANN texted ROSS."),
         (f"On {D}, at 13:20, ROSS called VANN.", "Earlier that day, at 12:15, VANN texted ROSS."),
         (f"On {D}, at 0920 hours, ROSS called VANN.", "At 1215 hours, VANN texted ROSS."),
-        (NINE, "At 10:05 p.m. VANN texted ROSS, and five minutes later ROSS called VANN."),
+        (NINE, "At 9:35 p.m. VANN texted ROSS, and five minutes later ROSS called VANN."),
         (f"On {D}, at 9:20 a.m., ROSS called VANN.", "At 4:10 p.m. VANN texted ROSS."),
         (NINE, "Earlier that day, at 4:10 p.m., VANN texted ROSS."),
+        (NINE, "VANN texted ROSS at 4:10 p.m. that day."),
     ],
 )
 def test_a_day_that_no_midnight_can_part_is_kept(source, own) -> None:

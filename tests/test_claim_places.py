@@ -189,6 +189,25 @@ def test_a_date_in_digits_told_in_words_is_not_a_stray_one() -> None:
 
 
 @pytest.mark.parametrize(
+    "day", ["7MAY2026", "07MAY26", "7/May/2026", "7-May-26", "5/7", "05.07.2026"]
+)
+def test_a_date_in_any_short_form_is_not_a_stray_one(day) -> None:
+    para = f"On {day}, ROSS answered the message quoted in paragraph 3."
+    assert places.stray_days("On May 7, 2026, ROSS answered the message.", para, ()) == []
+    assert places.stray_days("On May 8, 2026, ROSS answered the message.", para, ()) != []
+
+
+@pytest.mark.parametrize(
+    "thing", ["running iOS 16.7.10", "with version 7.10.22", "in case number 24-12-1234"]
+)
+def test_a_version_or_a_case_number_is_no_date(thing) -> None:
+    rows = ("On May 1, 2026, ROSS called VANN.", f"The phone, {thing}, was read.")
+    doc = _doc([("1", rows[0]), ("2", rows[1]), ("3", "At 9:15 p.m., VANN texted ROSS.")])
+    (p,) = pointers(doc[-1].text, doc[-1].id, doc)
+    assert p.paragraph_id == doc[0].id
+
+
+@pytest.mark.parametrize(
     "day", ["5-7-2026", "05.07.2026", "2026/05/07", "5/7", "7MAY2026", "5/7/2026"]
 )
 def test_set_up_never_says_no_date_beside_a_date_in_digits(day) -> None:

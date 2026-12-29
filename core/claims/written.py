@@ -115,15 +115,16 @@ APP_NAMES = (
 _APP = re.compile(rf"\b{APP_NAMES}(?=s?\b)")
 
 
-# short names of an app. "TG" and "WA" are other things too, so such a claim is marked, not dropped
+# short names of an app; "WA" and "TG" only in capitals, since they are other things too
 _SHORT = {
     "facebook": "fb",
     "instagram": "ig|insta",
     "snapchat": "snap",
-    "whatsapp": "wa",
-    "telegram": "tg",
     "imessage": "imsg",
 }
+
+
+_CAPITALS = {"whatsapp": re.compile(r"(?<!\w)WA(?!\w)"), "telegram": re.compile(r"(?<!\w)TG(?!\w)")}
 
 
 def apps_not_in(text: str, paragraph: str) -> list[str]:
@@ -134,6 +135,8 @@ def apps_not_in(text: str, paragraph: str) -> list[str]:
 
     def written(app: str) -> bool:
         low = app.casefold()
+        if low in _CAPITALS and _CAPITALS[low].search(paragraph):
+            return True
         loose = r"[\s'’\x02\u00ad\u2010-]{0,3}".join(low)
         short = f"|{_SHORT[low]}" if low in _SHORT else ""
         return re.search(rf"\b{low}|(?<!\w)(?:{loose}{short})s?(?!\w)", have) is not None

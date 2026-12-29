@@ -1127,7 +1127,7 @@ def test_no_day_past_midnight_by_a_length_or_a_later(own) -> None:
     "own",
     [
         "Thirty minutes later, at 9:50 p.m., ROSS called VANN again.",
-        "At 9:50 p.m. ROSS called VANN again, and ten minutes later VANN texted ROSS.",
+        "At 9:40 p.m. ROSS called VANN again, and ten minutes later VANN texted ROSS.",
         "At 9:50 p.m. ROSS called VANN again.",
     ],
 )
@@ -1228,3 +1228,21 @@ def test_a_line_that_goes_on_with_the_sentence_is_no_title(tmp_path) -> None:
     ex = extract.create(conn, model=FakeModel(respond=lambda _p: '{"claims": []}'), reuse=False)
     cut = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).cut
     assert {c.paragraph_id for c in cut} == {"para:gd1:1", "para:gd1:2"}
+
+
+@pytest.mark.parametrize("line", ["(212) 555-0142", "$4,500", "05/04/2026 9:05", "* * *"])
+def test_a_line_without_letters_after_a_missing_full_stop_stops_nothing(tmp_path, line) -> None:
+    conn = _db(tmp_path)
+    for i, (n, t) in enumerate((("1", FIVE + " at the number"), (None, line)), start=1):
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET label = ?, text = ?, char_end = ? WHERE para_no = ?",
+            (n, t, len(t), i),
+        )
+    conn.commit()
+    ex = extract.create(conn, model=FakeModel(respond=lambda _p: '{"claims": []}'), reuse=False)
+    propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW)
+
+
+def test_the_word_was_is_no_app(tmp_path) -> None:
+    para = AT + "called DIAZ. The call was short. DIAZ was in Tacoma."
+    assert _proposed(tmp_path, para, AT + "called DIAZ on WhatsApp.") is None
