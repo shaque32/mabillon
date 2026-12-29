@@ -1,4 +1,4 @@
-## 2026-12-29: The citation tracer reads the question about a phone's time zone (0.8.3)
+## 2026-12-29: The citation tracer reads the question about a phone's time zone (0.8.4)
 - Changed: this branch prints things the tracer did not know, and it stops on what it does not
   know. `eval/fidelity/phone_zones.py` (new, imports nothing from `core/` or `ui/`) reads:
   - the Case page's question: each phone whose zone only its file states, the zone, the three
@@ -20,4 +20,4 @@
 - Open: a claim whose audit is older than an answer shows as "Not current", which the tracer does
   not read; only the report's limitations are read there.
 - Affects: none (evaluation only)
-- Status doc: pending: in the version list, the citation tracer's version becomes 0.8.3.
+- Status doc: pending: in the version list, the citation tracer's version becomes 0.8.4.
