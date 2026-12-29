@@ -3682,6 +3682,7 @@ def forget_names() -> None:
     audit still on its claim when the case is locked reads them once more)."""
     _identifier_patterns.cache_clear()
     _plain_main_clause_re.cache_clear()
+    re.purge()  # Python keeps the text of the last patterns compiled, names and all
 
 
 encryption.on_lock(forget_names)

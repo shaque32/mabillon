@@ -4320,12 +4320,14 @@ def cases_page(
     single_locked: bool = False,
     single_blocked: str | None = None,
     single_shut: bool = False,
+    unread: str | None = None,
 ) -> str:
     """rows: (folder name, case name, one-line state, lock state: plain | locked | open | unknown).
     single: the database path when the screen was started on one case database (`--db`),
     which has no cases folder; single_locked when that database is encrypted and locked;
     single_blocked: why that database cannot be opened for review (a broken audit log);
     single_shut when it is neither, but closed (e.g. its drive went away and is back).
+    unread: why the cases folder cannot be read, said in place of its cases.
 
     The first screen after install: the case list, then one card to make a case. One button is
     primary, the likely next click: "Make the case" while there are no cases, a lone case's
@@ -4377,6 +4379,8 @@ def cases_page(
                 "<td class='go'>" + page.form("/case/open", fields, "inline") + "</td></tr>"
             )
         out.append("</tbody></table>")
+    elif unread is not None:
+        out.append(f"<div class='flash err'>{e(unread)}</div>")
     else:
         out.append("<p class='empty'>No cases yet.</p>")
     out.append(f"<p class='where'>Cases folder: <span class='mono'>{e(home)}</span></p>")

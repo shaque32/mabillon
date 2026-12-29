@@ -709,6 +709,9 @@ def test_screen_says_when_the_cases_folder_cannot_be_read(app, open_case, monkey
     monkeypatch.setattr(cases, "list_cases", gone)
     page = get(app, "/cases")
     assert page.status == 200 and "The cases folder cannot be read" in page.text
+    assert "No cases yet" not in page.text
+    post(app, "/case/open", case="synthetic-screen")
+    assert "Not opened: the cases folder cannot be read" in get(app, "/cases").text
 
 
 @pytest.mark.parametrize("path", ["/case/lock", "/setup"])
@@ -753,10 +756,14 @@ def test_screen_lock_drops_a_refused_claim_and_the_names_the_filler_read(app, op
     typed = "Synthetic claim: guilty"  # a word the screen never says, so it keeps what was typed
     post(app, "/claim/add", paragraph="1", text=typed, id="X1", type="none")
     assert app._claim_draft is not None and typed in app._typed
+    get(app, "/claims", q="synthetic words")
+    assert app._last_view is not None
     assumption_filler._identifier_patterns("synthetic_dana")
     assumption_filler._plain_main_clause_re(("Synthetic Dana",))
     app._close_locked()  # as when its key file fails: no form follows to replace what was typed
     assert app.case is None and app._claim_draft is None and not app._typed
+    assert app._last_view is None
+    assert "ynthetic" not in str(list(re._cache)) + str(list(re._cache2))
     assert assumption_filler._identifier_patterns.cache_info().currsize == 0
     assert assumption_filler._plain_main_clause_re.cache_info().currsize == 0
 

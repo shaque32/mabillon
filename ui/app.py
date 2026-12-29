@@ -395,6 +395,7 @@ class App:
         self.last_check = None
         self._claim_draft = None
         self._typed = []
+        self._last_view = None  # with the words last searched for
         self._forget(case)
 
     def _close_missing(self) -> str | None:
@@ -561,7 +562,7 @@ class App:
         if not sent or self.case is None or sent == _case_key(self.case):
             return None
         meant = sent
-        if self.home is not None:
+        with contextlib.suppress(ReviewError):  # the cases folder cannot be read: no name for it
             meant = next((c.name for c in self._listed() if _case_key(c) == sent), sent)
         return (
             f"Nothing was saved: that page was for the case {meant}, but {self.case.name} is "
@@ -1328,17 +1329,16 @@ class App:
     # -- cases
 
     def _listed(self) -> list[cases.Case]:
-        """The cases in the cases folder; none, and a message, while the folder cannot be read."""
+        """The cases in the cases folder. ReviewError while the folder cannot be read."""
         try:
             return [] if self.home is None else cases.list_cases(self.home)
         except OSError as err:
-            if self.flash is None:
-                why = err.strerror or err
-                self.flash = (f"The cases folder cannot be read ({why}). Is its drive there?", True)
-            return []
+            why = err.strerror or err
+            raise ReviewError(
+                f"the cases folder cannot be read ({why}). Is its drive there?"
+            ) from err
 
     def _cases(self) -> Response:
-        listed = self._listed()
         page = self._page()
         if self.home is None:
             single, locked, blocked = self.single, False, None
@@ -1351,7 +1351,11 @@ class App:
             shut = single is not None and self.case is None and not locked and blocked is None
             path = str(single.db if single else "")
             return self._html(pages.cases_page(page, None, [], path, locked, blocked, shut))
-        rows = []
+        rows, listed, unread = [], [], None
+        try:
+            listed = self._listed()
+        except ReviewError as err:
+            unread = str(err)[0].upper() + str(err)[1:]
         for c in listed:
             lock = "unknown"
             try:
@@ -1373,7 +1377,7 @@ class App:
             except (*db.Error, InvariantViolation) as err:
                 state = f"cannot read: {err}"
             rows.append((c.folder.name, c.name, state, lock))
-        return self._html(pages.cases_page(page, self.home, rows, None))
+        return self._html(pages.cases_page(page, self.home, rows, None, unread=unread))
 
     def _new_case(self, f: dict[str, str]) -> str:
         if self.home is None:
@@ -2205,7 +2209,9 @@ class App:
         """The names a person chose that a page may print and the case may not hold, each with what
         it is: the examiner's, and each case's with its place on this computer."""
         names = [(self.expert or "", "examiner"), (str(self.home or ""), "folder")]
-        listed = self._listed()
+        listed: list[cases.Case] = []
+        with contextlib.suppress(ReviewError):  # a folder that cannot be read names no case
+            listed = self._listed()
         for c in (*listed, *(x for x in (self.case, self.single, self._gone) if x is not None)):
             names += [(c.name, "case name"), (c.folder.name, "folder")]
             names += [(str(c.folder), "folder"), (str(c.db), "file name")]
