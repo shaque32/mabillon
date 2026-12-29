@@ -8,6 +8,7 @@ import pytest
 
 import eval.run_pipeline as rp
 from core import pipeline
+from core.audit import zone_hold
 from core.audit.rules import Counted, decide_verdict
 from core.bundle import export
 from core.bundle.verify import FAIL, verify_bundle
@@ -321,7 +322,8 @@ class _Supports(PhraseLabeler):
 
 def test_the_extra_records_dismissed_reach_the_report_and_the_bundle(tmp_path):
     """case04 C27, signed Contradicted: "3 SMS messages", and the phone holds five that day."""
-    conn = rp.build_case("case04", tmp_path / "case04.db")
+    # the examiner says each phone kept the zone its file states (phone-zone hold), as the eval does
+    conn = rp.build_case("case04", tmp_path / "case04.db", zone_answer=zone_hold.KEPT)
     gold = GoldKey(rp.load_jsonl(rp.gold_path("case04"), rp.GoldClaim))
     comps = rp.model_free_components(conn, rp.assumption_sheet("case04"), gold)
     comps.labeler = _Supports()
@@ -363,7 +365,8 @@ def test_the_page_lists_the_counted_records_no_item_shows(tmp_path):
     then lists them, and does not say there is no evidence."""
     from ui.pages import Page, _basis, claim_page
 
-    conn = rp.build_case("case04", tmp_path / "case04.db")
+    # the examiner says each phone kept the zone its file states (phone-zone hold), as the eval does
+    conn = rp.build_case("case04", tmp_path / "case04.db", zone_answer=zone_hold.KEPT)
     gold = GoldKey(rp.load_jsonl(rp.gold_path("case04"), rp.GoldClaim))
     comps = rp.model_free_components(conn, rp.assumption_sheet("case04"), gold)
     comps.labeler = PhraseLabeler()

@@ -198,6 +198,9 @@ blockquote.claimtext { font: 600 var(--t4)/var(--l4) var(--sans); border: 0; pad
   text-decoration-color: var(--line-strong); }
 .pg-claim .checklist a.done:hover { color: var(--ink); }
 .pg-claim .checklist > li > .meta { grid-column: 2 / -1; }
+/* beside the window: the signed line when a result read in it waits on a phone's zone */
+.pg-claim .checklist > li > .zone-waits { grid-column: 2 / -1; margin: 0; max-width: none;
+  font: 400 var(--t1)/var(--l1) var(--sans); color: var(--ink); text-wrap: pretty; }
 .pg-claim .checklist > li > .picks { grid-column: 2 / -1; display: flex; flex-wrap: wrap;
   gap: var(--s2); margin: var(--s2) 0 var(--s1); }
 .pg-claim .pick { display: inline-flex; align-items: center; gap: var(--s2); height: 32px;

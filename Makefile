@@ -1,6 +1,6 @@
 PY ?= python3
 
-.PHONY: install lint fmt test changelog eval eval-model-free eval-case02 eval-signed-cases eval-fake eval-real eval-hostile validation-card check synth fixtures report stancedata
+.PHONY: install lint fmt test changelog eval eval-model-free eval-case02 eval-signed-cases eval-zone-unanswered eval-fake eval-real eval-hostile validation-card check synth fixtures report stancedata
 
 install:
 	$(PY) -m pip install -e ".[dev]"
@@ -31,7 +31,7 @@ ASSUMPTION_SPEC ?= $(if $(wildcard eval/gold/case01/assumptions.jsonl),eval/gold
 # false supported on case01. The unreviewed run (0 supported by design) is reported beside it,
 # then the red-team run, which fails if a structurally blocked claim goes supported, then
 # case02, reported and never gated (it gates paying pilots, not merges).
-eval: eval-model-free eval-hostile eval-case02 eval-signed-cases
+eval: eval-model-free eval-hostile eval-case02 eval-signed-cases eval-zone-unanswered
 
 eval-model-free:
 	$(PY) -m eval.run_pipeline --mode model-free --assumption-spec $(ASSUMPTION_SPEC) --repeat
@@ -57,6 +57,12 @@ eval-signed-cases:
 		$(PY) -m eval.run_eval --case eval/gold/$$c --gold eval/gold/$$c/gold.jsonl \
 			--predictions eval/out/$$c/signed_sheet/predictions.jsonl --report-only || exit 1; \
 	done
+
+# Every run above answers the phone-zone question "Yes, it kept this zone" for each phone at
+# case setup (core/audit/zone_hold.py). One line: what case01's unreviewed run and the signed
+# cases decide with it unanswered, out of what they decided answered (eval/zone_unanswered.py).
+eval-zone-unanswered:
+	@$(PY) -m eval.zone_unanswered --cases case01 $(SIGNED_CASES)
 
 # The pipeline on the eval stand-ins from eval/pipeline_fakes.py; not gated.
 eval-fake:

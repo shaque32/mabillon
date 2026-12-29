@@ -24,9 +24,10 @@ from collections.abc import Collection, Iterable
 from urllib.parse import quote as urlquote
 
 from core import pipeline
-from core.audit import challenge, near_miss, testability
+from core.audit import challenge, near_miss, testability, zone_hold
 from core.audit.context import ContextLine, build_context
 from core.contracts import (
+    Assumption,
     AssumptionKind,
     CheckOutcome,
     EvidenceItem,
@@ -2873,6 +2874,29 @@ def _opposed(st: ClaimState) -> set[str]:
 PART_ICON = {"ok": "list", "con": "x-ring", "no": "ring", "na": "ring"}
 
 
+# the phone-zone question (core/audit/zone_hold.py, signed 2026-12-25; ui/zone_question.py): its
+# anchor on the Case overview, where the claim page links to it
+ZONE_QUESTION = "zone-question"
+
+
+def _zone_waits(conn: sqlite3.Connection, st: ClaimState, a: Assumption, shown: set[str]) -> str:
+    """Beside a window of the claim page, for each of the assumption's results held on a phone's
+    zone (zone_hold.zone_lines), each line once on the page: while the question is unanswered,
+    the signed line with a link to the question on the Case page; once answered "No" or "I don't
+    know", the line that says the result is not used; nothing once answered "Yes"."""
+    lines = [(x, w) for x, w in zone_hold.zone_lines(conn, [a], st.checks) if x not in shown]
+    if not lines:
+        return ""
+    shown.update(x for x, _w in lines)
+    return "".join(
+        f"<p class='zone-waits'>{e(x)} <a href='/#{ZONE_QUESTION}'>The question is on the Case "
+        "page</a></p>"
+        if waits
+        else f"<p class='zone-waits'>{e(x)}</p>"
+        for x, waits in lines
+    )
+
+
 def _must_be_true(
     conn: sqlite3.Connection,
     st: ClaimState,
@@ -2918,6 +2942,7 @@ def _must_be_true(
     tally: Counter[str] = Counter()
     # core lines first, and among those the ones with items that wait for the expert
     order = sorted(st.assumptions, key=lambda a: (not a.is_core, not picks.get(a.id)))
+    waits_shown: set[str] = set()  # each signed waits line once on the page
     for n, a in enumerate(order, 1):
         cv = coverage.get(a.id) if current else None
         tier_attr = ""
@@ -2959,7 +2984,9 @@ def _must_be_true(
             f"<li class='{mark}'{tier_attr}><span class='own p{n}'></span>"
             f"<span class='st'>{icon(mark_icon or PART_ICON[mark.split()[0]])}</span>"
             f"<div class='ttl'>{plain_ids(conn, a.text)}</div>"
-            f"<span class='said'>{e(said_)}</span>"
+            # beside the window: the signed line when a result read in it waits on a phone's zone
+            + _zone_waits(conn, st, a, waits_shown)
+            + f"<span class='said'>{e(said_)}</span>"
             + (f"<span class='counts'>{state}</span>" if state else "")
             + f"<div class='meta'>{e(GAP_TOPICS[a.kind])} · {e(role)}</div>"
             + (f"<div class='picks'>{labels}</div>" if labels else "")

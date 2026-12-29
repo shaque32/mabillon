@@ -82,14 +82,25 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db
-from core.audit import challenge, invariants, near_miss, quotes, rules, stance, told_or_typed
+from core.audit import (
+    challenge,
+    invariants,
+    near_miss,
+    quotes,
+    rules,
+    stance,
+    told_or_typed,
+    zone_hold,
+)
 from core.audit import testability as testability_mod
 from core.audit._llm_json import ModelUnavailable
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES, asks_the_records
+from core.audit.checks import _common as checks_common
 from core.audit.checks._common import Row
 from core.audit.checks.count import look_alike_groups
 from core.contracts import (
@@ -398,6 +409,9 @@ class Components:
     # The case's cloud choice (core/casework/cloud.py CloudChoice.record()), kept in the run's
     # config so the report says why this run's stance labels came from where they did.
     cloud: dict[str, object] | None = None
+    # The phone-zone hold (core/audit/zone_hold.py, signed 2026-12-25): a check result read in a
+    # zone only the file states waits when another zone would change it. On.
+    zone_hold: bool = True
 
     def names(self) -> dict[str, str]:
         def name(obj: object) -> str:
@@ -1132,6 +1146,27 @@ class _Run:
         # (calls_digest), so a stored call edited later no longer matches.
         self.claim_calls: list[str] = []
         self.hypotheses: explain.Case | None = None  # loaded once, by the challenge step
+        self.zone_hold = zone_hold.ZoneHold.build(conn) if c.zone_hold else None
+        self.near_phones: dict[str, list[str]] = {}  # claim id -> near_held's phones (hold on)
+
+    def near_held(self, claim_id: str) -> dict[str, list[str]]:
+        """For the claim's audit-log entry: the phones whose near miss the phone-zone hold
+        dropped on one of its assumptions (zone_hold.NEAR_HELD), or {} when none."""
+        phones = self.near_phones.get(claim_id)
+        return {zone_hold.NEAR_HELD: phones} if phones else {}
+
+    def _raw_checks(self, assumptions: Sequence[Assumption]) -> list[CheckResult]:
+        """The claim's own checks on these assumptions, with no hold: the phone-zone hold reads
+        the near miss each zone gives from them. With the hold on, each is judged by it
+        (ZoneHold.judge): run, or given by an earlier run that would go the same way."""
+        out = []
+        for a in assumptions:
+            for chk in self.c.checks:
+                applies = getattr(chk, "applies_to", None)
+                if applies is None or applies(a):
+                    hold = self.zone_hold
+                    out.append(hold.judge(chk, a, self.conn) if hold else chk.run(a, self.conn))
+        return out
 
     def _write(self, sql: str, params: tuple) -> None:
         if self.pending is None:
@@ -1421,24 +1456,40 @@ class _Run:
             )
             checks.append(r)
 
-        for a in assumptions:
+        # With the phone-zone hold on, the claim's checks read the case once (each rerun in
+        # another zone reads it from memory: reads_kept); nothing they read is written meanwhile.
+        with checks_common.reads_kept(conn) if self.zone_hold else nullcontext():
+            for a in assumptions:
+                for chk in c.checks:
+                    applies = getattr(chk, "applies_to", None)
+                    if applies is not None and not applies(a):
+                        continue
+                    r = self.zone_hold.check(chk, a, conn) if self.zone_hold else chk.run(a, conn)
+                    if r.assumption_id != a.id:
+                        raise invariants.InvariantViolation(
+                            f"check {r.id} answered {r.assumption_id}"
+                        )
+                    keep(r)
+            # Rules 0.9.0, rule 1c: the nearest record is read once the claim's own checks have
+            # run, since it is given only where every one of them stayed open.
+            own = {a.id for a in assumptions}
             for chk in c.checks:
-                applies = getattr(chk, "applies_to", None)
-                if applies is not None and not applies(a):
+                after = getattr(chk, "after", None)
+                if after is None:
                     continue
-                r = chk.run(a, conn)
-                if r.assumption_id != a.id:
-                    raise invariants.InvariantViolation(f"check {r.id} answered {r.assumption_id}")
-                keep(r)
-        # Rules 0.9.0, rule 1c: the nearest record is read once the claim's own checks have run,
-        # since it is given only where every one of them stayed open.
-        own = {a.id for a in assumptions}
-        for chk in c.checks:
-            after = getattr(chk, "after", None)
-            for r in after(assumptions, tuple(checks), conn) if after is not None else ():
-                if r.assumption_id not in own or r.outcome is not CheckOutcome.INCONCLUSIVE:
-                    raise invariants.InvariantViolation(f"check {r.id} is not a near miss")
-                keep(r)
+                near = (
+                    self.zone_hold.after(chk, assumptions, tuple(checks), conn, self._raw_checks)
+                    if self.zone_hold
+                    else after(assumptions, tuple(checks), conn)
+                )
+                for r in near:
+                    if r.assumption_id not in own or r.outcome is not CheckOutcome.INCONCLUSIVE:
+                        raise invariants.InvariantViolation(f"check {r.id} is not a near miss")
+                    keep(r)
+            if self.zone_hold:
+                dropped = {d for a in own for d in self.zone_hold.near_held.get(a, ())}
+                if dropped:
+                    self.near_phones[claim.id] = sorted(dropped)
 
         # Rules 0.4.0: a failed check on an assumption the testability step proposed waits
         # for the expert's confirm, so it neither decides the verdict nor settles the claim.
@@ -1706,6 +1757,7 @@ def run_audit(
                         "decided_at_utc": iso(decision.decided_at_utc),
                         "claim_sha256": claim_digest(conn, claim.id),
                         "progress_sha256": progress_digest(conn, result.run_id, claim.id),
+                        **run.near_held(claim.id),
                     },
                 )
                 for entry in result.challenge.get(claim.id, []):  # one entry per search

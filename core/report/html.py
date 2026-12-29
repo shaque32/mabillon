@@ -80,9 +80,9 @@ import html
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
 
@@ -95,6 +95,7 @@ from core.audit import (
     near_miss,
     rules,
     testability,
+    zone_hold,
 )
 from core.audit.assumption_filler import WIDER_APPS
 from core.contracts import (
@@ -320,7 +321,15 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 # 0.54.2: a claim whose typed words do not fit it, beside a call that may hold them, says so, not
 #   "no record was searched"; "no check settles" for the other untested claims' step and rule 3a.
 #   0.54.0 and 0.54.1 are PRs #396 and #398, merged before.
-REPORT_VERSION = "0.54.2"
+# 0.55.0 (the phone-zone hold, signed 2026-12-25,
+#   core/audit/zone_hold.py): each answer about a phone's time zone is listed in Limitations like
+#   a given zone, with the signed question and answer and who gave it and when; a phone answered
+#   "I don't know", or one with results that wait (or a near miss the hold dropped) and no answer
+#   yet, says those results are not used, and an answer newer than the audit says the audit did
+#   not use it; beside the window of a claim with a held result, the signed line while the
+#   question is unanswered, or a line that says the answer given means it is not used
+#   (zone_hold.zone_lines).
+REPORT_VERSION = "0.55.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -872,11 +881,95 @@ def tier_legend() -> str:
     )
 
 
+# what each answer about a phone's time zone means for the results that wait for it
+# What an answer means for the results it concerns, said of the results, never of a claim's
+# verdict, which other evidence can still decide (fidelity reading, overseer's ruling 2026-12-29).
+_ZONE_ANSWER_MEANS = {
+    zone_hold.KEPT: "Results that another zone would change stand as read in that zone.",
+    zone_hold.OTHER: "Results that another zone would change are not used: Mabillon does not "
+    "read another zone for the phone.",
+    zone_hold.UNKNOWN: "Results that another zone would change are not used.",
+}
+# In place of that sentence when the answer is newer than the audit the report shows.
+_ZONE_ANSWER_AFTER = "The audit in this report ran before this answer and did not use it."
+
+
+def _audit_started(conn: sqlite3.Connection) -> tuple[datetime | None, list[dict]]:
+    """(when the audit whose checks the report's verdicts rest on started, that audit's claim
+    entries): the latest completed run, or for a verdict re-run the audit its evidence came
+    from. (None, []) before any audit."""
+    run = pipeline.last_run(conn)
+    if run is None:
+        return None, []
+    source = run.get("evidence_from_run", run["run_id"])
+    row = conn.execute(
+        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
+    ).fetchone()
+    return (_utc(row[0]) if row else None), pipeline.finished_claims(conn, source)
+
+
+def _utc(text: str) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
+
+
+def zone_answers(
+    conn: sqlite3.Connection, device_labels: dict[str, str], states: Sequence[ClaimState] = ()
+) -> list[str]:
+    """Limitations items for the phone-zone hold (core/audit/zone_hold.py, signed 2026-12-25):
+    each answer the examiner gave, listed like a given zone with the signed question and answer
+    and who gave it and when; and each phone with a result that waits whose question is not
+    answered."""
+    items: list[str] = []
+    words = dict(zone_hold.CHOICES)
+    given = zone_hold.answers(conn)
+    started, entries = _audit_started(conn)
+    # the answers the audit read: each phone's newest given by the time it started
+    used = zone_hold.answers(conn, started) if started is not None else {}
+
+    def item(did: str, a: zone_hold.Answer, means: str) -> str:
+        label = device_labels.get(did) or a.label or did
+        return (
+            "<li><strong>The answer about a phone's time zone is an expert statement, not a "
+            f"finding.</strong> The file of {q(label)} ({e(did)}) states one time zone, "
+            f"{e(a.zone)}. Asked \u201c{e(zone_hold.QUESTION.format(zone=a.zone))}\u201d, "
+            f"{e(a.actor)} answered on {e(a.at_utc)}: \u201c{e(words[a.answer])}\u201d. "
+            f"Mabillon did not verify it. {e(means)}</li>"
+        )
+
+    for did, a in sorted(given.items()):
+        at = _utc(a.at_utc)
+        late = started is not None and at is not None and at > started
+        if late and did in used:  # the answer this audit did use, then the newer one
+            items.append(item(did, used[did], _ZONE_ANSWER_MEANS[used[did].answer]))
+        items.append(item(did, a, _ZONE_ANSWER_AFTER if late else _ZONE_ANSWER_MEANS[a.answer]))
+    ids = {st.claim.id for st in states}
+    near = [d for p in entries if p.get("claim_id") in ids for d in p.get(zone_hold.NEAR_HELD, ())]
+    waiting = zone_hold.held_phones(conn, ((st.assumptions, st.checks) for st in states), near)
+    for did, label, zone in zone_hold.asked(conn):
+        if did not in waiting or did in given:
+            continue
+        items.append(
+            "<li><strong>A question about a phone's time zone is not answered.</strong> The file "
+            f"of {q(device_labels.get(did) or label)} ({e(did)}) states one time zone, {e(zone)}. "
+            f"The question \u201c{e(zone_hold.QUESTION.format(zone=zone))}\u201d is not "
+            "answered. Results that another zone would change are not used until it is.</li>"
+        )
+    return items
+
+
 def _limitations(
-    conn: sqlite3.Connection, srcs: list[tuple], labels: set[str] | None = None
+    conn: sqlite3.Connection,
+    srcs: list[tuple],
+    labels: set[str] | None = None,
+    states: Sequence[ClaimState] = (),
 ) -> str:
     """`labels`: the verdict labels the report's claims carry, so only those are defined
-    (None: define every label)."""
+    (None: define every label). `states`: the report's claims, so a phone whose results wait
+    for an answer about its time zone that nobody gave yet is listed."""
     items: list[str] = [tier_legend()]
 
     def used(label: str) -> bool:
@@ -920,6 +1013,7 @@ def _limitations(
             f"{e(by)} said on {e(at)} that {q(device_labels.get(did, did))} ({e(did)}) kept time "
             f"in {e(zone)}; Mabillon did not read it, because {e(ZONE_CHANGED)}.</li>"
         )
+    items += zone_answers(conn, device_labels, states)
     for ident, by, at, names in account_names.named_by(conn):
         said = ", ".join(q(n) for n in names)
         items.append(
@@ -1409,6 +1503,13 @@ def _claim_block(
             out.append(f"<p class='signoff'><strong>{e(signed)}</strong>{note}</p>")
     coverage = {cv.assumption_id: cv for cv in (decision.coverage if decision else ())}
 
+    # beside the window, which the assumptions below state: for each window a result held on
+    # the phone's time zone was read in, the signed line while the question is unanswered, or
+    # the line that says the answer given means the result is not used
+    out += [
+        f"<p class='gap zone-wait'>{e(ln)}</p>"
+        for ln, _waits in zone_hold.zone_lines(conn, st.assumptions, st.checks)
+    ]
     if st.assumptions:
         out.append(
             "<table><thead><tr><th>Assumption</th><th>Kind</th><th>Core</th>"
@@ -1801,7 +1902,7 @@ def render_report(
     parts.append("</table>")
     parts.append(withheld_section(states))
 
-    parts.append(_limitations(conn, srcs, {st.label for st in states}))
+    parts.append(_limitations(conn, srcs, {st.label for st in states}, states))
     parts.append("<h2>Claims</h2>")
     whole = scope is None or scope.whole_phone
     case = explain.load(conn) if whole else None

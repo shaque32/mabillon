@@ -6,6 +6,7 @@ Part of the citation tracer (trace_citations.py); imports nothing from core/ or 
 from __future__ import annotations
 
 from eval.fidelity.page_tree import Node
+from eval.fidelity.phone_zones import ANSWERS, ON_CASE_PAGE, QUESTION
 from eval.fidelity.read_words import GO, PageReader, rule
 
 KINDS = {
@@ -42,4 +43,33 @@ def _menu(r: PageReader, n: Node) -> object:
     r.listed(
         n, [r.said(x) for x in n.find("span", "cur")], [here or r.kind.capitalize()], "the menu"
     )
+    return GO
+
+
+@rule("home", "section.zone-question")
+def _zone_question(r: PageReader, n: Node) -> object:
+    """The question about each phone's time zone, once for a phone whose file states one, with the
+    answer given."""
+    z = r.zones
+    if n is not r.root.find("section", "zone-question")[0]:
+        r.fault("wrong text", n, "the question again", "the question once")
+    r.each(n, n.find("h2"), ["Each phone's time zone"])
+    choices = " ".join(f"⟦{k}⟧{v}" for k, v in ANSWERS.items())  # what each saves, and says
+    want = []
+    for i, zone in z.stated.items():
+        said = f"{r.facts.phones[i].label} {i} "
+        if i in z.now:
+            answer, by, at = z.now[i]
+            said += (
+                f"{ANSWERS[answer]}, answered by {by.removeprefix('expert:')} on {r.stamp(at)}."
+                f" {ON_CASE_PAGE.get(answer, '')} You can change it. A change applies when you run"
+                " the audit again. "
+            )
+        want.append(f"{said}{QUESTION.format(zone)} {choices} Save")
+    boxes = n.find("div", "zone-phone")
+    r.each(n, boxes, want)
+    for i, box in zip(z.stated, boxes, strict=False):
+        named = [x.attrs.get("value") for x in box.find("input") if x.attrs.get("name") == "device"]
+        if named != [i]:
+            r.fault("wrong text", box, ", ".join(map(str, named)), f"a form for {i}")
     return GO

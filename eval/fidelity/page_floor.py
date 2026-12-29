@@ -216,6 +216,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
     if r.kind == "home":
         yield "_overview", 1
         yield "_formats", int(bool(r.words.notices))
+        yield "_zone_question", int(bool(r.zones.stated))
     elif r.kind == "selection":
         yield "_quoted", 1
     elif r.kind == "front":

@@ -21,6 +21,7 @@ from core.audit.checks._common import (
     form_lines,
     in_window,
     involves_all,
+    keep_rows,
     local_str,
     may_be_same_line,
     other_form_rows,
@@ -487,6 +488,13 @@ def _may_have_placed(data: CaseData, side: Party, r: Row) -> bool:
 
 def _calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
     """Calls with an account in the set on either side, with their device and direction."""
+    kept = keep_rows(
+        data, ("caller_calls", frozenset(account_ids)), lambda: _read_calls(data, account_ids)
+    )
+    return [dict(r) for r in kept]
+
+
+def _read_calls(data: CaseData, account_ids: set[str]) -> list[dict[str, Any]]:
     ids = json.dumps(sorted(account_ids))
     out = []
     for cid, sid, dev, app, frm, to, direction, ts, raw, dur in data.conn.execute(

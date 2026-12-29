@@ -98,6 +98,7 @@ from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.claim_state import ClaimStates  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
+from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
 VERSION = "0.9.0"
@@ -3192,10 +3193,10 @@ def floor(tracer: Tracer, pages: dict[str, str], rep: Report) -> None:
         rep.add(UNTRACED, "timeline.html", "no record", "a Timeline that shows none was read")
 
 
-def statements(case_db: Path, rep: Report) -> None:
+def statements(case_db: Path, rep: Report, zones: PhoneZones | None = None) -> None:
     """What each check says of its records, read against them (check_statements.py). Its words
     are on the claim's page and the report as stored: claim_page proves that."""
-    s = Statements(case_db)
+    s = Statements(case_db, zones)
     try:
         s.run()
     finally:
@@ -3317,7 +3318,7 @@ def main(argv: list[str] | None = None) -> int:
         pages = {p.name: page_text(p, marks) for p in a.pages}
         floor(tracer, pages, rep)
     with stopping(rep, "checks", "statements"):
-        statements(a.case, rep)
+        statements(a.case, rep, tracer.reader.zones if tracer.reader is not None else None)
     with stopping(rep, "pages", "page_counts"):
         page_counts(a.case, _pairs(a.zone, "zone"), pages, rep)
     write(rep, a.out)
