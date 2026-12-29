@@ -88,8 +88,8 @@ def maybe_spoken(
         return None
     core = [a for a in _built(claim_id, proposals) if a.is_core]
     quoted = [a for a in core if a.params.quoted_text]
-    if any(_is_emoji(ch) for a in quoted for ch in a.params.quoted_text or ""):
-        return None  # nobody says one aloud
+    if any(_is_emoji(ch) and ch > "\u2190" for a in quoted for ch in a.params.quoted_text or ""):
+        return None  # nobody says one aloud (an accent, a degree or a trade mark sign is no emoji)
     # when the words were said, or the call they were said on ("on a call, REYES told DIAZ"). Not
     # the day "Monday" in the quote means (weekday_date)
     times = [a for a in core if a.template_id in ("record_time", "caller")]

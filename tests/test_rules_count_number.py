@@ -346,6 +346,9 @@ def test_the_extra_records_dismissed_reach_the_report_and_the_bundle(tmp_path):
     assert "3 are left, so the count no longer contradicts exactly 3." in page
     # counsel confirms the export from this list, so it names what stays in all the same
     said = "2 dismissed evidence items stay in all the same, with the expert's reasons"
+    kept = export.preview(conn, ("history",))
+    assert "it belongs to an earlier audit, or an override cites the item." in kept
+    assert "earlier audit," not in export.preview(conn, ())
     assert said in export.preview(conn, ()) and said not in export.preview(conn, export.PARTS)
     for include in ("all", None):
         out = tmp_path / f"{include}.zip"

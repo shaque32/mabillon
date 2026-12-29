@@ -4,12 +4,15 @@ claim exactly as before, and lets it lapse, named, when they do not (2026-11-04 
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from core import pipeline
+from core.audit.assumption_filler import FILLER_VERSION
+from core.audit.checks import CHECKS
 from core.bundle import export
 from core.bundle.verify import FAIL, verify_bundle
 from core.contracts import EvidenceStatus, Stance, Verdict
@@ -97,3 +100,22 @@ def test_a_rerun_of_an_older_audits_checks_says_so(reviewed):
     conn.execute("UPDATE pipeline_runs SET rule_version = '0.8.1'")
     said = redecide(conn, EXPERT).older_checks
     assert "made under rules 0.8.1" in said and "only the full audit runs it" in said
+
+
+def test_a_rerun_says_so_when_only_a_check_or_the_filler_changed(reviewed):
+    conn = reviewed
+    last = pipeline.last_run(conn)
+    run = last.get("evidence_from_run", last["run_id"])
+    conn.execute("UPDATE check_results SET check_version = '0.0.1' WHERE check_name = 'sender'")
+    assert "older version of the code" in redecide(conn, EXPERT).older_checks
+    conn.execute(
+        "UPDATE check_results SET check_version = ? WHERE check_name = 'sender'",
+        (CHECKS["sender"].version,),
+    )
+    assert redecide(conn, EXPERT).older_checks == ""
+    for version, says in ((FILLER_VERSION, False), ("1", True)):
+        conn.execute(
+            "INSERT INTO model_runs VALUES (?, ?, 'assumptions', 'm', 'x', '1', NULL, ?, NULL, ?)",
+            (f"mr:{version}", run, json.dumps({"code_version": version}), "2026-06-01T00:00:00Z"),
+        )
+        assert bool(redecide(conn, EXPERT).older_checks) is says
