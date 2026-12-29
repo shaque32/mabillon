@@ -1321,7 +1321,7 @@ def _handed_over(bare: str) -> str | None:
     def record_next(at: int) -> bool:
         """A record follows with no word that parts it from the phone ("the phone two texts")."""
         for n in range(at, min(at + 5, size)):
-            if plain[n] in _RECORDS or plain[n] in ("number", "numbers", "data"):
+            if plain[n] in _RECORDS or plain[n] in ("number", "numbers", "data", "nothing"):
                 return True
             if stops(n) or plain[n] in _ON_ITS_WAY | _CLAUSE_WORDS | _JOINS:
                 return False
@@ -1337,9 +1337,11 @@ def _handed_over(bare: str) -> str | None:
         return False
 
     for at in range(size):
-        if not _THING.fullmatch(plain[at]) or "'" in words[at].strip("'"):
+        # "Item 1 was returned", "sent Item 1 to DIAZ": the item is the phone itself
+        item = plain[at] in ("item", "exhibit") and at + 1 < size and plain[at + 1][:1].isdigit()
+        if not (item or _THING.fullmatch(plain[at])) or "'" in words[at + item].strip("'"):
             continue
-        end = at + 1 + (plain[at + 1 : at + 2] in (["card"], ["cards"]))
+        end = at + 1 + (item or plain[at + 1 : at + 2] in (["card"], ["cards"]))
         ends = end >= size or words[end - 1].endswith(".") or stops(end)
         # the phone's own words ("one of his old phones") begin at `head`
         head = at
@@ -1385,8 +1387,19 @@ def _handed_over(bare: str) -> str | None:
                         if not record_next(n + 1) and "," not in plain[end:n]:
                             return " ".join(words[head : n + 1])
                         break
-        # "phones were exchanged", "phones and 14 messages had been sent to DIAZ"
-        if not ends and not at_an_end:
+        # "on the phone sent to him by PETROV", never "14 messages on the phone sent to DIAZ"
+        if not ends and not item and lead in _ON_ITS_WAY and end + 1 < size:
+            of_a_record = head > 1 and plain[head - 2] in _RECORDS - {"times"}
+            if (
+                _HANDS_OVER.fullmatch(after)
+                and plain[end + 1] in ("to", "from", "by")
+                and (a_thing or not of_a_record)
+            ):
+                return " ".join(words[head : end + 1])
+        # "phones were exchanged", "phones and 14 messages had been sent to DIAZ"; "and the phone
+        # was returned" is about the phone, "from Item 1 and the phone were" about what they sent
+        plural = "was" not in plain[end : end + 4] and not (own and a_thing)
+        if not ends and lead not in _ON_ITS_WAY and not (lead in _JOINS and ways and plural):
             for n in range(end, min(end + 9, size)):
                 if stops(n) or plain[n] in _ON_ITS_WAY or (n > end + 1 and plain[n] == "that"):
                     break
@@ -1394,6 +1407,8 @@ def _handed_over(bare: str) -> str | None:
                     if handed(n + 1):
                         return " ".join(words[head : n + 2])
         if k < 0 or not _HANDS_OVER.fullmatch(plain[k]) or record_next(end):
+            continue
+        if item and k != head - 1:
             continue
         said = " ".join(words[k:end])
         if between == ["of"] and not plain[k].endswith("ed"):
