@@ -64,12 +64,20 @@ from core.ingest.cellebrite_common import (
     _listed,
     _messages,
     _Writer,
+    code_listed_accounts,
     coverage_payload,
     extraction_type,
+    identified_first,
+    named_once,
     norm,
     parse_parties,
     parse_time,
+    plain_name,
+    same_party,
+    says_one_time,
     text,
+    thread_parties,
+    unsurely,
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
@@ -90,7 +98,9 @@ IMPORTER_NAME = "axiom"
 # Direction, Call Type and Status is read for one: Incoming beside Call Type Missed is missed
 # (shared mapper, cellebrite 0.5.2).
 # 0.4.3: a Call Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
-IMPORTER_VERSION = "0.4.3"
+# 0.4.4: a hit that writes one field twice, or under two names, is read in full (shared mapper,
+# cellebrite 0.5.4).
+IMPORTER_VERSION = "0.4.4"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -211,6 +221,11 @@ def field_name(written: str) -> FieldName:
     return FieldName(written, norm(w))
 
 
+def _one_moment(a: FieldName, b: FieldName) -> bool:
+    """Whether two time fields of one name give one time: neither adds anything but a zone."""
+    return says_one_time(a.zone) and says_one_time(b.zone)
+
+
 def date_format_order(fmt: str | None) -> str | None:
     """'M/d/yyyy' -> 'mdy', 'd/M/yyyy' and 'dd.MM.yyyy' -> 'dmy', 'yyyy-MM-dd' -> 'ymd'."""
     if not fmt:
@@ -303,6 +318,15 @@ _READ_IN_FULL: dict[str, tuple[str, ...]] = {
     RecordKind.SMS.value: _SERVICE_NAMES,
     RecordKind.CALLS.value: (*_KIND_NAMES, *_CALL_FIELDS["video_call"]),
 }
+# Fields read from every name and repeat of theirs in a hit and compared (docs/ingest/sides.md,
+# "Written twice"), and those with a rule of their own; any other one written twice with two
+# values is listed
+_SENDER_ID = "sender id"
+_COMPARED = ("from_id", "body", "direction", "status", "duration")
+# the other sides of a record, read from every name and repeat too: a second one is another party
+_SIDES = ("to_id", "partner_id")
+_BY_RULE = frozenset({"ts", "type", "service", "kind", "video_call"})
+_MESSAGES_AND_CALLS = (RecordKind.CHATS.value, RecordKind.SMS.value, RecordKind.CALLS.value)
 _CONTACT_FIELDS: dict[str, tuple[str, ...]] = {
     "name": ("display name", "name", "full name", "contact name"),
     "first_name": ("first name",),
@@ -628,17 +652,42 @@ class _HitRow(Row):
     # names no party readable still reads as written (F1 of the scored import check)
     written_cells: dict[str, str] = field(default_factory=dict)
 
-    def parties(self, f: str) -> list[Party]:
+    def named(self, f: str) -> list[Party]:
         return list(self.party_lists.get(f, []))
 
+    def sides_repeated(self) -> bool:
+        """As Row's, its parties marked `further` where a further field gives them, and a call's
+        every Direction and Type in `kind`."""
+        sides = (p for f in ("from", "to", "parties") for p in self.party_lists.get(f, []))
+        return (
+            super().sides_repeated() or len(self.every("kind")) > 1 or any(p.further for p in sides)
+        )
+
     def written(self, f: str) -> bool:
-        return bool(self.party_lists.get(f)) or f in self.written_cells
+        sure = not unsurely(self.named(f)) or self.marked_owner(f)
+        return sure and (bool(self.party_lists.get(f)) or f in self.written_cells)
 
     def marked_owner(self, f: str) -> bool:
         t = self.written_cells.get(f)
         return any(p.owner for p in self.party_lists.get(f, [])) or (
             t is not None and any(_OWNER_RE.search(line) for line in t.splitlines())
         )
+
+
+def _all_parties(idents: list[Cell], name: Cell, blank: bool = False) -> list[Party]:
+    """The parties of every value of an identifier field, the name field's beside the first.
+    `blank`: the field read first is blank in this hit, so its name field alone may name anyone."""
+    first, *rest = idents or [None]
+    beside = _parties(first, name)
+    if blank and text(name) is None:
+        beside = [replace(p, further=True) for p in beside]
+    others = (p for cell in rest for p in parse_parties(cell))
+    return [*beside, *(replace(p, further=True) for p in others)]
+
+
+def _numbered(key: str, values: list[Cell]) -> dict[str, Cell]:
+    """key, key#2, key#3 ... -> each value (Row.every)."""
+    return {key if n == 1 else f"{key}#{n}": v for n, v in enumerate(values, 1)}
 
 
 def _parties(ident: Cell, name: Cell) -> list[Party]:
@@ -677,6 +726,9 @@ class _Mapper:
         self.marks: dict[str, list[str]] = {}
         self.authors: dict[str, str] = {}
         self.copies: list[Row] = []  # embedded copies of the artifact being mapped
+        # the artifact being mapped: its field names, and its app
+        self.aliases: dict[str, tuple[str, ...]] = {}
+        self.app: str | None = None
 
     def _resolve(
         self, art: Artifact, kind: str, tc: TableCoverage
@@ -688,19 +740,40 @@ class _Mapper:
         every = _READ_IN_FULL.get(kind, ())
         by_base: dict[str, FieldName] = {}
         for fn in names:
-            if fn.base in by_base:
-                tc.duplicate_columns.append(
-                    {"column": fn.written, "field": fn.base, "used": by_base[fn.base].written}
-                    | ({"read_for": "kind"} if fn.base in every else {})
-                )
-            else:
-                by_base[fn.base] = fn
+            by_base.setdefault(fn.base, fn)
         used: dict[str, FieldName] = {}
         for key, options in aliases.items():
             for a in options:
                 if a in by_base:
                     used[key] = by_base[a]
                     break
+        # a message's or call's field that is read, written twice, is compared record by record
+        # (_row); one Mabillon does not know, or a time field another stands before, is not
+        read = {fn.base for fn in used.values()}
+        read |= {a for key in (*_COMPARED, *_SIDES) for a in aliases.get(key, ())}
+
+        def again(base: str) -> dict[str, str]:
+            if base in every:
+                return {"read_for": "kind"}
+            compared = kind in _MESSAGES_AND_CALLS and base in read
+            return {"read_for": "compare"} if compared else {}
+
+        tc.duplicate_columns += [
+            {"column": fn.written, "field": fn.base, "used": by_base[fn.base].written}
+            | (again(fn.base) if _one_moment(by_base[fn.base], fn) else {})
+            for fn in names
+            if by_base[fn.base] is not fn
+        ]
+        # one field under two of its names: compared where every name is read, else named as a
+        # column not read (each time field is read in its turn, and named in a note)
+        for key in aliases if kind in _MESSAGES_AND_CALLS else ():
+            compared = {"read_for": "compare"} if key in (*_COMPARED, *_SIDES) else {}
+            for a in aliases[key] if key not in _BY_RULE else ():
+                if a in by_base and by_base[a] is not used[key] and a not in every:
+                    tc.duplicate_columns.append(
+                        {"column": by_base[a].written, "field": a, "used": used[key].written}
+                        | compared
+                    )
         known = {a for options in aliases.values() for a in options} | IGNORED_FIELDS
         tc.unknown_columns = [fn.written for fn in names if fn.base not in known]
         notes = []
@@ -713,8 +786,7 @@ class _Mapper:
             )
         for d in art.duplicates:
             tc.duplicate_columns.append(
-                {"column": d, "field": norm(d), "used": d}
-                | ({"read_for": "kind"} if field_name(d).base in every else {})
+                {"column": d, "field": norm(d), "used": d} | again(field_name(d).base)
             )
         return used, ts_fields, notes
 
@@ -772,6 +844,7 @@ class _Mapper:
         if art.hidden:
             self.cov.hidden_sheets.append(art.name)
         used, ts_fields, notes = self._resolve(art, kind, tc)
+        self.aliases, self.app = FIELDS[kind], app
         self.in_full = _READ_IN_FULL.get(kind, ())  # by the artifact, also when grouped as a chat
         tc.header_notes = notes
         if truncated:
@@ -801,19 +874,24 @@ class _Mapper:
         self.names = [field_name(n) for n in art.fields]
         self.further = art.further
         rows: dict[str, list[Row]] = {fn.written: [] for fn in ts_fields} or {"": []}
+        read_all = kind in _MESSAGES_AND_CALLS
         self.copies = []
         n_copies = 0
         for loc, hit in art.hits:
             if all(
-                text(hit.get(fn.written)) is None and not isinstance(hit.get(fn.written), datetime)
+                text(hit.get(fn.written)) is None
+                and not isinstance(hit.get(fn.written), datetime)
+                and not self._every(key, (fn.base,), loc, hit)
+                and not (read_all and key in (*_COMPARED, *_SIDES) and self._all(key, loc, hit))
                 for key, fn in used.items()
                 if key not in _NOT_CONTENT
             ) and all(text(hit.get(fn.written)) is None for fn in ts_fields):
                 tc.rows_skipped["no_values_in_known_columns"] += 1
                 _listed(tc.skipped_locators, "no_values_in_known_columns", loc)
                 continue
+            # the first time field filled, in another zone or written again too
             ts_used = next(
-                (fn for fn in ts_fields if _filled(hit.get(fn.written))),
+                (fn for fn in ts_fields if any(map(_filled, self._times(fn, loc, hit).values()))),
                 ts_fields[0] if ts_fields else None,
             )
             row = self._row(art.name, rkind, tc, used, ts_used, loc, hit)
@@ -843,20 +921,27 @@ class _Mapper:
         for written, group in rows.items():
             own = DateOrder()
             for r in group:
-                v = r.get("ts")
+                v = r.cell("ts")
                 if isinstance(v, str):
                     own.observe(v)
             fn = by_name.get(written)
-            offsets = {"ts": fn.offset} if fn is not None and fn.offset is not None else {}
+            offsets, orders = {}, {}
             order = self._order(tc, rkind, own, fn)
-            groups.append((group, TimeContext(order, None, offsets, tc)))
+            for i, same in enumerate(self._same_time(fn) if fn is not None else [], 1):
+                column = "ts" if i == 1 else f"ts#{i}"
+                if same.offset is not None:
+                    offsets[column] = same.offset
+                if i > 1:
+                    orders[column] = self._further_order(group, column, same, order)
+            groups.append((group, TimeContext(order, None, offsets, tc, orders)))
         return _Mapped(rkind, app, tc, groups)
 
     def _order(
         self, tc: TableCoverage, kind: RecordKind, own: DateOrder, ts: FieldName | None
     ) -> DateOrder:
         """The day/month order times are read with: stated at import, else the date format in
-        the time field's name, else the table's own values. Never assumed."""
+        the time field's name, else the table's own values. Never assumed: where a value can only
+        be read against the field's name, one that can be read both ways has no time."""
         if kind in (RecordKind.CONTACTS, RecordKind.ACCOUNTS) or ts is None:
             return own
         header = date_format_order(ts.date_format)
@@ -865,7 +950,7 @@ class _Mapper:
             tc.date_order_basis = "stated at import"
             want = self.stated
         elif header in ("dmy", "mdy"):
-            eff = DateOrder(int(header == "dmy"), int(header == "mdy"))
+            eff = DateOrder(int(header == "dmy"), int(header == "mdy")).merged(own)
             tc.date_order_basis = "field name"
             want = header
         else:
@@ -881,6 +966,107 @@ class _Mapper:
             self.cov.counters[counter] += own.mdy_votes if want == "dmy" else own.dmy_votes
         tc.date_order = eff.label
         return eff
+
+    def _further_order(
+        self, rows: list[Row], column: str, ts: FieldName, first: DateOrder
+    ) -> DateOrder:
+        """The day/month order a further time field is read with, as `_order` gives the first's:
+        stated at import, else its own name's date format, else its own values,
+        else the first's."""
+        if self.stated is not None:
+            return DateOrder(int(self.stated == "dmy"), int(self.stated == "mdy"))
+        said = date_format_order(ts.date_format)
+        own = DateOrder(int(said == "dmy"), int(said == "mdy"))
+        for r in rows:
+            if isinstance(v := r.cell(column), str):
+                own.observe(v)
+        if said in ("dmy", "mdy"):
+            against = own.mdy_votes if said == "dmy" else own.dmy_votes
+            if against:
+                self.cov.counters["values_contradicting_field_date_format"] += against
+        return own if own.label != "undecided" else first
+
+    def _same_time(self, ts: FieldName) -> list[FieldName]:
+        """The time field used, then every other of its name with another offset, zone or format.
+        One whose name adds something else ('- Delivered') may be another moment: not read."""
+        return [ts, *(fn for fn in self.names if fn.base == ts.base and fn.written != ts.written
+                      and _one_moment(ts, fn))]  # fmt: skip
+
+    def _times(self, ts: FieldName | None, loc: str, hit: dict[str, Cell]) -> dict[str, Cell]:
+        """Every value of the time field used, each under a name its offset is found by: 'ts',
+        'ts#2' for another field of its name, and 'ts#2.1' for that one written again."""
+        if ts is None:
+            return {"ts": None}
+        out: dict[str, Cell] = {}
+        for i, fn in enumerate(self._same_time(ts), 1):
+            out["ts" if i == 1 else f"ts#{i}"] = hit.get(fn.written)
+            again = self.further.get((loc, fn.written), ())
+            out |= {f"ts#{i}.{n}": v for n, v in enumerate(again, 1)}
+        return out
+
+    def _senders(
+        self, loc: str, hit: dict[str, Cell], name: Cell, blank: bool
+    ) -> tuple[list[Party], bool]:
+        """A message's senders, and whether its Sender ID is another identifier than theirs, or
+        does not carry the name they are written by: the record is then listed, not read as two
+        senders (Sender may hold a handle and Sender ID the app's own number for the same
+        account). An identifier beside a name is not added to it: a reply names the person by the
+        name alone. The phone owner's mark counts in either; on a Sender ID that is another
+        identifier than Sender's, with none on Sender, who sent it is not known, and both are
+        returned."""
+        app = self.app or "unknown"
+        cells = list(self._every("id", (_SENDER_ID,), loc, hit).values())
+        ids = [p for v in cells for p in parse_parties(v)]
+        stated = self._all("from_id", loc, hit, but=_SENDER_ID)
+        if not stated or not ids:  # one field names the sender, and Sender Name beside it
+            out = identified_first(_all_parties(stated or cells, name, blank))
+            other = text(name) if out else None
+            return out, other is not None and plain_name(other) != plain_name(out[0].name)
+        out = identified_first(_all_parties(stated, name, blank))
+        if not out:  # a Sender that names no one, or holds only the owner's mark
+            marked = any(_OWNER_RE.search(str(text(v))) for v in stated)
+            return [replace(p, owner=p.owner or marked) for p in ids], False
+        first = out[0]
+        one_id = ids[0].identifier is not None and all(same_party(p, ids[0], app) for p in ids)
+        if first.identifier is None and one_id and all(same_party(p, first, app) for p in out):
+            owner = any(p.owner for p in (*out, *ids))
+            named = plain_name(ids[0].name) == plain_name(first.name)
+            return [replace(first, owner=owner)], not named
+        apart = [p for p in ids if not any(same_party(p, q, app) for q in out)]
+        out = [replace(q, owner=q.owner or any(p.owner and same_party(p, q, app) for p in ids))
+               for q in out]  # fmt: skip
+        if not out[0].owner:
+            out += [p for p in apart if p.owner]
+        return out, bool(apart)
+
+    def _all(self, key: str, loc: str, hit: dict[str, Cell], but: str | None = None) -> list[Cell]:
+        """Every filled value of a hit's field, the name preferred first, one written twice
+        included; the field named `but` aside."""
+        found: list[Cell] = []
+        for a in self.aliases.get(key, ()):
+            if a == but:
+                continue
+            for fn in self.names:
+                if fn.base == a:
+                    found += [hit.get(fn.written), *self.further.get((loc, fn.written), ())]
+        return [v for v in found if text(v) is not None]
+
+    def _other_twice(
+        self, kind: RecordKind, used: dict[str, FieldName], loc: str, hit: dict[str, Cell]
+    ) -> str | None:
+        """'yes' when another field read from the hit is written twice with two values. A chat's
+        Partner beside its Participants is no such field: each names members, and all are kept."""
+        for key, fn in used.items():
+            if key in _COMPARED or key in _BY_RULE:
+                continue
+            members = key == "partner_id" and kind is RecordKind.CHATS
+            if key in _SIDES and not members:
+                said = self._all(key, loc, hit)
+            else:
+                said = list(self._every(key, (fn.base,), loc, hit).values())
+            if len({text(v) for v in said}) > 1:
+                return "yes"
+        return None
 
     def _every(
         self, key: str, bases: tuple[str, ...], loc: str, hit: dict[str, Cell]
@@ -906,7 +1092,17 @@ class _Mapper:
     ) -> Row:
         def get(key: str) -> Cell:
             fn = ts if key == "ts" else used.get(key)
-            return hit.get(fn.written) if fn is not None else None
+            if fn is None:
+                return None
+            first = hit.get(fn.written)
+            if key == "ts" or _filled(first):
+                return first
+            # a blank value says nothing: the first filled one of the field is its value
+            return next(iter(self._every(key, (fn.base,), loc, hit).values()), first)
+
+        def blank(key: str) -> bool:
+            """Whether the field read first for it is blank in this hit."""
+            return key in used and not _filled(hit.get(used[key].written))
 
         rec = text(get("recovery"))
         if rec is not None:
@@ -919,11 +1115,14 @@ class _Mapper:
         written: dict[str, str] = {}
         attachments: list[str] = []
         if kind in (RecordKind.CHATS, RecordKind.SMS):
-            senders = _parties(get("from_id"), get("from_name"))
-            to = _parties(get("to_id"), get("to_name"))
-            partner = _parties(get("partner_id"), get("partner_name"))
+            senders, id_apart = self._senders(loc, hit, get("from_name"), blank("from_id"))
+            to_ids = self._all("to_id", loc, hit)
+            to = _all_parties(to_ids, get("to_name"), blank("to_id"))
+            partner = _all_parties(
+                self._all("partner_id", loc, hit), get("partner_name"), blank("partner_id")
+            )
             parties = {"from": senders, "to": to}
-            to_cells = "\n".join(t for t in (text(get("to_id")), text(get("to_name"))) if t)
+            to_cells = "\n".join(t for v in (*to_ids, get("to_name")) if (t := text(v)))
             if to_cells:
                 written["to"] = to_cells
             if kind is RecordKind.CHATS:
@@ -933,51 +1132,54 @@ class _Mapper:
             values = {
                 "chat_id": get("chat_id"),
                 "chat_name": get("chat_name"),
-                "body": get("body"),
-                "ts": get("ts"),
-                "direction": get("direction"),
-                "type": get("type"),
+                **_numbered("body", self._all("body", loc, hit)),
+                **self._times(ts, loc, hit),
+                **_numbered("direction", self._all("direction", loc, hit)),
+                **_numbered("type", self._all("type", loc, hit)),
                 # a chat app's own Type or Service is not read: it is listed as a field that is not
                 **self._every("service", self.in_full, loc, hit),
-                "status": get("status"),
+                **_numbered("status", self._all("status", loc, hit)),
                 "deleted": get("deleted"),
                 "tag": get("tag"),
+                "written_twice": "yes" if id_apart else self._other_twice(kind, used, loc, hit),
             }
             att = text(get("attachment"))
             attachments = [a for a in (att or "").splitlines() if a.strip()]
-            if (
-                "ts" in used
-                and text(values["ts"]) is None
-                and not isinstance(values["ts"], datetime)
-            ):
+            if "ts" in used and not any(_filled(v) for k, v in values.items() if k[:2] == "ts"):
                 self._flag(artifact, tc, "no_time", loc)
             self._forwarded(artifact, kind, tc, loc, get, values, parties)
         elif kind is RecordKind.CALLS:
-            partner = _parties(get("partner_id"), get("partner_name"))
+            partner = _all_parties(
+                self._all("partner_id", loc, hit), get("partner_name"), blank("partner_id")
+            )
             parties = {
-                "from": _parties(get("from_id"), None),
-                "to": _parties(get("to_id"), None),
+                "from": _all_parties(self._all("from_id", loc, hit), None, blank("from_id")),
+                "to": _all_parties(self._all("to_id", loc, hit), None, blank("to_id")),
                 "parties": partner,
             }
+            lengths = self._all("duration", loc, hit)
+            read = [_duration(v) for v in lengths]
             values = {
-                "ts": get("ts"),
-                "duration": get("duration"),
+                **self._times(ts, loc, hit),
+                # one not read stays unread, so it never passes for the same length as another
+                **_numbered(
+                    "duration",
+                    [
+                        f"not read: {text(v)}" if d is None else d
+                        for v, d in zip(lengths, read, strict=True)
+                    ],
+                ),
                 "direction": get("direction"),
                 **self._every("status", _CALL_FIELDS["status"], loc, hit),
                 "deleted": get("deleted"),
                 **self._every("kind", _CALL_FIELDS["direction"], loc, hit),
                 **self._every("video_call", _CALL_FIELDS["video_call"], loc, hit),
+                "written_twice": self._other_twice(kind, used, loc, hit),
             }
-            raw = get("duration")
-            if text(raw) is not None and _duration(raw) is None:
+            if read and all(d is None for d in read):
                 self.cov.counters["call_durations_unread"] += 1
                 self._flag(artifact, tc, "duration_unread", loc)
-            values["duration"] = _duration(raw)
-            if (
-                "ts" in used
-                and text(values["ts"]) is None
-                and not isinstance(values["ts"], datetime)
-            ):
+            if "ts" in used and not any(_filled(v) for k, v in values.items() if k[:2] == "ts"):
                 self._flag(artifact, tc, "no_time", loc)
         elif kind is RecordKind.CONTACTS:
             name = text(get("name")) or " ".join(
@@ -1047,8 +1249,12 @@ class _Mapper:
         # account are the parent's from the start, not a temporary thread of the copy's own.
         chat_id = values["chat_id"]
         if kind is RecordKind.CHATS and text(chat_id) is None:
-            ps = parties.get("participants") or parties.get("from", []) + parties.get("to", [])
-            ids = sorted(p.identifier or f"name:{p.name}" for p in ps)
+            ps = parties.get("participants") or thread_parties(
+                parties.get("from", []),
+                named_once(parties.get("to", []), self.app or "unknown"),
+                self.app or "unknown",
+            )
+            ids = sorted({p.identifier or f"name:{p.name}" for p in ps})
             chat_id = "participants:" + "|".join(ids) if ids else f"row:{loc}"
         cv: dict[str, Cell] = {
             "chat_id": chat_id,
@@ -1261,6 +1467,7 @@ class AxiomImporter:
             _attach_copies(w, mp)
             w.flush()
             forwarded.mark(conn, cov.forwarded_records, cov.forwarded_from)
+            code_listed_accounts(conn, source.id, cov)
             payload = coverage_payload(
                 source,
                 IMPORTER_NAME,

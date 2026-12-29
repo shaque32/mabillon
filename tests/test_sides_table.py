@@ -260,9 +260,9 @@ def want_call(
         owner = "p" if a is True else "q" if b is True else None
         other = "q" if owner == "p" else "p"
         if stated == "outgoing":
-            return ("outgoing", owner, other, "C8") if owner else ("outgoing", None, "p", "C10")
+            return ("outgoing", owner, other, "C8") if owner else ("outgoing", None, "p", "C13")
         if stated in ("incoming", "missed"):
-            return (stated, other, owner, "C9") if owner else (stated, "p", None, "C11")
+            return (stated, other, owner, "C9") if owner else (stated, "p", None, "C13")
         return "unknown", None, None, "C12"
     if a is True and b is True:
         return "unknown", None, None, "C2"
@@ -312,13 +312,15 @@ def test_every_call_combination_is_stored_as_the_table_says(tmp_path, account):
         assert plain[loc]["party"] == {"caller": want[1], "callee": want[2]}, case
     assert ufdr_check.run(path).shareable["differences"] == 0
     rows = [want_call(*c, account)[3] for c in CALL_CASES]
-    assert set(rows) == {f"C{n}" for n in range(1, 13)}
+    # C10 and C11 decide a call with one party (test_a_call_with_one_party_and_no_role)
+    assert set(rows) == {f"C{n}" for n in range(1, 14)} - {"C10", "C11"}
     counts = payload["counts"]
     for counter, named in (
         ("calls_direction_columns_disagree", {"C1"}),
         ("calls_owner_marks_disagree", {"C2", "C3"}),
         ("calls_one_party_both_sides", {"C4"}),
         ("calls_direction_disagrees_with_owner_marks", {"C5", "C6"}),
+        ("calls_with_extra_parties_dropped", {"C13"}),
     ):
         assert counts.get(counter, 0) == sum(x in named for x in rows), counter
     (table,) = [t for t in payload["tables"] if t["record_type"] == "Call"]
@@ -326,6 +328,21 @@ def test_every_call_combination_is_stored_as_the_table_says(tmp_path, account):
         x in {"C1", "C2", "C3", "C4", "C5", "C6"} for x in rows
     )
     assert table["flag_counts"]["call_party_unattributed"] == rows.count("C12")
+    assert table["flag_counts"]["call_side_names_several"] == rows.count("C13")
+
+
+@pytest.mark.parametrize(
+    ("d", "want"), [("out", ("outgoing", None, "p")), ("in", ("incoming", "p", None))]
+)
+def test_a_call_with_one_party_and_no_role(tmp_path, d, want):  # C10, C11
+    call = model("Call", field("Source", APP), ts_field("TimeStamp", T), *D_COLUMNS[d],
+                 many("Parties", [_p("p", None, "General")]), id="k")  # fmt: skip
+    path = write_package(tmp_path / "one.ufdr", report_xml({"Call": [call]}))
+    conn, _payload = _import(path)
+    assert _calls(conn) == {"Call[1]": want}
+    plain = _plain_expectations(path, tmp_path / "plain")["Call[1]"]
+    assert (plain["direction"], *plain["party"].values()) == want
+    assert ufdr_check.run(path).shareable["differences"] == 0
 
 
 # ---------------------------------------------------------------- the shapes the scored check found
@@ -524,6 +541,11 @@ COUNTERS = [
     # (counter, the flag that lists it, one record of its row)
     ("messages_direction_columns_disagree", "direction_columns_disagree",
      _one_message(*_FROM_TO, field("Direction", "Outgoing"), field("Folder", "Inbox"))),
+    ("messages_sides_written_twice", "sides_written_twice",
+     _one_message(many("From", [_p("a1"), _p("c1")]), many("To", [_p("b1")]))),
+    ("calls_sides_written_twice", "call_sides_disagree",
+     _one_call(field("Direction", "Outgoing"),
+               many("Parties", [_p("a1", None, "From"), _p("c1", None, "From")]))),
     ("messages_owner_marks_disagree", "owner_marks_disagree",
      _one_message(one("From", _p("a1", True)), many("To", [_p("b1")]),
                   members=(_p("a1", False),))),
@@ -716,16 +738,17 @@ def test_a_top_level_sms_naming_no_app_compares_numbers_as_sms(tmp_path):
 def test_a_second_from_marked_the_owners_does_not_make_the_first_froms_message_outgoing(
     tmp_path,
 ):
-    """O reads the sender's own From: another From's mark is another identifier's."""
+    """Another From's mark is another identifier's. Two Froms naming two people: neither is taken
+    for the sender (row M1')."""
     models = _one_message(many("From", [_p("sam-id"), _p("me-id", True)]),
                           members=(_p("sam-id"), _p("me-id", True)))  # fmt: skip
     path = write_package(tmp_path / "two-from.ufdr", report_xml(models))
     conn, _payload = _import(path)
     (got,) = _messages(conn).values()
-    assert got[:2] == ("incoming", "sam-id")  # O "no": another id is marked the owner's
+    assert got[:2] == ("unknown", None)
     _check(path)
     plain = _plain_expectations(path, tmp_path / "plain")
-    assert plain["Chat[1]/Messages[1]"]["direction"] == "incoming"
+    assert plain["Chat[1]/Messages[1]"]["direction"] == "unknown"
 
 
 @pytest.mark.parametrize(("direction", "status"), [("Incoming", "Outgoing"), ("In", "Sent")])
@@ -1678,3 +1701,15 @@ def test_ufdr_check_catches_a_second_status_left_unread(tmp_path, monkeypatch):
     monkeypatch.setattr(cellebrite_common, "_direction_values", first_only)
     path = _written_twice_package(tmp_path / "tw.ufdr")
     assert ufdr_check.run(path).shareable["differences"] > 0
+
+
+def test_a_received_status_beside_the_owner_among_the_chats_members_is_no_difference(tmp_path):
+    """No To written: the chat's other member, marked the owner's, receives it (row M8's other
+    side); ufdr-check reads the members too."""
+    msg = _one_message(one("From", _p("a1")), field("Status", "Received"),
+                       members=(_p("a1"), _p("me-1", True)))  # fmt: skip
+    path = write_package(tmp_path / "member.ufdr", report_xml(msg))
+    conn, _payload = _import(path)
+    (got,) = _messages(conn).values()
+    assert got == ("incoming", "a1", ["me-1"])
+    _check(path)

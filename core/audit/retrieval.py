@@ -55,12 +55,13 @@ from core.audit.checks._common import SERVICE_CHANNELS, key, phone_message_app
 from core.audit.context import DEFAULT_WINDOW, context_ids
 from core.audit.record_index import Entry, Records, parse_ts
 from core.contracts import Assumption, EvidenceCandidate, ProvenanceTier, SourceRef
-from core.enrich.records import call_text
+from core.enrich.records import TEXTS_APART, call_text
 from core.enrich.text import digits, extract_terms, normalize, quoted
 
 # 0.4.1: two spellings the checks read as one account ("live:..." and "8:live:..." on Skype) are one
 # account here too, so a check never rests on a record the expert is not shown.
-RETRIEVER_VERSION = "0.4.1"
+# 0.4.2: a copy on another phone is found by either text of a record that writes two.
+RETRIEVER_VERSION = "0.4.2"
 ALL_KINDS = ("message", "call", "contact", "attachment")
 QUOTE_EDGE = timedelta(hours=24)  # quoted text this close outside a window is still returned
 MAX_QUOTE_EDGES = 4
@@ -618,8 +619,9 @@ def _near(ts_utc: str) -> tuple[str, str]:
 
 def _message_mirrors(records: Records, mid: str, ts: str | None, body: str) -> list[str]:
     """The same message on another phone: same app, same non-empty text, within two minutes."""
-    same = records.by_text.get(body, ())
-    if ts is None or not body.strip() or len(same) < 2:
+    texts = [t for t in body.split(TEXTS_APART) if t.strip()]  # two when the record writes two
+    same = {i for t in texts for i in records.by_text.get(t, ())}
+    if ts is None or len(same) < 2:
         return []
     rows = [records.entries[i] for i in same]
     own = next(e for e in rows if e.id == mid)

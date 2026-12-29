@@ -17,6 +17,7 @@ import pytest
 
 from eval.fidelity import plant_faults
 from eval.fidelity import trace_citations as tc
+from eval.synthetic.ufdr import field, many, model, one, report_xml, write_package
 
 ZONE = "America/New_York"
 # 2024-01-15 19:14:03Z is 2:14:03 PM EST
@@ -271,8 +272,18 @@ def test_a_timeline_call_line_gives_its_records_length_and_parties(tracer):
         rep = _check(tracer, _timeline(TL_CALL.replace(before, after)))
         assert tc.WRONG_VALUE in _kinds(rep), before
     _as_call(tracer, None)
-    rep = _check(tracer, _timeline(TL_CALL.replace("1 min 36 s", "duration not given")))
-    assert tc.WRONG_VALUE not in _kinds(rep)
+    given, twice = (
+        _timeline(TL_CALL.replace("1 min 36 s", x))
+        for x in ("duration not given", "two different lengths")
+    )
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, given))
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, twice))
+    # a record the import lists as writing two lengths says so, and nothing else
+    tracer.recs["call:p1:sms/message_row_id=7"].two_lengths = True
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, twice))
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, given))
+    _as_call(tracer, 0)
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, twice))
 
 
 @pytest.mark.parametrize(
@@ -935,3 +946,37 @@ def test_what_each_check_searched_and_found_stands_on_the_page(tracer, before, a
 
     assert not wrong(page)
     assert any(says in d for d in wrong(page.replace(before, after)))
+
+
+def test_a_text_or_a_time_a_ufdr_record_writes_twice_is_held_by_its_row():
+    cells = {"Body": "hello", "Body#2": "bye", "Name": "Sam"}
+    when = {"TimeStamp": "2026-03-05T21:31:00Z", "TimeStamp#2": "2026-03-05T22:31:00Z"}
+    row = tc.Row("Chat[1]/Messages[1]", cells | when)
+    both = " | ".join(when.values())
+    assert row.twice("hello\n‖\nbye", tc._TEXT_FIELDS, "\n‖\n")
+    assert row.twice(both, tc._WHEN_FIELDS, " | ")
+    for wrong in ("hello", "hello\n‖\nbyes", "Sam\n‖\nbye", "hello\n‖\n", "hello\nbye", both):
+        assert not row.twice(wrong, tc._TEXT_FIELDS, "\n‖\n")
+    assert not row.twice(both.replace("22", "23"), tc._WHEN_FIELDS, " | ")
+
+
+@pytest.mark.parametrize(
+    ("stored", "faults"), [("hello\n‖\nbye", 0), ("hello", 1), ("bye", 1), ("hello\n‖\nquoted", 1)]
+)
+def test_a_text_kept_alone_where_its_record_writes_two_is_a_fault(tmp_path, stored, faults):
+    """The quoted message's own text is no second text of the message that quotes it."""
+    quoted = model("InstantMessage", field("Body", "quoted"))
+    inside = one("EmbeddedMessage", quoted, "InstantMessage")
+    message = [field("Body", "hello"), field("Body", "bye"), field("Body", "hello "), inside]
+    chat = many("Messages", [model("InstantMessage", *message)], "InstantMessage")
+    path = write_package(tmp_path / "p.ufdr", report_xml({"Chat": [model("Chat", chat)]}))
+    (row,) = tc.Ufdr(path, tmp_path).rows("Chat[1]/Messages[1]")
+    assert row.own == {"hello", "bye"}
+    tracer = tc.Tracer.__new__(tc.Tracer)
+    at = "Chat[1]/Messages[1]"
+    rec = tc.Rec(f"msg:p:{at}", "p", at, "message", stored, None, None, None, [])
+    tracer.recs = {rec.id: rec}
+    tracer.pk, tracer.rows_of, tracer._way = {"p": None}, lambda _r: [row], lambda *_a: None
+    rep = tc.Report()
+    tracer.fields({rec.id}, rep)
+    assert len(rep.findings) == faults, rep.findings

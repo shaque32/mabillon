@@ -527,7 +527,7 @@ def _item(r: PageReader, it: Item) -> list[str]:
     if held := r.withheld(it):
         note = f"{note.split('. ')[0]}. {held.partition(' Acknowledge the withheld')[0]}"
     return [
-        f"{it.quote} {r.facts.exported(f)}{r.day_note(it)} {note}",
+        f"{it.quote} {r.facts.exported(f)}{r.beside(it)} {note}",
         it.stance,
         it.tier,
         "Not reviewed",

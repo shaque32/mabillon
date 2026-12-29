@@ -35,9 +35,9 @@ import re
 import sqlite3
 import zipfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import IO
 from xml.parsers import expat
@@ -58,7 +58,11 @@ from core.ingest.cellebrite_common import is_forwarded_label
 # 0.6.2: a call's Status "Unknown" is read as a blank one, and every Direction, Type and Status a
 # call writes is read for its direction.
 # 0.6.3: so is a further Direction or Type with a word not read; only a listed label is skipped.
-CHECK_VERSION = "0.6.3"
+# 0.6.4: every Direction, Folder, Status, time, text, length and sender a record writes is read
+# (row M1' of docs/ingest/sides.md, "Written twice"); a Status alone saying received counts beside
+# the owner among the chat's members where no To is written; a receiver named only by a name
+# another record marks the owner's is not checked.
+CHECK_VERSION = "0.6.4"
 SHAREABLE_MD = "ufdr-check.md"
 SHAREABLE_JSON = "ufdr-check.json"
 PRIVATE_MD = "ufdr-check-private.md"
@@ -170,7 +174,10 @@ class _Frame:
     more: dict[str, list[str]] = field(default_factory=dict)
     child: int = 0  # how many direct children have opened, and the last one a value came from
     valued: int = 0
-    parties: dict[str, list[tuple[str | None, str | None, str, bool]]] = field(default_factory=dict)
+    parties: dict[str, list[_Wrote]] = field(default_factory=dict)
+    places: dict[str, list[tuple[bool, int]]] = field(default_factory=dict)  # of each of them
+    # the places of every party field, one whose party has no name or identifier included
+    holds: dict[str, set[tuple[bool, int]]] = field(default_factory=dict)
     # (named, path, file_id): a file_id is resolved through taggedFiles once the read ends
     attachments: list[tuple[bool, str | None, str | None]] = field(default_factory=list)
     # attachment names and MIME types as written
@@ -205,14 +212,18 @@ class _Frame:
     from_count: int = 0
     # a To (or party with a receiver's role) marked IsPhoneOwner true, even one naming no one
     to_owner_mark: bool = False
-    # each party's (identifier, says not the owner): IsPhoneOwner written false, by field
-    not_owner: dict[str, list[tuple[str | None, str, bool]]] = field(default_factory=dict)
     # (holder, Role, IsPhoneOwner) as written of each party naming no one: a From or To of only
     # a mark changes what the sides table stores, so a copy must match it too (ufdr's key)
     unnamed_marks: list[tuple[str, str | None, str | None]] = field(default_factory=list)
     # the holders (from, to, parties, participants, ...) of every party marked IsPhoneOwner
     # true, named or not: which of them name the owner depends on the record (_owner_named)
     true_holders: set[str] = field(default_factory=set)
+    # the holders of every party writing its role or mark twice with two values (or, with no
+    # identifier, its name); each party's identifiers when it writes several, compared once the
+    # app is known (_says_two); and what its parties write again, whatever the field
+    party_twice: set[str] = field(default_factory=set)
+    party_idents: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
+    parties_again: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
 
 
 @dataclass
@@ -239,9 +250,10 @@ class MessageRec:
     sender_owner: bool  # the sender party says IsPhoneOwner
     recipient_owner: bool  # a stated recipient says IsPhoneOwner
     recipients: list[str]  # identifiers (else names) of stated recipients
-    direction: str | None  # Direction field as written
-    folder: str | None
-    status: str | None
+    # each filled Direction, Folder and Status as written
+    directions: tuple[str, ...]
+    folders: tuple[str, ...]
+    statuses: tuple[str, ...]
     state: str | None
     att_refs: list[tuple[bool, str | None, str | None]]
     attachments: int = 0  # set when the read ends (file ids need taggedFiles)
@@ -250,6 +262,10 @@ class MessageRec:
     # a name that happens to read like one
     sender_ident: str | None = None
     recipient_idents: list[str] = field(default_factory=list)
+    times: tuple[str, ...] = ()  # each filled time as written
+    party_twice: frozenset[str] = frozenset()  # _Frame.party_twice
+    party_idents: tuple[tuple[str, tuple[str, ...]], ...] = ()  # _Frame.party_idents
+    again: tuple[object, ...] = ()  # every field it or a party of it writes again (_again)
     att_written: tuple[tuple[str, str | None], ...] = ()  # sorted (name, MIME), as written
     ident: str | None = None  # the Identifier field (message id, GUID or content:// row)
     # its Type field, else "sms" or "mms" for a standalone SMS or MMS model, lower case (as the
@@ -260,6 +276,7 @@ class MessageRec:
     # stated senders, sorted recipients (as (identifier, name, says phone owner)), then other
     # parties with role
     parties_written: tuple[object, ...] = ()
+    froms: tuple[_Named, ...] = ()  # its senders
     # app, then Direction, Folder and Status, each as written
     meta_written: tuple[str | None, ...] = ()
     marks: tuple[tuple[str, str, bool], ...] = ()  # _Frame.marks of its own parties
@@ -282,22 +299,35 @@ class MessageRec:
     att_resolved: tuple[tuple[str, str | None, str | None], ...] = ()
 
 
+@dataclass(frozen=True)
+class _CallWords:
+    """What a call's direction is read from, as CallRec holds it."""
+
+    statuses: tuple[str, ...]
+    stated: tuple[str, ...]
+
+
 @dataclass
 class CallRec:
     locator: str
     model_id: str | None
     ts_raw: str | None
-    duration_raw: str | None
+    times: tuple[str, ...]  # each filled time and each filled length as written
+    durations: tuple[str, ...]
+    # one of its parties says two things of itself; its callers and its callees
+    party_twice: bool
+    callers: tuple[_Named, ...]
+    callees: tuple[_Named, ...]
     statuses: tuple[str, ...]  # each Status, as written
     stated: tuple[str, ...]  # each Direction and Type, as written
     sender: str | None
     recipient: str | None
     state: str | None
-    # the owner's mark on the stated caller and callee, and the parties with no role, as
-    # (identifier, else name; says IsPhoneOwner), in the order written
+    # the owner's mark on the stated caller and callee, and the parties with no role, in the
+    # order written
     sender_owner: bool = False
     recipient_owner: bool = False
-    unroled: tuple[tuple[str, bool], ...] = ()
+    unroled: tuple[_Named, ...] = ()
     # the stated caller and callee written IsPhoneOwner false
     sender_not_owner: bool = False
     recipient_not_owner: bool = False
@@ -528,8 +558,12 @@ class Tally:
         if self._capture is not None and local == "value":
             frame, fname, parts = self._capture
             if len(self.path) == frame.depth + 1:
-                if fname.lower() in frame.fields:
-                    frame.more.setdefault(fname.lower(), []).append("".join(parts))
+                if (low := fname.lower()) in frame.fields:
+                    again = "".join(parts)
+                    if again.strip() and not frame.fields[low].strip():
+                        # the first value that is not blank is the field's
+                        frame.fields[low], again = again, frame.fields[low]
+                    frame.more.setdefault(low, []).append(again)
                 else:
                     frame.fields[fname.lower()] = "".join(parts)
                     self._observe(frame, fname, "".join(parts))
@@ -616,12 +650,25 @@ class Tally:
             ident = _text(f.fields.get("identifier"))
             name = _text(f.fields.get("name"))
             role = (_text(f.fields.get("role")) or "").lower()
+            if holder in _MARK_HOLDERS:
+                parent.parties_again += _differing(f)
+                # one party saying two things of itself (row M1' of docs/ingest/sides.md)
+                if (
+                    len({v.lower() for v in _written(f, "role")}) > 1
+                    or len({_mark(v) for v in _written(f, "isphoneowner")}) > 1
+                    or (ident is None and len({_plain(v) for v in _written(f, "name")}) > 1)
+                ):
+                    parent.party_twice.add(holder)
+                if len(idents := _written(f, "identifier")) > 1:
+                    parent.party_idents.append((holder, tuple(idents)))
             said = (_text(f.fields.get("isphoneowner")) or "").lower()
-            if holder == "from" or role == "from":
+            # a Participants of its own names a side only in a top-level SMS or MMS
+            placed = holder != "participants" or (parent.top and parent.type in ("SMS", "MMS"))
+            if holder == "from" or (placed and role == "from"):
                 parent.from_count += 1
                 if said in _TRUE or said in _FALSE:
                     parent.from_marks.append((ident, name, said in _TRUE))
-            if (holder == "to" or role in ("to", "cc", "bcc")) and said in _TRUE:
+            if (holder == "to" or (placed and role in ("to", "cc", "bcc"))) and said in _TRUE:
                 parent.to_owner_mark = True  # R of docs/ingest/sides.md (Claude review, #325)
             if said in _TRUE:
                 parent.true_holders.add(holder)
@@ -632,13 +679,16 @@ class Tally:
             if ident is None and name is None and holder in _MARK_HOLDERS:
                 raw_role, raw_mark = f.fields.get("role"), f.fields.get("isphoneowner")
                 parent.unnamed_marks.append((holder, raw_role, raw_mark))
+            place = (self.path[-1] == "multiModelField", parent.child)
+            parent.holds.setdefault(holder, set()).add(place)
             if ident is not None or name is not None:
-                parent.not_owner.setdefault(holder, []).append((ident, role, said in _FALSE))
                 owner = said in _TRUE
                 # (identifier, name, role, marked true, marked false)
                 parent.parties.setdefault(holder, []).append(
                     (ident, name, role, owner, said in _FALSE)
                 )
+                # the field of the holder it is in: a list or not, then its place
+                parent.places.setdefault(holder, []).append(place)
                 if ident is not None and (owner or said in _FALSE):
                     parent.marks.append((holder, ident, owner))
             return
@@ -663,6 +713,11 @@ class Tally:
                 tuple(x for x in f.unnamed_marks if x[0] == "participants"),
                 # any member marked the owner's, named, unnamed or name-only (row M12)
                 "participants" in f.true_holders,
+                (
+                    "participants" in f.party_twice,
+                    tuple(i for h, i in f.party_idents if h == "participants"),
+                ),
+                _again(f),
             )
         if f.related:
             if f.is_message or f.record_copy:
@@ -716,18 +771,11 @@ class Tally:
         self.messages[f.locator] = self._message_rec(f)
 
     def _message_rec(self, f: _Frame) -> MessageRec:
-        senders = list(f.parties.get("from", []))
-        recips = list(f.parties.get("to", []))
-        others = []
-        for p in f.parties.get("parties", []) + f.parties.get("participants", []):
-            if p[2] == "from":
-                senders.append(p)
-            elif p[2] in ("to", "cc", "bcc"):
-                recips.append(p)
-            else:
-                others.append(p)
-        body = _first_raw(f.fields, BODY)
-        s = senders[0] if senders else None
+        said = _placed(f, True)  # all it writes: two copies of a message are compared by it
+        # its sides: a Participants of its own names them only in a top-level SMS or MMS
+        senders, recips, _others = _placed(f, f.top and f.type in ("SMS", "MMS"))
+        body = _whole_body(f)
+        s = _first_named(senders)
         return MessageRec(
             locator=f.locator or "",
             type=f.type,
@@ -735,15 +783,16 @@ class Tally:
             body=_digest(body),
             body_present=body is not None and body != "",
             ts_raw=_first_raw(f.fields, TS),
+            times=_filled(f, TS),
             sender=(s[0] or s[1]) if s else None,
             sender_owner=bool(s and s[3]),
             recipient_owner=any(p[3] for p in recips) or f.to_owner_mark,
             recipients=[p[0] or p[1] or "" for p in recips],
             sender_ident=s[0] if s else None,
             recipient_idents=[p[0] for p in recips if p[0]],
-            direction=_text(f.fields.get("direction")),
-            folder=_text(f.fields.get("folder")),
-            status=_text(f.fields.get("status")),
+            directions=tuple(_written(f, "direction")),
+            folders=tuple(_written(f, "folder")),
+            statuses=tuple(_written(f, "status")),
             state=_state(f),
             att_refs=list(f.attachments),
             att_written=tuple(sorted(f.att_written, key=repr)),
@@ -758,10 +807,10 @@ class Tally:
             # IsPhoneOwner false too, and the marks of parties naming no one: the importer's
             # copy key holds both (Claude review on #325)
             parties_written=(
-                tuple((p[0], p[1], p[3], p[4]) for p in senders),
-                tuple(sorted(((p[0], p[1], p[3], p[4]) for p in recips), key=repr)),
+                tuple((p[0], p[1], p[3], p[4]) for p in said[0]),
+                tuple(sorted(((p[0], p[1], p[3], p[4]) for p in said[1]), key=repr)),
                 # in the order written: the mapper takes the first one not the phone's owner
-                tuple((p[2], (p[0], p[1], p[3], p[4])) for p in others),
+                tuple((p[2], (p[0], p[1], p[3], p[4])) for p in said[2]),
                 tuple(f.unnamed_marks),
             ),
             embedded_written=tuple(f.embedded_said),
@@ -775,6 +824,10 @@ class Tally:
             marks=tuple(f.marks),
             from_marks=tuple(f.from_marks),
             from_count=f.from_count,
+            party_twice=frozenset(f.party_twice),
+            party_idents=tuple(f.party_idents),
+            again=_again(f),
+            froms=tuple((p[0], p[1], bool(p[3])) for p in senders),
         )
 
     def _finish(self) -> None:
@@ -800,33 +853,49 @@ class Tally:
         if f.locator is None:
             return
         self._repeat(f)
-        frm = list(f.parties.get("from", []))
-        to = list(f.parties.get("to", []))
-        unroled = []
-        for p in f.parties.get("parties", []):
-            if p[2] == "from":
-                frm.append(p)
-            elif p[2] == "to":
-                to.append(p)
-            else:
-                unroled.append(((p[0] or p[1] or ""), p[3]))
+        statuses, stated = tuple(_written(f, "status")), tuple(_written(f, "direction", "type"))
+        way = call_direction(_CallWords(statuses, stated))
+        frm, to, unroled = _call_places(f, way)
+        others = [p for p in unroled if not p[3] and not any(p is q for q in frm + to)]
+        read = [p for h in ("from", "to", "parties") for p in _of_last_field(f, h)]
+        if any(_not_known(side, others, read) for side in ((frm, to) if frm or to else (others,))):
+            frm, to, unroled = _call_places(f, way, read)
+        caller, callee = _first_named(frm), _first_named(to)
         self.calls[f.locator] = CallRec(
             locator=f.locator,
             model_id=f.attrs.get("id"),
             ts_raw=_first_raw(f.fields, CALL_TS),
-            duration_raw=_text(f.fields.get("duration")),
-            statuses=tuple(_written(f, "status")),
-            stated=tuple(_written(f, "direction", "type")),
-            sender=(frm[0][0] or frm[0][1]) if frm else None,
-            recipient=(to[0][0] or to[0][1]) if to else None,
+            times=_filled(f, TS) or _filled(f, CALL_TS),
+            durations=_filled(f, ("duration",)),
+            party_twice=_says_two(
+                bool(f.party_twice & {"from", "to", "parties"}),
+                [i for h, i in f.party_idents if h in ("from", "to", "parties")],
+                _calls_app(_text(f.fields.get("source"))),
+            )
+            or any(
+                _marks_clash(side, _calls_app(_text(f.fields.get("source"))))
+                for side in (
+                    frm,
+                    to,
+                    unroled,
+                )
+            ),
+            callers=tuple((p[0], p[1], bool(p[3])) for p in frm),
+            callees=tuple((p[0], p[1], bool(p[3])) for p in to),
+            statuses=statuses,
+            stated=stated,
+            sender=(caller[0] or caller[1]) if caller else None,
+            recipient=(callee[0] or callee[1]) if callee else None,
             state=_state(f),
             sender_owner=any(p[3] for p in frm),
             recipient_owner=any(p[3] for p in to),
-            unroled=tuple(unroled),
-            sender_not_owner=_every_marked_not_owner(f, "from"),
-            recipient_not_owner=_every_marked_not_owner(f, "to"),
-            sender_ident=frm[0][0] if frm else None,
-            recipient_ident=to[0][0] if to else None,
+            unroled=tuple((p[0], p[1], bool(p[3])) for p in unroled),
+            # a group call's other callees carry the mark: only a side with none left for the
+            # owner disagrees (docs/ingest/sides.md, row C5/C6)
+            sender_not_owner=bool(frm) and all(p[4] for p in frm),
+            recipient_not_owner=bool(to) and all(p[4] for p in to),
+            sender_ident=caller[0] if caller else None,
+            recipient_ident=callee[0] if callee else None,
             app=_text(f.fields.get("source")),
             app_not_named=(_text(f.fields.get("source")) or "").lower() == "unspecified app call"
             or not _text(f.fields.get("source"))
@@ -855,6 +924,98 @@ class Tally:
         self._finish()
 
 
+def _placed(f: _Frame, participants: bool) -> tuple[list[_Wrote], list[_Wrote], list[_Wrote]]:
+    """A message's senders, its receivers and its parties with neither role, in the order
+    written; `participants`: whether its own Participants count."""
+    senders, recips = list(f.parties.get("from", [])), list(f.parties.get("to", []))
+    others = []
+    for p in f.parties.get("parties", []) + (
+        f.parties.get("participants", []) if participants else []
+    ):
+        if p[2] == "from":
+            senders.append(p)
+        elif p[2] in ("to", "cc", "bcc"):
+            recips.append(p)
+        else:
+            others.append(p)
+    return senders, recips, others
+
+
+def _last_field_first(f: _Frame, side: str) -> list[_Wrote]:
+    """A call's From, To or Parties: of one written in several fields the last is the call's (a list
+    before a single party), as before 0.5.4; the others follow."""
+    places = f.places.get(side, [])
+    last = _last_fields(f.holds.get(side, set()))
+    written = sorted(zip(places, f.parties.get(side, []), strict=True),
+                     key=lambda x: (x[0] in last, x[0]), reverse=True)  # fmt: skip
+    return [p for _place, p in written]
+
+
+def _of_last_field(f: _Frame, side: str) -> list[_Wrote]:
+    """The parties of the last field (list, and single party) of that name."""
+    places = f.places.get(side, [])
+    last = _last_fields(f.holds.get(side, set()))
+    return [p for at, p in zip(places, f.parties.get(side, []), strict=True) if at in last]
+
+
+def _call_places(
+    f: _Frame, way: str, only: list[_Wrote] | None = None
+) -> tuple[list[_Wrote], list[_Wrote], list[_Wrote]]:
+    """A call's callers, callees and parties with no role; `only`: of these parties alone."""
+
+    def named(side: str) -> list[_Wrote]:
+        held = _last_field_first(f, side)
+        return held if only is None else [p for p in held if any(p is q for q in only)]
+
+    frm, to, parties = named("from"), named("to"), named("parties")
+    first = [*_of_last_field(f, "from"), *_of_last_field(f, "to")]
+    columns = any(p is q for p in frm + to for q in first)
+    frm += [p for p in parties if p[2] == "from"]
+    to += [p for p in parties if p[2] == "to"]
+    unroled = [p for p in parties if p[2] not in ("from", "to")]
+    lead = _lead(f)
+    if (frm or to) and lead and not columns:
+        # the last Parties field gives no role and another does: read as if alone (C8 to C11)
+        mine, theirs = [p for p in lead if p[3]], [p for p in lead if not p[3]]
+        if way == "outgoing":
+            frm, to = [*mine, *frm], [*theirs, *to]
+        elif way in ("incoming", "missed"):
+            frm, to = [*theirs, *frm], [*mine, *to]
+        else:  # no direction says which side they are on: none is stored
+            frm, to = [], []
+    return frm, to, unroled
+
+
+def _not_known(side: list[_Wrote], others: list[_Wrote], read: list[_Wrote]) -> bool:
+    """Whether the fields a call is read by name nobody on this side of it, and another field
+    does, with anyone on it (or one of the `others`, whose side is not said) a name with no
+    identifier and no owner's mark: whose it is is not known, and the call is read by those
+    fields alone."""
+    named = {_plain(p[1] or "") for p in side if p[0]}
+    alone = (not p[0] and not p[3] and _plain(p[1] or "") not in named for p in side + others)
+    return bool(side) and any(alone) and not any(p is q for p in side for q in read)
+
+
+def _last_fields(places: set[tuple[bool, int]]) -> set[tuple[bool, int]]:
+    """Of the fields of one name, the last list and the last that holds one party."""
+    return {max(p for p in places if p[0] is many) for many in {p[0] for p in places}}
+
+
+def _lead(f: _Frame) -> list[_Wrote]:
+    """The parties of a call's last Parties fields, where none has a From or To role."""
+    last = _of_last_field(f, "parties")
+    return [] if any(p[2] in ("from", "to") for p in last) else last
+
+
+def _first_named(side: list[_Wrote]) -> _Wrote | None:
+    """The sender or caller to be stored: the first written, or, where that is a name with no
+    identifier, the first that writes the same name with one."""
+    if side and not side[0][0]:
+        name = _plain(side[0][1] or "")
+        return next((p for p in side if p[0] and _plain(p[1] or "") == name), side[0])
+    return side[0] if side else None
+
+
 def _state(f: _Frame) -> str | None:
     """The record state as the package writes it: an attribute, else a field, in the
     importer's order (a blank deleted_state falls through to deleted)."""
@@ -865,6 +1026,12 @@ def _state(f: _Frame) -> str | None:
         else _first(f.fields, ("deleted_state", "deletedstate", "recordstatus"))
     )
 
+
+# a party as _Frame.parties holds it: identifier, name, role, marked the owner's, marked not
+_Wrote = tuple[str | None, str | None, str, bool, bool]
+
+# a party as two of one side are compared: identifier, name, marked the phone owner's
+_Named = tuple[str | None, str | None, bool]
 
 _MARK_HOLDERS = ("from", "to", "parties", "participants")  # as ufdr._unnamed_marks reads
 
@@ -878,7 +1045,7 @@ def _record_said(f: _Frame) -> tuple[object, ...]:
         return (
             f.type,
             _first_raw(f.fields, ("source",)),
-            _first_raw(f.fields, CALL_TS),
+            _unlike(_filled(f, CALL_TS)),
             _first_raw(f.fields, ("duration",)),
             tuple(_first_raw(f.fields, (n,)) for n in ("direction", "type", "status", "videocall")),
             tuple(_every(f, "direction", "type", "status", "videocall")),
@@ -889,9 +1056,17 @@ def _record_said(f: _Frame) -> tuple[object, ...]:
             tuple(f.unnamed_marks),
             _state(f),
             recovery,
+            _again(f),
         )
     if f.type == "Contact":
-        return (f.type, _first_raw(f.fields, ("name",)), tuple(f.entries), _state(f), recovery)
+        return (
+            f.type,
+            _first_raw(f.fields, ("name",)),
+            tuple(f.entries),
+            _state(f),
+            recovery,
+            _again(f),
+        )
     if f.type == "UserAccount":
         ident = _text(f.fields.get("username")) or next(iter(f.user_ids), None)
         return (
@@ -899,6 +1074,7 @@ def _record_said(f: _Frame) -> tuple[object, ...]:
             _first_raw(f.fields, ("source",)),
             ident or next(iter(f.entries), None),
             _first_raw(f.fields, ("name",)),
+            _again(f),
         )
     raise ValueError(f.type)
 
@@ -922,6 +1098,137 @@ def _first_raw(fields: dict[str, str], names: tuple[str, ...]) -> str | None:
     return None
 
 
+def _mark(value: str) -> str:
+    """What an IsPhoneOwner value says: true, false, or the word itself."""
+    low = value.lower()
+    return "true" if low in _TRUE else "false" if low in _FALSE else low
+
+
+def _calls_app(app: str | None) -> str:
+    """The app a call's parties are compared under. One that names none, or "Phone", is a phone
+    call: its numbers are compared as those of a text message."""
+    named = (app or "").strip()
+    return named if named.lower() not in ("", "unknown", "phone") else "Messages"
+
+
+def _says_two(twice: bool, idents: Iterable[tuple[str, ...]], app: str) -> bool:
+    """Whether a party says two things of itself: `twice`, or two identifiers that are not one
+    in `app`."""
+    return twice or any(len({ufdr.party_key(i, app) for i in some}) > 1 for some in idents)
+
+
+def _marks_clash(side: list[_Wrote], app: str) -> bool:
+    """Whether one party of a side is marked the owner's in one place and not in another."""
+    said: dict[object, set[str]] = {}
+    for ident, name, _role, owner, not_owner in side:
+        who = ("id", ufdr.party_key(ident, app)) if ident else ("name", _plain(name or ""))
+        said.setdefault(who, set()).update(["yes"] * owner + ["no"] * not_owner)
+    return {"yes", "no"} in said.values()
+
+
+def _again(f: _Frame) -> tuple[object, ...]:
+    """Every field a record, or a party of it, writes again with another value, those values
+    after the first. One said twice alike says nothing more."""
+    own = _differing(f)
+    # a text or a time in two fields of its own (Body and Content) is one written twice too
+    own += [(names[0], v[1:]) for names in (BODY, TS) if len(v := _unlike(_filled(f, names))) > 1]
+    for i, (ident, name, _role, owner, not_owner) in enumerate(froms := _placed(f, False)[0]):
+        same = ident == froms[0][0] and (name is None or name == froms[0][1])
+        # a mark the first carries, or none
+        if i and not (same and ((owner, not_owner) in ((False, False), froms[0][3:]))):
+            own.append(("from", (ident or "", name or "", str(owner))))
+    return tuple(sorted(own + f.parties_again))
+
+
+def _differing(f: _Frame) -> list[tuple[str, tuple[str, ...]]]:
+    """(field, its values after the first) of each field written again with another value."""
+    said = ((k, _unlike(_filled(f, (k,)))) for k in f.more)
+    return [(k, v[1:]) for k, v in said if len(v) > 1]
+
+
+def _unlike(values: tuple[str, ...]) -> tuple[str, ...]:
+    """The values that are not an earlier one again, spaces at the ends aside."""
+    seen = [v.strip() for v in values]
+    return tuple(v for i, v in enumerate(values) if v.strip() not in seen[:i])
+
+
+def _filled(f: _Frame, names: tuple[str, ...]) -> tuple[str, ...]:
+    """Each value of these fields that is not blank, exactly as written."""
+    values = (v for n in names for v in (f.fields.get(n), *f.more.get(n, ())))
+    return tuple(v for v in values if v is not None and v.strip())
+
+
+def _whole_body(f: _Frame) -> str | None:
+    """The text a message should be stored with: as written, or, where it writes two that differ,
+    both, one under the other with a bar on a line between them."""
+    texts = _filled(f, BODY)
+    if len({v.strip() for v in texts}) > 1:
+        return "\n‖\n".join(texts)
+    return texts[0] if texts else _first_raw(f.fields, BODY)
+
+
+def _one_time(times: tuple[str, ...], first: str | None) -> tuple[str | None, bool | None]:
+    """(the time as it should be stored, whether the record writes two that differ, so with no
+    UTC time; None when one of several is not a full ISO date and time, so neither is checked).
+    Two are one when both are the same instant, the same text or, with no offset, the same clock
+    time, at the precision of the one written less finely (the finer is the time); one with no
+    offset beside an instant agrees when some zone in use (UTC-12 to UTC+14, in quarter hours)
+    shows that instant so, and the instant is the time."""
+    if len({v.strip() for v in times}) < 2:
+        return (times[0] if times else first), False
+    both = " | ".join(dict.fromkeys(times))
+    instants = {v: iso_utc(v) for v in times}
+    known = [v for v in times if instants[v] is not None]
+    read = {v: instants[v] or iso_utc(f"{v.strip()}Z") for v in times}
+    if None in read.values():
+        return None, None
+    best = min(known or times, key=_step)
+    for v in times:
+        step = max(_step(v), _step(best))
+        ahead = _micros(read[v]) // step * step - _micros(read[best]) // step * step
+        if instants[v] is None and known:  # a clock time beside an instant
+            if ahead % (900 * 10**6) or not -12 * 3600 * 10**6 <= ahead <= 14 * 3600 * 10**6:
+                return both, True
+        elif ahead:
+            return both, True
+    return best, False
+
+
+def _step(raw: str) -> int:
+    """How finely a time is written, in microseconds: the minute, the second or a part of one."""
+    m = re.search(r"\d\d:\d\d(:\d\d(?:\.(\d+))?)?", raw)
+    if m is None or m[1] is None:
+        return 60 * 10**6
+    return 10 ** (6 - len((m[2] or "")[:6]))
+
+
+def _micros(utc: str | None) -> int:
+    since = datetime.fromisoformat((utc or "").replace("Z", "+00:00")) - datetime(
+        1, 1, 1, tzinfo=UTC
+    )
+    return since // timedelta(microseconds=1)
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"\s+", " ", name.strip()).casefold()
+
+
+def _two_people(people: list[_Named], app: str) -> bool:
+    """Whether any two of a side's parties are not shown to be one: two identifiers, two names
+    (capitals and spaces aside), a name and an identifier written without it, or the two not
+    marked the phone owner's alike."""
+    for n, (first_ident, first_name, first_owner) in enumerate(people):
+        for ident, name, owner in people[n + 1 :]:
+            if ident is not None and first_ident is not None:
+                if ufdr.party_key(ident, app) != ufdr.party_key(first_ident, app):
+                    return True
+            elif _plain(name or "") != _plain(first_name or ""):
+                return True
+            elif (ident is None) != (first_ident is None) and owner != first_owner:
+                return True
+    return False
+
+
 def _member(path: str) -> str:
     return re.sub(r"^(?:\./|/)+", "", path.strip().replace("\\", "/")).lower()
 
@@ -939,7 +1246,9 @@ def iso_utc(raw: str | None) -> str | None:
     s = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), s)
     try:
         dt = datetime.fromisoformat(s).astimezone(UTC)
-    except ValueError:  # '2026-02-30T...': not a real time; the importer lists it, unread
+    except (ValueError, OverflowError):
+        # '2026-02-30T...', or a placeholder whose UTC time is in no year ('0001-01-01...+03:00'):
+        # not a real time; the importer lists it, unread
         return None
     return dt.isoformat().replace("+00:00", "Z")
 
@@ -1007,7 +1316,7 @@ def _squeeze(v: str) -> str:
 _CONNECTED_PREFIXES = ("established", "answered", "connected", "accepted")
 
 
-def _call_values(x: CallRec) -> list[str]:
+def _call_values(x: CallRec | _CallWords) -> list[str]:
     """Each value a call's direction is read from: every Direction and Type but one that only
     names a network, a device or a sort of call ('Phone'), and every Status but one that is only
     "Unknown". Never a call kind."""
@@ -1016,7 +1325,7 @@ def _call_values(x: CallRec) -> list[str]:
     return [v.strip() for v in values if _squeeze(v) not in _CALL_KIND_WORDS]
 
 
-def call_direction(x: CallRec) -> str | None:
+def call_direction(x: CallRec | _CallWords) -> str | None:
     """The direction a call's Direction, Type and Status state together (`_call_values`), read
     separately from the importer and whatever column holds which value; a call kind (Voice, Video)
     is skipped, and so is a Status that is only "Unknown".
@@ -1046,19 +1355,6 @@ def call_direction(x: CallRec) -> str | None:
     if any(v not in _CONNECTED_WORDS for v in others):
         return None  # a status or type not read as connected (Grok review on #297)
     return "incoming"
-
-
-def _every_marked_not_owner(f: _Frame, side: str) -> bool:
-    """Every party on one side of a call (its From or To, or Parties with that role) is marked
-    IsPhoneOwner false, and there is at least one (docs/ingest/sides.md, row C5/C6: a group
-    call's other callees carry the mark; only a side with none left for the owner disagrees)."""
-    marks = [
-        no
-        for h in (side, "parties")
-        for _i, r, no in f.not_owner.get(h, [])
-        if h == side or r == side
-    ]
-    return bool(marks) and all(marks)
 
 
 def call_columns_disagree(x: CallRec) -> bool:
@@ -1092,32 +1388,45 @@ def call_sides(
     known = (
         x.sender_owner
         or x.recipient_owner
-        or any(o for _p, o in x.unroled)
+        or any(o for _i, _n, o in x.unroled)
         or any(s == slug for s, _i in owner_keys or ())
     )
     stated = call_direction(x)
     disagree = call_columns_disagree(x) or (x.sender_owner and x.recipient_owner)
-    roled = x.sender is not None or x.recipient is not None
-    if not roled and sum(o for _p, o in x.unroled) > 1:
+    disagree = disagree or x.party_twice
+    # a call the phone placed has one caller; any other that names several is read by row C13
+    if stated == "outgoing" and _two_people(list(x.callers), _calls_app(x.app)):
         disagree = True
-    if x.sender_ident is not None and x.sender_ident == x.recipient_ident:
-        disagree = True  # one identifier on both sides
+    roled = x.sender is not None or x.recipient is not None
+    # one party written twice is one
+    if not roled and len({i or n for i, n, o in x.unroled if o}) > 1:
+        disagree = True
+    if x.recipient_ident is not None and x.recipient_ident == x.sender_ident:
+        disagree = True  # one identifier on both sides, of the two the call stores
     if (x.sender_owner or (known and x.recipient_not_owner)) and stated in ("incoming", "missed"):
         disagree = True
     if (x.recipient_owner or (known and x.sender_not_owner)) and stated == "outgoing":
         disagree = True
     if disagree:
         return "unknown", None, None
-    if roled or not x.unroled:
+    if roled:
         return None
-    owners = [p for p, o in x.unroled if o]
-    others = [p for p, o in x.unroled if not o]
-    first = next(iter(others), None)
-    if stated == "outgoing":
-        return stated, (owners[0] if owners else None), (first if owners else x.unroled[0][0])
-    if stated in ("incoming", "missed"):
-        return stated, (first if owners else x.unroled[0][0]), (owners[0] if owners else None)
+    owners = [p for p in x.unroled if p[2]]
+    others = [p for p in x.unroled if not p[2]]
+    theirs, phones = _only(others), _only(owners)
+    if x.unroled and stated == "outgoing":
+        return stated, phones, theirs
+    if x.unroled and stated in ("incoming", "missed"):
+        return stated, theirs, phones
     return None
+
+
+def _only(side: list[_Named]) -> str | None:
+    """The party a call stores on a side, the first (row C13): none where it names nobody."""
+    if not side:
+        return None
+    ident, name, _owner = side[0]
+    return ident or name or ""
 
 
 # Stated message directions, read separately from the importer: Direction, Folder and Status,
@@ -1132,13 +1441,17 @@ _STATUS_WORDS = {"received": "incoming", "incoming": "incoming", "sent": "outgoi
                  "outgoing": "outgoing"}  # fmt: skip
 
 
+def _ways(values: tuple[str, ...], words: dict[str, str]) -> set[str]:
+    """The directions these values, each by its first word, are words for."""
+    return {words[w] for v in values if (w := v.strip().lower().split(" ")[0]) in words}
+
+
 def status_alone(x: MessageRec) -> bool:
     """Only the Status states the message's direction: it then sets one only beside an owner
     mark saying the same (docs/ingest/sides.md)."""
-    for value, words in ((x.direction, _DIRECTION_WORDS), (x.folder, _FOLDER_WORDS)):
-        if (value or "").strip().lower().split(" ")[0] in words:
-            return False
-    return (x.status or "").strip().lower().split(" ")[0] in _STATUS_WORDS
+    if _ways(x.directions, _DIRECTION_WORDS) or _ways(x.folders, _FOLDER_WORDS):
+        return False
+    return bool(_ways(x.statuses, _STATUS_WORDS))
 
 
 def from_the_app(x: MessageRec) -> bool:
@@ -1151,15 +1464,11 @@ def message_direction(x: MessageRec) -> str | None:
     """The direction a message's Direction, Folder and Status state together: "unknown" when
     one says sent and another received (docs/ingest/sides.md), else the one stated, else
     None."""
-    said = set()
-    for value, words in (
-        (x.direction, _DIRECTION_WORDS),
-        (x.folder, _FOLDER_WORDS),
-        (x.status, _STATUS_WORDS),
-    ):
-        first = (value or "").strip().lower().split(" ")[0]
-        if first in words:
-            said.add(words[first])
+    said = (
+        _ways(x.directions, _DIRECTION_WORDS)
+        | _ways(x.folders, _FOLDER_WORDS)
+        | _ways(x.statuses, _STATUS_WORDS)
+    )
     if len(said) > 1:
         return "unknown"
     return next(iter(said), None)
@@ -1413,6 +1722,7 @@ def _same_message(t: Tally, x: MessageRec, k: MessageRec) -> bool:
         # was recovered by carving or decoded with less than high confidence, is kept
         _norm_state(x.state) == _norm_state(k.state)
         and x.recovery == k.recovery == (False, False)
+        and not (x.again or k.again)  # the kept row might not show what one writes twice
         and not (x.forwarded or k.forwarded or x.embedded_written or k.embedded_written)
         and app == _app_of(t, k)  # the same app, a chat's Source included
         and _same_id(x, k)
@@ -1442,7 +1752,7 @@ def _said(x: MessageRec) -> tuple[object, ...]:
         x.type,
         x.body,
         x.body_written,
-        x.ts_raw,
+        _unlike(x.times) or x.ts_raw,
         x.meta_written,
         x.service_said,
         x.parties_written,
@@ -1451,6 +1761,7 @@ def _said(x: MessageRec) -> tuple[object, ...]:
         x.forwarded,
         x.embedded_written,
         x.recovery,
+        x.again,
     )
 
 
@@ -1542,7 +1853,9 @@ def _sender_owner(t: Tally, x: MessageRec) -> str | None:
         own_said = {
             o
             for i, n, o in x.from_marks
-            if x.from_count == 1 or x.sender is None or (i is None and n == x.sender)
+            if x.from_count == 1
+            or x.sender is None
+            or (i is None and _plain(n or "") == _plain(x.sender))
         }
         if own_said == {True, False}:
             return "both"
@@ -1586,6 +1899,26 @@ def _owner_named(t: Tally, x: MessageRec) -> bool:
     )
 
 
+def _owner_among_members(t: Tally, x: MessageRec) -> bool:
+    """A chat message with a sender that writes no To: its receivers are the chat's other
+    members, and one of them is marked the phone owner's."""
+    ctx = t.chat_context.get(x.locator.split("/", 1)[0]) if "/" in x.locator else None
+    to_written = bool(x.recipients) or any(
+        h == "to" or (role or "").strip().lower() in ("to", "cc", "bcc")
+        for h, role, _mark in x.unnamed_marks
+    )
+    if not ctx or to_written or x.sender is None:
+        return False
+    app = _message_app(t, x)
+    # the sender by any From: an identifier, or a name with none
+    idents = {ufdr.party_key(i, app) for i, _name, _owner in x.froms if i is not None}
+    names = {_plain(n) for i, n, _owner in x.froms if i is None and n}
+    return any(
+        marked and not (ufdr.party_key(ident, app) in idents if ident else _plain(name) in names)
+        for ident, name, marked, _not in ctx[3]  # type: ignore[attr-defined]
+    )
+
+
 def _message_app(t: Tally, x: MessageRec) -> str:
     """The app the importer reads a message under: its own Source, else (a chat's message)
     its chat's, else SMS for a top-level SMS or MMS, else unknown."""
@@ -1606,14 +1939,25 @@ def sides_disagree(t: Tally, x: MessageRec) -> bool:
     stated = message_direction(x)
     if stated == "unknown":
         return True
+    chat = x.locator.split("/", 1)[0] if "/" in x.locator else None
+    held = {"from", "to", "parties"} | (
+        {"participants"} if chat is None and x.type in ("SMS", "MMS") else set()
+    )
+    ctx = t.chat_context.get(chat or "")
+    app = _message_app(t, x)
+    own_idents = [i for h, i in x.party_idents if h in held]
+    member_twice, member_idents = ctx[6] if ctx else (False, ())  # type: ignore[misc]
+    if _says_two(
+        bool(x.party_twice & held) or member_twice, [*own_idents, *member_idents], app
+    ) or _two_people(list(x.froms), app):
+        return True  # row M1': a party, or the sender, written two ways
     owner = _sender_owner(t, x)
     if owner == "both":
         return True
-    if x.sender_ident is not None:
-        app = _message_app(t, x)
-        key = ufdr.party_key(x.sender_ident, app)
-        if any(ufdr.party_key(r, app) == key for r in x.recipient_idents):
-            return True  # the sender also written as a receiver (imo), one number two ways too
+    # the sender, by any From, also written as a receiver (imo), one number two ways too
+    keys = {ufdr.party_key(i, app) for i, _name, _owner in x.froms if i is not None}
+    if any(ufdr.party_key(r, app) in keys for r in x.recipient_idents):
+        return True
 
     if stated == "outgoing":
         # marked not the owner's: only where the owner is known for the app (M4, as M12)
@@ -1764,9 +2108,15 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
             continue
         body.see(_digest(b) == x.body, loc)
         service.see(services.get(mid) == x.service, loc)
-        ts_raw.see(_same_raw(raw, x.ts_raw), loc)
-        want = iso_utc(x.ts_raw)
-        if want is not None:
+        when, two_times = _one_time(x.times, x.ts_raw)
+        if two_times is None:
+            ts_raw.not_checked += 1
+        else:
+            ts_raw.see(_same_raw(raw, when), loc)
+        want = iso_utc(when)
+        if two_times:
+            ts_utc.see(utc is None, loc)  # neither is taken for the time
+        elif want is not None:
             ts_utc.see(_same_utc(want, utc), loc)
         else:
             ts_utc.not_checked += 1
@@ -1787,9 +2137,16 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         )
         marked_elsewhere = sender_marked_elsewhere or (
             not x.recipient_owner
-            and any(
-                r in t.owner_marked and (slug, r) not in t.owner_keys for r in x.recipient_idents
-            )  # fmt: skip
+            and (
+                any(
+                    r in t.owner_marked and (slug, r) not in t.owner_keys
+                    for r in x.recipient_idents
+                )
+                # a receiver named only by name, as a sender above
+                or any(
+                    r in t.owner_marked_names and r not in x.recipient_idents for r in x.recipients
+                )
+            )
         )
         # a sender this record marks not the owner's that a UserAccount makes the owner's: the
         # record and the phone's accounts disagree, no side (Claude review on #325); marked so
@@ -1833,7 +2190,10 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
                     or (
                         owner != "yes"
                         and not known
-                        and any((slug, r) in t.owner_keys for r in x.recipient_idents)
+                        and (
+                            _owner_among_members(t, x)
+                            or any((slug, r) in t.owner_keys for r in x.recipient_idents)
+                        )
                     )
                 )
             )
@@ -1902,15 +2262,24 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         x = t.calls.get(loc)
         if x is None:
             continue
-        c_raw.see(_same_raw(raw, x.ts_raw), loc)
+        when, two_times = _one_time(x.times, x.ts_raw)
+        if two_times is None:
+            c_raw.not_checked += 1
+        else:
+            c_raw.see(_same_raw(raw, when), loc)
         c_kind.see(kind == package_call_kind(x), loc)
-        want = iso_utc(x.ts_raw)
-        if want is not None:
+        want = iso_utc(when)
+        if two_times:
+            c_utc.see(utc is None, loc)
+        elif want is not None:
             c_utc.see(_same_utc(want, utc), loc)
         else:
             c_utc.not_checked += 1
-        secs = seconds(x.duration_raw)
-        if secs is not None:
+        lengths = [seconds(v) for v in x.durations]
+        secs = lengths[0] if lengths else None
+        if len({n for n in lengths if n is not None}) > 1:
+            c_dur.see(dur is None, loc)  # two that differ: neither is taken
+        elif secs is not None:
             c_dur.see(dur == secs, loc)
         else:
             c_dur.not_checked += 1

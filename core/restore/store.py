@@ -38,6 +38,7 @@ from core.restore.match import (
     WORD_RE,
     Found,
     Index,
+    around,
     find,
     omitted,
     without_times,
@@ -586,8 +587,8 @@ def tally(conn: sqlite3.Connection, ex_id: str) -> Tally:
 
 def _whole(conn: sqlite3.Connection, m: ExhibitMatch) -> bool:
     (body,) = conn.execute("SELECT body FROM messages WHERE id = ?", (m.record_id,)).fetchone()
-    around = (body[: m.spans[0][0]], *omitted(body, m.spans), body[m.spans[-1][1] :])
-    return not any(WORD_RE.search(t) for t in around)
+    rest = (*around(body, m.spans), *omitted(body, m.spans))
+    return not any(WORD_RE.search(t) for t in rest)
 
 
 def stale_reason(conn: sqlite3.Connection, ex_id: str) -> str | None:

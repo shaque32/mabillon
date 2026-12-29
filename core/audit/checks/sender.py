@@ -18,6 +18,7 @@ from core.audit.checks._common import (
     person_party,
     sentence_aligned,
     sentences,
+    two_texts,
 )
 from core.audit.checks.base import TemplateCheck
 from core.contracts import AssumptionParams, CheckOutcome, CheckResult, MessageDirection
@@ -96,7 +97,8 @@ class SenderCheck(TemplateCheck):
     # 1.4.2: a source's "Mms" may be RCS too, and only a LEAPP source tells the phone's
     # services apart (`_common.py`).
     # 1.4.3: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
-    version = "1.4.3"
+    # 1.4.4: a record that holds two different texts leaves the sender open (`two_texts`).
+    version = "1.4.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         sources = data.sources_for(p.device_ids)
@@ -162,6 +164,10 @@ class SenderCheck(TemplateCheck):
                     f"{row.id} on {row.app} is marked as forwarded or as carrying a forwarded "
                     "or quoted message; Mabillon has not verified who first wrote the words"
                 )
+                continue
+            if why := two_texts(row):
+                unknown.append(row.id)
+                lines.append(why)
                 continue
             if not sentence_aligned(p.quoted_text or "", row.text or ""):
                 # 'text me about it' in 'dont text me about it, use telegram'
