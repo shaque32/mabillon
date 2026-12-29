@@ -19,6 +19,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core import db
+from core.audit.checks._common import calls_with_two_lengths
 from core.contracts import ProvenanceTier
 from core.enrich.local_time import epoch_note, format_local, parse_utc
 from core.enrich.records import get_record
@@ -196,6 +197,14 @@ class Sources:
         self._seen: dict[str, tuple[str, str]] = {}
         self._zones: dict[str, ZoneInfo | None] | None = None
         self._labels: dict[str, tuple[str, str]] | None = None
+        self._twice: set[str] | None = None
+
+    @property
+    def two_lengths(self) -> set[str]:
+        """The calls whose record writes two different lengths, so that the case stores none."""
+        if self._twice is None:
+            self._twice = set().union(*calls_with_two_lengths(self._conn).values())
+        return self._twice
 
     @property
     def zones(self) -> dict[str, ZoneInfo | None]:

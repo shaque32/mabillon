@@ -57,6 +57,10 @@
   (`2026-12-25-fields-written-twice.md`) says so on One record, People and accounts, Messages
   around a quote, One exhibit and one line of an exhibit, in the report's own sentence where words
   are quoted; under the table of Quoted messages, a line names the quotes that are in such a record.
+  A call whose record writes two different lengths is called that on One record, on Messages around
+  a quote and in the comparison with a larger file of the same phone.
+  (14) Every box or table that scrolls sideways or down can be scrolled with the keyboard and has a
+  name a screen reader says.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
   verdict rests on it; a report that does not name its tool was listed as made by "None"; while
   Claude read the claims, the time left was worked out at this computer's speed; a claim number

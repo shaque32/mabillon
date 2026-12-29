@@ -7,6 +7,7 @@ test needs a situation case01 does not have, it edits its own copy. All data is 
 from __future__ import annotations
 
 import html
+import json
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -345,6 +346,18 @@ def test_a_message_at_the_edge_of_a_gap_says_so_first(db) -> None:  # noqa: F811
     )
 
 
+def two_lengths(case: sqlite3.Connection, *calls: str) -> None:
+    """Calls of one file as the import stores those whose record writes two different lengths:
+    with none, and listed among the calls that write two."""
+    lists = json.dumps({"calls_with_two_lengths": {"answered": calls, "open": []}})
+    case.executemany("UPDATE calls SET duration_s = NULL WHERE id = ?", [(c,) for c in calls])
+    case.execute(
+        "UPDATE source_coverage SET payload_json = json_patch(payload_json, ?)"
+        " WHERE source_id = (SELECT source_id FROM calls WHERE id = ?)",
+        (lists, calls[0]),
+    )
+
+
 def test_a_call_among_the_messages_stands_in_its_place(db, conn) -> None:  # noqa: F811
     own, other = (f"acct:item1:WhatsApp:{n}@s.whatsapp.net" for n in ("12125550111", "12125550122"))
     calls = [
@@ -352,6 +365,7 @@ def test_a_call_among_the_messages_stands_in_its_place(db, conn) -> None:  # noq
         (902, other, own, "missed", "2026-03-24T13:16:00Z", 0),
         (903, own, other, "outgoing", "2026-03-24T13:17:00Z", None),
         (904, own, other, "outgoing", "2026-03-22T13:17:00Z", 60),  # in the gap: only counted
+        (905, own, other, "outgoing", "2026-03-24T13:18:00Z", None),  # its record writes two
     ]
     with conn:
         for n, a, b, way, at, seconds in calls:
@@ -361,19 +375,23 @@ def test_a_call_among_the_messages_stands_in_its_place(db, conn) -> None:  # noq
                 " (?, 'item1', ?, 'dev:item1', 'WhatsApp', ?, ?, ?, ?, 0, 'as printed', ?)",
                 (f"call:test:{n}", f"Call Log!{n}", a, b, way, at, seconds),
             )
+        two_lengths(conn, "call:test:905")
     page = draw(db, "/selection/context", id=M(966))
     talked = [
-        row[:3] for row in rows(page) if row[0] in ("9:12 AM", "9:15 AM", "9:16 AM", "9:17 AM")
+        row[:3]
+        for row in rows(page)
+        if row[0] in ("9:12 AM", "9:15 AM", "9:16 AM", "9:17 AM", "9:18 AM")
     ]
     assert talked == [
         ["9:12 AM", "This phone", "morning. u at the shop?"],
         ["9:15 AM", "12125550122", "WhatsApp call, 2 min"],
         ["9:16 AM", "12125550122", "WhatsApp call, missed"],
         ["9:17 AM", "This phone", "WhatsApp call, length not given"],
+        ["9:18 AM", "This phone", "WhatsApp call, two different lengths"],
     ]
     said = record(page)
-    assert "3 calls among them, from the call log:" in said
-    assert "The phone's call log also holds 6 calls with this number" in said
+    assert "4 calls among them, from the call log:" in said
+    assert "The phone's call log also holds 7 calls with this number" in said
 
 
 def test_a_group_is_not_called_two_people(db, conn) -> None:  # noqa: F811

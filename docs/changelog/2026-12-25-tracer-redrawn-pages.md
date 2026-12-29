@@ -17,7 +17,8 @@
   With #398, #399 and #403 taken in, it also reads on the new pages: the time zone question on Case
   overview, a phone each, with its form or its answer; the next step while a result waits for that
   answer, there and on the page before the report; the line for a claim no check settles; and that a
-  record holds two texts, on the record's page, beside its neighbours and under Quoted messages.
+  record holds two texts, on the record's page, beside its neighbours and under Quoted messages; and
+  that a call's record writes two lengths, on the record's page.
 - Where: PR #397
 - Verified: 2026-12-25, this PR at 8c017632, cloud container, $0: 1,050 pages of the three public
   development phones (v5 384, Android 13 307, iOS 15 359), drawn at 8c017632 from the case databases

@@ -33,6 +33,7 @@ from core.selection.paired import Pair, Rec, match, near_claim, paired_check, pa
 from eval import run_pipeline
 from eval.synthetic import paired as planted
 from eval.synthetic.case01_story import eastern_offset_min
+from tests.test_quote_pages import two_lengths
 from ui import larger
 from ui.app import App, Request
 from ui.talk import Files
@@ -389,6 +390,31 @@ def test_the_screen_counts_what_only_the_larger_source_holds(db, conn) -> None:
     # each record near a claim with what its file holds for it, a call among them
     assert "Chat[7]/Messages[12]" in fold and "2026-03-13T00:06:30.000+00:00" in fold
     assert "<p>1 call among them, from the call log:</p>" in fold and "Call[10]" in fold
+
+
+def test_a_call_that_writes_two_lengths_is_called_that_on_the_screen(db, conn) -> None:
+    """Near a claim, and in the list of the report's records not found just once."""
+
+    def screen() -> str:
+        return " ".join(unescape(re.sub(r"<[^>]+>", " ", _screen(db))).split())
+
+    planted_call = _full_id(_the_pair(conn), "", planted.PLANTED_CALLS[0][0].at, "call")
+    said = "Phone call to Ilya , {}"
+    assert said.format("45 s") in screen()
+    with conn:
+        two_lengths(conn, planted_call)
+    assert said.format("two different lengths") in screen()
+    with conn:
+        conn.execute("UPDATE calls SET ts_utc = NULL, duration_s = NULL WHERE source_id = 'item1'")
+    given = "call, length not given:"
+    twice = "call, two different lengths:"
+    odd = screen().split("or found more than once:", 1)[1]
+    assert given in odd and twice not in odd
+    with conn:
+        untimed = conn.execute("SELECT id FROM calls WHERE ts_utc IS NULL").fetchall()
+        two_lengths(conn, *(call for (call,) in untimed))
+    odd = screen().split("or found more than once:", 1)[1]
+    assert twice in odd and given not in odd
 
 
 def test_records_near_a_claim_stand_in_time_order_each_with_how_far_it_is(db) -> None:

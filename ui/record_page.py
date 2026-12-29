@@ -255,6 +255,7 @@ class _Record:
     raw: str | None = None  # and as the file prints it, with the offset printed there
     offset: int | None = None
     seconds: int | None = None  # a call's length
+    two_lengths: bool = False  # its record writes two different ones, so none is stored
     message: str = ""  # the message it is, or is attached to
     files: tuple[str, ...] = ()  # the names of the files attached to that message
     extra: tuple[tuple[str, str], ...] = ()  # facts only its kind has, as HTML
@@ -441,6 +442,7 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
             raw=raw,
             offset=offset,
             seconds=seconds,
+            two_lengths=rid in sources.two_lengths,
         )
     if stored.kind == "contact":
         phone, name, ident = conn.execute(
@@ -1460,6 +1462,12 @@ def _shows_counted(conn: sqlite3.Connection, rec: _Record, a: Assumption) -> str
     return f"{_did(rec)} {screen_records.when(rec.row.local)}{where}."
 
 
+TWO_LENGTHS = (
+    "The record writes two different lengths<small>Which one is right is not known: open the "
+    "record in the tool that made the export</small>"
+)
+
+
 def _length(seconds: int) -> str:
     """ "42 s", "3 min 38 s", "1 h 2 min"."""
     minutes, rest = divmod(seconds, 60)
@@ -2045,6 +2053,7 @@ def _sides(s: _Shown) -> list[tuple[str, str]]:
     sender = [rec.sender] if rec.sender else []
     if rec.noun == "call":
         length = _length(rec.seconds) if rec.seconds is not None else "Not given"
+        length = TWO_LENGTHS if rec.two_lengths else length
         return [("From", _side(s, sender)), ("To", _side(s, rec.to)), ("Length", length)]
     if not rec.message:
         return []

@@ -24,7 +24,19 @@ from core.selection.paired import ClaimNearby, Match, Nearby, Pair, PairedCheck,
 from ui import parts as k
 from ui.around import para
 from ui.pages import link
-from ui.talk import SIDE, Call, Files, Shown, by_day, call_row, days, number, stored, upper
+from ui.talk import (
+    SIDE,
+    Call,
+    Files,
+    Shown,
+    by_day,
+    call_length,
+    call_row,
+    days,
+    number,
+    stored,
+    upper,
+)
 
 UNTRIED = "is not yet checked on real Cellebrite or AXIOM exports: synthetic data only."
 
@@ -163,7 +175,7 @@ def _call(r: Rec, p: Pair) -> Call:
     at = r.ts.astimezone(zone) if r.ts and zone else r.ts
     return Call(
         r.id, r.source_id, r.locator, r.app, r.direction, at, r.ts, r.ts_raw, r.duration_s,
-        r.party or "not named", named=True,
+        r.party or "not named", named=True, two_lengths=r.two_lengths,
     )  # fmt: skip
 
 
@@ -322,8 +334,7 @@ def _oddly(m: Match, p: Pair) -> str:
     if r.kind == "contact":
         what = q(f"{r.text} ({r.party})")
     elif r.kind == "call":
-        long = "length not given" if r.duration_s is None else gap_text(r.duration_s)
-        what = f"{e(r.direction)} call, {long}"
+        what = f"{e(r.direction)} call, {call_length(r.duration_s, r.two_lengths)}"
     else:
         what = f"“{q(r.text)}”" if r.text else "no text"
     at = "" if r.kind == "contact" else f", {q(format_local(r.ts, _zone(p.report.zone), r.ts_raw))}"

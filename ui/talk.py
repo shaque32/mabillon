@@ -272,6 +272,7 @@ class Call:
     seconds: int | None
     number: str  # the other account, as the file writes it
     named: bool = False  # say whom it was made to: the page is not about that account
+    two_lengths: bool = False  # its record writes two different ones, so none is stored
 
     @property
     def by(self) -> str:
@@ -287,7 +288,14 @@ class Call:
             kind += f" to {q(self.number.removesuffix(SERVER))}"
         if self.direction == "missed":
             return f"{kind}, missed"
-        return f"{kind}, {'length not given' if self.seconds is None else gap_text(self.seconds)}"
+        return f"{kind}, {call_length(self.seconds, self.two_lengths)}"
+
+
+def call_length(seconds: int | None, two_lengths: bool) -> str:
+    """How long a call was, or why the case has no length for it."""
+    if two_lengths:
+        return "two different lengths"
+    return "length not given" if seconds is None else gap_text(seconds)
 
 
 class Talk:
@@ -337,6 +345,7 @@ class Talk:
         if not self.other or not self.device:
             return []
         key = identifier_key(self.others[0], self.info.app)
+        twice = self.files.sources.two_lengths
         out = []
         for rid, sid, loc, app, way, ts, raw, seconds, a, b in self.files.conn.execute(
             "SELECT c.id, c.source_id, c.locator, c.app, c.direction, c.ts_utc, c.ts_raw,"
@@ -350,7 +359,12 @@ class Talk:
             if party is not None:
                 utc = _utc(ts)
                 at = self.files.local(utc, self.device)
-                out.append(Call(rid, sid, loc, app, way, at, utc, raw, seconds, party))
+                out.append(
+                    Call(
+                        rid, sid, loc, app, way, at, utc, raw, seconds, party,
+                        two_lengths=rid in twice,
+                    )
+                )  # fmt: skip
         return out
 
     def msgs(self, positions: Iterable[int]) -> list[Msg]:

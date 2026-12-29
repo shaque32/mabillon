@@ -28,6 +28,10 @@ from eval.fidelity.read_words import GO, PageReader, bare, fits, rule, steps
 NEAR = 5  # messages in view on each side of the record
 DRAWN = 200  # the most messages a fold lists
 LONG = 900  # characters of a record printed beside the question
+TWO_LENGTHS = (  # a call's length when its record writes two
+    "The record writes two different lengths Which one is right is not known: open the record in "
+    "the tool that made the export"
+)
 NAMED = 6  # accounts named in a conversation's head
 VERB = {"supports": "support", "contradicts": "contradict", "complicates": "complicate"}
 COUNTS = ("message_count", "no_contact")
@@ -934,7 +938,7 @@ def _facts(x: Record) -> list[tuple[str, str]]:
     if f.kind == "call":
         out += [("From", _side(x, [f.sender] if f.sender else [])), ("To", _side(x, f.to))]
         length = "Not given" if f.seconds is None else length_words(f.seconds)
-        out.append(("Length", length))
+        out.append(("Length", TWO_LENGTHS if f.two_lengths else length))
     elif x.m is not None:
         sent = ("Sent by", _side(x, [x.m.sender] if x.m.sender else []))
         got = ("Sent to", _side(x, sorted(x.m.to)))

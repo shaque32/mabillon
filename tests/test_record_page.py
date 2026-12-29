@@ -31,6 +31,7 @@ from core.review.actions import ReviewError
 from core.review.redecide import redecide
 from core.review.status import claim_state
 from eval import demo
+from tests.test_quote_pages import two_lengths
 from ui import record_page
 from ui.app import App, Request, Response
 
@@ -1058,6 +1059,15 @@ def test_a_call_stands_among_the_messages_near_it_and_each_names_its_own(app, co
     assert "Does this call support these 2 parts of C09?" in words
     assert "Placed Mar 9, 2026, 7:58:02 PM EDT, 2 min 3 s long." in words
     assert _text(_fact(page, "Length")) == "2 min 3 s"
+    with conn:
+        conn.execute("UPDATE calls SET duration_s = NULL WHERE id = ?", (rid,))
+    assert _text(_fact(_page(app, eid), "Length")) == "Not given"
+    with conn:
+        two_lengths(conn, rid)
+    assert _text(_fact(_page(app, eid), "Length")) == (
+        "The record writes two different lengths Which one is right is not known: open the "
+        "record in the tool that made the export"
+    )
     assert "+12125550122, account name Marc Garage" in _text(_fact(page, "To"))
     talk = _text(_talk(page))
     assert "Messages around this call 10 messages near this call" in talk
