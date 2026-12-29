@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal
 
+from core import encryption
 from core.claims import extract, guard, safe_type, written
 from core.contracts import ClaimType
 from core.timeline.stated import sentences
@@ -1591,3 +1592,8 @@ def lost_limits(
         if when := next((m for m in _RANGE.finditer(source) if _moments(m.group(0))), None):
             out.append(Limit("lost", _said(when)))
     return list(dict.fromkeys(out))
+
+
+# no paragraph or claim text stays in memory once a case is locked
+for _kept in (_numbers, _statements, _content, _stems, _names, _denials, _facts, _rows, _spoken):
+    encryption.on_lock(_kept.cache_clear)

@@ -204,6 +204,7 @@ class ClaimState:
     decided_after_run: bool = False  # an expert decided one of its items after the run
     edited_after_run: bool = False  # the expert changed the claim text or type after the run
     type_changed: bool = False  # of the two, the type (core/review/actions.set_type_back)
+    text_changed: bool = False  # and the text: one claim can have both changed
     # a stipulation, person or identity-link decision was made after the run (case-wide)
     case_changed_after_run: bool = False
     unlabeled: str | None = None  # why the run did not send this claim's evidence to the model
@@ -323,6 +324,14 @@ class ClaimState:
         mark every claim, which only asks for a re-run that is cheap (rules only, no model)."""
         return self.decided_after_run or self.edited_after_run or self.case_changed_after_run
 
+    @property
+    def changed(self) -> str:
+        """What the expert changed in the claim itself after the run (edited_after_run): its text,
+        its type, or both."""
+        if not self.type_changed:
+            return "text"
+        return "text and type" if self.text_changed else "type"
+
     def _explainable(self) -> bool:
         """An unproven verdict nobody overrode, whose stored coverage is still current."""
         d = self.decision
@@ -416,8 +425,8 @@ class ClaimState:
         if self.decision is None:
             return [(8, "Not audited yet. Run the audit to check this claim.")]
         if self.edited_after_run:
-            what = "type" if self.type_changed else "text"
-            out.append((0, f"Claim {what} changed after the audit. Run the full audit again."))
+            changed = f"Claim {self.changed} changed after the audit."
+            out.append((0, f"{changed} Run the full audit again."))
         if self.untested and self.agent_waiting:
             out.append((1, AGENT_STEP))
         if self.untested:
@@ -841,7 +850,8 @@ def _state(
         st.decided_after_run or claim.id in agent.confirmed_after | agent.near_after
     )
     st.type_changed = claim.id in retyped
-    st.edited_after_run = claim.id in edited or st.type_changed
+    st.text_changed = claim.id in edited
+    st.edited_after_run = st.text_changed or st.type_changed
     return st
 
 

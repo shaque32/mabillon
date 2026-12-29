@@ -15,6 +15,7 @@ from core.claims.left_out import retyped
 from core.claims.propose import PROPOSE_ACTION
 from core.contracts import ClaimStatus
 from core.pipeline import claim_digest
+from core.report.html import render_report
 from core.review import actions, audit_log
 from core.review.actions import ReviewError
 from core.review.redecide import redecide
@@ -132,6 +133,23 @@ def test_set_back_after_the_audit_the_verdict_still_verifies_and_waits_for_a_ful
     findings = verify_bundle(_export(case, tmp_path))
     assert not failed(findings), _fails(findings)
     assert "type changed after the audit" in redecide(case, EXPERT).skipped[cid]
+
+
+def test_a_claim_reworded_and_set_back_after_the_audit_says_both(case):
+    """An examiner who rewords a claim and then sets its type back, as the page advises, changed
+    two things: the assumptions on screen come from the old words and the old type."""
+    cid = _retype(case, "communication", "content_meaning", audited=True)
+    text = claim_state(case, cid).claim.text
+    edited = ClaimStatus.EDITED
+    actions.set_claim_status(
+        case, cid, edited, EXPERT, text=f"{text[:-1]} again.", clock=lambda: LATER
+    )
+    assert claim_state(case, cid).changed == "text"
+    actions.set_type_back(case, cid, EXPERT, clock=lambda: LATER)
+    st = claim_state(case, cid)
+    said = "Claim text and type changed after the audit. Run the full audit again."
+    assert (0, said) in st.needs()
+    assert "The claim text and type changed after this audit." in render_report(case)
 
 
 def test_what_is_refused(case):

@@ -2,6 +2,8 @@
 
 import pytest
 
+from core import encryption
+from core.claims import limits
 from core.claims.limits import lost_limits, number_value
 from core.contracts import ClaimType
 
@@ -555,3 +557,14 @@ def test_other_words_for_the_same_are_not_named_and_for_the_opposite_are(family,
 )  # fmt: skip
 def test_the_same_limit_in_other_words_is_not_named(text, paragraph) -> None:
     assert said(text, paragraph, "absence", paragraph.split(". ")[0]) == []
+
+
+def test_no_claim_or_paragraph_stays_in_memory_once_a_case_is_locked() -> None:
+    """The reading of a text is kept, with the text, for the next claim of its paragraph, and
+    dropped with the case's key."""
+    cached = {name: f for name, f in vars(limits).items() if hasattr(f, "cache_info")}
+    for read in cached.values():
+        read(CALLS)
+    assert cached and all(f.cache_info().currsize for f in cached.values())
+    encryption.forget_all()
+    assert {name for name, f in cached.items() if f.cache_info().currsize} == set()
