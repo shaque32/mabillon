@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sqlite3
 from collections.abc import Iterable
 from typing import ClassVar
@@ -38,30 +37,6 @@ def _nearest(
     at, rid = min(timed)
     day, off = at.astimezone(zone), about_a_day.days_off(claimed, at) or "the day the claim writes"
     return rid, f"{day:%B} {day.day}, {day.year}", off
-
-
-_SHOWN = 5  # calls listed by id in one line
-# an id on its own in a line, not the start of a longer one ("Call Log!7" in "Call Log!71")
-_WHOLE_ID = r"(?:^|(?<=[\s(])){}(?=[\s,;:)]|\.(?:\s|$)|$)"
-
-
-def _several_said(data: CaseData, r: CheckResult) -> str:
-    """Of the calls a result names, those whose record names several callers or callees: the
-    check reads them as naming no one on that side, and the record does not."""
-    ids = [
-        i
-        for i in sorted(data.several_on_a_side)
-        if i in r.record_ids or re.search(_WHOLE_ID.format(re.escape(i)), r.detail)
-    ]
-    if not ids:
-        return ""
-    more = f" and {len(ids) - _SHOWN} more" if len(ids) > _SHOWN else ""
-    one = len(ids) == 1
-    return sentences(
-        f"More than one caller or callee is, or may be, named, so no one is stored on that side: "
-        f"{', '.join(ids[:_SHOWN])}{more}. The party the claim names may be one of them: open "
-        f"{'its record' if one else 'each record'} to see who they are"
-    )
 
 
 class TemplateCheck:
@@ -101,9 +76,6 @@ class TemplateCheck:
             r = r.model_copy(
                 update={"outcome": CheckOutcome.INCONCLUSIVE, "detail": f"{r.detail} {note}"}
             )
-        # the checks that read who is on each side of a call
-        if self.name in _DATED and (said := _several_said(data, r)):
-            r = r.model_copy(update={"detail": f"{r.detail} {said}"})
         return r
 
     def _near_a_day(self, r: CheckResult, p: AssumptionParams, data: CaseData) -> CheckResult:

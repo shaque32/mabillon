@@ -14,6 +14,7 @@ from datetime import datetime
 from core.audit.checks._common import (
     ANY_LENGTH_S,
     CALL_CHANNEL,
+    SIDELESS_SHOWN,
     TEXT_MATCH,
     CaseData,
     Key,
@@ -22,6 +23,7 @@ from core.audit.checks._common import (
     _ts,
     apps_not_read,
     call_devices,
+    calls_also_naming,
     calls_for_accounts,
     calls_with_no_side,
     channel_maybe,
@@ -529,6 +531,19 @@ class TimeCheck(TemplateCheck):
         )
         form_odd = _not_connected(data, form_rows)
         held_forms = [r for r in form_rows if may_fit(r) or r.id in form_odd]
+        # nor does one that names several people on a side, the first of them stored
+        several, several_line = calls_also_naming(
+            data,
+            sides,
+            side_ids,
+            sources,
+            sorted(apps) or [CALL_CHANNEL],
+            window,
+            skip=[r.id for r in between],
+        )
+        if any(may_be_it(r) or r.id in _not_connected(data, several) for r in several):
+            ids = [r.id for r in several[:SIDELESS_SHOWN]]
+            return CheckOutcome.INCONCLUSIVE, [owner_note, several_line], ids
         if held_forms:
             own = side_ids[0] | side_ids[1]
             on = set().union(*(r.accounts for r in held_forms))

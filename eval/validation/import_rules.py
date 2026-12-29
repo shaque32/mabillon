@@ -317,9 +317,9 @@ def one_time(value: str | None) -> dict[str, Any]:
 
 
 def duration(row: dict[str, Any]) -> int | None:
-    """The call's length; None when it writes two that differ (one not read left aside)."""
-    lengths = {one_duration(v.strip()) for v in written(row, "duration")} - {None}
-    return lengths.pop() if len(lengths) == 1 else None
+    """The call's length as its first value gives it; None when two that can be read differ."""
+    lengths = [one_duration(v.strip()) for v in written(row, "duration")]
+    return lengths[0] if lengths and len({*lengths} - {None}) == 1 else None
 
 
 def one_duration(t: str) -> int | None:
@@ -1197,11 +1197,10 @@ def _call_sides(
     """Caller and callee by rows C7-C13 (none on a call rows C1-C6 decide)."""
     if call_sides_disagree(row, account_apps):
         return None, None
-    app = call_app(row)
 
     def only(side: list[dict[str, Any]]) -> dict[str, Any] | None:
-        """C13: a side that names two parties not shown to be one stores neither."""
-        return None if not side or two_people(side, app) else side[0]
+        """C13: of a side that names several, the first."""
+        return side[0] if side else None
 
     frm, to, unroled = _call_parties(row)
     if frm or to or not unroled:

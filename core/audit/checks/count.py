@@ -9,6 +9,7 @@ from core.audit.checks._common import (
     Party,
     Row,
     apps_not_read,
+    calls_also_naming,
     calls_for_accounts,
     calls_with_no_side,
     channel_maybe,
@@ -732,6 +733,25 @@ class CountCheck(TemplateCheck):
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
         unplaced += sideless[:SIDELESS_SHOWN]
+        # one whose record names several people on a side stores the first (`calls_also_naming`)
+        several, several_line = calls_also_naming(
+            data,
+            (a.keys, b.keys),
+            (a_ids, b_ids),
+            [source_id],
+            sorted(apps) or [CALL_CHANNEL],
+            p.window,
+            skip=[
+                *(r.id for r in unplaced),
+                *(r.id for r in pool if r.id in owner_rows or involves_all(r, [a_ids, b_ids])),
+                *(
+                    r.id
+                    for r in pool
+                    if not (kind_ok(r, p.call_kinds) or kind_maybe(r, p.call_kinds))
+                    or (caller_ids is not None and r.sender in (a_ids | b_ids) - caller_ids)
+                ),
+            ],
+        )
         open_kind = [
             r for r in rows if uncertain(r) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
@@ -783,6 +803,8 @@ class CountCheck(TemplateCheck):
                 f"state a number), so they may be among them: {shown}{more}"
             )
         lines += why_held(open_kind, p.call_kinds, "between them", "may be among them")
+        if several and op != "ge":
+            lines.append(several_line)
         # A row with no length, or a zero length, may be a call that never connected, so it
         # cannot count toward "spoke N times". One written with two lengths, both above 0, was
         # answered whichever is right (`CaseData.two_lengths`), unless it is logged missed.
@@ -822,7 +844,7 @@ class CountCheck(TemplateCheck):
             twins
             or no_time
             or silent
-            or ((unplaced or unread or elsewhere or open_kind) and op != "ge")
+            or ((unplaced or unread or elsewhere or open_kind or several) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":
@@ -841,7 +863,9 @@ class CountCheck(TemplateCheck):
         # (CodeRabbit on #287).
         ids = [
             r.id
-            for r in counted + no_time + ((unplaced + elsewhere + open_kind) if held_open else [])
+            for r in counted
+            + no_time
+            + ((unplaced + elsewhere + open_kind + several[:SIDELESS_SHOWN]) if held_open else [])
         ]
         return self.done(
             assumption_id,

@@ -10,8 +10,8 @@
     beside a time with an offset leaves that time where the two can be one.
   - Two texts: both kept, one under the other with a line holding "‖" between them, so no quotation
     matches words that run from one into the next, and neither the quote check (1.2.1)
-    nor a claim's own quotation matches words that take in the bar. A call's two lengths: no length, but one that cannot be read beside one that can leaves
-    the length, and the record is listed. Two receivers of a message: both kept.
+    nor a claim's own quotation matches words that take in the bar. A call's two lengths: no length; beside one that cannot be read the first is kept, as
+    before, and the record is listed. Two receivers of a message: both kept.
     Which of the two the message said is not known: the sender, time and weekday checks (1.4.4, 1.6.7, 1.2.5)
     stay open on a claim that quotes either and say that the record holds two texts. The count check (1.6.6)
     holds such a record as a possible copy of a row with either text. A record of two texts gives no near-miss
@@ -24,11 +24,11 @@
     "answered" can pass on it as on a call of one length; any other stated length stays open and the check says
     that the call writes two (caller 1.2.4). With one of them 0 the claim stays open, and the check
     says why.
-  - A call that names two callers or two callees who are not one person stores nobody on that side, and keeps
-    each one's account. This is also so for a group call and for two parties with no role and no owner's mark,
-    where the first was stored: "no contact" could pass for the others, whom the call names too. Such a claim
-    now stays open, and so does one about the person named first, which was decided before. The absence, count,
-    caller and time checks say of such a call that its record names several and no one is stored on that side.
+  - A call that names two or more callees, or two people with no role and no owner's mark (a group call), stores
+    the first, as before, and is now listed with everyone it names. "No contact" with one of the others could
+    pass, "exactly 1 call" could be supported, and a claim about a call's length could be contradicted, though
+    the call names them too. Such a claim now stays open and names the call. The caller and time checks still
+    read the first only; reading everyone in full is a later change.
   - Every name of the field is read: a call's Callee beside To, a message's Recipient beside To, and AXIOM's
     Partner beside Phone Number, of which only the first was read.
   - A text (SMS or MMS) that names several people in one Parties field is stored as before, by the first, and is
@@ -106,4 +106,4 @@
   1.4.3 -> 1.4.4, time check 1.6.6 -> 1.6.7, weekday check 1.2.4 -> 1.2.5 (open on a record that holds two
   texts); count check 1.6.5 -> 1.6.6 and nearest_record 1.1.1 -> 1.1.2 (the same record), absence check 1.4.2 ->
   1.4.3 (a call of two lengths above 0 was answered), report 0.53.0 -> 0.54.0 (says when a cited record holds
-  two texts). A call that names several people on one side stores nobody there.
+  two texts). A call that names several people on one side stores the first and holds "no contact" and counts open for the others.

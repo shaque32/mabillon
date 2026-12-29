@@ -1548,7 +1548,7 @@ def test_the_tracer_expects_the_lines_the_page_prints_for_a_group_call(tmp_path)
     said = import_lines.lines(payload)
     assert len(said) == len(drawn) == 2
     assert not any("cannot read" in str(x) for x in said)
-    (counted,) = [x for x in drawn if x.code == "calls_side_names_several"]
+    (counted,) = [x for x in drawn if x.code == "calls_with_extra_parties_dropped"]
     assert check_totals._IMPORT_NOTES[counted.code] in counted.plain
 
 
@@ -1993,9 +1993,9 @@ def test_an_exhibit_is_matched_in_one_text_of_a_record_that_writes_two(tmp_path)
 
 SAM_ALONE, BEA = _party(field("Name", "Sam")), _p(B, False)
 CALLEES = {
-    "a name, then an identifier": ([one("To", SAM_ALONE), one("To", BEA)], None, {"Sam", B}),
-    "two identifiers": ([one("To", _p(A, False)), one("To", BEA)], None, {A, B}),
-    "a group call": ([many("Parties", [_p(A, False, "To"), _p(B, False, "To")])], None, {A, B}),
+    "a name, then an identifier": ([one("To", SAM_ALONE), one("To", BEA)], "Sam", {"Sam", B}),
+    "two identifiers": ([one("To", _p(A, False)), one("To", BEA)], A, {A, B}),
+    "a group call": ([many("Parties", [_p(A, False, "To"), _p(B, False, "To")])], A, {A, B}),
     "one identifier twice": ([one("To", BEA), one("To", BEA)], B, {B}),
     "a name, then that name with an identifier": (
         [one("To", SAM_ALONE), one("To", _party(field("Identifier", A), field("Name", "Sam")))],
@@ -2006,42 +2006,44 @@ CALLEES = {
 
 
 @pytest.mark.parametrize("name", CALLEES)
-def test_a_call_to_more_than_one_person_stores_no_callee_and_keeps_each(tmp_path, name):
-    """Which of them a claim means is open: the first alone would let "no contact" pass for the
-    second, whom the call names too."""
+def test_a_call_to_more_than_one_person_stores_the_first_and_lists_everyone(tmp_path, name):
+    """The list holds "no contact" open for the others, whom the call names too."""
     to, callee, known = CALLEES[name]
     caller, out = one("From", _p(ME, True)), field("Direction", "Outgoing")
     call = model("Call", field("Source", "Signal"), caller, *to, out, TIME, id="k")
     path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
     conn, payload = _import(path)
     sql = (
-        "SELECT direction, f.identifier, t.identifier FROM calls c"
+        "SELECT direction, f.identifier, COALESCE(t.identifier, t.display_name) FROM calls c"
         " LEFT JOIN accounts f ON f.id = c.from_account_id"
         " LEFT JOIN accounts t ON t.id = c.to_account_id"
     )
     assert conn.execute(sql).fetchall() == [("outgoing", ME, callee)]
     accounts = {i for (i,) in conn.execute("SELECT identifier FROM accounts")}
     assert accounts == {ME, *known}
-    several = callee is None
+    several = len(known) > 1
     assert set(_flags(payload)) == ({"call_side_names_several"} if several else set())
-    assert payload["counts"].get("calls_side_names_several", 0) == int(several)
+    assert payload["counts"].get("calls_with_extra_parties_dropped", 0) == int(several)
     ((cid,),) = conn.execute("SELECT id FROM calls").fetchall()
-    assert payload.get("calls_naming_several_on_a_side") == ([cid] if several else None)
+    everyone = sorted(i for (i,) in conn.execute("SELECT id FROM accounts"))
+    listed = payload.get("calls_naming_several_on_a_side")
+    assert listed == ({cid: everyone} if several else None)
     (expected,) = _plain_expectations(path, tmp_path / "plain").values()
     assert expected["party"] == {"caller": ME, "callee": callee}
     assert expected["direction"] == "outgoing"
     assert ufdr_check.run(path).shareable["differences"] == 0
 
 
-def test_an_incoming_call_with_two_others_and_no_role_names_no_caller(tmp_path):
+def test_an_incoming_call_with_two_others_and_no_role_stores_the_first(tmp_path):
     parties = many("Parties", [_p(A, False), _p(ME, True), _p(B, False)])
     call = model("Call", field("Source", "Signal"), parties, IN, TIME, id="k")
     path = write_package(tmp_path / "c.ufdr", report_xml({"Call": [call]}))
     conn, _payload_ = _import(path)
-    sql = "SELECT direction, from_account_id, a.identifier FROM calls JOIN accounts a"
-    assert conn.execute(f"{sql} ON a.id = to_account_id").fetchall() == [("incoming", None, ME)]
+    sql = "SELECT direction, f.identifier, a.identifier FROM calls JOIN accounts a"
+    sql += " ON a.id = to_account_id JOIN accounts f ON f.id = from_account_id"
+    assert conn.execute(sql).fetchall() == [("incoming", A, ME)]
     (expected,) = _plain_expectations(path, tmp_path / "plain").values()
-    assert expected["party"] == {"caller": None, "callee": ME}
+    assert expected["party"] == {"caller": A, "callee": ME}
     assert ufdr_check.run(path).shareable["differences"] == 0
 
 
@@ -2151,7 +2153,7 @@ def test_an_axiom_calls_other_party_is_read_under_every_name(tmp_path, names, se
         "SELECT a.identifier FROM calls LEFT JOIN accounts a ON a.id = to_account_id"
     ).fetchall()
     same = second == OTHER
-    assert callee == (OTHER if same else None)
+    assert callee == OTHER
     assert _idents(conn) == {OTHER, second}
     assert ("call_side_names_several" in _flags(_payload(conn))) is not same
     (table,) = _payload(conn)["tables"]
@@ -2211,7 +2213,7 @@ def test_a_second_parties_column_of_a_call_is_read(tmp_path, second, way):
         f"SELECT a.identifier FROM calls LEFT JOIN accounts a ON a.id = {side}"  # noqa: S608
     ).fetchall()
     several = second == THIRD
-    assert party == (None if several else OTHER)
+    assert party == OTHER
     assert _idents(conn) == ({OTHER, THIRD} if several else {OTHER})
     assert ("call_side_names_several" in _flags(_payload(conn))) is several
 
@@ -2232,7 +2234,8 @@ def test_two_lines_of_one_cell_that_each_state_a_role_are_two_people(tmp_path):
     cell = "To: Bob Smith\nTo: Carol Jones"
     head = ["Parties", "Timestamp", "Direction"]
     conn = _sheet(tmp_path, "Call Log", head, [cell, XL_ROW[4], "Outgoing"])
-    assert conn.execute("SELECT to_account_id FROM calls").fetchall() == [(None,)]
+    sql = "SELECT display_name FROM calls JOIN accounts a ON a.id = to_account_id"
+    assert conn.execute(sql).fetchall() == [("Bob Smith",)]
     names = {n for (n,) in conn.execute("SELECT display_name FROM accounts")}
     assert names == {"Bob Smith", "Carol Jones"}
     assert set(_flags(_payload(conn))) == {"call_side_names_several"}
@@ -2383,6 +2386,7 @@ def test_a_number_written_with_spaces_beside_the_same_number_is_one_party(tmp_pa
     row = [number, written, SAM, "Incoming", XL_ROW[4]]
     for title, more, table, side in (
         ("Call Log", (["Duration"], ["60"]), "calls", "from_account_id"),
+        ("Call Log", (["Duration", "Source"], ["60", "WhatsApp"]), "calls", "from_account_id"),
         ("SMS Messages", (["Body"], ["hello"]), "messages", "sender_account_id"),
     ):
         conn = _sheet(tmp_path, title, head + more[0], row + more[1])
@@ -2401,11 +2405,16 @@ def test_a_name_beside_another_number_is_still_two_parties(tmp_path):
     assert conn.execute("SELECT from_account_id FROM calls").fetchall() == [(None,)]
 
 
-@pytest.mark.parametrize("lengths", [("00:03:20", "3 min 20"), ("3 min 20", "00:03:20")])
-def test_a_length_beside_one_that_cannot_be_read_is_kept_and_listed(tmp_path, lengths):
+@pytest.mark.parametrize(
+    ("lengths", "stored"), [(("00:03:20", "3 min 20"), 200), (("3 min 20", "00:00:30"), None)]
+)
+def test_beside_a_length_that_cannot_be_read_the_first_is_kept_and_listed(
+    tmp_path, lengths, stored
+):
+    """A claim of 3 min 20 is never contradicted by the 30 seconds beside it."""
     head = ["From", "To", "Direction", "Date/Time", "Duration", "Duration"]
     conn = _sheet(tmp_path, "Call Log", head, [SAM, OTHER, "Incoming", XL_ROW[4], *lengths])
-    assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(200,)]
+    assert conn.execute("SELECT duration_s FROM calls").fetchall() == [(stored,)]
     flags = _flags(_payload(conn))
     assert "field_written_twice" in flags and "duration_written_twice" not in flags
 

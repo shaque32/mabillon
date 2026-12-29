@@ -146,7 +146,7 @@ public test phones writes any field twice, so this rests on synthetic files):
 | From, or a call's caller (every pair) | one identifier (as O compares them), one name (capitals and spaces aside), a name beside an identifier that carries it, or in Excel, PDF and AXIOM one phone number of which one writing holds a space | M1' or C1': no direction, no side; each one's account is recorded |
 | A party's Identifier, Role or owner mark (its Name, when it has no Identifier) | one identifier (as O compares them); the same role; both marks true or both false | M1' or C1' (a chat member's: every message of the chat) |
 | Text | the same but for spaces at the ends | both kept, one under the other with a line holding ‖ between them, which no quotation may take in, and listed (`body_written_twice`). The sender, time and weekday checks on quoted words stay open on such a message, a count holds it as a possible copy of a row with either text, no near miss is named beside it, and an exhibit is matched in one of its texts |
-| Duration | the same length; one that cannot be read beside one that can is left aside, and the record is listed (`field_written_twice`) | no length, and listed (`duration_written_twice`). A call with two lengths above 0 was answered (`calls_with_two_lengths`), so it still speaks against "no contact"; with one of them 0, that is open |
+| Duration | the same length. Beside one that cannot be read the first is kept (none, when that is the first), and the record is listed (`field_written_twice`) | two that can be read: no length, and listed (`duration_written_twice`). A call with two lengths above 0 was answered (`calls_with_two_lengths`), so it still speaks against "no contact"; with one of them 0, that is open |
 | To, or a party with no role (Excel and PDF `Parties`, `Party`, `Number`, `Phone Number`; AXIOM `Partner`, `Phone Number`, `Number`), under any of the field's names | one party (as From) | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call that names two callees who are not one: C13; a text that names several, below |
 | Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
 
@@ -242,15 +242,17 @@ says only "not identified as the owner", as for messages (M12').
 | C10 | outgoing | no role; none marked the owner's | outgoing | none, the party | |
 | C11 | incoming or missed | no role; none marked the owner's | as read | the party, none | |
 | C12 | unknown or none | no role | unknown | none | `calls_party_unattributed`, flag `call_party_unattributed` |
-| C13 | as read | after C7 to C11, a side that names two people or more who are not shown to be one ("Written twice"): a group call, a name in one To and a number in another, or two parties with no role and no owner's mark | as read | none on that side, the other side as read; each one's account is recorded | `calls_side_names_several`, flag `call_side_names_several` |
+| C13 | as read | after C7 to C11, a side that names two people or more who are not shown to be one ("Written twice"): a group call, a name in one To and a number in another, or two parties with no role and no owner's mark | as read | the first of that side, the other side as read; each one's account is recorded, and listed with the call (`calls_naming_several_on_a_side`) | `calls_with_extra_parties_dropped`, flag `call_side_names_several` |
 
 Every counter shows on the import's coverage with its count (attention, except C1's, an info
 line listing the values), and every flag lists the records to open, in each format (one test
 per counter in tests/test_sides_table.py; the Excel reader in tests/test_cellebrite_excel.py).
 
-C13 (cellebrite 0.5.4): a call stores one party on each side. Before, the first was stored and the others
-were only counted, so a "no contact" claim about one of the others could pass. A side left empty holds
-such a claim open. None of the three public test phones has such a call.
+C13 (cellebrite 0.5.4): a call stores one party on each side, the first. Before, the others were only
+counted, so a "no contact" claim about one of them could pass. The import now lists everyone such a call
+names, and "no contact", "exactly" or "at most" N calls, and a claim about a call's length stay open on a
+call that names the claim's party beside the first, and name it. The caller and time checks still read the
+first only. None of the three public test phones has such a call.
 
 Only a callee side whose every party is marked not the owner's disagrees (C5): a group call
 lists other callees marked not, beside the owner.

@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
-from itertools import chain, combinations
+from itertools import combinations
 
 from core import db
 from core.contracts import (
@@ -924,10 +924,12 @@ def _one_number(a: Party, b: Party, app: str) -> bool:
     space: "(919) 555-0100" beside "+19195550100"."""
     if a.cell is None or b.cell is None:  # a UFDR states which of the two a value is
         return False
+    if a.identifier is not None and b.identifier is not None:
+        return False  # two identifiers are compared as `same_party` does
     x, y = (p.identifier if p.identifier is not None else p.name or "" for p in (a, b))
     if not (_PHONE_RE.fullmatch(x.strip()) and _PHONE_RE.fullmatch(y.strip())):
         return False
-    return party_key(x, app) == party_key(y, app)
+    return party_key(x, "sms") == party_key(y, "sms")
 
 
 def identified_first(side: list[Party]) -> list[Party]:
@@ -1360,13 +1362,13 @@ def call_columns_disagree(row: Row) -> bool:
 
 def _row_duration(row: Row) -> tuple[int | None, bool, bool]:
     """A call's length, whether the record writes two that differ (then none is stored), and
-    whether the length stands beside another value that cannot be read."""
+    whether a value that can be read stands beside one that cannot: the first is then kept."""
     cells = row.every("duration")
     read = {n for c in cells if (n := parse_duration(c)) is not None}
     unread = {row.compared(str(c)) for c in cells if parse_duration(c) is None}
     if len(read) > 1 or (not read and len(unread) > 1):
         return None, True, False
-    return next(iter(read), None), False, bool(read and unread)
+    return (parse_duration(cells[0]) if cells else None), False, bool(read and unread)
 
 
 def direction_columns_disagree(value: str) -> bool:
@@ -1982,7 +1984,7 @@ class Coverage:
     # message ids the tool numbered as a copy of another row, in full (count check reads them)
     numbered_copy_records: list[str] = field(default_factory=list)
     two_lengths: dict[str, list[str]] = field(default_factory=dict)  # TWO_LENGTHS_KEY
-    several_on_a_side: list[str] = field(default_factory=list)  # SEVERAL_ON_A_SIDE_KEY
+    several_on_a_side: dict[str, list[str]] = field(default_factory=dict)  # SEVERAL_ON_A_SIDE_KEY
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
 
@@ -3363,18 +3365,14 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 cov.counters["calls_party_unattributed"] += 1
                 w.flag(tctx.tc, "call_party_unattributed", r.locator)
                 unattributed = True
-        several = [side for side in (frm, to) if two_people(side, calls_app(app))]
-        if several:
+        if any(two_people(side, calls_app(app)) for side in (frm, to)):
             # e.g. a group call, or a name in one To and a number in another: a call stores one
-            # party on each side, and the first alone would say the others were not on it. That
-            # side is left open, and each one's account is recorded (row C13)
-            cov.counters["calls_side_names_several"] += 1
+            # party on each side, the first. Each one's account is recorded and listed with the
+            # call, so no check reads the others as not on it (row C13)
             w.flag(tctx.tc, "call_side_names_several", r.locator)
-            cov.several_on_a_side.append(f"call:{w.src}:{r.locator}")
-            for p in chain(*several):
-                w.account(app, p, r.locator, scope)
-            frm, to = ([] if any(s is side for s in several) else side for side in (frm, to))
-            unattributed = True
+            cov.several_on_a_side[f"call:{w.src}:{r.locator}"] = sorted(
+                {w.account(app, p, r.locator, scope) for p in (*frm, *to)}
+            )
         from_id = w.account(app, _in_full(frm, calls_app(app)), r.locator, scope) if frm else None
         to_id = w.account(app, _in_full(to, calls_app(app)), r.locator, scope) if to else None
         if from_id is None and to_id is None and not unattributed:
@@ -3517,7 +3515,8 @@ def _header_like(cells: list[Cell]) -> bool:
 NUMBERED_COPIES_KEY = "numbered_copy_records"
 # calls whose record writes two different lengths: `answered`, both above 0, and `open`
 TWO_LENGTHS_KEY = "calls_with_two_lengths"
-# calls whose record names several callers or several callees, so that side was left empty
+# calls whose record names several callers or several callees, of whom the first is stored, and the
+# account of everyone the record names
 SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
 # apps whose records it read in full under this key, and the absence check treats every other app,
@@ -3829,7 +3828,7 @@ def coverage_payload(
     if cov.two_lengths:
         payload[TWO_LENGTHS_KEY] = {k: cov.two_lengths.get(k, []) for k in ("answered", "open")}
     if cov.several_on_a_side:
-        payload[SEVERAL_ON_A_SIDE_KEY] = list(dict.fromkeys(cov.several_on_a_side))
+        payload[SEVERAL_ON_A_SIDE_KEY] = dict(sorted(cov.several_on_a_side.items()))
     if cov.numbered_copy_records:
         payload[NUMBERED_COPIES_KEY] = list(dict.fromkeys(cov.numbered_copy_records))
     return payload

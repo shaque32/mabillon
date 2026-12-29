@@ -221,40 +221,91 @@ def test_a_call_of_two_lengths_in_the_window_is_named_beside_a_fitting_one_outsi
         assert "Outside the window: call:2" in r.detail
 
 
-def test_a_call_whose_side_is_left_empty_for_naming_several_says_so(tmp_path):
-    """A group call stores no one on the side of several: no check may let it read as a record
-    that names no one there."""
-    conn = phone(("call:p1:1", "incoming", 75), ("call:p1:2", "incoming", 75))
-    conn.execute("UPDATE calls SET from_account_id = NULL WHERE id = 'call:p1:1'")
-    conn.execute("UPDATE calls SET ts_utc = '2026-06-05T12:00:00Z' WHERE id = 'call:p1:2'")
-    said = (
-        "More than one caller or callee is, or may be, named, so no one is stored on that side:"
-        " call:p1:1. "
+def stranger(conn, account, number):
+    conn.execute(
+        "INSERT INTO accounts (id, source_id, locator, app, identifier)"
+        " VALUES (?, 'p1', 'x', 'SMS', ?)",
+        (account, number),
     )
-    asks = (
-        lambda: absent(conn),
-        lambda: absent(conn, "call"),
-        lambda: counted(conn, "ge", 1),
-        lambda: by_b(conn),
-        lambda: check(conn, "record_time", **ASKED),
-    )
-    before = [ask() for ask in asks]
-    assert not any("More than one caller" in r.detail for r in before)
-    listing(conn, calls_naming_several_on_a_side=["call:p1:1"])
-    after = [ask() for ask in asks]
-    for was, now in zip(before, after, strict=True):
-        assert "call:p1:1" in was.detail
-        assert now.detail.startswith(was.detail) and said in now.detail[len(was.detail) :]
-        assert (now.outcome, now.record_ids) == (was.outcome, was.record_ids)
+
+
+def group_call(way="outgoing", second="a:p1:b", first="a:p1:x", **lists):
+    """A group call between the phone's owner and several people, of whom it stores the first,
+    who is no party of the claim, and the import lists everyone."""
+    conn = phone(("call:p1:1", way, 200))
+    stranger(conn, first, "+15550008888")
+    side = "to" if way == "outgoing" else "from"
+    conn.execute(f"UPDATE calls SET {side}_account_id = ?", (first,))  # noqa: S608
+    named = sorted({"a:p1:own", first, second})
+    return listing(conn, calls_naming_several_on_a_side={"call:p1:1": named}, **lists)
+
+
+SEVERAL = "1 call names several people on one side, of whom only the first is stored on the call"
+
+
+@pytest.mark.parametrize("way", ["outgoing", "incoming"])
+def test_no_contact_stays_open_with_anyone_a_group_call_names(tmp_path, way):
+    """A call stores one party on each side: the others are on it too."""
+    conn = group_call(way)
+    asks = {
+        "no contact": lambda: absent(conn),
+        "no calls": lambda: absent(conn, "call"),
+        "exactly none": lambda: counted(conn, "eq", 0),
+        "at most none": lambda: counted(conn, "le", 0),
+    }
+    held = {k: ask() for k, ask in asks.items()}
+    for k, r in held.items():
+        assert r.outcome is OPEN and r.record_ids == ("call:p1:1",), k
+        assert SEVERAL in r.detail and "names both parties" not in r.detail, k
     # the tracer reads the line against the import's list
     on_disk(conn, tmp_path / "case.db")
     s = Statements(tmp_path / "case.db")
-    for r in after:
+    for r in held.values():
         s.check("C1 x", r.detail, r.searched, list(r.record_ids))
-    assert s.bad == [] and s.read["calls that name several people on one side"] == len(after)
-    s.check("C1 x", said.replace("p1:1", "p1:2"), "", [])
-    assert len(s.bad) == 1
+    assert s.bad == [] and s.read["calls that name several people on one side"] == len(held)
+    s.check("C1 x", next(iter(held.values())).detail.replace("1 call names", "2 calls name"), "",
+            ["call:p1:1"])  # fmt: skip
+    assert s.bad
     s.close()
+
+
+def test_a_group_call_holds_nothing_open_for_someone_it_does_not_name():
+    """The record says who was on it, so a claim about anyone else is decided as before."""
+    conn = group_call(second="a:p1:y")
+    stranger(conn, "a:p1:y", "+15550007777")
+    for ask in (lambda: absent(conn, "call"), lambda: counted(conn, "eq", 0)):
+        r = ask()
+        assert SEVERAL not in r.detail and "call:p1:1" not in r.detail
+    plain = phone()
+    assert absent(conn).outcome is absent(plain).outcome is PASS
+
+
+def test_a_group_call_of_a_named_party_holds_a_claim_about_a_calls_length_open():
+    """A plain call of 30 s contradicts "a call of 3 to 4 minutes", but not beside a group call
+    of that length that names the party too."""
+
+    def asked(conn):  # noqa: ANN001, ANN202
+        return check(conn, "record_time", duration_s=(180, 240), **ASKED)
+
+    plain = ("call:p1:2", "incoming", 30)
+    assert asked(phone(plain)).outcome is FAIL
+    conn = group_call()
+    conn.execute(
+        "INSERT INTO calls SELECT 'call:p1:2', source_id, 'y', device_id, app, 'a:p1:b',"
+        " 'a:p1:own', 'incoming', '2026-04-06T12:00:00Z', ts_offset_min, ts_raw, 30, deleted_flag"
+        " FROM calls"
+    )
+    r = asked(conn)
+    assert r.outcome is OPEN and r.record_ids == ("call:p1:1",) and SEVERAL in r.detail
+    # of another length, or with someone else, it holds nothing
+    conn.execute("UPDATE calls SET duration_s = 20 WHERE id = 'call:p1:1'")
+    assert asked(conn).outcome is FAIL
+
+
+def test_an_older_case_without_the_list_reads_as_before():
+    conn = group_call()
+    listing(conn)
+    assert SEVERAL not in absent(conn).detail
 
 
 def test_the_tracer_reads_the_counts_of_calls_with_no_length_and_of_two(tmp_path):

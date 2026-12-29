@@ -1343,12 +1343,10 @@ def call_sides(
     if disagree:
         return "unknown", None, None
     if roled:
-        if not _two_people(list(x.callees), _calls_app(x.app)):
-            return None
-        return stated or "unknown", x.sender, None  # row C13: a callee that is no one person
+        return None
     owners = [p for p in x.unroled if p[2]]
     others = [p for p in x.unroled if not p[2]]
-    theirs, phones = _only(others, x.app), _only(owners, x.app)
+    theirs, phones = _only(others), _only(owners)
     if x.unroled and stated == "outgoing":
         return stated, phones, theirs
     if x.unroled and stated in ("incoming", "missed"):
@@ -1356,10 +1354,9 @@ def call_sides(
     return None
 
 
-def _only(side: list[_Named], app: str | None) -> str | None:
-    """The one party a call stores on a side: none where it names nobody, or two or more that are
-    not shown to be one (row C13)."""
-    if not side or _two_people(side, _calls_app(app)):
+def _only(side: list[_Named]) -> str | None:
+    """The party a call stores on a side, the first (row C13): none where it names nobody."""
+    if not side:
         return None
     ident, name, _owner = side[0]
     return ident or name or ""
@@ -2212,9 +2209,8 @@ def compare(t: Tally, conn: sqlite3.Connection, src: str) -> tuple[list[Count], 
         else:
             c_utc.not_checked += 1
         lengths = [seconds(v) for v in x.durations]
-        read = {n for n in lengths if n is not None}  # one not read beside it changes nothing
-        secs = next(iter(read), None)
-        if len(read) > 1:
+        secs = lengths[0] if lengths else None
+        if len({n for n in lengths if n is not None}) > 1:
             c_dur.see(dur is None, loc)  # two that differ: neither is taken
         elif secs is not None:
             c_dur.see(dur == secs, loc)

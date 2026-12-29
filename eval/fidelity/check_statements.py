@@ -428,15 +428,19 @@ class Statements:
             placed(True),
         )
 
-        # the line on calls that name several people on one side, which every check may end with
+        # calls whose record names several people on one side, of whom the call stores the first
+        several = several_on_a_side(self.c) if "several people on one side" in detail else {}
+        on_a_side = (
+            r"(?P<n>\d+) calls? names? several people on one side, of whom only the first is stored"
+            rf"[^:]*: (?P<ids>{_ROWS}){_MORE}"
+        )
         each(
             "calls that name several people on one side",
-            rf"no one is stored on that side: (?P<ids>{_IDS})",
-            lambda m: [
-                f"{i} is not one, or stores both sides"
-                for i in re.findall(ID, m["ids"])
-                if i not in several_on_a_side(self.c) or all(self.sides(i))
-            ],
+            on_a_side,
+            lambda m: (
+                listed(m)
+                + [f"{i} names no several" for i in re.findall(ID, m["ids"]) if i not in several]
+            ),
         )
 
         # what a count check counted: the records it cites, less those it could not place
@@ -445,6 +449,7 @@ class Statements:
             for m in re.finditer(rf"\d+ (?:rows|calls|messages) [^:]*: ({_IDS})", detail)
             for i in re.findall(ID, m.group(1))
         }
+        apart |= {i for m in re.finditer(on_a_side, detail) for i in re.findall(ID, m["ids"])}
         counted = [i for i in cited if i not in apart]
         each(
             "counts",

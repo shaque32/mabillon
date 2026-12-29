@@ -188,13 +188,14 @@ def calls_with_two_lengths(conn: sqlite3.Connection) -> dict[str, set[str]]:
     return out
 
 
-def calls_naming_several(conn: sqlite3.Connection) -> set[str]:
-    """The calls whose record names several callers or several callees, as the import listed them:
-    a call stores one party on each side, so that side is empty."""
-    out: set[str] = set()
+def calls_naming_several(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """The calls whose record names several callers or several callees, as the import listed them,
+    with the accounts of everyone it names: the call itself stores the first on each side."""
+    out: dict[str, set[str]] = {}
     for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
         try:
-            out.update(json.loads(payload_json).get(SEVERAL_ON_A_SIDE_KEY) or [])
+            listed = json.loads(payload_json).get(SEVERAL_ON_A_SIDE_KEY) or {}
+            out |= {i: set(accounts) for i, accounts in listed.items()}
         except (ValueError, AttributeError, TypeError):
             continue
     return out
@@ -242,8 +243,8 @@ class CaseData:
             if "source_coverage" in tables
             else {"answered": set(), "open": set()}
         )
-        self.several_on_a_side: set[str] = (
-            calls_naming_several(conn) if "source_coverage" in tables else set()
+        self.several_on_a_side: dict[str, set[str]] = (
+            calls_naming_several(conn) if "source_coverage" in tables else {}
         )
         # source id -> the apps it read in full, for a source that read only some apps
         self.apps_read: dict[str, frozenset[str]] = (
@@ -684,6 +685,48 @@ def other_form_rows(
     ]
     return found, ". ".join(
         form_lines(data, found, every, side_ids, "rows", "they may be contact between the two")
+    )
+
+
+def calls_also_naming(
+    data: CaseData,
+    sides: tuple[set[Key], set[Key]],
+    side_ids: tuple[set[str], set[str]],
+    sources: Iterable[str],
+    channels: Iterable[str],
+    window: TimeWindow,
+    *,
+    skip: Iterable[str] = (),
+) -> tuple[list[Row], str]:
+    """The calls on the sources and channels, in the window or undated, whose record names several
+    callers or callees and a party of each side among all it names, or of one side where it names
+    no one on the other. The call stores the first only, so a check that reads the stored sides
+    would pass over a call with the others. Returns them and the line that says so ("" when none).
+    Rows in `skip`, already read as between the two, are left out."""
+    if not data.several_on_a_side:
+        return [], ""
+    forms = side_forms(data, sides, side_ids)
+    wanted = [side_ids[i] | forms[i] for i in (0, 1)]
+    listed, skipped = data.several_on_a_side, set(skip)
+    kept = set(sources)
+    found = []
+    for r in calls_for_accounts(data, set().union(*listed.values())):
+        if r.id not in listed or r.id in skipped or r.source_id not in kept:
+            continue
+        if not channel_ok(r, channels) or not (r.ts_utc is None or in_window(r.ts_utc, window)):
+            continue
+        on = [bool((listed[r.id] | r.accounts) & w) for w in wanted]
+        if all(on) or (any(on) and incomplete(r)):
+            found.append(r)
+    if not found:
+        return [], ""
+    shown = "; ".join(f"{r.id} at {local_str(data, r)}" for r in found[:SIDELESS_SHOWN])
+    more = f" and {len(found) - SIDELESS_SHOWN} more" if len(found) > SIDELESS_SHOWN else ""
+    one = len(found) == 1
+    return found, (
+        f"{len(found)} {'call names' if one else 'calls name'} several people on one side, of whom "
+        f"only the first is stored on the call, so {'it' if one else 'each'} may be a call between "
+        f"the parties: {shown}{more}"
     )
 
 
