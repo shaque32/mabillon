@@ -360,7 +360,7 @@ def _audited(app: App) -> str:
     return _words(_page(app, "/").split("claims audited", 1)[1].split("</li>", 1)[0])
 
 
-CHANGED = "Something it rests on changed after it"
+CHANGED = "Something was added or changed after it"
 
 
 def test_a_waiting_result_puts_no_verdict_out_of_date(app):

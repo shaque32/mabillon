@@ -447,7 +447,9 @@ def _results(st: S.Standing) -> str:
                 "not",
                 "ring",
                 "Not audited",
-                "No verdict yet: the audit has not reached it.",
+                "No verdict yet: the audit has not reached it."
+                if st.partial or st.busy
+                else "Not in the last audit: no verdict yet.",
                 by["not"],
                 st.run,
             )  # fmt: skip
@@ -669,7 +671,7 @@ def _audited(conn: sqlite3.Connection, st: S.Standing) -> str:
     at = k.clock(S.audited_at(conn, st.run)[0])
     n, all_ = len(st.judged), len(st.states)
     which = f"All {k.count(n, 'claim')}" if n == all_ else f"{n} of {k.count(all_, 'claim')}"
-    since = "<p>Something it rests on changed after it</p>" if st.overtaken else ""
+    since = "<p>Something was added or changed after it</p>" if st.overtaken else ""
     waits = f"<p>{e(st.zones_wait)}</p>" if st.zones else ""
     return f"<p>{which} audited {e(at)}</p>{since}{waits}"
 
@@ -697,10 +699,14 @@ def _review(st: S.Standing) -> str:
 def _rerun(st: S.Standing) -> str:
     if st.empty or st.run is None:
         return "<p>The rules run again with your decisions.</p>"
-    if st.stale:
-        return f"<p>Waiting: {e(k.listed(st.decided))}</p>" if st.decided else "<p>Waiting</p>"
     if st.partial:
         return "<p>After the audit has finished</p>"
+    if st.decided:
+        return f"<p>Waiting: {e(k.listed(st.decided))}</p>"
+    if st.overtaken:
+        return "<p>After the new audit</p>"
+    if st.stale:
+        return "<p>Waiting</p>"
     if st.to_review:
         return "<p>Up to date. A new decision changes a verdict only after the next update.</p>"
     return f"<p>Up to date since {e(k.clock(str(st.run['started_at_utc'])))}</p>"

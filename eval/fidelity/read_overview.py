@@ -180,7 +180,7 @@ def _results(s: Standing) -> str:
     if not kinds:
         out += " Supported None yet: records found as support count only once you accept them. 0"
     if none := len(s.claims) - len(s.judged):
-        out += f" Not audited No verdict yet: the audit has not reached it. {none}"
+        out += f" Not audited Not in the last audit: no verdict yet. {none}"
     return (
         f"{out} These can still change: you have confirmed 0 of"
         f" {counted(len(s.judged), 'verdict')} (step 8)."
@@ -241,10 +241,12 @@ def _steps(s: Standing) -> list[tuple[str, str, str]]:
         f"{counted(n, 'claim')} from the document",
         _phones(s),
         f"{which} audited {clock(s.w.run[1])}"
-        f"{' Something it rests on changed after it' if s.overtaken else ''}"
+        f"{' Something was added or changed after it' if s.overtaken else ''}"
         f"{f' {s.zones_wait}' if s.zones else ''}",
         _review(s) if k else "Every record is decided",
-        "Up to date. A new decision changes a verdict only after the next update."
+        "After the new audit"
+        if s.overtaken
+        else "Up to date. A new decision changes a verdict only after the next update."
         if k
         else f"Up to date since {clock(s.w.run[1])}",
         f"0 of {len(s.judged)} confirmed",
