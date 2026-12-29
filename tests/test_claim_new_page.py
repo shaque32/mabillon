@@ -710,11 +710,32 @@ def test_what_the_page_marks_is_what_the_check_accepts(app):
         assert guard.names_no_record(held, meaning) == guard.names_no_record(text, meaning), held
 
 
-def test_a_marked_detail_is_marked_whole():
-    text = 'At 9 p.m. ROE sent scan_2.PDF from (212) 555-0182 to @doe and "ok then".'
-    marked = sorted(claim_new_page.offers(text))
-    whole = ["9 p.m.", "scan_2.PDF", "(212) 555-0182", "@doe", '"ok then"']
-    assert [text[a:b] for a, b in marked] == whole
+@pytest.mark.parametrize(
+    ("text", "whole"),
+    [
+        (
+            'At 9 p.m. ROE sent scan_2.PDF from (212) 555-0182 to @doe and "ok then".',
+            ["9 p.m.", "scan_2.PDF", "(212) 555-0182", "@doe", '"ok then"'],
+        ),
+        # a number inside a name is not a phone number
+        ("ROE sent 2125550182.jpg to DOE.", ["2125550182.jpg"]),
+        ("roe2125550182@example.com wrote to DOE.", ["roe2125550182@example.com"]),
+        ("ROE called DOE @9:05 p.m.", ["9:05 p.m."]),
+        # nor is a day inside one a date
+        (
+            "On March 14, 2026 ROE sent scan-2026-03-13.pdf.",
+            ["March 14, 2026", "scan-2026-03-13.pdf"],
+        ),
+        # four digits after a date are its year, or a time of day
+        ("On March 14, 1405 hours, ROE called DOE.", ["March 14", "1405 hours"]),
+        ("On March 14 2015 hrs ROE called DOE.", ["March 14", "2015 hrs"]),
+        ("2026-03-14 2015h: ROE called DOE.", ["2026-03-14", "2015h"]),
+        ("On 14 March 2026 at 1405 hours ROE called DOE.", ["14 March 2026", "1405 hours"]),
+        ("2026-03-14 10:05, (212) 555-0182", ["2026-03-14", "10:05", "(212) 555-0182"]),
+    ],
+)
+def test_a_marked_detail_is_marked_whole(text, whole):
+    assert [text[a:b] for a, b in sorted(claim_new_page.offers(text))] == whole
 
 
 def test_the_same_words_twice_are_refused_with_the_way_to_the_claim_that_says_them(app):

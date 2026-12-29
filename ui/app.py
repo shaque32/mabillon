@@ -462,17 +462,17 @@ class App:
         job = self.jobs.current
         if job is not None and job.running and job.db == case.db:
             job.stop.set()
-        self.case = None
         self.recovery = None
         self.last_check = None
-        if protect.state(case) != "plain":
-            protect.lock(case)
-            self._forget_typed()
+        self._shut(case)
 
-    def _forget_typed(self) -> None:
-        """Nothing typed into a case stays in memory once it is locked."""
-        self._claim_draft = self._exhibit_draft = self._correction = self._people_draft = None
-        self._setup_draft = self._record_form = self._gap_draft = self._not_added = None
+    def _shut(self, case: cases.Case) -> None:
+        """Close the open case, and lock it if it is encrypted, also when its key file is gone:
+        then neither its key nor anything typed into it stays in memory."""
+        self.case = None
+        if protect.lock(case):
+            self._claim_draft = self._exhibit_draft = self._correction = self._people_draft = None
+            self._setup_draft = self._record_form = self._gap_draft = self._not_added = None
 
     def _close_missing(self) -> bool:
         """Close the open case if its database is no longer where it was: the folder was moved, or
@@ -485,8 +485,6 @@ class App:
         self._gone = _Gone(case, self._case_name, job.kind if on_it else "")
         with contextlib.suppress(OSError):  # a drive that does not answer: closed all the same
             self._close_broken(case)
-        with contextlib.suppress(OSError):
-            protect.lock(case)  # its key file may be gone too, so its state can read as plain
         self.recovery = recovery  # not yet written down, it is the only copy: shown again there
         return True
 
@@ -615,7 +613,7 @@ class App:
                 return self._cases(req.query.get("new") == "1")
             return self._post(None, req)
         if protect.is_locked(self.case):
-            self.case = None
+            self._shut(self.case)
             self.flash = ("The case is locked. Open it with its passphrase.", True)
             return self._redirect("/cases")
         if req.method == "POST" and req.path not in NO_CASE_POST:  # opening a case is fine
@@ -628,8 +626,8 @@ class App:
         try:
             conn = connect_existing(self.case.db)
             conn.execute("PRAGMA busy_timeout = 10000")  # an audit may be saving a claim
-        except CaseLocked as err:
-            self.case = None
+        except CaseLocked as err:  # its key file is gone
+            self._shut(self.case)
             self.flash = (str(err), True)
             return self._redirect("/cases")
         except db.Error as err:
@@ -2040,9 +2038,7 @@ class App:
                 'write down the recovery key at the top of this page and press "I have written '
                 'it down" first. Locking now would lose the only copy of it'
             )
-        protect.lock(case)
-        self._forget_typed()
-        self.case = None
+        self._shut(case)
         self.recovery = None
         self.last_check = None
         return f"Locked {case.name}. Its passphrase or recovery key opens it again."
@@ -2519,7 +2515,7 @@ class App:
             if isinstance(err, audit_log.ChainBroken):  # stop a job first, then drain
                 self._close_broken(case)
             else:
-                self.case = None
+                self._shut(case)
             _drain(stream, length)
             self.flash = (f"Not added: {err}", True)
             return self._redirect("/cases")

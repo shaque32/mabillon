@@ -238,7 +238,7 @@ def stops(
 
 
 _MERIDIEM = re.compile(r"\s*[ap]\.?\s?m\.?(?![a-z])", re.IGNORECASE)
-_YEAR = re.compile(r",?\s+\d{4}\b")
+_YEAR = re.compile(r",?\s+(?:19|20)\d\d\b(?!\s*(?:hours|hrs|h)\b)", re.IGNORECASE)
 
 
 def offers(text: str) -> list[tuple[int, int]]:
@@ -246,11 +246,18 @@ def offers(text: str) -> list[tuple[int, int]]:
     quoted words, a date, a clock time, a phone number, an account, a file name. A claim that
     holds them all is asked about only where the paragraph itself would be."""
 
-    def whole(found: Iterable[re.Match[str]], rest: re.Pattern[str]) -> list[tuple[int, int]]:
-        """The guard stops at "10:05" and at "March 14"; a reader needs the p.m. and the year."""
-        each = ((m, rest.match(text, m.end())) for m in found)
-        return [(m.start(), more.end() if more else m.end()) for m, more in each]
+    def handle(name: str) -> bool:
+        return guard._account(name) and not name[1:].isdigit()  # the "@9" of "@9:05 p.m."
 
+    def whole(m: re.Match[str], rest: re.Pattern[str]) -> tuple[int, int]:
+        """The guard stops at "10:05" and at "March 14"; a reader needs the p.m. and the year."""
+        more = rest.match(text, m.end())
+        return m.start(), (more or m).end()
+
+    days = [
+        whole(m, _YEAR) if any(c.isalpha() for c in m[0]) else m.span()  # digits give the year
+        for m in guard._DAY.finditer(text)
+    ]
     phones = []
     for m in guard._PHONE_RUN.finditer(text):
         if guard._phone(m[0]):  # it starts at a digit, inside the bracket of "(212) 555-0182"
@@ -258,12 +265,14 @@ def offers(text: str) -> list[tuple[int, int]]:
             phones.append((m.start() - 1 if bracket else m.start(), m.end()))
     found = [
         *(m.span() for m in guard._QUOTE.finditer(text) if guard._quote(m[0])),
-        *whole(guard._DAY.finditer(text), _YEAR),
-        *whole(guard._CLOCK.finditer(text), _MERIDIEM),
-        *phones,
-        # before the accounts: "scan_2" of scan_2.PDF would pass for one
+        # a name comes before what stands in it: "scan_2" of scan_2.PDF would pass for an account,
+        # the day in scan-2026-03-14.pdf for a date, and the number in 2125550182.jpg or
+        # roe2125550182@example.com for a phone's
         *(m.span() for m in guard._FILE.finditer(text)),
-        *(m.span() for m in guard._ACCOUNT.finditer(text) if guard._account(m[0])),
+        *(m.span() for m in guard._ACCOUNT.finditer(text) if handle(m[0])),
+        *days,
+        *(whole(m, _MERIDIEM) for m in guard._CLOCK.finditer(text)),
+        *phones,
     ]
     out: list[tuple[int, int]] = []
     for a, b in found:  # an account inside quoted words is marked with them

@@ -42,7 +42,8 @@
   settings, a new person and the links proposed for them, a corrected exhibit, where the AI runs
   and its key) stores all of them with their log entries, or none (`core/db.py`, `together`).
   Locking an encrypted case also drops from memory what was typed into a form that was refused
-  and the counts a page had worked out.
+  and the counts a page had worked out. A case is locked the same way when its folder or its key
+  file goes away, as when a drive is unplugged.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
   verdict rests on it; a report that does not name its tool was listed as made by "None"; while
   Claude read the claims, the time left was worked out at this computer's speed; a claim number
