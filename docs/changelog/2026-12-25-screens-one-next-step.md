@@ -111,8 +111,7 @@
   assumptions, checks and verdicts; 181 claims of the open synthetic cases with the simulated
   examiner, with the same verdicts and the same exported report but for its times, run ids and
   hashes.
-  The whole suite, lint and eval: CI on the PR, which now runs the Windows tests in five parts of
-  at most 45 minutes: one of four had run past its 30 minutes, and one of five on a slow machine.
+  The whole suite, lint and eval: CI on the PR.
 - Open: looked at in Chromium only; Safari, the Mac and Windows windows and a printed page
   are unverified until the CI jobs and a person have looked. No examiner has used the new pages.
   The citation tracer (`eval/fidelity/`) reads six of these pages word for word; its own entry
