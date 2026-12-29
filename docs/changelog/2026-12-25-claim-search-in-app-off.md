@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off, with its prompt unsigned (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.10.0). It runs after the
+  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.11.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -44,6 +44,9 @@
     from blind run 3 and no unseen claim has tested them.
   - Words of a part that code refused cannot come back on the other side in the second answer:
     "differs" never as "shown", nor "shown" as "differs", however the claim is cut. They are open.
+  - A part that says "did not", "none", "only", "first", "always" or the like cannot be called shown
+    beside a message or call alone. It is open unless a search code runs again carries it, or the
+    cited message itself denies or says the same (`claim_denials.py`).
   - An outgoing text whose recipient the file left blank takes the recipient from its chat id, only
     for one-to-one chats, and the card says so. Such a record never shows that it was received.
   - Claims and records stand in the prompt between lines with a random marker that no text in them
@@ -121,6 +124,13 @@
   refused passed on the second try. With those readings, 245 of 320 claims of blind run 3 are right.
   The rule on refused parts was made for that answer. Replayed on all stored answers with their
   repeats and the recheck: 0 wrong but the disclosed one, and no right answer lost.
+  Fresh misleading denials, 2026-12-26 (seven sets of 50 false and 50 true made-up answers, by agents
+  who had not seen the code; no model run): before `claim_denials.py`, 180 of 300 false ones of the
+  first six sets passed; on each set's first run with it, 34. It was changed after each of those
+  sets, so they pass 0 now and that proves nothing. Of the seventh set's 50, not seen before, 24
+  passed the old check and 2 pass this one. It refuses more true ones: 109 of 300 against 56, and 23
+  of 50 against 10. Replayed on all stored answers: 0 wrong but the disclosed one, and 15 right ones
+  lost, so 238 of 320 answerable claims of blind run 3 (74.4%), just under the 75% bar.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -133,8 +143,8 @@
   A second reading of each checked answer by the same model, which could only turn a part to open,
   was tried on 1,227 stored answers on 2026-12-25 (Opus 5.5, session readers, no API): it turned
   43 right answers to open and stopped no wrong one, so it was left out.
-- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature, and he
-  decides whether the step goes on after three missed runs. The first unseen test of the checker as
+- Open: the prompt, the CLAUDE.md agent line and the privacy text need Arsh's signature. He
+  chose on 2026-12-29 that the step goes on for v6 after three missed runs. The first unseen test of the checker as
   it stands would be the paid check on 100 sealed claims. No real model has run the step in the
   app, so its quality there is unverified. A cloud request would carry search results: names, numbers, record ids (which
   hold the record's place in its file) and file names, more than the other steps send. The local
