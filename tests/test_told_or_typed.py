@@ -69,6 +69,7 @@ def audit(
     *,
     who: tuple[str, ...] = ("Marcus Reyes",),
     timed: bool = True,
+    time_names: tuple[str, ...] = (),
     words: str = "June 2, 2026",
     hours: tuple[str, str] = (f"{DAY}T00:00", "2026-06-03T00:00"),
 ) -> tuple[Verdict, str]:
@@ -85,7 +86,9 @@ def audit(
     items = [
         proposal("sender", **said).model_dump(),
         proposal(
-            "record_time", window=window, **{**said, "people": list(who) if timed else []}
+            "record_time",
+            window=window,
+            **{**said, "people": list(time_names or who) if timed else []},
         ).model_dump(),
     ]
     filler = LocalAssumptionFiller(
@@ -277,6 +280,43 @@ def test_such_a_name_may_open_the_claim(name: str):
     conn.execute("UPDATE persons SET name = ? WHERE id = 'person:reyes'", (name,))
     text = TOLD[3].replace("Marcus Reyes", name)
     assert audit(conn, text, who=(name,))[0] is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize(
+    "name", ["Time", "Over", "Whole", "Various", "Said", "An", "Reading", "DAY", "SAID", "HOLD"]
+)
+@pytest.mark.parametrize("told", ["told {}", "told DIAZ and {}"])
+def test_somebody_the_case_does_not_know_by_such_a_name_is_refused(name: str, told: str):
+    text = T.replace("told DIAZ", told.format(name))
+    assert audit(case(DAY, None), text)[0] is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize("ends", [("diaz", "orlov"), ("orlov", "diaz")])
+def test_a_call_between_the_two_listeners_cannot_hold_the_speakers_words(ends: tuple[str, str]):
+    text = T.replace("told DIAZ", "told DIAZ and ORLOV")
+    conn = case(LATER, DAY)
+    conn.execute("INSERT INTO message_recipients VALUES ('m1','a:orlov',NULL)")
+    sides = [f"a:{e}" for e in ends]
+    conn.execute("UPDATE calls SET from_account_id = ?, to_account_id = ?", sides)
+    who = ("Marcus Reyes", "DIAZ", "ORLOV")
+    assert audit(conn, text, who=who)[0] is Verdict.CONTRADICTED
+
+
+@pytest.mark.parametrize(
+    ("ends", "verdict"),
+    [
+        (("reyes", "diaz"), Verdict.UNPROVEN),
+        (("diaz", "reyes"), Verdict.UNPROVEN),
+        (("diaz", "orlov"), Verdict.CONTRADICTED),
+    ],
+)
+def test_the_speaker_counts_when_the_time_row_names_the_listener_alone(
+    ends: tuple[str, str], verdict: Verdict
+):
+    conn = case(LATER, DAY)
+    sides = [f"a:{e}" for e in ends]
+    conn.execute("UPDATE calls SET from_account_id = ?, to_account_id = ?", sides)
+    assert audit(conn, T, time_names=("DIAZ",))[0] is verdict
 
 
 @pytest.mark.parametrize("ends", [("reyes", "diaz"), ("reyes", "orlov"), ("diaz", "reyes")])

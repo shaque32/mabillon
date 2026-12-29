@@ -66,12 +66,13 @@ def maybe_spoken(
         r.outcome is CheckOutcome.FAIL for a in quoted for r in run_checks(a, conn)
     ):
         return None
+    speaker = next((a.params for a in quoted if a.template_id == "sender"), None)
     for a in times:
         # "REYES said, (quote)": the time row may name nobody, and the sender row names REYES
         who = next((x.params for x in (a, *quoted) if party_count(x.params)), None)
         if who is None or a.params.window is None:
             continue
-        if calls := _calls(data, who, a.params.window):
+        if calls := _calls(data, who, a.params.window, speaker):
             more = len(calls) - _NAMED_CALLS
             named = ", ".join(calls[:_NAMED_CALLS]) + (f" and {more} more" if more > 0 else "")
             return (
@@ -89,17 +90,30 @@ def _built(claim_id: str, proposals: Iterable[Proposal]) -> Iterator[Assumption]
             continue
 
 
-def _calls(data: CaseData, p: AssumptionParams, window: TimeWindow) -> list[str]:
-    """The calls in the time range that are, or may be, between two of the parties: each side the
-    row gives is a party's account, or one that may write the same phone number on another app. A
-    blank side may be anyone, but not on a phone that is only a third person's, and a row that
-    names nobody shows no call between two parties (Android logs hold many). With one party named,
-    any call of theirs, whoever's phone holds it, and any call on their own phone. A call under way
-    in the range counts, and one with no usable time."""
-    found = parties(data, p)
-    if not found:
+def _calls(
+    data: CaseData, p: AssumptionParams, window: TimeWindow, speaker: AssumptionParams | None
+) -> list[str]:
+    """The calls in the time range that are, or may be, between two of the parties, one of them
+    the speaker (the claim's sender row) where it names one: each side the row gives is a party's
+    account, or one that may write the same phone number on another app. A blank side may be
+    anyone, but not on a phone that is only a third person's, and a row that names nobody shows no
+    call between two parties (Android logs hold many). With one party in all, any call of theirs,
+    whoever's phone holds it, and any call on their own phone. A call under way in the range
+    counts, and one with no usable time."""
+
+    def accounts(q: AssumptionParams) -> list[set[str]]:
+        return [data.account_ids(x.keys) | other_forms(data, x.keys) for x in parties(data, q)]
+
+    sides = accounts(p)
+    if not sides:
         return []
-    sides = [data.account_ids(x.keys) | other_forms(data, x.keys) for x in found]
+    said = set().union(*accounts(speaker)) if speaker is not None else set()
+    people = set(p.person_ids)
+    named = not (p.account_ids or p.handles)  # every party is a person
+    if speaker is not None and said and not any(s & said for s in sides):
+        sides.append(said)  # the time row names the listeners alone
+        people |= set(speaker.person_ids)
+        named = named and not (speaker.account_ids or speaker.handles)
     sources = set(data.sources_for(p.device_ids))
     if about_a_day.words(window.raw):
         window = about_a_day.reach(window)
@@ -108,24 +122,22 @@ def _calls(data: CaseData, p: AssumptionParams, window: TimeWindow) -> list[str]
         for r in calls_for_accounts(data, set().union(*sides))
         if r.source_id in sources and _under_way(r.ts_utc, r.duration_s, window)
     ]
-    people = set(p.person_ids)
     owners = _phone_people(data)
     if len(sides) == 1:
         own = {d for d, who in owners.items() if who & people}
         own |= {x.device_id for x in data.accounts.values() if x.id in sides[0] and x.device_id}
         return list(dict.fromkeys([*(r.id for r in rows), *_on_own(data, own, sources, window)]))
+    # "REYES told DIAZ and ORLOV": a call of REYES with either, not one between the two of them
+    pairs = [two for two in permutations(sides, 2) if not said or (two[0] | two[1]) & said]
     devices = call_devices(data, [r.id for r in rows])
-    named = not (p.account_ids or p.handles)  # every party is a person
 
     def theirs(r: Row) -> bool:
         ends = [{r.sender} if r.sender else set(), set(r.recipients)]
         holders = owners.get(devices.get(r.id) or "", set())
         if not all(ends) and named and holders and not holders & people:
             return False  # the blank side is the third person whose phone it is
-        # "told DIAZ and ORLOV": a call between any two of them
         return any(
-            all(not end or end & s for end, s in zip(ends, two, strict=True))
-            for two in permutations(sides, 2)
+            all(not end or end & s for end, s in zip(ends, two, strict=True)) for two in pairs
         )
 
     return list(dict.fromkeys(r.id for r in rows if theirs(r)))

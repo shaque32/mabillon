@@ -165,6 +165,7 @@ _IN_NAMES = frozenset({"over", "time", "whole", "various", "occasions"})
 # apps and messages whose name is in capitals, never "HOLD" or "FIRST" of a person's label
 _CAPITALS = frozenset({"SMS", "MMS", "RCS", "ID", "PHONE"})
 _KIND["rcs"] = "message"
+_LABEL_OPENS = frozenset({"the", "a", "her", "poss"})  # "the SECOND PHONE", "DIAZ's WORK NUMBER"
 
 _ZONE = (
     r"(?:UTC|GMT)(?:\s?[+\u2212-]\s?\d{1,2}(?::?\d{2})?)?|AK[SD]T|HST|[ECMP][SD]?T|"
@@ -574,14 +575,33 @@ class _Reader:
         return frozenset(seen)
 
 
-def known(word: str) -> bool:
+def listed(word: str) -> bool:
     """True for a word on the lists, in any case."""
     return word.casefold() in _KIND
 
 
 def names(text: str) -> list[tuple[int, int]]:
-    """Where the text writes a name: words the grammar takes for one by their capital letter."""
-    return [(t.start, t.end) for t in tokens(text, (0, 0, "")) if t.kind == "name"]
+    """Where the text may write a name: words the grammar takes for one by their capitals, and a
+    listed word written with one inside a sentence ("told Said", "called DAY"). A listed word of
+    a label is none: "the SECOND PHONE", "his WORK NUMBER"."""
+    parts = tokens(text, (0, 0, ""))
+    out = []
+    for i, t in enumerate(parts):
+        word = text[t.start : t.end]
+        if t.kind != "name" and (
+            not word[:1].isupper() or not listed(word) or t.kind == "app" or word in _CAPITALS
+        ):
+            continue
+        if listed(word):
+            if t.kind != "name" and (i == 0 or parts[i - 1].kind == "stop"):
+                continue  # the first word of a sentence
+            at = i
+            while at and text[parts[at - 1].start].isupper():
+                at -= 1
+            if at and parts[at - 1].kind in _LABEL_OPENS:
+                continue
+        out.append((t.start, t.end))
+    return out
 
 
 def unread(text: str, parts: Sequence[Token]) -> str | None:

@@ -10279,7 +10279,8 @@ class LocalAssumptionFiller:
                 rest += [
                     (st + m.start(), st + m.end())
                     for m in re.finditer(r"[^/:-]+", text[st:en])
-                    if re.search(r"[^\W\d_]", m.group(0)) and not plain_sentence.known(m.group(0))
+                    if re.search(r"[^\W\d_]", m.group(0))
+                    and (m.group(0) == text[st:en] or not plain_sentence.listed(m.group(0)))
                 ]
         rest = [at for at in rest if not inside(at, known)]
         if not rest:
