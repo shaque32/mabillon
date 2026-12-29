@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import PurePath
 
 from core.ingest import coverage as import_coverage
@@ -321,8 +322,25 @@ def _import_says(conn: sqlite3.Connection, sid: str) -> tuple[str, str]:
     )
     if clean:
         return "", e(c.headline)
-    items = "".join(f"<li>{import_coverage.render(i, q, e)}</li>" for i in c.attention)
+    items = "".join(f"<li>{_note(i)}</li>" for i in c.attention)
     return f"<p><b>{e(c.headline)}</b></p>" + (f"<ul>{items}</ul>" if items else ""), ""
+
+
+_NAMES = 12  # a longer run of names in an import's note folds
+
+
+def _note(item: import_coverage.CoverageItem) -> str:
+    """One thing an import left to review, in the words of core/ingest/coverage.py. A LEAPP report
+    holds hundreds of tables Mabillon does not read, and one note names them all: a run that long
+    folds under the words that lead into it, and what it means for a claim stays in view."""
+    parts = item.parts
+    lead = next((n for n, (said, name) in enumerate(parts) if not name and said[-2:] == ": "), None)
+    if lead is None or sum(name for _said, name in parts[lead + 1 :]) <= _NAMES:
+        return import_coverage.render(item, q, e)
+    warning = import_coverage.render(replace(item, parts=parts[:lead]), q, e)
+    names = import_coverage.render(replace(item, parts=parts[lead + 1 :], locators=()), q, e)
+    title = e(parts[lead][0].strip().removesuffix(":"))
+    return f"{warning}<details><summary>{title}</summary><p>{names}</p></details>"
 
 
 def _records_note(conn: sqlite3.Connection, sid: str, records: int) -> str:

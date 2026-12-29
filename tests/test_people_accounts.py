@@ -1067,9 +1067,9 @@ def test_every_label_and_jump_lands_and_no_heading_level_is_passed_over(app, con
 
 
 def test_a_long_name_breaks_where_its_line_ends():
-    """A name or a file name can be one run of letters. It would push the page sideways, and in the
-    head of a table, which keeps to one line elsewhere, lie over the next file's name."""
-    assert ".pg-identities { overflow-wrap: anywhere; }" in CSS
+    """A name or a file name can be one run of letters. In the head of a table, which keeps to one
+    line elsewhere, it would lie over the next file's name. The rest of the page breaks one as every
+    page does (tests/test_case_file_other_pages.py)."""
     cells = ".pg-identities .ids-t :is(th, td) { white-space: normal; overflow-wrap: anywhere; }"
     assert cells in CSS
 

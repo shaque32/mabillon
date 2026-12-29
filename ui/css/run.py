@@ -5,9 +5,6 @@ are the shared parts (ui/css/parts.py); this module holds only what no other pag
 """
 
 CSS = """
-/* a claim's name is up to the examiner, and an error's words to the program that wrote them: a
-   long one breaks instead of widening the page */
-.pg-run { overflow-wrap: anywhere; }
 /* a notice spans the page; its sentences keep the reading width */
 .pg-run .k-note p { max-width: var(--measure); }
 

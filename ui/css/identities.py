@@ -8,9 +8,6 @@ with their accounts, a table on a computer and a list on a phone.
 """
 
 CSS = """
-/* a name or a file name can be one long run of letters: it breaks where its line ends */
-.pg-identities { overflow-wrap: anywhere; }
-
 /* what the answer is judged by at the left, the answer at the right: it stays in view while the
    records scroll */
 .pg-identities .ids-work { display: grid; grid-template-columns: minmax(0, 1fr) 368px;

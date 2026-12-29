@@ -9,8 +9,8 @@ CSS = """
    usual length stays whole in a narrow column */
 :is(.pg-exhibit, .pg-match, .pg-selection, .pg-context)
   :is(h2, p, blockquote, summary, td.f, td.w) { overflow-wrap: anywhere; }
-:is(.pg-exhibit, .pg-selection, .pg-context) .pl-list :is(td.w, td.w + td:not(.r)) {
-  min-width: 9ch; }
+:is(.pg-exhibit, .pg-match, .pg-selection, .pg-context) .pl-list td:not(.no, .r) {
+  min-width: 9ch; overflow-wrap: anywhere; }
 
 /* the quotes, or an exhibit's lines, to look at past the first ones (ui/quotes.py look) fold the
    way older messages do in a conversation */

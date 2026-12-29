@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from account import license as lic
+from core.db import connect
 from tests.test_read_more import app, get, visible  # noqa: F401
 from ui import account_page, cases_page, error_pages, pages, timeline_rows
 from ui.css import PAGE_CSS, claims, setup
@@ -213,6 +214,36 @@ def test_no_page_scrolls_sideways_because_of_the_settings_or_the_day_strip():
     assert "grid-template-columns: minmax(0, 1fr);" in _rule(phone, ".pg-gaps .gap-r")
     assert "width: 100%" in _rule(gaps.CSS, ".pg-gaps .gap-r svg")
     assert "min(220px, 100%)" in _rule(timeline.CSS, ".tl-folds form.settings .fields")
+
+
+def test_a_long_name_breaks_on_every_page_but_the_three_that_keep_their_look(app):  # noqa: F811
+    """An account can be 66 letters and digits with no space, and a link longer still. Cut off at
+    the edge of the window, no one can read whose it is. One rule reaches a page by the name of its
+    wrapper, so every page of the case has one."""
+    from ui.css import parts
+
+    kept = ".pg-claims, .pg-claim, .pg-timeline"
+    rule = _rule(parts.CSS, f'main [class*="pg-"]:not({kept})')
+    assert rule == " overflow-wrap: anywhere; "
+    conn = connect(app.case.db)
+    one = {
+        "/claim": "SELECT id FROM claims",
+        "/evidence": "SELECT id FROM evidence_items",
+        "/exhibit": "SELECT id FROM exhibits",
+        "/exhibit/match": "SELECT excerpt_id FROM exhibit_matches",
+        "/selection/context": "SELECT id FROM messages",
+    }
+    ids = {path: conn.execute(f"{sql} LIMIT 1").fetchone()[0] for path, sql in one.items()}
+    conn.close()
+    drawn = {
+        path: get(app, path, **({"id": ids[path]} if path in ids else {}))
+        for path in error_pages.PAGES
+        if path != "/report/read"  # the report is a document of its own
+    }
+    assert len(drawn) > 18
+    for path, page in drawn.items():
+        body = page.split("<main", 1)[1]
+        assert re.search(r"<(div|section) class='(pl )?pg-[a-z]+[ ']", body), path
 
 
 def test_plain_word_tags_keep_their_meaning_without_their_boxes():

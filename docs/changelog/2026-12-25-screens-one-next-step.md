@@ -17,7 +17,9 @@
   says what it leaves open, then its own button. A claim whose type code changed says so in a
   fold with the button that sets it back, and after an audit every page that names the claim
   says that its type changed. Claims proposed after an audit come before the next one on every page:
-  no audit can start until they are decided. Add a claim gives each type the meaning the signed
+  no audit can start until they are decided. Where an import's note names more than 12 tables or
+  parts Mabillon did not read (a LEAPP report holds hundreds), the names fold under their own words
+  and what it means for a claim stays in view. Add a claim gives each type the meaning the signed
   claims prompt (v1.2) gives it, and marks the paragraph's own details that the check on typed
   claims accepts.
   (3) One record (`/evidence`) asks about every part of a claim the record is judged for at once: a
@@ -67,7 +69,8 @@
   messages the files do not hold, a page says that none was found, never that none was sent, and
   Gaps speaks of what a phone's file holds, not the phone.
   (14) Every box or table that scrolls sideways or down can be scrolled with the keyboard and has a
-  name a screen reader says.
+  name a screen reader says. An account, a file's name or a link longer than its line breaks where
+  the line ends, so no redrawn page is pushed sideways or cut off by one.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
   verdict rests on it; a report that does not name its tool was listed as made by "None"; while
   Claude read the claims, the time left was worked out at this computer's speed; a claim number

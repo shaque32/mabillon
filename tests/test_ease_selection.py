@@ -156,6 +156,10 @@ def test_long_lists_of_claims_and_long_claim_ids_wrap_at_phone_width():
 
     jump = selection_css.CSS.split("summary, td.f, td.w) {", 1)[1].split("}")[0]
     assert "nowrap" not in jump and "overflow-wrap: anywhere" in jump
+    # a row's other words too: a link the phone holds where the document quotes other words, and
+    # the name of a conversation. Only a number and a paragraph's name stay on one line
+    row = selection_css.CSS.split(".pl-list td:not(.no, .r) {", 1)[1].split("}")[0]
+    assert "overflow-wrap: anywhere" in row and "min-width: 9ch" in row
     narrow = run_css.CSS.split("@media (max-width: 960px)", 1)[1]  # half a screen, and a phone
     cell = narrow.split(".pg-run .rn-table tbody :is(td, th) {", 1)[1].split("}")[0]
     assert "min-width: 0" in cell and "overflow-wrap: anywhere" in cell

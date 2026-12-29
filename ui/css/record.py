@@ -17,7 +17,7 @@ CSS = """
 .pg-evidence .rc-msg { margin: var(--s3) 0 0; }
 .pg-evidence .rc-x { display: inline-block; max-width: 100%; padding: var(--s1) var(--s3);
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-  overflow-wrap: anywhere; white-space: pre-wrap; }
+  white-space: pre-wrap; }
 .pg-evidence .rc-x.out { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .pg-evidence .rc-x.none { padding: 0; background: none; border: 0; color: var(--muted); }
 .pg-evidence .rc-x svg.i { margin-right: var(--s1); vertical-align: -3px; }

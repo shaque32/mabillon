@@ -10,6 +10,11 @@ these classes: it adds its own, under its own prefix, in its own file.
 """
 
 CSS = """
+/* ---- every page but the three that keep their own look: an account, a file's name or a link can
+   be one run of letters longer than any line. It breaks where its line ends, and never pushes the
+   page sideways or runs out of its box */
+main [class*="pg-"]:not(.pg-claims, .pg-claim, .pg-timeline) { overflow-wrap: anywhere; }
+
 /* ---- the top of a page: the way back and the pager, the title with what the page is for, then
    how things stand in words with the page's one solid button beside them */
 .k-head { margin: 0 0 var(--s5); }
@@ -311,15 +316,14 @@ main .k-head h1 { margin: 0; overflow-wrap: anywhere; }
 .cv.cv-many .cv-m { grid-template-columns: 104px 168px minmax(0, 1fr) auto; }
 .cv-m .t { font-size: var(--t1); line-height: var(--l1); font-variant-numeric: tabular-nums;
   white-space: nowrap; }
-.cv-m .w { font-size: var(--t1); line-height: var(--l1); overflow-wrap: anywhere; }
+.cv-m .w { font-size: var(--t1); line-height: var(--l1); }
 .cv-m .w small { display: block; }
 .cv-m.out .w { font-weight: 600; }
 .cv-m.out .w small { font-weight: 400; }
 .cv-m .b { display: grid; justify-items: start; gap: var(--s1); min-width: 0; }
 .cv-m.out .b { padding-left: var(--s6); }
 .cv-m .x { padding: var(--s1) var(--s3); border: 1px solid transparent;
-  border-radius: var(--radius); background: var(--well); overflow-wrap: anywhere;
-  white-space: pre-wrap; }
+  border-radius: var(--radius); background: var(--well); white-space: pre-wrap; }
 .cv-m.out .x { background: var(--ink); color: var(--surface); }
 .cv-m .x.none { padding-left: 0; background: none; color: var(--muted); }
 /* a message the document or the exhibit leaves out: a dashed edge, and the words say it */
@@ -341,7 +345,7 @@ main .k-head h1 { margin: 0; overflow-wrap: anywhere; }
 .cv-m:has(> details[open]) > details { grid-column: 1 / -1; padding-top: var(--s2); }
 .cv-m dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--s4);
   margin: var(--s1) 0 var(--s2); }
-.cv-m dd { max-width: none; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.cv-m dd { max-width: none; margin: 0; color: var(--ink); }
 .cv li.cv-m.target { margin: var(--s1) 0; padding-top: var(--s3); padding-bottom: var(--s3);
   background: var(--accent-wash); }
 /* its bar takes no room, so every row starts where the day above it does */

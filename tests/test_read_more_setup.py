@@ -16,6 +16,7 @@ import pytest
 
 from core.casework import cloud as cloud_policy
 from core.casework import jobs
+from core.contracts import SourceCoverage
 from core.db import connect
 from core.ingest import coverage as import_coverage
 from core.ingest import tested
@@ -224,6 +225,35 @@ def test_an_import_with_something_to_say_keeps_its_headline_in_view(monkeypatch)
         assert s.headline in shown and folded == ""
     monkeypatch.setattr(import_coverage, "summary", lambda _c, _s: Summary(clean))
     assert setup_files._import_says(None, "src:x") == ("", clean)  # type: ignore[arg-type]
+
+
+def test_a_long_run_of_names_folds_under_its_own_words_and_its_warning_stays_in_view():
+    """A LEAPP report holds hundreds of tables Mabillon does not read, and one note names them all.
+    What that means for a claim stays in view; the names are one press away, none left out."""
+
+    def says(n: int) -> tuple[import_coverage.CoverageItem, str]:
+        payload = {
+            "importer": "leapp",
+            "not_imported": [{"name": f"Table <{i:03d}>", "records": 2} for i in range(n)],
+        }
+        cov = SourceCoverage(
+            source_id="src:x", importer="leapp", importer_version="1.0.0", payload=payload
+        )
+        note = next(i for i in import_coverage.summarize(cov).items if i.code == "not_imported")
+        return note, setup_files._note(note)
+
+    def words(markup: str) -> str:
+        return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<(details|p)>", " ", markup)))
+
+    note, markup = says(420)
+    warning, names = note.plain.split(" Those holding records (420): ")
+    assert "420 other artifacts in the LEAPP output were not imported" in warning
+    assert in_view(markup) == f"{warning} Those holding records (420)"
+    assert words(markup) == f"{warning} Those holding records (420) {names}"
+    assert '<span class="q">Table &lt;419&gt;</span>' in markup  # the report's words, quoted
+    # a few names are quicker read than opened
+    note, markup = says(12)
+    assert "<details" not in markup and words(markup) == note.plain
 
 
 def test_the_records_note_stays_beside_the_count_when_its_headline_is_in_view(
