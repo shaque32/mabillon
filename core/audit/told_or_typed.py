@@ -14,7 +14,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
-from datetime import datetime, timedelta
+from datetime import datetime
 from itertools import permutations
 
 from core.audit import about_a_day, plain_sentence
@@ -27,6 +27,7 @@ from core.audit.checks._common import (
     _ts,
     call_devices,
     calls_for_accounts,
+    calls_with_no_side,
     other_forms,
     parties,
     tied_people,
@@ -42,10 +43,11 @@ _TYPED_VERBS_RE = re.compile(
 )
 # what may stand before "call": "a Signal group call", "a WhatsApp voice call"
 _BESIDE_CALL = frozenset({"app", "chat", "kind", "way", "phone"})
-# spoken, whatever word follows: "in a video chat", "in a voice message", "on FaceTime"
+# spoken: "in a video chat", "in a voice message", "on FaceTime", "by phone, on Signal"
 _SPOKEN_RE = re.compile(
     r"\b(?:(?:video|voice|audio)[\s-]*(?P<a>group\s+)?(?:chat|message|note|memo)s?"
-    r"|(?:tele)?phone[\s-]*(?P<b>group\s+)?chats?|facetime|zoom)\b",
+    r"|(?:tele)?phone[\s-]*(?P<b>group\s+)?chats?|facetime|zoom)\b"
+    r"|\b(?:by|over\s+the)\s+(?:tele)?phone(?=\s*,|\s+(?:on|over|via|using)\b)",
     re.IGNORECASE,
 )
 # "REYES called or texted DIAZ, (quote)"
@@ -173,8 +175,8 @@ def _calls(
     anyone, but not on a phone that is only a third person's, and a row that names nobody shows no
     call between two parties (Android logs hold many). With one party in all, any call of theirs,
     whoever's phone holds it, and any call on their own phone. On a `group` call, any call of any of
-    them. A call under way in the range
-    counts, and one with no usable time."""
+    them, and one that names nobody. A call under way in the range counts, and one with no usable
+    time."""
 
     def accounts(q: AssumptionParams) -> list[set[str]]:
         return [data.account_ids(x.keys) | other_forms(data, x.keys) for x in parties(data, q)]
@@ -192,17 +194,18 @@ def _calls(
     sources = set(data.sources_for(p.device_ids))
     if about_a_day.words(window.raw):
         window = about_a_day.reach(window)
-    rows = [
-        r
-        for r in calls_for_accounts(data, set().union(*sides))
-        if r.source_id in sources and _under_way(r.ts_utc, r.duration_s, window)
-    ]
+    rows = [r for r in calls_for_accounts(data, set().union(*sides)) if r.source_id in sources]
+    rows = _held(data, rows, window)
     owners = _phone_people(data)
     if len(sides) == 1:
         own = {d for d, who in owners.items() if who & people}
         own |= {x.device_id for x in data.accounts.values() if x.id in sides[0] and x.device_id}
         return list(dict.fromkeys([*(r.id for r in rows), *_on_own(data, own, sources, window)]))
     if group:
+        # an importer may store a call of many people with nobody on either side
+        pids = [*people, *([] if named else [None])]
+        blank = calls_with_no_side(data, sources, p.device_ids, pids)
+        rows += _held(data, blank, window)
         return list(dict.fromkeys(r.id for r in rows))
     # "REYES told DIAZ and ORLOV": a call of REYES with either, not one between the two of them
     pairs = [two for two in permutations(sides, 2) if not said or (two[0] | two[1]) & said]
@@ -234,11 +237,27 @@ def _phone_people(data: CaseData) -> dict[str, set[str]]:
     return out
 
 
+def _held(data: CaseData, rows: list[Row], window: TimeWindow) -> list[Row]:
+    """The calls that may have been under way in the range. One the log marks as missed, with no
+    length, was over as soon as it rang."""
+    rows = [r for r in rows if _under_way(r.ts_utc, r.duration_s, window)]
+    missed = {
+        cid
+        for (cid,) in data.conn.execute(
+            "SELECT id FROM calls WHERE direction = 'missed' AND duration_s IS NULL"
+            " AND id IN (SELECT value FROM json_each(?))",
+            (json.dumps([r.id for r in rows]),),
+        )
+    }
+    return [r for r in rows if r.id not in missed or _under_way(r.ts_utc, 0, window)]
+
+
 def _on_own(data: CaseData, own: set[str], sources: set[str], window: TimeWindow) -> list[str]:
     """The calls on the one named party's own phones that leave a side blank: many logs do not
     write the phone's own side, and a call on that phone is a call of theirs."""
     rows = data.conn.execute(
-        "SELECT id, ts_utc, duration_s FROM calls"
+        "SELECT id, ts_utc, CASE WHEN direction = 'missed' THEN ifnull(duration_s, 0)"
+        " ELSE duration_s END FROM calls"
         " WHERE (from_account_id IS NULL OR to_account_id IS NULL)"
         " AND device_id IN (SELECT value FROM json_each(?))"
         " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
@@ -252,8 +271,8 @@ def _under_way(ts: datetime | None, duration_s: int | None, window: TimeWindow) 
     one that began before it with no length, up to the longest call."""
     if ts is None:
         return True
-    ended = ts + timedelta(seconds=LONGEST_S if duration_s is None else duration_s)
-    return ts <= window.end_utc and ended >= window.start_utc
+    lasted = LONGEST_S if duration_s is None else duration_s
+    return ts <= window.end_utc and (window.start_utc - ts).total_seconds() <= lasted
 
 
 __all__ = ("maybe_spoken", "names_a_message")

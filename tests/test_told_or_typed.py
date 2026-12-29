@@ -449,6 +449,45 @@ def test_a_group_chat_by_voice_is_a_group_call(way: str):
     assert audit(conn, T.replace("2026, ", f"2026, in {way}, "))[0] is Verdict.UNPROVEN
 
 
+def _call(text: str = T, **set_: object) -> Verdict:
+    """The verdict beside the one call, with these fields of its row changed."""
+    conn = case(LATER, DAY)
+    for column, value in set_.items():
+        conn.execute(f"UPDATE calls SET {column} = ?", (value,))  # noqa: S608
+    return audit(conn, text)[0]
+
+
+def test_a_call_of_an_absurd_length_does_not_stop_the_audit():
+    assert _call(duration_s=300_000_000_000) is Verdict.UNPROVEN
+    assert _call(duration_s=300_000_000_000, ts_utc="2026-06-05T18:00:00Z") is Verdict.CONTRADICTED
+
+
+def test_a_missed_call_the_day_before_was_not_under_way():
+    before = {"ts_utc": "2026-06-01T18:00:00Z", "duration_s": None}
+    assert _call(**before) is Verdict.UNPROVEN
+    assert _call(**before, direction="missed") is Verdict.CONTRADICTED
+    single = f'On June 2, 2026, Marcus Reyes said, "{QUOTE}".'
+    assert _call(single, **before, direction="missed") is Verdict.CONTRADICTED
+
+
+def test_a_group_call_may_be_one_whose_row_names_nobody():
+    blank = {"from_account_id": None, "to_account_id": None}
+    text = T.replace("2026, ", "2026, on a group call, ")
+    assert _call(text, **blank) is Verdict.UNPROVEN
+    assert _call(text, **blank, ts_utc="2026-06-05T18:00:00Z") is Verdict.CONTRADICTED
+    missed = {"ts_utc": "2026-06-01T18:00:00Z", "duration_s": None, "direction": "missed"}
+    assert _call(text, **blank, **missed) is Verdict.CONTRADICTED
+    assert _call(T, **blank) is Verdict.CONTRADICTED
+
+
+def test_an_app_after_the_phone_is_the_app_of_the_call():
+    for way in ("by phone, on Signal", "over the phone via Signal"):
+        assert _call(T.replace("2026, ", f"2026, {way}, ")) is Verdict.UNPROVEN
+    assert not told_or_typed.names_a_message("by phone, on Signal, REYES told DIAZ")
+    for typed in ("from his phone, on Signal", "on the phone, on Signal", "by phone, by text"):
+        assert told_or_typed.names_a_message(f"{typed}, REYES told DIAZ")
+
+
 def test_nobody_says_an_emoji_on_a_call(monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "QUOTE", "ok \N{THUMBS UP SIGN}")
     text = f'On June 2, 2026, Marcus Reyes told DIAZ, "{QUOTE}".'

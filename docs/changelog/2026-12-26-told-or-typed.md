@@ -7,8 +7,8 @@
     contradicted. A call counts when its other side is blank, when it is on the same phone numbers
     in another app, when it was under way in the claimed time, or when it has no usable time. A call
     between two listeners, without the speaker, does not count. On a "group call", a call of any of
-    them does, since a row names two people. "REYES said, (quote)" names one person, so any call of
-    theirs, or on their phone, counts. With no such call, with an app or a word for a message in the
+    them does, since a row names two people, and so does one whose row names nobody. "REYES said,
+    (quote)" names one person, so any call of theirs, or on their phone, counts. With no such call, with an app or a word for a message in the
     claim ("told DIAZ on Signal", not "on a Signal call" or "on a group call"; "wrote to DIAZ"), or
     with the words typed that day, nothing changes (`core/audit/told_or_typed.py`).
     The testability step does the same (0.3.0 to 0.4.0; still off by default).
@@ -27,9 +27,11 @@
   same claims supported. Free replay (no model call, cloud container, 2026-12-29): 663 stored claims
   and 181 signed ones, no verdict moved.
 - Open: a call of 0 seconds counts as such a call, so a claim beside a missed call stays open too. A
-  call row that names nobody, or whose other number is tied to nobody, does not count, though it may
+  call row that names nobody (but for a group call), or whose other number is tied to nobody, does
+  not count, though it may
   be theirs: counting every such row would have left a rightly contradicted claim open. A claim with
-  no date is not held open by any call. "Over the period from" and "at various times between" stay
+  no date is not held open by any call. Still contradicted beside such a call, as before: "told Signal
+  Mike" for a saved contact tied to no person, and "by call, text or Signal". "Over the period from" and "at various times between" stay
   unread: reading them was taken out of this change, for later.
 - Affects: capabilities (fewer wrong "contradicted"; no claim about a stranger called "Said" or
   "DAY" supported).
