@@ -783,9 +783,9 @@ class NearestRecordCheck:
     name: ClassVar[str] = "nearest_record"
     # 1.1.0: shape 4, a call in the stated minute that the other side placed (rules draft 3)
     # 1.1.1: another time is no near miss when the claim's date is approximate (`about_a_day`)
-    # 1.1.2: two stored copies are one message only when everybody on either is matched, the copy
+    # 1.1.3: two stored copies are one message only when everybody on either is matched, the copy
     # inside the claim's time is the one named, and a call that names neither side keeps it silent
-    version: ClassVar[str] = "1.1.2"
+    version: ClassVar[str] = "1.1.3"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False

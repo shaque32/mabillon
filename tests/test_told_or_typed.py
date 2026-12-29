@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 
 import pytest
 
@@ -378,7 +379,17 @@ def test_a_call_of_no_known_length_that_began_days_before_was_over():
 
 
 @pytest.mark.parametrize(
-    "on", ["a Signal call", "a call", "a group call", "a video chat", "a voice note", "FaceTime"]
+    "on",
+    [
+        "a Signal call",
+        "a call",
+        "a group call",
+        "a video chat",
+        "a phone chat",
+        "a voice call, on Signal",
+        "a voice note",
+        "FaceTime",
+    ],
 )
 @pytest.mark.parametrize("channels", [["Signal"], []])
 def test_words_said_on_an_apps_call_are_not_typed_words(on: str, channels: list[str]):
@@ -391,6 +402,20 @@ def test_words_said_on_an_apps_call_are_not_typed_words(on: str, channels: list[
 def test_an_app_beside_another_apps_call_still_says_typed():
     assert told_or_typed.names_a_message("REYES told DIAZ on Signal after a WhatsApp call")
     assert not told_or_typed.names_a_message("REYES told DIAZ on Signal calls")
+
+
+@pytest.mark.parametrize("name", ["DAY", "PARTY", "HOLD"])
+def test_a_stranger_in_capitals_is_refused_after_sent_and_at_the_start(name: str):
+    sent = T.replace("told DIAZ", f"sent {name} a message")
+    opens = f'{name} and Marcus Reyes told DIAZ, "{QUOTE}", on June 2, 2026.'
+    for text in (sent, opens):
+        assert audit(case(DAY, None), text)[0] is Verdict.UNPROVEN
+
+
+def test_nobody_says_an_emoji_on_a_call(monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "QUOTE", "ok \N{THUMBS UP SIGN}")
+    text = f'On June 2, 2026, Marcus Reyes told DIAZ, "{QUOTE}".'
+    assert audit(case(LATER, DAY), text)[0] is Verdict.CONTRADICTED
 
 
 def test_words_received_were_typed_and_words_of_a_call_received_were_not():
@@ -444,6 +469,7 @@ def test_a_call_on_the_day_a_quoted_weekday_means_does_not_count():
         T.replace("told DIAZ", "Told DIAZ"),
         T.replace("told DIAZ", "wrote To DIAZ Via Signal message"),
         T.replace("told DIAZ,", "sent a text to DIAZ SAYING"),
+        T.replace("told DIAZ,", "told DIAZ, SAYING,"),
     ],
 )
 def test_a_thing_written_with_a_capital_is_nobodys_name(text: str):
