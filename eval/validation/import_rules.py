@@ -216,6 +216,13 @@ def party(m: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def last_field_first(row: dict[str, Any], side: str) -> list[dict[str, Any]]:
+    """The parties of a call's From or To: of one written in several fields those of the last
+    first (a list before a single party), which is the call's; the others after."""
+    held = sorted(model_list(row, side), key=lambda m: m.get("place") or [], reverse=True)
+    return [p for m in held if (p := party(m)) is not None]
+
+
 def parties(row: dict[str, Any], *names: str) -> list[dict[str, Any]]:
     return [p for m in model_list(row, *names) if (p := party(m)) is not None]
 
@@ -1133,8 +1140,8 @@ def _call_parties(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """A call's callers (From, Parties with role From), callees (To, Parties with role To) and
     parties with no From or To role."""
-    frm = parties(row, "from")
-    to = parties(row, "to")
+    frm = last_field_first(row, "from")
+    to = last_field_first(row, "to")
     unroled = []
     for p in parties(row, "parties"):
         if p["role"] == "from":
@@ -1167,7 +1174,7 @@ def call_sides_disagree(
     frm, to, unroled = _call_parties(row)
     numbers = call_app(row)
     both = model_list(row, "from", "to", "parties")
-    if party_twice(both, numbers) or two_people(frm, numbers):
+    if party_twice(both, numbers) or (direction == "outgoing" and two_people(frm, numbers)):
         return "sides_written_twice"  # C1'
     if any(owner_and_not(side, numbers) for side in (frm, to, unroled)):
         return "sides_written_twice"  # C1': one party, marked true and false

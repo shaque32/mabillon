@@ -188,15 +188,15 @@ def calls_with_two_lengths(conn: sqlite3.Connection) -> dict[str, set[str]]:
     return out
 
 
-def calls_naming_several(conn: sqlite3.Connection) -> dict[str, set[str]]:
+def calls_naming_several(conn: sqlite3.Connection) -> dict[str, tuple[set[str], set[str]]]:
     """The calls whose record names several callers or several callees, as the import listed them,
-    with the accounts of everyone it names: the call itself stores the first on each side."""
-    out: dict[str, set[str]] = {}
+    with the accounts of every caller and every callee: the call itself stores the first of each."""
+    out: dict[str, tuple[set[str], set[str]]] = {}
     for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
         try:
             listed = json.loads(payload_json).get(SEVERAL_ON_A_SIDE_KEY) or {}
-            out |= {i: set(accounts) for i, accounts in listed.items()}
-        except (ValueError, AttributeError, TypeError):
+            out |= {i: (set(x["callers"]), set(x["callees"])) for i, x in listed.items()}
+        except (ValueError, AttributeError, KeyError, TypeError):
             continue
     return out
 
@@ -243,7 +243,7 @@ class CaseData:
             if "source_coverage" in tables
             else {"answered": set(), "open": set()}
         )
-        self.several_on_a_side: dict[str, set[str]] = (
+        self.several_on_a_side: dict[str, tuple[set[str], set[str]]] = (
             calls_naming_several(conn) if "source_coverage" in tables else {}
         )
         # source id -> the apps it read in full, for a source that read only some apps
@@ -696,12 +696,15 @@ def calls_also_naming(
     channels: Iterable[str],
     window: TimeWindow,
     *,
+    caller: int | None = None,
     skip: Iterable[str] = (),
 ) -> tuple[list[Row], str]:
     """The calls on the sources and channels, in the window or undated, whose record names several
     callers or callees and a party of each side among all it names, or of one side where it names
     no one on the other. The call stores the first only, so a check that reads the stored sides
-    would pass over a call with the others. Returns them and the line that says so ("" when none).
+    would pass over a call with the others. With `caller`, the side the claim says placed the call,
+    only one the record may say that side placed: a caller it names, or one it does not name, and
+    the other side among its callees. Returns them and the line that says so ("" when none).
     Rows in `skip`, already read as between the two, are left out."""
     if not data.several_on_a_side:
         return [], ""
@@ -710,12 +713,18 @@ def calls_also_naming(
     listed, skipped = data.several_on_a_side, set(skip)
     kept = set(sources)
     found = []
-    for r in calls_for_accounts(data, set().union(*listed.values())):
+    everyone = {i for sides_named in listed.values() for side in sides_named for i in side}
+    for r in calls_for_accounts(data, everyone):
         if r.id not in listed or r.id in skipped or r.source_id not in kept:
             continue
         if not channel_ok(r, channels) or not (r.ts_utc is None or in_window(r.ts_utc, window)):
             continue
-        on = [bool((listed[r.id] | r.accounts) & w) for w in wanted]
+        callers, callees = listed[r.id]
+        if caller is not None and r.side_sure:
+            placed = not callers or callers & wanted[caller]
+            if not placed or (callees and not callees & wanted[1 - caller]):
+                continue
+        on = [bool((callers | callees | r.accounts) & w) for w in wanted]
         if all(on) or (any(on) and incomplete(r)):
             found.append(r)
     if not found:
@@ -724,9 +733,9 @@ def calls_also_naming(
     more = f" and {len(found) - SIDELESS_SHOWN} more" if len(found) > SIDELESS_SHOWN else ""
     one = len(found) == 1
     return found, (
-        f"{len(found)} {'call names' if one else 'calls name'} several people on one side, of whom "
-        f"only the first is stored on the call, so {'it' if one else 'each'} may be a call between "
-        f"the parties: {shown}{more}"
+        f"{len(found)} {'call names' if one else 'calls name'}, or may name, several people on one "
+        f"side, of whom only the first is stored, so {'it' if one else 'each'} may be a call "
+        f"between the parties: {shown}{more}"
     )
 
 

@@ -114,6 +114,7 @@ from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
+from core.ingest.cellebrite_common import SEVERAL_ON_A_SIDE_KEY
 from core.llm.cloud import is_cloud_sha
 from core.report import hypotheses as alternatives_html
 from core.report import names as case_names
@@ -311,7 +312,8 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
 #   or words about time Mabillon does not read says so and how far it is.
 # 0.54.0: beside a cited message that holds two different texts, a line says so (`item_note`), and
-#   an exhibit matched in one of them says that the record holds two.
+#   an exhibit matched in one of them says that the record holds two. Beside a cited call that names
+#   several callers or callees, a line names them all (`group_call_note`).
 REPORT_VERSION = "0.54.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
@@ -1176,12 +1178,44 @@ TWO_TEXTS = (
 )
 
 
+def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
+    """Everyone a call names, where the import listed it as naming several callers or callees: the
+    call itself stores the first of each. "" for any other record."""
+    row = conn.execute(
+        "SELECT s.payload_json FROM calls c JOIN source_coverage s ON s.source_id = c.source_id"
+        " WHERE c.id = ?",
+        (record_id,),
+    ).fetchone()
+    sides = (json.loads(row[0]).get(SEVERAL_ON_A_SIDE_KEY) or {}).get(record_id) if row else None
+    if not sides:
+        return ""
+    said = []
+    for word in ("callers", "callees"):
+        names = [
+            f"{ident} ({name})" if ident and name and ident != name else ident or name or "unknown"
+            for i in sides[word]
+            for ident, name in conn.execute(
+                "SELECT identifier, display_name FROM accounts WHERE id = ?", (i,)
+            )
+        ]
+        said += [f"Its {word}: {', '.join(names)}."] if names else []
+    return " ".join((GROUP_CALL, *said))
+
+
+GROUP_CALL = (
+    "This call names, or may name, more than one caller or callee, and only the first of each is "
+    "shown as its caller and callee."
+)
+
+
 def item_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
-    """What Mabillon says beside a cited record: that it holds two different texts, or is from a
-    day near the claim's (`near_day_note`); "" for every other record."""
+    """What Mabillon says beside a cited record: that it holds two different texts, that it is a
+    call naming several people, or that it is from a day near the claim's (`near_day_note`); ""
+    for every other record."""
     text = invariants.record_text(conn, item.record_id) or ""
     two = TWO_TEXTS if item.record_id.startswith("msg:") and TEXTS_APART in text else ""
-    return " ".join(x for x in (two, near_day_note(conn, item)) if x)
+    several = group_call_note(conn, item.record_id) if item.record_id.startswith("call:") else ""
+    return " ".join(x for x in (two, several, near_day_note(conn, item)) if x)
 
 
 def record_line(

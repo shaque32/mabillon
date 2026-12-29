@@ -1024,7 +1024,7 @@ TWICE = {  # what a record writes twice -> the start of its line in the report
     "two texts": "{have} two different texts",
     "two times": "{be} written twice in one record",
     "a further direction not known": "{have} another field written twice",
-    "two callers": "{have} statements that disagree on who called whom",
+    "two callers": "{have}, or may have, more than one caller or more than one callee",
     "two lengths": "{have} two different lengths",
 }
 

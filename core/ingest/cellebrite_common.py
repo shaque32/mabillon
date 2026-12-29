@@ -1313,11 +1313,12 @@ def call_sides_disagree(
     twice: bool = False,
 ) -> str | None:
     """Why a call's statements about its sides and direction disagree, or None
-    (docs/ingest/sides.md, the call table): its direction columns disagree; it writes two
-    callers, or one party's identifier, role or mark twice (`twice`); the owner's mark is
-    on both sides, or on more than one party with no role; one identifier is both caller and
-    callee; or the owner's marks contradict the direction (the caller marked the owner's, or the
-    every callee marked not, on an incoming or missed call; the reverse on an outgoing one). A
+    (docs/ingest/sides.md, the call table): its direction columns disagree; the phone placed it
+    and it writes two callers, or it writes one party's identifier, role or mark twice (`twice`);
+    the owner's mark is on both sides, or on more than one party with no role; one identifier is
+    both caller and callee; or the owner's marks contradict the direction (the caller marked the
+    owner's, or every callee marked not, on an incoming or missed call; the reverse on an outgoing
+    one). A
     party marked not the owner's says so only where the owner is known for the call's app: a
     party of the call marked the owner's, or a UserAccount for the app (`account_known`), as
     for messages (row M12; a tool may mark every party it has not identified false)."""
@@ -1984,7 +1985,8 @@ class Coverage:
     # message ids the tool numbered as a copy of another row, in full (count check reads them)
     numbered_copy_records: list[str] = field(default_factory=list)
     two_lengths: dict[str, list[str]] = field(default_factory=dict)  # TWO_LENGTHS_KEY
-    several_on_a_side: dict[str, list[str]] = field(default_factory=dict)  # SEVERAL_ON_A_SIDE_KEY
+    # SEVERAL_ON_A_SIDE_KEY
+    several_on_a_side: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
 
@@ -3332,7 +3334,10 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         # write no "not the owner" mark), so this is the same wherever the call sits
         why = call_sides_disagree(
             direction, frm, to, unroled, columns_disagree, _slug(app) in w.account_apps,
-            sides_written_twice(r, frm, calls_app(app))
+            # only a call the phone placed cannot have two callers: any other is read by row C13
+            sides_written_twice(
+                r, frm if direction is CallDirection.OUTGOING else [], calls_app(app)
+            )
             or any(marked_both_ways(side, calls_app(app)) for side in (frm, to, unroled)),
         )  # fmt: skip
         unattributed = False
@@ -3365,14 +3370,16 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 cov.counters["calls_party_unattributed"] += 1
                 w.flag(tctx.tc, "call_party_unattributed", r.locator)
                 unattributed = True
-        if any(two_people(side, calls_app(app)) for side in (frm, to)):
+        several = any(two_people(side, calls_app(app)) for side in (frm, to))
+        if several:
             # e.g. a group call, or a name in one To and a number in another: a call stores one
             # party on each side, the first. Each one's account is recorded and listed with the
             # call, so no check reads the others as not on it (row C13)
             w.flag(tctx.tc, "call_side_names_several", r.locator)
-            cov.several_on_a_side[f"call:{w.src}:{r.locator}"] = sorted(
-                {w.account(app, p, r.locator, scope) for p in (*frm, *to)}
-            )
+            cov.several_on_a_side[f"call:{w.src}:{r.locator}"] = {
+                name: sorted({w.account(app, p, r.locator, scope) for p in side})
+                for name, side in (("callers", frm), ("callees", to))
+            }
         from_id = w.account(app, _in_full(frm, calls_app(app)), r.locator, scope) if frm else None
         to_id = w.account(app, _in_full(to, calls_app(app)), r.locator, scope) if to else None
         if from_id is None and to_id is None and not unattributed:
@@ -3399,7 +3406,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         if (
             _time_unsure(r, tctx)
             or beside_unread
-            or written_twice(r, calls_app(app), callers if why is None else [], direction=False)
+            or written_twice(r, calls_app(app), [] if several or why else callers, direction=False)
         ):
             w.flag(tctx.tc, "field_written_twice", r.locator)
         w.calls.append(
@@ -3516,7 +3523,7 @@ NUMBERED_COPIES_KEY = "numbered_copy_records"
 # calls whose record writes two different lengths: `answered`, both above 0, and `open`
 TWO_LENGTHS_KEY = "calls_with_two_lengths"
 # calls whose record names several callers or several callees, of whom the first is stored, and the
-# account of everyone the record names
+# accounts of everyone the record names on each side: {call id: {callers: [...], callees: [...]}}
 SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
 # apps whose records it read in full under this key, and the absence check treats every other app,

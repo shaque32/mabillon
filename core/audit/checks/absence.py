@@ -250,7 +250,6 @@ class AbsenceCheck(TemplateCheck):
 
         # A call whose record names several people on one side stores the first: with the others it
         # is a call too, so the absence stays open and the call is named.
-        party = b_ids if caller_ids == a_ids else a_ids  # with `called_by`, the side that did not
         several, several_line = calls_also_naming(
             data,
             (a.keys, b.keys),
@@ -258,16 +257,14 @@ class AbsenceCheck(TemplateCheck):
             sources,
             p.channels,
             p.window,
+            caller=None if caller_ids is None else int(caller_ids is b_ids),
             skip=[
                 *(r.id for r in unplaced + found),
                 *(
                     r.id
                     for r in rows
                     if r.kind == "call"
-                    and (
-                        not (kind_ok(r, p.call_kinds) or kind_maybe(r, p.call_kinds))
-                        or (caller_ids is not None and r.sender in party)
-                    )
+                    and not (kind_ok(r, p.call_kinds) or kind_maybe(r, p.call_kinds))
                 ),
             ],
         )

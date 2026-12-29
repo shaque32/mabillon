@@ -741,6 +741,7 @@ class CountCheck(TemplateCheck):
             [source_id],
             sorted(apps) or [CALL_CHANNEL],
             p.window,
+            caller=None if caller_ids is None else int(caller_ids is b_ids),
             skip=[
                 *(r.id for r in unplaced),
                 *(r.id for r in pool if r.id in owner_rows or involves_all(r, [a_ids, b_ids])),
@@ -748,7 +749,6 @@ class CountCheck(TemplateCheck):
                     r.id
                     for r in pool
                     if not (kind_ok(r, p.call_kinds) or kind_maybe(r, p.call_kinds))
-                    or (caller_ids is not None and r.sender in (a_ids | b_ids) - caller_ids)
                 ),
             ],
         )

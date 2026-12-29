@@ -194,7 +194,7 @@ _IMPORT_NOTES = {
     "attachments_without_file_reference": "Attachments the package names without pointing",
     "messages_owner_marks_disagree": "Messages whose sender the package marks both",
     "messages_sides_written_twice": "Messages that name, or may name, two different senders",
-    "calls_sides_written_twice": "Calls that name, or may name, two different callers",
+    "calls_sides_written_twice": "Outgoing calls that name, or may name, two different callers",
     "messages_not_owner_mark_without_known_owner": "Messages whose sender is marked not the",
     "messages_app_notice_without_direction": "Notices an app put in a chat itself",
     "messages_direction_columns_disagree": "Messages whose direction columns disagree",

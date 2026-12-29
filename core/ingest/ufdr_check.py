@@ -175,6 +175,7 @@ class _Frame:
     child: int = 0  # how many direct children have opened, and the last one a value came from
     valued: int = 0
     parties: dict[str, list[_Wrote]] = field(default_factory=dict)
+    places: dict[str, list[tuple[bool, int]]] = field(default_factory=dict)  # of each of them
     # (named, path, file_id): a file_id is resolved through taggedFiles once the read ends
     attachments: list[tuple[bool, str | None, str | None]] = field(default_factory=list)
     # attachment names and MIME types as written
@@ -677,6 +678,10 @@ class Tally:
                 parent.parties.setdefault(holder, []).append(
                     (ident, name, role, owner, said in _FALSE)
                 )
+                # the field of the holder it is in: a list or not, then its place
+                parent.places.setdefault(holder, []).append(
+                    (self.path[-1] == "multiModelField", parent.child)
+                )
                 if ident is not None and (owner or said in _FALSE):
                     parent.marks.append((holder, ident, owner))
             return
@@ -841,8 +846,7 @@ class Tally:
         if f.locator is None:
             return
         self._repeat(f)
-        frm = list(f.parties.get("from", []))
-        to = list(f.parties.get("to", []))
+        frm, to = _last_field_first(f, "from"), _last_field_first(f, "to")
         unroled = []
         for p in f.parties.get("parties", []):
             if p[2] == "from":
@@ -928,6 +932,14 @@ def _placed(f: _Frame, participants: bool) -> tuple[list[_Wrote], list[_Wrote], 
         else:
             others.append(p)
     return senders, recips, others
+
+
+def _last_field_first(f: _Frame, side: str) -> list[_Wrote]:
+    """A call's From or To: of one written in several fields the last is the call's (a list
+    before a single party), as before 0.5.4; the others follow."""
+    written = sorted(zip(f.places.get(side, []), f.parties.get(side, []), strict=True),
+                     key=lambda x: x[0], reverse=True)  # fmt: skip
+    return [p for _place, p in written]
 
 
 def _first_named(side: list[_Wrote]) -> _Wrote | None:
@@ -1329,7 +1341,10 @@ def call_sides(
     )
     stated = call_direction(x)
     disagree = call_columns_disagree(x) or (x.sender_owner and x.recipient_owner)
-    disagree = disagree or x.party_twice or _two_people(list(x.callers), _calls_app(x.app))
+    disagree = disagree or x.party_twice
+    # a call the phone placed has one caller; any other that names several is read by row C13
+    if stated == "outgoing" and _two_people(list(x.callers), _calls_app(x.app)):
+        disagree = True
     roled = x.sender is not None or x.recipient is not None
     # one party written twice is one
     if not roled and len({i or n for i, n, o in x.unroled if o}) > 1:

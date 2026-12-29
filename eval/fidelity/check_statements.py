@@ -431,7 +431,8 @@ class Statements:
         # calls whose record names several people on one side, of whom the call stores the first
         several = several_on_a_side(self.c) if "several people on one side" in detail else {}
         on_a_side = (
-            r"(?P<n>\d+) calls? names? several people on one side, of whom only the first is stored"
+            r"(?P<n>\d+) calls? names?, or may name, several people on one side, of whom only the "
+            r"first is stored"
             rf"[^:]*: (?P<ids>{_ROWS}){_MORE}"
         )
         each(

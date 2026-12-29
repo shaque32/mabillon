@@ -163,9 +163,9 @@ _ATTENTION_COUNTERS = {
         "direction and no sender or receiver"
     ),
     "calls_sides_written_twice": (
-        "Calls that name, or may name, two different callers, or write one party's identifier, "
-        "role or owner mark twice with two different values, imported with no direction and no "
-        "caller or callee"
+        "Outgoing calls that name, or may name, two different callers, or calls that write one "
+        "party's identifier, role or owner mark twice with two different values, imported with no "
+        "direction and no caller or callee"
     ),
     "messages_not_owner_mark_without_known_owner": (
         "Messages whose sender is marked not the phone owner on an app where the package names "
@@ -665,10 +665,10 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
     "call_sides_disagree": (
         "attention",
         "{n} {have} statements that disagree on who called whom (direction columns that "
-        "disagree, two callers or what may be two, one party's identifier, role or mark written "
-        "twice, owner marks against the stated direction, the owner on both sides, or one party "
-        "on both sides), so {they} {have} no direction and no caller or callee; open each in "
-        "{tool}.",
+        "disagree, two callers or what may be two on an outgoing call, one party's "
+        "identifier, role or mark written twice, owner marks against the stated direction, the "
+        "owner on both sides, or one party on both sides), so {they} {have} no "
+        "direction and no caller or callee; open each in {tool}.",
     ),
     "call_side_names_several": (
         "attention",

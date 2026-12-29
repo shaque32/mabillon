@@ -264,6 +264,8 @@ class _Model:
     more: dict[str, list[str]] = field(default_factory=dict)
     # lowercased name -> the models of every modelField and multiModelField of it, as written
     held: dict[str, list[_Model]] = field(default_factory=dict)
+    # which field of the record holding it this model is in: a list or not, then its place
+    place: tuple[bool, int] = (False, 0)
     multi_values: dict[str, list[str]] = field(default_factory=dict)  # multiField
 
     def raw(self, *names: str) -> str | None:
@@ -298,6 +300,12 @@ class _Model:
         """Every model of these fields, in the order written, one written twice included."""
         return [m for n in names for m in self.held.get(n, ())]
 
+    def side(self, name: str) -> list[_Model]:
+        """Every model of a call's From or To, those of the last field first: a call stores one
+        party on each side, and of a side written in two fields the last has always been it (a
+        list before a single party)."""
+        return sorted(self.models(name), key=lambda m: m.place, reverse=True)
+
     def differs(self, name: str) -> bool:
         """Whether the record writes this field twice with two values."""
         return len(set(self.every(name))) > 1
@@ -305,7 +313,7 @@ class _Model:
 
 def _model(el: _El) -> _Model:
     m = _Model(type=el.attrs.get("type", ""), attrs=el.attrs)
-    for ch in el.children:
+    for at, ch in enumerate(el.children):
         name = ch.attrs.get("name", "")
         key = name.lower()
         if ch.tag == "field":
@@ -334,7 +342,10 @@ def _model(el: _El) -> _Model:
             # embedded messages that way (/Embedded[n]), any extra data can mark a forward, and a
             # second From never hides the first
             m.field_names.append(name)
-            m.held.setdefault(key, []).extend(_model(c) for c in ch.children if c.tag == "model")
+            models = [_model(c) for c in ch.children if c.tag == "model"]
+            for x in models:
+                x.place = (ch.tag == "multiModelField", at)
+            m.held.setdefault(key, []).extend(models)
         elif name:
             # Any other named child (a nodeField, say) is not read; naming it puts it among the
             # fields Mabillon does not read in coverage instead of passing it over in silence.
@@ -2438,8 +2449,8 @@ class _RecordMapper:
         if lengths and all(isinstance(v, str) for v in lengths):
             self.cov.counters["call_durations_unread"] += 1
             self._flag(table, "duration_unread", locator)
-        senders = [p for p, _r in _parties(m.models("from"))]
-        to = [p for p, _r in _parties(m.models("to"))]
+        senders = [p for p, _r in _parties(m.side("from"))]
+        to = [p for p, _r in _parties(m.side("to"))]
         video = m.every("videocall")
         if m.text("source") is None:
             self._app_not_stated(table, locator, [m])

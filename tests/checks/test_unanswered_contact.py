@@ -236,11 +236,13 @@ def group_call(way="outgoing", second="a:p1:b", first="a:p1:x", **lists):
     stranger(conn, first, "+15550008888")
     side = "to" if way == "outgoing" else "from"
     conn.execute(f"UPDATE calls SET {side}_account_id = ?", (first,))  # noqa: S608
-    named = sorted({"a:p1:own", first, second})
-    return listing(conn, calls_naming_several_on_a_side={"call:p1:1": named}, **lists)
+    sides = {"callers": ["a:p1:own"], "callees": sorted({first, second})}
+    if way == "incoming":
+        sides = {"callers": sides["callees"], "callees": sides["callers"]}
+    return listing(conn, calls_naming_several_on_a_side={"call:p1:1": sides}, **lists)
 
 
-SEVERAL = "1 call names several people on one side, of whom only the first is stored on the call"
+SEVERAL = "1 call names, or may name, several people on one side, of whom only the first is stored"
 
 
 @pytest.mark.parametrize("way", ["outgoing", "incoming"])
@@ -263,8 +265,8 @@ def test_no_contact_stays_open_with_anyone_a_group_call_names(tmp_path, way):
     for r in held.values():
         s.check("C1 x", r.detail, r.searched, list(r.record_ids))
     assert s.bad == [] and s.read["calls that name several people on one side"] == len(held)
-    s.check("C1 x", next(iter(held.values())).detail.replace("1 call names", "2 calls name"), "",
-            ["call:p1:1"])  # fmt: skip
+    more = held["no calls"].detail.replace("1 call names, or", "2 calls name, or")
+    s.check("C1 x", more, "", ["call:p1:1"])
     assert s.bad
     s.close()
 
@@ -278,6 +280,38 @@ def test_a_group_call_holds_nothing_open_for_someone_it_does_not_name():
         assert SEVERAL not in r.detail and "call:p1:1" not in r.detail
     plain = phone()
     assert absent(conn).outcome is absent(plain).outcome is PASS
+
+
+@pytest.mark.parametrize("way", ["outgoing", "incoming"])
+def test_a_claim_about_who_called_is_held_by_a_group_call_that_person_may_have_placed(way):
+    """A group call someone else placed is no call from the person the claim names."""
+    conn = group_call(way)  # placed by A's phone, or by a stranger and B
+    placed, other = (A, B) if way == "outgoing" else (B, A)
+
+    def asked(kind, caller, **more):  # noqa: ANN001, ANN202
+        return check(conn, kind, person_ids=[A, B], window=APRIL, channels=["call"],
+                     called_by=[caller], **more)  # fmt: skip
+
+    for n in ({"expected_count": 0, "count_op": "eq"}, {"expected_count": 0, "count_op": "le"}):
+        assert SEVERAL in asked("message_count", placed, device_ids=["dev:p1"], **n).detail
+        r = asked("message_count", other, device_ids=["dev:p1"], **n)
+        assert r.outcome is PASS and SEVERAL not in r.detail
+    held, free = asked("no_contact", placed), asked("no_contact", other)
+    assert held.record_ids == ("call:p1:1",) and SEVERAL in held.detail
+    assert free.record_ids == () and free.detail.startswith("Found none")
+
+
+def test_a_group_call_a_third_person_placed_leaves_who_called_whom_alone():
+    """Zed's call to both is no call from one of them to the other."""
+    conn = group_call("incoming")
+    stranger(conn, "a:p1:zed", "+15550006666")
+    conn.execute("UPDATE calls SET from_account_id = 'a:p1:zed'")
+    sides = {"callers": ["a:p1:zed"], "callees": ["a:p1:b", "a:p1:own"]}
+    listing(conn, calls_naming_several_on_a_side={"call:p1:1": sides})
+    asks = {"person_ids": [A, B], "window": APRIL, "channels": ["call"]}
+    assert SEVERAL in check(conn, "no_contact", **asks).detail
+    r = check(conn, "no_contact", called_by=[B], **asks)
+    assert r.record_ids == () and r.detail.startswith("Found none")
 
 
 def test_a_group_call_of_a_named_party_holds_a_claim_about_a_calls_length_open():

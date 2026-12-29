@@ -544,7 +544,7 @@ COUNTERS = [
     ("messages_sides_written_twice", "sides_written_twice",
      _one_message(many("From", [_p("a1"), _p("c1")]), many("To", [_p("b1")]))),
     ("calls_sides_written_twice", "call_sides_disagree",
-     _one_call(field("Direction", "Incoming"),
+     _one_call(field("Direction", "Outgoing"),
                many("Parties", [_p("a1", None, "From"), _p("c1", None, "From")]))),
     ("messages_owner_marks_disagree", "owner_marks_disagree",
      _one_message(one("From", _p("a1", True)), many("To", [_p("b1")]),

@@ -4,7 +4,7 @@
   last), and the record itself was not listed. Now every value is read (docs/ingest/sides.md,
   "Written twice"), and each such record is listed on the coverage page:
   - Sent beside received, two different senders, or one party written two ways (identifier, role,
-    owner mark): no direction and no sender or receiver. A call's two callers: the same.
+    owner mark): no direction and no sender or receiver. The two callers of an outgoing call: the same.
   - Two different times: no time, both kept as written. One written without its seconds is the same
     time, and the finer is kept. A time with no offset, a date alone or a value that cannot be read
     beside a time with an offset leaves that time where the two can be one.
@@ -24,10 +24,13 @@
     "answered" can pass on it as on a call of one length; any other stated length stays open and the check says
     that the call writes two (caller 1.2.4). With one of them 0 the claim stays open, and the check
     says why.
-  - A call that names two or more callees, or two people with no role and no owner's mark (a group call), stores
+  - A call that names two or more callees, two or more callers (unless it is outgoing), or two people with no
+    role and no owner's mark (a group call), stores
     the first, as before, and is now listed with everyone it names. "No contact" with one of the others could
     pass, "exactly 1 call" could be supported, and a claim about a call's length could be contradicted, though
-    the call names them too. Such a claim now stays open and names the call. The caller and time checks still
+    the call names them too. Such a claim now stays open and names the call (where it says who
+    called, only a call that person may have placed), and the report and the claim page name everyone beside a cited
+    call. The caller and time checks still
     read the first only; reading everyone in full is a later change.
   - Every name of the field is read: a call's Callee beside To, a message's Recipient beside To, and AXIOM's
     Partner beside Phone Number, of which only the first was read.
@@ -43,7 +46,7 @@
   - An AXIOM message with no time that fills only a field's other names (Text, where others fill Message) was
     skipped as empty, and is imported.
   - A name in one From column and an identifier in another are never joined: whether they are one sender is
-    not known, so there is no direction and no side, and a "no contact" claim stays open on it. An identifier
+    not known, so a message or an outgoing call has no direction and no side, and a "no contact" claim stays open on it. An identifier
     that carries the same name is the one sender, and so is one phone number that one of the columns writes
     with a space.
   - Any other such field (app, chat id) keeps its first filled value.

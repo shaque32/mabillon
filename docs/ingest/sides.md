@@ -143,11 +143,11 @@ public test phones writes any field twice, so this rests on synthetic files):
 |---|---|---|
 | Direction, Folder, Status (a message) | they state the same direction, or only one states any | sent and received: M1. A value that states nothing changes nothing; the record is listed (`field_written_twice`) |
 | Time | the same instant, the same text, or with no offset the same clock time; one written to the minute or second agrees with a finer one it cuts short, and the finer is the time | no UTC time; both kept as written, joined by " \| " (time problem `written_twice`) |
-| From, or a call's caller (every pair) | one identifier (as O compares them), one name (capitals and spaces aside), a name beside an identifier that carries it, or in Excel, PDF and AXIOM one phone number of which one writing holds a space | M1' or C1': no direction, no side; each one's account is recorded |
+| From, or the caller of an outgoing call (every pair) | one identifier (as O compares them), one name (capitals and spaces aside), a name beside an identifier that carries it, or in Excel, PDF and AXIOM one phone number of which one writing holds a space | M1' or C1': no direction, no side; each one's account is recorded |
 | A party's Identifier, Role or owner mark (its Name, when it has no Identifier) | one identifier (as O compares them); the same role; both marks true or both false | M1' or C1' (a chat member's: every message of the chat) |
 | Text | the same but for spaces at the ends | both kept, one under the other with a line holding ‖ between them, which no quotation may take in, and listed (`body_written_twice`). The sender, time and weekday checks on quoted words stay open on such a message, a count holds it as a possible copy of a row with either text, no near miss is named beside it, and an exhibit is matched in one of its texts |
 | Duration | the same length. Beside one that cannot be read the first is kept (none, when that is the first), and the record is listed (`field_written_twice`) | two that can be read: no length, and listed (`duration_written_twice`). A call with two lengths above 0 was answered (`calls_with_two_lengths`), so it still speaks against "no contact"; with one of them 0, that is open |
-| To, or a party with no role (Excel and PDF `Parties`, `Party`, `Number`, `Phone Number`; AXIOM `Partner`, `Phone Number`, `Number`), under any of the field's names | one party (as From) | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call that names two callees who are not one: C13; a text that names several, below |
+| To, the caller of any other call, or a party with no role (Excel and PDF `Parties`, `Party`, `Number`, `Phone Number`; AXIOM `Partner`, `Phone Number`, `Number`), under any of the field's names | one party (as From) | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call that names two callees, or (unless outgoing) two callers, who are not one: C13; a text that names several, below |
 | Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
 
 - **A text (SMS or MMS) that names several people in `Parties`** (AXIOM `Partner`), in one field or two: only
@@ -178,7 +178,7 @@ public test phones writes any field twice, so this rests on synthetic files):
   whose zones put them on two days give no time: the date is the day of one, and which is not
   written. Full values in the Time columns need the Date to be the day of one of them.
 - **A name in one From and an identifier in another** are never joined: whether the two are one sender is
-  not known, so M1' or C1', with both kept as accounts. Only an identifier that carries that very name is
+  not known, so M1' or C1' (C13 on a call that is not outgoing), with both kept as accounts. Only an identifier that carries that very name is
   the same sender, stored by the identifier, unless one only of the two is marked the owner's. Two lines of one Excel or AXIOM cell are one field, not two: a line with
   no identifier may be the rest of the name above it, so the first line is the sender, as before, and
   the record is listed; two identifiers are two senders. A name broken over the lines of one cell that
@@ -230,7 +230,7 @@ says only "not identified as the owner", as for messages (M12').
 | Row | Direction columns | Parties | Stored direction | Stored caller, callee | Counter, flag |
 |---|---|---|---|---|---|
 | C1 | disagree (Outgoing and Incoming, or missed and connected) | any | unknown | none | `calls_direction_columns_disagree` (info line, with the values), flag `call_sides_disagree` |
-| C1' | any | two callers that are not one, or a party written two ways ("Written twice") | unknown | none | `calls_sides_written_twice`, flag `call_sides_disagree` |
+| C1' | any | on an outgoing call two callers that are not one, or on any call a party written two ways ("Written twice") | unknown | none | `calls_sides_written_twice`, flag `call_sides_disagree` |
 | C2 | any | the owner's mark on a caller and on a callee | unknown | none | `calls_owner_marks_disagree`, flag `call_sides_disagree` |
 | C3 | any | no From or To role; the owner's mark on more than one party | unknown | none | same as C2 |
 | C4 | any | a caller and the first callee have one identifier | unknown | none | `calls_one_party_both_sides`, flag `call_sides_disagree` |
@@ -248,10 +248,12 @@ Every counter shows on the import's coverage with its count (attention, except C
 line listing the values), and every flag lists the records to open, in each format (one test
 per counter in tests/test_sides_table.py; the Excel reader in tests/test_cellebrite_excel.py).
 
-C13 (cellebrite 0.5.4): a call stores one party on each side, the first. Before, the others were only
+C13 (cellebrite 0.5.4): a call stores one party on each side, the first; of a side a UFDR writes in
+several From or To fields, the first of the last field (a list before a single party), as before. Before, the others were only
 counted, so a "no contact" claim about one of them could pass. The import now lists everyone such a call
 names, and "no contact", "exactly" or "at most" N calls, and a claim about a call's length stay open on a
-call that names the claim's party beside the first, and name it. The caller and time checks still read the
+call that names the claim's party beside the first, and name it; where the claim says who called, only on a
+call that person may have placed. The report and the claim page name everyone beside a cited call. The caller and time checks still read the
 first only. None of the three public test phones has such a call.
 
 Only a callee side whose every party is marked not the owner's disagrees (C5): a group call

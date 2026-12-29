@@ -724,8 +724,8 @@ class PageReader:
         return shown(self.words.assumptions[aid].text)
 
     def beside(self, it: Item) -> str:
-        """What stands beside a cited record: that it holds two texts, and that it is from another
-        day than an approximate date writes."""
+        """What stands beside a cited record: that it holds two texts, that it is a group call,
+        and that it is from another day than an approximate date writes."""
         f = self.facts.recs[it.record]
         window = self.words.assumptions[it.assumption].params.get("window")
         two = (
@@ -735,7 +735,21 @@ class PageReader:
             if f.kind == "message" and len(texts_in(f.words)) > 1
             else ""
         )
-        return " ".join(x for x in (two, day_note(window, f.utc)) if x)
+        return " ".join(x for x in (two, self.group_call(f), day_note(window, f.utc)) if x)
+
+    def group_call(self, f: Fact) -> str:
+        """Everyone a call names, where the import lists it as naming several on a side."""
+        sides = self.facts.several.get(f.id)
+        if not sides:
+            return ""
+        return (
+            "This call names, or may name, more than one caller or callee, and only the first of"
+            " each is shown as its caller and callee."
+        ) + "".join(
+            f" Its {word}: {', '.join(map(self.facts.party, sides[word]))}."
+            for word in ("callers", "callees")
+            if sides[word]
+        )
 
     def label_note(self, it: Item) -> str:
         """Which model labeled an item, and its words."""
