@@ -1243,8 +1243,9 @@ GROUP_CALL = (
 
 
 NO_SIDE = (
-    "This record names two different senders or callers, or writes one party in two ways, so it is "
-    "stored with no direction and no one on either side. Those read on it, in no order:"
+    "This record says who is on it, or which way it went, more than once, and what it says does "
+    "not agree, so it is stored with no direction and no one on either side. Those read on it, in "
+    "no order:"
 )
 TWO_LENGTHS = "This call writes two different lengths, and none is stored:"
 

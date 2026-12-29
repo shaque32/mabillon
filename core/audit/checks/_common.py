@@ -34,6 +34,7 @@ from core.ingest import forwarded as forwarded_records
 from core.ingest.account_codes import decoder
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
+    NO_SIDE_KEY,
     NUMBERED_COPIES_KEY,
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
@@ -205,6 +206,22 @@ def calls_naming_several(conn: sqlite3.Connection) -> dict[str, tuple[set[str], 
     return out
 
 
+def named_with_no_side(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """The messages and calls stored with no side because what they write twice does not agree, as
+    the import listed them, with the accounts of everyone read on each."""
+    out: dict[str, set[str]] = {}
+    for source_id, payload_json in conn.execute(
+        "SELECT source_id, payload_json FROM source_coverage"
+    ).fetchall():
+        try:
+            listed = json.loads(payload_json).get(NO_SIDE_KEY) or {}
+            named = decoder(conn, source_id) if listed else set
+            out |= {i: named(codes) for i, codes in listed.items()}
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
 ANY_LENGTH_S = 86_400  # the end of a range with no longest length ("at least two minutes")
 
 
@@ -249,6 +266,9 @@ class CaseData:
         )
         self.several_on_a_side: dict[str, tuple[set[str], set[str]]] = (
             calls_naming_several(conn) if "source_coverage" in tables else {}
+        )
+        self.named_with_no_side: dict[str, set[str]] = (
+            named_with_no_side(conn) if "source_coverage" in tables else {}
         )
         # source id -> the apps it read in full, for a source that read only some apps
         self.apps_read: dict[str, frozenset[str]] = (
@@ -641,6 +661,34 @@ def side_forms(
 ) -> tuple[set[str], set[str]]:
     """The accounts `other_forms` finds for each of two sides, less that side's own."""
     return (other_forms(data, sides[0]) - side_ids[0], other_forms(data, sides[1]) - side_ids[1])
+
+
+def naming_both(
+    data: CaseData,
+    sides: tuple[set[Key], set[Key]],
+    side_ids: tuple[set[str], set[str]],
+    kinds: Iterable[CallKind | str] = (),
+) -> set[str]:
+    """The records stored with no side, for what they write twice, that name a party of each side
+    among all they name (`CaseData.named_with_no_side`), in any spelling `other_forms` finds. An
+    account listed that the case does not hold may be anyone's, beside a party of one side. Each may
+    be contact between the two, whoever owns the phone, so no check passes over it; who placed such
+    a call is not known. With `kinds`, not a call of a kind the source gives and the claim does not
+    name."""
+    if not data.named_with_no_side:
+        return set()
+    forms = side_forms(data, sides, side_ids)
+    wanted = [side_ids[i] | forms[i] for i in (0, 1)]
+    of_kind = {str(k) for k in kinds}
+    out = set()
+    for i, named in data.named_with_no_side.items():
+        on = [bool(named & w) for w in wanted]
+        if not (all(on) or (any(on) and named - data.accounts.keys())):
+            continue
+        kind = data.call_kinds.get(i)
+        if not of_kind or kind is None or kind in of_kind:
+            out.add(i)
+    return out
 
 
 def other_form_rows(
@@ -1348,12 +1396,14 @@ def apps_not_read(data: CaseData, source_id: str, apps: set[str]) -> str | None:
     return None
 
 
-def incomplete_beside(data: CaseData, account_ids: set[str]) -> list[Row]:
+def incomplete_beside(
+    data: CaseData, account_ids: set[str], *, also: Iterable[str] = ()
+) -> list[Row]:
     """Every message with no sender or no receiver in a chat that holds a message an account in
     the set sent or received: a phone's own message in that chat often names neither side. Also
     every message in a chat where no message names any side (such as an iOS chat whose rows do
     not say who sent them): nothing places it, so it may be between anyone (CodeRabbit on #264).
-    """
+    And the messages in `also` (`naming_both`), whatever their chat holds."""
     if not account_ids:
         return []
     ids = json.dumps(sorted(account_ids))
@@ -1368,9 +1418,10 @@ def incomplete_beside(data: CaseData, account_ids: set[str]) -> list[Row]:
         "  OR NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id)))"
         " OR NOT EXISTS (SELECT 1 FROM messages x WHERE x.thread_id = m.thread_id"
         "  AND (x.sender_account_id IS NOT NULL"
-        "   OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = x.id))))"
+        "   OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = x.id)))"
+        " OR m.id IN (SELECT value FROM json_each(?)))"
         f" AND {NOT_COPY} ORDER BY m.id",
-        (ids, ids),
+        (ids, ids, json.dumps(sorted(also))),
     )
     return [_message_row(r, data) for r in rows]
 
@@ -1569,13 +1620,17 @@ def calls_with_no_side(
     source_ids: Iterable[str],
     device_ids: Iterable[str] = (),
     pids: Iterable[str | None] = (),
+    *,
+    also: Iterable[str] = (),
 ) -> list[Row]:
     """Every call in the sources that names neither side: no account is stored on either side
     of the row, though the source row may state a number (an Android voicemail row in a LEAPP
     export). It may be a call between any two parties. Only on the devices
     named, if any; and when every party is a person (`pids` holds no None), not on a phone
     whose one confirmed device_owner is none of them and none of whose own accounts a
-    confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308)."""
+    confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308), but
+    for the calls in `also`, whose record names a party of each side (`naming_both`)."""
+    both = set(also)
     ids = json.dumps(sorted(set(source_ids)))
     wanted = set(device_ids)
     people = list(pids)
@@ -1599,7 +1654,7 @@ def calls_with_no_side(
             " AND source_id IN (SELECT value FROM json_each(?)) ORDER BY id",
             (ids,),
         )
-        if (not wanted or dev in wanted) and not elsewhere(dev)
+        if (not wanted or dev in wanted) and (cid in both or not elsewhere(dev))
     ]
     return [
         Row(

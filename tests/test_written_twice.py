@@ -2866,7 +2866,7 @@ def test_an_axiom_side_only_a_further_name_names_stays_empty(tmp_path):
 # found by the outside review of 30f54c9e
 
 
-NO_SIDE = "names two different senders or callers, or writes one party in two ways"
+NO_SIDE = "says who is on it, or which way it went, more than once"
 
 
 @pytest.mark.parametrize(

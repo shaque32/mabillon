@@ -23,6 +23,7 @@ from core.audit.checks._common import (
     may_be_between,
     messages_for_accounts,
     names_line_twice,
+    naming_both,
     only_on_others,
     other_form_rows,
     owners_calls,
@@ -248,7 +249,9 @@ class CountCheck(TemplateCheck):
     # 1.6.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.6.5: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
     # 1.6.6: a record that holds two different texts is a look-alike of a row with either. A call
-    # written with two lengths above 0 is read as connected, as one with a plain length is.
+    # written with two lengths above 0 is read as connected, as one with a plain length is. A
+    # record stored with no side for what it writes twice holds "exactly" and "at most" open where
+    # it names both (`naming_both`).
     version = "1.6.6"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -290,9 +293,10 @@ class CountCheck(TemplateCheck):
         ]
         rows = [r for r in pool if involves_all(r, [a_ids, b_ids])]
         seen = {r.id for r in pool}
+        both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids))
         beside = [
             r
-            for r in incomplete_beside(data, a_ids | b_ids)
+            for r in incomplete_beside(data, a_ids | b_ids, also=both)
             if r.id not in seen and r.source_id == source_id and channel_ok(r, p.channels)
         ]
         # Rows that may be messages between the two sides but name no sender or no receiver
@@ -327,7 +331,7 @@ class CountCheck(TemplateCheck):
         maybe_service = {
             r.id: r
             for r in messages_for_accounts(data, a_ids | b_ids)
-            + incomplete_beside(data, a_ids | b_ids)
+            + incomplete_beside(data, a_ids | b_ids, also=both)
             if r.source_id == source_id
             and channel_maybe(r, p.channels)
             and (
@@ -726,9 +730,10 @@ class CountCheck(TemplateCheck):
         # package's rows, since that takes every chat app off the read-in-full list
         # (`apps_not_read`; Claude duet on acf65b2).
         pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+        both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids), p.call_kinds)
         sideless = [
             r
-            for r in calls_with_no_side(data, [source_id], p.device_ids, pids)
+            for r in calls_with_no_side(data, [source_id], p.device_ids, pids, also=both)
             if (not apps or r.app.strip().lower() in apps)
             and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]

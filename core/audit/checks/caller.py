@@ -24,6 +24,7 @@ from core.audit.checks._common import (
     length_fits,
     local_str,
     may_be_same_line,
+    naming_both,
     other_form_rows,
     parties,
     phone_side,
@@ -89,7 +90,8 @@ class CallerCheck(TemplateCheck):
     # 1.2.2: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.2.3: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
     # 1.2.4: a call that writes two different lengths, both above 0, was answered (`length_fits`);
-    # beside any other length the line says that it writes two.
+    # beside any other length the line says that it writes two. A call stored with no side for what
+    # it writes twice holds the check open where it names both (`naming_both`).
     version = "1.2.4"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -246,7 +248,8 @@ class CallerCheck(TemplateCheck):
                 against.append(r["id"])
         # A call that names neither side (an Android voicemail row) may be this call or one
         # placed the other way: it holds a pass and a fail open (overseer, 2026-12-15).
-        no_side = calls_with_no_side(data, sources, wanted_devices, pids)
+        both = naming_both(data, (a.keys, b.keys), (ids[0], ids[1]))
+        no_side = calls_with_no_side(data, sources, wanted_devices, pids, also=both)
         when_at |= {r.id: r.ts_utc for r in no_side}
         sideless = [
             r.id

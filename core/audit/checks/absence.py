@@ -30,6 +30,7 @@ from core.audit.checks._common import (
     local_str,
     may_be_between,
     messages_for_accounts,
+    naming_both,
     other_form_rows,
     owners_calls,
     parties,
@@ -81,7 +82,8 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.1: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.4.2: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
     # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
-    # length of it is stored (`CaseData.two_lengths`).
+    # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
+    # writes twice holds it open where it names both (`naming_both`).
     version = "1.4.3"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -189,12 +191,14 @@ class AbsenceCheck(TemplateCheck):
                 or (caller_ids is not None and placed_by(r, caller_ids, owner_rows) is False)
             )
 
+        # records stored with no side whose import list names both
+        both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids), p.call_kinds)
         # A message in a chat with a party that names neither side, such as the phone's own
         # message in a LEAPP chat (Greptile on #264): it may be contact too.
         seen = {r.id for r in rows}
         rows += [
             r
-            for r in incomplete_beside(data, everyone)
+            for r in incomplete_beside(data, everyone, also=both)
             if r.id not in seen
             and r.source_id in sources
             and (channel_ok(r, p.channels) or channel_maybe(r, p.channels))
@@ -244,7 +248,7 @@ class AbsenceCheck(TemplateCheck):
         pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
         sideless = [
             r
-            for r in calls_with_no_side(data, sources, p.device_ids, pids)
+            for r in calls_with_no_side(data, sources, p.device_ids, pids, also=both)
             if channel_ok(r, p.channels) and (r.ts_utc is None or in_window(r.ts_utc, p.window))
         ]
 
@@ -320,6 +324,10 @@ class AbsenceCheck(TemplateCheck):
         both_named = (
             between
             or several
+            or any(
+                r.id in both and r.ts_utc is not None and in_window(r.ts_utc, p.window)
+                for r in unplaced + sideless
+            )
             or any(
                 r.ts_utc is not None
                 and in_window(r.ts_utc, p.window)

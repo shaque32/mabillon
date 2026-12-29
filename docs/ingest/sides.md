@@ -150,6 +150,9 @@ public test phones writes any field twice, so this rests on synthetic files):
 | To, the caller of any other call, or a party with no role (Excel and PDF `Parties`, `Party`, `Number`, `Phone Number`; AXIOM `Partner`, `Phone Number`, `Number`), under any of the field's names | one party (as From) | every receiver is kept, and in Excel, PDF and AXIOM the record is listed; a call that names two callees, or (unless outgoing) two callers, who are not one: C13; a text that names several, below |
 | Any other field of a message or call (app, chat id, a party's Name beside its Identifier), or in a UFDR of its chat (id, name, app) | the same text | the first is kept, and the record is listed (`field_written_twice`) |
 
+- **A record stored with no side** by row M1' or C1', or by any other row where it writes a side or its
+  direction more than once, is in that same list. "No contact", "exactly" or "at most" N, and the caller check
+  stay open on it for any two people it names, whoever owns the phone.
 - **A text (SMS or MMS) that names several people in `Parties`** (AXIOM `Partner`), in one field or two: only
   the first who is not marked the phone's owner is read there, as the receiver of an outgoing text or the sender of
   an incoming one. The record is listed (`text_names_several`) when it names anyone else who is not in its From or

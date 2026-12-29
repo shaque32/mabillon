@@ -1892,6 +1892,12 @@ class Row:
         """Whether a From, To or Parties field is written more than once."""
         return any(len(self.every(f)) > 1 for f in ("from", "to", "parties"))
 
+    def sides_repeated(self) -> bool:
+        """Whether a field that says who is on the record, or which way it went, is written more
+        than once."""
+        ways = ("direction", "type", "folder", "status")
+        return self.further_parties() or any(len(self.every(f)) > 1 for f in ways)
+
     def lead(self, parties: list[Party]) -> list[Party]:
         """Those of a call's Parties the field read first gives: the first filled column."""
         return [p for p in parties if p.cell is parties[0].cell]
@@ -3286,7 +3292,7 @@ def _messages(
         others = frozenset(  # the owner's own party is no counterpart (Claude review, #325)
             party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart if not p.owner
         )
-        if why == _SIDES_TWICE and (counterpart_id or no_side):
+        if (why == _SIDES_TWICE or (why and r.sides_repeated())) and (counterpart_id or no_side):
             cov.no_side[mid] = sorted(no_side | ({counterpart_id} if counterpart_id else set()))
         if w.keeps_copy_sig and others:
             w.copy_others[mid] = others
@@ -3474,7 +3480,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 for side in (frm, to, unroled)
                 for p in side
             }
-            if why == _SIDES_TWICE and named:
+            if (why == _SIDES_TWICE or r.sides_repeated()) and named:
                 cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(named)
             frm, to, unattributed = [], [], True
         elif unroled and not frm and not to:
@@ -3660,7 +3666,8 @@ TWO_LENGTHS_KEY = "calls_with_two_lengths"
 # each written as a code (core/ingest/account_codes.py)
 SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
 # messages and calls stored with no side because the record writes two senders or callers, or one
-# party in two ways (rows M1', C1'), and the accounts of everyone its From and To name, as codes
+# party in two ways (rows M1', C1'), or writes a side or its direction more than once and its
+# statements disagree, and the accounts of everyone its From and To name, as codes
 NO_SIDE_KEY = "records_with_sides_written_twice"
 # call id -> each length it writes, of which none is stored
 LENGTHS_WRITTEN_KEY = "call_lengths_written"

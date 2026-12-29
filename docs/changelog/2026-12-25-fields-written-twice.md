@@ -44,6 +44,10 @@
     every bundle whole, so its lists of accounts hold no number: each account is the start of the SHA-256 of
     its id, as short as tells it from the source's others. Many numbers share such a code, but a reader who
     already suspects a number can see that it fits a call the bundle leaves out.
+  - Such a record, and one stored with no side because it writes a side or its direction more than once and
+    its statements disagree, holds a claim about any two people it names open, whoever owns the phone: "no
+    contact", "exactly" or "at most" N, and who called whom (absence 1.4.3, count 1.6.6, caller 1.2.4). "No
+    contact" and the counts name the record.
   - A text (SMS or MMS) that names several people in one Parties field is stored as before, by the first, and is
     now listed. "No contact" can still pass for the others. Reading such texts in full is a later change.
   - The paired audit matches a record that writes two texts by either, and a call that writes two lengths by its
@@ -113,6 +117,8 @@
   fields once: the person is named by a name alone or only in Parties, is another receiver or member
   of the chat, or someone else sent it. Calls whose answer is lost are outgoing ones with
   two callers, ones where a party is written two ways, or ones naming someone another record marks the owner.
+  720 more, asked about two people who are not the phone's owner: where a record names both and "no contact" now
+  passes, it names them on one side, sent or placed by, or to, somebody else.
 - Open: No real export that writes a field twice was seen: the rule rests on synthetic files, in every
   format. AXIOM's field names are assumed. A contact's or
   account's field written twice is named on the coverage page by column only, first value kept. Import
@@ -126,4 +132,4 @@
   1.4.3 -> 1.4.4, time check 1.6.6 -> 1.6.7, weekday check 1.2.4 -> 1.2.5 (open on a record that holds two
   texts); count check 1.6.5 -> 1.6.6 and nearest_record 1.1.1 -> 1.1.2 (the same record), absence check 1.4.2 ->
   1.4.3 (a call of two lengths above 0 was answered), report 0.53.0 -> 0.54.0 (says when a cited record holds
-  two texts). A call that names several people on one side stores the first and holds "no contact" and counts open for the others.
+  two texts). A call that names several people on one side stores the first and holds "no contact" and counts open for the others. A record stored with no side for what it writes twice holds them, and the caller check, open for any two people it names.

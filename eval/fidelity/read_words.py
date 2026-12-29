@@ -745,9 +745,9 @@ class PageReader:
         if not ids:
             return ""
         return (
-            "This record names two different senders or callers, or writes one party in two ways,"
-            " so it is stored with no direction and no one on either side. Those read on it, in no"
-            f" order: {', '.join(map(self.facts.party, sorted(ids)))}."
+            "This record says who is on it, or which way it went, more than once, and what it says"
+            " does not agree, so it is stored with no direction and no one on either side. Those"
+            f" read on it, in no order: {', '.join(map(self.facts.party, sorted(ids)))}."
         )
 
     def lengths(self, f: Fact) -> str:
