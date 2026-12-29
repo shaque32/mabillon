@@ -66,7 +66,9 @@ NUMBER = (
 # text as _plain_marks leaves it.
 _GAP = r"[^\S\r\n]"
 # what may stand in front of a number and behind it, on the same line
-_LEAD = rf"(?:(?<![\w-])[+-])?(?:{_CUR}[+-]?|(?<!\d)(?<!\d{_GAP}){_CUR}{_GAP})?"
+# a dash that opens a line of a list, or stands before a clock's time, is no minus sign
+_BULLET = r"\A-[^\n]*\n-|-\d{1,2}(?::\d{2}|[^\S\n]?(?i:[ap]\.?m)\b)"
+_LEAD = rf"(?:(?<![\w\n-])(?!{_BULLET})[+-])?(?:{_CUR}[+-]?|(?<!\d)(?<!\d{_GAP}){_CUR}{_GAP})?"
 _TRAIL = rf"(?:{_CUR}(?!\d)|{_GAP}{_CUR}(?!{_GAP}?\d)|{_GAP}?[%\u2030])?"
 # as in NUMBER, but no comma starts it (",5 more"), a mark is inside it only between two digits
 # ("5pm.2 of us" is two), and no comma follows a clock's time ("5:30,2 of us")
@@ -99,7 +101,10 @@ _MEASURE = (
         pints? gallons? cups? liters? litres? hours? hrs? minutes? mins? seconds? secs? days?
         weeks? months? years? yrs? miles? kms? kilometers? kilometres? meters? metres? cms?
         centimeters? mms? feet foot ft inch inches yards? acres? dozen hundred thousand million
-        mil billion bil grand percent pct dollars? bucks? euros? pesos?""".split()
+        mil billion bil grand percent pct dollars? bucks? euros? pesos?
+        кг кило килограмм\\w* г гр грамм\\w* л литр\\w* шт штук\\w* пакет\\w* час\\w* ч минут\\w*
+        мин день дня дней недел\\w* месяц\\w* год\\w* лет км метр\\w* тысяч\\w* тыс миллион\\w* млн
+        руб\\w* доллар\\w* баксов процент\\w*""".split()
     )
     + r")\b))"
 )

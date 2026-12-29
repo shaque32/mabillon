@@ -9,7 +9,7 @@
   numbers, as the Selection audit already said; the request letter still lists the line as not
   located. Matcher 1.2.0, report 0.56.0.
 - Where: PR #401
-- Verified: `tests/test_page_faults.py` (56 cut numbers, 50 whole ones), and the exhibit, selection
+- Verified: `tests/test_page_faults.py` (59 cut numbers, 54 whole ones), and the exhibit, selection
   and report tests.
 - Open: a range with spaces around its dash ("5 - 6 kilos") and a number with an ordinary space in
   it ("20 000") are still read as two numbers. After a word of time a fraction may be a date, so
@@ -18,6 +18,7 @@
   found by the words after the colon, with the note that the words in front were not compared, as
   before. An exhibit added before this change asks to be searched again once. A line the exhibit
   prints with a time after it is compared with that time for other symbols, so its near message is
-  not shown.
+  not shown. A dash typed against a number ("tmrw -5 at the lot") is read as a minus sign, except
+  before a clock time and in a list.
 - Affects: capabilities, customer-facing claims (fewer lines count as found; none is new)
 - Status doc: no change

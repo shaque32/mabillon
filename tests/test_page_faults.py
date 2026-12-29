@@ -872,6 +872,9 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
         ("he took 50", "he took 50 \t% of it"),
         ("we want about 2", "we want about 2 1/2 thousand"),
         ("he is 5", "he is 5`10"),
+        ("нужно около 2", "нужно около 2 1/2 кило"),
+        ("приеду на 2", "приеду на 2 1/2 часа"),
+        ("nuzhno okolo 2", "нужно около 2 1/2 кг"),
         ("he took \u0665\u0660", "he took \u0665\u0660\u066a of it"),
         ("we want 1,500", "we want 1,500 ½ pills"),
         ("we want 1,500", "we want 1,500 1/2 pills"),
@@ -938,6 +941,10 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("bring 2kg", "bring 2kg,3kg of flour"),
         ("see you monday 8", "see you monday 8 1/4"),
         ("приди в 8", "приди в 8 1/2"),
+        ("5pm at the lot", "meet tmrw -5pm at the lot"),
+        ("5:30 at the lot", "meet tmrw \u20135:30 at the lot"),
+        ("5 kilos of flour", "list:\n-5 kilos of flour\n-6 bags"),
+        ("5 kilos of flour", "-5 kilos of flour\n-6 bags"),
         ("he owes 20", "he owes 20 \u00a0000 now"),
         ("be here around 8", "be here around 8 1/4 ok"),
         ("be here til 8", "be here til 8 1/4 ok"),
@@ -980,7 +987,8 @@ def test_no_cut_of_any_written_number_is_found(before, after, glue) -> None:
         assert find(f"him{glue}{number} ok", index).total == 1, number
         first, last = pieces.split(" ", 1)
         cuts = [f"him{glue}{before}{first}", f"{last}{after} ok now"]
-        if before:
+        dash_only = before == "-" and (form == "8:30" or glue == "for\n")  # "-8:30", a list's line
+        if before and not dash_only:
             cuts.append(f"{form}{after} ok now")
         if after:
             cuts.append(f"him{glue}{before}{form}")
@@ -999,6 +1007,24 @@ def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) 
     assert "are in 1 message. Check" in section and "$500 for the car" in section
     assert "ok call me now" not in section
     assert "1 of 1 quoted message not located" in request_letter(conn)
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("Petrov: 500 to the lot", "$500 to the lot"),
+        ("Boris: nuzhno 2", "нужно 2,5 кило"),
+    ],
+)
+def test_a_document_quote_with_a_label_still_marks_the_message(conn, quoted, held) -> None:
+    _say(conn, held)
+    lk = look_up(conn, quoted, 1, Index.from_db(conn), whole=True)
+    assert (lk.found, lk.loose, lk.near, lk.cut_part, len(lk.hits)) == (0, 0, 0, 1, 1)
+    assert not lk.places
+    assert lookup_note(lk) == (
+        "The whole quote was not found. Only the words after a colon or dash, with other symbols "
+        "or numbers, are in 1 message, so it is not placed and it is marked as may be quoted."
+    )
 
 
 def test_words_in_front_that_were_not_compared_are_said_for_another_number_too(conn) -> None:

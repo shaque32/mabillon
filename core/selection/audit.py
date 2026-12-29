@@ -1070,6 +1070,13 @@ def lookup_note(lk: Lookup) -> str:
             "The whole quote was not found. Only the words after a colon or dash were found, in "
             f"{_n(lk.found, 'message')}, so it is not placed." + loose
         )
+    if lk.cut_part and not lk.found:
+        n = lk.cut_part
+        return (
+            "The whole quote was not found. Only the words after a colon or dash, with other "
+            f"symbols or numbers, are in {_n(n, 'message')}, so it is not placed and "
+            f"{'it is' if n == 1 else 'they are'} marked as may be quoted." + loose
+        )
     if not lk.found and not kinds:
         return (
             "Not found in the messages searched. This does not show that the message was never "

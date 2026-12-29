@@ -95,6 +95,7 @@ class Lookup:
     skipped: str | None = None  # why the words were not looked up
     beside: bool = False  # what an exhibit prints beside a message, not counted as quoted
     part: bool = False  # only the words after a colon or dash were found, not the whole quote
+    cut_part: int = 0  # messages holding only those words, and with another number (not found)
     span: tuple[int, int] | None = None  # in the paragraph text, quotation marks excluded
     hits: tuple[str, ...] = ()  # every message the words were found in, placed or not
     reworded: tuple[str, ...] = ()  # those of them that differ only in punctuation (loose)
@@ -369,7 +370,9 @@ def look_up(
         if not whole or (nets_found and start <= nets_found[0].start)
     ]
     near = frozenset().union(*(ids for _start, ids in held)) - matched - loose
-    hits = tuple(sorted(matched | loose | near))
+    # of a document's quote, only the words after a colon or dash, and those with a number cut short
+    late = frozenset(outcome.cut) - matched - loose - near if whole else frozenset()
+    hits = tuple(sorted(matched | loose | near | late))
     if loose:
         held = [(n.start, n.same) for n in nets_found]
     first = nets_found[0].start if nets_found else 0
@@ -380,7 +383,7 @@ def look_up(
     part = (
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])
     )
-    places = () if part or loose or near else place(conn, outcome.found)
+    places = () if part or loose or near or late else place(conn, outcome.found)
     return Lookup(
         text,
         seq,
@@ -389,6 +392,7 @@ def look_up(
         len(loose),
         len(near),
         part=part,
+        cut_part=len(late),
         hits=hits,
         reworded=tuple(sorted(loose)),
         before=before,
