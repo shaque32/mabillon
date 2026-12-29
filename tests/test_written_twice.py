@@ -1842,6 +1842,15 @@ def test_a_second_person_in_one_from_cell_is_still_the_chats_member(tmp_path):
     assert sorted(_receivers(conn)) == ["+19195550103", "Owner"]
 
 
+def test_a_text_stays_in_its_senders_conversation_beside_a_further_partys_name(tmp_path):
+    """Review of ffc42fde: it was filed in the conversation of the person beside its sender."""
+    head = ["From", "Phone Number", "Parties", "Body", "Timestamp", "Direction"]
+    a, b = "+19195550101", "+19195550102"
+    rows = [[a, None, b, "one", STAMP, way] for way in ("Incoming", None)]
+    conn = _sheet(tmp_path, "SMS Messages", head, *rows, [a, None, None, "two", STAMP, "Incoming"])
+    assert len(conn.execute("SELECT DISTINCT thread_id FROM messages").fetchall()) == 1
+
+
 def test_no_quotation_takes_in_the_bar_between_two_texts(tmp_path):
     head = [*XL_HEAD, "Text"]
     conn = _excel(

@@ -43,7 +43,7 @@
     and on the claim page. A bundle ships those accounts with the record. The import's coverage record goes into
     every bundle whole, so its lists of accounts hold no number: each account is the start of the SHA-256 of
     its id, as short as tells it from the source's others. Many numbers share such a code, but a reader who
-    already suspects a number can see that it fits a call the bundle leaves out. The two lengths of a call are in it as written.
+    already suspects a number, or finds one in the bundle, can see that it fits a call the bundle leaves out (said in `docs/bundle.md`). The two lengths of a call are in it as written.
   - Such a record, and any other stored with no side where a further field writes a side or its direction, holds a claim about any two people it names open (about anyone beside one it names, where it names no sender or no receiver), whoever owns the phone: "no
     contact", "exactly" or "at most" N, and who called whom (absence 1.4.3, count 1.6.6, caller 1.2.4). "No
     contact" and the counts name the record.

@@ -281,7 +281,7 @@ field gives it a name alone, or a name alone with no role stands beside it, whos
 phone owner's perhaps: the call is read by its first fields only, no account is made of those only the further
 ones name, and it is listed (`side_named_unsurely`). A number with no role in the first Parties field keeps the
 side the direction gives it, and is the one stored, beside a From or To that only a further field gives. One with an identifier and no role, beside a side that only a further
-field gives, may be on either side and is listed on both. A number whose direction is not read, beside a column
+field gives, may be on either side and is listed on both; a side no one else is on is then also listed with "someone who could not be read from it". A number whose direction is not read, beside a column
 that gives roles, leaves both sides empty (C12).
 
 Only a callee side whose every party is marked not the owner's disagrees (C5): a group call

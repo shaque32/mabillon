@@ -17,8 +17,8 @@ from core.contracts import CheckOutcome
 from core.ingest.cellebrite_common import UNREAD
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
 from core.ingest.ufdr import UfdrImporter
-from core.report.html import written_twice_note
-from eval.synthetic.ufdr import field, model, one, report_xml, ts_field, write_package
+from core.report.html import group_call_note, written_twice_note
+from eval.synthetic.ufdr import field, many, model, one, report_xml, ts_field, write_package
 from tests.checks.helpers import check, stipulate, window
 from tests.test_sides_table import _db
 
@@ -266,3 +266,49 @@ def test_the_note_beside_it_says_someone_on_it_could_not_be_read(tmp_path):
     note = written_twice_note(conn, no_side_id(conn))
     assert A in note and C in note
     assert note.endswith(f", and {UNREAD}.") and "unknown" not in note
+
+
+def call_log(path: Path, head: list[str], *cells: str | None) -> sqlite3.Connection:
+    """An Excel call log: a plain call before and after, and on March 4 the row of these cells."""
+    sheet = Workbook()
+    ws = sheet.active
+    ws.title = "Call Log"
+    ws.append([*head, "Direction", "Date/Time", "Duration"])
+    plain = [dict.fromkeys(head) | {"Phone Number": n} for n in (A, B, C, D)]
+    for day, row in zip((1, 1, 1, 20), plain, strict=True):
+        ws.append([*row.values(), "Incoming", f"3/{day}/2026 1:00:00 PM(UTC+0)", "00:01:00"])
+    ws.append([*cells, "3/4/2026 1:00:00 PM(UTC+0)", "00:01:00"])
+    sheet.save(path / "l.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="s").import_source(path / "l.xlsx", conn)
+    people(conn, full=True)
+    own = ("acct:own", "s", "x", "dev:s", "unknown", OWNER, None)
+    conn.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?, ?)", own)
+    return conn
+
+
+def test_a_call_with_no_direction_lists_who_a_further_callee_names(tmp_path):
+    """Review of ffc42fde: B was in no list, and "no contact" with A passed over the call."""
+    conn = call_log(tmp_path, ["To", "Callee", "Phone Number"], None, B, A, None)
+    rid = no_side_id(conn)
+    assert B in written_twice_note(conn, rid) and A in written_twice_note(conn, rid)
+    assert absent(conn).outcome is OPEN and rid in absent(conn).detail
+
+
+@pytest.mark.parametrize("callee", [None, A, B])
+def test_a_person_a_further_parties_column_names_is_listed_beside_a_callee(tmp_path, callee):
+    head = ["To", "Callee", "Phone Number", "Parties"]
+    conn = call_log(tmp_path, head, None, callee, A, C, "Outgoing")
+    result = absent(conn, who=["person:owner", "person:c"])
+    assert result.outcome is OPEN and no_side_id(conn) in result.detail
+
+
+def test_someone_on_either_side_does_not_say_who_the_phone_called(tmp_path):
+    """The call names no callee, so B may have placed it to the phone's owner."""
+    several = many("Parties", [party(B, field("Role", "General"))])
+    caller = many("Parties", [party(C, field("Role", "From")), party(C, field("Role", "From"))])
+    conn = calls(tmp_path, call(side("From", C), caller, several, IN), full=True)
+    asked = {"person_ids": ["person:owner", "person:b"], "window": ON_4TH, "channels": ["call"]}
+    result = check(conn, "no_contact", called_by=["person:b"], **asked)
+    assert result.outcome is OPEN and no_side_id(conn) in result.detail
+    assert group_call_note(conn, no_side_id(conn)).endswith(f", and {UNREAD}.")

@@ -3275,7 +3275,20 @@ def _messages(
         counterpart_id: str | None = None
 
         sms_keys: tuple[str, str | None, str, str] | None = None
+        named_beside = counterpart
         if kind is RecordKind.SMS:
+            asides = [p for p in named_beside if not p.owner]
+            if (
+                asides
+                and asides[0].further
+                and senders
+                and direction is not MessageDirection.OUTGOING
+                and not any(_one_party(asides[0], x, app) for x in (*senders, *to_parties))
+            ):
+                # beside the sender the From gives, someone only a further column names is on no
+                # side: listed, with no account, or a check would read them as not on the record.
+                # Its conversation is the sender's, as if that column were not there
+                several, counterpart = True, []
             other = counterpart or (
                 to_parties if direction is MessageDirection.OUTGOING else senders
             )
@@ -3302,18 +3315,7 @@ def _messages(
                     ):
                         # who sent it, and who else received it, is not read (its own change)
                         several = True
-                    if (
-                        p.further
-                        and senders
-                        and direction is not MessageDirection.OUTGOING
-                        and not any(_one_party(p, x, app) for x in (*senders, *to_parties))
-                    ):
-                        # beside the sender the From gives, someone only a further column names is
-                        # on no side: listed, with no account, or a check would read them as not
-                        # on the record
-                        several = True
-                    else:
-                        counterpart_id = w.account(app, p, r.locator, scope)
+                    counterpart_id = w.account(app, p, r.locator, scope)
                     sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_id)
             else:
                 chat_key = f"row:{r.locator}"
@@ -3325,7 +3327,7 @@ def _messages(
         ts = _row_time(r, tctx, cov)
         mid = f"msg:{w.src}:{r.locator}"
         others = frozenset(  # the owner's own party is no counterpart (Claude review, #325)
-            party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart if not p.owner
+            party_key(p.identifier, app) or f"name:{p.name}" for p in named_beside if not p.owner
         )
         if (why == _SIDES_TWICE or (why and r.sides_repeated())) and (counterpart_id or no_side):
             # sent by no one, or to no one, that it names: a check holds it open beside anyone
@@ -3498,8 +3500,8 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             w.flag(tctx.tc, "side_named_unsurely", r.locator)
             firsts = [[p for p in ps if not p.further] for ps in written]
             frm, to, unroled = call_places(*firsts, firsts[2], direction)
-        # those the first fields leave out of a side that a further one gives
-        filled = any(side and all(p.further for p in side) for side in (frm, to))
+        # someone on a side whom the first fields leave out and a further one gives
+        filled = any(p.further for side in (frm, to) for p in side)
         frm, to = identified_first(frm), identified_first(to)
         callers = list(frm)  # as the record writes them
         # UserAccounts are read before any call (a UFDR reads them first; Excel and AXIOM
@@ -3546,7 +3548,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                     w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
                     for ps in written
                     for p in ps
-                    if p.role is not None
+                    if not any(p is q for q in unroled)
                 }
                 if r.sides_repeated():
                     cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(named)
@@ -3568,6 +3570,8 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 name: sorted(
                     {w.account(app, p, r.locator, scope, more or p is not side[0]) for p in side}
                     | {w.account(app, p, r.locator, scope, beside=True) for p in loose}
+                    # one who may be on either side does not make an empty side whole
+                    | ({UNREAD} if loose and not side else set())
                 )
                 for name, side in (("callers", frm), ("callees", to))
             }
@@ -3728,8 +3732,8 @@ SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
 # statements disagree, and the accounts of everyone its From and To name, as codes, with UNREAD
 # where it names no sender or no receiver
 NO_SIDE_KEY = "records_with_sides_written_twice"
-# stands in that list for someone on the record whom Mabillon could not read. It is no account, so
-# the checks hold the record open beside anyone (`naming_both`)
+# stands in either list for someone on the record whom Mabillon could not read. It is no account, so
+# the checks hold the record open beside anyone (`naming_both`, `calls_also_naming`)
 UNREAD = "someone who could not be read from it"
 # call id -> each length it writes, of which none is stored
 LENGTHS_WRITTEN_KEY = "call_lengths_written"
@@ -4004,11 +4008,12 @@ def code_listed_accounts(conn: sqlite3.Connection, source_id: str, cov: Coverage
     record holds no phone number of a record a bundle leaves out (core/ingest/account_codes.py)."""
     if not (cov.several_on_a_side or cov.no_side):
         return
-    codes = encoder(conn, source_id)
-    cov.no_side = {
-        i: [*codes(x for x in ids if x != UNREAD), *(x for x in ids if x == UNREAD)]
-        for i, ids in cov.no_side.items()
-    }
+    encode = encoder(conn, source_id)
+
+    def codes(ids: list[str]) -> list[str]:
+        return [*encode(x for x in ids if x != UNREAD), *(x for x in ids if x == UNREAD)]
+
+    cov.no_side = {i: codes(ids) for i, ids in cov.no_side.items()}
     cov.several_on_a_side = {
         i: {side: codes(ids) for side, ids in sides.items()}
         for i, sides in cov.several_on_a_side.items()

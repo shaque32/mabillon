@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
@@ -137,6 +137,14 @@ def rule(kinds: str, selector: str) -> Callable[[Rule], Rule]:
         return f
 
     return add
+
+
+def everyone(facts: Facts, ids: Collection[str]) -> str:
+    """Everyone in one of the import's lists for a record. Its words for someone it could not read
+    are no account."""
+    unread = "someone who could not be read from it"
+    read = [*map(facts.party, sorted(set(ids) - {unread}))]
+    return ", ".join([*read, *([f"and {unread}"] if unread in ids else [])])
 
 
 class PageReader:
@@ -744,17 +752,10 @@ class PageReader:
         ids = self.facts.no_side.get(f.id)
         if not ids:
             return ""
-        unread = "someone who could not be read from it"  # the import's words, not an account
-        named = ", ".join(
-            [
-                *map(self.facts.party, sorted(x for x in ids if x != unread)),
-                *([f"and {unread}"] if unread in ids else []),
-            ]
-        )
         return (
             "This record writes who is on it, or which way it went, more than once, and which side"
             " each is on could not be read from it, so it is stored with no direction and no one on"
-            f" either side. Those read on it, in no order: {named}."
+            f" either side. Those read on it, in no order: {everyone(self.facts, ids)}."
         )
 
     def lengths(self, f: Fact) -> str:
@@ -772,9 +773,7 @@ class PageReader:
         return (
             "This call names, or may name, more than one caller or callee, and only the first of"
             " each is shown as its caller and callee. The callers and callees read on it, in no"
-            " order: "
-            + ", ".join(map(self.facts.party, sorted({a for side in sides.values() for a in side})))
-            + "."
+            f" order: {everyone(self.facts, {a for side in sides.values() for a in side})}."
         )
 
     def label_note(self, it: Item) -> str:

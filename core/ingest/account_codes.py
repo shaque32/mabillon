@@ -1,11 +1,11 @@
 """The accounts an import lists by record, written as short codes.
 
 An account id holds the account's identifier, a phone number for one. The import's coverage record
-and its copy in the audit log go into every bundle whole, whatever records the bundle ships, so
-they name an account by the start of the SHA-256 of its id, just long enough to tell it from the
-other accounts of its source, so many numbers share each code. That keeps a number from a reader who
-has none in mind; one who suspects a number can still see that it fits. The accounts table turns a
-code back.
+and its copy in the audit log go into every bundle whole, whatever records the bundle ships, so they
+name an account by the start of the SHA-256 of its id, just long enough to tell it from the other
+accounts of its source, so many numbers share each code. That keeps a number from a reader who has
+none in mind; one who suspects a number, or finds it in the bundle, can still see that it fits. The
+accounts table turns a code back.
 """
 
 from __future__ import annotations
