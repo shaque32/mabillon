@@ -672,7 +672,9 @@ def one(seed: int) -> dict[str, Any]:
 def run(logs: int, seed: int, jobs: int) -> dict[str, Any]:
     seeds = list(range(seed, seed + logs))
     t0 = time.time()
-    if jobs > 1:
+    if jobs > 1 and "fork" in multiprocessing.get_all_start_methods():
+        # fork only: each worker keeps the tree use_repo put first on sys.path (Windows has no
+        # fork, so there the logs run one after another)
         with multiprocessing.get_context("fork").Pool(jobs) as pool:
             got = pool.map(one, seeds, chunksize=1)
     else:
