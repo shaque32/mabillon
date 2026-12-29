@@ -19,8 +19,8 @@
   case01 and case03 to case06, every stored row and prediction; 18,750 random searches.
   Now tests: 2,000 random searches on 100 random phones against a copy of the old search
   (`tests/retrieval_reference.py`), with approximate dates and both spellings of a Skype account;
-  an audit of case01 with messages added while it ran, stopped, and started again; and a lock,
-  which drops the copy.
+  an audit of case01 with messages added while it ran, stopped, and started again; and a lock
+  from another thread at each step of a search, after which no copy is kept.
 - Open: Arsh's Mac is not measured yet (`python -m eval.large_phone`). Known limits at this
   size, on the same container: Gaps 4 to 5 s, and People 4.9 s in an encrypted case.
 - Affects: performance

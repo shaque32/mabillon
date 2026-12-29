@@ -37,12 +37,14 @@ an audit (record_index.py), with nothing written to disk or to the case.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from heapq import merge
 from itertools import islice
+from pathlib import Path
 from weakref import WeakSet
 
 from pydantic import BaseModel, ConfigDict
@@ -732,8 +734,8 @@ class SqlRetriever:
     def __init__(self, window: int = DEFAULT_WINDOW) -> None:
         self.window = window
         self._records: Records | None = None
-        self._releases = 0
-        _LIVE.add(self)
+        with _HOLD:
+            _LIVE.add(self)
 
     def retrieve(
         self, assumption: Assumption, conn: sqlite3.Connection, k: int
@@ -741,23 +743,44 @@ class SqlRetriever:
         records = self._records  # a lock in another thread may release them meanwhile
         if records is None or not records.current(conn):
             self._records = records = None  # let go of the old ones before reading the new
-            releases = self._releases
             records = Records.read(conn)
-            if releases == self._releases:  # not locked while they were read
-                self._records = records
+            with _HOLD:
+                if _may_keep(conn):
+                    self._records = records
         return search(conn, query_for(assumption, conn), k, self.window, records)
 
     def release(self) -> None:
         """Let go of the case's text."""
-        self._releases += 1
-        self._records = None
+        with _HOLD:
+            self._records = None
 
 
+# A case may be locked from the screen's thread while an audit's thread searches it. A lock forgets
+# the key first and runs its hooks after, so with keeping and releasing one at a time, records are
+# either not kept (the key is gone) or released by the hook that follows.
+_HOLD = threading.Lock()
 _LIVE: WeakSet[SqlRetriever] = WeakSet()
 
 
+def _may_keep(conn: sqlite3.Connection) -> bool:
+    """False once the case is locked, or gone: the audit's open connection still reads it until the
+    claim in hand is done, and each of those searches then reads the records for itself."""
+    path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+    if not path:
+        return True  # a case in memory only
+    case = Path(path)
+    try:
+        if encryption.database_is_plain(case):
+            return True
+        return encryption.key_path(case).is_file() and encryption.is_unlocked(case)
+    except OSError:
+        return False  # its drive is gone
+
+
 def _release_all() -> None:
-    for r in tuple(_LIVE):
+    with _HOLD:
+        live = tuple(_LIVE)
+    for r in live:
         r.release()
 
 

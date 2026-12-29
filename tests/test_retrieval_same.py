@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import random
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -49,10 +50,10 @@ def _when(rng: random.Random) -> str | None:
     return t.strftime("%Y-%m-%dT%H:%M:%S") + (".250Z" if rng.random() < 0.05 else "Z")
 
 
-def _phones(rng: random.Random) -> sqlite3.Connection:
+def _phones(rng: random.Random, conn: sqlite3.Connection | None = None) -> sqlite3.Connection:
     """Two or three phones: shared accounts, group chats, empty bodies, no sides, no times,
     copies of one message or call on two phones, translations, attachments and contact cards."""
-    conn = db.connect(":memory:")
+    conn = conn or db.connect(":memory:")
     db.apply_schema(conn)
     conn.execute("PRAGMA foreign_keys = OFF")  # translations without a model run
     sources = [f"s{i}" for i in range(rng.randint(1, 3))]
@@ -343,26 +344,91 @@ def test_release_lets_go_of_the_text(case) -> None:
     assert r._records is None
 
 
-def test_locking_a_case_lets_go_of_the_text(case, monkeypatch) -> None:
-    r = SqlRetriever()
-    before = _found(r, case, "tonight")
-    assert r._records is not None
-    encryption.forget_all()  # what a lock runs too: every module's on_lock hook
-    assert r._records is None
-    assert _found(r, case, "tonight") == before
+@pytest.fixture
+def locked_later(tmp_path) -> tuple[Path, sqlite3.Connection]:
+    """An encrypted case that is unlocked, and an audit's connection to it."""
+    path = tmp_path / "case.db"
+    encryption.create_key(path, "correct horse battery staple")
+    conn = db.connect(path)
+    _phones(random.Random(3), conn)  # noqa: S311
+    conn.commit()
+    yield path, conn
+    conn.close()
 
-    # locked while the records are being read: this search is answered, nothing is kept
-    r.release()
+
+def test_locking_a_case_lets_go_of_the_text_for_the_rest_of_the_audit(locked_later) -> None:
+    path, conn = locked_later
+    r, other = SqlRetriever(), SqlRetriever()
+    before = r.retrieve(_wants("tonight"), conn, 20)
+    assert before and r._records is not None
+    encryption.lock(path)
+    assert r._records is None
+    # the claim in hand is still answered over the open connection, but nothing is kept again
+    for again in (r, other):
+        assert again.retrieve(_wants("tonight"), conn, 20) == before
+        assert again._records is None
+
+
+def test_a_lock_while_the_records_are_read_keeps_nothing(locked_later, monkeypatch) -> None:
+    path, conn = locked_later
+    r = SqlRetriever()
     read = Records.read
 
     def read_then_locked(conn: sqlite3.Connection) -> Records:
         records = read(conn)
-        encryption.forget_all()
+        encryption.lock(path)
         return records
 
     monkeypatch.setattr(Records, "read", read_then_locked)
-    assert _found(r, case, "tonight") == before
+    r.retrieve(_wants("tonight"), conn, 20)
     assert r._records is None
+
+
+def test_a_lock_that_lands_after_the_check_still_releases_the_records(
+    locked_later, monkeypatch
+) -> None:
+    path, conn = locked_later
+    r = SqlRetriever()
+    may_keep, screen = retrieval._may_keep, []
+
+    def then_locked(conn: sqlite3.Connection) -> bool:
+        kept = may_keep(conn)
+        screen.append(threading.Thread(target=encryption.lock, args=(path,)))
+        screen[0].start()  # the hook waits until the records are kept, then releases them
+        screen[0].join(0.2)
+        return kept
+
+    monkeypatch.setattr(retrieval, "_may_keep", then_locked)
+    r.retrieve(_wants("tonight"), conn, 20)
+    screen[0].join()
+    assert r._records is None
+
+
+def test_locking_another_case_does_not_slow_the_audit_of_this_one(case) -> None:
+    r = SqlRetriever()
+    _found(r, case, "tonight")
+    encryption.forget_all()  # what a lock runs too: every module's on_lock hook
+    assert r._records is None
+    _found(r, case, "tonight")
+    assert r._records is not None  # this case is not encrypted, so nothing locked it
+
+
+def test_an_audit_can_start_while_a_case_is_locked() -> None:
+    kept, stop = [], threading.Event()
+
+    def start_audits() -> None:
+        while not stop.is_set():
+            kept.append(SqlRetriever())
+            del kept[:-50]
+
+    t = threading.Thread(target=start_audits)
+    t.start()
+    try:
+        for _ in range(3000):
+            retrieval._release_all()
+    finally:
+        stop.set()
+        t.join()
 
 
 class _OldRetriever(SqlRetriever):
