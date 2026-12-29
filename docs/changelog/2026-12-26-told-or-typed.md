@@ -16,7 +16,7 @@
   - Such a claim's page and report say that typed words were found and do not fit, and that a call
     may hold the words, not "no record was searched". The next step, the label's second part and
     rule 3a's plain line now say "no check settles" the claim for every untested one (report
-    0.54.2).
+    0.54.1).
   - An export without the "records" part holds the call and the messages that reason names.
   - A word the program knows ("Said", "An", "DAY", "Time") is read as somebody's name where a person
     stands: "told Said on June 2". A claim about a stranger of that name is refused. Before, it

@@ -96,6 +96,7 @@ from eval.fidelity.check_counts import Counts  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.claim_state import ClaimStates  # noqa: E402
+from eval.fidelity.import_lines import two_lengths  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
@@ -190,6 +191,11 @@ def parse_ts(value: object) -> datetime | None:
 _TIME_COLUMN = re.compile(r"^(?!.*(?:zone|dur|elapsed|length|len_|update)).*(?:time|date)", re.I)
 
 
+# a UFDR record's text and its time, by the fields that may hold them
+_TEXT_FIELDS = frozenset({"body", "text", "message", "content"})
+_WHEN_FIELDS = frozenset({"timestamp", "datetime", "starttime"})
+
+
 @dataclass
 class Row:
     """One original row: every cell, as text."""
@@ -199,9 +205,26 @@ class Row:
     # the direction the row's own structure states where no cell names one: a UFDR message's
     # parties (the phone's owner as its sender or as a recipient)
     stated: str | None = None
+    # the texts that differ in a UFDR record's own fields (not in a message quoted inside it)
+    own: frozenset[str] = frozenset()
 
     def texts(self) -> list[str]:
         return [v for v in self.cells.values() if v]
+
+    def twice(self, value: str, fields: frozenset[str], sep: str) -> bool:
+        """Whether a value is two or more cells of these fields joined by `sep`: a UFDR record that
+        writes its text or its time twice is stored with both (docs/ingest/sides.md, "Written
+        twice")."""
+        held = {v for k, v in self.cells.items() if v and k.split("#", 1)[0].casefold() in fields}
+        return any(
+            value.startswith(v + sep)
+            and (value[len(v + sep) :] in held or self.twice(value[len(v + sep) :], fields, sep))
+            for v in held
+        )
+
+    def whole(self, body: str) -> bool:
+        """Whether a stored text holds each of the texts the record itself writes, and no other."""
+        return {x.strip() for x in body.split("\n‖\n")} == self.own
 
     def times(self) -> list[tuple[str, datetime]]:
         out = []
@@ -368,13 +391,26 @@ class Ufdr:
             if _tag(c) == "model"
         ]
 
+    @staticmethod
+    def _own(model: ET.Element) -> frozenset[str]:
+        """The texts a record writes in its own fields, spaces at the ends aside."""
+        said = {
+            (v.text or "").strip()
+            for f in model
+            if _tag(f) == "field" and (f.get("name") or "").casefold() in _TEXT_FIELDS
+            for v in f
+            if _tag(v) == "value"
+        }
+        return frozenset(said - {""})
+
     def _message_row(self, locator: str, chat: ET.Element, message: ET.Element) -> Row:
         """A chat message's own fields, with its chat's participants (whom it went to)."""
         cells = self._cells(message)
         for k, v in self._cells(chat, NESTED_ROWS).items():
             if k.split("#", 1)[0] in ("Identifier", "Name"):
                 cells[f"chat {k}"] = v
-        return Row(locator, cells, self._owner_side(message) or self._sender_side(message, chat))
+        side = self._owner_side(message) or self._sender_side(message, chat)
+        return Row(locator, cells, side, self._own(message))
 
     def _sender_side(self, message: ET.Element, chat: ET.Element) -> str | None:
         """The direction a message with no owner mark of its own takes from its chat, when the
@@ -439,7 +475,7 @@ class Ufdr:
             parent, model = model, inner[k]
         if parent is not model and parts[-1].startswith("Messages["):
             return [self._message_row(locator, parent, model)]
-        return [Row(locator, self._cells(model, NESTED_ROWS))]
+        return [Row(locator, self._cells(model, NESTED_ROWS), own=self._own(model))]
 
     def all_rows(self, type_name: str) -> list[Row]:
         """Each model of a type as a row; a chat's messages each a row of their own, so a
@@ -489,6 +525,8 @@ class Rec:
     direction: str | None = None
     # the names the case shows beside its parties, by identifier
     names: dict[str, str] = field(default_factory=dict)
+    # a call whose record the import lists as writing two different lengths
+    two_lengths: bool = False
 
 
 def _utc_said(r: Rec) -> str:
@@ -531,6 +569,9 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     ):
         recs[rid] = Rec(rid, sid, loc, "contact", name, None, None, None, [ident or ""])
     held = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for rid in two_lengths(c):
+        if rid in recs:
+            recs[rid].two_lengths = True
     if "attachments" in held:
         for rid, sid, loc, mid, name in c.execute(
             "SELECT id, source_id, locator, message_id, file_name FROM attachments"
@@ -725,7 +766,8 @@ _CASE_ID_RE = re.compile(r"\(?(?:acct|person|dev|stip|link|para|contact):[^\s()]
 MABILLON_WORDS = frozenset(
     {
         "[call]", "[contact]", "incoming", "outgoing", "missed", "unknown", "call", "calls",
-        "from", "to", "duration", "not given", "s", "LEAPP UTC epoch", "UTC epoch seconds",
+        "from", "to", "duration", "not given", "two different lengths", "s",
+        "LEAPP UTC epoch", "UTC epoch seconds",
         "(untitled)", "(no name)",
         "(no file name)", "this phone", "used", "Phone", "FaceTime", "video", "audio", "Calls",
         "Messages", "contact list",
@@ -788,7 +830,7 @@ _INNER_LI = re.compile(r"<li>(?:(?!<li>|</li>).)*</li>", re.S)
 # A call's length at the end of its line, in the screen's reading words ("2 min 3 s",
 # "1 h 4 min") or in seconds ("123 s", "duration 123 s")
 _READ_LENGTH = re.compile(
-    r", (?:duration not given|(?:duration )?"
+    r", (?:duration not given|two different lengths|(?:duration )?"
     r"(?:\d+ h(?: \d+ min)?(?: \d+ s)?|\d+ min(?: \d+ s)?|\d+ s))$"
 )
 
@@ -1648,7 +1690,8 @@ class Tracer:
         if rec.kind == "call":
             probe = Report()
             # the line under a card's quote writes a missing length its own way
-            whole = whole.replace(", duration unknown", ", duration not given")
+            none = ", two different lengths" if rec.two_lengths else ", duration not given"
+            whole = whole.replace(", duration unknown", none)
             self._call_line("", whole, rec, self.rows_of(rec.id), probe)
             return bool(quote.strip()) and probe.ok()
         return bool(quote.strip()) and quote.strip() in (rec.body or "")
@@ -1989,11 +2032,11 @@ class Tracer:
         """A call's line Mabillon wrote: its length is its record's, and each number or handle
         it shows is in its original row."""
         length = _READ_LENGTH.search(what)
-        shown = (
-            None
-            if length is None or length.group(0) == ", duration not given"
-            else reading_seconds(length.group(0))
-        )
+        none = ", two different lengths" if rec.two_lengths else ", duration not given"
+        shown = None
+        if length is not None and length.group(0) != none:
+            # the other wording is no length a record can have
+            shown = reading_seconds(length.group(0)) if re.search(r"\d", length.group(0)) else -1
         if length is None or shown != rec.duration_s:
             rep.add(
                 WRONG_VALUE,
@@ -2848,6 +2891,17 @@ class Tracer:
                 )
             ):
                 rep.counts["attachments named by their file"] += 1
+            elif rid.startswith("msg:") and any(
+                len(row.own) > 1 and not row.whole(rec.body or "") for row in rows
+            ):
+                rep.add(
+                    WRONG_VALUE,
+                    "records",
+                    f"{rid} body {(rec.body or '')[:60]!r}",
+                    "its record writes two texts that differ, and not all of them are kept",
+                )
+            elif rec.body and any(row.twice(rec.body, _TEXT_FIELDS, "\n‖\n") for row in rows):
+                rep.counts["texts a record writes twice"] += 1
             elif rec.body and rec.body not in texts and self._joined(rec):
                 rep.counts["texts joined from rows of one second"] += 1
             elif rec.body and rec.body not in texts:
@@ -2864,7 +2918,11 @@ class Tracer:
                     )
             if rec.ts_raw:
                 value = rec.ts_raw.split(" (")[0].strip()
-                if value not in texts:
+                if not rec.ts_utc and any(
+                    row.twice(rec.ts_raw, _WHEN_FIELDS, " | ") for row in rows
+                ):
+                    rep.counts["times a record writes twice"] += 1
+                elif value not in texts:
                     rep.add(
                         WRONG_VALUE, "records", f"{rid} raw {rec.ts_raw}", "not a cell of its row"
                     )

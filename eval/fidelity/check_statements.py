@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from eval.fidelity.check_near import NearMiss, weekday
+from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
 from eval.fidelity.not_tested import untrue
 
@@ -455,26 +456,54 @@ class Statements:
             placed(True),
         )
 
+        # calls whose record names several people on one side, of whom the call stores the first
+        several = several_on_a_side(self.c) if "several people on one side" in detail else {}
+        on_a_side = (
+            r"(?P<n>\d+) calls? names?, or may name, several people on one side, of whom only the "
+            r"first is stored"
+            rf"[^:]*: (?P<ids>{_ROWS}){_MORE}"
+        )
+        each(
+            "calls that name several people on one side",
+            on_a_side,
+            lambda m: (
+                listed(m)
+                + [f"{i} names no several" for i in re.findall(ID, m["ids"]) if i not in several]
+            ),
+        )
+
         # what a count check counted: the records it cites, less those it could not place
         apart = {
             i
             for m in re.finditer(rf"\d+ (?:rows|calls|messages) [^:]*: ({_IDS})", detail)
             for i in re.findall(ID, m.group(1))
         }
+        apart |= {i for m in re.finditer(on_a_side, detail) for i in re.findall(ID, m["ids"])}
         counted = [i for i in cited if i not in apart]
         each(
             "counts",
             r"Counted (?P<n>\d+)(?: calls)?; the claim says",
             lambda m: [] if int(m["n"]) == len(counted) else [f"the check cites {len(counted)}"],
         )
+        silent = [i for i in counted if i.startswith("call:") and not self._one("duration_s", i)]
+        twice = two_lengths(self.c) if silent else {}
+        # two lengths above 0 connected, unless the call is logged missed
+        may_not = [
+            i
+            for i in silent
+            if i in twice and (twice[i] != "answered" or self._one("direction", i) == "missed")
+        ]
         each(
             "counts of calls with no length",
             r"(?P<n>\d+) counted calls have no length or a zero length",
             lambda m: (
-                []
-                if int(m["n"]) == (k := sum(not self._one("duration_s", i) for i in counted))
-                else [f"{k} do"]
+                [] if int(m["n"]) == (k := sum(i not in twice for i in silent)) else [f"{k} do"]
             ),
+        )
+        each(
+            "counts of calls with two lengths",
+            r"(?P<n>\d+) counted calls? writes? two different lengths",
+            lambda m: [] if int(m["n"]) == len(may_not) else [f"{len(may_not)} do"],
         )
         each(
             "counts of deleted records",

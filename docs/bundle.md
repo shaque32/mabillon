@@ -47,6 +47,12 @@ include it:
 | `history` | Earlier audit runs' assumptions, checks, evidence, reviews and verdicts |
 | `feedback` | The expert's flags about Mabillon (`flag.add`, `flag.withdraw`) |
 
+The coverage records ship whole, so they tell a little about records left out. Of a call that names
+several people, or a record stored with no side for what it writes twice, they give the record's id
+and a short code for each person on it, never a number or a name (`core/ingest/account_codes.py`). A code
+fits one account of its source, so a reader can see that a person the bundle does name, or a number
+they already suspect, was on such a record.
+
 No verdict rests on what is left out: the rules skip dismissed and irrelevant items. The one
 exception, a dismissed record that a claim's count includes (rules 2d and 3g), always ships.
 Mabillon runs

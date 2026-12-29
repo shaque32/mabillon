@@ -68,12 +68,14 @@ noted in coverage.
 ### Fields
 
 Field names are matched case-insensitively, with a time field's zone and format removed. The
-first name present wins; a second field for the same thing is listed in coverage.
+first name present wins; a second field for the same thing is listed in coverage, and for a message's
+or call's parties, text, direction, status, time and length it is read and compared, record by record
+(docs/ingest/sides.md, "Written twice").
 
 | Kind | Fields read |
 |---|---|
 | chats, SMS | `Sender` + `Sender Name`; `Recipient(s)`/`Receiver` + their name fields; `Partner` + `Partner Name` (chat participants, or the SMS counterpart); `Chat ID`/`Conversation ID`/`Thread ID` (thread key); `Conversation Name` (title); `Message`/`Message Body`/`Text`; the time (below); `Direction`/`Message Direction` (SMS also `Type`); SMS only: the message service from `Service`/`Message Service` or `Type`; `Message Status`; `Deleted`; `Tags` (examiner tag); `Attachment(s)` (file names, one per line) |
-| calls | `Partner` + `Partner Name`; `Direction`/`Call Type`; the call's kind from `Call Type`/`Type`, `Call Status` and `Video Call`; `Call Date/Time`; `Call Duration` (`hh:mm:ss`, `d.hh:mm:ss`, `mm:ss` or seconds) |
+| calls | `Partner`/`Phone Number`/`Number` + `Partner Name`; `Caller`/`From`; `Callee`/`To`; `Direction`/`Call Type`; the call's kind from `Call Type`/`Type`, `Call Status` and `Video Call`; `Call Date/Time`; `Call Duration` (`hh:mm:ss`, `d.hh:mm:ss`, `mm:ss` or seconds) |
 | contacts | `Display Name` (else `First Name` + `Last Name`); `Phone Number(s)`, `Email`, `User Name` (one identifier per line; a `Label:` prefix is dropped) |
 | accounts | `Phone Number`/`User Name`/`Account ID`/`Email`; `WhatsApp Name`/`Display Name`/`Name` |
 | device | `Device Name`/`Model`; `Manufacturer`; `OS Version`; `Time Zone` |
@@ -116,7 +118,8 @@ Day and month order comes from, in order: the order the expert states at import
 (`date_order`), the date format in the field's name (`M/d/yyyy` month first, `d/M/yyyy` or
 `dd.MM.yyyy` day first), then the values that decide it. It is never assumed. Values that can
 only be read the other way round from the stated order, or from the field's date format, are
-counted for review, each under its own heading. The case sheet's acquisition time key may carry
+counted for review, each under its own heading. Where a field's values contradict its own name, a date
+that could be read either way gets no UTC time. The case sheet's acquisition time key may carry
 a zone and format too, and they are applied the same way.
 
 ### Parties and the phone's own accounts

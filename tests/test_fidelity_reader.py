@@ -21,9 +21,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from openpyxl import Workbook
 
 from core import pipeline
 from core.db import connect
+from core.ingest import coverage
+from core.ingest.cellebrite_excel import CellebriteExcelImporter
+from core.report.html import TWO_TEXTS
 from eval import run_pipeline
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
@@ -31,8 +35,9 @@ from eval.fidelity.case_facts import Fact, Facts
 from eval.fidelity.case_quotes import CaseQuotes, holds
 from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.check_counts import Counts
+from eval.fidelity.check_totals import _IMPORT_NOTES
 from eval.fidelity.claim_state import R0, R1, links
-from eval.fidelity.import_lines import lines
+from eval.fidelity.import_lines import SECOND, fill, lines
 from eval.fidelity.listed_names import ListedNames
 from eval.fidelity.page_floor import _place
 from eval.fidelity.page_tree import fold, parse, pattern, text_of
@@ -41,6 +46,9 @@ from eval.fidelity.read_report import _limits, _made, _produced
 from eval.fidelity.read_words import PageReader
 from eval.fidelity.time_words import time_said
 from eval.pipeline_fakes import fake_components
+from eval.synthetic.ufdr import model, report_xml, write_package
+from tests.test_sides_table import _db, _import
+from tests.test_written_twice import CALL, CALLS, MESSAGES, XL_HEAD, XL_ROW, _package, _payload
 from ui.app import App, Request
 
 ZONES = {"item1": "America/New_York", "item2": "America/New_York"}
@@ -486,6 +494,52 @@ def test_a_given_zone_is_told_as_set_aside_for_a_phone_that_changed_zone(case, t
     assert "The phone's time zone is an expert statement" not in said[False]
     assert aside in said[False]
     assert "expert:jane said on 2026-12-01T00:00:00Z that" in said[False]
+
+
+def test_a_cited_message_that_holds_two_texts_is_read_as_the_pages_say_it(case, tmp_path):
+    """The line beside the cited record, and the Selection audit's, and no word of a cut quote."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    rows = c.execute(
+        "SELECT DISTINCT a.claim_id, m.id, m.body FROM evidence_items e JOIN messages m"
+        " ON m.id = e.record_id JOIN assumptions a ON a.id = e.assumption_id"
+        " WHERE e.stance != 'irrelevant' AND e.quote = m.body ORDER BY 1, 2"
+    ).fetchall()
+    placed = tc.page_reader(db, ZONES).quotes.quotes.values()
+    quoted = {i for quotes in placed for q in quotes for i in q.sure}
+    cid, mid, body = next(x for x in rows if x[1] in quoted)
+
+    def drawn(name: str, path: str, **query: str) -> Counter:
+        r = tc.page_reader(db, ZONES)
+        page = App(str(db), expert="Test Expert", port=8765).handle(
+            Request("GET", path, dict(query), dict(HOST))
+        )
+        said.append(page.text)
+        return _faults(r, name, page.text)
+
+    pages = [("report.html", "/report", {}), (f"claim_{cid}.html", "/claim", {"id": cid}),
+             ("selection.html", "/selection", {})]  # fmt: skip
+    said: list[str] = []
+    before = [drawn(n, p, **q) for n, p, q in pages]
+    assert not any("two different texts" in x for x in said)
+    c.execute("UPDATE messages SET body = ? WHERE id = ?", (f"{body}\n‖\nsee you never", mid))
+    c.commit()
+    c.close()
+    said.clear()
+    after = [drawn(n, p, **q) for n, p, q in pages]
+    assert all("two different texts" in x for x in said)
+    # as many faults as before (the stand-in case has its own), and none on the lines themselves
+    assert [f.total() for f in after] == [f.total() for f in before]
+    assert not any("both are shown" in " ".join(f) for faults in after for f in faults)
+    r = tc.page_reader(db, ZONES)
+    beside = {r.beside(it) for it in r.words.items.values() if it.record == mid}
+    assert beside == {TWO_TEXTS}
+    assert all(TWO_TEXTS in html.unescape(x) for x in said[:2])
+    counts = Counts(db, ZONES)
+    counts.selection("selection.html", said[-1])
+    assert counts.read["of two texts"] and counts.read["quoted in part"]
+    assert not [x for x in counts.bad if "two texts" in x[2] or "in part" in x[2]]
 
 
 def test_the_timeline_names_the_phones_it_cannot_place(case, tmp_path):
@@ -963,3 +1017,74 @@ def test_words_about_time_are_shown_as_the_document_has_them():
     assert time_said("On |||, PETROV called ", " days later") == "days"
     assert time_said("The ||| weekend he called ", "") == "weekend"
     assert time_said("He was held 17 nights, and ", "") == "17 nights"
+
+
+TWICE = {  # what a record writes twice -> the start of its line in the report
+    "two senders": "name{s0}, or may name, two different senders",
+    "two texts": "{have} two different texts",
+    "two times": "{be} written twice in one record",
+    "a further direction not known": "{have} another field written twice",
+    "two callers": "{have}, or may have, more than one caller or more than one callee",
+    "two lengths": "{have} two different lengths",
+}
+
+
+@pytest.mark.parametrize("n", [1, 2])
+@pytest.mark.parametrize("name", TWICE)
+def test_the_line_on_a_field_written_twice_is_the_imports_word_for_word(tmp_path, name, n):
+    """One package per line, imported; the line its report draws against the tracer's own."""
+    path = tmp_path / "p.ufdr"
+    if name in ("two callers", "two lengths"):
+        calls = [model("Call", *CALL, *CALLS[name][0], id=f"k{k}") for k in range(n)]
+        write_package(path, report_xml({"Call": calls}))
+    else:
+        _package(path, {str(k): MESSAGES[name][0] for k in range(n)})
+    conn, payload = _import(path)
+    (said,) = coverage.summaries(conn)
+    # not the reader's own notice, which the headline counts apart
+    drawn = [coverage.render(x, str, str) for x in said.attention if x.code != "format_unverified"]
+    assert drawn == lines(payload)
+    assert sum(x.startswith("In ") and fill(TWICE[name], n) in x for x in drawn) == 1
+    for note in (x for x in drawn if x.startswith(("Messages that name", "Calls that name"))):
+        assert sum(note.startswith(start) for start in _IMPORT_NOTES.values()) == 1
+
+
+def test_a_second_column_not_read_has_the_imports_line_and_a_compared_one_has_none(tmp_path):
+    """Start Time beside Timestamp is another time and is not read: the report says so. A second
+    Date/Time is compared, and a second column of a contact's name is left to the screen."""
+    book = Workbook()
+    chats, contacts = book.active, book.create_sheet("Contacts")
+    chats.title = "Chats"
+    chats.append([*XL_HEAD, "Date/Time", "Start Time"])
+    chats.append([*XL_ROW, XL_ROW[4], "2026-03-01 02:31:00(UTC+0)"])
+    contacts.append(["Name", "Name", "Phone Number"])
+    contacts.append(["Sam", "Samuel", "+1 919 555 7001"])
+    book.save(tmp_path / "x.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x1").import_source(tmp_path / "x.xlsx", conn)
+    (said,) = coverage.summaries(conn)
+    drawn = [coverage.render(x, str, str) for x in said.attention if x.code != "format_unverified"]
+    assert drawn == lines(_payload(conn))
+    assert [x for x in drawn if "column" in x] == [
+        "In Chats, column Start Time was not read: another column, Timestamp, holds the same field."
+    ]
+    assert sum(x.code == "duplicate_column" for x in said.info) == 2
+
+
+def test_the_second_columns_the_report_lists_are_the_imports():
+    assert set(SECOND["fields"]) == coverage._KEY_DUPLICATE_FIELDS
+
+
+@pytest.mark.parametrize(
+    ("said", "n"),
+    [
+        ("1 message the affidavit quotes holds two different texts", "1"),
+        ("2 messages ¶6 and ¶7 quote hold two different texts", "2"),
+        ("1 tagged message holds two different texts", "1"),
+    ],
+)
+def test_the_tracer_reads_the_count_of_messages_of_two_texts(said, n):
+    from eval.fidelity.check_totals import READ
+
+    m = READ.search(said)
+    assert m is not None and m[0] == said and n in m[0]

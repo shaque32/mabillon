@@ -80,7 +80,7 @@ import html
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
@@ -109,11 +109,18 @@ from core.contracts import (
     display_tier,
 )
 from core.enrich.local_time import epoch_note
-from core.enrich.records import side_row
+from core.enrich.records import TEXTS_APART, side_row
 from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
+from core.ingest.account_codes import decoder
+from core.ingest.cellebrite_common import (
+    LENGTHS_WRITTEN_KEY,
+    NO_SIDE_KEY,
+    SEVERAL_ON_A_SIDE_KEY,
+    UNREAD,
+)
 from core.llm.cloud import is_cloud_sha
 from core.report import hypotheses as alternatives_html
 from core.report import names as case_names
@@ -310,10 +317,12 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
 #   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
 #   or words about time Mabillon does not read says so and how far it is.
-# 0.54.2: a claim whose typed words do not fit it, beside a call that may hold them, says so, not
+# 0.54.0: beside a cited message that holds two different texts, a line says so (`item_note`), and
+#   an exhibit matched in one of them says that the record holds two. Beside a cited call that names
+#   several callers or callees, a line names them all (`group_call_note`).
+# 0.54.1: a claim whose typed words do not fit it, beside a call that may hold them, says so, not
 #   "no record was searched"; "no check settles" for the other untested claims' step and rule 3a.
-#   0.54.0 and 0.54.1 are PRs #396 and #398, merged before.
-REPORT_VERSION = "0.54.2"
+REPORT_VERSION = "0.54.1"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1170,6 +1179,93 @@ def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     return about_a_day.record_note(window, at) or ""
 
 
+TWO_TEXTS = (
+    "This record holds two different texts, apart by a line with ‖, and the words quoted may be "
+    "in only one of them. Which one was sent is not known: open the record in the tool that made "
+    "the export."
+)
+
+
+def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
+    """Everyone a call names, as HTML, where the import listed it as naming several callers or
+    callees: the call itself stores the first of each. The names are the record's words, printed
+    as cited spans, with no side: a call that gives its parties no role does not say who called
+    whom. "" for any other record."""
+    sides = _import_lists(conn, record_id, SEVERAL_ON_A_SIDE_KEY).get(SEVERAL_ON_A_SIDE_KEY)
+    if not sides:
+        return ""
+    everyone = _accounts_named(conn, record_id, {*sides["callers"], *sides["callees"]})
+    return f"{e(GROUP_CALL)} {everyone}."
+
+
+def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
+    """What a record writes twice and Mabillon stores none of, as HTML: everyone it names, where
+    it is stored with no side for that, and a call's two lengths. "" for any other record."""
+    said = _import_lists(conn, record_id, NO_SIDE_KEY, LENGTHS_WRITTEN_KEY)
+    lines = []
+    if ids := said.get(NO_SIDE_KEY):
+        lines.append(f"{e(NO_SIDE)} {_accounts_named(conn, record_id, ids)}.")
+    if lengths := said.get(LENGTHS_WRITTEN_KEY):
+        lines.append(f"{e(TWO_LENGTHS)} {', '.join(map(q, lengths))}.")
+    return " ".join(lines)
+
+
+def _import_lists(conn: sqlite3.Connection, record_id: str, *keys: str) -> dict:
+    """What the import listed for a record under each of these keys of its coverage."""
+    table = "calls" if record_id.startswith("call:") else "messages"
+    row = conn.execute(
+        f"SELECT s.payload_json FROM {table} r JOIN source_coverage s"  # noqa: S608
+        " ON s.source_id = r.source_id WHERE r.id = ?",
+        (record_id,),
+    ).fetchone()
+    payload = json.loads(row[0]) if row else {}
+    return {k: v for k in keys if (v := (payload.get(k) or {}).get(record_id))}
+
+
+def _accounts_named(conn: sqlite3.Connection, record_id: str, codes: Iterable[str]) -> str:
+    """The accounts the import lists for a record, as its words (core/ingest/account_codes.py)."""
+    table = "calls" if record_id.startswith("call:") else "messages"
+    (source_id,) = conn.execute(
+        f"SELECT source_id FROM {table} WHERE id = ?",  # noqa: S608
+        (record_id,),
+    ).fetchone()
+    ids = decoder(conn, source_id)(codes)
+    named = [
+        q(f"{ident} ({name})" if ident and name and ident != name else ident or name or "unknown")
+        for i in sorted(ids - {UNREAD})
+        for ident, name in conn.execute(
+            "SELECT identifier, display_name FROM accounts WHERE id = ?", (i,)
+        ).fetchall()
+        or [(None, None)]
+    ]
+    return ", ".join([*named, *([e(f"and {UNREAD}")] if UNREAD in ids else [])])
+
+
+GROUP_CALL = (
+    "This call names, or may name, more than one caller or callee, and only the first of each is "
+    "shown as its caller and callee. The callers and callees read on it, in no order:"
+)
+
+
+NO_SIDE = (
+    "This record writes who is on it, or which way it went, more than once, and which side each is "
+    "on could not be read from it, so it is stored with no direction and no one on either side. "
+    "Those read on it, in no order:"
+)
+TWO_LENGTHS = "This call writes two different lengths, and none is stored:"
+
+
+def item_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
+    """What Mabillon says beside a cited record: as HTML: that it holds two different texts, that
+    it is a call naming several people, what it writes twice with none stored, or that it is from a
+    day near the claim's (`near_day_note`); "" for every other record."""
+    text = invariants.record_text(conn, item.record_id) or ""
+    two = TWO_TEXTS if item.record_id.startswith("msg:") and TEXTS_APART in text else ""
+    several = group_call_note(conn, item.record_id) if item.record_id.startswith("call:") else ""
+    twice = written_twice_note(conn, item.record_id)
+    return " ".join(x for x in (e(two), several, twice, e(near_day_note(conn, item))) if x)
+
+
 def record_line(
     conn: sqlite3.Connection, record_id: str, found: dict[str, str] | None = None
 ) -> str:
@@ -1436,7 +1532,7 @@ def _claim_block(
             out.append(
                 f"<tr id='{e(x.id)}'><td><blockquote>{q(x.quote)}</blockquote>"
                 f"{record_line(conn, x.record_id, found)}"
-                + (f"<br><strong>{e(near)}</strong>" if (near := near_day_note(conn, x)) else "")
+                + (f"<br><strong>{near}</strong>" if (near := item_note(conn, x)) else "")
                 + f"<br><span class='muted'>{e(labelled_by(conn, x.model_run_id))}. "
                 f"{rationale_html(x, withheld.get(x.id))}</span>"
                 + (

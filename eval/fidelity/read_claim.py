@@ -54,7 +54,7 @@ def _card(r: PageReader, n: Node) -> object:
         ("blockquote.v-quote", None if drawn else it.quote),
         ("div.v-facts>span.badge", it.tier),
         ("span.v-src", f"{r.file_of(f.source)}at {f.locator}"),
-        ("div.v-facts>strong", r.day_note(it) or None),
+        ("div.v-facts>strong", r.beside(it) or None),
         (
             "div.v-facts>details.more",
             f"Exported values and model note {text}"

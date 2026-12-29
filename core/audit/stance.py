@@ -47,7 +47,7 @@ from core.audit._local_model import (
     open_cloud_run,
     open_run,
 )
-from core.audit.checks._common import fold_text
+from core.audit.checks._common import fold_text, holds_quote
 from core.audit.quotes import find_quote
 from core.contracts import (
     Assumption,
@@ -145,7 +145,7 @@ def subject_label(assumption: Assumption, record_text: str, stance: Stance) -> t
         return stance, ""
     if stance is Stance.CONTRADICTS and find_quote(quoted, record_text) is None:
         return Stance.COMPLICATES, NOT_THE_MESSAGE
-    if stance is Stance.SUPPORTS and find_quote(fold_text(quoted), fold_text(record_text)) is None:
+    if stance is Stance.SUPPORTS and not holds_quote(quoted, record_text):
         if near_miss(quoted, record_text):
             return Stance.COMPLICATES, NEAR_MISS
         return Stance.IRRELEVANT, NOT_THE_MESSAGE_SUPPORT
