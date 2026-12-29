@@ -167,3 +167,34 @@ def test_a_tables_name_right_above_its_columns_does_not_hide_them():
         "Row  Date  Time",
         "2  05/04/2026  9:30 a.m.",
     ]
+
+
+def test_a_row_on_a_tables_next_page_comes_without_the_row_before_it() -> None:
+    first = "Table 1. Calls\nRow  Date  Time\n1  05/04/2026  9:05 a.m.\n2  05/05/2026  9:10 a.m."
+    wrapped = "wrapped note of row 2, on 05/09/2026"
+    second = f"{wrapped}\nRow  Date  Time\n6  05/06/2026  9:33 a.m."
+    own = "The call in row 6 of Table 1 was short."
+    got = _pick((None, first), (None, second), ("1", own))
+    assert got is not None and got.words == "Row  Date  Time\n6  05/06/2026  9:33 a.m."
+    doc = _doc([(None, first), (None, second), ("1", own)])
+    (shown,) = pointers(own, doc[-1].id, doc)
+    assert shown.words == ("Row Date Time", "6 05/06/2026 9:33 a.m.")
+
+
+def test_a_date_in_digits_told_in_words_is_not_a_stray_one() -> None:
+    para = "On 5/7/2026, ROSS answered the message quoted in paragraph 3."
+    assert places.stray_days("On May 7, 2026, ROSS answered the message.", para, ()) == []
+    assert places.stray_days("On May 8, 2026, ROSS answered the message.", para, ()) != []
+    assert places.stray_days("On July 5, 2026, ROSS answered the message.", para, ()) != []
+
+
+@pytest.mark.parametrize(
+    "day", ["5-7-2026", "05.07.2026", "2026/05/07", "5/7", "7MAY2026", "5/7/2026"]
+)
+def test_set_up_never_says_no_date_beside_a_date_in_digits(day) -> None:
+    text = f"On {day} at 9:05 p.m., ROSS called VANN."
+    doc = _doc([("1", "On May 1, 2026, ROSS was seen."), ("2", text)])
+    assert pointers(text, doc[-1].id, doc) == ()
+    doc = _doc([("1", text), ("2", "At 9:15 p.m., VANN texted ROSS.")])
+    (p,) = pointers(doc[-1].text, doc[-1].id, doc)
+    assert p.kind == "date_before" and p.paragraph_id == doc[0].id

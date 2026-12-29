@@ -123,8 +123,25 @@ def _unquoted(text: str) -> str:
     return "".join(out)
 
 
+# "5-7-2026", "2026/05/07", "on 5/7", "7MAY2026": days that core/timeline/stated.py does not read
+_IN_DIGITS = re.compile(
+    r"(?<![\w./-])(?:(?:0?[1-9]|[12]\d|3[01])([/.-])(?:0?[1-9]|[12]\d|3[01])\1(?:\d{4}|\d{2})"
+    r"|(?:19|20)\d\d([/.-])(?:0?[1-9]|1[0-2])\2(?:0?[1-9]|[12]\d|3[01]))(?![\w/-]|\.\d)"
+    r"|(?<=\bon )(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])(?![\w/-]|\.\d)"
+    rf"|(?<![\w./-])\d{{1,2}}[ -]?(?:{stated._MON})[ -]?(?:(?:19|20)\d\d|\d\d)\b",
+    re.IGNORECASE,
+)
+
+
+def _written(text: str) -> list[tuple[int, int]]:
+    """Where the text writes a day outside quoted words, in any of these forms."""
+    spans = stated.date_spans(text)
+    more = [m.span() for m in _IN_DIGITS.finditer(_unquoted(text))]
+    return sorted([*spans, *(x for x in more if not any(x[0] < e and s < x[1] for s, e in spans))])
+
+
 def _dated(text: str) -> bool:
-    return bool(stated.date_spans(text)) or _MONTH_YEAR.search(_unquoted(text)) is not None
+    return bool(_written(text)) or _MONTH_YEAR.search(_unquoted(text)) is not None
 
 
 def _time_said(plain: str) -> str | None:
@@ -185,9 +202,26 @@ def table_rows(
     return out
 
 
+def table_head(
+    p: GovDocParagraph, rows: dict[int, tuple[int, int]], first: GovDocParagraph
+) -> list[tuple[int, int]]:
+    """The lines above the rows in this part of the table: its name and its column names. On a
+    later page the row before can go on there, so only from the column names on: "Row", or a line
+    that stands above the first page's rows too."""
+    top = min(s for s, _ in rows.values())
+    lines = [m for m in re.finditer(r"[^\n]+", p.text[:top]) if m.group(0).strip()]
+    if p.id == first.id:
+        return [m.span() for m in lines]
+    known = {_fold(ln) for ln in first.text.splitlines() if not _ROW_NUMBER.fullmatch(ln)}
+    at = next(
+        (i for i, m in enumerate(lines) if _ROW_HEAD.match(m[0]) or _fold(m[0]) in known), None
+    )
+    return [] if at is None else [m.span() for m in lines[at:]]
+
+
 def _spans(p: GovDocParagraph, dates: Dates) -> list[tuple[int, int]]:
     if p.id not in dates:
-        dates[p.id] = stated.date_spans(p.text)
+        dates[p.id] = _written(p.text)
     return dates[p.id]
 
 
@@ -269,9 +303,8 @@ def _rows(plain: str, doc: Sequence[GovDocParagraph], own: GovDocParagraph) -> l
         for p, by_number in table_rows(doc, at):
             rows = [by_number[n] for n in _expand(m) if n in by_number]
             if rows:
-                top = p.text[: min(s for s, _ in by_number.values())]
-                head = [_fold(ln) for ln in top.splitlines() if ln.strip()]  # name and columns
-                words = (*head, *(_fold(p.text[s:e]) for s, e in rows))
+                head = table_head(p, by_number, doc[at])
+                words = tuple(_fold(p.text[s:e]) for s, e in (*head, *rows))
                 found = Pointer("table", _fold(m.group(0)), p.id, words)
                 break
         out.append(found)

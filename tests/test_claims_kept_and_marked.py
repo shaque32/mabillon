@@ -244,7 +244,18 @@ def test_a_number_of_many_digits_never_stops_the_checks():
 
 @pytest.mark.parametrize(
     "unit",
-    ["a", "a-", "5 and ", "not ", "not not ", "did not call, ", "the night of ", "n't ", "May 5 "],
+    [
+        "a",
+        "a-",
+        "5 and ",
+        "not ",
+        "not not ",
+        "did not call, ",
+        "the night of ",
+        "n't ",
+        "May 5 ",
+        "5/7 ",
+    ],
 )
 def test_a_long_run_of_the_same_words_is_read_in_time(unit):
     """Four times the text takes about four times as long, not sixteen."""
@@ -1128,3 +1139,92 @@ def test_a_length_told_between_the_two_paragraphs_counts() -> None:
     own = "During that meeting, VANN texted ROSS."
     between = "Three hours after that call, VANN met ROSS at the lot."
     assert _kept(NINE, own, "March 5, 2026", between) is None
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("There were 45 calls and 12 were missed.", "There were 45 calls."),
+        (
+            "ROSS called VANN 5 times on March 5, 2026, and calls lasted 12 minutes on average.",
+            "ROSS called VANN 5 times on March 5, 2026.",
+        ),
+        (
+            "On March 5, 2026, ROSS sent VANN 45 messages, and after 9:05 p.m. VANN called ROSS.",
+            "On March 5, 2026, ROSS sent VANN 45 messages.",
+        ),
+        (
+            "ROSS and VANN had 12 calls and exchanged 45 messages on Signal.",
+            "ROSS and VANN had 12 calls.",
+        ),
+    ],
+)
+def test_a_limit_of_another_clause_is_not_the_counts(source, claim) -> None:
+    assert _marks(source, claim, "count") == []
+
+
+@pytest.mark.parametrize(
+    ("source", "claim", "mark"),
+    [
+        ("There were 45 calls that were missed.", "There were 45 calls.", "missed"),
+        ("On average, ROSS sent VANN 45 messages.", "ROSS sent VANN 45 messages.", "On average"),
+        (
+            "ROSS sent VANN 45 messages after 9:05 p.m.",
+            "ROSS sent VANN 45 messages.",
+            "after 9:05 p.m",
+        ),
+    ],
+)
+def test_a_limit_of_the_counts_own_clause_is_marked(source, claim, mark) -> None:
+    assert mark in " ".join(_marks(source, claim, "count"))
+
+
+@pytest.mark.parametrize("app", [("WA", "WhatsApp"), ("TG", "Telegram")])
+def test_an_apps_short_name_leaves_the_claim_to_the_examiner(tmp_path, app) -> None:
+    short, name = app
+    why = _proposed(
+        tmp_path, AT + f"sent DIAZ a {short} message.", AT + f"sent DIAZ a {name} message."
+    )
+    assert why is not None and why.names == (name,)
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "Table 1. Calls\nRow  Date\n1  05/04/2026\n2  05/05/2026",
+        "CONCLUSION",
+        "B. The Second Phone",
+        "Messages With Diaz",
+        None,
+    ],
+)
+def test_a_missing_full_stop_before_a_table_or_heading_withholds_nothing(tmp_path, after) -> None:
+    conn = _db(tmp_path)
+    conn.execute(
+        "UPDATE govdoc_paragraphs SET label = '1', text = ?, char_end = ? WHERE para_no = 1",
+        (FIVE, len(FIVE)),
+    )
+    if after is None:
+        conn.execute("DELETE FROM govdoc_paragraphs WHERE para_no > 1")
+    else:
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET label = NULL, text = ?, char_end = ? WHERE para_no = 2",
+            (after, len(after)),
+        )
+        conn.execute("DELETE FROM govdoc_paragraphs WHERE para_no > 2")
+    conn.commit()
+    ex = extract.create(conn, model=FakeModel(respond=lambda _p: '{"claims": []}'), reuse=False)
+    assert not propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).cut
+
+
+def test_a_line_that_goes_on_with_the_sentence_is_no_title(tmp_path) -> None:
+    conn = _db(tmp_path)
+    for i, (n, t) in enumerate((("1", FIVE), (None, "Diaz and then left")), start=1):
+        conn.execute(
+            "UPDATE govdoc_paragraphs SET label = ?, text = ?, char_end = ? WHERE para_no = ?",
+            (n, t, len(t), i),
+        )
+    conn.commit()
+    ex = extract.create(conn, model=FakeModel(respond=lambda _p: '{"claims": []}'), reuse=False)
+    cut = propose_claims(conn, ex, load_paragraphs(conn), lambda: NOW).cut
+    assert {c.paragraph_id for c in cut} == {"para:gd1:1", "para:gd1:2"}

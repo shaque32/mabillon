@@ -1,0 +1,94 @@
+"""No paragraph takes an earlier one's day once a midnight may lie between the two
+(core/claims/days.py `_past_a_midnight`): every time is read in the order it is told."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_claim_days import _kept
+
+D = "March 5, 2026"
+NINE = f"On {D}, at 9:20 p.m., ROSS called VANN."
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        # a length counted from a time named beside it, on or back
+        "Three hours after the 9:20 p.m. call, VANN texted ROSS.",
+        "Thirty minutes after the 11:50 p.m. call, VANN texted ROSS.",
+        "VANN texted ROSS an hour after the 11:30 p.m. call.",
+        # told as after a late time, with no time of its own
+        "At 11:55 p.m. ROSS called VANN again. Soon after that call VANN texted ROSS.",
+        "At 11:55 p.m. ROSS called VANN again, and then VANN texted ROSS.",
+        "Shortly after the 11:50 p.m. call, VANN texted ROSS.",
+        "VANN answered the 11:50 p.m. call with a text.",
+        "At 11:50 p.m. ROSS called VANN. VANN met ROSS at the lot.",
+        "At 11:50 p.m. ROSS called VANN, who called LUNA.",
+        "Having called ROSS at 11:55 p.m., VANN texted LUNA.",
+        "VANN texted LUNA after ROSS called at 11:55 p.m.",
+        # noon or midnight, morning or evening
+        "At 12:15, VANN texted ROSS.",
+        "At 12:59, VANN texted ROSS.",
+        "At 10:15, VANN texted ROSS.",
+        "At 09:55, VANN texted ROSS.",
+        # an earlier time told later
+        "At 9:00 a.m. ROSS called VANN again.",
+        "At 4:10 p.m. ROSS called VANN again.",
+    ],
+)
+def test_no_day_once_a_midnight_may_have_passed(own) -> None:
+    assert _kept(NINE, own, D) is None
+
+
+def test_no_day_when_no_time_shows_which_clock_is_meant() -> None:
+    source = f"On {D}, at 09:47, ROSS called VANN."
+    assert _kept(source, "At 12:19, VANN texted ROSS.", D) is None
+
+
+def test_no_day_when_a_length_leads_back_past_midnight() -> None:
+    source = f"On {D}, at 2:15 a.m., ROSS called VANN."
+    assert _kept(source, "Three hours before the 2:15 a.m. call, VANN texted ROSS.", D) is None
+
+
+def test_a_night_told_between_two_mornings_counts() -> None:
+    source = f"On {D}, at 9:00 a.m., ROSS called VANN."
+    between = ("At 9:00 p.m. VANN texted ROSS.", "At 9:30 a.m. ROSS answered.")
+    assert _kept(source, "At 10:30 p.m. ROSS called VANN again.", D, *between) is None
+    source = f"On {D}, at 9:00 p.m., ROSS called VANN. At 8:00 a.m. VANN texted ROSS."
+    assert _kept(source, "At 10:00 p.m. ROSS called VANN.", D) is None
+
+
+def test_every_sentence_of_the_dated_paragraph_counts() -> None:
+    own = "After the 9:20 p.m. call, during that meeting, VANN texted ROSS."
+    source = f"{NINE} Three hours later VANN met ROSS. ROSS was arrested on May 9, 2026."
+    assert _kept(source, own, D) is None
+
+
+@pytest.mark.parametrize("day", ["9MAR2026", "09MAR26", "9 MAR2026", "MAR9", "3.9.2026"])
+def test_a_day_written_without_spaces_counts(day) -> None:
+    source = f"On {D}, at 3:20 p.m., ROSS called VANN."
+    own = "At 4:40 p.m. ROSS called VANN again."
+    assert _kept(source, own, D, f"On {day} ROSS called VANN.") is None
+    assert _kept(source, own, D, "ROSS lived with VANN.") == D
+
+
+@pytest.mark.parametrize(
+    ("source", "own"),
+    [
+        (NINE, "At 9:50 p.m. ROSS called VANN again."),
+        (NINE, "At 11:50 p.m. ROSS called VANN again."),
+        (NINE, "Thirty minutes later, at 9:50 p.m., ROSS called VANN again."),
+        (NINE, "Ten minutes after that call, VANN texted ROSS."),
+        (NINE, "Ten minutes after the 9:20 p.m. call, VANN texted ROSS."),
+        (NINE, "At 11:05 p.m. ROSS called VANN. The call lasted two minutes."),
+        (f"On {D}, at 21:20, ROSS called VANN.", "At 21:55, VANN texted ROSS."),
+        (f"On {D}, at 13:20, ROSS called VANN.", "Earlier that day, at 12:15, VANN texted ROSS."),
+        (f"On {D}, at 0920 hours, ROSS called VANN.", "At 1215 hours, VANN texted ROSS."),
+        (NINE, "At 10:05 p.m. VANN texted ROSS, and five minutes later ROSS called VANN."),
+        (f"On {D}, at 9:20 a.m., ROSS called VANN.", "At 4:10 p.m. VANN texted ROSS."),
+        (NINE, "Earlier that day, at 4:10 p.m., VANN texted ROSS."),
+    ],
+)
+def test_a_day_that_no_midnight_can_part_is_kept(source, own) -> None:
+    assert _kept(source, own, D) == D
