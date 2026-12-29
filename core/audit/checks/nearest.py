@@ -62,6 +62,7 @@ from core.audit.checks._common import (
     fmt_key,
     fold_text,
     in_window,
+    length_fits,
     local_str,
     messages_with_text,
     names_line_twice,
@@ -593,9 +594,10 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
                     close.append((r, f"{said} {way}"))
     # a call of another length is not the claim's; one of no recorded length may be
     if (length := p.duration_s) is not None:
-        if any(r.duration_s is None for r, _ in close):
+        fit = [(r, s) for r, s in close if length_fits(data, r.id, r.duration_s, length)]
+        if any(r.duration_s is None for r, s in close if (r, s) not in fit):
             return None
-        close = [(r, s) for r, s in close if length[0] <= (r.duration_s or 0) <= length[1]]
+        close = fit
     lasting = f" lasting {length[0]} to {length[1]} s" if length else ""
     # one call logged twice (the phone's log and the app's) begins in one minute
     if len({_minute(r) for r, _ in close}) != 1:

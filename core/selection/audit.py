@@ -58,6 +58,7 @@ from core.selection.picks import (
     exhibit_ids,
     exhibit_lookups,
     facts,
+    folded_texts,
     look_up,
     same_message,
     tagged,
@@ -314,7 +315,7 @@ class _Thread:
         self.id = thread_id
         self.msgs = [
             _Msg(
-                Facts(r[0], thread_id, r[6], " ".join(r[5].split()), parse_utc(r[1])),
+                Facts(r[0], thread_id, r[6], folded_texts(r[5]), parse_utc(r[1])),
                 r[3] or r[4] or "",
             )
             for r in rows
@@ -853,18 +854,19 @@ def _same_messages(conn: sqlite3.Connection, units: list[Unit]) -> dict[str, str
     (core/selection/picks.py same_message), the id that stands for all its copies. A group never
     holds two messages of one source, so two like messages on one phone stay two."""
     ids = sorted({r for u in units for p in u.passages for r in p.exchange_ids})
-    by_body: dict[str, list[Facts]] = defaultdict(list)
+    by_text: dict[str, list[Facts]] = defaultdict(list)
     for f in facts(conn, ids).values():
-        by_body[f.body].append(f)
+        for text in f.texts:
+            by_text[text].append(f)
     head = {i: i for i in ids}
-    sources = {i: {f.source_id} for fs in by_body.values() for f in fs for i in [f.id]}
+    sources = {i: {f.source_id} for fs in by_text.values() for f in fs for i in [f.id]}
 
     def root(x: str) -> str:
         while head[x] != x:
             x = head[x]
         return x
 
-    for group in by_body.values():
+    for group in by_text.values():
         for a, b in combinations(sorted(group, key=lambda f: (f.utc or _LAST, f.id)), 2):
             ra, rb = root(a.id), root(b.id)
             if ra != rb and same_message(a, b) and not sources[ra] & sources[rb]:

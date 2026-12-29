@@ -10,8 +10,8 @@
     beside a time with an offset leaves that time where the two can be one.
   - Two texts: both kept, one under the other with a line holding "‖" between them, so no quotation
     matches words that run from one into the next, and neither the quote check (1.2.1)
-    nor a claim's own quotation matches words that take in the bar. A call's two lengths: no length. Two receivers of a
-    message: both kept.
+    nor a claim's own quotation matches words that take in the bar. A call's two lengths: no length, but one that cannot be read beside one that can leaves
+    the length, and the record is listed. Two receivers of a message: both kept.
     Which of the two the message said is not known: the sender, time and weekday checks (1.4.4, 1.6.7, 1.2.5)
     stay open on a claim that quotes either and say that the record holds two texts. The count check (1.6.6)
     holds such a record as a possible copy of a row with either text. A record of two texts gives no near-miss
@@ -33,13 +33,18 @@
   - A text (SMS or MMS) that names several people in one Parties field is stored as before, by the first, and is
     now listed. "No contact" can still pass for the others. Reading such texts in full is a later change.
   - The paired audit matches a record that writes two texts by either, and a call that writes two lengths by its
-    time, app and direction, so it does not call such a record "not found in the larger source".
+    time, app and direction, so it does not call such a record "not found in the larger source". The records
+    shown beside a claim and the selection audit know a copy on another phone by either text too.
+  - The Timeline and the paired audit say "two different lengths" of such a call, and the count check gives it a
+    line of its own, where they would say that it has no length. A near-miss hint and the "another clock" search
+    read a call of two lengths above 0 as answered.
   - A date format in a time column's name is no longer listed as a zone that was not applied.
   - An AXIOM message with no time that fills only a field's other names (Text, where others fill Message) was
     skipped as empty, and is imported.
   - A name in one From column and an identifier in another are never joined: whether they are one sender is
     not known, so there is no direction and no side, and a "no contact" claim stays open on it. An identifier
-    that carries the same name is the one sender.
+    that carries the same name is the one sender, and so is one phone number that one of the columns writes
+    with a space.
   - Any other such field (app, chat id) keeps its first filled value.
   A record that writes something twice is never dropped as a copy of another.
   Also changed on the way:

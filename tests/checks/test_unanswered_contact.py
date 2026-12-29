@@ -5,11 +5,13 @@ calls alone still fails on it. Invented data."""
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import datetime as D
 
 import pytest
 
 from core.contracts import CheckOutcome
+from eval.fidelity.check_statements import Statements
 from tests.checks.helpers import check, window
 from tests.checks.test_unit import A, B, build, without_undated_row
 
@@ -121,7 +123,9 @@ def test_a_call_written_with_two_lengths_above_none_connected():
     conn.execute("UPDATE calls SET direction = 'missed' WHERE id = 'call:2'")
     assert at_least_two(conn).outcome is OPEN
     r = at_least_two(listed(conn, answered=[], open=["call:2"]))
-    assert r.outcome is OPEN and "may not have connected" in r.detail
+    assert r.outcome is OPEN
+    assert "1 counted call writes two different lengths and may not have connected" in r.detail
+    assert "no length" not in r.detail
 
 
 @pytest.mark.parametrize(("op", "n"), [("eq", 1), ("eq", 2), ("le", 1), ("le", 0), ("ge", 1)])
@@ -193,3 +197,29 @@ def test_a_call_of_two_lengths_beside_one_that_fits_leaves_the_fitting_one_to_de
         conn = listed(phone(two, plain), **{"answered": [], "open": [], kind: ["call:1"]})
         r = check(conn, "record_time", duration_s=(60, 90), **ASKED)
         assert (r.outcome, r.record_ids, r.detail) == (PASS, ("call:2",), alone.detail)
+
+
+def test_the_tracer_reads_the_counts_of_calls_with_no_length_and_of_two(tmp_path):
+    """Its own reading of the count check's lines, against the case the check read."""
+    conn = phone(*((f"call:p1:{k}", "incoming", None) for k in range(1, 5)))
+    for k in range(2, 5):
+        conn.execute("UPDATE calls SET ts_utc = ? WHERE id = ?",
+                     (f"2026-04-0{k + 4}T12:00:00Z", f"call:p1:{k}"))  # fmt: skip
+    listed(conn, answered=["call:p1:1"], open=["call:p1:2"])
+    r = counted(conn, "ge", 4)
+    said = ("1 counted call writes two different lengths and may not have connected",
+            "2 counted calls have no length or a zero length")  # fmt: skip
+    assert r.outcome is OPEN and all(x in r.detail for x in said), r.detail
+    disk = sqlite3.connect(tmp_path / "case.db")
+    conn.commit()
+    conn.backup(disk)
+    disk.close()
+    for detail, wrong in (
+        (r.detail, 0),
+        (r.detail.replace(said[0], said[0].replace("1", "2", 1)), 1),
+        (r.detail.replace(said[1], said[1].replace("2", "4", 1)), 1),
+    ):
+        s = Statements(tmp_path / "case.db")
+        s.check("C1 x", detail, r.searched, list(r.record_ids))
+        assert len(s.bad) == wrong, s.bad
+        s.close()

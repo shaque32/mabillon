@@ -272,8 +272,18 @@ def test_a_timeline_call_line_gives_its_records_length_and_parties(tracer):
         rep = _check(tracer, _timeline(TL_CALL.replace(before, after)))
         assert tc.WRONG_VALUE in _kinds(rep), before
     _as_call(tracer, None)
-    rep = _check(tracer, _timeline(TL_CALL.replace("1 min 36 s", "duration not given")))
-    assert tc.WRONG_VALUE not in _kinds(rep)
+    given, twice = (
+        _timeline(TL_CALL.replace("1 min 36 s", x))
+        for x in ("duration not given", "two different lengths")
+    )
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, given))
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, twice))
+    # a record the import lists as writing two lengths says so, and nothing else
+    tracer.recs["call:p1:sms/message_row_id=7"].two_lengths = True
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, twice))
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, given))
+    _as_call(tracer, 0)
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, twice))
 
 
 @pytest.mark.parametrize(

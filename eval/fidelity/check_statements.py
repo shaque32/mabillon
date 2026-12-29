@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from eval.fidelity.check_near import NearMiss, weekday
+from eval.fidelity.import_lines import two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
@@ -439,14 +440,25 @@ class Statements:
             r"Counted (?P<n>\d+)(?: calls)?; the claim says",
             lambda m: [] if int(m["n"]) == len(counted) else [f"the check cites {len(counted)}"],
         )
+        silent = [i for i in counted if i.startswith("call:") and not self._one("duration_s", i)]
+        twice = two_lengths(self.c) if silent else {}
+        # two lengths above 0 connected, unless the call is logged missed
+        may_not = [
+            i
+            for i in silent
+            if i in twice and (twice[i] != "answered" or self._one("direction", i) == "missed")
+        ]
         each(
             "counts of calls with no length",
             r"(?P<n>\d+) counted calls have no length or a zero length",
             lambda m: (
-                []
-                if int(m["n"]) == (k := sum(not self._one("duration_s", i) for i in counted))
-                else [f"{k} do"]
+                [] if int(m["n"]) == (k := sum(i not in twice for i in silent)) else [f"{k} do"]
             ),
+        )
+        each(
+            "counts of calls with two lengths",
+            r"(?P<n>\d+) counted calls? writes? two different lengths",
+            lambda m: [] if int(m["n"]) == len(may_not) else [f"{len(may_not)} do"],
         )
         each(
             "counts of deleted records",

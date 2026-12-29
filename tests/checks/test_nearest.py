@@ -4,6 +4,7 @@ shows nothing. Every value is invented."""
 
 from __future__ import annotations
 
+import json
 from datetime import datetime as D
 from itertools import permutations
 from typing import Any
@@ -436,3 +437,30 @@ def test_a_record_of_two_texts_is_no_near_miss_and_leaves_none_to_name():
     assert quoted([lone]) is not None
     assert quoted([msg(1, both, LATER, to=None)]) is None
     assert quoted([lone, msg(2, both, LATER, to=None)]) is None
+
+
+@pytest.mark.parametrize(("kind", "named"), [("answered", True), ("open", False)])
+def test_a_near_call_of_two_lengths_above_0_fits_a_claim_that_it_was_answered(kind, named):
+    """Two lengths above 0 agree that the call was answered; a claim of its length stays open."""
+    rows = [{**call(1, "2026-06-02T15:00:30Z"), "s": None}]
+
+    def near(length: tuple[int, int]):  # noqa: ANN202
+        conn = case(rows)
+        conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+        lengths = {"answered": [], "open": [], kind: ["call:1"]}
+        payload = json.dumps({"calls_with_two_lengths": lengths})
+        conn.execute("DELETE FROM source_coverage")
+        conn.execute(
+            "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+            " SELECT id, 'ufdr', '1', ? FROM sources LIMIT 1",
+            (payload,),
+        )
+        a = instantiate("C1", "record_time", {
+            "person_ids": [Y, OWNER], "channels": ["call"], "window": NOON, "duration_s": length,
+        })  # fmt: skip
+        return NearestRecordCheck().after([a], run_checks(a, conn), conn)
+
+    got = near((1, 86_400))
+    assert bool(got) is named
+    assert not named or "One call is close: call:1" in got[0].detail
+    assert near((60, 90)) == []
