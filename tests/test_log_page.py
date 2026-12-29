@@ -896,6 +896,26 @@ def test_a_search_counts_the_requests_it_does_not_list(made) -> None:
     )
 
 
+def test_a_request_logged_while_a_search_reads_the_log_waits_for_the_next_page(
+    made, monkeypatch
+) -> None:
+    """A search reads the log a second time, for what the requests hold; an audit goes on."""
+    made.audit("running", cloud=True)
+    made.cloud()
+    first = log_steps.entries
+
+    def and_one_more(conn: sqlite3.Connection) -> list[log_steps.Entry]:
+        log = first(conn)
+        made.cloud()
+        return log
+
+    monkeypatch.setattr(log_steps, "entries", and_one_more)
+    assert "1 request to the cloud model that holds it. List the request." in found(
+        made.page(q="wire goes")
+    )
+    assert "2 requests to the cloud model that hold it" in found(made.page(q="wire goes"))
+
+
 def test_requests_with_no_job_to_name_are_still_a_step(made) -> None:
     first = max(stored(made.conn)) + 1
     made.cloud()

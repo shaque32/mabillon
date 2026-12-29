@@ -695,7 +695,8 @@ def _texts(
     if cloud:
         sql = "SELECT seq, payload_json FROM audit_log WHERE action IN (?, ?)"
         for seq, raw in conn.execute(sql, (some[0], some[-1])):
-            yield cloud[seq], raw.casefold()
+            if seq in cloud:  # one an audit has logged since is on the next page
+                yield cloud[seq], raw.casefold()
 
 
 def _read(x: Entry, names: CaseNames) -> str:

@@ -27,10 +27,11 @@ from core.audit._llm_json import CloudPaused, ModelUnavailable
 from core.audit._local_model import ModelConfigError
 from core.casework import awake, cases, jobs
 from core.casework.model_check import ModelCheck
-from core.contracts import ClaimStatus, EvidenceStatus
+from core.contracts import ClaimStatus, EvidenceStatus, Stance
 from core.db import connect
 from core.llm import cloud
 from core.review import actions, status
+from core.review.redecide import redecide
 from core.review.status import claim_states
 from eval import demo
 from tests.test_start_case import (
@@ -981,6 +982,38 @@ def test_a_finished_audit_leads_through_every_step_to_the_report(decided):
     page = run(app)
     assert state(page) == "The audit is finished and every verdict is confirmed."
     assert f"href='{S.HREF[S.SAVE]}'>Go to the report</a>" in page
+
+
+class Against(Supports):
+    """The AI's stand-in, reading every record as going against its claim."""
+
+    def label(self, assumption, candidate):  # noqa: ANN001, ANN201
+        out = super().label(assumption, candidate)
+        return out.model_copy(update={"stance": Stance.CONTRADICTS})
+
+
+def test_a_verdict_that_rests_on_what_counsel_accepted_says_so(screen):
+    """It is neither a check of the records nor an expert's decision (rule 1b)."""
+    app = ended(screen, Against())
+    with closing(connect(app.case.db)) as conn, conn:
+        states = claim_states(conn)
+        checked = sum(st.label == "Contradicted" for st in states)
+        item = next(x.id for st in states for x in st.evidence if st.to_confirm(x))
+        conn.execute(  # no screen records counsel's review yet, so its row is written here
+            "INSERT INTO evidence_reviews (id, evidence_id, seq, reviewer_kind, reviewer, status,"
+            " reason, decided_at_utc) VALUES ('rv:c', ?, 1, 'counsel', 'counsel:Ann Lee',"
+            " 'counsel_accepted', 'I read it.', '2026-12-24T00:00:00Z')",
+            (item,),
+        )
+        redecide(conn, "expert:Dana Reyes")
+    assert checked > 1
+    assert (
+        "A check of the phone records, or records counsel accepted, goes against a key part of "
+        "each claim." in words(run(app))
+    )
+    assert f"{checked} by a check of the phone records, 1 by records counsel accepted" in words(
+        get(app, "/report").text
+    )
 
 
 def test_a_change_after_the_audit_asks_for_a_new_one(decided):

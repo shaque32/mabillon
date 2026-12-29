@@ -2234,22 +2234,24 @@ def _use(stance: Stance, kind: str, status: str) -> tuple[int, str]:
 def _checked(
     conn: sqlite3.Connection, rid: str, run: Mapping, counted: set[str]
 ) -> list[tuple[int, str]]:
-    """The failed checks that cite the record and make another claim Contradicted."""
+    """The failed checks that cite the record and make another claim Contradicted: those its
+    verdict rests on, not one a rule set aside."""
     against = {
-        r[0]
-        for r in conn.execute(
-            "SELECT claim_id FROM verdicts WHERE pipeline_run_id = ? AND verdict = ?"
+        cid: json.loads(rests_on).get("checks", ())
+        for cid, rests_on in conn.execute(
+            "SELECT claim_id, cited_json FROM verdicts WHERE pipeline_run_id = ? AND verdict = ?"
             " AND override_note IS NULL",
             (run.get("run_id", ""), Verdict.CONTRADICTED.value),
         )
-    } & counted
+        if cid in counted
+    }
     out = []
     for check, cid, cited in conn.execute(
         "SELECT c.id, a.claim_id, c.record_ids_json FROM check_results c"
         " JOIN assumptions a ON a.id = c.assumption_id WHERE c.outcome = 'fail' AND a.is_core = 1"
         " ORDER BY c.id"
     ):
-        if cid not in against or check not in run["manifest"].get(cid, {}).get("checks", ()):
+        if check not in against.get(cid, ()):
             continue
         ids = json.loads(cited)
         if rid not in ids:

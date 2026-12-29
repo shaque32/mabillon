@@ -595,16 +595,17 @@ def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs, tmp_
     post(app, "/case/recovery/done", next="/setup")
     send_file(app, inputs["affidavit"], "govdoc")
     app.expert = None  # so that every form below is refused, and kept to fill in again
-    typed = "typed into the locked case"
+    typed = "typed about the leader"  # a word the tool never says itself: kept to tell it apart
     post(app, "/exhibit/add", label=typed, text=typed)
     post(app, "/claim/add", text=typed, id="X1", type="event")
     post(app, "/person/add", name=typed, who="new")
     post(app, "/event/add", name=typed, next="/setup?open=owners")
     overview_page._COUNTED[("a state of the case",)] = {"/exhibits": typed}
     kept = [name for name, x in vars(app).items() if typed in repr(x)]
-    assert len(kept) == 4, kept
+    assert len(kept) == 5, kept
     app.expert = "Test Expert"
     get(app, "/cases")
+    get(app, "/log", q=typed)
     case, key = app.case, encryption.key_path(app.case.db)
     key_id = encryption.read_key_file(key).key_id
     assert encryption.unlocked_key(key_id) is not None

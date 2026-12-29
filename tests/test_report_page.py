@@ -51,6 +51,7 @@ from ui import app as app_module
 from ui import downloads, report_page, theme
 from ui import standing as S
 from ui.app import App
+from ui.pages import GROUNDS
 from ui.server import make_server
 
 NAME = "Test Examiner"
@@ -506,6 +507,28 @@ def test_every_count_is_the_reports_own_and_says_what_it_rests_on(app):
     assert "5 by a check of the phone records, 1 by records an expert accepted" in said
     assert "Counts as Unproven until an expert accepts its record" in said
     assert "Not established either way. It does not mean the claim is false." in said
+
+
+CHECK, NEAR, EXPERTS, COUNSEL = GROUNDS
+
+
+@pytest.mark.parametrize(
+    "rests, said",
+    [
+        ([(CHECK,), (EXPERTS,), (CHECK,)], f"2 by {CHECK}, 1 by {EXPERTS}"),
+        ([(CHECK, EXPERTS), (CHECK,), (EXPERTS,)], f"1 by {CHECK}, 1 by {EXPERTS}, 1 by both"),
+        # "both" is said only of the two that were named, and only where no third one was
+        ([(CHECK, EXPERTS)], f"1 by {CHECK} and {EXPERTS}"),
+        (
+            [(CHECK, NEAR), (CHECK,), (NEAR,), (COUNSEL,)],
+            f"1 by {CHECK}, 1 by {NEAR}, 1 by {COUNSEL}, 1 by {CHECK} and {NEAR}",
+        ),
+        ([(), (CHECK,)], f"1 by {CHECK}"),  # one an older version of the rules decided
+    ],
+)
+def test_what_goes_against_the_contradicted_claims_is_counted(monkeypatch, rests, said):
+    monkeypatch.setattr(report_page, "grounds", lambda claim: claim)
+    assert report_page._against(rests) == said
 
 
 def test_the_decisions_are_counted_for_each_person_who_made_them(app):

@@ -634,6 +634,35 @@ def _basis(st: ClaimState) -> list[str]:
     return out
 
 
+# what a Contradicted verdict can rest on, as _basis has it and as a sentence says it
+_IN_A_SENTENCE = {
+    "records check failed": "a check of the phone records",
+    "near miss confirmed by an expert": "a near miss an expert confirmed",
+    "expert-accepted records": "records an expert accepted",
+}
+BY_COUNSEL = "records counsel accepted"
+GROUNDS = (*_IN_A_SENTENCE.values(), BY_COUNSEL)
+
+
+def grounds(st: ClaimState) -> tuple[str, ...]:
+    """What a Contradicted verdict rests on, in a sentence's words and the order of GROUNDS; what
+    only counsel accepted is named as that. Empty for a verdict an expert set, and for one an older
+    version of the rules decided on something they no longer decide on."""
+    basis, d = _basis(st), st.decision
+    by = [words for topic, words in _IN_A_SENTENCE.items() if topic in basis]
+    if (
+        d is not None
+        and d.verdict == Verdict.CONTRADICTED
+        and d.override_note is None
+        and any(
+            x.status == EvidenceStatus.COUNSEL_ACCEPTED and x.id in d.cited_evidence_ids
+            for x in st.evidence
+        )
+    ):
+        by.append(BY_COUNSEL)
+    return tuple(by)
+
+
 def _verdict_words(st: ClaimState) -> str:
     """The pill, then its basis words. The basis element is written even when empty."""
     words = "".join(f"<span>{e(w)}</span>" for w in _basis(st))

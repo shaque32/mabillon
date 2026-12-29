@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -31,13 +32,14 @@ from ui import zone_question
 from ui.icons import icon
 from ui.overview_page import COUNTED
 from ui.pages import (
+    GROUNDS,
     Page,
-    _basis,
     _earned,
     _vcls,
     _verdict_group,
     _verdict_icon,
     format_notices,
+    grounds,
 )
 
 PURPOSE = "What you hand to the lawyer: each claim, its verdict, and the records behind it."
@@ -495,7 +497,6 @@ def _last(copy: Copy) -> str:
 # ---------------------------------------------------------------- what the report says
 
 
-_CHECKED, _ACCEPTED = "records check failed", "expert-accepted records"  # ui/pages.py _basis
 _SUPPORT = {
     "v-supchk": "Every key part passed Mabillon's code checks. No AI label and no reviewer was "
     "used.",
@@ -576,14 +577,14 @@ def _rests(st: S.Standing, each: list[ClaimState]) -> str:
 
 
 def _against(each: list[ClaimState]) -> str:
-    """How many Contradicted claims rest on a failed check, on accepted records, or on both."""
-    by = [set(_basis(x)) & {_CHECKED, _ACCEPTED} for x in each]
-    said = (
-        (sum(b == {_CHECKED} for b in by), "a check of the phone records"),
-        (sum(b == {_ACCEPTED} for b in by), "records an expert accepted"),
-        (sum(len(b) == 2 for b in by), "both"),
-    )
-    return ", ".join(f"{n} by {what}" for n, what in said if n)
+    """How many Contradicted claims rest on each thing that goes against one, or on several."""
+    rests = Counter(grounds(x) for x in each)
+    named = {words for by in rests for words in by}
+    said = []
+    for by, n in sorted(rests.items(), key=lambda r: (len(r[0]), [*map(GROUNDS.index, r[0])])):
+        both = len(by) == len(named) == 2 and all((words,) in rests for words in by)
+        said += [f"{n} by {'both' if both else k.listed(by)}"] if by else []
+    return ", ".join(said)
 
 
 def _later(conn: sqlite3.Connection, st: S.Standing) -> dict[str, tuple[str, str]]:

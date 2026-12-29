@@ -476,6 +476,7 @@ class App:
         if protect.lock(case):
             self._claim_draft = self._exhibit_draft = self._correction = self._people_draft = None
             self._setup_draft = self._record_form = self._gap_draft = self._not_added = None
+            self._typed, self._last_view = [], None  # and with it the words searched for
 
     def _close_missing(self) -> bool:
         """Close the open case if its database is no longer where it was: the folder was moved, or

@@ -97,6 +97,24 @@ def test_once_answered_the_verdicts_are_run_again_and_then_confirmed(near):
     assert S.standing(near).next_step == S.SAVE
 
 
+@pytest.mark.parametrize("text", [NEAR, DATED])
+def test_a_verdict_a_near_miss_decided_is_put_down_to_nothing_else(tmp_path, text):
+    """No check of the phone records went against the claim: an expert confirmed a near miss."""
+    conn = _alone(tmp_path, text)
+    _answer(conn)
+    redecide(conn, EXAMINER)
+    app = _app(conn)
+    said = {path: _words(app, path) for path in ("/", "/run", "/report", "/help")}
+    conn.close()
+    assert "Contradicted, by a near miss an expert confirmed." in said["/"]
+    assert "A near miss an expert confirmed goes against a key part of the claim." in said["/run"]
+    assert "1 Contradicted 1 by a near miss an expert confirmed" in said["/report"]
+    assert not any("check of the phone records" in words for words in said.values())
+    # Help shows a claim that was Contradicted before anyone decided anything: this one is none
+    assert "Why is a claim Contradicted before I decided" in said["/help"]
+    assert "An example: C12" not in said["/help"]
+
+
 def test_near_misses_of_several_claims_are_added_up(near):
     st = _state(near)
     assert S.near_misses() == "" and S.near_misses(st, st) == "2 near misses to answer"

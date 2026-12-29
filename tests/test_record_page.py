@@ -1229,6 +1229,18 @@ def test_other_claims_that_use_the_record_are_named_strongest_first(demo_app) ->
     )
 
 
+def test_a_failed_check_the_verdict_does_not_rest_on_is_not_said_to_contradict(app, conn) -> None:
+    """Rule 3g sets a failed count aside: that claim is then Contradicted by something else."""
+    eid = _first(app, "C03", M946)
+    assert "check that contradicts C04" in _text(_fact(_page(app, eid), "Other claims"))
+    with conn:
+        conn.execute(
+            "UPDATE verdicts SET cited_json = json_set(cited_json, '$.checks', json('[]'),"
+            " '$.evidence', json('[\"ev:another\"]')) WHERE claim_id = 'C04'"
+        )
+    assert "contradicts C04" not in _text(_fact(_page(app, eid), "Other claims"))
+
+
 def test_where_the_document_quotes_the_message_is_a_link(demo_app) -> None:
     quoted = _fact(_page(demo_app, _first(demo_app, "C05", M948)), "Quoted in")
     assert "Paragraph 6 of the document, and Government Exhibit 4" in _text(quoted)

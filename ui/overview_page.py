@@ -41,12 +41,12 @@ from ui.icons import icon
 from ui.pages import (
     ZONE_QUESTION,
     Page,
-    _basis,
     _support_mark,
     _vcls,
     _verdict_group,
     _verdict_icon,
     format_notices,
+    grounds,
     link,
     partial_banner,
 )
@@ -392,18 +392,7 @@ def _claim(st: ClaimState, what: str) -> str:
 
 def _rests(st: ClaimState) -> str:
     """The claim's verdict in words, a Contradicted one with what it rests on."""
-    d = st.decision
-    if st.css != "v-con" or d is None or d.override_note is not None:
-        return st.label
-    basis = _basis(st)
-    by = [
-        words
-        for topic, words in (
-            ("records check failed", "a check of the phone records"),
-            ("expert-accepted records", "records an expert accepted"),
-        )
-        if topic in basis
-    ]
+    by = grounds(st)
     return f"{st.label}, by {k.listed(by)}" if by else st.label
 
 

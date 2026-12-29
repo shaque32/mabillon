@@ -24,7 +24,6 @@ from core import build
 from core.audit._local_model import SENT_ACTION
 from core.audit.rules import RULE_VERSION
 from core.casework.cases import Ready
-from core.contracts import Verdict
 from core.ingest import tested
 from core.report.fmt import e, said
 from core.report.html import REPORT_VERSION
@@ -38,12 +37,14 @@ from ui import standing as S
 from ui import zone_question
 from ui.icons import icon
 from ui.pages import (
+    GROUNDS,
     PRIMARY_TABS,
     TAB_GROUPS,
     Page,
     _vcls,
     _verdict_group,
     _verdict_icon,
+    grounds,
     link,
 )
 
@@ -323,15 +324,7 @@ def _first(states: Iterable[ClaimState]) -> ClaimState | None:
 
 def _by_check(x: ClaimState) -> bool:
     """Contradicted by Mabillon's code checks alone, with nothing on it decided by anyone."""
-    d = x.decision
-    return (
-        d is not None
-        and d.verdict is Verdict.CONTRADICTED
-        and d.override_note is None
-        and bool(d.cited_check_ids)
-        and not d.cited_evidence_ids
-        and not x.expert_decided
-    )
+    return grounds(x) == GROUNDS[:1] and not x.expert_decided
 
 
 def _box_shows(st: S.Standing) -> bool:
