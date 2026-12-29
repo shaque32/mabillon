@@ -63,9 +63,10 @@ VERSION = "1.1.0"  # 1.0.1: one paragraph per page-split or unlabeled paragraph 
 # included) is cut off, matched on the outcome, not the wording; --cases takes only the eval's
 # cases; a fresh PDF is hashed once and the same bytes are ingested.
 # 1.0.5: the sealed re-measure set's six PDFs (d1-d6) are pinned in FRESH_DOCS, by hash only.
-# 1.1.0: a fresh document is proposed as a cloud case, so the days job runs once its prompt is
-# signed; run.json names each prompt by sha256; --links-from runs a second arm with links
-# (core/claims/links.py, off in the app), for information only.
+# 1.1.0: a fresh document is proposed as a cloud case, so the days job runs when it does in
+# the app (it is off there: core/claims/days.py); run.json names each prompt by sha256;
+# --links-from runs a second arm with links (core/claims/links.py, off in the app), for
+# information only.
 # Signed for the second arm only, and kept here, not beside the app's prompts.
 LINKS_PROMPT = "claim_links.md"
 CASES = ("case01", "case03", "case04", "case05", "case06")
