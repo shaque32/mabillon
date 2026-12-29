@@ -6,8 +6,10 @@
   - the line beside a window on the claim's page and in the report, while the question is
     unanswered and after "No" or "I don't know". The line must stand beside every held result and
     nowhere else, with the zone and date the tracer works out;
-  - the report's limitations: one item per phone, with the answer the audit used, or the sentence
-    that the audit ran before the answer;
+  - the report's limitations: one item per phone, with the answer the audit used, or that answer
+    and then the newer one, with the sentence that the audit ran before it;
+  - which phones a result waits for: the named ones; where no named phone states that zone, every
+    phone that does, or none if the examiner gave a named phone that zone;
   - the stored detail of a held result: its result must be inconclusive, its zones the phone's own
     and others, its answers those given before the audit, and at least one of the other zones must
     really move the window the check read. A page that leaves any of these out is a mismatch.

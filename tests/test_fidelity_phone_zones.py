@@ -10,6 +10,7 @@ import html
 import re
 import sqlite3
 from collections import Counter
+from copy import copy
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -114,6 +115,37 @@ def test_each_answer_is_read_and_so_is_one_newer_than_the_audit(tmp_path, answer
         assert not [f for f in _about(case, "report") if not f[1].startswith("Not current: ")]
         assert not _bad(case)
     assert not _about(early, "claim")
+
+
+def test_an_answer_the_audit_used_is_listed_before_a_newer_one(tmp_path):
+    """#403: both answers for that phone, the first with what it means, in the order given."""
+    case = _made(tmp_path / "both.db", ("other", "unknown"), ("kept",))
+    assert not [f for f in _about(case, "report") if not f[1].startswith("Not current: ")]
+    page = case[1]["report"]
+    items = [x for x in re.findall(r"<li>.*?</li>", page, re.S) if "answered on" in x]
+    assert len(items) == 3
+    assert "ran before this answer" not in items[0] and "ran before this answer" in items[1]
+    for old, new in ((items[0], ""), (items[0] + items[1], items[1] + items[0])):
+        assert _new(case, "report", old, new)
+
+
+def test_the_phones_a_window_waits_for(unanswered):
+    """#403: the named phones that state its zone; when none does, every phone that states it, but
+    none where the examiner gave a named phone that zone."""
+    z = copy(unanswered[0].zones)
+    one, two = PHONES
+    ny = {"tz": "America/New_York"}
+    z.stated, z.given = {one: ny["tz"], two: ny["tz"]}, {}
+    assert z.phones({"window": ny}, {}) == [one, two]
+    assert z.phones({"window": ny, "device_ids": [one]}, {}) == [one]
+    assert z.phones({"window": ny, "device_ids": [one]}, {one: ("kept", "", "")}) == []
+    assert z.phones({"window": ny, "device_ids": ["dev:x"]}, {}) == [one, two]
+    z.given = {"dev:x": ny["tz"]}
+    assert z.phones({"window": ny, "device_ids": ["dev:x"]}, {}) == []
+    assert z.phones({"window": ny, "device_ids": ["dev:x", two]}, {}) == [two]
+    assert z.phones({"window": ny, "device_ids": ["dev:y"]}, {}) == [one, two]
+    z.given = {"dev:x": "America/Chicago"}
+    assert z.phones({"window": ny, "device_ids": ["dev:x"]}, {}) == [one, two]
 
 
 @pytest.mark.parametrize(

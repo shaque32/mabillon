@@ -82,6 +82,13 @@ class PhoneZones:
         began = words.run[1] if words.run else ""
         self.now = self._newest(given)
         self.at_audit = self._newest([x for x in given if x[2] <= began])
+        # the zone the examiner gave a phone whose file states none; an entry without one clears it
+        self.given = {
+            d["device_id"]: d.get("zone") or ""
+            for _, _, _, action, p, _ in words.log
+            if action == "device.timezone"
+            for d in (json.loads(p),)
+        }
 
     def _newest(self, given: list[tuple[dict, str, str]]) -> dict[str, tuple[str, str, str]]:
         """Each phone's newest answer, with who gave it and when: an answer is for the zone the
@@ -92,11 +99,15 @@ class PhoneZones:
     # ---- a result that is not used
 
     def phones(self, params: dict, answers: dict[str, tuple[str, str, str]]) -> list[str]:
-        """The phones whose stated zone a window is read in, the named ones where any is named,
-        less those said to have kept it."""
-        zone = (params.get("window") or {}).get("tz")
+        """The phones whose stated zone a window is read in, less those said to have kept it: the
+        named ones; where no named phone states that zone, every phone that does, or none if the
+        examiner gave a named phone that zone."""
+        zone, named = (params.get("window") or {}).get("tz"), params.get("device_ids") or ()
         mine = [i for i, z in self.stated.items() if z == zone]
-        mine = [i for i in mine if i in (params.get("device_ids") or ())] or mine
+        if ours := [i for i in mine if i in named]:
+            mine = ours
+        elif zone and any(self.given.get(i) == zone for i in named):
+            return []
         return [i for i in mine if answers.get(i, ("",))[0] != "kept"]
 
     @staticmethod
@@ -148,17 +159,12 @@ class PhoneZones:
         out = []
         began = self.words.run[1] if self.words.run else ""
         for i, (answer, by, at) in self.now.items():
-            means = (
-                "The audit in this report ran before this answer and did not use it."
-                if at > began
-                else IN_REPORT[answer]
-            )
-            out.append(
-                "The answer about a phone's time zone is an expert statement, not a finding. The"
-                f" file of {self._phone(i)} states one time zone, {self.stated[i]}. Asked"
-                f" “{QUESTION.format(self.stated[i])}”, {by} answered on {at}: “{ANSWERS[answer]}”."
-                f" Mabillon did not verify it. {means}"
-            )
+            means = IN_REPORT[answer]
+            if at > began:  # the answer the audit did use comes first
+                means = "The audit in this report ran before this answer and did not use it."
+                if used := self.at_audit.get(i):
+                    out.append(self._answered(i, *used, IN_REPORT[used[0]]))
+            out.append(self._answered(i, answer, by, at, means))
         waits = {
             i
             for c in (self.words.claims[x] for x in self.words.order)
@@ -175,6 +181,14 @@ class PhoneZones:
                     f" “{QUESTION.format(zone)}” is not answered. {_UNUSED} until it is."
                 )
         return out
+
+    def _answered(self, i: str, answer: str, by: str, at: str, means: str) -> str:
+        return (
+            "The answer about a phone's time zone is an expert statement, not a finding. The file"
+            f" of {self._phone(i)} states one time zone, {self.stated[i]}. Asked"
+            f" “{QUESTION.format(self.stated[i])}”, {by} answered on {at}: “{ANSWERS[answer]}”."
+            f" Mabillon did not verify it. {means}"
+        )
 
     def _phone(self, i: str) -> str:
         return f"{self.facts.phones[i].label} ({i})"
