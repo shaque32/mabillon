@@ -1073,3 +1073,18 @@ def test_a_second_column_not_read_has_the_imports_line_and_a_compared_one_has_no
 
 def test_the_second_columns_the_report_lists_are_the_imports():
     assert set(SECOND["fields"]) == coverage._KEY_DUPLICATE_FIELDS
+
+
+@pytest.mark.parametrize(
+    ("said", "n"),
+    [
+        ("1 message the affidavit quotes holds two different texts", "1"),
+        ("2 messages ¶6 and ¶7 quote hold two different texts", "2"),
+        ("1 tagged message holds two different texts", "1"),
+    ],
+)
+def test_the_tracer_reads_the_count_of_messages_of_two_texts(said, n):
+    from eval.fidelity.check_totals import READ
+
+    m = READ.search(said)
+    assert m is not None and m[0] == said and n in m[0]

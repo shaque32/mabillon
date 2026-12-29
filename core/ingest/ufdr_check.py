@@ -1169,7 +1169,9 @@ def iso_utc(raw: str | None) -> str | None:
     s = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), s)
     try:
         dt = datetime.fromisoformat(s).astimezone(UTC)
-    except ValueError:  # '2026-02-30T...': not a real time; the importer lists it, unread
+    except (ValueError, OverflowError):
+        # '2026-02-30T...', or a placeholder whose UTC time is in no year ('0001-01-01...+03:00'):
+        # not a real time; the importer lists it, unread
         return None
     return dt.isoformat().replace("+00:00", "Z")
 

@@ -2321,3 +2321,52 @@ def test_a_texts_parties_cell_is_read_by_the_roles_it_writes(
     conn = _sheet(tmp_path, "SMS Messages", head, [cell, "hello", XL_ROW[4], way])
     assert _rows(conn)[0][1] == sender
     assert _receivers(conn) == receivers
+
+
+# -------------------------------------------------------------- found by the seventh PR review
+
+
+@pytest.mark.parametrize("edge", ["0001-01-01T00:00:00.000+03:00", "9999-12-31T23:59:59.000-05:00"])
+@pytest.mark.parametrize("alone", [False, True])
+def test_a_time_past_the_calendars_edge_does_not_stop_the_check(tmp_path, edge, alone):
+    """A tool may write such a placeholder for "no time"; in UTC it is in no year."""
+    times = [] if alone else [field("TimeStamp", "2026-03-05T21:31:00.000-05:00")]
+    sms = model(
+        "SMS", field("Source", "SMS"), field("Body", "hello"), *times,
+        field("DateTime" if times else "TimeStamp", edge), id="s1",
+    )  # fmt: skip
+    path = write_package(tmp_path / "p.ufdr", report_xml({"SMS": [sms]}))
+    conn, _payload_ = _import(path)
+    assert conn.execute("SELECT count(*) FROM messages").fetchone() == (1,)
+    assert ufdr_check.run(path).shareable["differences"] == 0
+
+
+@pytest.mark.parametrize("cell", [f"From: {OTHER}\nTo: {THIRD}", f"To: {THIRD}\nFrom: {OTHER}"])
+def test_a_text_with_no_direction_stays_with_the_sender_it_writes(tmp_path, cell):
+    """Not in the conversation of a receiver, whose nearby messages would then hold it."""
+    conn = _sheet(tmp_path, "SMS Messages", ["Parties", "Body", "Timestamp"],
+                  [cell, "hello", XL_ROW[4]])  # fmt: skip
+    ((tid,),) = conn.execute("SELECT thread_id FROM messages").fetchall()
+    assert tid.endswith(f"sms:{OTHER}")
+    assert {i for (i,) in conn.execute("SELECT identifier FROM accounts")} == {OTHER, THIRD}
+
+
+@pytest.mark.parametrize("cell", [f"{OTHER}\n{THIRD}", f"From: {OTHER}\nFrom: {THIRD}"])
+def test_a_received_text_of_several_parties_is_listed(tmp_path, cell):
+    head = ["Parties", "Body", "Timestamp", "Direction"]
+    conn = _sheet(tmp_path, "SMS Messages", head, [cell, "hello", XL_ROW[4], "Incoming"])
+    assert _rows(conn)[0][1] is None
+    payload = _payload(conn)
+    assert set(_flags(payload)) == {"text_sender_not_known"}
+    (said,) = coverage.summaries(conn)
+    drawn = [coverage.render(x, str, str) for x in said.attention if x.code != "format_unverified"]
+    assert [x for x in drawn if "who may have sent" in x]
+    assert [x for x in import_lines.lines(payload) if "who may have sent" in x] == [
+        x for x in drawn if "who may have sent" in x
+    ]
+
+
+def test_a_sent_text_of_several_parties_is_not_listed(tmp_path):
+    head = ["Parties", "Body", "Timestamp", "Direction"]
+    row = [f"{OTHER}\n{THIRD}", "hello", XL_ROW[4], "Outgoing"]
+    assert not _flags(_payload(_sheet(tmp_path, "SMS Messages", head, row)))

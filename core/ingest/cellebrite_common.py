@@ -3152,7 +3152,8 @@ def _messages(
             # where the lines of a Parties cell state roles, each stands on its own side
             stated_to = [p for p in other if counterpart and p.role == "to"]
             stated_from = [p for p in other if counterpart and p.role == "from"]
-            if direction is MessageDirection.INCOMING:
+            if direction is not MessageDirection.OUTGOING:
+                # with no direction too, a text stays in the conversation of the sender it writes
                 other = stated_from or [p for p in other if p not in stated_to] or other
             else:
                 other = [p for p in other if p not in stated_from] or other
@@ -3185,8 +3186,12 @@ def _messages(
                     line_left = more and received and not several and sender_id is None
                     counterpart_ids = tuple(w.account(app, p, r.locator, scope) for p in named)
                     sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_ids)
-                    if received and stated_from:
-                        recip_ids += [w.account(app, p, r.locator, scope) for p in stated_to]
+                    if direction is not MessageDirection.OUTGOING and stated_from:
+                        # with no direction, each one's account alone is recorded
+                        told = [w.account(app, p, r.locator, scope) for p in stated_to]
+                        recip_ids += told if received else []
+                    if received and several:
+                        w.flag(tc, "text_sender_not_known", r.locator)
             else:
                 chat_key = f"row:{r.locator}"
 
