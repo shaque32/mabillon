@@ -163,6 +163,14 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
             {"claim_id": "D03", "done": 23, "total": 23, "not_tested": "Not tested: because."},
             "Audited claim D03 (23 of 23). No check settles it. The stored entry says why.",
         ),
+        *(  # the sentences core opens a reason with are said as they stand, without the refusals
+            (
+                "pipeline.claim",
+                {"claim_id": "D03", "done": 23, "total": 23, "not_tested": f"{x} Refused: why."},
+                f"Audited claim D03 (23 of 23). {x}",
+            )
+            for x in (pipeline.NOT_TESTED, pipeline.MAYBE_SPOKEN)
+        ),
         (
             "pipeline.claim",
             {"claim_id": "C04", "done": 4, "total": 23, "unlabeled": "Evidence was not sent."},
