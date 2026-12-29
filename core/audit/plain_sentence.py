@@ -167,6 +167,8 @@ _SURNAMES = frozenset(
     "duration saved dump voicemail".split()
 )
 _ACTS = frozenset("told wrote said sent called exchanged spoke contacted communicated".split())
+# every word for an act that a name right after it did not do: "sent DIAZ (quote)", "answered DIAZ"
+DONE_TO = tuple(w for w, k in _KIND.items() if k in _ACTS | {"answered", "send"})
 _NO_NAMES = frozenset(  # "by Text", "to Him", "from Mobile": things and pronouns
     "app message chat phone holder call calls record records log contacts entry way kind him her "
     "they".split()
