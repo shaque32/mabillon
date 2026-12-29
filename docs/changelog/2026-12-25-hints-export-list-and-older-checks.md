@@ -1,4 +1,4 @@
-## 2026-12-25: Four small fixes from CodeRabbit's review of #391: hints, the export list, older checks
+## 2026-12-25: Four small fixes from CodeRabbit's review of #391: hints, the export list, older checks (#399)
 - Changed: what its review of the signed rules' PR found outside the rules:
   - The hint that names the nearest record (check 1.1.1 to 1.1.2) took two stored copies for one
     message when their sender matched and any one recipient did. Now everybody on either copy must
@@ -12,7 +12,7 @@
     bundle when "dismissed" is left out, and why: the verdict on a count rests on them.
   - Re-running the verdicts of an audit made under older rules now says that the checks are that
     audit's, and that a check added since runs only in a full audit (app and `mabillon redecide`).
-- Where: branch claude/project-thread-ftbgdp, after #394
+- Where: PR #399
 - Verified: `tests/checks/test_nearest.py`, `tests/checks/test_stated_minute.py`,
   `tests/test_rules_count_number.py`, `tests/test_redecide_carry.py`. Free replay (no model call,
   cloud container, 2026-12-25): 663 claims, no verdict moved.

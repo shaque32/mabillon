@@ -1,4 +1,4 @@
-## 2026-12-26: Words "told" to somebody may have been said on a call; more date ranges are read
+## 2026-12-26: Words "told" to somebody may have been said on a call; more date ranges are read (#399)
 - Changed: filler 39 to 40.
   - "On June 2, REYES told DIAZ, (quote)" names no message and no app. When the typed words fail it
     (sent another day, or by somebody else) and the log holds a call in the claimed time that is or
@@ -12,7 +12,7 @@
   - "Over the period from June 2 to June 9", "in the time period from", "in the period of time
     from", "at various times between" and "on several occasions between" are read as the range they
     write (`core/audit/plain_sentence.py`).
-- Where: branch claude/project-thread-ftbgdp, after #394
+- Where: PR #399
 - Verified: `tests/test_told_or_typed.py`, `tests/test_own_date_and_length.py`. 4,000 random logs
   against such claims, checked on the raw rows and a hidden list of what was said aloud: 216 wrong
   "contradicted" before, 0 now, and the same claims supported. Free replay (no model call, cloud
