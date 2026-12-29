@@ -2370,3 +2370,108 @@ def test_a_sent_text_of_several_parties_is_not_listed(tmp_path):
     head = ["Parties", "Body", "Timestamp", "Direction"]
     row = [f"{OTHER}\n{THIRD}", "hello", XL_ROW[4], "Outgoing"]
     assert not _flags(_payload(_sheet(tmp_path, "SMS Messages", head, row)))
+
+
+# ------------------------------------------------------------- found by the eighth PR review
+
+OWNED = {"mark first": True, "mark last": False}
+
+
+def _texts(tmp_path: Path, row: dict[str, str], first: bool, name: str = "s") -> sqlite3.Connection:
+    """One text beside a text that marks SAM as the phone's owner, before it or after it."""
+    head = ["From", "To", "Parties", "Body", "Timestamp", "Direction", "Status"]
+    marking = {"From": f"{SAM} (owner)", "To": THIRD, "Body": "other", "Direction": "Outgoing"}
+    rows = [{"Timestamp": XL_ROW[4], **x} for x in ([marking, row] if first else [row, marking])]
+    wb = Workbook()
+    wb.active.title = "SMS Messages"
+    wb.active.append(head)
+    for x in rows:
+        wb.active.append([x.get(h, "") for h in head])
+    wb.save(tmp_path / f"{name}.xlsx")
+    conn = _db()
+    CellebriteExcelImporter(source_id="x1").import_source(tmp_path / f"{name}.xlsx", conn)
+    return conn
+
+
+def _one_text(conn: sqlite3.Connection) -> tuple:
+    ((mid, *got),) = conn.execute(
+        "SELECT m.id, m.direction, a.identifier, substr(m.thread_id, 12) FROM messages m"
+        " LEFT JOIN accounts a ON a.id = m.sender_account_id WHERE m.body = 'hello'"
+    ).fetchall()
+    to = conn.execute(
+        "SELECT a.identifier FROM message_recipients r JOIN accounts a ON a.id = r.account_id"
+        " WHERE r.message_id = ? ORDER BY 1",
+        (mid,),
+    )
+    (table,) = _payload(conn)["tables"]
+    listed = {
+        k: n for k, n in table.get("flag_counts", {}).items() if k != "direction_only_in_status"
+    }
+    kept = _payload(conn)["counts"].get("messages_with_multiple_senders_first_kept", 0)
+    return (*got, [i for (i,) in to], listed, kept)
+
+
+BOTH, SEVERAL = f"{OTHER}\n{THIRD}", {"text_sender_not_known": 1}
+SETTLED = {
+    "sent, by roles": (
+        {"From": SAM, "Parties": f"To: {OTHER}\nFrom: {SAM}"},
+        ("outgoing", SAM, f"sms:{OTHER}", [OTHER], {}, 0),
+    ),
+    "sent, by roles, the other way round": (
+        {"From": SAM, "Parties": f"From: {SAM}\nTo: {OTHER}"},
+        ("outgoing", SAM, f"sms:{OTHER}", [OTHER], {}, 0),
+    ),
+    "sent, only its status says so": (
+        {"From": SAM, "Parties": f"To: {OTHER}\nFrom: {SAM}", "Status": "Sent"},
+        ("outgoing", SAM, f"sms:{OTHER}", [OTHER], {}, 0),
+    ),
+    "read as received until its sender is known as the owner": (
+        {"From": SAM, "To": "+15550077 (owner)", "Parties": f"To: {OTHER}"},
+        ("outgoing", SAM, f"sms:{OTHER}", [OTHER, "+15550077"], {}, 0),
+    ),
+    "received from one of several": (
+        {"To": SAM, "Parties": BOTH, "Status": "Received"},
+        ("incoming", None, None, [SAM], SEVERAL, 0),
+    ),
+    "received from a name of two lines": (
+        {"To": SAM, "Parties": f"{OTHER} Bob\nCarol Jones", "Status": "Received"},
+        ("incoming", OTHER, f"sms:{OTHER}", [SAM], {"field_written_twice": 1}, 1),
+    ),
+}
+
+
+@pytest.mark.parametrize("first", OWNED.values(), ids=OWNED)
+@pytest.mark.parametrize("name", SETTLED)
+def test_a_texts_parties_are_placed_alike_wherever_the_owner_is_marked(tmp_path, name, first):
+    row, want = SETTLED[name]
+    got = _one_text(_texts(tmp_path, {"Body": "hello", **row}, first))
+    way, sender, thread, *rest = got
+    assert (way, sender, *rest) == (*want[:2], *want[3:])
+    assert thread.startswith("sms:row:") if want[2] is None else thread == want[2]
+
+
+def test_a_received_text_that_names_its_sender_is_not_listed(tmp_path):
+    row = {"From": OTHER, "Parties": BOTH, "Body": "hello", "Direction": "Incoming"}
+    got = _one_text(_texts(tmp_path, row, True))
+    assert got[:2] == ("incoming", OTHER) and "text_sender_not_known" not in got[4]
+
+
+@pytest.mark.parametrize(
+    ("cell", "way"), [(f"To: {OTHER}", "Incoming"), (f"From: {OTHER}", "Outgoing")]
+)
+def test_a_text_is_never_placed_against_the_role_a_party_states(tmp_path, cell, way):
+    got = _one_text(_texts(tmp_path, {"Parties": cell, "Body": "hello", "Direction": way}, True))
+    assert got[1] is None
+    assert got[3] == ([OTHER] if way == "Incoming" else [])
+
+
+def test_a_date_format_in_a_time_columns_name_is_not_called_a_zone(tmp_path):
+    head = [*XL_HEAD]
+    head[4] = "Timestamp (DD/MM/YYYY)"
+    conn = _excel(tmp_path, head, XL_ROW)
+    (table,) = _payload(conn)["tables"]
+    assert table["header_zone_names"] == {}
+    head[4] = "Timestamp (Eastern)"
+    (tmp_path / "z").mkdir()
+    (table,) = _payload(_excel(tmp_path / "z", head, XL_ROW))["tables"]
+    assert table["header_zone_names"] == {"Timestamp (Eastern)": "eastern"}

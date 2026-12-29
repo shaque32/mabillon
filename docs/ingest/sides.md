@@ -156,8 +156,9 @@ public test phones writes any field twice, so this rests on synthetic files):
   its own. A further line of one
   `Parties` cell with no identifier may be the rest of the name above it: it receives an outgoing text, as in a
   To cell, and of an incoming one the first line is the sender and the record is listed. Lines that state a
-  role ("From: ...", "To: ...") stand on their own sides, and two of one role are two people. With no direction, the text is grouped with
-  the sender it writes.
+  role ("From: ...", "To: ...") stand on their own sides alone, whichever way the text went, and two of one
+  role are two people. With no direction, the text is grouped with the sender it writes. Where the phone's own
+  accounts settle the direction (rows M7 and M11 to M14), the parties are placed by the settled one.
 - **A chat's members** under two AXIOM names (`Partner` beside `Participants`) are all members.
 - **Any other AXIOM field under two of its names** (`Chat ID` beside `Thread ID`) is read from the first,
   and the other is named on the coverage page as not read.
