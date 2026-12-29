@@ -6,6 +6,7 @@ the package on their own."""
 from __future__ import annotations
 
 import hashlib
+import itertools
 import re
 import sqlite3
 from dataclasses import replace
@@ -2992,3 +2993,85 @@ def test_an_account_code_is_short_and_turns_back_into_the_account():
                 if hashlib.sha256(x.encode()).hexdigest().startswith(code))  # fmt: skip
     add(late)
     assert decoder(conn, "s")([code]) == {first, late}
+
+
+# ---------------------------------------------------------------- a chat held twice
+
+
+GUID = "ABCD1234-0000-4000-8000-00000000AAAA"
+_IDS = itertools.count(1)
+
+
+def _imessage(guid: str, *parts: str, kind: str = "iMessage") -> str:
+    return model("InstantMessage", field("Source", kind), *parts, field("Identifier", guid),
+                 field("Type", kind), id=f"m{next(_IDS)}")  # fmt: skip
+
+
+def _chats(*chats: tuple[list[str], list[str]]) -> dict[str, list[str]]:
+    return {"Chat": [
+        model("Chat", field("Source", "iMessage"), field("Id", f"c{n}"),
+              many("Participants", members), many("Messages", said, "InstantMessage"), id=f"c{n}")
+        for n, (members, said) in enumerate(chats, 1)
+    ]}  # fmt: skip
+
+
+TWO_IDS = _party(field("Identifier", "x-id"), field("Identifier", "y-id"))
+
+
+def test_a_dropped_copy_of_a_message_with_no_side_is_not_listed(tmp_path):
+    """The accounts made for it alone go with it: the import stopped at the list of them."""
+    chat = [([TWO_IDS], [_imessage(GUID, one("From", _party(field("Name", "Bea"))), BODY, TIME)])
+            for _ in range(2)]  # fmt: skip
+    path = write_package(tmp_path / "c.ufdr", report_xml(_chats(*chat)))
+    conn, payload = _import(path)
+    ((mid,),) = conn.execute("SELECT id FROM messages").fetchall()
+    assert len(payload["ufdr"]["held_twice"]) == 1
+    assert list(payload["records_with_sides_written_twice"]) == [mid]
+
+
+def test_an_account_a_kept_message_with_no_side_names_stays_when_a_copy_goes(tmp_path):
+    """The copy read first made it, and the message kept names it on no side but in the list."""
+    bea = one("From", _party(field("Name", "Bea")))  # an account of each chat's own
+    other = field("Body", "another"), ts_field("TimeStamp", LATER)
+    first, again = (_imessage(GUID, bea, BODY, TIME) for _ in range(2))
+    later = _imessage(GUID[:-1] + "B", bea, one("From", _p("z-id", None)), *other)
+    path = write_package(
+        tmp_path / "c.ufdr",
+        report_xml(_chats(([_p(ME, True)], [first]), ([_p(ME, True)], [again, later]))),
+    )
+    conn, payload = _import(path)
+    ((mid,),) = conn.execute("SELECT id FROM messages WHERE body = 'another'").fetchall()
+    ((src,),) = conn.execute("SELECT id FROM sources").fetchall()
+    held = {i for (i,) in conn.execute("SELECT id FROM accounts")}
+    named = decoder(conn, src)(payload["records_with_sides_written_twice"][mid])
+    assert named <= held and {i.rsplit(":", 1)[-1] for i in named} == {"Bea", "z-id"}
+
+
+def test_a_name_read_beside_a_dropped_owners_mark_is_still_stored(tmp_path, monkeypatch):
+    monkeypatch.setattr(ufdr, "BATCH", 3)
+    source = field("Source", "iMessage")
+    calls = [
+        model("Call", source, one("From", _p(ME, None)),
+              many("To", [_p(A, None), _p("x-id", None)]), field("Direction", "Outgoing"),
+              TIME, id=f"k{n}")
+        for n in range(3)]  # fmt: skip
+
+    def to_x(*mark: str) -> str:
+        x = _party(field("Identifier", "x-id"), field("Name", "Xavier"), *mark)
+        return _imessage(GUID, one("From", _p(A, None)), one("To", x), IN, BODY, TIME)
+
+    members = [_p(A, None), _p("x-id", None)]
+    chats = _chats((members, [to_x()]), (members, [to_x(field("IsPhoneOwner", "true"))]))
+    path = write_package(tmp_path / "c.ufdr", report_xml({"Call": calls} | chats))
+    conn, payload = _import(path)
+    sql = "SELECT display_name, device_id FROM accounts WHERE identifier = 'x-id'"
+    assert (conn.execute(sql).fetchall(), len(payload["ufdr"]["held_twice"])) == (
+        [("Xavier", None)], 1
+    )  # fmt: skip
+
+
+def test_an_account_the_case_does_not_hold_still_gets_a_code():
+    """So a fault elsewhere never stops an import: the code then fits nobody, and holds open."""
+    conn = _db()
+    (code,) = encoder(conn, "s")(["acct:s:SMS:+19195550100"])
+    assert code and decoder(conn, "s")([code]) == {code}

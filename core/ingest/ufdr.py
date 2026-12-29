@@ -2112,6 +2112,8 @@ class _RecordMapper:
             else:
                 kept.append(a)
         w.attachments[a0:] = kept
+        for mid in drop:
+            self.cov.no_side.pop(mid, None)
         # a dropped copy is never forwarded or carrying an embedded message (_Copy.marked), so
         # no forwarded list names one
         # an account first made for a dropped copy, which no message kept names, goes too
@@ -2129,9 +2131,8 @@ class _RecordMapper:
         waiting = {aid for c in w.owner_deferred.values() for (aid, _i), n in c.items() if n > 0}
         for aid in {a for x in dropped for a in x.owners} - gone:
             w.owner_accounts.discard(aid)
-            # not owner before this row, so the row alone made it dirty: the next batch must
-            # not write the mark (Claude review on #297)
-            w.dirty_accounts.discard(aid)
+            # taken back below, so the next batch writes no mark (Claude review on #297); the
+            # account stays in `dirty_accounts` for a name another record gave it
             if aid in w.accounts:
                 loc_, app_, ident_, _dev, name_ = w.accounts[aid]
                 w.accounts[aid] = (loc_, app_, ident_, None, name_)

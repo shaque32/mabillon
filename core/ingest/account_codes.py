@@ -24,12 +24,11 @@ def _digests(conn: sqlite3.Connection, source_id: str) -> list[tuple[str, str]]:
 def encoder(conn: sqlite3.Connection, source_id: str) -> Callable[[Iterable[str]], list[str]]:
     """Account ids of the source as codes, sorted. For use once its last account is stored."""
     digests = _digests(conn, source_id)
-    at = {i: n for n, (_d, i) in enumerate(digests)}
 
     def code(account_id: str) -> str:
-        n = at[account_id]
-        mine = digests[n][0]
-        beside = [digests[k][0] for k in (n - 1, n + 1) if 0 <= k < len(digests)]
+        mine = sha256(account_id.encode()).hexdigest()
+        n = bisect_left(digests, (mine, account_id))
+        beside = [d for d, i in digests[max(n - 1, 0) : n + 2] if i != account_id]
         return next(
             mine[:size]
             for size in range(1, len(mine) + 1)
