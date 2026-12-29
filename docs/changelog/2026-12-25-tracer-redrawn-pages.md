@@ -19,7 +19,7 @@
   answer, there and on the page before the report; the line for a claim no check settles; that a
   record holds two texts, on the record's page, beside its neighbours and under Quoted messages;
   and, on the record's page, everyone a call or a record that writes its sides twice names, and a
-  call's two lengths.
+  call's two lengths. On People and accounts it counts such a record for everyone listed on it.
 - Where: PR #397
 - Verified: 2026-12-25, this PR at 8c017632, cloud container, $0: 1,050 pages of the three public
   development phones (v5 384, Android 13 307, iOS 15 359), drawn at 8c017632 from the case databases

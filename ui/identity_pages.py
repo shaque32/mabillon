@@ -767,7 +767,7 @@ def _held(f: Facts, group: L.AccountGroup) -> str:
             short = out and messages and not calls
             amount = f"{messages:,}" if short else _amount(messages, calls)
             out.append(f"{amount} in {value(file.name)}")
-    return f"{', '.join(out)}." if out else "No message or call with it in the files."
+    return f"{', '.join(out)}." if out else "No message or call was read as from or to it."
 
 
 def _amount(messages: int, calls: int) -> str:
@@ -897,13 +897,16 @@ def _cells(f: Facts, group: L.AccountGroup, link_: Link | None = None) -> str:
             f"<p>{', '.join(q(n.text) for n in more)}</p></details>"
         )
     held = [(x, *f.amounts.get((group.key, x.id), (0, 0))) for x in f.files]
+    # a file can list an account and give no record from or to it that could be read as such
+    lists, unread = f.held_in(group), "none read as from or to it"
     if len(f.files) > FILES:
         parts = [f"{value(x.name)}: {_amount(m, c)}" for x, m, c in held if m or c]
-        amounts = f"<td class='n{'' if parts else ' no'}'>{'<br>'.join(parts) or 'none'}</td>"
+        none = unread if lists else "none"
+        amounts = f"<td class='n{'' if parts else ' no'}'>{'<br>'.join(parts) or none}</td>"
     else:
         amounts = "".join(
             f"<td class='n{'' if m or c else ' no'}'><span class='on'>{value(x.name)}: </span>"
-            f"{_amount(m, c) or 'none'}</td>"
+            f"{_amount(m, c) or (unread if x.id in lists else 'none')}</td>"
             for x, m, c in held
         )
     return (

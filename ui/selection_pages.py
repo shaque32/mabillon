@@ -109,9 +109,9 @@ def _found(audit: SelectionAudit, units: list[Unit], alone: bool = True) -> str:
         )
     passages = [p for u in units for p in u.passages]
     if all(p.exchange == len(p.picked_ids) for p in passages):
-        return f"No other message was sent within an hour of {its}."
+        return f"No other message was found within an hour of {its}."
     also = " or may be" if any(p.maybe for p in passages) else ""
-    return f"Every message sent around {its} is{also} quoted {inside}."
+    return f"Every message found around {its} is{also} quoted {inside}."
 
 
 def _document(files: Files, audit: SelectionAudit, doc: str, title: str, several: bool) -> str:
@@ -228,7 +228,8 @@ def _exhibits(conn: sqlite3.Connection, audit: SelectionAudit) -> str:
         else:
             left = quotes.count_left(audit, [u])
             leaving += bool(left)
-            said = f"leaves out {k.count(left, 'message') if left else 'no message'}"
+            some = k.count(left, "message") if left else "no message found around it"
+            said = f"leaves out {some}"
         rows.append(f"<p><a href='{e(link('/exhibit', id=ex.id))}'>{q(ex.label)} {said}</a></p>")
     if len(rows) <= EXHIBITS:
         return "".join(rows)
@@ -279,7 +280,7 @@ def _tagged(files: Files, audit: SelectionAudit) -> str:
     beside = (
         f"Of the messages sent around {them}, {left:,} {'has' if left == 1 else 'have'} no tag."
         if left
-        else f"No message sent around {them} is without a tag."
+        else f"Every message found around {them} has a tag."
     )
     title = k.count(len(ids), "tagged message")
     if audit.docs:

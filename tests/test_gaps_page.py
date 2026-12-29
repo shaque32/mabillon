@@ -369,9 +369,9 @@ def test_an_opened_gap_says_what_a_reader_needs_to_judge_it(app, views) -> None:
     row = _opened(page, g)
     assert _words(row).startswith(
         "Record Time From Message Last before March 19, 10:48 PM Marc Garage night First after "
-        "March 24, 9:12 AM This phone morning. u at the shop? In the same days this phone holds "
-        "33 SMS, 30 Telegram messages and 1 call. Claims about these dates: C12, C14, C15, D01 "
-        "Read the conversation Words that ask about this gap"
+        "March 24, 9:12 AM This phone morning. u at the shop? In the same days this phone's file "
+        "holds 33 SMS, 30 Telegram messages and 1 call. Claims about these dates: C12, C14, "
+        "C15, D01 Read the conversation Words that ask about this gap"
     )
     for cid in ("C12", "C14", "C15", "D01"):
         assert f"<a href='/claim?id={cid}'>{cid}</a>" in row
@@ -411,7 +411,7 @@ def test_what_the_phone_holds_in_the_same_days_is_counted_from_its_records(app, 
             if r.source_id == g.series.source_id and r.ts_utc and g.start < r.ts_utc < g.end
         ]
         row = _words(_opened(page, g))
-        said = row.split("In the same days this phone holds ", 1)[1].split(".", 1)[0]
+        said = row.split("In the same days this phone's file holds ", 1)[1].split(".", 1)[0]
         assert sum(int(n.replace(",", "")) for n in re.findall(r"[\d,]*\d", said)) == len(within)
         for name in {r.app for r in within if r.kind == "message"}:
             n = sum(r.app == name and r.kind == "message" for r in within)

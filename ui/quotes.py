@@ -315,14 +315,16 @@ class Voice:
     one: str
     many: str
     out: str
+    kept: str
     reply: str
-    alone: tuple[str, str]  # what no other message was sent within an hour of
+    alone: tuple[str, str]  # what no other message was found within an hour of
 
 
 EXHIBIT = Voice(
     "it",
     "them",
     "left out",
+    "in the exhibit",
     "The reply",
     ("it, in that conversation", "them, in that conversation"),
 )
@@ -330,6 +332,7 @@ PARAGRAPH = Voice(
     "this quote",
     "these quotes",
     "not quoted in the document",
+    "quoted in the document",
     "The reply to this message",
     ("this one, in this conversation", "these, in this conversation"),
 )
@@ -398,8 +401,9 @@ def _left_out(files: Files, passages: Sequence[Passage], total: int, v: Voice, o
     them = v.one if one else v.many
     if not total:
         if all(p.exchange == len(p.picked_ids) for p in passages):
-            return f"No other message was sent within an hour of {v.alone[not one]}."
-        return f"No message sent around {them} is {v.out}."
+            return f"No other message was found within an hour of {v.alone[not one]}."
+        also = " or may be" if any(p.maybe for p in passages) else ""
+        return f"Every message found around {them} is{also} {v.kept}."
     gone = f"is {v.out}" if total == 1 else f"are {v.out}"
     what = "message" if total == 1 else f"{number(total)} messages"
     p = passages[0]

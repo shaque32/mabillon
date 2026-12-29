@@ -345,21 +345,22 @@ def others(g: Gap, v: View) -> dict[str, int]:
 
 
 def _same_days(g: Gap, v: View) -> str:
-    """What the phone's other apps and conversations hold while the gap lasts; for a phone with
-    nothing at all, what the other phones hold."""
+    """What the phone's file holds of other apps and conversations while the gap lasts; for a
+    phone with nothing at all, what the other phones hold."""
     sr = g.series
     when = "In the same days" if g.seconds >= 24 * 3600 else "In the same hours"
+    when += " this phone's file holds"
     if sr.scope == "phone":
-        return f"{when} this phone holds no message or call. {_elsewhere(g, v)}".rstrip()
+        return f"{when} no message or call. {_elsewhere(g, v)}".rstrip()
     found = others(g, v)
     if not found:
-        return f"{when} this phone holds no other message or call."
+        return f"{when} no other message or call."
     inside = sr.app if sr.scope == "thread" else None
     each = [held(app, n, " other" if app == inside else "") for app, n in found.items()]
     if inside is not None and inside not in found:
         unit = "" if inside.upper() in OWN_UNIT else " message"
         each.append(f"no other {q(inside)}{unit}")
-    return f"{when} this phone holds {k.listed(each)}."
+    return f"{when} {k.listed(each)}."
 
 
 def _elsewhere(g: Gap, v: View) -> str:

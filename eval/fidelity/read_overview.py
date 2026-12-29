@@ -389,9 +389,11 @@ def _dates(r: PageReader) -> str:
 def _quoted(s: Standing) -> str:
     if not s.r.quotes.paragraphs:
         return "The document quotes no message."
+    if not any(x.sure for xs in s.r.quotes.quotes.values() for x in xs):
+        return "No quote in the document is tied to one message."
     k = s.left_out()
     if not k:
-        return "No message around the document's quotes is left out."
+        return "No message found around the document's quotes is left out."
     return (
         f"{counted(k, 'message')} around the document's quotes {'is' if k == 1 else 'are'} not"
         " quoted in it."

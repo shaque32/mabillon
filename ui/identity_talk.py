@@ -85,6 +85,9 @@ def conversations(
 
 
 def _talks(f: Facts, group: L.AccountGroup) -> list[_Talk]:
+    # a message that writes its sides twice is stored with none: the import lists who is on it
+    own = set(group.account_ids)
+    listed = [i for i, named in f.case.data.named_with_no_side.items() if named & own]
     return [
         _Talk(tid, sid, did or "", app, title or "", n, first or "")
         for tid, sid, did, app, title, n, first in f.conn.execute(
@@ -93,9 +96,10 @@ def _talks(f: Facts, group: L.AccountGroup) -> list[_Talk]:
             " (SELECT thread_id FROM messages WHERE sender_account_id IN"
             " (SELECT value FROM json_each(:accounts)) UNION"
             " SELECT x.thread_id FROM message_recipients r JOIN messages x ON x.id = r.message_id"
-            " WHERE r.account_id IN (SELECT value FROM json_each(:accounts)))"
+            " WHERE r.account_id IN (SELECT value FROM json_each(:accounts)) UNION"
+            " SELECT thread_id FROM messages WHERE id IN (SELECT value FROM json_each(:listed)))"
             " GROUP BY t.id",
-            {"accounts": json.dumps(group.account_ids)},
+            {"accounts": json.dumps(group.account_ids), "listed": json.dumps(listed)},
         )
     ]
 

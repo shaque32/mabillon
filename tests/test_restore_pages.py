@@ -103,8 +103,13 @@ def looks(page: str) -> dict[str, str]:
         # more
         (
             "need 2 more by friday\nfriday hard. saturday\nfine\nthe package will be at marcs",
-            "All 4 lines match the phone records word for word. No other message was sent within "
+            "All 4 lines match the phone records word for word. No other message was found within "
             "an hour of them, in that conversation.",
+        ),
+        (  # "nice" is one word, not looked up: the reply is just that, and may be the one shown
+            "its done\nnice",
+            "1 of its 2 lines is in the phone records. Every message found around it is or may be "
+            "in the exhibit.",
         ),
         (
             "friday hard. saturday\nfine\nthe package will be at marcs",

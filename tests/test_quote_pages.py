@@ -42,7 +42,7 @@ from tests.test_selection import (  # noqa: F401
     conn,
     db,
 )
-from ui import around, quotes, talk
+from ui import around, overview_page, quotes, report_page, talk
 from ui.app import App, Request
 
 TELEGRAM = "thr:item1:Telegram:7"  # with @northstar, the messages paragraph 6 quotes
@@ -534,7 +534,7 @@ def test_a_paragraph_says_what_was_sent_around_its_quotes(db, conn) -> None:  # 
     said = {
         "6": "The two messages sent between these quotes are not quoted in the document.",
         "8": "The reply to this message is not quoted in the document.",
-        "9": "No other message was sent within an hour of this one, in this conversation.",
+        "9": "No other message was found within an hour of this one, in this conversation.",
         "15": "5 messages sent around this quote are not quoted in the document. The quote itself "
         "is only part of a message.",
     }
@@ -602,7 +602,7 @@ def test_the_finding_of_quoted_messages_for_none_one_and_many(db, conn) -> None:
     )
     quote_only("9", "4")
     assert finding(draw(db, "/selection")) == (
-        "No other message was sent within an hour of the government's quotes."
+        "No other message was found within an hour of the government's quotes."
     )
     _reword(conn, "9", "move it", "bring the dog home")
     page = draw(db, "/selection")
@@ -661,8 +661,43 @@ def test_every_message_around_the_quotes_can_be_quoted_too(db, conn) -> None:  #
         )
     # "nice" is a single word, not looked up: a message that is just that may be the one quoted
     assert finding(draw(db, "/selection")) == (
-        "Every message sent around the government's quotes is or may be quoted in its document."
+        "Every message found around the government's quotes is or may be quoted in its document."
     )
+    assert finding(paragraph(db, conn, "8", 1011)) == (
+        "Every message found around this quote is or may be quoted in the document."
+    )
+
+
+def test_case_overview_says_what_was_found_around_the_quotes(db, conn) -> None:  # noqa: F811
+    """And so does the page before the report. Neither says that nothing is left out around quotes
+    that are tied to no message."""
+
+    def said() -> list[str]:
+        overview_page._COUNTED.clear()  # the case is changed here without an entry in its log
+        row = re.search(r"<b>Quoted messages</b><span class='f'>(.*?)</span>", draw(db, "/"))[1]
+        return [words(row), report_page._quoted(conn) + "."]
+
+    assert said() == [
+        "9 messages around the document's quotes are not quoted in it.",
+        "9 messages sent around the document's quotes are not quoted in it.",
+    ]
+    for label, line, page in (
+        (
+            "9",
+            "No message found around the document's quotes is left out.",
+            "Every message found around the document's quotes is quoted in it.",
+        ),
+        ("4", *["No quote in the document is tied to one message."] * 2),  # a name in quotes
+        ("none", *["The document quotes no message."] * 2),
+    ):
+        with conn:
+            conn.execute(
+                "UPDATE govdoc_paragraphs SET text = replace(text, '\"', '')"
+                " WHERE label NOT IN (?, '4') OR ? = 'none'",
+                (label, label),
+            )
+        assert said() == [line, page], label
+    overview_page._COUNTED.clear()
 
 
 def test_a_case_with_no_document_or_no_phone_file_says_what_is_missing(db, conn) -> None:  # noqa: F811
@@ -736,7 +771,7 @@ def test_exhibits_are_told_in_a_row_each_and_many_in_one_fold(db, conn) -> None:
     said = re.findall(r"<a href='/exhibit\?id=[^']+'>(.*?)</a>", page)
     assert sorted(map(words, said)) == [
         "Exhibit 1 leaves out 3 messages",
-        "Exhibit 2 leaves out no message",
+        "Exhibit 2 leaves out no message found around it",
         "Exhibit 3 is not found in the phone records",
     ]
     assert "exhibits, " not in shown(page)
@@ -760,6 +795,11 @@ def test_tagged_messages_no_document_quotes_are_listed_with_their_words(db, conn
     # two of the three others are tagged as well, and quoted
     assert "marked it with a tag. Of the messages sent around it, 1 has no tag." in words(fold)
     assert "The phone files mark 11 messages with a tag, 8 in item1.xlsx" in record(page)
+    with conn:
+        conn.execute("UPDATE messages SET bookmarked = 1 WHERE id = ?", (M(950),))
+    assert "marked them with a tag. Every message found around them has a tag." in words(
+        draw(db, "/selection")
+    )
     # opened from there, the message's page leads back to the list
     host = {**HOST, "referer": f"http://{HOST['host']}/selection"}
     opened = App(db, expert="Test Expert", port=8765).handle(

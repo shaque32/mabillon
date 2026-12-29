@@ -972,6 +972,8 @@ def _quoted(conn: sqlite3.Connection) -> str:
     units = audit.of("document")
     if not units:
         return "The document quotes no message"
+    if not any(u.passages for u in units):
+        return "No quote in the document is tied to one message"
     left = totals(units, audit.same).left_out
     if not left:
         return "Every message found around the document's quotes is quoted in it"

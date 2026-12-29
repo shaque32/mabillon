@@ -802,9 +802,11 @@ def _quoted(audit: SelectionAudit) -> str:
     units = audit.of("document")
     if not units:
         return "The document quotes no message."
+    if not any(u.passages for u in units):
+        return "No quote in the document is tied to one message."
     left = totals(units, audit.same).left_out
     if not left:
-        return "No message around the document's quotes is left out."
+        return "No message found around the document's quotes is left out."
     return (
         f"{k.count(left, 'message')} around the document's quotes {'is' if left == 1 else 'are'} "
         "not quoted in it."

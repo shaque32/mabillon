@@ -15,7 +15,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -331,7 +331,7 @@ class Facts:
 
     @cached_property
     def amounts(self) -> dict[tuple[Key, str], tuple[int, int]]:
-        """(account, file) -> messages it sent or received there, calls it was on there."""
+        """(account, file) -> the messages and the calls there that name it."""
         messages: Counter[tuple[Key, str]] = Counter()
         calls: Counter[tuple[Key, str]] = Counter()
         keys = {a: g.key for a, g in self._by_account.items()}
@@ -354,7 +354,33 @@ class Facts:
         ):
             for k in {keys[a] for a in (sender, receiver) if a in keys}:
                 calls[k, source] += n
+        for call, source, named in self._named_beside():
+            (calls if call else messages).update((k, source) for k in named)
         return {at: (messages[at], calls[at]) for at in messages.keys() | calls.keys()}
+
+    def _named_beside(self) -> Iterator[tuple[bool, str, set[Key]]]:
+        """The records on which the import read more people than the case stores with them: a call
+        with several callers or callees, and a record that writes its sides twice. For each, whether
+        it is a call, its file and the accounts of the people not stored with it."""
+        listed = {i: a | b for i, (a, b) in self.case.data.several_on_a_side.items()}
+        for i, named in self.case.data.named_with_no_side.items():
+            listed[i] = listed.get(i, set()) | named
+        stored: dict[tuple[str, bool, str], set[Key]] = defaultdict(set)
+        for i, call, source, account in self.conn.execute(
+            "WITH listed(id) AS (SELECT value FROM json_each(?))"
+            " SELECT id, 1, source_id, from_account_id FROM calls JOIN listed USING (id) UNION ALL"
+            " SELECT id, 1, source_id, to_account_id FROM calls JOIN listed USING (id) UNION ALL"
+            " SELECT id, 0, source_id, sender_account_id FROM messages JOIN listed USING (id)"
+            " UNION ALL SELECT m.id, 0, m.source_id, r.account_id FROM listed JOIN messages m"
+            " USING (id) JOIN message_recipients r ON r.message_id = m.id",
+            (json.dumps(list(listed)),),
+        ):
+            stored[i, bool(call), source] |= self._keys([account])
+        for (i, call, source), known in stored.items():
+            yield call, source, self._keys(listed[i]) - known
+
+    def _keys(self, accounts: Iterable[str | None]) -> set[Key]:
+        return {self._by_account[a].key for a in accounts if a in self._by_account}
 
     @cached_property
     def _listed_twice(self) -> dict[tuple[Key, str], int]:

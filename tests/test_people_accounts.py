@@ -29,6 +29,7 @@ from core.db import connect
 from core.enrich.records import TEXTS_APART
 from core.identity import links as L
 from core.identity import set_aside
+from core.ingest.account_codes import encoder
 from core.report.html import TWO_TEXTS
 from core.review import actions, activity, audit_log
 from core.review.actions import ReviewError
@@ -36,6 +37,7 @@ from core.review.redecide import redecide
 from core.review.status import claim_states
 from eval import demo
 from eval import first_case_standin as standin
+from tests.test_quote_pages import import_lists
 from ui import identity_pages
 from ui.app import App, Request
 from ui.css.identities import CSS
@@ -627,6 +629,25 @@ def test_a_conversation_is_drawn_whole_with_the_messages_that_use_a_name_in_view
     assert 'Uses the name "sasha"' in words(talks[1])
 
 
+def test_a_conversation_is_drawn_when_its_messages_write_their_sides_twice(app, conn):
+    """No sender or receiver of such a message is stored: the import lists everyone it read on
+    each, and that is how the conversation is one with the account."""
+    add_sokolov(conn)
+    (thread,) = conn.execute(
+        "SELECT thread_id FROM messages WHERE sender_account_id = ? LIMIT 1", (TELEGRAM,)
+    ).fetchone()
+    ids = [i for (i,) in conn.execute("SELECT id FROM messages WHERE thread_id = ?", (thread,))]
+    before = _talks(get(app, link=FIRST))
+    with conn:
+        conn.execute("UPDATE messages SET sender_account_id = NULL WHERE thread_id = ?", (thread,))
+        conn.executemany("DELETE FROM message_recipients WHERE message_id = ?", [(i,) for i in ids])
+        listed = dict.fromkeys(ids, encoder(conn, "item1")([TELEGRAM]))
+        import_lists(conn, ids[0], {"records_with_sides_written_twice": listed})
+    after = _talks(get(app, link=FIRST))
+    assert len(before) == len(after) == 2
+    assert "21 messages, " in words(after[0]) and words(after[0]).count("Unknown sender") == 21
+
+
 def test_a_message_of_two_texts_says_which_was_sent_is_not_known(app, conn):
     """In the conversation and beside the record against the link, since the name may be in only
     one of the texts; a message with no name marked says nothing of quoted words."""
@@ -735,6 +756,64 @@ def test_what_each_file_holds_of_an_account_is_what_its_records_add_up_to(app, c
         ]
         row = page.split(f'{g.app} <span class="q">{g.identifier}</span></th>', 1)[1]
         assert re.findall(r"</span>([^<]*)</td>", row.split("</tr>", 1)[0])[-2:] == cells, g.label
+
+
+def test_a_record_counts_for_everyone_the_import_read_on_it(app, conn):
+    """A call with several callees stores the first of them, and a record that writes its sides
+    twice stores nobody: the import lists everyone it read on each, and the record counts once for
+    each of them. An account a file lists with no such record is never said to have none there."""
+    more, number = "acct:item1:Phone:+19995550123", "+19995550123"
+    call, frm, to = conn.execute(
+        "SELECT id, from_account_id, to_account_id FROM calls WHERE source_id = 'item1' AND"
+        " from_account_id IS NOT NULL AND to_account_id IS NOT NULL ORDER BY id"
+    ).fetchone()
+    msg, sender = conn.execute(
+        "SELECT id, sender_account_id FROM messages WHERE source_id = 'item1' AND"
+        " sender_account_id = ? ORDER BY id",
+        (TELEGRAM,),
+    ).fetchone()
+    with conn:
+        conn.execute(
+            "INSERT INTO accounts VALUES (?, 'item1', 'Calls!99', NULL, 'Phone', ?, NULL)",
+            (more, number),
+        )
+
+    def held() -> list[str]:
+        row = get(app).split(f'Phone <span class="q">{number}</span></th>', 1)[1]
+        return re.findall(r"</span>([^<]*)</td>", row.split("</tr>", 1)[0])[-2:]
+
+    def counted(*accounts: str) -> list[tuple[int, int]]:
+        f = Facts(conn)
+        return [f.amounts.get((f.group(a).key, "item1"), (0, 0)) for a in accounts]
+
+    before = counted(frm, to, sender)
+    assert held() == ["none read as from or to it", "none"]
+    code = encoder(conn, "item1")
+    with conn:
+        sides = {"callers": code([frm]), "callees": code([to, more])}
+        import_lists(conn, call, {"calls_naming_several_on_a_side": {call: sides}})
+    assert held() == ["1 call", "none"] and counted(frm, to, sender) == before
+    with conn:
+        conn.execute(
+            "UPDATE messages SET sender_account_id = NULL, direction = 'unknown' WHERE id = ?",
+            (msg,),
+        )
+        listed = [*code([sender, more]), "someone who could not be read from it"]
+        import_lists(conn, msg, {"records_with_sides_written_twice": {msg: listed}})
+    assert held() == ["1 message, 1 call", "none"] and counted(frm, to, sender) == before
+
+
+def test_an_account_that_carries_the_name_with_no_record_of_its_own_says_what_was_read(app, conn):
+    """A record can name an account and not say, or write twice, which side it is on."""
+    with conn:
+        conn.execute(
+            "INSERT INTO accounts VALUES ('acct:item1:Signal:x9', 'item1', 'Calls!99', NULL,"
+            " 'Signal', 'x9', 'Alexander')"
+        )
+    page = words(get(app, name=SOKOLOV))
+    assert (
+        'Signal x9 Account name "Alexander". No message or call was read as from or to it.' in page
+    )
 
 
 def test_the_change_notice_counts_what_waits_and_stays_until_a_full_audit(app, conn):

@@ -142,9 +142,9 @@ def _finding(q: CaseQuotes) -> str:
         )
     runs = [y for xs in q.exchanges.values() for x in xs for y in (x, *x.copies)]
     if all(len(x.run) == len(x.picks) for x in runs):
-        return "No other message was sent within an hour of the government's quotes."
+        return "No other message was found within an hour of the government's quotes."
     also = " or may be" if any(f.id in q.maybe for x in runs for f in x.run) else ""
-    return f"Every message sent around the government's quotes is{also} quoted in its document."
+    return f"Every message found around the government's quotes is{also} quoted in its document."
 
 
 def _around(r: PageReader) -> str:

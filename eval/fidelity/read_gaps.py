@@ -401,17 +401,17 @@ def _sender(v: Gaps, f: Fact) -> tuple[str, str]:
 
 def _same_days(v: Gaps, g: Stretch) -> str:
     day = (g.end - g.start).total_seconds() >= 24 * 3600
-    when = "In the same days" if day else "In the same hours"
+    when = f"In the same {'days' if day else 'hours'} this phone's file holds"
     if g.scope == "phone":
-        return f"{when} this phone holds no message or call. {v.elsewhere(g)}"
+        return f"{when} no message or call. {v.elsewhere(g)}"
     found = v.held(g)
     if not found:
-        return f"{when} this phone holds no other message or call."
+        return f"{when} no other message or call."
     inside = g.app if g.scope == "thread" else None
     each = [holds(app, n, " other" if app == inside else "") for app, n in found.items()]
     if inside is not None and inside not in found:
         each.append(f"no other {inside}{'' if inside.upper() in OWN_UNIT else ' message'}")
-    return f"{when} this phone holds {listed(each)}."
+    return f"{when} {listed(each)}."
 
 
 def _untimed(v: Gaps, g: Stretch) -> str:

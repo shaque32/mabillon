@@ -300,7 +300,7 @@ def _carries(k: Known, a: Account, words: list[str]) -> str:
         if messages or calls:
             short = held and messages and not calls
             held.append(f"{f'{messages:,}' if short else _amount(messages, calls)} in {s.file}")
-    much = f"{', '.join(held)}." if held else "No message or call with it in the files."
+    much = f"{', '.join(held)}." if held else "No message or call was read as from or to it."
     return f"{a.label} {held_as(a, words)} {much}"
 
 
@@ -398,7 +398,8 @@ def _cells(k: Known, a: Account, in_file: str = "") -> list[str]:
         names += f" {counted(len(more), 'more name')} {', '.join(more)}"
     out = [f"{a.label}{f' in {in_file}' if in_file else ''}", names]
     for s in k.a.files:
-        out.append(f"{s.file}: {_amount(*k.a.held.get((a.key, s.id), (0, 0))) or 'none'}")
+        none = "none read as from or to it" if s.id in a.files else "none"
+        out.append(f"{s.file}: {_amount(*k.a.held.get((a.key, s.id), (0, 0))) or none}")
     return out
 
 

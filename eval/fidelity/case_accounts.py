@@ -112,6 +112,7 @@ class Account:
     ident: str
     ids: list[str] = field(default_factory=list)
     phones: list[str] = field(default_factory=list)  # whose own account it is
+    files: set[str] = field(default_factory=set)  # that list it
     raw: list[tuple[str, str, str, bool]] = field(default_factory=list)  # name, holder, file, ...
 
     @property
@@ -153,6 +154,7 @@ class Accounts:
             k = r.people.one(aid)
             a = self.at[aid] = self.of.setdefault(k, Account(k, app, ident))
             a.ids.append(aid)
+            a.files.add(file)
             a.phones += [phone] if phone else []
             a.raw += [(name, "own", file, False)] if name else []
         self._contacts()
@@ -281,11 +283,15 @@ class Accounts:
 
     @cached_property
     def held(self) -> dict[tuple[Key, str], list[int]]:
-        """(account, file) -> the messages it sent or got there, the calls it was on there."""
+        """(account, file) -> the messages and the calls there that name it: as the case stores
+        them, and as the import lists everyone it read on a record that names several people on one
+        side or writes its sides twice."""
         out: dict[tuple[Key, str], list[int]] = defaultdict(lambda: [0, 0])
         for m in self.f.recs.values():
             if m.kind in ("message", "call"):
-                for k in {self.at[x].key for x in (m.sender, *m.to) if x in self.at}:
+                several = self.f.several.get(m.id, {}).values()
+                more = [*self.f.no_side.get(m.id, ()), *(x for side in several for x in side)]
+                for k in {self.at[x].key for x in (m.sender, *m.to, *more) if x in self.at}:
                     out[k, m.source][m.kind == "call"] += 1
         return out
 

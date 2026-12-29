@@ -63,6 +63,9 @@
   report's sentence with everyone read on it on One record, between the record and the form. Where
   the case holds no sender, receiver, caller, callee or direction, these pages say it is not known,
   never that the file does not give it: the file may name two people, of whom neither was stored.
+  People and accounts counts such a record for everyone read on it, and draws its conversation. Of
+  messages the files do not hold, a page says that none was found, never that none was sent, and
+  Gaps speaks of what a phone's file holds, not the phone.
   (14) Every box or table that scrolls sideways or down can be scrolled with the keyboard and has a
   name a screen reader says.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
