@@ -439,9 +439,10 @@ _HEDGE_KEPT = re.compile(
 )
 # "if" and "unless", but not "asked if he was home"
 _CONDITION = re.compile(
-    r"(?<!\bas )\b(?:unless|provided\s+that|in\s+case|on\s+condition\s+that"
+    r"(?<!\bas )\b(?:[Uu]nless|[Pp]rovided\s+that|[Oo]n\s+condition\s+that"
+    r"|[Ii]n\s+case(?!\s+(?:no\b|number|\d))"
     r"|(?<!ask )(?<!asked )(?<!asking )(?<!asks )(?<!know )(?<!see )(?<!determine )(?<!him )"
-    r"(?<!her )(?<!them )(?<!me )(?<!even )if)\b"
+    r"(?<!her )(?<!them )(?<!me )(?<!even )[Ii]f)\b"
 )
 _CONDITION_KEPT = re.compile(
     r"\b(?:if|unless|provided\s+that|in\s+case|condition\w*|would)\b", re.I
@@ -497,6 +498,16 @@ _MOMENT = re.compile(
     r"\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b(?!:)"
     r"|\b\d{1,2}:\d{2}(?::\d{2})?|\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b|\b\d{4}(?=\s+hours\b)"
     r"|\b\d{1,2}(?=\s*[ap]\.?m\b)",
+    re.I,
+)
+# a day, a month or "that night": the time a count or an absence speaks of
+_A_TIME = re.compile(
+    r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?)(?:\s+\d{1,2}(?:st|nd|rd|th)?\b(?!:))?"
+    r"(?:,?\s+(?:of\s+)?\d{4}\b(?!\s+h))?"
+    r"|\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b"
+    r"|\b(?:that|the\s+same|the\s+next|the\s+following|the\s+previous)"
+    r"\s+(?:day|night|morning|evening|afternoon|week|weekend|month|year)\b|\bin\s+\d{4}\b(?!\s+h)",
     re.I,
 )
 _CALLS = re.compile(r"\bcalls?\b", re.I)
@@ -1146,8 +1157,9 @@ def _moments(s: str) -> set[str]:
     return {re.sub(r"^([a-z]{3})[a-z]*", r"\1", x) for x in said}
 
 
-def _scope(claim: str, source: str) -> list[Limit]:
-    """The period, app and phone a count, an absence or an "all of them" is limited to."""
+def _scope(claim: str, source: str, of_a_set: bool) -> list[Limit]:
+    """The period, app and phone a count, an absence or an "all of them" is limited to; a single
+    day or month only for a count or an absence (`of_a_set`)."""
     out = []
     ranges = [m for m in _RANGE.finditer(source) if _moments(m.group(0))]
     if ranges and not _moments(source) & _moments(claim):
@@ -1158,6 +1170,9 @@ def _scope(claim: str, source: str) -> list[Limit]:
         and (when := safe_type._outside_event(source))
     ):
         out.append(Limit("lost", when))
+    elif of_a_set and not _TIMED.search(claim) and not _A_TIME.search(claim):
+        given = [m for m in _A_TIME.finditer(source) if m.group(0) not in ("may", "march")]  # verbs
+        out += [Limit("lost", _said(m)) for m in given[:1]]
     if (app := _APP.search(source)) and not _APP.search(claim) and not _CALLS.search(claim):
         out.append(Limit("lost", _said(app)))
     held = _HELD_ON.search(source)
@@ -1565,7 +1580,7 @@ def lost_limits(
         out.append(Limit("lost", _said(m)))
     kind = ClaimType(claim_type)
     if kind in _SCOPED or _EVERY.search(claim) or _DENIES.search(claim):
-        out += _scope(claim, source)
+        out += _scope(claim, source, kind in _SCOPED)
     if kind is ClaimType.ABSENCE or _DENIES.search(claim):
         out += _absence(claim, source, para)
     within = _WITHIN.search(source)

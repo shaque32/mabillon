@@ -1266,7 +1266,45 @@ _FILMED = re.compile(
 )
 
 
+# A phone that people sent, received, exchanged or changed is a thing, not a record: "exchanged 14
+# messages and phones", "sent DIAZ a phone". Not one that a message went between, from or to, nor
+# one that a record goes with ("a phone call", "sent the phone two texts").
+_THING = (
+    r"(?:(?:cell|smart|i|tele)?[ -]?phones?|handsets?|devices?|tablets?|computers?|laptops?"
+    r"|(?:SIM|sim)s?(?:\s+cards?)?|memory\s+cards?)"
+)
+_GOES = (
+    r"(?:on|at|in|to|from|by|with|during|before|after|between|via|for|through|and|or|that|which)"
+)
+_ON_ITS_WAY = (
+    r"(?:between|among|on|from|to|via|using|with|by|over|through|in|of|across|at|for|inside|that|which"
+    r"|when|where|while|who|was|were|is|are|had|has|and\s+the|show(?:s|ed)?|;|\.\s)"
+)
+_HANDS_OVER = (
+    r"\b(?:exchang(?:e[sd]?|ing)|sen(?:ds?|t|ding)|receiv(?:e[sd]?|ing)|shar(?:e[sd]?|ing)"
+    r"|gets?|got|forward(?:s|ed|ing)?|post(?:s|ed|ing)?|chang(?:e[sd]?|ing)|return(?:s|ed|ing)?"
+    r")\s+"
+)
+_HANDED_OVER = re.compile(
+    rf"{_HANDS_OVER}(?:"
+    # "sent to DIAZ two phones"
+    r"(?:(?:to|from)\s+(?:(?!the\b)[\w.-]+\s+){1,3}(?=(?:an?|the|his|her|their|two|three|\d+)\s))?"
+    rf"(?:(?!{_ON_ITS_WAY}\b)[\w'\u2019,-]+\s+){{0,9}}?"
+    # "sent messages to DIAZ and a phone"
+    r"|(?:(?!between\b)[\w'\u2019,-]+\s+){0,12}?and\s+(?:(?:an?|his|her|their|another|two|three|\d+)\s+)?)"
+    rf"{_THING}(?=\s+{_GOES}\b|\s*[.,;)]|\s*$)"
+)
+_WAS_HANDED_OVER = re.compile(
+    rf"(?:^|[,;.]\s+|\band\s+)(?:(?!{_ON_ITS_WAY}\b)[\w'\u2019,-]+\s+){{0,5}}?{_THING}\s+"
+    r"(?:was|were|had\s+been)\s+(?:exchanged|sent|received|shared|forwarded|posted|returned|changed)"
+    rf"(?=\s+{_GOES}\b|\s*[.,;)]|\s*$)",
+    re.I,
+)
+
+
 def _done_to_the_phone(bare: str) -> str | None:
+    if m := _HANDED_OVER.search(bare) or _WAS_HANDED_OVER.search(bare):
+        return " ".join(m.group(0).split())
     for m in itertools.chain(_DONE_TO_IT.finditer(bare), _TO_IT_BY.finditer(bare)):
         if m.group("done") not in _REACHES_IT:
             return " ".join(m.group(0).split())

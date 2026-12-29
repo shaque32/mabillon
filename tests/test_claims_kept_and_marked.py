@@ -9,7 +9,7 @@ import time
 import pytest
 
 from core.audit._llm_json import CloudPaused
-from core.claims import extract, left_out, limits, places, written
+from core.claims import extract, guard, left_out, limits, places, written
 from core.claims.extract import names_not_in, quotes_in, whole_words
 from core.claims.places import Place, stray_days
 from core.claims.propose import load_paragraphs, propose_claims
@@ -657,12 +657,12 @@ IF = 'On March 3, 2026, ROSS wrote VANN: "If you pay I will bring the car."'
         (SENT, "The recipient of ROSS's message of March 3, 2026 was VANN.", []),
         (
             'On March 3, 2026, ROSS wrote VANN: "I did not send the money and did not meet DIAZ."',
-            "ROSS wrote VANN that he did not send the money and did not meet DIAZ.",
+            "ROSS wrote VANN on March 3, 2026 that he did not send money and did not meet DIAZ.",
             ["reworded"],
         ),
         (
             SENT,
-            "ROSS wrote VANN that he did not send it and did not meet DIAZ.",
+            "ROSS wrote VANN on March 3, 2026 that he did not send it and did not meet DIAZ.",
             ["reworded", "added"],
         ),
         (IF, "ROSS told VANN on March 3, 2026 that he would bring the car.", ["reworded", "lost"]),
@@ -707,3 +707,66 @@ def test_a_word_that_only_looks_like_a_condition_does_not_hide_a_lost_one():
         claim, "On March 3, 2026, ROSS sent money to VANN if DIAZ paid.", "event"
     )
     assert [x.words for x in found] == ["if"]
+
+
+HANDED = """REYES and DIAZ exchanged 14 messages and phones on March 5, 2026.
+REYES sent DIAZ 14 messages and phones on March 5, 2026.
+REYES received phones from DIAZ on March 5, 2026.
+REYES and DIAZ exchanged two phones on March 5, 2026.
+REYES sent DIAZ a phone on March 5, 2026.
+REYES sent to DIAZ two phones on March 5, 2026.
+REYES sent messages to DIAZ and a phone on March 5, 2026.
+REYES sent DIAZ a SIM card on March 5, 2026.
+REYES changed phones on March 5, 2026.
+14 messages and two phones were exchanged on March 5, 2026.
+A phone was sent to DIAZ on March 5, 2026."""
+BETWEEN_PHONES = """REYES and DIAZ exchanged 14 messages between their phones on March 5, 2026.
+The two phones exchanged 14 messages on March 5, 2026.
+REYES received a phone call from DIAZ on March 5, 2026.
+Item 1 sent the second device two texts on March 5, 2026.
+Item 1 received calls from two phones on March 5, 2026.
+The phone was sent 14 messages on March 5, 2026.
+Item 1 received 14 messages, and the other phone received nine on March 5, 2026."""
+
+
+@pytest.mark.parametrize("kind", ["count", "communication"])
+def test_a_phone_that_changed_hands_is_no_record(kind):
+    """The phones went with the messages, and checks alone could settle the whole claim."""
+    for claim in HANDED.splitlines():
+        moved = rests_outside(claim, kind)
+        assert moved is not None and moved[0] is ClaimType.EVENT, claim
+    for claim in BETWEEN_PHONES.splitlines():
+        assert rests_outside(claim, kind) is None, claim
+
+
+@pytest.mark.parametrize(
+    ("claim", "paragraph", "kind", "lost"),
+    [
+        ("Item 1 shows 14 calls to DIAZ.", "Item 1 shows 14 calls to DIAZ on March 5, 2026.",
+         "count", ["March 5, 2026"]),
+        ("No calls to DIAZ appear on Item 1.",
+         "No calls to DIAZ appear on Item 1 in March 2026.", "absence", ["March 2026"]),
+        ("No calls to DIAZ appear on Item 1.",
+         "That night, no calls to DIAZ appear on Item 1.", "absence", ["That night"]),
+        ("Item 1 shows 14 calls to DIAZ in March 2026.",
+         "Item 1 shows 14 calls to DIAZ on March 5, 2026.", "count", []),
+        ("Item 1 shows 14 calls to DIAZ.", "Item 1 shows 14 calls to DIAZ.", "count", []),
+    ],
+)  # fmt: skip
+def test_a_count_or_an_absence_that_lost_its_day_is_marked(claim, paragraph, kind, lost):
+    """ "Accept all" took it, and the audit tested it against every day on the phone."""
+    assert [x.words for x in limits.lost_limits(claim, paragraph, kind)] == lost
+
+
+def test_a_condition_that_opens_the_sentence_is_marked_too():
+    claim = "REYES called DIAZ at 9:05 p.m. on March 5, 2026."
+    for lead in ("If", "Unless"):
+        said = f"{lead} {claim[:-1]}, the log is wrong."
+        assert [x.words for x in limits.lost_limits(claim, said, "communication")] == [lead]
+    assert not limits.lost_limits(claim, f"In Case No. 26-cr-1, {claim}", "communication")
+
+
+def test_a_range_of_hours_is_no_date():
+    assert guard.names_no_record("REYES called DIAZ between 2130-2245 hours.", "communication")
+    assert guard.names_no_record("REYES called DIAZ from 2130-2245.", "communication")
+    assert not guard.names_no_record("REYES called DIAZ at 21:30 on 2026-03-05.", "communication")

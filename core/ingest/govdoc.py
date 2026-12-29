@@ -109,7 +109,9 @@ from core.ingest import rows_digest
 from core.ingest.source_file import require_sha256
 
 PARSER_VERSION = "govdoc-pdf/6"
-RAISED = "raised_numbers"  # the import's audit-log entry lists them under this name
+# the import's audit-log entry lists these under these names
+RAISED = "raised_numbers"
+ASIDE = "beside_the_text"  # lines set apart from a page's text, such as a stamp (_in_flow)
 
 OCR_MAX_TEXT_CHARS = 50  # a page with fewer text-layer characters than this may be a scan
 OCR_MIN_IMAGE_COVER = 0.5  # ...if images cover at least this share of the page
@@ -329,6 +331,7 @@ class GovDocIngestResult:
     furniture: tuple[tuple[int, str], ...]  # (page, text) left out: header/footer, then marks
     marks: tuple[tuple[int, str], ...] = ()  # (page, mark): the footnote marks among them
     raised: tuple[tuple[int, int, str], ...] = ()  # (page, para_no, number) that stay in the text
+    aside: tuple[int, ...] = ()  # the para_nos of lines set apart from a page's text (_in_flow)
 
 
 # ---------------------------------------------------------------- reading
@@ -2668,6 +2671,7 @@ class _Row:
     end: int
     text: str
     ocr: bool
+    aside: bool = False  # a line set apart from the page's text (_in_flow)
 
 
 RUN_TO_START_MID_DOCUMENT = 3  # numbers in a row that let numbering start above 1
@@ -2809,11 +2813,11 @@ def segment(pages: tuple[PageText, ...], furniture: set[tuple[int, int]]) -> lis
             # the title nor between two parts of one paragraph
             for ln in aside[p.page] if i == 0 else ():
                 para_no += 1
-                out.append(_Row(p.page, para_no, None, ln.start, ln.end, ln.text, p.ocr))
+                out.append(_Row(p.page, para_no, None, ln.start, ln.end, ln.text, p.ocr, True))
         before = (p, body)
     for p, ln in alone:
         para_no += 1
-        out.append(_Row(p.page, para_no, None, ln.start, ln.end, ln.text, p.ocr))
+        out.append(_Row(p.page, para_no, None, ln.start, ln.end, ln.text, p.ocr, True))
     # Footnotes are paragraphs of their own, numbered after the body so a paragraph that runs on
     # past a footnote block keeps one number.
     for parts in notes:
@@ -2953,8 +2957,9 @@ class PdfGovDocIngester:
             if r.start <= pages[r.page - 1].lines[n.line].start < r.end
         )
         return GovDocIngestResult(
-            source, govdoc, paragraphs, pages, ocr_pages, dropped, marks, raised
-        )
+            source, govdoc, paragraphs, pages, ocr_pages, dropped, marks, raised,
+            tuple(r.para_no for r in rows if r.aside),
+        )  # fmt: skip
 
     def ingest_full(self, path: Path, conn: sqlite3.Connection) -> GovDocIngestResult:
         """Parse and write sources, govdocs and govdoc_paragraphs in one transaction.
@@ -2982,6 +2987,7 @@ class PdfGovDocIngester:
                 result.furniture,
                 result.marks,
                 result.raised,
+                result.aside,
             )
         s = result.source
         with conn:
@@ -3027,9 +3033,11 @@ class PdfGovDocIngester:
                 ],
             )
             # The document's rows, bound to the audit log, so a bundle can check them, with the
-            # raised numbers that stay in the text, which the stored text cannot show.
+            # raised numbers that stay in the text and the lines set apart from it, which the
+            # stored text cannot show.
             raised = [{"page": p, "para_no": n, "number": t} for p, n, t in result.raised]
-            rows_digest.log(conn, s.imported_at_utc, s.id, **({RAISED: raised} if raised else {}))
+            seen = {RAISED: raised, ASIDE: list(result.aside)}
+            rows_digest.log(conn, s.imported_at_utc, s.id, **{k: v for k, v in seen.items() if v})
         return result
 
 
@@ -3257,7 +3265,9 @@ def cut_ends(conn: sqlite3.Connection, govdoc_id: str) -> dict[int, CutEnds]:
     the reader split it there, or words are missing. Judged from the stored text: a paragraph
     never opens in lower case, and a numbered paragraph never stops without a full stop. A
     sentence that one of the two halves completes by chance is not seen."""
-    paras = _body_paragraphs(conn, govdoc_id)
+    everything = _body_paragraphs(conn, govdoc_id)
+    aside = _aside(conn, govdoc_id)
+    paras = [p for p in everything if p.para_no not in aside]
     opens: set[int] = set()
     ends: set[int] = set()
     for a, b in zip(paras, paras[1:], strict=False):
@@ -3268,6 +3278,11 @@ def cut_ends(conn: sqlite3.Connection, govdoc_id: str) -> dict[int, CutEnds]:
             opens.add(b.para_no)
     if paras and paras[-1].label is not None and _unfinished(paras[-1].last):
         ends.add(paras[-1].para_no)
+    for i, p in enumerate(everything):  # such a line is read beside the paragraphs it stands by
+        if p.para_no in aside:
+            cut = _cut_at(everything, i)
+            opens |= {p.para_no} if cut.opens else set()
+            ends |= {p.para_no} if cut.ends else set()
     return {n: CutEnds(n in opens, n in ends) for n in sorted(opens | ends)}
 
 
@@ -3280,12 +3295,28 @@ def _cut_at(paras: list[_BodyPara], i: int) -> CutEnds:
     return CutEnds(opens, paras[i].label is not None and _unfinished(paras[i].last))
 
 
+def in_the_text(conn: sqlite3.Connection, govdoc_id: str) -> list[_BodyPara]:
+    """The document's paragraphs in order, without its footnotes and the lines set apart."""
+    aside = _aside(conn, govdoc_id)
+    return [p for p in _body_paragraphs(conn, govdoc_id) if p.para_no not in aside]
+
+
+def _logged(conn: sqlite3.Connection, govdoc_id: str) -> dict:
+    """What the document's import logged beside its rows."""
+    row = conn.execute("SELECT source_id FROM govdocs WHERE id = ?", (govdoc_id,)).fetchone()
+    return (rows_digest.entry(conn, row[0]) if row else None) or {}
+
+
+def _aside(conn: sqlite3.Connection, govdoc_id: str) -> frozenset[int]:
+    """The para_nos of the lines set apart from a page's text. A stamp between two paragraphs
+    must not hide that the second may be the rest of the first."""
+    return frozenset(_logged(conn, govdoc_id).get(ASIDE, ()))
+
+
 def _raised_numbers(conn: sqlite3.Connection, govdoc_id: str, para_no: int) -> dict[int, list[str]]:
     """page -> the raised numbers in the paragraph's text there, as its import logged them."""
-    row = conn.execute("SELECT source_id FROM govdocs WHERE id = ?", (govdoc_id,)).fetchone()
-    logged = rows_digest.entry(conn, row[0]) if row else None
     out: dict[int, list[str]] = {}
-    for n in (logged or {}).get(RAISED, []):
+    for n in _logged(conn, govdoc_id).get(RAISED, []):
         if n["para_no"] == para_no and n["number"] not in out.setdefault(n["page"], []):
             out[n["page"]].append(n["number"])
     return out
@@ -3317,7 +3348,9 @@ def page_break_note(conn: sqlite3.Connection, paragraph_id: str) -> str | None:
         row,
     ).fetchall()
     notes: list[str] = []
-    body = _body_paragraphs(conn, row[0])
+    body = in_the_text(conn, row[0])
+    if all(p.para_no != row[1] for p in body):  # a stamp, read beside the paragraphs it stands by
+        body = _body_paragraphs(conn, row[0])
     at = next((i for i, p in enumerate(body) if p.para_no == row[1]), None)
     cut = CutEnds() if at is None else _cut_at(body, at)
     if cut.opens:

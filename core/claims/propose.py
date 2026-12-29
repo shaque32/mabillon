@@ -40,10 +40,10 @@ from core.ingest.govdoc import (
     _TITLE_END,
     _UNFINISHED,
     CutEnds,
-    _body_paragraphs,
     _BodyPara,
     cut_ends,
     ends_in_abbreviation,
+    in_the_text,
     whole_paragraphs,
 )
 from core.pipeline import claim_digest
@@ -227,7 +227,7 @@ def _cut_ends_of(
     cuts = {}
     for d in {p.govdoc_id for p in paragraphs}:
         cuts[d] = cut_ends(conn, d)
-        body = _body_paragraphs(conn, d)
+        body = in_the_text(conn, d)
         for a, b in zip(body, body[1:], strict=False):
             if a.para_no in cuts[d] and _lacks_only_its_stop(a, b):
                 cuts[d][a.para_no] = replace(cuts[d][a.para_no], ends=False)

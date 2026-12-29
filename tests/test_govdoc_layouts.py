@@ -1196,6 +1196,22 @@ def _notes(conn, r: GovDocIngestResult) -> dict[str, str | None]:
     return {flat(p.text): page_break_note(conn, p.id) for p in r.paragraphs}
 
 
+def test_a_stamp_does_not_hide_that_a_paragraph_may_run_on(tmp_path, conn):
+    """It is read after the page's first paragraph, here the only one, so it stood between the two
+    and nothing said that the second may be the first's rest."""
+    first = body(["2. The log shows four calls that night."])
+    rest = "The last call took place on June 28, 2026."
+    for name, stamp in (("plain", []), ("stamped", [T(400, 60, "FILED 08/14/2026 CLERK")])):
+        path = write(
+            tmp_path / f"{name}.pdf", [body([MET]), [*first, *stamp], body([rest, RETURNED])]
+        )
+        r = PdfGovDocIngester(clock=lambda: FIXED).ingest_full(path, conn)
+        if stamp:
+            assert "FILED 08/14/2026 CLERK" in [flat(p.text) for p in r.paragraphs]
+            assert len(r.aside) == 1
+        assert "may be the rest of paragraph 2" in (_notes(conn, r)[rest] or ""), name
+
+
 def test_both_halves_of_a_cut_sentence_say_so(tmp_path, conn):
     """A header the reader cannot tell from text stands between the halves."""
     pages = [body([MET, "2. None of"]), [T(72, 40, "Affidavit of J. Doe"), *body(["the calls was"
