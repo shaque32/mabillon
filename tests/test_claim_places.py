@@ -237,3 +237,22 @@ def test_set_up_never_says_no_date_beside_a_date_in_digits(day) -> None:
     doc = _doc([("1", text), ("2", "At 9:15 p.m., VANN texted ROSS.")])
     (p,) = pointers(doc[-1].text, doc[-1].id, doc)
     assert p.kind == "date_before" and p.paragraph_id == doc[0].id
+
+
+@pytest.mark.parametrize(
+    ("said", "days"),
+    [
+        ("2026/10/12", ["October 12, 2026"]),
+        ("20261012", ["October 12, 2026"]),
+        ("12-Oct-26", ["October 12, 2026"]),
+        ("12OCT2026-14OCT2026", ["October 12, 2026", "October 14, 2026"]),
+        ("10/12-14/2026", ["October 12, 2026", "October 14, 2026"]),
+        ("10-12-2026-10-14-2026", ["October 12, 2026", "October 14, 2026"]),
+    ],
+)
+def test_a_day_the_paragraph_writes_in_digits_in_any_form_is_not_made_up(said, days) -> None:
+    para = f"Between {said}, ROSS called VANN."
+    for day in days:
+        assert places.stray_days(f"On {day}, ROSS called VANN.", para, ()) == []
+    for day in ("October 16, 2026", "October 12, 2025", "November 12, 2026"):
+        assert places.stray_days(f"On {day}, ROSS called VANN.", para, ()) == [day]

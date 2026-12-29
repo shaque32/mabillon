@@ -218,7 +218,7 @@ def test_a_call_to_the_phone_and_its_own_record_keep_their_type(act):
     assert rests_outside(act + PHONE + ".", ClaimType.COMMUNICATION) is None
 
 
-CALLED = "On May 5, 2026, at 9:05 p.m., REYES called DIAZ."
+CALLED = "On May 5, 2026, at 3:05 p.m., REYES called DIAZ."
 
 
 @pytest.mark.parametrize(
@@ -1127,8 +1127,11 @@ def test_no_day_past_midnight_by_a_length_or_a_later(own) -> None:
         "At 9:50 p.m. ROSS called VANN again.",
     ],
 )
-def test_a_length_that_stays_before_midnight_costs_no_day(own) -> None:
-    assert _kept(NINE, own, "March 5, 2026") == "March 5, 2026"
+def test_a_length_costs_no_day_by_day_and_costs_it_from_the_evening_on(own) -> None:
+    by_day = own.replace("9:", "3:")
+    assert _kept(NINE.replace("9:", "3:"), by_day, "March 5, 2026") == "March 5, 2026"
+    alone = "minutes" not in own
+    assert (_kept(NINE, own, "March 5, 2026") is not None) == alone
 
 
 def test_a_length_told_between_the_two_paragraphs_counts() -> None:

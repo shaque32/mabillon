@@ -202,7 +202,7 @@ def test_no_day_when_a_midnight_may_lie_between(source, own):
 
 
 def test_a_midnight_may_pass_in_a_paragraph_between():
-    own = "At 12:40 a.m., VANN called ROSS."
+    own = "At 12:40 p.m., VANN called ROSS."
     assert _kept("On May 4, 2026" + MET, own, "May 4, 2026") == "May 4, 2026"
     assert _kept("On May 4, 2026" + MET, own, "May 4, 2026", "At 11:50 p.m. VANN left.") is None
 
@@ -212,7 +212,7 @@ def test_a_midnight_may_pass_in_a_paragraph_between():
     [
         ("On May 4, 2026, at 7:50 p.m.", "Later that night, at 9:15 p.m., VANN called ROSS."),
         ("On May 4, 2026, at 7:50 p.m.", "The night of the robbery, at 9:15 p.m., VANN called."),
-        ("On May 4, 2026, at 7:50 p.m.", "Ten minutes later, VANN called ROSS from 7th Street."),
+        ("On May 4, 2026, at 2:50 p.m.", "Ten minutes later, VANN called ROSS from 7th Street."),
         ("On May 4, 2026, at 7:50 p.m.", "On the second phone, a call was made at 9:15 p.m."),
         ("On May 4, 2026, at 7:50 p.m.", 'At 9:15 p.m. VANN wrote "tomorrow, on the 7th".'),
         ("On Monday evening, May 4, 2026", AT_915),

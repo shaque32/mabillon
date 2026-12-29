@@ -18,8 +18,8 @@ Code keeps an answer only when
   ("possibly on", "usually at" are not among them: core/claims/day_words.py); and
 - no time told since the date may lie past a midnight, by the clock or by a length ("within four
   hours of that call"), and each can be placed ("1:15" cannot). Times are read in the order they
-  are told (`_past_a_midnight`): one earlier than the last ends the day. So do the latest time and
-  all lengths together when they come to 10 p.m., and a length code cannot read.
+  are told (`_past_a_midnight`). By day all lengths told are added up; from 6 p.m. on there may be
+  none, and each sentence of the paragraph must give a time of its own.
 Everything else is dropped, right days among them: a wrong day is worse than none. The claim then
 says no day, and Set up points that out (core/claims/pointers.py). The dated sentence goes to the
 claim model as the paragraph's one earlier place (core/claims/places.py). That model may still
@@ -534,12 +534,6 @@ def _midnight_between(own: str, told: Sequence[_Hours]) -> bool:
     return False
 
 
-_LATER = re.compile(
-    r"\b(?:later|afterwards?|thereafter|subsequently|after\s+that(?=\s*[,.;]))\b"
-    r"(?!\s+(?:(?:that|the\s+same)\s+(?:day|evening|afternoon)|identified|determined|learned"
-    r"|confirmed|known)\b)",
-    re.IGNORECASE,
-)
 # "the 9:20 p.m. call": a time told of before
 _THE = re.compile(
     r"\b(?:the|that|this|those|these|his|her|their|its|same|earlier)\s+$", re.IGNORECASE
@@ -551,20 +545,37 @@ _THAT_DAY_AT = re.compile(rf"\b(?:{_THAT_DAY})\s*,?\s+at\s+(?:about\s+|around\s+
 _AT_THAT_DAY = re.compile(rf"\s*(?:on\s+)?(?:{_THAT_DAY})\b", re.IGNORECASE)
 
 
-def _laters(said: str) -> list[re.Match[str]]:
-    """Each "later" with no length before it: "ten minutes later" is read as a length."""
-    ends = {m.end() for m in _LENGTH.finditer(said) if not _NO_LENGTH.match(said, m.start())}
-    return [m for m in _LATER.finditer(said) if len(said[: m.start()].rstrip()) not in ends]
+_OPENS_THAT_DAY = re.compile(
+    rf"\W*(?:\d{{1,3}}[.)]\s*)?(?:(?:later|earlier|also)\s+)?(?:on\s+)?(?:{_THAT_DAY})\b",
+    re.IGNORECASE,
+)
 
 
-# any unit of time, and a length written like a clock ("2:55:10", "a duration of 0:52")
-_A_UNIT = re.compile(r"(?:\b|(?<=\d))(?:seconds|secs?|minutes?|mins?|hours?|hrs?)\b", re.IGNORECASE)
-_LIKE_A_CLOCK = re.compile(r"\b\d+:\d\d:\d\d\b(?!\s*[ap]\.?\s?m\b)", re.IGNORECASE)
+# Any unit of time but "1712 hours" and "the second call", "10800s", "2h", and what is written
+# like a clock but is none ("2:55:10", "175:10", "a duration of 0:52")
+_A_LENGTH = re.compile(
+    r"(?:\b|(?<=\d))(?:seconds|secs?|minutes?|mins?|(?<!\d{4} )(?:hours?|hrs?))\b|\d\s?[smh]\b"
+    r"|\b\d+:\d\d:\d\d\b(?!\s*[ap]\.?\s?m\b)|\b(?:\d{3,}|2[5-9]|[3-9]\d):\d\d\b"
+    r"|\b(?:each|apiece|every|per|apart|several|many|numerous|multiple|repeated\w*|constant\w*)\b",
+    re.IGNORECASE,
+)
+# "six calls", "ten 45-minute calls", "called five times": how often a length may count
+_HOW_MANY = re.compile(
+    rf"(?<![\w:/.#-])(\d{{1,3}}(?:,\d{{3}})*|(?:{'|'.join(_TENS)})(?:-(?:{'|'.join(_ONES[:9])}))?"
+    rf"|{'|'.join(_ONES)}|twice|dozens?|hundreds?|thousands?|scores?)(?=[ -]+[a-z])",
+    re.IGNORECASE,
+)
+
+
+def _most(plain: str) -> int:
+    """The largest number of things the words tell of; "dozens" may be a thousand."""
+    said = [m[1].lower().replace(",", "") for m in _HOW_MANY.finditer(plain)]
+    return max([1, *(2 if w == "twice" else _number(w) or 1000 for w in said)])
 
 
 def _minutes_told(plain: str) -> int | None:
-    """All the lengths the words give, added up; None when one of them is not read in full:
-    "9,900 seconds", "a couple of hours", "lasted 2:55:10"."""
+    """All the lengths the words give, added up; None when one of them is not read in full
+    ("9,900 seconds", "a couple of hours", "lasted 2:55:10") or repeats: "every five minutes"."""
     total, read = 0, []
     for m in _LENGTH.finditer(plain):
         if not _NO_LENGTH.match(plain, m.start()):
@@ -573,12 +584,10 @@ def _minutes_told(plain: str) -> int | None:
                 return None
             total += n
         read.append(m.span())
-    units = [m for m in _A_UNIT.finditer(plain) if not any(s <= m.start() < e for s, e in read)]
-    if any(not re.search(r"\d{4}\s+$", plain[max(0, m.start() - 9) : m.start()]) for m in units):
+    more = [m for m in _A_LENGTH.finditer(plain) if not any(s <= m.start() < e for s, e in read)]
+    if any(total or re.search(r"\d|sec|min|hour|hr", m[0], re.IGNORECASE) for m in more):
         return None
-    if _LIKE_A_CLOCK.search(plain) or any(
-        "UTC" not in m.group(0).upper() for m in pointers._NOT_A_CLOCK.finditer(plain)
-    ):
+    if any("UTC" not in m[0].upper() for m in pointers._NOT_A_CLOCK.finditer(plain)):
         return None
     return total
 
@@ -591,8 +600,10 @@ class _Told:
     clocks: tuple[tuple[places._Clock, bool, bool], ...]
     halves: bool  # a time in it has a.m. or p.m.
     length: int | None  # all its lengths, in minutes; None when one cannot be read
+    most: int  # the largest number of things in it: "six calls"
     back: bool  # "earlier", "before"
-    later: bool  # a "later" with no length, and no time after it
+    evening: bool  # "that night"
+    that_day: bool  # it opens with "that day"
 
 
 def _sentences(text: str) -> tuple[_Told, ...]:
@@ -609,8 +620,10 @@ def _sentences(text: str) -> tuple[_Told, ...]:
                 tuple(clocks),
                 re.search(r"\d\s*[ap]\.?\s?m\b", said, re.IGNORECASE) is not None,
                 _minutes_told(said),
+                _most(_LENGTH.sub(" ", said)),
                 _BEFORE_IT.search(said) is not None,
-                any(not any(c.s > m.start() for c, *_ in clocks) for m in _laters(said)),
+                _EVENING.search(said) is not None,
+                _OPENS_THAT_DAY.match(said) is not None,
             )
         )
     return tuple(out)
@@ -626,31 +639,44 @@ def _which_half(said: Sequence[_Told]) -> bool:
     return twelve and not any(c.at >= 13 * 60 for c in each)
 
 
-def _past_a_midnight(told: Sequence[_Told]) -> bool:
+def _past_a_midnight(told: Sequence[_Told], own: Sequence[_Told]) -> bool:
     """True when a midnight may lie between the dated words and the end of the paragraph. The
     rule asks nothing about what a time or a length belongs to: a list of wordings always lacked
-    one. There is no day when
-    - the latest time told and all the lengths told, added up, come to 10 p.m. or later (9 p.m.
-      with a "later"), or lead back from the earliest time past midnight where the words go back;
-    - a length cannot be read, or they come to an hour or more with no time to count from;
-    - a time is earlier than the one told before it, unless it is "the 9:20 p.m. call" again or
-      "4:10 p.m. that day"."""
-    if _which_half(told) or any(x.length is None for x in told):
+    one. By day the latest time told and every length told, added up and taken as often as the
+    largest number of things told of ("six calls"), stay before 6 p.m.: midnight is six hours off,
+    and the day is kept. From then on it is kept only when no length is told, each sentence of the
+    paragraph gives a time or opens with "that day", and all are before 10 p.m.
+    Never
+    - with a length that cannot be read;
+    - with a time earlier than the one told before it, "the 9:20 p.m. call" again and "4:10 p.m.
+      that day" aside;
+    - where the words go back and the earliest time less the lengths is before 6 a.m.;
+    - with no time beside the date, when that is before noon or an hour or more is told."""
+    said = [*told, *own]
+    if _which_half(said) or any(x.length is None for x in said):
         return True
     seen: list[int] = []
-    for x in told:
+    placed: list[bool] = []  # by sentence: it says when
+    for x in said:
+        placed.append(x.that_day)
         for c, again, that_day in x.clocks:
             if again and c.at in seen:
                 continue
             if seen and c.at < seen[-1] and not that_day:
                 return True
             seen.append(c.at)
-    length = sum(x.length or 0 for x in told)
-    if not seen:
-        return length >= 60
-    if max(seen) + length >= (LATE - 60 if any(x.later for x in told) else LATE):
+            placed[-1] = True
+    length = sum(x.length or 0 for x in said) * max((x.most for x in said), default=1)
+    timed = bool(told and told[0].clocks)  # a time stands beside the date
+    if length >= 60 and not timed:
         return True
-    return any(x.back for x in told) and min(seen) - length < 2 * 60
+    if any(x.back for x in said) and min(seen, default=24 * 60) - length < 6 * 60:
+        return True
+    if not timed and min(seen, default=24 * 60) - length < 12 * 60:
+        return True
+    if max(seen, default=0) + length < 18 * 60 and not any(x.evening for x in said):
+        return False
+    return length > 0 or max(seen, default=0) >= LATE or not all(placed[len(told) :])
 
 
 def _past_midnight(own: str, told: str) -> bool:
@@ -658,7 +684,7 @@ def _past_midnight(own: str, told: str) -> bool:
     return (
         _crosses(_hours(own), then)
         or _midnight_between(own, then)
-        or _past_a_midnight([*_sentences(told), *_sentences(own)])
+        or _past_a_midnight(_sentences(told), _sentences(own))
     )
 
 
@@ -820,11 +846,7 @@ def check(answers: Sequence[_DayOut], doc: Sequence[GovDocParagraph]) -> dict[st
                 or _midnight_between(text, then)
                 or _goes_back(text, source.text)
                 or _past_a_midnight(
-                    [
-                        *_sentences(opening),
-                        *between(a.source, a.paragraph - 1),
-                        *_sentences(text),
-                    ]
+                    [*_sentences(opening), *between(a.source, a.paragraph - 1)], _sentences(text)
                 )
             ):
                 out[own.id] = "a time may be past midnight"

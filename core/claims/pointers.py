@@ -137,13 +137,21 @@ _IN_DIGITS = re.compile(
     re.IGNORECASE,
 )
 _SAYS_A_DATE = re.compile(
-    r"(?:\b(?:on|dated|or\s+about|around|between|since|until|(?:mon|tues|wednes|thurs|fri|satur|sun)"
-    r"day,?|date:?)|^(?:\s*\d{1,3}[.)])?)\s*$",
+    r"(?:\b(?:on|dated|or\s+about|between|since|until|of|from|to|before|after|by|and|through"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day,?|date:?)|^(?:\s*\d{1,3}[.)])?|[\u2013-])\s*$",
+    re.IGNORECASE,
+)
+# "1/2 ounce", "between 1/4 and 1/2 ounce", "1/2 of it": a day is followed by none of these
+_AFTER_A_DAY = re.compile(
+    r"(?:\s*(?:and|or|to|through|[\u2013-])\s*\d{1,2}/\d{1,2})*"
+    r"(?=\s*(?:$|[,;:)]|\.(?!\d))|\s+(?:at|until|around|about|between|in|when|while"
+    r"|(?:and|or|to|through)(?!\s*\d{1,2}/))\b"
+    r"|\s+(?-i:[A-Z]))",
     re.IGNORECASE,
 )
 _SAYS_A_NUMBER = re.compile(
-    r"\b(?:i?os|android|version|v|ver|build|release|firmware|number|num|no|nos|case|file|report|exhibit"
-    r"|item|serial|id|docket|warrant|complaint|incident)\b[.:#]?\s*(?:(?:number|no)\b[.:]?\s*)?#?\s*$",
+    r"\b(?:i?os|android|version|v|ver|build|release|firmware|number|num|no|nos|case|file|exhibit|item"
+    r"|serial|id|docket)\b[.:#]?\s*#?\s*$",
     re.IGNORECASE,
 )
 
@@ -152,7 +160,7 @@ def _days_in_digits(plain: str) -> list[tuple[int, int]]:
     out = []
     for m in _IN_DIGITS.finditer(plain):
         before = plain[max(0, m.start() - 40) : m.start()]
-        if m["short"] and not _SAYS_A_DATE.search(before):
+        if m["short"] and not (_SAYS_A_DATE.search(before) and _AFTER_A_DAY.match(plain, m.end())):
             continue
         if m["full"] and _SAYS_A_NUMBER.search(before):
             continue
