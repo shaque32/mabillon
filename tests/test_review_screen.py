@@ -25,6 +25,7 @@ import pytest
 
 from cli.main import main as cli_main
 from core import pipeline
+from core.audit import zone_hold
 from core.contracts import (
     EvidenceStatus,
     GoldClaim,
@@ -108,7 +109,7 @@ def audited_case(tmp_path_factory) -> Path:
     from core.contracts import ModelRun
 
     path = tmp_path_factory.mktemp("screen") / "case01.db"
-    conn = run_pipeline.build_case("case01", path)
+    conn = run_pipeline.build_case("case01", path, zone_hold.KEPT)
     comps = pipeline.real_components(
         conn,
         replace={"labeler": EverythingSupports(), "reviewer": AcceptsEverything()},
