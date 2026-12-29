@@ -903,9 +903,10 @@ _ZONE_ANSWER_AFTER = "The audit in this report ran before this answer and did no
 
 def _audit_started(conn: sqlite3.Connection) -> tuple[datetime | None, list[dict]]:
     """(when the audit whose checks the report's verdicts rest on started, that audit's claim
-    entries): the latest completed run, or for a verdict re-run the audit its evidence came
-    from. (None, []) before any audit."""
-    run = pipeline.last_run(conn)
+    entries): the run the report shows (pipeline.view_run: the latest completed run, or a newer
+    audit that stopped after finishing some claims), or for a verdict re-run the audit its
+    evidence came from. (None, []) before any audit."""
+    run = pipeline.view_run(conn)
     if run is None:
         return None, []
     source = run.get("evidence_from_run", run["run_id"])
