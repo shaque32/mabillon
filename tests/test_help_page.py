@@ -706,8 +706,8 @@ def test_a_withheld_report_says_so_offers_no_file_and_keeps_the_way_to_reach_us(
 
 def test_after_find_the_file_saved_is_still_the_text_help_showed(app):
     """Find and the words page show no report, so they do not change which one is saved."""
-    shown = html.unescape(re.search(r"<pre class='hlp-file'>(.*?)</pre>", get(app, "/help").text,
-                                    re.S)[1])  # fmt: skip
+    page = get(app, "/help").text
+    shown = html.unescape(re.search(r"<pre class='hlp-file'[^>]*>(.*?)</pre>", page, re.S)[1])
     get(app, "/help", q="absence")
     get(app, "/help", words="1")
     assert get(app, "/help/bug-report.json").text == shown

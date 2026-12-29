@@ -600,3 +600,34 @@ def test_page_markup_carries_no_inline_styles() -> None:
             continue
         text = path.read_text(encoding="utf-8")
         assert "style=" not in text, path.relative_to(ROOT).as_posix()
+
+
+# each box that scrolls on its own, outside One claim, whose panels are links and fields: how the
+# keyboard gets into it
+SCROLLS = {
+    ".navmore > .navmenu": "links",
+    "table": "a window as narrow as a phone's only",
+    ".k-tabs": "links",
+    ".pg-exhibits .exb-form.stay": "fields",
+    ".pg-help .hlp-file": "<pre class='hlp-file' tabindex='0'",
+    ".pg-log .lg-long": "<div class='mono lg-long' tabindex='0'",
+    ".pg-evidence .rc-who ul": "<ul class='rc-names' tabindex='0'",
+    ".pl-recs": "<div class='pl-recs' tabindex='0'",
+}
+
+
+def test_a_box_that_scrolls_can_be_scrolled_with_the_keyboard() -> None:
+    """Safari gives no focus to a box that only scrolls, so one with no link or field in it asks
+    for it. A page draws such a box in one way only."""
+    found = {
+        selector
+        for selector, block in _rules(_app_css())
+        if any(p.startswith("overflow") and re.search("auto|scroll", v) for p, v in block)
+        and not selector.startswith(".pg-claim ")
+    }
+    assert found == set(SCROLLS)
+    ui = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "ui").glob("*.py")))
+    for selector, asks in SCROLLS.items():
+        if asks.startswith("<"):
+            name = re.search(r"class='([^']+)'", asks)
+            assert name and ui.count(f"class='{name[1]}'") == ui.count(asks) > 0, selector

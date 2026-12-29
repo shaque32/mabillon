@@ -790,7 +790,8 @@ class _Decided:
         rows = [self._kept_row(ln, ln.item) for ln in self.lines if ln.item is not None]
         if rows:
             names = ("Log entry", "Time", "Decision", "Record", "Tier now")
-            out.append(f"<div class='pl-recs'>{_table([('', x) for x in names], rows, '')}</div>")
+            table = _table([("", x) for x in names], rows, "")
+            out.append(k.wide(table, "Decisions on records, with their log entries"))
         if len(on.visits) > 2:  # the first and the last are in the sentence
             days: dict[date, list[str]] = {}
             for t in on.visits:

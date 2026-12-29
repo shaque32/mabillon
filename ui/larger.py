@@ -239,6 +239,7 @@ def _compared(files: Files, p: Pair, claims: Sequence[ClaimNearby]) -> str:
         for kind, label in _KINDS
     )
     out += _table(
+        "What each file holds",
         ("Records", f"In {report}", "Found once", "More than once", "Not found",
          f"Only in {full}"), rows,
     )  # fmt: skip
@@ -260,15 +261,20 @@ def _conversations(p: Pair) -> str:
     more = len(threads) - SHOW_THREADS
     return (
         f"<p>Conversations of {full} with messages that {report} does not hold:</p>"
-        + _table(("Conversation", "App", "Messages", f"In {report}"), rows)
+        + _table(
+            "Conversations with messages that only one file holds",
+            ("Conversation", "App", "Messages", f"In {report}"),
+            rows,
+        )
         + (f"<p>{k.count(more, 'more conversation')} not listed.</p>" if more > 0 else "")
     )
 
 
-def _table(heads: Sequence[str], rows: str) -> str:
-    return (
-        f"<div class='pl-recs'><table><thead><tr>{''.join(f'<th>{h}</th>' for h in heads)}</tr>"
-        f"</thead><tbody>{rows}</tbody></table></div>"
+def _table(name: str, heads: Sequence[str], rows: str) -> str:
+    return k.wide(
+        f"<table><thead><tr>{''.join(f'<th>{h}</th>' for h in heads)}</tr></thead>"
+        f"<tbody>{rows}</tbody></table>",
+        name,
     )
 
 

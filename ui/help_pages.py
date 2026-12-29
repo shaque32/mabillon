@@ -819,7 +819,8 @@ def _problem(
             "Mabillon: it remembers the error only while it is open.</p></div></li>"
             # the text this step points to stands right under it
             "<li><div><p>Read it. It is the text below.</p><details><summary>Exactly what the "
-            f"file holds</summary><pre class='hlp-file'>{e(report_text)}</pre></details></div></li>"
+            "file holds</summary><pre class='hlp-file' tabindex='0' role='region' "
+            f"aria-label='The bug report'>{e(report_text)}</pre></details></div></li>"
             f"<li id='support'><div><p>Attach it to an email to {address}.</p>{say}</div></li>"
             "</ol><div><h3>What the bug report holds</h3>"
             "<p>Versions, this computer's system and model setup, the last background job and "

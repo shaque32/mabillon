@@ -64,7 +64,7 @@ def _stored(body: str) -> dict[str, list[str]]:
     """The table of stored values in the last fold of a page that shows a conversation: each
     row's cells as the reader sees them, by its row in the file."""
     record = body.split("<summary>For the record</summary>", 1)[1]
-    table = record.split("<div class='pl-recs'>", 1)[1].split("</table>", 1)[0]
+    table = record.split("<div class='pl-recs'", 1)[1].split("</table>", 1)[0]
     rows = [
         [_text(cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
         for row in table.split("<tr>")[2:]

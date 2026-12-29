@@ -95,7 +95,8 @@ CSS = """
 .pg-run .rn-stand .verdict { font-size: inherit; line-height: var(--l3); }
 .pg-run .rn-stand p { max-width: none; margin: 0; }
 .pg-run .rn-stand .cl { margin: var(--s1) 0 0; text-wrap: balance; }
-.pg-run .rn-stand .cl a { display: inline-block; margin-right: var(--s2); font-weight: 600; }
+.pg-run .rn-stand .cl a { display: inline-block; margin-right: var(--s2); font-size: inherit;
+  line-height: var(--l3); font-weight: 600; }
 .pg-run .rn-stand .none :is(.n, p, svg.i) { color: var(--muted); }
 /* the steps from here on, with a line each */
 .pg-run .rn-next { margin: 0; padding: 0; list-style: none; }

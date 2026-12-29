@@ -1773,7 +1773,10 @@ def _everyone(s: _Shown) -> str:
     others = [a for a in s.members if not s.people.accounts[a].phone]
     rows = "".join(f"<li>{s.people.told(a)}</li>" for a in others)
     summary = f"The {len(others):,} other accounts"
-    return f"<details class='rc-who'><summary>{summary}</summary><ul>{rows}</ul></details>"
+    return (
+        f"<details class='rc-who'><summary>{summary}</summary>"
+        f"<ul class='rc-names' tabindex='0'>{rows}</ul></details>"
+    )
 
 
 def _day_words(day: date | None) -> str:

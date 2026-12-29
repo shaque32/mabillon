@@ -766,9 +766,10 @@ def _table(files: Files, file: File, rows: list[_Values], named: bool) -> str:
             r.way,
         ]
         out.append(f"<tr>{''.join(f'<td>{c}</td>' for c in cells)}<td class='w'>{r.what}</td></tr>")
-    return (
-        f"<div class='pl-recs'><table><thead><tr>{''.join(f'<th>{h}</th>' for h in heads)}</tr>"
-        f"</thead><tbody>{''.join(out)}</tbody></table></div>"
+    return k.wide(
+        f"<table><thead><tr>{''.join(f'<th>{h}</th>' for h in heads)}</tr></thead>"
+        f"<tbody>{''.join(out)}</tbody></table>",
+        "Each record's stored values",
     )
 
 

@@ -147,6 +147,12 @@ def facts(pairs: Iterable[tuple[str, str]], cls: str = "") -> str:
     return f"<dl class='k-facts{f' {cls}' if cls else ''}'>{rows}</dl>"
 
 
+def wide(table: str, name: str) -> str:
+    """A table that can be wider than its box: the box scrolls, with the arrow keys too. name:
+    what the table holds, for a screen reader. Plain text."""
+    return f"<div class='pl-recs' tabindex='0' role='region' aria-label='{e(name)}'>{table}</div>"
+
+
 def made_by(tool: str | None, version: str | None) -> str:
     """The tool that wrote an imported file, and its version, each as the file states it. Many
     files state only the tool, and some state neither."""
