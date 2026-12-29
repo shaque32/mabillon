@@ -64,6 +64,8 @@ def names_a_message(text: str) -> bool:
         after = next((k for k in kinds[i + 1 :] if k not in _BESIDE_CALL), None)
         if kind in _TYPED_KINDS and not (kind in _BESIDE_CALL and after in ("call", "calls")):
             return True
+    if "received" in kinds and not {"call", "calls"} & set(kinds):
+        return True  # "DIAZ received (quote) from REYES"
     return _TYPED_VERBS_RE.search(text) is not None
 
 

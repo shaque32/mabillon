@@ -290,7 +290,20 @@ def test_such_a_name_may_open_the_claim(name: str):
 @pytest.mark.parametrize(
     "name", ["Time", "Over", "Whole", "Various", "Said", "An", "Reading", "DAY", "SAID", "HOLD"]
 )
-@pytest.mark.parametrize("told", ["told {}", "told DIAZ and {}"])
+@pytest.mark.parametrize(
+    "told",
+    [
+        "told {}",
+        "told DIAZ and {}",
+        "sent {}",
+        "told {} via Signal",
+        "told {} using Signal",
+        "told DIAZ, {}, and ORLOV",
+        "told DIAZ, ORLOV, and {}",
+        "and {} told DIAZ",
+        "told DIAZ ({})",
+    ],
+)
 def test_somebody_the_case_does_not_know_by_such_a_name_is_refused(name: str, told: str):
     text = T.replace("told DIAZ", told.format(name))
     assert audit(case(DAY, None), text)[0] is Verdict.UNPROVEN
@@ -378,6 +391,14 @@ def test_words_said_on_an_apps_call_are_not_typed_words(on: str, channels: list[
 def test_an_app_beside_another_apps_call_still_says_typed():
     assert told_or_typed.names_a_message("REYES told DIAZ on Signal after a WhatsApp call")
     assert not told_or_typed.names_a_message("REYES told DIAZ on Signal calls")
+
+
+def test_words_received_were_typed_and_words_of_a_call_received_were_not():
+    got = f'On June 2, 2026, DIAZ received "{QUOTE}" from Marcus Reyes.'
+    who = ("Marcus Reyes", "DIAZ")
+    assert audit(case(LATER, DAY), got, who=who)[0] is Verdict.CONTRADICTED
+    assert told_or_typed.names_a_message("DIAZ received        from REYES")
+    assert not told_or_typed.names_a_message("DIAZ received a call from REYES, who told DIAZ")
 
 
 @pytest.mark.parametrize("other", [("a:reyes", "a:orlov"), ("a:orlov", "a:diaz")])
