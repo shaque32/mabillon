@@ -200,6 +200,11 @@ def parse_ts(value: object) -> datetime | None:
 _TIME_COLUMN = re.compile(r"^(?!.*(?:zone|dur|elapsed|length|len_|update)).*(?:time|date)", re.I)
 
 
+# a UFDR record's text and its time, by the fields that may hold them
+_TEXT_FIELDS = frozenset({"body", "text", "message", "content"})
+_WHEN_FIELDS = frozenset({"timestamp", "datetime", "starttime"})
+
+
 @dataclass
 class Row:
     """One original row: every cell, as text."""
@@ -209,9 +214,26 @@ class Row:
     # the direction the row's own structure states where no cell names one: a UFDR message's
     # parties (the phone's owner as its sender or as a recipient)
     stated: str | None = None
+    # the texts that differ in a UFDR record's own fields (not in a message quoted inside it)
+    own: frozenset[str] = frozenset()
 
     def texts(self) -> list[str]:
         return [v for v in self.cells.values() if v]
+
+    def twice(self, value: str, fields: frozenset[str], sep: str) -> bool:
+        """Whether a value is two or more cells of these fields joined by `sep`: a UFDR record that
+        writes its text or its time twice is stored with both (docs/ingest/sides.md, "Written
+        twice")."""
+        held = {v for k, v in self.cells.items() if v and k.split("#", 1)[0].casefold() in fields}
+        return any(
+            value.startswith(v + sep)
+            and (value[len(v + sep) :] in held or self.twice(value[len(v + sep) :], fields, sep))
+            for v in held
+        )
+
+    def whole(self, body: str) -> bool:
+        """Whether a stored text holds each of the texts the record itself writes, and no other."""
+        return {x.strip() for x in body.split("\n‖\n")} == self.own
 
     def times(self) -> list[tuple[str, datetime]]:
         out = []
@@ -378,13 +400,26 @@ class Ufdr:
             if _tag(c) == "model"
         ]
 
+    @staticmethod
+    def _own(model: ET.Element) -> frozenset[str]:
+        """The texts a record writes in its own fields, spaces at the ends aside."""
+        said = {
+            (v.text or "").strip()
+            for f in model
+            if _tag(f) == "field" and (f.get("name") or "").casefold() in _TEXT_FIELDS
+            for v in f
+            if _tag(v) == "value"
+        }
+        return frozenset(said - {""})
+
     def _message_row(self, locator: str, chat: ET.Element, message: ET.Element) -> Row:
         """A chat message's own fields, with its chat's participants (whom it went to)."""
         cells = self._cells(message)
         for k, v in self._cells(chat, NESTED_ROWS).items():
             if k.split("#", 1)[0] in ("Identifier", "Name"):
                 cells[f"chat {k}"] = v
-        return Row(locator, cells, self._owner_side(message) or self._sender_side(message, chat))
+        side = self._owner_side(message) or self._sender_side(message, chat)
+        return Row(locator, cells, side, self._own(message))
 
     def _sender_side(self, message: ET.Element, chat: ET.Element) -> str | None:
         """The direction a message with no owner mark of its own takes from its chat, when the
@@ -449,7 +484,7 @@ class Ufdr:
             parent, model = model, inner[k]
         if parent is not model and parts[-1].startswith("Messages["):
             return [self._message_row(locator, parent, model)]
-        return [Row(locator, self._cells(model, NESTED_ROWS))]
+        return [Row(locator, self._cells(model, NESTED_ROWS), own=self._own(model))]
 
     def all_rows(self, type_name: str) -> list[Row]:
         """Each model of a type as a row; a chat's messages each a row of their own, so a
@@ -2893,6 +2928,17 @@ class Tracer:
                 )
             ):
                 rep.counts["attachments named by their file"] += 1
+            elif rid.startswith("msg:") and any(
+                len(row.own) > 1 and not row.whole(rec.body or "") for row in rows
+            ):
+                rep.add(
+                    WRONG_VALUE,
+                    "records",
+                    f"{rid} body {(rec.body or '')[:60]!r}",
+                    "its record writes two texts that differ, and not all of them are kept",
+                )
+            elif rec.body and any(row.twice(rec.body, _TEXT_FIELDS, "\n‖\n") for row in rows):
+                rep.counts["texts a record writes twice"] += 1
             elif rec.body and rec.body not in texts and self._joined(rec):
                 rep.counts["texts joined from rows of one second"] += 1
             elif rec.body and rec.body not in texts:
@@ -2909,7 +2955,11 @@ class Tracer:
                     )
             if rec.ts_raw:
                 value = rec.ts_raw.split(" (")[0].strip()
-                if value not in texts:
+                if not rec.ts_utc and any(
+                    row.twice(rec.ts_raw, _WHEN_FIELDS, " | ") for row in rows
+                ):
+                    rep.counts["times a record writes twice"] += 1
+                elif value not in texts:
                     rep.add(
                         WRONG_VALUE, "records", f"{rid} raw {rec.ts_raw}", "not a cell of its row"
                     )

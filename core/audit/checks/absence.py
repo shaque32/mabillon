@@ -79,7 +79,9 @@ class AbsenceCheck(TemplateCheck):
     # (`_unanswered`; overseer, 2026-12-22).
     # 1.4.1: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.4.2: "on or about March 13" passes on that day or stays open, never fails (`about_a_day`).
-    version = "1.4.2"
+    # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
+    # length of it is stored (`CaseData.two_lengths`).
+    version = "1.4.3"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -273,6 +275,11 @@ class AbsenceCheck(TemplateCheck):
                     + ("it was" if len(unanswered) == 1 else "any was")
                     + " answered (logged missed or as voicemail, or with no length above 0): "
                     + shown,
+                    [
+                        f"{r.id} writes two different lengths, so whether it was answered is open"
+                        for r in unanswered
+                        if r.id in data.two_lengths["open"]
+                    ],
                     "Whether such a call is contact is for an examiner to say",
                     notes,
                 ),
@@ -354,7 +361,8 @@ class AbsenceCheck(TemplateCheck):
 
 def _unanswered(data: CaseData, rows: list[Row]) -> list[Row]:
     """The calls among the rows that no record shows were answered: logged missed or as a
-    voicemail, or stored with no length or a length of 0."""
+    voicemail, or stored with no length or a length of 0, unless it writes two above 0."""
+    answered = data.two_lengths["answered"]
     missed = {
         cid for (cid,) in data.conn.execute("SELECT id FROM calls WHERE direction = 'missed'")
     }
@@ -362,7 +370,11 @@ def _unanswered(data: CaseData, rows: list[Row]) -> list[Row]:
         r
         for r in rows
         if r.kind == "call"
-        and (not r.duration_s or r.id in missed or r.call_kind == CallKind.VOICEMAIL)
+        and (
+            (not r.duration_s and r.id not in answered)
+            or r.id in missed
+            or r.call_kind == CallKind.VOICEMAIL
+        )
     ]
 
 

@@ -29,8 +29,9 @@ from core.contracts import (
     check_id,
 )
 from core.enrich.local_time import epoch_note
+from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded as forwarded_records
-from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY
+from core.ingest.cellebrite_common import APPS_READ_KEY, NUMBERED_COPIES_KEY, TWO_LENGTHS_KEY
 from core.zones import device_zones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
@@ -168,6 +169,20 @@ def numbered_copies(conn: sqlite3.Connection) -> set[str]:
     return out
 
 
+def calls_with_two_lengths(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    """The calls whose record writes two different lengths, so that none is stored, as the import
+    listed them: `answered`, each above 0, and `open`, one of them 0 or not read."""
+    out: dict[str, set[str]] = {"answered": set(), "open": set()}
+    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+        try:
+            listed = json.loads(payload_json).get(TWO_LENGTHS_KEY) or {}
+            for k, ids in out.items():
+                ids.update(listed.get(k) or [])
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
 class CaseData:
     """Small lookups, loaded once per check run. Read-only."""
 
@@ -201,6 +216,11 @@ class CaseData:
         # twice, so no count may pass or fail on them
         self.numbered_copies: set[str] = (
             numbered_copies(conn) if "source_coverage" in tables else set()
+        )
+        self.two_lengths: dict[str, set[str]] = (
+            calls_with_two_lengths(conn)
+            if "source_coverage" in tables
+            else {"answered": set(), "open": set()}
         )
         # source id -> the apps it read in full, for a source that read only some apps
         self.apps_read: dict[str, frozenset[str]] = (
@@ -1314,6 +1334,23 @@ def _ends_sentence(quote: str, tail: str) -> bool:
     return not first or first in _SENTENCE_ENDS or _is_emoji(first)
 
 
+def holds_quote(quote: str, body: str) -> bool:
+    """Whether the body contains the quote word-aligned, verbatim but for the fold (fold_text). A
+    record that writes two texts is stored with both, a bar between them (TEXTS_APART): the quote
+    must sit in one of them."""
+    want = fold_text(quote)
+    return any(find_quote(want, fold_text(t)) is not None for t in body.split(TEXTS_APART))
+
+
+def two_texts(row: Row) -> str | None:
+    """Why a message's words settle nothing, when its record writes two different texts
+    (TEXTS_APART): which of them it said is not known, so no check on quoted words passes or fails
+    on it. None for a record with one text."""
+    if TEXTS_APART not in (row.text or ""):
+        return None
+    return f"{row.id} holds two different texts, so what it said is open; it reads {row.text!r}"
+
+
 def sentence_aligned(quote: str, body: str) -> bool:
     """True when some place the quote sits in the body (folded, word-aligned) begins and ends
     where a sentence or clause may: the whole message always does ("ok see you at 5"), as do
@@ -1321,7 +1358,11 @@ def sentence_aligned(quote: str, body: str) -> bool:
     "got the money" in "got the money, come get it". A quote that stops before more words with
     no mark between ("ok see you at 5" in "ok see you at 5 bring the stuff"), or starts inside
     a clause ("text me about it" in "dont text me about it"), does not: code cannot tell whether
-    the words left out change what the quoted ones say."""
+    the words left out change what the quoted ones say. Of two texts (holds_quote), one."""
+    return any(_aligned_in(quote, t) for t in body.split(TEXTS_APART))
+
+
+def _aligned_in(quote: str, body: str) -> bool:
     want, text = fold_text(quote).strip(), fold_text(body)
     # The same fold with each run of spaces that holds a line break kept as one line break: one
     # character for each run either way, so a match in one sits at the same place in the other.
@@ -1340,7 +1381,6 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
     (fold_text). Embedded copies stay in: a copy carrying the words makes a quote-picked check
     rest on a forwarded record, so it comes out inconclusive and names the copy, never a
     changed holds or fails."""
-    want = fold_text(text)
     # The longest piece the fold never changes narrows the scan; it sits in every match as is.
     piece = max(_FOLDED_AWAY.split(text), key=len, default="")
     if piece:
@@ -1348,9 +1388,7 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
     else:
         rows = data.conn.execute(_MSG_SQL + " ORDER BY m.id")
     return [
-        row
-        for row in (_message_row(r, data) for r in rows)
-        if find_quote(want, fold_text(row.text or ""))
+        row for row in (_message_row(r, data) for r in rows) if holds_quote(text, row.text or "")
     ]
 
 

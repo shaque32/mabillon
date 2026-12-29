@@ -141,6 +141,7 @@ READ = re.compile(
             rf"{N} messages? (?:more of this exchange (?:before|after)|more in between), not shown",
             rf"{N} more messages? in this exchange (?:is|are|may be) quoted",
             rf"quotes only part of {N} messages?",
+            rf"{N} (?:tagged )?messages? (?:[^.]{1, 60}? quotes? )?holds? two different texts",
             rf"within an hour of this exchange: (?:{N} of )?{N} messages?",
             rf"lists {N} quiet",
             rf"puts {N} sets of words in quotation marks, in {N} paragraphs?",
@@ -180,6 +181,7 @@ READ = re.compile(
 # How each line on an import's own counts starts, by the name the import stored the count under.
 _IMPORT_NOTES = {
     "tagged_file_ids_repeated": "File ids listed more than once",
+    "calls_side_names_several": "Calls that name more than one caller",
     "calls_with_extra_parties_dropped": "Calls listing more than one caller",
     "messages_with_multiple_senders_first_kept": "Messages listing more than one sender",
     "calls_party_unattributed": "Calls naming a party without saying",
@@ -192,6 +194,8 @@ _IMPORT_NOTES = {
     ),
     "attachments_without_file_reference": "Attachments the package names without pointing",
     "messages_owner_marks_disagree": "Messages whose sender the package marks both",
+    "messages_sides_written_twice": "Messages that name two different senders",
+    "calls_sides_written_twice": "Calls that name two different callers",
     "messages_not_owner_mark_without_known_owner": "Messages whose sender is marked not the",
     "messages_app_notice_without_direction": "Notices an app put in a chat itself",
     "messages_direction_columns_disagree": "Messages whose direction columns disagree",

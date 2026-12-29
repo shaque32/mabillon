@@ -18,6 +18,7 @@ import pytest
 
 from eval.fidelity import plant_faults
 from eval.fidelity import trace_citations as tc
+from eval.synthetic.ufdr import field, many, model, one, report_xml, write_package
 
 ZONE = "America/New_York"
 # 2024-01-15 19:14:03Z is 2:14:03 PM EST
@@ -959,3 +960,37 @@ def test_every_account_is_held_against_the_row_it_was_read_from(tracer):
         (rid, "+1 (555) 000-1111", "+15550001111", rows)
     ]  # as another app writes it
     assert not found()
+
+
+def test_a_text_or_a_time_a_ufdr_record_writes_twice_is_held_by_its_row():
+    cells = {"Body": "hello", "Body#2": "bye", "Name": "Sam"}
+    when = {"TimeStamp": "2026-03-05T21:31:00Z", "TimeStamp#2": "2026-03-05T22:31:00Z"}
+    row = tc.Row("Chat[1]/Messages[1]", cells | when)
+    both = " | ".join(when.values())
+    assert row.twice("hello\n‖\nbye", tc._TEXT_FIELDS, "\n‖\n")
+    assert row.twice(both, tc._WHEN_FIELDS, " | ")
+    for wrong in ("hello", "hello\n‖\nbyes", "Sam\n‖\nbye", "hello\n‖\n", "hello\nbye", both):
+        assert not row.twice(wrong, tc._TEXT_FIELDS, "\n‖\n")
+    assert not row.twice(both.replace("22", "23"), tc._WHEN_FIELDS, " | ")
+
+
+@pytest.mark.parametrize(
+    ("stored", "faults"), [("hello\n‖\nbye", 0), ("hello", 1), ("bye", 1), ("hello\n‖\nquoted", 1)]
+)
+def test_a_text_kept_alone_where_its_record_writes_two_is_a_fault(tmp_path, stored, faults):
+    """The quoted message's own text is no second text of the message that quotes it."""
+    quoted = model("InstantMessage", field("Body", "quoted"))
+    inside = one("EmbeddedMessage", quoted, "InstantMessage")
+    message = [field("Body", "hello"), field("Body", "bye"), field("Body", "hello "), inside]
+    chat = many("Messages", [model("InstantMessage", *message)], "InstantMessage")
+    path = write_package(tmp_path / "p.ufdr", report_xml({"Chat": [model("Chat", chat)]}))
+    (row,) = tc.Ufdr(path, tmp_path).rows("Chat[1]/Messages[1]")
+    assert row.own == {"hello", "bye"}
+    tracer = tc.Tracer.__new__(tc.Tracer)
+    at = "Chat[1]/Messages[1]"
+    rec = tc.Rec(f"msg:p:{at}", "p", at, "message", stored, None, None, None, [])
+    tracer.recs = {rec.id: rec}
+    tracer.pk, tracer.rows_of, tracer._way = {"p": None}, lambda _r: [row], lambda *_a: None
+    rep = tc.Report()
+    tracer.fields({rec.id}, rep)
+    assert len(rep.findings) == faults, rep.findings

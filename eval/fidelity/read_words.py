@@ -32,7 +32,7 @@ from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.case_words import Assumption, CaseWords, Claim, Item, shown
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.claim_state import R0, R1, ClaimStates
-from eval.fidelity.near_misses import day_note
+from eval.fidelity.near_misses import BAR, day_note, texts_in
 from eval.fidelity.page_tree import (
     GAP,
     INLINE,
@@ -776,6 +776,19 @@ class PageReader:
     @staticmethod
     def day_note_of(window: dict | None, f: Fact) -> str:
         return day_note(window, f.utc) or ""
+
+    def beside(self, it: Item) -> str:
+        """What stands beside a cited record: that it holds two texts, and that it is from another
+        day than an approximate date writes."""
+        f = self.facts.recs[it.record]
+        two = (
+            f"This record holds two different texts, apart by a line with {BAR}, and the words"
+            " quoted may be in only one of them. Which one was sent is not known: open the record"
+            " in the tool that made the export."
+            if f.kind == "message" and len(texts_in(f.words)) > 1
+            else ""
+        )
+        return " ".join(x for x in (two, self.day_note(it)) if x)
 
     def label_note(self, it: Item) -> str:
         """Which model labeled an item, and its words."""

@@ -13,9 +13,16 @@ reason, and counted as not checked, never as a match.
 
 Rules, field by field:
 - Field names are compared lower case. A field's value is its first value as written; a field
-  with no value is passed over, and of a field written twice the first with a value counts.
-  Of a model field written twice, the last multiModelField counts, and the last modelField
-  holding a model; a name's models are its multiModelField's, then its modelField's.
+  with no value is passed over, and of a field written twice the first that is not blank counts,
+  but where a rule below reads them all. A call's StartTime counts only where it writes no
+  TimeStamp or DateTime. A model field written twice gives the models of both,
+  in the order written.
+- Written twice with two values: two texts are kept, a line holding ‖ between them; two times
+  that are not one instant (at the precision of the one written less finely; the finer counts) give
+  no UTC time, and both as written, joined by " | " (one with no offset agrees with an instant that
+  a zone from UTC-12 to UTC+14, in quarter hours, shows as it); two lengths give none; two senders
+  (or callers) that are not one party, or a party whose Identifiers are not one party's, whose
+  Roles differ or whose IsPhoneOwner says both, give no direction and no side.
 - app: the message's Source, else (a chat's message) its chat's Source, else "SMS" for a
   top-level SMS or MMS and "unknown" for anything else; a call's Source, else "unknown".
   Stripped of surrounding white space.
@@ -42,8 +49,9 @@ Rules, field by field:
     both have an Identifier and the two are the same (on the phone's own messaging, PHONE_APPS,
     a number by its digits with the 1 of a +1 eleven-digit number dropped, an e-mail in lower
     case), or when neither has one and their Names are the same. A top-level SMS or MMS with a
-    party of no role (the counterpart): the first such party not marked IsPhoneOwner is a
-    recipient of an outgoing message and the sender of an incoming one that names none.
+    party of no role (the counterpart): each such party not marked IsPhoneOwner is a
+    recipient of an outgoing message, and one alone is the sender of an incoming one that names
+    none; of several, which one sent it is not known.
   - The owner's accounts (Owners), wherever in the file they are named: a UserAccount's app
     and identifier (its Username, else its first UserID entry, else its first other entry), or
     a party a record, not one whose statements disagree, marks IsPhoneOwner on a sender,
@@ -65,6 +73,7 @@ Rules, field by field:
     connected or accepted: unknown. Incoming: incoming. Nothing stated: unknown.
 - duration (call): Duration stripped; blank or absent is None (never 0); whole seconds; or
   [d.]hh:mm:ss[.fff] with the fraction dropped; anything else None.
+- message direction columns: every Direction, Folder and Status, by its first word.
 - service (message): its Type or MessageType, with case, spaces, dashes and underscores set
   aside, when it is imessage, sms, mms or rcs; None when neither is, when between them they name
   two, even inside other words ('SMS/MMS'). A field written twice counts with both values. Never
@@ -183,19 +192,15 @@ def text(fields: dict[str, Any], *names: str) -> str | None:
 
 
 def model_list(row: dict[str, Any], *names: str) -> list[dict[str, Any]]:
-    many: dict[str, list[dict[str, Any]]] = {}
-    one: dict[str, dict[str, Any]] = {}
-    for n, slot in (row.get("models") or {}).items():
-        if slot.get("many") is not None:
-            many[key(n)] = slot["many"]
-        if slot.get("one") is not None:
-            one[key(n)] = slot["one"]
-    out: list[dict[str, Any]] = []
-    for n in names:
-        out += many.get(n, [])
-        if n in one:
-            out.append(one[n])
-    return out
+    """Every model of these model fields, in the order written, one written twice included."""
+    slots = [(key(n), slot) for n, slot in (row.get("models") or {}).items()]
+    return [
+        m
+        for n in names
+        for name, slot in slots
+        if name == n
+        for m in slot.get("all") or [*(slot.get("many") or []), *(slot.get("one") or [])]
+    ]
 
 
 def party(m: dict[str, Any]) -> dict[str, Any] | None:
@@ -240,9 +245,55 @@ def squeezed(value: str) -> str:
 # ---------------------------------------------------------------- values
 
 
-def time(fields: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
-    """ts_raw, and ts_utc (an aware datetime) and ts_offset_min or NOT_CHECKED."""
-    value = raw(fields, *names)
+def time(row: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
+    """ts_raw, and ts_utc (an aware datetime) and ts_offset_min or NOT_CHECKED. Two times that
+    cannot be one give no UTC time, and both as written."""
+    values = written(row, *TS) or written(row, *names)
+    read = [one_time(v) for v in values]
+    if len({v.strip() for v in values}) < 2:
+        return read[0] if read else one_time(raw(row.get("fields") or {}, *names))
+    if any(NOT_CHECKED in (t["ts_utc"], clock_of(v)) for v, t in zip(values, read, strict=True)):
+        return {k: NOT_CHECKED for k in ("ts_raw", "ts_utc", "ts_offset_min")}
+    two = {"ts_raw": " | ".join(dict.fromkeys(values)), "ts_utc": None, "ts_offset_min": None}
+    placed = [t for t in read if t["ts_utc"] is not None]
+    # the time written most finely, of those that say an instant if any does
+    best = min(placed or read, key=lambda t: grain(t["ts_raw"]))
+    at = best["ts_utc"] or clock_of(best["ts_raw"])
+    zones = {timedelta(minutes=m) for m in range(-12 * 60, 14 * 60 + 1, 15)}
+    for t in read:
+        # compared at the precision of the one written less finely
+        less = max(best, t, key=lambda x: grain(x["ts_raw"]))
+        apart = short(t["ts_utc"] or clock_of(t["ts_raw"]), less) - short(at, less)
+        if apart not in (zones if placed and t["ts_utc"] is None else {timedelta(0)}):
+            return two
+    return best
+
+
+def clock_of(value: str) -> Any:
+    """A time with no offset, as the clock showed it (None for one that has an offset)."""
+    at = one_time(value)["ts_utc"]
+    return one_time(value.strip() + "Z")["ts_utc"] if at is None else None
+
+
+def grain(value: str) -> int:
+    """How finely a time is written: 0 with a part of a second (less with more digits), 1 to the
+    second, 2 to the minute."""
+    m = re.search(r"\d\d:\d\d(?P<s>:\d\d)?(?P<f>[.]\d+)?", value)
+    if m is None or m["s"] is None:
+        return 2
+    return 1 if m["f"] is None else 1 - min(len(m["f"]) - 1, 6)
+
+
+def short(at: Any, t: dict[str, Any]) -> Any:
+    """`at` cut to the precision `t` is written with."""
+    g = grain(t["ts_raw"])
+    if g == 2:
+        return at.replace(second=0, microsecond=0)
+    keep = 10 ** (6 - (1 - g))
+    return at.replace(microsecond=at.microsecond // keep * keep if g < 1 else 0)
+
+
+def one_time(value: str | None) -> dict[str, Any]:
     if value is None or not value.strip():
         return {"ts_raw": None, "ts_utc": None, "ts_offset_min": None}
     m = _ISO.fullmatch(value.strip())
@@ -266,10 +317,13 @@ def time(fields: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
     return {"ts_raw": value, "ts_utc": utc, "ts_offset_min": minutes}
 
 
-def duration(fields: dict[str, Any]) -> int | None:
-    t = text(fields, "duration")
-    if t is None:
-        return None
+def duration(row: dict[str, Any]) -> int | None:
+    """The call's length; None when it writes two that differ (one not read included)."""
+    lengths = {one_duration(v.strip()) for v in written(row, "duration")}
+    return lengths.pop() if len(lengths) == 1 else None
+
+
+def one_duration(t: str) -> int | None:
     if re.fullmatch(r"\d+", t):
         return int(t)
     m = _SPAN.fullmatch(t)
@@ -282,13 +336,78 @@ def duration(fields: dict[str, Any]) -> int | None:
 def written(row: dict[str, Any], *names: str) -> list[str]:
     """Each filled value of these fields as written, one written twice included."""
     f, further = row.get("fields") or {}, row.get("further") or {}
-    values = [v for n in names for v in (raw(f, n), *further.get(n, ()))]
-    return [v for v in values if v and squeezed(v)]
+    values = [v for n in names for v in (further.get(n) or [raw(f, n)])]
+    return [v for v in values if v and v.strip()]
+
+
+def body_of(row: dict[str, Any]) -> str:
+    """The text as written; two that differ, both, a line holding a bar between them."""
+    texts = written(row, *BODY)
+    if len({t.strip() for t in texts}) > 1:
+        return "\n‖\n".join(texts)
+    return texts[0] if texts else raw(row.get("fields") or {}, *BODY) or ""
+
+
+def party_twice(models: list[dict[str, Any]], app: str) -> bool:
+    """A party that writes its Identifier, Role or IsPhoneOwner (with no Identifier, its Name)
+    twice with two values: row M1' of docs/ingest/sides.md. Identifiers are compared as two
+    members of a chat in `app` are, marks by what they say."""
+    for m in models:
+        idents = {member_key(v.strip(), app) for v in written(m, "identifier")}
+        marks = {v.strip().lower() for v in written(m, "isphoneowner")}
+        says = {"yes" if v in _TRUE else "no" if v in _FALSE else v for v in marks}
+        roles = {v.strip().lower() for v in written(m, "role")}
+        names = set() if idents else {plain(v) for v in written(m, "name")}
+        if max(len(idents), len(says), len(roles), len(names)) > 1:
+            return True
+    return False
+
+
+def plain(name: str | None) -> str:
+    return " ".join((name or "").split()).lower()
+
+
+def two_people(people: list[dict[str, Any]], app: str) -> bool:
+    """Whether any two parties written on one side are not shown to be one: two identifiers, two
+    names (capitals and spaces aside), an identifier and a name it is written without, or the two
+    told apart by IsPhoneOwner."""
+    for n, a in enumerate(people):
+        for b in people[n + 1 :]:
+            if a["ident"] is not None and b["ident"] is not None:
+                if member_key(a["ident"], app) != member_key(b["ident"], app):
+                    return True
+            elif plain(a["name"]) != plain(b["name"]):
+                return True
+            elif {a["ident"], b["ident"]} != {None} and a["owner"] != b["owner"]:
+                return True
+    return False
+
+
+def with_identifier(side: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A side whose first party is a name alone, that name's own identifier written elsewhere on
+    the side put first; any other side as it is."""
+    if not side or side[0]["ident"] is not None:
+        return side
+    named = [
+        p for p in side if p["ident"] is not None and plain(p["name"]) == plain(side[0]["name"])
+    ]
+    return named[:1] + [p for p in side if p is not (named[0] if named else None)]
+
+
+def owner_and_not(people: list[dict[str, Any]], app: str) -> bool:
+    """Whether a side writes one party twice, IsPhoneOwner true once and false once."""
+
+    def who(p: dict[str, Any]) -> tuple[bool, Any]:
+        known = p["ident"] is not None
+        return known, member_key(p["ident"], app) if known else plain(p["name"])
+
+    yes = {who(p) for p in people if p["owner"]}
+    return any(p["not_owner"] and who(p) in yes for p in people)
 
 
 def every(row: dict[str, Any], *names: str) -> list[str]:
     """The same, as compared for a service or a call kind (`squeezed`)."""
-    return [squeezed(v) for v in written(row, *names)]
+    return [s for v in written(row, *names) if (s := squeezed(v))]
 
 
 def named_in(value: str) -> set[str]:
@@ -344,33 +463,28 @@ def call_kind(row: dict[str, Any]) -> str | None:
     return kinds.pop() if len(kinds) == 1 else None
 
 
-def message_direction(fields: dict[str, Any]) -> str | None:
-    """The direction Direction, Folder and Status state read together (docs/ingest/sides.md,
-    S): "unknown" when one says sent and another received, else the one stated, else None."""
+def message_direction(row: dict[str, Any]) -> str | None:
+    """The direction every Direction, Folder and Status states, read together
+    (docs/ingest/sides.md, S): "unknown" when one says sent and another received, else the one
+    stated, else None."""
     said = set()
     for name in ("direction", "folder", "status"):
-        v = text(fields, name)
-        if v is None:
-            continue
-        w = first_word(v)
         ins, outs = (STATUS_IN, STATUS_OUT) if name == "status" else (MSG_IN, MSG_OUT)
-        if w in ins:
-            said.add("incoming")
-        elif w in outs:
-            said.add("outgoing")
+        for v in written(row, name):
+            if first_word(v) in ins:
+                said.add("incoming")
+            elif first_word(v) in outs:
+                said.add("outgoing")
     if len(said) > 1:
         return "unknown"
     return next(iter(said), None)
 
 
-def status_alone(fields: dict[str, Any]) -> bool:
+def status_alone(row: dict[str, Any]) -> bool:
     """Only the Status states the message's direction (docs/ingest/sides.md, rows M7 and M8)."""
-    for name in ("direction", "folder"):
-        v = text(fields, name)
-        if v is not None and first_word(v) in MSG_IN | MSG_OUT:
-            return False
-    v = text(fields, "status")
-    return v is not None and first_word(v) in STATUS_IN | STATUS_OUT
+    if any(first_word(v) in MSG_IN | MSG_OUT for v in written(row, "direction", "folder")):
+        return False
+    return any(first_word(v) in STATUS_IN | STATUS_OUT for v in written(row, "status"))
 
 
 def _connected(v: str) -> bool:
@@ -495,7 +609,7 @@ def _all_parties(m: dict[str, Any]) -> list[dict[str, Any]]:
     """Every party in a model and the models it holds, at any depth."""
     out: list[dict[str, Any]] = []
     for slot in (m.get("models") or {}).values():
-        for x in [*(slot.get("many") or []), *([slot["one"]] if slot.get("one") else [])]:
+        for x in [*(slot.get("many") or []), *(slot.get("one") or [])]:
             if (pt := party(x)) is not None:
                 out.append(pt)
             out += _all_parties(x)
@@ -607,7 +721,7 @@ def is_sender(member: dict[str, Any], sender: dict[str, Any], app: str) -> bool:
     if member["ident"] is not None and sender["ident"] is not None:
         return member_key(member["ident"], app) == member_key(sender["ident"], app)
     if member["ident"] is None and sender["ident"] is None:
-        return member["name"] == sender["name"]
+        return plain(member["name"]) == plain(sender["name"])
     return False
 
 
@@ -648,7 +762,7 @@ def sender_owner(row: dict[str, Any], chat: dict[str, Any] | None) -> str | None
             if k is not None and (not ident or member_key(ident, app) != k):
                 continue
             name = text(m.get("fields") or {}, "name")
-            if k is None and (ident or name != sender.get("name")):
+            if k is None and (ident or plain(name) != plain(sender.get("name"))):
                 continue
         if (v := _mark(m)) is not None:
             said.add(v)
@@ -680,14 +794,17 @@ def owner_named(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
     return any(_mark(m) is True for m in models)
 
 
+def _senders(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every party the record names as its sender."""
+    return [p for m in model_list(row, "from") + _roled(row, {"from"}) if (p := party(m))]
+
+
 def sender_also_receiver(row: dict[str, Any], chat: dict[str, Any] | None) -> bool:
-    """The sender's identifier is a written To party's (docs/ingest/sides.md, row M3)."""
-    sender = _sides(row, chat, marks=False)[0]
-    if sender is None or sender["ident"] is None:
-        return False
+    """An identifier a From names is a written To party's (docs/ingest/sides.md, row M3)."""
     app = message_app(row, chat)
     to = parties(row, "to") + [p for m in _roled(row, _RECEIVER_ROLES) if (p := party(m))]
-    return any(p["ident"] is not None and is_sender(p, sender, app) for p in to)
+    named = {member_key(p["ident"], app) for p in _senders(row) if p["ident"] is not None}
+    return any(p["ident"] is not None and member_key(p["ident"], app) in named for p in to)
 
 
 def sides_disagree(
@@ -696,9 +813,16 @@ def sides_disagree(
     """Rows M1-M6 of docs/ingest/sides.md: why the message's statements disagree, or None.
     `account_apps`: the apps a UserAccount names the owner on (O No counts in M4 only where
     the owner is known for the app, as in M12)."""
-    stated = message_direction(row.get("fields") or {})
+    stated = message_direction(row)
     if stated == "unknown":
         return "direction_columns_disagree"  # M1
+    own = ("from", "to", "parties", "participants") if is_top_sms(row) else (
+        "from", "to", "parties")  # fmt: skip
+    members = model_list(chat, "participants") if chat else []
+    froms = _senders(row)
+    app = message_app(row, chat)
+    if party_twice(model_list(row, *own) + members, app) or two_people(froms, app):
+        return "sides_written_twice"  # M1'
     o = sender_owner(row, chat)
     if o == "both":
         return "owner_marks_disagree"  # M2
@@ -737,15 +861,16 @@ def _sides(
         elif sms:
             counterpart.append(p)
     participants = parties(chat, "participants") if chat else []
-    sender = senders[0] if senders else None
+    sender = next(iter(with_identifier(senders)), None)
     if to:
         recips = list(to)
     elif to_written:
         recips = []  # a To that names no one readable: receivers stated, not known
     elif participants and sender:
         app = message_app(row, chat)
-        recips = [p for p in participants if not is_sender(p, sender, app)]
-        if marks and any(p["owner"] for p in participants if is_sender(p, sender, app)):
+        own = [p for p in participants if any(is_sender(p, s, app) for s in senders)]
+        recips = [p for p in participants if all(p is not o for o in own)]
+        if marks and any(p["owner"] for p in own if is_sender(p, sender, app)):
             # a member that is the sender and marked as the owner's makes the sender the owner
             # (a record whose marks disagree is decided before this is read: sides_disagree)
             sender = {**sender, "owner": True}
@@ -810,9 +935,8 @@ def message(
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
     if own is None or m["direction"] == "outgoing" or sides_disagree(row, chat, apps):
         return m  # M1-M6, or the owner said or known to have sent it
-    f = row.get("fields") or {}
-    stated = message_direction(f)
-    if stated and not status_alone(f):
+    stated = message_direction(row)
+    if stated and not status_alone(row):
         return m  # M9, M10: stated
     if stated == "incoming":
         # M8: also a receiver a mark elsewhere may make a known owner account
@@ -886,7 +1010,6 @@ def _message(
 ) -> dict[str, Any]:
     """The message table of docs/ingest/sides.md, rows in order (`force`: a direction an
     owner mark elsewhere allows, for `message`'s alternatives)."""
-    f = row.get("fields") or {}
     app = message_app(row, chat)
 
     def is_owner(p: dict[str, Any]) -> bool:
@@ -894,12 +1017,11 @@ def _message(
             return True
         return own is not None and own.known((slug(app), p["ident"]))
 
-    body = raw(f, *BODY)
     common = {
         "app": app,
-        "text": body if body is not None else "",
+        "text": body_of(row),
         "service": service(row),
-        **time(f, TS),
+        **time(row, TS),
     }
     apps = frozenset(a for a, _i in own.accounts) if own is not None else frozenset()
     if force is None and sides_disagree(row, chat, apps):
@@ -907,17 +1029,19 @@ def _message(
         return {**common, "direction": "unknown", "party": {"sender": None, "recipients": []}}
 
     sender, recips, counterpart = _sides(row, chat)
-    stated = message_direction(f)
+    stated = message_direction(row)
     o = sender_owner(row, chat)
     r = to_marked_owner(row)
     unsettled = "unknown" if own is not None else NOT_CHECKED
     direction: str
     if force:
         direction = force
-    elif stated and status_alone(f):
+    elif stated and status_alone(row):
         if stated == "outgoing":  # M7 unless the owner is said or known to have sent it
-            known = o == "yes" or bool(sender and is_owner(sender))
-            direction = "outgoing" if known else unsettled
+            # one this record marks not the owner's is never sent by the owner, whatever another
+            # record marks (M7, as M2)
+            known = o == "yes" or bool(o != "no" and sender and is_owner(sender))
+            direction = "outgoing" if known else "unknown" if o == "no" else unsettled
         elif app_notice(sender) and not (
             sender and _withheld(own, app, sender, row, chat, is_owner)
         ):  # M8': a notice's marks are no second word for its Status
@@ -970,9 +1094,9 @@ def _message(
         party_value = NOT_CHECKED  # where the counterpart goes depends on the direction
     else:
         if other:
-            if direction == "outgoing" and account(other[0]) not in recip_ids:
-                recip_ids.append(account(other[0]))
-            elif direction == "incoming" and sender_id is None:
+            if direction == "outgoing":
+                recip_ids += [account(p) for p in other]
+            elif direction == "incoming" and sender_id is None and not two_people(other, app):
                 sender_id = account(other[0])
         party_value = {"sender": sender_id, "recipients": sorted(set(recip_ids))}
     return {**common, "direction": direction, "party": party_value}
@@ -1020,7 +1144,14 @@ def _call_parties(
             to.append(p)
         else:
             unroled.append(p)
-    return frm, to, unroled
+    return with_identifier(frm), with_identifier(to), unroled
+
+
+def call_app(row: dict[str, Any]) -> str:
+    """The app a call's parties are compared as: a phone call names none, and its numbers are
+    compared as the phone's own texts compare them."""
+    app = text(row.get("fields") or {}, "source") or "unknown"
+    return "sms" if app.strip().lower() in ("unknown", "phone") else app
 
 
 def call_sides_disagree(
@@ -1035,14 +1166,20 @@ def call_sides_disagree(
     if columns:
         return "direction_columns_disagree"  # C1
     frm, to, unroled = _call_parties(row)
+    numbers = call_app(row)
+    both = model_list(row, "from", "to", "parties")
+    if party_twice(both, numbers) or two_people(frm, numbers):
+        return "sides_written_twice"  # C1'
+    if any(owner_and_not(side, numbers) for side in (frm, to, unroled)):
+        return "sides_written_twice"  # C1': one party, marked true and false
     known = any(p["owner"] for p in frm + to + unroled) or (
         slug(text(f, "source") or "unknown") in account_apps
     )
     if any(p["owner"] for p in frm) and any(p["owner"] for p in to):
         return "owner_marks_disagree"  # C2
-    if not frm and not to and sum(p["owner"] for p in unroled) > 1:
+    if not frm and not to and len({account(p) for p in unroled if p["owner"]}) > 1:
         return "owner_marks_disagree"  # C3
-    if frm and to and frm[0]["ident"] is not None and frm[0]["ident"] == to[0]["ident"]:
+    if to and to[0]["ident"] is not None and to[0]["ident"] in [p["ident"] for p in frm]:
         return "one_party_both_sides"  # C4
     if direction in ("incoming", "missed") and (
         any(p["owner"] for p in frm) or (known and to and all(p["not_owner"] for p in to))
@@ -1058,18 +1195,24 @@ def call_sides_disagree(
 def _call_sides(
     row: dict[str, Any], direction: str, account_apps: frozenset[str] = frozenset()
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Caller and callee by rows C7-C12 (none on a call rows C1-C6 decide)."""
+    """Caller and callee by rows C7-C13 (none on a call rows C1-C6 decide)."""
     if call_sides_disagree(row, account_apps):
         return None, None
+    app = call_app(row)
+
+    def only(side: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """C13: a side that names two parties not shown to be one stores neither."""
+        return None if not side or two_people(side, app) else side[0]
+
     frm, to, unroled = _call_parties(row)
     if frm or to or not unroled:
-        return (frm[0] if frm else None), (to[0] if to else None)  # C7
+        return only(frm), only(to)  # C7
     owners = [p for p in unroled if p["owner"]]
     others = [p for p in unroled if not p["owner"]]
     if direction == "outgoing":
-        return (owners[0], next(iter(others), None)) if owners else (None, unroled[0])  # C8, C10
+        return only(owners), only(others)  # C8, C10
     if direction in ("incoming", "missed"):
-        return (next(iter(others), None), owners[0]) if owners else (unroled[0], None)  # C9, C11
+        return only(others), only(owners)  # C9, C11
     return None, None  # C12
 
 
@@ -1085,9 +1228,9 @@ def call(row: dict[str, Any], own: Owners | None = None) -> dict[str, Any]:
             "caller": account(caller) if caller else None,
             "callee": account(callee) if callee else None,
         },
-        "duration": duration(f),
+        "duration": duration(row),
         "kind": call_kind(row),
-        **time(f, CALL_TS),
+        **time(row, CALL_TS),
     }
 
 
