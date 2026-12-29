@@ -638,9 +638,16 @@ def test_screen_stops_an_audit_when_the_key_file_cannot_be_read(app, open_case):
     assert app.case == case
 
 
-def test_screen_closes_a_case_whose_database_fails(app, open_case):
-    case, key_id = open_case
-    case.db.with_name(case.db.name + "-journal").mkdir()  # SQLite's own "cannot open" error
+def test_screen_closes_a_case_whose_database_fails(app, open_case, monkeypatch):
+    _, key_id = open_case
+
+    class Failing(db._cipher.Connection):
+        def execute(self, sql: str, *a: object):  # noqa: ANN202
+            if sql.startswith("SELECT"):
+                raise db._cipher.OperationalError("disk I/O error")
+            return super().execute(sql, *a)
+
+    monkeypatch.setattr(db._cipher, "connect", Failing)
     assert get(app, "/setup").header("Location") == "/cases"
     assert app.case is None and encryption.unlocked_key(key_id) is None
     assert "case.db cannot be read" in get(app, "/cases").text
@@ -776,7 +783,9 @@ def test_a_case_that_could_not_be_made_keeps_no_key(tmp_path, monkeypatch):
     monkeypatch.setattr(cases, "apply_schema", full)
     with pytest.raises(OSError, match="No space left"):
         cases.create_case(tmp_path, "Synthetic full", EXPERT, passphrase=PASS)
-    assert not cases._new_recovery and not encryption._keys
+    # other tests' cases may still wait there
+    assert not [p for p in cases._new_recovery if p.is_relative_to(tmp_path)]
+    assert not encryption._keys
 
 
 def test_screen_says_when_the_cases_folder_cannot_be_read(app, open_case, monkeypatch):
@@ -818,7 +827,7 @@ def test_screen_new_case_that_does_not_open_keeps_no_key(app, monkeypatch):
         post(app, "/case/new", name="Synthetic new", encrypt="1", passphrase=PASS,
              passphrase2=PASS)  # fmt: skip
     (case,) = cases.list_cases(app.home)
-    assert app.case is None and protect.is_locked(case) and not cases._new_recovery
+    assert app.case is None and protect.is_locked(case) and case.db not in cases._new_recovery
     post(app, "/case/open", case=case.folder.name, passphrase=PASS)
     assert app.recovery is not None and app.recovery[1] in get(app, "/setup").text
 
