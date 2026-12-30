@@ -44,6 +44,7 @@ from core.audit import (
     claim_sentences,
     claim_terms,
     claim_times,
+    claim_together,
     claim_who,
 )
 from core.audit.claim_calls import CallWords, of_calls_alone, of_each
@@ -810,6 +811,7 @@ class AnswerCheck:
         if not out and (why := claim_roles.second_time(self, claim, answer.parts)):
             out = [why]
         out = out or claim_one.problems(self, claim, answer.parts)
+        out = out or claim_together.problems(self, claim, answer.parts)
         for label, p in zip(labels, answer.parts, strict=True):  # named as the answer wrote it
             read = f"part {p.words[:60]!r}:"
             out = [f"part {label!r}:{x[len(read) :]}" if x.startswith(read) else x for x in out]
