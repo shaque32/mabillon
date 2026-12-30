@@ -909,10 +909,9 @@ def test_the_fields_of_a_table_stay_with_their_rows(tmp_path):
 
 
 def test_a_field_in_a_wide_blank_under_a_longer_line_stays_in_its_sentence(tmp_path):
-    lines = over(typed("1. The call was made", "2. LUNA was"), typed("by REYES to DIAZ.", x=200))
-    page = over(
-        lines, typed("seen at the store.", top=128, x=300), _field("n", "not", 230, 128, 40)
-    )
+    first = over(typed("1. The call was made"), typed("by REYES to DIAZ.", x=200))
+    second = over(typed("2. LUNA was", top=128), typed("seen at the store.", top=128, x=300))
+    page = over(first, second, _field("n", "not", 230, 128, 40))
     got = said(parse(write(tmp_path / "a.pdf", page)))
     assert got[1][2] == "2. LUNA was not seen at the store."
 

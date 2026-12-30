@@ -29,16 +29,17 @@
   plain, stamped and turned (Tesseract 5.3.4), read the same three ways. Two rounds of a
   fresh Opus 5.6 review found 13 and then 8 faults on new layouts; all 21 are fixed, and
   `tests/test_govdoc_pages.py` holds them with the finds.
-- Open: Each review round still found faults, on ever odder layouts, so more are likely. Line numbers are left out of a page only when its text, its count or its margins show that
-  they number lines; else they stay in the text, as on a very short page or a page whose lines are
-  no sentences. A field in a column of its own goes after the label right above it; with no label
-  there it can join the line to its left. A page is read the way most of its sentences run; words
-  that run another way are named and logged, in no paragraph, where main put them in one. A footnote repeated on several pages can still be taken
-  for a page footer. Words inside a picture on a typed page are named, not read. The local model's
-  answer limit (1,024 tokens) can still cut off a long table's answer; step 3 then names the
-  paragraph. No claim-reading run with a model was made on this reader, and no real government
-  document was read. A case imported before keeps its old paragraphs until its document is imported
-  again.
+- Open: Each review round still found faults, on ever odder layouts, so more are likely. Line
+  numbers are left out of a page only when its text, its count or its margins show that they number
+  lines; else they stay in the text, as on a very short page or a page whose lines are no sentences.
+  A field in a column of its own goes after the label right above it; with no label there it can
+  join the line to its left. A page is read the way most of its sentences run; words that run
+  another way are named and logged, in no paragraph, where main put them in one. A footnote repeated
+  on several pages can still be taken for a page footer. Words inside a picture on a typed page are
+  named, not read. The local model's answer limit (1,024 tokens) can still cut off a long table's
+  answer; step 3 then names the paragraph. No claim-reading run with a model was made on this
+  reader, and no real government document was read. A case imported before keeps its old paragraphs
+  until its document is imported again.
 - Affects: capabilities (which documents can be read), customer-facing claims (none may say every
   page is read). Privacy: words from form fields are part of a paragraph and so of a prompt; no
   network change.
