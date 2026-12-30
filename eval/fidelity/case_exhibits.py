@@ -379,10 +379,10 @@ class CaseExhibits:
         core = text
         for k, (at, said, timed) in enumerate(tries):
             for a, x, _ in tries[:k]:
-                if a < at and not any(y < at for y in cut.values()):
+                if a < at:
                     for i in self.counts.numbered(x, at - a):
                         cut.setdefault(i, a)
-            if any(x < at for x in cut.values()):
+            if any(words(text[x:at]) for x in cut.values()):
                 continue
             for i in self.counts.holding(said):
                 how = self._as_written(i, said, timed)

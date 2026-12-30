@@ -141,24 +141,45 @@ def test_random_quotes_are_read_the_same(monkeypatch) -> None:
     assert seen > 5000
 
 
-# a line of an exhibit, a message, and whether it holds the whole line but for a number, so that the
-# words after the colon are not found alone
+# a line of an exhibit, a message, and whether it holds the whole line but for its numbers, so that
+# the words after the colon are not found alone
 OTHER = (
-    ("owe him 500: call now", "owe him 500.50: call now", True),
-    ("500: call me now", "$500: call me now", True),
     ("we want 2: call me now", "we want 2 1/2: call me now", True),
     ("$500 for the car: call me now", "\u20ac500 for the car: call me now", True),
     ("he owes 900 - call me now", "he owes 500 - call me now", True),
+    # the last words are held too, with a sign of their own: the search meets them first
+    ("Petrov: 500 to the lot", "Petrov $500 to the lot", True),
     ("he owes - 900: call me now", "he owes - 500: call me now", True),
     ("Petrov: 900 - call me now", "Petrov: 500 - call me now", True),
     ("he owes 900 ... car: call me now", "he owes 500 for the car: call me now", True),
-    ("call him: bring 900 now", "call him: bring 500 now", False),  # the number stands after it
-    ("3) call me now", "4) call me now", False),  # a numbered line
-    ("8:14 PM 3: call me now", "8:14 PM 4: call me now", False),
+    ("he owes 900 . . . .5 now: call me", "he owes 500 for .5 now: call me", True),
+    ("call him: bring 900 now", "call him: bring 500 now", True),  # the number stands after it
+    ("3) call me now", "4) call me now", True),  # a numbered line may be the message's own
+    ("8:14 PM 3: call me now", "8:14 PM 4: call me now", True),
+    ("come at 8.30: call me now", "come at 8:30: call me now", True),
+    ("3, 4: call me now", "3 4: call me now", True),
+    ("3 4: call me now", "3 4 5: call me now", True),
+    ("ring 919-555-0142: call me now", "ring (919) 555 0142: call me now", True),
     ("Petrov: call me now", "call me now", False),
     ("Petrov 900: call me now", "call me now", False),
-    ("he owes 1500: call me now", "he owes 1,500: call me now", False),  # the same number
+    ("Petrov: call me now", "Orlov: call me now", False),
+    ("he owes five: call me now", "he owes 5: call me now", False),  # a word, and no number
     ("he owes 500: call me now", "he owes 500: call me now", False),
+    ("he owes 500: call me now", "he owes 500, call me now", False),
+    ("he owes \u20ac 5: call me now", "he owes \u20ac5: call me now", False),
+    ("he owes 5 - 6: call me now", "he owes 5-6: call me now", False),
+    ("he owes 20  000: call me now", "he owes 20\u00a0000: call me now", False),
+    ("Petrov 8:14 PM: call me now", "Petrov 9:20 PM: call me now", False),  # a printed label
+    ("3/14/2026 8:14: call me now", "3/14/2026 8:15: call me now", False),
+    ("3/14/2026 500: call me now", "3/14/2026 900: call me now", True),  # its date is the label's
+    ("3/14/2026 500: call me now", "3/15/2026 900: call me now", False),
+    ("March 3, 2026 500: call me now", "March 3, 2026 900: call me now", True),
+    # a list's number in front of the message's own
+    ("3) 437193 is your code", "892734 is your code", False),
+    ("3) 437193 is your code", "4) 437193 is your code", True),
+    ("3) 437193 is your code", "3) 892734 is your code", True),
+    ("he owes 5 - 6: call me now", "he owes 7 - 8: call me now", True),
+    ("3: 500 - 600", "4: 500 - 700", False),  # no word that a message could be known by
 )
 
 
@@ -171,6 +192,36 @@ def test_a_line_held_but_for_a_number_is_not_found_by_its_last_words(
     assert _differ(monkeypatch, line, [held]) == []
     # nor in a message that holds no more than those words, while the first one is in the case
     assert _differ(monkeypatch, line, [held, line[front:]]) == []
+
+
+# numbers of which none is written as another is
+FORMS = (
+    "500 500.50 500,50 1500 1,500 1.500 -500 +500 $500 \u20ac500 500\u20ac 50% 50 5.50 5,50 550"
+    " 5-50 5/50 500k 500\u043a 500th \u00bd 2\u00bd 2 #2"
+).split() + ["2 1/2", "2 500", "1 500", "2 1 2"]
+FRONTS = ("{}", "owe him {}", "Petrov {}", "Petrov: {}", "{} for the car", "item {}, lot 7")
+
+
+@pytest.mark.parametrize("mark", [": ", ") ", "] ", "> ", "| ", " - ", " \u2013 ", " \u2014 "])
+def test_no_two_numbers_written_apart_are_one(monkeypatch, mark) -> None:
+    """Every pair of forms, in front of the mark and behind it."""
+    r = random.Random(mark)  # noqa: S311 - test data
+    for front in FRONTS:
+        for a in FORMS:
+            line = front.format(a) + mark + "call me now"
+            at = len(line) - len("call me now")
+            assert not with_another(line, line, at), line
+            for b in FORMS:
+                held = front.format(b) + mark + "call me now"
+                same = a.strip("#") == b.strip("#")
+                assert with_another(held, line, at) is not same, (line, held)
+                behind = [f"{front.format(7)}{mark}bring {x} now" for x in (a, b)]
+                assert with_another(behind[1], behind[0], at) is not same, behind
+        for a, b in zip(r.sample(FORMS, 6), r.sample(FORMS, 6), strict=True):
+            if {a, b} == {"500k", "500\u043a"}:
+                continue  # the whole line is found, one alphabet read as the other
+            line, held = (front.format(x) + mark + "call me now" for x in (a, b))
+            assert _differ(monkeypatch, line, [held, "call me now"]) == [], (line, held)
 
 
 def test_random_numbers_are_read_whole_the_same() -> None:

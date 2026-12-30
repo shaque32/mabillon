@@ -1,7 +1,10 @@
-"""Whether a message holds a whole line but for a number in it: "owe him 500: call now" beside
-"owe him 500.50: call now", or "$500 for the car: call me" beside "€500 for the car: call me". What
-stands in front of the colon is then the message's own words and no printed label, so the words
-after it are not found alone.
+"""Whether a message holds a whole line but for its numbers: "owe him 500: call now" beside "owe him
+500.50: call now", or "3) call me now" beside "4) call me now". What stands in front of the colon is
+then the message's own words and no printed label, so the words after it are not found alone.
+
+Two numbers are the same only as they are written: "1,500" is not 1500 here, nor "8.30" 8:30. Which
+marks may be set differently in one number is a question with no end, and a line that is refused is
+shown as cut, with the message beside it.
 
 Part of the citation tracer (check_counts.py and case_exhibits.py use it); imports nothing from
 core/ or ui/ on purpose.
@@ -11,62 +14,91 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from eval.fidelity.levelled import level
 from eval.fidelity.near_misses import texts_in
-from eval.fidelity.numbers import money, numbers
-from eval.fidelity.printed_beside import CUT, without_times
+from eval.fidelity.numbers import numbers
+from eval.fidelity.printed_beside import CUT, LABEL_END, only_label, times
 
 _WORD = re.compile(r"[^\W_]+")
+_MARKS = " :)]>|-–—"  # what a printed label ends with
+_BESIDE_A_SIGN = re.compile(r"(?<![^\W_]) | (?![^\W_])")
 
 
 @dataclass(frozen=True)
 class _Said:
-    """One word of a text, or one number with all that belongs to it."""
+    """One word of a text, or the numbers that stand side by side in it with all that is theirs."""
 
     text: str
     at: int  # where it starts
     number: bool
+    count: int = 0  # how many numbers stand side by side
+    after: int = 0  # and how many of them behind the first mark that may end a label
 
-    def digits(self) -> tuple[str, Counter[str]]:
-        """What makes it another number than one set differently ("1,500" and "1500", "€5" and
-        "5€"): its digits, and its letters and currency signs."""
-        return "".join(c for c in self.text if c.isdigit()), Counter(
-            c for c in self.text if c.isalpha() or money(c)
-        )
+
+def _written(text: str) -> str:
+    """A number as it is compared: a space stays only between two digits or letters."""
+    return _BESIDE_A_SIGN.sub("", level(text).replace("\u2044", "/"))
 
 
 @lru_cache(maxsize=4096)
-def _said(text: str) -> tuple[_Said, ...]:
+def _said(text: str, apart: tuple[tuple[int, int], ...] = ()) -> tuple[_Said, ...]:
+    """The words and numbers of a text. Numbers with no word between them are one, but for those
+    in the stretches to keep apart."""
     spots = [m.span() for m in _WORD.finditer(text)]
     # "½" is no word to a pattern of letters and digits in every form a text may write it in
     spots += [(i, i + 1) for i, c in enumerate(text) if unicodedata.category(c) == "No"]
-    counted = numbers(text)
-    joined: list[list[int]] = []
-    for a, b in sorted({*spots, *counted}):
+    joined: list[tuple[int, int]] = []
+    for a, b in sorted({*spots, *numbers(text)}):
         if joined and a < joined[-1][1]:
-            joined[-1][1] = max(b, joined[-1][1])
+            joined[-1] = (joined[-1][0], max(b, joined[-1][1]))
         else:
-            joined.append([a, b])
-    out = []
+            joined.append((a, b))
+
+    def held(at: int) -> tuple[int, int] | None:
+        return next((x for x in apart if x[0] <= at < x[1]), None)
+
+    out: list[list[tuple[int, int]]] = []  # one word each, or the numbers side by side
+    was = False
     for a, b in joined:
-        said = "".join(level(text[a:b]).replace("\u2044", "/").split())
-        if any(c.isalnum() for c in said):
-            out.append(_Said(said, a, any(c.isdigit() for c in said)))
-    return tuple(out)
+        said = level(text[a:b])
+        number = any(c.isdigit() for c in said)
+        if number and was and held(a) is held(out[-1][-1][0]) is None:
+            out[-1].append((a, b))
+        elif any(c.isalnum() for c in said):
+            out.append([(a, b)])
+            was = number
+    words = []
+    for run in out:
+        a, b = run[0][0], run[-1][1]
+        said = level(text[a:b])
+        if not any(c.isdigit() for c in said):
+            words.append(_Said(said, a, False))
+            continue
+        ends = LABEL_END.search(text, run[0][1], b)
+        after = sum(x >= ends.end() for x, _ in run) if ends else 0
+        words.append(_Said(_written(text[a:b]), a, True, len(run), after))
+    return tuple(words)
 
 
-def _run(pieces: list[list[_Said]], held: tuple[_Said, ...], front: int, exact: bool) -> bool:
-    """Whether the held words have each piece in one run, in order. Two numbers may differ, unless
-    exact: ours may stand inside theirs, and one that starts before front may be any other."""
+def _run(
+    pieces: list[list[_Said]],
+    held: tuple[_Said, ...],
+    any_number: bool = False,
+    label: Sequence[tuple[int, int]] = (),
+) -> bool:
+    """Whether the held words have each piece in one run, in order. With any_number, a number may
+    stand against another one; but not a time or a date of a printed label, which is nobody's, nor
+    "3) 437193" against a lone 892734: that one stands where the 437193 does, with no "3)"."""
 
     def same(x: _Said, y: _Said) -> bool:
-        if x.text == y.text or exact or not (x.number and y.number):
-            return x.text == y.text
-        return x.text in y.text or x.at < front and x.digits() != y.digits()
+        if x.text == y.text:
+            return True
+        free = any_number and x.number and y.number and y.count > x.after
+        return free and not any(a <= x.at < b for a, b in label)
 
     at = 0
     for piece in pieces:
@@ -81,24 +113,25 @@ def _run(pieces: list[list[_Said]], held: tuple[_Said, ...], front: int, exact: 
 
 
 def with_another(body: str, said: str, front: int) -> bool:
-    """Whether a message, in one of the texts its record writes, holds these words but for a
-    number: one it writes longer, or, before `front`, where a printed label would end, another
-    one, unless only times and marks stand there beside it, as in a numbered line."""
+    """Whether a message, in one of the texts its record writes, holds these words but for their
+    numbers, any number for any other. `front` is where a printed label would end: its time and
+    date are to be the same."""
+    label = tuple(times(said[:front].rstrip(_MARKS))) if only_label(said[:front]) else ()
     pieces, at = [], 0
     for cut in [*CUT.finditer(said), None]:
         end = cut.start() if cut else len(said)
-        piece = [_Said(x.text, x.at + at, x.number) for x in _said(said[at:end])]
+        shut = tuple((a - at, b - at) for a, b in label if at <= a < end)
+        piece = [replace(x, at=x.at + at) for x in _said(said[at:end], shut)]
         pieces += [piece] if piece else []
         at = cut.end() if cut else end
-    if not any(x.number for piece in pieces for x in piece):
-        return False
-    if not any(c.isalpha() for c in without_times(said[:front])):
-        front = 0
     plain = {x.text for piece in pieces for x in piece if not x.number}
+    if not plain or not any(x.number for piece in pieces for x in piece):
+        return False  # numbers alone are in no message as its own words
+    shown = {level(said[a:b]) for a, b in label}
     for text in texts_in(body):
-        held = _said(text)
+        held = _said(text, tuple(x for x in times(text) if level(text[slice(*x)]) in shown))
         if not plain <= {x.text for x in held}:
             continue
-        if _run(pieces, held, front, False) and not _run(pieces, held, front, True):
+        if _run(pieces, held, True, label) and not _run(pieces, held):
             return True
     return False
