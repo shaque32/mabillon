@@ -378,8 +378,8 @@ def test_a_page_that_says_decisions_are_kept_says_where(root, conn):
     for path in ("/setup", "/setup?open=run", "/identities", "/claim/new", "/request-letter"):
         said = re.findall(r"[^.:;]*decisions[^.:;]* kept[^.:;]*", _page(app, path))
         where = (
-            " kept wherever the audit asks the same question about the same record and gets the "
-            "same answer"
+            " kept where the claim is unchanged and the audit asks the same question about the "
+            "same record and gets the same answer"
         )
         assert said and all(x.endswith(where) for x in said), (path, said)
 
@@ -393,7 +393,7 @@ class _Hesitates(PhraseLabeler):
         return x.model_copy(update={"stance": said})
 
 
-def test_a_decision_is_kept_where_question_record_and_answer_are_the_same(tmp_path):
+def test_a_decision_is_kept_where_claim_question_record_and_answer_are_the_same(tmp_path):
     """What those pages say, on a claim read by the app's own filler (its answer is canned)."""
     words = "dont text me about it, use telegram"
     blank = {"people": ["PETROV"], "quoted_text": words, "accounts": [], "handles": []}
@@ -442,6 +442,11 @@ def test_a_decision_is_kept_where_question_record_and_answer_are_the_same(tmp_pa
     zone("America/New_York")
     assert audit(PhraseLabeler()) == kept
     assert audit(_Hesitates()) == {"sender": {"open"}, "record_time": {"open"}}
+    assert audit(PhraseLabeler()) == kept
+    # the claim without its full stop: the same questions, records and answers
+    (said,) = c.execute("SELECT text FROM claims WHERE id = 'C12'").fetchone()
+    _reword(c, "C12", said.removesuffix("."))
+    assert audit(PhraseLabeler()) == {"sender": {"open"}, "record_time": {"open"}}
     c.close()
 
 
