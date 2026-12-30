@@ -14,6 +14,10 @@ at the file: a confirmed stipulation or a name for its device, a confirmed accou
 accepted claim or an event on the document's paragraphs, or an exhibit. What is left that
 the expert withdrew or rejected, and the model's proposals, go with the file; the entry lists
 their ids, and verify-bundle replays them.
+
+A removed file's rows are wiped: the database file is rewritten without them, and the audit log
+says so (`case.wipe_removed`). When that cannot be done at once, it is done the next time the case
+opens.
 """
 
 from __future__ import annotations
@@ -23,12 +27,14 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from core import db as casedb
 from core.casework.cases import Case, _logged, _now, discard
 from core.review import audit_log
 from core.review.actions import ReviewError, _expert
 
 Clock = Callable[[], datetime]
 ACTION = "case.remove_file"
+WIPED = "case.wipe_removed"  # Mabillon's own entry: every file removed so far is wiped
 
 
 def _ids(conn: sqlite3.Connection, sql: str, *args: object) -> list[str]:
@@ -247,6 +253,32 @@ def delete_rows(conn: sqlite3.Connection, source_id: str) -> dict[str, list[str]
     return gone
 
 
+def to_wipe(conn: sqlite3.Connection) -> bool:
+    """Whether a file was removed since the case's database was last rewritten."""
+    removed, wiped = conn.execute(
+        "SELECT MAX(CASE action WHEN ? THEN seq END), MAX(CASE action WHEN ? THEN seq END)"
+        " FROM audit_log WHERE action IN (?, ?)",
+        (ACTION, WIPED, ACTION, WIPED),
+    ).fetchone()
+    return removed is not None and (wiped is None or wiped < removed)
+
+
+def wipe_removed(conn: sqlite3.Connection, clock: Clock | None = None) -> bool:
+    """Rewrite the case's database without the rows of its removed files, once per removal, and
+    log it. False when there is nothing to wipe, or when the database is in use or the disk is
+    full: nothing changes then, and it is done the next time the case opens."""
+    if not to_wipe(conn):
+        return False
+    if conn.in_transaction:
+        conn.commit()
+    try:
+        conn.execute("VACUUM")
+        _logged(conn, _now(clock), "system", WIPED, {})
+    except casedb.OperationalError:
+        return False
+    return True
+
+
 def remove_file(
     case: Case,
     conn: sqlite3.Connection,
@@ -325,6 +357,7 @@ def remove_file(
     )
     if copy is not None:
         discard(copy)
+    wipe_removed(conn, clock)
     return file_name
 
 

@@ -34,6 +34,7 @@ from pathlib import Path
 
 from core import db as casedb
 from core import encryption
+from core.casework import remove
 from core.casework.cases import (
     DB_NAME,
     OWNER_ONLY_DIR,
@@ -202,6 +203,8 @@ def _copy(case: Case, conn: sqlite3.Connection, dest: Path) -> BackedUp:
     out = _connect_like(conn, dest_db, case)
     try:
         conn.backup(out)
+        if remove.to_wipe(conn):  # a removed file's rows never go into a new backup
+            out.execute("VACUUM")
     finally:
         out.close()
     files += 1

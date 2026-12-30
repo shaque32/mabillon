@@ -607,7 +607,7 @@ def _refuse_unusable_report(
                 f"nothing was imported. Import it again with {other}, or let Mabillon work it out"
             )
     if problem is not None:
-        from core.casework.remove import ACTION, delete_rows
+        from core.casework.remove import ACTION, delete_rows, wipe_removed
 
         row = conn.execute("SELECT kind, sha256 FROM sources WHERE id = ?", (source_id,)).fetchone()
         with conn:
@@ -629,6 +629,7 @@ def _refuse_unusable_report(
                 "reason": f"refused on import: {problem}"[:500],
             },
         )
+        wipe_removed(conn, clock)
         raise _Unusable(problem)
 
 
