@@ -389,14 +389,19 @@ def test_the_identities_page_saves_and_offers_aliases(conn):
     conn.commit()
     db_path = Path(conn.execute("PRAGMA database_list").fetchone()[2])
     app = App(db_path, expert="Test Expert", port=8765)
-    page = _get(app, "/identities").text
-    assert "Also called in the document" in page and "Add as another name" in page
-    assert _post(app, "/person/alias/add", id=PETROV, alias="SUBJECT-1").status == 303
+    page = app.handle(Request("GET", "/identities", {"name": "SUBJECT-1"}, dict(HOST))).text
+    assert 'Who is <span class="q">SUBJECT-1</span>?' in page
+    assert "Also called in the document" in page and "Another name for someone here" in page
+    asked = {"name": "SUBJECT-1", "who": "other", "same_as": PETROV}
+    assert _post(app, "/person/add", **asked).status == 303
     assert app.flash and not app.flash[1] and "SUBJECT-1" in app.flash[0]
+    assert "SUBJECT-1" not in {u.name for u in L.unplaced_names(conn, L.load(conn).persons)}
     _post(app, "/person/aliases", id=PETROV, aliases="SUBJECT-1, DP", next="/identities")
     assert app.flash and not app.flash[1]
     _post(app, "/person/aliases", id=PETROV, aliases="REYES")  # Marcus Reyes's surname
     assert app.flash and app.flash[1]
+    page = _get(app, "/identities").text
+    assert "value='REYES'" in page  # what was typed comes back once, to correct it
     page = _get(app, "/identities").text
     assert "value='SUBJECT-1, DP'" not in page  # stored order is by alias
     assert "value='DP, SUBJECT-1'" in page

@@ -24,7 +24,9 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
+from eval.fidelity.case_accounts import Accounts
 from eval.fidelity.case_facts import MONTHS, Fact, Facts, day_and_clock, utc
+from eval.fidelity.case_people import People
 from eval.fidelity.case_quotes import CaseQuotes
 from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.case_words import Assumption, CaseWords, Claim, Item, shown
@@ -159,8 +161,13 @@ class PageReader:
             read_claim,
             read_claim_words,
             read_claims,
-            read_evidence,
+            read_front,
+            read_gaps,
             read_leads,
+            read_overview,
+            read_people,
+            read_quoted,
+            read_record,
             read_report,
             read_selection,
             read_timeline,
@@ -172,16 +179,24 @@ class PageReader:
             read_claim,
             read_claim_words,
             read_claims,
-            read_evidence,
+            read_front,
+            read_gaps,
             read_leads,
+            read_overview,
+            read_people,
+            read_quoted,
+            read_record,
             read_report,
             read_selection,
             read_timeline,
         )
         self._names: dict[str, set[str]] = {}
         self.states = ClaimStates(facts, words)
+        self.people = People(facts, words)
+        self.record: object = None  # what a record's own page is about (read_record.py)
         self.zones = PhoneZones(facts, words)
         self._quotes: CaseQuotes | None = None
+        self._accounts: Accounts | None = None
         self._timeline: CaseTimeline | None = None
         self.kind = self.page = ""
         self.claim: Claim | None = None
@@ -192,13 +207,14 @@ class PageReader:
         self.claim_words = 0  # the lists of a claim's own words on the page being read
         self.out: list[Fault] = []
         self.done: set[int] = set()
+        self.shells: dict[int, Node] = {}  # the boxes read part by part
 
     def read(self, kind: str, name: str, page: str, claim: str | None = None) -> list[Fault]:
         self.kind, self.page, self.out, self.done = kind, name, [], set()
         self.heard: Counter[int] = Counter()  # how often the page says each fixed sentence
         self.fired: Counter[str] = Counter()  # how many elements each rule read
         self.claim = self.words.claims.get(claim or "")
-        self.claim_words = 0
+        self.claim_words, self.record, self.shells = 0, None, {}
         if kind == "report":
             self.leads["report"], self.report_read = {}, True
         elif kind == "claim":
@@ -216,6 +232,8 @@ class PageReader:
         self.services_told = "own line says which service" in said or "SMS, MMS or RCS" in said
         self.rules = [*RULES.get(kind, ()), *RULES.get("any", ())]
         self.walk(self.root)
+        for n in self.shells.values():
+            self.left(n)
         self.links()
         self.out += [Fault("missing text", "the page", "", x) for x in self.unsaid(self)]
         return self.out
@@ -231,6 +249,13 @@ class PageReader:
             items = [x.record for i in ids if (x := self.words.items.get(i)) is not None]
             if name and ids and [name] not in (ids, items):
                 self.fault("wrong text", a, f"{name}, a link to {', '.join(ids)}", name)
+
+    @property
+    def accounts(self) -> Accounts:
+        """The names on the case's accounts and what each file holds of them: read once."""
+        if self._accounts is None:
+            self._accounts = Accounts(self)
+        return self._accounts
 
     @property
     def quotes(self) -> CaseQuotes:
@@ -355,6 +380,25 @@ class PageReader:
     def whole(self, n: Node) -> None:
         """All an element says is read: the caller compared the whole of it."""
         self.done.add(id(n))
+        self.shells.pop(id(n), None)
+
+    def shell(self, n: Node, own: str = "") -> None:
+        """A box whose parts the caller reads one by one: beside them it says only what the caller
+        names, with no other word loose in it and no label a screen reader says of it."""
+        self.whole(n)
+        self.shells[id(n)] = n
+        said = bare(" ".join([said_by(n), *(k for k in n.kids if isinstance(k, str))]))
+        if said != own:
+            self.fault("wrong text" if own else "unread text", n, said, own)
+
+    def left(self, n: Node) -> None:
+        """What stands in a box beside the parts its caller read."""
+        for k in n.kids:
+            if not isinstance(k, Node) or id(k) in self.done:
+                continue
+            if own := bare(" ".join([said_by(k), *(x for x in k.kids if isinstance(x, str))])):
+                self.fault("unread text", k, own)
+            self.left(k)
 
     def rest(self, n: Node) -> None:
         """What an element says beside the parts already compared whole: a rule reads the cells of
@@ -487,6 +531,7 @@ class PageReader:
     def cells(self, box: Node, rows: list[Node], want: list[list[str]]) -> None:
         """A table's rows, cell by cell."""
         for row, cells in zip(rows, want, strict=False):
+            self.shell(row)
             self.each(row, [x for x in row.kids if isinstance(x, Node)], cells)
         for row in rows[len(want) :]:
             self.same(row, "")
@@ -733,20 +778,22 @@ class PageReader:
     def assumption_text(self, aid: str) -> str:
         return shown(self.words.assumptions[aid].text)
 
+    def day_note(self, it: Item) -> str:
+        """What stands beside a record from another day than an approximate date writes."""
+        window = self.words.assumptions[it.assumption].params.get("window")
+        return self.day_note_of(window, self.facts.recs[it.record])
+
+    @staticmethod
+    def day_note_of(window: dict | None, f: Fact) -> str:
+        return day_note(window, f.utc) or ""
+
     def beside(self, it: Item) -> str:
         """What stands beside a cited record: that it holds two texts, that it is a group call,
         what it writes twice with none stored, and that it is from another day than an
         approximate date writes."""
         f = self.facts.recs[it.record]
-        window = self.words.assumptions[it.assumption].params.get("window")
-        two = (
-            f"This record holds two different texts, apart by a line with {BAR}, and the words"
-            " quoted may be in only one of them. Which one was sent is not known: open the record"
-            " in the tool that made the export."
-            if f.kind == "message" and len(texts_in(f.words)) > 1
-            else ""
-        )
-        lines = (two, self.group_call(f), self.no_side(f), self.lengths(f), day_note(window, f.utc))
+        two = self.two_texts(f)
+        lines = (two, self.group_call(f), self.no_side(f), self.lengths(f), self.day_note(it))
         return " ".join(x for x in lines if x)
 
     def no_side(self, f: Fact) -> str:
@@ -776,6 +823,18 @@ class PageReader:
             "This call names, or may name, more than one caller or callee, and only the first of"
             " each is shown as its caller and callee. The callers and callees read on it, in no"
             f" order: {everyone(self.facts, {a for side in sides.values() for a in side})}."
+        )
+
+    @staticmethod
+    def two_texts(f: Fact, quoted: bool = True) -> str:
+        """What stands beside a message whose record holds two texts; "" beside any other. quoted:
+        the page quotes words from it."""
+        if f.kind != "message" or len(texts_in(f.words)) < 2:
+            return ""
+        words = ", and the words quoted may be in only one of them" if quoted else ""
+        return (
+            f"This record holds two different texts, apart by a line with {BAR}{words}. Which one"
+            " was sent is not known: open the record in the tool that made the export."
         )
 
     def label_note(self, it: Item) -> str:

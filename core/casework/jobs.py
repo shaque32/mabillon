@@ -62,12 +62,11 @@ class Job:
     done: int = 0
     total: int = 0
     awake: str = ""
-    estimate_seconds: float | None = None  # the upfront estimate, kept for the progress page
     finished_at: datetime | None = None
     check: ModelCheck | None = None
     hashed: tuple[int, int] | None = None  # model check: bytes hashed of total
     components: pipeline.Components | None = None
-    cloud: bool = False  # an audit whose stance labels come from the cloud model
+    cloud: bool = False  # an audit's labels or a proposal's claims come from the cloud model
     stop: threading.Event = field(default_factory=threading.Event)
 
     @property
@@ -292,15 +291,15 @@ def audit_job(
 
 
 NO_DAYS = (
-    " The model did not say which day the undated paragraphs are about, so claims from them give"
+    " The AI did not say which day the undated paragraphs are about, so claims from them give"
     " no date: add it where the document does."
 )
 LONG_DAYS = (
-    " The document is too long for the model to read at once, so it was not asked which day the"
+    " The document is too long for the AI to read at once, so it was not asked which day the"
     " undated paragraphs are about. Claims from them give no date: add it where the document does."
 )
 NO_LINKS = (
-    " The model did not say what words such as \u201cthe same number\u201d point back to, so"
+    " The AI did not say what words such as \u201cthe same number\u201d point back to, so"
     " claims that use them say no more than their own paragraph does."
 )
 
@@ -355,32 +354,43 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                     job.done += 1
             job.end(
                 "done",
-                f"{proposed} claims proposed from {job.total} paragraphs"
-                + (
-                    f"; {dropped} left out by the claim checks (step 2 names each paragraph)"
-                    if dropped
-                    else ""
-                )
-                + ". Accept, edit or remove each one."
-                + (
-                    f" {cut} half sentence{' was' if cut == 1 else 's were'} not sent to the model,"
-                    " because words may be missing where"
-                    f" {'it starts or ends' if cut == 1 else 'they start or end'}: step 2"
-                    f" lists {'it' if cut == 1 else 'them'}."
-                    if cut
-                    else ""
-                )
+                _proposed(job, proposed, dropped, cut)
                 + (NO_DAYS if no_days else "")
                 + (LONG_DAYS if long_days else "")
                 + (NO_LINKS if no_links else ""),
             )
         except ModelUnavailable as e:
             support_errors.note("propose", e)
-            job.end("failed", f"Claim proposal stopped after {job.done} paragraphs: {e}.")
+            read = f"{job.done:,} paragraph{'s' if job.done != 1 else ''}"
+            job.end("failed", f"Claim proposal stopped after {read}: {e}.")
         finally:
             conn.close()
 
     return run
+
+
+def _proposed(job: Job, claims: int, dropped: int, cut: int) -> str:
+    """ "Claude proposed 20 claims from 17 paragraphs."."""
+    who = "Claude" if job.cloud else "The AI on this computer"
+    read = f"{job.total:,} paragraph{'s' if job.total != 1 else ''}"
+    said = (
+        f"{who} proposed {claims:,} claim{'s' if claims != 1 else ''} from {read}."
+        if claims
+        else f"{who} read {read} and proposed no claim that passed its checks."
+    )
+    if dropped and claims:
+        were = "was" if dropped == 1 else "were"
+        said += (
+            f" {dropped:,} more {were} left out by the claim checks: step 3 names each paragraph."
+        )
+    if cut:
+        one = cut == 1
+        said += (
+            f" {cut:,} half sentence{' was' if one else 's were'} not sent to the AI, because "
+            f"words may be missing where {'it starts or ends' if one else 'they start or end'}: "
+            f"step 3 lists {'it' if one else 'them'}."
+        )
+    return said
 
 
 def model_check_job(model_check: ModelCheckFn) -> Callable[[Job], None]:

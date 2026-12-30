@@ -48,6 +48,7 @@ class Fact:
     sender_app: str = ""
     own: bool = False  # the sender is an account of the phone itself
     name: str = ""  # the sending account's display name
+    shown_as: str = ""  # the sender as the message's own row prints it, when the case keeps that
     receiver: str = ""
     seconds: int | None = None
     two_lengths: bool = False  # the import lists its record as writing two
@@ -190,6 +191,11 @@ class Facts:
             if snd in self.accounts:
                 f.sender_app, f.ident, f.name, f.own = self.accounts[snd]
             self.recs[i] = f
+        if "sender_raw" in {r[1] for r in c.execute("PRAGMA table_info(messages)")}:
+            for i, said in c.execute(
+                "SELECT id, sender_raw FROM messages WHERE sender_raw IS NOT NULL"
+            ):
+                self.recs[i].shown_as = said
         twice, self.several = two_lengths(c), several_on_a_side(c)
         self.no_side = no_side(c)
         self.lengths = lengths_written(c)

@@ -46,6 +46,7 @@ from core.restore.store import add_exhibit
 from core.review import actions, activity, flags
 from core.review.redecide import redecide
 from core.review.status import claim_state
+from core.selection.audit import selection_audit
 from eval.simulated_expert import GoldKey
 from tests.test_start_case import get, multipart
 from ui.app import App, Request, Response, report_said
@@ -194,6 +195,38 @@ def test_a_word_in_any_record_field_never_refuses_a_page(tmp_path, only_word_ref
     _plant(conn, fields, how, list(GROUPS).index(group) + 2 * (how == "whole"))
     _audit(conn)
     _open_everywhere(conn, tmp_path, "Dana Reyes")
+
+
+def test_a_paragraph_numbered_with_a_word_opens_on_every_page_that_names_it(tmp_path):
+    """The crawl above opens one page of each kind; which one it is depends on the case."""
+    conn = _case(tmp_path)
+    _audit(conn)
+    conn.execute("UPDATE govdoc_paragraphs SET label = 'Guilty' WHERE label IS NOT NULL")
+    conn.commit()
+    app = App(tmp_path / "case01.db", "Dana Reyes", 8765, model_check=None)
+    paras = [x for (x,) in conn.execute("SELECT paragraph_id FROM claims GROUP BY paragraph_id")]
+    quoted = _quoted_items(conn)
+    assert len(paras) > 5 and quoted
+    for path, key, ids in (
+        ("/claim/new", "paragraph", paras),
+        ("/setup", "para", paras),
+        ("/evidence", "id", quoted),
+    ):
+        for x in ids:
+            page = get(app, path, **{key: x}, **({"open": "claims"} if path == "/setup" else {}))
+            text = page.body.decode()
+            assert page.status == 200, (path, x)
+            assert '<span class="q">Guilty</span>' in text and not FORBIDDEN_WORDS.search(
+                _own(text)
+            )
+
+
+def _quoted_items(conn: sqlite3.Connection) -> list[str]:
+    """An item for each message that a paragraph of the document quotes, the first five."""
+    lookups = [lk for u in selection_audit(conn).units if u.kind == "document" for lk in u.lookups]
+    found = {place.record_id for lk in lookups for place in lk.places}
+    rows = conn.execute("SELECT min(id), record_id FROM evidence_items GROUP BY record_id")
+    return [item for item, record in rows if record in found][:5]
 
 
 # Every name a review of PR 380 let a line through with, or is likely to.
@@ -487,7 +520,8 @@ def test_no_name_lets_a_line_of_mabillons_say_the_words(
     if '"' in name or "\u201c" in name:  # ordinary words but for their quotes: always refused
         assert left_out
     if left_out:
-        assert list(left_out) == [claim_state(conn, claim).name] and b"page withheld" in r.body
+        assert list(left_out) == [claim_state(conn, claim).name]
+        assert b"Mabillon held this page back" in r.body
     else:
         pages.append(r.body.decode("utf-8"))
         assert any(re.search(r"(PETROV|REYES).*\[[a-z ]+ 1\]|\[[a-z ]+ 1\]", p) for p in pages)
@@ -743,7 +777,8 @@ def test_the_examiner_activity_names_any_examiner(conn, only_word_refusals, tmp_
         activity.set_in_report(case, datetime.now(UTC), f"expert:{name}", True)
         for page in _exports(case, tmp_path)[:2]:  # the scoped bundle leaves the page views out
             assert f'by <span class="said">{name}</span>, from ' in page
-    assert get(app, "/report").status == 200
+    for url in ("/report", "/report/read"):
+        assert get(app, url).status == 200
 
 
 REASONS = (
@@ -812,7 +847,7 @@ def test_the_answer_to_a_form_lists_the_name_it_was_given(audited, tmp_path, nam
         device = conn.execute("SELECT id FROM devices ORDER BY id LIMIT 1").fetchone()[0]
     app = App(path, "Dana Reyes", 8765, model_check=None)
     for url, form, answer, typed in (
-        ("/person/add", {"name": name}, "Added [", name),
+        ("/person/add", {"name": name, "who": "new"}, "Added [", name),
         ("/device/names", {"device": device, "names": f"HAL, {name}"}, "Saved [", f"HAL, {name}"),
     ):
         form["token"] = app.token
@@ -1021,7 +1056,7 @@ def test_every_page_of_a_case_an_examiner_of_that_name_decided_opens(conn, tmp_p
     app = App(path, "Dana Reyes", 8765, model_check=None)
     assert not _pages(app, each=1)[1]
     text = "".join(_open_everywhere(sqlite3.connect(path), tmp_path, name))
-    for line in ("nothing it rests on changed) by", "Confirmed by the expert by", "Pasted by"):
+    for line in ("nothing it rests on changed) by", "<b>confirmed</b> by", "Pasted by"):
         assert line in text
 
 
@@ -1036,6 +1071,9 @@ IN_WORDS = {
         "earlier run: nothing it rests on changed) by {}, 2026-12-24 10:00 UTC."
     ),
     ("ui/records.py", "by"): "",  # the name for the pages that call it, which mark it
+    # the browser's title, which cannot cite: a name that holds a word Mabillon never prints of its
+    # own stays out of it (`_wrap`)
+    ("ui/activity_page.py", "_whole_case"): "",
 }
 
 
@@ -1092,8 +1130,11 @@ def test_a_file_that_was_not_imported_is_named_and_a_passphrase_is_never_kept(tm
     req = Request("POST", "/case/import", {}, {**_headers(), "content-type": ctype}, {})
     app.handle_upload(req, io.BytesIO(body), len(body))
     page = get(app, "/setup")
-    assert page.status == 200 and b"[typed name 1] is not a readable PDF" in page.body
-    assert '\u201c<span class="q">Leader.pdf</span>\u201d' in page.body.decode("utf-8")
+    text = page.body.decode("utf-8")
+    assert page.status == 200 and "Mabillon cannot open [typed name 1]" in text
+    assert '\u201c<span class="q">Leader.pdf</span>\u201d' in text
+    # and at the field it was chosen in, as the file's own name
+    assert 'Mabillon cannot open <span class="q">Leader.pdf</span>. Nothing was added' in text
 
 
 # What the left-out account is called, and what the left-out messages say.

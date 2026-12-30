@@ -479,16 +479,26 @@ def unlock(db: Path, secret: str) -> bytes:
     return dek
 
 
-def lock(db: Path) -> None:
-    """Forget the case's key, also when its key file is no longer there to name it."""
+def lock(db: Path) -> bool:
+    """Forget the case's key, and what this process keeps of its content (on_lock), also when its
+    key file is no longer there, or cannot be read, to name it. True for an encrypted case: one
+    with a key file, or one this process opened with a key."""
     with _keys_lock:
         noted = _key_of.pop(Path(db).absolute(), None)
     if noted is not None:
         forget(noted)
-    kp = key_path(db)
-    if kp.is_file():
-        forget(read_key_file(kp).key_id)
-    _locked()
+    encrypted = noted is not None
+    try:
+        kp = key_path(db)
+        if kp.is_file():
+            encrypted = True
+            forget(read_key_file(kp).key_id)
+    except (OSError, EncryptionError):
+        if noted is None:  # nothing else names its key
+            raise
+    finally:
+        _locked()
+    return encrypted
 
 
 def case_key(db: Path) -> tuple[str, bytes]:

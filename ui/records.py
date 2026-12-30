@@ -15,15 +15,19 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core import db
+from core.audit.checks._common import calls_with_two_lengths
 from core.contracts import ProvenanceTier
 from core.enrich.local_time import epoch_note, format_local, parse_utc
 from core.enrich.records import get_record
 from core.ingest import forwarded
 from core.report.fmt import e, q
+from core.report.html import TWO_TEXTS
 from core.report.selection import sender_words
+from core.restore.match import texts_of
 from core.restore.view import Line, message_lines
 from core.zones import device_zones, resolve_zone
 
@@ -46,6 +50,15 @@ UNTITLED = "(untitled)"  # a thread the source gives no title: the tool's own wo
 # what reading a stored time can raise: not an ISO time (ValueError), or a date so near year 1
 # or 9999 that moving it into the phone's zone leaves the calendar (OverflowError)
 UNREAD = (ValueError, OverflowError)
+
+
+def here(at: datetime) -> datetime | None:
+    """A time on this computer's own clock; None for one it has no place for: Windows raises
+    OSError for every time before 1970, which only a damaged entry holds."""
+    try:
+        return at.astimezone()
+    except (*UNREAD, OSError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -184,6 +197,14 @@ class Sources:
         self._seen: dict[str, tuple[str, str]] = {}
         self._zones: dict[str, ZoneInfo | None] | None = None
         self._labels: dict[str, tuple[str, str]] | None = None
+        self._twice: set[str] | None = None
+
+    @property
+    def two_lengths(self) -> set[str]:
+        """The calls whose record writes two different lengths, so that the case stores none."""
+        if self._twice is None:
+            self._twice = set().union(*calls_with_two_lengths(self._conn).values())
+        return self._twice
 
     @property
     def zones(self) -> dict[str, ZoneInfo | None]:
@@ -288,6 +309,18 @@ def warning(conn: sqlite3.Connection, record_id: str, found: dict[str, str] | No
         return ""
     parts = forwarded.record_note(conn, record_id, note)
     return "".join(q(t) if cited else e(t) for t, cited in parts)
+
+
+# the words of the report's sentence that hold only for a message that is quoted
+_QUOTED = ", and the words quoted may be in only one of them"
+
+
+def two_texts(body: str, quoted: bool) -> str:
+    """What stands beside a message whose record holds two different texts, both drawn, in the
+    report's words; "" for any other. quoted: the page quotes words from it."""
+    if len(texts_of(body)) < 2:
+        return ""
+    return TWO_TEXTS if quoted else TWO_TEXTS.replace(_QUOTED, "")
 
 
 @dataclass(frozen=True)
