@@ -23,7 +23,7 @@ from core.report.fmt import e, q, typed, value
 from core.report.selection import totals
 from core.report.timeline import compute
 from core.review import activity
-from core.review.status import ClaimState
+from core.review.status import ClaimState, _agent
 from core.selection.audit import selection_audit
 from core.timeline.settings import Settings
 from ui import parts as k
@@ -196,16 +196,16 @@ def _out_of_date(page: Page, st: S.Standing) -> str:
     )
 
 
-def _decided(st: S.Standing) -> str:
+def _decided(st: S.Standing) -> list[str]:
     """What was decided after the last update: "2 decisions", as ui/pages.py decided_since counts
-    them; "" when it was a change that has no count."""
-    return e(k.listed(x.replace("evidence decision", "decision") for x in st.decided))
+    them; nothing when it was a change that has no count."""
+    return [x.replace("evidence decision", "decision") for x in st.decided]
 
 
 def _since(st: S.Standing) -> str:
-    said = _decided(st)
+    said = e(k.were_made(_decided(st)))
     return (
-        f"You made {said} after the last update"
+        f"{said} after the last update"
         if said
         else "Something they rest on changed after the last update"
     )
@@ -235,7 +235,7 @@ def _stands(page: Page, st: S.Standing) -> str:
         said = f"{n} of {k.count(n, 'verdict')} {_settled(st.judged)}"
         return k.state(f"Nothing waits on you: {said}" if page.expert else said)
     if st.to_review:
-        n = len(st.to_review)
+        n = len(st.waiting)  # as Claims counts them, a verdict to re-run too
         go = k.button(S.claim_href(st.to_review[0]), "Review the next claim", lead)
         need = "needs" if n == 1 else "need"
         return k.state(f"Not finished: {k.count(n, 'claim')} {need} you", go, you=True)
@@ -265,7 +265,7 @@ def _as_it_stands(st: S.Standing, save: Save) -> str:
     unread = len(st.states) - len(st.judged)
     if st.next_step == S.RERUN and st.decided:
         counted = all(x[0].isdigit() for x in st.decided)
-        what = f"your {_decided(st)}" if counted else "what you decided since"
+        what = f"the {e(k.listed(_decided(st)))}" if counted else "what was decided since"
         one = not counted or (len(st.decided) == 1 and st.decided[0].startswith("1 "))
         said = f"{now} shows {what}, but its verdicts do not count {'it' if one else 'them'} yet."
     elif again and unread:
@@ -332,10 +332,9 @@ def _review(st: S.Standing) -> str:
     if not st.done(S.AUDIT):
         return "No claim waits for you now"
     # support on a claim that is Supported already may stay undecided: the report says so
-    over = sum(len(S.open_items(x)) for x in st.states)
+    over = st.open_records
     said = (
-        f"No claim waits for you. {k.count(over, 'record')} on settled claims "
-        f"{'is' if over == 1 else 'are'} not decided, and the report shows "
+        f"No claim waits for you. {st.settled_open}, and the report shows "
         f"{'it' if over == 1 else 'them'} so."
         if over
         else "Every record is decided."
@@ -511,10 +510,10 @@ def _says(conn: sqlite3.Connection, page: Page, st: S.Standing) -> str:
     groups: dict[str, list[ClaimState]] = {}
     for x in sorted(st.states, key=_order):
         groups.setdefault(x.label, []).append(x)
-    later = _later(conn, st)
+    later, near = _later(conn, st), _agent(conn, st.run).near_after
     rows = ""
     for each in groups.values():
-        said, behind = _rests(st, each), _behind(page, each, later)
+        said, behind = _rests(st, each), _behind(page, each, later, near)
         if said and behind:
             said = said.removesuffix(".") + ". "
         # the green of a Supported mark stands for every claim in the row, so the weakest has it
@@ -599,9 +598,12 @@ def _later(conn: sqlite3.Connection, st: S.Standing) -> dict[str, tuple[str, str
     return {str(item): (str(status), str(who)) for item, status, who in rows}
 
 
-def _behind(page: Page, each: list[ClaimState], later: dict[str, tuple[str, str]]) -> str:
+def _behind(
+    page: Page, each: list[ClaimState], later: dict[str, tuple[str, str]], near: frozenset[str]
+) -> str:
     """The claims of one row whose verdict is not current: changed, or decided on since. A
-    change to the whole case marks every claim, and the steps say that once."""
+    change to the whole case marks every claim, and the steps say that once. near: the claims with
+    an answer on a near miss since."""
     out = []
     new = [x for x in each if x.edited_after_run]
     if new:
@@ -617,8 +619,10 @@ def _behind(page: Page, each: list[ClaimState], later: dict[str, tuple[str, str]
         done = {later[i.id][0] for i in items}
         did = done.pop() if done in ({"accepted"}, {"dismissed"}) else "decided"
         what = f"{its} record" if len({i.record_id for i in items}) == 1 else f"{its} records"
-        if not items:  # what the claim waited on was a check, not a record
-            what = f"a failed check on {it}"
+        if not items:  # what the claims waited on was a check or a near miss, not a record
+            each_was = {"a near miss" if x.claim.id in near else "a failed check" for x in old}
+            did = "answered" if each_was == {"a near miss"} else "decided"
+            what = f"{' or '.join(sorted(each_was))} on {it}"
         out.append(f"{_which(old)} not current: {who} {did} {what} after the last update.")
     return " ".join(out)
 
@@ -706,13 +710,15 @@ def _main_limits(conn: sqlite3.Connection, held: S.Held) -> list[str]:
         "SELECT p.name, d.label FROM stipulations s JOIN persons p ON p.id = s.person_id"
         " JOIN devices d ON d.id = s.subject_id WHERE s.status = 'confirmed' ORDER BY d.id"
     ).fetchall()
+    nobody = "Nobody has said who used each phone"
+    if conn.execute("SELECT 1 FROM stipulations WHERE status = 'rejected' LIMIT 1").fetchone():
+        nobody = "What was said of who used each phone was withdrawn"
     out.append(
         f"Who used {'the phone' if len(users) == 1 == held.reports else 'each phone'} is a "
         "stipulation, not a finding: "
         + " ".join(f"{q(name)}, {q(phone)}." for name, phone in users)
         if users
-        else "Nobody has said who used each phone, so a finding that names a person does not "
-        "establish who used it."
+        else f"{nobody}, so a finding that names a person does not establish who used it."
     )
     links = conn.execute(
         "SELECT COUNT(*) FROM identity_links WHERE status = 'confirmed'"

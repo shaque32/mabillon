@@ -457,7 +457,7 @@ class ClaimState:
             out.append((0, f"{changed} Run the full audit again."))
         if self.untested and self.agent_waiting:
             out.append((1, AGENT_STEP))
-        if self.untested:
+        if self.untested and not self.verdict_reviewed:  # confirmed or overridden: it is done
             out.append(
                 (
                     1,
@@ -495,7 +495,7 @@ class ClaimState:
         if against:
             out.append((3, f"{_count(against, 'contradicting or complicating item')} to review."))
         if self.decided_after_run:
-            out.append((4, "You decided evidence after the last verdict run. Re-run verdicts."))
+            out.append((4, "Something was decided after the last verdict run. Re-run verdicts."))
         if self.ai_dismissed:
             out.append(
                 (

@@ -2848,7 +2848,12 @@ class Tracer:
                 {
                     "local": html.unescape(lt.group(1)) if lt else None,
                     # the line gives the label's quote, which may be part of the message
-                    "body": rec.body if _text(body).strip() in (rec.body or "") else _text(body),
+                    # and a call's line is Mabillon's own, read as one
+                    "body": rec.body
+                    if _text(body).strip() in (rec.body or "")
+                    else f"[call] {_text(body).strip().removeprefix('[call] ')}"
+                    if rec.kind == "call"
+                    else _text(body),
                     "who": _text(rest.split(" in <span", 1)[0]),
                     "way": way.group(1) if way else None,
                 },

@@ -2376,3 +2376,26 @@ Diff:
  CREATE TABLE contacts (
      id         TEXT PRIMARY KEY,
      source_id  TEXT NOT NULL REFERENCES sources(id),
+
+## 2026-12-30 claude/project-thread-6glgey: rule 3c's sentence when an expert accepted a record the count check does not name
+
+Reason: since rules 0.11.0 (rule 2d) an accepted record that the count check does not name counts
+for nothing. Rule 3c then still says that no expert has accepted a supporting item on an observed
+record, which is not so: one has, on a record that does not count. No verdict changes, only the
+stored reason, so `RULE_VERSION` stays or moves as Arsh decides. The page's own sentence for the
+same rule (`core/report/why.py`) already says "on an observed phone
+record that counts for this claim".
+The report prints this one under "Rules' working".
+
+```diff
+--- a/core/audit/rules.py
++++ b/core/audit/rules.py
+@@
+             blockers.append(
+-                "Rule 3c: no supporting item on an observed record has been accepted by an "
+-                "expert or counsel. AI review sorts evidence but cannot make a claim supported "
++                "Rule 3c: no supporting item that counts under rule 2d, on an observed record, has "
++                "been accepted by an expert or counsel. AI review sorts evidence but cannot make "
++                "a claim supported "
+                 "(decision 6)"
+```

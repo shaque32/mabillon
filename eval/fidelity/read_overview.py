@@ -127,7 +127,12 @@ def _head(s: Standing) -> str:
         else f"{len(s.judged)} of {counted(len(s.judged), 'verdict')}"
         f" {'waits' if len(s.judged) == 1 else 'wait'} for you to confirm"
         f" {'it' if len(s.judged) == 1 else 'them'}"
-        " Every record is decided. The verdicts are up to date."
+        + (
+            f" No claim waits for a decision. {s.settled}."
+            if s.settled
+            else " Every record is decided."
+        )
+        + " The verdicts are up to date."
     )
     return f"{s.r.facts.case} Where this case stands, from the files to the saved report. {said}"
 
@@ -248,7 +253,11 @@ def _steps(s: Standing) -> list[tuple[str, str, str]]:
         f"{which} audited {clock(s.w.run[1])}"
         f"{' Something was added or changed after it' if s.overtaken else ''}"
         f"{f' {s.zones_wait}' if s.zones else ''}",
-        _review(s) if k else "Every record is decided",
+        _review(s)
+        if k
+        else f"No claim waits. {s.settled}"
+        if s.settled
+        else "Every record is decided",
         "After the new audit"
         if s.overtaken
         else "Up to date. A new decision changes a verdict only after the next update."
@@ -396,12 +405,16 @@ def _quoted(s: Standing) -> str:
         return "The document quotes no message."
     if not any(x.sure for xs in s.r.quotes.quotes.values() for x in xs):
         return "No quote in the document is tied to one message."
+    alone, after = s.r.quotes.no_time()
+    if alone:
+        return after
+    after = f" {after}" if after else ""
     k = s.left_out()
     if not k:
-        return "No message found around the document's quotes is left out."
+        return f"No message found around the document's quotes is left out.{after}"
     return (
         f"{counted(k, 'message')} around the document's quotes {'is' if k == 1 else 'are'} not"
-        " quoted in it."
+        f" quoted in it.{after}"
     )
 
 

@@ -172,7 +172,9 @@ def _steps(s: Standing) -> list[str]:
         first = first if k else "6 Review the records No claim waits for you now"
         return [again, first, "7 Re-run verdicts The audit sets each verdict", third]
     if s.step != REVIEW:
-        first = "Done Review the records Every record is decided."
+        kept = f"No claim waits for you. {s.settled}, and the report shows"
+        kept += f" {'it' if s.settled.startswith('1 ') else 'them'} so."
+        first = f"Done Review the records {kept if s.settled else 'Every record is decided.'}"
         third += f" {_claims(s, s.judged)}"
     at = f"Up to date. Last updated {clock(s.w.run[1])}"
     return [first, f"Done Re-run verdicts {at}", third]

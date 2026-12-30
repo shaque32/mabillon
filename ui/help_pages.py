@@ -215,7 +215,7 @@ def _stands(page: Page, st: S.Standing) -> str:
     elif step == S.RERUN:
         words, act = "The verdicts are out of date", "Re-run verdicts, on Claims"
         if st.decided:
-            more = f"You made {k.listed(st.decided)} after the last update."
+            more = f"{st.made} after the last update."
     elif step == S.REVIEW and st.next_claim is not None:
         waits = len(st.waiting)
         words = f"{k.count(waits, 'claim')} {'needs' if waits == 1 else 'need'} you"

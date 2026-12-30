@@ -46,6 +46,7 @@ from ui.pages import (
     goes_against,
     grounds,
     link,
+    needs_you,
 )
 from ui.records import UNREAD
 
@@ -1204,8 +1205,9 @@ def _what_now(v: View) -> tuple[str, str]:
         )
     if st.next_step == S.CONFIRM and st.next_claim is not None:
         n = len(st.to_confirm)
+        settled = "no claim waits for a decision" if st.open_records else "every record is decided"
         return (
-            f"{done} and every record is decided. {k.count(n, 'verdict')} "
+            f"{done} and {settled}. {k.count(n, 'verdict')} "
             f"{'waits' if n == 1 else 'wait'} for you to confirm {'it' if n == 1 else 'them'}.",
             k.button(f"{S.claim_href(st.next_claim)}#verdict", "Confirm the next verdict", True)
             + see,
@@ -1321,7 +1323,7 @@ def _against(each: list[ClaimState]) -> str:
 
 def _still(each: list[ClaimState]) -> str:
     """The claims of a finding that need the examiner all the same, and for what."""
-    waits = [st for st in each if S.to_review(st)]
+    waits = [st for st in each if needs_you(st)]
     if not waits:
         return ""
     if len(waits) > 3:

@@ -61,8 +61,8 @@ CHECK_NAME = {"absence": "no-contact", "same_account": "same-account"}
 UNREADABLE = "(a reason this tracer cannot put in plain words)"
 NOTHING = "No check settles any part of this claim."
 NO_SUPPORT_YET = (
-    "No expert or counsel has accepted supporting evidence on an observed phone record yet. AI"
-    " review sorts evidence but cannot make a claim supported."
+    "No expert or counsel has accepted supporting evidence on an observed phone record that"
+    " counts for this claim yet. AI review sorts evidence but cannot make a claim supported."
 )
 WHOLE = {
     "3": "Every part of the claim that has to be true is backed, and an expert accepted the"

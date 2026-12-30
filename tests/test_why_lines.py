@@ -203,6 +203,8 @@ def test_rule_3c_keeps_the_observed_record_requirement(conn):
     d = decide([a], [ev(1, a, Stance.SUPPORTS, S.AI_ACCEPTED)])
     got = plain(conn, d, [a], [ev(1, a, Stance.SUPPORTS, S.AI_ACCEPTED)])
     assert any("supporting evidence on an observed phone record" in g for g in got)
+    # one may have been accepted that the count check does not name (rule 2d), so not "none has"
+    assert any("an observed phone record that counts for this claim yet" in g for g in got)
 
 
 def test_links_name_the_assumption_and_stance_the_line_reads(conn):

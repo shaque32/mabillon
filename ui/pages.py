@@ -93,6 +93,7 @@ from core.selection.paired import paired_check
 from ui import records as screen_records
 from ui.css import PAGE_CSS
 from ui.icons import icon
+from ui.parts import were_made
 from ui.theme import FONT_CSS, MARK, THEME_CSS
 
 
@@ -158,6 +159,7 @@ class Page:
         self.cloud_used = cloud_used  # a question of it was sent there; None when not known
         # the folded demo or test-run banner (stand_in_note), on every page of the case
         self.stand_in = stand_in
+        self.kept = ""  # HTML: what a form of this page held that was just refused, to copy
 
     def form(
         self, action: str, body: str, cls: str = "box", back: str = "", anchor: str = ""
@@ -257,7 +259,7 @@ class Page:
             + f"<a href='/help' class='help{' on' if self.path == '/help' else ''}'>Help</a>"
             "</div></div></header>"
             f"<main{' class=wide' if wide else ''}>"
-            f"{notice}{flash}{self.stand_in}{banner}{body}</main>"
+            f"{notice}{flash}{self.kept}{self.stand_in}{banner}{body}</main>"
             "</body></html>"
         )
 
@@ -394,8 +396,9 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
     if what and not run.get("partial") and not page.busy:
         primary = " class='primary'" if page.expert else ""
         out.append(
-            "<div class='banner'><strong>Verdicts are out of date.</strong> You made "
-            f"{' and '.join(what)} after the last verdict run. Re-run the verdicts to apply them. "
+            "<div class='banner'><strong>Verdicts are out of date.</strong> "
+            f"{were_made(what)} after the last verdict run. Re-run the verdicts to apply "
+            "them. "
             "This runs the verdict rules only; no model is called."
             + page.form(
                 "/redecide",

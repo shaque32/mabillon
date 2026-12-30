@@ -37,7 +37,7 @@ from ui.pages import (
     link,
     needs_you,
 )
-from ui.parts import count, listed
+from ui.parts import count, listed, were_made
 
 # the nine steps of a case, named the same wherever they are listed
 FILES, AI, CLAIMS, PHONES, AUDIT, REVIEW, RERUN, CONFIRM, SAVE = range(1, 10)
@@ -87,14 +87,11 @@ def open_items(st: ClaimState) -> list[EvidenceItem]:
 def to_review(st: ClaimState) -> bool:
     """The claim waits on the examiner for more than a new run of the rules or of the audit: a
     record to decide, a near miss to answer, a proposed check, a withheld rationale, or a claim
-    nothing could test. That last one is done once its verdict is confirmed, although Claims keeps
-    it under "Needs you"."""
+    nothing could test whose verdict nobody has confirmed or set yet."""
     if not needs_you(st):
         return False
-    asks = sum(1 for p, _ in st.needs() if 0 < p < NEEDS_YOU)
-    if st.untested and st.verdict_reviewed:
-        asks -= 1
-    return asks > 0 or st.css == "v-supai" or st.ai_dismissed > 0
+    asks = any(0 < p < NEEDS_YOU for p, _ in st.needs())
+    return asks or st.css == "v-supai" or st.ai_dismissed > 0
 
 
 _CHANGED = {
@@ -245,6 +242,24 @@ class Standing:
         can start while one waits (core/casework/cases.py readiness)."""
         return sum(1 for st in self.states if st.claim.status == ClaimStatus.PROPOSED)
 
+    @cached_property
+    def open_records(self) -> int:
+        """The records nobody has decided, on any claim: support for a claim that is settled
+        already may stay so. One read for two parts of a claim, or for two claims, once."""
+        return len({x.record_id for st in self.states for x in open_items(st)})
+
+    @property
+    def settled_open(self) -> str:
+        """ "2 records on settled claims are not decided"; "" when every record is. Plain text."""
+        n = self.open_records
+        are = "is" if n == 1 else "are"
+        return f"{count(n, 'record')} on settled claims {are} not decided" if n else ""
+
+    @property
+    def made(self) -> str:
+        """ "2 evidence decisions were made", by whichever expert; "" when none was. Plain text."""
+        return were_made(self.decided)
+
     @property
     def undecided_wait(self) -> str:
         """ "2 proposed claims wait for you to check". Plain text."""
@@ -253,8 +268,8 @@ class Standing:
 
     @property
     def why_changed(self) -> str:
-        """What came in or changed after the last audit, in a sentence; "" when nothing did.
-        Plain text."""
+        """What came in or changed after the last audit, in a sentence; "" when nothing did. A
+        claim with no verdict may be new, or reworded, or put back. Plain text."""
         new = len(self.states) - len(self.judged)
         if new or self.late:
             added = [count(new, "claim")] if new else []
@@ -262,7 +277,8 @@ class Standing:
                 added.append(late_reports(self.late))
             said = listed(added)
             was = "was" if new + len(self.late) == 1 else "were"
-            return f"{said[:1].upper()}{said[1:]} {was} added after the last audit."
+            what = "added or changed" if new else "added"
+            return f"{said[:1].upper()}{said[1:]} {was} {what} after the last audit."
         if self.changed_since:
             return (
                 "A claim, a name, an account or what you said about a phone changed after the "

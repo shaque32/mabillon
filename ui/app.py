@@ -378,6 +378,8 @@ class App:
         self._claim_draft: dict[str, str] | None = None  # a refused Add a claim, to refill
         self._exhibit_draft: exhibits_page.Draft | None = None  # the same for Add an exhibit
         self._record_form: record_page.Draft | None = None  # the same for a form of One record
+        # what a refused form of a claim's page held: (its case, the claim), box by box
+        self._claim_typed: tuple[tuple[str, str], error_pages.Typed] | None = None
         self._onward: str | None = None  # where a decision recorded on One record leads
         self._refused: account_page.Refused | None = None  # what Settings just refused
         # a refused form of the Cases page, said again at its field the next time only
@@ -494,6 +496,7 @@ class App:
         if self._forget(case):
             self._claim_draft = self._exhibit_draft = self._correction = self._people_draft = None
             self._setup_draft = self._record_form = self._gap_draft = self._not_added = None
+            self._claim_typed = None
             self._typed, self._last_view = [], None  # and with it the words searched for
 
     def _close_missing(self) -> bool:
@@ -1012,6 +1015,9 @@ class App:
                 pages.claims_queue(conn, page, self._next_step(conn), req.query.get("q", ""))
             )
         if p == "/claim":
+            held = self._claim_typed
+            if held is not None and held[0] == (str(self.case.db), req.query.get("id", "")):
+                page.kept, self._claim_typed = error_pages.kept(held[1]), None  # given back once
             body = pages.claim_page(conn, page, req.query.get("id", ""), req.query.get("item", ""))
             return self._html(body) if body else self._not_found(page, "no such claim")
         if p == "/claim/new":
@@ -1260,7 +1266,7 @@ class App:
                 self._exhibit_draft = exhibits_page.draft(f, str(self.case.db))
             # a form of One record, kept the same way, but only until the next form is sent; a
             # link left from a message nobody saw goes too, so no other message carries it
-            self._record_form = self._onward = self.flash_link = None
+            self._record_form = self._onward = self.flash_link = self._claim_typed = None
             if "asks" in f and self.case is not None:
                 self._record_form = record_page.Draft(str(self.case.db), f)
             if req.path in identity_pages.KEPT and self.case is not None:
@@ -1318,12 +1324,21 @@ class App:
                 back = "/cases"
             if isinstance(err, setup_forms.FieldError):
                 self.flash_link = err.link
+            self._give_back(req.path, f, back)
             draft = setup_forms.kept(req.path, f, err) if back.startswith("/setup") else None
             if draft is not None and self.case is not None:
                 self._setup_draft = {**draft, "case": str(self.case.db)}
         except db.OperationalError as err:  # the audit held the database too long
             self.flash = (f"{verb}, the case database was busy ({err}). Try again.", True)
         return self._redirect(back)
+
+    def _give_back(self, path: str, f: dict[str, str], back: str) -> None:
+        """What a refused form of a claim's page held, for that page to give back."""
+        at = urlsplit(back)
+        claim = "".join(parse_qs(at.query).get("id", [])[:1])
+        held = error_pages.typed_in(path, f)
+        if at.path == "/claim" and claim and held and self.case is not None:
+            self._claim_typed = (str(self.case.db), claim), held
 
     def _takes_answers(self) -> bool:
         """Whether an answer about a person or an account can be recorded now."""
@@ -2490,7 +2505,10 @@ class App:
             raise ReviewError(str(err)) from err
         except OSError as err:
             raise self._refuse("key", _not_written(err), "Then save the key again.") from err
-        return "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on."
+        return (
+            "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on, "
+            "except a case with a key of its own."
+        )
 
     def _remove_key(self) -> str:
         """Remove the key saved on this computer. One kept inside the open case stays there."""
@@ -2795,12 +2813,15 @@ class App:
             msg += f" Your verdict decision{'s' if n > 1 else ''} on {n} unchanged claim" + (
                 "s carry over." if n > 1 else " carries over."
             )
-        if result.lapsed:
+        ends = "your earlier confirmation or override no longer applies: confirm again."
+        same = [cid for cid in result.lapsed if before is not None and cid not in changed]
+        moved = [cid for cid in result.lapsed if cid not in same]
+        if moved:
+            msg += f" The verdict changed on {', '.join(claim_names(conn, moved))}, so {ends}"
+        if same:
             msg += (
-                " The verdict changed on "
-                + ", ".join(claim_names(conn, result.lapsed))
-                + ", so your earlier confirmation or override no longer applies: confirm "
-                "again."
+                f" The verdict on {', '.join(claim_names(conn, same))} is the same but rests on "
+                f"something else, so {ends}"
             )
         if result.skipped:
             msg += " Needs a full audit: " + ", ".join(claim_names(conn, result.skipped)) + "."

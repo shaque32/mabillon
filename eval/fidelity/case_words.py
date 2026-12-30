@@ -205,6 +205,15 @@ class CaseWords:
             " config_json, note FROM pipeline_runs WHERE status = 'completed'"
             " ORDER BY started_at_utc DESC, id DESC LIMIT 1"
         ).fetchone()
+        # the audit the verdicts' evidence came from: a verdict re-run names its own
+        source = c.execute(
+            "SELECT r.started_at_utc FROM audit_log a JOIN pipeline_runs r"
+            " ON r.id = json_extract(a.payload_json, '$.evidence_from_run')"
+            " WHERE a.action = 'pipeline.run'"
+            " AND json_extract(a.payload_json, '$.run_id') = ?",
+            (self.run[0] if self.run else None,),
+        ).fetchone()
+        self.audit_began = source[0] if source else self.run[1] if self.run else ""
         self.notices = [
             json.loads(p)
             for (p,) in c.execute(

@@ -247,7 +247,7 @@ def test_a_decision_then_a_change_then_the_last_confirmation_move_the_next_step(
         "Re-run verdicts, on Claims",
         "/claims",
     )
-    assert "You made 1 evidence decision after the last update." in _words(page)
+    assert "1 evidence decision was made after the last update." in _words(page)
     # the box with that button is on Claims now, and the answer about it says so
     assert ">Re-run verdicts, on Claims</a>" in _fold(page, "q-update")
     assert ">Re-run verdicts</button>" in get(app, "/claims").text

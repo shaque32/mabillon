@@ -255,11 +255,11 @@ def test_a_phone_report_added_after_the_audit_needs_a_new_one(conn):
 def test_a_claim_and_a_report_added_after_the_audit_are_both_named(conn):
     para = conn.execute("SELECT id FROM govdoc_paragraphs ORDER BY id LIMIT 1").fetchone()[0]
     actions.add_claim(conn, "X1", para, "Reyes had a phone.", ClaimType.EVENT, EXPERT)
-    assert S.standing(conn).why_again == "1 claim was added after the last audit."
+    assert S.standing(conn).why_again == "1 claim was added or changed after the last audit."
     left_out = "Not audited Not in the last audit: no verdict yet. 1"
     assert left_out in _words(_screen(conn), "/")
     conn.execute("UPDATE sources SET imported_at_utc = '2099-01-01T00:00:00Z' WHERE id = 'item2'")
-    said = "1 claim and a phone report were added after the last audit."
+    said = "1 claim and a phone report were added or changed after the last audit."
     assert S.standing(conn).why_again == said
 
 

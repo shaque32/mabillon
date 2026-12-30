@@ -599,7 +599,8 @@ class _Writer:
             waiting = _WAITING.search(reason)
             line = (
                 "No expert or counsel has accepted supporting evidence on an observed phone "
-                "record yet. AI review sorts evidence but cannot make a claim supported."
+                "record that counts for this claim yet. AI review sorts evidence but cannot make "
+                "a claim supported."
                 if "by an expert" in reason
                 else "Neither an expert nor the AI reviewer has accepted supporting evidence on an "
                 "observed phone record yet."

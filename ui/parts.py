@@ -277,6 +277,17 @@ def listed(words: Iterable[str], last: str = "and") -> str:
     return f"{', '.join(each[:-1])} {last} {each[-1]}"
 
 
+def were_made(what: Iterable[str]) -> str:
+    """ "2 evidence decisions were made": what ui/pages.py decided_since found, under nobody's
+    name, since another expert than the one signed in may have made them; "" for nothing."""
+    each = list(what)
+    if not each:
+        return ""
+    one = len(each) == 1 and each[0].split(" ")[0] in ("1", "a", "an")
+    said = f"{listed(each)} {'was' if one else 'were'} made"
+    return said[:1].upper() + said[1:]
+
+
 def _read(at: datetime | str | None) -> datetime | None:
     if isinstance(at, datetime):
         return at

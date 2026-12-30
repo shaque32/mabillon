@@ -225,7 +225,7 @@ def test_while_verdicts_are_out_of_date_re_run_is_the_one_solid_button(app, monk
     monkeypatch.setattr(app, "expert", "Test Examiner")
     page = get(app, "/")
     assert _solid(page) == ["Re-run verdicts"] and page.count('action="/redecide"') == 1
-    assert "You made 2 evidence decisions after the last update." in visible(page)
+    assert "2 evidence decisions were made after the last update." in visible(page)
     assert "<p>Waiting: 2 evidence decisions</p>" in page
 
 

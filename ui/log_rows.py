@@ -401,7 +401,9 @@ class Rows:
         named = self.names.claims(W.claim_of(x.p) for x in s.entries)
         return _Told(
             f"<p>{did}: {named}.</p>",
-            self.inside(s, self.claim, lambda x: q(self.names.words(W.claim_of(x.p)))),
+            self.inside(
+                s, self.claim, lambda x: q(x.text("was_text") or self.names.words(W.claim_of(x.p)))
+            ),
         )
 
     def stipulations(self, s: Step) -> _Told:

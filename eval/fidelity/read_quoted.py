@@ -134,17 +134,22 @@ def _finding(q: CaseQuotes) -> str:
             return f"The document's one quote {what}."
         what = "was found in the phone records" if gone else "is tied to one message"
         return f"None of the document's {n} quotes {what}."
+    alone, after = q.no_time()
+    if alone:
+        return after
+    after = f" {after}" if after else ""
     k = q.around(q.paragraphs)["left"]
     if k:
         return (
             f"{counted(k, 'message')} sent around the government's quotes"
-            f" {'is' if k == 1 else 'are'} not quoted in its document."
+            f" {'is' if k == 1 else 'are'} not quoted in its document.{after}"
         )
     runs = [y for xs in q.exchanges.values() for x in xs for y in (x, *x.copies)]
     if all(len(x.run) == len(x.picks) for x in runs):
-        return "No other message was found within an hour of the government's quotes."
+        return f"No other message was found within an hour of the government's quotes.{after}"
     also = " or may be" if any(f.id in q.maybe for x in runs for f in x.run) else ""
-    return f"Every message found around the government's quotes is{also} quoted in its document."
+    said = f"Every message found around the government's quotes is{also} quoted in its document."
+    return said + after
 
 
 def _around(r: PageReader) -> str:

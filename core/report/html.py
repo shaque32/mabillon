@@ -906,6 +906,11 @@ _ZONE_ANSWER_MEANS = {
 _ZONE_ANSWER_AFTER = "The audit in this report ran before this answer and did not use it."
 
 
+_NOT_READ = (
+    "The audit in this report ran before this was said, so it used only what had been said by then."
+)
+
+
 def _audit_started(conn: sqlite3.Connection) -> tuple[datetime | None, list[dict]]:
     """(when the audit whose checks the report's verdicts rest on started, that audit's claim
     entries): the run the report shows (pipeline.view_run: the latest completed run, or a newer
@@ -984,13 +989,19 @@ def _limitations(
     (None: define every label). `states`: the report's claims, so a phone whose results wait
     for an answer about its time zone that nobody gave yet is listed."""
     items: list[str] = [tier_legend()]
+    started, _ = _audit_started(conn)
 
     def used(label: str) -> bool:
         return labels is None or label in labels
 
-    stips = [
-        st for st in pipeline.load_stipulations(conn) if st.status == StipulationStatus.CONFIRMED
-    ]
+    def rests(at_utc: str, words: str) -> str:
+        """What the audit did with something the expert said, or that it was said too late."""
+        at = _utc(at_utc)
+        return _NOT_READ if started is not None and at is not None and at > started else words
+
+    said_who = pipeline.load_stipulations(conn)
+    stips = [st for st in said_who if st.status == StipulationStatus.CONFIRMED]
+    withdrawn = [st for st in said_who if st.status == StipulationStatus.REJECTED]
     if stips:
         for st in stips:
             items.append(
@@ -1000,17 +1011,30 @@ def _limitations(
                 "names this person rests on the stipulation.</li>"
             )
     else:
+        none = "stands" if withdrawn else "was recorded"
         items.append(
-            "<li><strong>No device-ownership stipulation was recorded.</strong> Findings that "
+            f"<li><strong>No device-ownership stipulation {none}.</strong> Findings that "
             "name a person do not establish who used each phone.</li>"
+        )
+    run = pipeline.view_run(conn)  # the verdicts printed here: the last time the rules ran
+    decided = _utc(run["started_at_utc"]) if run is not None else None
+    for st in withdrawn:
+        if decided is None or st.decided_at_utc is None or st.decided_at_utc <= decided:
+            continue
+        items.append(
+            "<li><strong>A device-ownership stipulation was withdrawn after the verdicts were "
+            f"set.</strong> {e(st.decided_by)} withdrew on {e(pipeline.iso(st.decided_at_utc))}: "
+            f"{q(st.statement)} A verdict in this report may rest on it until the verdicts are "
+            "re-run.</li>"
         )
     for did, label, by, at, names in device_names.named_by(conn):
         said = ", ".join(q(n) for n in names)
         items.append(
             "<li><strong>Which phone the document means is an expert statement, not a "
             f"finding.</strong> {e(by)} said on {e(at)} that the document's {said} is "
-            f"{q(label)} ({e(did)}). Mabillon did not verify it. Every claim that names the "
-            "phone this way was audited on that device.</li>"
+            f"{q(label)} ({e(did)}). Mabillon did not verify it. "
+            + rests(at, "Every claim that names the phone this way was audited on that device.")
+            + "</li>"
         )
     device_labels = dict(conn.execute("SELECT id, label FROM devices"))
     for did, (zone, by, at) in sorted(given_zones(conn).items()):
@@ -1018,7 +1042,7 @@ def _limitations(
             "<li><strong>The phone's time zone is an expert statement, not a finding.</strong> "
             f"The extraction of {q(device_labels.get(did, did))} ({e(did)}) records no time zone; "
             f"{e(by)} said on {e(at)} that it kept time in {e(zone)}. Mabillon did not verify "
-            "it. Every time range on this phone was read in that zone.</li>"
+            f"it. {rests(at, 'Every time range on this phone was read in that zone.')}</li>"
         )
     for did, (zone, by, at) in sorted(set_aside_zones(conn).items()):
         items.append(
@@ -1032,9 +1056,13 @@ def _limitations(
         items.append(
             "<li><strong>Which number or account the document means is an expert statement, not "
             f"a finding.</strong> {e(by)} said on {e(at)} that the document's {said} is "
-            f"{q(ident)}. Mabillon did not verify it. A claim that names it this way was audited "
-            "on the accounts that hold that number or id. The name says nothing about who used "
-            "it.</li>"
+            f"{q(ident)}. Mabillon did not verify it. The name says nothing about who used it. "
+            + rests(
+                at,
+                "A claim that names it this way was audited on the accounts that hold that number "
+                "or id.",
+            )
+            + "</li>"
         )
     people = dict(conn.execute("SELECT id, name FROM persons"))
     given: dict[tuple[str, str, str], list[str]] = {}
@@ -1045,8 +1073,9 @@ def _limitations(
         items.append(
             "<li><strong>Whom the document means by another name is an expert statement, not a "
             f"finding.</strong> {e(by)} said on {e(at)} that the document's {said} is "
-            f"{q(people.get(pid, pid))}. Mabillon did not verify it. Every claim that names the "
-            "person this way was audited as that person.</li>"
+            f"{q(people.get(pid, pid))}. Mabillon did not verify it. "
+            + rests(at, "Every claim that names the person this way was audited as that person.")
+            + "</li>"
         )
     paras = {
         pid: (label, page)
@@ -1090,8 +1119,9 @@ def _limitations(
         items.append(
             "<li><strong>Who uses an account is an expert decision, not a finding.</strong> "
             f"{e(by)} confirmed on {e(at)} that {q(f'{app} {ident}')} is used by {q(person)}. "
-            "Mabillon did not verify it. Every check that ties this person to that account rests "
-            "on it.</li>"
+            "Mabillon did not verify it. "
+            + rests(at, "Every check that ties this person to that account rests on it.")
+            + "</li>"
         )
     for s in srcs:
         if s[2] == Fidelity.CURATED_REPORT.value:

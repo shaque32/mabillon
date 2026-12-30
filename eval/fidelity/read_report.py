@@ -15,6 +15,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from eval.fidelity import no_answers
+from eval.fidelity.case_facts import utc
 from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
@@ -254,10 +255,21 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
 # ---------------------------------------------------------------- limitations
 
 
+TOO_LATE = (
+    "The audit in this report ran before this was said, so it used only what had been said by then."
+)
+
+
 def _limits(r: PageReader) -> list[Part]:
     w, f = r.words, r.facts
     out = [" ".join(TIERS)]
     owned = [x for x in w.stipulations if x["status"] == "confirmed"]
+    gone = [x for x in w.stipulations if x["status"] == "rejected"]
+
+    def rests(at: str, words: str) -> str:
+        """What the audit did with something an expert said; it read nothing said after it began."""
+        return TOO_LATE if utc(at) > utc(w.audit_began) else words
+
     for x in owned:
         out.append(
             f"Device ownership is a stipulation, not a finding. {x['decided_by']} stipulated on"
@@ -266,9 +278,16 @@ def _limits(r: PageReader) -> list[Part]:
         )
     if not owned:
         out.append(
-            "No device-ownership stipulation was recorded. Findings that name a person do not"
-            " establish who used each phone."
+            f"No device-ownership stipulation {'stands' if gone else 'was recorded'}. Findings that"
+            " name a person do not establish who used each phone."
         )
+    for x in gone:
+        if utc(x["decided_at_utc"]) > utc(w.run[1]):
+            out.append(
+                "A device-ownership stipulation was withdrawn after the verdicts were set."
+                f" {x['decided_by']} withdrew on {x['decided_at_utc']}: {x['statement']} A verdict"
+                " in this report may rest on it until the verdicts are re-run."
+            )
     said = {a: {} for a in ("device.names", "device.timezone")}
     for _, at, by, action, payload, _ in _log(r):
         if action in said:
@@ -280,8 +299,8 @@ def _limits(r: PageReader) -> list[Part]:
         out.append(
             f"Which phone the document means is an expert statement, not a finding. {by} said on"
             f" {at} that the document's {', '.join(x['names'])} is {f.phones[d].label} ({d})."
-            " Mabillon did not verify it. Every claim that names the phone this way was audited on"
-            " that device."
+            " Mabillon did not verify it. "
+            + rests(at, "Every claim that names the phone this way was audited on that device.")
         )
     aside = []  # each given zone of a phone that its import found to have changed zone
     for d, (x, by, at) in sorted(said["device.timezone"].items()):
@@ -297,8 +316,8 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 "The phone's time zone is an expert statement, not a finding. The extraction of"
                 f" {phone} records no time zone; {by} said on {at} that it kept time in"
-                f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
-                " in that zone."
+                f" {x['zone']}. Mabillon did not verify it. "
+                + rests(at, "Every time range on this phone was read in that zone.")
             )
     out += aside + r.zones.limits()
     for x in w.links:
@@ -307,8 +326,11 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 f"Who uses an account is an expert decision, not a finding. {x['decided_by']}"
                 f" confirmed on {x['decided_at_utc']} that {app} {ident} is used by"
-                f" {f.name(x['person_id'])}. Mabillon did not verify it. Every check that ties this"
-                " person to that account rests on it."
+                f" {f.name(x['person_id'])}. Mabillon did not verify it. "
+                + rests(
+                    x["decided_at_utc"],
+                    "Every check that ties this person to that account rests on it.",
+                )
             )
     sources = sorted(f.sources.values(), key=lambda s: s.id)
     for s in sources:

@@ -337,7 +337,8 @@ def test_a_key_needs_no_case_and_no_name_and_is_never_shown_again(screen, capfd)
     assert screen.app.expert is None  # nobody was asked
     pages = [screen.open()]
     assert toast(pages[0]) == (
-        "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on.",
+        "AI key saved on this computer. Cases whose AI runs in the cloud use it from now on, "
+        "except a case with a key of its own.",
         False,
     )
     key = reads(section(pages[0], "key"))
