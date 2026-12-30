@@ -416,6 +416,39 @@ def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
 encryption.on_lock(whole_numbers.cache_clear)  # no message text stays once a case is locked
 
 
+# Numbers written as words, each phrase as one number: "twenty two", "two hundred and fifty", "two
+# dozen", "five thirty", "two and a half". A closed list, in English. "a" before "hundred" is left
+# out, so the words from "hundred" on are whole.
+_GAP = r"(?:[^\S\r\n]+|[-\u2010\u2011])"
+_UNITS = "one|two|three|four|five|six|seven|eight|nine"
+_TEENS = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+_TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+_NTHS = "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth"
+_SCALES = "hundred|thousand|million|billion|dozen|grand"
+_UNDER_100 = (
+    rf"(?:(?:(?:{_UNITS}|ten|eleven|twelve|1[0-2]|[1-9]){_GAP})?"  # "five thirty", "one twenty"
+    rf"(?:(?:{_TENS})(?:{_GAP}(?:{_UNITS}|{_NTHS}))?|{_TEENS})"
+    rf"|(?:{_UNITS}|[1-9]){_GAP}(?:oh|o){_GAP}(?:{_UNITS})|{_UNITS})"
+)
+_PARTS = r"half|halves|thirds?|quarters?"
+_SPELLED_RE = re.compile(
+    rf"(?<![\w.,:])(?:(?:(?:half{_GAP}an?|couple(?:{_GAP}of)?|few|several|{_UNDER_100}"
+    rf"|\d+(?:[.,]\d+)*){_GAP})?(?:{_SCALES})(?:(?:{_GAP}and)?{_GAP}(?:{_UNDER_100}|\d+)\b"
+    rf"|{_GAP}(?:{_SCALES})\b)*|{_UNDER_100}|\d+(?:[.,]\d+)*)"
+    rf"(?:{_GAP}and{_GAP}(?:an?|{_UNITS}){_GAP}(?:{_PARTS})|{_GAP}(?:{_PARTS}))?(?!\w)",
+    re.IGNORECASE,
+)
+
+
+@lru_cache(maxsize=64)
+def _spelled_numbers(text: str) -> tuple[tuple[int, int], ...]:
+    """Where the numbers of a message written as words are, for the text as stored."""
+    return tuple(m.span() for m in _SPELLED_RE.finditer(text) if not m[0].isdecimal())
+
+
+encryption.on_lock(_spelled_numbers.cache_clear)
+
+
 def _in_a_word(text: str, at: int) -> bool:
     """Whether the character at `at` is an apostrophe inside a word: "can't", "car's"."""
     return (
@@ -432,7 +465,8 @@ _PHONE_PLUS = re.compile(r"([+\uff0b])\d[\d\s().-]{6,}")
 
 def cuts_short(text: str, start: int, end: int) -> bool:
     """Whether words quoted from start to end of a text cut something of it short, so that they
-    are not what it says: a number or an amount ("5" in "5:30", "1" in "1,500", "$1" in "$1.5k"),
+    are not what it says: a number or an amount ("5" in "5:30", "1" in "1,500", "$1" in "$1.5k",
+    "two" in "two hundred"),
     or a word at its apostrophe ("I can" in "I can't"). The words after an elision are whole
     ("argent" in "l'argent"). The one rule for the audit (core/audit/quotes.py), the exhibits and
     the claim search. start and end are places in the text as stored, not in a folded copy, and
@@ -445,7 +479,8 @@ def cuts_short(text: str, start: int, end: int) -> bool:
             if opens is None or opens.end(1) != at:
                 return True
     return (
-        _in_a_word(text, end)
+        any(a < at < b for a, b in _spelled_numbers(text) for at in (start, end))
+        or _in_a_word(text, end)
         or _in_a_word(text, end - 1)
         or _in_a_word(text, start)
         or (_in_a_word(text, start - 1) and _ENDING_RE.match(text, start) is not None)
