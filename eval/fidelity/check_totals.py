@@ -247,6 +247,9 @@ class Tally:
     ai_dismissed: int = 0
     open_against: int = 0
     to_confirm: int = 0
+    # the records of open_support and to_confirm: one can stand behind several parts of a claim
+    support_records: set[str] = field(default_factory=set)
+    confirm_records: set[str] = field(default_factory=set)
     dismissed: int = 0
     irrelevant: int = 0
     unanswered: int = 0  # the records the AI gave no usable answer about, as the log names them
@@ -366,9 +369,10 @@ class Totals:
             )
         }
         self.withheld = self.acked = 0
-        for eid, aid, cid, stance, why, kind, status in c.execute(
-            "SELECT e.id, e.assumption_id, a.claim_id, e.stance, e.rationale, r.reviewer_kind,"
-            " r.status FROM evidence_items e JOIN assumptions a ON a.id = e.assumption_id"
+        for eid, aid, rid, cid, stance, why, kind, status in c.execute(
+            "SELECT e.id, e.assumption_id, e.record_id, a.claim_id, e.stance, e.rationale,"
+            " r.reviewer_kind, r.status FROM evidence_items e"
+            " JOIN assumptions a ON a.id = e.assumption_id"
             " LEFT JOIN evidence_reviews r ON r.evidence_id = e.id AND r.seq ="
             " (SELECT MAX(seq) FROM evidence_reviews x WHERE x.evidence_id = e.id)"
         ):
@@ -391,10 +395,13 @@ class Totals:
             if stance == "supports":
                 t.ai_accepted += status == "ai_accepted"
                 t.ai_dismissed += status == "dismissed"
-                t.open_support += status not in ("ai_accepted", "dismissed")
+                if status not in ("ai_accepted", "dismissed"):
+                    t.open_support += 1
+                    t.support_records.add(rid)
             elif status != "dismissed":
                 confirm = stance == "contradicts" and core[aid]
                 t.to_confirm += confirm
+                t.confirm_records.update([rid] if confirm else [])
                 t.open_against += not confirm
         self.coverage = {
             counts.file.get(s, s): json.loads(p)
@@ -579,12 +586,14 @@ class Totals:
             self.each(page, kind, rx, x, lambda _: true)
 
         say(
-            "support to review", rf"Mabillon found {N} records? it reads as support", t.open_support
+            "support to review",
+            rf"Mabillon found {N} records? it reads as support",
+            len(t.support_records),
         )
         say(
             "contradictions to confirm",
             rf"Mabillon found {N} record\(s\) it reads as contradicting a core",
-            t.to_confirm,
+            len(t.confirm_records),
         )
         against = t.open_against + (0 if t.held and t.to_confirm else t.to_confirm)
         say("items against", rf"{N} contradicting or complicating items? to review", against)

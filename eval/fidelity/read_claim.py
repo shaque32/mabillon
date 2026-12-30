@@ -312,7 +312,7 @@ def _no_answer(r: PageReader, n: Node) -> object:
     ids, found = r.unanswered(r.claim), n.find("li")
     recs = [r.facts.recs[i] for i in ids[: no_answers.SHOWN]]
     want = [
-        f"{f.words} · {r.facts.record_line(f, f.words)}"
+        f"{f.words if f.words.strip() else '(no text)'} · {r.facts.record_line(f, f.words)}"
         + (" · Open it in its conversation" if f.kind == "message" else "")
         for f in recs
     ]

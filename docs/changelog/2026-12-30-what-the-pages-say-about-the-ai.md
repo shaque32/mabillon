@@ -13,6 +13,9 @@
     irrelevant, or failed a check" and claim no more.
   - "local AI reviewer" is "AI reviewer" everywhere: in a case on cloud AI it is not local. The
     demo's banner and the Claims page say "the AI" for the same reason.
+  - "Mabillon found 4 records it reads as support" counted a record once for each part of the
+    claim it was read against. It counts records now, on the claim's page and in the report, and so
+    does the line on records that contradict a claim.
   - The bar on every page said "On this computer", with "Every model step runs on this computer",
     on a case whose questions had gone to Anthropic, when it was opened with no key or had been
     moved back. It says so now only when the case's log holds no question sent to the cloud;
@@ -26,7 +29,7 @@
   - Versions: report 0.65.0, quote check 1.2.4, pipeline 0.2.4, citation tracer 0.21.0 (it reads
     each new line, fails a changed one, and holds the bar to the log).
 - Where: PR #408, held for Arsh's yes
-- Verified: 2026-12-30, cloud container, $0, no network. `tests/test_ai_answers.py` (39 tests)
+- Verified: 2026-12-30, cloud container, $0, no network. `tests/test_ai_answers.py` (41 tests)
   builds synthetic cases with irrelevant, refused, broken and made-up answers; its tests of each
   fix fail without it. `tests/test_where_the_ai_ran.py` (13 tests): sent and no key; sent, then
   moved to this computer; never sent, with and without a key; sent and key set. Three public development phones audited again from stored answers, main

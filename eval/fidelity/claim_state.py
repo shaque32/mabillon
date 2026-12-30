@@ -225,21 +225,24 @@ class ClaimStates:
                 )
             )
         confirm = self.to_confirm(c)
+        # one record can be read against several parts of the claim, an item for each
+        against_it = len({x.record for x in c.items if self.confirms(x)})
         if confirm:
             out.append(
                 (
                     1,
-                    f"{CONFIRM}. Mabillon found {confirm} record(s) it reads as contradicting a"
+                    f"{CONFIRM}. Mabillon found {against_it} record(s) it reads as contradicting a"
                     " core assumption. Confirm each one you agree with, giving your reason, to"
                     " finalize the verdict as contradicted; dismiss the rest.",
                 )
             )
         out += [(1, step) for step in steps(self.near_waiting(c))]
         if yes := self.support(c):
+            found = len({x.record for x in c.items if x.stance == "supports"})
             out.append(
                 (
                     5 if v.verdict == "supported" else 2,
-                    f"Mabillon found {plural(yes, 'record')} it reads as support. Check each one:"
+                    f"Mabillon found {plural(found, 'record')} it reads as support. Check each one:"
                     " accept the ones you agree with and dismiss the rest.",
                 )
             )

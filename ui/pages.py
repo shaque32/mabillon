@@ -2617,6 +2617,9 @@ def _failed_check_records(
     return "".join(out)
 
 
+NO_TEXT = "<span class='muted'>(no text)</span>"
+
+
 def _no_answer_block(conn: sqlite3.Connection, st: ClaimState) -> str:
     """The records the AI gave no usable answer about, for the examiner to read: nothing else on
     the page says that the audit asked about them and learned nothing."""
@@ -2629,7 +2632,7 @@ def _no_answer_block(conn: sqlite3.Connection, st: ClaimState) -> str:
         text = invariants.record_text(conn, row.record_id) or ""
         to = _conversation_link(row)
         lis.append(
-            f"<li>{q(text)} · "
+            f"<li>{q(text) if text.strip() else NO_TEXT} · "
             + screen_records.line(conn, row.record_id, sources, quoted=text, row=row)
             + (f" · <a href='{e(to)}'>Open it in its conversation</a>" if to else "")
             + "</li>"

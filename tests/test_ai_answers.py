@@ -32,7 +32,7 @@ from eval.fidelity import trace_citations as tc
 from tests.test_fidelity_reader import HOST, ZONES
 from ui import run_page
 from ui.app import App, Request
-from ui.pages import Page, claim_page
+from ui.pages import Page, _no_answer_block, claim_page
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMINER = "expert:Dana Reyes"
@@ -212,6 +212,15 @@ def test_the_audit_page_says_where_a_long_list_is_whole(one_unanswered, monkeypa
     )
 
 
+def test_a_record_with_no_text_says_so(one_unanswered):
+    conn, _result = one_unanswered
+    (empty,) = conn.execute("SELECT id FROM messages WHERE TRIM(body) = '' LIMIT 1").fetchone()
+    st = status.claim_state(conn, "C12")
+    st.no_answer = [empty]
+    block = _no_answer_block(conn, st)
+    assert "<li><span class='muted'>(no text)</span> · " in block
+
+
 def test_a_rules_only_run_keeps_the_names(one_unanswered):
     conn, result = one_unanswered
     redecide.redecide(conn, requested_by=EXAMINER)
@@ -226,6 +235,36 @@ def test_a_long_list_is_cut_and_says_so():
     st = status.ClaimState.__new__(status.ClaimState)
     st.no_answer = ids
     assert st.no_answer_shown == (ids[: status.NO_ANSWER_SHOWN], 3)
+
+
+# ---- one record read against two parts of a claim is one record
+
+
+@pytest.mark.parametrize(
+    ("way", "said"),
+    [
+        ("supports", "Mabillon found 1 record it reads as support."),
+        ("contradicts", "Mabillon found 1 record(s) it reads as contradicting a core assumption."),
+    ],
+)
+def test_a_record_read_for_two_parts_is_counted_once(tmp_path, way, said):
+    def answer(prompt: str) -> str:
+        if _record(prompt) != BODY:
+            return IRRELEVANT
+        return json.dumps({"stance": way, "quote": BODY, "rationale": "The same words."})
+
+    conn, _result = _audited(tmp_path, answer)
+    st = status.claim_state(conn, "C12")
+    records = {x.record_id for x in st.evidence}
+    waiting = st.open_support + st.open_contradicts
+    assert waiting > len(records) >= 1  # more items than records
+    told = said.replace("1 record", f"{len(records)} record{'' if len(records) == 1 else 's'}")
+    told = told.replace("records(s)", "record(s)")
+    page = _words(claim_page(conn, Page("t", "T"), "C12"))
+    assert told in page or told in " ".join(w for _, w in st.needs())
+    if way == "contradicts":  # the report counts the items that support, and calls them items
+        assert told in _words(render_report(conn))
+    conn.close()
 
 
 # ---- a quote in a script written without spaces

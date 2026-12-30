@@ -217,6 +217,10 @@ class ClaimState:
     open_against: int = 0  # other contradicting or complicating items with no expert decision
     # contradicting items on a core assumption with no expert decision (rule 1b, rules 0.3.0)
     open_contradicts: int = 0
+    # how many records those of open_support and open_contradicts are: one record can be read
+    # against several parts of the claim, an item for each
+    support_records: int = 0
+    contradict_records: int = 0
     expert_decided: int = 0
     decided_after_run: bool = False  # an expert decided one of its items after the run
     edited_after_run: bool = False  # the expert changed the claim text or type after the run
@@ -284,7 +288,7 @@ class ClaimState:
         and in the report: the contradicting items, then the failed checks on agent assumptions."""
         if not self.contradiction_found:
             return []
-        out = [CONFIRM_STEP.format(n=self.open_contradicts)] if self.open_contradicts else []
+        out = [CONFIRM_STEP.format(n=self.contradict_records)] if self.open_contradicts else []
         if self.agent_fails:
             out.append(agent_fail_step(len(self.agent_fails)))
         return out
@@ -479,7 +483,7 @@ class ClaimState:
             out.append(
                 (
                     5 if more else 2,
-                    f"Mabillon found {_count(self.open_support, 'record')} it reads as support. "
+                    f"Mabillon found {_count(self.support_records, 'record')} it reads as support. "
                     "Check each one: accept the ones you agree with and dismiss the rest.",
                 )
             )
@@ -860,6 +864,7 @@ def _state(
     st.evidence = pipeline.load_evidence(conn, items["evidence"])
     st.last_reviewer = last_reviewers(conn, [e.id for e in st.evidence])
     st.withheld = withheld_rationales.for_items(conn, st.evidence)
+    read: dict[Stance, set[str]] = {Stance.SUPPORTS: set(), Stance.CONTRADICTS: set()}
     for e in st.evidence:
         if e.stance == Stance.IRRELEVANT:
             continue
@@ -874,11 +879,15 @@ def _state(
                 st.ai_dismissed += 1
             else:
                 st.open_support += 1
+                read[Stance.SUPPORTS].add(e.record_id)
         elif e.stance in AGAINST and e.status != EvidenceStatus.DISMISSED:
             if st.to_confirm(e):
                 st.open_contradicts += 1
+                read[Stance.CONTRADICTS].add(e.record_id)
             else:
                 st.open_against += 1
+    st.support_records = len(read[Stance.SUPPORTS])
+    st.contradict_records = len(read[Stance.CONTRADICTS])
     if st.evidence:
         marks = ",".join("?" * len(st.evidence))
         later = conn.execute(

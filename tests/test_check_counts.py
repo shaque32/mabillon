@@ -42,7 +42,8 @@ def pages(tmp_path: Path):
             template_id TEXT, params_json TEXT);
         CREATE TABLE verdicts (id TEXT, claim_id TEXT, pipeline_run_id TEXT, decided_at_utc TEXT,
             verdict TEXT, supported_basis TEXT, override_note TEXT, reasons_json TEXT);
-        CREATE TABLE evidence_items (id TEXT, assumption_id TEXT, stance TEXT, rationale TEXT);
+        CREATE TABLE evidence_items (id TEXT, assumption_id TEXT, record_id TEXT,
+            stance TEXT, rationale TEXT);
         CREATE TABLE evidence_reviews (evidence_id TEXT, seq INTEGER, reviewer_kind TEXT,
             status TEXT);
         CREATE TABLE check_results (id TEXT, assumption_id TEXT, check_name TEXT,
@@ -67,8 +68,9 @@ def pages(tmp_path: Path):
             ('v1', 'C01', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]'),
             ('v2', 'C02', 'r1', '2024-02-01T00:00:00Z', 'unproven', NULL, NULL, '[]');
         INSERT INTO evidence_items VALUES
-            ('ev1', 'asm1', 'supports', ''), ('ev2', 'asm1', 'supports', ''),
-            ('ev3', 'asm2', 'complicates', ''), ('ev4', 'asm2', 'irrelevant', '');
+            ('ev1', 'asm1', 'msg:p:1', 'supports', ''), ('ev2', 'asm1', 'msg:p:2', 'supports', ''),
+            ('ev3', 'asm2', 'msg:p:1', 'complicates', ''),
+            ('ev4', 'asm2', 'msg:p:2', 'irrelevant', '');
         INSERT INTO check_results VALUES
             ('chk1', 'asm2', 'absence', 'fail', '', '', '["msg:p:1", "msg:p:2", "msg:p:3"]');
         INSERT INTO pipeline_runs VALUES ('r1', 'complete');
