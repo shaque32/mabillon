@@ -19,7 +19,7 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 
 import pypdfium2 as pdfium
@@ -35,6 +35,9 @@ FAILED = "recognition failed"  # a scan that Tesseract could not read
 SIDEWAYS, STAMP, SIGNATURE = "sideways", "stamp", "signature"
 BOXES, HIDDEN = "check boxes", "hidden field"
 FIELD = "form field"  # one whose kind the file does not say
+GARBLED = "poor scan"  # text recognition gave words that are none
+UNSEEN = "words not seen"  # in the file, and printed under a bar or in the color of the paper
+STRUCK = "struck through"  # words with a line through them, which read as the others do
 WHOLE_PAGE = frozenset({SCAN, FAILED, NO_WORDS})  # nothing of the page but a stamp was read
 
 PICTURE_MIN = 0.05  # a picture this share of the page can hold words; a signature is smaller
@@ -90,6 +93,20 @@ class Turn:
     def box(self, left: float, bottom: float, right: float, top: float) -> Box:
         (x0, y0), (x1, y1) = self.point(left, bottom), self.point(right, top)
         return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+    def back(self, box: Box) -> Box:
+        """A box as the reader sees it, in the file's own coordinates."""
+        (x0, y0), (x1, y1) = (self._stored(*box[:2]), self._stored(*box[2:]))
+        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+    def _stored(self, x: float, y: float) -> tuple[float, float]:
+        if self.ccw == 90:
+            x, y = self.wide - y, x
+        elif self.ccw == 180:
+            x, y = self.wide - x, self.high - y
+        elif self.ccw == 270:
+            x, y = y, self.high - x
+        return x + self.left, y + self.bottom
 
 
 def turn_by(page: pdfium.PdfPage, ccw: int) -> Turn:
@@ -238,6 +255,143 @@ def covered(page: pdfium.PdfPage) -> frozenset[int]:
         else:
             out |= {at for at, x, y in text if left <= x <= right and bottom <= y <= top}
     return frozenset(out)
+
+
+PALE = 235  # a color with each part this high can be lost on white paper
+SAME_SHADE = 12  # shades of gray no further apart than this look the same
+
+
+def doubtful(page: pdfium.PdfPage) -> frozenset[int]:
+    """The pieces of text, by their address, that the page may not show: in white, or with a filled
+    shape drawn over them afterwards, as a bar over a name is. The page as printed tells
+    (Shown)."""
+    text: list[tuple[int, Box]] = []
+    out: set[int] = set()
+    kinds = [pdfium_c.FPDF_PAGEOBJ_TEXT, pdfium_c.FPDF_PAGEOBJ_PATH]
+    for obj in page.get_objects(filter=kinds):
+        try:
+            box = _on_page(obj)
+        except pdfium.PdfiumError:
+            continue
+        r, g, b, a = (ctypes.c_uint() for _ in range(4))
+        pdfium_c.FPDFPageObj_GetFillColor(obj.raw, r, g, b, a)
+        if obj.type == pdfium_c.FPDF_PAGEOBJ_TEXT:
+            at = ctypes.cast(obj.raw, ctypes.c_void_p).value or 0
+            text.append((at, box))
+            if min(r.value, g.value, b.value) >= PALE or a.value < 40:
+                out.add(at)
+        elif box[2] - box[0] > 4 and box[3] - box[1] > 4 and a.value > 200 and _filled(obj):
+            out |= {
+                at
+                for at, t in text
+                if min(t[2], box[2]) - max(t[0], box[0]) > 2
+                and min(t[3], box[3]) - max(t[1], box[1]) > 0.5 * (t[3] - t[1])
+            }
+    return frozenset(out)
+
+
+def _filled(path: pdfium.PdfObject) -> bool:
+    fill, stroke = ctypes.c_int(), pdfium_c.FPDF_BOOL()
+    pdfium_c.FPDFPath_GetDrawMode(path.raw, fill, stroke)
+    return fill.value != pdfium_c.FPDF_FILLMODE_NONE
+
+
+class Shown:
+    """The page as it is printed, in shades of gray, to tell whether a letter can be seen. The page
+    must be held upright (held_upright)."""
+
+    def __init__(self, page: pdfium.PdfPage) -> None:
+        self.scale = min(2.0, 3000 / max(page.get_size()))
+        drawn = page.render(
+            scale=self.scale, grayscale=True, may_draw_forms=False, draw_annots=False
+        )
+        self.dots, self.stride = bytes(drawn.buffer), drawn.stride
+        self.wide, self.high = drawn.width, drawn.height
+
+    def sees(self, box: Box) -> bool:
+        """Something is printed in the box, given from the page's foot: it is not all one shade."""
+        left, right = (int(x * self.scale) for x in (box[0], box[2]))
+        top, foot = (int(self.high - y * self.scale) for y in (box[3], box[1]))
+        left, right = max(left, 0), min(max(right, left + 1), self.wide)
+        rows = range(max(top, 0), min(max(foot, top + 1), self.high))
+        shades = b"".join(self.dots[y * self.stride + left : y * self.stride + right] for y in rows)
+        return bool(shades) and max(shades) - min(shades) > SAME_SHADE
+
+
+def struck(page: pdfium.PdfPage, turn: Turn, words: Sequence[tuple[Box, str]]) -> str:
+    """The words with a line drawn through them, or marked as struck out by hand. An underline
+    runs under the letters, and the rule of a table between its rows."""
+    lines = []
+    for obj in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_PATH]):
+        with suppress(pdfium.PdfiumError):
+            b = turn.box(*_on_page(obj))
+            if b[2] - b[0] >= 8 and b[3] - b[1] <= 2:
+                lines.append(b)
+    for i in range(pdfium_c.FPDFPage_GetAnnotCount(page.raw)):
+        a = pdfium_c.FPDFPage_GetAnnot(page.raw, i)
+        if not a:
+            continue
+        rect = pdfium_c.FS_RECTF()
+        if pdfium_c.FPDFAnnot_GetSubtype(a) == pdfium_c.FPDF_ANNOT_STRIKEOUT and (
+            pdfium_c.FPDFAnnot_GetRect(a, rect)
+        ):
+            x0, y0, x1, y1 = turn.box(rect.left, rect.bottom, rect.right, rect.top)
+            lines.append((x0, (y0 + y1) / 2, x1, (y0 + y1) / 2))
+        pdfium_c.FPDFPage_CloseAnnot(a)
+    out = []
+    for (left, foot, right, top), text in words:
+        for x0, y0, x1, y1 in lines:
+            at = ((y0 + y1) / 2 - foot) / max(top - foot, 1.0)
+            if x0 >= left - 3 and x1 <= right + 3 and 0.2 <= at <= 0.8:
+                per = (right - left) / max(len(text), 1)
+                a, b = (round((x - left) / per) for x in (x0, x1))
+                while a > 0 and not text[a - 1].isspace():
+                    a -= 1
+                while b < len(text) and not text[b].isspace():
+                    b += 1
+                out.append(text[a:b].strip())
+    return " ... ".join(x for x in out if any(c.isalnum() for c in x))
+
+
+BOX_SIDE = (5.0, 18.0)  # a check box drawn on a page is about this wide and high
+
+
+def draws_boxes(page: pdfium.PdfPage, turn: Turn, words: Sequence[Box]) -> bool:
+    """The page has check boxes drawn as lines, as a form that is no longer filled in on a computer
+    has: small squares, each by itself, with words beside it on its line."""
+    drawn = []
+    for obj in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_PATH]):
+        with suppress(pdfium.PdfiumError):
+            drawn.append((turn.box(*_on_page(obj)), _outlined(obj)))
+    for i, (b, outlined) in enumerate(drawn):
+        wide, high = b[2] - b[0], b[3] - b[1]
+        if not outlined or abs(wide - high) > 0.25 * max(wide, high):
+            continue
+        if not BOX_SIDE[0] <= min(wide, high) <= max(wide, high) <= BOX_SIDE[1]:
+            continue
+        # the lines and the cells of a table touch it; a mark inside it does not reach out of it
+        if any(
+            j != i
+            and a[0] <= b[2] + 1 and a[2] >= b[0] - 1 and a[1] <= b[3] + 1 and a[3] >= b[1] - 1
+            and max(a[2] - a[0], a[3] - a[1]) > 2 * max(wide, high)
+            and not (a[0] < b[0] - 3 and a[1] < b[1] - 3 and a[2] > b[2] + 3 and a[3] > b[3] + 3)
+            for j, (a, _) in enumerate(drawn)
+        ):  # fmt: skip
+            continue
+        middle = (b[1] + b[3]) / 2
+        if any(
+            w[1] - 2 <= middle <= w[3] + 2 and (0 <= w[0] - b[2] <= 20 or 0 <= b[0] - w[2] <= 20)
+            for w in words
+        ):
+            return True
+    return False
+
+
+def _outlined(path: pdfium.PdfObject) -> bool:
+    """The path is drawn as a line, and it is no single stroke."""
+    fill, stroke = ctypes.c_int(), pdfium_c.FPDF_BOOL()
+    pdfium_c.FPDFPath_GetDrawMode(path.raw, fill, stroke)
+    return bool(stroke.value) and pdfium_c.FPDFPath_CountSegments(path.raw) >= 4
 
 
 def area(box: Box) -> float:
@@ -391,7 +545,9 @@ def _pages(numbers: Iterable[int]) -> str:
 
 
 def no_claims_from(items: Sequence[NotRead]) -> str:
-    """'Page 2 holds something that was not read, so ...': for a reading of the paragraphs."""
+    """'Page 2 holds something that was not read, so ...': for a reading of the paragraphs, where
+    words struck through stand with the others."""
+    items = [x for x in items if x.what != STRUCK]
     if not items:
         return ""
     pages = _pages(x.page for x in items)
@@ -434,6 +590,7 @@ _LISTED = {
     SCAN: "a scan, with no text recognition on the computer that imported it",
     FAILED: "a scan, on which text recognition failed",
     NO_WORDS: "a picture or drawing in which no words were found",
+    GARBLED: "a scan that text recognition could hardly read",
     PICTURE: "words inside a picture",
     SIDEWAYS: "words printed at an angle",
     STAMP: "a stamp laid over the page",
@@ -441,6 +598,8 @@ _LISTED = {
     BOXES: "which check boxes are checked",
     FIELD: "a form field of a kind the file does not say",
     HIDDEN: "a form field the page does not show",
+    UNSEEN: "words the page does not show, under a bar or in the color of the paper",
+    STRUCK: "which words are struck through",
 }
 
 # what is said of one page, and of more
@@ -459,6 +618,12 @@ _SAID: dict[str, tuple[str, str]] = {
     NO_WORDS: (
         "shows a picture or drawing in which no words were found. Look at the page.",
         "show pictures or drawings in which no words were found. Look at the pages.",
+    ),
+    GARBLED: (
+        "is a scan that text recognition could hardly read. Its paragraphs may be wrong: check them"
+        " against the page.",
+        "are scans that text recognition could hardly read. Their paragraphs may be wrong: check"
+        " them against the pages.",
     ),
     PICTURE: (
         "holds a picture. Words inside it were not read.",
@@ -496,6 +661,18 @@ _SAID: dict[str, tuple[str, str]] = {
         "has a form field the page does not show. Its words are in no paragraph; the audit log"
         " lists them.",
         "have form fields the pages do not show. Their words are in no paragraph; the audit log"
+        " lists them.",
+    ),
+    UNSEEN: (
+        "holds words that cannot be seen on it: they stand under a bar, or in the color of the"
+        " paper. They are in no paragraph, and were not kept.",
+        "hold words that cannot be seen on them: they stand under a bar, or in the color of the"
+        " paper. They are in no paragraph, and were not kept.",
+    ),
+    STRUCK: (
+        "has words with a line through them. The paragraphs show them as plain text; the audit log"
+        " lists them.",
+        "have words with a line through them. The paragraphs show them as plain text; the audit log"
         " lists them.",
     ),
 }

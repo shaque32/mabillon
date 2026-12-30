@@ -339,6 +339,7 @@ NOT_READ = {
     "scan": "a scan, with no text recognition on the computer that imported it",
     "recognition failed": "a scan, on which text recognition failed",
     "no words": "a picture or drawing in which no words were found",
+    "poor scan": "a scan that text recognition could hardly read",
     "picture": "words inside a picture",
     "sideways": "words printed at an angle",
     "stamp": "a stamp laid over the page",
@@ -346,6 +347,8 @@ NOT_READ = {
     "check boxes": "which check boxes are checked",
     "form field": "a form field of a kind the file does not say",
     "hidden field": "a form field the page does not show",
+    "words not seen": "words the page does not show, under a bar or in the color of the paper",
+    "struck through": "which words are struck through",
 }
 
 
