@@ -27,7 +27,7 @@ from core.report.letter import letter_body, request_letter
 from core.report.record_names import Labels, RecordNames
 from core.report.restore import NO_RELATED, exhibit_section
 from core.restore.fold import fold
-from core.restore.match import WORD_RE, Found, Index, find, find_every, verify, whole_numbers
+from core.restore.match import WORD_RE, Body, Found, Index, find, find_every, verify, whole_numbers
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
 from core.restore.view import related_threads
 from core.review import audit_log
@@ -1095,6 +1095,11 @@ def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) 
         ("$500 for the car: call me now", ("\u20ac500 for the car: call me now",)),
         ("500 for the car: call me now", ("$500 for the car: call me now", "ok call me now")),
         ("Petrov: owe him 500", ("Petrov: owe him $500", "owe him 500")),
+        ("owe him 5.50: call now", ("owe him 550: call now",)),
+        ("owe him 5-6: call now", ("owe him 56: call now",)),
+        ("owe him 15: call now", ("owe him 5: call now",)),
+        ("$500: call me now", ("\u20ac500: call me now",)),
+        ("$500: call me now", ("$900: call me now",)),
         # the number stands in front of the second mark only
         ("he owes - 900: call me now", ("he owes - 500: call me now",)),
         ("Petrov: 900 - call me", ("Petrov: 500 - call me",)),
@@ -1137,6 +1142,45 @@ def test_the_last_words_still_match_where_no_message_has_another_number(conn, li
     _say(conn, *held)
     index = Index.from_db(conn)
     assert find(line, index).total == 1 and len(find_every(line, index).found) == 1
+
+
+@pytest.mark.parametrize(
+    ("line", "held", "found"),
+    [
+        # 13 is not a longer 3, nor 15 a longer 5
+        ("3) call me now", ("13) call me now", "call me now"), {0, 1}),
+        ("3) call me now", ("3.5) call me now", "call me now"), set()),
+        ("Petrov: bring 5 now", ("Petrov: bring 15 now", "bring 5 now"), {1}),
+        ("Petrov: bring 5 now", ("Petrov: bring 5.5 now", "bring 5 now"), set()),
+        ("owe him 5: call me now", ("owe him 15: call me now", "call me now"), set()),
+        # another label, pasted in a message, and the message's own time
+        ("Petrov 8:03 PM: call me now", ("Petrov 8:14 PM: call me now", "call me now"), {0, 1}),
+        ("Petrov 3/14/2026, 8:03 PM: bring 5", ("Petrov 3/15/2026, 8:03 PM: bring 5",), {0}),
+        ("Petrov 8:03 PM: bring 5 now", ("Petrov 8:03 PM: bring 5.5 now", "bring 5 now"), set()),
+        ("see you at 8:03 PM: call me now", ("see you at 8:14 PM: call me now",), set()),
+        # one amount with a Cyrillic or a Latin letter
+        ("он должен 500к: позвони мне", ("он должен 500k, позвони мне",), {0}),
+        ("он должен 500к: позвони мне", ("он должен 900k, позвони мне",), set()),
+        # the marks inside a number are its own; those between thousands are not
+        ("owe him 5.50: call now", ("owe him 550: call now",), set()),
+        ("owe him 5.50: call now", ("owe him 5,50, call now",), {0}),
+        ("owe him 5.50: call now", ("owe him 5.50, call now",), {0}),
+        ("owe him 1,500: call now", ("owe him 1500: call now",), {0}),
+        ("owe him 5-6: call now", ("owe him 56: call now",), set()),
+        ("he left at 8.30: call now", ("he left at 8:30: call now",), {0}),
+        ("ask 555-1234: call now", ("ask 5551234: call now",), {0}),
+        # an amount of money alone is no number of a list
+        ("$500: call me now", ("\u20ac500: call me now",), set()),
+        ("$500: call me now", ("$900: call me now",), set()),
+        ("$500: call me now", ("$500 call me now",), {0}),
+        ("$500: call me now", ("call me now",), {0}),
+        ("500 $: call me now", ("$500: call me now",), {0}),
+    ],
+)
+def test_only_another_number_before_the_mark_refuses_the_last_words(line, held, found) -> None:
+    index = Index([Body(str(i), "s", str(i), text) for i, text in enumerate(held)])
+    assert {int(f.record_id) for f in find_every(line, index, times=True).found} == found
+    assert {int(f.record_id) for f in find(line, index).found} == found
 
 
 @pytest.mark.parametrize(

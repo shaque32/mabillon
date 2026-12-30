@@ -517,8 +517,13 @@ def cuts_short(text: str, start: int, end: int) -> bool:
     )
 
 
+_THOUSANDS_RE = re.compile(r"(?<=\d)[,.'](?=\d{3}(?!\d))")
+# the spaces of a number, but for those between two words of it ("two hundred")
+_BESIDE_A_MARK_RE = re.compile(r"(?<![^\W\d_])\s+|\s+(?![^\W\d_])")
+
+
 class _Word(NamedTuple):
-    text: str  # folded; of a number or of "can't", all that belongs to it, without its spaces
+    text: str  # folded; of a number or of "can't", all that belongs to it
     at: int  # where it starts in the text as stored
     number: bool
 
@@ -543,17 +548,44 @@ def _words(text: str, level: Level) -> list[_Word]:
         for x, y in numbers:
             if x < b and a < y:
                 a, b, held = min(a, x), max(b, y), True
-        whole = "".join(fold(text[a:b], level).text.split()) if held else m.group()
+        whole = _BESIDE_A_MARK_RE.sub("", fold(text[a:b], level).text) if held else m.group()
         out.append(_Word(whole, a, held or any(ch.isdigit() for ch in whole)))
         end = b
     return out
 
 
 def _number_key(number: str) -> tuple[str, list[str]]:
-    """Its digits and its signs and letters, however they are set ("€ 5" and "5€", "1,500" and
-    "1500")."""
-    digits = "".join(ch for ch in number if ch.isdigit())
-    return digits, sorted(ch for ch in number if ch.isalpha() or unicodedata.category(ch) == "Sc")
+    """What makes a number another one: its digits with the marks between them, and its letters and
+    signs. The same number set differently has the same key ("1,500" and "1500", "5.50" and "5,50",
+    "€ 5" and "5€", "500k" with a Cyrillic or a Latin k); a phone number is its digits alone."""
+    plain = folded_text(number, "transliteration")
+    signs = sorted(ch for ch in plain if ch.isalpha() or unicodedata.category(ch) == "Sc")
+    digits = "".join(ch for ch in plain if ch.isdigit())
+    if len(digits) >= 7 or not digits:
+        return digits, signs
+    plain = _THOUSANDS_RE.sub("", "".join(ch for ch in plain if ch.isdigit() or ch in "-/.,:'%‰"))
+    return plain.translate(str.maketrans(",:/'", "..-.")).strip("."), signs
+
+
+def _part_of(short: str, long: str) -> bool:
+    """The number stands whole inside the longer one: "5" in "5:30" and "two" in "two hundred", but
+    not "3" in "13" or "six" in "sixty"."""
+    i = long.find(short)
+    while i >= 0:
+        j = i + len(short)
+        if not any(
+            long[k - 1 : k + 1].isdigit() or long[k - 1 : k + 1].isalpha()
+            for k in (i, j)
+            if 0 < k < len(long)
+        ):
+            return True
+        i = long.find(short, i + 1)
+    return False
+
+
+def _amount(number: str) -> bool:
+    """It has a currency or percent sign, so it is no number of a list."""
+    return any(ch in "%‰" or unicodedata.category(ch) == "Sc" for ch in number)
 
 
 def _runs(
@@ -726,6 +758,9 @@ class Index:
         # only a number and no word in front may be a list's own ("3) call now")
         before = without_times(excerpt[core[0] : front])
         worded = any(not w.number for w in _words(before, "tolerant"))
+        # the time and date of a printed label are not the message's
+        label = excerpt[:front] if _printed_above(excerpt[core[0] : front]) else ""
+        printed = [m.span() for x in (CLOCK_RE, DATE_RE) for m in x.finditer(label)]
         out: set[str] = set()
         for level in _LEVELS[: 2 if cyrillic or self.any_cyrillic else 1]:
             pieces = [
@@ -737,10 +772,14 @@ class Index:
                     return True
                 if not (mine.number and theirs.number):
                     return not mine.number and theirs.text.startswith(f"{mine.text}'")
-                if mine.text in theirs.text:
+                if any(a <= mine.at < b for a, b in printed):
+                    return False
+                if _part_of(mine.text, theirs.text):
                     return True
-                other = _number_key(mine.text) != _number_key(theirs.text)
-                return worded and mine.at < front and other
+                if mine.at >= front or not (worded or _amount(mine.text)):
+                    return False
+                x, y = _number_key(mine.text), _number_key(theirs.text)
+                return x != y and bool(x[0]) == bool(y[0])  # "two" may be "2"
 
             plain = sorted(
                 {w.text for p in pieces for w in p if w.text.isalnum() and not w.number}, key=len
