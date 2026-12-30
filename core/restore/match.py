@@ -137,9 +137,22 @@ _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
 # one to three digits, then groups of exactly three; but not a phone number's ("555 010 2233",
 # "1 555-010-2233")
 _SPACED_RE = re.compile(
-    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}(?:[ \u00a0]\d{3})+(?!\d|-\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
+    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}(?:[ \u00a0]\d{3})+"
+    r"(?!\d|[-/]\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
 )
 _MAY_BE_SPACED_RE = re.compile(r"\d\W+\d{3}")
+_GROUPS_RE, _HELD_GROUPS_RE = (
+    re.compile(rf"(?<!\d)(?<!\d[.,:/'-])\+?\d++(?:{gap}\d++)++") for gap in ("[ \u00a0]", "\u00a0")
+)
+# the mark behind a country code or a "1" or "8" in front ("+34-", "1-", "1."), with nine digits or
+# more in groups after it: a phone number is also quoted without them. "1.234.567.890" is none
+_CODE_RE = re.compile(
+    r"(?<![\w.,:/'-])(\+\d{1,3}|[18])[-.](?=(?:[-. \u00a0]?\d){9})"
+    r"(?=\d{2,4}[-. \u00a0]\d{2,4}[-. \u00a0]\d)(?!\d{3}(?:\.\d{3})+(?!\.?\d))"
+)
+_PRICED_RE = re.compile(rf"{_CUR}{_GAP}?$")
+_AMOUNT_ENDS_RE = re.compile(rf"[.,]\d|{_MEASURE}")
+_PHONE_DIGITS = 8
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
 # an em dash and a horizontal bar, then the Arabic percent, decimal and thousands marks
 _PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066a": "%", "\u066b": ".", "\u066c": ","}
@@ -412,7 +425,11 @@ def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
     """Where the numbers of a message are, each as a reader takes it. For the text as stored: the
     fold makes every space an ordinary one."""
     plain, at = _plain_marks(text)
-    plain = _unlist(plain)
+    plain = _CODE_RE.sub(r"\1 ", _unlist(plain))
+    if "\u00a0" in plain:  # which holds an amount together, but not the parts of a phone number
+        plain = _HELD_GROUPS_RE.sub(
+            lambda m: m[0].replace("\u00a0", " ") if _is_phone(m) else m[0], plain
+        )
     return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _WHOLE_RE.finditer(plain)))
 
 
@@ -426,10 +443,27 @@ def spaced_thousands(text: str) -> tuple[tuple[int, int], ...]:
     if not _MAY_BE_SPACED_RE.search(text):
         return ()
     plain, at = _plain_marks(text)
-    return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _SPACED_RE.finditer(plain)))
+    amounts = [m.span() for m in _SPACED_RE.finditer(plain)]
+    if amounts:
+        phones = [m.span() for m in _GROUPS_RE.finditer(plain) if _is_phone(m)]
+        amounts = [(a, b) for a, b in amounts if not any(x <= a and b <= y for x, y in phones)]
+    return tuple((at[a], at[b - 1] + 1) for a, b in amounts)
 
 
 encryption.on_lock(spaced_thousands.cache_clear)
+
+
+def _is_phone(m: re.Match[str]) -> bool:
+    """Whether groups of digits read as a phone number ("+34 612 345 678", "8 800 555 35 35"),
+    which may be quoted without its first groups: they start with 0, or are eight digits or more
+    and no round amount ("20 000 000"). A currency, a measure or decimals make them an amount."""
+    groups, text = m[0], m.string
+    digits = sum(c.isdigit() for c in groups)
+    round_amount = groups.endswith("000") and groups[0] != "+"
+    if groups[0] != "0" and (digits < _PHONE_DIGITS or round_amount):
+        return False
+    before = text[max(0, m.start() - 2) : m.start()]
+    return not (_PRICED_RE.search(before) or _AMOUNT_ENDS_RE.match(text, m.end()))
 
 
 def cuts_short(text: str, start: int, end: int) -> bool:

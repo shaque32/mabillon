@@ -7,7 +7,10 @@
      apostrophe or a space that never breaks are one number too ("5-6 kilos", "555-1234", "5'000",
      "20 000"), and so is "2 1/2". One to three digits, a plain space and exactly three digits
      ("1 500") may be one number, so a quote may not begin or end between them, but a quote that
-     holds the whole "1 500" is found. A phone number's groups ("555 010 2233") are not read so.
+     holds the whole "1 500" is found. A phone number's groups are not read so: a quote may
+     leave out its first ones ("612 345 678" in "+34 612 345 678", "555-010-2233" in
+     "1-555-010-2233"). Groups of digits are a phone number when they start with 0, or are eight
+     digits or more and no round amount ("20 000 000"), without a currency, a measure or decimals.
   2. When a message holds the whole line but for a number, the line is not found by only the words
      after its colon, dash or bracket, in any message. "But for a number" means that the numbers
      differ as written, after spacing and quotation marks: "owe him 500: call now" beside "owe him
@@ -19,8 +22,8 @@
   quote with a label ("Petrov: 500 to the lot") whose words are only in a message with another
   number says so. Of a record that writes two texts, each is read for its own numbers.
 - Where: PR #401
-- Verified: `tests/test_page_faults.py` (73 cut numbers, 70 whole ones, 16 for numbers with a space, 3 for words said twice,
-  102 and 33 lines with another number, and every one of 6 fronts, 8 marks and 26 numbers against
+- Verified: `tests/test_page_faults.py` (73 cut numbers, 70 whole ones, 17 for numbers with a space,
+  18 for phone numbers and amounts as long, 3 for words said twice, 102 and 33 lines with another number, and every one of 6 fronts, 8 marks and 26 numbers against
   each other, about 30,000 pairs, none left out), `tests/test_quote_pages.py`, and the exhibit,
   selection and report tests. Speed, one cloud container, 2026-12-30, main 72657b19 in brackets: a
   2,000-line exhibit is added in 5.6 s (6.1 s); a 400-line exhibit over 2,500 messages that differ
@@ -32,7 +35,8 @@
   texts that a message holds twice with two numbers ("Cash App: ... sent you $10. ... Cash App: ...
   sent you $5"), and 13 of lines behind "1. ". Citation tracer 0.12.1 reads the rules with its own
   code; it agrees on what is found in 88,000 random lines, drawn before "1 500" was added, and in
-  36,000 with such numbers. Its last full runs over the public phones (0 mismatches, 1,272 pages)
+  36,000 with such numbers. On where numbers begin and end the two agree in 300,000 random runs
+  of digits with spaces, dashes, dots and slashes. Its last full runs over the public phones (0 mismatches, 1,272 pages)
   were drawn at 0dda2df8, before the second rule took this form.
 - Open: these are other numbers now, so the line is not found by its last words where a message
   holds the other form: "1,500" and "1500", "5 €" and "€5", "8.30" and "8:30", "500к" and "500k".
@@ -45,7 +49,9 @@
   numbers: "table 5" and "200 people" are not found in "table 5 200 people", and the message is
   shown. As on main, numbers side by side in any other way are read as two at the start or end of a
   quote: "6 kilos" is found in "5 - 6 kilos" and in "5 6 kilos", "500" in "5 - 500", "- 500" and
-  "#500", and the last digits of a phone number written with spaces in the whole number. After a word of time a fraction
+  "#500", and the last digits of a phone number written with spaces in the whole number. An amount
+  of eight digits or more that is not round and has no currency or measure ("12 345 678") is read
+  as a phone number, and a shorter phone number ("8 912 345") as an amount. After a word of time a fraction
   may be a date, so "at 8" is still found in "at 8 1/2" (not in "at 8 1/2 hours"). "€ 5" beside "€5"
   still reads as another symbol. A line that many messages hold with another number takes longer to
   look up than on main, as above. Two numbers with only a full stop or a comma between them can be

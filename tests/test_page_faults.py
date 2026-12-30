@@ -46,6 +46,7 @@ from core.review import audit_log
 from core.selection.audit import label_unsure, lookup_note, reworded
 from core.selection.picks import exhibit_lookups, look_up
 from eval import run_pipeline
+from eval.fidelity.numbers import cuts
 from tests.test_restore_match import _found, _index
 from ui.app import App, Request
 
@@ -1138,6 +1139,7 @@ def test_no_cut_of_any_written_number_is_found(before, after, glue) -> None:
         ("50 to the lot", "table 5 50 to the lot", True),
         ("5000 to the lot", "table 5 5000 to the lot", True),
         ("555 010 2233", "ring +1 555 010 2233 now", True),
+        ("151/23456789", "ring +49 151/23456789 now", True),
         ("555-010-2233", "ring +1 555-010-2233 now", True),
         ("500,000 people", "table 5 500,000 people", True),
     ],
@@ -1146,6 +1148,56 @@ def test_a_number_with_a_space_in_it_is_not_cut(quoted, held, whole) -> None:
     index = Index([Body("0", "s", "0", held)])
     assert bool(find(quoted, index).found) == bool(find_every(quoted, index).found) == whole
     assert set(find_every(quoted, index).cut) == (set() if whole else {"0"})
+
+
+@pytest.mark.parametrize(
+    ("number", "said"),
+    [
+        ("+34 612 345 678", "612 345 678"),
+        ("34 612 345 678", "612 345 678"),
+        ("+7 916 123 45 67", "916 123 45 67"),
+        ("8 800 555 35 35", "800 555 35 35"),
+        ("0 800 123 456", "800 123 456"),
+        ("+359 88 123 456", "123 456"),
+        ("612 345 678", "345 678"),
+        ("+1 800 555 000", "800 555 000"),
+        ("+1-555-010-2233", "555-010-2233"),
+        ("1-800-555-1234", "800-555-1234"),
+        ("+1.555.010.2233", "555.010.2233"),
+        ("+34-612 345 678", "612 345 678"),
+    ],
+)
+def test_a_phone_number_is_found_without_its_first_groups(number, said) -> None:
+    """As before this change, also with the spaces that a phone puts in, which hold a line."""
+    for gap in (" ", "\u00a0", "\u202f"):
+        for before, after in (("call ", " now"), ("", ": call me now")):
+            held = before + number.replace(" ", gap) + after
+            index = Index([Body("0", "s", "0", held)])
+            for quote in (said + after, said.replace(" ", gap) + after):
+                assert find(quote, index).total == 1, (quote, held)
+                assert find_every(quote, index).total == 1, (quote, held)
+                a = held.index(said.replace(" ", gap))
+                assert not cuts(held, a, len(held)), held  # and the tracer says so too
+
+
+@pytest.mark.parametrize(
+    ("amount", "cut"),
+    [
+        ("20 000 000", "000 000"),
+        ("12 345 678 kg", "345 678 kg"),
+        ("€ 12 345 678", "345 678"),
+        ("12 345 678,50", "345 678,50"),
+        ("1.234.567.890", "234.567.890"),
+        ("+1 500", "500"),
+    ],
+)
+def test_an_amount_as_long_as_a_phone_number_is_still_whole(amount, cut) -> None:
+    for gap in (" ", "\u00a0"):
+        held = f"send {amount.replace(' ', gap)} now"
+        quote = f"{cut.replace(' ', gap)} now"
+        index = Index([Body("0", "s", "0", held)])
+        assert not find(quote, index).found and not find_every(quote, index).found, held
+        assert cuts(held, held.index(quote), len(held)), held
 
 
 def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) -> None:
