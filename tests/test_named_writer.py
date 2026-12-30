@@ -163,3 +163,86 @@ def test_a_person_whose_name_ends_in_jr_is_one_name():
     conn.execute("UPDATE persons SET name='Marcus Reyes Jr.' WHERE id='person:reyes'")
     text = f"{ON} Marcus Reyes Jr. sent DIAZ the message {Q}."
     assert audit(conn, text, who=("Marcus Reyes Jr.", DIAZ))[0] is Verdict.SUPPORTED
+
+
+# The review of #404: each was a wrong verdict, on main too, or a right one that was lost
+OWN, ORLOVS = "(212) 555-2220", "(212) 555-3330"
+
+
+def _diaz_wrote_reyes(writer: str = "diaz"):
+    conn = case(DAY, None, writer=writer)
+    conn.execute("UPDATE message_recipients SET account_id='a:reyes'")
+    return conn
+
+
+@pytest.mark.parametrize("word", ["via", "on", "at"])
+def test_an_account_after_via_is_one_of_the_two_named(word: str):
+    conn = _diaz_wrote_reyes()
+    text = f"{ON} DIAZ wrote {REYES} {word} {ORLOVS}, {Q}."
+    assert audit(conn, text, who=(DIAZ, REYES))[0] is Verdict.UNPROVEN
+    for number in (OWN, "(212) 555-1110"):  # his own, or the one he wrote to
+        text = f"{ON} DIAZ wrote {REYES} {word} {number}, {Q}."
+        assert audit(conn, text, who=(DIAZ, REYES))[0] is Verdict.SUPPORTED, text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} DIAZ exchanged messages with {REYES}, {Q}.",
+        f"{ON} DIAZ spoke with {REYES}, {Q}.",
+        f"{ON} DIAZ called {REYES}, {Q}.",
+        f"DIAZ replied to {Q}.",
+        f"DIAZ asked about {Q}.",
+        f"DIAZ wrote in reply to {Q}.",
+        f"DIAZ wrote {REYES} in response to {Q}.",
+        f"DIAZ replied back to {Q}.",
+        f"DIAZ replied to {REYES}'s {Q}.",
+        f"DIAZ sent a text and the reply read {Q}.",
+        f"DIAZ sent {REYES} a text and received the reply {Q}.",
+        f"DIAZ sent a text and the answer was {Q}.",
+        f"DIAZ sent a photo and the message back read {Q}.",
+        f"A friend sent {Q}, which DIAZ answered.",
+        f"A friend sent {Q}, which DIAZ sent on.",
+        f"After {Q}, DIAZ replied.",
+        f"In reply to {Q}, DIAZ wrote.",
+        f"Upon receiving {Q}, DIAZ replied.",
+    ],
+)
+def test_contact_and_answered_words_name_no_writer(text: str):
+    assert DIAZ not in _writers(text)
+    for writer in ("diaz", "reyes"):
+        conn = case(DAY, None, writer=writer)
+        assert audit(conn, text, who=(DIAZ,), time_names=BOTH)[0] is Verdict.UNPROVEN
+
+
+def test_what_somebody_was_asked_to_do_is_the_askers_words():
+    assert _writers(f"{ON} DIAZ asked ORLOV on Signal to {Q}.") == {DIAZ}
+
+
+def test_a_writer_named_with_his_number_is_read():
+    for text in (
+        f"{ON} DIAZ at {{}} wrote {REYES}, {Q}.",
+        f"{ON} DIAZ, {{}}, wrote {REYES}, {Q}.",
+        f"{ON} DIAZ, phone number {{}}, wrote {REYES}, {Q}.",
+        f"The message {Q} was sent by DIAZ from {{}} on June 2, 2026.",
+    ):
+        conn = _diaz_wrote_reyes()
+        both = (DIAZ, REYES) if REYES in text else (DIAZ,)
+        assert audit(conn, text.format(OWN), who=both)[0] is Verdict.SUPPORTED, text
+        for writer in ("diaz", "reyes", "orlov"):
+            conn = _diaz_wrote_reyes(writer)
+            assert audit(conn, text.format(ORLOVS), who=both)[0] is Verdict.UNPROVEN, text
+
+
+def test_an_account_named_after_the_writer_and_the_quote_must_be_his():
+    for text in (f"The message {Q} was sent by DIAZ using {ORLOVS}.", f"DIAZ, {ORLOVS} wrote {Q}."):
+        for writer in ("diaz", "reyes", "orlov"):
+            conn = case(DAY, None, writer=writer)
+            assert audit(conn, text, who=(DIAZ,))[0] is Verdict.UNPROVEN, text
+
+
+def test_another_quoted_message_never_drops_the_claim():
+    conn = case(DAY, None, writer="diaz")
+    conn.execute("INSERT INTO persons VALUES ('person:c','THE COURIER','expert:t')")
+    text = f'{ON} {REYES} wrote DIAZ, {Q} and "the courier is late".'
+    assert audit(conn, text, who=BOTH)[0] is Verdict.CONTRADICTED

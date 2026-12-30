@@ -10121,8 +10121,15 @@ class LocalAssumptionFiller:
         quotes = [m.span() for m in _QUOTE_SPAN_RE.finditer(text)]
         its = [(a, b) for a, b in quotes if said in text[a:b]]
         out = list(text)
-        for a, b in its:
-            out[a:b] = " " * (b - a)
+        known = {
+            _nfc(x).strip(" ,.").casefold()
+            for acc in self.data.accounts.values()
+            for x in (acc.identifier, acc.display_name)
+            if x
+        } | {_nfc(v).strip(" ,.").casefold() for v in values}
+        for a, b in quotes:  # a quoted name stays; "the courier is late" names nobody
+            if (a, b) in its or not self._quoted_name(text[a + 1 : b - 1], known):
+                out[a:b] = " " * (b - a)
         outside = "".join(out)
         spans = {  # the full stop of "Jr." is the name's, not a sentence's end
             pid: [
@@ -10152,12 +10159,6 @@ class LocalAssumptionFiller:
             if phone_digits(words) is not None:
                 start = m.start() + m.group(0).index(words)
                 found.append((start, start + len(words)))
-        known = {
-            _nfc(x).strip(" ,.").casefold()
-            for acc in self.data.accounts.values()
-            for x in (acc.identifier, acc.display_name)
-            if x
-        } | {_nfc(v).strip(" ,.").casefold() for v in values}
         for a, b in quotes:  # a quoted name, never other quoted words ("replied 'yes' to")
             name = text[a + 1 : b - 1].rstrip(" ,.")
             if (a, b) not in its and name.strip().casefold() in known:
@@ -10166,6 +10167,17 @@ class LocalAssumptionFiller:
             if not any(s < b and a < e for s, e in parties):
                 parties.add((a, b))
         return text, its, people, parties
+
+    def _quoted_name(self, words: str, known: set[str]) -> bool:
+        """True when quoted words are a person's or an account's name and nothing more."""
+        name = words.strip(" ,.")
+        if name.casefold() in known:
+            return True
+        try:
+            spans = self._person_spans(name)
+        except Reject:
+            return False
+        return any(a == 0 and b >= len(name) for theirs in spans.values() for a, b in theirs)
 
     def stated_sender(self, claim: Claim, quoted: str | None) -> str | None:
         """The person the claim names as the writer of the quoted words, or None.
@@ -10256,22 +10268,36 @@ class LocalAssumptionFiller:
                 used = [
                     text[slice(*sp)] for sp in parties if forms.get(sp) == "account" or sp in beside
                 ]
-                numbers = {n for x in used if (n := phone_digits(x)) is not None}
-                theirs = [
-                    acc.id
-                    for acc in self.data.accounts.values()
-                    if any(_same_number(n, acc) for n in numbers)
-                ]
+                named = {pid for pid, spans in people.items() if spans}
+                person = {sp for spans in people.values() for sp in spans}
+                for a, b in parties - person if wrote else ():
+                    # "DIAZ wrote REYES via (212) 555-0199": the number of one of the two
+                    if (a, b) in forms or text[a] not in "+(@0123456789":  # "on LINE": an app
+                        continue
+                    if named_writer.VIA_RE.search(text[:a]):
+                        its_people = self._owners([text[a:b]])
+                        if not its_people or not its_people <= named:
+                            return f"no assumption ties {text[a:b]} to a person the claim names"
                 for pid, spans in people.items():
                     by_name = used and pid in (params.get("person_ids") or [])
                     if not wrote & set(spans) or (pid in tied and not by_name):
                         continue
-                    row = Proposal("sender", {"handles": used, "account_ids": theirs}, is_core=True)
-                    owned = set(self._binders([row]).get(0, {})) if used else {pid}
+                    owned = self._owners(used) if used else {pid}
                     if pid not in binders.get(i, {}) or owned != {pid}:
                         name = person_names(self.conn)[pid][0]
                         return f"the claim names {name} but no assumption ties them to the account"
         return None
+
+    def _owners(self, written: list[str]) -> set[str]:
+        """The people an expert's link or an owned phone ties to accounts a claim writes."""
+        numbers = {n for x in written if (n := phone_digits(x)) is not None}
+        ids = [
+            acc.id
+            for acc in self.data.accounts.values()
+            if any(_same_number(n, acc) for n in numbers)
+        ]
+        row = Proposal("sender", {"handles": written, "account_ids": ids}, is_core=True)
+        return set(self._binders([row]).get(0, {}))
 
     def _alone_wrote(self, claim: Claim, quoted: str, writer: str) -> bool:
         """True when the claim names this person, and nobody else, as the writer of the words

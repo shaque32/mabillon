@@ -11,6 +11,10 @@
   An account the claim says its writer used ("DIAZ sent (quote) from (212) 555-0199",
   "DIAZ, using Kay R, wrote (quote)", "DIAZ (Kay R) wrote (quote)") must be that writer's by an
   expert's link, an owned phone or a row on who used it. A time row naming both no longer ties them.
+  A number after "via", "on" or "at" must be the writer's or that of another person the claim names.
+  Words that say only that two people were in contact ("DIAZ spoke with ORLOV, (quote)"), or that the
+  quoted words were answered ("DIAZ replied to (quote)", "(quote), which DIAZ answered"), name no writer.
+  The testability step follows the filler (0.5.0), so a try made before is noted, not re-run.
 - Where: PR #404
 - Verified: `tests/test_named_writer.py`. Free replay (no model call, cloud container, 2026-12-30):
   663 stored claims and 181 signed ones, no verdict moved. 2,956 made-up claims with either side in
