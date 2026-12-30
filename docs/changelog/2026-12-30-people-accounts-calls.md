@@ -6,7 +6,9 @@
   and stays open, unless the person's own accounts give the same answer alone. A name shown with no
   identifier is one account for each chat, printed "(shown by name only)", and one confirmed link
   covers that account alone; records in no chat, such as calls, that show one name on one app of one
-  file are one account. A phone number with and without its country code, two kinds of id on
+  file are one account, and the People page and the report say how many a link covers ("all 7 calls
+  that WhatsApp in item1.xlsx shows only as "Alex""). When the case holds another account on that
+  app under that name, not confirmed as the same person's, such a link settles nothing. A phone number with and without its country code, two kinds of id on
   one app, two addresses on a phone's own messages, and two usernames no one file holds together are
   neither "the same account" nor "different". A handle that is an account's own identifier
   ("@dp_garage") now finds it.
@@ -29,15 +31,17 @@
   time 1.6.11, count 1.6.10, absence 1.4.7, caller 1.2.8, weekday 1.2.9, nearest record 1.1.7,
   same_account 1.0.8, contact 1.1.4.
 - Where: PR #411
-- Verified: `tests/test_people_accounts_calls.py` (126 tests, each fault beside a neighbour that
+- Verified: `tests/test_people_accounts_calls.py` (131 tests, each fault beside a neighbour that
   must stay decided). Free replay (no model call, cloud container, 2026-12-30): 663 stored claims
   and 181 signed ones, no verdict moved. Made-up message and call logs compared with an answer
-  worked out from the raw rows (1,200 logs, two seeds): 0 wrong verdicts. Two fresh sessions tried
+  worked out from the raw rows (1,200 logs, two
+  seeds): 0 wrong verdicts. Two fresh sessions tried
   to break it, twice; every wrong verdict they found has a test.
 - Open: a claim about a phone whose own number has two confirmed users stays unproven. A message the
   owner sent the other way round still holds the time check's fail. "At most" and "no contact" can
   pass without naming messages from a number nobody is tied to, as before. Two usernames in one file
-  read as two accounts. Two people a phone shows by one name are one account in its calls.
+  read as two accounts. Two people a phone shows by one name
+  only in its calls are read as one account.
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted"; some plain wordings are
   now tested).
 - Status doc: pending: section 2, other versions: the numbers above. Filler 44: a phone's name or

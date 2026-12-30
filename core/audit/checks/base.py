@@ -14,6 +14,8 @@ from core.audit.checks._common import (
     _ts,
     apart_from_shared,
     case_data,
+    doubtful_name,
+    doubtful_names,
     fmt_key,
     in_window,
     on_shared_accounts,
@@ -96,19 +98,24 @@ class TemplateCheck:
         them it was. It stands where the records on the person's other accounts give the same
         answer alone. A finding of no contact, or of no more than so many, cites none that count
         against it, so it stands."""
-        if (
-            self.name not in _DATED
-            or r.outcome is CheckOutcome.INCONCLUSIVE
-            or (r.outcome is CheckOutcome.PASS and (self.name == "absence" or p.count_op == "le"))
-        ):
+        if r.outcome is CheckOutcome.INCONCLUSIVE:
             return r
-        shared = on_shared_accounts(data, p.person_ids, r.record_ids)
-        if not shared:
+        few = r.outcome is CheckOutcome.PASS and (self.name == "absence" or p.count_op == "le")
+        # a confirmed link on a name two people may share settles nothing, whoever's it is
+        doubtful = doubtful_names(data)
+        shared = (
+            on_shared_accounts(data, p.person_ids, r.record_ids)
+            if self.name in _DATED and not few
+            else {}
+        )
+        if not shared and not doubtful:
             return r
         # the records on the person's own accounts may settle it alone, whoever used the others
-        rest, left = apart_from_shared(data, set(p.person_ids))
+        rest, left = apart_from_shared(data, set(p.person_ids) if shared else set(), doubtful)
         alone = self._near_a_day(self.evaluate(r.assumption_id, p, rest), p, rest)
         if alone.outcome is r.outcome:
+            if not shared:
+                return r if set(alone.record_ids) == set(r.record_ids) else alone
             names = ", ".join(fmt_key(k) for k in sorted(left))
             note = (
                 f"The records on {names} are left out, as more than one person is confirmed to use "
@@ -117,8 +124,13 @@ class TemplateCheck:
             )
             return alone.model_copy(update={"detail": f"{alone.detail} {note}".strip()})
         lines = [
-            "That reads each record on a shared account as the named person's",
+            *(
+                ["That reads each record on a shared account as the named person's"]
+                if shared
+                else []
+            ),
             *(several_users(k, who) for k, who in sorted(shared.items())),
+            *(doubtful_name(k, others) for k, others in sorted(doubtful.items())),
         ]
         return r.model_copy(
             update={
