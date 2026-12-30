@@ -1,0 +1,88 @@
+"""An answer that calls every part shown has to hold together: a false claim cut in two, each piece
+on a real record, is not borne out. Each rule with what it refuses and the right twin that passes.
+Every name, number and text is made up."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_claim_search_checks import Phone, part
+
+ONE = "the sentence tells of one message or call"
+SIDE = "on either side"
+CODE = "+15555550188"
+
+
+def _codes() -> tuple[Phone, str, str]:
+    p = Phone()
+    a = p.message("01-10 09:00", "your code is 585961", far=CODE)
+    b = p.message("03-02 09:00", "your code is 204417", far=CODE)
+    return p, a, b
+
+
+@pytest.mark.parametrize("code", ["204417", "585961"])
+@pytest.mark.parametrize("day", ["January 10, 2026", "March 2, 2026"])
+def test_a_code_and_its_day_rest_on_one_text(code, day):
+    p, a, b = _codes()
+    on_day, with_code = (a if "Jan" in day else b), (a if code == "585961" else b)
+    first, last = f"A text of {day} from 0188", f"gave the code {code}."
+    why = p.refused(
+        f"{first} {last}",
+        part(first, "shown", (on_day, "your code is")),
+        part(last, "shown", (with_code, code)),
+    )
+    assert (why == "") if on_day == with_code else (ONE in why), why
+
+
+def test_a_sentence_of_two_messages_may_rest_on_two():
+    p = Phone()
+    a = p.message("03-04 10:00", "is the lamp ready?")
+    b = p.message("03-04 10:05", "the lamp is ready", out=True)
+    first, last = "NOOR asked if the lamp was ready,", "and QUILL answered that the lamp is ready."
+    parts = part(first, "shown", (a, "is the lamp ready?")), part(last, "shown", (b, "is ready"))
+    assert p.refused(f"{first} {last}", *parts) == ""
+    # and so may two sentences
+    first, last = "NOOR asked if the lamp was ready.", "QUILL wrote that the lamp is ready."
+    parts = part(first, "shown", (a, "is the lamp ready?")), part(last, "shown", (b, "is ready"))
+    assert p.refused(f"{first} {last}", *parts) == ""
+
+
+def test_an_answer_that_leaves_a_part_open_does_not_call_the_claim_borne_out():
+    p, a, b = _codes()
+    first, last = "A text of January 10, 2026 from 0188", "gave the code 204417."
+    for finding in ("open", "differs"):
+        why = p.refused(
+            f"{first} {last}",
+            part(first, "shown", (a, "your code is")),
+            part(last, finding, (a, "585961")),
+        )
+        assert ONE not in why
+
+
+@pytest.mark.parametrize(("said", "right", "wrong"), [
+    ("your code is 37576", "37576.", "37567."),
+    ("the loads come to 22,140", "22,140.", "22,410."),
+    ("it opens on June 15th", "15th.", "5th."),
+])  # fmt: skip
+def test_a_bare_number_is_judged_with_the_words_before_it(said, right, wrong):
+    p = Phone()
+    a = p.message("03-04 10:00", said)
+    first = "NOOR wrote on March 4, 2026 that " + said.rsplit(" ", 1)[0].replace("your", "the")
+    for number in (right, wrong):
+        cited = (a, said)
+        why = p.refused(
+            f"{first} {number}", part(first, "shown", cited), part(number, "shown", cited)
+        )
+        assert (why == "") is (number == right), why
+
+
+def test_whoever_a_part_names_beside_a_call_is_one_of_its_sides():
+    p = Phone()
+    p.person("ana", "Ana Birch")
+    p.account("+15555550177", "Phone", tie="ana")
+    noor, ana = p.call("03-04 10:00", 120), p.call("03-04 15:00", 120, far="+15555550177")
+    first, last = "A call was placed on March 4, 2026,", "and Ana Birch was the other party."
+    asked = part(first, "shown", noor), part(last, "shown", noor)
+    assert SIDE in p.refused(f"{first} {last}", *asked)
+    asked = part(first, "shown", ana), part(last, "shown", ana)
+    assert SIDE not in p.refused(f"{first} {last}", *asked)

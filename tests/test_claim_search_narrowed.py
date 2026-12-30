@@ -35,6 +35,7 @@ def says(tmp_path_factory):  # noqa: ANN001, ANN201
         check.who.document = document
         return " / ".join(check.problems(claim, ClaimAnswer.model_validate({"parts": [one]})))
 
+    of.found = lambda kind, filters: AnswerCheck(conn).search.run(kind, filters).total
     yield of
     conn.close()
 
@@ -136,6 +137,7 @@ WIDER = [
 WIDER_MESSAGES = [
     "There were {n} messages on Item 1, Telegram included.",
     "There were {n} messages on Item 1, some on Telegram.",
+    "There were {n} messages on Item 1, in Telegram and elsewhere.",
     "There were {n} messages on Item 1 in every app.",
     "Item 1 had {n} incoming and outgoing messages.",
     "Item 1 sent and received {n} messages.",
@@ -160,6 +162,15 @@ def test_words_that_take_in_every_message_limit_none(says, claim: str):
     assert says(claim, "messages", ONE) == ""
     for less in ({"direction": "incoming"}, {"from": "PETROV"}, {"app": "Telegram"}, MARCH):
         assert says(claim, "messages", {**ONE, **less}), less
+
+
+def test_an_app_or_person_named_beside_others_limits_none(says):
+    """Read as a limit by nobody; the right count of these two is left open too."""
+    for claim, less in (
+        ("There were {n} messages on Item 1 on Telegram and other apps.", {"app": "Telegram"}),
+        ("There were {n} messages on Item 1, from PETROV and others.", {"from": "PETROV"}),
+    ):
+        assert says(claim, "messages", {**ONE, **less})
 
 
 @pytest.mark.parametrize("claim", [
@@ -192,6 +203,30 @@ def test_a_count_whose_words_code_cannot_read_is_open(says, claim: str):
 def test_a_period_in_the_claims_own_words_is_counted_whole(says, claim: str, right: dict):
     assert says(claim, "calls", {**ONE, **right}) == ""
     assert says(claim, "calls", {**ONE, **HALF})
+
+
+def _over(first: int, last: int) -> dict:
+    return {**ONE, "after": f"2026-03-{first:02} 00:00", "before": f"2026-03-{last + 1:02} 00:00"}
+
+
+@pytest.mark.parametrize("kind", ["calls", "messages"])
+@pytest.mark.parametrize("claim", [
+    "From March {a}, 2026 through March {b}, 2026, Item 1 had {{n}} {k}.",
+    "There were {{n}} {k} on Item 1 between March {a}, 2026 and March {b}, 2026.",
+    "Item 1 recorded {{n}} {k} from March {a} to March {b}, 2026.",
+])  # fmt: skip
+def test_every_period_by_the_search_of_every_other(says, claim: str, kind: str):
+    """Crossed: what a search of some days finds bears out a count over those days and, wherever
+    the other days hold another number, over no others."""
+    days = [(1, 10), (1, 15), (1, 30), (5, 15), (8, 30), (15, 30)]
+    found = {d: says.found(kind, _over(*d)) for d in days}
+    assert len(set(found.values())) > 3
+    for a, b in days:
+        said = claim.format(a=a, b=b, k=kind)
+        assert says(said, kind, _over(a, b)) == "", said
+        for other in days:
+            if found[other] != found[a, b]:
+                assert says(said, kind, _over(*other)), (said, other)
 
 
 def test_a_narrower_search_makes_no_right_count_differ(says):

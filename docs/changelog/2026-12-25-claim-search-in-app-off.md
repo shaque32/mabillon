@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.12.0). It runs after the
+  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.13.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -36,6 +36,10 @@
     message makes the part open (`claim_said.py`, `claim_against.py`, `claim_content.py`). A
     person's name no expert tied to the account needs confirming, even when a contact is saved
     under it (`claim_saved.py`).
+  - A part is shown only when code read every count, period, figure, long code and name in it whole
+    and found each so in what it rests on; what it cannot read is open. A count takes its days from
+    the claim's own sentence alone, and an answer that calls every part shown has to hold together:
+    a sentence of one message or call rests on one record (`claim_together.py`).
   - A search over a period says how many records of that kind have no stored time. A count, "only",
     "longest", "first" or "last" over a period is open while such a record of the same phone and
     kind, in an app the claim does not exclude, could belong to it. A sentence that states no day,
@@ -163,12 +167,13 @@
   Third review, 2026-12-30: three faults fixed, with tests (`tests/test_claim_search_narrowed.py`).
   A count is now of every record the claim's own words fit: "There were 10 calls on Item 1" rested
   on a search of the incoming ones, of 18. A search kept to a way, phone, person, app, length, word
-  or days that the claim does not name is widened over them. A date in the paragraph bounds a count
-  only when the claim speaks of "that period" or of an event the document dates; any other time
-  that code cannot read leaves the count over all records, so a right count "that spring" is open.
+  or days that the claim does not name is widened over them. A date elsewhere in the paragraph
+  bounds no count (since the fifth review also not for "that period"), so a right count "that
+  spring" is open.
   "1500 messages" with no comma was not read as a count, and is. A bundle with the prompts and not
-  the records no longer holds the claim search's prompts, which print messages. 0 of 384 made-up
-  counts on a narrower search pass, in 30 wordings. None of the 2,327 stored searches changes.
+  the records no longer holds the claim search's prompts, which print messages. Of 384 made-up
+  counts on a narrower search in 30 wordings none passed; the next review found others that did.
+  None of the 2,327 stored searches changes.
   Fourth review, 2026-12-30: more wrong figures and names in plain wording, closed by default. A
   figure is refused when the message gives its number to something else: another currency (yen,
   pesos, Canadian dollars), another thing ("20 pills" of "20 grams"), another unit of one ("a kilo"
@@ -176,6 +181,28 @@
   another day than the message names. A name is held in full, by its initials or as an alias an
   expert entered: "Mario" no longer passes on "Marco". Slang stays open: "5 keys" is not "5 kilos".
   35 kinds of figure are tested both ways round. None of the 2,327 stored searches changes.
+  Fifth review, 2026-12-30: counts, periods, figures and names in new wordings still passed, so the
+  default is turned round: what code cannot read whole is open. Refused now, each with a test and its
+  right twin: "165 messages, Telegram included" on a Telegram search, "8 calls before the arrest" on
+  a search of two weeks, "300 dollars" for "300 naira", the 4th floor for the 3rd, a VIN with one
+  other character, "Marcos" for "Marco", and "naming Mario" beside a message that names nobody. A
+  message in other letters bears out no name or day. Crossed tests cover figures, names, count
+  scopes and date ranges. On 1,608 made-up wrong counts none passes, 280 did before; that is
+  true of this set only.
+  Two sets of 200 new claims in plain police wording, half of them wrong, 2026-12-30: one Opus 5.6
+  reader per set, who had seen neither code nor tests, on ten practice phones. Agents (Opus 5.6 in
+  Claude Code sessions) stood in for the app's model, no API. Through the whole step 0 of 200 wrong
+  claims came out as shown and 137 were called differing; of the right ones 63 and 67 of 100 came
+  out as shown, none as differing. The readers' keys did not say which claims the files can answer,
+  so this is no measure of the 75% bar, and both figures are under 75. The first set ran before
+  `claim_together.py`, which would turn 4 of its 63 back; one rule was taken out after the second,
+  because it only cost right answers. With the key in hand and told to get the wrong ones through,
+  agents got 34 of 100 past the code alone, 22 of the second set with the new rules in, and 26 on
+  replay without the one taken out. So the code alone does not stop every wrong answer.
+  Stored answers, no model run: of the 2,327, 21 end otherwise and 15 of 1,411 right ones are lost
+  (E0163, E0298, E0156, E0234, E0352, F0189, C0003, C0191, C0463, C0100, case4-C28, case5-C28,
+  case5-C30, case6-C28, case6-C30), so 1,396 of 1,768 answerable claims are right, 79.0%, where it
+  was 79.8%. Of the 880 none changes.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -200,6 +227,13 @@
   hold the record's place in its file) and file names, more than the other steps send. The local
   model at its 8,192-token window has no room for this prompt: on synthetic case01 the step ends all
   20 claims with "no room" and asks it nothing, so today only a cloud case could use it.
+  Still open, wrong ones that can pass: words told of a message that hold no name, figure, day or
+  code are not all checked (a yard for a quarry when the quote stops before the word); the first and
+  the later of two messages can be turned round; a missed call can be counted as connected.
+  Still open, right ones that are held back: a count split in two ("six by A and five by B"); an
+  hour or weekday the message itself speaks of ("a ride on Monday"); "not", "last" and "came first"
+  beside a record; a count with no days in its sentence in some wordings; names and days in a message
+  in other letters.
 - Affects: privacy text (the signed rows on what a claim search would send); nothing else while off,
   and capabilities once turned on
 - Status doc: pending: section 8, after the "Testability step" bullet and its go/no-go bullet, add

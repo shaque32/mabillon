@@ -1712,7 +1712,9 @@ _TAKES_IN = re.compile(
     r"|(?:including|not (?:only|just)|among (?:them|which)|(?:some|a few|few|many|most|several"
     r"|mostly|mainly|chiefly|largely|(?:part|half)(?= (?:of|from|were|with)\b))"
     r" (?!calls?\b|messages?\b|texts?\b)) ?[^,.;]*"
-    r"|[^,.;]{1,40} (?:included|among them)\b)\)?",
+    r"|[^,.;]{1,40} (?:included|among them)\b"
+    r"|(?:in|on|by|over|via|from|to|with) [^,.;]{1,40} (?:and|or) (?:elsewhere|beyond|more"
+    r"|others?(?: \w+)?|any\w*|every\w*)\b)\)?",
     re.I,
 )
 _DOES_BOTH = re.compile(

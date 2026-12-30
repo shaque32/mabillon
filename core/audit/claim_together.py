@@ -2,11 +2,11 @@
 
 "TikTok texted the phone the code 585961 on January 10" can be cut in two, and each piece rested on
 a real record: the code on a text of another day, the rest on that day's text. Both are borne out,
-and the claim is false. Two rules, for an answer that calls
-every part shown; neither knows what a detail is about:
+and the claim is false. Three rules, for an answer that calls every part shown; none knows what a
+detail is about:
 
-- A claim that names its days rests on records of those days. A record of a day that stands nowhere
-  in the claim shows no part of it, unless the claim counts days from another ("the next evening").
+- A number that is a part by itself is judged with the words before it.
+- A person a part names beside a call is one of the call's two sides.
 - A sentence that tells of one event rests on one record: some record that is cited bears every one
   of its shown parts by itself. A sentence that names two times, two quotes, two acts, a reply or a
   number of things tells of more than one, and is not read here.
@@ -20,7 +20,6 @@ import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from core.audit import claim_answer as ca
@@ -39,11 +38,6 @@ _SECOND = re.compile(  # a second message or call beside the one told of
     r"|follow\w*|preced\w*|previous\w*|next|apart|first|last|then)\b",
     re.I,
 )
-_FROM_A_DAY = re.compile(  # a day that the claim counts from another it names
-    r"\b(?:next|following|later|earlier|previous|preceding|prior|yesterday|tomorrow|midnight|ago"
-    r"|overnight|since|until|till|(?:before|after\w*)(?! (?:\d|noon)))\b",
-    re.I,
-)
 _OF_A_FILE = re.compile(  # what no one record can bear
     r"\b(?:no|not|none|never|nothing|nobody|only|any|every|holds|contains?|shows? no)\b", re.I
 )
@@ -55,8 +49,7 @@ def problems(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> list[str]
     if any(p.finding != "shown" for p in parts):
         return []
     why = (
-        _of_another_day(check, claim, parts)
-        or _cut_loose(check, claim, parts)
+        _cut_loose(check, claim, parts)
         or _of_nobody_there(check, claim, parts)
         or _of_two_records(check, claim, parts)
     )
@@ -99,31 +92,6 @@ def _of_nobody_there(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> s
                     f" {claim[x.start : x.end].strip()!r} on either side, so that is open, or it"
                     " differs if this is the very call the claim means"
                 )
-    return ""
-
-
-def _of_another_day(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
-    plain = ca._blank(claim)
-    days = list(ca._DAY.finditer(plain))
-    if not days or _FROM_A_DAY.search(plain):
-        return ""
-    named = [ca._date(d, ca._year_near(days, d)) for d in days]
-    for p in parts:
-        if p.finding != "shown":
-            continue
-        a, b = check._span(claim, p)
-        for r in (check.search.row(c.id) for c in p.records):
-            if r is None or check._in_period(claim, r, a, b) is not False:
-                continue
-            moments = [t - timedelta(hours=h) for t, _ in check._moments([r.id], None, claim)
-                       for h in (0, 6)]  # fmt: skip
-            if any(n is None or [t.month, t.day] == [*n[1:]] and n[0] in (0, None, t.year)
-                   for t in moments for n in named):  # fmt: skip
-                continue
-            return (
-                f"part {p.words[:60]!r}: {r.id} is of another day than any the claim names, so it"
-                " shows no part of it: cite the record of that day, or the part is open"
-            )
     return ""
 
 
