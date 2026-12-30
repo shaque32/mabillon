@@ -219,6 +219,12 @@ def _ai_set(r: PageReader) -> bool:
     return li is not None and r.said(li).startswith("Done")
 
 
+NO_KEY = (
+    "Fast is chosen, but it cannot run: cloud AI is allowed for this case, but no cloud key is"
+    " saved yet: paste it in Set up. Fix that, or choose on this computer."
+)
+
+
 def _ai(r: PageReader) -> str:
     """One of the lines the setting has."""
     li = _ai_step(r)
@@ -226,6 +232,8 @@ def _ai(r: PageReader) -> str:
     for line in ("On this computer", "In the cloud: Claude, by Anthropic"):
         if _ai_set(r) and (m := re.search(rf"{line}(?: \(claude-[\w.\-]+\))?$", said)):
             return m[0]
+    if r.words.history.allowed and said.endswith(NO_KEY):
+        return NO_KEY
     return "Not chosen yet. Needed only to propose claims or to run the audit again."
 
 

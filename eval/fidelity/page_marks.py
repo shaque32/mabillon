@@ -45,7 +45,7 @@ WRITTEN = frozenset({"Phone records"})  # the Timeline's label for its second co
 # what only a screen reader says: a name for what stands beside it, the end of a link or the
 # words of a control, never a line of its own
 ASIDE = re.compile(
-    r":.*|Next item|Previous item|Verdict|Why|page \d+, paragraphs? .*|Done|gaps?|for"
+    r":.*|Next item|Previous item|Verdict|Why|page \d+, paragraphs? .*|Done|gaps?|for\b.*"
     r"|Find a claim by its name or wording",
     re.S,
 )

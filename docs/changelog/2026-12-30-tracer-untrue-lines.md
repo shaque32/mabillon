@@ -18,7 +18,13 @@
     and each verdict's reasons to the originals (`original_fields.py`, new);
   - refuses "Every model step runs on this computer" on a case whose questions were sent out.
 - Where: local only
-- Verified: PENDING
+- Verified: 2026-12-30, cloud container, $0, no model call, on 9ef15870 (#401) with this change: 777 tests
+  of the tracer, its counts and the changelog pass. 84 of them are new and plant the faults. The 14
+  recheck faults stored in a copy of the Android 13 case: 13 named, the other is the deleted mark
+  below. The four practice cases of the public phones, seven exhibits in each, redrawn as cloud
+  cases: only the faults listed under Open (Android 13, drawn with no key, 376; iOS 15 168; v5 268
+  and 268). Every stored message and call of the three phone sets, 7,676 records, agrees with its
+  named fields.
 - Open: these faults stay in the product until their own fixes land, and a trace names each one:
   "local AI reviewer" on a cloud case; "Mabillon found N records" counting one record twice; the
   people of a chat shown as its title; quiet stretches hidden by a message dated 1972; "Every
