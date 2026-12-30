@@ -14,7 +14,7 @@ from itertools import pairwise
 
 from eval.fidelity.levelled import in_order, level, placed
 from eval.fidelity.near_misses import BAR, texts_in
-from eval.fidelity.numbers import money, numbers, written
+from eval.fidelity.numbers import in_threes, money, numbers, written
 from eval.fidelity.printed_beside import CUT, shapes
 
 _JOINED = re.compile(r"[^\W_]+(?:(?<=\d)[.,:/⁄]\d[^\W_]*)*")  # "word", "b2.5"
@@ -117,7 +117,10 @@ def _same_signs(body: str, quote: str) -> bool:
     inside = {  # the signs that stand in one number with the sign before them
         k
         for k in range(1, len(every))
-        if any(x < spots_in[k - 1][1] and spots_in[k][0] < y for x, y in numbers(body))
+        if any(
+            x < spots_in[k - 1][1] and spots_in[k][0] < y
+            for x, y in (*numbers(body), *in_threes(body))
+        )
     }
     for part in (signs(x) for x in CUT.split(quote) if re.search(r"[^\W_]", x)):
         if not part:

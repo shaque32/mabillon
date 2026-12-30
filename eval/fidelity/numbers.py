@@ -233,6 +233,25 @@ def numbers(text: str) -> tuple[tuple[int, int], ...]:
     return tuple(out)
 
 
+# "1 500": one to three digits, a space and three more, which may be one number or two. In a phone
+# number ("555 010 2233", "1 555-010-2233") or behind a clock or a date they are no such thing.
+_IN_THREES = re.compile(
+    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}[ \u00a0]\d{3}(?!\d|-\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
+)
+
+
+@lru_cache(maxsize=4096)
+def in_threes(text: str) -> tuple[tuple[int, int], ...]:
+    """The first and last place of each pair of groups of digits that a space may hold together."""
+    t, at = plain(text)
+    return tuple(
+        (at[m.start()], at[m.end() - 1] + 1)
+        for k in range(len(t))
+        if (m := _IN_THREES.match(t, k)) is not None
+    )
+
+
 def cuts(text: str, a: int, b: int) -> bool:
-    """Whether a run of a text starts or ends inside a number of it."""
-    return any(x < a < y or x < b < y for x, y in numbers(text))
+    """Whether a run of a text starts or ends inside a number of it, or between two groups of
+    digits that may be one."""
+    return any(x < a < y or x < b < y for x, y in (*numbers(text), *in_threes(text)))
