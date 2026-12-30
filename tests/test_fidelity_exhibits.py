@@ -596,3 +596,108 @@ def test_a_copy_whose_record_writes_a_second_text_is_one_message_left_out(audite
     k.recs[y.id] = replace(y, text=f"{y.text}\n‖\n{OTHER}")
     k.flat[y.id] = " ".join(k.recs[y.id].text.split())
     assert k.totals(every)["left"] == 1
+
+
+# ---------------------------------------------------------------- a number cut short
+
+SHORT = [  # what a line quotes, what the message says, and how it holds the line, "" for not
+    ("grab 2", "grab 2.5 kilos", "near"),
+    ("bring me 1", "bring me 1,500", "near"),
+    ("be here at 5", "be here at 5:30", "near"),
+    ("he took 50", "he took 50 % of it", "near"),
+    ("500 to the lot", "bring $500 to the lot", "near"),
+    ("he will pay 500", "he will pay 500€ now", "near"),
+    ("5 now ok", "\u20135 now ok", "near"),
+    ("grab 2", "grab 2. ok", "exact"),
+    ("grab 2", "grab 2.5, no: grab 2", "exact"),
+    ("$500 to the lot", "bring $500 to the lot", "exact"),
+    ("GRAB 2.5", "grab 2.5 kilos", "tolerant"),
+    ("6 pm ok yes", "5-6 pm ok yes", "near"),
+    ("it cost 5 8:14 PM", "it cost 5 then -5 it cost 5", "exact"),
+    ("cost 5 now 8:14 PM", "cost 5 now or -cost 5 now", "exact"),
+    ("5 now ok 8:14 PM", "5 now ok then -5 now ok", ""),
+]
+
+
+def _saying(audited: Path, db: Path, texts: list[str]) -> Path:
+    """The case with these words as the text of its first messages."""
+    shutil.copy(audited, db)
+    conn = connect(db)
+    ids = [i for (i,) in conn.execute("SELECT id FROM messages ORDER BY id LIMIT ?", (len(texts),))]
+    for i, text in zip(ids, texts, strict=True):
+        conn.execute("UPDATE messages SET body = ? WHERE id = ?", (text, i))
+    conn.commit()
+    conn.close()
+    return db
+
+
+@pytest.mark.parametrize(("quoted", "said", "how"), SHORT)
+def test_a_number_cut_short_is_read_as_the_app_reads_it(audited, tmp_path, quoted, said, how):
+    db = _saying(audited, tmp_path / "said.db", [said])
+    r, pages = _drawn(db, tmp_path / "x.db", [("Exhibit A", quoted, ExcerptSplit.LINE)])
+    (p,) = r.exhibits.all[0].parts
+    held = r.exhibits.held(p.text)[0]
+    assert list(held.values()) == [how] * bool(how)
+    assert bool(p.matches) == (how in ("exact", "tolerant"))
+    for name, page in pages.items():
+        assert not [f for f in _faults(r, name, page) if "xhibit" in f[1] + f[2]], name
+
+
+def test_the_messages_with_another_number_are_listed_and_counted(audited, tmp_path):
+    said = [f"bring $500 to the lot {w}" for w in ("today", "now", "at once", "please")]
+    db = _saying(audited, tmp_path / "said.db", said)
+    drawn = _drawn(db, tmp_path / "x.db", [("Exhibit A", "500 to the lot", ExcerptSplit.LINE)])
+    here = (*drawn, [])
+    page = drawn[1]["report.html"]
+    line = "with other symbols or numbers are in 4 messages. Check this line against the exhibit."
+    assert line in page and "<li>1 more.</li>" in page
+    assert not [f for f in _faults(drawn[0], "report.html", page) if "500 to the lot" in f[1]]
+    for old, new in (
+        (line, line.replace("4 messages", "3 messages")),
+        (line, line.replace("Check this line against the exhibit.", "")),
+        (line, line.replace("other symbols or numbers", "different punctuation")),
+        ("<li>1 more.</li>", "<li>2 more.</li>"),
+        ("lot today</span></span></li>", "lot tonight</span></span></li>"),
+    ):
+        assert _new(here, "report.html", old, new), new
+
+
+def test_a_line_in_front_is_said_beside_a_message_with_another_number(audited, tmp_path):
+    """Words after an unknown label, in a message with another amount: the report says what it did
+    not compare, and the draft request, which lists the line as not located, says nothing of it."""
+    db = _saying(audited, tmp_path / "said.db", ["bring $500 to the lot"])
+    line = "The tall one - bring \u20ac500 to the lot"
+    here = (*_drawn(db, tmp_path / "x.db", [("Exhibit A", line, ExcerptSplit.LINE)]), [])
+    r, pages, _ = here
+    (p,) = r.exhibits.all[0].parts
+    assert (r.exhibits.other_signs(p), r.exhibits.in_front(p)) != ([], "")
+    assert not [f for f in _faults(r, "report.html", pages["report.html"]) if "The tall" in f[1]]
+    said = "in front of the words was not compared"
+    assert _new(here, "report.html", said, "in front of the words was compared")
+
+
+def test_a_documents_quote_with_another_number_after_its_label(audited, tmp_path):
+    db = tmp_path / "said.db"
+    _saying(audited, db, ["$500 to the lot", "ok then"])
+    conn = connect(db)
+    said = ('saved\nin Item 1 as "Alex"', 'said "Petrov: 500 to the lot"')
+    conn.execute("UPDATE govdoc_paragraphs SET text = replace(text, ?, ?)", said)
+    conn.commit()
+    conn.close()
+    for body, state in (
+        ("ok then", ", with other symbols or numbers."),
+        ("500 to the lot", ", 1 with other symbols or numbers."),
+        ("\u20ac500 to the lot", ", all with other symbols or numbers."),
+        ("Petrov, 500, to the lot", "all its words, with other punctuation, in 1, and only"),
+        # a whole line with another number: "$500 to the lot" is then not marked for its last words
+        ("Petrov $500 to the lot", "The phone has other symbols or numbers"),
+    ):
+        conn = connect(db)
+        ids = [i for (i,) in conn.execute("SELECT id FROM messages ORDER BY id LIMIT 2")]
+        conn.execute("UPDATE messages SET body = ? WHERE id = ?", (body, ids[1]))
+        conn.commit()
+        conn.close()
+        here = (*_drawn(db, tmp_path / "x.db", []), [])
+        page = here[1]["selection.html"]
+        assert not [f for f in _faults(here[0], "selection.html", page) if "dash" in f[1] + f[2]]
+        assert _new(here, "selection.html", state, ".")

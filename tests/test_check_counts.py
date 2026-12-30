@@ -14,7 +14,11 @@ from pathlib import Path
 
 import pytest
 
+from core.restore.match import Body, Index
+from core.selection.audit import lookup_note
+from core.selection.picks import look_up
 from eval.fidelity import check_counts, plant_faults, trace_citations
+from eval.fidelity.page_sentences import SENTENCES
 
 ZONES = {"p": "America/New_York"}
 
@@ -299,7 +303,8 @@ def test_another_symbol_or_number_is_no_other_punctuation(pages, quote, body, ho
     _say(pages, 2, body)
     want = [set(), set(), set()]
     want[how] = {"msg:p:2"}
-    assert [*pages.counts.quoted(quote)] == want
+    held = pages.counts.quoted(quote)
+    assert [held.whole, held.loose, held.near] == want
 
 
 def test_each_way_a_quote_is_held_is_counted_apart(pages):
@@ -318,3 +323,32 @@ def test_each_way_a_quote_is_held_is_counted_apart(pages):
     )
     pages.counts.looked_up("report.html", line.format(swapped))
     assert len(pages.counts.bad) == 2
+
+
+@pytest.mark.parametrize(
+    ("bodies", "said"),
+    [
+        (("$500 to the lot",), "are in 1 message, so"),
+        (("$500 to the lot", "€500 to the lot"), "are in 2 messages, so"),
+        (("500 to the lot", "$500 to the lot"), "were found, in 1 message, so"),
+        (("Petrov 500, to the lot", "500 to the lot"), "different punctuation are in 1 more"),
+    ],
+)
+def test_the_words_after_a_label_with_another_number_are_counted(pages, bodies, said):
+    """The report's note on a document's quote, as the app writes it, and with each count of it
+    changed."""
+    quote = "Petrov: 500 to the lot"
+    for i, body in enumerate(bodies, 1):
+        _say(pages, i, body)
+    index = Index([Body(f"m{i}", "p", str(i), x) for i, x in enumerate(bodies)])
+    note = lookup_note(look_up(None, quote, 1, index, whole=True))  # type: ignore[arg-type]
+    assert said in note
+    assert any(pat.fullmatch(f"\u27e8note\u27e9 {note}") for _, _, pat, _ in SENTENCES)
+    line = f"<li><span class='piece'><span class=\"q\">{quote}</span></span> {{}}</li>"
+    pages.counts.looked_up("report.html", line.format(note))
+    assert not pages.counts.bad
+    for m in re.finditer(r"\d+", note):
+        wrong = f"{note[: m.start()]}{int(m[0]) + 1}{note[m.end() :]}"
+        pages.counts.bad.clear()
+        pages.counts.looked_up("report.html", line.format(wrong))
+        assert pages.counts.bad, wrong

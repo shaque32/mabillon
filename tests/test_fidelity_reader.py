@@ -33,7 +33,7 @@ from eval.fidelity import plant_faults
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.case_facts import Fact, Facts
-from eval.fidelity.case_quotes import CaseQuotes, holds
+from eval.fidelity.case_quotes import CaseQuotes
 from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.check_totals import _IMPORT_NOTES
@@ -45,6 +45,7 @@ from eval.fidelity.page_tree import fold, parse, pattern, text_of
 from eval.fidelity.read_leads import _NOTES, _dated, _name_words, _note_holds
 from eval.fidelity.read_report import _limits, _made, _produced
 from eval.fidelity.read_words import PageReader
+from eval.fidelity.signs import holds
 from eval.fidelity.time_words import time_said
 from eval.pipeline_fakes import fake_components
 from eval.synthetic.ufdr import model, report_xml, write_package

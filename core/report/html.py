@@ -336,7 +336,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   not use it; beside the window of a claim with a held result, the signed line while the
 #   question is unanswered, or a line that says the answer given means it is not used
 #   (zone_hold.zone_lines).
-REPORT_VERSION = "0.55.0"
+# 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
+#   or number are shown.
+REPORT_VERSION = "0.56.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (

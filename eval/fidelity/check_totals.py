@@ -134,7 +134,7 @@ READ = re.compile(
             rf"(?: {N} other messages?[^,.]*(?:, {N} of them between)?)?",
             rf"Found in {N} messages?|were found, in {N} messages?",
             r"(?:different punctuation|other symbols or numbers)"
-            rf" (?:are )?in {N} (?:more )?messages?",
+            rf"(?: |, )(?:are )?in {N} (?:more )?messages?",
             rf"{N} messages? (?:is|are) just",
             rf"{N} not quoted",
             rf"{N} of the {N} not quoted|All {N} not quoted",

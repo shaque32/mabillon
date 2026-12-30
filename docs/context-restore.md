@@ -10,7 +10,7 @@ in their conversations, with the ones it leaves out, and the lines that need a l
 exhibit's text can be corrected there, which searches again. Open a line (`/exhibit/match`) for that
 line alone.
 
-## How a quoted message is found (`core/restore/match.py`, matcher 1.1.0)
+## How a quoted message is found (`core/restore/match.py`, matcher 1.2.0)
 
 1. The exhibit is split into quoted messages: one per line, or one per paragraph (blank line
    between messages) when a message runs over several lines.
@@ -27,8 +27,18 @@ line alone.
    - An ellipsis means the exhibit left words out. Each piece must be found, in order, in the
      same message, and the screen shows the words that were left out.
 3. Every match is checked again from the stored message body before it is stored: the paired
-   spans must agree under the method's own rule and start and end on word boundaries. A match
-   that fails is dropped and counted in the audit log, never shown.
+   spans must agree under the method's own rule, start and end on word boundaries, and cut no
+   number short: "need 2" is not found in "need 2.5 kilos" or "need 2 1/2", nor "500" in
+   "$500", nor "6 kilos" in "5-6 kilos", nor "500" in "1 500".
+   A long number may be quoted without its first or last groups, with seven digits or more of it
+   ("612 345 678" in "+34 612 345 678"). A match
+   that fails is dropped and counted in the audit log, never shown; one refused only for cutting a number short is not counted there, and its
+   message is shown under "Not found" as holding other symbols or numbers.
+   Where a message holds the whole line but for a number, the line is not found by only the words
+   after its colon, dash or bracket, in any message. Numbers are compared as written, after spacing
+   and quotation marks ("1,500" is not "1500", nor "3)" "4)"); the time and date of a printed label
+   are not compared. Nor is it found by them in a message that has another number right in front of
+   them ("2) call me" in "at 7, call me"); only that message is left out.
 
 **The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
 used by the Exhibits page, the exhibit's page, the report and the request letter. A line or
@@ -47,11 +57,15 @@ exhibit whose search is out of date shows no count until it is searched again.
 
 A line not found word for word, whose words are in a message with other punctuation (or that has
 one stray quotation mark), is not counted as found. Its emoji, currency signs, percent signs and
-numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says so and names the
-message, and the request letter does not list the line as not located. A bracketed note in the
+numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says
+so and names the message, and the request letter does not list the line as not located. A bracketed note in the
 letter counts such lines for counsel, and names each exhibit that prints words or a time beside a
 quote that were not compared, so counsel can ask for those too. `reworded` in
 `core/selection/audit.py` decides this for both, with the lookup the Selection audit uses.
+
+A line whose words are only in messages with another emoji, sign or number is not found, and the
+request letter lists it as not located. The exhibit's section shows those messages under it, so
+the expert can check the line against the exhibit.
 
 Every match shows how it was found, what the tolerant step set aside, the exhibit text that was
 not compared (a printed time or sender), the words the exhibit left out, and whether the message

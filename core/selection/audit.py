@@ -661,11 +661,11 @@ def _index(conn: sqlite3.Connection) -> Index:
     return index
 
 
-def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
+def held_otherwise(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
     """Excerpt id -> the lookup of each quoted message Context Restore did not find, where some
-    message holds the same words with different punctuation. The exhibit's section and the draft
-    request read this, and the Selection audit the same lookup (exhibit_lookups), so the three
-    say the same of a line."""
+    message holds the same words with different punctuation, or with other symbols or numbers.
+    The exhibit's section reads this, and the Selection audit the same lookup (exhibit_lookups),
+    so the two say the same of a line."""
     t = tally(conn, exhibit_id)
     if not t.missing or not t.searched:
         return {}
@@ -674,9 +674,16 @@ def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
     for x in load_excerpts(conn, exhibit_id):
         if x.id not in t.aside and not load_matches(conn, x.id):
             lk = look_up(conn, x.text, x.seq, index)
-            if lk.loose and not lk.found:
+            if (lk.loose or lk.near) and not lk.found:
                 out[x.id] = lk
     return out
+
+
+def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
+    """Those of held_otherwise that some message holds with different punctuation only. The draft
+    request leaves these out of its misses. A line held only with another symbol or number ("$500"
+    and "€500") is a miss, so it is never here."""
+    return {k: lk for k, lk in held_otherwise(conn, exhibit_id).items() if lk.loose}
 
 
 def label_unsure(conn: sqlite3.Connection, lk: Lookup) -> bool:
@@ -1070,7 +1077,7 @@ def lookup_note(lk: Lookup) -> str:
         (how, n)
         for how, n in (
             ("different punctuation", lk.loose),
-            ("other symbols or numbers", lk.near),
+            ("other symbols or numbers", lk.near + (lk.cut_part if lk.found else 0)),
         )
         if n
     ]
@@ -1081,6 +1088,13 @@ def lookup_note(lk: Lookup) -> str:
         return (
             "The whole quote was not found. Only the words after a colon or dash were found, in "
             f"{_n(lk.found, 'message')}, so it is not placed." + loose
+        )
+    if lk.cut_part and not lk.found:
+        n = lk.cut_part
+        return (
+            "The whole quote was not found. Only the words after a colon or dash, with other "
+            f"symbols or numbers, are in {_n(n, 'message')}, so it is not placed and "
+            f"{'it is' if n == 1 else 'they are'} marked as may be quoted." + loose
         )
     if not lk.found and not kinds:
         return (

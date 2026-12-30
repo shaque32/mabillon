@@ -204,24 +204,42 @@ def _missing(r: PageReader, p: Part, aside: bool, due: bool) -> Iterator[Line]:
         f" received.{left}",
     )
     yield "p", searched_words(r, p) if not due else p.searched
+    if near := r.exhibits.other_signs(p):
+        n = len(near)
+        yield (
+            "p",
+            f"The same words with other symbols or numbers are in {n:,} message"
+            f"{'' if n == 1 else 's'}.{_not_compared(r, p)} Check this line against the exhibit.",
+        )
+        yield "ul", _listed(r, near)
 
 
 def _reworded(r: PageReader, p: Part, same: list[str]) -> Iterator[Line]:
-    n, front = len(same), r.exhibits.in_front(p)
+    n = len(same)
     yield (
         "p",
         "Not found word for word. The same words with different punctuation are in"
         f" {n:,} message{'' if n == 1 else 's'}, so this line is not counted as found."
-        + (
-            f" In at least one, {front} in front of the words was not compared: Mabillon cannot"
-            " tell whether it is part of what the exhibit quotes."
-            if front
-            else ""
-        ),
+        f"{_not_compared(r, p)}",
     )
-    said = [r.facts.recs[i] for i in same[:REWORDED]]
-    more = [f"{n - REWORDED:,} more."] * (n > REWORDED)
-    yield "ul", [f"{f.source} {f.locator} (observed): {f.words}" for f in said] + more
+    yield "ul", _listed(r, same)
+
+
+def _not_compared(r: PageReader, p: Part) -> str:
+    front = r.exhibits.in_front(p)
+    return (
+        f" In at least one, {front} in front of the words was not compared: Mabillon cannot tell"
+        " whether it is part of what the exhibit quotes."
+        if front
+        else ""
+    )
+
+
+def _listed(r: PageReader, ids: list[str]) -> list[str]:
+    """The first messages of a list, each with its words, and how many more there are."""
+    said = [r.facts.recs[i] for i in ids[:REWORDED]]
+    more = [f"{len(ids) - REWORDED:,} more."] * (len(ids) > REWORDED)
+    return [f"{f.source} {f.locator} (observed): {f.words}" for f in said] + more
 
 
 _FULL_EXTRACTION = "full_extraction"

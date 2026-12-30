@@ -30,6 +30,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import combinations
@@ -43,7 +44,21 @@ from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.restore.fold import fold
-from core.restore.match import WORD_RE, Found, Index, Outcome, core_groups, find_every, segments
+from core.restore.match import (
+    LONG_NUMBER,
+    NUMBER,
+    WORD_RE,
+    Found,
+    Index,
+    Outcome,
+    between_groups,
+    core_groups,
+    digits_at,
+    find_every,
+    segments,
+    spaced_thousands,
+    whole_numbers,
+)
 from core.restore.store import load_excerpts, load_exhibits, tally
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
@@ -51,15 +66,10 @@ SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most
 MAX_PLACES = 4  # one message seen on more sources than this is not plausible; too common
 COPY_WINDOW = timedelta(minutes=2)  # copies of one message on two phones, sent and received
 
-# A text's words, numbers and symbols, for telling other punctuation from another meaning. A number
-# is read whole, with its sign, its currency or percent sign and the marks inside it: "-$2.50".
-_CUR = "[" + "".join(c for c in map(chr, range(0x3000)) if unicodedata.category(c) == "Sc") + "]"
-_NUMBER = (
-    rf"(?:(?<![\w-])[-+])?(?:{_CUR}[-+]?)?(?:(?<![\w.])[.,])?\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*"
-    rf"(?:\s?(?:{_CUR}|[%\u2030])(?!\d))?"
-)
+# A text's words, numbers and symbols, for telling other punctuation from another meaning.
 _FACE = r"(?<!\w)[:;=][-']?[()]"  # ":)" and ":("
-_PART_RE = re.compile(rf"{_NUMBER}|[^\W_]+(?:[.,:/\u2044]\d[^\W_]*)*|{_FACE}|[^\w\s]")
+_PART_RE = re.compile(rf"{NUMBER}|[^\W_]+(?:(?<=\d)[.,:/\u2044]\d[^\W_]*)*|{_FACE}|[^\w\s]")
+_DASH_INSIDE_RE = re.compile(r"(?<=\w)-(?=\d)")
 
 QUOTE_RE = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 
@@ -85,10 +95,13 @@ class Lookup:
     found: int = 0  # messages the matcher found the words in, in the whole case
     loose: int = 0  # more messages holding the same words with different punctuation
     near: int = 0  # more messages holding the same words, but other symbols or numbers
-    before: str = ""  # text in front of those words that some of these messages do not hold
+    # text in front of those words that some of these messages do not hold: of the loose ones, or
+    # of the near ones where there are no loose ones
+    before: str = ""
     skipped: str | None = None  # why the words were not looked up
     beside: bool = False  # what an exhibit prints beside a message, not counted as quoted
     part: bool = False  # only the words after a colon or dash were found, not the whole quote
+    cut_part: int = 0  # messages holding only those words, and with another number (not found)
     span: tuple[int, int] | None = None  # in the paragraph text, quotation marks excluded
     hits: tuple[str, ...] = ()  # every message the words were found in, placed or not
     reworded: tuple[str, ...] = ()  # those of them that differ only in punctuation (loose)
@@ -179,6 +192,9 @@ class _Words:
     # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
     # page that shows the same quotes again does not read every message for them again
     looked: dict[tuple[str, bool], tuple[Outcome, tuple[_Net, ...]]] = field(default_factory=dict)
+    # per message, by its place in the index: its tokens, and where no quote may begin or end
+    parts: dict[int, str] = field(default_factory=dict)
+    whole: dict[int, tuple[str, dict[int, bool]]] = field(default_factory=dict)
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -216,23 +232,64 @@ def whole_messages(words: str, index: Index) -> tuple[str, ...]:
     return tuple(sorted(set(w.short.get(key, ()))))  # its two texts may read the same
 
 
-def _parts(folded: str) -> str:
+def _tokens(folded: str) -> Iterator[tuple[str, int, int]]:
     """A folded text's words, numbers and symbols (emoji, currency, "+", "%", "&", ":)") in
-    order, ' p1 p2 p3 '. Every other mark is punctuation and is left out."""
-    out = []
+    order, each with where it is. Every other mark is punctuation and is left out."""
     for m in _PART_RE.finditer(folded):
         part = "".join(m.group().split()).replace("\u2044", "/")
         mark = len(part) == 1 and not part.isalnum()
-        if mark and part not in "%\u2030&" and unicodedata.category(part) not in ("So", "Sm", "Sc"):
+        if (
+            mark
+            and part not in "%\u2030\u066a&"
+            and unicodedata.category(part) not in ("So", "Sm", "Sc")
+        ):
             continue
-        out.append(part)
-    return " " + " ".join(out) + " "
+        at = m.start()
+        for piece in _DASH_INSIDE_RE.split(m.group()):  # "555-1234" may be printed "555 1234"
+            yield "".join(piece.split()).replace("\u2044", "/"), at, at + len(piece)
+            at += len(piece) + 1
 
 
-def _in_order(pieces: list[str], seq: str) -> bool:
+def _parts(folded: str) -> str:
+    """The tokens of a folded text, ' p1 p2 p3 '."""
+    return " " + " ".join(part for part, _a, _b in _tokens(folded)) + " "
+
+
+def _whole_parts(text: str) -> tuple[str, dict[int, bool]]:
+    """The tokens of a message's text as _parts gives them, and where in them no quote may begin or
+    end: inside a number ("have, 2" is not in "have 2 1/2"). True where one may that has seven
+    digits or more of the number, as in the matcher (cuts_short)."""
+    f = fold(text)
+    numbers = (*whole_numbers(text), *spaced_thousands(text))
+    seq, end = " ", 0
+    inside: dict[int, bool] = {}
+    for part, a, b in _tokens(f.text):
+        start, stop = f.span(a, b)
+        if held := [n for n in numbers if n[0] < end and start < n[1]]:
+            # the space before this part is within one number
+            inside[len(seq) - 1] = all(between_groups(text, start, n) for n in held)
+        seq += part + " "
+        end = stop
+    return seq, inside
+
+
+_NONE: Mapping[int, bool] = {}
+
+
+def _may_part(piece: str, long: bool | None, last: bool = False) -> bool:
+    """Whether a piece may begin, or with last end, at a place: None where no number is cut."""
+    return long is None or (long and digits_at(piece.strip(), last) >= LONG_NUMBER)
+
+
+def _in_order(pieces: list[str], seq: str, inside: Mapping[int, bool] = _NONE) -> bool:
     pos = 0
     for piece in pieces:
         i = seq.find(piece, pos)
+        while i >= 0:
+            end = i + len(piece) - 1
+            if _may_part(piece, inside.get(i)) and _may_part(piece, inside.get(end), last=True):
+                break
+            i = seq.find(piece, i + 1)
         if i < 0:
             return False
         pos = i + len(piece) - 1  # its closing space opens the next piece
@@ -254,11 +311,18 @@ def _net(text: str, start: int, end: int, index: Index) -> _Net:
     if not pieces:
         return _Net(start, frozenset(), frozenset())
     same, every = [], []
-    bodies = zip(index.bodies, _words_of(index).seq, index.folded("tolerant"), strict=True)
-    for body, seq, folded in bodies:
+    w = _words_of(index)
+    bodies = zip(index.bodies, w.seq, index.folded("tolerant"), strict=True)
+    for i, (body, seq, folded) in enumerate(bodies):
         if pieces[0] in seq and _in_order(pieces, seq):
             every.append(body.record_id)
-            if _in_order(parts, _parts(folded)):
+            if i not in w.parts:
+                w.parts[i] = _parts(folded)
+            if not _in_order(parts, w.parts[i]):
+                continue
+            if i not in w.whole:
+                w.whole[i] = _whole_parts(body.text)
+            if _in_order(parts, *w.whole[i]):
                 same.append(body.record_id)
     return _Net(start, frozenset(same), frozenset(every))
 
@@ -332,16 +396,39 @@ def look_up(
         )
     outcome, nets_found = looked[words, whole]
     matched = {f.record_id for f in outcome.found}
+    # where some message holds more of the quote, but for a number it cuts short, the words after
+    # a label alone say nothing (as in find_every)
+    refused = min(outcome.cut.values(), default=len(words))
+    nets_found = tuple(n for n in nets_found if n.start <= refused)
+    # the same words behind another number are not the same with other punctuation
+    behind = outcome.behind
+    nets_found = tuple(
+        n._replace(same=n.same - {rid for rid, at in behind.items() if at <= n.start})
+        for n in nets_found
+    )
     loose = frozenset().union(*(n.same for n in nets_found)) - matched
-    near = frozenset().union(*(n.every for n in nets_found)) - matched - loose
-    hits = tuple(sorted(matched | loose | near))
-    rest = loose - nets_found[0].same if nets_found else loose  # held only from after a label
-    before = next((words[: n.start].strip() for n in nets_found if n.same & rest), "")
+    held = [(n.start, n.every) for n in nets_found]
+    # held only by cutting a number short; in Cyrillic and Latin letters, the words alone miss it
+    for rid, start in outcome.cut.items():
+        label = any(ch.isalnum() for ch in words[:start])  # not only a quotation mark
+        if not whole or not label:
+            held.append((start if label else 0, frozenset({rid})))
+    near = frozenset().union(*(ids for _start, ids in held)) - matched - loose
+    # of a document's quote, only the words after a colon or dash, and those with a number cut short
+    late = frozenset(outcome.cut) - matched - loose - near if whole else frozenset()
+    hits = tuple(sorted(matched | loose | near | late))
+    if loose:
+        held = [(n.start, n.same) for n in nets_found]
+    first = nets_found[0].start if nets_found else 0
+    # held only from after a label; behind another number, what is in front was compared
+    compared = {rid for rid, at in behind.items() if at == outcome.cut.get(rid)}
+    rest = (loose or near).difference(compared, *(ids for start, ids in held if start <= first))
+    before = next((words[:start].strip() for start, ids in held if ids & rest), "")
     text = " ".join(words.split())
     part = (
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])
     )
-    places = () if part or loose or near else place(conn, outcome.found)
+    places = () if part or loose or near or late else place(conn, outcome.found)
     return Lookup(
         text,
         seq,
@@ -350,6 +437,7 @@ def look_up(
         len(loose),
         len(near),
         part=part,
+        cut_part=len(late),
         hits=hits,
         reworded=tuple(sorted(loose)),
         before=before,
