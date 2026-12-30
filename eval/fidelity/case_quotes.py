@@ -18,7 +18,6 @@ from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_words import CaseWords, Paragraph
 from eval.fidelity.check_counts import COPY, HOUR, Counts, words
 from eval.fidelity.near_misses import BAR, texts_in
-from eval.fidelity.signs import holds
 
 QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 TOO_MANY = 4  # found in more messages than this, a quote is never placed
@@ -356,9 +355,9 @@ class CaseQuotes:
         if q.skipped:
             q.maybe = frozenset(self.counts.just(text) if n <= 6 else ())
             return q
-        got = self.counts.holding(text)
-        close = all(holds(self.facts.recs[i].words, text) for i in got)
-        if got and len(got) <= TOO_MANY and self._one(got) and close:
+        held = self.counts.quoted(text)
+        got = held.every
+        if held.whole == got and not held.part and 0 < len(got) <= TOO_MANY and self._one(got):
             q.sure = frozenset(got)
         else:
             q.maybe = frozenset(got)

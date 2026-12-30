@@ -427,6 +427,10 @@ say(
     " {n#} messages?, so it is not placed.( The same words with different punctuation are in {m#}"
     " more messages?.)?( The same words with other symbols or numbers are in {k#} more"
     " messages?.)?",
+    "⟨note⟩ The whole quote was not found. Only the words after a colon or dash, with other symbols"
+    " or numbers, are in {n#} messages?, so it is not placed and (it is|they are) marked as may be"
+    " quoted.( The same words with different punctuation are in {m#} more messages?.)?( The same"
+    " words with other symbols or numbers are in {k#} more messages?.)?",
     "⟨note⟩ Found in {n#} messages, too many to tell which one is meant. Not placed.( The same"
     " words with different punctuation are in {m#} more messages?.)?( The same words with other"
     " symbols or numbers are in {k#} more messages?.)?",

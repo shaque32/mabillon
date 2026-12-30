@@ -972,9 +972,10 @@ def _not_located(r: PageReader) -> list[str]:
     current = [ex for ex in x.all if ex not in due]
     held = [(ex.label, *x.found(ex), sum(bool(x.reworded(p)) for p in ex.parts)) for ex in current]
     # found, or found with other marks, beside words that may be the message's too
-    front = sum(bool(x.in_front(p)) for ex in current for p in ex.parts)
+    loose = {id(p) for ex in current for p in ex.parts if x.reworded(p) and x.in_front(p)}
+    front = len(loose)
     beside = [
-        (ex.label, sum(not x.aside(p) and (x.unsure(p) or bool(x.in_front(p))) for p in ex.parts))
+        (ex.label, sum(not x.aside(p) and (x.unsure(p) or id(p) in loose) for p in ex.parts))
         for ex in current
     ]
     out = [

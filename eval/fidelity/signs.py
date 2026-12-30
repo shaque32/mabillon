@@ -10,21 +10,16 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Sequence
+from itertools import pairwise
 
+from eval.fidelity.levelled import in_order, level, placed
 from eval.fidelity.near_misses import BAR, texts_in
+from eval.fidelity.numbers import money, numbers, written
+from eval.fidelity.printed_beside import CUT, shapes
 
-# what a quote leaves out
-_CUT = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\s?\.){2,}")
-LABEL_END = re.compile(r"[:\])>|]\s+|\s[-–—]\s+")  # after a name or time printed in front
-_MARKS = str.maketrans("‘’‚‛“”„‟‐‑‒–—―−", "''''\"\"\"\"-------")
-_UNSEEN = dict.fromkeys((0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFE0E, 0xFE0F, 0xFEFF))
-_JOINED = re.compile(r"[^\W_]+(?:[.,:/]\d[^\W_]*)*")  # "2.5", "555", "1/2", "8:30pm", "word"
+_JOINED = re.compile(r"[^\W_]+(?:(?<=\d)[.,:/⁄]\d[^\W_]*)*")  # "word", "b2.5"
+_DASH = re.compile(r"(?<=\w)-(?=\d)")  # "555-1234" may be printed "555 1234"
 _KINDS = ("So", "Sm", "Sc")  # an emoji, a plus sign, a currency sign
-
-
-def _level(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text.translate(_UNSEEN).translate(_MARKS)).casefold()
-    return " ".join(text.replace("ё", "е").translate(_MARKS).split())
 
 
 def text_of(body: str, spans: Sequence[tuple[int, int]]) -> tuple[int, int]:
@@ -40,47 +35,50 @@ def text_of(body: str, spans: Sequence[tuple[int, int]]) -> tuple[int, int]:
 
 def holds(body: str, quote: str) -> bool:
     """Whether a message, in one of the texts its record writes, holds a quote as written."""
-    return any(_holds(text, quote) for text in texts_in(body))
+    return any(_holds(text, x) for text in texts_in(body) for x in shapes(quote))
 
 
-def _holds(body: str, quote: str) -> bool:
+def holds_cut(body: str, quote: str) -> bool:
+    """Whether a message holds a quote as written only where it cuts a number short: "need 2" in
+    "need 2.5"."""
+    return not holds(body, quote) and any(
+        _holds(text, x, True) for text in texts_in(body) for x in shapes(quote)
+    )
+
+
+def _holds(body: str, quote: str, any_number: bool = False) -> bool:
     """Whether a text holds a quote as written, its parts around an ellipsis in order: letter case,
-    spaces, the shape of a mark and the marks that close the quote aside."""
-    held, at = _level(body), 0
-    quote = re.sub(r"^[:\])>|]\s+", "", quote)
-    pieces = [_level(x) for x in _CUT.split(quote.rstrip(" .,;:!?"))]
-    for part in (x for x in pieces if re.search(r"[^\W_]", x)):
-        at = held.find(part, at)
-        if at < 0:
-            return False
-        at += len(part)
-    return True
+    spaces and the shape of a mark aside. A part that cuts a number of the text short is not held,
+    unless any_number."""
+    pieces = [x.strip() for x in CUT.split(quote) if re.search(r"[^\W_]", x)]
+    return in_order(body, pieces, any_number=any_number)
 
 
 def signs(text: str) -> list[str]:
     """A text's words, numbers and symbols in order, letter case and all other marks aside. A
     number has its sign, its currency or percent sign and the marks inside it."""
-    text = _level(text).replace("⁄", "/")  # "½" is "1/2"
-    out: list[str] = []
+    return [sign for sign, _, _ in _signs(level(text))]
+
+
+def _signs(text: str) -> list[tuple[str, int, int]]:
+    """The signs of a levelled text, each with where it starts and ends there."""
+    out: list[tuple[str, int, int]] = []
     i = 0
     while i < len(text):
         if (end := _number(text, i)) or (m := _JOINED.match(text, i)) and (end := m.end()):
-            out.append("".join(text[i:end].split()))
+            for a, b in pairwise([i - 1, *(m.start() for m in _DASH.finditer(text, i, end)), end]):
+                out.append(("".join(text[a + 1 : b].split()).replace("⁄", "/"), a + 1, b))
             i = end
             continue
         if re.match(r"[:;=][-']?[()]", text[i:]) and not (i and re.match(r"\w", text[i - 1])):
             end = i + (3 if text[i + 1] in "-'" else 2)
-            out.append(text[i:end])
+            out.append((text[i:end], i, end))
             i = end
             continue
-        if text[i] in "%‰&" or unicodedata.category(text[i]) in _KINDS:
-            out.append(text[i])
+        if text[i] in "%‰٪&" or unicodedata.category(text[i]) in _KINDS:
+            out.append((text[i], i, i + 1))
         i += 1
     return out
-
-
-def _money(ch: str) -> bool:
-    return ch != "" and unicodedata.category(ch) == "Sc"
 
 
 def _number(text: str, i: int) -> int:
@@ -89,16 +87,15 @@ def _number(text: str, i: int) -> int:
     before = text[i - 1 : i]
     if text[k] in "-+" and not re.match(r"[\w-]", before):
         k += 1
-    if _money(text[k : k + 1]):
+    if money(text[k : k + 1]):
         k += 1
         k += text[k : k + 1] in ("-", "+")
     if text[k : k + 1] in (".", ",") and not re.match(r"[\w.]", text[k - 1 : k] if k else ""):
         k += 1
-    if not (text[k : k + 1].isdecimal() and (m := _JOINED.match(text, k))):
+    if not (text[k : k + 1].isdecimal() and (end := written(text, k))):
         return 0
-    end = m.end()
     after = end + (text[end : end + 1].isspace())
-    if (text[after : after + 1] in ("%", "‰") or _money(text[after : after + 1])) and not (
+    if (text[after : after + 1] in ("%", "‰", "٪") or money(text[after : after + 1])) and not (
         text[after + 1 : after + 2].isdecimal()
     ):
         return after + 1
@@ -112,13 +109,22 @@ def same_signs(body: str, quote: str) -> bool:
 
 def _same_signs(body: str, quote: str) -> bool:
     """Whether a text that holds a quote's words holds its symbols and numbers with them, its
-    parts around an ellipsis in order."""
-    held, at = signs(body), 0
-    for part in (signs(x) for x in _CUT.split(quote)):
+    parts around an ellipsis in order, and none starting or ending inside a number of it."""
+    text, first, last = placed(body)
+    every = _signs(text)
+    held, at = [sign for sign, _, _ in every], 0
+    spots_in = [(first[a], last[b - 1]) for _, a, b in every]
+    inside = {  # the signs that stand in one number with the sign before them
+        k
+        for k in range(1, len(every))
+        if any(x < spots_in[k - 1][1] and spots_in[k][0] < y for x, y in numbers(body))
+    }
+    for part in (signs(x) for x in CUT.split(quote) if re.search(r"[^\W_]", x)):
         if not part:
             continue
-        spots = range(at, len(held) - len(part) + 1)
-        found = next((i for i in spots if held[i : i + len(part)] == part), None)
+        n = len(part)
+        spots = [i for i in range(at, len(held) - n + 1) if not {i, i + n} & inside]
+        found = next((i for i in spots if held[i : i + n] == part), None)
         if found is None:
             return False
         at = found + len(part)

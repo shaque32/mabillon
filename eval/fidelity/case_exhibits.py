@@ -12,51 +12,32 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from eval.fidelity.case_facts import Fact, Facts
-from eval.fidelity.check_counts import Counts, words
+from eval.fidelity.check_counts import Counts
+from eval.fidelity.levelled import in_order, level, plain_marks
 from eval.fidelity.near_misses import texts_in
+from eval.fidelity.numbers import cuts
+from eval.fidelity.printed_beside import (
+    CUT,
+    LABEL,
+    LABEL_END,
+    cores,
+    ends,
+    opening,
+    several,
+    shapes,
+    without_times,
+    words,
+)
 from eval.fidelity.signs import same_signs, text_of
 
-MATCHER = "1.1.1"  # the matcher whose results are current; an older one's are due a search
+MATCHER = "1.2.0"  # the matcher whose results are current; an older one's are due a search
 AROUND = 20  # messages shown on each side of a match
 RELATED = 40  # messages shown of a related conversation
-LABEL = 120  # a name or time printed in front ends within this many characters
-FEW = 4  # words of a name printed on a line of its own
-
-_MONTH = (
-    "(?:january|february|march|april|may|june|july|august|september|october|november|december"
-    r"|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?)"
-)
-_ZONE = r"(?:(?:utc|gmt)(?: ?[+−-]\d{1,2}(?::?\d{2})?)?|[ecmp][sd]t)"
-_CLOCK = re.compile(
-    rf"(?<![\w:])\d{{1,2}}(?::\d{{2}}){{1,2}}(?![\d:])(?:\s?[ap]\.?m\b\.?)?(?:\s?\(?{_ZONE}\b\)?)?",
-    re.IGNORECASE,
-)
-_DATE = re.compile(
-    rf"(?<!\w)(?:\d{{1,4}}([/.-])\d{{1,2}}\1\d{{2,4}}|{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+"
-    rf"\d{{4}})?|\d{{1,2}}\s+{_MONTH}(?:,?\s+\d{{4}})?)(?!\w)",
-    re.IGNORECASE,
-)
-_DAY = (
-    r"\b(?:mon(?:day)?|tues?(?:day)?|wed(?:nesday|nes)?|thu(?:rsday|rs)?|fri(?:day)?"
-    r"|sat(?:urday|ur)?|sun(?:day)?|today|yesterday)\b"
-)
-_SPACE = r"[\s,.()\[\]|·•–—-]*"
-_AT = "\x00"  # where a time stood
-_LABEL_END = re.compile(r"[:\])>|]\s+|\s[-–—]\s+")
-_CUT = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\s?\.){2,}")
 _CYRILLIC = re.compile(r"[\u0400-\u04ff]")
-_SAME = {
-    **dict.fromkeys("‘’‚‛′`´ʼ", "'"),
-    **dict.fromkeys("“”„‟«»″", '"'),
-    **dict.fromkeys("‐‑‒–—―−", "-"),
-}
-_PAIRS = frozenset(('""', "“”", "„“", "«»", "''", "‘’"))
-_UNSEEN = frozenset([0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0xAD, *range(0xFE00, 0xFE10)])
 
 
 @dataclass(eq=False)
@@ -83,6 +64,16 @@ class Part:
     matches: list[Match] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Look:
+    """The messages holding a part's words, by how each does; the words of it that were found;
+    and what stands in front of the words that some of the messages hold without it."""
+
+    held: dict[str, str]
+    core: str
+    before: str = ""
+
+
 @dataclass(eq=False)
 class Pasted:
     """An exhibit as the examiner pasted it."""
@@ -103,23 +94,6 @@ def _capitals(text: str) -> frozenset[str]:
     return frozenset(w for x in every if not x[0].islower() for w in words(x))
 
 
-def without_times(text: str, days: bool = False) -> str:
-    """The text without its times and dates. A day goes when it stands beside one at the start or
-    the end of the text, where it is printed with it; days: every day goes."""
-    text = _DATE.sub(_AT, _CLOCK.sub(_AT, text))
-    if days:
-        text = re.sub(_DAY, " ", text, flags=re.IGNORECASE)
-    else:
-        edge = _SPACE.replace(r"\s", r"\s\x00")
-        text = re.sub(rf"^({edge}){_DAY}(?={_SPACE}{_AT})", r"\1", text, flags=re.IGNORECASE)
-        text = re.sub(rf"({_AT}{_SPACE}){_DAY}(?={_SPACE}$)", r"\1", text, flags=re.IGNORECASE)
-    return text.replace(_AT, " ")
-
-
-def plain_marks(text: str) -> str:
-    return "".join(_SAME.get(c, c) for c in text if ord(c) not in _UNSEEN)
-
-
 def differs(there: str, here: str) -> list[str]:
     """What an exhibit's words and a message's differ in, in the page's words for it."""
     out: list[str] = []
@@ -136,41 +110,12 @@ def differs(there: str, here: str) -> list[str]:
     return [*out, "other"] if there != here else out
 
 
-def _unwrapped(text: str) -> str:
-    text = text.strip()
-    while len(text) > 1 and text[0] + text[-1] in _PAIRS:
-        text = text[1:-1].strip()
-    return text
-
-
-def shapes(text: str) -> list[str]:
-    """A part's words as a message may hold them: without the quotation marks around them, then
-    without each mark that closes them, up to a space."""
-    text = _unwrapped(text)
-    out = [text]
-    while text and text[-1] in ".,;:!?":
-        text = text[:-1]
-        out.append(_unwrapped(text))
-    return out
-
-
-def _edges(piece: str) -> str:
-    """A pattern for a piece that does not start or end inside a word."""
-    before = r"(?<!\w)" if re.match(r"\w", piece) else ""
-    return before + re.escape(piece) + (r"(?!\w)" if re.search(r"\w$", piece) else "")
-
-
-def level(text: str) -> str:
-    """A text as it is compared: spacing, letter case and the shape of its marks aside."""
-    text = unicodedata.normalize("NFKC", plain_marks(text)).casefold().replace("ё", "е")
-    return " ".join(plain_marks(text).split())
-
-
 class CaseExhibits:
     def __init__(self, facts: Facts, counts: Counts) -> None:
         self.facts, self.counts = facts, counts
         c = facts.db
         self.all: list[Pasted] = []
+        self._looks: dict[str, Look] = {}
         if "exhibits" not in facts.held:
             return
         for r in c.execute(
@@ -272,7 +217,7 @@ class CaseExhibits:
         rest = without_times(p.text)
         label = rest != p.text
         near = rest[:LABEL]
-        ends = [m.end() for m in _LABEL_END.finditer(near)]
+        ends = [m.end() for m in LABEL_END.finditer(near)]
         ends += [i + 1 for i, ch in enumerate(near) if ch == "\n"]
         if (end := next((i for i in ends if self.is_name(rest[:i])), None)) is not None:
             rest, label = rest[end:], True
@@ -348,19 +293,22 @@ class CaseExhibits:
             return []
         return sorted(i for i, how in held.items() if how == "loose")
 
+    def other_signs(self, p: Part) -> list[str]:
+        """The messages holding a quoted message's words only with another symbol or number, where
+        none holds the words themselves."""
+        if p.matches or not p.sources or self.aside(p):
+            return []
+        held = self.held(p.text)[0]
+        return sorted(held) if set(held.values()) == {"near"} else []
+
     def in_front(self, p: Part) -> str:
         """What a part prints in front of the words that some of those messages hold, where it is
         more than a time and a name of the case."""
-        same = self.reworded(p)
-        rest = {i for i in same if not self._loosely(i, p.text)}
-        for core in self.cores(p.text)[1:]:
-            if len(words(core)) > 1 and any(self._loosely(i, core) for i in rest):
-                # up to the words, so with a quotation mark that opens them
-                at = p.text.index(_unwrapped(core), len(p.text) - len(core))
-                before = p.text[:at].strip()
-                left = without_times(before, days=True)
-                return before if words(left) and not self.is_name(left, sure=True) else ""
-        return ""
+        if not (self.reworded(p) or self.other_signs(p)):
+            return ""
+        before = self._look(p.text).before
+        left = without_times(before, days=True)
+        return before if words(left) and not self.is_name(left, sure=True) else ""
 
     def found(self, ex: Pasted) -> tuple[int, int]:
         """How many quoted messages were found, of how many."""
@@ -396,95 +344,106 @@ class CaseExhibits:
 
     # ---- the words looked for again
 
-    def cores(self, text: str) -> list[str]:
-        """The words a part may quote: all of it, what follows each label it starts with, and
-        each of those without the times after it."""
-        starts = [0, *(m.end() for m in _LABEL_END.finditer(text[:LABEL]))]
-        for m in re.finditer("\n", text[:LABEL]):
-            above = text[: m.start()]
-            named = [w for w in without_times(above, days=True).split() if words(w)]
-            small = any(w.lstrip("([{<\"'“‘«*•·-–—")[:1].islower() for w in named)
-            if (_CLOCK.search(above) or _DATE.search(above)) and len(named) <= FEW and not small:
-                starts.append(m.end())
-        return [text[a:] for a in sorted(set(starts))]
-
-    def ends(self, text: str) -> list[str]:
-        """A text without the time or times printed at its end, one less each."""
-        out: list[str] = []
-        shut = _CLOCK.sub(lambda m: "\x01" * len(m[0]), text)
-        timed, end = False, len(text)
-        spots = [(*m.span(), True) for m in _CLOCK.finditer(text)]
-        spots += [(*m.span(), False) for m in _DATE.finditer(shut)]
-        for a, b, clock in sorted(spots, reverse=True):
-            if words(text[b:end]):
-                break
-            timed, end = timed or clock, a
-            if timed:
-                out.append(text[:a].rstrip(" \t\r\n\f\v([|·•-–—"))
-        return out
-
     def held(self, text: str) -> tuple[dict[str, str], str]:
         """The messages holding a part's words, each with how: "exact" or "tolerant" as they are
         written, "loose", with other punctuation between them, or "near", with another symbol or
-        number too ("$500" and "€500"). As written, all of the part is
-        looked for, then what follows each label, then the same without a time printed after it,
-        which a message holds only at its end; the first of these that any message holds, which is
-        returned too."""
-        starts = self.cores(text)
-        tries = [(x, False) for i, x in enumerate(starts) if not i or len(words(x)) > 1]
-        cuts = [self.ends(x) for x in starts]
-        for k in range(max(map(len, cuts))):
-            tries += [(c[k], True) for c in cuts if len(c) > k and len(words(c[k])) > 1]
+        number too ("$500" and "€500"); and the words of it that were found."""
+        look = self._look(text)
+        return look.held, look.core
+
+    def _look(self, text: str) -> Look:
+        if text not in self._looks:
+            self._looks[text] = self._look_up(text)
+        return self._looks[text]
+
+    def _look_up(self, text: str) -> Look:
+        """As written, all of a part is looked for, then what follows each label, then the same
+        without a time printed after it, which a message holds only at its end; the first of these
+        that any message holds. Words that cut a number of a message short are not held by it.
+        Where a message holds one of these but for such a number, what follows a later label is
+        not looked for, in any message."""
+        starts = cores(text)
+        spots = [len(text) - len(x) for x in starts]
+        shorter = [ends(x) for x in starts]
+        whole = [(a, x, False) for a, x in zip(spots, starts, strict=True)]
+        for k in range(max(map(len, shorter))):
+            whole += [(a, c[k], True) for a, c in zip(spots, shorter, strict=True) if len(c) > k]
+        tries = [
+            (opening(text, a, x), x, timed)
+            for i, (a, x, timed) in enumerate(whole)
+            if not i or several(x)
+        ]
+        nets = [(at, x) for at, x, timed in tries if not timed]
         out: dict[str, str] = {}
+        cut: dict[str, int] = {}  # held but for a number, and where in the part those words start
         core = text
-        nets = [x for x, timed in tries if not timed]
-        for said, timed in tries:
+        for at, said, timed in tries:
+            if any(x < at for x in cut.values()):
+                continue
             for i in self.counts.holding(said):
-                if (how := self._as_written(i, said, timed)) != "loose":
+                how = self._as_written(i, said, timed)
+                if how == "cut":
+                    cut.setdefault(i, at)
+                elif how:
                     out[i] = how
             if out:
                 core = said
-                nets += [said] if timed else []
+                nets += [(at, said)] if timed else []
                 break
-        other = {i: net for net in reversed(nets) for i in self.counts.holding(net) if i not in out}
-        for i in other:
-            same = any(self._loosely(i, net) for net in nets)
-            out[i] = "loose" if same else "near"
-        return out, core
+        nets = [(at, net) for at, net in nets if at <= min(cut.values(), default=len(text))]
+        holding = [(at, self.counts.holding(net), net) for at, net in nets]
+        same = [(at, {i for i in there if self._signs(i, net)}) for at, there, net in holding]
+        every = [(at, there) for at, there, _ in holding]
+        # a cut after marks alone is one of the whole part
+        every += [(at if words(text[:at]) else 0, {i}) for i, at in cut.items()]
+        loose = {i for _, there in same for i in there if i not in out}
+        near = {i for _, there in every for i in there if i not in out} - loose
+        by = same if loose else every
+        first = nets[0][0] if nets else 0
+        rest = (loose or near) - {i for at, there in by for i in there if at <= first}
+        before = next((text[:at].strip() for at, there in by if there & rest), "")
+        out |= dict.fromkeys(sorted(loose), "loose") | dict.fromkeys(sorted(near), "near")
+        return Look(out, core, before)
 
-    def _loosely(self, record: str, net: str) -> bool:
-        return record in self.counts.holding(net) and same_signs(self.facts.recs[record].words, net)
+    def _signs(self, record: str, net: str) -> bool:
+        return same_signs(self.facts.recs[record].words, net)
 
     def _as_written(self, record: str, said: str, last: bool) -> str:
+        """How a message holds these words: "exact", "tolerant", "cut" where it does only by
+        cutting a number of its own short, or "" for not as they are written."""
+        short = ""
         for shape in shapes(said):
-            pieces = [x.strip() for x in _CUT.split(shape) if words(x)]
-            if pieces and not (last and not self._closes(record, pieces[-1])):
-                for how, read in (("exact", str), ("tolerant", level)):
-                    if self._in_order(record, pieces, read):
-                        return how
-        return "loose"
+            pieces = [x.strip() for x in CUT.split(shape) if words(x)]
+            for how in ("exact", "tolerant") if pieces else ():
+                exact = how == "exact"
+                if self._in_order(record, pieces, exact, last):
+                    return how
+                if not self._in_order(record, pieces, exact) and self._in_order(
+                    record, pieces, exact, any_number=True
+                ):
+                    short = "cut"
+        return short
 
-    def _closes(self, record: str, piece: str) -> bool:
-        said = f" {' '.join(words(piece))} "
-        return any(run.endswith(said) for run in self.counts.runs[record])
-
-    def _in_order(self, record: str, pieces: list[str], read: Callable[[str], str]) -> bool:
-        """Whether a message holds these pieces in order, each from one word's edge to another's."""
-        rx = r"[\s\S]*?".join(_edges(p) for p in map(read, pieces))
+    def _in_order(
+        self,
+        record: str,
+        pieces: list[str],
+        exact: bool,
+        last: bool = False,
+        any_number: bool = False,
+    ) -> bool:
+        """Whether a message, in one of its texts, holds these pieces in order."""
         texts = texts_in(self.facts.recs[record].words)
-        return any(re.search(rx, read(x)) for x in texts)
+        return any(in_order(x, pieces, exact, last, any_number) for x in texts)
 
     def every(self, p: Part) -> set[str]:
         """Every message the words a part was matched on are in, matched the same way."""
         m = p.matches[0]
         pieces = [p.text[a:b] for a, b in m.parts]
         timed = bool(words(p.text[m.parts[-1][1] :]))
-        read = str if m.method == "exact" else level
-        return {
-            i
-            for i in self.counts.holding(" … ".join(pieces))
-            if self._in_order(i, pieces, read) and (not timed or self._closes(i, pieces[-1]))
-        }
+        exact = m.method == "exact"
+        there = self.counts.holding(" … ".join(pieces))
+        return {i for i in there if self._in_order(i, pieces, exact, timed)}
 
     def exact(self, m: Match, p: Part) -> str:
         """What is wrong with a match, from the two texts alone; "" for nothing."""
@@ -504,6 +463,9 @@ class CaseExhibits:
                     return f"{text[i:j]!r} starts inside a word"
                 if re.match(r"\w\w", text[j - 1 : j + 1]):
                     return f"{text[i:j]!r} ends inside a word"
+            at, end = text_of(f.words, m.spans)
+            if cuts(f.words[at:end], c - at, d - at):
+                return f"{y!r} cuts a number of the message short"
         return ""
 
 

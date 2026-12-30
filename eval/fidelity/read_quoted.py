@@ -232,20 +232,36 @@ def _checks(r: PageReader, table: Node, look: list[tuple[Paragraph, Quote]]) -> 
 
 
 def _check(q: CaseQuotes, x: Quote) -> str:
-    whole, loose, near = q.counts.quoted(x.words, after_label=True)
-    n = len(whole | loose | near)
+    held = q.counts.quoted(x.words)
+    n = len(held.every)
     if not n:
         return "Not found."
-    if whole and not q.counts.quoted(x.words)[0]:
-        return f"Only the words after a colon or dash were found, in {counted(n, 'message')}."
     kinds = [
         (len(ids), what)
-        for ids, what in ((loose, "other punctuation"), (near, "other symbols or numbers"))
+        for ids, what in (
+            (held.loose, "other punctuation"),
+            (held.near, "other symbols or numbers"),
+        )
         if ids
     ]
-    if n == 1:
-        body = q.facts.recs[next(iter(whole | loose | near))].words
-        return _apart(x.words, body, listed([what for _, what in kinds], "or"), bool(near))
+    if n == 1 and not held.part:
+        (i,) = held.every
+        what = listed([what for _, what in kinds], "or")
+        return _apart(x.words, q.facts.recs[i].words, what, bool(held.near))
+    if held.part:
+        only = held.whole | held.late  # of the words after a colon or dash
+        k = "" if len(only) == 1 else "all " if only == held.late else f"{len(held.late):,} "
+        cut = f", {k}with other symbols or numbers" if held.late else ""
+        if not kinds:
+            return (
+                f"Only the words after a colon or dash were found, in {counted(n, 'message')}{cut}."
+            )
+        what = listed([what for _, what in kinds], "or")
+        return (
+            f"In {counted(n, 'message')}: all its words, with {what}, in {n - len(only):,}, and"
+            f" only the words after a colon or dash in {len(only):,}{cut}. Find the right one by"
+            " hand."
+        )
     how = listed([f"{'all' if k == n else f'{k:,}'} with {what}" for k, what in kinds])
     return f"In {counted(n, 'message')}{f', {how}' if how else ''}. Find the right one by hand."
 
