@@ -175,6 +175,32 @@ def test_a_chats_own_name_still_names_the_other_side(conn, tmp_path, title):
     assert _proposed(conn) == [(ALEX, "KIM")]
 
 
+TIKTOK = ("6787436503258760198", "6874298119962887173")  # the phone's user, and the other one
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        f"0:1:{TIKTOK[0]}:{TIKTOK[1]}",  # as TikTok writes it: the two user ids joined
+        f"{TIKTOK[1]}_{TIKTOK[0]}",
+        "340282366841710301244258692348146751210",  # as Instagram does: a number of its own
+    ],
+)
+def test_an_id_the_app_gave_a_chat_is_nobodys_name(conn, case, tmp_path, title):
+    me, kim = ((who, None, own) for who, own in zip(TIKTOK, (True, False), strict=True))
+    _phone(conn, tmp_path, Chat=[_chat("TikTok", "c1", me, kim, title)])
+    assert conn.execute("SELECT title FROM threads").fetchall() == [(title,)]
+    assert "thread title" not in _names(conn, TIKTOK[1])
+    assert title not in _people(case)
+
+
+@pytest.mark.parametrize("title", [f"{TIKTOK[1]} \N{MONEY BAG}", "007", "\N{MONEY BAG}"])
+def test_a_title_somebody_chose_is_still_shown(conn, tmp_path, title):
+    me, kim = ((who, None, own) for who, own in zip(TIKTOK, (True, False), strict=True))
+    _phone(conn, tmp_path, Chat=[_chat("TikTok", "c1", me, kim, title)])
+    assert _names(conn, TIKTOK[1])["thread title"] == [title]
+
+
 def test_a_list_with_only_the_other_side_names_it(conn, tmp_path):
     _excel(conn, tmp_path, f"{ALEX} Kim")
     actions.add_person(conn, "KIM", EXPERT)
@@ -187,6 +213,7 @@ SAVED = [
     # the account's app and identifier, and the number as the contact list writes it
     ("Native Messages", ALEX, ALEX),
     ("Native Messages", ALEX, "(919) 555-0102"),
+    ("Native Messages", "9195550102", "(919) 555-0102"),
     ("SMS", ALEX, "(919) 555-0102"),
     ("SMS", ALEX, "919-555-0102"),
     ("SMS", "9195550102", "9195550102"),

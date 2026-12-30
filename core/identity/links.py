@@ -6,12 +6,12 @@ grouped with its copies on other phones by app and identifier (the checks' key()
 
 Proposing. A link (account -> person) is proposed only where a record in the extraction puts a
 form of the person's name on the account:
-- a saved contact with the account's phone number, however either is written (a contact entry that
-  is not a phone number counts only when it is exactly the account's identifier, and says the app
-  is not stated);
+- a saved contact with the account's phone number, both read as account_names.holds reads one (a
+  contact entry that is not a phone number counts only when it is exactly the account's
+  identifier, and says the app is not stated);
 - the account name the report printed, a one-to-one thread titled with it, or the sender text
   printed on its messages. A chat with no name of its own is titled with its list of
-  participants, which is nobody's name;
+  participants, or with an id its app gave it, which is nobody's name;
 - the letters of a user name or handle ("@alex92" holds "alex").
 The form is one of: the full name, the one-word name, the surname, the first name alone, or a
 short form of the first name (one is the start of the other, three letters or more: "Alex",
@@ -52,7 +52,8 @@ from core.ingest.cellebrite_common import parse_parties
 from core.review import account_names, audit_log, device_names
 
 # 1.1.0: name words keep a designation's number (SUBJECT-2). 1.1.1: a chat's list of participants
-# names nobody; a saved contact's number is found however it and the account write it.
+# and the id an app gives it name nobody; a saved contact's number and an account's are read alike
+# (account_names.holds).
 PROPOSER_VERSION = "1.1.1"
 PROPOSER = f"system:identity-names@{PROPOSER_VERSION}"
 PROPOSE_ACTION = "identity.propose"
@@ -356,6 +357,19 @@ def _own_name(title: str, app: str, owned: Collection[Key]) -> bool:
     return len(listed) < 2 or not ("\n" in title or any(p.identifier for p in listed))
 
 
+_NUMBERS = re.compile(r"[\d\s:;,._|+/()\-]+")
+_LONG_ID = re.compile(r"\d{16}")  # no phone number is this long
+
+
+def _an_id(title: str, identifiers: Iterable[str]) -> bool:
+    """Whether a chat's title is an id its app gave it: only numbers, with an account's own id
+    among them (TikTok: "0:1:6787436503258760198:6874298119962887173") or one of its own
+    (Instagram: "340282366841710301244258692348146751210")."""
+    return _NUMBERS.fullmatch(title) is not None and (
+        _LONG_ID.search(title) is not None or any(i in title for i in identifiers)
+    )
+
+
 def load(conn: sqlite3.Connection) -> Case:
     data = CaseData(conn)
     device_labels = {
@@ -423,7 +437,8 @@ def load(conn: sqlite3.Connection) -> Case:
             if a in by_account
         }
         others = [k for k in parts if not groups[k].owner_devices]
-        if len(others) == 1:  # a one-to-one thread names the other side
+        # a one-to-one thread names the other side, unless its title is an id
+        if len(others) == 1 and not _an_id(title, [groups[k].identifier for k in parts]):
             groups[others[0]].names.append(Seen(title, "thread title", tid, sid, loc))
 
     if data.has_sender_raw:
