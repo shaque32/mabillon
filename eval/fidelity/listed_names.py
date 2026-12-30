@@ -59,6 +59,7 @@ _FIELDS = (
     ("sources", "tool_version", "tool version", _ID),
     ("govdocs", "title", "document title", _ID),
     ("govdoc_paragraphs", "label", "paragraph label", _ID),
+    ("exhibits", "label", "exhibit name", _ID),
 )
 _ID_FIELDS = (
     *((t, "id") for t in ("accounts", "persons", "contacts", "devices", "threads", "messages")),

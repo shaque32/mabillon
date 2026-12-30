@@ -1,5 +1,5 @@
-"""The report's Selection audit, read whole: every quote of the document,
-every exchange it stands in, each message drawn there with its marks, and the lines about it.
+"""The report's Selection audit, read whole: every quote of the document and of each exhibit, every
+exchange it stands in, each message drawn there with its marks, and the lines about it.
 
 Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from eval.fidelity.case_exhibits import Pasted
 from eval.fidelity.case_facts import Fact
 from eval.fidelity.case_quotes import Exchange, Quote, pause
 from eval.fidelity.case_words import Paragraph
@@ -15,6 +16,10 @@ from eval.fidelity.check_counts import words
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, rule
 
+HEADS = (
+    "UTC (observed)|Phone's local time (derived)|As printed|Sender|Direction|Message|Tier|Source"
+).split("|")
+CARRIED = "/Embedded["  # the place of a message carried inside another
 COVERAGE = {
     "full_extraction": "full extraction",
     "curated_report": "examiner-curated report",
@@ -55,6 +60,11 @@ def _jump(r: PageReader, n: Node) -> object:
     rows = n.find("li")
     if any(not q.exchanges[p.id] for p in q.paragraphs):
         want.append("Paragraphs with no quote placed")
+        opens.append("#sel-unplaced")
+    for i, ex in q.exhibits.items():
+        t = q.left(i)
+        want.append(f"{ex.label} {f'{t["left"]:,} not in the exhibit' if t['runs'] else ''}")
+        opens.append(f"#sel-{i}")
     found = [r.said(x) for x in rows]
     if found and found[-1] == "Curated report against a larger source":
         if not any(x.attrs.get("id") == "paired-audit" for x in r.root.all()):
@@ -63,7 +73,7 @@ def _jump(r: PageReader, n: Node) -> object:
         rows.pop()
     for li, text in zip(rows, want, strict=False):
         k = re.search(r"([\d,]+) not quoted$", r.said(li))  # check_counts.py counts it again
-        r.same(li, text.format(k[1] if k else "?"))
+        r.same(li, text.replace("{}", k[1] if k else "?"))
     r.each(n, rows[len(want) :], [])
     for text in want[len(rows) :]:
         r.fault("missing text", n, "", bare(text))
@@ -76,6 +86,8 @@ def _jump(r: PageReader, n: Node) -> object:
 
 @rule("report", "section.sel-unit")
 def _section(r: PageReader, n: Node) -> object:
+    if ex := r.quotes.exhibits.get(n.attrs.get("id", "").removeprefix("sel-")):
+        return _exhibit(r, n, ex)
     p = _unit(r, n)
     if p is None or not r.quotes.exchanges.get(p.id):
         r.fault("wrong text", n, n.attrs.get("id", ""), "a paragraph with a quote placed")
@@ -99,14 +111,36 @@ def _section(r: PageReader, n: Node) -> object:
                 r.fault("wrong text", a, to, f"claim {i}")
     lines = [x for u in n.find("ul", "sel-quotes") for x in u.find("li")]
     _notes(r, n, lines, [(x, "") for x in q.quotes[p.id]])
+    _exchanges(r, n, p.id)
+    return GO
+
+
+def _exhibit(r: PageReader, n: Node, ex: Pasted) -> object:
+    """An exhibit: each part of it with where it was found, and the exchanges they stand in."""
+    q = r.quotes
+    t = q.left(ex.id)
+    badge = f" {t['left']:,} not in the exhibit" if t["runs"] else ""
+    r.hold(n, [("h3", f"{q.called(ex, True)}{badge}")])
+    want = []
+    for x in q.lines[ex.id]:
+        want.append(
+            f"Part {x.number}, not counted:" if x.skipped else f"Quoted message {x.number}:"
+        )
+        want.append(f"{x.words} {q.note(x)}")
+    r.each(n, [x for u in n.find("ul", "sel-quotes") for x in u.find("li")], want)
+    _exchanges(r, n, ex.id)
+    return GO
+
+
+def _exchanges(r: PageReader, n: Node, unit: str) -> None:
+    q = r.quotes
     top = [x for x in n.find("article", "sel-passage") if x.up("article", "sel-passage") is None]
-    want = q.exchanges[p.id]
+    want = q.exchanges[unit]
     for a, x in zip(top, want, strict=False):
         _passage(r, a, x)
     r.each(n, top[len(want) :], [])
     for x in want[len(top) :]:
         r.fault("missing text", n, "", f"the exchange of {q.span(x)}")
-    return GO
 
 
 def _notes(r: PageReader, box: Node, found: list[Node], want: list[tuple[Quote, str]]) -> None:
@@ -235,27 +269,26 @@ def _is_p(n: object, cls: str | None = None) -> bool:
     return isinstance(n, Node) and n.tag == "p" and n.classes == ({cls} if cls else set())
 
 
+def context_row(r: PageReader, f: Fact) -> list[str]:
+    """One message of such a table, cell by cell; one imported from inside another says so."""
+    inside, step, _ = f.locator.rpartition(CARRIED)
+    copy = f" Copy carried inside the message at {inside}; not a message sent at this point in the"
+    return [
+        f"{f.utc:%Y-%m-%d %H:%M:%S} UTC" if f.utc else "time unknown",
+        r.facts.local(f),
+        (f.raw or "not given") + f.seconds_note,
+        sender(f) + (f" shown as {f.shown_as}" if f.shown_as else ""),
+        f.direction,
+        f.words + (f"{copy} conversation." if step else ""),
+        "observed",
+        f"{f.source} {f.locator}",
+    ]
+
+
 def context_table(r: PageReader, box: Node, rows: list[Fact], target: Fact | None = None) -> None:
     """Messages as the source gives them, eight cells each."""
-    heads = (
-        "UTC (observed)|Phone's local time (derived)|As printed|Sender|Direction|Message|Tier"
-        "|Source"
-    ).split("|")
-    r.each(box, box.find("th"), heads)
-    want = []
-    for f in rows:
-        want.append(
-            [
-                f"{f.utc:%Y-%m-%d %H:%M:%S} UTC" if f.utc else "not given",
-                r.facts.local(f),
-                (f.raw or "not given") + f.seconds_note,
-                sender(f),
-                f.direction,
-                f.words,
-                "observed",
-                f"{f.source} {f.locator}",
-            ]
-        )
+    r.each(box, box.find("th"), HEADS)
+    want = [context_row(r, f) for f in rows]
     lines = [x for x in box.find("tr") if x.one("td")]
     r.cells(box, lines, want)
     for t in box.find("table", "ctx"):
@@ -330,19 +363,20 @@ def _conversation(r: PageReader, box: Node, x: Exchange) -> None:
 def _bubble(r: PageReader, x: Exchange, i: int) -> str:
     f = x.row[i]
     files = "".join(f"Attachment: {a}" for a in r.facts.files_on(f))
+    printed = f" (shown as {f.shown_as})" if f.shown_as else ""
     marks = "".join(r.quotes.tags(x, i))
     text = f.words if f.words.strip() else "(no text)"
     return (
-        f"{sender(f)} · {f.direction} · observed {text} {files} {marks} {r.facts.local(f)}"
+        f"{sender(f)}{printed} · {f.direction} · observed {text} {files} {marks} {r.facts.local(f)}"
         f" {f.source} {f.locator}"
     )
 
 
 def _marked(r: PageReader, n: Node, x: Exchange, f: Fact) -> None:
-    """The words marked in a quoted message are the paragraph's."""
-    quoted = " ".join(
-        w for q in r.quotes.quotes[x.paragraph] if f.id in q.sure for w in words(q.words)
-    )
+    """The words marked in a quoted message of the exchange are the paragraph's; one shown before or
+    after it, from another exchange, has none."""
+    mine = r.quotes.of(x.paragraph) if any(x.row[i] is f for i in x.picks) else []
+    quoted = " ".join(w for q in mine if f.id in q.sure for w in words(q.words))
     said = [" ".join(words(r.said(m))) for m in n.find("mark")]
     if any(s and s not in quoted for s in said) or (bool(quoted) != bool(said)):
         r.fault("wrong text", n, "marked: " + " / ".join(said), quoted or "nothing quoted")
