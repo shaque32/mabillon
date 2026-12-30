@@ -18,7 +18,7 @@ from eval.fidelity import read_exhibits
 from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
-from eval.fidelity.import_lines import headline, lines
+from eval.fidelity.import_lines import headline, lines, zone_words
 from eval.fidelity.near_misses import steps
 from eval.fidelity.not_tested import NOT_SET_UP
 from eval.fidelity.page_tree import Node
@@ -298,10 +298,13 @@ def _limits(r: PageReader) -> list[Part]:
                 " more than one time zone or a change of zone, so no one zone places all its"
                 " records and a timed claim on it is not tested."
             )
-        elif x["zone"]:
+        elif x["zone"] and d in r.zones.given:  # else for a file that was removed
+            said_so = "records no time zone"
+            if words := " ".join(zone_words(f.db, f.phones[d].source)):
+                said_so = f"states its time zone as {words}, which Mabillon does not read"
             out.append(
                 "The phone's time zone is an expert statement, not a finding. The extraction of"
-                f" {phone} records no time zone; {by} said on {at} that it kept time in"
+                f" {phone} {said_so}; {by} said on {at} that it kept time in"
                 f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
                 " in that zone."
             )
@@ -328,7 +331,7 @@ def _limits(r: PageReader) -> list[Part]:
             )
     out += _notices(r, {s.id for s in sources})
     for sid, p in sorted(w.coverage.items()):
-        out += _import(r, f.sources[sid].file, p)
+        out += _import(r, f.sources[sid].file, p, zone_words(f.db, sid))
     return [[*out, *_meanings(r)]]
 
 
@@ -338,7 +341,7 @@ def _notices(r: PageReader, sources: set[str]) -> list[str]:
     return [f"{last[s]} File {r.file_of(s)}." for s in sorted(last) if s in sources]
 
 
-def _import(r: PageReader, file: str, p: dict) -> list[str]:
+def _import(r: PageReader, file: str, p: dict, zone: list[str]) -> list[str]:
     out = []
     if p.get("format_support") == "unverified":
         out.append(
@@ -354,10 +357,11 @@ def _import(r: PageReader, file: str, p: dict) -> list[str]:
                 " Reader before it is relied on.",
             }.get(str(p.get("importer")), UNREADABLE.format("this kind of file"))
         )
-    if left := lines(p, r.services_told):
+    if left := lines(p, r.services_told, zone):
         out.append(
-            f"Mabillon did not read all of {file}: {headline(p)} Records in the parts listed here"
-            " are not in the evidence Mabillon reviewed, and times it could not read are not used."
+            f"Mabillon did not read all of {file}: {headline(p, zone)} Records in the parts"
+            " listed here are not in the evidence Mabillon reviewed, and times it could not read"
+            " are not used."
             f" {' '.join(left)}"
         )
     return out

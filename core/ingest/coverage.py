@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -406,7 +406,9 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                         "The phone's time zone was read from the LEAPP output: "
                         + span(seen[0])
                         + ". It places every record from this phone, including any from times "
-                        "the phone did not record its zone."
+                        "the phone did not record its zone. Where it has no zone record within "
+                        "a day of a claim's dates, a result another zone would change waits for "
+                        "the examiner's answer about the zone."
                     ),
                 ),
             )
@@ -1101,12 +1103,24 @@ def load_all(conn: sqlite3.Connection) -> list[SourceCoverage]:
 def summary(conn: sqlite3.Connection, source_id: str) -> CoverageSummary | None:
     """The summary for one source, or None when it has no coverage record (a govdoc)."""
     c = load(conn, source_id)
-    return summarize(c) if c is not None else None
+    return summarize(c, _zone_words(conn, source_id)) if c is not None else None
 
 
 def summaries(conn: sqlite3.Connection) -> list[CoverageSummary]:
     """One summary per imported evidence source, in source id order."""
-    return [summarize(c) for c in load_all(conn)]
+    return [summarize(c, _zone_words(conn, c.source_id)) for c in load_all(conn)]
+
+
+def _zone_words(conn: sqlite3.Connection, source_id: str) -> list[str]:
+    """A phone's time zone as its file states it, when Mabillon does not read the words
+    ("(UTC-05:00) Indiana (East)"; find I32). Read from the stored zone, so an older import says
+    it too."""
+    from core.zones import stated_zone
+
+    rows = conn.execute(
+        "SELECT timezone FROM devices WHERE source_id = ? ORDER BY id", (source_id,)
+    )
+    return [tz for (tz,) in rows if tz and stated_zone(tz) is None]
 
 
 # ---------------------------------------------------------------- summarising
@@ -1440,7 +1454,9 @@ def _fmt_off(off: int) -> str:
     return f"{sign}{h}" + (f":{m:02d}" if m else "")
 
 
-def summarize(c: SourceCoverage) -> CoverageSummary:
+def summarize(c: SourceCoverage, zone_words: Sequence[str] = ()) -> CoverageSummary:
+    """`zone_words`: the zone the file states for its phone, in words Mabillon does not read; no
+    zone is set until an examiner gives one."""
     p = c.payload
     items: list[CoverageItem] = []
     xml = p.get("layout") == "xml"  # a UFDR: record types, not sheets or tables
@@ -1449,6 +1465,37 @@ def summarize(c: SourceCoverage) -> CoverageSummary:
         items.append(CoverageItem("attention", "format_unverified", (_t(notice),)))
     tables = [t for t in p.get("tables", []) if isinstance(t, dict)]
     not_imported = [e for e in p.get("not_imported", []) or [] if isinstance(e, dict)]
+    items += [
+        CoverageItem(
+            "attention",
+            "zone_not_read",
+            (
+                _t("The file states the phone's time zone as \""),
+                _q(tz),
+                _t(
+                    '", which Mabillon does not read. A claim with a time window is not tested '
+                    "until the phone's zone is set on the case screen (or with mabillon "
+                    "set-device-zone)."
+                ),
+            ),
+        )
+        for tz in zone_words
+    ]
+    if several := p.get("device_zones_stated"):
+        items.append(
+            CoverageItem(
+                "attention",
+                "zones_stated_differ",
+                (
+                    _t("The file states more than one time zone for the phone: "),
+                    *_names([str(z) for z in several]),
+                    _t(
+                        ". No one zone was set, so a claim with a time window is not tested, and "
+                        "no zone can be given for this phone on the case screen."
+                    ),
+                ),
+            )
+        )
     if p.get("importer") == "leapp":
         items += _leapp_device_items((p.get("leapp") or {}).get("device") or {})
     if p.get("importer") == "leapp":

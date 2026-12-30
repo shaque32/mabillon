@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.enrich.local_time import format_local
 from core.report.fmt import e
@@ -23,6 +22,7 @@ from core.report.restore import q
 from core.restore.store import FIDELITY_WORDS
 from core.selection.audit import gap_text
 from core.selection.paired import ClaimNearby, Nearby, Pair, PairedCheck, Rec
+from core.zones import zone_info
 
 SHOW = 25  # records listed per claim and pair; the rest are counted
 SHOW_RECORDS = 50  # report records not found or found more than once, listed per pair
@@ -61,11 +61,7 @@ def _index(check: PairedCheck, p: Pair) -> int:
 
 
 def _when(r: Rec, zone: str | None) -> str:
-    try:
-        z = ZoneInfo(zone) if zone else None
-    except (ZoneInfoNotFoundError, ValueError):
-        z = None
-    return format_local(r.ts, z, r.ts_raw)
+    return format_local(r.ts, zone_info(zone), r.ts_raw)
 
 
 def _distance(n: Nearby, anchor_ts: object) -> str:

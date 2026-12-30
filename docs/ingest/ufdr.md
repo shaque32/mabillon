@@ -185,7 +185,9 @@ a holder's RelatedModels elements.
 Metadata items read (by name, letters and digits only, case-insensitive):
 `DeviceInfoExtractionStartDateTime` (extraction time), `DeviceInfoSelectedDeviceName` or
 `DeviceInfoDetectedModel` (device, with `DeviceInfoSelectedManufacturer` in front when it is not
-already there), `DeviceInfoOSVersion`, `DeviceInfoTimeZone` (stored on the device), and a
+already there), `DeviceInfoOSVersion`, `DeviceInfoTimeZone` (stored on the
+device; a file that states two different zones, as a report of two extractions can, sets none, and
+the coverage page lists both, 0.5.6), and a
 Physical Analyzer version item when present. The extraction type comes from `extractionInfo`
 `type`; several different types give `unknown`. Extractions naming more than one device are
 refused: Mabillon imports one device per file and cannot attribute the records.

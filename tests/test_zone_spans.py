@@ -250,9 +250,7 @@ def _given_before(conn: sqlite3.Connection, dev: str, zone: str) -> None:
 
     payload = {"device_id": dev, "label": dev, "zone": zone}
     with conn:
-        audit_log.append(
-            conn, datetime(2026, 12, 1, tzinfo=UTC), "expert:test", GIVEN_ACTION, payload
-        )
+        audit_log.append(conn, datetime.now(UTC), "expert:test", GIVEN_ACTION, payload)
 
 
 def test_an_experts_one_zone_never_fills_a_travelling_phones_gaps(tmp_path: Path) -> None:

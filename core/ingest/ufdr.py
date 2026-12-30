@@ -78,6 +78,7 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
+from core.zones import SEVERAL_ZONES, stated_zones
 
 IMPORTER_NAME = "ufdr"
 # 0.3.2: records the format check (core/ingest/tested.py). 0.4.0: an unanswered incoming call is
@@ -99,10 +100,9 @@ IMPORTER_NAME = "ufdr"
 # 0.5.3: a second Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
 # 0.5.4: a field, From or To written twice is read in full, never the first (or last) alone
 # (shared mapper, cellebrite 0.5.4).
-# 0.5.5: a message not shown as sent has no sender (cellebrite 0.5.5); a forward is read from a
-# plain Label, the ForwardedMessageData model and OriginalSender too; every field not read is
-# listed by name.
-IMPORTER_VERSION = "0.5.5"
+# 0.5.6: a file that states two different time zones for the phone sets neither, and the import
+# lists both (0.5.4 stored the first and dropped the second unsaid).
+IMPORTER_VERSION = "0.5.6"
 # Becomes "verified" only after a real UFDR has been checked against Cellebrite Reader
 # (docs/ingest/ufdr.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -1191,6 +1191,7 @@ class UfdrImporter:
         cov = Coverage()
         cov.summary_found = bool(scan.metadata)
         meta = _meta(scan.metadata)
+        said = _zones_stated(scan.metadata)
         devices = sorted({e.get("deviceName", "").strip() for e in scan.extractions} - {""})
         if len(devices) > 1:
             raise ValueError(
@@ -1319,7 +1320,7 @@ class UfdrImporter:
                     device_label or f"Device in {path.name}",
                     device_label,
                     meta.get("os", (None, ""))[0],
-                    meta.get("device_time_zone", (None, ""))[0],
+                    None if len(said) > 1 else meta.get("device_time_zone", (None, ""))[0],
                 ),
             )
             for holder, el in scan.related:  # first: the accounts holding copies are known
@@ -1362,6 +1363,8 @@ class UfdrImporter:
             )
             cov.tables = list(tables.values())
             payload["tables"] = [_table_dict(tc, rd) for tc in cov.tables]
+            if len(said) > 1:
+                payload[SEVERAL_ZONES] = said
             payload.update(
                 importer_version=IMPORTER_VERSION,
                 fidelity_reason=FIDELITY_REASON,
@@ -2983,6 +2986,18 @@ def _meta(items: list[tuple[str, str, str, str]]) -> dict[str, tuple[str, str]]:
                 out[key] = by_name[a]
                 break
     return out
+
+
+def _zones_stated(items: list[tuple[str, str, str, str]]) -> list[str]:
+    """The different time zones the file states for the phone, each as written: a report of two
+    extractions states one for each, and two that differ leave the phone with no one zone (find
+    I18 of 2026-12-30: the second was dropped unsaid). Read under the one name `_meta` reads."""
+    values: dict[str, list[str]] = {}
+    for _section, name, value, _loc in items:
+        if value.strip():
+            values.setdefault(_key(name), []).append(value.strip())
+    first = next((a for a in META_KEYS["device_time_zone"] if a in values), None)
+    return stated_zones(values[first]) if first is not None else []
 
 
 def _device_label(meta: dict[str, tuple[str, str]], devices: list[str]) -> str | None:

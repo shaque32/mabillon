@@ -16,7 +16,7 @@ import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from core import db
 from core.audit.checks._common import calls_with_two_lengths
@@ -29,8 +29,7 @@ from core.report.html import TWO_TEXTS
 from core.report.selection import sender_words
 from core.restore.match import texts_of
 from core.restore.view import Line, message_lines
-from core.usable_time import UsableTimes
-from core.zones import device_zones, resolve_zone
+from core.zones import device_zones, resolve_zone, zone_info
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 # format_local's two timed forms: "2026-02-20 19:02:11 EST (UTC-05:00)" and
@@ -212,12 +211,9 @@ class Sources:
     def zones(self) -> dict[str, ZoneInfo | None]:
         """Device id -> its zone, as core/enrich/local_time.py device_zone resolves it."""
         if self._zones is None:
-            self._zones = {}
-            for did, tz in device_zones(self._conn).items():
-                try:
-                    self._zones[did] = ZoneInfo(resolve_zone(tz)) if tz else None  # type: ignore[arg-type]
-                except (ZoneInfoNotFoundError, ValueError):
-                    self._zones[did] = None
+            self._zones = {
+                did: zone_info(resolve_zone(tz)) for did, tz in device_zones(self._conn).items()
+            }
         return self._zones
 
     @property
