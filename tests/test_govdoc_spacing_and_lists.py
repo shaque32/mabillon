@@ -118,12 +118,11 @@ class Boxes(g.Tesseract):
     def version(self) -> str:
         return "5"
 
-    def lines(self, page, known) -> list[list]:
-        known.clear()  # the page is a picture here, so its file holds none of the words
+    def words(self, page) -> list[tuple]:
         r = random.Random(1)  # noqa: S311 - the same jitter each time
         return [
-            [*(v + r.uniform(-self.noise, self.noise) for v in raw[:4]), raw[4]]
-            for raw in g._raw_lines(page)
+            ((str(i),), [*(v + r.uniform(-self.noise, self.noise) for v in raw[:4]), raw[4]])
+            for i, raw in enumerate(g._raw_lines(page))
         ]
 
 
@@ -136,6 +135,7 @@ def test_a_scans_short_last_line_does_not_widen_the_paragraph(
     """The box of 'years.' has a low top, so the step down to it reads wide."""
     monkeypatch.setattr(g, "Tesseract", Boxes)
     monkeypatch.setattr(g, "_needs_ocr", lambda page, raw: True)
+    monkeypatch.setattr(g, "_invisible", lambda tp, i: True)  # the page is a picture here
     monkeypatch.setattr(Boxes, "noise", noise)
     first = lines(
         "The owner then told the agents that a second phone had been sold to the same man, and he",

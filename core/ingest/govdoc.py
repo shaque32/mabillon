@@ -127,6 +127,7 @@ ASIDE = "beside_the_text"  # lines set apart from a page's text, such as a stamp
 OCR_MAX_TEXT_CHARS = 50  # a page with fewer text-layer characters than this may be a scan
 OCR_MIN_IMAGE_COVER = 0.5  # ...if images cover at least this share of the page
 OCR_DPI = 300
+OCR_MAX_SIDE = 10_000  # dots on the longer side of a page; a larger sheet is read at fewer DPI
 MARGIN_FRAC = 0.08  # top and bottom band where headers, footers and Bates stamps live
 SIDE_FRAC = 0.1  # the same at the left and right, where some courts stamp a line sideways
 EDGE_FRAC = 0.125  # the wider band where a line must also keep its place and words to be one
@@ -143,6 +144,8 @@ MARK_RAISE = 0.2  # a footnote mark's foot sits at least this share of the line'
 MARK_RAISE_UNSIZED = 0.4  # the same when font sizes are unknown: clear of the descenders
 TEXT_SIZE_SHARE = 0.2  # the document's text holds at least this share of its letters
 NOTE_SIZE_RATIO = 0.93  # footnote text is set in a smaller font than the body above it
+FORM_RUN = 20  # numbers down a page of numbered paper, at the least
+GRID_PT = 4.0  # the numbers of one form of paper stand at one height on each page, this close
 LINE_NUMBER_RUN = 10  # pleading paper: a left-edge column numbered 1, 2, 3 ... at least this far
 
 # a printed paragraph number: '12. ', '12) ', '¶ 12. ', '¶ 12 '
@@ -277,6 +280,10 @@ class GovDocIngestError(Exception):
 
 class OcrUnavailableError(GovDocIngestError):
     """A page needs OCR and Tesseract (or its language data) is not available locally."""
+
+
+class OcrFailedError(GovDocIngestError):
+    """Tesseract is there and could not read this page."""
 
 
 class AlreadyImportedError(GovDocIngestError):
@@ -508,15 +515,23 @@ def _raw_lines(page: pdfium.PdfPage) -> list[list]:
     return _segments(page)[0]
 
 
+INVISIBLE, TYPED_IN = "invisible", "typed in"
+
+
 def _segments(
-    page: pdfium.PdfPage, turn: Turn | None = None, boxes: Sequence[pdf_page.Box] = ()
+    page: pdfium.PdfPage,
+    turn: Turn | None = None,
+    boxes: Sequence[pdf_page.Box] = (),
+    cuts: Sequence[pdf_page.Box] = (),
 ) -> tuple[list[list], Turn, list[str]]:
     """[x0, y0, x1, y1, text, font size or None, bold, glued, baseline, where the words after a
-    number that opens it start or None] per text segment, top-down coordinates, content order.
+    number that opens it start or None, INVISIBLE for text the page holds and does not draw] per
+    text segment, top-down coordinates, content order.
     `glued`: nothing parts it from the segment before, not even a blank ('Cl' / 'icked'). With them
     the way the page's lines run (given as `turn`, or found), which the coordinates follow, and the
     segments printed at an angle to those lines. `boxes`: the page's form fields and typed notes; no
-    segment inside one is joined to one outside it."""
+    segment inside one is joined to one outside it. `cuts`: those among them with words of their
+    own; a line printed on both sides of one is parted there ('On ______ REYES')."""
     if turn is None:
         tp = _text_page(page)
         try:
@@ -524,7 +539,7 @@ def _segments(
         finally:
             tp.close()
     with pdf_page.held_upright(page, turn):
-        out, across = _segments_across(page, turn, boxes)
+        out, across = _segments_across(page, turn, boxes, cuts)
     return out, turn, across
 
 
@@ -536,13 +551,17 @@ def _text_page(page: pdfium.PdfPage) -> pdfium.PdfTextPage:
 
 
 def _segments_across(
-    page: pdfium.PdfPage, turn: Turn, boxes: Sequence[pdf_page.Box]
+    page: pdfium.PdfPage,
+    turn: Turn,
+    boxes: Sequence[pdf_page.Box],
+    cuts: Sequence[pdf_page.Box],
 ) -> tuple[list[list], list[str]]:
     tp = _text_page(page)
     out: list[list] = []
     across: list[str] = []
     try:
         height = turn.size[1]
+        fields = sorted(turn.box(*b) for b in cuts)
         inside: tuple[int, ...] = ()  # the boxes the segment before stands in
         runs = _own_runs(tp)
         k = 0  # the next run; the few rectangles with no run of their own keep PDFium's text
@@ -579,6 +598,12 @@ def _segments_across(
             left, bottom, right, top = turn.box(left, bottom, right, top)
             foot = None if base is None else height - base
             r = [left, height - top, right, height - bottom, text, size, bold, glued, foot, rest]
+            r.append(INVISIBLE if found and _invisible(tp, opens) else "")
+            if fields and found and len(text) == end - opens + 1:
+                on_line = [b for b in fields if b[1] <= (bottom + top) / 2 <= b[3]]
+                if on_line and len(pieces := _parted(tp, r, opens, on_line, turn)) > 1:
+                    out += pieces
+                    continue
             if glued and _one_run(out[-1], r):
                 last = out[-1]
                 out[-1] = [
@@ -590,6 +615,41 @@ def _segments_across(
     finally:
         tp.close()
     return out, across
+
+
+def _invisible(tp: pdfium.PdfTextPage, i: int) -> bool:
+    """The letter is in the file and not drawn, as the text a scanner lays under its picture is."""
+    drawn = pdfium_c.FPDFText_GetTextObject(tp.raw, i)
+    return pdfium_c.FPDFTextObj_GetTextRenderMode(drawn) == pdfium_c.FPDF_TEXTRENDERMODE_INVISIBLE
+
+
+def _parted(
+    tp: pdfium.PdfTextPage, r: list, first: int, fields: list[pdf_page.Box], turn: Turn
+) -> list[list]:
+    """The segment in pieces, parted at each field that stands in a blank of it, printed as spaces
+    or as a line of underscores."""
+    text = r[4]
+    at = [turn.box(*tp.get_charbox(first + n, loose=True)) for n in range(len(text))]
+    pieces, start, left = [], 0, r[0]
+    for b in fields:
+        middle = (b[0] + b[2]) / 2
+        words = [n for n in range(start, len(text)) if text[n].strip(" _")]
+        before = [n for n in words if (at[n][0] + at[n][2]) / 2 < middle]
+        after = words[len(before) :]
+        if not before or not after:
+            continue
+        end, opens = at[before[-1]][2], at[after[0]][0]
+        if min(b[2], opens) - max(b[0], end) < 0.5 * (b[2] - b[0]):
+            continue  # it is laid over words
+        piece = text[start : after[0]].rstrip()
+        pieces.append([left, r[1], min(end, b[0]), r[3], piece, *r[5:]])
+        start, left = after[0], max(opens, b[0])
+    if not pieces:
+        return [r]
+    pieces.append([left, r[1], r[2], r[3], text[start:], *r[5:]])
+    for p in pieces[1:]:
+        p[7], p[9] = False, None
+    return pieces
 
 
 def _inside(point: tuple[float, float], box: pdf_page.Box) -> bool:
@@ -630,7 +690,7 @@ def _raised_mark(prev: list, r: list) -> bool:
     it must sit well clear of that text's descenders ('see page' + '4' on the baseline is no
     mark: the box of 'page' reaches below the baseline). A superscript character is raised
     within its own type, so only its place tells."""
-    if not _MARK.match(r[4]):
+    if not _MARK.match(r[4]) or r[10:] == [TYPED_IN]:  # a number typed into a field is a value
         return False
     # a word of low letters ('owns.') has a lower box than its type
     top = min(prev[1], prev[3] - CAPITAL * (prev[5] or 0.0))
@@ -747,7 +807,11 @@ def _merge_baselines(
             continue
         # an italic's last letter leans over the plain letter set right after it
         lean = 0.25 * r[5] if r[7:8] and r[7] and r[5] else 1
-        if prev is not None and _same_baseline(prev, r) and r[0] >= prev[2] - lean:
+        on_line = prev is not None and _same_baseline(prev, r)
+        if prev is not None and r[10:] == [TYPED_IN]:  # a field is seldom set quite on its line
+            on_line = on_line or prev[1] - 1 <= (r[1] + r[3]) / 2 <= prev[3] + 1
+            lean = max(lean, r[3] - r[1])
+        if prev is not None and on_line and r[0] >= prev[2] - lean:
             raised = prev[6] or bool(
                 _MARK.match(prev[4])
                 and prev[5]
@@ -993,14 +1057,17 @@ class Tesseract:
             raise OcrUnavailableError(f"Tesseract not found ({self.cmd!r} is not on PATH)")
         return exe
 
-    def lines(self, page: pdfium.PdfPage, known: Sequence[list] = ()) -> list[list]:
-        """OCR one page. [x0, y0, x1, y1, text] per OCR line, in PDF points, top-down. `known`:
-        the segments whose words the file holds, which are not read from the picture again."""
-        scale = OCR_DPI / 72
-        image = page.render(scale=scale, grayscale=True).to_pil()
+    def words(self, page: pdfium.PdfPage) -> list[tuple[tuple[str, ...], list]]:
+        """OCR one page: the line, and [x0, y0, x1, y1, text], of each word, in PDF points,
+        top-down. What is typed into its fields or laid over it is not drawn: the file holds it."""
+        exe = self._exe()
+        scale = min(OCR_DPI / 72, OCR_MAX_SIDE / max(page.get_size()))
+        image = page.render(
+            scale=scale, grayscale=True, may_draw_forms=False, draw_annots=False
+        ).to_pil()
         buf = io.BytesIO()
         image.save(buf, format="PNG")
-        argv = [self._exe(), "stdin", "stdout", "-l", self.language, "--dpi", str(OCR_DPI)]
+        argv = [exe, "stdin", "stdout", "-l", self.language, "--dpi", str(round(72 * scale))]
         if self.tessdata:
             argv += ["--tessdata-dir", self.tessdata]
         argv.append("tsv")
@@ -1009,30 +1076,65 @@ class Tesseract:
                 argv, input=buf.getvalue(), capture_output=True, check=False, timeout=300
             )
         except subprocess.TimeoutExpired as e:
-            raise GovDocIngestError("Tesseract did not finish a page in 5 minutes") from e
+            raise OcrFailedError("Tesseract did not finish a page in 5 minutes") from e
         if proc.returncode != 0:
-            err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
-            raise OcrUnavailableError(f"Tesseract failed: {err[-1] if err else proc.returncode}")
-        grouped: dict[tuple[str, ...], list] = {}
+            err = proc.stderr.decode("utf-8", "replace")
+            said = f"Tesseract failed: {(err.strip().splitlines() or [proc.returncode])[-1]}"
+            no_data = "tessdata" in err or "load any languages" in err
+            raise (OcrUnavailableError if no_data else OcrFailedError)(said)
+        out = []
         for row in proc.stdout.decode("utf-8").splitlines()[1:]:
             cols = row.split("\t")
             if len(cols) < 12 or cols[0] != "5" or not cols[11].strip():
                 continue
             x, y, w, h = (int(c) / scale for c in cols[6:10])
-            if any(r[0] <= x + w / 2 <= r[2] and r[1] <= y + h / 2 <= r[3] for r in known):
-                continue
-            key = (cols[2], cols[3], cols[4])  # block, paragraph, line
-            if _BARE_NUMBER.match(cols[11]) and key not in grouped:
-                # it may be the line's number: the words after it are a segment of their own
-                grouped[*key, "number"] = [x, y, x + w, y + h, cols[11]]
-            elif key not in grouped:
-                grouped[key] = [x, y, x + w, y + h, cols[11]]
-            else:
-                g = grouped[key]
-                g[0], g[1] = min(g[0], x), min(g[1], y)
-                g[2], g[3] = max(g[2], x + w), max(g[3], y + h)
-                g[4] = f"{g[4]} {cols[11]}"
-        return list(grouped.values())
+            out.append(((cols[2], cols[3], cols[4]), [x, y, x + w, y + h, cols[11]]))
+        return out
+
+
+def _scan_lines(
+    words: list[tuple[tuple[str, ...], list]], known: list[list], fields: list[pdf_page.Box]
+) -> tuple[list[list], bool]:
+    """The segments of a scan's text recognition, one per line, and whether it read any word that
+    the file does not hold itself. `known`: the segments of the file's own text. Where the picture
+    shows one, it takes the place of the words read there, inside its line ('On or about' and a
+    date typed over the scan). A line is parted at each of the page's typed `fields`."""
+    lines: dict[tuple, list[tuple[list, int | None]]] = {}
+    for line, w in words:
+        x, y = (w[0] + w[2]) / 2, (w[1] + w[3]) / 2
+        at = next((k for k, r in enumerate(known) if _inside((x, y), tuple(r[:4]))), None)  # type: ignore[arg-type]
+        part = sum(b[1] <= y <= b[3] and x > b[2] for b in fields)
+        key = (*line, part)
+        if at is None and _BARE_NUMBER.match(w[4]) and not {key, (*key, "number")} & lines.keys():
+            # it may be the line's number: the words after it are a segment of their own
+            key = (*key, "number")
+        lines.setdefault(key, []).append((w, at))
+    out: list[list] = []
+    used: set[int] = set()
+    for held in lines.values():
+        if all(at is not None for _, at in held):
+            for at in dict.fromkeys(at for _, at in held):
+                if at not in used:
+                    used.add(at)  # type: ignore[arg-type]
+                    out.append(known[at])  # type: ignore[index]
+            continue
+        text, boxes = [], []
+        for w, at in held:
+            if at is None:
+                text.append(w[4])
+                boxes.append(w)
+            elif at not in used:
+                used.add(at)
+                text.append(known[at][4].strip())
+                boxes.append(known[at])
+        left, right = min(b[0] for b in boxes), max(b[2] for b in boxes)
+        y0, y1 = min(b[1] for b in boxes), max(b[3] for b in boxes)
+        for b in fields:  # an underline reaches into the field that stands on it
+            if b[1] <= (y0 + y1) / 2 <= b[3] and left < b[0] < right <= b[2]:
+                right = b[0]
+        out.append([left, y0, right, y1, " ".join(text)])
+    rest = [r for k, r in enumerate(known) if k not in used]
+    return _among(out, rest), any(at is None for held in lines.values() for _, at in held)
 
 
 def _underlines(left: float, y: float, right: float, raw: list[list]) -> bool:
@@ -1093,46 +1195,71 @@ class _Read:
 
 def _read_page(pdf: pdfium.PdfDocument, i: int, ocr: Tesseract) -> tuple[_Read, str | None]:
     """The page, and why it stays unread when it is a scan that cannot be read here."""
-    page, why = pdf[i], None
+    page, why, unread = pdf[i], None, ""
     try:
-        raw, turn, across = _segments(page)
+        over = pdf_page.laid_over(pdf, page)
+        boxes = [x.box for x in over]
+        cuts = [x.box for x in over if x.kind in _TYPED_KINDS and x.value]
+        raw, turn, across = _segments(page, None, boxes, cuts)
         scanned = _needs_ocr(page, _off_the_edge(raw, turn.size))
+        if scanned and (seen := pdf_page.shown(page)) != turn:
+            raw, turn, across = _segments(page, seen, boxes, cuts)
+        held, found = raw, False  # the file's own segments, and whether a picture had words
         # a picture in a page of text; under the words of a scan's own text layer it is read
         shown = [
             box
-            for box in pdf_page.pictures(page, turn)
+            for box in pdf_page.joined(pdf_page.pictures(page, turn))
             if pdf_page.area(box) >= pdf_page.PICTURE_MIN * turn.size[0] * turn.size[1]
             and sum(len(_packed(r[4])) for r in raw if _over(r, box, turn)) < pdf_page.PICTURE_READ
         ]
         if scanned:
-            seen = pdf_page.shown(page)
-            if seen != turn:
-                raw, turn, across = _segments(page, seen)
+            drawn = [r for r in raw if r[10] != INVISIBLE]  # an older recognition of the picture
+            high = turn.size[1]
+            fields = [turn.box(*b) for b in cuts]
+            fields = [(left, high - top, right, high - foot) for left, foot, right, top in fields]
             try:
-                raw = [*ocr.lines(page, raw), *raw]
+                raw, found = _scan_lines(ocr.words(page), drawn, sorted(fields))
             except OcrUnavailableError as e:
-                why = str(e)
-        read = _Read(raw, turn.size, _rules(page, raw, turn), scanned and why is None)
+                why, unread = str(e), pdf_page.SCAN
+            except OcrFailedError as e:
+                why, unread = str(e), pdf_page.FAILED
+        read = _Read(raw, turn.size, _rules(page, raw, turn), found)
         read.across = across
-        words = bool(raw or across)
-        if why is not None:
-            read.not_read.append(NotRead(i + 1, pdf_page.SCAN))
-        elif scanned and not _off_the_edge(raw, turn.size):
-            read.not_read.append(NotRead(i + 1, pdf_page.NO_WORDS))
-        elif shown and not scanned:
+        text = bool(cuts) or _holds_text(raw, turn.size)
+        if scanned and why is not None:
+            # with text of its own, the page is no scan, and only its picture stays unread
+            read.not_read.append(NotRead(i + 1, pdf_page.PICTURE if text else unread))
+            why = None if text else why
+        elif scanned:
+            if not found and not text:
+                read.not_read.append(NotRead(i + 1, pdf_page.NO_WORDS))
+        elif shown:
             read.not_read.append(NotRead(i + 1, pdf_page.PICTURE))
-        elif not words and pdf_page.shows_marks(page):
+        elif not (raw or across or cuts) and pdf_page.shows_marks(page):
             read.not_read.append(NotRead(i + 1, pdf_page.NO_WORDS))
-        over, drawn = pdf_page.lay_down(pdf, page)
+        on_page = pdf_page.lay_down(page, over)
     finally:
         page.close()
     if over:
         page = pdf[i]
         try:
-            _type_in(read, page, turn, over, drawn, i + 1)
+            _type_in(read, page, turn, over, cuts, held if on_page else None, i + 1)
         finally:
             page.close()
     return read, why
+
+
+_TYPED_KINDS = (pdf_page.TYPED, pdf_page.LISTED)
+
+
+def _holds_text(raw: list[list], size: tuple[float, float]) -> bool:
+    """The page has text of its own: words off its edges, or two lines of words or more along one
+    of them, which no court or printer stamps there."""
+    if _off_the_edge(raw, size):
+        return True
+    top = [r for r in raw if r[3] <= EDGE_FRAC * size[1] and len(_packed(r[4])) >= 20]
+    foot = [r for r in raw if r[1] >= (1 - EDGE_FRAC) * size[1] and len(_packed(r[4])) >= 20]
+    return any(a[3] <= b[1] + 2 for band in (top, foot) for a in band for b in band)
 
 
 def _over(r: list, box: pdf_page.Box, turn: Turn) -> bool:
@@ -1146,15 +1273,19 @@ def _type_in(
     page: pdfium.PdfPage,
     turn: Turn,
     over: list[pdf_page.Typed],
-    drawn: bool,
+    cuts: list[pdf_page.Box],
+    held: list[list] | None,
     number: int,
 ) -> None:
     """Put the words typed into the page's fields, and those typed over it, where they are printed
-    among its lines. The words of a stamp and of a signature stay out of them."""
-    fields = [x.box for x in over]
-    laid = _segments(page, turn, fields)[0] if drawn else []
+    among its lines. The words of a stamp and of a signature stay out of them. `held`: the segments
+    the page had before; None when nothing is drawn over it."""
+    laid, slanted = [], []
+    if held is not None:
+        laid, _, slanted = _segments(page, turn, [x.box for x in over], cuts)
+        slanted = list((Counter(slanted) - Counter(read.across)).elements())
     # what the page held before stands in its content first, and once each
-    own = Counter((round(r[0], 1), round(r[1], 1), _packed(r[4])) for r in read.raw)
+    own = Counter((round(r[0], 1), round(r[1], 1), _packed(r[4])) for r in held or ())
     new = []
     for r in laid:
         key = (round(r[0], 1), round(r[1], 1), _packed(r[4]))
@@ -1171,7 +1302,10 @@ def _type_in(
             typed += _field_lines(words, x.value, box, turn.size[1])
             continue
         text = " ".join(r[4].strip() for r in words) or x.value
+        if not text and x.kind == pdf_page.STAMP and slanted:  # stamps are often set at an angle
+            text, slanted = " ".join(slanted), []
         read.not_read.append(NotRead(number, x.kind, _one_line(text)))
+    typed = [[*r[:10], TYPED_IN] for r in typed]
     read.raw = _among(read.raw, typed)
     read.typed = tuple(typed)
 
@@ -1199,13 +1333,16 @@ def _field_lines(words: list[list], value: str, box: pdf_page.Box, height: float
         if ln:
             foot = height - top + (k + 1) * pitch
             wide = min(right, left + 5.5 * len(ln))
-            out.append([left, foot - 0.8 * pitch, wide, foot, ln, None, False, False, None, None])
+            out.append(
+                [left, foot - 0.8 * pitch, wide, foot, ln, None, False, False, None, None, ""]
+            )
     return out
 
 
 def _among(raw: list[list], typed: list[list]) -> list[list]:
     """The typed segments put among the page's own: after the words left of them on their line, or
-    before those to their right, or under the nearest line above."""
+    before those to their right, or under the nearest line above. A field far from the words left of
+    it, right under a label of its own, is part of another column and goes after its label."""
     out = list(raw)
     for t in sorted(typed, key=lambda r: (r[1], r[0])):
         middle = (t[1] + t[3]) / 2
@@ -1216,12 +1353,26 @@ def _among(raw: list[list], typed: list[list]) -> list[list]:
         ]
         left = [k for k in row if out[k][0] <= t[0]]
         above = [k for k, r in enumerate(out) if r[3] <= middle]
-        if left:
-            at = max(left, key=lambda k: (out[k][0], k)) + 1
+        beside = max(left, key=lambda k: (out[k][0], k)) if left else None
+        low = max((out[k] for k in above), key=lambda r: r[3]) if above else None
+        by = out[beside] if beside is not None else low
+        tall = t[3] - t[1]
+        labels = [
+            k
+            for k in above
+            if by is not None
+            and t[0] - by[2] > 3 * tall
+            and min(out[k][2], t[2]) > max(out[k][0], t[0])
+            and out[k][0] > by[2]
+            and t[1] - out[k][3] <= 3 * tall
+        ]
+        if labels:
+            at = max(labels, key=lambda k: (out[k][3], k)) + 1
+        elif beside is not None:
+            at = beside + 1
         elif row:
             at = min(row, key=lambda k: (out[k][0], k))
-        elif above:
-            low = max((out[k] for k in above), key=lambda r: r[3])
+        elif low is not None:
             at = max(k for k in above if out[k][3] >= (low[1] + low[3]) / 2) + 1
         else:
             at = 0
@@ -1256,6 +1407,9 @@ def extract_pages(
             "computer has no text recognition for scans. Ask for a text PDF of the "
             "document, or install Tesseract with its English language data and import "
             f"it again. (Detail: {scans[0][1]}.)"
+            if any(x.what == pdf_page.SCAN for r in seen for x in r.not_read)
+            else f"page {scans[0][0]} of this PDF is a scan, and text recognition failed on it. "
+            f"Ask for a text PDF of the document. (Detail: {scans[0][1]}.)"
         )
     parted = _line_numbers_apart([r.raw for r in seen])
     read = [
@@ -1300,20 +1454,28 @@ def _line_numbers_apart(pages: list[list[list]]) -> list[_Numbered]:
     each a line of its own. A call log or a list numbers its rows too, so some page must show
     running text beside the numbers, or numbers with nothing beside them."""
     runs = [_number_column(raw) for raw in pages]
-    columns = [
-        run[0].x0
-        for run, raw in zip(runs, pages, strict=True)
-        if len(run) >= LINE_NUMBER_RUN and _beside_text(run, raw)
+    texts = [_beside_text(run, raw) for run, raw in zip(runs, pages, strict=True)]
+    papers = [
+        (run, _text_edge(run, pages[k]))
+        for k, (run, on) in enumerate(zip(runs, texts, strict=True))
+        if (on and len(run) >= LINE_NUMBER_RUN)
+        # or numbered from 1 again at the same heights on another page, as no table's rows are
+        or len(run) >= FORM_RUN
+        and any(len(o) >= FORM_RUN and _same_paper(run, o) for o in (*runs[:k], *runs[k + 1 :]))
     ]
     out: list[_Numbered] = []
     due = 1
-    for run, raw in zip(runs, pages, strict=True):
-        if (
-            not run
-            or not any(abs(run[0].x0 - x) <= SAME_COLUMN_PT for x in columns)
-            or not (run[0].n <= 3 or due <= run[0].n <= due + 2)
-            # a page of a line or two, under the column of the pages before it
-            or (len(run) < 3 and run[0].n not in (1, due))
+    for run, raw, on in zip(runs, pages, texts, strict=True):
+        same = [p for p in papers if run and abs(run[0].x0 - p[0][0].x0) <= SAME_COLUMN_PT]
+        edge = _text_edge(run, raw)
+        # each page must show it: by its text, by a count that goes on from the page before, by
+        # numbers at the very heights where the paper has them, or by both margins, that of the
+        # numbers and that of the text. An exhibit bound in has none
+        if not same or not (
+            on
+            or (due > 3 and due <= run[0].n <= due + 2)
+            or any(_same_paper(run, p) for p, _ in same)
+            or (edge is not None and any(at and abs(edge - at) <= 1 for _, at in same))
         ):
             out.append((raw, frozenset()))
             continue
@@ -1384,10 +1546,37 @@ def _number_column(raw: list[list]) -> list[_LineNumber]:
     return run if all(r[0] > right for r in beside) else []
 
 
+def _text_edge(run: list[_LineNumber], raw: list[list]) -> float | None:
+    """The left edge of the text beside numbers that each stand alone in the page's margin."""
+    if not run or any(x.rest is not None for x in run):
+        return None
+    numbers = {x.at for x in run}
+    low, high = run[0].y, run[-1].y
+    beside = [r[0] for i, r in enumerate(raw) if i not in numbers and r[1] <= high and r[3] >= low]
+    return min(beside, default=None)
+
+
+def _same_paper(run: list[_LineNumber], paper: list[_LineNumber]) -> bool:
+    """Each number of `run` stands where the same number stands on a page of numbered paper."""
+    at = {x.n: x.y for x in paper}
+    return all(x.n in at and abs(x.y - at[x.n]) <= GRID_PT for x in run if x.n <= paper[-1].n) and (
+        run[0].n <= paper[-1].n
+    )
+
+
+# the small words that end or open a line of a sentence, and hardly ever a row of a list
+_SMALL_WORD = (
+    r"(?:the|a|an|of|to|in|on|at|by|for|from|with|and|or|but|that|this|which|who|is|are|was|were|be"
+    r"|been|has|have|had|did|not|as|his|her|their|its|he|she|they|it|between|about|after|before)"
+)
+_SMALL_END = re.compile(rf"\b{_SMALL_WORD}$", re.IGNORECASE)
+_SMALL_START = re.compile(rf"{_SMALL_WORD}\b")
+
+
 def _beside_text(run: list[_LineNumber], raw: list[list]) -> bool:
-    """The numbers count the lines of running text: a sentence goes on from one line to the next
-    in two places or more, or five numbers and more have nothing beside them. The rows of a table
-    and the items of a list each open anew."""
+    """The numbers count the lines of running text: two rows in five or more go on from the row
+    above, and three places or more part a sentence at a small word ('was in the / car'). The rows
+    of a table and the items of a list each open anew, also where they open in small letters."""
     rows: list[tuple[str, float] | None] = []  # the words beside each number, and their end
     numbers = {x.at for x in run}
     for x in run:
@@ -1400,19 +1589,16 @@ def _beside_text(run: list[_LineNumber], raw: list[list]) -> bool:
             beside.insert(0, [x.rest, *r[1:4], r[4].split(None, 1)[1]])
         words = " ".join(r[4].strip() for r in beside)
         rows.append((words, max(r[2] for r in beside)) if words else None)
-    if sum(row is None for row in rows) >= 5:
-        return True
     right = max((row[1] for row in rows if row), default=0.0)
-    left = max(x.x0 for x in run)
-    goes_on = sum(
-        a is not None
-        and b is not None
-        and a[1] >= left + 0.8 * (right - left)
-        and not _terminal(a[0])
-        and _opens_lower(b[0])
-        for a, b in zip(rows, rows[1:], strict=False)
-    )
-    return goes_on >= 2
+    left = max((x.x0 for x in run), default=0.0)
+    pairs = [(a, b) for a, b in zip(rows, rows[1:], strict=False) if a and b]
+    goes_on = [
+        (a[0], b[0])
+        for a, b in pairs
+        if a[1] >= left + 0.8 * (right - left) and not _terminal(a[0]) and _opens_lower(b[0])
+    ]
+    small = sum(bool(_SMALL_END.search(a) or _SMALL_START.match(b)) for a, b in goes_on)
+    return small >= 3 and len(goes_on) >= 0.4 * len(pairs)
 
 
 def _counted(pages: list[PageText], margins: list[frozenset[tuple[float, str]]]) -> dict[int, str]:

@@ -13,8 +13,8 @@
   - The parts of a word printed raised stay in the word ("5th", not "5 th").
   - A paragraph that gives 21 claims or more keeps them all (bound 200, was 20: one more and the
     whole answer was lost). An answer that still cannot be used is counted on step 3, by paragraph.
-  - What is not read is named by its page: a scan without text recognition, a page with no words
-    found, a picture, words at an angle, a stamp, a signature field, check boxes, a field the page
+  - What is not read is named by its page: a scan without text recognition, a scan that text recognition
+    failed on, a page with no words found, a picture, words at an angle, a stamp, a signature field, check boxes, a field the page
     does not show. It stands in the import message, on step 1, in the audit log, after claim
     proposal and in the report's Limitations. The citation tracer reads the report's line and works
     it out again from the audit log.
@@ -22,16 +22,21 @@
 - Verified: 2026-12-30, cloud container, $0, synthetic documents and the repository's own only.
   1,084 PDFs read by main 2342b3c6 and by this branch: 27 change in their paragraphs, all of them
   documents of the kinds above and each compared by hand; 125 change only in a space between the
-  parts of a word; no document loses a letter. 60 of them printed 14 other ways: turned, sideways,
-  with a court's filing line and with a slanted watermark all 60 read the same; with line numbers
-  added 47 to 49 of 60 read the same and none loses a word. Five scans, plain, stamped and turned
-  (Tesseract 5.3.4), read the same three ways. `tests/test_govdoc_pages.py` holds each find.
-- Open: On a very short page a column of line numbers can stay in the text. A footnote repeated on
-  several pages can still be taken for a page footer. Words inside a picture on a typed page are
-  named, not read. The local model's answer limit (1,024 tokens) can still cut off a long table's
-  answer; step 3 then names the paragraph. No claim-reading run with a model was made on this
-  reader, and no real government document was read. A case imported before keeps its old paragraphs
-  until its document is imported again.
+  parts of a word; no document loses a letter. 60 of them printed 8 other ways: turned, sideways,
+  with a court's filing line, with words up the margin and with a slanted watermark all 60 read the
+  same; with line numbers added 43 to 47 of 60 read the same and none loses a word. Five scans,
+  plain, stamped and turned (Tesseract 5.3.4), read the same three ways. A fresh Opus 5.6 review
+  of the first build found 13 faults on new layouts; all 13 are fixed and
+  `tests/test_govdoc_pages.py` holds each, with the finds.
+- Open: Line numbers are left out of a page only when its text, its count or its margins show that
+  they number lines; else they stay in the text, as on a very short page or a page whose lines are
+  no sentences. A field in a column of its own goes after the label right above it; with no label
+  there it can join the line to its left. A footnote repeated on several pages can still be taken
+  for a page footer. Words inside a picture on a typed page are named, not read. The local model's
+  answer limit (1,024 tokens) can still cut off a long table's answer; step 3 then names the
+  paragraph. No claim-reading run with a model was made on this reader, and no real government
+  document was read. A case imported before keeps its old paragraphs until its document is imported
+  again.
 - Affects: capabilities (which documents can be read), customer-facing claims (none may say every
   page is read). Privacy: words from form fields are part of a paragraph and so of a prompt; no
   network change.

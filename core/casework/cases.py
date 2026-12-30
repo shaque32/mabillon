@@ -515,12 +515,18 @@ def _left_out(result: Any) -> list[dict[str, Any]]:
     """What the document reader left out of the paragraphs, page by page: header and footer
     lines, the line numbers of pleading paper, then footnote marks (core/ingest/govdoc.py), for the
     import's audit-log entry."""
-    why = dict.fromkeys(result.line_numbers, "line number")
-    why |= dict.fromkeys(result.marks, "footnote mark")
-    return [
-        {"page": page, "text": text[:200], "why": why.get((page, text), "header or footer")}
-        for page, text in result.furniture
-    ]
+    # a page's number can be the number of one of its lines, so each reason is used up once
+    left = [(Counter(result.line_numbers), "line number"), (Counter(result.marks), "footnote mark")]
+    out = []
+    for page, text in result.furniture:
+        why = "header or footer"
+        for held, reason in left:
+            if held[page, text] > 0:
+                held[page, text] -= 1
+                why = reason
+                break
+        out.append({"page": page, "text": text[:200], "why": why})
+    return out
 
 
 def _left_out_words(result: Any) -> str:

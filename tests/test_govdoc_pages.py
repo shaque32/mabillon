@@ -47,29 +47,29 @@ LAST = "5. DIAZ did not answer the call."
 class NoText(g.Tesseract):
     """A computer with no text recognition."""
 
-    def lines(self, page, known) -> list[list]:
+    def words(self, page) -> list[tuple]:
         raise g.OcrUnavailableError("Tesseract is not installed")
 
 
 class Reads(g.Tesseract):
     """Text recognition that finds these lines, one under the other."""
 
-    words: Sequence[str] = ()
+    found: Sequence[str] = ()
 
     def version(self) -> str:
         return "5"
 
-    def lines(self, page, known) -> list[list]:
+    def words(self, page) -> list[tuple]:
         return [
-            [72.0, 100 + 28.0 * i, 72 + 5.5 * len(t), 112 + 28.0 * i, t]
-            for i, t in enumerate(self.words)
+            ((str(i),), [72.0, 100 + 28.0 * i, 72 + 5.5 * len(t), 112 + 28.0 * i, t])
+            for i, t in enumerate(self.found)
         ]
 
 
 def ocr(monkeypatch, *words: str | None) -> None:
     """A computer whose text recognition finds these lines on a scan; None: it has none."""
     monkeypatch.setattr(g, "Tesseract", NoText if None in words else Reads)
-    monkeypatch.setattr(Reads, "words", words)
+    monkeypatch.setattr(Reads, "found", words)
 
 
 Draw = Callable[[canvas.Canvas], None]
@@ -533,7 +533,10 @@ def test_a_proposal_says_which_pages_no_claim_can_come_from(tmp_path, monkeypatc
             else {"claims": []}
         )
     )
-    want = "Page 2 holds something that was not read, so no claim comes from it: step 1 says what."
+    want = (
+        "Page 2 holds something that was not read, so no claim comes from that part: "
+        "step 1 says what."
+    )
     assert _propose(db, model).message.endswith(want)
     with connect(db) as conn:  # every paragraph has a claim now
         conn.execute("DELETE FROM govdoc_paragraphs WHERE label = '1'")
@@ -584,6 +587,266 @@ def test_an_answer_lost_whole_is_not_told_as_one_claim(tmp_path):
         assert lost.dropped[0].why == (WHOLE,)
         page = setup_claims._left_fold(setup_claims.read(held), lost)
     assert "1 paragraph with no usable answer" in page and "1 proposed claim left out" not in page
+
+
+# ---------------------------------------------------------------- mixed pages
+
+
+def _sees(monkeypatch, *lines: str, top: float = 100, wide: float = 6.0) -> None:
+    """Text recognition that reads these lines of a scan word by word; '~' is a blank as wide."""
+
+    def words(self, page) -> list[tuple]:
+        out = []
+        for i, t in enumerate(lines):
+            for m in re.finditer(r"[^\s~]+", t):
+                y = top + 28 * i
+                box = [72 + wide * m.start(), y - 9, 72 + wide * m.end() - 1, y + 2, m.group()]
+                out.append(((str(i),), box))
+        return out
+
+    monkeypatch.setattr(Reads, "words", words)
+    monkeypatch.setattr(g, "Tesseract", Reads)
+
+
+def _at(column: int, line: int, words: str) -> Draw:
+    """The words set in type of one width, over that column and line of what `_sees` reads."""
+
+    def on(c: canvas.Canvas) -> None:
+        c.setFont("Courier", 10)
+        c.drawString(72 + 6 * column, H - 100 - 28 * line, words)
+
+    return on
+
+
+def test_words_typed_over_a_scan_stay_in_their_sentence(tmp_path, monkeypatch):
+    _sees(monkeypatch, "1. The agents went to the store.", "2. LUNA was nct seen at the store.")
+    r = parse(write(tmp_path / "a.pdf", over(scan, _at(12, 1, "not"))))
+    assert [x[2] for x in said(r)][-1] == "2. LUNA was not seen at the store."
+
+
+def test_words_over_a_scan_that_were_not_seen_in_it_stand_in_its_blank(tmp_path, monkeypatch):
+    _sees(monkeypatch, "1. The agents went to the store.", "2. LUNA was ~~~~~~~~~~~~~~~~~~")
+    r = parse(write(tmp_path / "a.pdf", over(scan, _at(12, 1, "not seen there."))))
+    assert [x[2] for x in said(r)][-1] == "2. LUNA was not seen there."
+
+
+def test_every_number_that_opens_a_line_of_a_scan_is_kept(tmp_path, monkeypatch):
+    _sees(monkeypatch, "1. The calls of each week were counted.", "1 14 62 31", "2 9 45 28")
+    text = " ".join(x[2] for x in said(parse(write(tmp_path / "a.pdf", scan))))
+    assert "1 14 62 31 2 9 45 28" in text
+
+
+def test_a_field_on_a_scan_is_read_once_inside_its_line(tmp_path, monkeypatch):
+    _sees(monkeypatch, "2. LUNA was ~~~~~~ seen at the store.")
+
+    def field_(c: canvas.Canvas) -> None:
+        plain = {"borderStyle": "solid", "borderWidth": 0, "fontSize": 9, "height": 14}
+        c.acroForm.textfield(name="n", value="not", x=144, y=H - 104, width=34, **plain)
+
+    r = parse(write(tmp_path / "a.pdf", over(scan, field_)))
+    assert [x[2] for x in said(r)] == ["2. LUNA was not seen at the store."]
+    assert [t for *_, t in r.typed] == ["not"]
+
+
+def test_text_recognition_draws_no_field(tmp_path):
+    """What is typed into a field is read from the file; drawn too, it would be read twice."""
+    pdf = pdfium.PdfDocument(write(tmp_path / "a.pdf", form(tall=1)))
+    pdf.init_forms()
+    seen = {}
+
+    class Page:
+        def __init__(self, page):
+            self.page = page
+
+        def get_size(self):
+            return self.page.get_size()
+
+        def render(self, **how):
+            seen.update(how)
+            return self.page.render(**how)
+
+    exe = tmp_path / "tess"
+    exe.write_text("#!/bin/sh\ncat > /dev/null\n")
+    exe.chmod(0o755)
+    monkey = g.Tesseract(str(exe))
+    assert monkey.words(Page(pdf[0])) == []  # type: ignore[arg-type]
+    assert seen["may_draw_forms"] is False and seen["draw_annots"] is False
+
+
+def test_a_page_of_dates_set_sideways_under_a_chart_is_not_turned(tmp_path):
+    def chart(c: canvas.Canvas) -> None:
+        typed("2. REYES did not call her on March 9, the day of the robbery,",
+              "and she did not call him.", pitch=14)(c)  # fmt: skip
+        c.setFont("Times-Roman", 8)
+        for i in range(31):
+            c.saveState()
+            c.translate(84 + 15 * i, 205)
+            c.rotate(90)
+            c.drawString(0, 0, f"03/{i + 1:02d}/2026")
+            c.restoreState()
+
+    r = parse(write(tmp_path / "a.pdf", typed(AGENT), chart, typed(NONE)))
+    assert [x[1] for x in said(r)] == ["1", "2", "3"]
+    assert "REYES did not call her on March 9" in said(r)[1][2]
+    assert {x.what for x in r.not_read} == {pdf_page.SIDEWAYS} and len(r.not_read) == 31
+
+
+COUNTS = [
+    "1  call from REYES to DIAZ on March 5, 2026",
+    "2  calls from DIAZ to LUNA on March 6, 2026",
+    "3  calls from LUNA to REYES on March 9, 2026",
+]
+ITEMS = [
+    f"{i}  {what} found in the {place} of the house"
+    for i, (what, place) in enumerate(
+        [("black phone with a cracked screen", "kitchen"), ("blue notebook of names", "office")]
+        * 6,
+        start=1,
+    )
+]
+
+
+def test_the_counts_on_an_exhibit_behind_pleading_paper_stay(tmp_path):
+    exhibit = typed(*COUNTS, top=90, pitch=20, x=60)
+    r = parse(write(tmp_path / "a.pdf", beside(PLEADING, one=True), exhibit))
+    text = " ".join(t for page, _, t in said(r) if page == 2)
+    assert text == " ".join(" ".join(COUNTS).split())
+    assert {page for page, _ in r.line_numbers} == {1}
+
+
+def test_the_numbers_of_a_list_in_small_letters_stay(tmp_path):
+    page = over(typed(AGENT), typed(*ITEMS, top=140, pitch=20), typed(NONE, top=600))
+    r = parse(write(tmp_path / "a.pdf", page))
+    text = " ".join(t for _, _, t in said(r))
+    assert " ".join(" ".join(ITEMS).split()) in text and r.line_numbers == ()
+
+
+def test_the_numbers_of_a_form_with_empty_rows_stay(tmp_path):
+    rows = ["1  REYES iPhone, taken from the car", *(str(i) for i in range(2, 13))]
+    r = parse(write(tmp_path / "a.pdf", typed("CHAIN OF CUSTODY", *rows, pitch=20)))
+    assert r.line_numbers == ()
+
+
+def test_a_page_number_is_no_line_number(tmp_path):
+    pages = [
+        over(beside(PLEADING, one=True), typed(str(n), top=770, x=300)) for n in (1, 2, 3)
+    ]  # fmt: skip
+    r = parse(write(tmp_path / "a.pdf", *pages))
+    want = "; 3 header or footer lines and 84 line numbers left out (listed in the audit log)"
+    assert _left_out_words(r) == want
+
+
+def test_a_page_size_set_for_the_whole_file_is_the_pages_size(tmp_path):
+    """The top margin of a legal page was measured on a letter page, and took its first lines."""
+    path = tmp_path / "a.pdf"
+    c = canvas.Canvas(str(path), pagesize=(612, 1008), invariant=1)
+    for day in (5, 6, 7):
+        c.setFont("Times-Roman", 12)
+        c.drawString(72, 1008 - 200, f"REYES called DIAZ on March {day}, 2026.")
+        for i in range(20):
+            c.drawString(72, 1008 - 300 - 20 * i, f"The car was at the store, wrote agent {i}.")
+        c.showPage()
+    c.save()
+    held = path.read_bytes()
+    box = re.search(rb"/MediaBox \[[^\]]*\]", held)[0]  # type: ignore[index]
+    held = held.replace(box, b"").replace(b"/Type /Pages", b"/Type /Pages " + box)
+    (tmp_path / "b.pdf").write_bytes(held)  # PDFium finds the objects that moved
+    text = " ".join(t for _, _, t in said(parse(tmp_path / "b.pdf")))
+    assert all(f"REYES called DIAZ on March {day}, 2026." in text for day in (5, 6, 7))
+
+
+def _field(name: str, value: str, x: float, top: float, width: float) -> Draw:
+    def on(c: canvas.Canvas) -> None:
+        plain = {"borderStyle": "solid", "borderWidth": 0, "fontSize": 11, "height": 16}
+        c.acroForm.textfield(name=name, value=value, x=x, y=H - top - 4, width=width, **plain)
+
+    return on
+
+
+def test_a_field_in_the_next_column_is_not_put_into_a_sentence(tmp_path):
+    left = typed("The agent states that LUNA", "was at home until noon.", pitch=14)
+    right = typed("DATE OF THIS REPORT", top=98, x=360)
+    path = write(tmp_path / "a.pdf", over(left, right, _field("d", "March 9, 2026", 360, 114, 120)))
+    text = " ".join(t for _, _, t in said(parse(path)))
+    assert "LUNA was at home until noon." in text and "DATE OF THIS REPORT March 9, 2026" in text
+
+
+@pytest.mark.parametrize("blank", [" " * 34, "_" * 17])
+def test_a_field_over_a_blank_printed_in_one_piece_is_put_in_the_blank(tmp_path, blank):
+    line = typed(f"1. On or about {blank} REYES called DIAZ.")
+    path = write(tmp_path / "a.pdf", over(line, _field("d", "March 5, 2026", 152, 100, 90)))
+    ((_, _, text),) = said(parse(path))
+    assert (
+        text.replace("_", "").split() == "1. On or about March 5, 2026 REYES called DIAZ.".split()
+    )
+
+
+def test_a_small_number_typed_into_a_field_is_no_footnote_mark(tmp_path):
+    def small(c: canvas.Canvas) -> None:
+        c.acroForm.textfield(name="n", value="1", x=196, y=H - 99, width=14, height=12,
+                             fontSize=7, borderWidth=0)  # fmt: skip
+        c.setFont("Times-Roman", 9)
+        c.drawString(72, H - 700, "1  The phone was not searched.")
+
+    page = over(typed("1. The number of calls was"), typed("on that day.", x=216), small)
+    r = parse(write(tmp_path / "a.pdf", page))
+    assert said(r)[0][2].startswith("1. The number of calls was 1 on that day.")
+    assert r.marks == ()
+
+
+def test_a_page_read_from_its_file_is_not_named_as_unread(tmp_path, monkeypatch):
+    """A pale picture behind a page of text, and a scan stored in strips with its text over it."""
+
+    def strips(c: canvas.Canvas) -> None:
+        for i in range(8):
+            scan(c, bottom=99.0 * i, high=99)
+        typed(AGENT, SENT, NONE, CALLED, LAST)(c)
+
+    ocr(monkeypatch, None)
+    assert parse(write(tmp_path / "a.pdf", strips)).not_read == ()
+    top = typed("The phones that were seized from the car of REYES on March 5, 2026",
+                "are listed in Attachment B to this Affidavit", top=40, pitch=14)  # fmt: skip
+    r = parse(write(tmp_path / "b.pdf", over(scan, top)))
+    assert r.not_read == (NotRead(1, pdf_page.PICTURE),) and "Attachment B" in said(r)[0][2]
+    ocr(monkeypatch, "ATTACHMENT B: PHONES OF REYES")
+    r = parse(write(tmp_path / "c.pdf", typed(AGENT), scan))
+    assert r.not_read == () and r.ocr_pages == (2,)
+
+
+def test_a_scan_that_text_recognition_cannot_read_says_so(tmp_path, monkeypatch):
+    def fails(self, page) -> list[tuple]:
+        raise g.OcrFailedError("Tesseract failed: Image too large")
+
+    monkeypatch.setattr(g.Tesseract, "words", fails)
+    r = parse(write(tmp_path / "a.pdf", typed(AGENT), scan))
+    assert r.not_read == (NotRead(2, pdf_page.FAILED),)
+    assert "text recognition failed on it" in pdf_page.sentences(r.not_read)[0]
+    with pytest.raises(g.OcrUnavailableError, match="text recognition failed on it"):
+        parse(write(tmp_path / "b.pdf", scan))
+
+
+def test_a_very_large_page_is_drawn_small_enough(tmp_path):
+    c = canvas.Canvas(str(tmp_path / "a.pdf"), pagesize=(14400, 14400), invariant=1)
+    c.rect(1000, 1000, 9000, 9000, fill=1)
+    c.showPage()
+    c.save()
+    page = pdfium.PdfDocument(tmp_path / "a.pdf")[0]
+    assert pdf_page.shows_marks(page)
+    exe = tmp_path / "tess"
+    exe.write_text(f"#!/bin/sh\nhead -c 24 > {tmp_path}/head\ncat > /dev/null\n")
+    exe.chmod(0o755)
+    g.Tesseract(str(exe)).words(page)
+    head = (tmp_path / "head").read_bytes()
+    assert int.from_bytes(head[16:20]) <= g.OCR_MAX_SIDE
+
+
+def test_the_report_and_the_tracer_go_by_the_last_import():
+    log = [
+        (0, "", "", "import.rows", json.dumps({"source_id": "s", "not_read": x}), "")
+        for x in ([{"page": 2, "what": "scan"}], [])
+    ]
+    r = SimpleNamespace(log_length=2, words=SimpleNamespace(log=log))
+    assert read_report._not_read(r, "s") == ""
 
 
 # ---------------------------------------------------------------- the report
