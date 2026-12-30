@@ -149,6 +149,7 @@ from core.review.status import (
 from core.review.status import verdict_label as _verdict_label
 from core.review.withheld import Withheld, forbidden_word
 from core.review.withheld import summary as withheld_summary
+from core.usable_time import UsableTimes
 from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 
 # 0.4.0 (#76): a "Quote check" row in Versions and the run line, and a call's UTC and printed
@@ -338,7 +339,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
-REPORT_VERSION = "0.56.0"
+# 0.58.0: a record dated outside 1990 to the import day plus two days is shown as one with no usable
+#   time, with what the file prints, and is in no gap, pace, span or chart (core/usable_time.py).
+REPORT_VERSION = "0.58.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1273,11 +1276,11 @@ def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     got = (
         table
         and conn.execute(
-            f"SELECT ts_utc FROM {table} WHERE id = ?",  # noqa: S608
+            f"SELECT source_id, ts_utc FROM {table} WHERE id = ?",  # noqa: S608
             (item.record_id,),
         ).fetchone()
     )
-    at = datetime.fromisoformat(got[0]) if got and got[0] else None
+    at = got and UsableTimes(conn)(got[0], datetime.fromisoformat(got[1]) if got[1] else None)
     return about_a_day.record_note(window, at) or ""
 
 

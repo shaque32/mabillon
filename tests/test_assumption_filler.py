@@ -2528,6 +2528,8 @@ def test_an_open_range_reads_the_phone_the_claim_writes(conn):
 def test_the_extractions_edge_is_kept_as_an_instant_across_a_clock_change(conn):
     # A last record in the repeated hour of a fall-back night (01:30 EST, the second time)
     # ends the range on that instant, not an hour before it (Codex on #169).
+    (imported,) = conn.execute("SELECT imported_at_utc FROM sources WHERE id = 'item1'").fetchone()
+    conn.execute("UPDATE sources SET imported_at_utc = '2026-11-05T00:00:00Z' WHERE id = 'item1'")
     conn.execute(
         "INSERT INTO calls (id, source_id, locator, app, direction, ts_utc, duration_s)"
         " VALUES ('call:dst', 'item1', 'x', 'Phone', 'incoming', '2026-11-01T06:30:00+00:00', 5)"
@@ -2541,6 +2543,7 @@ def test_the_extractions_edge_is_kept_as_an_instant_across_a_clock_change(conn):
         assert a.params.window.end_utc.isoformat()[:19] == "2026-11-01T06:30:00"
     finally:
         conn.execute("DELETE FROM calls WHERE id = 'call:dst'")
+        conn.execute("UPDATE sources SET imported_at_utc = ? WHERE id = 'item1'", (imported,))
 
 
 def test_a_range_with_both_ends_stated_keeps_its_own_ends(conn):

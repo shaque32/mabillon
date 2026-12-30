@@ -402,8 +402,8 @@ def _screen_line(
     from ui.timeline_rows import compared_line
 
     conn = sqlite3.connect(":memory:")
-    conn.execute("CREATE TABLE sources (id TEXT, file_name TEXT, kind TEXT)")
-    conn.execute("INSERT INTO sources VALUES ('p1', 'p1.zip', 'leapp')")
+    conn.execute("CREATE TABLE sources (id TEXT, file_name TEXT, kind TEXT, imported_at_utc TEXT)")
+    conn.execute("INSERT INTO sources VALUES ('p1', 'p1.zip', 'leapp', '2026-12-01T00:00:00Z')")
     r = Record(
         "msg:p1:sms/message_row_id=7", "message", "p1", "sms/message_row_id=7",
         "Native Messages", None, None, what, ts, raw, 0, tz,

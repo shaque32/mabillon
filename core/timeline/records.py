@@ -1,8 +1,9 @@
 """Messages and calls with their times, read once from the case database for the timeline
 check and the gaps view. Read-only.
 
-Times are the stored UTC value. A record's local time is in its phone's own zone
-(devices.timezone), never the offset a report printed, which can be a display setting.
+Times are the stored UTC value, None where that is no usable time (core/usable_time.py). A
+record's local time is in its phone's own zone (devices.timezone), never the offset a report
+printed, which can be a display setting.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.checks._common import calls_with_two_lengths
+from core.usable_time import UsableTimes
 from core.zones import device_zones, recorded_spans, resolve_zone
 
 
@@ -109,6 +111,7 @@ class CaseRecords:
             self.phones[sid] = Phone(
                 sid, file_name, label or file_name, tz, fidelity, tz is None and sid in moved
             )
+        usable = UsableTimes(conn)
         self.records: list[Record] = []
         for r in conn.execute(
             "SELECT m.id, m.source_id, m.locator, t.app, m.thread_id, t.title, m.body, m.ts_utc,"
@@ -126,7 +129,7 @@ class CaseRecords:
                     tid,
                     title,
                     body,
-                    parse_utc(ts),
+                    usable(sid, parse_utc(ts)),
                     raw,
                     off,
                     self._tz(sid),
@@ -158,7 +161,7 @@ class CaseRecords:
                     None,
                     None,
                     what,
-                    parse_utc(ts),
+                    usable(sid, parse_utc(ts)),
                     raw,
                     off,
                     self._tz(sid),

@@ -56,6 +56,7 @@ from core.enrich.local_time import parse_utc
 from core.enrich.records import TEXTS_APART
 from core.review.status import ClaimState
 from core.selection.audit import EXCHANGE_GAP, SelectionAudit
+from core.usable_time import UsableTimes
 from core.zones import device_zones, resolve_zone
 
 MATCH_WINDOW = timedelta(seconds=60)  # the same record printed by two exports of one phone
@@ -322,6 +323,7 @@ def _own_accounts(conn: sqlite3.Connection, source_id: str) -> set[tuple[str, st
 
 def _records(conn: sqlite3.Connection, source_id: str) -> list[Rec]:
     recs = []
+    usable = UsableTimes(conn)
     twice = set().union(*calls_with_two_lengths(conn).values())
     for row in conn.execute(
         "SELECT m.id, m.locator, t.app, m.direction, m.ts_utc, m.ts_raw, m.body,"
@@ -332,8 +334,9 @@ def _records(conn: sqlite3.Connection, source_id: str) -> list[Rec]:
         (source_id,),
     ):
         mid, loc, app, direction, ts, raw, body, sender, tid, title = row
+        at = usable(source_id, parse_utc(ts))
         recs.append(
-            Rec(mid, "message", source_id, loc, app, direction, parse_utc(ts), raw, body,
+            Rec(mid, "message", source_id, loc, app, direction, at, raw, body,
                 sender, tid, title)
         )  # fmt: skip
     for row in conn.execute(
@@ -345,8 +348,9 @@ def _records(conn: sqlite3.Connection, source_id: str) -> list[Rec]:
         (source_id,),
     ):
         cid, loc, app, direction, ts, raw, dur, other = row
+        at = usable(source_id, parse_utc(ts))
         recs.append(
-            Rec(cid, "call", source_id, loc, app, direction, parse_utc(ts), raw, "", other,
+            Rec(cid, "call", source_id, loc, app, direction, at, raw, "", other,
                 duration_s=dur, two_lengths=cid in twice)
         )  # fmt: skip
     for cid, loc, name, ident in conn.execute(

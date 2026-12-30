@@ -668,7 +668,7 @@ def _talk(r: PageReader, n: Node) -> object:
 
 def _day_said(day: date | None) -> str:
     if day is None:
-        return "No time in the file"
+        return "No usable time"
     return f"{day:%A}, {short(day)}, {day.year}"
 
 
@@ -738,9 +738,9 @@ def _more(r: PageReader, way: str, some: list[Fact], target: Fact) -> str:
         if target.utc is None:
             said = counted(len(timed), "message with a time", "messages with a time")
         said += span([on_day(r, f) for f in timed])
-        return said + (f", and {k:,} with no time" if k else "")
+        return said + (f", and {k:,} with no usable time" if k else "")
     if target.utc is not None:
-        return counted(k, "message with no time", "messages with no time")
+        return counted(k, "message with no usable time", "messages with no usable time")
     side = "before" if way == "earlier" else "after"
     return counted(k, f"message listed {side} it", f"messages listed {side} it")
 

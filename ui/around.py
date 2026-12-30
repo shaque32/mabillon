@@ -25,6 +25,7 @@ from core.selection.picks import COPY_WINDOW
 from core.timeline.gaps import MIN_EXPECTED
 from core.timeline.records import parse_utc
 from core.timeline.settings import Settings
+from core.usable_time import usable_sql
 from ui import parts as k
 from ui.pages import link
 from ui.talk import Files, Talk, clock, day, days, month_day, number, stored, upper
@@ -109,7 +110,9 @@ _APP = (
     "SELECT ts_utc AS t FROM messages WHERE thread_id IN"
     " (SELECT id FROM threads WHERE source_id = :source AND app = :app)"
 )
-_READ = "t GLOB '[0-9][0-9][0-9][0-9]-*Z'"  # the form every importer stores a time in
+# the form every importer stores a time in, and a usable one
+_IMPORTED = "(SELECT imported_at_utc FROM sources WHERE id = :source)"
+_READ = f"t GLOB '[0-9][0-9][0-9][0-9]-*Z' AND {usable_sql('t', _IMPORTED)}"
 
 
 def _series(

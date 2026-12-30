@@ -253,7 +253,7 @@ def each(files: Files, ids: Sequence[str], href: Callable[[str], str], here: str
     some = _in_time(files, ids)[:EACH]
     rows = []
     for m in files.messages(some):
-        at = f"{day(m.at)}, {clock(m.at)}" if m.at else "No time in the file"
+        at = f"{day(m.at)}, {clock(m.at)}" if m.at else "No usable time"
         name = at if m.id == here else f"<a href='{e(href(m.id))}'>{at}</a>"
         this = ", on this page" if m.id == here else ""
         rows.append(
@@ -407,7 +407,7 @@ def left_out(files: Files, passages: Sequence[Passage], total: int, v: Voice) ->
     if n := len(once(passages)) - len(once(timed)):
         said += (
             f" {upper(number(n))} message{'' if n == 1 else 's'} found "
-            f"{'has' if n == 1 else 'have'} no time in the file, so what was sent around "
+            f"{'has' if n == 1 else 'have'} no usable time, so what was sent around "
             f"{'it' if n == 1 else 'them'} cannot be told."
         )
     return said

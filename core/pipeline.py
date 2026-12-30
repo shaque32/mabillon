@@ -147,6 +147,7 @@ from core.enrich.records import get_record, kind_of, side_row
 from core.hypotheses import explain
 from core.ingest import forwarded
 from core.review import audit_log
+from core.usable_time import usable_sql
 
 # 0.2.0 (#104): the audit log records cloud.received per hosted answer, and pipeline.claim and
 # pipeline.run entries carry digests (model_calls and rows_sha256, hashes over per-item hashes;
@@ -734,6 +735,7 @@ def counted_records(
         if c.check_name != "count":
             continue
         ids = canonical_json(list(c.record_ids))
+        timed = usable_sql("ts_utc", "s.imported_at_utc")
         rows = [
             Row(
                 i,
@@ -748,14 +750,15 @@ def counted_records(
                 direction=d,
             )
             for i, sender, ts, body, d in conn.execute(
-                "SELECT id, sender_account_id, ts_utc, body, direction FROM messages WHERE"
-                " ts_utc IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY id",
+                "SELECT m.id, sender_account_id, ts_utc, body, direction FROM messages m"  # noqa: S608
+                " JOIN sources s ON s.id = m.source_id"
+                f" WHERE {timed} AND m.id IN (SELECT value FROM json_each(?)) ORDER BY m.id",
                 (ids,),
             )
         ]
         calls = conn.execute(
-            "SELECT id FROM calls WHERE ts_utc IS NOT NULL AND id IN"
-            " (SELECT value FROM json_each(?))",
+            "SELECT c.id FROM calls c JOIN sources s ON s.id = c.source_id"  # noqa: S608
+            f" WHERE {timed} AND c.id IN (SELECT value FROM json_each(?))",
             (ids,),
         )
         first = {r.id: g[0].id for g in look_alike_groups(rows) for r in g}

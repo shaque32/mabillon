@@ -368,6 +368,11 @@ def _at(ts_utc: str | None) -> datetime | None:
         return None
 
 
+def _usable(sources: screen_records.Sources, source_id: str, ts_utc: str | None) -> str | None:
+    """A stored time as it stands; None when it is no usable one."""
+    return ts_utc if sources.usable(source_id, _at(ts_utc)) else None
+
+
 def _judged(conn: sqlite3.Connection, evidence_id: str) -> _Judged | None:
     """None when the case holds no such item."""
     item = next(iter(pipeline.load_evidence(conn, [evidence_id])), None)
@@ -440,7 +445,7 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
             way=way,
             sender=frm,
             to=(to,) if to else (),
-            utc=utc,
+            utc=_usable(sources, stored.ref.source_id, utc),
             raw=raw,
             offset=offset,
             seconds=seconds,
@@ -486,7 +491,7 @@ def _read(conn: sqlite3.Connection, item: EvidenceItem, sources: screen_records.
         way=m[0],
         sender=m[1],
         to=tuple(to),
-        utc=m[2],
+        utc=_usable(sources, stored.ref.source_id, m[2]),
         raw=m[3],
         offset=m[4],
         message=mid,
@@ -1655,8 +1660,9 @@ def _talk(conn: sqlite3.Connection, s: _Shown) -> str:
     order = context_ids(conn, s.rec.message, WHOLE, include_target=True) if s.rec.message else ()
     if not order:
         return ""
+    usable, source_id = s.sources.usable, s.rec.row.source_id
     at = {
-        mid: _at(ts)
+        mid: usable(source_id, _at(ts))
         for mid, ts in conn.execute(
             "SELECT id, ts_utc FROM messages WHERE thread_id ="
             " (SELECT thread_id FROM messages WHERE id = ?)",
@@ -1704,9 +1710,9 @@ def _more(t: _Talk, way: str, ids: Sequence[str], rows: str) -> str:
         words = k.count(len(timed), f"{way} message" if target else "message with a time")
         words = words if target or len(timed) == 1 else f"{len(timed):,} messages with a time"
         words += _span(t.day(timed[0]), t.day(timed[-1]))
-        words += f", and {untimed:,} with no time" if untimed else ""
+        words += f", and {untimed:,} with no usable time" if untimed else ""
     elif target:
-        words = k.count(untimed, "message with no time", "messages with no time")
+        words = k.count(untimed, "message with no usable time", "messages with no usable time")
     else:
         side = "before" if way == "earlier" else "after"
         words = k.count(untimed, f"message listed {side} it", f"messages listed {side} it")
@@ -1806,7 +1812,7 @@ def _everyone(s: _Shown) -> str:
 
 def _day_words(day: date | None) -> str:
     if day is None:
-        return "No time in the file"
+        return "No usable time"
     return f"{WEEKDAYS[day.weekday()]}, {_short(day)}, {day.year}"
 
 
@@ -1984,6 +1990,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
     near = list(context_ids(conn, rec.id, NEAR))
     if not near:
         return ""
+    usable, source_id = s.sources.usable, rec.row.source_id  # the messages are of its file
     known = screen_records._of_messages(conn, near)
     talks = len({v[0] for v in known.values()})
     places = {
@@ -1991,7 +1998,7 @@ def _around_call(conn: sqlite3.Connection, s: _Shown) -> str:
         for mid, (_thread, app, title, _name, _phone) in known.items()
     }
     at = {
-        mid: _at(ts)
+        mid: usable(source_id, _at(ts))
         for mid, ts in _each(conn, "SELECT id, ts_utc FROM messages WHERE id IN ({})", near)
     }
     t = _read_talk(conn, s, near, at, places=places)

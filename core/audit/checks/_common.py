@@ -44,6 +44,7 @@ from core.ingest.cellebrite_common import (
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
 )
+from core.usable_time import UsableTimes
 from core.zones import device_zones, reading_as, reading_phones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
@@ -254,6 +255,7 @@ class CaseData:
         self.conn = conn
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.sources: dict[str, SourceInfo] = read_sources(conn)
+        self._usable = UsableTimes(conn)
         self.accounts: dict[str, Account] = {
             r[0]: Account(*r)
             for r in conn.execute(
@@ -349,6 +351,10 @@ class CaseData:
         if not wanted:
             return list(self.sources)
         return [s.id for s in self.sources.values() if wanted & set(s.device_ids)]
+
+    def time(self, source_id: str, stored: str | None) -> datetime | None:
+        """A record's stored time; None when it has none, or no usable one (core/usable_time.py)."""
+        return self._usable(source_id, _ts(stored))
 
     def tz_for(self, source_id: str) -> ZoneInfo | None:
         source = self.sources.get(source_id)
@@ -1443,7 +1449,7 @@ def _message_row(r: tuple, data: CaseData) -> Row:
         sender=sender,
         recipients=recipients,
         same_line=same_line,
-        ts_utc=_ts(ts),
+        ts_utc=data.time(sid, ts),
         ts_raw=raw,
         text=body,
         deleted=None if deleted is None else bool(deleted),
@@ -1783,7 +1789,7 @@ def _calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
             sender=sides[0],
             recipients=sides[1],
             same_line=sides[2],
-            ts_utc=_ts(ts),
+            ts_utc=data.time(sid, ts),
             ts_raw=raw,
             text=None,
             duration_s=dur,
@@ -1858,7 +1864,7 @@ def _calls_with_no_side(
             app=app,
             sender=None,
             recipients=(),
-            ts_utc=_ts(ts),
+            ts_utc=data.time(sid, ts),
             ts_raw=raw,
             text=None,
             duration_s=dur,

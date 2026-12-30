@@ -17,10 +17,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
+from core.enrich.local_time import parse_utc
 from core.identity import links as L
 from core.ingest.forwarded import copy_label
 from core.report.fmt import e, q, value
 from core.restore.view import Line
+from core.usable_time import usable_sql
 from ui import parts as k
 from ui.icons import icon
 from ui.identity_facts import Facts, names_on
@@ -91,8 +93,10 @@ def _talks(f: Facts, group: L.AccountGroup) -> list[_Talk]:
     return [
         _Talk(tid, sid, did or "", app, title or "", n, first or "")
         for tid, sid, did, app, title, n, first in f.conn.execute(
-            "SELECT t.id, t.source_id, t.device_id, t.app, t.title, COUNT(*), MIN(m.ts_utc)"
-            " FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.thread_id IN"
+            "SELECT t.id, t.source_id, t.device_id, t.app, t.title, COUNT(*),"  # noqa: S608
+            f" MIN(CASE WHEN {usable_sql('m.ts_utc', 's.imported_at_utc')} THEN m.ts_utc END)"
+            " FROM messages m JOIN threads t ON t.id = m.thread_id"
+            " JOIN sources s ON s.id = m.source_id WHERE m.thread_id IN"
             " (SELECT thread_id FROM messages WHERE sender_account_id IN"
             " (SELECT value FROM json_each(:accounts)) UNION"
             " SELECT x.thread_id FROM message_recipients r JOIN messages x ON x.id = r.message_id"
@@ -231,7 +235,8 @@ def _messages(f: Facts, talk: _Talk, gives: dict[str, str], words: set[str]) -> 
             if used:
                 said = k.listed(f'"{q(L.as_written(body, w))}"' for w in used)
                 mark = f"Uses the name{'s' if len(used) > 1 else ''} {said}"
-        out.append(_Message(mid, sender, at or "", mark))
+        timed = at and f.sources.usable(talk.source_id, parse_utc(at))
+        out.append(_Message(mid, sender, at if timed else "", mark))
     return out
 
 

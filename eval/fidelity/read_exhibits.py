@@ -251,7 +251,7 @@ def searched_words(r: PageReader, p: Part, many: int = 0) -> str:
     for sid in sorted(p.sources):
         s = r.facts.sources[sid]
         held = [f for f in r.facts.recs.values() if f.kind == "message" and f.source == sid]
-        at = sorted(f.ts_utc for f in held if f.ts_utc)
+        at = sorted(f.ts_utc for f in held if f.ts_utc and f.utc)
         total += len(held)
         span = f", {at[0][:10]} to {at[-1][:10]} UTC" if at else ""
         parts.append(
@@ -356,7 +356,7 @@ def _conversation(r: PageReader, f: Fact) -> Iterator[Line]:
     i = row.index(f)
     a, b = max(0, i - AROUND), min(len(row), i + AROUND + 1)
     said, on, n = _thread(r, f.thread or "")
-    at = sorted(x.ts_utc for x in row if x.ts_utc)
+    at = sorted(x.ts_utc for x in row if x.ts_utc and x.utc)
     span = f", {at[0]} to {at[-1]} UTC" if at else ""
     rest = f"; {a:,} earlier and {n - b:,} later not shown" if a or n > b else ""
     yield (
@@ -364,7 +364,7 @@ def _conversation(r: PageReader, f: Fact) -> Iterator[Line]:
         f"Conversation: {said} on {on}, {n:,} messages{span}. Showing {b - a}{rest}.",
     )
     yield "table", _table(r, row[a:b])
-    times = sorted(x.ts_utc for x in row[a:b] if x.ts_utc)
+    times = sorted(x.ts_utc for x in row[a:b] if x.ts_utc and x.utc)
     related = _related(r, f.thread or "")
     if not related:
         yield "p", UNRELATED
@@ -374,7 +374,7 @@ def _conversation(r: PageReader, f: Fact) -> Iterator[Line]:
     for other, shared in related:
         said, on, n = _thread(r, other)
         yield "p", f"{said} on {on} ({n:,} messages). Shares {', '.join(shared)}."
-        there = [x for x in r.facts.in_thread(other) if x.ts_utc]
+        there = [x for x in r.facts.in_thread(other) if x.utc]
         there.sort(key=lambda x: (x.ts_utc or "", x.id))
         near = [x for x in there if times and times[0] <= (x.ts_utc or "") <= times[-1]]
         if near:

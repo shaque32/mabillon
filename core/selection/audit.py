@@ -67,6 +67,7 @@ from core.selection.picks import (
 from core.timeline.gaps import Gap, find_gaps
 from core.timeline.records import CaseRecords
 from core.timeline.settings import Settings
+from core.usable_time import UsableTimes
 
 EXCHANGE_GAP = timedelta(hours=1)  # a longer pause between two messages starts a new exchange
 MIN_SIDE = 3  # messages shown before and after the picks, reaching outside the exchange if needed
@@ -314,9 +315,10 @@ class _Thread:
         # core/audit/context.py's order: known times first in UTC order, then source order.
         rows.sort(key=lambda r: (r[1] is None, r[1] or "", _natural(r[2]), r[0]))
         self.id = thread_id
+        usable = UsableTimes(conn)
         self.msgs = [
             _Msg(
-                Facts(r[0], thread_id, r[6], folded_texts(r[5]), parse_utc(r[1])),
+                Facts(r[0], thread_id, r[6], folded_texts(r[5]), usable(r[6], parse_utc(r[1]))),
                 r[3] or r[4] or "",
             )
             for r in rows

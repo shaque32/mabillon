@@ -17,11 +17,13 @@ from __future__ import annotations
 import re
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 
 from core.audit.checks._common import namespace, norm_identifier
 from core.audit.context import context_ids
 from core.contracts import ExhibitMatch, ProvenanceTier
 from core.enrich.local_time import device_zone, epoch_note, format_local, parse_utc
+from core.usable_time import UsableTimes, usable_sql
 
 WINDOW = 20  # messages either side of the matched message
 RELATED_CAP = 40  # messages shown per related thread
@@ -84,8 +86,7 @@ class MatchView(ContextView):
     match: ExhibitMatch
 
 
-def _utc_text(ts_utc: str | None) -> str:
-    dt = parse_utc(ts_utc)
+def _utc_text(dt: datetime | None) -> str:
     return f"{dt:%Y-%m-%d %H:%M:%S} UTC" if dt else "time unknown"
 
 
@@ -104,6 +105,7 @@ def message_lines(conn: sqlite3.Connection, ids: list[str], target: str | None) 
     ).fetchall()
     by_id = {r[0]: r for r in rows}
     zones: dict[str | None, object] = {}
+    usable = UsableTimes(conn)
     out = []
     for rid in ids:
         r = by_id[rid]
@@ -111,6 +113,7 @@ def message_lines(conn: sqlite3.Connection, ids: list[str], target: str | None) 
         if dev not in zones:
             zones[dev] = device_zone(conn, dev)
         sender = f"{app} {ident}" + (" (this phone)" if own_dev else "") if ident else "unknown"
+        at = usable(src, parse_utc(ts_utc))
         out.append(
             Line(
                 record_id=rid,
@@ -119,8 +122,8 @@ def message_lines(conn: sqlite3.Connection, ids: list[str], target: str | None) 
                 sender=sender,
                 shown_as=shown,
                 direction=direction,
-                utc=_utc_text(ts_utc),
-                local=format_local(parse_utc(ts_utc), zones[dev], ts_raw),  # type: ignore[arg-type]
+                utc=_utc_text(at),
+                local=format_local(at, zones[dev], ts_raw),  # type: ignore[arg-type]
                 raw=ts_raw,
                 body=body,
                 tier=ProvenanceTier.OBSERVED,
@@ -132,11 +135,12 @@ def message_lines(conn: sqlite3.Connection, ids: list[str], target: str | None) 
 
 
 def thread_info(conn: sqlite3.Connection, thread_id: str) -> ThreadInfo | None:
+    timed = usable_sql("ts_utc", "s.imported_at_utc")  # no other date is its first or its last
     r = conn.execute(
-        "SELECT t.id, t.source_id, s.file_name, coalesce(d.label, t.device_id, '?'), t.app,"
+        "SELECT t.id, t.source_id, s.file_name, coalesce(d.label, t.device_id, '?'), t.app,"  # noqa: S608
         " t.title, (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id),"
-        " (SELECT MIN(ts_utc) FROM messages m WHERE m.thread_id = t.id),"
-        " (SELECT MAX(ts_utc) FROM messages m WHERE m.thread_id = t.id)"
+        f" (SELECT MIN(ts_utc) FROM messages m WHERE m.thread_id = t.id AND {timed}),"
+        f" (SELECT MAX(ts_utc) FROM messages m WHERE m.thread_id = t.id AND {timed})"
         " FROM threads t JOIN sources s ON s.id = t.source_id"
         " LEFT JOIN devices d ON d.id = t.device_id WHERE t.id = ?",
         (thread_id,),
@@ -255,24 +259,24 @@ def _period(
     """Messages of a thread in [first, last]; if none, the nearest one before and after."""
     if first is None or last is None:
         return [], True, 0
+    timed = (
+        "SELECT m.id FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+        f" WHERE m.thread_id = ? AND {usable_sql('m.ts_utc', 's.imported_at_utc')}"
+    )
     ids = [
         r[0]
         for r in conn.execute(
-            "SELECT id FROM messages WHERE thread_id = ? AND ts_utc >= ? AND ts_utc <= ?"
-            " ORDER BY ts_utc, id",
+            f"{timed} AND m.ts_utc >= ? AND m.ts_utc <= ? ORDER BY m.ts_utc, m.id",
             (thread_id, first, last),
         )
     ]
     if ids:
         return message_lines(conn, ids[:RELATED_CAP], None), False, max(0, len(ids) - RELATED_CAP)
     before = conn.execute(
-        "SELECT id FROM messages WHERE thread_id = ? AND ts_utc < ? ORDER BY ts_utc DESC, id DESC"
-        " LIMIT 1",
-        (thread_id, first),
+        f"{timed} AND m.ts_utc < ? ORDER BY m.ts_utc DESC, m.id DESC LIMIT 1", (thread_id, first)
     ).fetchone()
     after = conn.execute(
-        "SELECT id FROM messages WHERE thread_id = ? AND ts_utc > ? ORDER BY ts_utc, id LIMIT 1",
-        (thread_id, last),
+        f"{timed} AND m.ts_utc > ? ORDER BY m.ts_utc, m.id LIMIT 1", (thread_id, last)
     ).fetchone()
     return message_lines(conn, [r[0] for r in (before, after) if r], None), True, 0
 
@@ -297,8 +301,9 @@ def context_view(conn: sqlite3.Connection, record_id: str, window: int = WINDOW)
     times = [
         r[0]
         for r in conn.execute(
-            f"SELECT ts_utc FROM messages WHERE id IN ({','.join('?' * len(ids))})"  # noqa: S608
-            " AND ts_utc IS NOT NULL",
+            "SELECT ts_utc FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608
+            f" WHERE m.id IN ({','.join('?' * len(ids))})"
+            f" AND {usable_sql('ts_utc', 's.imported_at_utc')}",
             ids,
         )
     ]

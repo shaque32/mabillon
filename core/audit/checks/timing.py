@@ -20,7 +20,6 @@ from core.audit.checks._common import (
     Key,
     Party,
     Row,
-    _ts,
     apps_not_read,
     call_devices,
     calls_also_naming,
@@ -116,7 +115,9 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
-    version = "1.6.7"
+    # 1.6.8: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
+    version = "1.6.8"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -743,9 +744,9 @@ def _calls_with_one_side(
     """(time, length, direction) of every call on the sources whose only side set is one of the
     phone's own accounts: the other side (a withheld number) may be anyone."""
     return [
-        (_ts(ts), dur, direction)
-        for ts, dur, direction in data.conn.execute(
-            "SELECT c.ts_utc, c.duration_s, c.direction FROM calls c JOIN accounts a"
+        (data.time(sid, ts), dur, direction)
+        for sid, ts, dur, direction in data.conn.execute(
+            "SELECT c.source_id, c.ts_utc, c.duration_s, c.direction FROM calls c JOIN accounts a"
             " ON a.id = COALESCE(c.from_account_id, c.to_account_id)"
             " WHERE (c.from_account_id IS NULL) != (c.to_account_id IS NULL)"
             " AND a.device_id IS NOT NULL"
