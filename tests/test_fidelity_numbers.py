@@ -159,6 +159,14 @@ OTHER = (
     ("Petrov 900: call me now", "call me now", False),
     ("he owes 1500: call me now", "he owes 1,500: call me now", False),  # the same number
     ("he owes 500: call me now", "he owes 500: call me now", False),
+    ("he owes -500: call me now", "he owes 500: call me now", True),
+    ("he owes 50%: call me now", "he owes 50: call me now", True),
+    ("he owes 5.50: call me now", "he owes 550: call me now", True),
+    ("he owes 5.50: call me now", "he owes 5,50: call me now", False),
+    ("he owes 12345.50: call me now", "he owes 1234550: call me now", True),
+    ("ring 919-555-0142: call me now", "ring (919) 555 0142: call me now", False),
+    ("$500: call me now", "$900: call me now", True),  # an amount is no number of a list
+    ("Petrov 8:14 PM: call me now", "Petrov 9:20 PM: call me now", False),  # a printed label
 )
 
 

@@ -251,14 +251,14 @@ class Counts:
                 for i in self.numbered(y, len(y) - len(x)):
                     cut.setdefault(i, y == whole)
             if cut:
-                break
+                continue
             said = x
             looked.append(x)
             there = self.holding(said)
             found = {i for i in there if holds(self.recs[i].text, said)}
             short = {i for i in there - found if holds_cut(self.recs[i].text, said)}
             cut |= dict.fromkeys(short, said == whole)
-            if found or cut:
+            if found:
                 break
         other = self.holding(quote) - found
         near = {i for i in other if not same_signs(self.recs[i].text, quote)}
