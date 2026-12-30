@@ -31,7 +31,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
-from itertools import groupby, pairwise
+from itertools import pairwise
 from typing import NamedTuple
 
 from core import encryption
@@ -491,8 +491,12 @@ _Piece = list[_Word | _Numbers]
 def _shape(words: Iterable[_Word | _Numbers]) -> str:
     """The words with one mark for the numbers side by side: " owe him # call ". A piece whose
     shape is not in a message's is not in it with any number."""
-    marks = ("#" if isinstance(w, _Numbers) or w.number else w.text for w in words)
-    return " " + " ".join(k for k, _same in groupby(marks)) + " "
+    marks: list[str] = []
+    for w in words:
+        mark = "#" if isinstance(w, _Numbers) or w.number else w.text
+        if mark != "#" or marks[-1:] != ["#"]:  # a word said twice stays twice ("no, no")
+            marks.append(mark)
+    return " " + " ".join(marks) + " "
 
 
 def _in_shape(pieces: list[str], shape: str) -> bool:
@@ -501,7 +505,8 @@ def _in_shape(pieces: list[str], shape: str) -> bool:
         pos = shape.find(piece, pos)
         if pos < 0:
             return False
-        pos += len(piece) - 1
+        # numbers side by side in the message may be the end of one piece and the start of the next
+        pos += len(piece) - (3 if piece.endswith(" # ") else 1)
     return True
 
 
@@ -708,7 +713,8 @@ class Index:
                 if not sought <= plain:
                     held_in, sought = range(len(texts)), set()
                 new = sorted(plain - sought, key=len, reverse=True)
-                held_in = [i for i in held_in if all(w in texts[i] for w in new)]
+                for word in new:
+                    held_in = [i for i in held_in if word in texts[i]]
                 sought = plain
                 if not plain or not any(isinstance(w, _Numbers) for p in pieces for w in p):
                     continue  # no number, or no word that would make it the same line

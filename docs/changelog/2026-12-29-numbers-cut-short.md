@@ -19,20 +19,20 @@
   quote with a label ("Petrov: 500 to the lot") whose words are only in a message with another
   number says so. Of a record that writes two texts, each is read for its own numbers.
 - Where: PR #401
-- Verified: `tests/test_page_faults.py` (73 cut numbers, 70 whole ones, 16 for numbers with a space,
+- Verified: `tests/test_page_faults.py` (73 cut numbers, 70 whole ones, 16 for numbers with a space, 3 for words said twice,
   102 and 33 lines with another number, and every one of 6 fronts, 8 marks and 26 numbers against
   each other, about 30,000 pairs, none left out), `tests/test_quote_pages.py`, and the exhibit,
   selection and report tests. Speed, one cloud container, 2026-12-30, main 72657b19 in brackets: a
   2,000-line exhibit is added in 5.6 s (6.1 s); a 400-line exhibit over 2,500 messages that differ
-  only in a number in 2.3 s (1.4 s), and all its lines are looked up for its page in 12.0 s (13.0 s);
+  only in a number in 2.1 s (1.5 s), and all its lines are looked up for its page in 14.7 s (10.7 s);
   a line of 20 labels that 2,000 messages hold with another number takes 1 to 2 s (0.02 s), one of
-  20 dashes 3 to 4 s (0.8 s). Five tests are timed. 1,017 messages of the v5 pair, Android 13 and iOS 15,
+  20 dashes 2 to 4 s (0.8 s). Five tests are timed. 1,017 messages of the v5 pair, Android 13 and iOS 15,
   whole behind printed labels, 2026-12-30: each found or not as on main. The same messages behind
   each of 7 labels, 19,999 lines: 36 found on main are not found now, 23 of them real labels, all of
   texts that a message holds twice with two numbers ("Cash App: ... sent you $10. ... Cash App: ...
   sent you $5"), and 13 of lines behind "1. ". Citation tracer 0.12.1 reads the rules with its own
   code; it agrees on what is found in 88,000 random lines, drawn before "1 500" was added, and in
-  11,000 with such numbers. Its last full runs over the public phones (0 mismatches, 1,272 pages)
+  36,000 with such numbers. Its last full runs over the public phones (0 mismatches, 1,272 pages)
   were drawn at 0dda2df8, before the second rule took this form.
 - Open: these are other numbers now, so the line is not found by its last words where a message
   holds the other form: "1,500" and "1500", "5 €" and "€5", "8.30" and "8:30", "500к" and "500k".
