@@ -12,7 +12,7 @@ import sqlite3
 import time
 from datetime import UTC, datetime
 from html import unescape
-from itertools import product
+from itertools import permutations, product
 from pathlib import Path
 
 import pytest
@@ -27,6 +27,7 @@ from core.report.html import render_report
 from core.report.letter import letter_body, request_letter
 from core.report.record_names import Labels, RecordNames
 from core.report.restore import NO_RELATED, exhibit_section
+from core.restore import match
 from core.restore.fold import fold
 from core.restore.match import (
     WORD_RE,
@@ -1154,50 +1155,79 @@ def test_a_number_with_a_space_in_it_is_not_cut(quoted, held, whole) -> None:
     ("number", "said"),
     [
         ("+34 612 345 678", "612 345 678"),
-        ("34 612 345 678", "612 345 678"),
         ("+7 916 123 45 67", "916 123 45 67"),
-        ("8 800 555 35 35", "800 555 35 35"),
+        ("8 800 555 000", "800 555 000"),
         ("0 800 123 456", "800 123 456"),
-        ("+359 88 123 456", "123 456"),
-        ("612 345 678", "345 678"),
-        ("+1 800 555 000", "800 555 000"),
+        ("0151/23456789", "23456789"),
+        ("+91-9876543210", "9876543210"),
+        ("+91-98765 43210", "98765 43210"),
+        ("+44-7700-900123", "7700-900123"),
         ("+1-555-010-2233", "555-010-2233"),
-        ("1-800-555-1234", "800-555-1234"),
+        ("+1-555-010-2233", "1-555-010-2233"),
+        ("1-555-010-2233", "010-2233"),
         ("+1.555.010.2233", "555.010.2233"),
-        ("+34-612 345 678", "612 345 678"),
+        ("06.12.34.56.78", "12.34.56.78"),
+        ("(684)-566-8025", "566-8025"),
+        ("+44 (020).7946 0958", "7946 0958"),
+        ("$50 612 345 678", "612 345 678"),
     ],
 )
-def test_a_phone_number_is_found_without_its_first_groups(number, said) -> None:
+@pytest.mark.parametrize("after", [" now", ": call me now", " 24 hours", " 5 mins"])
+def test_a_long_number_is_found_without_its_first_groups(number, said, after) -> None:
     """As before this change, also with the spaces that a phone puts in, which hold a line."""
     for gap in (" ", "\u00a0", "\u202f"):
-        for before, after in (("call ", " now"), ("", ": call me now")):
-            held = before + number.replace(" ", gap) + after
-            index = Index([Body("0", "s", "0", held)])
-            for quote in (said + after, said.replace(" ", gap) + after):
-                assert find(quote, index).total == 1, (quote, held)
-                assert find_every(quote, index).total == 1, (quote, held)
-                a = held.index(said.replace(" ", gap))
-                assert not cuts(held, a, len(held)), held  # and the tracer says so too
+        held = "call " + number.replace(" ", gap) + after
+        index = Index([Body("0", "s", "0", held)])
+        for quote in (said + after, said.replace(" ", gap) + after):
+            assert find(quote, index).total == 1, (quote, held)
+            assert find_every(quote, index).total == 1, (quote, held)
+        assert not cuts(held, held.index(said.replace(" ", gap)), len(held)), held  # the tracer too
 
 
 @pytest.mark.parametrize(
-    ("amount", "cut"),
+    ("quoted", "held"),
     [
-        ("20 000 000", "000 000"),
-        ("12 345 678 kg", "345 678 kg"),
-        ("€ 12 345 678", "345 678"),
-        ("12 345 678,50", "345 678,50"),
-        ("1.234.567.890", "234.567.890"),
-        ("+1 500", "500"),
+        ("call 555-010-2233", "call 555-010-2233-15 now"),
+        ("call 612 345 678", "call 612 345 678 500 euros"),
+        ("call 06.12.34.56", "call 06.12.34.56.78"),
     ],
 )
-def test_an_amount_as_long_as_a_phone_number_is_still_whole(amount, cut) -> None:
-    for gap in (" ", "\u00a0"):
-        held = f"send {amount.replace(' ', gap)} now"
-        quote = f"{cut.replace(' ', gap)} now"
-        index = Index([Body("0", "s", "0", held)])
-        assert not find(quote, index).found and not find_every(quote, index).found, held
-        assert cuts(held, held.index(quote), len(held)), held
+def test_a_long_number_is_found_without_its_last_groups(quoted, held) -> None:
+    index = Index([Body("0", "s", "0", held)])
+    assert find(quoted, index).total == find_every(quoted, index).total == 1
+    assert not cuts(held, 0, len(quoted))
+
+
+def test_a_long_line_with_many_numbers_is_looked_up_in_time() -> None:
+    """In line with its length: 40,000 characters took 20 s when every number read all the text."""
+    message = ", ".join(f"{i} bags for him" for i in range(2500)) + ", call me now"
+    index = Index([Body("0", "s", "0", message)])
+    began = time.perf_counter()
+    for k in range(40):
+        find_every(f"{k}) bags for him, call me now", index)
+    assert time.perf_counter() - began < 6
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("000 000 now", "send 20 000 000 now"),
+        ("500 000 000 now", "send 2 500 000 000 now"),
+        ("345 678 kg now", "send 12 345 678 kg now"),
+        ("345 678,50 now", "send 12 345 678,50 now"),
+        ("500 000.50 now", "send 1 500 000.50 now"),
+        ("send 1 500 000", "send 1 500 000.50 now"),
+        ("send $1234567", "send $1234567.50 now"),
+        ("500 now", "send +1 500 now"),
+        ("5551234 now", "send $5551234 now"),
+        ("345 678 now", "call +34 612 345 678 now"),  # six digits do not say which number it is
+    ],
+)
+def test_an_amount_of_any_length_is_not_cut(quoted, held) -> None:
+    index = Index([Body("0", "s", "0", held)])
+    assert not find(quoted, index).found and not find_every(quoted, index).found
+    at = held.index(quoted)
+    assert cuts(held, at, at + len(quoted))
 
 
 @pytest.mark.parametrize(
@@ -1208,6 +1238,11 @@ def test_an_amount_as_long_as_a_phone_number_is_still_whole(amount, cut) -> None
         ("2) on my way", "on my way", "leaving at 5 on my way"),
         ("Petrov: 2) call me", "call me", "after 5 call me"),
         ("2 - call me", "call me", "after 5 call me"),
+        ("2) kids are asleep", "kids are asleep", "3 kids are asleep"),
+        ("1. H4S: over 55?", "H4S: over 55?", "at Store 2.\nH4S: over 60?"),
+        ("1. 4 GB: up to 4 GB", "4 GB: up to 4 GB", "ok"),
+        ("+1 555 010 2233: minutes away", "minutes away", "10 minutes away"),
+        ("+1 555 010 2233: minutes away", "minutes away", "10) minutes away"),
         ("2) ... call me", "call me", "after 5 call me"),
     ],
 )
@@ -1228,6 +1263,7 @@ def test_a_lists_number_is_not_one_inside_a_message(conn, line, held, beside) ->
         ("3) call me now", "ok\n4) call me now"),
         ("500: call me now", "he owes 500.50: call me now"),
         ("500 - call me now", "he owes 700 \u2014 call me now"),
+        ("1. Petrov: call me now", "2. Petrov: call me now"),
     ],
 )
 def test_a_number_that_opens_a_line_or_has_its_mark_is_another(line, held) -> None:
@@ -1487,6 +1523,7 @@ def test_no_message_text_stays_in_the_number_cache_once_a_case_is_locked() -> No
     encryption.forget_all()
     assert not whole_numbers.cache_info().currsize
     assert not spaced_thousands.cache_info().currsize
+    assert not match._folded_once.cache_info().currsize
 
 
 @pytest.mark.parametrize(
@@ -1502,3 +1539,80 @@ def test_a_word_or_number_said_twice_with_another_number_is_not_found(quoted, he
     assert not find(quoted, index).found
     out = find_every(quoted, index)
     assert (out.found, set(out.cut)) == ([], {"m0"})
+
+
+@pytest.mark.parametrize(
+    ("line", "held", "beside"),
+    [
+        ("612 345 678 | call me now", "call me now", "3 - call me now"),
+        ("Petrov: 0 800 123 456 | call me now", "call me now", "after 3 | call me now"),
+        ("(919) 555-0142 | bring it", "bring it", "2) bring it"),
+    ],
+)
+def test_a_senders_number_before_a_bar_is_not_compared(line, held, beside) -> None:
+    index = Index([Body("0", "s", "0", held), Body("1", "s", "1", beside)])
+    assert "0" in [f.record_id for f in find(line, index).found]
+    assert "0" in [f.record_id for f in find_every(line, index).found]
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        ("3... no me \u2013 ok 8:30 now ok", "900 no me ok 900 now ok"),
+        ("Petrov: 3... bring it: call me now", "500 bring it call me now"),
+    ],
+)
+def test_a_number_before_three_dots_is_no_list_number(line, held) -> None:
+    index = Index([Body("0", "s", "0", held)])
+    assert not find(line, index).found and not find_every(line, index).found
+    assert set(find_every(line, index).cut) == {"0"}
+
+
+@pytest.mark.parametrize(
+    ("line", "held", "found"),
+    [
+        ("500 - call me now", ["he owes 500.50: call me now"], []),
+        ("1. need 2: call me now", ["need 2.5: call me now"], []),
+        ("2) call me back", ["call me back", "at 7, call me back"], ["0"]),
+        (
+            "2) call me back",
+            ["at 7, call me back, ok call me back"],
+            ["0"],
+        ),  # it stands there once without
+        ("2) call me back", ["call mom at 7\ncall me back"], ["0"]),  # on a line of its own
+        ("2) kids are asleep", ["3 kids are asleep", "ok\nkids are asleep"], ["1"]),
+        ("нужно 2: call me now", ["he owes 2.5: call me now"], []),
+        # a label's own time, date or phone number is not the message's
+        ("8:14: call me now", ["at 9 call me now"], ["0"]),
+        ("3/14/2026 8:14 PM - call me now", ["at 9 call me now"], ["0"]),
+        ("+1 555 010 2233: call me now", ["at 9 call me now"], ["0"]),
+        # nor are the first digits of a long number that the line has without them
+        ("1) 612 345 678 is mine", ["+34 612 345 678 is mine"], ["0"]),
+    ],
+)
+def test_a_message_with_another_number_right_in_front_is_left_out(conn, line, held, found) -> None:
+    index = Index([Body(str(i), "s", str(i), text) for i, text in enumerate(held)])
+    out = find_every(line, index)
+    others = {str(i) for i in range(len(held))} - set(found)
+    assert ([f.record_id for f in out.found], set(out.cut)) == (found, others)
+    assert [f.record_id for f in find(line, index).found] == found
+    _say(conn, *held)
+    lk = look_up(conn, line, 1, Index.from_db(conn))
+    assert (lk.found, lk.loose, lk.near) == (len(found), 0, len(others))
+
+
+def test_every_front_and_mark_with_another_number_in_front_of_the_same_words() -> None:
+    """No line is found behind another number, whatever marks stand behind the two and whatever
+    stands in front of them; and the words alone, in a third message, are still found."""
+    marks = (": ", ") ", "] ", "> ", "| ", " - ", " \u2013 ", " \u2014 ")
+    numbers = ("500", "500.50", "-500", "$500", "1,500", "2 1/2", "2")
+    fronts = ("{}", "1. need {}", "3) owe him {}", "#3 {}", "ok {}", "Petrov: {}")
+    for front, ours, theirs in product(fronts, marks, (*marks, ", ", " ")):
+        for mine, other in permutations(numbers, 2):
+            line = f"{front.format(mine)}{ours}call me now"
+            index = Index([Body("0", "s", "0", f"he owes {other}{theirs}call me now")])
+            assert not find(line, index).found and not find_every(line, index).found, line
+            assert set(find_every(line, index).cut) == {"0"}, line
+        plain = Index([*index.bodies, Body("1", "s", "1", "call me now")])
+        if theirs in (", ", " "):
+            assert [f.record_id for f in find(line, plain).found] == ["1"], line

@@ -29,13 +29,16 @@ line alone.
 3. Every match is checked again from the stored message body before it is stored: the paired
    spans must agree under the method's own rule, start and end on word boundaries, and cut no
    number short: "need 2" is not found in "need 2.5 kilos" or "need 2 1/2", nor "500" in
-   "$500", nor "6 kilos" in "5-6 kilos", nor "500" in "1 500". A match
+   "$500", nor "6 kilos" in "5-6 kilos", nor "500" in "1 500".
+   A long number may be quoted without its first or last groups, with seven digits or more of it
+   ("612 345 678" in "+34 612 345 678"). A match
    that fails is dropped and counted in the audit log, never shown; one refused only for cutting a number short is not counted there, and its
    message is shown under "Not found" as holding other symbols or numbers.
    Where a message holds the whole line but for a number, the line is not found by only the words
    after its colon, dash or bracket, in any message. Numbers are compared as written, after spacing
    and quotation marks ("1,500" is not "1500", nor "3)" "4)"); the time and date of a printed label
-   are not compared.
+   are not compared. Nor is it found by them in a message that has another number right in front of
+   them ("2) call me" in "at 7, call me"); only that message is left out.
 
 **The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
 used by the Exhibits page, the exhibit's page, the report and the request letter. A line or
