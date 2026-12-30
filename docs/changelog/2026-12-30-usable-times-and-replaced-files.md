@@ -23,6 +23,11 @@
   - **A removal and its log entry are one write.** The rows went first and the entry after, so a
     disk that filled up between the two left a file gone and the log silent. The same holds now
     for a report Mabillon takes back at import (wrong date order, no report tables).
+  - **A refused report that could not be taken back is named, and no audit starts.** On a nearly
+    full disk such a report stayed in the case, its dates read in the order just refused, while
+    the page said "Not added". Now the import, the case page and Set up say that it is still
+    there and why, the audit does not start, and Mabillon takes it out when the case opens again
+    with room. A report imported from the command line is left as it is.
   Versions: assumption filler 42; absence 1.4.4, caller 1.2.5, count 1.6.7, nearest 1.1.4, time
   1.6.8, weekday 1.2.6; alternatives 1.2.5; report 0.58.0; citation tracer 0.14.0 (it has its own
   copy of the date rule and reads the changed words).
@@ -38,7 +43,7 @@
   encrypted: it shows, stays while the disk is full, and is gone once the case opened with room.
   Every test file but the held-out case's was run; the tests that name a changed sentence or
   version were updated. Joined with #401's last commit, the test files either change touches were
-  run again: all pass. Eval numbers: from CI, in the PR.
+  run again: all pass. A refused import was also tried on a disk that was really full. Eval numbers: from CI, in the PR.
   Wiping took 0.4 s on a made-up phone of 201,954 messages, 1.2 s on the same case encrypted
 - Open: an import's rows and the reader's own log entries are one write, but the entry that names
   the examiner comes after: if only that one fails, the screen says "Not added" though the file is

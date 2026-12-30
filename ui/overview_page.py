@@ -94,6 +94,7 @@ def overview(
         )
     if to_wipe(conn):
         out.append(k.limit(e(NOT_CLEARED)))
+    out += [k.limit(e(r.text)) for r in ready if r.held]
     out.append(f"<div class='ov-top'>{_next(page, st, held)}{_results(st)}</div>")
     # the question about each phone's time zone: near the top while a result waits for it, or the
     # first audit is still to come
