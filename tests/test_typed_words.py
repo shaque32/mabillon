@@ -15,6 +15,7 @@ import pytest
 
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.claims import extract, propose
+from core.claims.whole import job as whole_job
 from core.identity.links import link_id
 from core.ingest import govdoc
 from core.review import actions
@@ -160,14 +161,17 @@ def test_a_word_in_the_reason_for_removing_a_file_or_a_backups_folder(tmp_path, 
 
 
 def test_no_claim_gets_an_id_that_holds_a_word() -> None:
-    """The two places a claim enters a case. Typed: `add_claim` refuses it (above). Proposed: code
-    makes the id from the paragraph's id, a hash and numbers, and no word of a document or a model
-    goes in. Nothing takes a claim in from a file or a bundle."""
+    """The three places a claim enters a case. Typed: `add_claim` refuses it (above). Proposed, from
+    one paragraph or from the whole document (off as shipped): code makes the id from the
+    paragraph's id, a hash and numbers, and no word of a document or a model goes in. Nothing
+    takes a claim in from a file or a bundle."""
     root = Path(actions.__file__).parents[2]
     files = [p for part in ("core", "ui") for p in (root / part).rglob("*.py")]
     into = {p for p in files if re.search(r"INSERT[^\"]* INTO claims\b", p.read_text("utf-8"))}
-    assert into == {Path(actions.__file__), Path(propose.__file__)}
+    assert into == {Path(m.__file__) for m in (actions, propose, whole_job)}
     made = Path(extract.__file__).read_text("utf-8")
     assert 'claim_id, kind = f"claim:{paragraph.id}:{len(out) + 1}"' in made
     assert "id=claim_id," in made
+    whole = Path(whole_job.__file__).read_text("utf-8")
+    assert 'id=f"claim:{home.id}:{count[home.id]}"' in whole
     assert 'id=f"para:{key}:{r.page}:{r.para_no}"' in Path(govdoc.__file__).read_text("utf-8")
