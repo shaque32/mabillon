@@ -51,6 +51,7 @@ from core.audit.checks._common import (
     channel_ok,
     in_window,
     involves_all,
+    length_fits,
     local_str,
     messages_by_id,
     messages_for_accounts,
@@ -902,8 +903,8 @@ def _clock_rows(case: Case, a: Assumption, claimed: dict[str, list[Row]]) -> lis
         sources = set(case.data.sources_for(p.device_ids))
         rows = calls_for_accounts(case.data, set().union(*party_ids))
         if p.duration_s:
-            lo, hi = p.duration_s
-            rows = [r for r in rows if r.duration_s is not None and lo <= r.duration_s <= hi]
+            length = p.duration_s
+            rows = [r for r in rows if length_fits(case.data, r.id, r.duration_s, length)]
         return [
             r
             for r in rows

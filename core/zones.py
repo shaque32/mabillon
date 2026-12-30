@@ -22,7 +22,9 @@ import json
 import math
 import re
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
@@ -136,13 +138,51 @@ def set_aside_zones(conn: sqlite3.Connection) -> dict[str, tuple[str, str, str]]
     return {did: g for did, g in _newest_given(conn).items() if did in changed}
 
 
+# The phone-zone hold (core/audit/zone_hold.py) runs a check again as if the phones in question
+# had been in another zone. While it does, every reader of those phones' zone reads that zone, so
+# the check sees the case as it would be had their files stated it; every other phone (one whose
+# zone the examiner gave, one whose file states another zone, one with none) stays as it is.
+_READ_AS: ContextVar[str | None] = ContextVar("zones_read_as", default=None)
+_READ_AS_PHONES: ContextVar[frozenset[str]] = ContextVar(
+    "zones_read_as_phones", default=frozenset()
+)
+
+
+@contextmanager
+def read_as(zone: str, phones: Iterable[str]) -> Iterator[None]:
+    """Inside this block the zone of each of `phones` reads as `zone` (device_zones, and the
+    zone a near miss says the extraction recorded). Only the phone-zone hold uses it, to run a
+    check again as if those phones had been in another zone."""
+    token = _READ_AS.set(zone)
+    token_p = _READ_AS_PHONES.set(frozenset(phones))
+    try:
+        yield
+    finally:
+        _READ_AS_PHONES.reset(token_p)
+        _READ_AS.reset(token)
+
+
+def reading_as() -> str | None:
+    """The zone the phones in question read as inside read_as, else None."""
+    return _READ_AS.get()
+
+
+def reading_phones() -> frozenset[str]:
+    """The phones whose zone reads as reading_as() inside read_as (empty outside)."""
+    return _READ_AS_PHONES.get() if _READ_AS.get() is not None else frozenset()
+
+
 def device_zones(conn: sqlite3.Connection) -> dict[str, str | None]:
     """Device id -> the zone text Mabillon reads the phone's times in: the extraction's own
     (devices.timezone) when it records one, else the zone the expert gave, else None. An
-    expert's zone never replaces one the extraction records."""
+    expert's zone never replaces one the extraction records. Inside read_as, each phone in
+    question reads as that zone."""
+    forced, moved = _READ_AS.get(), _READ_AS_PHONES.get()
     given = given_zones(conn)
     return {
-        did: tz if tz else (given[did][0] if did in given else None)
+        did: forced
+        if forced is not None and did in moved
+        else (tz if tz else (given[did][0] if did in given else None))
         for did, tz in conn.execute("SELECT id, timezone FROM devices ORDER BY id")
     }
 

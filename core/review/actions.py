@@ -575,6 +575,47 @@ def set_claim_status(
         )
 
 
+def set_type_back(
+    conn: sqlite3.Connection, claim_id: str, actor: str, clock: Clock | None = None
+) -> ClaimType:
+    """Give a claim whose type code changed (core/claims/safe_type.py) the type the model gave it
+    again, and nothing else: no other claim, no other type, never the claim's words. The rules
+    may then let checks alone support it, so it is the expert's own logged decision. Returns the
+    type."""
+    from core.claims.left_out import retyped
+    from core.claims.safe_type import TYPE_BACK_ACTION
+
+    _expert(actor)
+    row = conn.execute("SELECT claim_type, status FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if row is None:
+        raise ReviewError(f"no claim {claim_id}")
+    if row[1] == ClaimStatus.REMOVED.value:
+        raise ReviewError("this claim was removed")
+    moved = retyped(conn).get(claim_id)
+    if moved is None:
+        raise ReviewError("code did not change this claim's type, so there is nothing to set back")
+    if moved.back_by or row[0] != moved.code:
+        raise ReviewError(f"this claim's type is already {row[0].replace('_', ' ')}")
+    if conn.execute("SELECT 1 FROM pipeline_runs WHERE status = 'running' LIMIT 1").fetchone():
+        raise ReviewError("the audit is running; set the type back when it ends")
+    back = ClaimType(moved.model)
+    with conn:
+        conn.execute("UPDATE claims SET claim_type = ? WHERE id = ?", (back.value, claim_id))
+        audit_log.append(
+            conn,
+            _now(clock),
+            actor,
+            TYPE_BACK_ACTION,
+            {
+                "claim_id": claim_id,
+                "claim_type": back.value,
+                "was": moved.code,
+                "words": moved.words,
+            },
+        )
+    return back
+
+
 # ---------------------------------------------------------------- identity
 
 
@@ -678,41 +719,16 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
     it ("ALEXANDER SOKOLOV"). A person is only a name: nothing ties them to an account until an
     expert confirms a link. Refused when the name would make another person's name ambiguous
     for the assumption filler (same whole name or same surname). Returns the person id."""
-    from core.identity.aliases import forms, name_keys, person_names
     from core.identity.links import person_id_for, tokens
 
     _expert(actor)
     name = " ".join(name.split())
-    words = tokens(name)
-    if not words or len(name) > 120:
+    if not tokens(name) or len(name) > 120:
         raise ReviewError("enter the name as the document writes it (up to 120 characters)")
-    rows = list(conn.execute("SELECT id, name FROM persons ORDER BY id"))
-    for pid, other in rows:
-        theirs = tokens(other)
-        if not theirs:
-            continue
-        mine = {" ".join(words), words[-1]}
-        if mine & {" ".join(theirs), theirs[-1]}:
-            raise ReviewError(
-                f"{name} would also match {other} ({pid}); the audit could not tell them apart"
-            )
-    taken = name_keys(name)
-    for pid, (other, aliases) in person_names(conn).items():
-        for a in aliases:
-            if forms(a) & taken:
-                raise ReviewError(
-                    f"{name} would also match {other} ({pid}), whom the document also calls "
-                    f"{a}; the audit could not tell them apart"
-                )
-    from core.review import account_names
-
-    for f, what in account_names.forms(conn).items():
-        if f in taken:  # a number named first (Codex on #209)
-            raise ReviewError(
-                f"{name} would also match {what}, as the expert named it; the audit could not "
-                "tell them apart"
-            )
-    pid = person_id_for(name, (r[0] for r in rows))
+    clash = person_clash(conn, name)
+    if clash is not None:
+        raise ReviewError(clash[1])
+    pid = person_id_for(name, (r[0] for r in conn.execute("SELECT id FROM persons")))
     now = _now(clock)
     with conn:
         conn.execute(
@@ -720,6 +736,38 @@ def add_person(conn: sqlite3.Connection, name: str, actor: str, clock: Clock | N
         )
         audit_log.append(conn, now, actor, "person.add", {"person_id": pid, "name": name})
     return pid
+
+
+def person_clash(conn: sqlite3.Connection, name: str) -> tuple[str, str] | None:
+    """What a new person of this name would also match, so that the audit could not tell the two
+    apart: what it is ("Daniel Petrov"), and the sentence that refuses the name. None when the
+    name can be added."""
+    from core.identity.aliases import forms, name_keys, person_names
+    from core.identity.links import tokens
+    from core.review import account_names
+
+    words = tokens(name)
+    for pid, other in conn.execute("SELECT id, name FROM persons ORDER BY id"):
+        theirs = tokens(other)
+        if words and theirs and {" ".join(words), words[-1]} & {" ".join(theirs), theirs[-1]}:
+            return other, (
+                f"{name} would also match {other} ({pid}); the audit could not tell them apart"
+            )
+    taken = name_keys(name)
+    for pid, (other, aliases) in person_names(conn).items():
+        for a in aliases:
+            if forms(a) & taken:
+                return other, (
+                    f"{name} would also match {other} ({pid}), whom the document also calls "
+                    f"{a}; the audit could not tell them apart"
+                )
+    for f, what in account_names.forms(conn).items():
+        if f in taken:  # a number named first (Codex on #209)
+            return what, (
+                f"{name} would also match {what}, as the expert named it; the audit could not "
+                "tell them apart"
+            )
+    return None
 
 
 def remove_person(
@@ -940,6 +988,41 @@ def set_device_zone(
             {"device_id": device_id, "label": label, "zone": name or None},
         )
     return name or None
+
+
+def answer_zone_question(
+    conn: sqlite3.Connection,
+    device_id: str,
+    answer: str,
+    actor: str,
+    clock: Clock | None = None,
+) -> str:
+    """The expert answers, once per phone, the question the phone-zone hold asks (signed
+    2026-12-25, core/audit/zone_hold.py): "Was this phone in <zone> on every date its claims
+    name?" `answer` is one of zone_hold.KEPT, OTHER or UNKNOWN; none is chosen in advance. It
+    is the expert's statement, not a finding: the report lists it with who gave it and when. Only
+    "Yes, it kept this zone" lets results that another zone would change stand; the other two
+    keep them waiting, and "I don't know" lists the phone in Limitations. The answer can be
+    changed later: the claims it touches read "Not current" until the next audit. Refused for a
+    phone whose zone its file does not state (nothing to ask). Returns the answer recorded."""
+    from core.audit import zone_hold
+
+    _expert(actor)
+    if answer not in {k for k, _ in zone_hold.CHOICES}:
+        raise ReviewError("choose one of the three answers")
+    asked = {did: (label, zone) for did, label, zone in zone_hold.asked(conn)}
+    if device_id not in asked:
+        raise ReviewError(f"no phone {device_id} whose file states its zone")
+    label, zone = asked[device_id]
+    with conn:
+        audit_log.append(
+            conn,
+            _now(clock),
+            actor,
+            zone_hold.ANSWER_ACTION,
+            {"device_id": device_id, "label": label, "zone": zone, "answer": answer},
+        )
+    return answer
 
 
 def name_account(

@@ -16,6 +16,7 @@ from core.audit.checks.count import (
     each_way_rests_on_look_alikes,
     fewest_messages,
     look_alike,
+    look_alike_groups,
     look_alikes_matter,
 )
 
@@ -147,3 +148,18 @@ def test_a_sides_rows_are_read_beside_rows_that_name_no_receiver() -> None:
     other = Row("m9", "message", "src", "TikTok", "acct:b", (), T0 + timedelta(seconds=1), None,
                 "fine", direction="outgoing")  # fmt: skip
     assert fewest_messages(mine, [*mine, other]) == 2
+
+
+def test_a_record_of_two_texts_repeats_a_row_with_either_of_them() -> None:
+    """A message stored once whole and once with a second text is still one message."""
+    near = T0 + timedelta(seconds=1)
+    for both in ("ok\n‖\nsee you", "see you\n‖\nOK"):
+        assert look_alike([row(1, "ok", T0), row(2, both, near)]) == 1
+        assert look_alike([row(1, both, T0), row(2, "ok", near)]) == 1
+    assert look_alike([row(1, "see", T0), row(2, "ok\n‖\nsee you", near)]) == 0
+    # it may be either of two rows, so the three are one group, in time order
+    rows = [row(1, "ok", T0), row(2, "see you", T0), row(3, "ok\n‖\nsee you", near)]
+    (group,) = look_alike_groups(rows)
+    assert [r.id for r in group] == ["m1", "m2", "m3"]
+    # one text written in both is no second copy of itself
+    assert look_alike([row(1, "ok\n‖\nOK ", T0)]) == 0

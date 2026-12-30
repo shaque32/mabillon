@@ -23,6 +23,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.near_misses import BAR
 from eval.fidelity.signs import LABEL_END, holds, same_signs
 
 HOUR = timedelta(hours=1)
@@ -157,7 +158,6 @@ class Counts:
         self.bad: list[tuple[str, str, str]] = []  # page, shown, detail
         self.read: Counter[str] = Counter()
         self._stretches: dict[int, list[Stretch]] = {}
-        self.units: dict[str, dict[str, object]] = {}
 
     def close(self) -> None:
         self.c.close()
@@ -345,8 +345,6 @@ class Counts:
         ):
             says = tuple(map(number, m.groups()))
             self.same(page, "messages not quoted", says, (t["runs"], t["left"], t["between"]), m[0])
-        for label, passages, _ in units:
-            self.units[label] = {**self.totals(passages)}
 
     def totals(self, passages: list[dict[str, object]]) -> dict[str, int]:
         """Counts over passages, one message seen on two phones counted once."""
@@ -486,12 +484,16 @@ class Counts:
         self.same(
             page, "not quoted, by another sender", pair, (others if senders else 0, n_left), line
         )
-        cut = sum(
-            any(words(x) for x in re.split(r"<mark>.*?</mark>", _body(x), flags=re.S))
-            and "<mark>" in x
-            for k, _, x in shown
-            if k == " pick"
+        picked = [re.split(rf"\n{BAR}\n", _body(x)) for k, _, x in shown if k == " pick"]
+        cut = 0
+        for held in picked:  # of a message of two texts, those the words were found in
+            marked = [t for t in held if "<mark>" in t]
+            rest = [re.split(r"<mark>.*?</mark>", t, flags=re.S) for t in marked]
+            cut += bool(marked) and all(any(words(x) for x in parts) for parts in rest)
+        two = says(
+            r"(\d+) (?:tagged )?messages? (?:[^.]{1,60}? quotes? )?holds? two different texts"
         )
+        self.same(page, "of two texts", two, sum(len(held) > 1 for held in picked), line)
         self.same(page, "quoted in part", says(r"quotes only part of (\d+) messages?"), cut, line)
         self.pauses(page, line, th, a, b)
         self.dividers(page, shown, th, a, b)
@@ -625,24 +627,6 @@ class Counts:
         if m:
             rows = m[3].count("<tr") - m[3].count("<thead")
             self.same(page, "rows shown", number(m[1] or m[2]), rows, line)
-
-    def claim_note(self, page: str, text: str) -> None:
-        """A claim page's line about its paragraph's quotes, against the Selection page."""
-        for m in re.finditer(r"Selection audit: (.*?) This does not change", plain(text)):
-            line = m[1]
-            n = re.match(
-                r"(.+?) quotes ([\d,]+) messages? from ([\d,]+) exchanges?; (?:([\d,]+) other"
-                r" messages? in (?:that|those) exchanges? (?:is|are) not quoted anywhere in the"
-                r" document(?:, ([\d,]+) of them between)?|every message)",
-                line,
-            )
-            t = self.units.get(n[1]) if n else None
-            if n is None or t is None:
-                self.unread(page, line, "a selection line whose counts no check reads")
-                continue
-            says = tuple(map(number, n.groups()[1:]))
-            true = (t["picked"], t["runs"], t["left"], t["between"])
-            self.same(page, "a claim's selection line", says, true, line)
 
     # ---- quiet stretches
 

@@ -15,9 +15,9 @@ reviews evidence, so this re-decides instead:
   exactly as in a full run. A violation rolls back and marks the run failed.
 - A run audited under rules older than one in INPUTS_CHANGED_AT is refused: its assumptions
   were built the old way, so only a full audit can give a verdict under the current rules.
-- Claims removed since the run are skipped. Claims whose text the expert edited since the run,
-  and claims added since, are left out with a reason: their assumptions were built from other
-  text, or never built, so only a full audit can check them.
+- Claims removed since the run are skipped. Claims whose text or type the expert changed since
+  the run, and claims added since, are left out with a reason: their assumptions were built from
+  another text or type, or never built, so only a full audit can check them.
 - An expert's confirmation or override of a claim's verdict carries to the new run when the
   rules give that claim exactly the verdict they gave before (same verdict, reasons, coverage
   and cited records): nothing the expert signed off on changed. It is logged as verdict.carry,
@@ -40,7 +40,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from core import build, db, pipeline
-from core.audit import invariants, near_miss, rules, testability
+from core.audit import checks, invariants, near_miss, rules, testability
+from core.audit._local_model import CODE_VERSION_PARAM
+from core.audit.assumption_filler import FILLER_VERSION
 from core.contracts import (
     CONTRACTS_VERSION,
     PipelineRunStatus,
@@ -51,7 +53,7 @@ from core.contracts import (
 )
 from core.review import audit_log
 from core.review.actions import ReviewError, _expert
-from core.review.status import edited_after
+from core.review.status import edited_after, type_changed_after
 
 Clock = Callable[[], datetime]
 MODE = "rules_only"
@@ -88,6 +90,7 @@ class RedecideResult:
     skipped: dict[str, str] = field(default_factory=dict)  # claim id -> why
     carried: list[str] = field(default_factory=list)  # expert verdict decisions kept
     lapsed: list[str] = field(default_factory=list)  # ...and those whose verdict changed
+    older_checks: str = ""  # said when the reused checks were made under older rules
 
 
 CARRY_ACTION = "verdict.carry"
@@ -197,6 +200,27 @@ def _new_run_id(conn: sqlite3.Connection, now: datetime) -> str:
     return run_id
 
 
+def _older_versions(
+    conn: sqlite3.Connection, evidence_from: str, manifest: dict, components: dict | None = None
+) -> bool:
+    """True when a check the audit stored, or its assumption filler, has another version now, or
+    the phone-zone hold did not judge its checks (an audit before the hold, or with it off)."""
+    if components is not None and components.get("zone_hold") != pipeline.HOLD_COMPONENT:
+        return True
+    now = {c.name: c.version for c in checks.create(conn)}
+    stored = pipeline.load_checks(conn, [i for m in manifest.values() for i in m["checks"]])
+    if any(now.get(c.check_name, c.check_version) != c.check_version for c in stored):
+        return True
+    return any(
+        json.loads(params or "{}").get(CODE_VERSION_PARAM, FILLER_VERSION) != FILLER_VERSION
+        for (params,) in conn.execute(
+            "SELECT params_json FROM model_runs WHERE pipeline_run_id = ? AND purpose ="
+            " 'assumptions'",
+            (evidence_from,),
+        )
+    )
+
+
 def redecide(
     conn: sqlite3.Connection, requested_by: str, clock: Clock | None = None
 ) -> RedecideResult:
@@ -222,6 +246,19 @@ def redecide(
         run_id=_new_run_id(conn, now), from_run=src["run_id"], fake=bool(src.get("fake"))
     )
     evidence_from = src.get("evidence_from_run", src["run_id"])
+    made = conn.execute(
+        "SELECT rule_version FROM pipeline_runs WHERE id = ?", (evidence_from,)
+    ).fetchone()
+    if made is not None and made[0] != rules.RULE_VERSION:
+        result.older_checks = (
+            f"The checks are those of the audit made under rules {made[0]}. A check added since "
+            f"has not run: only the full audit runs it."
+        )
+    elif _older_versions(conn, evidence_from, src["manifest"], src.get("components") or {}):
+        result.older_checks = (
+            "The assumptions and checks were made by an older version of the code. Only the full "
+            "audit makes them again."
+        )
     cfg = {
         "mode": MODE,
         "from_run": src["run_id"],
@@ -255,6 +292,7 @@ def redecide(
         )
     manifest_in: dict[str, dict[str, list[str]]] = src["manifest"]
     edited = edited_after(conn, src["started_at_utc"])
+    retyped = type_changed_after(conn, src["started_at_utc"])
     manifest: dict[str, dict[str, list[str]]] = {}
     accepted = testability.accepted_in(conn, src)  # the step's proposals the audit used
     priors = _priors(conn, src["run_id"])
@@ -272,6 +310,9 @@ def redecide(
                     continue
                 if claim.id in edited:
                     result.skipped[claim.id] = "text edited after the audit; run the full audit"
+                    continue
+                if claim.id in retyped:  # another type asks for other assumptions
+                    result.skipped[claim.id] = "type changed after the audit; run the full audit"
                     continue
                 assumptions = pipeline.load_assumptions(conn, items["assumptions"])
                 checks = pipeline.load_checks(conn, items["checks"])
@@ -336,6 +377,9 @@ def redecide(
                     },
                     "not_tested": {
                         k: v for k, v in src.get("not_tested", {}).items() if k in manifest
+                    },
+                    "not_tested_records": {
+                        k: v for k, v in src.get("not_tested_records", {}).items() if k in manifest
                     },
                 },
             )

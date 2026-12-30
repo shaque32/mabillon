@@ -388,8 +388,7 @@ def test_a_lock_whose_key_file_fails_still_lets_go_of_the_text(
             raise PermissionError(13, "Permission denied", str(path))
 
         monkeypatch.setattr(encryption, "read_key_file", refused)
-    with pytest.raises((encryption.EncryptionError, PermissionError)):
-        encryption.lock(path)
+    assert encryption.lock(path)  # the key noted when it was unlocked is enough
     assert r._records is None and not selection._INDEXES
     assert encryption.unlocked_key(key_id) is None
     r.retrieve(_wants("tonight"), conn, 20)  # the claim in hand

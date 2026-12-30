@@ -1,60 +1,82 @@
-"""The demo text trim on the Selection, Exhibits and Request letter pages (2026-12-09): each long
-explanation shows as one short line, its limit kept in view, with every word of the earlier
-wording in a "Read more" fold on the same page. The report's fragments (core/report/) are not
-changed; the screen folds them."""
+"""What Quoted messages (/selection) says of its own limits. What the count takes in and cannot
+show stands in view, in short lines; how the quotes were found, what was searched and what the
+files hold is one fold away, on the same page. The report prints the same check at length
+(core/report/selection.py), and its fragments are not changed."""
 
 from __future__ import annotations
 
 import html
 import re
 
-from core.report.selection import INTRO
-from tests.test_read_more import app, folds, get, visible  # noqa: F401
-from ui import selection_pages as sel
+from core.db import connect
+from core.report.selection import totals
+from core.selection.audit import selection_audit
+from tests.test_read_more import app, get, visible  # noqa: F401
 
 
 def text(fragment: str) -> str:
     """An HTML fragment's words, tags dropped and entities read."""
-    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", fragment)).split())
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", fragment)).split())
 
 
-def test_the_short_lines_are_the_reports_own_sentences_word_for_word():
-    lead = INTRO.partition("</p>")[0]
-    for sentence in sel.INTRO_SHORT:
-        assert sentence in lead
-    assert sel.PAIRED_SHORT in sel.PAIRED_INTRO
-    assert "the counts cover what was supplied" in sel.COVERAGE_TITLE
+def record(page: str) -> str:
+    """The words of a page's last fold."""
+    return text(page.split("<summary>For the record</summary>", 1)[1])
 
 
-def test_selection_opening_shows_its_limits_and_folds_the_whole_paragraph(app):  # noqa: F811
+def test_selection_keeps_what_its_count_means_and_cannot_show_in_view(app):  # noqa: F811
+    shown = text(visible(get(app, "/selection")))
+    assert (
+        "Around a quote means in the same conversation, with no pause longer than an hour. The "
+        "document may still describe a message it does not quote, and the two phone files may not "
+        "hold every message."
+    ) in shown
+    # how it was done waits in the fold
+    assert "found by code" not in shown and "Searched:" not in shown
+
+
+def test_selection_says_how_the_quotes_were_found_in_its_last_fold(app):  # noqa: F811
+    said = record(get(app, "/selection"))
+    for sentence in (
+        "7 match one message each, found by code, no AI (derived).",
+        "A quote is tied to a message only when code can tell which one it is: one message, or "
+        "the same one in two files, sent at most 2 minutes apart.",
+        "A message counts as not quoted when no quote of the document is found in it, so check "
+        "the quotes that need a look before relying on a count.",
+        "Nothing here changes a verdict.",
+    ):
+        assert sentence in said
+
+
+def test_selection_says_what_was_searched_and_what_the_files_can_show(app):  # noqa: F811
+    said = record(get(app, "/selection"))
+    assert (
+        "Searched: the text of 1,954 messages in item1.xlsx and item2.xlsx. Not searched: "
+        "translations, attachments, call logs, contacts and images."
+    ) in said
+    assert (
+        "Both files are curated reports: whoever made them chose which records went in. Their "
+        "export format is untested: check results against the source tool."
+    ) in said
+    # with no larger file in the case, that nothing could be compared, and how far that check
+    # was tried
+    assert (
+        "The case holds no larger file, a UFDR or a full extraction, to compare a curated report "
+        "with, so what it left out cannot be listed. That comparison is not yet checked on real "
+        "Cellebrite or AXIOM exports: synthetic data only."
+    ) in said
+
+
+def test_selection_gives_the_reports_own_numbers(app):  # noqa: F811
+    conn = connect(app.case.db)
+    audit = selection_audit(conn)
+    report = totals(audit.of("document"), audit.same)
+    conn.close()
     page = get(app, "/selection")
-    # one fold holds the opening paragraph and the definitions: every word, on the page
-    assert any(text(INTRO) in text(f) for f in folds(page))
-    assert "<details class='terms'>" not in page  # not a second fold beside the first
-    shown = text(visible(page))
-    assert " ".join(sel.INTRO_SHORT) in shown
-    assert "It is for the expert to weigh" not in shown  # the rest waits in the fold
-
-
-def test_selection_paired_check_keeps_untested_in_view_and_folds_the_paragraph(app):  # noqa: F811
-    page = get(app, "/selection")
-    # the report still prints the paragraph the screen folds: else the fold would not happen
-    assert any(text(sel.PAIRED_INTRO) in text(f) for f in folds(page))
-    shown = text(visible(page))
-    assert sel.PAIRED_SHORT in shown
-    assert "no model ranks anything" not in shown
-    # the paired check's own limit for this case stays in view
-    assert "so what it left out cannot be listed" in shown
-
-
-def test_selection_coverage_notice_names_its_limit_in_its_fold_title(app):  # noqa: F811
-    page = get(app, "/selection")
-    title = re.search(
-        r"<div class='banner'><details><summary>(<strong>What this can show.*?)</summary>"
-        r"(.*?)</details>",
-        page,
-    )
-    assert title is not None
-    assert text(title.group(1)) == "What this can show: the counts cover what was supplied"
-    body = text(title.group(2))
-    assert "cannot be shown or counted here: the counts cover what was supplied" in body
+    # the finding is the report's count: a message seen on two phones once
+    assert f"{report.left_out} messages sent around the government's quotes are not quoted" in page
+    said = record(page)
+    assert f"{report.between} of the {report.left_out} messages sit between two quoted ones" in said
+    # no message of the demo is left out around two paragraphs, so the rows add up to it
+    rows = [int(n) for n in re.findall(r"<td class='r'>(\d+)</td>", page)]
+    assert sum(rows) == report.left_out == 9

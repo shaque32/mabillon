@@ -87,6 +87,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
@@ -96,10 +97,12 @@ from eval.fidelity.check_counts import Counts  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.claim_state import ClaimStates  # noqa: E402
+from eval.fidelity.import_lines import two_lengths  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
+from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -130,11 +133,20 @@ MISMATCH = frozenset(
     }
 )  # fmt: skip
 # the pages a case has beside one for each claim and each evidence item
-SCREENS = ("claims", "gaps", "home", "identities", "report", "selection", "timeline")
+SCREENS = ("claims", "front", "gaps", "home", "identities", "report", "selection", "timeline")
+# the pages drawn again from the case word for word, each count, time and link worked out from its
+# rows and nothing left to a pattern: the checks that look for counts and times by their shape skip
+# these, and the rows themselves are held against the source like any other (Tracer.fields)
+WHOLE = frozenset(("evidence", "front", "gaps", "home", "identities", "selection"))
 # the words Mabillon never prints (docs/PRODUCT_STATUS.md): a rationale that uses one is withheld
 HELD_WORDS = re.compile(r"\b(?:guilty|innocent|leader|deleted)\b", re.IGNORECASE)
 
 EPOCH_MIN, EPOCH_MAX = 946684800, 2208988800  # 2000-01-01 to 2040-01-01, in seconds
+
+
+def kind_of(page: str) -> str:
+    """The kind of page a file holds: "claim_V001.html" is a claim's."""
+    return page.removesuffix(".html").partition("_")[0]
 
 
 @dataclass
@@ -190,6 +202,11 @@ def parse_ts(value: object) -> datetime | None:
 _TIME_COLUMN = re.compile(r"^(?!.*(?:zone|dur|elapsed|length|len_|update)).*(?:time|date)", re.I)
 
 
+# a UFDR record's text and its time, by the fields that may hold them
+_TEXT_FIELDS = frozenset({"body", "text", "message", "content"})
+_WHEN_FIELDS = frozenset({"timestamp", "datetime", "starttime"})
+
+
 @dataclass
 class Row:
     """One original row: every cell, as text."""
@@ -199,9 +216,26 @@ class Row:
     # the direction the row's own structure states where no cell names one: a UFDR message's
     # parties (the phone's owner as its sender or as a recipient)
     stated: str | None = None
+    # the texts that differ in a UFDR record's own fields (not in a message quoted inside it)
+    own: frozenset[str] = frozenset()
 
     def texts(self) -> list[str]:
         return [v for v in self.cells.values() if v]
+
+    def twice(self, value: str, fields: frozenset[str], sep: str) -> bool:
+        """Whether a value is two or more cells of these fields joined by `sep`: a UFDR record that
+        writes its text or its time twice is stored with both (docs/ingest/sides.md, "Written
+        twice")."""
+        held = {v for k, v in self.cells.items() if v and k.split("#", 1)[0].casefold() in fields}
+        return any(
+            value.startswith(v + sep)
+            and (value[len(v + sep) :] in held or self.twice(value[len(v + sep) :], fields, sep))
+            for v in held
+        )
+
+    def whole(self, body: str) -> bool:
+        """Whether a stored text holds each of the texts the record itself writes, and no other."""
+        return {x.strip() for x in body.split("\n‖\n")} == self.own
 
     def times(self) -> list[tuple[str, datetime]]:
         out = []
@@ -368,13 +402,26 @@ class Ufdr:
             if _tag(c) == "model"
         ]
 
+    @staticmethod
+    def _own(model: ET.Element) -> frozenset[str]:
+        """The texts a record writes in its own fields, spaces at the ends aside."""
+        said = {
+            (v.text or "").strip()
+            for f in model
+            if _tag(f) == "field" and (f.get("name") or "").casefold() in _TEXT_FIELDS
+            for v in f
+            if _tag(v) == "value"
+        }
+        return frozenset(said - {""})
+
     def _message_row(self, locator: str, chat: ET.Element, message: ET.Element) -> Row:
         """A chat message's own fields, with its chat's participants (whom it went to)."""
         cells = self._cells(message)
         for k, v in self._cells(chat, NESTED_ROWS).items():
             if k.split("#", 1)[0] in ("Identifier", "Name"):
                 cells[f"chat {k}"] = v
-        return Row(locator, cells, self._owner_side(message) or self._sender_side(message, chat))
+        side = self._owner_side(message) or self._sender_side(message, chat)
+        return Row(locator, cells, side, self._own(message))
 
     def _sender_side(self, message: ET.Element, chat: ET.Element) -> str | None:
         """The direction a message with no owner mark of its own takes from its chat, when the
@@ -439,7 +486,7 @@ class Ufdr:
             parent, model = model, inner[k]
         if parent is not model and parts[-1].startswith("Messages["):
             return [self._message_row(locator, parent, model)]
-        return [Row(locator, self._cells(model, NESTED_ROWS))]
+        return [Row(locator, self._cells(model, NESTED_ROWS), own=self._own(model))]
 
     def all_rows(self, type_name: str) -> list[Row]:
         """Each model of a type as a row; a chat's messages each a row of their own, so a
@@ -489,6 +536,8 @@ class Rec:
     direction: str | None = None
     # the names the case shows beside its parties, by identifier
     names: dict[str, str] = field(default_factory=dict)
+    # a call whose record the import lists as writing two different lengths
+    two_lengths: bool = False
 
 
 def _utc_said(r: Rec) -> str:
@@ -531,6 +580,9 @@ def case_records(case_db: Path) -> dict[str, Rec]:
     ):
         recs[rid] = Rec(rid, sid, loc, "contact", name, None, None, None, [ident or ""])
     held = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for rid in two_lengths(c):
+        if rid in recs:
+            recs[rid].two_lengths = True
     if "attachments" in held:
         for rid, sid, loc, mid, name in c.execute(
             "SELECT id, source_id, locator, message_id, file_name FROM attachments"
@@ -592,6 +644,26 @@ def tool_times(case_db: Path) -> set[str]:
                 out.update(_ISO_STAMP.findall(v or ""))
     c.close()
     return out
+
+
+def _tools(case_db: Path) -> list[str]:
+    c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+    try:
+        rows = c.execute("SELECT tool_name, tool_version FROM sources").fetchall()
+    finally:
+        c.close()
+    return [" ".join(x for x in r if x) for r in rows]
+
+
+def _accounts(case_db: Path) -> list[tuple[str, str, str, str, str | None]]:
+    """Every account the case holds: its id, file, place in the file, identifier and name."""
+    c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+    try:
+        return c.execute(
+            "SELECT id, source_id, locator, identifier, display_name FROM accounts ORDER BY id"
+        ).fetchall()
+    finally:
+        c.close()
 
 
 def page_reader(case_db: Path, zones: dict[str, str]) -> PageReader | None:
@@ -725,7 +797,8 @@ _CASE_ID_RE = re.compile(r"\(?(?:acct|person|dev|stip|link|para|contact):[^\s()]
 MABILLON_WORDS = frozenset(
     {
         "[call]", "[contact]", "incoming", "outgoing", "missed", "unknown", "call", "calls",
-        "from", "to", "duration", "not given", "s", "LEAPP UTC epoch", "UTC epoch seconds",
+        "from", "to", "duration", "not given", "two different lengths", "s",
+        "LEAPP UTC epoch", "UTC epoch seconds",
         "(untitled)", "(no name)",
         "(no file name)", "this phone", "used", "Phone", "FaceTime", "video", "audio", "Calls",
         "Messages", "contact list",
@@ -747,6 +820,8 @@ def unbalanced(span: str) -> bool:
 _Q_RE = re.compile(r'<span class="q">(.*?)</span>', re.S)
 _JOIN_RE = re.compile(r'</span>(\s*|(?:</?mark>)+)<span class="q">')
 _OPTION_RE = re.compile(r"<option\b.*?</option>", re.S)
+# the evidence item a record's page is about: its link back opens the claim there
+_ITEM_RE = re.compile(r"class='k-back'>\s*<a href='[^']*[?;]item=([^'&#]+)")
 _WORDS_BLOCK = "<details class='why-tech claim-words'>"
 _Q_OPEN = '<span class="q">'
 
@@ -788,7 +863,7 @@ _INNER_LI = re.compile(r"<li>(?:(?!<li>|</li>).)*</li>", re.S)
 # A call's length at the end of its line, in the screen's reading words ("2 min 3 s",
 # "1 h 4 min") or in seconds ("123 s", "duration 123 s")
 _READ_LENGTH = re.compile(
-    r", (?:duration not given|(?:duration )?"
+    r", (?:duration not given|two different lengths|(?:duration )?"
     r"(?:\d+ h(?: \d+ min)?(?: \d+ s)?|\d+ min(?: \d+ s)?|\d+ s))$"
 )
 
@@ -1120,6 +1195,16 @@ class Tracer:
                             self.all.append((sid, row))
                             for v in row.texts():
                                 self.u.add("source", v)
+        # an account is read from a row of its own, which may hold no record (an account table)
+        self.account_rows = [
+            (rid, ident, name, self.pk[sid].rows(locator))
+            for rid, sid, locator, ident, name in _accounts(case_db)
+            if sid in self.pk
+        ]
+        for *_, rows in self.account_rows:
+            for row in rows:
+                for v in row.texts():
+                    self.u.add("source", v)
         for p in self.pk.values():
             for v in getattr(p, "manifest_texts", []):
                 self.u.add("source manifest", v)
@@ -1138,6 +1223,9 @@ class Tracer:
             self.u.add("file name", document.name)
         for f in self.files:
             self.u.add("file name", f)
+        # the tool each file says made it, or Mabillon's own reader for a document
+        for tool in _tools(case_db):
+            self.u.add("import", tool)
         # each phone's zone by name: given by the examiner or read from the phone's report
         for z in zones.values():
             self.u.add("zone", z)
@@ -1647,8 +1735,6 @@ class Tracer:
             return bool(quote.strip()) and _fold(whole) == _fold(entry)
         if rec.kind == "call":
             probe = Report()
-            # the line under a card's quote writes a missing length its own way
-            whole = whole.replace(", duration unknown", ", duration not given")
             self._call_line("", whole, rec, self.rows_of(rec.id), probe)
             return bool(quote.strip()) and probe.ok()
         return bool(quote.strip()) and quote.strip() in (rec.body or "")
@@ -1988,12 +2074,14 @@ class Tracer:
     def _call_line(self, page: str, what: str, rec: Rec, rows: list[Row], rep: Report) -> None:
         """A call's line Mabillon wrote: its length is its record's, and each number or handle
         it shows is in its original row."""
+        none = ", two different lengths" if rec.two_lengths else ", duration not given"
+        # a card's quote and a check's table write a missing length as the stored words do
+        what = re.sub(r", duration unknown$", none, what)
         length = _READ_LENGTH.search(what)
-        shown = (
-            None
-            if length is None or length.group(0) == ", duration not given"
-            else reading_seconds(length.group(0))
-        )
+        shown = None
+        if length is not None and length.group(0) != none:
+            # the other wording is no length a record can have
+            shown = reading_seconds(length.group(0)) if re.search(r"\d", length.group(0)) else -1
         if length is None or shown != rec.duration_s:
             rep.add(
                 WRONG_VALUE,
@@ -2320,8 +2408,6 @@ class Tracer:
         item, the claim's own words and all that its checks say. Read from the database, so a
         page this tracer reads nothing on is a mismatch, not a clean page."""
         one = re.fullmatch(r"claim_(.+)\.html", page)
-        if page.startswith("evidence_") and not _CARD.search(text):
-            rep.add(UNTRACED, page, "no evidence card", "in a form this tracer cannot read")
         if one is None and page != "report.html":
             return
         if one is not None and one.group(1) not in self.claim_texts:
@@ -2403,7 +2489,9 @@ class Tracer:
     def unread_times(self, page: str, text: str, rep: Report) -> None:
         """Every time on the page must have been read by one of the checks above, or stand
         inside a cited span (the source's or the document's own words). One that was not is a
-        mismatch: a new way of showing a time must get its own check."""
+        mismatch: a new way of showing a time must get its own check. Not on the pages of WHOLE."""
+        if self.word_for_word and kind_of(page) in WHOLE:
+            return
         spans = sorted([*self._read, *(m.span() for m in _Q_RE.finditer(text))])
         spans += [m.span() for m in _NO_PAGE.finditer(text)]
         merged: list[list[int]] = []
@@ -2848,6 +2936,17 @@ class Tracer:
                 )
             ):
                 rep.counts["attachments named by their file"] += 1
+            elif rid.startswith("msg:") and any(
+                len(row.own) > 1 and not row.whole(rec.body or "") for row in rows
+            ):
+                rep.add(
+                    WRONG_VALUE,
+                    "records",
+                    f"{rid} body {(rec.body or '')[:60]!r}",
+                    "its record writes two texts that differ, and not all of them are kept",
+                )
+            elif rec.body and any(row.twice(rec.body, _TEXT_FIELDS, "\n‖\n") for row in rows):
+                rep.counts["texts a record writes twice"] += 1
             elif rec.body and rec.body not in texts and self._joined(rec):
                 rep.counts["texts joined from rows of one second"] += 1
             elif rec.body and rec.body not in texts:
@@ -2864,7 +2963,11 @@ class Tracer:
                     )
             if rec.ts_raw:
                 value = rec.ts_raw.split(" (")[0].strip()
-                if value not in texts:
+                if not rec.ts_utc and any(
+                    row.twice(rec.ts_raw, _WHEN_FIELDS, " | ") for row in rows
+                ):
+                    rep.counts["times a record writes twice"] += 1
+                elif value not in texts:
                     rep.add(
                         WRONG_VALUE, "records", f"{rid} raw {rec.ts_raw}", "not a cell of its row"
                     )
@@ -2923,6 +3026,18 @@ class Tracer:
         held = {v for r in near for v in r.texts()}
         lines = (rec.body or "").split("\n")
         return len(lines) > 1 and all(x in held for x in lines)
+
+    def accounts(self, rep: Report) -> None:
+        """Every account of the case against the row it was read from, which holds its identifier
+        (a phone number by its last ten digits) and its name."""
+        for rid, ident, name, rows in self.account_rows:
+            rep.counts["accounts held against their row"] += 1
+            texts = [v for row in rows for v in row.texts()]
+            low, d = ident.casefold(), _digits(ident)[-10:]
+            if not any(low in v.casefold() or (len(d) == 10 and d in _digits(v)) for v in texts):
+                rep.add(WRONG_VALUE, "accounts", f"{rid} {ident!r}", "not in a cell of its row")
+            if name and not any(name in v for v in texts):
+                rep.add(WRONG_VALUE, "accounts", f"{rid} name {name!r}", "not in a cell of its row")
 
     def _named_so(self, rec: Rec, ident: str, name: str) -> bool:
         """Whether some original row of the phone holds an identifier and a name together."""
@@ -3041,6 +3156,7 @@ def run(
         tracer.app_labels(p.name, text)
     tracer.app_report(rep)
     tracer.fields(cited, rep)
+    tracer.accounts(rep)
     return rep
 
 
@@ -3053,10 +3169,9 @@ def floor(tracer: Tracer, pages: dict[str, str], rep: Report) -> None:
         if f"claim_{c}.html" not in pages:
             rep.add(UNTRACED, "pages", f"claim_{c}.html", "a claim whose page was not given")
     own = {
-        html.unescape(x)
+        unquote(html.unescape(m[1]))
         for n, t in pages.items()
-        if n.startswith("evidence_")
-        for x in re.findall(r"id='(ev:[^']+)'", t)
+        if n.startswith("evidence_") and (m := _ITEM_RE.search(t))
     }
     if tracer.reader is not None:
         # since #377 an untested claim's page lists the claim's own words (read_claim_words.py)
@@ -3085,10 +3200,10 @@ def floor(tracer: Tracer, pages: dict[str, str], rep: Report) -> None:
         rep.add(UNTRACED, "timeline.html", "no record", "a Timeline that shows none was read")
 
 
-def statements(case_db: Path, rep: Report) -> None:
+def statements(case_db: Path, rep: Report, zones: PhoneZones | None = None) -> None:
     """What each check says of its records, read against them (check_statements.py). Its words
     are on the claim's page and the report as stored: claim_page proves that."""
-    s = Statements(case_db)
+    s = Statements(case_db, zones)
     try:
         s.run()
     finally:
@@ -3100,19 +3215,20 @@ def statements(case_db: Path, rep: Report) -> None:
 
 
 class PageCounts:
-    """Every count a page states, counted again from the case (check_counts.py, check_totals.py).
-    `pages` are all the run's pages: a claim's page repeats counts of the Selection page."""
+    """Every count a page states, counted again from the case (check_counts.py, check_totals.py),
+    but for the pages of WHOLE: their reader writes each count itself (read_words.py). So it does
+    a claim page's line on what the document quotes (CaseQuotes.noted), which is not read here."""
 
-    def __init__(self, case_db: Path, zones: dict[str, str], pages: dict[str, str]) -> None:
+    def __init__(self, case_db: Path, zones: dict[str, str]) -> None:
         self.counts = Counts(case_db, zones)
         self.totals = Totals(self.counts, HELD_WORDS)
-        self.counts.selection("selection.html", pages.get("selection.html", ""))
-        self.units = dict(self.counts.units)
 
     def close(self) -> None:
         self.counts.close()
 
     def check(self, name: str, text: str, rep: Report) -> None:
+        if kind_of(name) in WHOLE:
+            return
         with stopping(rep, name, "counts"):
             self._check(name, text, rep)
 
@@ -3120,12 +3236,9 @@ class PageCounts:
         k = self.counts
         k.bad.clear()
         k.read.clear()
-        k.units = dict(self.units)
         k.selection(name, text)
         k.timeline(name, text)
         k.gaps(name, text)
-        if name.startswith("claim_"):
-            k.claim_note(name, text)
         self.totals.page(name, text)
         for kind, n in k.read.items():
             rep.counts[f"counts read: {kind}"] += n
@@ -3134,7 +3247,7 @@ class PageCounts:
 
 
 def page_counts(case_db: Path, zones: dict[str, str], pages: dict[str, str], rep: Report) -> None:
-    c = PageCounts(case_db, zones, pages)
+    c = PageCounts(case_db, zones)
     try:
         for name, text in pages.items():
             c.check(name, text, rep)
@@ -3213,7 +3326,7 @@ def main(argv: list[str] | None = None) -> int:
         pages = {p.name: page_text(p, marks) for p in a.pages}
         floor(tracer, pages, rep)
     with stopping(rep, "checks", "statements"):
-        statements(a.case, rep)
+        statements(a.case, rep, tracer.reader.zones if tracer.reader is not None else None)
     with stopping(rep, "pages", "page_counts"):
         page_counts(a.case, _pairs(a.zone, "zone"), pages, rep)
     write(rep, a.out)

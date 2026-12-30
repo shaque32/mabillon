@@ -594,7 +594,7 @@ class _Writer:
                 "the AI reviewer, not an expert. You can confirm or override it."
             )
         if rule == "3a":
-            return None, e("Nothing was tested: no part of this claim could be checked.")
+            return None, e("No check settles any part of this claim.")
         if rule == "3c":
             waiting = _WAITING.search(reason)
             line = (

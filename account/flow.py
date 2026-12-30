@@ -71,6 +71,11 @@ class SignInFlow:
             self._pending = p = None
         return p
 
+    @property
+    def waiting(self) -> bool:
+        """Whether a sign-in was started here and can still be finished in the browser."""
+        return self._live() is not None
+
     def waiting_for(self, state: str | None) -> bool:
         """Whether a hand-back with this state is the sign-in this screen started (it is not
         used up by asking)."""

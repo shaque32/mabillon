@@ -132,7 +132,9 @@ class CloudError(RuntimeError):
     `retryable` ones (no connection, a timeout, 408, 409, 429, 5xx) may be sent again; Mabillon
     retries them itself (core/audit/_local_model.py SentLog), so every send is logged first.
     `response` is the API's answer when there was one that Mabillon refused (another model, a
-    refusal, a cut-off answer), so its ids and raw text are logged like any answer's."""
+    refusal, a cut-off answer), so its ids and raw text are logged like any answer's.
+    `too_large` ones say that this request is too long for the model: sending it again can never
+    work, while a shorter one still does."""
 
     def __init__(
         self,
@@ -142,12 +144,14 @@ class CloudError(RuntimeError):
         retryable: bool = False,
         response: Any = None,
         plain: str | None = None,
+        too_large: bool = False,
     ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.sticky = sticky
         self.retryable = retryable
         self.response = response
+        self.too_large = too_large
         # what the examiner reads when the audit pauses: what happened and what to do
         self.plain = plain or reason
 
@@ -304,6 +308,14 @@ def is_retryable(e: BaseException) -> bool:
         return status in RETRY_STATUS or status >= 500
     name = type(e).__name__
     return "Connection" in name or "Timeout" in name
+
+
+def is_too_large(e: BaseException) -> bool:
+    """The two answers Anthropic's API gives a request that is itself too long: HTTP 413, or 400
+    with "prompt is too long" (platform.claude.com/docs, API errors and context windows, read
+    2026-12-24). A 400 for a spending limit is neither."""
+    status = getattr(e, "status_code", None)
+    return status == 413 or (status == 400 and "prompt is too long" in str(e).lower())
 
 
 @dataclass(frozen=True)
@@ -516,8 +528,11 @@ class ClaudeModel:
 
     where = "cloud"
 
-    def __init__(self, cfg: CloudConfig, client: Any = None) -> None:
+    def __init__(
+        self, cfg: CloudConfig, client: Any = None, timeout: float = REQUEST_TIMEOUT_SECONDS
+    ) -> None:
         self.cfg = cfg
+        self.timeout = timeout
         self.name = cfg.model
         self.sha256 = f"{SHA_PREFIX}{cfg.model}"
         self.params = CloudParams(cfg.model, cfg.effort, endpoint=cfg.base_url)
@@ -536,7 +551,7 @@ class ClaudeModel:
                 self._client = anthropic.Anthropic(
                     api_key=self.cfg.api_key,
                     base_url=self.cfg.base_url,
-                    timeout=REQUEST_TIMEOUT_SECONDS,
+                    timeout=self.timeout,
                     max_retries=0,  # Mabillon retries itself, logging each send (SentLog)
                     # Certificates from the computer's own store (tls_context), never
                     # SSL_CERT_FILE or SSL_CERT_DIR; trust_env=False keeps the HTTP library
@@ -581,6 +596,7 @@ class ClaudeModel:
                 sticky=True,
                 retryable=is_retryable(e),
                 plain=plain_failure(e),
+                too_large=is_too_large(e),
             ) from e
         elapsed = time.perf_counter() - start
         served = getattr(resp, "model", None)

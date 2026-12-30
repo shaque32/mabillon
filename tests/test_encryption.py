@@ -246,6 +246,25 @@ def test_a_new_database_beside_a_key_file_is_encrypted(tmp_path):
     assert connect(dbp).execute("SELECT x FROM t").fetchone() == ("SYNTHETIC-MARKER-7731",)
 
 
+@pytest.mark.parametrize("key_file", ["there", "damaged", "gone"])
+def test_locking_needs_no_key_file_to_name_the_key(tmp_path, monkeypatch, key_file):
+    """The key goes, and what is kept of the case's content with it, whatever became of the file
+    that names it. A plain case is told apart."""
+    dropped = []
+    monkeypatch.setattr(encryption, "_lock_hooks", [lambda: dropped.append("content")])
+    dbp = tmp_path / "case.db"
+    encryption.create_key(dbp, PASS)
+    kp = encryption.key_path(dbp)
+    key_id = encryption.read_key_file(kp).key_id
+    if key_file == "damaged":
+        kp.write_text("{", encoding="utf-8")
+    elif key_file == "gone":
+        kp.unlink()
+    assert encryption.lock(dbp) is True
+    assert encryption.unlocked_key(key_id) is None and dropped == ["content"]
+    assert encryption.lock(tmp_path / "plain.db") is False
+
+
 def test_a_key_file_from_another_case_does_not_open_the_database(tmp_path):
     a, b = tmp_path / "a" / "case.db", tmp_path / "b" / "case.db"
     a.parent.mkdir()
@@ -574,7 +593,8 @@ def test_screen_makes_an_encrypted_case_shows_its_recovery_key_once_and_locks(ap
     assert post(app, "/case/lock").header("Location") == "/cases"
     assert app.case is None and protect.is_locked(case)
     listing = get(app, "/cases").text
-    assert "Encrypted, locked" in listing and "Passphrase or recovery key" in listing
+    assert "Locked. Unlock it to see what needs you." in listing
+    assert "Passphrase or recovery key" in listing
     post(app, "/case/open", case=case.folder.name, passphrase="not the passphrase at all")
     assert app.case is None
     assert "does not open this case" in get(app, "/cases").text
@@ -666,7 +686,7 @@ def test_screen_discards_an_upload_the_case_can_no_longer_take(app, open_case, i
 
     monkeypatch.setattr("ui.app.connect_existing", busy_second)
     assert send_file(app, inputs["item1"], "report").status == 303
-    assert "Not imported: database is locked" in app.flash[0]
+    assert "Not added: database is locked" in app.flash[0]
     assert app.case == case and not list(case.inputs.iterdir())
 
 
@@ -680,7 +700,7 @@ def test_screen_keeps_a_busy_case_open(app, open_case, inputs, monkeypatch, caps
         page = get(app, "/run")
         assert page.status == 500 and "locked" in page.text
         assert send_file(app, inputs["item1"], "report").status == 303
-        assert app.flash is not None and "Not imported: database is locked" in app.flash[0]
+        assert app.flash is not None and "Not added: database is locked" in app.flash[0]
         assert cli_main(["verify-log", "--db", str(case.db)]) == 2
         assert "error: the case database is busy" in capsys.readouterr().err
     finally:
@@ -704,7 +724,7 @@ def test_the_log_names_no_examiner_when_a_closing_case_stops_its_audit(app, open
     said: list[str] = []
 
     def closes_midway(conn, comps, *, progress, **kw: object) -> None:  # noqa: ANN001
-        app._close_locked()
+        app._shut(app.case)
         try:
             progress(1, 2, None)
         except pipeline.RunStopped as stop:  # what run_audit writes to the log and the run
@@ -719,6 +739,53 @@ def test_the_log_names_no_examiner_when_a_closing_case_stops_its_audit(app, open
     )(job)
     assert job.state == "stopped"
     assert said == ["stopped because the case closed after 1 of 2 claims"]
+
+
+@pytest.mark.parametrize("kind", ["audit", "propose"])
+def test_work_that_ran_while_its_case_closed_keeps_nothing_it_read(app, open_case, kind):
+    from core.claims import limits
+
+    def closes_midway(*_: object, **kw: object) -> None:
+        app._shut(app.case)
+        limits._stems("the quoted words it was still reading")
+        raise pipeline.RunStopped("stopped")
+
+    job = app.jobs.current = jobs.Job(kind, open_case[0].db)
+    comps = SimpleNamespace(label_settled=False, challenge=True)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(jobs.pipeline, "run_audit", closes_midway)
+        if kind == "audit":
+            jobs.audit_job(
+                actor=EXPERT, order=["C1"], components_for=lambda *_: comps, model_check=None
+            )(job)
+        else:
+            m.setattr("core.claims.propose.load_paragraphs", closes_midway)
+            with pytest.raises(pipeline.RunStopped):
+                jobs.propose_job(extractor_for=lambda conn: None)(job)
+    assert job.closed and limits._stems.cache_info().currsize == 0
+
+
+def test_screen_closes_a_case_whose_key_file_cannot_be_read(app, open_case, monkeypatch):
+    case, key_id = open_case
+    read = Path.read_bytes
+
+    def refused(p: Path) -> bytes:
+        if p == encryption.key_path(case.db):
+            raise PermissionError(13, "Permission denied", str(p))
+        return read(p)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_bytes", refused)
+        assert get(app, "/setup").header("Location") == "/cases"
+        assert app.case is None and encryption.unlocked_key(key_id) is None
+        page = get(app, "/cases").text
+        assert "Permission denied" in page and "damaged" not in page
+
+
+def test_a_form_sent_with_no_case_open_is_not_kept(app, open_case):
+    post(app, "/case/lock")
+    post(app, "/claim/add", text="synthetic words nobody may keep", id="X1", type="event")
+    assert app._typed == [] and "Open or make a case first." in get(app, "/cases").text
 
 
 def test_screen_drops_the_key_when_an_unlocked_case_does_not_open(app, open_case, monkeypatch):
@@ -744,15 +811,16 @@ def test_screen_closes_a_case_whose_drive_went_away(app, open_case, monkeypatch,
             raise OSError(5, "Input/output error", str(p))
         return stat(p, **kw)
 
-    monkeypatch.setattr(Path, "stat", gone)
-    r = post(app, path) if path == "/case/lock" else get(app, path)
-    assert r.header("Location") == "/cases"
-    assert app.case is None and encryption.unlocked_key(key_id) is None
-    page = get(app, "/cases")  # says why, and still lists the case
-    assert page.status == 200 and "Case closed" in page.text and "cannot read" in page.text
-    assert "Not known" in page.text and "Not encrypted" not in page.text
-    post(app, "/case/open", case=case.folder.name)
-    assert "Not opened: the case cannot be read" in get(app, "/cases").text
+    with monkeypatch.context() as m:
+        m.setattr(Path, "stat", gone)
+        r = post(app, path) if path == "/case/lock" else get(app, path)
+        assert r.status in (404, 500) and "Mabillon" in r.text  # the page that says where it was
+        assert app.case is None and encryption.unlocked_key(key_id) is None
+        page = get(app, "/cases")  # works, and still lists the case
+        assert page.status == 200 and "This case cannot be read" in page.text
+        post(app, "/case/open", case=case.folder.name)
+        assert "Not opened: the case cannot be read" in get(app, "/cases").text
+    assert encryption.unlocked_key(key_id) is None  # the drive is back: still locked
 
 
 def test_screen_on_one_plain_database_opens_it_again_after_a_read_error(tmp_path, monkeypatch):
@@ -769,11 +837,10 @@ def test_screen_on_one_plain_database_opens_it_again_after_a_read_error(tmp_path
 
     with monkeypatch.context() as m:
         m.setattr(Path, "is_file", gone)
+        app._typed = ["typed into a plain case"]
         get(app, "/setup")
-    assert app.case is None
-    assert "/case/open" in get(app, "/cases").text
-    post(app, "/case/open")
-    assert app.case is not None
+        assert app.case is None and app._typed  # a plain case's words may be shown again
+    assert get(app, "/cases").status == 200 and app.case is not None
 
 
 def test_a_case_that_could_not_be_made_keeps_no_key(tmp_path, monkeypatch):
@@ -797,7 +864,8 @@ def test_screen_says_when_the_cases_folder_cannot_be_read(app, open_case, monkey
     monkeypatch.setattr(cases, "list_cases", gone)
     page = get(app, "/cases")
     assert page.status == 200 and "The cases folder cannot be read" in page.text
-    assert "No cases yet" not in page.text
+    assert "Input/output error" in page.text and "/cases?new=1" not in page.text
+    assert "action='/case/new'" not in page.text  # not "no case yet"
     post(app, "/case/open", case="synthetic-screen")
     assert "Not opened: the cases folder cannot be read" in get(app, "/cases").text
 
@@ -848,7 +916,7 @@ def test_screen_lock_drops_a_refused_claim_and_the_names_the_filler_read(app, op
     assert app._last_view is not None
     assumption_filler._identifier_patterns("synthetic_dana")
     assumption_filler._plain_main_clause_re(("Synthetic Dana",))
-    app._close_locked()  # as when its key file fails: no form follows to replace what was typed
+    app._shut(app.case)  # as when its key file fails: no form follows to replace what was typed
     assert app.case is None and app._claim_draft is None and not app._typed
     assert app._last_view is None
     assert "ynthetic" not in str(list(re._cache)) + str(list(re._cache2))
@@ -866,6 +934,43 @@ def test_screen_locks_a_half_encrypted_case_whose_key_file_is_gone(app):
     post(app, "/case/lock")
     assert app.case is None and encryption.unlocked_key(key_id) is None
     assert "no passphrase needed" in get(app, "/cases").text
+
+
+@pytest.mark.parametrize("locked_by", ["the button", "its folder is gone", "its key file is gone"])
+def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs, tmp_path, locked_by):
+    """What a page read in the case, and what was typed into it and refused, go with its key: also
+    when a drive is unplugged and takes the key file along."""
+    from ui import overview_page
+
+    post(app, "/case/new", name="Synthetic memory", encrypt="1", passphrase=PASS, passphrase2=PASS)
+    post(app, "/case/recovery/done", next="/setup")
+    send_file(app, inputs["affidavit"], "govdoc")
+    app.expert = None  # so that every form below is refused, and kept to fill in again
+    typed = "typed about the leader"  # a word the tool never says itself: kept to tell it apart
+    post(app, "/exhibit/add", label=typed, text=typed)
+    post(app, "/claim/add", text=typed, id="X1", type="event")
+    post(app, "/person/add", name=typed, who="new")
+    post(app, "/event/add", name=typed, next="/setup?open=owners")
+    overview_page._COUNTED[("a state of the case",)] = {"/exhibits": typed}
+    kept = [name for name, x in vars(app).items() if typed in repr(x)]
+    assert len(kept) == 5, kept
+    app.expert = "Test Expert"
+    get(app, "/cases")
+    get(app, "/log", q=typed)
+    case, key = app.case, encryption.key_path(app.case.db)
+    key_id = encryption.read_key_file(key).key_id
+    assert encryption.unlocked_key(key_id) is not None
+    if locked_by == "the button":
+        post(app, "/case/lock")
+    elif locked_by == "its folder is gone":
+        case.folder.rename(tmp_path / "unplugged")
+        get(app, "/exhibits")
+    else:
+        key.rename(tmp_path / "case.key")
+        get(app, "/exhibits")
+    assert app.case is None and encryption.unlocked_key(key_id) is None
+    assert [name for name, x in vars(app).items() if typed in repr(x)] == []
+    assert not overview_page._COUNTED
 
 
 def test_screen_encrypts_an_existing_case_on_request_only(app, inputs, tmp_path):

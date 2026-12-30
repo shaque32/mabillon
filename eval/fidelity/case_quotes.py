@@ -7,12 +7,15 @@ Part of the citation tracer (read_selection.py uses it); imports nothing from co
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from eval.fidelity.case_facts import Fact, Facts, utc
+from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_words import CaseWords, Paragraph
 from eval.fidelity.check_counts import COPY, HOUR, Counts, words
+from eval.fidelity.near_misses import BAR, texts_in
 from eval.fidelity.signs import holds
 
 QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
@@ -65,10 +68,62 @@ class Exchange:
         return self.row[self.a : self.b + 1]
 
 
+class Marks:
+    """What the document does with each message: the paragraphs that quote it, for certain or
+    perhaps, the words of it they quote, and those an exchange holds that no paragraph quotes."""
+
+    def __init__(self, q: CaseQuotes) -> None:
+        self.q = q
+        self.of: dict[str, dict[str, bool]] = {}
+        self.words: dict[str, list[str]] = {}
+        many = len({p.doc for p in q.said.paragraphs.values()}) > 1
+        for p in q.paragraphs:
+            name = f"paragraph {q.label(p).removeprefix('\u00b6')}"
+            name += f" of {q.said.docs[p.doc]}" if many else ""
+            for x in q.quotes[p.id]:
+                for i in x.sure | x.maybe:
+                    of = self.of.setdefault(i, {})
+                    of[name] = of.get(name, False) or i in x.sure
+                    if i in x.sure:
+                        self.words.setdefault(i, []).append(x.words)
+        runs = [y for xs in q.exchanges.values() for x in xs for y in (x, *x.copies)]
+        self.left = {f.id for x in runs for f in x.run} - q.sure - q.maybe
+
+    def said(self, i: str) -> list[str]:
+        """The marks on a message's row."""
+        out = [
+            f"{'Quoted in' if sure else 'May be quoted in'} {name}"
+            for name, sure in self.of.get(i, {}).items()
+        ]
+        return out + (["Not quoted"] if i in self.left else [])
+
+    def quoted_in(self, i: str) -> str:
+        """The same in the facts of the record."""
+        sure = [n for n, s in self.of.get(i, {}).items() if s]
+        maybe = [n for n, s in self.of.get(i, {}).items() if not s]
+        out = ""
+        if sure:
+            said = listed(sure)
+            out = f"P{said[1:]}{'' if ' of ' in said else ' of the document'}"
+        if maybe:
+            out += f" May also be in {listed(maybe)}" if sure else f"May be in {listed(maybe)}"
+        return out
+
+    def quotes_words(self, i: str, marked: str) -> bool:
+        """Whether marked words of a message are words a paragraph quotes from it."""
+        run = f" {' '.join(words(marked))} "
+        held = [f" {' '.join(words(x))} " for x in self.words.get(i, ())]
+        return bool(held) and (
+            any(run in x for x in held)
+            or all(any(f" {w} " in x for x in held) for w in run.split())
+        )
+
+
 class CaseQuotes:
     def __init__(self, facts: Facts, said: CaseWords, counts: Counts) -> None:
         self.facts, self.said, self.counts = facts, said, counts
         self.names = self._names()
+        self._marks: Marks | None = None
         self.paragraphs: list[Paragraph] = []
         self.quotes: dict[str, list[Quote]] = {}
         firsts: dict[tuple[str, int], Paragraph] = {}
@@ -84,6 +139,46 @@ class CaseQuotes:
         self.sure = {i for q in every for i in q.sure}
         self.maybe = {i for q in every for i in q.maybe} - self.sure
         self.exchanges = {p.id: self._exchanges(p) for p in self.paragraphs}
+
+    def marks(self) -> Marks:
+        if self._marks is None:
+            self._marks = Marks(self)
+        return self._marks
+
+    def around(self, paragraphs: Iterable[Paragraph]) -> dict[str, int]:
+        """How many messages these paragraphs quote, from how many exchanges, and how many around
+        them no paragraph quotes, of those how many between two quoted ones; one seen on two phones
+        once."""
+        left = self.marks().left
+        passages: list[dict[str, object]] = []
+        for p in paragraphs:
+            for x in (y for e in self.exchanges[p.id] for y in (e, *e.copies)):
+                inside = x.row[x.picks[0] + 1 : x.picks[-1]]
+                passages.append(
+                    {
+                        "run": [f.id for f in x.run],
+                        "left": [f.id for f in x.run if f.id in left],
+                        "picked": [x.row[i].id for i in x.picks],
+                        "between": [f.id for f in inside if f.id in left],
+                    }
+                )
+        return self.counts.totals(passages)
+
+    def noted(self, p: Paragraph) -> str:
+        """The line a claim's page has on its paragraph's quotes."""
+        t = self.around([p])
+        those = "that exchange" if t["runs"] == 1 else "those exchanges"
+        if n := t["left"]:
+            found = f"{counted(n, 'other message')} in {those} {'is' if n == 1 else 'are'} not"
+            found += " quoted anywhere in the document"
+            if t["between"]:
+                found += f", {t['between']:,} of them between quoted messages"
+        else:
+            found = f"every message in {those} is quoted in the document"
+        return (
+            f"{self.label(p)} quotes {counted(t['picked'], 'message')} from"
+            f" {counted(t['runs'], 'exchange')}; {found}. See them in context."
+        )
 
     def label(self, p: Paragraph) -> str:
         return f"¶{p.label or f'#{p.number}'}"
@@ -126,9 +221,12 @@ class CaseQuotes:
 
     @staticmethod
     def copies(x: Fact, y: Fact) -> bool:
+        """The same text on two phones at about one time. Of a record that writes two texts,
+        either one."""
+        one, two = ({" ".join(t.split()) for t in texts_in(f.words)} for f in (x, y))
         return (
             x.source != y.source
-            and " ".join(x.words.split()) == " ".join(y.words.split())
+            and bool(one & two)
             and x.utc is not None
             and y.utc is not None
             and abs(x.utc - y.utc) <= COPY
@@ -260,6 +358,12 @@ class CaseQuotes:
                 f"{who} quotes only part of {k} message{'' if k == 1 else 's'}; the whole message"
                 " is shown, the quoted words marked."
             )
+        if k := sum(len(texts_in(x.row[i].words)) > 1 for i in x.picks):
+            out.append(
+                f"{k} message{'' if k == 1 else 's'} {who} quotes {'holds' if k == 1 else 'hold'}"
+                f" two different texts, apart by a line with {BAR}. Which one was sent is not"
+                " known; both are shown."
+            )
         return out
 
     def _edges(self, x: Exchange) -> list[str]:
@@ -307,25 +411,20 @@ class CaseQuotes:
         )
         return [f"In the pause {side} this exchange, the Gaps check lists {lists}"]
 
-    def quiet(self, x: Exchange) -> int:
-        """How many stretches the lines of an exchange name."""
-        out = 0
-        for side, i, j in (("before", x.a - 1, x.a), ("after", x.b, x.b + 1)):
-            for line in self._quiet(x, side, i, j):
-                m = re.search(r"lists (\d+) quiet", line)
-                out += int(m[1]) if m else 1
-        return out
-
     def _cut(self, x: Exchange, i: int) -> bool:
-        """Whether the paragraph quotes only some of a message's words."""
+        """Whether the paragraph quotes only some of a message's words; of a message of two texts,
+        only some of either."""
         f = x.row[i]
-        rest = f" {' '.join(words(f.words))} "
-        for q in self.quotes[x.paragraph]:
-            if f.id in q.sure:
-                for piece in re.split(r"\.{3,}|…", q.words):
-                    if w := words(piece):
-                        rest = rest.replace(f" {' '.join(w)} ", " ", 1)
-        return bool(rest.strip())
+        left = []
+        for body in texts_in(f.words):
+            rest = f" {' '.join(words(body))} "
+            for q in self.quotes[x.paragraph]:
+                if f.id in q.sure:
+                    for piece in re.split(r"\.{3,}|…", q.words):
+                        if w := words(piece):
+                            rest = rest.replace(f" {' '.join(w)} ", " ", 1)
+            left.append(bool(rest.strip()))
+        return all(left)
 
     def tags(self, x: Exchange, i: int) -> list[str]:
         """What a message in an exchange is marked with: quoted here, not quoted, or quoted in

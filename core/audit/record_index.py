@@ -21,7 +21,7 @@ from datetime import datetime
 from functools import cached_property
 
 from core.contracts import SourceRef
-from core.enrich.records import call_text
+from core.enrich.records import TEXTS_APART, call_text
 from core.enrich.text import digits, normalize, term_matches, tokens
 
 # Tables whose rows are held here (sources: an import adds a row, a removal takes one away).
@@ -151,10 +151,12 @@ class Records:
 
     @cached_property
     def by_text(self) -> dict[str, list[int]]:
-        """Message body -> the messages with exactly that body."""
+        """Message text -> the messages with exactly that text, as either one of a record that
+        writes two."""
         out: dict[str, list[int]] = {}
         for i in self.by_kind.get("message", ()):
-            out.setdefault(self.entries[i].text, []).append(i)
+            for text in dict.fromkeys(self.entries[i].text.split(TEXTS_APART)):
+                out.setdefault(text, []).append(i)
         return out
 
     @cached_property

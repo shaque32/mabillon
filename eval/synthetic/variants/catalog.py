@@ -835,7 +835,15 @@ VARIANTS: tuple[Variant, ...] = (
         "x15_duplicate_columns",
         "a second Timestamp column (a later time) and an Identifier column beside Chat #",
         _xlsx("x15", x15),
-        replace(BASE, status="needs_review", attention=A({"duplicate_column"})),
+        # which of the two times is right is not known, so no message there has one; Identifier is
+        # another name than Chat #, so it is named as not read
+        replace(
+            BASE,
+            messages=msgs(ts=lambda m: m.chat is None),
+            status="needs_review",
+            attention=A({"times_written_twice"}),
+            info=A({"duplicate_column"}),
+        ),
     ),
     _v(
         "x16_excel_cell_limit",

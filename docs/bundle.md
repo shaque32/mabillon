@@ -47,6 +47,12 @@ include it:
 | `history` | Earlier audit runs' assumptions, checks, evidence, reviews and verdicts |
 | `feedback` | The expert's flags about Mabillon (`flag.add`, `flag.withdraw`) |
 
+The coverage records ship whole, so they tell a little about records left out. Of a call that names
+several people, or a record stored with no side for what it writes twice, they give the record's id
+and a short code for each person on it, never a number or a name (`core/ingest/account_codes.py`). A code
+fits one account of its source, so a reader can see that a person the bundle does name, or a number
+they already suspect, was on such a record.
+
 No verdict rests on what is left out: the rules skip dismissed and irrelevant items. The one
 exception, a dismissed record that a claim's count includes (rules 2d and 3g), always ships.
 Mabillon runs
@@ -173,8 +179,9 @@ something could not be checked, and 1 when anything failed:
    evidence item, by the expert and at the time its `evidence.decide` entry names. Each audited
    claim, audited or not, is the one the latest entry recording it logged (`pipeline.claim`,
    the proposer's `claims.proposed`, the expert's `claim.add`), or what the expert's logged
-   changes since (`claim.status`, which records the text it replaced) made of it; no claim the
-   log names is missing.
+   changes since (`claim.status`, which records the text it replaced; `claim.type`, which sets a
+   type code changed back to the proposing model's, once) made of it; no claim the log names is
+   missing.
 9. **Model calls.** Each claim's stored model calls (every column, and the model run each
    names) match the digest its log entry recorded, a left-out call by its listed hash; each
    hosted answer the bundle holds that a digest names matches a `cloud.received` hash.

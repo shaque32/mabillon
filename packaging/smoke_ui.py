@@ -83,7 +83,7 @@ def start_screen(page: Page, base: str) -> None:
     need(page.url.endswith("/cases"), f"start screen went to {page.url}, not /cases")
     need("Mabillon" in page.title(), page.title())
     body = page.inner_text("body")
-    for words in ("On this computer", "Cases folder", "New case"):
+    for words in ("On this computer", "Start your first case", "Have these ready"):
         need(words in body, f"start screen lacks {words!r}")
     need("Offline" not in body, "start screen says 'Offline' (CLAUDE.md: never describe it so)")
     print(f"ok  start screen {page.url}: {page.title()}")
@@ -96,7 +96,7 @@ def demo_case(page: Page, base: str) -> None:
         name.fill(EXPERT)
         page.click("form[action='/expert'] button[type='submit']")
         page.wait_for_load_state()
-    row = page.locator("tr", has_text="synthetic case01")
+    row = page.locator("main li", has_text="synthetic case01")
     need(row.count() == 1, f"{row.count()} demo case rows on the demo cases screen")
     row.locator("form[action='/case/open'] button").click()
     page.wait_for_load_state()

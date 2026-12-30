@@ -48,7 +48,7 @@ project (xmlns http://pa.cellebrite.com/report/2.0, reportVersion, ...)
   sourceExtractions/extractionInfo (type, deviceName, IsPartialData, ...)
   sections/section/metadata/item (name) value           device and extraction details
   decodedData/modelType (type)/model (type, id, deleted_state, decoding_confidence, ...)
-    field (name, type)/value                             one simple value (first value read)
+    field (name, type)/value                             one simple value (written twice: sides.md)
     multiField (name)/value*                             several simple values
     modelField (name)/model                              one nested model (a Party)
     multiModelField (name)/model*                        nested models (Participants, Messages)

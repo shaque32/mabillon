@@ -384,6 +384,12 @@ def on_lock(hook: Callable[[], None]) -> None:
         _lock_hooks.append(hook)
 
 
+def forget_kept() -> None:
+    """Drop what is kept of any case's content, as a lock does (on_lock): for work that was still
+    reading a case when it closed."""
+    _locked()
+
+
 def _locked() -> None:
     """Run every hook, also after one fails, then raise the first failure."""
     failed: list[Exception] = []
@@ -495,19 +501,26 @@ def unlock(db: Path, secret: str) -> bytes:
     return dek
 
 
-def lock(db: Path) -> None:
-    """Forget the case's key, also when its key file is no longer there to name it. A key file that
-    cannot be read raises, after the case's text is gone from memory."""
+def lock(db: Path) -> bool:
+    """Forget the case's key, and what this process keeps of its content (on_lock), also when its
+    key file is no longer there, or cannot be read, to name it. True for an encrypted case: one
+    with a key file, or one this process opened with a key."""
+    with _keys_lock:
+        noted = _key_of.pop(Path(db).absolute(), None)
+    if noted is not None:
+        forget(noted)
+    encrypted = noted is not None
     try:
-        with _keys_lock:
-            noted = _key_of.pop(Path(db).absolute(), None)
-        if noted is not None:
-            forget(noted)
         kp = key_path(db)
         if kp.is_file():
+            encrypted = True
             forget(read_key_file(kp).key_id)
+    except (OSError, EncryptionError):
+        if noted is None:  # nothing else names its key
+            raise
     finally:
         _locked()
+    return encrypted
 
 
 def case_key(db: Path) -> tuple[str, bytes]:

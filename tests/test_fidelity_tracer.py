@@ -12,11 +12,13 @@ import sqlite3
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
 from eval.fidelity import plant_faults
 from eval.fidelity import trace_citations as tc
+from eval.synthetic.ufdr import field, many, model, one, report_xml, write_package
 
 ZONE = "America/New_York"
 # 2024-01-15 19:14:03Z is 2:14:03 PM EST
@@ -50,7 +52,9 @@ def _lava(path: Path, duration: int = 96) -> Path:
 def _case(path: Path) -> Path:
     c = sqlite3.connect(path)
     c.executescript(
-        "CREATE TABLE accounts (id TEXT, identifier TEXT, display_name TEXT);"
+        "CREATE TABLE accounts (id TEXT, source_id TEXT, locator TEXT, identifier TEXT,"
+        " display_name TEXT);"
+        "CREATE TABLE sources (id TEXT, tool_name TEXT, tool_version TEXT);"
         "CREATE TABLE message_recipients (message_id TEXT, account_id TEXT);"
         "CREATE TABLE messages (id TEXT, source_id TEXT, locator TEXT, body TEXT, ts_utc TEXT,"
         " ts_raw TEXT, sender_account_id TEXT, direction TEXT);"
@@ -63,8 +67,8 @@ def _case(path: Path) -> Path:
         "CREATE TABLE check_results (record_ids_json TEXT);"
         "CREATE TABLE threads (app TEXT);"
         "CREATE TABLE devices (label TEXT);"
-        "INSERT INTO accounts VALUES ('acct:p1:Native Messages:+15550001111', '+15550001111',"
-        " NULL);"
+        "INSERT INTO accounts VALUES ('acct:p1:Native Messages:+15550001111', 'p1',"
+        " 'sms/message_row_id=7', '+15550001111', NULL);"
         "INSERT INTO threads VALUES ('Native Messages');"
         "INSERT INTO devices VALUES ('Device in p1.zip');"
         "INSERT INTO messages VALUES ('msg:p1:sms/message_row_id=7', 'p1',"
@@ -271,8 +275,20 @@ def test_a_timeline_call_line_gives_its_records_length_and_parties(tracer):
         rep = _check(tracer, _timeline(TL_CALL.replace(before, after)))
         assert tc.WRONG_VALUE in _kinds(rep), before
     _as_call(tracer, None)
-    rep = _check(tracer, _timeline(TL_CALL.replace("1 min 36 s", "duration not given")))
-    assert tc.WRONG_VALUE not in _kinds(rep)
+    given, twice = (
+        _timeline(TL_CALL.replace("1 min 36 s", x))
+        for x in ("duration not given", "two different lengths")
+    )
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, given))
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, twice))
+    stored = _timeline(TL_CALL.replace("1 min 36 s", "duration unknown"))
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, stored))
+    # a record the import lists as writing two lengths says so, and nothing else
+    tracer.recs["call:p1:sms/message_row_id=7"].two_lengths = True
+    assert tc.WRONG_VALUE not in _kinds(_check(tracer, twice))
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, given))
+    _as_call(tracer, 0)
+    assert tc.WRONG_VALUE in _kinds(_check(tracer, twice))
 
 
 @pytest.mark.parametrize(
@@ -809,8 +825,9 @@ def test_a_full_trace_needs_every_claim_and_item_page_and_one_timeline(tracer):
     report = f"<li>2024-01-15 14:14:03 EST, printed 1705346043: Hello · {rid}</span></li>"
     pages = {
         "claim_C1.html": "",
-        "evidence_0001.html": f"<div class='item' id='{item}'>",
-        **{f"{x}.html": "" for x in ("claims", "gaps", "home", "identities", "selection")},
+        "evidence_0001.html": "<p class='k-back'>"
+        f"<a href='/claim?id=C1&amp;item={quote(item)}'>C1</a></p>",
+        **{f"{x}.html": "" for x in tc.SCREENS},
         "report.html": report,
         "timeline.html": screen,
     }
@@ -935,3 +952,57 @@ def test_what_each_check_searched_and_found_stands_on_the_page(tracer, before, a
 
     assert not wrong(page)
     assert any(says in d for d in wrong(page.replace(before, after)))
+
+
+def test_every_account_is_held_against_the_row_it_was_read_from(tracer):
+    """An account table's rows hold no record of the case, so no page's records lead to them."""
+
+    def found() -> set[str]:
+        rep = tc.Report()
+        tracer.accounts(rep)
+        assert rep.counts["accounts held against their row"] == len(tracer.account_rows)
+        return {f.shown for f in rep.findings}
+
+    (rid, ident, _, rows), *_ = tracer.account_rows
+    assert rows and not found()
+    for ident_, name in (("+15550009999", None), (ident, "Someone Else"), ("someone.else", None)):
+        tracer.account_rows = [(rid, ident_, name, rows)]
+        assert len(found()) == 1
+    tracer.account_rows = [
+        (rid, "+1 (555) 000-1111", "+15550001111", rows)
+    ]  # as another app writes it
+    assert not found()
+
+
+def test_a_text_or_a_time_a_ufdr_record_writes_twice_is_held_by_its_row():
+    cells = {"Body": "hello", "Body#2": "bye", "Name": "Sam"}
+    when = {"TimeStamp": "2026-03-05T21:31:00Z", "TimeStamp#2": "2026-03-05T22:31:00Z"}
+    row = tc.Row("Chat[1]/Messages[1]", cells | when)
+    both = " | ".join(when.values())
+    assert row.twice("hello\n‖\nbye", tc._TEXT_FIELDS, "\n‖\n")
+    assert row.twice(both, tc._WHEN_FIELDS, " | ")
+    for wrong in ("hello", "hello\n‖\nbyes", "Sam\n‖\nbye", "hello\n‖\n", "hello\nbye", both):
+        assert not row.twice(wrong, tc._TEXT_FIELDS, "\n‖\n")
+    assert not row.twice(both.replace("22", "23"), tc._WHEN_FIELDS, " | ")
+
+
+@pytest.mark.parametrize(
+    ("stored", "faults"), [("hello\n‖\nbye", 0), ("hello", 1), ("bye", 1), ("hello\n‖\nquoted", 1)]
+)
+def test_a_text_kept_alone_where_its_record_writes_two_is_a_fault(tmp_path, stored, faults):
+    """The quoted message's own text is no second text of the message that quotes it."""
+    quoted = model("InstantMessage", field("Body", "quoted"))
+    inside = one("EmbeddedMessage", quoted, "InstantMessage")
+    message = [field("Body", "hello"), field("Body", "bye"), field("Body", "hello "), inside]
+    chat = many("Messages", [model("InstantMessage", *message)], "InstantMessage")
+    path = write_package(tmp_path / "p.ufdr", report_xml({"Chat": [model("Chat", chat)]}))
+    (row,) = tc.Ufdr(path, tmp_path).rows("Chat[1]/Messages[1]")
+    assert row.own == {"hello", "bye"}
+    tracer = tc.Tracer.__new__(tc.Tracer)
+    at = "Chat[1]/Messages[1]"
+    rec = tc.Rec(f"msg:p:{at}", "p", at, "message", stored, None, None, None, [])
+    tracer.recs = {rec.id: rec}
+    tracer.pk, tracer.rows_of, tracer._way = {"p": None}, lambda _r: [row], lambda *_a: None
+    rep = tc.Report()
+    tracer.fields({rec.id}, rep)
+    assert len(rep.findings) == faults, rep.findings

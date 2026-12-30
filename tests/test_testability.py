@@ -10,7 +10,7 @@ import dataclasses
 import json
 import re
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,6 +28,7 @@ from core.bundle.verify import FAIL, NOTE, PASS, failed, verify_bundle
 from core.contracts import Claim, ClaimStatus, ClaimType, GoldClaim
 from core.llm.runtime import FakeModel as RuntimeFake
 from core.report.html import render_report
+from core.review import audit_log
 from core.review.actions import set_aliases, set_claim_status
 from eval import run_pipeline as rp
 from eval.run_eval import load_jsonl
@@ -911,6 +912,21 @@ def test_an_alias_given_after_the_audit_notes_the_tries_not_re_run(audited, tmp_
     assert FAIL not in {f.level for f in found}, found
     (note,) = [f for f in found if f.level == NOTE]
     assert "person.alias.add after the run changed what they look up" in note.detail
+
+
+@pytest.mark.parametrize("action", ["identity.link", "identity.decide"])
+def test_a_link_decided_after_the_audit_notes_the_tries_not_re_run(audited, tmp_path, action):
+    """A confirmed link says whose call may hold words a claim says were told
+    (`told_or_typed`), so a try may come out another way after one (Claude review on #399)."""
+    conn, _ = audited
+    copy = _copy(conn, tmp_path)
+    later = datetime.now(UTC) + timedelta(days=1)
+    audit_log.append(copy, later, EXAMINER, action, {"link_id": "link:x"})
+    found = _check(copy)
+    copy.close()
+    assert FAIL not in {f.level for f in found}, found
+    (note,) = [f for f in found if f.level == NOTE]
+    assert f"{action} after the run changed what they look up" in note.detail
 
 
 def test_a_claim_removed_after_the_audit_still_verifies(audited, tmp_path):
