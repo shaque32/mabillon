@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from core.audit.claim_figures import read, whole
+from tests.test_claim_search_checks import NOW
 from tests.test_claim_search_wrong_details import _phone, _shown
 
 # what a message says, how a claim may say the same, and what is another figure
@@ -156,6 +157,17 @@ def test_a_name_is_held_in_full_and_not_by_its_first_letters(
     for frame in (", saying that {} was there", ", asking about {}"):
         assert [n for n in same if _read(message, n, frame)] == []
         assert [n for n in others if not _read(message, n, frame)] == []
+
+
+def test_a_name_an_expert_entered_for_somebody_is_theirs():
+    claim = "ADEYEMI texted QUILL on March 4, 2026, saying that Marco was there."
+    for alias, fine in (("Marky", True), ("Marty", False)):
+        p = _phone()
+        p.person("marco", "Marco Vane")
+        p.conn.execute(
+            "INSERT INTO person_aliases VALUES ('person:marco', ?, 'expert:T', ?)", (alias, NOW)
+        )
+        assert (_shown(p, claim, p.message("03-04 10:00", "marky was there")) == "") is fine, alias
 
 
 @pytest.mark.parametrize(

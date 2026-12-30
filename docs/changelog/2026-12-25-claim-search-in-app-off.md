@@ -169,6 +169,13 @@
   "1500 messages" with no comma was not read as a count, and is. A bundle with the prompts and not
   the records no longer holds the claim search's prompts, which print messages. 0 of 384 made-up
   counts on a narrower search pass, in 30 wordings. None of the 2,327 stored searches changes.
+  Fourth review, 2026-12-30: more wrong figures and names in plain wording, closed by default. A
+  figure is refused when the message gives its number to something else: another currency (yen,
+  pesos, Canadian dollars), another thing ("20 pills" of "20 grams"), another unit of one ("a kilo"
+  of "a pound"), a place with a letter ("apt 6B" of "apt 5B"), a plate, "3 of them", or a pickup on
+  another day than the message names. A name is held in full, by its initials or as an alias an
+  expert entered: "Mario" no longer passes on "Marco". Slang stays open: "5 keys" is not "5 kilos".
+  33 kinds of figure are tested both ways round. None of the 2,327 stored searches changes.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.

@@ -1061,6 +1061,16 @@ class RecordSearch:
         full, aliases = person_names(self.conn).get(pid, ("", []))
         return _called({full, *aliases, *full.split()[-1:]})
 
+    def aliases_of(self, name: str) -> list[str]:
+        """The other names that an expert entered for whoever a name is of, and of nobody else."""
+        said = set(_fold(name).split())
+        return [
+            x
+            for full, aliases in person_names(self.conn).values()
+            if any(said <= set(_fold(n).split()) for n in (full, *aliases))
+            for x in aliases
+        ]
+
     @cached_property
     def first_names(self) -> frozenset[str]:
         """The first name of everybody the case names in full."""

@@ -20,6 +20,7 @@ from core.audit import claim_answer as ca
 from core.audit.claim_content import figures_in
 from core.audit.claim_counts import NUMBER, number
 from core.audit.claim_who import _CALENDAR, _PLAIN_CAPITALS, _THINGS, _TITLE, GOT, SENT, fits
+from core.identity import aliases
 
 if TYPE_CHECKING:
     from core.audit.claim_answer import AnswerCheck, Part
@@ -558,7 +559,14 @@ class Said:
             ):
                 continue
             thing = _BY_MEANS.search(t.text[: m.start()]) and m[0][-2:] not in ("'s", "’s")
-            if (thing or not somebody) and not _like(m[0], named):
+            if (thing or not somebody) and not (
+                _like(m[0], named)
+                or any(  # a name that an expert entered for them, in full
+                    aliases.written(a, x)
+                    for a in self.search.aliases_of(re.sub(r"['’]s\b", "", m[0]))
+                    for x in named
+                )
+            ):
                 return f"no message it cites names {m[0]!r}"
         return ""
 
