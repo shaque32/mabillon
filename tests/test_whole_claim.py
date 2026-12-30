@@ -535,6 +535,17 @@ def test_words_that_open_a_quote_change_nothing():
     assert audit(case(DAY, None), text, who=("DIAZ",), time_names=BOTH)[0] is NO
 
 
+@pytest.mark.parametrize("day", ["December 31, 9999", "January 1, 0001", "12/31/9999"])
+@pytest.mark.parametrize("when", ["On {}", "Between June 2, 2026 and {}", "At 11:59 p.m. on {}"])
+def test_a_year_with_no_next_or_last_is_not_read(day: str, when: str):
+    # the day after December 31, 9999 is no date: the reading crashed
+    text = f"{when.format(day)}, Marcus Reyes told DIAZ, {Q}."
+    for words in (day, "June 2, 2026"):
+        verdict, why = audit(case(DAY, None), text, time_names=BOTH, words=words)
+        assert verdict is OPEN
+        assert f"the year {'0001' if '0001' in day else '9999'}; not read" in why
+
+
 # -- the words one range holds --------------------------------------------------------------------
 
 

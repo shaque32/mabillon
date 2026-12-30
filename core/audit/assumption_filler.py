@@ -402,7 +402,8 @@ MAX_PROPOSALS = 8
 #      answered and is no voicemail (`NOT_ANSWERED`). "Half an hour" and "two hours" are read to
 #      the minute, and a call up to a quarter longer is the expert's (`_a_little_longer`). A
 #      message the claim calls a reply is the expert's where nothing came before it from the other
-#      side (`NO_EARLIER_MESSAGE`). A year is read only where the text writes one (`_stated_years`).
+#      side (`NO_EARLIER_MESSAGE`). A year is read only where the text writes one (`_stated_years`),
+#      and a year such as 9999 is not read at all (`unread_year`).
 FILLER_VERSION = "45"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -2424,6 +2425,28 @@ _PART_OF_DAY_RE = re.compile(
 )
 
 
+# The year of a date the claim writes: "December 31, 9999", "in March 0001", "12/31/9999".
+_DATED_YEAR_RE = re.compile(
+    rf"\b(?:{_MONTH_RE})\b\.?(?:\s+\d{{1,2}}(?:st|nd|rd|th)?)?\s*,?\s+(?:of\s+)?(\d{{4}})\b"
+    r"|\b\d{1,2}[/-]\d{1,2}[/-](\d{4})\b|\b(\d{4})-\d{2}-\d{2}\b|\b(?:in|year)\s+(0\d{3}|99\d\d)\b",
+    re.IGNORECASE,
+)
+
+
+def no_such_year(year: int) -> bool:
+    """A year no phone records and whose days code cannot count past: 9999 has no next year."""
+    return not 100 <= year <= 9900
+
+
+def unread_year(text: str) -> str | None:
+    """Why a date the claim writes outside quoted words is not read, or None."""
+    for m in _DATED_YEAR_RE.finditer(_unquoted(_flat(_nfc(text)))):
+        year = next(g for g in m.groups() if g)
+        if no_such_year(int(year)):
+            return f"the year {year}; not read"
+    return None
+
+
 def _days_through(m: re.Match[str]) -> tuple[datetime, datetime] | None:
     """The first day through the last of a range `_DATE_RE` alone reads as two dates, or None when
     it reads it as one ("from March 10, 2026 through March 14, 2026")."""
@@ -2431,7 +2454,7 @@ def _days_through(m: re.Match[str]) -> tuple[datetime, datetime] | None:
     if one is None or one.group(5):
         return None
     a, b = _DATE_RE.search(m.group("first")), _DATE_RE.search(m.group("last"))
-    if a is None or b is None:
+    if a is None or b is None or unread_year(m.group(0)):
         return None
     y = int(m.group("y2"))
     try:
@@ -2504,6 +2527,8 @@ def stated_windows(text: str, context: str = "") -> list[StatedWindow] | None:
             if len(years) != 1:
                 return None
             (y1,) = years
+        if no_such_year(y1) or no_such_year(y_end or y1):
+            return None  # "December 31, 9999": there is no day after it
         try:
             d1 = date(y1, _MONTHS[m.group(1).lower()], int(m.group(2)))
             if m.group(5):
@@ -4535,7 +4560,7 @@ def event_windows(text: str, events: list[case_events.CaseEvent]) -> list[Stated
     out: list[StatedWindow] = []
     for ev, s, t in sorted(found, key=lambda x: x[1]):
         tie = _EVENT_TIE_RE.search(plain[:s])
-        if tie is None or not ev.one_day:
+        if tie is None or not ev.one_day or no_such_year(ev.first_day.year):
             return None
         if _EVENT_TIE_LEAD_RE.search(plain[: tie.start()]):
             return None
@@ -9488,6 +9513,8 @@ class LocalAssumptionFiller:
             raise Reject(
                 "the claim says what a message refers to, so its stated time may be that act's"
             )
+        if year := unread_year(claim.text):
+            raise Reject(year)
         stated = stated_windows(claim.text, para)
         unread = stated is None
         if stated is None:
@@ -13311,6 +13338,8 @@ class LocalAssumptionFiller:
     ) -> Any:
         if not _verbatim(w.as_written, claim_text):
             raise Reject("the window's words are not written in the claim")
+        if year := unread_year(claim_text):
+            raise Reject(year)
         if _times_one_act_from_another(claim_text):
             raise Reject(
                 "the claim times one act from another, so its stated time is not this one's"

@@ -1261,6 +1261,7 @@ def add_event(
     digit, or would also match a person, an alias or another event. Returns the name as
     recorded."""
     from core.audit import case_events as ev
+    from core.audit.assumption_filler import no_such_year
     from core.identity.aliases import forms
 
     _expert(actor)
@@ -1277,6 +1278,9 @@ def add_event(
         raise ReviewError("enter each day as YYYY-MM-DD") from None
     if last < first:
         raise ReviewError("the last day is before the first day")
+    for day in (first, last):
+        if no_such_year(day.year):
+            raise ReviewError(f"the year {day.year:04}; not read")
     row = conn.execute(
         "SELECT text FROM govdoc_paragraphs WHERE id = ?", (paragraph_id,)
     ).fetchone()

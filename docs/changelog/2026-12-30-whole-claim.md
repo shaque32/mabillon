@@ -17,7 +17,10 @@
   claim open; a length with seconds stays exact. "Half an hour", "an hour" and "two hours" are read
   to the minute, as "30 minutes" is ("half an hour" was Supported by a 58-minute call); a call up to
   a quarter longer leaves the claim not tested, and the reason names the call. "Half a minute" is not read.
-  Apps: "a LINE call" is no ordinary phone call, and "on Chat", "on Messages" and "on Threads" name an app.
+  Apps: "a LINE call" is no ordinary phone call, and "on Chat", "on Messages" and "on Threads" name
+  an app.
+  Years: "December 31, 9999" in a claim, or as an event's day, stopped the page or the audit; such a
+  year is now not read, and the reason says so.
   Messages: a claim that calls a message a reply is decided by code only when the other side wrote in
   the same conversation in the 24 hours before; otherwise it is the expert's, and the claim says why.
   Tests that pinned the old reading of "about", of a reply and of "half an hour" were changed for
@@ -27,7 +30,7 @@
   New: `core/audit/whole_claim.py`, `core/audit/range_words.py`. Versions: report 0.62.0, filler 45,
   testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8.
 - Where: PR #413
-- Verified: `tests/test_whole_claim.py` (157 tests, each fault beside a neighbour that must stay
+- Verified: `tests/test_whole_claim.py` (166 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
   wrong Supported are gone, every Contradicted and every right Supported stays, and no signed claim
