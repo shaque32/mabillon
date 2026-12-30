@@ -14,8 +14,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from statistics import median
-
-from PIL import Image
+from typing import Any
 
 Box = tuple[float, float, float, float]  # left, top, right, foot, in points from the page's top
 
@@ -66,6 +65,7 @@ def together(by_columns: list[Word], scattered: list[Word], one_block: list[Word
     ]
     out = _surer(_across(by_columns), _across(scattered))
     out = _surer(out, [w for w in one_block if w.sure >= QUITE_SURE])
+    out = _whole_values(out, [*by_columns, *scattered, *one_block])
     out += _only_in(scattered, out, SURE, "scattered")
     out += _only_in(one_block, out, QUITE_SURE, "one block")
     # '1.' beside a paragraph is read as '1' where it stands by itself
@@ -152,7 +152,7 @@ def _line_at(w: Word, old: list[Word]) -> tuple[str, ...]:
     (the numbers down a margin, read as one) names no line, and `w` keeps its own."""
     near = min(old, key=lambda o: abs(o.box[1] + o.box[3] - w.box[1] - w.box[3]))
     tall = near.box[3] - near.box[1] > 2 * (w.box[3] - w.box[1])
-    return w.line if tall else near.line
+    return ("own", *w.line) if tall else near.line
 
 
 def _surer(base: list[Word], more: list[Word]) -> list[Word]:
@@ -182,6 +182,38 @@ def _surer(base: list[Word], more: list[Word]) -> list[Word]:
             kept = [b for b in out if all(b is not x for x in old)]
             out = [*kept[:at], *put, *kept[at:]]
     return out
+
+
+def _whole_values(out: list[Word], read: list[Word]) -> list[Word]:
+    """'21:18:33' for '21', '18' and '33', where one pass reads a time or a date as one and
+    another reads the same digits in pieces."""
+    for w in read:
+        if not _TIME_OR_DATE.fullmatch(w.text):
+            continue
+        old = [o for o in out if _meet(o, w)]
+        digits = "".join(c for o in sorted(old, key=lambda o: o.box[0]) for c in o.text)
+        if len(old) < 2 or re.sub(r"\D", "", digits) != re.sub(r"\D", "", w.text):
+            continue
+        if any(c.isalpha() for c in digits):
+            continue
+        at = next(k for k, o in enumerate(out) if o is old[0])
+        kept = [o for o in out if all(o is not x for x in old)]
+        out = [*kept[:at], Word(_line_at(w, old), w.box, w.sure, w.text), *kept[at:]]
+    return out
+
+
+HARD = 50  # a number read with less than this is wrong as often as not
+HARDER = 20  # and a word is nearly always
+
+
+def hard_to_read(words: Sequence[Word]) -> str:
+    """The numbers and words of a scan that text recognition gave without being sure of them."""
+    out = []
+    for w in words:
+        digits, signs = sum(c.isdigit() for c in w.text), sum(c.isalnum() for c in w.text)
+        if signs >= 3 and w.sure < (HARD if digits >= 2 else HARDER):
+            out.append(w.text)
+    return " ".join(out)
 
 
 def _mean(words: Sequence[Word]) -> float:
@@ -227,6 +259,7 @@ class Drawn:
 
     across: tuple[tuple[float, float, float], ...] = ()
     down: tuple[tuple[float, float, float], ...] = ()
+    bars: tuple[Box, ...] = ()  # black, over words
 
     def between(self, a: Box, b: Box) -> bool:
         """A line down the page parts two pieces of one line of text."""
@@ -235,7 +268,7 @@ class Drawn:
 
     def straight(self, falls: float, middle: float) -> Drawn:
         across = ((y - falls * ((a + b) / 2 - middle), a, b) for y, a, b in self.across)
-        return Drawn(tuple(sorted(across)), self.down)
+        return Drawn(tuple(sorted(across)), self.down, self.bars)
 
     def is_line(self, w: Sequence) -> bool:
         """The word is a sign made of a line down the page: '|' between two cells."""
@@ -261,27 +294,104 @@ class Drawn:
 NO_LINES = Drawn()
 STRIP = 36  # dots: a drawn line is dark along strips of this length
 DARK = 225  # of 255: this much of a strip is
+CELL = 4  # dots: what is dark for three such cells both ways is a surface
+_BOX, _NEAREST, _TRANSPOSE = 4, 0, 5  # Pillow's numbers for them
 
 
-def drawn_lines(image: Image.Image, scale: float) -> Drawn:
-    """The lines of a picture of a page, given at 144 dots to the inch or about that."""
+def drawn_lines(image: Any, scale: float) -> Drawn:
+    """The lines of a picture of a page (as pdfium's to_pil gives it), at 144 dots to the inch or
+    about that. The table that a photographed sheet lies on, and a black bar, are no lines."""
     dark = image.convert("L").point(lambda v: 255 if v < 200 else 0)
+    bars: tuple[Box, ...] = ()
+    if any(surface := _surfaces(dark)):
+        bars = _bars(surface, dark.width // CELL, scale)
+        dark = _without(dark, surface)
     across = _strips(dark)
-    down = _strips(dark.transpose(Image.Transpose.TRANSPOSE))
+    down = _strips(dark.transpose(_TRANSPOSE))
     place = lambda lines: tuple(  # noqa: E731
         sorted((at / scale, a / scale, b / scale) for at, a, b in lines)
     )
-    return Drawn(place(across), place(down))
+    return Drawn(place(across), place(down), bars)
 
 
-def _strips(dark: Image.Image) -> list[tuple[float, float, float]]:
+def _surfaces(dark: Any) -> list[int]:
+    """The cells of the picture's black surfaces, a number for each row with a bit for each."""
+    wide, high = dark.width // CELL, dark.height // CELL
+    small = dark.crop((0, 0, wide * CELL, high * CELL)).resize((wide, high), _BOX)
+    dots = small.point(lambda v: 49 if v >= 240 else 48).tobytes()  # '1' or '0'
+    rows = [int(dots[y * wide : (y + 1) * wide], 2) for y in range(high)]
+    inner = [0, *(a & b & c & (b << 1) & (b >> 1) & (a << 1) & (a >> 1) & (c << 1) & (c >> 1)
+                  for a, b, c in zip(rows, rows[1:], rows[2:], strict=False)), 0]  # fmt: skip
+    return _wider(inner, wide)
+
+
+def _wider(rows: list[int], wide: int) -> list[int]:
+    """With the cells around them."""
+    full = (1 << wide) - 1
+    out = [(r | r << 1 | r >> 1) & full for r in rows]
+    return [
+        r | (out[y - 1] if y else 0) | (out[y + 1] if y + 1 < len(out) else 0)
+        for y, r in enumerate(out)
+    ]
+
+
+def _without(dark: Any, surface: list[int]) -> Any:
+    wide = dark.width // CELL
+    mask = dark.resize((wide, len(surface)), _NEAREST)
+    mask.frombytes(
+        "".join(f"{r:0{wide}b}" for r in _wider(surface, wide)).encode().translate(_FULL)
+    )
+    out = dark.copy()
+    out.paste(0, (0, 0), mask.resize((wide * CELL, len(surface) * CELL), _NEAREST))
+    # what is left of the last cells, narrower than one
+    out.paste(0, (wide * CELL, 0, dark.width, dark.height))
+    out.paste(0, (0, len(surface) * CELL, dark.width, dark.height))
+    return out
+
+
+_FULL = bytes.maketrans(b"01", b"\x00\xff")
+
+
+def _bars(surface: list[int], wide: int, scale: float) -> tuple[Box, ...]:
+    """The black surfaces as high as a line or a few, and full: what covers words."""
+    high = len(surface)
+    left = {
+        y * wide + x
+        for y, r in enumerate(surface)
+        if r
+        for x, bit in enumerate(f"{r:0{wide}b}")
+        if bit == "1"
+    }
+    out = []
+    while left:
+        part, edge = 0, [left.pop()]
+        x0 = x1 = edge[0] % wide
+        y0 = y1 = edge[0] // wide
+        while edge:
+            k = edge.pop()
+            part += 1
+            x, y = k % wide, k // wide
+            x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
+            for n, there in ((k - 1, x > 0), (k + 1, x < wide - 1), (k - wide, 1), (k + wide, 1)):
+                if there and n in left:
+                    left.remove(n)
+                    edge.append(n)
+        box = tuple(v * CELL / scale for v in (x0, y0, x1 + 1, y1 + 1))
+        full = part >= 0.85 * (x1 - x0 + 1) * (y1 - y0 + 1)
+        inside = x0 > 2 and y0 > 2 and x1 < wide - 3 and y1 < high - 3
+        if full and inside and box[2] - box[0] >= 12 and 6 <= box[3] - box[1] <= 60:
+            out.append(box)
+    return tuple(out)  # type: ignore[arg-type]
+
+
+def _strips(dark: Any) -> list[tuple[float, float, float]]:
     """The lines that run across the picture: strips that are dark from end to end and follow each
     other, a dot higher or lower on a sheet that lies a little crooked."""
     wide, high = dark.size
     n = wide // STRIP
     if n < 2:
         return []
-    dots = dark.crop((0, 0, n * STRIP, high)).resize((n, high), Image.Resampling.BOX).tobytes()
+    dots = dark.crop((0, 0, n * STRIP, high)).resize((n, high), _BOX).tobytes()
     at = [
         (x, y)
         for y in range(high)
@@ -340,6 +450,14 @@ _SIGNS = re.compile(
     r"\b(?:Judge|Attorney|Agent|Officer|Detective|Deputy|Sergeant|Trooper|Affiant|Notary|Clerk"
     r"|Counsel|Magistrate|Investigator|Signature)\b"
 )
+# a cell that is whole in one line: 03/14/2023, 9:42:07 PM, 17, (555) 555-0182
+_VALUE = re.compile(
+    r"#?\d{1,4}\.?"
+    r"|\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}(?:,? \d{1,2}:\d\d(?::\d\d)?(?: ?[AaPp]\.?[Mm]\.?)?)?"
+    r"|\d{1,2}:\d\d(?::\d\d)?(?: ?[AaPp]\.?[Mm]\.?)?(?: [A-Z]{2,4})?"
+    r"|(?:\+?1[ -]?)?\(?\d{3}\)?[ -]?\d{3}-\d{4}"
+)
+_TIME_OR_DATE = re.compile(r"\d{1,2}:\d\d:\d\d|\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d\d-\d\d")
 GUTTER = 7.0  # points of blank between two columns
 NARROW = 5.0  # between those of a table or a page already found, where a line runs long
 
@@ -672,6 +790,8 @@ def _row_by_row(part: list[list[list]], gutters: list[tuple[float, float]], goes
     """Lines of single cells, each row read across; else each column is one cell of several lines,
     or a block of its own, read before the next."""
     cells = _by_column([r for row in part for r in row], gutters)
+    if _a_line_each(part, gutters):
+        return True
     if any(goes_on(a[4], b[4]) for c in cells for a, b in zip(c, c[1:], strict=False)):
         return False
     if any(_overlap(a, b) for a, b in zip(part, part[1:], strict=False)):
@@ -686,3 +806,18 @@ def _row_by_row(part: list[list[list]], gutters: list[tuple[float, float]], goes
         return False
     signs = [sum(bool(_SIGNS.search(r[4])) for r in c) for c in cells]
     return not (len(part) <= 5 and min(signs) >= 1)
+
+
+def _a_line_each(part: list[list[list]], gutters: list[tuple[float, float]]) -> bool:
+    """Every row under the heading has its own date, time or number, or one of a few names that
+    come again: a log of messages, where 'can u do 300' under 'where u at' is no second line."""
+    rows = [_by_column(row, gutters) for row in part]
+    for c in range(len(gutters) + 1):
+        for body in (rows, rows[1:]):
+            held = [" ".join(r[4].strip() for r in row[c]) for row in body]
+            if len(held) >= 2 and all(_VALUE.fullmatch(h) for h in held):
+                return True
+            names = len(held) >= 4 and all(h and len(h.split()) <= 2 for h in held)
+            if names and 2 * len(set(held)) <= len(held):
+                return True
+    return False

@@ -39,6 +39,9 @@ GARBLED = "poor scan"  # text recognition gave words that are none
 UNSEEN = "words not seen"  # in the file, and printed under a bar or in the color of the paper
 STRUCK = "struck through"  # words with a line through them, which read as the others do
 BEHIND = "text behind a scan"  # read from what a scanner stored with its picture
+HARD = "hard to read"  # numbers and words of a scan that text recognition was not sure of
+BARS = "black bars"  # over words of a scan
+COMMENT = "comment"  # one that opens when its mark on the page is clicked
 WHOLE_PAGE = frozenset({SCAN, FAILED, NO_WORDS})  # nothing of the page but a stamp was read
 
 PICTURE_MIN = 0.05  # a picture this share of the page can hold words; a signature is smaller
@@ -345,20 +348,14 @@ def struck(page: pdfium.PdfPage, turn: Turn, words: Sequence[tuple[Box, str]]) -
             at = ((y0 + y1) / 2 - foot) / max(top - foot, 1.0)
             if x0 >= left - 3 and x1 <= right + 3 and 0.2 <= at <= 0.8:
                 per = (right - left) / max(len(text), 1)
-                a, b = (round((x - left) / per) for x in (x0, x1))
-                while a > 0 and not text[a - 1].isspace():
-                    a -= 1
-                while b < len(text) and not text[b].isspace():
-                    b += 1
-                out.append(text[a:b].strip())
+                a, b = ((x - left) / per for x in (x0, x1))
+                under = [  # half of the word or more: how wide each letter is, is not known
+                    m.group()
+                    for m in re.finditer(r"\S+", text)
+                    if min(b, m.end()) - max(a, m.start()) >= 0.5 * (m.end() - m.start())
+                ]
+                out.append(" ".join(under))
     return " ... ".join(x for x in out if any(c.isalnum() for c in x))
-
-
-def drawn_lines(page: pdfium.PdfPage) -> scan_page.Drawn:
-    """The lines on the picture of a scanned page."""
-    scale = min(2.0, 3000 / max(page.get_size()))
-    drawn = page.render(scale=scale, grayscale=True, may_draw_forms=False, draw_annots=False)
-    return scan_page.drawn_lines(drawn.to_pil(), scale)
 
 
 def ruled(page: pdfium.PdfPage, turn: Turn) -> scan_page.Drawn:
@@ -528,6 +525,35 @@ def _annotation(form: object, a: object) -> tuple[str, str]:
     return "", ""
 
 
+_COMMENTED = frozenset(
+    {
+        pdfium_c.FPDF_ANNOT_TEXT, pdfium_c.FPDF_ANNOT_HIGHLIGHT, pdfium_c.FPDF_ANNOT_UNDERLINE,
+        pdfium_c.FPDF_ANNOT_SQUIGGLY, pdfium_c.FPDF_ANNOT_STRIKEOUT, pdfium_c.FPDF_ANNOT_CARET,
+        pdfium_c.FPDF_ANNOT_SQUARE, pdfium_c.FPDF_ANNOT_CIRCLE, pdfium_c.FPDF_ANNOT_LINE,
+        pdfium_c.FPDF_ANNOT_POLYGON, pdfium_c.FPDF_ANNOT_POLYLINE, pdfium_c.FPDF_ANNOT_INK,
+    }
+)  # fmt: skip
+
+
+def comments(page: pdfium.PdfPage) -> str:
+    """The words of the comments put on the page, which it shows only when they are opened."""
+    out = []
+    for i in range(pdfium_c.FPDFPage_GetAnnotCount(page.raw)):
+        a = pdfium_c.FPDFPage_GetAnnot(page.raw, i)
+        if not a:
+            continue
+        if pdfium_c.FPDFAnnot_GetSubtype(a) in _COMMENTED and not (
+            pdfium_c.FPDFAnnot_GetFlags(a) & _NOT_SHOWN
+        ):
+            out.append(
+                _words(
+                    lambda buf, n, a=a: pdfium_c.FPDFAnnot_GetStringValue(a, b"Contents", buf, n)
+                )
+            )
+        pdfium_c.FPDFPage_CloseAnnot(a)
+    return " ... ".join(" ".join(x.split()) for x in out if x.strip())
+
+
 LISTED = "list"  # a list field: only its chosen value is read, never what it draws
 
 
@@ -572,7 +598,7 @@ def _pages(numbers: Iterable[int]) -> str:
 def no_claims_from(items: Sequence[NotRead]) -> str:
     """'Page 2 holds something that was not read, so ...': for a reading of the paragraphs, where
     words struck through stand with the others."""
-    items = [x for x in items if x.what not in (STRUCK, BEHIND)]
+    items = [x for x in items if x.what not in (STRUCK, BEHIND, HARD)]
     if not items:
         return ""
     pages = _pages(x.page for x in items)
@@ -626,6 +652,9 @@ _LISTED = {
     UNSEEN: "words the page does not show, under a bar or in the color of the paper",
     STRUCK: "which words are struck through",
     BEHIND: "a scan, read from the text stored behind its picture",
+    HARD: "a scan with numbers or words that were hard to read",
+    BARS: "words under black bars",
+    COMMENT: "a comment that opens with a click",
 }
 
 # what is said of one page, and of more
@@ -706,5 +735,23 @@ _SAID: dict[str, tuple[str, str]] = {
         " from what the picture shows: check them against the page.",
         "are scans. Their words were read from the text stored behind their pictures, which can"
         " differ from what the pictures show: check them against the pages.",
+    ),
+    HARD: (
+        "is a scan with numbers or words that were hard to read. They may be wrong in its"
+        " paragraphs: check them against the page. The audit log lists them.",
+        "are scans with numbers or words that were hard to read. They may be wrong in their"
+        " paragraphs: check them against the pages. The audit log lists them.",
+    ),
+    BARS: (
+        "is a scan with black bars on it. The words under them cannot be read, and nothing in its"
+        " paragraphs shows where they stood.",
+        "are scans with black bars on them. The words under them cannot be read, and nothing in"
+        " their paragraphs shows where they stood.",
+    ),
+    COMMENT: (
+        "has a comment that opens when its mark is clicked. It is in no paragraph; the audit log"
+        " lists it.",
+        "have comments that open when their marks are clicked. They are in no paragraph; the audit"
+        " log lists them.",
     ),
 }

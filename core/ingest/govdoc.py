@@ -65,7 +65,13 @@ The definitions below are what an expert would need to reproduce a citation by h
 - OCR. A page is OCR'd only when its text layer is nearly empty and an image covers most of
   it (a scan, possibly with a Bates stamp on top). OCR text is not verbatim source text; its
   paragraphs carry ocr=True, and the pages are listed in GovDocIngestResult.ocr_pages and in
-  the source's tool_version.
+  the source's tool_version. Three passes of text recognition are put together, and the lines
+  drawn on the page tell its columns and cells (scan_page). A page with words that were hard to
+  read is read again without the gray of a stamp; what is still hard to read is named.
+- Order. The words of a page are read as its reader takes them, where the file holds them in
+  another order: what was filled into a form late, in its blank; a cell's lines together, row by
+  row; two columns one after the other; the parties of a caption, then its title (_into_blanks,
+  _by_cells, _in_reading_order, _caption_halves). A page in order stays as the file holds it.
 - Turned pages. A page that is stored turned, or whose lines run up or down the paper, is read as
   its reader turns it (pdf_page.Turn). Words at an angle to the page's lines are not read.
 - Words typed into the PDF's form fields, or laid over the page as text boxes, are put on the line
@@ -103,6 +109,7 @@ from datetime import UTC, datetime
 from itertools import chain, groupby
 from pathlib import Path
 from statistics import median
+from typing import Any
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
@@ -269,6 +276,7 @@ _LABEL_ALONE = re.compile(
 )
 _BOLD_NAME = re.compile(r"bold|black|heavy", re.IGNORECASE)
 TOUCH = 0.05  # letters of one word stand closer than this share of their height
+STAMP_GRAY = 120  # of 255: the ink of the text is darker, that of a stamp mostly lighter
 CELL_BLANK = 1.5  # a blank this many type sizes wide between two words parts two columns
 ASIDE_FRAC = 0.25  # a line that starts this far into the text's width stands aside from it
 MAX_STRAYS = 3  # at most this many lines of a page are printed outside its text
@@ -1165,6 +1173,8 @@ class Tesseract:
         self.tessdata = tessdata
         self.language = language
 
+    hard = ""  # the words of the last page read that it was not sure of
+
     def version(self) -> str:
         exe = self._exe()
         out = subprocess.run(  # noqa: S603 - fixed argv, no shell
@@ -1186,6 +1196,19 @@ class Tesseract:
         image = page.render(
             scale=scale, grayscale=True, may_draw_forms=False, draw_annots=False
         ).to_pil()
+        words = self._read(image, scale)
+        if hard := scan_page.hard_to_read(words):
+            # a stamp's gray ink over the words, and dirt, without which they may be plain
+            again = self._read(image.point(lambda v: 255 if v > STAMP_GRAY else v), scale)
+            less = scan_page.hard_to_read(again)
+            sure = lambda ws: sum(w.sure >= scan_page.SURE for w in ws)  # noqa: E731
+            if len(less.split()) < len(hard.split()) and sure(again) >= 0.97 * sure(words):
+                words, hard = again, less
+        self.hard = hard
+        return [(w.line, [*w.box, w.text]) for w in words]
+
+    def _read(self, image: Any, scale: float) -> list[scan_page.Word]:
+        """The words of the picture, from three passes put together."""
         buf = io.BytesIO()
         image.save(buf, format="PNG")
         ways = (scan_page.BY_COLUMNS, scan_page.SCATTERED, scan_page.ONE_BLOCK)
@@ -1200,7 +1223,7 @@ class Tesseract:
                 x0, y0, x1, y1 = w.box
                 w.box = (x0 + at[0], y0 + at[1], x1 + at[0], y1 + at[1])
             words = scan_page.with_numbers(words, strip)
-        return [(w.line, [*w.box, w.text]) for w in words]
+        return words
 
     def _pass(self, png: bytes, scale: float, way: int, only: str = "") -> list[scan_page.Word]:
         """The words that one pass of text recognition reads, or the signs in `only`."""
@@ -1346,9 +1369,14 @@ def _parts_of_lines(words: _Words, drawn: scan_page.Drawn) -> _Words:
         held.sort(key=lambda w: w[0])
         part = 0
         tall = sorted(w[3] - w[1] for w in held)[len(held) // 2]
+        first = 2 if len(held) > 1 and re.fullmatch(r"\W?\w{1,3}\W", held[0][4]) else 1
+        blanks = [b[0] - a[2] for a, b in zip(held[first - 1 :], held[first:], strict=False)]
+        # a typewriter's line, set to end where the others do: every blank in it is wide
+        even = len(blanks) >= 4 and max(blanks) - min(blanks) <= 10 and max(blanks) <= 30
         for k, w in enumerate(held):
             a = held[k - 1]
-            if k and (w[0] - a[2] > max(CELL_BLANK * tall, 10) or drawn.between(a, w)):  # type: ignore[arg-type]
+            wide = w[0] - a[2] > max(CELL_BLANK * tall, 10) and not (even and k >= first)
+            if k and (wide or drawn.between(a, w)):  # type: ignore[arg-type]
                 part += 1
             out.append(((*line, f"part {part}"), w))
     return out
@@ -1428,7 +1456,7 @@ def _read_page(pdf: pdfium.PdfDocument, i: int, ocr: Tesseract) -> tuple[_Read, 
         scanned = _needs_ocr(page, _off_the_edge(raw, turn.size))
         if scanned and (seen := pdf_page.shown(page)) != turn:
             raw, turn, across, unseen = _segments(page, seen, boxes, cuts)
-        garbled, found = False, False
+        garbled, found, hard, drawn = False, False, "", scan_page.NO_LINES
         held = raw  # the file's own segments, and whether a picture had words
         # a picture in a page of text; under the words of a scan's own text layer it is read
         shown = [
@@ -1439,13 +1467,13 @@ def _read_page(pdf: pdfium.PdfDocument, i: int, ocr: Tesseract) -> tuple[_Read, 
         ]
         if scanned:
             try:
-                words, best = _recognize(page, turn, ocr)
+                words, best, hard = _recognize(page, turn, ocr)
                 if best != turn:
                     raw, turn, across, unseen = _segments(page, best, boxes, cuts)
                     held = raw
                 garbled = _garbled(words) >= GARBLED
                 with pdf_page.held_upright(page, turn):
-                    drawn = pdf_page.drawn_lines(page)
+                    drawn = _drawn_lines(page)
                 raw, found, drawn = _scan_lines(words, _drawn(raw), _fields_at(cuts, turn), drawn)
                 raw = scan_page.in_order(raw, _sentence_goes_on, drawn)
             except OcrUnavailableError as e:
@@ -1468,6 +1496,12 @@ def _read_page(pdf: pdfium.PdfDocument, i: int, ocr: Tesseract) -> tuple[_Read, 
             read.not_read.append(NotRead(i + 1, pdf_page.NO_WORDS))
         if garbled:
             read.not_read.append(NotRead(i + 1, pdf_page.GARBLED))
+        elif hard:
+            read.not_read.append(NotRead(i + 1, pdf_page.HARD, hard))
+        if any(not any(_level_in(b, r) for r in raw) for b in drawn.bars):
+            read.not_read.append(NotRead(i + 1, pdf_page.BARS))
+        if said := pdf_page.comments(page):
+            read.not_read.append(NotRead(i + 1, pdf_page.COMMENT, said))
         behind = sum(len(_packed(r[4])) for r in raw if r[10:11] == [INVISIBLE])
         if not scanned and 2 * behind > sum(len(_packed(r[4])) for r in raw):
             read.not_read.append(NotRead(i + 1, pdf_page.BEHIND))
@@ -1490,6 +1524,13 @@ def _read_page(pdf: pdfium.PdfDocument, i: int, ocr: Tesseract) -> tuple[_Read, 
         finally:
             page.close()
     return read, why
+
+
+def _drawn_lines(page: pdfium.PdfPage) -> scan_page.Drawn:
+    """The lines on the picture of a scanned page."""
+    scale = min(2.0, 3000 / max(page.get_size()))
+    drawn = page.render(scale=scale, grayscale=True, may_draw_forms=False, draw_annots=False)
+    return scan_page.drawn_lines(drawn.to_pil(), scale)
 
 
 def _drawn(raw: list[list]) -> list[list]:
@@ -1515,6 +1556,9 @@ _WORDLIKE = re.compile(
 def _garbled(words: _Words) -> float:
     """The share of the words that no page prints: 'SOSRSSOU 3X9} /Q posuLYyOXS' is a page read
     upside down. All of them, where the lines run up the page."""
+    long = [w for _, w in words if len(w[4]) >= 5]
+    if len(long) >= 10 and sum(w[3] - w[1] > w[2] - w[0] for w in long) > 0.6 * len(long):
+        return 1.0  # a table set sideways: a word or two on each line
     lines: dict[tuple[str, ...], list[list]] = {}
     for line, w in words:
         lines.setdefault(line, []).append(w)
@@ -1529,18 +1573,23 @@ def _garbled(words: _Words) -> float:
     return sum(not _WORDLIKE.fullmatch(w) for w in bare) / len(bare)
 
 
-def _recognize(page: pdfium.PdfPage, turn: Turn, ocr: Tesseract) -> tuple[_Words, Turn]:
-    """The words of a scan, and the way its lines run: a sheet fed upside down or sideways is
-    turned until its words are words."""
-    read = [(ocr.words(page), turn)]
+def _recognize(page: pdfium.PdfPage, turn: Turn, ocr: Tesseract) -> tuple[_Words, Turn, str]:
+    """The words of a scan, the way its lines run (a sheet fed upside down or sideways is turned
+    until its words are words), and the words it was not sure of."""
+    read = [(ocr.words(page), turn, ocr.hard)]
     if _garbled(read[0][0]) >= GARBLED:
         for more in (180, 90, 270):
             other = pdf_page.turn_by(page, turn.ccw + more)
             with pdf_page.held_upright(page, other):
-                read.append((ocr.words(page), other))
+                read.append((ocr.words(page), other, ocr.hard))
             if _garbled(read[-1][0]) < GARBLED / 2 and len(read[-1][0]) >= 20:
                 break
     return min(read, key=lambda x: _garbled(x[0]) if len(x[0]) >= 20 else 1.0)
+
+
+def _level_in(bar: pdf_page.Box, r: list) -> bool:
+    """The segment reads words inside the bar: white on black, as in the heading of a table."""
+    return bar[1] <= (r[1] + r[3]) / 2 <= bar[3] and bar[0] - 2 <= r[0] and r[2] <= bar[2] + 2
 
 
 _TYPED_KINDS = (pdf_page.TYPED, pdf_page.LISTED)
@@ -1611,12 +1660,15 @@ def _type_in(
     read.typed = tuple(typed)
 
 
-def _on_a_line_again(raw: list[list], k: int) -> list[list]:
+def _on_a_line_again(raw: list[list], k: int, *, above: bool = False) -> list[list]:
     """The segments on the line of segment `k` that the file drew before it, when it drew a line
-    under them in between; else none."""
+    under them (or one `above` them) in between; else none."""
     r = raw[k]
     row = [j for j in range(k) if _level((r[1], r[3]), (raw[j][1], raw[j][3]))]
-    if not row or not any(b[1] > r[3] + 2 for b in raw[row[0] + 1 : k]):
+    if above:
+        if not row or not any(b[3] < r[1] - 2 for b in raw[row[-1] + 1 : k]):
+            return []
+    elif not row or not any(b[1] > r[3] + 2 for b in raw[row[0] + 1 : k]):
         return []
     return [raw[j] for j in row]
 
@@ -1674,12 +1726,17 @@ def _into_blanks(raw: list[list], size: tuple[float, float]) -> list[list]:
     fills: dict[int, bool] = {}  # a piece -> it stands between two pieces of a line
     for k, r in enumerate(lines):
         row = _on_a_line_again(lines, k) if r[2] - r[0] <= wide / 2 else []
+        last = not row and r[2] - r[0] <= wide / 2
+        if last:  # a blank of the page's last line, with no line drawn under it
+            row = _on_a_line_again(lines, k, above=True)
         if any(min(r[2], a[2]) - max(r[0], a[0]) > 0.3 * (r[2] - r[0]) for a in row):
             continue  # it is printed over words
         if not any(c.isalnum() for a in row for c in a[4]):
             continue
         tall = r[5] or r[3] - r[1]
         left = max((a for a in row if a[0] < r[0]), key=lambda a: a[2], default=None)
+        if last and (left is None or not any(a[0] > r[0] for a in row)):
+            continue
         if left is None:
             # the blank opens the line: '________, and did not return it'
             after = min(row, key=lambda a: a[0])
@@ -1694,6 +1751,8 @@ def _into_blanks(raw: list[list], size: tuple[float, float]) -> list[list]:
                 fills[k] = True
                 start = k if start is None else start
             continue
+        if _BARE_NUMBER.match(left[4]) and sum(abs(a[0] - r[0]) <= 3 for a in lines) >= 3:
+            continue  # a line of the text, beside its number in the margin
         gap = r[0] - left[2]
         between = any(a[0] > r[0] for a in row) and gap <= 6 * tall
         labelled = re.search(r"(?:[:$#_]|\bNo\.)\s*$", left[4]) and gap <= wide / 3
@@ -1722,6 +1781,8 @@ def _into_blanks(raw: list[list], size: tuple[float, float]) -> list[list]:
     return _among([r for k, r in enumerate(raw) if k not in at], late)
 
 
+_VERSUS = re.compile(r"v\.?|vs\.?|-?against-?", re.IGNORECASE)
+_CAPTION_SIGNS = (")", "§", ":", "|", "}", "*")
 _CARET = ("^", "\u2038", "\u2041")
 
 
@@ -1781,7 +1842,7 @@ def _by_cells(raw: list[list], drawn: scan_page.Drawn, size: tuple[float, float]
     """The words of each cell of a form or a table together, where the file holds all the printed
     labels first and then what was filled in, or the lines of a row's cells one across the other
     ('Signed the rental agreement on' / 'Two scales and a ledger')."""
-    raw = _under_labels(raw)
+    raw = _caption_halves(_under_labels(raw))
     cells: dict[tuple, list[int]] = {}
     for k, r in enumerate(raw):
         cell = drawn.cell(tuple(r[:4]))  # type: ignore[arg-type]
@@ -1807,6 +1868,66 @@ def _by_cells(raw: list[list], drawn: scan_page.Drawn, size: tuple[float, float]
     where = {id(line): x for line, x in zip(lines, at, strict=True)}
     order = scan_page.cells_apart(lines, _sentence_goes_on)
     return [raw[k] for line in order for k in where[id(line)]]
+
+
+def _caption_halves(raw: list[list]) -> list[list]:
+    """A court caption parted by a column of ')': the parties, then what stands beside them, not
+    'GEORGIA, ) AFFIDAVIT FOR SEARCH'."""
+    signs = [k for k, r in enumerate(raw) if r[4].strip() in _CAPTION_SIGNS]
+    k = 0
+    while k < len(signs):
+        end, last = k, raw[signs[k]]
+        while (
+            end + 1 < len(signs)
+            and abs(raw[signs[end + 1]][0] - last[0]) <= 2
+            and 0 < raw[signs[end + 1]][1] - last[1] <= 40
+        ):
+            end += 1
+            last = raw[signs[end]]
+        first = raw[signs[k]]
+        inside = [
+            j
+            for j, r in enumerate(raw)
+            if first[1] - 4 <= r[1] and r[3] <= last[3] + 4 and not _BARE_NUMBER.match(r[4])
+        ]
+        rows = end - k + 1
+        k = end + 1
+        if rows < 3 or inside[-1] - inside[0] + 1 != len(inside):
+            continue
+        right = [j for j in inside if raw[j][0] > first[2]]
+        left = [j for j in inside if raw[j][0] <= first[2]]
+        left.sort(key=lambda j: (round(raw[j][8] or raw[j][3]), raw[j][0]))  # each ')' on its line
+        if len(right) >= 2 and len(left) >= rows + 2:
+            raw = [*raw[: inside[0]], *(raw[j] for j in [*left, *right]), *raw[inside[-1] + 1 :]]
+    for k, versus in enumerate(raw):
+        if not _VERSUS.fullmatch(versus[4].strip()):
+            continue
+        near = range(max(k - 14, 0), min(k + 15, len(raw)))
+        starts = [
+            raw[j][0]
+            for j in near
+            if raw[j][0] > versus[2] + 60 and raw[j][4].strip() not in _CAPTION_SIGNS
+        ]
+        at = next((x for x in starts if sum(abs(x - y) <= 3 for y in starts) >= 3), None)
+        if at is None:
+            continue
+        side = lambda r, at=at: (  # noqa: E731
+            1 if abs(r[0] - at) <= 3 else 0 if r[2] <= at - scan_page.GUTTER else None
+        )
+        i = j = k
+        while i > 0 and side(raw[i - 1]) is not None and 0 <= raw[i][1] - raw[i - 1][1] <= 40:
+            i -= 1
+        while (
+            j + 1 < len(raw)
+            and side(raw[j + 1]) is not None
+            and -4 <= raw[j + 1][1] - raw[j][1] <= 40
+        ):
+            j += 1
+        rows = raw[i : j + 1]
+        lefts, rights = ([r for r in rows if side(r) == x] for x in (0, 1))
+        if len(rights) >= 3 and len(lefts) >= 3 and rights[-1][1] > versus[1] - 4:
+            raw = [*raw[:i], *lefts, *rights, *raw[j + 1 :]]
+    return raw
 
 
 def _under_labels(raw: list[list]) -> list[list]:
@@ -4107,6 +4228,8 @@ def _footnotes(
         called = marked[end]
         maybe = called | valued[end]
         mark = _opening_marks([block])[0]
+        if mark not in maybe and above[-1].cells and all(ln.cells for ln in block):
+            continue  # the numbered rows of a table, with lines drawn between them
         gap = _step(above[-1], block[0]) > PARA_GAP_RATIO * usual
         small = _smaller(block, above)
         if mark in called and text_size and all(ln.size for ln in block):

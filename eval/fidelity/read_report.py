@@ -350,6 +350,9 @@ NOT_READ = {
     "words not seen": "words the page does not show, under a bar or in the color of the paper",
     "struck through": "which words are struck through",
     "text behind a scan": "a scan, read from the text stored behind its picture",
+    "hard to read": "a scan with numbers or words that were hard to read",
+    "black bars": "words under black bars",
+    "comment": "a comment that opens with a click",
 }
 
 
