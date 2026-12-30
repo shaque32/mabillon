@@ -207,6 +207,18 @@ def test_the_command_line_tells_a_name_put_right_from_somebody_else(app, conn, c
     assert [name for _id, name in _users(conn).values()] == ["Marcus Reyes"]
 
 
+def test_the_command_line_names_an_earlier_user_by_their_phone(app, conn, capsys):  # noqa: F811
+    person = _petrov(app, conn)
+    assert _stipulate(app, "Marcus Reyes", ONE, "--another-person") == 0
+    capsys.readouterr()
+    assert _stipulate(app, "Daniel Petrov", TWO) == 2
+    said_so = f"Daniel Petrov, named before as the user of {LABEL[ONE]} ({ONE})\n"
+    assert f"  --same-as {person}  {said_so}" in capsys.readouterr().err
+    actions.add_person(conn, "ANN LEE", EXPERT)
+    assert _stipulate(app, "Ann Lee", TWO) == 2
+    assert "  ANN LEE, already in this case\n" in capsys.readouterr().err
+
+
 def test_the_command_line_joins_nobody_the_name_does_not_fit(app, conn, capsys):  # noqa: F811
     person = _petrov(app, conn)
     capsys.readouterr()
@@ -214,8 +226,13 @@ def test_the_command_line_joins_nobody_the_name_does_not_fit(app, conn, capsys):
     assert capsys.readouterr().err == (
         f"error: Marcus Reyes is not a name of {person}, so nothing was recorded\n"
     )
-    assert _stipulate(app, "Marcus Reyes", "dev:none") == 2
-    assert capsys.readouterr().err == "error: no device dev:none\n"
+    for name, device, why in (
+        ("Marcus Reyes", "dev:none", "no device dev:none"),
+        ("Daniel Petrov", "dev:none", "no device dev:none"),  # a name the case has
+        (" ", ONE, "person name is empty"),
+    ):
+        assert _stipulate(app, name, device) == 2
+        assert capsys.readouterr().err == f"error: {why}\n"
     assert set(_users(conn)) == {ONE}
 
 

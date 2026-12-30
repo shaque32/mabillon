@@ -874,6 +874,14 @@ def _take_out(
     )
 
 
+def check_user(conn: sqlite3.Connection, device_id: str, person_name: str) -> None:
+    """Refuse a statement that names nobody, or a phone the case does not have."""
+    if not person_name.strip():
+        raise ReviewError("person name is empty")
+    if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():
+        raise ReviewError(f"no device {device_id}")
+
+
 def stipulate_device_owner(
     conn: sqlite3.Connection,
     device_id: str,
@@ -901,12 +909,9 @@ def stipulate_device_owner(
     from core.identity import phone_users
 
     _expert(actor)
-    if not person_name.strip():
-        raise ReviewError("person name is empty")
     sid = stipulation_id(StipulationKind.DEVICE_OWNER, device_id)
     with _deciding(conn):
-        if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():
-            raise ReviewError(f"no device {device_id}")
+        check_user(conn, device_id, person_name)
         if person_id is None:
             person_id = phone_users.id_for(conn, device_id, person_name, apart_from)
         elif not conn.execute("SELECT 1 FROM persons WHERE id = ?", (person_id,)).fetchone():

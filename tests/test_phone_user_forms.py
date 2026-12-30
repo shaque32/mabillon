@@ -10,7 +10,9 @@ from html.parser import HTMLParser
 
 import pytest
 
+from core.contracts import CheckOutcome, ClaimType
 from core.review import actions
+from tests.test_phone_user import _decided
 from tests.test_setup_page import (  # noqa: F401 - app, conn, made and inputs are fixtures
     FOUR,
     app,
@@ -412,6 +414,57 @@ def test_somebody_else_who_may_be_the_other_phones_user_is_asked_about(app, conn
     assert said(page).startswith("Saved.")
     assert _users(conn) == {ONE: (reyes, "Marcus Reyes"), TWO: (reyes, "Marcus Reyes")}
     assert _whose(conn) == ["Daniel Petrov"]
+
+
+@pytest.mark.parametrize("tied", [True, False], ids=["an account confirmed", "nothing confirmed"])
+def test_two_users_named_the_wrong_way_round_are_put_right(app, conn, tied):  # noqa: F811
+    """Each is offered as the person the case has, so one Petrov is left, with what was confirmed
+    for him, and a claim about him is tested. Two of the name would leave it untested."""
+    page = _send(
+        app, step(app, "owners"), **{f"person.{ONE}": "Marcus Reyes", f"person.{TWO}": "Dan Petrov"}
+    )
+    reyes, petrov = (person for person, _name in _users(conn).values())
+    if tied:
+        actions.link_account(conn, TELEGRAM, reyes, EXPERT, "He gives his name in this chat.")
+
+    page = _send(app, page, 0, person="Dan Petrov", who="new")
+    assert said(page).startswith(ASKS)
+    form = _Fields(page)
+    assert form.legends[0] == "Who is Dan Petrov?"
+    assert [text for _v, text, _on in form.choices["who"][:3]] == [
+        "Still Marcus Reyes Only the name changes: the same person used this phone.",
+        f"Dan Petrov Who used the {GALAXY}.",
+        "Another person Whom this case does not have yet.",
+    ]
+    page = _send(app, page, 0, who=petrov)
+    kept = " What you confirmed for Marcus Reyes stays with them." if tied else ""
+    assert said(page) == f"Saved. Dan Petrov used the {IPHONE}.{kept}"
+
+    page = _send(app, page, 1, person="Marcus Reyes", who="new")
+    if tied:  # with nothing confirmed for him he had left, and is new
+        assert said(page).startswith(ASKS)
+        assert [text for _v, text, _on in _Fields(page).choices["who"][-3:]] == [
+            "Still Dan Petrov Only the name changes: the same person used this phone.",
+            f"Marcus Reyes Named before as the user of the {IPHONE}.",
+            "Another person Whom this case does not have yet.",
+        ]
+        page = _send(app, page, 1, who=reyes)
+    assert said(page).startswith(f"Saved. Marcus Reyes used the {GALAXY}.")
+    assert [name for _person, name in _users(conn).values()] == ["Dan Petrov", "Marcus Reyes"]
+    assert sorted(_people(conn).values()) == ["Dan Petrov", "Marcus Reyes"]
+    assert _whose(conn) == (["Marcus Reyes"] if tied else [])
+
+    (words_sent,) = conn.execute(
+        "SELECT MIN(m.body) FROM messages m JOIN accounts a ON a.id = m.sender_account_id"
+        " WHERE a.device_id = ? AND LENGTH(m.body) > 20"
+        " AND (SELECT COUNT(*) FROM messages x WHERE x.body = m.body) = 1",
+        (ONE,),
+    ).fetchone()
+    answer = {"template_id": "sender", "quoted_text": words_sent, "people": ["PETROV"]}
+    claim = f'PETROV wrote "{words_sent}".'
+    _verdict, checks, dropped = _decided(conn, claim, answer, ClaimType.COMMUNICATION)
+    assert not dropped
+    assert [c.outcome for c in checks if c.check_name == "sender"] == [CheckOutcome.PASS]
 
 
 def test_a_withdrawn_user_named_again_a_little_differently_is_asked_about(app, conn):  # noqa: F811

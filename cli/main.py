@@ -357,6 +357,7 @@ def _propose(conn, paragraph_ids: list[str] | None, case_db: Path | None = None)
 
 def cmd_stipulate(a: argparse.Namespace) -> int:
     conn = _open(a.db)
+    actions.check_user(conn, a.device, a.person)
     q = phone_users.question(conn, a.device, a.person)
     chosen = phone_users.ANOTHER if a.another_person else a.same_as or ""
     said = q.answer(chosen, [x.person_id for x in q.people])
@@ -399,8 +400,12 @@ def _known(x: phone_users.Known, of: int, phones: Mapping[str, str]) -> str:
         return f"{name}only the name changes: the same person used this phone"
     if x.here:
         return f"{x.name}, whom you withdrew: only the name changes"
-    used = " and ".join(phones[d] for d in x.devices)
-    return f"{x.name}, who used {used}" if used else f"{x.name}, already in this case"
+    if used := " and ".join(phones[d] for d in x.devices):
+        return f"{x.name}, who used {used}"
+    before = " and ".join(phones[d] for d in x.before)
+    return f"{x.name}, " + (
+        f"named before as the user of {before}" if before else "already in this case"
+    )
 
 
 def cmd_name_device(a: argparse.Namespace) -> int:

@@ -334,7 +334,11 @@ def asked(sent: str) -> tuple[phone_users.Known, ...]:
     try:
         return tuple(
             phone_users.Known(
-                str(x["person_id"]), str(x["name"]), tuple(map(str, x["devices"])), str(x["here"])
+                str(x["person_id"]),
+                str(x["name"]),
+                tuple(map(str, x["devices"])),
+                str(x["here"]),
+                tuple(map(str, x["before"])),
             )
             for x in json.loads(sent)
         )
@@ -391,11 +395,14 @@ def _known(x: phone_users.Known, alone: bool, each: list[Phone]) -> tuple[str, s
     if x.here:
         return typed(x.name), "Whom you withdrew. Only the name changes."
     phones = _apart(each)
-    used = [f"the {phones[d]}" for d in x.devices if d in phones]
-    means = f"Who used {k.listed(used)}." if used else (
-        "Already in this case, under People and accounts."
-    )  # fmt: skip
-    return typed(x.name), means
+    used, before = (
+        k.listed([f"the {phones[d]}" for d in of if d in phones]) for of in (x.devices, x.before)
+    )
+    if used:
+        return typed(x.name), f"Who used {used}."
+    if before:
+        return typed(x.name), f"Named before as the user of {before}."
+    return typed(x.name), "Already in this case, under People and accounts."
 
 
 def _apart(each: Iterable[Phone]) -> Mapping[str, str]:

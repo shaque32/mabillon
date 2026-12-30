@@ -175,6 +175,7 @@ class Known:
     name: str
     devices: tuple[str, ...] = ()  # the phones they are stated to have used
     here: str = ""  # confirmed | rejected: the phone's own user, as stated or withdrawn
+    before: tuple[str, ...] = ()  # the phones a statement named them for that names them no more
 
 
 @dataclass(frozen=True)
@@ -232,8 +233,23 @@ def question(conn: sqlite3.Connection, device_id: str, name: str) -> Question:
     if others == {id_for(conn, device_id, name)}:
         others = set()
     could = ([own] if own is not None else []) + sorted(others, key=lambda p: (p not in here, p))
+    before = _before(conn, [p for p in could if p not in used and p not in here])
     return Question(
         name,
-        tuple(Known(p, names[p], tuple(used.get(p, ())), here.get(p, "")) for p in could),
+        tuple(
+            Known(p, names[p], tuple(used.get(p, ())), here.get(p, ""), before.get(p, ()))
+            for p in could
+        ),
         bool(others) if own is None else not same_name(names[own], name),
     )
+
+
+def _before(conn: sqlite3.Connection, people: Collection[str]) -> dict[str, tuple[str, ...]]:
+    """For people who are no phone's user now: the phones of this case that were said to be
+    theirs, so that the examiner knows them again."""
+    out: dict[str, dict[str, None]] = {}
+    phones = {d for (d,) in conn.execute("SELECT id FROM devices")} if people else set()
+    for s in statements(conn) if people else ():
+        if s.person_id in people and s.device_id in phones and not s.of_a_removed_file:
+            out.setdefault(s.person_id, {})[s.device_id] = None
+    return {person: tuple(sorted(devices)) for person, devices in out.items()}
