@@ -169,6 +169,9 @@ class Finding:
 class Report:
     findings: list[Finding] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
+    # what was held to its row and to no field of it, by phone and table or model: how many
+    # records, and what of them. A clean trace says so beside its result
+    row_only: dict[tuple[str, str], Counter] = field(default_factory=lambda: defaultdict(Counter))
 
     def add(self, kind: str, page: str, shown: str, detail: str) -> None:
         self.findings.append(Finding(kind, page, shown, detail))
@@ -3052,11 +3055,16 @@ class Tracer:
         if rec.kind not in ("message", "call"):
             return
         held = [r.said for r in rows if r.said is not None]
+        when, (sender, *to) = parse_ts(rec.ts_utc), rec.parties or [""]
+        loose = [set(original_fields.row_only(s, rec.kind, when, sender, to)) for s in held]
+        unheld = set.intersection(*loose) if loose else {"every value"}
+        if unheld:
+            at = (rec.source, re.split(r"[/\[]", rec.locator, maxsplit=1)[0])
+            rep.row_only[at].update({"records", *unheld})
         if not held:
             rep.counts["records whose fields have no known names"] += 1
             return
         rep.counts["records held to their named fields"] += 1
-        when, (sender, *to) = parse_ts(rec.ts_utc), rec.parties or [""]
         of = [
             {*original_fields.wrong(s, rec.kind, when, sender, to, rec.direction, parse_ts)}
             for s in held
@@ -3359,6 +3367,17 @@ def page_counts(case_db: Path, zones: dict[str, str], pages: dict[str, str], rep
         c.close()
 
 
+def row_only_lines(rep: Report) -> list[str]:
+    """The tables whose values were held to their row only, for a reader of the result: a wrong
+    one of these that stands elsewhere in its row would not be seen."""
+    return [
+        f"{source} {table}: {n['records']} records ("
+        + ", ".join(f"{k} of {v}" for k, v in sorted(n.items()) if k != "records")
+        + ")"
+        for (source, table), n in sorted(rep.row_only.items())
+    ]
+
+
 def write(rep: Report, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "trace.json").write_text(
@@ -3366,6 +3385,7 @@ def write(rep: Report, out: Path) -> None:
             {
                 "version": VERSION,
                 "counts": dict(rep.counts),
+                "held to its row only": row_only_lines(rep),
                 "findings": [f.__dict__ for f in rep.findings],
             },
             indent=1,
@@ -3378,6 +3398,8 @@ def write(rep: Report, out: Path) -> None:
         by_kind[f.kind].append(f)
     lines = [f"# Citation trace (tracer {VERSION})", ""]
     lines += [f"- {k}: {v}" for k, v in sorted(rep.counts.items())]
+    lines += ["", "## Held to its row only", ""]
+    lines += [f"- {x}" for x in row_only_lines(rep)] or ["- nothing"]
     lines += ["", "| Kind | Findings | Unique shown |", "| --- | --- | --- |"]
     for k in sorted(by_kind):
         lines.append(f"| {k} | {len(by_kind[k])} | {len({f.shown for f in by_kind[k]})} |")
@@ -3435,6 +3457,8 @@ def main(argv: list[str] | None = None) -> int:
         page_counts(a.case, _pairs(a.zone, "zone"), pages, rep)
     write(rep, a.out)
     print(f"{sum(1 for f in rep.findings if f.kind in MISMATCH)} mismatches; see {a.out}/trace.md")
+    for x in row_only_lines(rep):
+        print(f"held to its row only: {x}")
     return 0 if rep.ok() else 1
 
 

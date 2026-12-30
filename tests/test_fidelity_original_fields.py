@@ -239,7 +239,7 @@ def _lava(path: Path) -> Path:
             "Ending Timestamp": "2024-01-15T20:00:42Z",
             "Service Provider": "com.apple.Telephony",
             "Call Type": "Phone Call",
-            "Call Direction": "Outgoing",
+            "Call Direction": "Incoming",
             "Phone Number": B[0],
             "Answered": "Yes",
             "Call Duration": "00:00:42",
@@ -274,7 +274,16 @@ LAVA_FAULTS = {
     ),
     "called by the one it went to": (
         "",
-        "UPDATE calls SET from_account_id = to_account_id, to_account_id = NULL",
+        "UPDATE calls SET to_account_id = from_account_id, from_account_id = NULL",
+    ),
+    "an answered call missed": (
+        "its row says the call was answered",
+        "UPDATE calls SET direction = 'missed'",
+    ),
+    "received by someone else": (
+        f"its row names {B[0]}",
+        f"UPDATE message_recipients SET account_id = {OF.format(A[0])} WHERE message_id ="
+        " (SELECT id FROM messages WHERE body = 'hi Ben')",
     ),
     "a report with a profile": (
         "the file's own words make it full_extraction",
@@ -297,6 +306,40 @@ def test_the_named_columns_of_a_row() -> None:
     row = {"starting_timestamp": "1", "ending_timestamp": "2", "phone_number": B[0]}
     said = of.of_row("callhistory", row, "outgoing")
     assert (said.times, said.sender, said.to) == (("1",), None, {B[0]})
+
+
+def test_a_missed_call_in_a_call_log_was_received() -> None:
+    row = {"call_date": "1", "partner": B[0], "type": "Missed <i ...></i>"}
+    said = of.of_row("get_calllog", row, None)
+    assert (said.sender, said.missed) == ({B[0]}, True)
+
+
+def test_a_table_the_tracer_does_not_know_is_listed_beside_the_result(lava, tmp_path) -> None:
+    """A clean trace never hides that a value was looked for in its row and in no field of it."""
+    known = {"p1.zip": lava[1]}
+    with tc.Tracer(lava[0], {"p1": known["p1.zip"]}, {"p1": NY}, None, lava[2], None) as t:
+        rep = tc.Report()
+        t.fields(set(t.recs), rep)
+        assert tc.row_only_lines(rep) == []
+        pk = t.pk["p1"].conn
+        pk.close()
+        db = next(t.work.glob("*.lava.db"))
+        c = sqlite3.connect(db)
+        c.execute("ALTER TABLE sms RENAME COLUMN message_timestamp TO zeit")
+        c.execute("ALTER TABLE sms RENAME COLUMN sender TO von")
+        c.execute("ALTER TABLE sms RENAME COLUMN chat_contact_id TO wer")
+        c.commit()
+        t.pk["p1"].conn = c
+        t._rows.clear()
+        rep = tc.Report()
+        t.fields(set(t.recs), rep)
+        assert rep.ok()
+        tc.write(rep, tmp_path / "out")
+    line = "p1 sms: 2 records (sender of 1, time of 2)"
+    assert tc.row_only_lines(rep) == [line]
+    assert f"## Held to its row only\n\n- {line}\n" in (tmp_path / "out/trace.md").read_text(
+        "utf-8"
+    )
 
 
 @pytest.mark.parametrize(

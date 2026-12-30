@@ -136,6 +136,8 @@ _SENDER = (
 _PARTNER = (
     "phone_number partner partner_jid contact_id contact_mid other_participant_jid address from_id"
 ).split()
+# whom a sent message went to: an address, or the people of its chat
+_TO = "to_address chat_contact_id chat_participants".split()
 _MINE = "destination_caller_id account account_login account_id phone_account_address".split()
 
 
@@ -151,14 +153,25 @@ def of_row(table: str, cells: Mapping[str, str], way: str | None) -> Said:
     partner, mine = held(_PARTNER), held(_MINE)
     to: frozenset[str] | None = None
     other = ("", partner)
+    # a call log may write a missed or refused call as a type of its own, which is a call received
+    types = {str(cells.get(x) or "").split(" <", 1)[0].casefold() for x in ("type", "call_type")}
+    not_taken = {cells.get("answered"): {"No"}, cells.get("missed"): {"Yes"}}
+    taken = {cells.get("answered"): {"Yes"}, cells.get("missed"): {"No"}}
+    missed: bool | None = None
+    if calls and (types & {"missed", "rejected"} or any(k in v for k, v in not_taken.items())):
+        missed = True
+    elif calls and any(k in v for k, v in taken.items()):
+        missed = False
+    if way is None and missed:
+        way = "incoming"
     if way == "incoming":
         # a table may name the sender in one column and give the account in another
         sender, to, other = sender | partner, mine or None, ("to", partner)
     elif way == "outgoing":
         other = ("sender", partner - sender - mine)
-        sender, to = sender | mine, partner - sender or None
+        sender, to = sender | mine, (partner | held(_TO)) - sender or None
     said = frozenset(v.strip() for v in cells.values() if v.strip())
-    return Said(times or None, sender or None, to, other, conversation=said, whole=False)
+    return Said(times or None, sender or None, to, other, missed, said, whole=False)
 
 
 # ------------------------------------------------------------------ the stored record beside it
@@ -200,6 +213,23 @@ def wrong(
             yield "direction", "missed", "its row says the call was answered"
         elif direction == "incoming" and said.missed:
             yield "direction", "incoming", "its row says the call was not taken"
+
+
+def row_only(
+    said: Said | None, kind: str, when: datetime | None, sender: str, to: Iterable[str]
+) -> list[str]:
+    """What is stored of a record that no field of its row is known to state: the tracer can say
+    only that the row holds it somewhere."""
+    first, last = ("sender", "recipient") if kind == "message" else ("caller", "callee")
+    return [
+        name
+        for name, stored, known in (
+            ("time", when is not None, said is not None and said.times),
+            (first, sender, said is not None and said.sender is not None),
+            (last, any(to), said is not None and said.to is not None),
+        )
+        if stored and not known
+    ]
 
 
 def wrong_conversation(said: Said, thread: str, title: str | None) -> Iterator[tuple[str, str]]:
