@@ -19,7 +19,7 @@ import pytest
 
 from core.audit.assumption_filler import LocalAssumptionFiller
 from core.audit.assumptions import TemplateAssumptionBuilder
-from core.audit.checks import run_checks
+from core.audit.checks import _common, run_checks
 from core.audit.invariants import check_report_text
 from core.audit.rules import decide_verdict
 from core.contracts import CheckOutcome, Claim, ClaimStatus, ClaimType, Verdict
@@ -309,6 +309,33 @@ def test_the_partys_own_number_on_another_app_is_not_somebody_else() -> None:
     assert count(conn, 2, "eq").outcome is OPEN  # two on WhatsApp, three with the text message
 
 
+@pytest.mark.parametrize(
+    ("shown", "saved", "app", "ident"),
+    [
+        ("447700900102", "07700 900102", "Native Messages", "07700900102"),
+        ("447700900102", "07700 900102", "SMS", "07700900102"),
+        ("4915112340002", "0151/12340002", "Native Messages", "015112340002"),
+        ("33612340002", "06 12 34 00 02", "Native Messages", "0612340002"),
+        ("5215512340002", "55 1234 0002", "Native Messages", "5512340002"),
+        ("19195550102", "555-0102", "Native Messages", "5550102"),
+        ("19195550102", "555-0102", "Native Messages", "+19195550102"),
+    ],
+)
+def test_nor_is_it_in_another_spelling(shown: str, saved: str, app: str, ident: str) -> None:
+    """The name's own WhatsApp account and the phone's texts with the same number, as dialled at
+    home or with no area code: two that day are not "exactly one", whichever the claim means."""
+    conn = case(saved, app=app, ident=ident, that_day=())
+    conn.execute("UPDATE accounts SET identifier = ? WHERE id = ?",
+                 (f"{shown}@s.whatsapp.net", SHOWN))  # fmt: skip
+    r = count(conn, 1, "eq")
+    assert r.outcome is FAIL, text(r)
+    assert absence(conn, day=20).outcome is FAIL
+    # and one text message that day: three with it
+    conn.execute("UPDATE messages SET ts_utc = '2026-03-20T19:00:00Z' WHERE id = 'm:s0'")
+    assert count(conn, 1, "eq").outcome is FAIL
+    assert count(conn, 2, "eq").outcome is OPEN
+
+
 def _with_a_third(conn: sqlite3.Connection, ident: str, app: str = "SMS") -> None:
     """One more account, which wrote one message on March 20."""
     conn.execute("INSERT INTO accounts VALUES ('a:third', 'p1', 'x', NULL, ?, ?, NULL)",
@@ -343,6 +370,24 @@ def test_two_accounts_on_the_saved_number_are_read_together() -> None:
     _with_a_third(conn, "19195550103@s.whatsapp.net", "WhatsApp")
     r = count(conn, 1, "eq")  # one text message and one on WhatsApp: two with that number
     assert r.outcome is FAIL, text(r)
+
+
+def test_so_are_two_that_only_may_be_on_one_number() -> None:
+    conn = case("07700 900123", app="Native Messages", ident="07700900123", that_day=("one",))
+    _with_a_third(conn, "447700900123@s.whatsapp.net", "WhatsApp")
+    assert count(conn, 1, "eq").outcome is FAIL  # one text message and one on WhatsApp
+    # a number with no area code may be either of two, so it is read by itself as well
+    conn = case("(212) 555-0103", ident="+12125550103", that_day=("one", "two"))
+    _with_a_third(conn, "+19195550103")
+    conn.execute("INSERT INTO accounts VALUES ('a:local', 'p1', 'x', NULL, 'SMS', '5550103', NULL)")
+    conn.execute("UPDATE messages SET sender_account_id = 'a:local' WHERE id = 'm:s2'")
+    conn.executemany(
+        "INSERT INTO contacts (id, source_id, locator, name, identifier)"
+        " VALUES (?, 'p1', 'x', ?, ?)",
+        [("contact:p1:8", NAME, "(919) 555-0103"), ("contact:p1:9", NAME, "555-0103")],
+    )
+    r = count(conn, 1, "eq")
+    assert r.outcome is OPEN and "m:s2" in r.record_ids, text(r)
 
 
 def test_who_wrote_a_quote_stands() -> None:
@@ -399,6 +444,27 @@ def test_any_account_the_contact_gives_is_read(saved: str, app: str, ident: str)
         ("(919) 555-0103 x12", "SMS", "+19195550103"),
         # digits alone on a chat app may be a number there too
         ("(919) 555-0103", "Signal", "19195550103"),
+        # with a slash, or a dash that is no hyphen: Germany, Britain, Nigeria, France
+        ("0151/12340002", "SMS", "+4915112340002"),
+        ("0151\u201112340002", "WhatsApp", "4915112340002@s.whatsapp.net"),
+        ("07700\u2013900123", "SMS", "+447700900123"),
+        ("0803/1230002", "SMS", "+2348031230002"),
+        ("06/12/34/00/02", "SMS", "+33612340002"),
+        ("(919) 555-0103", "Native Messages", "919/555-0103"),
+        # a local number of six digits
+        ("900123", "SMS", "+447700900123"),
+        ("030 123456", "SMS", "+4930123456"),
+        # more in front of it, or after it
+        ("Mob 07700 900123", "SMS", "+447700900123"),
+        ("Tel.0151/12340002", "SMS", "+4915112340002"),
+        ("Mobile: 9195550103", "SMS", "+19195550103"),
+        ("*67 919 555 0103", "SMS", "+19195550103"),
+        ("0xx11 91234-0002", "SMS", "+5511912340002"),
+        ("919-555-0103,,4#", "SMS", "+19195550103"),
+        ("sip:+19195550103@example.com", "SMS", "+19195550103"),
+        # two numbers in one field
+        ("919-555-0103 / 919-555-0177", "SMS", "+19195550103"),
+        ("9195550177 or 9195550103", "SMS", "+19195550103"),
     ],
 )
 def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident: str) -> None:
@@ -417,6 +483,16 @@ def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident:
         ("(212) 555-0103", "SMS", "+19195550103"),
         ("(212) 555-0103", "WhatsApp", "19195550103@s.whatsapp.net"),
         ("12125550103@s.whatsapp.net", "WhatsApp", "+19195550103"),
+        ("212/555-0103", "SMS", "+19195550103"),
+        # the next number of a block
+        ("0151/12340003", "SMS", "+4915112340002"),
+        ("0049 151 1234 0003", "Native Messages", "+49 151 1234 0002"),
+        # a WhatsApp group's id begins with its maker's number, and "@lid" hides a person's
+        ("(919) 555-0103", "WhatsApp", "19195550103-1612345678@g.us"),
+        ("(919) 555-0103", "WhatsApp", "9195550103@lid"),
+        # user numbers with the same digits inside
+        ("(919) 555-0103", "Instagram", "4519555010355"),
+        ("(919) 555-0103", "TikTok", "6787436555019195550103"),
         ("50103", "SMS", "+19195550103"),  # a short code
         ("alex5550103", "SMS", "+19195550103"),  # a user name
         ("555-0103", "Snapchat", "ab5550103cd"),
@@ -647,3 +723,24 @@ def test_a_contact_with_no_number_is_said_to_have_none() -> None:
     conn = case(" ")
     conn.execute("UPDATE accounts SET display_name = NULL")
     assert f"Only the contact list has it: {CONTACT} (no number or id)." in count(conn).detail
+
+
+def test_each_account_is_read_once_however_many_numbers_a_name_is_saved_with(monkeypatch) -> None:
+    conn = case()
+    conn.executemany(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, 'SMS', ?, NULL)",
+        [(f"a:{i}", f"+1704555{i:04}") for i in range(500)],
+    )
+    conn.executemany(
+        "INSERT INTO contacts (id, source_id, locator, name, identifier)"
+        " VALUES (?, 'p1', 'x', ?, ?)",
+        [(f"contact:p1:{i}", NAME, f"0151/123{i:05}") for i in range(100, 130)],
+    )
+    read = []
+    seen = _common.written_number
+    monkeypatch.setattr(_common, "written_number", lambda ident: read.append(ident) or seen(ident))
+    with _common.reads_kept(conn):  # as the pipeline checks a claim
+        assert count(conn).outcome is OPEN
+        assert count(conn, 3).outcome is PASS
+    # 504 accounts and 31 saved numbers, and the few accounts of the name against each other
+    assert len(read) < 560, len(read)
