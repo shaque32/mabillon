@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from core.audit import zone_hold
 from core.audit.checks._common import calls_with_two_lengths
+from core.usable_time import UsableTimes
 from core.zones import (
     Stretch,
     device_zones,
@@ -87,6 +88,7 @@ class Record:
     tz: str | None  # the phone's zone
     parties: tuple[str, ...] = ()  # calls: both numbers as the source gave them
     placing: str | None = None  # Phone.placing
+    stored_utc: datetime | None = None  # its time as stored, usable or not
 
     def local(self) -> datetime | None:
         z = zone(self.tz)
@@ -173,6 +175,7 @@ class CaseRecords:
                     off,
                     self._tz(sid),
                     placing=self.phone(sid).placing,
+                    stored_utc=at,
                 )  # fmt: skip
             )
         twice = set().union(*calls_with_two_lengths(conn).values())
@@ -207,6 +210,7 @@ class CaseRecords:
                     self._tz(sid),
                     tuple(x for x in (fi, ti) if x),
                     self.phone(sid).placing,
+                    stored_utc=at,
                 )  # fmt: skip
             )
         self.by_id = {r.id: r for r in self.records}

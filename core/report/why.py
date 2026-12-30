@@ -40,6 +40,7 @@ from core.report.fmt import e, q
 from core.report.names import Names
 from core.review import device_names
 from core.review.owner_rule import owner_rule_alone
+from core.usable_time import UsableTimes
 from core.zones import zone_info
 
 _RULE = re.compile(r"^Rule (\w+'{0,2}): ")

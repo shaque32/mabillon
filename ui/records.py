@@ -29,6 +29,7 @@ from core.report.html import TWO_TEXTS
 from core.report.selection import sender_words
 from core.restore.match import texts_of
 from core.restore.view import Line, message_lines
+from core.usable_time import UsableTimes
 from core.zones import device_zones, resolve_zone, zone_info
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
