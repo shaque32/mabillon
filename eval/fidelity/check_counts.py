@@ -22,6 +22,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from eval.fidelity.levelled import number_in_front
 from eval.fidelity.near_misses import BAR, texts_in
 from eval.fidelity.other_numbers import with_another
 from eval.fidelity.printed_beside import cores, several, words
@@ -242,30 +243,31 @@ class Counts:
         looked for where the whole is not found, unless a message holds the whole, or a longer part
         of it, but for a number."""
         found: set[str] = set()
-        cut: dict[str, bool] = {}  # held but for a number, and whether that is of the whole quote
+        cut: dict[str, int] = {}  # held but for a number, and how long the part held so is
         whole, *tails = cores(quote)
         said = whole
         looked: list[str] = []
         for x in (whole, *(t for t in tails if several(t))):
             for y in looked:
                 for i in self.numbered(y, len(y) - len(x)):
-                    cut.setdefault(i, y == whole)
-            if cut:
-                break
+                    cut.setdefault(i, len(y))
+            if any(words(whole[len(whole) - n : len(whole) - len(x)]) for n in cut.values()):
+                continue
             said = x
             looked.append(x)
             there = self.holding(said)
-            found = {i for i in there if holds(self.recs[i].text, said)}
-            short = {i for i in there - found if holds_cut(self.recs[i].text, said)}
-            cut |= dict.fromkeys(short, said == whole)
-            if found or cut:
+            front = number_in_front(quote, len(quote) - len(said))
+            found = {i for i in there if holds(self.recs[i].text, said, front)}
+            short = {i for i in there - found if holds_cut(self.recs[i].text, said, front)}
+            cut = dict.fromkeys(short, len(said)) | cut
+            if found:
                 break
         other = self.holding(quote) - found
         near = {i for i in other if not same_signs(self.recs[i].text, quote)}
-        near |= {i for i, of_whole in cut.items() if of_whole and i not in other}
+        near |= {i for i, n in cut.items() if n == len(whole)} - found - other
         late = {*cut} - found - other - near
-        front = words(quote[: len(quote) - len(said)])
-        return Quoted(found, other - near, near, late, bool(front if found else late))
+        above = words(quote[: len(quote) - len(said)])
+        return Quoted(found, other - near, near, late, bool(above if found else late))
 
     def just(self, quote: str) -> set[str]:
         """Messages whose whole text is a quote's words, or, for a mark, just that mark."""
