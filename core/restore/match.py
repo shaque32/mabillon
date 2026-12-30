@@ -134,6 +134,12 @@ _MIXED = (
 _ONE = f"(?:{_LEAD}(?:{_MIXED}|{_WRITTEN}){_TRAIL})"
 _JOIN = r"(?:-|(?<=\d)'(?=\d)|(?<=\d)\u00a0(?=\d{3}(?!\d)))"
 _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
+# one to three digits, then groups of exactly three; but not a phone number's ("555 010 2233",
+# "1 555-010-2233")
+_SPACED_RE = re.compile(
+    r"(?<!\d)(?<!\d[.,:/'-])\d{1,3}(?:[ \u00a0]\d{3})+(?!\d|-\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
+)
+_MAY_BE_SPACED_RE = re.compile(r"\d\W+\d{3}")
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
 # an em dash and a horizontal bar, then the Arabic percent, decimal and thousands marks
 _PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066a": "%", "\u066b": ".", "\u066c": ","}
@@ -401,7 +407,7 @@ def _unlist(plain: str) -> str:
     return "".join(chars)
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=50_000)
 def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
     """Where the numbers of a message are, each as a reader takes it. For the text as stored: the
     fold makes every space an ordinary one."""
@@ -413,13 +419,26 @@ def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
 encryption.on_lock(whole_numbers.cache_clear)  # no message text stays once a case is locked
 
 
+@lru_cache(maxsize=50_000)
+def spaced_thousands(text: str) -> tuple[tuple[int, int], ...]:
+    """Where a text may write one number with ordinary spaces ("1 500", "20 000 000"). It may also
+    be two ("table 5 200 people"), so this only says where a quote may not begin or end."""
+    if not _MAY_BE_SPACED_RE.search(text):
+        return ()
+    plain, at = _plain_marks(text)
+    return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _SPACED_RE.finditer(plain)))
+
+
+encryption.on_lock(spaced_thousands.cache_clear)
+
+
 def cuts_short(text: str, start: int, end: int) -> bool:
     """text[start:end] begins or ends inside a number of the text."""
-    numbers = whole_numbers(text)
-    for at in (start, end):
-        k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
-        if k and numbers[k - 1][1] > at:
-            return True
+    for numbers in (whole_numbers(text), spaced_thousands(text)):
+        for at in (start, end):
+            k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
+            if k and numbers[k - 1][1] > at:
+                return True
     return False
 
 
@@ -467,6 +486,28 @@ def _written(text: str, level: Level, start: int, end: int) -> str:
 
 
 _Piece = list[_Word | _Numbers]
+
+
+def _shape(words: Iterable[_Word | _Numbers]) -> str:
+    """The words with one mark for the numbers side by side: " owe him # call ". A piece whose
+    shape is not in a message's is not in it with any number."""
+    marks: list[str] = []
+    for w in words:
+        mark = "#" if isinstance(w, _Numbers) or w.number else w.text
+        if mark != "#" or marks[-1:] != ["#"]:  # a word said twice stays twice ("no, no")
+            marks.append(mark)
+    return " " + " ".join(marks) + " "
+
+
+def _in_shape(pieces: list[str], shape: str) -> bool:
+    pos = 0
+    for piece in pieces:
+        pos = shape.find(piece, pos)
+        if pos < 0:
+            return False
+        # numbers side by side in the message may be the end of one piece and the start of the next
+        pos += len(piece) - (3 if piece.endswith(" # ") else 1)
+    return True
 
 
 def _runs(
@@ -555,7 +596,8 @@ class Index:
             for x, y in places
         ]
         self._folded: dict[str, list[str]] = {}
-        self._said: dict[tuple[int, Level], list[_Word]] = {}
+        self._said: dict[tuple[int, Level], tuple[list[_Word], str]] = {}
+        self._runs_as_one: dict[tuple[int, Level, int, int], str] = {}
         self._cyrillic: bool | None = None
         self._whole = whole
         self._texts: dict[str, str] | None = None
@@ -644,11 +686,14 @@ class Index:
                 cut.add(body.record_id)
         return out
 
-    def other_number(self, excerpt: str, parts: Iterable[tuple[int, int]]) -> dict[str, int]:
+    def other_number(
+        self, excerpt: str, parts: Iterable[tuple[int, int]], refuses: int | None = None
+    ) -> dict[str, int]:
         """The messages that hold a part of the excerpt word for word but for its numbers, and
         where the fullest such part starts: "owe him 500: call now" and "owe him 900: call now".
         Numbers are compared as written, so "1,500" is not "1500". The time and date of a printed
-        label are not the message's, so a message with others there does not count."""
+        label are not the message's, so a message with others there does not count. With refuses,
+        the first message that refuses the words from there on is enough."""
         out: dict[str, int] = {}
         ends = _label_ends(excerpt)
         above = max((e for e in ends if _printed_above(excerpt[:e])), default=0)
@@ -659,6 +704,7 @@ class Index:
             texts = self.folded(level)
             held_in: Sequence[int] = range(len(texts))  # the messages that hold every word so far
             sought: set[str] = set()
+            asked: list[tuple[int, list[_Piece], Sequence[int], bool]] = []
             for a, b in parts:  # from the shortest: a message with a part has every later one
                 pieces = [
                     _piece(excerpt, x, y, level, printed, ends) for x, y in segments(excerpt, a, b)
@@ -667,27 +713,47 @@ class Index:
                 if not sought <= plain:
                     held_in, sought = range(len(texts)), set()
                 new = sorted(plain - sought, key=len, reverse=True)
-                held_in = [i for i in held_in if all(w in texts[i] for w in new)]
+                for word in new:
+                    held_in = [i for i in held_in if word in texts[i]]
                 sought = plain
                 if not plain or not any(isinstance(w, _Numbers) for p in pieces for w in p):
                     continue  # no number, or no word that would make it the same line
                 cyrillic = has_cyrillic(excerpt[a:b])
+                asked.append((a, pieces, held_in, cyrillic))
+            for a, pieces, held_in, cyrillic in reversed(asked):  # the fullest decides
+                shapes = [_shape(p) for p in pieces]
                 for i in held_in:
                     body = self.bodies[i]
+                    if out.get(body.record_id, len(excerpt)) <= a:
+                        continue
                     if level == "transliteration" and not (cyrillic or has_cyrillic(body.text)):
                         continue
-                    held = self._split(i, level)
-                    written = partial(_written, body.text, level)
+                    held, shape = self._split(i, level)
+                    if not _in_shape(shapes, shape):
+                        continue
                     if _runs(pieces, held, lambda n, run: len(run) >= n.least) and not _runs(
-                        pieces, held, lambda n, run, w=written: w(run[0].at, run[-1].end) == n.text
+                        pieces,
+                        held,
+                        lambda n, run, i=i, level=level: self._as_one(i, level, run) == n.text,
                     ):
-                        out[body.record_id] = min(a, out.get(body.record_id, a))
+                        out[body.record_id] = a
+                        if refuses is not None and _words_before(excerpt, a, refuses):
+                            return out
         return out
 
-    def _split(self, i: int, level: Level) -> list[_Word]:
-        """The words of one message, made once. In memory only, as the folded texts are."""
+    def _as_one(self, i: int, level: Level, run: list[_Word]) -> str:
+        """The numbers side by side in one place of a message, as compared; made once."""
+        key = (i, level, run[0].at, run[-1].end)
+        if key not in self._runs_as_one:
+            self._runs_as_one[key] = _written(self.bodies[i].text, level, *key[2:])
+        return self._runs_as_one[key]
+
+    def _split(self, i: int, level: Level) -> tuple[list[_Word], str]:
+        """The words of one message and their shape, made once. In memory only, as the folded
+        texts are."""
         if (i, level) not in self._said:
-            self._said[i, level] = _words(self.bodies[i].text, level)
+            words = _words(self.bodies[i].text, level)
+            self._said[i, level] = words, _shape(words)
         return self._said[i, level]
 
     def body_text(self, record_id: str) -> str | None:
@@ -741,6 +807,11 @@ def _rather(new: Found, held: Found, body: str) -> bool:
     return len(texts_of(body)) > 1 and whole(new) and not whole(held)
 
 
+def _before(excerpt: str, at: int, start: int) -> bool:
+    """The first place comes before the second, by more than a quotation mark."""
+    return bool(excerpt[at:start].strip(_QUOTES))
+
+
 def _words_before(excerpt: str, at: int, start: int) -> bool:
     """Words stand between the two places, not marks alone."""
     return any(ch.isalnum() for ch in excerpt[at:start])
@@ -753,15 +824,32 @@ def _refused_before(excerpt: str, cut: dict[str, int], start: int) -> bool:
     return any(_words_before(excerpt, at, start) for at in cut.values())
 
 
+def _add_other_numbers(
+    excerpt: str,
+    index: Index,
+    parts: list[tuple[int, int]],
+    cut: dict[str, int],
+    refuses: int | None = None,
+) -> None:
+    for rid, at in index.other_number(excerpt, parts, refuses).items() if parts else ():
+        cut[rid] = min(at, cut.get(rid, at))
+
+
 def _looked_in_full(
-    excerpt: str, index: Index, looked: list[tuple[int, int]], start: int, cut: dict[str, int]
+    excerpt: str,
+    index: Index,
+    looked: dict[tuple[int, int], bool],
+    start: int,
+    cut: dict[str, int],
+    one: bool = False,
 ) -> bool:
     """Before the words from `start` on count alone: adds to `cut` the messages that hold one of
-    the fuller parts looked for so far but for its numbers. Whether the words may count."""
-    fuller = [c for c in looked if excerpt[c[0] : start].strip(_QUOTES)]
-    if fuller:
-        for rid, at in index.other_number(excerpt, fuller).items():
-            cut[rid] = min(at, cut.get(rid, at))
+    the fuller parts looked for so far but for its numbers. looked says of each part whether that
+    was done already. With one, it stops at the first message that refuses the words. Whether they
+    may count."""
+    fuller = [c for c, done in looked.items() if not done and _before(excerpt, c[0], start)]
+    looked.update(dict.fromkeys(fuller, True))
+    _add_other_numbers(excerpt, index, fuller, cut, start if one else None)
     return not _refused_before(excerpt, cut, start)
 
 
@@ -769,11 +857,11 @@ def find(excerpt: str, index: Index) -> Outcome:
     """Search for one excerpt. Only verified matches are returned."""
     texts = index.texts
     cut: dict[str, int] = {}
-    looked: list[tuple[int, int]] = []
+    looked: dict[tuple[int, int], bool] = {}
     for core in cores(excerpt):
         if _refused_before(excerpt, cut, core[0]):
             continue
-        looked.append(core)
+        looked[core] = False
         segs = segments(excerpt, *core)
         for method in METHODS:
             short: set[str] = set()
@@ -785,7 +873,7 @@ def find(excerpt: str, index: Index) -> Outcome:
             good = [c for c in candidates if verify(excerpt, texts[c.record_id], c)]
             if not good:
                 continue
-            if not _looked_in_full(excerpt, index, looked, core[0], cut):
+            if not _looked_in_full(excerpt, index, looked, core[0], cut, one=True):
                 break
             dropped = len(candidates) - len(good)
             # one place in a record, whichever of its texts holds the words
@@ -813,12 +901,12 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
     an exhibit's message, never for words a document quotes."""
     texts = index.texts
     cut: dict[str, int] = {}
-    looked: list[tuple[int, int]] = []
+    looked: dict[tuple[int, int], bool] = {}
     groups = core_groups(excerpt, times)
     for group in groups:
         if _refused_before(excerpt, cut, group[0][0]):
             continue
-        looked += group
+        looked |= dict.fromkeys(group, False)
         best: dict[str, Found] = {}
         dropped = 0
         decided: tuple[int, int] | None = None
@@ -841,9 +929,12 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
             found = list(best.values())
             return Outcome(found=found, total=len(found), dropped=dropped, core=decided, cut=cut)
     if looked:  # found nowhere: the messages that hold it with another number
-        for k, group in enumerate(groups):
-            before = [c for g in groups[:k] for c in g if c in looked]
-            _looked_in_full(excerpt, index, before, group[0][0], cut)
+        latest, fuller = 0, []
+        for group in reversed(groups):
+            not_yet = [c for c in group if looked.get(c) is False]
+            fuller += [c for c in not_yet if _before(excerpt, c[0], latest)]
+            latest = max(latest, group[0][0])
+        _add_other_numbers(excerpt, index, fuller, cut)
         # one that holds the fuller part leaves out those that hold only the words after it
         fullest = min(cut.values(), default=0)
         cut = {rid: at for rid, at in cut.items() if at == fullest}

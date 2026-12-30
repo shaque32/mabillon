@@ -53,6 +53,7 @@ from core.restore.match import (
     core_groups,
     find_every,
     segments,
+    spaced_thousands,
     whole_numbers,
 )
 from core.restore.store import load_excerpts, load_exhibits, tally
@@ -191,6 +192,9 @@ class _Words:
     # page that shows the same quotes again does not read every message for them again
     looked: dict[tuple[str, bool], tuple[Outcome, tuple[_Net, ...]]] = field(default_factory=dict)
     chats: Chats = field(default_factory=Chats)  # who is in each conversation, once read
+    # per message, by its place in the index: its tokens, and where no quote may begin or end
+    parts: dict[int, str] = field(default_factory=dict)
+    whole: dict[int, tuple[str, frozenset[int]]] = field(default_factory=dict)
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -256,11 +260,11 @@ def _parts(folded: str) -> str:
     return " " + " ".join(part for part, _a, _b in _tokens(folded)) + " "
 
 
-def _held_whole(parts: list[str], text: str) -> bool:
-    """The parts are in a message's text in order, and none begins or ends inside a number of it
-    ("have, 2" is not in "have 2 1/2")."""
+def _whole_parts(text: str) -> tuple[str, frozenset[int]]:
+    """The tokens of a message's text as _parts gives them, and where in them no quote may begin or
+    end: inside a number ("have, 2" is not in "have 2 1/2")."""
     f = fold(text)
-    numbers = whole_numbers(text)
+    numbers = (*whole_numbers(text), *spaced_thousands(text))
     seq, inside, end = " ", set(), 0
     for part, a, b in _tokens(f.text):
         start, stop = f.span(a, b)
@@ -268,7 +272,7 @@ def _held_whole(parts: list[str], text: str) -> bool:
             inside.add(len(seq) - 1)  # the space before this part is within one number
         seq += part + " "
         end = stop
-    return _in_order(parts, seq, inside)
+    return seq, frozenset(inside)
 
 
 def _in_order(pieces: list[str], seq: str, inside: Collection[int] = ()) -> bool:
@@ -298,11 +302,18 @@ def _net(text: str, start: int, end: int, index: Index) -> _Net:
     if not pieces:
         return _Net(start, frozenset(), frozenset())
     same, every = [], []
-    bodies = zip(index.bodies, _words_of(index).seq, index.folded("tolerant"), strict=True)
-    for body, seq, folded in bodies:
+    w = _words_of(index)
+    bodies = zip(index.bodies, w.seq, index.folded("tolerant"), strict=True)
+    for i, (body, seq, folded) in enumerate(bodies):
         if pieces[0] in seq and _in_order(pieces, seq):
             every.append(body.record_id)
-            if _in_order(parts, _parts(folded)) and _held_whole(parts, body.text):
+            if i not in w.parts:
+                w.parts[i] = _parts(folded)
+            if not _in_order(parts, w.parts[i]):
+                continue
+            if i not in w.whole:
+                w.whole[i] = _whole_parts(body.text)
+            if _in_order(parts, *w.whole[i]):
                 same.append(body.record_id)
     return _Net(start, frozenset(same), frozenset(every))
 
