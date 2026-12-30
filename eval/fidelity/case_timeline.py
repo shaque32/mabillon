@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -205,6 +206,10 @@ NOT_READ = (ABSENT, NEGATION, TIMES)  # rows whose record is not checked against
 STATUSES = (*FLAGGED, APART, UNREAD, *NOT_READ, AT, "No record tied", "Not compared")
 
 
+# what a row may not judge: the examiner said the phone was not in the zone it is read in
+NOT_THERE = "The phone was in another zone"
+
+
 def moved(import_: dict) -> bool:
     """Whether the import found that the phone changed zone."""
     return ((import_.get("leapp") or {}).get("device") or {}).get("zone_spans") is not None
@@ -235,7 +240,17 @@ def _unplaced(facts: Facts, words: CaseWords) -> list[str]:
 
 
 class CaseTimeline:
-    def __init__(self, facts: Facts, words: CaseWords, counts: Counts, tolerance: int) -> None:
+    def __init__(
+        self,
+        facts: Facts,
+        words: CaseWords,
+        counts: Counts,
+        tolerance: int,
+        elsewhere: Collection[str] = (),
+    ) -> None:
+        """elsewhere: the files of the phones an examiner said were in another zone than the one
+        their file states, which their records' times then can't be read in."""
+        self.elsewhere = frozenset(elsewhere)
         self.facts, self.counts, self.minutes = facts, counts, tolerance
         self.pad = timedelta(minutes=tolerance)
         self.said = read_times(words)
@@ -271,7 +286,13 @@ class CaseTimeline:
         zone = s.zone or self.zone_of(f)
         if f.utc is None or zone is None:
             return Beside(f, None)
-        a, b = s.utc(zone)
+        if s.skipped(zone):
+            return Beside(f, None)
+        (off, _), (a, b) = min(
+            ((abs(x), k), at)
+            for k, at in enumerate((s.utc(zone), s.utc(zone, 1)))
+            for x in (_off(f.utc, *at),)
+        )
         off = _off(f.utc, a, b)
         near = abs(off) <= self.pad.total_seconds()
         out = Beside(f, off, near, printed=self._printed(s, f, near))
@@ -399,6 +420,9 @@ class CaseTimeline:
             row.status, row.summary = ABSENT, NONE_HELD
         else:
             self._judge(row)
+        if s.zone is None and any(x.fact.source in self.elsewhere for t in tied for x in t.shown):
+            row.status = NOT_THERE
+            row.summary = f"({NOT_THERE}: read in the zone its file states)"
         if row.status == "No record tied":
             self._loose(row)
         for x in (x for t in tied for x in t.shown if x.printed):

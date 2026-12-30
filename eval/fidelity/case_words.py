@@ -11,12 +11,14 @@ import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 
+from eval.fidelity.case_log import CaseLog, SignOff
 from eval.fidelity.page_tree import fold
 
 # what a page says for the count operators a stored text holds ("holds ge 3 messages")
 _OPERATOR = re.compile(r"(?<=\bholds )(eq|ge|le|gt|lt) (?=\d)")
-_IN_WORDS = {
+IN_WORDS = {
     "eq": "exactly",
     "ge": "at least",
     "le": "at most",
@@ -28,7 +30,7 @@ AGAINST = ("contradicts", "complicates")
 
 def shown(text: str) -> str:
     """A stored text as a page words it, its ids left as ids."""
-    return fold(_OPERATOR.sub(lambda m: _IN_WORDS[m[1]] + " ", text))
+    return fold(_OPERATOR.sub(lambda m: IN_WORDS[m[1]] + " ", text))
 
 
 @dataclass(eq=False)
@@ -69,6 +71,27 @@ class Item:
     run: str | None
     reviews: list[tuple[str, str, str, str, str]] = field(default_factory=list)
 
+    @property
+    def settled(self) -> str | None:
+        """An examiner's own last word on it: accepted, dismissed, or none (never asked, or
+        opened again)."""
+        kind, _, status = self.reviews[-1][:3] if self.reviews else ("", "", "")
+        return status if kind == "expert" and status in ("accepted", "dismissed") else None
+
+    @property
+    def bears(self) -> bool:
+        """A record the verdict rules read."""
+        return self.stance != "irrelevant"
+
+    @property
+    def asks(self) -> bool:
+        """It waits for the examiner."""
+        return self.bears and self.settled is None
+
+    @property
+    def shown_tier(self) -> str:
+        return "confirmed" if self.settled == "accepted" else self.tier
+
 
 @dataclass
 class Verdict:
@@ -82,6 +105,7 @@ class Verdict:
     note: str | None
     at: str = ""
     cites: dict[str, list[str]] = field(default_factory=dict)  # what each part's cover rests on
+    signed: SignOff | None = None  # as the log has it
 
 
 @dataclass(eq=False)
@@ -205,6 +229,11 @@ class CaseWords:
             " config_json, note FROM pipeline_runs WHERE status = 'completed'"
             " ORDER BY started_at_utc DESC, id DESC LIMIT 1"
         ).fetchone()
+        self.configs: dict[str, dict] = {
+            i: json.loads(x or "{}")
+            for i, x in c.execute("SELECT id, config_json FROM pipeline_runs")
+        }
+        self.history = CaseLog(c, self.log, self.run)
         self.notices = [
             json.loads(p)
             for (p,) in c.execute(
@@ -213,17 +242,37 @@ class CaseWords:
         ]
         self._read_run(c)
 
+    @property
+    def first_run(self) -> str:
+        """The audit whose parts, checks and labels the verdicts rest on: verdicts run again
+        after a review have none of their own."""
+        assert self.run is not None  # noqa: S101 - callers have a run
+        return json.loads(self.run[5] or "{}").get("evidence_from_run") or self.run[0]
+
+    @cached_property
+    def challenged(self) -> set[str]:
+        """The items the challenge step stored in that audit, as its log entries name them."""
+        out: set[str] = set()
+        for _seq, _at, _who, action, payload, _hash in self.log:
+            if action == "challenge.query":
+                d = json.loads(payload)
+                if d.get("run_id") == self.first_run:
+                    out.update(d.get("stored", ()))
+        return out
+
     def _read_run(self, c: sqlite3.Connection) -> None:
         cited: dict[str, dict] = {}
         self.assumptions: dict[str, Assumption] = {}
+        self.claim_of: dict[str, Claim] = {}
         self.items: dict[str, Item] = {}
         if self.run is None:
             return
+        audit = self.first_run
         for p in c.execute("SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim'"):
             d = json.loads(p[0])
-            if d.get("run_id", self.run[0]) == self.run[0] and "claim_id" in d:
+            if d.get("run_id", audit) == audit and "claim_id" in d:
                 cited[d["claim_id"]] = d
-        of: dict[str, Claim] = {}
+        of = self.claim_of  # each part's claim
         for i, cid, kind, text, core, tier, params, form in c.execute(
             "SELECT id, claim_id, kind, text, is_core, tier, params_json, template_id"
             " FROM assumptions ORDER BY rowid"
@@ -252,7 +301,7 @@ class CaseWords:
             self.items[r[0]].reviews.append(tuple(r[1:]))  # type: ignore[arg-type]
         for r in c.execute(
             "SELECT claim_id, verdict, supported_basis, rule_version, reasons_json, coverage_json,"
-            " cited_json, confirmed_by, override_note, decided_at_utc FROM verdicts WHERE"
+            " cited_json, confirmed_by, override_note, decided_at_utc, id FROM verdicts WHERE"
             " pipeline_run_id = ?",
             (self.run[0],),
         ):
@@ -260,7 +309,18 @@ class CaseWords:
                 x["assumption_id"]: (bool(x["covered"]), x.get("tier")) for x in json.loads(r[5])
             }
             cites = {x["assumption_id"]: x.get("cited_ids") or [] for x in json.loads(r[5])}
+            signed = self.history.signed.get(r[10])
+            # an examiner's own verdict stays theirs when one confirms it after
+            note = signed.note if r[8] is None and signed and signed.how == "overridden" else r[8]
             self.claims[r[0]].verdict = Verdict(
-                *r[1:4], json.loads(r[4]), covered, json.loads(r[6]), *r[7:10], cites
+                *r[1:4],
+                json.loads(r[4]),
+                covered,
+                json.loads(r[6]),
+                r[7],
+                note,
+                r[9],
+                cites,
+                signed,
             )
         self.logged = cited

@@ -8,10 +8,20 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from eval.fidelity.case_log import person
 from eval.fidelity.case_words import Assumption, Check, Claim, shown
 from eval.fidelity.claim_state import CONFIRM, TOPIC
 from eval.fidelity.near_misses import TITLE, asked
 from eval.fidelity.page_tree import Node
+from eval.fidelity.read_decided import (
+    accepted,
+    acts_on,
+    decided,
+    empty,
+    part_state,
+    review_line,
+    tier_said,
+)
 from eval.fidelity.read_words import GO, PageReader, bare, fits, rule, steps
 
 # ---------------------------------------------------------------- the claim page
@@ -20,7 +30,10 @@ from eval.fidelity.read_words import GO, PageReader, bare, fits, rule, steps
 @rule("claim", "article.v-item")
 def _card(r: PageReader, n: Node) -> object:
     """One evidence item's card: every line of it is its item's and its record's."""
-    it = r.words.items.get(n.attrs.get("id", ""))
+    cards = n.parent.find("article", "v-item") if n.parent is not None else [n]
+    k, of = cards.index(n) + 1, len(cards)
+    done = accepted(r.claim) if r.claim is not None else []  # shown once nothing waits
+    it = done[k - 1] if k <= len(done) else r.words.items.get(n.attrs.get("id", ""))
     if it is None or r.claim is None or it not in r.claim.items:
         r.fault("wrong text", n, "a card for no stored item", n.attrs.get("id", ""))
         return GO
@@ -42,6 +55,14 @@ def _card(r: PageReader, n: Node) -> object:
     text = r.exported_fold(it, f)
     finalizes = r.verb(it) != "Accept"
     state = "Contradiction found, confirm to finalize" if finalizes else "Not reviewed"
+    if done:
+        state = "Accepted by an expert"
+        if [i for a in n.find("a") for i in r.opens(a)] != [it.id]:
+            r.fault("wrong text", n, "a link to another item", it.id)
+    elif it.reviews and not finalizes:
+        state = "Reopened"
+    acts_on(r, n, "id", {it.id})
+    acts_on(r, n, "evidence", {it.id})
     counts = r.words.assumptions[it.assumption].params.get("count_op") is not None
     parts: list[tuple[str, str | None]] = [
         ("div.v-title", f"{head}{r.file_of(f.source)}"),
@@ -52,7 +73,7 @@ def _card(r: PageReader, n: Node) -> object:
         ("p.quoted", f"Quoted: {it.quote}" if drawn and not whole else None),
         ("p.ev-rec", r.facts.record_line(f, it.quote) if not (drawn and is_msg) else None),
         ("blockquote.v-quote", None if drawn else it.quote),
-        ("div.v-facts>span.badge", it.tier),
+        ("div.v-facts>span.badge", tier_said(it)),
         ("span.v-src", f"{r.file_of(f.source)}at {f.locator}"),
         ("div.v-facts>strong", r.beside(it) or None),
         (
@@ -61,23 +82,29 @@ def _card(r: PageReader, n: Node) -> object:
             f" {note if not held else note.split('. ')[0] + '.'}",
         ),
         ("div.v-review>p.for", f"Judged for {r.assumption_text(it.assumption)}"),
+        ("div.v-review>p.ev-review", review_line(it) if it.reviews else None),
         (
             "div.v-review>p.hint",
-            f"{r.verb(it)} if this record is one of those the part above counts; Dismiss if it is"
-            " not."
+            "Change your decision, under Already decided."
+            if done
+            else f"{r.verb(it)} if this record is one of those the part above counts;"
+            " Dismiss if it is not."
             if it.stance == "supports" and counts
             else f"{r.verb(it)} if this record {it.stance} the part above; Dismiss if it does not.",
         ),
         ("div.v-held", held),
     ]
-    cards = n.parent.find("article", "v-item") if n.parent is not None else [n]
-    k, of = cards.index(n) + 1, len(cards)
     r.position(n, k, of)
     if of > 1:
         before = "" if k == 1 else "⟦Previous item⟧Previous item"
         after = "" if k == of else "⟦Next item⟧Next item"
         parts.append(("span.pager", f"⟦Item {k} of {of}⟧{before}{k} of {of}{after}"))
     r.hold(n, parts)
+    again = [x for x in n.find("button") if x.attrs.get("value") == "open"]
+    for x in again:  # an item somebody decided before can be opened again
+        r.same(x, "⟦open⟧Reopen" if it.reviews and not done else "")
+    if it.reviews and not done and len(again) != 1:
+        r.fault("missing text", n, "", "Reopen")
     r.messages(n, lines if drawn else [], target, is_msg)
     return GO
 
@@ -103,20 +130,15 @@ def _part(r: PageReader, n: Node) -> object:
     if c is None or a is None or c.verdict is None:
         r.fault("wrong text", n, r.said(head) if head is not None else "", "a part of this claim")
         return GO
-    covered, tier = c.verdict.coverage.get(a.id, (False, None))
-    failed = {x.assumption for x in c.checks if x.id in c.verdict.cited.get("checks", ())}
-    state = (
-        f"Records found ({(tier or '?').replace('_', ' ')})"
-        if covered
-        else "Contradicted by the records"
-        if a.id in failed and any(x.outcome == "fail" for x in c.checks if x.assumption == a.id)
-        else "Not established"
-    )
-    colour = "ok" if covered else "con" if state.startswith("Contradicted") else "no"
+    answers = r.words.history.answers
+    yes = {i for i, said in answers.items() if said[0]}
+    state, colour = part_state(c, a, yes, r.states.overtaken(c))
     if colour not in n.classes:
         r.fault("wrong text", n, f"drawn as {' '.join(sorted(n.classes))}", colour)
     zone = _zone_line(r, n, c, a)
-    waits = sum(1 for x in c.items if x.assumption == a.id and x.stance != "irrelevant")
+    waits = sum(x.asks for x in c.items if x.assumption == a.id)
+    done = sum(x.assumption == a.id for x in decided(c))
+    counts = f"{f'{waits} to review' if waits else ''}{f'{done} decided' if done else ''}"
     role = "core" if a.core else "context, not needed for the verdict"
     if head is not None:
         r.whole(head)
@@ -125,7 +147,7 @@ def _part(r: PageReader, n: Node) -> object:
         [
             ("li>p.zone-waits", zone),
             ("li>span.said", state),
-            ("li>span.counts", f"{waits} to review" if waits else None),
+            ("li>span.counts", counts or None),
             ("li>div.meta", f"{TOPIC[a.kind]} · {role}"),
         ],
     )
@@ -181,7 +203,7 @@ def _parts(r: PageReader, n: Node) -> object:
     """Every assumption has its line, once, in order."""
     if r.claim is not None:
         said = [r.said(x) for x in n.find("div", "ttl")]
-        waits = {x.assumption for x in r.claim.items if x.stance != "irrelevant"}
+        waits = {x.assumption for x in r.claim.items if x.asks}
         # the core parts first, and of those the ones with records to review
         want = sorted(r.claim.assumptions, key=lambda a: (not a.core, a.id not in waits))
         r.listed(n, said, [shown(a.text) for a in want], "a part of the claim")
@@ -190,13 +212,33 @@ def _parts(r: PageReader, n: Node) -> object:
 
 @rule("claim", "aside.viewer")
 def _viewer(r: PageReader, n: Node) -> object:
-    """Every item that waits for the expert has its card."""
+    """Every item that waits for the expert has its card; when none does, those an expert
+    accepted have theirs."""
     if r.claim is not None:
         there = [x.attrs.get("id") for x in n.find("article", "v-item")]
         for it in r.claim.items:
-            if it.stance != "irrelevant" and there.count(it.id) != 1:
+            if it.asks and there.count(it.id) != 1:
                 r.fault("missing text", n, "", f"one card for {it.id}")
+        done, c = accepted(r.claim), r.claim
+        none = not (any(x.asks for x in c.items) or r.states.untested(c) or r.states.near(c))
+        r.hold(
+            n,
+            [
+                ("h2.v-h", f"Accepted by an expert ({len(done)})" if done else None),
+                ("div.v-empty", empty(len(decided(c))) if none and decided(c) else None),
+            ]
+            if decided(c)
+            else [("h2.v-h", None)],
+        )
+        if done and len(there) != len(done):
+            r.fault("missing text", n, f"{len(there)} cards", f"{len(done)} accepted items")
     return GO
+
+
+@rule("claim", "p.signoff")
+def _signed(r: PageReader, n: Node) -> object:
+    said = r.states.signoff(r.claim) if r.claim is not None else None
+    return r.same(n, said or "(nobody signed this verdict off)")
 
 
 @rule("claim", "ul.why-lines>li")
@@ -446,8 +488,11 @@ def _near(r: PageReader, n: Node) -> object:
     groups = r.states.near(r.claim)
     found = n.find("li")
     r.hold(n, [("h2", TITLE)])
-    r.each(n, found, [asked(g, shown(g[0].detail)) for g in groups])
+    said = [r.states.answer(g) for g in groups]
+    told = [x and (x[0], person(x[1]), shown(x[2])) for x in said]
+    r.each(n, found, [asked(g, shown(g[0].detail), t) for g, t in zip(groups, told, strict=True)])
     for li, g in zip(found, groups, strict=False):
+        acts_on(r, li, "check", {k.id for k in g})
         opens = [i for a in li.find("a") if r.said(a) == "Open it" for i in r.opens(a)]
         if opens != [i for i in g[0].records if i.startswith("msg:")]:
             r.fault("wrong text", li, " ".join(opens), " ".join(g[0].records))

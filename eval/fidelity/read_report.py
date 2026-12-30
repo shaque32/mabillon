@@ -45,7 +45,7 @@ TIERS = (
     "observed: Read straight from the extraction.",
     "derived: Worked out by code from observed records, such as a local time.",
     "inferred: A model's reading, such as a label on a record.",
-    "ai_reviewed: Accepted by the local AI reviewer. It never counts as confirmed.",
+    "ai_reviewed: Accepted by the {reviewer}. It never counts as confirmed.",
     "counsel_reviewed: Accepted by the named defense lawyer, as work product. It never counts as"
     " confirmed.",
     "confirmed: Accepted by a human expert.",
@@ -75,6 +75,9 @@ EXTRACTION = {
 }
 DRAWN = timedelta(seconds=10)  # the most a report takes to draw: 5 s on the three public phones
 UNREADABLE = "(this tracer cannot read a case with {})"
+# what a limit may not say, in place of the words it has where they are true
+NO_AUDIT = "(said after the last audit, so no claim was audited with it)"
+WITHDRAWN = "(an examiner stated who used a phone and withdrew it: the audit log holds both)"
 
 
 @rule("report", "body")
@@ -155,9 +158,26 @@ def _build(run: dict) -> str:
     b = run["config"].get("build")
     if not isinstance(b, dict) or not b.get("commit") or b.get("dirty") is not False:
         return UNREADABLE.format("a build it does not know")
-    if run["config"].get("evidence_build", b) != b:
-        return UNREADABLE.format("labels from another build")
-    return f"{b['release']}, commit {b['commit'][:12]}"
+    said = f"{b['release']}, commit {b['commit'][:12]}"
+    first = run["config"].get("evidence_build", b)
+    if first == b:
+        return said
+    if not isinstance(first, dict) or not first.get("commit") or first.get("dirty") is not False:
+        return UNREADABLE.format("labels from a build it does not know")
+    return f"{said}; its evidence and labels from {first['release']}, commit {first['commit'][:12]}"
+
+
+def _redone(run: dict) -> str:
+    """What the report says of a run that decided the verdicts again after an examiner's review:
+    from which run, by whom, and that no model was asked."""
+    x = run["config"]
+    if x.get("mode") != "rules_only":
+        return ""
+    return (
+        " This run re-decided the verdicts with the rules only, after expert review, from"
+        f" {x['from_run']}; its evidence came from {x['evidence_from_run']} and no model was"
+        f" called. Requested by {x['requested_by']}."
+    )
 
 
 def _made(r: PageReader, logged: list[tuple[int, str, str, str, str, str]]) -> str:
@@ -200,7 +220,8 @@ def _opening(r: PageReader) -> list[Part]:
             f"{against} claim(s): {CONFIRM}. Each becomes contradicted once an expert confirms the"
             " contradicting record."
         )
-    if held := len(_withheld(r)):
+    read = r.words.history.read
+    if held := sum(it.id not in read for _, it, _ in _withheld(r)):
         out.append(
             f"{held} model rationale(s) withheld and not yet acknowledged by the expert. Each uses"
             " a word Mabillon does not print; the items are listed under Withheld model"
@@ -230,13 +251,14 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
     held = _withheld(r)
     if not held:
         return None
-    n = len(held)
+    n, read = len(held), r.words.history.read
+    done = sum(it.id in read for _, it, _ in held)
     return [
         f"{n} model rationale{'' if n == 1 else 's'} withheld: each uses a word Mabillon does not"
         " print, so the item shows a notice instead and needs expert review."
-        f" 0 acknowledged by the expert, {n} not yet. The expert acknowledges each one before"
-        " confirming or overriding the claim's verdict; each acknowledgment is an audit-log entry"
-        " naming the item, the word and the SHA-256 of the rationale, never its text.",
+        f" {done} acknowledged by the expert, {n - done} not yet. The expert acknowledges each one"
+        " before confirming or overriding the claim's verdict; each acknowledgment is an audit-log"
+        " entry naming the item, the word and the SHA-256 of the rationale, never its text.",
         (
             ["Claim", "Evidence item", "Stance", "Word", "Rationale SHA-256", "Acknowledged"],
             [
@@ -246,7 +268,9 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
                     it.stance,
                     word,
                     hashlib.sha256(it.rationale.encode()).hexdigest(),
-                    "not yet",
+                    "by {} (audit log entry {})".format(*read[it.id])
+                    if it.id in read
+                    else "not yet",
                 ]
                 for c, it, word in held
             ],
@@ -259,7 +283,7 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
 
 def _limits(r: PageReader) -> list[Part]:
     w, f = r.words, r.facts
-    out = [" ".join(TIERS)]
+    out = [" ".join(TIERS).format(reviewer=w.history.reviewer)]
     owned = [x for x in w.stipulations if x["status"] == "confirmed"]
     for x in owned:
         out.append(
@@ -267,7 +291,9 @@ def _limits(r: PageReader) -> list[Part]:
             f" {x['decided_at_utc']}: {x['statement']} Mabillon did not verify who used the phone."
             " Every finding that names this person rests on the stipulation."
         )
-    if not owned:
+    if not owned and w.history.owners:
+        out.append(WITHDRAWN)
+    elif not owned:
         out.append(
             "No device-ownership stipulation was recorded. Findings that name a person do not"
             " establish who used each phone."
@@ -283,8 +309,12 @@ def _limits(r: PageReader) -> list[Part]:
         out.append(
             f"Which phone the document means is an expert statement, not a finding. {by} said on"
             f" {at} that the document's {', '.join(x['names'])} is {f.phones[d].label} ({d})."
-            " Mabillon did not verify it. Every claim that names the phone this way was audited on"
-            " that device."
+            " Mabillon did not verify it."
+            + (
+                f" {NO_AUDIT}"
+                if w.history.since(at)
+                else " Every claim that names the phone this way was audited on that device."
+            )
         )
     aside = []  # each given zone of a phone that its import found to have changed zone
     for d, (x, by, at) in sorted(said["device.timezone"].items()):
@@ -302,8 +332,12 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 "The phone's time zone is an expert statement, not a finding. The extraction of"
                 f" {phone} records no time zone; {by} said on {at} that it kept time in"
-                f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
-                " in that zone."
+                f" {x['zone']}. Mabillon did not verify it."
+                + (
+                    f" {NO_AUDIT}"
+                    if w.history.since(at)
+                    else " Every time range on this phone was read in that zone."
+                )
             )
     out += aside + r.zones.limits()
     for x in w.links:
@@ -312,7 +346,8 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 f"Who uses an account is an expert decision, not a finding. {x['decided_by']}"
                 f" confirmed on {x['decided_at_utc']} that {app} {ident} is used by"
-                f" {f.name(x['person_id'])}. Mabillon did not verify it. Every check that ties this"
+                f" {w.history.meant(x, f.name(x['person_id']))}. Mabillon did not verify it. Every"
+                " check that ties this"
                 " person to that account rests on it."
             )
     sources = sorted(f.sources.values(), key=lambda s: s.id)
@@ -388,8 +423,8 @@ def _meanings(r: PageReader) -> list[str]:
             f"{SUPPORT} means Mabillon found records it reads as supporting the claim and no expert"
             " has accepted or dismissed them yet. Until an expert does, the verdict is unproven."
             " The labels are model output and can be wrong, so the expert checks each item. The"
-            " local AI reviewer's acceptances only sort evidence for the expert; they never make a"
-            " claim supported."
+            f" {r.words.history.reviewer}'s acceptances only sort evidence for the expert; they"
+            " never make a claim supported."
         )
     if CONFIRM in used:
         out.append(
@@ -446,12 +481,13 @@ def _cited(c: Claim) -> list[Item]:
 
 
 def _block(r: PageReader, c: Claim) -> list[Part]:
-    s, v, run = r.states, c.verdict, _run(r)
+    s, v, run, ai = r.states, c.verdict, _run(r), r.words.history.reviewer
     by = "(model-proposed)" if c.proposed else "by the expert"
     out: list[Part] = [
         f"{c.id} · {r.place_of(c.paragraph)} · {c.kind} · claim {c.status} {by}",
         c.text,
         s.label(c),
+        *s.wrong_date(c),
     ]
     out += [f"{topic}: {text}" for topic, text in s.gap_lines(c)]
     recs = [r.facts.recs[i] for k in c.checks for i in k.records if i in r.facts.recs]
@@ -477,18 +513,20 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         return [*out, UNREADABLE.format("a claim that has no verdict")]
     if _open(c) and s.support(c):
         out.append(
-            "Mabillon found supporting evidence: 0 item(s) accepted by the local AI reviewer and"
+            f"Mabillon found supporting evidence: 0 item(s) accepted by the {ai} and"
             f" {s.support(c)} not reviewed, waiting for an expert to agree or disagree. Until an"
             " expert accepts the key evidence, the claim stays unproven."
         )
     if s.to_confirm(c):
         out += [t.removeprefix(f"{CONFIRM}. ") for _, t in s.needs(c) if t.startswith(CONFIRM)]
     out += steps(s.near_waiting(c))
-    out.append(s.why(c))
+    dates = s.wrong_date(c)  # said under the verdict already
+    out.append([x for x in s.why(c) if x not in dates])
     out.append(
         "The rules' exact words, the rule version and run, and how each core assumption was"
         f" covered: Appendix, {c.id}."
     )
+    out += [signed] if (signed := s.signoff(c)) else []
     out += [x for x, _ in r.zones.lines(r.zones.held(c))]
     if c.assumptions:
         out.append(
@@ -524,17 +562,43 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
     return out
 
 
+DID = {"accepted": "Accepted", "dismissed": "Dismissed", "open": "Reopened"}
+
+
+def _said_of(it: Item) -> str:
+    """An examiner's last word on a record, with their reason as they wrote it."""
+    if not it.reviews:
+        return "Not reviewed"
+    kind, by, status, reason, _ = it.reviews[-1]
+    if kind != "expert":
+        return UNREADABLE.format("a review that is not an expert's")
+    return f"{DID[status]} by {by}: {reason}"
+
+
+def _step(it: Item, decided: str) -> str:
+    """What became of a model's label, and whether that was after the verdict on the page."""
+    if not it.reviews:
+        return "Not reviewed: model proposed, no expert has decided it"
+    kind, by, status, _, at = it.reviews[-1]
+    if kind != "expert":
+        return UNREADABLE.format("a review that is not an expert's")
+    did = "confirmed" if status == "accepted" else DID[status].lower()
+    return f"Expert {did}: {by}{' (after this verdict was decided)' * (at > decided)}"
+
+
 def _item(r: PageReader, it: Item) -> list[str]:
     """One evidence row: the quote, its record as exported, the label and its place."""
     f = r.facts.recs[it.record]
     note = r.label_note(it)
     if held := r.withheld(it):
         note = f"{note.split('. ')[0]}. {held.partition(' Acknowledge the withheld')[0]}"
+    if it.id in r.words.challenged:
+        note += " Found by the challenge step: code's counter-searches found this record."
     return [
         f"{it.quote} {r.facts.exported(f)}{r.beside(it)} {note}",
         it.stance,
-        it.tier,
-        "Not reviewed",
+        it.shown_tier,
+        _said_of(it),
         f"{f.source} {f.locator} {it.record}",
     ]
 
@@ -562,6 +626,11 @@ def _ids(r: PageReader, n: Node) -> object:
         f"Models propose labels; the verdict rules decide (rules {v.rules}); an expert confirms."
         " Review status is shown as it is now.",
     ]
+    if v.note is not None:
+        parts.append(
+            "The expert set this verdict by override, with the note above. The rows show what the"
+            " rules found."
+        )
     rows = _trace(r, c)
     if rows:
         parts.append((HEADS["trace"].split("|"), rows))
@@ -593,7 +662,7 @@ def _trace(r: PageReader, c: Claim) -> Cells:
                 lead,
                 f"Evidence {i}: {it.stance}, record {it.record}",
                 f"{who}: model proposed",
-                "Not reviewed: model proposed, no expert has decided it",
+                _step(it, v.at),
             ]
         if i in checks:
             k = checks[i]
@@ -602,7 +671,9 @@ def _trace(r: PageReader, c: Claim) -> Cells:
                 lead,
                 f"Check {k.name} {k.version}: {k.outcome}",
                 "Code (deterministic, no model)",
-                "None needed: a code result anyone can re-run",
+                f"Expert confirmed: {said[1]}"
+                if (said := r.words.history.answers.get(i)) and said[0] and i in used
+                else "None needed: a code result anyone can re-run",
             ]
         x = stips.get(i)
         if x is None:
@@ -762,7 +833,8 @@ def _versions(r: PageReader) -> list[Part]:
         [["Report", r.report_version], ["Other explanations (code)", r.leads_version]],
     )
     if run:
-        step = run["config"].get("challenge")
+        first = r.words.configs.get(r.words.first_run, {})  # the audit that asked the model
+        step = first.get("challenge")
         rows += [
             ["Mabillon build", _build(run)],
             ["Mabillon pipeline", run["pipeline"]],
@@ -802,14 +874,17 @@ def _run_part(r: PageReader) -> list[Part]:
     run = _run(r)
     if not run:
         return [UNREADABLE.format("no run")]
-    if run["config"].get("mode") == "rules_only" or run.get("fake"):
+    if run["config"].get("mode") not in (None, "rules_only") or run.get("fake"):
         return [UNREADABLE.format("this kind of run")]
+    if run["config"].get("mode") == "rules_only" and run.get("skipped"):
+        return [UNREADABLE.format("claims whose verdict was not decided again")]
+    stored = 0 if _redone(run) else len(r.words.items)
     out: list[Part] = [
         f"Run {run['id']}, started {run['started']}. Mabillon {_build(run)}, pipeline"
         f" {run['pipeline']}, contracts {run['contracts']}, rule version {run['rules']}, quote"
-        f" check {run['config'].get('quote_check')}. {len(r.words.items)} evidence items stored;"
+        f" check {run['config'].get('quote_check')}. {stored} evidence items stored;"
         f" {run.get('dropped_labels')} labels discarded; {run.get('reviewer_failures')} reviewer"
-        " failures counted as dismissals.",
+        f" failures counted as dismissals.{_redone(run)}",
         (["Step", "Component"], [[k, str(v)] for k, v in sorted(run["components"].items())]),
     ]
     if r.words.runs:
