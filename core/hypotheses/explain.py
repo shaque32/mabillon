@@ -37,7 +37,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
@@ -61,6 +61,7 @@ from core.audit.checks._common import (
 from core.contracts import Assumption, Fidelity, TimeWindow
 from core.identity import links as idl
 from core.identity.links import cite
+from core.zones import zone_info
 
 # 1.2.0 #323: a row that may name one line twice, in two spellings, reads with no side
 # (`_sides`, import check 2026-12-16 F1)
@@ -336,12 +337,7 @@ def _by_time(rows: Iterable[Row], anchor: datetime | None = None) -> list[Row]:
 
 
 def _zone(name: str | None) -> ZoneInfo | None:
-    if not name:
-        return None
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+    return zone_info(name)
 
 
 def _wall(window: TimeWindow) -> tuple[datetime, datetime] | None:

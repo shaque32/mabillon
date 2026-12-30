@@ -744,6 +744,11 @@ def _device_timezone(p: dict, n: Ids) -> Said:
     phone, zone = q(_s(p, "label")), _s(p, "zone")
     if not zone:
         return Said(f"Took back the time zone given for {phone}.")
+    if said := _s(p, "file_says"):
+        return Said(
+            f"Gave {phone} the time zone {q(zone)}; its file says {q(said)}, which Mabillon does "
+            "not read."
+        )
     return Said(f"Gave {phone} the time zone {q(zone)}, which its extraction does not record.")
 
 

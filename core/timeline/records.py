@@ -11,19 +11,15 @@ import sqlite3
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
+from core.audit import zone_hold
 from core.audit.checks._common import calls_with_two_lengths
-from core.zones import device_zones, recorded_spans, resolve_zone
+from core.zones import device_zones, recorded_spans, resolve_zone, stated_zone, zone_info
 
 
 def zone(name: str | None) -> ZoneInfo | None:
-    if not name:
-        return None
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+    return zone_info(name)
 
 
 def parse_utc(value: str | None) -> datetime | None:
@@ -48,6 +44,11 @@ class Phone:
     # the import found the phone recorded more than one zone or a change (core.zones
     # recorded_spans): it states zones, but no one zone places its records
     changed_zone: bool = False
+    # what else is known of its zone (find I40 of 2026-12-30): "denied", the examiner answered
+    # that the phone was in another zone, so `tz` is None and nothing is read in the file's zone;
+    # "open", only the file states it and the examiner has not said the phone kept it; "unread",
+    # the file states one in words Mabillon does not read
+    zone_state: str = ""
 
     @property
     def name(self) -> str:
@@ -95,9 +96,21 @@ class CaseRecords:
         zones = device_zones(conn)
         spans = recorded_spans(conn)
         moved: set[str] = set()
-        for did, sid, label in conn.execute("SELECT id, source_id, label FROM devices ORDER BY id"):
+        states: dict[str, str] = {}
+        said = zone_hold.answers(conn)
+        asked = {did for did, _label, _zone in zone_hold.asked(conn)}
+        for did, sid, label, raw in conn.execute(
+            "SELECT id, source_id, label, timezone FROM devices ORDER BY id"
+        ):
             tz = zones.get(did)
             if sid not in labels:
+                answer = said[did].answer if did in said else ""
+                if did in asked and answer == zone_hold.OTHER:
+                    tz, states[sid] = None, "denied"
+                elif did in asked and answer != zone_hold.KEPT:
+                    states[sid] = "open"
+                elif raw and stated_zone(raw) is None and zone(resolve_zone(tz)) is None:
+                    states[sid] = "unread"
                 labels[sid] = (label, resolve_zone(tz))
                 if did in spans:
                     moved.add(sid)
@@ -107,7 +120,13 @@ class CaseRecords:
         ):
             label, tz = labels.get(sid, (file_name, None))
             self.phones[sid] = Phone(
-                sid, file_name, label or file_name, tz, fidelity, tz is None and sid in moved
+                sid,
+                file_name,
+                label or file_name,
+                tz,
+                fidelity,
+                tz is None and sid in moved,
+                states.get(sid, ""),
             )
         self.records: list[Record] = []
         for r in conn.execute(

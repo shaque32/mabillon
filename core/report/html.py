@@ -338,7 +338,10 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
-REPORT_VERSION = "0.56.0"
+# 0.60.0: the Timeline does not compare a phone the examiner said was in another zone, and says
+#   when a phone's zone is stated by its file alone, or in words Mabillon does not read; a zone
+#   given to such a phone is listed in Limitations with the file's words.
+REPORT_VERSION = "0.60.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1010,10 +1013,16 @@ def _limitations(
             "phone this way was audited on that device.</li>"
         )
     device_labels = dict(conn.execute("SELECT id, label FROM devices"))
+    in_file = dict(conn.execute("SELECT id, timezone FROM devices"))
     for did, (zone, by, at) in sorted(given_zones(conn).items()):
+        zone_words = (
+            f"states its time zone as {q(in_file[did])}, which Mabillon does not read"
+            if in_file.get(did)
+            else "records no time zone"
+        )
         items.append(
             "<li><strong>The phone's time zone is an expert statement, not a finding.</strong> "
-            f"The extraction of {q(device_labels.get(did, did))} ({e(did)}) records no time zone; "
+            f"The extraction of {q(device_labels.get(did, did))} ({e(did)}) {zone_words}; "
             f"{e(by)} said on {e(at)} that it kept time in {e(zone)}. Mabillon did not verify "
             "it. Every time range on this phone was read in that zone.</li>"
         )

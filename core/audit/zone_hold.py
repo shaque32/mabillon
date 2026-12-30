@@ -49,7 +49,7 @@ from core.audit.checks import _trace
 from core.audit.checks._common import reads_kept
 from core.contracts import Assumption, CheckOutcome, CheckResult, TimeWindow
 
-HOLD_VERSION = "1.0.1"
+HOLD_VERSION = "1.1.0"
 
 # The examiner's answer for one phone (core/review/actions.answer_zone_question). The audit log
 # is the record: the newest entry for a device is its answer.
@@ -108,19 +108,19 @@ def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, A
     names no file (one given before 1.0.1) is read only when it was given after the phone's file
     was imported, so it was given for that file: another file comes in only after the old one is
     removed."""
-    newest: dict[str, Answer] = {}
-    files: dict[str, str] = {}
+    newest: dict[str, tuple[Answer, bool]] = {}  # and whether it is for the phone's file now
     try:
         rows = conn.execute(
             "SELECT actor, at_utc, payload_json FROM audit_log WHERE action = ? ORDER BY seq",
             (ANSWER_ACTION,),
         ).fetchall()
-        stated, since = {}, {}
-        for did, tz, sha, imported in conn.execute(
-            "SELECT d.id, d.timezone, s.sha256, s.imported_at_utc FROM devices d"
-            " JOIN sources s ON s.id = d.source_id"
-        ):
-            stated[did], since[did] = (zones.resolve_zone(tz), sha), _parse(imported)
+        phones = {
+            did: (zones.resolve_zone(tz), sha, imported)
+            for did, tz, sha, imported in conn.execute(
+                "SELECT d.id, d.timezone, s.sha256, s.imported_at_utc FROM devices d"
+                " JOIN sources s ON s.id = d.source_id"
+            )
+        }
     except db.OperationalError:  # a database without the audit log
         return {}
     for actor, at, payload in rows:
@@ -128,15 +128,12 @@ def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, A
             continue
         p = json.loads(payload)
         did = str(p["device_id"])
-        newest[did] = Answer(
-            did, str(p.get("label") or ""), str(p["zone"]), str(p["answer"]), actor, at
-        )
-        files[did] = str(p.get(FILE_KEY) or "")  # an empty one is for no file
-        if FILE_KEY not in p and did in stated:  # given before 1.0.1: for the file then in the case
-            t, imported = _parse(at), since[did]
-            if t is not None and imported is not None and t >= imported:
-                files[did] = stated[did][1]
-    return {did: a for did, a in newest.items() if stated.get(did) == (a.zone, files[did])}
+        if did not in phones:
+            continue
+        zone, sha, imported = phones[did]
+        a = Answer(did, str(p.get("label") or ""), str(p["zone"]), str(p["answer"]), actor, at)
+        newest[did] = (a, a.zone == zone and zones.for_its_file(p, at, sha, imported))
+    return {did: a for did, (a, now) in newest.items() if now}
 
 
 def file_of(conn: sqlite3.Connection, device_id: str) -> str:
@@ -214,10 +211,12 @@ def with_window(a: Assumption, w: TimeWindow) -> Assumption:
     return a.model_copy(update={"params": a.params.model_copy(update={"window": w})})
 
 
-def _written_zone(raw: str) -> bool:
+def _written_zone(raw: str, claim: str = "") -> bool:
+    """Whether the window's words write a zone, or the claim writes one right after them (the
+    model's words may stop before it: "at 9:05 p.m." of "at 9:05 p.m. EDT", find W28)."""
     from core.audit.assumption_filler import _written_zone_spans
 
-    return bool(_written_zone_spans(raw, raw))
+    return bool(_written_zone_spans(raw, raw) or (claim and _written_zone_spans(raw, claim)))
 
 
 def _parse(value: str | None) -> datetime | None:
@@ -240,7 +239,8 @@ class ZoneHold:
     kept: set[str] = field(default_factory=set)  # devices the examiner said kept their zone
     answered: dict[str, str] = field(default_factory=dict)  # device -> OTHER or UNKNOWN
     given: dict[str, str] = field(default_factory=dict)  # device -> zone the examiner gave
-    covered: dict[str, tuple[datetime, datetime]] = field(default_factory=dict)  # LEAPP
+    # LEAPP: the stretches the phone's own dated zone records run through
+    covered: dict[str, list[zones.Stretch]] = field(default_factory=dict)
     held: dict[str, str] = field(default_factory=dict)  # check result id -> why it waits
     # assumption id -> the phones (not said to have kept their zone) whose near miss the hold
     # dropped; the pipeline writes them in the claim's audit-log entry (NEAR_HELD)
@@ -249,6 +249,7 @@ class ZoneHold:
     ran: int = 0  # check runs those took (`judge`)
     seconds: float = 0.0  # spent judging other zones and pairs, the near miss's too
     _times: list[datetime] | None = None
+    _claims: dict[str, str] | None = None  # claim id -> its text, read once
     # (check, assumption but its window) -> the window's words -> (zone or None, comparisons)
     # -> (those comparisons, where a window's ends fall among them -> the result)
     _runs: dict[tuple, dict[str, dict[tuple, tuple[_trace.Shape, dict[tuple, CheckResult]]]]] = (
@@ -277,7 +278,7 @@ class ZoneHold:
         """The phones whose file-stated zone a check of this assumption reads its window in, or
         [] when it is not read in such a zone or never waits."""
         w = a.params.window
-        if w is None or _written_zone(w.raw or ""):
+        if w is None or _written_zone(w.raw or "", self._claim_text(a.claim_id)):
             return []
         mine = [d for d, z in self.stated.items() if z == w.tz]
         if a.params.device_ids:
@@ -291,12 +292,22 @@ class ZoneHold:
                 mine = []
         # never held, one phone at a time: a phone answered "Yes, it kept this zone", and a LEAPP
         # phone whose own dated zone records cover the window (Claude duet on e0e6013f: a mix of
-        # the two held the covered phone)
+        # the two held the covered phone). One the examiner said was in another zone, or does not
+        # know of, is never covered (overseer's ruling 2026-12-30)
         return [d for d in mine if d not in self.kept and not self._covers(d, w)]
 
+    def _claim_text(self, claim_id: str) -> str:
+        if self._claims is None:
+            try:
+                self._claims = dict(self.conn.execute("SELECT id, text FROM claims"))
+            except sqlite3.OperationalError:  # a case without claims (a test's)
+                self._claims = {}
+        return self._claims.get(claim_id, "")
+
     def _covers(self, did: str, w: TimeWindow) -> bool:
-        span = self.covered.get(did)
-        return span is not None and span[0] <= w.start_utc and w.end_utc <= span[1]
+        return did not in self.answered and zones.stretches_cover(
+            self.covered.get(did, ()), w.start_utc, w.end_utc
+        )
 
     def others(self, w: TimeWindow) -> list[str]:
         """One zone for each UTC offset in use that day other than the window's own."""
@@ -573,11 +584,13 @@ def near_tries(
     return tries
 
 
-def _leapp_covered(conn: sqlite3.Connection) -> dict[str, tuple[datetime, datetime]]:
-    """Device id -> (first, last) of a LEAPP phone's own dated zone records, for a phone that
-    recorded one zone (or names that are one clock) and no change of zone: a window inside that
-    span never waits."""
-    out: dict[str, tuple[datetime, datetime]] = {}
+def _leapp_covered(conn: sqlite3.Connection) -> dict[str, list[zones.Stretch]]:
+    """Device id -> the stretches a LEAPP phone's own dated zone records run through
+    (core.zones.record_stretches), for a phone that recorded one zone (or names that are one
+    clock) and no change of zone: a window they cover (core.zones.stretches_cover) never waits.
+    An import before leapp 0.4.7 kept only each zone's first and last record, and each run's, so
+    only those are known to stand for it."""
+    out: dict[str, list[zones.Stretch]] = {}
     try:
         rows = conn.execute(
             "SELECT d.id, c.payload_json FROM devices d"
@@ -591,10 +604,14 @@ def _leapp_covered(conn: sqlite3.Connection) -> dict[str, tuple[datetime, dateti
         seen = dev.get("zones_seen") or []
         if not dev.get("timezone") or not seen or "zone_spans" in dev:
             continue
-        firsts = [t for t in (_parse(s.get("first")) for s in seen) if t is not None]
-        lasts = [t for t in (_parse(s.get("last")) for s in seen) if t is not None]
-        if firsts and lasts:
-            out[did] = (min(firsts), max(lasts))
+        kept = dev.get("zone_stretches")
+        if kept is not None:
+            ends = [(_parse(a), _parse(b)) for a, b in kept]
+            out[did] = [(a, b) for a, b in ends if a is not None and b is not None]
+        else:
+            rows_ = [*seen, *(dev.get("zone_runs") or [])]
+            times = [_parse(r.get(k)) for r in rows_ for k in ("first", "last")]
+            out[did] = zones.record_stretches(t for t in times if t is not None)
     return out
 
 

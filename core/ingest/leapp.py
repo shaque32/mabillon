@@ -124,7 +124,7 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256, sha256_input
 from core.review import audit_log
-from core.zones import no_spans_reason, same_clock, zone_spans
+from core.zones import no_spans_reason, record_stretches, same_clock, zone_spans
 
 IMPORTER_NAME = "leapp"
 # 0.3.2: logs import.rows, a digest of the rows it wrote (core/ingest/rows_digest.py).
@@ -146,7 +146,10 @@ IMPORTER_NAME = "leapp"
 # (core.zones.zone_spans).
 # 0.4.5 (v6 amendment 8, signed 2026-12-25): a blank cell of Samsung's Digital Wellbeing zone
 # change log is not another zone; a log whose non-blank cells all hold one zone names it.
-IMPORTER_VERSION = "0.4.5"
+# 0.4.7: keeps when the phone recorded its zone (device.zone_stretches), so the phone-zone hold
+# can tell a window its records cover from one between two records far apart
+# (core.zones.stretches_cover).
+IMPORTER_VERSION = "0.4.7"
 # The app every importer gives a phone's own messages (a UFDR's name for iMessage, SMS, MMS and
 # RCS together; assumption_filler APP_ALIASES and WIDER_APPS).
 NATIVE_MESSAGES_APP = "Native Messages"
@@ -2823,6 +2826,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
     change_rows = [row for row in log_rows if not one_clock({row[2], row[3], *table_zones})]
     log_changed = bool(change_rows)
     logged, change_log = _zone_from_change_log(log_rows)
+    logged_counts = False  # whether the log's rows are among the phone's zone records
     if change_log is not None and change_log["zones"]:
         # whether the log's names are one clock (a rename), for the validation driver
         change_log["one_clock"] = not change_log["values_not_read"] and one_clock(
@@ -2840,6 +2844,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
         )  # fmt: skip
         if why is None:
             zones[logged["zone"]] = logged
+            logged_counts = True
         else:
             # kept, with why it set no zone, for the coverage page and the validation driver
             change_log = {"tables": logged["tables"], "rows": logged["rows"],
@@ -2855,6 +2860,7 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             # and its rows and dates, so the coverage line counts what the zone rests on
             # (CodeRabbit on #388)
             z["rows"] += logged["rows"]
+            logged_counts = True
             z["first"] = min(filter(None, (z["first"], logged["first"])), default=None)
             z["last"] = max(filter(None, (z["last"], logged["last"])), default=None)
     if log_changed and (zones or invalid):
@@ -2887,6 +2893,16 @@ def device_facts(lava: Lava) -> dict[str, Any]:
             else None
         ),
         "zones_seen": [zones[n] for n in found_names],
+        # when the phone recorded its zone: stretches of dated records at most a day apart. The
+        # phone-zone hold asks them whether a claim's dates are covered (core.zones), which the
+        # first and last record alone do not say.
+        "zone_stretches": [
+            [_iso(a), _iso(b)]
+            for a, b in record_stretches(
+                [w for _t, name, w in found if name is not None and w is not None]
+                + [w for _t, w, *_pair in log_rows if logged_counts and w is not None]
+            )
+        ],
         # a zone found only in a bug report, at its time: never the phone's one zone alone
         "zone_only_from_report": only_report,
         "zones_not_read": dict(invalid),

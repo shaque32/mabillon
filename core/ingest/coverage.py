@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from core.contracts import SourceCoverage
@@ -401,7 +401,9 @@ def _leapp_device_items(device: dict[str, Any]) -> list[CoverageItem]:
                         "The phone's time zone was read from the LEAPP output: "
                         + span(seen[0])
                         + ". It places every record from this phone, including any from times "
-                        "the phone did not record its zone."
+                        "the phone did not record its zone. Where it has no zone record within "
+                        "a day of a claim's dates, a result another zone would change waits for "
+                        "the examiner's answer about the zone."
                     ),
                 ),
             )
@@ -1028,12 +1030,40 @@ def load_all(conn: sqlite3.Connection) -> list[SourceCoverage]:
 def summary(conn: sqlite3.Connection, source_id: str) -> CoverageSummary | None:
     """The summary for one source, or None when it has no coverage record (a govdoc)."""
     c = load(conn, source_id)
-    return summarize(c) if c is not None else None
+    return _with_zone_words(conn, summarize(c)) if c is not None else None
 
 
 def summaries(conn: sqlite3.Connection) -> list[CoverageSummary]:
     """One summary per imported evidence source, in source id order."""
-    return [summarize(c) for c in load_all(conn)]
+    return [_with_zone_words(conn, summarize(c)) for c in load_all(conn)]
+
+
+def _with_zone_words(conn: sqlite3.Connection, s: CoverageSummary) -> CoverageSummary:
+    """The summary with a line for a phone whose file states its time zone in words Mabillon
+    does not read ("(UTC-05:00) Indiana (East)"; find I32): the zone is set by nobody until an
+    examiner gives it. Read from the stored zone, so an older import says it too."""
+    from core.zones import stated_zone
+
+    said = [
+        CoverageItem(
+            "attention",
+            "zone_not_read",
+            (
+                _t("The file states the phone's time zone as \""),
+                _q(tz),
+                _t(
+                    '", which Mabillon does not read. A claim with a time window is not tested '
+                    "until the phone's zone is set on the case screen (or with mabillon "
+                    "set-device-zone)."
+                ),
+            ),
+        )
+        for (tz,) in conn.execute(
+            "SELECT timezone FROM devices WHERE source_id = ? ORDER BY id", (s.source_id,)
+        )
+        if tz and stated_zone(tz) is None
+    ]
+    return replace(s, items=(*said, *s.items), status="needs_review") if said else s
 
 
 # ---------------------------------------------------------------- summarising
@@ -1370,6 +1400,21 @@ def summarize(c: SourceCoverage) -> CoverageSummary:
         items.append(CoverageItem("attention", "format_unverified", (_t(notice),)))
     tables = [t for t in p.get("tables", []) if isinstance(t, dict)]
     not_imported = [e for e in p.get("not_imported", []) or [] if isinstance(e, dict)]
+    if several := p.get("device_zones_stated"):
+        items.append(
+            CoverageItem(
+                "attention",
+                "zones_stated_differ",
+                (
+                    _t("The file states more than one time zone for the phone: "),
+                    *_names([str(z) for z in several]),
+                    _t(
+                        ". No one zone was set, so a claim with a time window is not tested, and "
+                        "no zone can be given for this phone on the case screen."
+                    ),
+                ),
+            )
+        )
     if p.get("importer") == "leapp":
         items += _leapp_device_items((p.get("leapp") or {}).get("device") or {})
     if p.get("importer") == "leapp":

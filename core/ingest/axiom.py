@@ -81,6 +81,7 @@ from core.ingest.cellebrite_common import (
 )
 from core.ingest.source_file import require_sha256
 from core.review import audit_log
+from core.zones import SEVERAL_ZONES, stated_zones
 
 IMPORTER_NAME = "axiom"
 # 0.2.0: forwarded and quoted messages marked, copies imported. 0.2.1: records the format
@@ -100,7 +101,9 @@ IMPORTER_NAME = "axiom"
 # 0.4.3: a Call Type of Cancelled or Busy is no longer passed over (cellebrite 0.5.3).
 # 0.4.4: a hit that writes one field twice, or under two names, is read in full (shared mapper,
 # cellebrite 0.5.4).
-IMPORTER_VERSION = "0.4.4"
+# 0.4.6: an export that states two different time zones for the phone sets neither, and the
+# import lists both.
+IMPORTER_VERSION = "0.4.6"
 # Becomes "verified" only after a real AXIOM export has been checked against AXIOM Examine
 # (docs/ingest/axiom.md, "Before calling it verified"). Every import records it.
 FORMAT_SUPPORT = "unverified"
@@ -719,6 +722,7 @@ class _Mapper:
         self.unknown: dict[str, list[str]] = {}
         self.recovery_values: Counter[str] = Counter()
         self.device: dict[str, tuple[str, str]] = {}  # key -> (value, locator)
+        self.zones_stated: list[str] = []  # every time zone a device record states, as written
         self.artifact_counts: dict[str, int] = {}
         self.device_fields_not_read: dict[str, list[str]] = {}
         # forwarded and quoted marks by locator (core/ingest/forwarded.py): reason -> locators,
@@ -814,6 +818,8 @@ class _Mapper:
                     for a in options:
                         if a in fmap and text(fmap[a][1]):
                             read += 1
+                            if key == "time_zone":  # every one: two may differ (find I18)
+                                self.zones_stated.append(str(text(fmap[a][1])).strip())
                             if key not in self.device:
                                 self.device[key] = (str(text(fmap[a][1])), loc)
             unknown = [f for f in art.fields if field_name(f).base not in known]
@@ -1407,6 +1413,7 @@ class AxiomImporter:
         w = _Writer(conn, src, dev, cov)
         order = [RecordKind.ACCOUNTS, RecordKind.CONTACTS, RecordKind.CHATS, RecordKind.SMS,
                  RecordKind.CALLS]  # fmt: skip
+        said = stated_zones(mp.zones_stated)
         with conn:
             conn.execute(
                 "INSERT INTO sources (id, kind, fidelity, extraction_type, file_name, sha256,"
@@ -1435,7 +1442,7 @@ class AxiomImporter:
                     dev_label or f"Device in {path.name}",
                     dev_label,
                     (mp.device.get("os") or summ.get("os") or (None, ""))[0],
-                    mp.device.get("time_zone", (None, ""))[0],
+                    None if len(said) > 1 else mp.device.get("time_zone", (None, ""))[0],
                 ),
             )
 
@@ -1479,6 +1486,8 @@ class AxiomImporter:
                 self.date_order,
             )
             payload["tables"] = [_table_dict(tc, mp) for tc in cov.tables]
+            if len(said) > 1:
+                payload[SEVERAL_ZONES] = said
             payload.update(
                 importer_version=IMPORTER_VERSION,
                 fidelity_reason=FIDELITY_REASON,

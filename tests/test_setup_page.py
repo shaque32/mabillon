@@ -684,9 +684,11 @@ def test_a_time_zone_sent_from_a_page_shown_before_its_phone_s_file_was_replaced
     page = step(app, "owners")
     with conn:
         conn.execute("UPDATE sources SET sha256 = ? WHERE id = 'item1'", ("2" * 64,))
+    entries = len(logged(conn, "device.timezone"))
     press(app, page, "/device/zone", zone="America/Denver")
     assert "replaced since the page was shown" in message(app)
-    assert given_zones(conn)["dev:item1"][0] == "America/New_York"
+    assert len(logged(conn, "device.timezone")) == entries
+    assert "dev:item1" not in given_zones(conn)  # nor is the old phone's zone read for the new one
 
 
 @pytest.mark.parametrize("zone", ["EST", "America", "US/", "Nowhere/City", "../zone", "x" * 300])

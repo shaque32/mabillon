@@ -11,11 +11,12 @@ sentence puts the record before or after the stated time ("after that call PETRO
 the check tests that order instead of closeness.
 
 Comparison. A stated time without a zone is read in the record's phone's own zone (the
-importer's devices.timezone), never in the offset a report printed. A record inside the stated
-time, or within the case's tolerance of it, matches; otherwise the difference is shown. Where the
-report printed a different offset than the phone's zone, the check also says whether the stated
-time agrees with the printed clock instead: that is how a report's display setting turns into a
-wrong time in a government document.
+importer's devices.timezone), never in the offset a report printed. A phone the examiner said was
+in another zone is not compared. A record
+inside the stated time, or within the case's tolerance of it, matches; otherwise the difference
+is shown. Where the report printed a different offset than the phone's zone, the check also says
+whether the stated time agrees with the printed clock instead: that is how a report's display
+setting turns into a wrong time in a government document.
 
 A statement with no tied record shows the records the phones hold around it. Nothing here
 says a record is or is not the one the document means; the expert decides that.
@@ -298,6 +299,8 @@ class TimelineRow:
     # phones that recorded more than one zone or a change, by label (cited, as `zoneless`):
     # they state zones, so `zoneless_note` would not be true of them (fidelity thread on #336)
     zone_changed: tuple[str, ...] = ()
+    # what else is known of the phones' zones, by label: (Phone.zone_state, labels), for zone_note
+    zone_states: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         # The segments are the text the renderer prints: any drift from `summary` or `notes`
@@ -327,6 +330,26 @@ def zoneless_note(labels: tuple[str, ...], cite: Callable[[str], str]) -> str:
         f"{', '.join(cite(x) for x in labels)} {'does' if one else 'do'} not state "
         f"{'its' if one else 'their'} time zone, so {'its' if one else 'their'} records are not "
         "compared here."
+    )
+
+
+def zone_note(state: str, labels: tuple[str, ...], cite: Callable[[str], str]) -> str:
+    """The note for phones with one Phone.zone_state, each label passed through `cite`."""
+    one = len(labels) == 1
+    who, its = ", ".join(cite(x) for x in labels), "its" if one else "their"
+    if state == "denied":
+        return (
+            f"The answer about {who} was that the phone was in another time zone than {its} file"
+            f" states, so {its} records are not compared here."
+        )
+    if state == "unread":
+        return (
+            f"{who} {'states' if one else 'state'} {its} time zone in words Mabillon does not"
+            f" read, so {its} records are not compared here."
+        )
+    return (
+        f"Only the file of {who} states {its} time zone, and nobody has confirmed the phone kept"
+        " it on this date, so this comparison may be in the wrong zone."
     )
 
 
@@ -701,10 +724,14 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
     # a phone whose own zone is missing or unusable: name it (comparing the number of distinct
     # zones with the number of phones said this of two phones that share one zone)
     unplaced = [p for p in data.phones.values() if not p.tz or zone(p.tz) is None]
-    zoneless = tuple(p.label for p in unplaced if not p.changed_zone)
+    zoneless = tuple(p.label for p in unplaced if not p.changed_zone and not p.zone_state)
     zone_changed = tuple(p.label for p in unplaced if p.changed_zone)
     if st.zone is not None:  # the stated zone is used; the phones' own zones do not matter
         zoneless = zone_changed = ()
+    states = [] if st.zone is not None else [
+        (state, tuple(p.label for p in unplaced if p.zone_state == state))
+        for state in ("denied", "unread")
+    ]  # fmt: skip
 
     key = _sort_key(st, data)
     tol = f"{s.tolerance_min} min"
@@ -872,9 +899,17 @@ def _row(st: StatedTime, data: CaseRecords, links: list[Link], s: Settings) -> T
             if c.printed_note and c.printed_note not in notes:
                 notes.append(c.printed_note)
                 note_parts.append(c.printed_parts)
+    if st.zone is None:  # said only where a record of such a phone was compared
+        used = {c.record.source_id for lk in links for c in lk.shown if c.delta_s is not None}
+        used |= {c.record.source_id for c in nearby}
+        open_ = tuple(
+            p.label for p in data.phones.values() if p.source_id in used and p.zone_state == "open"
+        )
+        states.append(("open", open_))
     return TimelineRow(
         st, status, summary, zone_label, key, tuple(links), tuple(nearby), nearby_total,
         tuple(counts), tuple(notes), tuple(note_parts), zoneless, parts, zone_changed,
+        tuple((state, labels) for state, labels in states if labels),
     )  # fmt: skip
 
 

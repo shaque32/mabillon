@@ -34,6 +34,7 @@ from core.timeline.check import (
     TimelineRow,
     changed_zone_note,
     joined,
+    zone_note,
     zoneless_note,
 )
 from core.timeline.records import CaseRecords, Record, zone
@@ -357,6 +358,8 @@ def timeline_rows(
             notes += f"<li>{zoneless_note(row.zoneless, q)}</li>"
         if row.zone_changed:  # cited, as above
             notes += f"<li>{changed_zone_note(row.zone_changed, q)}</li>"
+        for state, labels in row.zone_states:
+            notes += f"<li>{zone_note(state, labels, q)}</li>"
         flag = " class='flag'" if row.status in FLAGGED else ""
         out.append(
             f"<li{flag} id='{e(st.id)}'>{_stated(st, row, data)}"

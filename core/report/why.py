@@ -25,7 +25,6 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.assumptions import CLAIM_ONLY_TEMPLATES
 from core.contracts import (
@@ -41,6 +40,7 @@ from core.report.fmt import e, q
 from core.report.names import Names
 from core.review import device_names
 from core.review.owner_rule import owner_rule_alone
+from core.zones import zone_info
 
 _RULE = re.compile(r"^Rule (\w+'{0,2}): ")
 _RECORD = re.compile(r"^Rule \w+'{0,2}: (\S+) (contradicts|complicates) ")
@@ -138,9 +138,8 @@ def _zone(name: str | None) -> tuple[tzinfo, str] | None:
     """The zone and how a reader says it: 'New York time', or 'UTC'."""
     if not name:
         return None
-    try:
-        z = ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    z = zone_info(name)
+    if z is None:
         return None
     if name.upper() in ("UTC", "ETC/UTC"):
         return z, "UTC"
