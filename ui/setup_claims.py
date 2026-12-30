@@ -696,9 +696,10 @@ def _claim_marks(why: Alone) -> str:
         )
     if len(lines) == 1:
         return f"<div class='su-you'>{icon('ring')}<div>{lines[0]}</div></div>"
+    source = "document" if why.told else "paragraph"
     return (
         f"<div class='su-you'>{icon('ring')}<div><span>Check {len(lines)} things against the "
-        f"{'document' if why.told else 'paragraph'}:</span><ul>{''.join(f'<li>{x}</li>' for x in lines)}</ul></div></div>"
+        f"{source}:</span><ul>{''.join(f'<li>{x}</li>' for x in lines)}</ul></div></div>"
     )
 
 
