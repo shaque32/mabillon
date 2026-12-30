@@ -337,7 +337,7 @@ def test_a_kept_answer_for_one_phone_leaves_the_other_waiting(case01):
     actions.answer_zone_question(case01, "dev:item1", zone_hold.KEPT, EXAMINER)
     hold = zone_hold.ZoneHold.build(case01)
     assert hold.phones(_asm(MINUTE, ("dev:item1",))) == []
-    assert hold.phones(_asm(MINUTE)) == list(PHONES)
+    assert hold.phones(_asm(MINUTE)) == ["dev:item2"]  # the kept phone is left out
     assert _held(hold.check(Fake(_flips), _asm(MINUTE), case01))
 
 
@@ -554,3 +554,42 @@ def test_every_rerun_moves_the_phones_of_the_assumption_it_reruns(case01):
     r = hold.check(chk, _asm(MINUTE, ("dev:item1",)), case01)
     assert _held(r) and "it would be fail" in r.detail
     assert chk.seen[1][1] != NY  # the rerun read dev:item1 in another zone
+
+
+def _leapp_and_another(tmp_path: Path) -> tuple[sqlite3.Connection, str, str]:
+    """The LEAPP phone above, whose own records cover March 1 to 10, 2024, and a second phone
+    whose file states New York too, with no dated zone records."""
+    conn = _leapp(tmp_path)
+    (covered,) = conn.execute("SELECT id FROM devices").fetchone()
+    conn.execute(
+        "INSERT INTO sources SELECT 'q', kind, fidelity, extraction_type, 'q.ufdr', 'f' || sha256,"
+        " tool_name, tool_version, extracted_at_utc, imported_at_utc FROM sources WHERE id = 'p'"
+    )  # another phone's file, of another kind of import: no dated zone records
+    conn.execute(
+        "INSERT INTO devices VALUES ('dev:other', 'q', 'x', 'phone', NULL, NULL, ?)", (NY,)
+    )
+    return conn, covered, "dev:other"
+
+
+@pytest.mark.parametrize("answer", [None, zone_hold.KEPT, zone_hold.OTHER, zone_hold.UNKNOWN])
+def test_a_covered_leapp_phone_never_waits_beside_another_phone_of_its_zone(tmp_path, answer):
+    """Kept and covered phones are left out one at a time, so a mix of the two never holds the
+    covered one, nor lists it as not answered (Claude duet on e0e6013f)."""
+    conn, covered, other = _leapp_and_another(tmp_path)
+    if answer is not None:
+        actions.answer_zone_question(conn, other, answer, EXAMINER)
+    hold = zone_hold.ZoneHold.build(conn)
+    assert hold.stated == {covered: NY, other: NY} and covered in hold.covered
+    a = _asm(_day(2024, 3, 5))  # names neither phone
+    r = hold.check(Fake(_flips), a, conn)
+    if answer == zone_hold.KEPT:
+        assert hold.phones(a) == [] and r.outcome is CheckOutcome.PASS
+        assert zone_hold.zone_lines(conn, [a], [r]) == []
+        return
+    assert hold.phones(a) == hold.moving(a) == [other]
+    assert r.outcome is CheckOutcome.INCONCLUSIVE and r.id in hold.held
+    assert zone_hold.held_phones(conn, [([a], [r])]) == {other}  # Limitations: never the covered
+    (line, waits), *rest = zone_hold.zone_lines(conn, [a], [r])
+    assert not rest and waits is (answer is None)
+    want = zone_hold.HELD_MARK if answer is None else zone_hold.NOT_USED_MARK
+    assert hold.mark(a).startswith(want) and want in r.detail
