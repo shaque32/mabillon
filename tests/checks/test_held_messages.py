@@ -174,6 +174,28 @@ def test_two_messages_under_one_record_id_hold_a_count_open(tmp_path: Path) -> N
         assert counted(conn, op, n, **said).outcome is OPEN, (op, n)
 
 
+def test_two_calls_that_may_be_one_hold_a_count_of_calls_open(tmp_path: Path) -> None:
+    """iLEAPP rows with one call id and one other party, minutes apart; two ids are two calls."""
+    for ids, want in (("ab", PASS), ("aa", OPEN)):
+        lv = Lava()
+        for r in (text(50, 1), text(51, 8)):
+            lv.add("sms", **r)
+        for n, call_id in enumerate(ids):
+            lv.add("whatsAppCallHistory", **{
+                "Starting Timestamp": f"2026-03-04T13:{n * 5:02}:00Z", "Duration H:M:S": "0:02:00",
+                "Direction": "Outgoing", "Contact ID": f"{DIAZ[1:]}@s.whatsapp.net",
+                "Missed": "No", "Call ID": call_id})  # fmt: skip
+        conn = imported(tmp_path, lv)
+        for (aid,) in conn.execute("SELECT id FROM accounts WHERE app = 'WhatsApp'").fetchall():
+            conn.execute(
+                "INSERT INTO identity_links VALUES (?, ?, 'person:diaz', 'confirmed', 'confirmed',"
+                " 'x', 'expert:test', '2026-10-07T00:00:00Z')", (f"link:{aid}", aid)
+            )  # fmt: skip
+        r = counted(conn, "ge", 2, channels=["call", "WhatsApp"])
+        assert r.outcome is want, r.detail
+        assert ("possible copy" in r.detail) == (want is OPEN)
+
+
 def test_two_messages_under_one_record_id_and_an_absence(tmp_path: Path) -> None:
     """The second names Diaz and the first Reyes: main dropped the second and passed."""
     to = [("WhatsApp", x, OWNER, "04", "one") for x in (REYES, DIAZ)]
@@ -202,6 +224,16 @@ def test_an_unsent_message_never_dates_a_claim(tmp_path: Path) -> None:
             assert r.outcome is want, (sent, who, r.detail)
         assert absent(conn).outcome is (FAIL if sent else OPEN)
         assert counted(conn, "ge", 1).outcome is want
+
+
+def test_an_unsent_message_never_passes_a_weekday(tmp_path: Path) -> None:
+    out = {"From Me": "1", "Sender": None}
+    friday = window(datetime(2026, 3, 6), datetime(2026, 3, 7), "Friday, March 6", tz="UTC")
+    for sent, want in (("Yes", PASS), ("", OPEN)):
+        conn = iphone(tmp_path, text(1, 4, "see you friday", **{**out, "Message Sent": sent}))
+        conn.execute("UPDATE devices SET timezone = 'UTC'")
+        r = check(conn, "weekday_date", window=friday, quoted_text="see you friday")
+        assert r.outcome is want, (sent, r.detail)
 
 
 # ---------------------------------------------------------------- one receiver of several
@@ -238,6 +270,48 @@ def test_a_sent_mms_to_another_may_have_gone_to_the_party_too(tmp_path: Path) ->
         r = counted(conn, op, n)
         assert r.outcome is want, (op, n, r.detail)
         assert ONE in r.detail
+
+
+def test_a_sent_mms_whose_sender_is_not_written_holds_the_same(tmp_path: Path) -> None:
+    """ALEAPP writes a placeholder for the phone's own line where the phone stored none."""
+    conn = android(tmp_path, {**mms(4), "From Address": "insert-address-token"})
+    r = absent(conn)
+    assert r.outcome is OPEN, r.detail
+    for more in ({}, {"sent_by": ["person:owner"]}):
+        for op in ("eq", "le"):
+            r = counted(conn, op, 0, **more)
+            assert r.outcome is OPEN, (op, r.detail)
+    assert (
+        absent(android(tmp_path, {**mms(5), "From Address": "insert-address-token"})).outcome
+        is PASS
+    )
+
+
+def test_the_phones_own_mms_is_never_the_other_partys(tmp_path: Path) -> None:
+    """ "Diaz sent no messages": the phone's owner sent the MMS, whether or not it says so."""
+    for to in (DIAZ, REYES):
+        mine = {**mms(4, other=to), "From Address": "insert-address-token"}
+        for op, channel in (("eq", "Native Messages"), ("le", "Native Messages"), ("eq", "sms")):
+            r = counted(android(tmp_path, mine), op, 0, sent_by=["person:diaz"], channels=[channel])
+            assert r.outcome is PASS, (to, op, channel, r.detail)
+
+
+@pytest.mark.parametrize("way", ["Draft", "Outbox", "Queued", "Failed"])
+def test_a_draft_on_the_phone_is_never_the_other_partys(tmp_path: Path, way: str) -> None:
+    """The phone wrote it, though nothing shows it was sent."""
+    conn = android(tmp_path, {**mms(4), "Direction": way, "From Address": "insert-address-token"})
+    assert counted(conn, "eq", 0, sent_by=["person:diaz"]).outcome is PASS
+    assert counted(conn, "eq", 0, sent_by=["person:owner"]).outcome is OPEN
+
+
+def test_an_mms_whose_way_is_not_written_may_be_the_other_partys(tmp_path: Path) -> None:
+    """Its From names Diaz, but with no direction no sender is stored: never passed over."""
+    for way in ("", "Unknown"):
+        conn = android(
+            tmp_path, {**mms(4, "Received", DIAZ), "Direction": way, "To Address": REYES}
+        )
+        r = counted(conn, "eq", 0, sent_by=["person:diaz"])
+        assert r.outcome is OPEN, (way, r.detail)
 
 
 def test_a_received_mms_from_another_is_no_message_to_the_party(tmp_path: Path) -> None:

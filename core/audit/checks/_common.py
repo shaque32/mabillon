@@ -45,6 +45,7 @@ from core.ingest.cellebrite_common import (
     NUMBERED_COPIES_KEY,
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
+    says_unsent,
 )
 from core.usable_time import UsableTimes
 from core.zones import device_zones, reading_as, reading_phones, resolve_zone
@@ -196,6 +197,19 @@ def listed_messages(conn: sqlite3.Connection, key: str) -> set[str]:
     return out
 
 
+def written_not_sent(conn: sqlite3.Connection) -> set[str]:
+    """The messages an import lists as not shown as sent by a word that says so (a draft, one
+    waiting or failed): written on the phone, whoever they were for."""
+    out: set[str] = set()
+    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+        try:
+            listed = json.loads(payload_json).get(NOT_SENT_KEY) or {}
+            out |= {i for i, said in listed.items() if any(v and says_unsent(v) for _, v in said)}
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
 # what a stored text can hold and still have no words: white space, marks with no width, and the
 # character a phone puts where an attachment sits
 _NO_WORDS = "".join(map(chr, (*range(9, 14), 32, 160, *range(0x200B, 0x2010), 0xFEFF, 0xFFFC)))
@@ -312,6 +326,9 @@ class CaseData:
         # words went to nobody that a record shows, so no time or contact rests on it
         self.not_sent: set[str] = (
             listed_messages(conn, NOT_SENT_KEY) if "source_coverage" in tables else set()
+        )
+        self.written_not_sent: set[str] = (
+            written_not_sent(conn) if "source_coverage" in tables else set()
         )
         # messages whose source writes one receiver and may leave out others (ALEAPP's sent MMS)
         self.more_receivers: set[str] = (
@@ -1575,11 +1592,11 @@ def incomplete(row: Row) -> bool:
 def may_be_between(row: Row, a: set[str], b: set[str]) -> bool:
     """True when a row that names no sender or no receiver (`incomplete`) may still be a
     message or call between a side in `a` and one in `b`: its known sender is on one side, or
-    it has none and its known receivers, if any, include a side."""
+    it has none and its known receivers, if any, include a side or may not be all of them."""
     if row.sender is not None:
         return row.sender in a or row.sender in b
     recips = set(row.recipients)
-    return not recips or bool(recips & (a | b))
+    return not recips or row.more_receivers or bool(recips & (a | b))
 
 
 def may_name_more(row: Row, party_accounts: list[set[str]]) -> bool:
@@ -1648,10 +1665,11 @@ def incomplete_beside(
     the set sent or received: a phone's own message in that chat often names neither side. Also
     every message in a chat where no message names any side (such as an iOS chat whose rows do
     not say who sent them): nothing places it, so it may be between anyone (CodeRabbit on #264).
-    And the messages in `also` (`naming_both`), whatever their chat holds."""
+    And the messages in `also` (`naming_both`), and a sent MMS that may leave out receivers and
+    names no sender, whatever their chat holds."""
     if not account_ids:
         return []
-    also = frozenset(also)
+    also = frozenset(also) | data.more_receivers
     return keep_rows(
         data,
         ("incomplete_beside", frozenset(account_ids), also),

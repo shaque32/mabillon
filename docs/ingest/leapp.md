@@ -232,7 +232,9 @@ end).
 iLEAPP writes a WhatsApp group call on one row for each other person, all with one call id, where
 only the row of whoever started it is Incoming. Such rows are one call (importer 0.4.6): no
 direction, no caller or callee, everyone named listed beside it, the earliest start and the longest
-length (`rows_of_one_group_call`).
+length (`rows_of_one_group_call`). Rows with one call id and the same other person may be one call
+held twice: each is imported with its sides and listed (`call_id_of_another_row`), and a count over
+them stays open.
 
 An incoming call goes from the other party to the owner, an outgoing one from the owner to the
 other party; the owner's own id is stated only by iLEAPP Line. iLEAPP WhatsApp's `Missed` Yes

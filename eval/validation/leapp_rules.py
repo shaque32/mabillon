@@ -585,7 +585,10 @@ def app_call_rows(spec: AppCalls, table: str, rows: Rows
     for rowid, r in rows:
         if spec.call_id and (cid := text(r.get(spec.call_id))):
             one.setdefault(cid, []).append((rowid, r))
-    several = {rowid: g for g in one.values() if len(g) > 1 for rowid, _ in g}
+    several = {
+        rowid: g for g in one.values() if len({ident(x.get(spec.other)) for _, x in g}) > 1
+        for rowid, _ in g
+    }  # fmt: skip
     for rowid, r in rows:
         loc = locator(table, "rowid", rowid, rowid)
         if group := several.get(rowid):

@@ -71,7 +71,7 @@ unread. It is not an error; the import still holds everything it could read.
 | `not_shown_as_sent`, `status_not_read` | A message whose status, folder or type is outside the closed list of words that fit one sent or received (docs/ingest/sides.md, row MU); with the first it has no direction and no sender |
 | `message_sent_is_empty`, `sent_not_stated` | LEAPP: a message from the phone that its table does not show as sent, or whose table cannot say; no direction, no sender |
 | `mms_may_have_more_receivers` | LEAPP: an MMS written on the phone, of whose receivers the output may leave some out |
-| `system_row`, `rows_of_one_group_call` | LEAPP: a notice the app wrote; one group call on several rows |
+| `system_row`, `rows_of_one_group_call`, `call_id_of_another_row` | LEAPP: a notice the app wrote; one group call on several rows; a call that may be held twice |
 | `message_id_of_another_row`, `same_text_under_one_id` | LEAPP: two SMS rows with one id; the second when time, number and text are the same too |
 | `subject_not_stored`, `attachment_transcript_not_stored` | UFDR: words the package holds that Mabillon does not store, so no search finds them |
 | `leapp_modules_stopped` | LEAPP modules the manifest says did not finish |

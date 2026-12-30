@@ -38,7 +38,7 @@ decides.
   - **Status alone:** S comes only from Status (Direction, Type and Folder state nothing).
 - **Not shown as sent (U):** a message's Direction, Folder or Status that holds any word outside
   one closed list, or a Type that says draft, unsent, outbox, failed, pending, queued, sending,
-  scheduled or undelivered. The list is the words that fit a message sent or received: sent,
+  scheduled, undelivered, or not sent or delivered. The list is the words that fit a message sent or received: sent,
   outgoing, out, delivered, received, incoming, inbox, in, read, unread, seen, unseen, viewed,
   opened, played, unknown, default and none, and the plain words beside them ("Sent Items",
   "Delivered to recipient"). So "Unsent", "Not sent", "Draft", "Failed", "Sent (failed)", a folder

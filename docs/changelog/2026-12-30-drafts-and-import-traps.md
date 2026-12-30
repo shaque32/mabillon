@@ -3,7 +3,7 @@
   than the file says. Fixed here (docs/ingest/sides.md row MU, ufdr.md, leapp.md):
   - A draft, failed or unsent message was stored as sent by the phone's owner, so "X sent Y" could be
     Supported on it. Words that fit a sent or received message are now a closed list; with any other
-    Status, Folder or Type the message has no direction and no sender, is listed, and never dates a
+    Status or Folder, or a Type that says draft, failed or not sent, the message has no direction and no sender, is listed, and never dates a
     claim. The report and the claim page say beside it that the file does not show it as sent. This
     covers UFDR, Cellebrite Excel and PDF, AXIOM, and LEAPP's iPhone texts (`Message Sent`), Google
     Messages rows with no SMS or MMS copy, and Snapchat.
@@ -15,7 +15,8 @@
     every field with a value that Mabillon does not read.
   - Of two UFDR messages or calls under one record id the second was dropped without being compared.
     It is now dropped only when it says nothing more; else both are kept and flagged
-    (`same_id_says_something_else`), so no count over either passes.
+    (`same_id_says_something_else`), so no count over either passes. An absence searches the second like any other record.
+    Calls the import lists as possible copies now hold a count of calls open, as messages do.
   - LEAPP: a sent MMS may name one receiver of several, and holds an absence or an exact count about
     others open; the rows of one WhatsApp group call are one call; a WhatsApp System Message is no
     person's message; two SMS rows with one id are both kept, where the whole import was refused; a

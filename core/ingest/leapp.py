@@ -120,6 +120,7 @@ from core.ingest.cellebrite_common import (
     _listed,
     _ts_cols,
     _Writer,
+    code_listed_accounts,
     coverage_payload,
     parse_duration,
     plain_state,
@@ -1154,17 +1155,22 @@ def _android_direction(c: _Ctx, value: object, loc: str, count: bool = True) -> 
     return MessageDirection.UNKNOWN
 
 
+def _ids_twice(c: _Ctx, art: Artifact) -> set[str | None]:
+    """The MSG IDs two rows of ALEAPP's SMS table have: such rows are named by their place."""
+    ids = Counter(_text(r.get("MSG ID")) for _, r in c.lava.rows(art))
+    return {mid for mid, n in ids.items() if mid is not None and n > 1}
+
+
 def _android_sms(c: _Ctx) -> None:
     """ALEAPP `get_sms_mms`: one row per SMS. A row whose id another row has too is named by its
     place in the table: which of the two the id means is not written."""
-    ids = Counter(_text(r.get("MSG ID")) for _, r in c.lava.rows(c.art))
+    twice = _ids_twice(c, c.art)
     written: dict[tuple[str | None, ...], str] = {}
     for rowid, r in c.lava.rows(c.art):
         c.tc.rows_read += 1
         mid = _text(r.get("MSG ID"))
-        twice = mid is not None and ids[mid] > 1
-        loc = _loc(c.art.table, "msg_id", None if twice else mid, rowid)
-        if twice:
+        loc = _loc(c.art.table, "msg_id", None if mid in twice else mid, rowid)
+        if mid in twice:
             c.flag("message_id_of_another_row", loc)
             row = tuple(_text(r.get(k)) for k in ("MSG ID", "Date", "Type", "Address", "Body"))
             if row in written:
@@ -1481,13 +1487,15 @@ def _native_keys(c: _Ctx) -> dict[tuple[int, str, str], list[_Native]]:
             # Claude review on #268); the column test covers a table read after this one
             continue
         if art.key == "get_sms_mms":
+            twice = _ids_twice(c, art)
             for rowid, r in c.lava.rows(art):
+                mid = _text(r.get("MSG ID"))
                 ts = _time(r.get("Date")).utc
                 d = _android_direction(probe, r.get("Type"), f"rowid={rowid}", count=False)
                 if ts is not None:
                     keys[(int(ts.timestamp()), d.value, _norm(str(r.get("Body") or "")))].append(
                         _Native(
-                            _loc(art.table, "msg_id", r.get("MSG ID"), rowid),
+                            _loc(art.table, "msg_id", None if mid in twice else mid, rowid),
                             _one_party(_split(r.get("Address"))),
                             0,
                         )
@@ -1855,7 +1863,7 @@ def _chat_direction(value: object, sent: object) -> MessageDirection:
 # what LEAPP writes for the phone's own side, no name of anyone
 _OWN_LABELS = ("signed-in account", "local user")
 # what an app writes for an account it no longer names, which any number of people may share
-_NO_NAMES = ("instagram user", "facebook user", "deleted account", "deleted user")
+_NO_NAMES = "instagram user, facebook user, deleted account, deleted user".split(", ")
 
 
 def _chat_ident(v: object) -> str | None:
@@ -2333,7 +2341,15 @@ def _group_calls(c: _Ctx, spec: CallSpec) -> set[str]:
     for rowid, r in c.lava.rows(c.art):
         if call_id := _text(r.get(spec.call_id or "")):
             rows[call_id].append((rowid, r))
-    several = {k: v for k, v in rows.items() if len(v) > 1}
+    several: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for call_id, group in rows.items():
+        if len({_ident(r.get(spec.other)) for _, r in group}) > 1:
+            several[call_id] = group
+        elif len(group) > 1:  # one other party: maybe one call held twice, each with its sides
+            locs = [_loc(c.art.table, "rowid", rowid, rowid) for rowid, _ in group]
+            c.w.cov.numbered_copy_records += [f"call:{c.w.src}:{x}" for x in locs]
+            for x in locs[1:]:
+                c.flag("call_id_of_another_row", x)
     for group in several.values():
         loc = _loc(c.art.table, "rowid", group[0][0], group[0][0])
         c.note_parts(group, loc)
@@ -3593,6 +3609,7 @@ class LeappImporter:
                             f"{held} rows."
                         )
             w.flush()
+            code_listed_accounts(conn, src, cov)
             _list_unsure_copies(conn, src, cov, lava, by_table)
             if _one_clock(conn, src, device):
                 conn.execute(

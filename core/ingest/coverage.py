@@ -724,6 +724,11 @@ _FLAG_WORDS: dict[str, tuple[Level, str]] = {
         "recipients, attachments or record state). Both were imported, so a count over {them} "
         "stays open; compare each with the other in {tool} before counting.",
     ),
+    "call_id_of_another_row": (
+        "attention",
+        "{n} {have} the call id of an earlier row with the same other party, so the two may be one "
+        "call held twice. Both were imported, so a count over {them} stays open.",
+    ),
     "same_id_says_something_else": (
         "attention",
         "{n} {have} the record id of an earlier message or call but say{s0} something else "
