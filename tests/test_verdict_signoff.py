@@ -121,9 +121,12 @@ def _verified(conn: sqlite3.Connection, to: Path) -> str:
     return " ".join(f.detail for f in found if f.level == PASS and f.check == "verdicts")
 
 
+_START = datetime.now(UTC)  # read once, or a test over the turn of a minute expects two times
+
+
 def _on(day: int) -> Callable[[], datetime]:
     """A clock that stands on a day after the demo was made."""
-    when = datetime.now(UTC) + timedelta(days=day)
+    when = _START + timedelta(days=day)
     return lambda: when
 
 
