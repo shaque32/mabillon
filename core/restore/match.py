@@ -36,19 +36,21 @@ from typing import NamedTuple
 from core import encryption
 from core.contracts import MatchMethod, SourceRef
 from core.enrich.records import TEXTS_APART
-from core.restore.fold import even_variants, fold, folded_text, has_cyrillic, plain_form
+from core.restore.fold import Level, even_variants, fold, folded_text, has_cyrillic, plain_form
 
 # 1.1.0: a name and time printed on the lines above a message, and a time printed after it, are
 # set aside like a label in front of it.
 # 1.1.1: a record that writes two texts is stored with both (TEXTS_APART), and each is searched on
 # its own.
 # 1.2.0: words that cut a number of the message short are not found: "need 2" in "need 2.5",
-# "6 kilos" in "5-6 kilos".
+# "6 kilos" in "5-6 kilos". Nor are the words after a colon or dash alone, where a message holds the
+# whole line but for a number.
 MATCHER_VERSION = "1.2.0"
 MAX_MATCHES = 25  # per excerpt; more than this and the text is too common to place
 LABEL_SCAN = 120  # a printed label (time, sender) is looked for in this many leading characters
 
 METHODS = (MatchMethod.EXACT, MatchMethod.TOLERANT, MatchMethod.TRANSLITERATION)
+_LEVELS: tuple[Level, ...] = ("tolerant", "transliteration")
 _LEVEL = {MatchMethod.TOLERANT: "tolerant", MatchMethod.TRANSLITERATION: "transliteration"}
 
 ELLIPSIS_RE = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\s?\.){2,}")
@@ -160,9 +162,11 @@ DAY_RE = re.compile(
     re.IGNORECASE,
 )
 # Beside a time or date (each written as NUL): a day at the start of the text, or at its end.
-_GAP = r"[\s,.()\[\]|·•–—-]*"
-_DAY_BEFORE_RE = re.compile(rf"^[\0\s,.()\[\]|·•–—-]*{DAY_RE.pattern}(?={_GAP}\0)", re.IGNORECASE)
-_DAY_AFTER_RE = re.compile(rf"(?<=\0){_GAP}{DAY_RE.pattern}(?={_GAP}$)", re.IGNORECASE)
+_BESIDE = r"[\s,.()\[\]|·•–—-]*"
+_DAY_BEFORE_RE = re.compile(
+    rf"^[\0\s,.()\[\]|·•–—-]*{DAY_RE.pattern}(?={_BESIDE}\0)", re.IGNORECASE
+)
+_DAY_AFTER_RE = re.compile(rf"(?<=\0){_BESIDE}{DAY_RE.pattern}(?={_BESIDE}$)", re.IGNORECASE)
 LABEL_WORDS = 4  # a name printed with the time is at most this many words
 
 
@@ -406,13 +410,61 @@ def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
 encryption.on_lock(whole_numbers.cache_clear)  # no message text stays once a case is locked
 
 
-def _cuts_number(text: str, i: int, j: int) -> bool:
+def cuts_short(text: str, start: int, end: int) -> bool:
+    """text[start:end] begins or ends inside a number of the text."""
     numbers = whole_numbers(text)
-    for at in (i, j):
+    for at in (start, end):
         k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
         if k and numbers[k - 1][1] > at:
             return True
     return False
+
+
+class _Word(NamedTuple):
+    text: str  # folded; of a number, all that belongs to it, without its spaces
+    at: int  # where it starts in the text as stored
+    number: bool
+
+
+def _words(text: str, level: Level) -> list[_Word]:
+    """The words of a text in order, each number whole ("500.50", "$500", "2 1/2" are one)."""
+    f = fold(text, level)
+    numbers = whole_numbers(text)
+    out: list[_Word] = []
+    end = 0  # where the last word ends in the text as stored
+    for m in WORD_RE.finditer(f.text):
+        a, b = f.span(m.start(), m.end())
+        if a < end:
+            continue  # a part of the number before it
+        held = [(x, y) for x, y in numbers if x < b and a < y]
+        if held:
+            a, b = min(a, held[0][0]), max(b, held[-1][1])
+        whole = "".join(fold(text[a:b], level).text.split()) if held else m.group()
+        out.append(_Word(whole, a, any(ch.isdigit() for ch in whole)))
+        end = b
+    return out
+
+
+def _number_key(number: str) -> tuple[str, list[str]]:
+    """Its digits and its signs and letters, however they are set ("€ 5" and "5€", "1,500" and
+    "1500")."""
+    digits = "".join(ch for ch in number if ch.isdigit())
+    return digits, sorted(ch for ch in number if ch.isalpha() or unicodedata.category(ch) == "Sc")
+
+
+def _runs(
+    pieces: list[list[_Word]], held: list[_Word], same: Callable[[_Word, _Word], bool]
+) -> bool:
+    """Each piece is a run of the held words, in order and not overlapping."""
+    pos = 0
+    for piece in pieces:
+        n = len(piece)
+        while pos + n <= len(held) and not all(map(same, piece, held[pos : pos + n])):
+            pos += 1
+        if pos + n > len(held):
+            return False
+        pos += n
+    return True
 
 
 def _never(_i: int, _j: int) -> bool:
@@ -525,7 +577,7 @@ class Index:
             for body in self.bodies:
                 if needles[0] not in body.text:
                     continue
-                cuts = partial(_cuts_number, body.text)
+                cuts = partial(cuts_short, body.text)
                 spans = _find_in_order(needles, body.text, last, cuts)
                 if spans:
                     out.append(
@@ -550,7 +602,7 @@ class Index:
                 continue  # same script on both sides: not a transliteration
             f = fold(body.text, level)  # type: ignore[arg-type]
             spans = _find_in_order(
-                needles, f.text, last, lambda i, j, f=f, b=body: _cuts_number(b.text, *f.span(i, j))
+                needles, f.text, last, lambda i, j, f=f, b=body: cuts_short(b.text, *f.span(i, j))
             )
             if spans:
                 mapped = _in(body, [f.span(i, j) for i, j in spans])
@@ -559,8 +611,50 @@ class Index:
                 cut.add(body.record_id)
         return out
 
+    def other_number(self, excerpt: str, core: tuple[int, int], front: int) -> set[str]:
+        """The messages that hold a part of the excerpt word for word but for a number: it cuts
+        theirs short ("owe him 500: call now" and "owe him 500.50: call now"), or it has another
+        one before `front`, where a printed label would end. search misses them where the marks
+        around the number differ too."""
+        segs = segments(excerpt, *core)
+        cyrillic = has_cyrillic(excerpt[slice(*core)])
+        # only a number and no word in front may be a list's own ("3) call now")
+        worded = any(ch.isalpha() for ch in without_times(excerpt[core[0] : front]))
+        out: set[str] = set()
+        for level in _LEVELS[: 2 if cyrillic or self.any_cyrillic else 1]:
+            pieces = [
+                [w._replace(at=w.at + a) for w in _words(excerpt[a:b], level)] for a, b in segs
+            ]
+            if not any(w.number for piece in pieces for w in piece):
+                return out
+
+            def same(mine: _Word, theirs: _Word) -> bool:
+                if mine.text == theirs.text:
+                    return True
+                if not (mine.number and theirs.number):
+                    return False
+                if mine.text in theirs.text:
+                    return True
+                other = _number_key(mine.text) != _number_key(theirs.text)
+                return worded and mine.at < front and other
+
+            plain = sorted({w.text for p in pieces for w in p if not w.number}, key=len)[::-1]
+            for body, text in zip(self.bodies, self.folded(level), strict=True):
+                if body.record_id in out or not all(w in text for w in plain):
+                    continue
+                if level == "transliteration" and not (cyrillic or has_cyrillic(body.text)):
+                    continue
+                held = _words(body.text, level)
+                if _runs(pieces, held, same) and not _runs(pieces, held, _same_word):
+                    out.add(body.record_id)
+        return out
+
     def body_text(self, record_id: str) -> str | None:
         return self.texts.get(record_id)
+
+
+def _same_word(mine: _Word, theirs: _Word) -> bool:
+    return mine.text == theirs.text
 
 
 def _in(body: Body, spans: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
@@ -579,19 +673,33 @@ def _rather(new: Found, held: Found, body: str) -> bool:
 
 
 def _refused_before(cut: dict[str, int], start: int) -> bool:
-    """Some message holds a part of the excerpt that starts earlier, but for a number it cuts
-    short. What stands in front of the words from start on is then no printed label, so the
-    excerpt is not found by those words alone, in any message."""
+    """Some message holds a part of the excerpt that starts earlier, but for a number. What stands
+    in front of the words from start on is then no printed label, so the excerpt is not found by
+    those words alone, in any message."""
     return any(at < start for at in cut.values())
+
+
+def _looked_in_full(
+    excerpt: str, index: Index, looked: list[tuple[int, int]], start: int, cut: dict[str, int]
+) -> None:
+    """Before the words from `start` on count alone: adds to `cut` the messages that hold one of
+    the fuller parts looked for so far with another number in it."""
+    for core in [c for c in looked if c[0] < start]:
+        looked.remove(core)
+        for rid in index.other_number(excerpt, core, start):
+            cut.setdefault(rid, core[0])
 
 
 def find(excerpt: str, index: Index) -> Outcome:
     """Search for one excerpt. Only verified matches are returned."""
     texts = index.texts
     cut: dict[str, int] = {}
+    looked: list[tuple[int, int]] = []
     for core in cores(excerpt):
+        _looked_in_full(excerpt, index, looked, core[0], cut)
         if _refused_before(cut, core[0]):
             continue
+        looked.append(core)
         segs = segments(excerpt, *core)
         for method in METHODS:
             short: set[str] = set()
@@ -629,9 +737,12 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
     an exhibit's message, never for words a document quotes."""
     texts = index.texts
     cut: dict[str, int] = {}
+    looked: list[tuple[int, int]] = []
     for group in core_groups(excerpt, times):
+        _looked_in_full(excerpt, index, looked, group[0][0], cut)
         if _refused_before(cut, group[0][0]):
             continue
+        looked += group
         best: dict[str, Found] = {}
         dropped = 0
         decided: tuple[int, int] | None = None
@@ -687,7 +798,7 @@ def verify(excerpt: str, body: str, m: Found) -> bool:
         x, y = excerpt[a:b], body[c:d]
         if not any(ch.isalnum() for ch in x) or not _aligned(body, c, d):
             return False
-        if _cuts_number(body[start:end], c - start, d - start):
+        if cuts_short(body[start:end], c - start, d - start):
             return False
         if m.method is MatchMethod.EXACT:
             ok = x == y
