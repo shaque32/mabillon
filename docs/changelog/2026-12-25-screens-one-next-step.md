@@ -81,10 +81,10 @@
   name whose change the audit log could not take was used all the same.
 - Where: PR #397
 - Verified: the 20 pages drawn in Chromium at 1440 and 390 px on synthetic case01 and compared with
-  the accepted drawings, state by state. On 2026-12-29, with #396, #398, #399 and #403 taken in,
-  against the same code without this change: Claims, 400 claim pages and Timeline give the same HTML
-  in three saved cases, and the top bar is the same on 975 pages but one (`/report`, now a page of
-  its own). `packaging/first_case_ui.py`, from no case to a saved report with a stand-in for the
+  the accepted drawings, state by state. On 2026-12-29 and 30, with #396, #398, #399 and #403 taken
+  in, against the same code without this change: Claims, 400 claim pages and Timeline give the same
+  HTML in three saved cases, and the top bar is the same on 975 pages but one (`/report`, now a page
+  of its own). `packaging/first_case_ui.py`, from no case to a saved report with a stand-in for the
   AI: 10 steps, 51 clicks, no page or console error. From that audit on (at edc69bf6), pressing
   only the solid button of each page: 50 records decided, the 19 verdicts still open confirmed and
   the report saved, no error. Six pages opened in 160 mixes of what can happen after an audit (a
@@ -103,10 +103,10 @@
   may print are read once each (`core/restore/store.py`), with the same answers on 44,002 texts.
   The identity links proposed before and after are the same, in the same order, with the same
   records for and against: 6,534 on the four practice phones (their own people and 760 more names
-  taken from the phones) and 712 on the five open synthetic cases (2026-12-29). Setting a name
+  taken from the phones) and 712 on the five open synthetic cases (2026-12-30). Setting a name
   aside leaves every stored row, verdict and check as it was, also in an audit made meanwhile
   (test).
-  Audited again with no model, against the same code without this change (2026-12-29, the same
+  Audited again with no model, against the same code without this change (2026-12-30, the same
   container): 663 stored claims on the practice phones and synthetic cases, with the same
   assumptions, checks and verdicts; 181 claims of the open synthetic cases with the simulated
   examiner, with the same verdicts and the same exported report but for its times, run ids and
