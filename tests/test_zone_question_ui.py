@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from core import pipeline
+from core import pipeline, zones
 from core.audit import zone_hold
 from core.casework import cases
 from core.contracts import EvidenceStatus
@@ -447,3 +447,31 @@ def test_two_answers_to_change_are_told_apart_by_a_screen_reader(app):
         _post(app, "/device/zone-answer", device=did, answer=zone_hold.OTHER)
     folds = [_words(x) for x in re.findall(r"<summary>(.*?)</summary>", _section(_get(app, "/")))]
     assert folds == [f"Change the answer for {label}" for _did, label in asked]
+
+
+def test_an_answer_sent_from_a_page_shown_before_its_phone_s_file_was_replaced_is_refused(app):
+    """Grok on #405: the answer form sends the file it showed; an answer saved once another file
+    holds the phone's id (one removed and another added under its name meanwhile) is refused, and
+    nothing is logged."""
+    section = _section(_get(app, "/"))
+    conn = connect(app.case.db)
+    did = zone_hold.asked(conn)[0][0]
+    conn.close()
+    shown = re.search(r"name='file' value='([0-9a-f]{64})'", _phone(section, did))
+    assert shown is not None
+    conn = connect(app.case.db)
+    try:
+        assert shown.group(1) == zones.device_files(conn)[did]
+        with conn:  # stands in for the file removed and another added under its name
+            conn.execute(
+                "UPDATE sources SET sha256 = ? WHERE id = (SELECT source_id FROM devices"
+                " WHERE id = ?)",
+                ("1" * 64, did),
+            )
+    finally:
+        conn.close()
+    before = len(_answers_logged(app))
+    _post(app, "/device/zone-answer", device=did, answer=zone_hold.KEPT, file=shown.group(1))
+    msg, err = app.flash
+    assert err and "was replaced since the page was shown" in msg
+    assert len(_answers_logged(app)) == before
