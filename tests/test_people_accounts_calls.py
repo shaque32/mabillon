@@ -224,6 +224,104 @@ def test_a_message_from_someone_elses_confirmed_number_leaves_the_fail() -> None
     assert one(got, "time").outcome is FAIL
 
 
+NAME, ON_VIBER = dict(handles=["Rey M"]), {"as_written": "Rey M", "app": "Viber"}
+
+
+@pytest.mark.parametrize("links", [None, {SPARE: (ORLOV,)}])
+@pytest.mark.parametrize("written", [NAME, dict(accounts=[ON_VIBER])])
+def test_a_name_an_account_shows_may_be_on_another_number_too(
+    written: dict[str, Any], links: dict[str, tuple[str, ...]] | None
+) -> None:
+    # nobody of the case is "Rey M", the name his Viber account shows: the claim's day holds the
+    # words from a number nobody is tied to, which may be another of that person's (V-d's find,
+    # 2026-12-30), or from Orlov's, which is not
+    msgs = (
+        ("m:p1:1", SPARE, MINE, "2026-06-02T16:00:00Z", WORDS),
+        ("m:p1:2", HIS, MINE, "2026-06-09T16:00:00Z", WORDS),
+    )
+    conn = case(msgs, links=links or {})
+    conn.execute("UPDATE accounts SET display_name = 'Rey M' WHERE identifier = ?", (HIS,))
+    more = dict(people=[], quoted_text=WORDS, channels=["Viber"], **written)
+    verdict, got, *_ = audit(
+        conn,
+        f'On June 2, 2026, Rey M sent a Viber message that read "{WORDS}".',
+        proposal("sender", **more),
+        proposal("record_time", window=JUNE_2, **more),
+    )
+    assert verdict is (Verdict.CONTRADICTED if links else Verdict.UNPROVEN)
+    assert one(got, "time").outcome is (FAIL if links else OPEN)
+    assert ("m:p1:1" in one(got, "time").detail) is (links is None)
+
+
+def test_an_id_is_that_account_alone() -> None:
+    msgs = (
+        ("m:p1:1", SPARE, MINE, "2026-06-02T16:00:00Z", WORDS),
+        ("m:p1:2", HIS, MINE, "2026-06-09T16:00:00Z", WORDS),
+    )
+    conn = case(msgs, links={})
+    conn.execute("UPDATE accounts SET identifier = 'rey_m' WHERE identifier = ?", (HIS,))
+    more = dict(people=[], handles=["@rey_m"], quoted_text=WORDS, channels=["Viber"])
+    verdict, got, *_ = audit(
+        conn,
+        f'On June 2, 2026, @rey_m sent a Viber message that read "{WORDS}".',
+        proposal("sender", **more),
+        proposal("record_time", window=JUNE_2, **more),
+    )
+    assert verdict is Verdict.CONTRADICTED
+    assert one(got, "time").outcome is FAIL
+
+
+def test_a_name_two_accounts_show_counts_every_message_the_files_hold() -> None:
+    msgs = (
+        ("m:p1:1", SPARE, MINE, "2026-06-02T16:00:00Z", WORDS),
+        ("m:p1:2", HIS, MINE, "2026-06-09T16:00:00Z", WORDS),
+        ("m:p1:3", THIRD, MINE, "2026-06-09T17:00:00Z", "hello"),
+    )
+    conn = case(msgs, links={})
+    conn.execute("UPDATE accounts SET display_name = 'Rey M' WHERE device_id IS NULL"
+                 " AND identifier != ?", (SPARE,))  # fmt: skip
+    more = dict(people=[], quoted_text=WORDS, channels=["Viber"], **NAME)
+    text = f'On June 2, 2026, Rey M sent a Viber message that read "{WORDS}".'
+    rows = (proposal("sender", **more), proposal("record_time", window=JUNE_2, **more))
+    r = one(audit(conn, text, *rows)[1], "time")
+    assert r.outcome is OPEN
+    assert "The files hold 2 messages with the words" in r.detail
+    assert "The message m:p1:1 at 2026-06-02 12:00:00 EDT holds the words too" in r.detail
+
+
+@pytest.mark.parametrize(
+    ("written", "app", "verdict"),
+    [
+        (NAME, "unknown", Verdict.UNPROVEN),
+        (dict(accounts=[{"as_written": "Rey M", "app": "WhatsApp"}]), "WhatsApp", Verdict.UNPROVEN),
+        (dict(accounts=[{"as_written": NUM, "app": "unknown"}]), "unknown", Verdict.CONTRADICTED),
+    ],
+)
+def test_a_call_with_a_name_may_be_on_another_number_too(
+    written: dict[str, Any], app: str, verdict: Verdict
+) -> None:
+    calls = (
+        ("c:p1:a", HIS, MINE, "2026-06-02T15:00:00Z", 30, app),
+        ("c:p1:b", SPARE, MINE, "2026-06-02T17:00:00Z", 125, app),
+    )
+    conn = case(calls=calls, links={})
+    conn.execute("UPDATE accounts SET display_name = 'Rey M' WHERE identifier = ?", (HIS,))
+    by_name = verdict is Verdict.UNPROVEN
+    on = [] if app == "unknown" else [app]
+    got, results, *_ = audit(
+        conn,
+        f"On June 2, 2026, the {' '.join([*on, 'call'])} between Luis Diaz and"
+        f" {'Rey M' if by_name else NUM} lasted two minutes.",
+        proposal(
+            "record_time", people=["Luis Diaz"], channels=["call", *on], window=JUNE_2,
+            duration={"as_written": "two minutes"}, **written,
+        ),
+        kind=ClaimType.TIMING,
+    )  # fmt: skip
+    assert got is verdict
+    assert ("c:p1:b" in one(results, "time").detail) is by_name
+
+
 def test_the_sender_line_does_not_say_a_rejected_number_may_be_theirs() -> None:
     msgs = (
         ("m:p1:1", SPARE, MINE, "2026-06-02T16:00:00Z", WORDS),

@@ -104,7 +104,8 @@ class CallerCheck(TemplateCheck):
     # check settles; a call another phone's log holds keeps a fail away (`_elsewhere.py`); and
     # an account the export shows by name only is that one account, never every account shown so
     # (`account_key`), and one with two confirmed users never settles which of them it was
-    # (`_shared_accounts`).
+    # (`_shared_accounts`). A party written by a name the export shows is read as the time check
+    # reads it (`by_a_name`).
     version = "1.2.8"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:

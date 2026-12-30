@@ -15,6 +15,7 @@ from core.audit.checks._common import (
     CaseData,
     Key,
     Row,
+    bare_key,
     calls_also_naming,
     calls_for_accounts,
     calls_with_no_side,
@@ -26,6 +27,7 @@ from core.audit.checks._common import (
     involves_all,
     local_str,
     may_be_on,
+    name_only,
     namespace,
     other_form_rows,
     phone_side,
@@ -280,9 +282,10 @@ def messages_elsewhere(
 ) -> list[tuple[Row, str]]:
     """Messages with the claim's words, on its channels, in its window or undated, that may be the
     one described, each with why: one with an account no confirmed fact ties to anyone where a
-    person of the claim is missing, and one in the log of a phone the claim does not name."""
+    person of the claim, or a party it writes by name (`by_a_name`), is missing, and one in the log
+    of a phone the claim does not name."""
     tied, wanted, done = tied_people(data), set(sources), set(skip)
-    rejected = rejected_links(data)
+    rejected, named = rejected_links(data), by_a_name(data, p)
     phone = {
         a.key
         for a in data.accounts.values()
@@ -312,8 +315,8 @@ def messages_elsewhere(
             and not tied.get(a.key)
             and not (ruled and all((a.key, p.person_ids[i]) in rejected for i in ruled))
         ]
-        if any(i >= len(p.person_ids) for i in missing):
-            continue  # a party written as an account is that account alone
+        if not named and any(i >= len(p.person_ids) for i in missing):
+            continue  # a party written as a number or an id is that account alone
         if len(missing) > len(loose) + incomplete(r):
             continue
         if not other and not (missing and loose):
@@ -332,6 +335,30 @@ def messages_elsewhere(
             why.append(f"it holds them inside a longer message, {r.text!r}")
         out.append((r, " and ".join(why)))
     return out
+
+
+def by_a_name(data: CaseData, p: AssumptionParams, calls: bool = False) -> bool:
+    """Whether the party the claim writes as an account is, or may be, written by a name the
+    export shows ("Alex Sokolov"). A number, a user id or "@northstar" is that account alone; a
+    person's name found on one account may be on another number of theirs too. For an account the
+    model gave, the claim may have written the name shown on it. With `calls`, an account on a
+    phone app is read as its number, which is that account alone (overseer ruling on #304)."""
+
+    def a_name(x: str | None) -> bool:
+        return bool(x) and any(c.isalpha() for c in x) and not x.strip().startswith("@")
+
+    held = [a for a in data.accounts.values() if not name_only(a.key)]
+    if any(
+        a_name(h) and not any(bare_key(a.app, h) == bare_key(a.app, a.identifier) for a in held)
+        for h in p.handles
+    ):
+        return True
+    return any(
+        name_only(a.key)
+        or (a_name(a.display_name) and not (calls and (a.key[0] == "tel" or names_no_app({a.app}))))
+        for x in p.account_ids
+        if (a := data.accounts.get(x)) is not None
+    )
 
 
 def rejected_links(data: CaseData) -> set[tuple[Key, str]]:

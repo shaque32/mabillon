@@ -19,8 +19,11 @@
   as a stated clock time keeps it open.
   Messages: one with the claimed words from a number nobody is tied to, or in another phone's log,
   keeps a claim from being contradicted by a copy on another day, and is named, unless an expert
-  rejected that link. "A text message" may be stored as SMS, MMS, RCS or iMessage. A quote of emoji
-  alone is searched.
+  rejected that link. So does a message or a call from such a number when the claim writes a party by
+  a name the export shows and the case has no such person: that name may be on another number too. A
+  user id or "@name" is that account alone, and so is a number on a phone app's calls; an account
+  that shows a name is read as the name elsewhere, even where the claim writes its number. "A text
+  message" may be stored as SMS, MMS, RCS or iMessage. A quote of emoji alone is searched.
   Counts: "no more than", "no fewer than", "or more" and like bounds are read as written, and the
   number in a phone's name or number ("Item 1", "iPhone 14") is no count.
   Lines: "None found" is no longer said when a message or call with only a missing side is there;
@@ -31,7 +34,7 @@
   time 1.6.11, count 1.6.10, absence 1.4.7, caller 1.2.8, weekday 1.2.9, nearest record 1.1.7,
   same_account 1.0.8, contact 1.1.4.
 - Where: PR #411
-- Verified: `tests/test_people_accounts_calls.py` (131 tests, each fault beside a neighbour that
+- Verified: `tests/test_people_accounts_calls.py` (140 tests, each fault beside a neighbour that
   must stay decided). Free replay (no model call, cloud container, 2026-12-30): 663 stored claims
   and 181 signed ones, no verdict moved. Made-up message and call logs compared with an answer
   worked out from the raw rows (1,200 logs, two
@@ -41,7 +44,8 @@
   owner sent the other way round still holds the time check's fail. "At most" and "no contact" can
   pass without naming messages from a number nobody is tied to, as before. Two usernames in one file
   read as two accounts. Two people a phone shows by one name
-  only in its calls are read as one account.
+  only in its calls are read as one account. A call claim that names a party by the name shown on a
+  phone app's account, where the model gives that account, is read as its number.
 - Affects: capabilities (fewer wrong "supported" and wrong "contradicted"; some plain wordings are
   now tested).
 - Status doc: pending: section 2, other versions: the numbers above. Filler 44: a phone's name or

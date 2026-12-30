@@ -57,6 +57,7 @@ from core.audit.checks._common import (
     zone_notes,
 )
 from core.audit.checks._elsewhere import (
+    by_a_name,
     call_line,
     calls_elsewhere,
     far_from,
@@ -135,7 +136,8 @@ class TimeCheck(TemplateCheck):
     # a claim's "text message" reads any phone message service on the app (`any_service`); and
     # an account the export shows by name only is that one account, never every account shown so
     # (`account_key`), and one with two confirmed users never settles which of them it was
-    # (`_shared_accounts`).
+    # (`_shared_accounts`). A party written by a name the export shows may be on another number
+    # too, so a message or call with a number nobody is tied to keeps a fail away (`by_a_name`).
     version = "1.6.11"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -516,6 +518,8 @@ class TimeCheck(TemplateCheck):
             lines.append(f"Their times: {shown}{'; and more' if times[SIDELESS_SHOWN:] else ''}")
         others = {r.id for r in pool} - named - {r.id for r in maybe}
         if others and party_ids:
+            if not all(party_ids):  # what the files hold counts those named below too
+                others |= {r.id for r in maybe}
             n = f"{len(others)} message{'s' if len(others) > 1 else ''} with the words"
             sides = "both sides" if len(party_ids) > 1 else "the party"
             lines.append(
@@ -885,13 +889,16 @@ def _untied_calls(
     (c) a named side, not a party's own account (nor, with one party, a line of the phone
         searched), is tied to a person who is not a party;
     (d) no party the number could be is a person: a party given as a number or handle is that
-        account only, and with one party the row must be on the one phone searched.
+        account only, unless it is a name the export shows (`by_a_name`), and with one party the
+        row must be on the one phone searched.
     A blank side may be any line on the row's phone: a party who is a person, or a party given
     as an account the phone holds. A row that names one line twice (`_sides`) is read by the
     accounts in its `same_line` and one blank side (Claude duet on 43fa6ee)."""
     tied = _tied_people(data)
     people = set(p.person_ids)
-    persons = len(p.person_ids)
+    persons = set(range(len(p.person_ids)))
+    if by_a_name(data, p, calls=True):
+        persons.add(len(p.person_ids))
     lo, hi = length
     everyone = set().union(*party_ids) if party_ids else set()
     one_party = len(party_ids) == 1
@@ -916,8 +923,8 @@ def _untied_calls(
     def may_be(side: str | None, y: int, device: str | None) -> bool:
         """Whether one side of the row (an account, or None for a blank side) may be party y."""
         if side is None:  # any line on the row's phone
-            return y < persons or bool(device and party_ids[y] & on_phone.get(device, set()))
-        return side in party_ids[y] or (side in untied and y < persons)
+            return y in persons or bool(device and party_ids[y] & on_phone.get(device, set()))
+        return side in party_ids[y] or (side in untied and y in persons)
 
     def reason(r: Row) -> str | None:
         if r.ts_utc is not None and not in_window(r.ts_utc, window):
@@ -930,7 +937,7 @@ def _untied_calls(
                 return f"{side} is tied to {', '.join(sorted(who - people))}"
         if one_party:
             # the other side is the phone searched, and a row on its log is a call with it
-            return None if persons == 1 and devices.get(r.id) in phone else "not this phone's"
+            return None if persons and devices.get(r.id) in phone else "not this phone's"
         if len(party_ids) != 2:
             return "no two sides"
         device = devices.get(r.id)
@@ -942,7 +949,7 @@ def _untied_calls(
         for i, u in enumerate(sides):
             if u is None or u not in untied:
                 continue
-            for x in range(persons):  # the untied number is person party x
+            for x in persons:  # the untied number is person party x
                 if any(may_be(v, 1 - x, device) for j, v in enumerate(sides) if j != i):
                     return None
         return "no party it may be is a person"
