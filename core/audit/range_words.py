@@ -49,7 +49,7 @@ class Held:
     used: list[Span] = field(default_factory=list)
     guessed: list[Span] = field(default_factory=list)
     unread: list[Span] = field(default_factory=list)
-    others: list[tuple[Span, datetime, datetime]] = field(default_factory=list)
+    others: list[tuple[Span, datetime, datetime, str]] = field(default_factory=list)
     each: list[Span] = field(default_factory=list)
     no_year: list[Span] = field(default_factory=list)
 
@@ -309,8 +309,9 @@ def _accounts(
 
 def _others(
     used: list[_Mention], start: datetime, end: datetime, guessed: bool, absent: bool
-) -> Iterator[tuple[Span, datetime, datetime]]:
-    """Each other range these words may mean, as wide or as narrow as they can be read."""
+) -> Iterator[tuple[Span, datetime, datetime, str]]:
+    """Each other range these words may mean, as wide or as narrow as they can be read,
+    and "minute" or "day" where the two differ by the one that opens or closes the range alone."""
     about = max((m.slack for m in used if m.clock), default=timedelta(0))
     for m in used:
         words = m.opener or m.span
@@ -321,30 +322,32 @@ def _others(
         begins = m.role in ("at", "from", "between", "since", "after")
         ends = m.role not in ("from", "between", "since", "after")
         if exact and begins:  # "between 9:00 and about 10:00 p.m.": about at that end alone
-            yield words, m.first, end
+            yield words, m.first, end, ""
         if m.clock:
             if begins and m.slack:
-                yield m.span, m.first - _SIGNED_ABOUT, end
+                yield m.span, m.first - _SIGNED_ABOUT, end, ""
             if ends and m.slack:
-                yield m.span, start, m.first + _SIGNED_ABOUT
+                yield m.span, start, m.first + _SIGNED_ABOUT, ""
             if m.slack and m.role == "before":  # and no later than the time itself
-                yield m.span, start, m.first
+                yield m.span, start, m.first, ""
             if m.slack and m.role == "after":
-                yield m.span, m.first, end
+                yield m.span, m.first, end, ""
             if not m.slack and m.role == "after":  # the minute itself, or from its end
-                yield words, m.first, end
-                yield words, m.after, end
+                edge = "minute" if start >= m.first else ""
+                yield m.span, m.first, end, edge
+                yield m.span, m.after, end, edge
             if not m.slack and ends and m.role != "at":
-                yield words, start, m.first
-                yield words, start, m.after
+                edge = "minute" if end <= m.after else ""
+                yield m.span, start, m.first, edge
+                yield m.span, start, m.after, edge
         elif absent and m.role == "since":
-            yield words, m.after, end
+            yield m.span, m.after, end, "day"
         elif absent and m.till:
-            yield (m.span if m.role == "from" else words), start, m.last or m.first
+            yield m.span, start, m.last or m.first, "day"
         if guessed and begins:
-            yield words, start, end + _FAR
+            yield words, start, end + _FAR, ""
         elif guessed:
-            yield words, start - _FAR, end
+            yield words, start - _FAR, end, ""
 
 
 def _till(words: str) -> bool:

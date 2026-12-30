@@ -15,7 +15,10 @@ import pytest
 from core.audit import range_words
 from core.audit.assumption_filler import (
     _DATE_TIMES,
+    MANY_RANGES,
     NOT_ANSWERED,
+    NOT_READ,
+    ON_THE_EDGE,
     LocalAssumptionFiller,
     duration_range,
 )
@@ -287,6 +290,29 @@ def test_a_voicemail_is_no_talk():
     assert NOT_ANSWERED in why
 
 
+@pytest.mark.parametrize(
+    "bound", ["no more than five", "not more than five", "no fewer than five", "no less than five"]
+)
+def test_a_bound_the_count_reads_is_read(bound: str):
+    text = f"{ON} Marcus Reyes and DIAZ exchanged {bound} Signal messages on Item 1."
+    row = {"channels": ["Signal"], "phones": ["Item 1"], "count": {"value": 5}}
+    assert ask(case(DAY, None), text, ClaimType.COUNT, "message_count", **row) == (OPEN, "")
+    text = f"{ON} Marcus Reyes and DIAZ exchanged five Signal messages on Item 1, and no calls."
+    assert ask(case(DAY, None), text, ClaimType.COUNT, "message_count", **row)[1]
+
+
+def test_a_record_in_the_last_minute_named_is_the_reason():
+    conn = case(DAY, None)
+    conn.execute("UPDATE messages SET ts_utc = '2026-06-02T22:00:30Z'")
+    text = f"{ON} between 9 and 10 p.m., Marcus Reyes told DIAZ, {Q}."
+    hours = (f"{DAY}T21:00", f"{DAY}T22:00:59")
+    said = "June 2, 2026, between 9 and 10 p.m."
+    verdict, why = audit(conn, text, time_names=BOTH, words=said, hours=hours)
+    assert verdict is OPEN
+    assert f'{ON_THE_EDGE.format("minute")}"10 p.m."' in why
+    assert NOT_READ not in why
+
+
 # -- a reply, a rounded length, a time that is about ---------------------------------------------
 
 
@@ -337,6 +363,7 @@ def test_about_is_said_of_the_end_that_says_it(said: str, at: str, hours, verdic
     text = f"{ON} {said}, Marcus Reyes told DIAZ, {Q}."
     got = audit(conn, text, time_names=BOTH, words=f"June 2, 2026, {said}", hours=(start, end))
     assert got[0] is verdict, got
+    assert (MANY_RANGES in got[1]) is (verdict is OPEN)
 
 
 def test_the_claim_says_why_a_reply_is_the_experts():

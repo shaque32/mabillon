@@ -5744,6 +5744,15 @@ def coverage_gap(
 
 
 NOT_READ = "not tested, because no check read these words of the claim: "
+# A range whose words may or may not hold the record that decides the claim.
+ON_THE_EDGE = (
+    "not tested, because a record falls in the {} that opens or closes the claim's time range, and"
+    " these words may or may not include it: "
+)
+MANY_RANGES = (
+    "not tested, because these words can mean more than one time range, and the checks do not give"
+    " the same answer for each: "
+)
 NOT_ANSWERED = (
     "not tested, because the claim says the two spoke on a call, and the log shows no call in that"
     " time that was answered"
@@ -7283,8 +7292,8 @@ class LocalAssumptionFiller:
             held = self._range_held(text, p, w)
             tz = ZoneInfo(w.tz)
             ranges = [
-                (span, *(t.replace(tzinfo=tz).astimezone(UTC) for t in (a, b)))
-                for span, a, b in held.others
+                (span, *(t.replace(tzinfo=tz).astimezone(UTC) for t in (a, b)), edge)
+                for span, a, b, edge in held.others
             ]
             found = self._outcome(claim, p) if ranges or held.no_year else None
             if found is None:
@@ -7299,11 +7308,13 @@ class LocalAssumptionFiller:
                         if a.year in years:  # the document states both years: neither is chosen
                             raise Reject(f"{NOT_READ}{_listed([text[slice(*span)].strip()])}")
                         continue
-                    ranges.append((span, a.astimezone(UTC), b.astimezone(UTC)))
-            for span, a, b in ranges:
+                    ranges.append((span, a.astimezone(UTC), b.astimezone(UTC), ""))
+            for span, a, b, edge in ranges:
+                words = _listed([text[slice(*span)].strip()])
+                why = f"{ON_THE_EDGE.format(edge)}{words}" if edge else f"{MANY_RANGES}{words}"
                 if a > b:  # "no contact since March 12", the day of the last record there is
                     if found is CheckOutcome.FAIL and p.template_id == "no_contact":
-                        raise Reject(f"{NOT_READ}{_listed([text[slice(*span)].strip()])}")
+                        raise Reject(why)
                     continue
                 other = replace(
                     p,
@@ -7317,7 +7328,7 @@ class LocalAssumptionFiller:
                 wider = a <= w.start_utc and b >= w.end_utc
                 loose = found is CheckOutcome.PASS and (wider or p.template_id == "no_contact")
                 if then is CheckOutcome.FAIL if loose else then is not found:
-                    raise Reject(f"{NOT_READ}{_listed([text[slice(*span)].strip()])}")
+                    raise Reject(why)
 
     def _range_held(self, text: str, p: Proposal, w: TimeWindow) -> range_words.Held:
         w = loose_time.marked(w, text)
@@ -7451,8 +7462,28 @@ class LocalAssumptionFiller:
         for m in re.finditer(r"(?<![\w.,:/])[\w-]+", text):
             if (got := self._count_mentions(f"exactly {m.group(0)}")) and got[0] in counts:
                 read.used.append(m.span())
+        if "count" in read.tests:
+            read.used += self._bounds_read(text, counts)
         self._read_quotes(claim, rows, proposals, apps, read)
         return read
+
+    def _bounds_read(self, text: str, counts: set[int | None]) -> Iterator[tuple[int, int]]:
+        """Where the text writes the bound of a number the count row holds: "no more than" of "no
+        more than five calls", "or fewer" of "five or fewer". Not "no calls more than five minutes
+        long", nor a bound on a length."""
+        for m in re.finditer(rf"(?i)(?<![\w.,:/])(?:\d+|{_NUMBER_WORD})(?![\w-])", text):
+            got = self._count_mentions(f"exactly {m.group(0)}")
+            if not got or got[0] not in counts or _UNIT_AFTER_RE.match(text, m.end()):
+                continue
+            for rx in (_AT_LEAST_RE, _AT_MOST_RE):
+                yield from (
+                    b.span()
+                    for b in rx.finditer(text)
+                    if re.fullmatch(r"(?i)\s+(?:a\s+total\s+of\s+)?", text[b.end() : m.start()])
+                )
+            for rx in (_OR_MORE_RE, _OR_FEWER_RE):
+                if b := rx.match(text[m.end() :]):
+                    yield m.end(), m.end() + b.end()
 
     def _read_row(self, text: str, p: Proposal, read: whole_claim.Read) -> None:
         """Adds what kinds of thing one row tests, and the date and time words its range holds."""

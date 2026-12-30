@@ -30,7 +30,13 @@ from core.audit.assumption_filler import (
     only_addressed,
     stated_part_day,
 )
-from core.audit.assumptions import TEMPLATES, Proposal, TemplateAssumptionBuilder, is_code_made
+from core.audit.assumptions import (
+    NO_EARLIER_MESSAGE,
+    TEMPLATES,
+    Proposal,
+    TemplateAssumptionBuilder,
+    is_code_made,
+)
 from core.audit.checks import CHECKS
 from core.contracts import (
     CheckOutcome,
@@ -4448,15 +4454,20 @@ _Q = '"need 2 more by friday"'
         (f"On March 12, 2026, PETROV wrote to @northstar: {_Q}, and @northstar replied.", True),
         (f"On March 12, 2026, PETROV wrote to @northstar: {_Q}, and @northstar wrote back.", True),
         (f"On March 12, 2026, PETROV replied to @northstar, and then wrote: {_Q}.", True),
-        # the reply is the quoted message the rows test
-        (f"On March 12, 2026, PETROV replied to @northstar: {_Q}.", False),
-        (f"On March 12, 2026, PETROV wrote back to @northstar: {_Q}.", False),
+        # the reply is the quoted message the rows test. @northstar wrote nothing in that chat in
+        # the day before it, so that it was a reply is the expert's to accept (filler 45;
+        # tests/test_whole_claim.py has one with a message before it, which code decides)
+        (f"On March 12, 2026, PETROV replied to @northstar: {_Q}.", None),
+        (f"On March 12, 2026, PETROV wrote back to @northstar: {_Q}.", None),
+        (f"On March 12, 2026, PETROV wrote to @northstar: {_Q}.", False),
     ],
 )
 @pytest.mark.usefixtures("any_date_or_length")
 def test_a_reply_is_read_only_when_it_is_the_quoted_message(conn, text, event):
     made, _ = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
-    assert ("event" in {a.template_id for a in made}) is event
+    events = [a.text for a in made if a.template_id == "event"]
+    assert bool(events) is (event is not False)
+    assert any(NO_EARLIER_MESSAGE in t for t in events) is (event is None)
     assert {"sender", "record_time"} <= {a.template_id for a in made}
 
 
