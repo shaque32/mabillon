@@ -447,7 +447,12 @@ class CountCheck(TemplateCheck):
             ]  # fmt: skip
             pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
             owner_at = phone_side(data, devices[0] if len(devices) == 1 else None, pids)
-            phones = owner_at is None or (a, b)[owner_at] is side
+            other_side = owner_at is not None and (a, b)[owner_at] is not side
+
+            def phones_own(r: Row) -> bool:
+                """An MMS the phone sent, where the phone is the side not counted."""
+                return other_side and r.more_receivers and r.direction == "outgoing"
+
             unknown_sender = [
                 r
                 for r in pool
@@ -462,11 +467,8 @@ class CountCheck(TemplateCheck):
                 for r in unplaced
                 if (
                     r.sender is None
-                    and (
-                        phones
-                        if r.more_receivers
-                        else not r.recipients or set(r.recipients) & theirs
-                    )
+                    and (not r.recipients or r.more_receivers or set(r.recipients) & theirs)
+                    and not phones_own(r)
                 )
                 or r.sender in mine
                 # a number in another spelling may be either side's (`other_form_rows`)
@@ -474,7 +476,11 @@ class CountCheck(TemplateCheck):
             ]
             no_time = [r for r in no_time if r.sender in mine]
             empty = [r for r in empty if r.sender in mine]
-            other_service = [r for r in other_service if r.sender is None or r.sender in mine]
+            other_service = [
+                r
+                for r in other_service
+                if (r.sender is None and not phones_own(r)) or r.sender in mine
+            ]
             searched += f" Only messages {side.describe()} sent."
             if unknown_sender:
                 lines.append(

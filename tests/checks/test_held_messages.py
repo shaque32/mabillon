@@ -291,9 +291,19 @@ def test_the_phones_own_mms_is_never_the_other_partys(tmp_path: Path) -> None:
     """ "Diaz sent no messages": the phone's owner sent the MMS, whether or not it says so."""
     for to in (DIAZ, REYES):
         mine = {**mms(4, other=to), "From Address": "insert-address-token"}
-        for op in ("eq", "le"):
-            r = counted(android(tmp_path, mine), op, 0, sent_by=["person:diaz"])
-            assert r.outcome is PASS, (to, op, r.detail)
+        for op, channel in (("eq", "Native Messages"), ("le", "Native Messages"), ("eq", "sms")):
+            r = counted(android(tmp_path, mine), op, 0, sent_by=["person:diaz"], channels=[channel])
+            assert r.outcome is PASS, (to, op, channel, r.detail)
+
+
+def test_an_mms_whose_way_is_not_written_may_be_the_other_partys(tmp_path: Path) -> None:
+    """Its From names Diaz, but with no direction no sender is stored: never passed over."""
+    for way in ("", "Unknown"):
+        conn = android(
+            tmp_path, {**mms(4, "Received", DIAZ), "Direction": way, "To Address": REYES}
+        )
+        r = counted(conn, "eq", 0, sent_by=["person:diaz"])
+        assert r.outcome is OPEN, (way, r.detail)
 
 
 def test_a_received_mms_from_another_is_no_message_to_the_party(tmp_path: Path) -> None:

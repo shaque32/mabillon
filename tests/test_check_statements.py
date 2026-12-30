@@ -26,16 +26,21 @@ def checks(tmp_path: Path):
         CREATE TABLE stipulations (subject_id TEXT, status TEXT);
         INSERT INTO identity_links VALUES ('a3', 'confirmed'), ('a2', 'proposed');
         CREATE TABLE messages (id TEXT, sender_account_id TEXT, direction TEXT, ts_utc TEXT,
-            deleted_flag INTEGER);
+            deleted_flag INTEGER, body TEXT);
         CREATE TABLE message_recipients (message_id TEXT, account_id TEXT);
         CREATE TABLE calls (id TEXT, from_account_id TEXT, to_account_id TEXT, direction TEXT,
             ts_utc TEXT, duration_s INTEGER, deleted_flag INTEGER);
         INSERT INTO accounts VALUES ('a1', 'Signal', '+15550001111', NULL),
             ('a2', 'Signal', 'bo', NULL), ('a3', 'Viber', '15550001111', NULL);
         INSERT INTO messages VALUES
-            ('msg:p:1', 'a1', 'incoming', '2024-01-15T19:10:00Z', 1),
-            ('msg:p:2', NULL, 'incoming', '2024-01-15T19:20:00Z', 0),
-            ('msg:p:3', 'a2', 'outgoing', '2024-01-15T21:00:00Z', 0);
+            ('msg:p:1', 'a1', 'incoming', '2024-01-15T19:10:00Z', 1, 'hi'),
+            ('msg:p:2', NULL, 'incoming', '2024-01-15T19:20:00Z', 0, ''),
+            ('msg:p:3', 'a2', 'outgoing', '2024-01-15T21:00:00Z', 0, char(65532));
+        CREATE TABLE attachments (id TEXT, message_id TEXT);
+        INSERT INTO attachments VALUES ('at1', 'msg:p:2');
+        CREATE TABLE source_coverage (payload_json TEXT);
+        INSERT INTO source_coverage VALUES ('{"numbered_copy_records": ["call:p:1", "msg:p:1"],
+            "messages_that_may_have_more_receivers": ["msg:p:3"]}');
         INSERT INTO message_recipients VALUES ('msg:p:1', 'a2'), ('msg:p:2', 'a2'),
             ('msg:p:3', 'a1');
         INSERT INTO calls VALUES
@@ -85,6 +90,24 @@ OWN = (
 SPELLED = (
     "with no usable time name viber 15550001111, which may write a party's phone number in a"
     " spelling the checks do not read as the same number, so one may be the call described"
+)
+
+COPY = (
+    "listed by the import as a possible copy of another row, so the count may hold one call twice;"
+    " an expert must decide which rows are the same call"
+)
+COPIED = (
+    "listed by the import as a possible copy of another row (numbered as a copy by the extraction"
+    " tool, or with the same direction, time and text as another)"
+)
+EMPTY = "have no words and no attachment stored, so they are not counted"
+EMPTY_HERE = (
+    "between them in the window have no words and no attachment stored, so they are not shown to be"
+    " contact"
+)
+FEWER = (
+    "are sent MMS whose source writes one receiver and may leave out others, so they may be among"
+    " them"
 )
 
 
@@ -180,6 +203,18 @@ SPELLED = (
             "msg:p:1 on SMS is stored as SMS, and SMS and MMS can be written for each other",
             "msg:p:1 on SMS is stored as MMS, and SMS and MMS can be written for each other",
         ),
+        # what the import lists (PR #410)
+        (
+            f"1 of the matching calls is {COPY}: call:p:1.",
+            f"1 of the matching calls is {COPY}: call:p:2.",
+        ),
+        (f"1 of the matching messages is {COPIED}", f"2 of the matching messages are {COPIED}"),
+        (
+            f"1 messages between them {EMPTY}: msg:p:3.",
+            f"1 messages between them {EMPTY}: msg:p:1.",
+        ),
+        (f"1 messages {EMPTY_HERE}: msg:p:3.", f"1 messages {EMPTY_HERE}: msg:p:2."),
+        (f"1 messages {FEWER}: msg:p:3.", f"1 messages {FEWER}: msg:p:2."),
         ("Counted 3; the claim says exactly 3.", "3 photos were found near them."),
     ],
 )
