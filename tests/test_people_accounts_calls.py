@@ -376,9 +376,10 @@ def test_one_number_with_and_without_its_country_code_is_never_told_apart(other:
         ("Telegram", "ivan_o", "7001001"),
         ("Telegram", "ivan_o", "+12125550199"),
         ("Telegram", "@ivan_o", "ivan_o"),
-        ("Telegram", "ivan_o", "marcus_r"),  # a username can be changed
         ("Telegram", "12125550199", "7001001"),  # a number without its "+", and an id
         ("iMessage", "mike@example.com", "marcus@example.com"),
+        ("Skype", "live:marcus.reyes", "live:.cid.4a5b6c7d8e9f"),
+        ("Discord", "rex", "rex#1234"),
         ("Signal", "+12125550199", "0f0e0d0c-1111-4222-8333-444455556666"),
         ("WhatsApp", "+12125550199", "99887766554433@lid"),
     ],
@@ -391,6 +392,7 @@ def test_two_kinds_of_id_may_be_one_account(app: str, one_id: str, other: str) -
 @pytest.mark.parametrize(
     ("app", "one_id", "other"),
     [
+        ("Telegram", "ivan_o", "marcus_r"),
         ("Telegram", "7001001", "7001002"),
         ("WhatsApp", "+12125550199", "13475550144@s.whatsapp.net"),
         ("WhatsApp", "+12125550199", "13475550144"),
@@ -399,6 +401,21 @@ def test_two_kinds_of_id_may_be_one_account(app: str, one_id: str, other: str) -
 def test_two_ids_of_one_kind_are_two_accounts(app: str, one_id: str, other: str) -> None:
     r = _same([(one_id, "Ivan"), (other, "Marcus")], ["Ivan", "Marcus"], app)
     assert r.outcome is FAIL, r.detail
+
+
+def test_a_username_in_one_file_and_another_in_the_next_may_be_a_changed_one() -> None:
+    conn = case(second_phone=True)
+    for p, ident, shown in (("p1", "ivan_o", "Ivan"), ("p2", "marcus_r", "Marcus")):
+        conn.execute(
+            "INSERT INTO accounts VALUES (?, ?, 'x', NULL, 'Instagram', ?, ?)",
+            (f"a:{p}", p, ident, shown),
+        )
+    params = dict(handles=["Ivan", "Marcus"], channels=["Instagram"])
+    assert check(conn, "same_account", **params).outcome is OPEN
+    conn.execute(
+        "INSERT INTO accounts VALUES ('b', 'p1', 'x', NULL, 'Instagram', 'marcus_r', NULL)"
+    )
+    assert check(conn, "same_account", **params).outcome is FAIL  # one phone holds both
 
 
 # ---------------------------------------------------------------- calls

@@ -1619,11 +1619,21 @@ def may_be_one_account(data: CaseData, a: Key, b: Key) -> str | None:
     if a[0] == "tel" and "@" in a[1]:
         return "they are two addresses, which one user can hold together"
     one, other = _id_kind(a), _id_kind(b)
-    if one == other == _USERNAME:
-        return "neither is a fixed id number, and one account can have had both"
+    if one == other == _USERNAME and not _in_one_source(data, a, b):
+        return (
+            "no one file holds both, and an account whose user changed its name can be under the "
+            "old one in one file and the new one in another"
+        )
     if a[0] != "tel" and one != other:
         return f"one is {one} and the other {other}, and one account can have both"
     return None
+
+
+def _in_one_source(data: CaseData, a: Key, b: Key) -> bool:
+    """Whether one extraction holds both accounts. It keeps an account under the name it had then,
+    so two names side by side in it are two accounts."""
+    on = [{x.source_id for x in data.accounts.values() if x.key == k} for k in (a, b)]
+    return bool(on[0] & on[1])
 
 
 # The apps whose accounts are phone numbers, written with or without the "+".
@@ -1646,6 +1656,10 @@ def _id_kind(k: Key) -> str:
         # Telegram's id numbers are shorter than a phone number with its country code
         phone = phone or (k[0] == "telegram" and len(digits) >= _NATIONAL_DIGITS + 1)
         return "a phone number" if phone and len(digits) >= _LOCAL_DIGITS else "an id number"
+    if k[1].startswith("live:.cid."):
+        return "an id the app made"  # Skype's, beside a name such as "live:marcus.reyes"
+    if re.search(r"#\d{4}$", k[1]):
+        return "a username with a number after it"  # Discord's older form
     return _USERNAME
 
 
