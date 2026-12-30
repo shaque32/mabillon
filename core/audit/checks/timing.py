@@ -9,7 +9,7 @@ this check exists to catch.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from core.audit.channels import any_service, named_channels
@@ -322,8 +322,12 @@ class TimeCheck(TemplateCheck):
         # A call of the length on another day is another call: it settles nothing about those in
         # the window (policy P1 reads them alone). One on the day of a stated clock time may be
         # the claim's, its minute misstated (a redial after a call that dropped).
-        near = [r for r in rows if r.ts_utc is None or _on_a_day_of(r.ts_utc, p.window)]
-        if not near and not held and not twice and length is not None and two_sides:
+        if (
+            not (held or twice)
+            and length is not None
+            and two_sides
+            and not any(r.ts_utc is None or _on_a_day_of(r.ts_utc, p.window) for r in rows)
+        ):
             failed = self._wrong_length(
                 data, p, length, pool, between, owner_rows, found, party_ids, sources, owner_note
             )
@@ -790,11 +794,12 @@ class TimeCheck(TemplateCheck):
 
 def _on_a_day_of(ts: datetime, window: TimeWindow | None) -> bool:
     """Whether a time is in the window or on a day, in its zone, that the window touches."""
-    if window is None:
-        return in_window(ts, window)
-    zone = ZoneInfo(window.tz)
-    first, last = (t.astimezone(zone).date() for t in (window.start_utc, window.end_utc))
-    return in_window(ts, window) or first <= ts.astimezone(zone).date() <= last
+    if window is None or in_window(ts, window):
+        return True
+    # the ends are only compared, so that a run may stand for one in another zone (`_trace`)
+    day = ts.astimezone(ZoneInfo(window.tz)).replace(hour=0, minute=0, second=0, microsecond=0)
+    begins, ends = (d.astimezone(UTC) for d in (day, day + timedelta(days=1)))
+    return window.start_utc < ends and window.end_utc >= begins
 
 
 def _two_sides(
