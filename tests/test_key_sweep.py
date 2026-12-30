@@ -4,9 +4,9 @@ The key is the expert's or, for a pilot, Mabillon's (#302). These tests plant on
 and then search every output of a full cloud run and of the screen for it: the case folder and
 database, the audit log, the report, the results zip, the run's progress log and run.json, the
 error and output streams (which the Mac and Windows apps keep in Mabillon.log), the bug report,
-every Set up and Help page, and the message a paused audit shows. The only place it may be is
-the file it was saved to (owner-only cloud.json, or the case's sealed key file, where it is
-encrypted and so never appears as text).
+every Set up, Settings and Help page, and the message a paused audit shows. The only place it
+may be is the file it was saved to (owner-only cloud.json, or the case's sealed key file, where
+it is encrypted and so never appears as text).
 """
 
 from __future__ import annotations
@@ -160,7 +160,8 @@ def test_a_pasted_key_shows_on_no_page_and_sits_only_where_it_was_saved(
     post("/cloud/case", mode="fast", allowed="1")
     assert cloud.load_config(config, case_db=app.case.db).api_key == PLANTED
     sealed = encryption.secret_path(app.case.db, cloud.CASE_SECRET)
-    pages = [get(p).text for p in ("/setup", "/help", "/help/bug-report.json", "/cases", "/")]
+    paths = ("/setup", "/account", "/help", "/help/bug-report.json", "/cases", "/")
+    pages = [get(p).text for p in paths]
     assert not any(PLANTED in page for page in pages)
     streams = capfd.readouterr()
     assert PLANTED not in streams.out and PLANTED not in streams.err

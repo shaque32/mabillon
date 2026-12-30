@@ -170,9 +170,14 @@ def test_flags_from_the_claim_page(db, conn):
     assert "Your flags on this claim (1)" in get(app, "/claim", id="C05").text
 
     case_page = get(app, "/").text
-    assert "<dt>Flags</dt><dd><a href='/log#flags'>1</a></dd>" in case_page
+    flags_row = (
+        "<dt>Flags</dt><dd><a href='/help#flags'>1</a> label or verdict marked as wrong</dd>"
+    )
+    assert flags_row in case_page
+    assert "id='flags'" in get(app, "/help").text  # the row's link lands on the tool itself
+    # links saved to the Audit log's old place land on a line there that leads to the tool
     log_page = get(app, "/log").text
-    assert "<h2 id='flags'>Flags</h2>" in log_page and "Download the redacted summary" in log_page
+    assert "<p id='flags'>" in log_page and "<a href='/help#flags'>Help</a>" in log_page
     r = get(app, "/flags/summary.json", pilot="P1")
     assert r.status == 200 and "attachment" in r.header("Content-Disposition")
     assert ("Referrer-Policy", "same-origin") in r.headers

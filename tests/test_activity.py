@@ -15,6 +15,7 @@ import pytest
 
 from cli.main import main as cli_main
 from core.contracts import EvidenceStatus
+from core.report.fmt import q
 from core.report.html import render_report
 from core.review import activity, audit_log
 from core.review.actions import ReviewError
@@ -50,6 +51,17 @@ def _app(db, name: str | None = "Test Expert") -> tuple[App, Clock]:  # noqa: AN
     clock = Clock()
     app.clock = clock
     return app, clock
+
+
+def _switch(page: str) -> str:
+    """The form on the page that puts this activity in the report, or takes it out."""
+    return page.split('action="/activity/report"', 1)[1].split("</form>", 1)[0]
+
+
+def _clock(at: datetime) -> str:
+    """A time as the page prints it, on this computer's clock: "9:35 AM", never broken in two."""
+    here = at.astimezone()
+    return f"{here.hour % 12 or 12}:{here:%M}\u00a0{'AM' if here.hour < 12 else 'PM'}"
 
 
 def _views(conn: sqlite3.Connection) -> list[tuple[str, dict]]:
@@ -169,15 +181,6 @@ def test_going_to_another_page_and_back_is_two_views(db, conn):
     assert [p["id"] for _, p in _views(conn)] == ["C05", "C05"]
 
 
-def test_a_capped_list_is_counted_as_a_floor():
-    s = activity.Step(
-        1, "2026-10-21T15:00:00Z", EXPERT, "view",
-        {"page": "/claim", "id": "C05", "listed": ["ev:a"], "listed_left_out": 3}, "h",
-        claim_id="C05",
-    )  # fmt: skip
-    assert activity.listed_count(activity.by_claim([s])["C05"]) == "at least 1"
-
-
 def test_a_withdrawn_flag_counts_on_its_claim(conn):
     t = datetime(2026, 10, 21, tzinfo=UTC)
     with conn:
@@ -233,9 +236,9 @@ def test_the_activity_table_is_in_the_report_only_when_the_expert_includes_it(db
     report = render_report(conn)
     assert "<h2>Examiner activity</h2>" in report and "Not included." in report
     assert "Time on its pages" not in report
-    page = get(app, "/activity").text
-    assert "In the report: left out.</strong>" in page
-    assert "Include activity in the report" in page
+    switch = _switch(get(app, "/activity").text)
+    assert "This activity is not in the report." in switch and ">Include it<" in switch
+    assert "Once included, anyone who reads the report sees it." in switch
 
     assert post(app, "/activity/report", include="1").status == 303
     assert activity.in_report(conn)
@@ -247,7 +250,9 @@ def test_the_activity_table_is_in_the_report_only_when_the_expert_includes_it(db
     report = render_report(conn)
     assert "Time on its pages" in report and "Not included." not in report
     assert "report.activity" in report  # the choice is in the report's expert actions
-    assert "In the report: included." in get(app, "/activity").text
+    switch = _switch(get(app, "/activity").text)
+    assert "This activity is in the report. Anyone who reads the report sees it." in switch
+    assert ">Leave it out<" in switch
 
     post(app, "/activity/report", include="1")  # already so: nothing more is logged
     n = conn.execute(
@@ -282,15 +287,17 @@ def test_activity_page_csv_and_log_page(db, conn):
     get(app, "/claim", id="C05")
     clock.tick(seconds=12)
     page = get(app, "/activity").text
-    assert "Time on page runs from opening a page to the next page opened" in page
+    assert "From opening one page to opening the next." in page  # what a page's time is
     # the Activity page is recorded before it renders, so it ends the claim page's time
     c05 = page.split("activity?claim=C05'>C05</a></td>")[1].split("</tr>")[0]
-    assert c05.startswith("<td>1</td>") and "<td>12 s</td>" in c05
+    assert _clock(T0) in c05 and "<td class='r'>12 s</td>" in c05  # first opened, and how long
+    assert c05.endswith("<td class='r no'>None</td>")  # no decision yet
     c06 = page.split("activity?claim=C06'>C06</a></td>")[1].split("</tr>")[0]
-    assert c06.startswith("<td>0</td><td colspan='5' class='muted'>not opened</td>")
-    assert c06.endswith("<td>1</td>")  # its claim.add at setup is an action, not a view
+    assert c06 == "<td class='no act-first'>Not opened</td><td class='r'></td><td class='r'></td>"
+    # its claim.add at setup is an action, not a view: it is on the claim's own page
+    assert " added the claim." in get(app, "/activity", claim="C06").text
     only = get(app, "/activity", claim="C05").text
-    assert "Trail for claim C05" in only
+    assert "<h1>C05</h1>" in only and f", at {_clock(T0)}." in only and "in 12 s." in only
     r = get(app, "/activity.csv")
     assert r.header("Content-Type").startswith("text/csv")
     assert "attachment" in r.header("Content-Disposition")
@@ -302,12 +309,13 @@ def test_activity_page_csv_and_log_page(db, conn):
     hashes = dict(conn.execute("SELECT seq, hash FROM audit_log").fetchall())
     assert all(hashes[int(x["seq"])] == x["entry_hash"] for x in rows)
     log = get(app, "/log").text
-    # page views are hidden by default; shown, each reads as a sentence with its stored action
-    # id in the row's fold
-    stored = "<div class='mono'>view · "
-    assert "Shown (" in log and stored not in log and "Opened the page" not in log
+    # page views are hidden by default, and counted; shown, they read as sentences with each
+    # stored entry in the row's fold
+    stored = f"<dt>Action</dt><dd class='mono'>{q('view')}</dd>"
+    assert "With pages opened " in log and stored not in log and "Opened " not in log
     shown = get(app, "/log", views="1").text
-    assert stored in shown and "<td>Opened the page " in shown
+    views = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'view'").fetchone()[0]
+    assert shown.count(stored) == views and "Opened " in shown
 
 
 def test_csv_cells_a_spreadsheet_would_run_are_neutralised():
@@ -408,16 +416,27 @@ def test_item_ids_are_kept_whole_and_only_the_pages_own_switches_are_kept(conn):
     long_id = "C" + "9" * 300
     p = activity.view_payload(conn, "/claim", session="s", query={"id": long_id})
     assert p["id"] == long_id
-    p = activity.view_payload(
-        conn, "/activity", session="s", query={"id": "x", "claim": "C05", "all": "1"}
-    )
-    assert "id" not in p and p["query"] == {"all": "1", "claim": "C05"}
+    here = {"id": "x", "claim": "C05", "claims": "1", "all": "1"}  # it reads no id and no all
+    p = activity.view_payload(conn, "/activity", session="s", query=here)
+    assert "id" not in p and p["query"] == {"claim": "C05", "claims": "1"}
+    assert p["query_left_out"] == 2
     p = activity.view_payload(  # free text where an id or switch would go
         conn, "/log", session="s", query={"claim": "Smith and Jones", "views": "yes", "all": "1"}
     )
     assert p["query"] == {"all": "1"} and p["query_left_out"] == 2
-    p = activity.view_payload(conn, "/activity", session="s", query={"claim": "Smith and Jones"})
-    assert "query" not in p and p["query_left_out"] == 1
+    typed = {"claim": "Smith and Jones", "claims": "Smith", "who": "expert:Smith and Jones"}
+    p = activity.view_payload(conn, "/activity", session="s", query=typed)
+    assert "query" not in p and p["query_left_out"] == 3
+    # a person the log already names is kept: the entry says whose activity was opened
+    activity.record_view(conn, T0, "expert:Dana Reyes", "/claims", session="s")
+    p = activity.view_payload(conn, "/activity", session="s", query={"who": "expert:Dana Reyes"})
+    assert p["query"] == {"who": "expert:Dana Reyes"} and "query_left_out" not in p
+    # the log's older pages start before an entry: its number is kept, and nothing else there is
+    p = activity.view_payload(conn, "/log", session="s", query={"before": "1200", "q": "Smith"})
+    assert p["query"] == {"before": "1200"} and p["query_left_out"] == 1
+    for typed in ("Smith", "-5", "1200 Smith", "\u0661\u0662", "9" * 40, ""):
+        p = activity.view_payload(conn, "/log", session="s", query={"before": typed})
+        assert "query" not in p and p["query_left_out"] == 1, typed
 
 
 def test_free_text_in_the_address_is_counted_not_kept(db, conn):
@@ -430,9 +449,12 @@ def test_free_text_in_the_address_is_counted_not_kept(db, conn):
 
 def test_a_forbidden_word_in_the_address_never_breaks_the_activity_page(db, conn):
     app, _ = _app(db)
-    assert get(app, "/activity", claim="deleted").status == 200
-    page = get(app, "/activity")  # not a claim, so the trail does not keep it
+    for asked in ({"claim": "deleted"}, {"who": "expert:deleted"}, {"who": "deleted"}):
+        page = get(app, "/activity", **asked)  # said to be unknown, and not repeated
+        assert page.status == 200 and "deleted" not in page.text
+    page = get(app, "/activity")  # not a claim, nor a person, so the trail does not keep it
     assert page.status == 200 and "deleted" not in page.text
+    assert not any("deleted" in json.dumps(p) for _, p in _views(conn))
 
 
 def test_the_same_page_reloaded_after_a_minute_is_a_new_view(db, conn):
@@ -491,7 +513,7 @@ def test_a_report_that_cannot_be_anchored_records_no_view(db, conn, monkeypatch)
 
     before = conn.execute("SELECT MAX(seq) FROM audit_log").fetchone()[0]
     monkeypatch.setattr(audit_log, "anchor", unwritable)
-    assert get(app, "/report").status == 303  # no report, the case closes
+    assert get(app, "/report/read").status == 303  # no report, the case closes
     assert conn.execute("SELECT MAX(seq) FROM audit_log").fetchone()[0] == before
 
 

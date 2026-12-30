@@ -64,9 +64,10 @@ def _routes() -> set[str]:
 
 def test_every_route_refuses_a_request_without_the_launch_cookie(tmp_path):
     routes = _routes()
-    assert {"/", "/claims", "/case/new", "/report", "/help/bug-report.json", "/cloud/key"} <= (
+    assert {"/", "/claims", "/case/new", "/report", "/report/read", "/report.html"} <= (
         routes | {"/"}
     )
+    assert {"/help/bug-report.json", "/cloud/key"} <= routes
     server = make_server(home=tmp_path / "cases", port=0)
     host, port = server.server_address[:2]
     assert host == "127.0.0.1"

@@ -97,5 +97,5 @@ def test_a_page_from_before_a_restart_explains_itself_with_a_way_back(tmp_path):
     post(app, "/case/new", name="Case one")
     r = post(app, "/case/lock", token="token-from-an-earlier-start")
     assert r.status == 403
-    assert "Mabillon was restarted" in r.text and "nothing was saved" in r.text
+    assert "Mabillon was restarted" in r.text and "Your last step was not saved" in r.text
     assert "href='/'" in r.text or "href='/cases'" in r.text

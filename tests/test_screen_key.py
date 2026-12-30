@@ -78,7 +78,7 @@ def test_the_launch_link_sets_a_private_cookie_and_opens_the_screen(server):
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Path=/" in cookie
     assert "Max-Age" not in cookie and "Expires" not in cookie  # ends when the browser quits
     status, _, body = ask(server, "GET", "/cases", cookie_of(server))
-    assert status == 200 and "New case" in body
+    assert status == 200 and "Start your first case" in body
 
 
 def test_a_wrong_or_missing_key_does_not_open_the_screen(server):
@@ -119,7 +119,7 @@ def test_another_host_or_a_second_host_header_is_refused_at_the_gate(server):
         r = c.getresponse()
         body = r.read().decode()
         t.join(10)
-        assert r.status == 400 and "Cases folder" not in body and server.app.token not in body
+        assert r.status == 400 and "first case" not in body and server.app.token not in body
     # Even with the key, two Host headers are refused.
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     t = threading.Thread(target=server.handle_request)

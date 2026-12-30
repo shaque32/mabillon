@@ -12,6 +12,7 @@ import pytest
 from core.casework import cases
 from core.db import connect
 from core.review.status import claim_states
+from core.selection.audit import selection_audit
 from eval import demo
 from ui import pages
 from ui.app import App, Request
@@ -140,8 +141,10 @@ def test_the_demo_has_one_exhibit_and_its_messages_are_found(app):
 
 def test_help_defines_the_screens_words(app):
     body = _get(app, "/help")
-    for word in ("Unproven", "observed", "derived", "inferred", "ai_reviewed", "confirmed"):
+    for word in ("observed", "derived", "inferred", "ai_reviewed", "confirmed"):
         assert f"<dt>{word}</dt>" in body
+    # a verdict stands with the mark it has on Claims
+    assert re.search(r"<dt class=k-plain><span class='verdict v-unp[^>]*>.*?>Unproven<", body)
     assert "It does not mean the claim is false." in body
 
 
@@ -156,31 +159,47 @@ def test_the_folded_stand_in_banner_is_built_from_the_run(app):
     assert note.startswith("<div class='banner'><details>") and "not made by a person" in note
 
 
-def test_selection_says_where_each_quote_not_placed_is_listed(app):
-    body = _get(app, "/selection")
-    assert "Each quote not placed is listed with its paragraph below." in body
-    # demo: four paragraphs place no quote, and one more quote not placed sits with ¶15
-    assert "1 more quote not placed is listed above" in body
+def test_selection_lists_each_quote_tied_to_no_message_with_the_reason(app):
+    conn = connect(app.case_db)  # type: ignore[attr-defined]
+    rest = [
+        (unit.label.removeprefix("¶"), lookup)
+        for unit in selection_audit(conn).of("document")
+        for lookup in unit.lookups
+        if not lookup.places
+    ]
+    conn.close()
+    assert len(rest) == 5  # demo: four paragraphs place no quote, and one more is in ¶15
+    fold = _get(app, "/selection").split(
+        "<details id='sel-skipped'><summary>5 quotes not looked up</summary>", 1
+    )[1]
+    rows = fold.split("</table>", 1)[0].split("<tbody>", 1)[1].split("<tr>")[1:]
+    for (number, lookup), row in zip(rest, rows, strict=True):
+        assert f">Paragraph {number}<" in row and f">{lookup.text}<" in row
+        assert "A name in the case." in row
 
 
-def test_the_gaps_strip_gives_each_app_the_cards_pace(app):
+def test_the_gaps_page_gives_each_app_one_pace(app):
+    """The line for each phone in the page's record, and each gap's own Usual pace."""
     body = _get(app, "/gaps")
-    q = r"<span class=\"q\">([^<]+)</span>"
+    paces = {}
+    for phone, line in re.findall(r"<span class=\"q\">([^<]+)</span>, a day: (.*?)\. ", body):
+        for name, pace in re.findall(r"<span class=\"q\">([^<]+)</span> ([\d.]+)", line):
+            paces[phone, name] = pace
     checked = 0
-    for phone in body.split("<h2>")[1:]:  # each phone's strip, then its cards
-        strip = rf"<div class='strip'><div>{q}</div>.*?([\d.]+) a day</div>"
-        paces = dict(re.findall(strip, phone))
-        # each phone-wide app stretch: "No WhatsApp messages for ...", then its card's pace
-        for app_name, pace in re.findall(
-            rf"No {q} messages for .*?<dt>Pace</dt><dd>([\d.]+)", phone
-        ):
-            assert paces[app_name] == pace, app_name
+    # each gap of a whole app: "WhatsApp, Apple iPhone 13", then its own pace once it is open
+    named = (
+        r"<span class='gap-a'><span class=\"q\">([^<]+)</span>, <span class=\"q\">([^<]+)</span>"
+    )
+    for row in body.split("<details class='gap-row'>")[1:]:
+        if m := re.match(rf"<summary>{named}", row):
+            pace = re.search(r"<dt>Usual pace</dt><dd>([\d.]+) a day", row)[1]
+            assert paces[m[2], m[1]] == pace, m[0]
             checked += 1
-    assert checked
+    assert checked == 8
 
 
 def test_the_report_reads_plainly_and_keeps_every_id_in_its_appendix(app):
-    body = _get(app, "/report")
+    body = _get(app, "/report/read")
     limits = body.split("<h2>Limitations</h2>", 1)[1].split("<h2>", 1)[0]
     for tier in ("observed", "derived", "inferred", "ai_reviewed", "confirmed"):
         assert f"<strong>{tier}</strong>:" in limits
