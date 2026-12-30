@@ -1,4 +1,4 @@
-## 2026-12-30: Impossible dates, a corrected file, and a removed file's rows (#PRNUM)
+## 2026-12-30: Impossible dates, a corrected file, and a removed file's rows (#407)
 - Changed: three faults of the 2026-12-30 bug hunt.
   - **A date no phone can have is no usable time.** A record dated before 1990, or more than two
     days after the day its file was imported, stopped several pages and the report, or stretched a
@@ -17,7 +17,7 @@
   Versions: assumption filler 42; absence 1.4.4, caller 1.2.5, count 1.6.7, nearest 1.1.4, time
   1.6.8, weekday 1.2.6; alternatives 1.2.5; report 0.58.0; citation tracer 0.14.0 (it has its own
   copy of the date rule and reads the changed words).
-- Where: PR #PRNUM
+- Where: PR #407
 - Verified: 2026-12-30, cloud container (Linux, 4 cores), $0, synthetic and public phones only.
   tests/test_removed_file.py and tests/test_usable_time.py fail without the fixes. The 663 stored
   practice claims and the 181 signed ones, each run on this branch and on its base: every verdict,
