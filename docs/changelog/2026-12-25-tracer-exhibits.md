@@ -11,8 +11,7 @@
   mismatches on 960 pages of the three public development phones (v5 312, Android 13 297, iOS 15
   351), each with 7 made-up exhibits (191 parts), and on v5 again with an answer to the phone-zone
   question and 7 other exhibits (312 pages, 70 parts). The case databases are free replays of the
-  audit on that code.
-- Verified: 2026-12-30, the last review of this code found 10 gaps. Two let a wrong page pass: a
+  audit on that code. The last review of this code found 10 gaps. Two let a wrong page pass: a
   part dropped or changed after the paste, and an exhibit's line missing from the Selection audit
   or printed twice. Seven stopped the reader or failed a right page. Those nine are fixed, each with
   a test in `tests/test_fidelity_exhibits.py`. The tenth is the first item under Open.
