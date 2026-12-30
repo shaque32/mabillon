@@ -272,7 +272,6 @@ def remove_file(
     blockers = _blockers(conn, source_id)
     if blockers:
         raise ReviewError(f"{file_name} is still used by " + "; ".join(blockers))
-    copy = _copy_path(case, conn, source_id, file_name)
     # A zone the expert gave the file's phone goes with the file, read or set aside: the phone's
     # id comes from the file's name, so another file under it would be read in that zone. It is
     # cleared in the same write as the rows, so both happen or neither does (taken before the log
@@ -283,7 +282,12 @@ def remove_file(
         conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     try:
-        # read again under the lock: an audit, a use or a zone given since the checks above
+        # read again under the lock: the file (another removal, or another file under its name),
+        # an audit, a use or a zone given since the checks above
+        now = conn.execute("SELECT sha256 FROM sources WHERE id = ?", (source_id,)).fetchone()
+        if now is None or now[0] != sha256:
+            raise ReviewError("this file was already removed")
+        copy = _copy_path(case, conn, source_id, file_name)
         if conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone():
             raise ReviewError("an audit has run on this case, so its files stay")
         if blockers := _blockers(conn, source_id):

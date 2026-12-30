@@ -299,3 +299,31 @@ def test_a_removal_that_fails_keeps_the_zone_given_for_its_phone(tmp_path, phone
         assert conn.execute("SELECT 1 FROM sources WHERE id = 'item1'").fetchone()
     finally:
         conn.close()
+
+
+def test_a_second_removal_of_a_file_already_removed_is_refused(tmp_path, phones):
+    """Two removals of one file (two tabs): the second finds it gone under its write lock."""
+    case = _case(tmp_path, phones, "case01/item1")
+    conn = connect(case.db)
+    real = remove._blockers
+
+    def first_removes_it(c, source_id):  # noqa: ANN001, ANN202 - the other tab wins meanwhile
+        remove._blockers = real
+        _remove(case, "item1")
+        return real(c, source_id)
+
+    remove._blockers = first_removes_it
+    try:
+        with pytest.raises(actions.ReviewError, match="already removed"):
+            remove.remove_file(case, conn, "item1", EXPERT, "Wrong file.", clock=lambda: LATER)
+    finally:
+        remove._blockers = real
+        conn.close()
+    conn = connect(case.db)
+    try:
+        logged = conn.execute(
+            "SELECT count(*) FROM audit_log WHERE action = ?", (remove.ACTION,)
+        ).fetchone()[0]
+        assert logged == 1
+    finally:
+        conn.close()
