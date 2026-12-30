@@ -274,7 +274,7 @@ def test_the_counts_of_the_timelines_summary_have_a_reader(pages, said):
 def _say(pages, i: int, body: str) -> None:
     counts, key = pages.counts, f"msg:p:{i}"
     counts.recs[key] = replace(counts.recs[key], text=body)
-    counts.run[key] = f" {' '.join(check_counts.words(body))} "
+    counts.runs[key] = [f" {' '.join(check_counts.words(body))} "]
 
 
 @pytest.mark.parametrize(

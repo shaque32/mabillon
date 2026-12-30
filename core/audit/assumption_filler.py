@@ -117,6 +117,7 @@ from core.audit import (
     about_a_day,
     call_tally,
     case_events,
+    named_writer,
     no_contact,
     own_date,
     own_length,
@@ -360,7 +361,11 @@ MAX_PROPOSALS = 8
 #      (`told_or_typed.py`). "Told Said", "told DAY": a listed word is a name where a person stands.
 #      "DIAZ sent REYES a message", "asked REYES": the name after any act the grammar lists is the
 #      one it was done to, so a sender row naming REYES is refused (`_done_to`), as after "told".
-FILLER_VERSION = "40"
+#  41: a model's sender row is kept only when the claim's own words say, in a form code reads,
+#      that its party wrote the quoted words, and that nobody else did (`named_writer.py`): not
+#      REYES in "REYES, DIAZ asked, (quote)", and neither of "DIAZ and REYES wrote (quote)". The
+#      sender code adds from the claim (`stated_sender`) must pass the same reading.
+FILLER_VERSION = "41"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -1239,6 +1244,21 @@ _QUOTE_SPAN_RE = re.compile(
     r"|‘(?:[^’\n]|(?<=\w)’(?=\w))*’"  # 'I’ll': an apostrophe inside a word closes nothing
     r"|(?<!\w)'(?:[^'\n]|(?<=\w)'(?=\w))*'(?!\w)"
 )
+
+
+_AND_AGAIN_RE = re.compile(r"[\s,;]*(?:(?:and|then|again|also|later)[\s,;]+)+", re.IGNORECASE)
+
+
+def _quoted_in_part(claim_text: str, quoted: str) -> bool:
+    """True when the claim quotes these words only within a longer quote ("(quote) later"), or in a
+    quote inside a quote ('DIAZ said "(quote)"'). Whoever wrote the whole need not have written the
+    part, and somebody else's shorter message holds it alone (the bots' reviews of #404)."""
+    text, said = _flat(_nfc(claim_text)), _flat(_nfc(quoted.strip()))
+    whole = re.compile(rf"(?<!\w){re.escape(said)}(?!\w)")  # "ok" is not a part of "look"
+    spans = [q for m in _QUOTE_SPAN_RE.finditer(text) if said in (q := m.group(0)[1:-1])]
+    longer = [q for q in spans if re.search(r"\w", whole.sub(" ", q, count=1))]
+    inner = re.compile(rf"[\"“”‘’'][ ]?{re.escape(said)}")
+    return bool(longer) and (len(longer) == len(spans) or any(inner.search(q) for q in longer))
 
 
 def _unquoted(text: str) -> str:
@@ -5058,6 +5078,9 @@ def _done_to(text: str, start: int, end: int, quoted: str = "") -> bool:
     return m["act"] is None or said is None or quoted not in said.group(0)
 
 
+_QUOTE_MARKS = "\"“”‘’'"
+
+
 def only_addressed(value: str, text: str, quoted: str | None) -> bool:
     """True when every place the claim writes this party is as the one written to, so it
     cannot be the sender of the quoted message. Words inside the quoted message itself are
@@ -6871,6 +6894,8 @@ class LocalAssumptionFiller:
             names = person_names(self.conn)
             who = ", ".join(names[pid][0] if pid in names else pid for pid in loose)
             return f"the claim names {who} but no assumption ties them to the records it tests"
+        if why := self._account_not_the_writers(claim, proposals):
+            return why
         # Whom the message went to, written as a number or a handle ("PETROV wrote to
         # @northstar"): a sender row tests the writer only, so some core time or count row must
         # hold both sides (its check asks every record to involve each side, involves_all).
@@ -8120,6 +8145,8 @@ class LocalAssumptionFiller:
                 list(params.get("channels", [])),
             )
 
+        if tpl.id == "sender" and (why := self._not_the_writer(claim, p)):
+            raise Reject(why)
         return Proposal(p.template_id, params, is_core=True, code_made=code_made)
 
     def _exactly_owned(self, person: str) -> set[str]:
@@ -10075,6 +10102,132 @@ class LocalAssumptionFiller:
             and bool(_QUOTE_ENDS_CLAUSE.match(after))
         )
 
+    def _not_the_writer(self, claim: Claim, p: _ProposalOut) -> str | None:
+        """Why a model's sender row is refused: the claim's own words do not say, in a form code
+        reads (core/audit/named_writer.py), that the row's party wrote the quoted words, or they
+        say that somebody else did."""
+        values = [*p.people, *p.handles, *(a.as_written for a in p.accounts)]
+        if not values or not p.quoted_text:
+            return None  # no party of the model's: `stated_sender` reads the claim itself
+        text, its, people, parties = self._claim_parties(claim, p.quoted_text, values)
+        if _quoted_in_part(claim.text, p.quoted_text):
+            return "the row has only part of a quote of the claim, whose writer code does not read"
+        if not its:
+            return None
+        rows: list[set[tuple[int, int]]] = []
+        account: set[tuple[int, int]] = set()  # accounts and handles are one party together
+        for value in values:
+            v = _flat(_nfc(value.strip()))
+            places = {sp for sp in parties if text[slice(*sp)].strip(_QUOTE_MARKS) == v}
+            if value in p.people:
+                rows.append(set(people.get(self._person(value), [])))
+            else:
+                account |= places
+        if len(values) > len(p.people):
+            rows.append(account)
+        named = True
+        for quote in its:  # every one: "DIAZ wrote (quote). Someone wrote (quote)."
+            forms = named_writer.writers(text, quote, sorted(parties))
+            # "PETROV texted REYES from @alex92": PETROV is the writer and @alex92 the account.
+            # A row on the account is kept, and so is one on PETROV.
+            wrote = {sp for sp, form in forms.items() if form != "account"}
+            on_account = not p.people and all(r & set(forms) - wrote for r in rows)
+            # "PETROV and @northstar wrote": the claim gets an event for the second writer
+            others = wrote - set().union(*rows)
+            others -= {sp for sp in others if forms[sp] == "joined" and text[sp[0]] == "@"}
+            named &= bool(wrote) and (
+                on_account or (not others and all(r & set(forms) for r in rows))
+            )
+        if named:
+            return None
+        return (
+            f"code does not read in the claim that {', '.join(repr(v.strip()) for v in values)}"
+            " wrote the quoted words"
+        )
+
+    def _claim_parties(
+        self, claim: Claim, quoted: str, values: list[str]
+    ) -> tuple[str, list[tuple[int, int]], dict[str, list[tuple[int, int]]], set[tuple[int, int]]]:
+        """The claim's text, where it quotes these words, where it names each person, and where it
+        names any party: people, handles, phone numbers, quoted names and the model's values."""
+        text, said = _flat(_nfc(claim.text)), _flat(_nfc(quoted.strip()))
+        quotes = [m.span() for m in _QUOTE_SPAN_RE.finditer(text)]
+        its = [(a, b) for a, b in quotes if said in text[a:b]]
+        # "ok" is not said again in "look here"
+        whole = re.compile(rf"(?<!\w){re.escape(said)}(?!\w)")
+        its = [(a, b) for a, b in its if whole.search(text[a:b])] or its
+        out = list(text)
+        known = {
+            _nfc(x).strip(" ,.").casefold()
+            for acc in self.data.accounts.values()
+            for x in (acc.identifier, acc.display_name)
+            if x
+        } | {_nfc(v).strip(" ,.").casefold() for v in values}
+        # 'PETROV wrote "ok" and then "ok"': one act, with one writer
+        its = [
+            (a, b)
+            for i, (a, b) in enumerate(its)
+            if not i or not _AND_AGAIN_RE.fullmatch(text[its[i - 1][1] : a])
+        ]
+        for a, b in quotes:  # a quoted name stays; "the courier is late" names nobody
+            if said in text[a:b] or not self._quoted_name(text[a + 1 : b - 1], known):
+                out[a:b] = " " * (b - a)
+        outside = "".join(out)
+        spans = {  # the full stop of "Jr." is the name's, not a sentence's end
+            pid: [
+                (a, b + bool(re.match(r"(?i:jr|sr)\.", outside[b - 2 : b + 1]))) for a, b in theirs
+            ]
+            for pid, theirs in self._person_spans(outside).items()
+        }
+        every = {sp for theirs in spans.values() for sp in theirs}
+        # "Luis Diaz" is not also Pedro Diaz, whose last name it holds, nor "Luis Diaz Jr." a "Jr."
+        people = {
+            pid: [
+                (a, b)
+                for a, b in theirs
+                if not any(s < b and a < e and e - s > b - a for s, e in every)
+            ]
+            for pid, theirs in spans.items()
+        }
+        parties = {sp for theirs in people.values() for sp in theirs}
+        found = [
+            m.span()
+            for v in values
+            for m in re.finditer(rf"(?<!\w){re.escape(_flat(_nfc(v.strip())))}(?!\w)", outside)
+        ]
+        found += [m.span() for m in _HANDLE_RE.finditer(outside)]
+        for m in _PHONE_RE.finditer(outside):
+            words = m.group(0).strip(" .,-")
+            # "DIAZ (+12125550199) wrote", "DIAZ ((212) 555-0199) wrote": the outer brackets
+            if words.startswith("(("):
+                words = words[1:]
+            if words.count(")") > words.count("("):
+                words = words.removesuffix(")")
+            if words.count("(") > words.count(")"):
+                words = words.removeprefix("(")
+            if phone_digits(words) is not None:
+                start = m.start() + m.group(0).index(words)
+                found.append((start, start + len(words)))
+        for a, b in quotes:  # a quoted name, never other quoted words ("replied 'yes' to")
+            name = text[a + 1 : b - 1].rstrip(" ,.")
+            if (a, b) not in its and name.strip().casefold() in known:
+                found.append((a + 1, a + 1 + len(name)))
+        for a, b in sorted(found, key=lambda sp: sp[0] - sp[1]):  # the longest first
+            if not any(s < b and a < e for s, e in parties):
+                parties.add((a, b))
+        return text, its, people, parties
+
+    def _quoted_name(self, words: str, known: set[str]) -> bool:
+        """True when quoted words are a person's or an account's name and nothing more."""
+        name = words.strip(" ,.")
+        if name.casefold() in known:
+            return True
+        try:
+            spans = self._person_spans(name)
+        except Reject:
+            return False
+        return any(a == 0 and b >= len(name) for theirs in spans.values() for a, b in theirs)
+
     def stated_sender(self, claim: Claim, quoted: str | None) -> str | None:
         """The person the claim names as the writer of the quoted words, or None.
 
@@ -10088,7 +10241,7 @@ class LocalAssumptionFiller:
         it governing (`_parties_as_names`). "by" or "via" must name an app. Anything else (no
         quote, words before it that forward, quote or share a message, "said", "answered", a
         name that is no person) names no writer."""
-        if not quoted or not quoted.strip():
+        if not quoted or not quoted.strip() or _quoted_in_part(claim.text, quoted):
             return None
         at = _nfc(claim.text).find(_nfc(quoted.strip()))
         if at < 0:
@@ -10124,10 +10277,89 @@ class LocalAssumptionFiller:
             if _POSSESSIVE_BEFORE.search(prefix):
                 continue
             try:
-                return self._person(" ".join(words[i:]))  # the longest form that names a person
+                writer = self._person(" ".join(words[i:]))  # the longest form that names a person
             except Reject:
                 continue
+            return writer if self._alone_wrote(claim, quoted, writer) else None
         return None
+
+    def _account_not_the_writers(self, claim: Claim, proposals: list[Proposal]) -> str | None:
+        """Why "PETROV sent (quote) from (212) 555-0199" is not tested: nothing ties PETROV to the
+        account. A time or event row naming both does not, since a message the number sent TO PETROV
+        fits it too. An expert's link or owner, or a row on who used the account, ties them."""
+        binders = self._binders(proposals)
+        tied = {  # the people a row on who used an account names
+            pid
+            for i, people in binders.items()
+            if proposals[i].template_id in ("person_identity", "authorship")
+            for pid in people
+        }
+        for i, p in enumerate(proposals):
+            params = p.params if isinstance(p.params, Mapping) else p.params.model_dump()
+            quoted = params.get("quoted_text")
+            if p.template_id != "sender" or not p.is_core or not quoted:
+                continue
+            low = _flat(_nfc(claim.text)).casefold()
+            names = (_flat(_nfc(a.display_name or "").strip()) for a in self.data.accounts.values())
+            values = [x for x in names if len(x) > 1 and x.casefold() in low]
+            text, its, people, parties = self._claim_parties(claim, quoted, values)
+            for quote in its:
+                forms = named_writer.writers(text, quote, sorted(parties))
+                wrote = {sp for sp, form in forms.items() if form != "account"}
+                beside = {  # "DIAZ ("Kay R") wrote (quote)"
+                    (a, b)
+                    for a, b in parties
+                    for pid in params.get("person_ids") or []
+                    if any(e < a and re.fullmatch(r" \(\W?", text[e:a]) for _, e in people[pid])
+                }
+                if beside and not wrote:
+                    return "the claim names an account beside the writer of the quoted words"
+                on = {sp for sp in parties if forms.get(sp) == "account" or sp in beside}
+                # "from ORLOV's phone"
+                whose = {pid for pid, spans in people.items() if on & set(spans)}
+                used = [text[slice(*sp)] for sp in on if not any(sp in x for x in people.values())]
+                named = {pid for pid, spans in people.items() if spans}
+                person = {sp for spans in people.values() for sp in spans}
+                for a, b in parties - person if wrote else ():
+                    # "DIAZ wrote REYES via (212) 555-0199": the number of one of the two
+                    if (a, b) in forms or text[a] not in "+(@0123456789":  # "on LINE": an app
+                        continue
+                    if named_writer.VIA_RE.search(text[:a]):
+                        its_people = self._owners([text[a:b]])
+                        if not its_people or not its_people <= named:
+                            return f"no assumption ties {text[a:b]} to a person the claim names"
+                for pid, spans in people.items():
+                    by_name = on and pid in (params.get("person_ids") or [])
+                    if not wrote & set(spans) or (pid in tied and not by_name):
+                        continue
+                    owned = (self._owners(used) if used else set()) | whose or {pid}
+                    if pid not in binders.get(i, {}) or owned != {pid}:
+                        name = person_names(self.conn)[pid][0]
+                        return f"the claim names {name} but no assumption ties them to the account"
+        return None
+
+    def _owners(self, written: list[str]) -> set[str]:
+        """The people an expert's link or an owned phone ties to accounts a claim writes."""
+        numbers = {n for x in written if (n := phone_digits(x)) is not None}
+        ids = [
+            acc.id
+            for acc in self.data.accounts.values()
+            if any(_same_number(n, acc) for n in numbers)
+        ]
+        row = Proposal("sender", {"handles": written, "account_ids": ids}, is_core=True)
+        return set(self._binders([row]).get(0, {}))
+
+    def _alone_wrote(self, claim: Claim, quoted: str, writer: str) -> bool:
+        """True when the claim names this person, and nobody else, as the writer of the words
+        (`named_writer.py`): not "PETROV and REYES wrote (quote)", "PETROV replied to the message
+        (quote)"."""
+        text, its, people, parties = self._claim_parties(claim, quoted, [])
+        for q in its:
+            forms = named_writer.writers(text, q, sorted(parties))
+            wrote = {sp for sp, form in forms.items() if form != "account"}
+            if not wrote or not wrote <= set(people.get(writer, [])):
+                return False
+        return bool(its)
 
     def _errand_writer(
         self, claim_text: str, before: str, m: re.Match[str], after: str
@@ -10164,7 +10396,7 @@ class LocalAssumptionFiller:
         ('... "ok" after receiving it from X.'), as sender parameters, or None. X must be one
         person the expert created, or one account on the one app the claim names, found by
         its exact identifier. Words before the quote that hand it on or name a writer refuse."""
-        if not quoted or not quoted.strip():
+        if not quoted or not quoted.strip() or _quoted_in_part(claim.text, quoted):
             return None
         text = _nfc(claim.text)
         at = text.find(_nfc(quoted.strip()))

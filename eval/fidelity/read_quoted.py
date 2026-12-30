@@ -3,8 +3,8 @@ out, each paragraph with the quotes placed on a message, the quotes to look at b
 looked up, and what is kept for the record.
 
 Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose. The
-part on exhibits, tagged messages and a curated report beside a larger file is not known here: its
-words stay unread, and fail.
+part on tagged messages and a curated report beside a larger file is not known here: its words stay
+unread, and fail.
 """
 
 from __future__ import annotations
@@ -13,14 +13,16 @@ import re
 from collections.abc import Sequence
 from urllib.parse import quote as as_link
 
+from eval.fidelity.case_exhibits import Pasted
 from eval.fidelity.case_people import counted, listed
 from eval.fidelity.case_quotes import NAME, NO_WORDS, ONE_WORD, CaseQuotes, Quote
-from eval.fidelity.case_standing import stack
+from eval.fidelity.case_standing import goes, stack
 from eval.fidelity.case_words import Paragraph
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, rule
 
 NUMBERS = "zero one two three four five six seven eight nine".split()
+EXHIBITS = 3  # exhibits with a line of their own at the end; more of them fold
 NAMED = 3  # quotes the line on records of two texts names one by one; more are counted
 ROWS = 8  # the quotes that need a look in view, when more than two past these fold
 CUT = 90  # the letters of a message a line cites
@@ -284,17 +286,34 @@ def _apart(quote: str, body: str, what: str, other: bool) -> str:
 
 
 def _end(r: PageReader, n: Node, aside: list[tuple[Paragraph, Quote]]) -> None:
-    want: list[tuple[str, str | None]] = [("details", None)] if aside else []
-    kids = stack(r, n, [*want, ("details", _record(r))])
-    if not aside or len(kids) != 2:
-        return
     q = r.quotes
+    shown = [(ex, *_left_out(q, ex)) for ex in q.pasted.all]
+    said = [("p", f"{ex.label} {what}") for ex, what, _ in shown]
+    folds = len(shown) > EXHIBITS
+    want: list[tuple[str, str | None]] = [("details", None)] if folds else [*said]
+    before = len(want)
+    want += [("details", None)] if aside else []
+    kids = stack(r, n, [*want, ("details", _record(r))])
+    if len(kids) != len(want) + 1:
+        return
+    lines = kids[:before]
+    if folds:
+        k = sum(leaves for *_, leaves in shown)
+        title = f"{len(shown)} exhibits, {k or 'none'} of them leaving out messages"
+        lines = stack(r, stack(r, kids[0], [("summary", title), ("div.in", None)])[-1], [*said])
+    for line, (ex, what, _) in zip(lines, shown, strict=False):
+        to = f"/exhibit?id={ex.id}"
+        goes(r, line.find("a"), [(f"{ex.label} {what}", to)], line)
+    if not aside:
+        return
     lead = (
         "Names, single words and blacked-out text in quotation marks. They are not messages, so"
         " there is nothing to find."
     )
     top = stack(
-        r, kids[0], [("summary", f"{counted(len(aside), 'quote')} not looked up"), ("div.in", None)]
+        r,
+        kids[before],
+        [("summary", f"{counted(len(aside), 'quote')} not looked up"), ("div.in", None)],
     )
     inner = stack(r, top[-1], [("p", lead), ("table.pl-list", None)])
     want_ = [
@@ -303,6 +322,21 @@ def _end(r: PageReader, n: Node, aside: list[tuple[Paragraph, Quote]]) -> None:
     rows = _rows(r, inner[-1], ("Paragraph", "It quotes", "Why"), want_)
     for row, (p, x) in zip(rows, aside, strict=False):
         _leads(r, row, p, [x.maybe] if x.maybe else [])
+
+
+def _left_out(q: CaseQuotes, ex: Pasted) -> tuple[str, bool]:
+    """What the page says of an exhibit, and whether it leaves out a message."""
+    looked = [x for x in q.lines.get(ex.id, []) if not x.skipped]
+    if not any(p.sources for p in ex.parts):
+        return "is not searched yet", False
+    if any(x.sure for x in looked):
+        n = q.left(ex.id)["left"]
+        some = counted(n, "message") if n else "no message found around it"
+        return f"leaves out {some}", bool(n)
+    if not looked:
+        return "holds no message to look for", False
+    some = any(x.maybe for x in looked)
+    return "is not tied to one message" if some else "is not found in the phone records", False
 
 
 def _why(x: Quote) -> str:

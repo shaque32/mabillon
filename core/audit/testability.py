@@ -126,7 +126,8 @@ from core.review.device_names import logged_names, name_key
 # code's event for words no check reads (`code_events`), so a 0.2.0 try is noted as not re-run
 # rather than failing verify-bundle (CodeRabbit and the Claude review on #265).
 # 0.4.0: a repair of "X told Y, (quote)" is refused when a call may hold the words (filler 40).
-VERSION = "0.4.0"
+# 0.5.0: a repair's sender row must be the writer the claim's own words name (filler 41).
+VERSION = "0.5.0"
 PROMPT_FILE = "agent_testability.md"  # signed copy only; the eval may name the draft
 PLACEHOLDERS = frozenset({"claim", "paragraph", "templates", "channels", "lookups", "refused"})
 REPAIR_ACTION = "testability.repair"
