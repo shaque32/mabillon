@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
-from core.ingest import rows_digest
+from core.ingest import rows_digest, scan_page
 
 NOT_READ = "not_read"  # the key of these in the import's audit-log entry (import.rows)
 TYPED = "typed_in"  # and of the words typed into form fields or on top of the page
@@ -38,6 +38,7 @@ FIELD = "form field"  # one whose kind the file does not say
 GARBLED = "poor scan"  # text recognition gave words that are none
 UNSEEN = "words not seen"  # in the file, and printed under a bar or in the color of the paper
 STRUCK = "struck through"  # words with a line through them, which read as the others do
+BEHIND = "text behind a scan"  # read from what a scanner stored with its picture
 WHOLE_PAGE = frozenset({SCAN, FAILED, NO_WORDS})  # nothing of the page but a stamp was read
 
 PICTURE_MIN = 0.05  # a picture this share of the page can hold words; a signature is smaller
@@ -353,6 +354,30 @@ def struck(page: pdfium.PdfPage, turn: Turn, words: Sequence[tuple[Box, str]]) -
     return " ... ".join(x for x in out if any(c.isalnum() for c in x))
 
 
+def drawn_lines(page: pdfium.PdfPage) -> scan_page.Drawn:
+    """The lines on the picture of a scanned page."""
+    scale = min(2.0, 3000 / max(page.get_size()))
+    drawn = page.render(scale=scale, grayscale=True, may_draw_forms=False, draw_annots=False)
+    return scan_page.drawn_lines(drawn.to_pil(), scale)
+
+
+def ruled(page: pdfium.PdfPage, turn: Turn) -> scan_page.Drawn:
+    """The lines and the frames drawn on a page of typed text."""
+    high = turn.size[1]
+    across, down = [], []
+    for obj in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_PATH]):
+        with suppress(pdfium.PdfiumError):
+            x0, foot, x1, top = turn.box(*_on_page(obj))
+            if x1 - x0 >= 12 and top - foot <= 3:
+                across.append((high - (top + foot) / 2, x0, x1))
+            elif top - foot >= 8 and x1 - x0 <= 3:
+                down.append(((x0 + x1) / 2, high - top, high - foot))
+            elif x1 - x0 >= 12 and top - foot >= 8 and _outlined(obj):
+                across += [(high - top, x0, x1), (high - foot, x0, x1)]
+                down += [(x0, high - top, high - foot), (x1, high - top, high - foot)]
+    return scan_page.Drawn(tuple(sorted(across)), tuple(sorted(down)))
+
+
 BOX_SIDE = (5.0, 18.0)  # a check box drawn on a page is about this wide and high
 
 
@@ -547,7 +572,7 @@ def _pages(numbers: Iterable[int]) -> str:
 def no_claims_from(items: Sequence[NotRead]) -> str:
     """'Page 2 holds something that was not read, so ...': for a reading of the paragraphs, where
     words struck through stand with the others."""
-    items = [x for x in items if x.what != STRUCK]
+    items = [x for x in items if x.what not in (STRUCK, BEHIND)]
     if not items:
         return ""
     pages = _pages(x.page for x in items)
@@ -600,6 +625,7 @@ _LISTED = {
     HIDDEN: "a form field the page does not show",
     UNSEEN: "words the page does not show, under a bar or in the color of the paper",
     STRUCK: "which words are struck through",
+    BEHIND: "a scan, read from the text stored behind its picture",
 }
 
 # what is said of one page, and of more
@@ -674,5 +700,11 @@ _SAID: dict[str, tuple[str, str]] = {
         " lists them.",
         "have words with a line through them. The paragraphs show them as plain text; the audit log"
         " lists them.",
+    ),
+    BEHIND: (
+        "is a scan. Its words were read from the text stored behind its picture, which can differ"
+        " from what the picture shows: check them against the page.",
+        "are scans. Their words were read from the text stored behind their pictures, which can"
+        " differ from what the pictures show: check them against the pages.",
     ),
 }

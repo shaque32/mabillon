@@ -89,6 +89,7 @@ import ctypes
 import hashlib
 import io
 import math
+import os
 import re
 import shutil
 import sqlite3
@@ -96,10 +97,12 @@ import subprocess
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from itertools import chain, groupby
 from pathlib import Path
+from statistics import median
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
@@ -115,7 +118,7 @@ from core.contracts import (
     SourceKind,
 )
 from core.encryption import open_input
-from core.ingest import pdf_page, rows_digest
+from core.ingest import pdf_page, rows_digest, scan_page
 from core.ingest.pdf_page import NotRead, Turn
 from core.ingest.source_file import require_sha256
 
@@ -126,6 +129,7 @@ ASIDE = "beside_the_text"  # lines set apart from a page's text, such as a stamp
 
 OCR_MAX_TEXT_CHARS = 50  # a page with fewer text-layer characters than this may be a scan
 OCR_MIN_IMAGE_COVER = 0.5  # ...if images cover at least this share of the page
+OCR_FORM_COVER = 0.9  # ...or this share, where its text holds no sentence, only a form's entries
 OCR_DPI = 300
 OCR_MAX_SIDE = 10_000  # dots on the longer side of a page; a larger sheet is read at fewer DPI
 MARGIN_FRAC = 0.08  # top and bottom band where headers, footers and Bates stamps live
@@ -224,7 +228,9 @@ _ONE_MARK = rf"(?:\d{{1,3}}|[{_SUPERSCRIPTS}]{{1,3}}|[*†‡§]{{1,3}})"
 _ANY_NUMBER = frozenset(str(n) for n in range(1, 1000))
 _MARK = re.compile(rf"^\s*({_ONE_MARK}(?:,\s?{_ONE_MARK})*)\s*$")  # a mark, or '2,3', on its own
 # How a footnote opens: '2 Times', '²Times', '*Times'; a plain number needs the space.
-_NOTE_START = re.compile(rf"^\s*([{_SUPERSCRIPTS}]{{1,3}}|[*†‡§]{{1,3}}|\d{{1,3}}(?=\s|$))")
+_NOTE_START = re.compile(
+    rf"^\s*([{_SUPERSCRIPTS}]{{1,3}}|[*†‡§]{{1,3}}|\d{{1,3}}(?=\s|$|[A-Z][a-z ]))"
+)
 # '2. Times', '2) Times', '[2] Times', '(2) Times': also how a paragraph or a list item opens, so
 # read as a footnote only in small type under text that holds the mark
 _NOTE_START_LIKE_ITEM = re.compile(r"^\s*(?:(\d{1,3})[.)]|\[(\d{1,3})\]|\((\d{1,3})\))\s")
@@ -462,6 +468,35 @@ def _touch(tp: pdfium.PdfTextPage, i: int, k: int, turn: Turn) -> bool:
     return b[0] - a[2] < TOUCH * max(a[3] - a[1], 1.0)
 
 
+def _spaced_word(tp: pdfium.PdfTextPage, i: int, k: int, turn: Turn) -> bool:
+    """The two letters are of one type on one line, and no blank stands between them in the file:
+    a browser sets the letters of a wide-set word, or the 'fi' of 'first', a little apart, each a
+    piece of its own, and PDFium can take each for a line."""
+    if i < 0 or not 0 < k - i <= 3:
+        return False
+    if any(pdfium_c.FPDFText_IsGenerated(tp.raw, n) != 1 for n in range(i + 1, k)):
+        return False
+    if " " in tp.get_text_range(i + 1, k - i - 1):
+        return False
+    a, b = _size_of(tp, i), _size_of(tp, k)
+    if not a or abs(a - b) > 0.05 * a:
+        return False
+    before, after = tp.get_text_range(max(i - 1, 0), min(i, 1) + 1), tp.get_text_range(k, 1)
+    if not (before[-1:].isalnum() or before[-1:] in "([$#\"“‘'’" or (
+        after.isdecimal() and re.search(r"\d[:/.,\u2010-\u2013-]$", before)
+    )):  # fmt: skip
+        return False  # '(a)' and 'The', a comma and 'so' are two words
+    if (before[-1:].isalpha() and after.isdigit()) or (before[-1:].isdigit() and after.islower()):
+        return False  # 'page' and '4'
+    feet = [ctypes.c_double() for _ in range(4)]
+    for n, (x, y) in ((i, feet[:2]), (k, feet[2:])):
+        pdfium_c.FPDFText_GetCharOrigin(tp.raw, n, x, y)
+    (_, foot), (_, other) = (turn.point(feet[n].value, feet[n + 1].value) for n in (0, 2))
+    left, right = (turn.box(*tp.get_charbox(n, loose=True)) for n in (i, k))
+    gap = (right[0] - left[2]) / max(left[3] - left[1], 1.0)
+    return abs(foot - other) < 0.02 * a + 0.05 and -0.5 < gap < (0.2 if k == i + 1 else 0.13)
+
+
 def _only_a_break(tp: pdfium.PdfTextPage, i: int, k: int, turn: Turn) -> bool:
     """PDFium can put a line break of its own before or after a raised piece of a word ('82nd',
     '40°F'), above all on a page whose text is drawn turned or has words across it. True when no
@@ -581,7 +616,10 @@ def _segments_across(
                 if _packed(run) in _packed(text) and (_packed(run) or not text.strip()):
                     text = _own_text(text, _one_line(run))
                     next_to = first == end + 1 or _only_a_break(tp, end, first, turn)
-                    glued = next_to and not run[:1].isspace() and _touch(tp, end, first, turn)
+                    glued = not run[:1].isspace() and (
+                        (next_to and _touch(tp, end, first, turn))
+                        or _spaced_word(tp, end, first, turn)
+                    )
                     k, end, opens, found = j + 1, last, first, True
                     break
             if not text.strip():
@@ -598,7 +636,8 @@ def _segments_across(
             within = tuple(i for i, b in enumerate(boxes) if _inside(middle, b))
             glued = glued and within == inside
             inside = within
-            rest = _after_number(tp, opens, end, turn) if found and text[:1].isdecimal() else None
+            opened = found and text.lstrip()[:1].isdecimal()
+            rest = _after_number(tp, opens, end, turn) if opened else None
             left, bottom, right, top = turn.box(left, bottom, right, top)
             foot = None if base is None else height - base
             r = [left, height - top, right, height - bottom, text, size, bold, glued, foot, rest]
@@ -1099,14 +1138,16 @@ def _needs_ocr(page: pdfium.PdfPage, raw: list[list]) -> bool:
     """`raw`: the page's text but for what is stamped along its edges. With next to none, a page
     under a picture is a scan, and so is one with no letter that shows more than specks (words
     drawn as shapes)."""
-    chars = sum(len(r[4].strip()) for r in raw)
-    if chars >= OCR_MAX_TEXT_CHARS:
+    few = sum(len(r[4].strip()) for r in raw) < OCR_MAX_TEXT_CHARS
+    if not few and _holds_text(raw):
         return False
     seen = pdf_page.shown(page)
     w, h = seen.size
     if w <= 0 or h <= 0:
         return False
     covered = sum(pdf_page.area(box) for box in pdf_page.pictures(page, seen))
+    if not few:  # what was typed into the blanks of a scanned form
+        return covered / (w * h) >= OCR_FORM_COVER
     if covered / (w * h) >= OCR_MIN_IMAGE_COVER:
         return True
     return not _letters_drawn(page) and pdf_page.shows_marks(page)
@@ -1141,21 +1182,40 @@ class Tesseract:
     def words(self, page: pdfium.PdfPage) -> list[tuple[tuple[str, ...], list]]:
         """OCR one page: the line, and [x0, y0, x1, y1, text], of each word, in PDF points,
         top-down. What is typed into its fields or laid over it is not drawn: the file holds it."""
-        exe = self._exe()
         scale = min(OCR_DPI / 72, OCR_MAX_SIDE / max(page.get_size()))
         image = page.render(
             scale=scale, grayscale=True, may_draw_forms=False, draw_annots=False
         ).to_pil()
         buf = io.BytesIO()
         image.save(buf, format="PNG")
-        argv = [exe, "stdin", "stdout", "-l", self.language, "--dpi", str(round(72 * scale))]
+        ways = (scan_page.BY_COLUMNS, scan_page.SCATTERED, scan_page.ONE_BLOCK)
+        with ThreadPoolExecutor(len(ways)) as at_once:
+            read = list(at_once.map(lambda way: self._pass(buf.getvalue(), scale, way), ways))
+        words = scan_page.together(*read)
+        if (at := scan_page.numbers_at(words)) is not None:
+            buf = io.BytesIO()
+            image.crop(tuple(round(v * scale) for v in at)).save(buf, format="PNG")  # type: ignore[arg-type]
+            strip = self._pass(buf.getvalue(), scale, scan_page.ONE_BLOCK, only="0123456789.()")
+            for w in strip:
+                x0, y0, x1, y1 = w.box
+                w.box = (x0 + at[0], y0 + at[1], x1 + at[0], y1 + at[1])
+            words = scan_page.with_numbers(words, strip)
+        return [(w.line, [*w.box, w.text]) for w in words]
+
+    def _pass(self, png: bytes, scale: float, way: int, only: str = "") -> list[scan_page.Word]:
+        """The words that one pass of text recognition reads, or the signs in `only`."""
+        argv = [self._exe(), "stdin", "stdout", "-l", self.language]
+        argv += ["--dpi", str(round(72 * scale)), "--psm", str(way)]
         if self.tessdata:
             argv += ["--tessdata-dir", self.tessdata]
+        if only:
+            argv += ["-c", f"tessedit_char_whitelist={only}"]
         argv.append("tsv")
         try:
             proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
-                argv, input=buf.getvalue(), capture_output=True, check=False, timeout=300
-            )
+                argv, input=png, capture_output=True, check=False, timeout=300,
+                env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+            )  # fmt: skip
         except subprocess.TimeoutExpired as e:
             raise OcrFailedError("Tesseract did not finish a page in 5 minutes") from e
         if proc.returncode != 0:
@@ -1169,7 +1229,8 @@ class Tesseract:
             if len(cols) < 12 or cols[0] != "5" or not cols[11].strip():
                 continue
             x, y, w, h = (int(c) / scale for c in cols[6:10])
-            out.append(((cols[2], cols[3], cols[4]), [x, y, x + w, y + h, cols[11]]))
+            line = (cols[2], cols[3], cols[4])
+            out.append(scan_page.Word(line, (x, y, x + w, y + h), float(cols[10]), cols[11]))
         return out
 
 
@@ -1202,13 +1263,27 @@ def _signs_in_line(words: _Words) -> _Words:
 
 
 def _scan_lines(
-    words: list[tuple[tuple[str, ...], list]], known: list[list], fields: list[pdf_page.Box]
-) -> tuple[list[list], bool]:
-    """The segments of a scan's text recognition, one per line, and whether it read any word that
-    the file does not hold itself. `known`: the segments of the file's own text. Where the picture
-    shows one, it takes the place of the words read there, inside its line ('On or about' and a
-    date typed over the scan). A line is parted at each of the page's typed `fields`."""
+    words: list[tuple[tuple[str, ...], list]],
+    known: list[list],
+    fields: list[pdf_page.Box],
+    drawn: scan_page.Drawn = scan_page.NO_LINES,
+) -> tuple[list[list], bool, scan_page.Drawn]:
+    """The segments of a scan's text recognition, one per line, whether it read any word that the
+    file does not hold itself, and the lines drawn on the page, both as on a sheet that lies
+    straight. `known`: the segments of the file's own text. Where the picture shows one, it takes
+    the place of the words read there, inside its line ('On or about' and a date typed over the
+    scan). A line is parted at each of the page's typed `fields`, at a wide blank and at a line
+    drawn down the page."""
     words = _signs_in_line(words)
+    if not known and (falls := scan_page.slope(_boxes_by_line(words))):
+        middle = median((w[0] + w[2]) / 2 for _, w in words)
+        words = [(line, [*scan_page.straight(w, falls, middle), w[4]]) for line, w in words]
+        drawn = drawn.straight(falls, middle)
+    words = [(line, w) for line, w in words if not drawn.is_line(w)]  # type: ignore[arg-type]
+    for (line, w), (after, x) in zip(words, words[1:], strict=False):
+        if w[4] == "|" and line == after and x[4].islower():
+            w[4] = "I"  # '| asked whether': no line is drawn there
+    words = _parts_of_lines(words, drawn)
     extent: dict[tuple, list[list]] = {}
     for line, w in words:
         extent.setdefault(line, []).append(w)
@@ -1250,7 +1325,33 @@ def _scan_lines(
                 right = b[0]
         out.append([left, y0, right, y1, " ".join(text)])
     rest = [r for k, r in enumerate(known) if k not in used]
-    return _among(out, rest), any(at is None for held in lines.values() for _, at in held)
+    read = any(at is None for held in lines.values() for _, at in held)
+    return _among(out, rest), read, drawn
+
+
+def _boxes_by_line(words: _Words) -> list[list[list]]:
+    lines: dict[tuple[str, ...], list[list]] = {}
+    for line, w in words:
+        lines.setdefault(line, []).append(w)
+    return list(lines.values())
+
+
+def _parts_of_lines(words: _Words, drawn: scan_page.Drawn) -> _Words:
+    """The words, each line of them parted at a wide blank and at a line drawn down the page."""
+    lines: dict[tuple[str, ...], list[list]] = {}
+    for line, w in words:
+        lines.setdefault(line, []).append(w)
+    out: _Words = []
+    for line, held in lines.items():
+        held.sort(key=lambda w: w[0])
+        part = 0
+        tall = sorted(w[3] - w[1] for w in held)[len(held) // 2]
+        for k, w in enumerate(held):
+            a = held[k - 1]
+            if k and (w[0] - a[2] > max(CELL_BLANK * tall, 10) or drawn.between(a, w)):  # type: ignore[arg-type]
+                part += 1
+            out.append(((*line, f"part {part}"), w))
+    return out
 
 
 def _underlines(left: float, y: float, right: float, raw: list[list]) -> bool:
@@ -1322,7 +1423,8 @@ def _read_page(pdf: pdfium.PdfDocument, i: int, ocr: Tesseract) -> tuple[_Read, 
             late = [turn.back(b) for b in late]
             raw, turn, across, unseen = _segments(page, turn, boxes, [*cuts, *late])
             raw = _into_blanks(raw, turn.size)
-        raw = _in_reading_order(raw, turn.size)
+        raw = _put_in(page, raw, turn)
+        raw = _in_reading_order(_by_cells(raw, pdf_page.ruled(page, turn), turn.size), turn.size)
         scanned = _needs_ocr(page, _off_the_edge(raw, turn.size))
         if scanned and (seen := pdf_page.shown(page)) != turn:
             raw, turn, across, unseen = _segments(page, seen, boxes, cuts)
@@ -1342,8 +1444,10 @@ def _read_page(pdf: pdfium.PdfDocument, i: int, ocr: Tesseract) -> tuple[_Read, 
                     raw, turn, across, unseen = _segments(page, best, boxes, cuts)
                     held = raw
                 garbled = _garbled(words) >= GARBLED
-                raw, found = _scan_lines(words, _drawn(raw), _fields_at(cuts, turn))
-                raw = _scan_in_order(raw)
+                with pdf_page.held_upright(page, turn):
+                    drawn = pdf_page.drawn_lines(page)
+                raw, found, drawn = _scan_lines(words, _drawn(raw), _fields_at(cuts, turn), drawn)
+                raw = scan_page.in_order(raw, _sentence_goes_on, drawn)
             except OcrUnavailableError as e:
                 raw, why, unread = _drawn(raw), str(e), pdf_page.SCAN
             except OcrFailedError as e:
@@ -1364,6 +1468,9 @@ def _read_page(pdf: pdfium.PdfDocument, i: int, ocr: Tesseract) -> tuple[_Read, 
             read.not_read.append(NotRead(i + 1, pdf_page.NO_WORDS))
         if garbled:
             read.not_read.append(NotRead(i + 1, pdf_page.GARBLED))
+        behind = sum(len(_packed(r[4])) for r in raw if r[10:11] == [INVISIBLE])
+        if not scanned and 2 * behind > sum(len(_packed(r[4])) for r in raw):
+            read.not_read.append(NotRead(i + 1, pdf_page.BEHIND))
         if unseen:
             read.not_read.append(NotRead(i + 1, pdf_page.UNSEEN))
         high = turn.size[1]
@@ -1514,14 +1621,44 @@ def _on_a_line_again(raw: list[list], k: int) -> list[list]:
     return [raw[j] for j in row]
 
 
+def _in_pieces(raw: list[list]) -> list[list[int]]:
+    """The segments that follow each other on one line as one piece: a browser draws every word of
+    a justified line by itself."""
+    out: list[list[int]] = []
+    for k, r in enumerate(raw):
+        last = raw[k - 1] if out else None
+        if (
+            last is not None
+            and _level((r[1], r[3]), (last[1], last[3]))
+            and (-2 <= r[0] - last[2] <= 0.9 * (r[5] or r[3] - r[1]))
+        ):
+            out[-1].append(k)
+        else:
+            out.append([k])
+    return out
+
+
+def _one_piece(raw: list[list], at: list[int]) -> list:
+    first = raw[at[0]]
+    return [
+        first[0],
+        min(raw[k][1] for k in at),
+        max(raw[k][2] for k in at),
+        max(raw[k][3] for k in at),
+        " ".join(raw[k][4].strip() for k in at),
+        *first[5:],
+    ]
+
+
 def _drawn_late(raw: list[list], size: tuple[float, float]) -> list[pdf_page.Box]:
     """The places, from the page's foot, of the short words drawn on a line after a line under
     it."""
     wide, high = size
+    lines = [_one_piece(raw, at) for at in _in_pieces(raw)]
     return [
         (r[0], high - r[3], r[2], high - r[1])
-        for k, r in enumerate(raw)
-        if r[2] - r[0] <= wide / 2 and _on_a_line_again(raw, k)
+        for k, r in enumerate(lines)
+        if r[2] - r[0] <= wide / 2 and _on_a_line_again(lines, k)
     ]
 
 
@@ -1531,33 +1668,181 @@ def _into_blanks(raw: list[list], size: tuple[float, float]) -> list[list]:
     words that end the page's content go to their places among its lines when each stands in a
     blank of a line, or most of them do, or right after its words."""
     wide, high = size
+    held = _in_pieces(raw)
+    lines = [_one_piece(raw, at) for at in held]
     start = None
-    fills: dict[int, bool] = {}  # a segment -> it stands between two pieces of a line
-    for k, r in enumerate(raw):
-        row = _on_a_line_again(raw, k) if r[2] - r[0] <= wide / 2 else []
+    fills: dict[int, bool] = {}  # a piece -> it stands between two pieces of a line
+    for k, r in enumerate(lines):
+        row = _on_a_line_again(lines, k) if r[2] - r[0] <= wide / 2 else []
         if any(min(r[2], a[2]) - max(r[0], a[0]) > 0.3 * (r[2] - r[0]) for a in row):
             continue  # it is printed over words
-        left = max((a for a in row if a[0] < r[0]), key=lambda a: a[2], default=None)
-        if left is None or not any(c.isalnum() for a in row for c in a[4]):
+        if not any(c.isalnum() for a in row for c in a[4]):
             continue
-        gap, tall = r[0] - left[2], r[5] or r[3] - r[1]
+        tall = r[5] or r[3] - r[1]
+        left = max((a for a in row if a[0] < r[0]), key=lambda a: a[2], default=None)
+        if left is None:
+            # the blank opens the line: '________, and did not return it'
+            after = min(row, key=lambda a: a[0])
+            words = after[4].lstrip()
+            if _BARE_NUMBER.match(r[4]):
+                continue  # the number of a line, in the margin
+            if sum(abs(a[0] - after[0]) <= 3 for a in lines) >= 3:
+                continue  # the line starts where the others do: no blank opens it
+            if (words[:1] in tuple(",;.)") or _opens_lower(words)) and (
+                after[0] - r[2] <= 10 * tall and r[2] - r[0] <= wide / 3
+            ):
+                fills[k] = True
+                start = k if start is None else start
+            continue
+        gap = r[0] - left[2]
         between = any(a[0] > r[0] for a in row) and gap <= 6 * tall
         labelled = re.search(r"(?:[:$#_]|\bNo\.)\s*$", left[4]) and gap <= wide / 3
-        if between or labelled or (gap <= 2 * tall and r[2] - r[0] <= wide / 4):
+        # a line of a column that goes on in the next line fills no blank
+        under = lines[k + 1] if k + 1 < len(lines) else None
+        column = under is not None and (
+            abs(under[0] - r[0]) <= 3 and 0 < under[1] - r[1] <= 2.2 * tall
+        )
+        if between or labelled or (
+            gap <= 2 * tall and r[2] - r[0] <= wide / 4 and not column
+        ):  # fmt: skip
             fills[k] = between
             start = k if start is None else start
     if start is None:
         return raw
     edge = EDGE_FRAC / 2 * high
-    tail = [k for k in range(start, len(raw)) if edge < raw[k][1] and raw[k][3] < high - edge]
+    tail = [k for k in range(start, len(lines)) if edge < lines[k][1] and lines[k][3] < high - edge]
     if 2 * sum(k in fills for k in tail) > len(tail):
         moved = set(tail)
     else:
         moved = {k for k, between in fills.items() if between}
     if not moved:
         return raw
-    late = [[*raw[k][:7], False, *raw[k][8:10], MOVED] for k in sorted(moved)]
-    return _among([r for k, r in enumerate(raw) if k not in moved], late)
+    at = {j for k in moved for j in held[k]}
+    late = [[*raw[k][:7], False, *raw[k][8:10], MOVED] for k in sorted(at)]
+    return _among([r for k, r in enumerate(raw) if k not in at], late)
+
+
+_CARET = ("^", "\u2038", "\u2041")
+
+
+def _put_in(page: pdfium.PdfPage, raw: list[list], turn: Turn) -> list[list]:
+    """The words written over a line at a caret, in the line: 'did' ^ 'see' with 'not' above."""
+    for mark in [r for r in raw if r[4].strip() in _CARET]:
+        x = (mark[0] + mark[2]) / 2
+        line = next(
+            (r for r in raw if r is not mark and r[0] < x < r[2] and r[1] < mark[3]
+             and mark[1] < r[3] + 0.5 * (r[3] - r[1])), None,
+        )  # fmt: skip
+        if line is None:
+            continue
+        over = [
+            r
+            for r in raw
+            if r is not line
+            and r is not mark
+            and r[0] - 15 <= x <= r[2] + 15
+            and r[2] - r[0] < 0.5 * (line[2] - line[0])
+            and 0 <= line[3] - r[3] <= 2 * (line[3] - line[1])
+            and r[1] < line[1]
+        ]
+        if len(over) != 1:
+            continue
+        with pdf_page.held_upright(page, turn):
+            tp = _text_page(page)
+            try:
+                at = [turn.box(*tp.get_charbox(n)) for n in range(tp.count_chars())]
+                foot, top = turn.size[1] - line[3], turn.size[1] - line[1]
+                left = "".join(
+                    tp.get_text_range(n, 1)
+                    for n, b in enumerate(at)
+                    if line[0] - 1 <= b[0]
+                    and b[2] <= x + 1
+                    and foot - 2 <= b[1]
+                    and b[3] <= top + 2
+                )
+            finally:
+                tp.close()
+        n, before = len(_packed(left)), 0
+        cut = 0
+        while cut < len(line[4]) and before < n:
+            before += not line[4][cut].isspace()
+            cut += 1
+        if cut >= len(line[4]):
+            continue
+        a, b = line[4][:cut].rstrip(), line[4][cut:].lstrip()
+        if not a or not b or not (line[4][cut - 1].isspace() or line[4][cut].isspace()):
+            continue
+        whole = [*line[:4], f"{a} {over[0][4].strip()} {b}", *line[5:]]
+        raw = [whole if r is line else r for r in raw if r is not mark and r is not over[0]]
+    return raw
+
+
+def _by_cells(raw: list[list], drawn: scan_page.Drawn, size: tuple[float, float]) -> list[list]:
+    """The words of each cell of a form or a table together, where the file holds all the printed
+    labels first and then what was filled in, or the lines of a row's cells one across the other
+    ('Signed the rental agreement on' / 'Two scales and a ledger')."""
+    raw = _under_labels(raw)
+    cells: dict[tuple, list[int]] = {}
+    for k, r in enumerate(raw):
+        cell = drawn.cell(tuple(r[:4]))  # type: ignore[arg-type]
+        if cell is not None and cell[2] - cell[0] < size[1] / 3:
+            cells.setdefault(cell, []).append(k)
+    split = [at for at in cells.values() if at[-1] - at[0] >= len(at)]
+    if len(cells) >= 3 and len(split) >= 2:
+        held = {k for at in cells.values() for k in at}
+        inside: list[list] = []
+        for c in sorted(cells, key=lambda c: (round(c[0] / 4), c[1])):
+            lines: list[list[list]] = []
+            for r in sorted((raw[k] for k in cells[c]), key=lambda r: r[1] + r[3]):
+                if lines and _level((r[1], r[3]), (lines[-1][0][1], lines[-1][0][3])):
+                    lines[-1].append(r)
+                else:
+                    lines.append([r])
+            inside += [r for ln in lines for r in sorted(ln, key=lambda r: r[0])]
+        first = min(held)
+        rest = [r for k, r in enumerate(raw) if k > first and k not in held]
+        return [*raw[:first], *inside, *rest]
+    at = _in_pieces(raw)
+    lines = [_one_piece(raw, x) for x in at]
+    where = {id(line): x for line, x in zip(lines, at, strict=True)}
+    order = scan_page.cells_apart(lines, _sentence_goes_on)
+    return [raw[k] for line in order for k in where[id(line)]]
+
+
+def _under_labels(raw: list[list]) -> list[list]:
+    """Small labels that the file holds one after the other, and then the words under each: each
+    label followed by its words."""
+    out = list(raw)
+    k = 0
+    while k < len(out) - 3:
+        pairs: dict[int, int] = {}  # a label -> what stands under it
+        m = k + 1
+        while m < len(out) and out[m][5] and out[k][5] and abs(out[m][5] - out[k][5]) < 0.2:
+            m += 1
+        for j in range(m, min(m + (m - k), len(out))):
+            r = out[j]
+            label = next(
+                (
+                    i
+                    for i in range(k, m)
+                    if i not in pairs
+                    and abs(out[i][0] - r[0]) <= 3
+                    and -1 <= r[1] - out[i][3] <= 0.9 * (r[3] - r[1])
+                ),
+                None,
+            )
+            if label is None or not r[5] or out[label][5] >= NOTE_SIZE_RATIO * r[5]:
+                break
+            pairs[label] = j
+        if len(pairs) >= 3 and len(pairs) >= 0.7 * (m - k) and out[m][1] < out[m - 1][1]:
+            both = [[i, pairs[i]] if i in pairs else [i] for i in range(k, m)]
+            held = {j for b in both for j in b}
+            new = [out[j] for b in both for j in b]
+            out = [*out[:k], *new, *(r for j, r in enumerate(out) if j >= k and j not in held)]
+            k += len(new)
+        else:
+            k = m
+    return out
 
 
 def _in_reading_order(raw: list[list], size: tuple[float, float]) -> list[list]:
@@ -1596,6 +1881,12 @@ def _in_reading_order(raw: list[list], size: tuple[float, float]) -> list[list]:
         for b, box in zip(blocks, boxes, strict=True)
     ]
 
+    # a message of one word, drawn before the text over it
+    inside = [
+        box[3] > edge and box[1] < size[1] - edge and any(_wordy(raw[k][4]) for k in b)
+        for b, box in zip(blocks, boxes, strict=True)
+    ]
+
     def before(a: pdf_page.Box, b: pdf_page.Box) -> bool:
         """`a` is read first: it stands over `b`, or is the column left of it."""
         if _share(a, b):
@@ -1604,7 +1895,7 @@ def _in_reading_order(raw: list[list], size: tuple[float, float]) -> list[list]:
 
     n = len(blocks)
     if n > 400 or not any(
-        text[i] and text[j] and before(boxes[j], boxes[i]) for j in range(n) for i in range(j)
+        text[j] and inside[i] and before(boxes[j], boxes[i]) for j in range(n) for i in range(j)
     ):
         return raw
     left = [i for i in range(n)]
@@ -1617,9 +1908,23 @@ def _in_reading_order(raw: list[list], size: tuple[float, float]) -> list[list]:
         last = boxes[order[-1]] if order else None
         under = [i for i in free if last and _share(boxes[i], last) and boxes[i][1] >= last[1]]
         nxt = min(under or free, key=lambda i: (boxes[i][1], i) if under else (i, 0))
+        over = [j for j in free if text[j] and boxes[j][3] <= boxes[nxt][1] + 2]
+        if over and not text[nxt] and not _share(boxes[nxt], last or boxes[nxt]):
+            nxt = min(over, key=lambda j: boxes[j][1])
+        elif over and not text[nxt] and last is None:
+            nxt = min(over, key=lambda j: boxes[j][1])
+        # the messages of a chat stand left and right in turn, in the order they were written
+        after = order[-1] + 1 if order else n
+        if after in free and not text[after] and not text[after - 1] and last:
+            if boxes[after][1] >= last[3] - 2:
+                nxt = after
         order.append(nxt)
         left.remove(nxt)
     return [raw[k] for i in order for k in blocks[i]]
+
+
+def _wordy(text: str) -> bool:
+    return sum(c.isalpha() for c in text) >= 2
 
 
 def _share(a: Sequence, b: Sequence) -> bool:
@@ -1868,6 +2173,7 @@ def _line_numbers_apart(pages: list[list[list]]) -> list[_Numbered]:
     evens = [_transcript(run, raw) for run, raw in zip(runs, pages, strict=True)]
     texts = [
         _beside_text(run, raw)
+        or (even and _asks(run, raw))
         or (
             even
             and any(
@@ -1882,6 +2188,8 @@ def _line_numbers_apart(pages: list[list[list]]) -> list[_Numbered]:
         for k, (run, on) in enumerate(zip(runs, texts, strict=True))
         if on and len(run) >= LINE_NUMBER_RUN
     ]
+    if not papers and any(sheets := [_side_by_side_counts(raw) for raw in pages]):
+        return [_numbers_last(raw, at) for raw, at in zip(pages, sheets, strict=True)]
     out: list[_Numbered] = []
     due = 1
     scanned = _scanned_numbers(pages)
@@ -1919,11 +2227,49 @@ def _line_numbers_apart(pages: list[list[list]]) -> list[_Numbered]:
     return out
 
 
+def _side_by_side_counts(raw: list[list]) -> set[int]:
+    """The line numbers of a sheet with two pages of a transcript or more on it: each page counts
+    its lines from 1, at even steps, right before the words of the line."""
+    runs: list[list[int]] = []
+    for k, r in enumerate(raw[:-1]):
+        beside = raw[k + 1]
+        if not r[4].strip().isdecimal() or not (
+            _level((r[1], r[3]), (beside[1], beside[3])) and 0 < beside[0] - r[2] <= 40
+        ):
+            continue
+        n = int(r[4])
+        if n == 1:
+            runs.append([k])
+        elif runs and n == len(runs[-1]) + 1 and abs(r[0] - raw[runs[-1][0]][0]) <= SAME_COLUMN_PT:
+            runs[-1].append(k)
+    whole = []
+    for run in runs:
+        steps = [raw[b][3] - raw[a][3] for a, b in zip(run, run[1:], strict=False)]
+        if len(run) >= LINE_NUMBER_RUN and max(steps) - min(steps) <= 2 * GRID_PT:
+            whole.append(run)
+    lines = [raw[k + 1][4] for run in whole for k in run]
+    asked, said = (sum(bool(re.match(rf"{c}[.:]?\s", ln)) for ln in lines) for c in "QA")
+    if len(whole) < 2 or min(asked, said) < 2:
+        return set()
+    return {k for run in whole for k in run}
+
+
 def _numbers_last(raw: list[list], at: set[int]) -> _Numbered:
     """The page with the line numbers that stand alone at `at` put after its text."""
     numbers = [raw[k] for k in sorted(at)]
     kept = [r for k, r in enumerate(raw) if k not in at]
     return [*kept, *numbers], frozenset((r[1], r[4]) for r in numbers)
+
+
+def _asks(run: list[_LineNumber], raw: list[list]) -> bool:
+    """The numbers count the lines of questions and answers."""
+    lines = []
+    for x in run:
+        beside = [raw[x.at][4].split(None, 1)[1]] if x.rest is not None else []
+        beside += [r[4] for r in raw if r is not raw[x.at] and r[1] <= x.y <= r[3]]
+        lines.append(" ".join(beside).strip())
+    asked, said = (sum(bool(re.match(rf"{c}[.:]?\s", ln)) for ln in lines) for c in "QA")
+    return asked >= 2 and said >= 2
 
 
 def _transcript(run: list[_LineNumber], raw: list[list]) -> bool:
@@ -2033,40 +2379,9 @@ def _scanned_numbers(pages: list[list[list]]) -> list[set[int]]:
     return found
 
 
-def _wordy(r: list) -> bool:
-    return len(r[4].split()) >= 4
-
-
-def _scan_in_order(raw: list[list]) -> list[list]:
-    """A scan's lines down the page, the pieces of each from left to right: text recognition can
-    take words that hang left of the lines for a column of their own ('wrote' / 'that in my
-    report'). A page where no line was taken apart, or with two columns of text, stays as
-    recognized: the words of a stamp beside the text are a block of their own."""
-    if not any(
-        (
-            i + 1 != j
-            and 0 <= b[0] - a[2] <= 1.5 * max(a[3] - a[1], b[3] - b[1])
-            and _level((a[1], a[3]), (b[1], b[3]))
-        )
-        or (i < j and b[3] < a[1] and _share(a, b) and _wordy(a) and _wordy(b))
-        for i, a in enumerate(raw)
-        for j, b in enumerate(raw)
-    ):
-        return raw
-    rows: list[list[list]] = []
-    for r in sorted(raw, key=lambda r: r[1] + r[3]):
-        for row in reversed(rows[-6:]):
-            near = min(row, key=lambda a: max(a[0] - r[2], r[0] - a[2]))
-            apart = max(near[0] - r[2], r[0] - near[2])
-            if apart > -2 and _level((r[1], r[3]), (near[1], near[3])):
-                row.append(r)
-                break
-        else:
-            rows.append([r])
-    wordy = [sum(_wordy(a) for a in row) for row in rows]
-    if sum(n >= 2 for n in wordy) >= 5:
-        return raw
-    return [r for row in rows for r in sorted(row, key=lambda a: a[0])]
+def _sentence_goes_on(a: str, b: str) -> bool:
+    """Line b, under line a, goes on with its sentence: no cell of one word above another."""
+    return len(a.split()) >= 3 and not _terminal(a) and _opens_lower(b)
 
 
 @dataclass(frozen=True)

@@ -349,6 +349,7 @@ NOT_READ = {
     "hidden field": "a form field the page does not show",
     "words not seen": "words the page does not show, under a bar or in the color of the paper",
     "struck through": "which words are struck through",
+    "text behind a scan": "a scan, read from the text stored behind its picture",
 }
 
 
