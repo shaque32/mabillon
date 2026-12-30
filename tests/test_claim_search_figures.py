@@ -68,6 +68,9 @@ KINDS: dict[str, tuple[list[str], list[str]]] = {
     ),
     "a gate": (["gate B12", "gate B-12"], ["gate B13", "gate C12", "gate B2"]),
     "yen": (["300 yen", "¥300", "JPY 300"], ["300 dollars", "$300", "300 pesos", "300 rupees"]),
+    "a currency no list knows": (["300 quatloos", "300 Quatloos"], ["300 dollars", "€300"]),
+    "won": (["300 won"], ["300 dollars", "300 yen"]),
+    "coins": (["0.5 btc", "0.5 bitcoin"], ["0.5 eth", "0.5 dollars"]),
     "Canadian dollars": (["C$300", "300 CAD", "CAD 300"], ["$300", "300 dollars", "USD 300"]),
     "the currency first": (["EUR 300", "300 euros"], ["$300", "USD 300", "GBP 300"]),
     "a volume": (["5 liters", "five litres"], ["5 gallons", "5 quarts", "15 liters"]),
@@ -126,11 +129,19 @@ def test_the_same_figure_in_another_form_passes(frame: str):
         # a length of credit is what somebody wrote, and no time between two records
         ("i will pay in 3 days", "30 days of credit", False),
         ("i need 30 days of credit", "30 days of credit", True),
+        ("room 214B", "room 214", False),
+        ("room 214", "room 214B", False),
+        ("4 people", "room 4", False),
+        ("$20-30", "$20-300", False),
         # what gives no other kind of figure passes
         ("send 300", "300 euros", True),
         ("20 for the lot", "20 pills", True),
         ("the 2 outboards", "two outboard motors", True),
         ("20 blue pills", "20 pills", True),
+        ("4 ppl", "four people", True),
+        ("300 plus tips", "$300", True),
+        ("300 this weeks rent", "$300", True),
+        ("300 dollars", "a 300 payment", True),
     ],
 )
 def test_a_figure_of_something_else(message: str, said: str, fine: bool):

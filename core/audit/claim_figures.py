@@ -44,6 +44,13 @@ _UNITS: dict[str, tuple[tuple[str, float], ...]] = {
     r"baht": (("baht", 1),),
     r"dirhams?|aed": (("dirhams", 1),),
     r"krone[rn]?|kronor|krona": (("kroner", 1),),
+    r"won|krw": (("won", 1),),
+    r"zlot(?:y|ys|ych)|pln": (("zloty", 1),),
+    r"rands?|zar": (("rand", 1),),
+    r"reais|brl": (("reais", 1),),
+    r"btc|bitcoins?": (("bitcoin", 1),),
+    r"eth|ether(?:eum)?": (("ether", 1),),
+    r"usdt|tether": (("tether", 1),),
     r"pounds?": (("pounds sterling", 1), ("ounces", 16)),
     r"lbs?": (("ounces", 16),),
     r"ounces?|oz|ozs": (("ounces", 1),),
@@ -274,10 +281,20 @@ A_DATE = re.compile(r"(?<![\w/.#$-])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\
 # the things a number counts: "20 pills", "20 of the blue pills"
 _THINGS = re.compile(
     r"[ -](?:(?:more|of|the|those|these|my|your|ur|his|her|their|full|small|large|big|new|old|extra"
-    r"|other)[ -])*(?:[a-z]+[ -])?(?P<w>(?!(?:plus|this|thus|yes|always|guys|its|hers|ours|yours"
-    r"|theirs|perhaps|besides|across|others|things|ones|times|does|needs|gets|is|was|has|lets|comes"
+    r"|other)[ -])*(?:(?!(?:this|that|plus|for|on|in|at|to|and|or|but|if|so|as|by|is|u|i|it|you|we"
+    r"|he|she|they)\b)[a-z]+[ -])?(?P<w>people|ppl|men|women|children|(?!(?:thanks|plus|this"
+    r"|thus|yes|always|guys|its|hers|ours|yours|theirs|perhaps|besides|across|others|things|ones|times|does|needs|gets|is|was|has|lets|comes"
     r"|goes|makes|takes|starts|says|sounds|works|looks|seems|costs|means|wants|gas|cans)\b)"
     r"[a-z]{2,}[a-rtv-z]s)\b",
+    re.I,
+)
+# "300 zloty": a word on a number that may be a currency or a unit no list here knows
+_NEXT = re.compile(
+    r" (?!(?:and|or|but|for|from|with|without|on|in|at|to|by|of|if|as|so|per|each|apiece|total|cash"
+    r"|more|less|now|then|today|tonight|tomorrow|before|after|when|because|while|that|which|who"
+    r"|payment|deposit|was|were|is|are|had|has|would|will|could|did|he|she|they|over|via|through"
+    r"|until|since|within|upfront|up|down|out|off|back|later|soon|plus|instead|only|too|also|this"
+    r"|the|his|her|their|both|not|no|extra|owed|due)\b)(?P<w>[a-z]{3,})\b",
     re.I,
 )
 _NTH = re.compile(r"(?<![\w-])(?P<n>\d{1,2})(?:st|nd|rd|th)\b", re.I)
@@ -348,7 +365,7 @@ def _group(family: str) -> str:
 def _things(f: Figure, text: str) -> str:
     """What a number with no unit counts in a text, as its first letters: "pill", or ""."""
     m = _THINGS.match(text, f.end) if not f.units else None
-    return m["w"].casefold()[:4] if m else ""
+    return m["w"].casefold().replace("ppl", "people")[:4] if m else ""
 
 
 def _squeezed(text: str) -> str:
@@ -372,6 +389,8 @@ def unlike(
     for f in read(said):
         before, after = said[: f.start], said[f.end :]
         if not f.units:
+            if re.search(r"\w$", before):  # the end of "49b4c1"
+                continue
             thing = _things(f, said)
             same = [(h, x) for h, x in counted if h.is_that(f)]
             of_them = _OF_THEM.match(after) and f.said.casefold() != "one"  # "one of them reads"
@@ -384,6 +403,12 @@ def unlike(
                 and thing not in words
                 and all(h.units or x and x not in said.casefold() for h, x in same)
             ):
+                return f.said
+            next_ = _NEXT.match(after)
+            if next_ and same and all(h.units for h, _ in same):  # "300 zloty", of 300 dollars
+                if next_["w"].casefold()[:4] not in words:
+                    return f"{f.said} {next_['w']}"
+            if not same and re.search(r"\d ?(?:-|–|to) ?$", before):  # "$20-300"
                 return f.said
             continue
         near = (0.25 if f.of("time") else 0.1) if _HEDGE.search(before) else 0
@@ -399,7 +424,12 @@ def unlike(
         ):
             continue  # "a day", "a pound", where no message gives another figure of such a thing
         return f.said
-    numbers = {f.value for f in held if not f.units}
+    numbers = {
+        f.value
+        for t in mine
+        for f in _held(t)
+        if not f.units and not _things(f, t) and not re.match(r"-?[a-z]\b", t[f.end :], re.I)
+    }
     tokens = {_squeezed(m[0]) for t in mine for m in _TOKEN.finditer(t)}
     for m in _PLACE.finditer(said):
         if re.fullmatch(rf"\d+|{NUMBER}", m["n"], re.I):
