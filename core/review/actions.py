@@ -1013,7 +1013,13 @@ def answer_zone_question(
             _now(clock),
             actor,
             zone_hold.ANSWER_ACTION,
-            {"device_id": device_id, "label": label, "zone": zone, "answer": answer},
+            {
+                "device_id": device_id,
+                "label": label,
+                "zone": zone,
+                "answer": answer,
+                zone_hold.FILE_KEY: zone_hold.file_of(conn, device_id),
+            },
         )
     return answer
 

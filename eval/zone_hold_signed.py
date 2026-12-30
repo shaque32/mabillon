@@ -21,7 +21,9 @@ THE RULE AS THIS REFERENCE READS IT
   named phones. If it names phones and none is in F: none when Z is a zone the examiner gave
   one of the named phones (core.zones.given_zones), else F. Then taken out: phones the
   examiner said kept their zone (the newest audit-log entry `device.zone_answer` for the phone
-  has answer "kept"). A phone whose zone the examiner gave is never in F, since a given zone is
+  has answer "kept", names the zone the file states and names the SHA-256 of the phone's file,
+  `source_sha256`: an answer for another file, or naming none, is not given). A phone whose
+  zone the examiner gave is never in F, since a given zone is
   read only where devices.timezone is empty (core.zones.device_zones,
   core.review.actions.set_device_zone refuses a phone whose file states a zone).
 - Never held: a window whose own words write a zone, read by
@@ -259,16 +261,21 @@ def read_case(conn: sqlite3.Connection) -> Case:
     kinds = {k for (k,) in conn.execute("SELECT kind FROM sources")}
     if "leapp" in kinds:
         raise NotImplementedError("a LEAPP source: its dated zone records are not modelled here")
-    file_zone, source_of = {}, {}
-    for did, sid, tz in conn.execute("SELECT id, source_id, timezone FROM devices ORDER BY id"):
+    file_zone, source_of, sha_of = {}, {}, {}
+    for did, sid, tz, sha in conn.execute(
+        "SELECT d.id, d.source_id, d.timezone, s.sha256 FROM devices d"
+        " JOIN sources s ON s.id = d.source_id ORDER BY d.id"
+    ):
         file_zone[did] = resolve_zone(tz) if tz else None
-        source_of[did] = sid
+        source_of[did], sha_of[did] = sid, sha
     newest: dict[str, str] = {}
     for (payload,) in conn.execute(
         "SELECT payload_json FROM audit_log WHERE action = ? ORDER BY seq", (ANSWER_ACTION,)
     ):
         p = json.loads(payload)
-        newest[str(p["device_id"])] = str(p.get("answer"))
+        did = str(p["device_id"])
+        same = p.get("zone") == file_zone.get(did) and p.get("source_sha256") == sha_of.get(did)
+        newest[did] = str(p.get("answer")) if same else ""
     given = {did: g[0] for did, g in given_zones(conn).items()}
     records: dict[str, tuple[datetime, datetime]] = {}
     for sid, payload in conn.execute(

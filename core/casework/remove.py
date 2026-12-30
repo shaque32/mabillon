@@ -73,6 +73,12 @@ def _blockers(conn: sqlite3.Connection, source_id: str) -> list[str]:
     named = logged_names(conn)
     if any(named.get(d) for d in devices):
         out.append("document names for its phone (clear them under Who used each phone)")
+    # So is a zone the expert gave the phone: another phone under the same id would be read in it.
+    from core.zones import given_zones, set_aside_zones
+
+    given = {**given_zones(conn), **set_aside_zones(conn)}
+    if any(d in given for d in devices):
+        out.append("a time zone given for its phone (clear it under Who used each phone)")
     owners = [f"person:{d}:owner" for d in devices]
     if (
         owners

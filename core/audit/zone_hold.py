@@ -49,11 +49,14 @@ from core.audit.checks import _trace
 from core.audit.checks._common import reads_kept
 from core.contracts import Assumption, CheckOutcome, CheckResult, TimeWindow
 
-HOLD_VERSION = "1.0.0"
+HOLD_VERSION = "1.0.1"
 
 # The examiner's answer for one phone (core/review/actions.answer_zone_question). The audit log
 # is the record: the newest entry for a device is its answer.
 ANSWER_ACTION = "device.zone_answer"
+# The key of an answer's audit-log entry that names the SHA-256 of the phone's file it was given
+# for (1.0.1): an answer stands only while the phone's file is that file.
+FILE_KEY = zones.FILE_KEY
 KEPT, OTHER, UNKNOWN = "kept", "other", "unknown"
 # Signed words, exactly as approved (SIGNED.md): the question and its three answers, in order.
 QUESTION = "Was this phone in {zone} on every date its claims name?"
@@ -99,17 +102,23 @@ class Answer:
 
 def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, Answer]:
     """Device id -> the examiner's newest answer for it (given at or before `by`, when given).
-    An answer is for the zone it named: once the file states another zone for the phone (a new
-    import), the question is asked again."""
+    An answer is for the zone it named and the file it was given for: once the file states
+    another zone for the phone, or the phone's file is another file (one removed and another
+    added under its name: its SHA-256 differs), the question is asked again. An answer that
+    names no file (one given before 1.0.1) counts as not given."""
     newest: dict[str, Answer] = {}
+    files: dict[str, str] = {}
     try:
         rows = conn.execute(
             "SELECT actor, at_utc, payload_json FROM audit_log WHERE action = ? ORDER BY seq",
             (ANSWER_ACTION,),
         ).fetchall()
         stated = {
-            did: zones.resolve_zone(tz)
-            for did, tz in conn.execute("SELECT id, timezone FROM devices")
+            did: (zones.resolve_zone(tz), sha)
+            for did, tz, sha in conn.execute(
+                "SELECT d.id, d.timezone, s.sha256 FROM devices d"
+                " JOIN sources s ON s.id = d.source_id"
+            )
         }
     except db.OperationalError:  # a database without the audit log
         return {}
@@ -121,7 +130,13 @@ def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, A
         newest[did] = Answer(
             did, str(p.get("label") or ""), str(p["zone"]), str(p["answer"]), actor, at
         )
-    return {did: a for did, a in newest.items() if stated.get(did) == a.zone}
+        files[did] = str(p.get(FILE_KEY) or "")
+    return {did: a for did, a in newest.items() if stated.get(did) == (a.zone, files[did])}
+
+
+def file_of(conn: sqlite3.Connection, device_id: str) -> str:
+    """The SHA-256 of the file a phone was imported from, which an answer names (FILE_KEY)."""
+    return zones.device_files(conn).get(device_id, "")
 
 
 def asked(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
