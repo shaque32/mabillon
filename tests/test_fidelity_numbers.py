@@ -19,6 +19,7 @@ from eval.fidelity.check_counts import Counts
 from eval.fidelity.levelled import level, placed
 from eval.fidelity.near_misses import texts_in
 from eval.fidelity.numbers import numbers
+from eval.fidelity.other_numbers import with_another
 from eval.fidelity.printed_beside import words
 from tests import test_page_faults as product
 
@@ -125,17 +126,51 @@ def test_the_products_own_pairs_are_read_the_same(monkeypatch, quoted, held) -> 
 def test_random_quotes_are_read_the_same(monkeypatch) -> None:
     r = random.Random(12)  # noqa: S311 - test data
     seen = 0
-    for _ in range(4000):
+    for _ in range(6000):
         messages = [_message(r) for _ in range(r.randint(1, 3))]
         if r.random() < 0.1:
             messages[0] += TEXTS_APART + _message(r)
         if r.random() < 0.3:
             messages.append(re.sub("[$%\u20ac]", "", messages[0]))
         quote = _quote(r, r.choice(messages))
+        if r.random() < 0.3:  # another number than the message's
+            quote = re.sub(r"\d+", lambda m: r.choice((m[0], "900", "7")), quote)
         if words(quote):
             seen += 1
             assert _differ(monkeypatch, quote, messages) == [], (quote, messages)
-    assert seen > 3500
+    assert seen > 5000
+
+
+# a line of an exhibit, a message, and whether it holds the whole line but for a number, so that the
+# words after the colon are not found alone
+OTHER = (
+    ("owe him 500: call now", "owe him 500.50: call now", True),
+    ("500: call me now", "$500: call me now", True),
+    ("we want 2: call me now", "we want 2 1/2: call me now", True),
+    ("$500 for the car: call me now", "\u20ac500 for the car: call me now", True),
+    ("he owes 900 - call me now", "he owes 500 - call me now", True),
+    ("he owes - 900: call me now", "he owes - 500: call me now", True),
+    ("Petrov: 900 - call me now", "Petrov: 500 - call me now", True),
+    ("he owes 900 ... car: call me now", "he owes 500 for the car: call me now", True),
+    ("call him: bring 900 now", "call him: bring 500 now", False),  # the number stands after it
+    ("3) call me now", "4) call me now", False),  # a numbered line
+    ("8:14 PM 3: call me now", "8:14 PM 4: call me now", False),
+    ("Petrov: call me now", "call me now", False),
+    ("Petrov 900: call me now", "call me now", False),
+    ("he owes 1500: call me now", "he owes 1,500: call me now", False),  # the same number
+    ("he owes 500: call me now", "he owes 500: call me now", False),
+)
+
+
+@pytest.mark.parametrize(("line", "held", "other"), OTHER)
+def test_a_line_held_but_for_a_number_is_not_found_by_its_last_words(
+    monkeypatch, line, held, other
+) -> None:
+    front = max(m.end() for m in re.finditer(r"[:)-] ", line))
+    assert with_another(held, line, front) is other
+    assert _differ(monkeypatch, line, [held]) == []
+    # nor in a message that holds no more than those words, while the first one is in the case
+    assert _differ(monkeypatch, line, [held, line[front:]]) == []
 
 
 def test_random_numbers_are_read_whole_the_same() -> None:

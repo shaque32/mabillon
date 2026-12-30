@@ -1082,6 +1082,64 @@ def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) 
 
 
 @pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        *(
+            (f"owe him 500{mark}call now", (f"owe him {number}{mark}call now",))
+            for mark in (": ", " - ", " \u2013 ", ") ", "] ", "| ")
+            for number in ("500.50", "500,50", "-500", "1,500", "2 500", "$500", "500%", "500k")
+        ),
+        ("owe him 2: call now", ("owe him 2 1/2: call now",)),
+        ("owe him 500: call now", ("owe him 500.50, call now",)),
+        ("owe him 500: call now", ("owe him 900: call now",)),
+        ("$500 for the car: call me now", ("\u20ac500 for the car: call me now",)),
+        ("500 for the car: call me now", ("$500 for the car: call me now", "ok call me now")),
+        ("Petrov: owe him 500", ("Petrov: owe him $500", "owe him 500")),
+        # the number stands in front of the second mark only
+        ("he owes - 900: call me now", ("he owes - 500: call me now",)),
+        ("Petrov: 900 - call me", ("Petrov: 500 - call me",)),
+        ("owe him 500 ... for it: call now", ("owe him 500.50 ok for it: call now",)),
+        ("nuzhno 500: pozvoni seychas", ("нужно 500.50: pozvoni seychas",)),
+        ("нужно 500: call now", ("nuzhno 500.50: call now",)),
+        ("owe him 500: call now 8:03 PM", ("owe him 500.50: call now",)),
+    ],
+)
+def test_the_last_words_are_no_match_where_the_line_has_another_number(conn, line, held) -> None:
+    held = tuple(t.replace("2 500", "2\u00a0500") for t in held)
+    _say(conn, *held)
+    index = Index.from_db(conn)
+    assert not find(line, index).found and not find_every(line, index, times=True).found
+    lk = look_up(conn, line, 1, index)
+    assert (lk.found, lk.loose, lk.near) == (0, 0, 1)
+    lk = look_up(conn, line.removesuffix(" 8:03 PM"), 1, index, whole=True)
+    assert (lk.found, lk.loose) == (0, 0) and "Found in" not in lookup_note(lk)
+    section = exhibit_section(conn, _add(conn, line))
+    assert "0 of 1 quoted message found" in section
+    assert "same words with other symbols or numbers are in 1 message. Check" in section
+    assert "1 of 1 quoted message not located" in request_letter(conn)
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        ("Petrov: owe him 500", ("owe him 500",)),
+        ("Petrov 3/14/2026: owe him 500", ("owe him 500", "owe him 500.50")),
+        ("Exhibit 3: call me now", ("call me now",)),
+        ("3) call me now", ("4) call me later", "call me now")),
+        ("3) call me now", ("4) call me now",)),  # a list's own number says nothing
+        ("owe him 1500: call now", ("owe him 1,500: call now",)),
+        ("owe him 5 \u20ac: call now", ("owe him \u20ac5: call now",)),
+        ("owe him 500: call now", ("owe him 500: call now", "owe him 500.50: call now")),
+        ("owe him: call now", ("owe her 500: call now",)),
+    ],
+)
+def test_the_last_words_still_match_where_no_message_has_another_number(conn, line, held) -> None:
+    _say(conn, *held)
+    index = Index.from_db(conn)
+    assert find(line, index).total == 1 and len(find_every(line, index).found) == 1
+
+
+@pytest.mark.parametrize(
     ("quoted", "held"),
     [
         ("Petrov: 500 to the lot", "$500 to the lot"),

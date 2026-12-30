@@ -360,8 +360,8 @@ class CaseExhibits:
         """As written, all of a part is looked for, then what follows each label, then the same
         without a time printed after it, which a message holds only at its end; the first of these
         that any message holds. Words that cut a number of a message short are not held by it.
-        Where a message holds one of these but for such a number, what follows a later label is
-        not looked for, in any message."""
+        Where a message holds one of these but for a number, what follows a later label is not
+        looked for, in any message."""
         starts = cores(text)
         spots = [len(text) - len(x) for x in starts]
         shorter = [ends(x) for x in starts]
@@ -377,7 +377,11 @@ class CaseExhibits:
         out: dict[str, str] = {}
         cut: dict[str, int] = {}  # held but for a number, and where in the part those words start
         core = text
-        for at, said, timed in tries:
+        for k, (at, said, timed) in enumerate(tries):
+            for a, x, _ in tries[:k]:
+                if a < at and not any(y < at for y in cut.values()):
+                    for i in self.counts.numbered(x, at - a):
+                        cut.setdefault(i, a)
             if any(x < at for x in cut.values()):
                 continue
             for i in self.counts.holding(said):
