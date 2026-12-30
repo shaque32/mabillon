@@ -2,7 +2,7 @@
   "sms": {"kind": "message", "dedupe": "message_row_id"},
   "callhistory": {"kind": "call"},
   "addressbook": {"kind": "contact"},
-  "get_sms_mms": {"kind": "message", "dedupe": "msg_id"},
+  "get_sms_mms": {"kind": "message"},
   "get_sms_mms_mms": {"kind": "message", "dedupe": "msg_id"},
   "get_googlemessages": {"kind": "message", "dedupe": ["conversation_id", "message_timestamp", "direction", "message_sender"]},
   "get_calllog": {"kind": "call"},
@@ -28,6 +28,6 @@
   "get_whatsapp_call_logs": {"kind": "call"},
   "get_viber": {"kind": "call"},
   "get_line_calls": {"kind": "call"},
-  "whatsappcallhistory": {"kind": "call"},
+  "whatsappcallhistory": {"kind": "call", "dedupe": "call_id"},
   "linecalls": {"kind": "call"}
 }

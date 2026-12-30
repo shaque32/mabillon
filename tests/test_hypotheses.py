@@ -874,7 +874,7 @@ _ODD_TIMES = (
 
 def _every_phone_row(case: explain.Case, sid: str) -> list[explain.Row]:
     sql = f"{explain._PHONE_MESSAGES} UNION ALL {explain._PHONE_CALLS}"
-    return [explain._phone_row(r) for r in case.conn.execute(sql, (sid, sid))]
+    return [explain._phone_row(case, r) for r in case.conn.execute(sql, (sid, sid))]
 
 
 def test_records_read_by_day_are_the_ones_in_the_window(conn):
@@ -1668,7 +1668,7 @@ def _late_spelling(zone: str, ident: str = "9195550102") -> list[str]:
 def test_day_boundary_reads_no_other_spelling_as_the_party():
     # explain 1.2.0 (#323) is for the receiver guard (`_sides`), not a fold; 1.2.1 (#372) and
     # 1.2.2 (#392) are wording only
-    assert explain.VERSION == "1.2.4"
+    assert explain.VERSION == "1.2.5"
     assert _late_spelling("America/New_York") == []
     assert _late_spelling("America/Mexico_City") == []
     assert _late_spelling("America/Mexico_City", "+1 919 555 0102") == []

@@ -815,6 +815,7 @@ SENTENCES: dict[str, Callable[[dict, Ids], Said]] = {
     "case.create": lambda p, n: Said(f"Created the case {q(_s(p, 'name'))}."),
     "case.import": _case_import,
     "case.remove_file": _remove_file,
+    "case.wipe_removed": lambda p, n: Said("Wiped the removed file's rows from the case."),
     "case.backup": _case_backup,
     "case.encrypt": _case_encrypt,
     "case.passphrase": lambda p, n: Said("Changed the case's passphrase."),

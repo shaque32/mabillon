@@ -26,6 +26,7 @@ from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
 from eval.fidelity.not_tested import untrue
 from eval.fidelity.phone_zones import HELD, WRITTEN, PhoneZones, ends, reread
+from eval.fidelity.usable import Usable
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
 _IDS = rf"(?:{ID}(?:, {ID})*)"
@@ -86,6 +87,14 @@ class Statements:
                 " WHERE s.status = 'confirmed'",
             ):
                 self.tied |= {self.account.get(i, "") for (i,) in self.c.execute(sql)}
+        # records the import lists as possible copies, and as MMS that may have more receivers
+        self.copies: set[str] = set()
+        self.fewer: set[str] = set()
+        if "source_coverage" in held:
+            for (x,) in self.c.execute("SELECT payload_json FROM source_coverage"):
+                p = json.loads(x)
+                self.copies |= {*(p.get("numbered_copy_records") or [])}
+                self.fewer |= {*(p.get("messages_that_may_have_more_receivers") or [])}
         self.read: Counter[str] = Counter()
         self.bad: list[tuple[str, str]] = []
 
@@ -114,11 +123,17 @@ class Statements:
         return [str(s)] if s else [], [str(x) for (x,) in to if x]
 
     def when(self, rid: str) -> datetime | None:
-        ts = self._one("ts_utc", rid)
+        ts = Usable(self.c).of(rid)
         if not ts:
             return None
         t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
         return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+    def empty(self, rid: str) -> bool:
+        """A message with nothing to read in it: no letter, sign or picture, and no attachment."""
+        words = "".join(ch for ch in str(self._one("body", rid) or "") if ch.isprintable())
+        held = self.c.execute("SELECT 1 FROM attachments WHERE message_id = ?", (rid,)).fetchone()
+        return not words.replace("\ufffc", "").strip() and held is None
 
     # ---- the sentences
 
@@ -375,6 +390,31 @@ class Statements:
             "calls with no kind stored",
             rf"{_WHAT} do not say their kind[^:]*: (?P<ids>{_IDS})",
             every(lambda i: "stores one" if i in self.stated else ""),
+        )
+        listed_by = r"(?:is|are) listed by the import as a possible copy of another row"
+        each(
+            "possible copies the import lists",
+            rf"(?P<n>\d+) of the matching (?P<what>calls) {listed_by}[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "" if i in self.copies else "is not listed as one"),
+        )
+        each(
+            "possible copies the import lists",
+            rf"(?P<n>\d+) of the matching messages {listed_by}",
+            lambda m: (
+                []
+                if 1 <= int(m["n"]) <= (k := len({*cited} & self.copies))
+                else [f"{k} of the records cited are listed as one"]
+            ),
+        )
+        each(
+            "messages with no words",
+            rf"{_WHAT} have no words and no attachment stored[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "" if self.empty(i) else "holds words or an attachment"),
+        )
+        each(
+            "MMS that may have more receivers",
+            rf"{_WHAT} are sent MMS whose source writes one receiver[^:]*: (?P<ids>{_IDS})",
+            every(lambda i: "" if i in self.fewer else "is not listed as one"),
         )
         each(
             "records with no time",

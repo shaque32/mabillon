@@ -54,6 +54,9 @@ def format_local(utc: datetime | None, zone: ZoneInfo | None, raw: str | None) -
         return f"time unknown (source shows {raw!r})" if raw else "time unknown"
     if zone is None:
         return f"{utc:%Y-%m-%d %H:%M:%S} UTC (device zone unknown)"
-    local = utc.astimezone(zone)
+    try:
+        local = utc.astimezone(zone)
+    except OverflowError:  # a date at the edge of the calendar has no local time
+        return format_local(None, zone, raw)
     off = local.strftime("%z")
     return f"{local:%Y-%m-%d %H:%M:%S} {local.tzname()} (UTC{off[:3]}:{off[3:]})"

@@ -614,7 +614,10 @@ def _near(ts_utc: str) -> tuple[str, str]:
     ts = parse_ts(ts_utc)
     span = timedelta(seconds=MIRROR_SECONDS)
     fmt = "%Y-%m-%dT%H:%M:%SZ"
-    return (ts - span).astimezone(UTC).strftime(fmt), (ts + span).astimezone(UTC).strftime(fmt)
+    try:
+        return (ts - span).astimezone(UTC).strftime(fmt), (ts + span).astimezone(UTC).strftime(fmt)
+    except OverflowError:  # a date at the edge of the calendar: that very time alone
+        return ts_utc, ts_utc
 
 
 def _message_mirrors(records: Records, mid: str, ts: str | None, body: str) -> list[str]:

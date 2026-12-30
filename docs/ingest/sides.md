@@ -24,7 +24,8 @@ decides.
 - **Stated direction (S):** every Direction, Type, Folder and Status the record writes, one written
   twice or in a second column included, each read alone, then together.
   - Direction, Type and Folder count when their first word (lower case) is incoming, received,
-    inbox or in (received), or outgoing, sent, outbox or out (sent). (The import check's plain
+    inbox or in (received), or outgoing, sent or out (sent). Outbox was read as sent until
+    cellebrite 0.5.5: it holds what has not been sent (row MU). (The import check's plain
     reader, like ufdr-check, does not read a message's Type: on a UFDR it names the kind, Sms or
     Mms.)
   - Status counts only when it is received or incoming, or sent or outgoing.
@@ -35,6 +36,16 @@ decides.
   - Read together, S is **Both** when one column says sent and another received; else **Sent**
     or **Received**; else **None**.
   - **Status alone:** S comes only from Status (Direction, Type and Folder state nothing).
+- **Not shown as sent (U):** a message's Direction, Folder or Status that holds any word outside
+  one closed list, or a Type that says draft, unsent, outbox, failed, pending, queued, sending,
+  scheduled, undelivered, or not sent or delivered. The list is the words that fit a message sent or received: sent,
+  outgoing, out, delivered, received, incoming, inbox, in, read, unread, seen, unseen, viewed,
+  opened, played, unknown, default and none, and the plain words beside them ("Sent Items",
+  "Delivered to recipient"). Outbox, inbox and unsent are one word however a tool parts them ("OutBox",
+  "Out-box", "un-sent"); "box" beside any other word but "sent" is outside the list. So "Unsent", "Not sent", "Draft", "Failed", "Sent (failed)", a folder
+  such as "Recents" and a word of another language are all U: a word Mabillon does not know never
+  reads as sent. Unknown and Default are the tool's words for a state it does not give. U is a
+  **draft** when a word of it is draft, unsent or outbox, or it says not (or never) sent.
 - **Sender owner (O):** what the record says about whether its sender is the phone's owner.
   - The marks read: the IsPhoneOwner of every From model (and every Parties model with role
     From; a top-level SMS or MMS also its Participants), even one that names no one; when the
@@ -74,13 +85,14 @@ decides.
 
 | Row | S | O | R, other | Stored direction | Stored sides | Counter (attention line), flag |
 |---|---|---|---|---|---|---|
-| M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree` |
+| M1 | Both | any | any | unknown | none | `messages_direction_columns_disagree`, flag `direction_columns_disagree`; listed as MU's are |
 | M1' | any | two senders that are not one, or a party written two ways ("Written twice") | any | unknown | none | `messages_sides_written_twice`, flag `sides_written_twice` |
 | M2 | any | Both; or, with S None, No while the sender is a known owner | any | unknown | none | `messages_owner_marks_disagree`, flag `owner_marks_disagree` |
 | M3 | any | any | sender also receiver | unknown | none | `messages_sender_also_receiver`, flag `sender_also_receiver` |
 | M4 | Sent | No with the owner known for the app, or Other | any | unknown | none | `messages_direction_disagrees_with_owner_marks`, flag `direction_disagrees_with_owner_marks` |
 | M5 | Sent | None | R yes | unknown | none | same as M4 |
 | M6 | Received | Yes | R no | unknown | none | same as M4 |
+| MU | any, with U; not where the record shows it received (S Received, or S None with O No or Other or R yes), unless U is a draft | any left | any | unknown | the receivers as written, no sender | `messages_not_shown_as_sent`, flag `not_shown_as_sent` |
 | M7 | Sent, by Status alone | not Yes, sender not a known owner | | unknown | as written | `messages_direction_only_in_status`, flag `direction_only_in_status` |
 | M8 | Received, by Status alone | not No with the owner known for the app | R no, and no receiver a known owner (with the sender none) | unknown | as written | same as M7 |
 | M8' | Received, by Status alone | not Yes, sender not a known owner; the sender is the app itself (M11') | any | unknown | as written | same as M7 |
@@ -99,6 +111,24 @@ not say which way it went. Until cellebrite 0.5.1 these were stored incoming, so
 showed as received (fidelity run of 2026-12-22, public iOS 15 UFDR). For the same reason the marks
 do not back up a Status that alone says received (M8'). A direction the source states in any other
 column (M9, M10) is still read as stated.
+
+A message of rows M1 to M6 that also says U, draft or not, is stored with no direction and no sides
+as its row says, and is listed as MU's are too (counter `messages_not_shown_as_sent`, flag
+`not_shown_as_sent`); so is every M1 message, with each column that states a direction: whether it
+went out is not known. An owner mark that disagrees says nothing of the sending and lists nothing.
+
+MU (cellebrite 0.5.5): the sender's account is still recorded, but no one is stored as having sent
+the message, and what its columns say is kept in the coverage record
+(`messages_not_shown_as_sent`), printed beside it wherever it is cited, and read by the time
+check, which never dates a claim by such a message. A state that may name a person (an address, a
+number of four digits or more, or longer than 60 characters) is listed without its value. A message
+the record shows as received that says Failed or Pending keeps its sides and is listed
+(`status_not_read`). On the three public phones no Status, Folder or Type holds such a word but
+Folder "Recents", on 14 rows of the iOS phone that have no words and no direction.
+
+A message with no words and no attachment is imported and listed (`no_body_or_attachment`). No check
+counts it as a message or takes it as contact; it holds an absence, an "exactly" and an "at most"
+open. One with only an attachment is a message like any other.
 
 "As written" means the following:
 - The sender is the first From (or Parties with role From).

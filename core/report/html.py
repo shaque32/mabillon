@@ -109,7 +109,7 @@ from core.contracts import (
     VerdictDecision,
     display_tier,
 )
-from core.enrich.local_time import epoch_note
+from core.enrich.local_time import epoch_note, parse_utc
 from core.enrich.records import TEXTS_APART, side_row
 from core.hypotheses import explain
 from core.identity import aliases
@@ -118,7 +118,9 @@ from core.ingest import forwarded, tested
 from core.ingest.account_codes import decoder
 from core.ingest.cellebrite_common import (
     LENGTHS_WRITTEN_KEY,
+    MORE_RECEIVERS_KEY,
     NO_SIDE_KEY,
+    NOT_SENT_KEY,
     SEVERAL_ON_A_SIDE_KEY,
     UNREAD,
 )
@@ -149,6 +151,7 @@ from core.review.status import (
 from core.review.status import verdict_label as _verdict_label
 from core.review.withheld import Withheld, forbidden_word
 from core.review.withheld import summary as withheld_summary
+from core.usable_time import UsableTimes
 from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 
 # 0.4.0 (#76): a "Quote check" row in Versions and the run line, and a call's UTC and printed
@@ -338,6 +341,11 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
+# 0.58.0: a record dated outside 1990 to the import day plus two days is shown as one with no usable
+#   time, with what the file prints, and is in no gap, pace, span or chart (core/usable_time.py).
+# 0.59.0: beside a cited message whose file does not show it as sent (a draft, one that failed), a
+#   line says what its columns say, and that no sender is stored; beside a sent MMS from a LEAPP
+#   output, that it may have gone to more people than it names (`held_message_note`).
 # 0.60.0: the Timeline does not compare a phone the examiner said was in another zone, and says
 #   when a phone's zone is stated by its file alone, or in words Mabillon does not read; a zone
 #   given to such a phone is listed in Limitations with the file's words.
@@ -1144,6 +1152,9 @@ def _limitations(
                 "in the parts listed here are not in the evidence Mabillon reviewed, and times it "
                 f"could not read are not used.<ul>{lis}</ul></li>"
             )
+        if cov.unusable_time is not None:
+            said = import_coverage.render(cov.unusable_time, q, e)
+            items.append(f"<li>In {q(cov.file_name)}, {said}</li>")
     # the labels this report's claims carry are defined; the rule that AI review alone never
     # makes a claim supported is stated whatever labels occur
     supported = (
@@ -1282,11 +1293,11 @@ def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     got = (
         table
         and conn.execute(
-            f"SELECT ts_utc FROM {table} WHERE id = ?",  # noqa: S608
+            f"SELECT source_id, ts_utc FROM {table} WHERE id = ?",  # noqa: S608
             (item.record_id,),
         ).fetchone()
     )
-    at = datetime.fromisoformat(got[0]) if got and got[0] else None
+    at = got and UsableTimes(conn)(got[0], datetime.fromisoformat(got[1]) if got[1] else None)
     return about_a_day.record_note(window, at) or ""
 
 
@@ -1309,6 +1320,38 @@ def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
     return f"{e(GROUP_CALL)} {everyone}."
 
 
+NOT_STATED = "The file does not say whether this message was sent or is a draft."
+NOT_SENT = "The file does not show this message as sent:"
+NOT_SENT_END = "No sender and no direction is stored for it."
+MORE_RECEIVERS = (
+    "LEAPP may leave out some of the people an MMS went to, so this one may have gone to more "
+    "people than it names."
+)
+
+
+def held_message_note(conn: sqlite3.Connection, record_id: str) -> str:
+    """Why a message is stored with no sender when its own record names one, or that it may have
+    gone to more people than it names, as HTML: what the import listed for it. "" for any other
+    record."""
+    if not record_id.startswith("msg:"):
+        return ""
+    payload = _import_payload(conn, record_id)
+    lines = []
+    said = (payload.get(NOT_SENT_KEY) or {}).get(record_id)
+    if said is not None:
+        each = " and ".join(
+            f"its {e(col)} "
+            + ("is empty" if v == "" else f'is "{q(v)}"' if v else "is not one Mabillon reads as "
+               "sent")
+            for col, v in said
+        )  # fmt: skip
+        lines.append(f"{e(NOT_SENT)} {each}." if said else e(NOT_STATED))
+        lines.append(e(NOT_SENT_END))
+    if record_id in (payload.get(MORE_RECEIVERS_KEY) or ()):
+        lines.append(e(MORE_RECEIVERS))
+    return " ".join(lines)
+
+
 def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
     """What a record writes twice and Mabillon stores none of, as HTML: everyone it names, where
     it is stored with no side for that, and a call's two lengths. "" for any other record."""
@@ -1323,14 +1366,19 @@ def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
 
 def _import_lists(conn: sqlite3.Connection, record_id: str, *keys: str) -> dict:
     """What the import listed for a record under each of these keys of its coverage."""
+    payload = _import_payload(conn, record_id)
+    return {k: v for k in keys if (v := (payload.get(k) or {}).get(record_id))}
+
+
+def _import_payload(conn: sqlite3.Connection, record_id: str) -> dict:
+    """The coverage of the import a message or call came from."""
     table = "calls" if record_id.startswith("call:") else "messages"
     row = conn.execute(
         f"SELECT s.payload_json FROM {table} r JOIN source_coverage s"  # noqa: S608
         " ON s.source_id = r.source_id WHERE r.id = ?",
         (record_id,),
     ).fetchone()
-    payload = json.loads(row[0]) if row else {}
-    return {k: v for k in keys if (v := (payload.get(k) or {}).get(record_id))}
+    return json.loads(row[0]) if row else {}
 
 
 def _accounts_named(conn: sqlite3.Connection, record_id: str, codes: Iterable[str]) -> str:
@@ -1367,14 +1415,16 @@ TWO_LENGTHS = "This call writes two different lengths, and none is stored:"
 
 
 def item_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
-    """What Mabillon says beside a cited record: as HTML: that it holds two different texts, that
-    it is a call naming several people, what it writes twice with none stored, or that it is from a
-    day near the claim's (`near_day_note`); "" for every other record."""
+    """What Mabillon says beside a cited record, as HTML: that it holds two different texts, that
+    it is a call naming several people, what it writes twice with none stored, that the file does
+    not show it as sent or may leave out receivers of it, or that it is from a day near the
+    claim's (`near_day_note`); "" for every other record."""
     text = invariants.record_text(conn, item.record_id) or ""
     two = TWO_TEXTS if item.record_id.startswith("msg:") and TEXTS_APART in text else ""
     several = group_call_note(conn, item.record_id) if item.record_id.startswith("call:") else ""
     twice = written_twice_note(conn, item.record_id)
-    return " ".join(x for x in (e(two), several, twice, e(near_day_note(conn, item))) if x)
+    held = held_message_note(conn, item.record_id)
+    return " ".join(x for x in (e(two), several, twice, held, e(near_day_note(conn, item))) if x)
 
 
 def record_line(
@@ -1388,7 +1438,7 @@ def record_line(
         return f"{record_line(conn, record_id)}<br><strong class='warn'>{warning}</strong>"
     if record_id.startswith("msg:"):
         r = conn.execute(
-            "SELECT m.ts_utc, m.ts_raw, a.identifier, a.display_name, t.app, t.title"
+            "SELECT m.ts_utc, m.ts_raw, a.identifier, a.display_name, t.app, t.title, m.source_id"
             " FROM messages m LEFT JOIN accounts a ON a.id = m.sender_account_id"
             " LEFT JOIN threads t ON t.id = m.thread_id WHERE m.id = ?",
             (record_id,),
@@ -1397,18 +1447,30 @@ def record_line(
             sender = " ".join(x for x in (r[2], f"({r[3]})" if r[3] else None) if x)
             return (
                 f"{e(r[4])} message from {q(sender or 'unknown sender')} in thread "
-                f"{q(r[5] or '(untitled)')}; UTC {e(r[0] or 'not given')}, "
+                f"{q(r[5] or '(untitled)')}; {_utc_words(conn, r[6], r[0])}, "
                 f"as printed {q(r[1] or 'not given')}{e(epoch_note(r[1], r[0]))}"
                 f"{_side_note(conn, record_id, 'service')}"
             )
     text = invariants.record_text(conn, record_id)
     if text is not None and record_id.startswith("call:"):
-        r = conn.execute("SELECT ts_utc, ts_raw FROM calls WHERE id = ?", (record_id,)).fetchone()
+        r = conn.execute(
+            "SELECT ts_utc, ts_raw, source_id FROM calls WHERE id = ?", (record_id,)
+        ).fetchone()
         return (
-            f"{q(text)}; UTC {e(r[0] or 'not given')}, as printed {q(r[1] or 'not given')}"
+            f"{q(text)}; {_utc_words(conn, r[2], r[0])}, as printed {q(r[1] or 'not given')}"
             f"{e(epoch_note(r[1], r[0]))}{_side_note(conn, record_id, 'kind')}"
         )
     return q(text) if text is not None else "record not found"
+
+
+def _utc_words(conn: sqlite3.Connection, source_id: str, ts_utc: str | None) -> str:
+    try:
+        at = parse_utc(ts_utc)
+    except ValueError:  # a stored time no one can read is shown as it stands
+        return f"UTC {e(ts_utc or '')}"
+    if at is not None and UsableTimes(conn)(source_id, at) is None:
+        return "no usable time"
+    return f"UTC {e(ts_utc or 'not given')}"
 
 
 def _side_note(conn: sqlite3.Connection, record_id: str, what: str) -> str:

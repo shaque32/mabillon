@@ -39,11 +39,16 @@ from core.ingest import forwarded as forwarded_records
 from core.ingest.account_codes import decoder
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
+    MORE_RECEIVERS_KEY,
+    NAMES_A_SENDER_KEY,
     NO_SIDE_KEY,
+    NOT_SENT_KEY,
     NUMBERED_COPIES_KEY,
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
+    says_unsent,
 )
+from core.usable_time import UsableTimes
 from core.zones import device_zones, reading_as, reading_phones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
@@ -181,6 +186,52 @@ def numbered_copies(conn: sqlite3.Connection) -> set[str]:
     return out
 
 
+def listed_messages(conn: sqlite3.Connection, key: str) -> set[str]:
+    """Every message id an import lists under `key` of its coverage record (a list, or a record
+    of more by id)."""
+    out: set[str] = set()
+    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+        try:
+            out.update(json.loads(payload_json).get(key) or [])
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out
+
+
+def written_not_sent(conn: sqlite3.Connection) -> set[str]:
+    """The messages an import lists as not shown as sent by a word that says so (a draft, one
+    waiting or failed) and that name nobody else as their sender: written on the phone, whoever
+    they were for."""
+    out: set[str] = set()
+    for (payload_json,) in conn.execute("SELECT payload_json FROM source_coverage"):
+        try:
+            listed = json.loads(payload_json).get(NOT_SENT_KEY) or {}
+            out |= {i for i, said in listed.items() if any(v and says_unsent(v) for _, v in said)}
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return out - listed_messages(conn, NAMES_A_SENDER_KEY)
+
+
+# what a stored text can hold and still have no words: white space, marks with no width, and the
+# character a phone puts where an attachment sits
+_NO_WORDS = "".join(map(chr, (*range(9, 14), 32, 160, *range(0x200B, 0x2010), 0xFEFF, 0xFFFC)))
+
+
+def messages_with_no_words(conn: sqlite3.Connection) -> set[str]:
+    """The messages stored with no words and no attachment: a notice an app wrote with no text (a
+    member added, a chat made), an item the export does not hold (a location, a poll, a deleted
+    message), or an empty row. Which of them it is the case does not say, so none is a message
+    for a count, and none shows or rules out contact."""
+    return {
+        mid
+        for (mid,) in conn.execute(
+            "SELECT id FROM messages WHERE trim(body, ?) = ''"
+            " EXCEPT SELECT message_id FROM attachments",
+            (_NO_WORDS,),
+        )
+    }
+
+
 def calls_with_two_lengths(conn: sqlite3.Connection) -> dict[str, set[str]]:
     """The calls whose record writes two different lengths, so that none is stored, as the import
     listed them: `answered`, each above 0, and `open`, one of them 0 or not read."""
@@ -254,6 +305,7 @@ class CaseData:
         self.conn = conn
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.sources: dict[str, SourceInfo] = read_sources(conn)
+        self.usable = UsableTimes(conn)
         self.accounts: dict[str, Account] = {
             r[0]: Account(*r)
             for r in conn.execute(
@@ -270,6 +322,19 @@ class CaseData:
         # twice, so no count may pass or fail on them
         self.numbered_copies: set[str] = (
             numbered_copies(conn) if "source_coverage" in tables else set()
+        )
+        self.no_words: set[str] = messages_with_no_words(conn)
+        # messages the source does not show as sent (a draft, a failed or unsent message): its
+        # words went to nobody that a record shows, so no time or contact rests on it
+        self.not_sent: set[str] = (
+            listed_messages(conn, NOT_SENT_KEY) if "source_coverage" in tables else set()
+        )
+        self.written_not_sent: set[str] = (
+            written_not_sent(conn) if "source_coverage" in tables else set()
+        )
+        # messages whose source writes one receiver and may leave out others (ALEAPP's sent MMS)
+        self.more_receivers: set[str] = (
+            listed_messages(conn, MORE_RECEIVERS_KEY) if "source_coverage" in tables else set()
         )
         self.two_lengths: dict[str, set[str]] = (
             calls_with_two_lengths(conn)
@@ -349,6 +414,10 @@ class CaseData:
         if not wanted:
             return list(self.sources)
         return [s.id for s in self.sources.values() if wanted & set(s.device_ids)]
+
+    def time(self, source_id: str, stored: str | None) -> datetime | None:
+        """A record's stored time; None when it has none, or no usable one (core/usable_time.py)."""
+        return self.usable(source_id, _ts(stored))
 
     def tz_for(self, source_id: str) -> ZoneInfo | None:
         source = self.sources.get(source_id)
@@ -881,7 +950,12 @@ def other_form_rows(
         and (r.ts_utc is None or in_window(r.ts_utc, window))
         and any(
             (r.accounts | set(r.same_line)) & forms[i]
-            and (r.accounts & side_ids[1 - i] or r.accounts & forms[1 - i] or incomplete(r))
+            and (
+                r.accounts & side_ids[1 - i]
+                or r.accounts & forms[1 - i]
+                or incomplete(r)
+                or r.more_receivers
+            )
             for i in (0, 1)
         )
     ]
@@ -1113,6 +1187,14 @@ def why_unplaced(
     row that lacks a side and is on such an account is in both lines (Claude review on #372)."""
     own = set().union(*party_ids)
     others = confirmed_others(data, forms, own)
+    # a sent MMS that names a receiver who is no party
+    more = [
+        r
+        for r in rows
+        if r.more_receivers and not incomplete(r) and not (party_ids and involves_all(r, party_ids))
+    ]
+    left = {r.id for r in more if not r.accounts & forms}
+    rows = [r for r in rows if r.id not in left]
     twice = [r for r in rows if names_line_twice(r)]
     lacking = [
         r
@@ -1132,6 +1214,8 @@ def why_unplaced(
     spelled = [r for r in on_forms if r.id not in seen]
     ids = {k: ", ".join(r.id for r in v) for k, v in (("t", twice), ("l", lacking))}
     out = []
+    if more:
+        out.append(f"{len(more)} {what} {MAY_LEAVE_OUT}, so {so}: {', '.join(r.id for r in more)}")
     if lacking:
         out.append(f"{len(lacking)} {what} {lacks}, so {so}: {ids['l']}")
     if twice:
@@ -1290,6 +1374,8 @@ class Row:
     # recipients set aside as maybe the sender's line in another spelling; a row with none
     # left names one line twice and holds all its accounts here, read as no side (`_sides`)
     same_line: tuple[str, ...] = ()
+    no_words: bool = False  # messages: no words and no attachment stored (`CaseData.no_words`)
+    more_receivers: bool = False  # messages: the source may leave out some of its receivers
     side_sure: bool = True  # calls: False when the direction stored does not bear the sides out
 
     @property
@@ -1443,7 +1529,7 @@ def _message_row(r: tuple, data: CaseData) -> Row:
         sender=sender,
         recipients=recipients,
         same_line=same_line,
-        ts_utc=_ts(ts),
+        ts_utc=data.time(sid, ts),
         ts_raw=raw,
         text=body,
         deleted=None if deleted is None else bool(deleted),
@@ -1451,6 +1537,8 @@ def _message_row(r: tuple, data: CaseData) -> Row:
         service=data.services.get(mid),
         service_sure=mid not in data.services_unsure,
         source_tells_services=sid in data.service_sources,
+        no_words=mid in data.no_words,
+        more_receivers=mid in data.more_receivers,
     )
 
 
@@ -1506,11 +1594,24 @@ def incomplete(row: Row) -> bool:
 def may_be_between(row: Row, a: set[str], b: set[str]) -> bool:
     """True when a row that names no sender or no receiver (`incomplete`) may still be a
     message or call between a side in `a` and one in `b`: its known sender is on one side, or
-    it has none and its known receivers, if any, include a side."""
+    it has none and its known receivers, if any, include a side or may not be all of them."""
     if row.sender is not None:
         return row.sender in a or row.sender in b
     recips = set(row.recipients)
-    return not recips or bool(recips & (a | b))
+    return not recips or row.more_receivers or bool(recips & (a | b))
+
+
+def may_name_more(row: Row, party_accounts: list[set[str]]) -> bool:
+    """True when a message that does not name every party may still be one between them: its
+    source writes one receiver and may leave out others (ALEAPP's sent MMS), and its sender is
+    one of the parties."""
+    if not row.more_receivers or row.sender is None or involves_all(row, party_accounts):
+        return False
+    return any(row.sender in ids for ids in party_accounts)
+
+
+NO_WORDS = "no words and no attachment stored"
+MAY_LEAVE_OUT = "are sent MMS whose source writes one receiver and may leave out others"
 
 
 def read_apps_for(data: CaseData, source_id: str, channels: Iterable[str]) -> set[str]:
@@ -1566,10 +1667,11 @@ def incomplete_beside(
     the set sent or received: a phone's own message in that chat often names neither side. Also
     every message in a chat where no message names any side (such as an iOS chat whose rows do
     not say who sent them): nothing places it, so it may be between anyone (CodeRabbit on #264).
-    And the messages in `also` (`naming_both`), whatever their chat holds."""
+    And the messages in `also` (`naming_both`), and a sent MMS that may leave out receivers and
+    names no sender, whatever their chat holds."""
     if not account_ids:
         return []
-    also = frozenset(also)
+    also = frozenset(also) | data.more_receivers
     return keep_rows(
         data,
         ("incomplete_beside", frozenset(account_ids), also),
@@ -1692,6 +1794,11 @@ def two_texts(row: Row) -> str | None:
     return f"{row.id} holds two different texts, so what it said is open; it reads {row.text!r}"
 
 
+def not_shown_as_sent(row: Row) -> str:
+    """Why a message's time settles nothing, when its source does not show it as sent."""
+    return f"{row.id} is not shown as sent by its source, so its time is not used"
+
+
 def sentence_aligned(quote: str, body: str) -> bool:
     """True when some place the quote sits in the body (folded, word-aligned) begins and ends
     where a sentence or clause may: the whole message always does ("ok see you at 5"), as do
@@ -1783,7 +1890,7 @@ def _calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
             sender=sides[0],
             recipients=sides[1],
             same_line=sides[2],
-            ts_utc=_ts(ts),
+            ts_utc=data.time(sid, ts),
             ts_raw=raw,
             text=None,
             duration_s=dur,
@@ -1858,7 +1965,7 @@ def _calls_with_no_side(
             app=app,
             sender=None,
             recipients=(),
-            ts_utc=_ts(ts),
+            ts_utc=data.time(sid, ts),
             ts_raw=raw,
             text=None,
             duration_s=dur,

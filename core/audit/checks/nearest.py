@@ -54,7 +54,6 @@ from core.audit.checks._common import (
     CaseData,
     Row,
     _message_row,
-    _ts,
     call_devices,
     calls_for_accounts,
     calls_with_no_side,
@@ -584,7 +583,7 @@ def _call(data: CaseData, a: Assumption) -> _Found | None:
     for sid, app, frm, to, ts in data.conn.execute(
         "SELECT source_id, app, from_account_id, to_account_id, ts_utc FROM calls"
     ):
-        began = _ts(ts)
+        began = data.time(sid, ts)
         named = [x for x in (frm, to) if x in data.accounts and not data.accounts[x].is_owner]
         on_app = not apps or app.strip().lower() in apps | {"unknown"}
         if sid in sources and (in_window(began, w) if began else on_app and not named):
@@ -731,7 +730,7 @@ def _other_way(data: CaseData, a: Assumption) -> _Found | None:
 def _calls_by_id(data: CaseData, ids: set[str]) -> list[Row]:
     """Calls that name neither party's accounts, for their time only."""
     return [
-        Row(cid, "call", sid, app, None, (), _ts(ts), raw, None, dur)
+        Row(cid, "call", sid, app, None, (), data.time(sid, ts), raw, None, dur)
         for cid, sid, app, ts, raw, dur in data.conn.execute(
             "SELECT id, source_id, app, ts_utc, ts_raw, duration_s FROM calls"
             " WHERE id IN (SELECT value FROM json_each(?))",
@@ -819,7 +818,9 @@ class NearestRecordCheck:
     # that is close nothing is named (`two_texts`).
     # 1.1.3: two stored copies are one message only when everybody on either is matched, the copy
     # inside the claim's time is the one named, and a call that names neither side keeps it silent
-    version: ClassVar[str] = "1.1.3"
+    # 1.1.4: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
+    version: ClassVar[str] = "1.1.4"
 
     def applies_to(self, assumption: Assumption) -> bool:
         return False

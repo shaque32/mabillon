@@ -128,7 +128,7 @@ def _near(files: Files, c: ClaimNearby, found: Mapping[str, Match]) -> str:
     )
     if c.untimed:
         few = len(c.untimed)
-        said += f" {upper(number(few))} {'has' if few == 1 else 'have'} no time."
+        said += f" {upper(number(few))} {'has' if few == 1 else 'have'} no usable time."
     out = [f"<p>{said}</p>"]
     left = SHOW
     for g in c.groups:
@@ -304,8 +304,8 @@ def _not_counted(p: Pair) -> str:
     if later:
         said.append(
             f"{k.count(later, 'record')} {'is' if later == 1 else 'are'} dated after the report "
-            f"was made, or {'has' if later == 1 else 'have'} no time (a contact never has one), so "
-            "the report may not have been able to hold "
+            f"was made, or {'has' if later == 1 else 'have'} no usable time "
+            "(a contact never has one), so the report may not have been able to hold "
             f"{'it' if later == 1 else 'them'}."
         )
     return para("Not counted as left out:", *said) if said else ""

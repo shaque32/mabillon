@@ -82,6 +82,27 @@ def no_side(c: sqlite3.Connection) -> dict[str, list[str]]:
     }
 
 
+def not_sent(c: sqlite3.Connection) -> dict[str, list[list[str | None]]]:
+    """The messages the import lists as not shown to have been sent, with each column that says so
+    and its value (none where the value is not kept)."""
+    return _listed(c, "messages_not_shown_as_sent", dict)
+
+
+def more_receivers(c: sqlite3.Connection) -> set[str]:
+    """The messages the import lists as maybe having gone to more people than they name."""
+    return set(_listed(c, "messages_that_may_have_more_receivers", dict.fromkeys))
+
+
+def _listed(c: sqlite3.Connection, key: str, read) -> dict:
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'source_coverage'").fetchone():
+        return {}
+    return {
+        i: v
+        for (p,) in c.execute("SELECT payload_json FROM source_coverage")
+        for i, v in read(json.loads(p).get(key) or {}).items()
+    }
+
+
 def accounts_of(c: sqlite3.Connection, source: str, codes: list[str]) -> list[str]:
     """The source's accounts whose id's SHA-256 starts with one of the codes the import writes,
     and each code that fits none as it is."""
@@ -196,6 +217,13 @@ def lines(p: dict, mms: bool = True, zone: Sequence[str] = ()) -> list[str]:
                 " absence there is not shown."
             )
         left = [x for x in left if not x.get("read_failed")]
+        if stopped := [str(x["name"]) for x in left if x.get("module_stopped")]:
+            out.append(
+                f"LEAPP says {many(len(stopped), 'module')} did not finish: {', '.join(stopped)}."
+                " Anything read there is missing here, and is not shown to be absent from the"
+                " phone."
+            )
+        left = [x for x in left if not x.get("module_stopped")]
         if left:
             held = sorted(
                 {

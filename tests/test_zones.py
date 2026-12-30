@@ -57,7 +57,7 @@ def test_checks_and_local_time_read_the_phone_zone_through_it():
     conn.execute(
         "INSERT INTO sources (id, kind, fidelity, extraction_type, file_name, sha256,"
         " imported_at_utc) VALUES"
-        " ('s1', 'ufdr', 'full_extraction', 'logical', 'p.ufdr', 'x', 'now')"
+        " ('s1', 'ufdr', 'full_extraction', 'logical', 'p.ufdr', 'x', '2026-12-01T00:00:00Z')"
     )
     conn.execute(
         "INSERT INTO devices (id, source_id, locator, label, timezone) VALUES"

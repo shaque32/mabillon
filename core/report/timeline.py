@@ -156,7 +156,7 @@ def _compared_line(c: Compared, data: CaseRecords) -> str:
     phone = data.phone(r.source_id)
     how = compared_how(c)
     what = f"&ldquo;{q(r.what)}&rdquo;" if r.kind == "message" else q(r.what)
-    printed = f", printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.ts_utc))}" if r.ts_raw else ""
+    printed = f", printed {q(r.ts_raw)}{e(epoch_note(r.ts_raw, r.stored_utc))}" if r.ts_raw else ""
     label = forwarded.copy_label(r.locator)
     if label:
         what += f" <strong class='warn'>{e(label)}</strong>"
