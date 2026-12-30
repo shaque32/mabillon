@@ -1,0 +1,165 @@
+"""Who the claim itself says wrote the quoted words (core/audit/named_writer.py): a sender row is
+kept only when the claim's own words say that its party wrote them. Synthetic; no model."""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from core.audit.named_writer import writers
+from core.contracts import Verdict
+from tests.test_told_or_typed import DAY, QUOTE, audit, case
+
+Q = f'"{QUOTE}"'
+REYES, DIAZ = "Marcus Reyes", "DIAZ"
+ON = "On June 2, 2026,"
+BOTH = (REYES, DIAZ)
+
+
+def _writers(text: str) -> set[str]:
+    at = text.index(Q)
+    parties = [m.span() for m in re.finditer(f"{REYES}|{DIAZ}|ORLOV|@north", text)]
+    return {text[s:e] for s, e in writers(text, (at, at + len(Q)), parties)}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} DIAZ wrote {Q}.",
+        f"{ON} ORLOV, DIAZ asked, {Q}.",
+        f"{ON} ORLOV said DIAZ stated {Q}.",
+        f"{ON} DIAZ told ORLOV on Signal, {Q}.",
+        f"{ON} DIAZ texted ORLOV and then asked, {Q}.",
+        f"{ON} DIAZ used the TARGET PHONE to send ORLOV a message reading {Q}.",
+        f"{ON} DIAZ, who last wrote {Q}, was home.",
+        f"{ON} DIAZ's Signal message to ORLOV read {Q}.",
+        f"{ON} ORLOV read DIAZ's {Q} message.",
+        f"{ON} ORLOV received a message from DIAZ reading {Q}.",
+        f"{ON} ORLOV got {Q} from DIAZ.",
+        f"{Q} was sent to ORLOV by DIAZ {ON}",
+        f"{Q}, wrote DIAZ on June 2, 2026.",
+        f"{Q}, DIAZ wrote on June 2, 2026.",
+        f"The message {Q}, which DIAZ sent on June 2, 2026, was short.",
+        f"By asking {Q}, DIAZ meant that ORLOV was late.",
+        f"{ON} DIAZ wrote {Q} from ORLOV's phone.",
+        f"{ON} DIAZ, after a call, wrote {Q}.",
+        f"{ON} DIAZ, an associate of ORLOV, wrote {Q}.",
+        f"{ON} ORLOV's phone shows a message from DIAZ reading {Q}.",
+        f"{ON} the message {Q} was received by ORLOV from DIAZ.",
+        f"DIAZ: {Q}",
+    ],
+)
+def test_the_forms_that_name_the_writer(text: str):
+    assert _writers(text) == {DIAZ}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{ON} DIAZ knew of {Q}.",
+        f"{ON} the first message between DIAZ and ORLOV, {Q}, was short.",
+        f"{ON} DIAZ's brother wrote {Q}.",
+        f"{ON} an associate of DIAZ wrote {Q}.",
+        f"{ON} the man who called DIAZ wrote {Q}.",
+        f"{ON} DIAZ replied to the message {Q}.",
+        f"{ON} DIAZ asked about the message {Q}.",
+        f"{ON} DIAZ's phone received a message reading {Q}.",
+        f"{ON} the message {Q} was received by DIAZ.",
+        f"{ON} the message {Q} asked DIAZ for more.",
+        f"{ON} DIAZ told agents that {Q} was his brother's message.",
+        f"By reading {Q}, DIAZ learned the amount.",
+    ],
+)
+def test_any_other_wording_names_nobody(text: str):
+    assert _writers(text) == set()
+
+
+def test_two_writers_are_both_read():
+    for text in (
+        f"{ON} DIAZ and ORLOV wrote {Q}.",
+        f"{ON} DIAZ (212-555-0111) and ORLOV wrote {Q}.",
+        f"{ON} {Q} was sent by DIAZ and ORLOV.",
+        f"{ON} DIAZ and ORLOV's message read {Q}.",
+    ):
+        assert _writers(text) == {DIAZ, "ORLOV"}
+    assert _writers(f"{ON} DIAZ, using the account @north, wrote {Q}.") == {DIAZ, "@north"}
+
+
+@pytest.mark.parametrize("act", ["asked", "wrote", "told", "said"])
+@pytest.mark.parametrize("row", [BOTH, BOTH[::-1]])
+def test_the_one_written_to_may_stand_first(act: str, row: tuple[str, str]):
+    """Claude duet on #399: supported by Reyes's own message, though DIAZ is said to write."""
+    for text in (
+        f"{ON} {REYES}, DIAZ {act}, {Q}.",
+        f"{REYES}, DIAZ {act} on June 2, 2026, {Q}.",
+    ):
+        conn = case(DAY, None)
+        assert audit(conn, text, who=row, time_names=BOTH)[0] is not Verdict.SUPPORTED, text
+        conn = case(DAY, None, writer="diaz")
+        assert audit(conn, text, who=row, time_names=BOTH)[0] is not Verdict.CONTRADICTED, text
+
+
+def test_one_message_never_supports_two_writers():
+    for row in (BOTH, BOTH[::-1]):
+        text = f"{ON} DIAZ and {REYES} wrote {Q}."
+        assert audit(case(DAY, None), text, who=row, time_names=BOTH)[0] is Verdict.UNPROVEN
+
+
+def test_what_somebody_said_another_wrote_is_the_others():
+    text = f"{ON} DIAZ said {REYES} stated {Q}."
+    conn = case(DAY, None, writer="diaz")
+    assert audit(conn, text, who=(DIAZ, REYES), time_names=BOTH)[0] is not Verdict.SUPPORTED
+
+
+def test_the_right_writer_is_still_supported():
+    text = f"{ON} {REYES} asked DIAZ, {Q}."
+    assert audit(case(DAY, None), text, who=BOTH, time_names=BOTH)[0] is Verdict.SUPPORTED
+    text = f"{ON} DIAZ, {REYES} wrote, {Q}."
+    assert audit(case(DAY, None), text, who=BOTH, time_names=BOTH)[0] is Verdict.SUPPORTED
+
+
+@pytest.mark.parametrize("writer", ["reyes", "diaz"])
+@pytest.mark.parametrize("account", ["Kay R", '"Kay R"', "(212) 555-1110"])
+def test_an_account_beside_the_writer_must_be_the_writers(account: str, writer: str):
+    """The account is Reyes's by an expert's link, so neither person's message tests the claim."""
+    for text in (
+        f"{ON} DIAZ sent {Q} from {account}.",
+        f"{ON} DIAZ used {account} to send {Q}.",
+        f"{ON} DIAZ, using {account}, wrote {Q}.",
+        f"DIAZ ({account}) wrote {Q}.",
+    ):
+        for who in ((DIAZ,), BOTH, BOTH[::-1]):
+            conn = case(DAY, None, writer=writer)
+            conn.execute("UPDATE accounts SET display_name='Kay R' WHERE id='a:reyes'")
+            assert audit(conn, text, who=who)[0] is Verdict.UNPROVEN, (text, who)
+
+
+def test_the_writers_own_account_keeps_the_claim_tested():
+    text = f"{ON} DIAZ sent {Q} from (212) 555-2220."
+    conn = case(DAY, None, writer="diaz")
+    assert audit(conn, text, who=(DIAZ,))[0] is Verdict.SUPPORTED
+
+
+def test_a_message_only_answered_is_not_read_as_the_writers():
+    for text in (
+        f"DIAZ wrote back to a message from {REYES}, {Q}.",
+        f"DIAZ asked about a message from {REYES}, {Q}.",
+        f"DIAZ wrote {Q} after a message from {REYES}.",
+    ):
+        assert REYES not in _writers(text), text
+
+
+def test_jr_after_a_name_is_read_with_it():
+    for text in (
+        f"{ON} DIAZ Jr. sent {REYES} III the message {Q}.",
+        f"{ON} DIAZ, Jr., wrote {REYES}, {Q}.",
+    ):
+        assert _writers(text) == {DIAZ}, text
+
+
+def test_a_person_whose_name_ends_in_jr_is_one_name():
+    conn = case(DAY, None)
+    conn.execute("UPDATE persons SET name='Marcus Reyes Jr.' WHERE id='person:reyes'")
+    text = f"{ON} Marcus Reyes Jr. sent DIAZ the message {Q}."
+    assert audit(conn, text, who=("Marcus Reyes Jr.", DIAZ))[0] is Verdict.SUPPORTED
