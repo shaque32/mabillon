@@ -21,7 +21,10 @@ and order; or a fixed sentence of Mabillon's (page_sentences.py) with each slot 
 the document, checked against the document; or a model's or an examiner's words, checked against the
 stored label or entry. Text in none of these is "unread text", and text that says something else is
 "wrong text". What a page must hold and does not (page_floor.py: its fixed sentences, its rows,
-the whole page) is "missing text". Each of the three fails the run, so a page kind, or a part of a
+the whole page) is "missing text". A fixed sentence said more often than its place asks for, or on
+a claim it is not true of, is "wrong text", and so are words hidden, struck out or written by the
+style sheet, a verdict in another's colour, and a button or link about something else
+(page_marks.py). Each of the three fails the run, so a page kind, or a part of a
 page, that this tracer does not know fails too: it reads the Excel importers' pages, for one, with
 faults. A check that an exception ends is "stopped", which fails the run; the others still run.
 
@@ -47,6 +50,10 @@ Then these checks (each finding names the page, what was shown and why it does n
 4. Record fields (F3). For every record of the case, cited or not, the stored body, time, raw
    time, duration, direction, and the identifiers and names of its parties are values of its
    original row (a UFDR chat message's parties include its chat's participants).
+   Each time and party is held to the field that states it (original_fields.py): the time a
+   message was sent and not the one it was read, a caller and not the person called, a message's
+   own conversation. So are the file's hash, how it says it was taken, the phone's model, the
+   page of each paragraph of the document, and each verdict to the reasons stored with it.
 5. App names: every record of one original table is shown under one app name.
 6. What must be there. Every claim, evidence item and screen has its page, each card shows its
    record, each check's words stand on the page as stored, the report's Timeline and the screen's
@@ -91,6 +98,7 @@ from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository, for eval/
+from eval.fidelity import original_fields  # noqa: E402
 from eval.fidelity.case_facts import Facts  # noqa: E402  (never core/, as all of these)
 from eval.fidelity.case_words import CaseWords  # noqa: E402
 from eval.fidelity.check_counts import Counts, without_exhibits  # noqa: E402
@@ -162,6 +170,9 @@ class Finding:
 class Report:
     findings: list[Finding] = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
+    # what was held to its row and to no field of it, by phone and table or model: how many
+    # records, and what of them. A clean trace says so beside its result
+    row_only: dict[tuple[str, str], Counter] = field(default_factory=lambda: defaultdict(Counter))
 
     def add(self, kind: str, page: str, shown: str, detail: str) -> None:
         self.findings.append(Finding(kind, page, shown, detail))
@@ -219,6 +230,8 @@ class Row:
     stated: str | None = None
     # the texts that differ in a UFDR record's own fields (not in a message quoted inside it)
     own: frozenset[str] = frozenset()
+    # what its named fields state: when it was sent, by whom, to whom (original_fields.py)
+    said: original_fields.Said | None = None
 
     def texts(self) -> list[str]:
         return [v for v in self.cells.values() if v]
@@ -278,8 +291,9 @@ class Lava:
         with zipfile.ZipFile(package) as zf:
             manifest = next((n for n in zf.namelist() if n.endswith("_lava_data.lava")), None)
             self.manifest_texts: list[str] = []
-            if manifest is not None:
-                _strings(json.loads(zf.read(manifest)), self.manifest_texts)
+            of_itself = json.loads(zf.read(manifest)) if manifest is not None else {}
+            _strings(of_itself, self.manifest_texts)
+            self.head = original_fields.Head.of_leapp(of_itself)
 
     def rows(self, locator: str) -> list[Row]:
         m = re.fullmatch(r"([^/]+)/([^=]+)=(.*)", locator)
@@ -297,13 +311,16 @@ class Lava:
             (value,),
         )
         names = [d[0] for d in cur.description]
-        return [
+        out = [
             Row(
                 f"{table} rowid {r[0]}",
                 {n: "" if v is None else str(v) for n, v in zip(names, r, strict=True)},
             )
             for r in cur.fetchall()
         ]
+        for row in out:
+            row.said = original_fields.of_row(table, row.cells, _direction(row))
+        return out
 
     def close(self) -> None:
         self.conn.close()
@@ -320,6 +337,11 @@ class Lava:
             )
             for r in cur.fetchall()
         ]
+
+
+def _alone(message: ET.Element) -> original_fields.Said:
+    """A message the report holds outside any chat."""
+    return original_fields.of_message(message, None)
 
 
 def reading_text(d: datetime, abbr: str) -> str:
@@ -346,6 +368,8 @@ class Ufdr:
             # most of it a list of files, and the whole tree takes 13 GB of memory
             path: list[ET.Element] = []
             decoded = 0
+            taken: list[str] = []
+            values: list[str] = []
             with zf.open(name) as f:
                 for event, el in ET.iterparse(f, ("start", "end")):  # noqa: S314 - public test package
                     if event == "start":
@@ -361,12 +385,19 @@ class Ufdr:
                                     self.by_type[model.get("type", "")].append(model)
                     elif el.tag == UFDR_NS + "modelType":
                         types.add(el.get("type", ""))
+                    elif el.tag == UFDR_NS + "extractionInfo":
+                        taken.append(el.get("type", ""))
+                        values += [el.get("fullName", ""), el.get("deviceName", "")]
+                    elif el.tag == UFDR_NS + "item" and path[1].tag != UFDR_NS + "taggedFiles":
+                        # of the report itself, not of a file it lists
+                        values.append(el.text or "")
                     if not decoded:
                         el.clear()
                         if path:
                             path[-1].remove(el)
         # the report's own names for what it holds (model types), which coverage lines show
         self.manifest_texts: list[str] = sorted(types - {""})
+        self.head = original_fields.Head.of_report(taken, values)
 
     @staticmethod
     def _cells(model: ET.Element, skip: frozenset[str] = frozenset()) -> dict[str, str]:
@@ -422,7 +453,8 @@ class Ufdr:
             if k.split("#", 1)[0] in ("Identifier", "Name"):
                 cells[f"chat {k}"] = v
         side = self._owner_side(message) or self._sender_side(message, chat)
-        return Row(locator, cells, side, self._own(message))
+        said = original_fields.of_message(message, chat, locator.split("/", 1)[0])
+        return Row(locator, cells, side, self._own(message), said)
 
     def _sender_side(self, message: ET.Element, chat: ET.Element) -> str | None:
         """The direction a message with no owner mark of its own takes from its chat, when the
@@ -487,7 +519,15 @@ class Ufdr:
             parent, model = model, inner[k]
         if parent is not model and parts[-1].startswith("Messages["):
             return [self._message_row(locator, parent, model)]
-        return [Row(locator, self._cells(model, NESTED_ROWS), own=self._own(model))]
+        of = {"Call": original_fields.of_call, "InstantMessage": _alone}.get(model.get("type", ""))
+        return [
+            Row(
+                locator,
+                self._cells(model, NESTED_ROWS),
+                own=self._own(model),
+                said=of(model) if of is not None else None,
+            )
+        ]
 
     def all_rows(self, type_name: str) -> list[Row]:
         """Each model of a type as a row; a chat's messages each a row of their own, so a
@@ -1161,6 +1201,7 @@ class Tracer:
         document: Path | None,
         definitions: Path | None,
     ) -> None:
+        self.given = (case_db, packages, document)
         self.recs = case_records(case_db)
         self.reader = page_reader(case_db, zones)
         self.stored_times = tool_times(case_db)
@@ -1245,8 +1286,7 @@ class Tracer:
                             self.u.add("examiner", str(x))
         if self.reader is not None:
             for ex in self.reader.exhibits.all:
-                for v in (ex.label, ex.text):
-                    self.u.add("exhibit", v)
+                self.u.add("exhibit", ex.label)  # its text only where read_exhibits.py reads it
         self.u.freeze()
         # every original row by each second it holds, for message bubbles
         self.at_time: dict[datetime, list[tuple[str, Row]]] = defaultdict(list)
@@ -1280,6 +1320,9 @@ class Tracer:
         # Mabillon's own words, which a cited span may hold beside source text (a separate
         # finding): the app and device names the case gives, and the words of its record lines
         c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+        self.titles: dict[str, str | None] = (
+            dict(c.execute("SELECT id, title FROM threads")) if self.word_for_word else {}
+        )
         vocab = {
             r[0]
             for q in (
@@ -2993,6 +3036,7 @@ class Tracer:
                         "not a cell of its row",
                     )
             self._way(rec, rows, rep)
+            self._roles(rec, rows, rep)
             for ident, name in rec.names.items():
                 rep.counts["names beside a party"] += 1
                 if not self._named_so(rec, ident, name):
@@ -3009,6 +3053,58 @@ class Tracer:
                     if not any(p in v for v in texts):
                         rep.add(WRONG_VALUE, "records", f"{rid} party {p}", "not in its row")
 
+    def _roles(self, rec: Rec, rows: list[Row], rep: Report) -> None:
+        """Each stored time and party is the one the original names so: the time a message was
+        sent and not the one it was read, a call's caller and not the person called."""
+        if rec.kind not in ("message", "call"):
+            return
+        held = [r.said for r in rows if r.said is not None]
+        when, (sender, *to) = parse_ts(rec.ts_utc), rec.parties or [""]
+        loose = [set(original_fields.row_only(s, rec.kind, when, sender, to)) for s in held]
+        unheld = set.intersection(*loose) if loose else {"every value"}
+        if unheld:
+            at = (rec.source, re.split(r"[/\[]", rec.locator, maxsplit=1)[0])
+            rep.row_only[at].update({"records", *unheld})
+        if not held:
+            rep.counts["records whose fields have no known names"] += 1
+            return
+        rep.counts["records held to their named fields"] += 1
+        of = [
+            {*original_fields.wrong(s, rec.kind, when, sender, to, rec.direction, parse_ts)}
+            for s in held
+        ]
+        # a message with attachments is a row for each: right by one of them is right
+        for what, shown, why in sorted(set.intersection(*of)):
+            kind = WRONG_TIME if what == "time" else WRONG_VALUE
+            rep.add(kind, "records", f"{rec.id} {what} {shown}", why)
+        if rec.thread:
+            title = self.titles.get(rec.thread)
+            by = [{*original_fields.wrong_conversation(s, rec.thread, title)} for s in held]
+            for shown, why in sorted(set.intersection(*by)):
+                rep.add(WRONG_VALUE, "records", f"{rec.id} {shown}", why)
+
+    def originals(self, rep: Report) -> None:
+        """What the case says of each file, of its phone and of the document's pages, held to
+        the files themselves; and each verdict, to the reasons stored with it."""
+        if not self.word_for_word:  # a unit test's database holds no import and no audit
+            return
+        case_db, packages, document = self.given
+        c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
+        try:
+            found = [
+                x
+                for sid, p in packages.items()
+                for x in original_fields.wrong_file(c, sid, p, self.pk[sid].head)
+            ]
+            rep.counts["files held to what they say of themselves"] += len(packages)
+            if document is not None:
+                found += original_fields.wrong_pages(c, document)
+            found += original_fields.wrong_verdicts(c)
+        finally:
+            c.close()
+        for shown, why in found:
+            rep.add(WRONG_VALUE, "case", shown, why)
+
     def _way(self, rec: Rec, rows: list[Row], rep: Report) -> None:
         """A stored direction is the one the record's own row states, when it states one."""
         if rec.kind not in ("message", "call"):
@@ -3016,8 +3112,17 @@ class Tracer:
         said = {d for d in (_direction(r) for r in rows) if d is not None}
         if len(said) != 1:
             rep.counts["directions the source does not state"] += 1
-        elif rec.direction == "unknown":
+        elif rec.direction == "unknown" and rec.parties[0] in ("", "System Message"):
+            # who sent it is stored as unknown too: the file contradicts itself (a sender marked
+            # as the phone's owner on a record it calls incoming), or it is an app's own notice
             rep.counts["directions stored unknown where a row states one"] += 1
+        elif rec.direction == "unknown":
+            rep.add(
+                WRONG_VALUE,
+                "records",
+                f"{rec.id} stored with no direction",
+                f"its original row says {said.pop()}",
+            )
         elif said != {"incoming" if rec.direction == "missed" else rec.direction}:
             rep.add(
                 WRONG_VALUE,
@@ -3167,6 +3272,7 @@ def run(
     tracer.app_report(rep)
     tracer.fields(cited, rep)
     tracer.accounts(rep)
+    tracer.originals(rep)
     return rep
 
 
@@ -3265,6 +3371,17 @@ def page_counts(case_db: Path, zones: dict[str, str], pages: dict[str, str], rep
         c.close()
 
 
+def row_only_lines(rep: Report) -> list[str]:
+    """The tables whose values were held to their row only, for a reader of the result: a wrong
+    one of these that stands elsewhere in its row would not be seen."""
+    return [
+        f"{source} {table}: {n['records']} records ("
+        + ", ".join(f"{k} of {v}" for k, v in sorted(n.items()) if k != "records")
+        + ")"
+        for (source, table), n in sorted(rep.row_only.items())
+    ]
+
+
 def write(rep: Report, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "trace.json").write_text(
@@ -3272,6 +3389,7 @@ def write(rep: Report, out: Path) -> None:
             {
                 "version": VERSION,
                 "counts": dict(rep.counts),
+                "held to its row only": row_only_lines(rep),
                 "findings": [f.__dict__ for f in rep.findings],
             },
             indent=1,
@@ -3284,6 +3402,8 @@ def write(rep: Report, out: Path) -> None:
         by_kind[f.kind].append(f)
     lines = [f"# Citation trace (tracer {VERSION})", ""]
     lines += [f"- {k}: {v}" for k, v in sorted(rep.counts.items())]
+    lines += ["", "## Held to its row only", ""]
+    lines += [f"- {x}" for x in row_only_lines(rep)] or ["- nothing"]
     lines += ["", "| Kind | Findings | Unique shown |", "| --- | --- | --- |"]
     for k in sorted(by_kind):
         lines.append(f"| {k} | {len(by_kind[k])} | {len({f.shown for f in by_kind[k]})} |")
@@ -3341,6 +3461,8 @@ def main(argv: list[str] | None = None) -> int:
         page_counts(a.case, _pairs(a.zone, "zone"), pages, rep)
     write(rep, a.out)
     print(f"{sum(1 for f in rep.findings if f.kind in MISMATCH)} mismatches; see {a.out}/trace.md")
+    for x in row_only_lines(rep):
+        print(f"held to its row only: {x}")
     return 0 if rep.ok() else 1
 
 

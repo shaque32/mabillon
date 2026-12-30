@@ -776,7 +776,8 @@ def test_the_note_on_messages_held_together_is_read_in_either_wording(reader, ne
     def faults(note: str) -> int:
         page = f"<p class='warn'>Native Messages holds iMessages and SMS together. {note}</p>"
         return sum(
-            "Native Messages holds" in x for _, x, _ in _faults(reader, "claim_C01.html", page)
+            k == "unread text" and "Native Messages holds" in x
+            for k, x, _ in _faults(reader, "claim_C01.html", page)
         )
 
     assert not faults(SERVICE_NOTES[new])

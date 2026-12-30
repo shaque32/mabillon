@@ -34,6 +34,7 @@ from eval.fidelity.case_words import Assumption, CaseWords, Claim, Item, shown
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.claim_state import R0, R1, ClaimStates
 from eval.fidelity.near_misses import BAR, day_note, texts_in
+from eval.fidelity.page_marks import VERSIONS, marks
 from eval.fidelity.page_tree import (
     GAP,
     INLINE,
@@ -131,6 +132,9 @@ def within(n: Node | None, way: list[Step]) -> bool:
 GO = object()  # a rule's answer: read on inside
 Rule = Callable[["PageReader", Node], object]
 RULES: dict[str, list[tuple[list[Step], Rule]]] = {}
+# the first rule that fits a part of a page reads it, so the rules of these modules come first, in
+# this order, whichever of them was imported first
+FIRST = ("read_leads", "read_selection", "read_timeline", "read_decided", "page_floor", "read_case")
 
 
 def rule(kinds: str, selector: str) -> Callable[[Rule], Rule]:
@@ -141,6 +145,11 @@ def rule(kinds: str, selector: str) -> Callable[[Rule], Rule]:
         return f
 
     return add
+
+
+def _place(entry: tuple[list[Step], Rule]) -> tuple[int, str]:
+    name = entry[1].__module__.rpartition(".")[2]
+    return (FIRST.index(name), "") if name in FIRST else (len(FIRST), name)
 
 
 def everyone(facts: Facts, ids: Collection[str]) -> str:
@@ -162,6 +171,7 @@ class PageReader:
             read_claim,
             read_claim_words,
             read_claims,
+            read_decided,
             read_front,
             read_gaps,
             read_leads,
@@ -174,12 +184,16 @@ class PageReader:
             read_timeline,
         )
 
+        for rules in RULES.values():
+            rules.sort(key=_place)
         self.sentences, self.unsaid = page_sentences.SENTENCES, page_floor.unsaid
+        self.oversaid = page_floor.oversaid
         self.pages = (
             read_case,
             read_claim,
             read_claim_words,
             read_claims,
+            read_decided,
             read_front,
             read_gaps,
             read_leads,
@@ -196,6 +210,8 @@ class PageReader:
         self.people = People(facts, words)
         self.record: object = None  # what a record's own page is about (read_record.py)
         self.zones = PhoneZones(facts, words)
+        self.report_version, self.leads_version = VERSIONS
+        self.sheets: dict[str, str] = {}  # the style sheet of the app's pages and of the report
         self._quotes: CaseQuotes | None = None
         self._accounts: Accounts | None = None
         self._timeline: CaseTimeline | None = None
@@ -222,12 +238,7 @@ class PageReader:
             self.leads["claim"][claim or ""] = []
         self.root = parse(page)
         self.log_length = len(self.words.log)
-        # the versions of the code a report names; no record of the case holds them
         said = bare(text_of(self.root)) if kind == "report" else ""
-        self.report_version, self.leads_version = (
-            m[1] if (m := re.search(p + r" (\d+\.\d+\.\d+)\b", said)) else "?"
-            for p in ("· report", r"Other explanations \(code\)")
-        )
         # since #364 it says of a message's service what the record's own line may add; one report
         # is worded all in the old way or all in the new
         self.services_told = "own line says which service" in said or "SMS, MMS or RCS" in said
@@ -236,8 +247,23 @@ class PageReader:
         for n in self.shells.values():
             self.left(n)
         self.links()
+        self.one_name_each()
+        marks(self, page)
         self.out += [Fault("missing text", "the page", "", x) for x in self.unsaid(self)]
+        self.out += [
+            Fault("wrong text", "the page", x, "nothing here") for x in self.oversaid(self)
+        ]
         return self.out
+
+    def one_name_each(self) -> None:
+        """Two phone files called the same can't be told apart where a page names one."""
+        named = Counter(s.file for s in self.facts.sources.values() if s.kind != "govdoc")
+        said = text_of(self.root) if max(named.values(), default=0) > 1 else ""
+        for name, n in named.items():
+            if n > 1 and name in said:
+                self.out.append(
+                    Fault("wrong text", "the page", name, f"one of {n} files so called")
+                )
 
     def links(self) -> None:
         """A link that names what it opens opens that: a record by its title, a claim by its
@@ -890,15 +916,22 @@ class PageReader:
             "Rationale withheld; needs expert review. The model's rationale uses the word"
             f" {word}, which Mabillon does not print, so it is not shown. Read the record"
             " and the quote yourself. The stance, the quote and its check are as stored, and no"
-            f" verdict rule reads a rationale. Rationale SHA-256 {sha}. Not yet acknowledged by"
-            " the expert. Acknowledge the withheld rationale Recorded in the audit log with this"
-            " item, the word and the rationale's SHA-256. Needed before you confirm or override"
-            " the claim's verdict."
+            f" verdict rule reads a rationale. Rationale SHA-256 {sha}. "
+            + (
+                f"Acknowledged by {told[0]} (audit log entry {told[1]})."
+                if (told := self.words.history.read.get(it.id))
+                else "Not yet acknowledged by the expert. Acknowledge the withheld rationale"
+                " Recorded in the audit log with this item, the word and the rationale's SHA-256."
+                " Needed before you confirm or override the claim's verdict."
+            )
         )
 
     def verb(self, it: Item) -> str:
-        """What accepting an item does: a contradiction on a core part is confirmed."""
-        return "Confirm contradiction" if self.states.confirms(it) else "Accept"
+        """What accepting an item does: a contradiction on a core part is confirmed, while the
+        verdict is open."""
+        c = self.words.claim_of[it.assumption]
+        finalizes = it.asks and self.states.open(c) and self.states.confirms(it)
+        return "Confirm contradiction" if finalizes else "Accept"
 
     def exported_fold(self, it: Item, f: Fact) -> str:
         more = self.carrier_note(f)

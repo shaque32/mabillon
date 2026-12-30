@@ -87,6 +87,7 @@ def _faults(r: PageReader, kind: str, page: str) -> Counter:
 
 
 def _about(case: Case, kind: str) -> list[tuple[str, str, str]]:
+    """The faults about the question."""
     r, pages, _ = case
     return [f for f in _faults(r, kind, pages[kind]) if OURS.search(f[1] + f[2])]
 

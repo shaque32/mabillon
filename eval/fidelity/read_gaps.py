@@ -16,7 +16,6 @@ from zoneinfo import ZoneInfo
 
 from eval.fidelity.case_facts import CALLS, LONG_MONTHS, Fact
 from eval.fidelity.case_people import counted, listed
-from eval.fidelity.case_quotes import CaseQuotes
 from eval.fidelity.case_timeline import far, moved, unread
 from eval.fidelity.check_counts import AT_LEAST, Stretch
 from eval.fidelity.doc_times import Said, document_zones, in_zone, times_in, years_of
@@ -67,7 +66,12 @@ class Gaps:
         self.r, self.f = r, r.facts
         self.phones = sorted(s.id for s in r.facts.sources.values() if s.kind != "govdoc")
         self.series = r.quotes.counts.series()
-        self.timed = [f for f in self.f.recs.values() if f.utc and f.kind in ("message", "call")]
+        dated = r.quotes.counts.usable
+        self.timed = [
+            f
+            for f in self.f.recs.values()
+            if f.kind in ("message", "call") and dated(f.source, f.utc)
+        ]
         days = [self.local(f).year for f in self.timed]
         self.years = bool(days) and self._year(min) != self._year(max)
         self.docs = len(r.words.docs)
@@ -562,7 +566,7 @@ def _alike(v: Gaps, g: Stretch, x: Stretch) -> bool:
         g.scope == x.scope == "app"
         and g.app == x.app
         and all(
-            CaseQuotes.copies(v.f.recs[i], v.f.recs[k]) for i, k in zip(g.ends, x.ends, strict=True)
+            v.r.quotes.copies(v.f.recs[i], v.f.recs[k]) for i, k in zip(g.ends, x.ends, strict=True)
         )
     )
 
