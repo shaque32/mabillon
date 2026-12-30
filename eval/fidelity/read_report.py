@@ -592,6 +592,8 @@ def _item(r: PageReader, it: Item) -> list[str]:
     note = r.label_note(it)
     if held := r.withheld(it):
         note = f"{note.split('. ')[0]}. {held.partition(' Acknowledge the withheld')[0]}"
+    if it.id in r.words.challenged:
+        note += " Found by the challenge step: code's counter-searches found this record."
     return [
         f"{it.quote} {r.facts.exported(f)}{r.beside(it)} {note}",
         it.stance,

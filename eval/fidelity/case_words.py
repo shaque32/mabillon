@@ -11,6 +11,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from eval.fidelity.case_log import CaseLog, SignOff
 from eval.fidelity.page_tree import fold
@@ -247,6 +248,17 @@ class CaseWords:
         after a review have none of their own."""
         assert self.run is not None  # noqa: S101 - callers have a run
         return json.loads(self.run[5] or "{}").get("evidence_from_run") or self.run[0]
+
+    @cached_property
+    def challenged(self) -> set[str]:
+        """The items the challenge step stored in that audit, as its log entries name them."""
+        out: set[str] = set()
+        for _seq, _at, _who, action, payload, _hash in self.log:
+            if action == "challenge.query":
+                d = json.loads(payload)
+                if d.get("run_id") == self.first_run:
+                    out.update(d.get("stored", ()))
+        return out
 
     def _read_run(self, c: sqlite3.Connection) -> None:
         cited: dict[str, dict] = {}

@@ -158,7 +158,7 @@ def test_a_reviewed_case_is_read_whole(case):
 PLANTED = [
     ("who decided", "claim", r"(Accepted by an expert: )Test Expert", r"\1Best Expert"),
     ("who decided", "evidence", r"(rc-by'>)Test Expert", r"\1Best Expert"),
-    ("who decided", "report", r"(>)Test Expert(?=, \d{4}-)", r"\1Best Expert"),
+    ("who decided", "report", r"(Accepted by expert:)Test Expert", r"\1Best Expert"),
     ("the decision", "claim", r"confirmed: accepted by an expert", "dismissed by an expert"),
     ("the decision", "evidence", r"Accepted: it does", "Dismissed: it does not"),
     ("the decision", "evidence", r"Dismissed: it does not", "Accepted: it does"),
@@ -168,7 +168,7 @@ PLANTED = [
     ("when", "evidence", r"(\d\d:\d\d:)\d\d UTC(?=<)", r"\g<1>61 UTC"),
     ("an earlier decision left out", "evidence", r"<ol class='rc-past'>.*?</ol>", ""),
     ("an earlier decision left out", "evidence", r"Before that:", ""),
-    ("the verdict beside it", "evidence", r"(C\d\d</a> is now )[A-Z]\w+", r"\1Disproved"),
+    ("the verdict beside it", "evidence", r"(is now <span.*?</svg>)[A-Z]\w+", r"\1Disproved"),
     ("an open item called decided", "claim", r">Reopened<", ">Accepted by an expert<"),
     ("an open item called new", "claim", r">Reopened<", ">Not reviewed<"),
     ("how many are decided", "claim", r">(\d+) decided<", ">77 decided<"),

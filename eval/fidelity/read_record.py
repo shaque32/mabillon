@@ -9,7 +9,6 @@ than this knows: those words stay unread and fail.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -1164,7 +1163,7 @@ def _label(x: Record) -> str:
         ]
     for mark, on in (
         ("Needs expert review", [p for p in x.parts if r.states.withheld(p)]),
-        ("Found by the challenge step", [p for p in x.parts if p.id in found(r)]),
+        ("Found by the challenge step", [p for p in x.parts if p.id in r.words.challenged]),
     ):
         if on:
             lines.append(mark + (f", for {x.which(on)}" if len(on) < len(x.parts) else ""))
@@ -1173,18 +1172,6 @@ def _label(x: Record) -> str:
 
 def _labeled(r: PageReader, p: Item) -> str:
     return re.split(r"\. Model rationale|\.$", r.label_note(p))[0]
-
-
-def found(r: PageReader) -> set[str]:
-    """The items the challenge step stored in this run, as its log entries name them."""
-    run = r.words.run[0] if r.words.run else ""
-    out: set[str] = set()
-    for _seq, _at, _who, action, payload, _hash in r.words.log:
-        if action == "challenge.query":
-            d = json.loads(payload)
-            if d.get("run_id") == run:
-                out.update(d.get("stored", ()))
-    return out
 
 
 def _others(x: Record) -> str:
