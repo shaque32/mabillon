@@ -276,6 +276,19 @@ for 4 calls, no party id) and `instagramDirectCalls` (17 call events for 9 calls
 `facebookMessengerCalls` (4 rows for 26 calls), `instagram_calls` (25 rows for 17 calls),
 `teamsCalls` (5 rows for 1 call) and `signalLogCallEvents` (164 log events for 8 calls).
 
+### Threads, attachments and marks
+
+A message's thread is kept by the id its table states: iLEAPP `sms` by `Chat ID` (titled by Chat
+Name, else Chat Contact ID), ALEAPP SMS and MMS by `Thread ID` (titled by the other number), Google
+Messages by `Conversation ID`, and an app chat by its conversation column. A row that states none
+is a thread of its own, except an ALEAPP SMS, which then goes by the other number. Only an app
+chat's table writes a name beside a party's id, so no other account has one; iLEAPP's "(Local
+User)" is taken off it, and a label the app writes for an account it no longer names ("Instagram
+User", "Facebook User", "Deleted Account", "Deleted User") is no name. Attachments are stored by
+name alone: no file is opened or hashed. The record's state is stored only for the
+ALEAPP call log, the one table read that states it. The import check (1.4.6) compares each of these
+on every stored row.
+
 ### What an absence check may rest on
 
 The coverage record lists `apps_read_in_full`: the phone's own messages (`Native Messages`) and

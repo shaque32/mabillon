@@ -1,0 +1,666 @@
+"""The import check over every stored row (eval/validation/import_whole.py).
+
+Each fault below is planted in the case database of a clean import, with the import's own row digest
+and counts made to agree, as a wrong importer would leave them. The recheck of 2026-12-30 planted
+them by hand and import check 1.4.4 passed 20 of the 37; here every one must fail. One import is
+made per package and each fault runs on a copy of it.
+"""
+
+import json
+import shutil
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from core.ingest import rows_digest
+from eval.synthetic.ufdr import field, many, model, one, party, report_xml, ts_field, write_package
+from eval.validation import import_check, import_rules, import_whole, leapp_rules
+from tests import test_ufdr_same_id as same_id
+from tests.test_import_check import _android_apps, _android_edges, _ios_edges
+
+KINDS = Path(import_check.__file__).with_name("lava_kinds.json")
+
+ME, AL, BO, CY = (
+    ("me1", "Owner", True),
+    ("al1", "Al", False),
+    ("bo1", "Bo", False),
+    ("cy1", "Cy", False),
+)
+LINE, AL_NO = ("+15550100001", "Owner", True), ("+15550100002", "Al", False)
+PICTURE = b"synthetic picture bytes"
+
+
+def _ts(n: int) -> str:
+    return f"2026-03-{1 + n // 20:02d}T{n % 20:02d}:10:00.000-05:00"
+
+
+def _msg(i: str, app: str, frm, to, body: str, n: int, *more: str, **attrs: str) -> str:
+    return model(
+        "InstantMessage", field("Source", app), one("From", party(*frm)),
+        *([many("To", [party(*t) for t in to])] if to else []), field("Body", body),
+        ts_field("TimeStamp", _ts(n)), *more, id=i, **attrs,
+    )  # fmt: skip
+
+
+def _chat(cid: str, app: str, name: str | None, members, messages: list[str]) -> str:
+    return model(
+        "Chat", field("Source", app), field("Id", cid), *([field("Name", name)] if name else []),
+        many("Participants", [party(*m) for m in members]),
+        many("Messages", messages, "InstantMessage"), id=cid,
+    )  # fmt: skip
+
+
+def phone(path: Path, *more_chats: str) -> Path:
+    """Chats in two apps with an attachment held in the package, a record state, an embedded
+    message, a forward with its author, two people of one name, SMS threads, calls and accounts."""
+    picture = many(
+        "Attachments",
+        [
+            model("Attachment", field("Filename", "p.jpg"), field("ContentType", "image/jpeg"),
+                  file_id="f1"),
+            model("Attachment", file_id="f2"),  # no name: its file's
+        ],
+        "Attachment",
+    )  # fmt: skip
+    quoted = many(
+        "EmbeddedInstantMessage",
+        [_msg("e1", "WhatsApp", AL, [ME], "the quoted words", 2, deleted_state="Deleted")],
+        "InstantMessage",
+    )
+    forward = many("MessageExtraData", [model("MessageLabel", field("Label", "Forwarded"))])
+    ms = [
+        _msg(f"m{n}", "WhatsApp", ME if n % 2 else AL, [AL if n % 2 else ME], f"one to one {n}", n)
+        for n in range(8)
+    ]
+    ms[3] = _msg("m3", "WhatsApp", ME, [AL], "with pictures", 3, picture)
+    ms[4] = _msg("m4", "WhatsApp", AL, [ME], "was removed", 4, deleted_state="Deleted")
+    ms[5] = _msg("m5", "WhatsApp", ME, [AL], "holds another", 5, quoted)
+    ms[6] = _msg("m6", "WhatsApp", AL, [ME], "passed on", 6, forward, quoted.replace("e1", "e2"))
+    ms[7] = _msg("m7", "WhatsApp", ME, [AL], "state not said", 7, deleted_state="Unknown")
+    people = (ME, AL, BO, CY)
+    group = [_msg(f"g{n}", "WhatsApp", people[n % 4], [], f"group {n}", 20 + n) for n in range(8)]
+    mum = (None, "Mum", False)
+    texts = [
+        _msg(f"n{n}", "Native Messages", LINE if n % 2 else AL_NO, [AL_NO if n % 2 else LINE],
+             f"text {n}", 40 + n, field("Type", ["SMS", "iMessage"][n % 2]))
+        for n in range(6)
+    ]  # fmt: skip
+    chats = [
+        _chat("c1", "WhatsApp", "Al", [ME, AL], ms),
+        _chat("c2", "WhatsApp", "Group", people, group),
+        _chat("c3", "Native Messages", None, [LINE, AL_NO], texts),
+        _chat("c4", "Signal", None, [ME, mum], [_msg("u1", "Signal", mum, [ME], "one mum", 50)]),
+        _chat("c5", "Signal", None, [ME, mum], [_msg("u2", "Signal", mum, [ME], "another", 51)]),
+        *more_chats,
+    ]
+    calls = [
+        model("Call", field("Source", "WhatsApp"),
+              field("Direction", ["Incoming", "Outgoing"][n % 2]),
+              field("VideoCall", "False"), ts_field("TimeStamp", _ts(60 + n)),
+              field("Duration", f"00:01:0{n}"),
+              many("Parties", [party(*(ME if n % 2 else AL), "From"),
+                               party(*(AL if n % 2 else ME), "To")]), id=f"k{n}")
+        for n in range(4)
+    ]  # fmt: skip
+    contact = model("Contact", field("Source", "Phone"), field("Name", "Al"),
+                    many("Entries", [model("PhoneNumber", field("Value", "+15550100002")),
+                                     model("EmailAddress", field("Value", "al@x.test"))],
+                         "ContactEntry"), id="ct1")  # fmt: skip
+    sms = [
+        model("SMS", many("Parties", [party(f"+1555010000{n}", None, None, "From")]),
+              field("Folder", "Inbox"), field("Body", f"standalone {n}"),
+              ts_field("TimeStamp", _ts(70 + n)), id=f"s{n}")
+        for n in (8, 9)
+    ]  # fmt: skip
+    x = {
+        "UserAccount": [
+            model("UserAccount", field("Source", "WhatsApp"), field("Username", "me1"),
+                  field("Name", "Owner"), id="ua")
+        ],
+        "Contact": [contact], "Chat": chats, "Call": calls, "SMS": sms,
+        "Email": [model("Email", field("Body", "an email"), id="em")],
+    }  # fmt: skip
+    tagged = "".join(
+        f'<file id="{i}"><metadata section="File"><item name="Local Path">files\\{n}</item>'
+        "</metadata></file>"
+        for i, n in (("f1", "a1b2.jpg"), ("f2", "voice.m4a"))
+    )
+    xml = report_xml(x, extra=f"<taggedFiles>{tagged}</taggedFiles>")
+    return write_package(path, xml, {"files/a1b2.jpg": PICTURE})
+
+
+Check = Callable[..., dict]
+
+
+def _held(monkeypatch, clean: Path, check: Check, package: Path, plant, out: Path) -> dict:
+    """The check on a copy of a clean import, with `plant` done to it and the digest redone."""
+
+    def imported(_fmt: str, _package: Path, db: Path) -> dict:
+        shutil.copy(clean / "case.db", db)
+        return {"import_seconds": 0.0, "peak_memory_bytes": 1}
+
+    def planted(db: Path, _order: dict) -> None:
+        with closing(sqlite3.connect(db)) as conn:
+            for (name,) in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+            ).fetchall():
+                conn.execute(f"DROP TRIGGER {name}")
+            before = conn.total_changes
+            plant(conn)
+            assert conn.total_changes > before, "the fault changed nothing"
+            seq, payload = conn.execute(
+                "SELECT seq, payload_json FROM audit_log WHERE action = 'import.rows'"
+            ).fetchone()
+            again = {**json.loads(payload), **rows_digest.digest(conn, "checked")}
+            conn.execute(
+                "UPDATE audit_log SET payload_json = ? WHERE seq = ?", (json.dumps(again), seq)
+            )
+            conn.commit()
+
+    monkeypatch.setattr(import_check, "run_import", imported)
+    return check(package, out, after_import=planted)
+
+
+def _ufdr(package: Path, out: Path, **k) -> dict:
+    # a sample of one record per kind: what the sample misses, every row must catch
+    return import_check.check_ufdr(package, out, import_check.TEST_SEED, n=1, **k)
+
+
+def _leapp(package: Path, out: Path, **k) -> dict:
+    return import_check.check_leapp(package, out, KINDS, import_check.TEST_SEED, n=1, **k)
+
+
+@pytest.fixture(scope="module")
+def clean(tmp_path_factory) -> tuple[Path, Path, dict]:
+    d = tmp_path_factory.mktemp("whole")
+    package = phone(d / "phone.ufdr")
+    return package, d / "out", _ufdr(package, d / "out")
+
+
+def _case(clean) -> sqlite3.Connection:
+    return sqlite3.connect(clean[1] / "case.db")
+
+
+def test_a_clean_import_passes_with_every_row_compared(clean):
+    r = clean[2]
+    assert r["i1"]["pass"], r["i1"]
+    every = r["i2"]["every_row"]
+    assert r["i2"]["pass"], every
+    compared = [every[k]["records"] for k in ("message", "embedded message", "call", "contact")]
+    assert compared == [26, 2, 4, 1]
+    for kind in ("message", "call"):
+        fields = every[kind]["fields"]
+        assert set(fields) >= set(import_check.FIELDS[kind]), fields
+        assert all(set(n) == {"right"} for n in fields.values()), fields
+    # the one it uses in WhatsApp, in Signal and for texts
+    assert every["accounts"]["phones_own"] == 3
+    # me2, marked the owner's only inside a forward's original: a mark the rules do not restate
+    assert every["accounts"]["may_be_the_phones_own"] == 1
+    assert r["i1"]["types_read_here_not_imported"] == {"Email": 1}
+
+
+def test_the_clean_case_holds_what_the_faults_change(clean):
+    """The faults below are worth planting only on rows that hold something."""
+    with closing(_case(clean)) as conn:
+        assert conn.execute(
+            "SELECT file_name, mime_type, sha256 IS NOT NULL FROM attachments ORDER BY id"
+        ).fetchall() == [("p.jpg", "image/jpeg", 1), ("voice.m4a", None, 0)]
+        states = conn.execute(
+            "SELECT deleted_flag, COUNT(*) FROM messages GROUP BY 1 ORDER BY 1"
+        ).fetchall()
+        assert states == [(None, 1), (0, 24), (1, 3)]
+        said = conn.execute(
+            "SELECT locator, forwarded, forwarded_from_raw FROM messages WHERE forwarded = 1"
+            " ORDER BY locator"
+        ).fetchall()
+        assert said == [
+            ("Chat[1]/Messages[6]/Embedded[1]", 1, "al1 Al"),
+            ("Chat[1]/Messages[7]", 1, "al1 Al"),
+            ("Chat[1]/Messages[7]/Embedded[1]", 1, "al1 Al"),
+        ]
+
+
+M1, G1 = "Chat[1]/Messages[2]", "Chat[2]/Messages[1]"
+INNER = "Chat[1]/Messages[6]/Embedded[1]"
+
+
+def _of(ident: str, app: str = "WhatsApp") -> str:
+    return f"(SELECT id FROM accounts WHERE identifier = '{ident}' AND app = '{app}')"
+
+
+def _thread_of(loc: str) -> str:
+    return f"(SELECT thread_id FROM messages WHERE locator = '{loc}')"
+
+
+def _id(loc: str) -> str:
+    return f"msg:checked:{loc}"
+
+
+# the fault, its SQL, and where the result names it (a field, or a list of import_whole's)
+FAULTS: dict[str, tuple[list[str], str]] = {
+    "a message in another chat's thread": (
+        [f"UPDATE messages SET thread_id = {_thread_of(G1)} WHERE locator = '{M1}'"], "thread"),
+    "two chats merged": (
+        [f"UPDATE messages SET thread_id = {_thread_of(G1)} WHERE locator LIKE 'Chat[1]%'"],
+        "thread"),
+    "two SMS threads swapped": (
+        [f"UPDATE messages SET thread_id = {_thread_of('SMS[2]')} WHERE locator = 'SMS[1]'"],
+        "thread"),
+    "a thread's title": (
+        ["UPDATE threads SET title = 'Someone else' WHERE title = 'Group'"], "wrong_title"),
+    "a thread's app": (
+        ["UPDATE threads SET app = 'Signal' WHERE title = 'Group'"], "app"),
+    "a state lost": (
+        [f"UPDATE messages SET deleted_flag = 0 WHERE locator = '{'Chat[1]/Messages[5]'}'"],
+        "state"),
+    "a state not said, stored as intact": (
+        ["UPDATE messages SET deleted_flag = 0 WHERE deleted_flag IS NULL"], "state"),
+    "a state invented on every message": (["UPDATE messages SET deleted_flag = 1"], "state"),
+    "a state invented on a call": (
+        ["UPDATE calls SET deleted_flag = 1 WHERE locator = 'Call[3]'"], "state"),
+    "an attachment lost": (
+        ["DELETE FROM attachments WHERE file_name = 'voice.m4a'"], "attachments"),
+    "an attachment on another message": (
+        [f"UPDATE attachments SET message_id = '{_id(M1)}' WHERE file_name = 'p.jpg'"],
+        "attachments"),
+    "an attachment's name": (
+        ["UPDATE attachments SET file_name = 'q.jpg' WHERE file_name = 'p.jpg'"], "attachments"),
+    "an attachment's hash": (
+        ["UPDATE attachments SET sha256 = lower(hex(zeroblob(32))) WHERE file_name = 'p.jpg'"],
+        "attachments"),
+    "an embedded message's text": (
+        [f"UPDATE messages SET body = 'other words' WHERE locator = '{INNER}'"], "text"),
+    "an embedded message's sender": (
+        [f"UPDATE messages SET sender_account_id = {_of('bo1')} WHERE locator = '{INNER}'"],
+        "party"),
+    "an embedded message given a time": (
+        [f"UPDATE messages SET ts_raw = '{_ts(2)}' WHERE locator = '{INNER}'"], "time.ts_raw"),
+    "a forward invented": (
+        [f"UPDATE messages SET forwarded = 1 WHERE locator = '{M1}'"], "marks"),
+    "a forward lost": (
+        ["UPDATE messages SET forwarded = NULL, forwarded_from_raw = NULL"
+         " WHERE locator = 'Chat[1]/Messages[7]'"], "marks"),
+    "another original author": (
+        ["UPDATE messages SET forwarded_from_raw = 'bo1 Bo' WHERE locator = 'Chat[1]/Messages[7]'"],
+        "marks"),
+    "a sender's text from nowhere": (
+        [f"UPDATE messages SET sender_raw = 'bo1 Bo' WHERE locator = '{M1}'"], "marks"),
+    "a party of another app": (
+        ["INSERT INTO accounts SELECT 'acct:checked:Signal:al1', source_id, locator, device_id,"
+         f" 'Signal', identifier, display_name FROM accounts WHERE id = {_of('al1')}",
+         "UPDATE message_recipients SET account_id = 'acct:checked:Signal:al1'"
+         f" WHERE message_id = '{_id(M1)}'"], "party"),
+    "a namesake of another chat": (
+        ["UPDATE messages SET sender_account_id = (SELECT sender_account_id FROM messages WHERE"
+         " locator = 'Chat[4]/Messages[1]') WHERE locator = 'Chat[5]/Messages[1]'"], "party"),
+    "a caller of another app": (
+        ["INSERT INTO accounts SELECT 'acct:checked:Signal:al1', source_id, locator, device_id,"
+         f" 'Signal', identifier, display_name FROM accounts WHERE id = {_of('al1')}",
+         "UPDATE calls SET from_account_id = 'acct:checked:Signal:al1' WHERE locator = 'Call[1]'"],
+        "party"),
+    "an account's name": (
+        ["UPDATE accounts SET display_name = 'Bo' WHERE identifier = 'al1'"], "wrong_name"),
+    "an account's name lost": (
+        ["UPDATE accounts SET display_name = NULL WHERE identifier = 'bo1'"], "wrong_name"),
+    "the phone's own account not marked": (
+        ["UPDATE accounts SET device_id = NULL WHERE identifier = 'me1'"],
+        "own_account_not_marked"),
+    "another's account made the phone's own": (
+        ["UPDATE accounts SET device_id = (SELECT id FROM devices) WHERE identifier = 'al1'"],
+        "marked_but_not_the_phones_own"),
+    "a call on no phone": (
+        ["UPDATE calls SET device_id = NULL WHERE locator = 'Call[2]'"], "not_on_the_phone"),
+    "one wrong direction": (
+        ["UPDATE messages SET direction = 'incoming' WHERE locator = 'Chat[2]/Messages[5]'"],
+        "direction"),
+    "one text cut short": (
+        ["UPDATE messages SET body = substr(body, 1, 4) WHERE locator = 'SMS[2]'"], "text"),
+    "one call's length": (
+        ["UPDATE calls SET duration_s = duration_s + 1 WHERE locator = 'Call[4]'"], "duration"),
+    "one receiver of a group lost": (
+        [f"DELETE FROM message_recipients WHERE message_id = '{_id(G1)}'"
+         f" AND account_id = {_of('cy1')}"], "party"),
+}  # fmt: skip
+
+
+def _named(every: dict) -> set[str]:
+    """Every field and list of a result that holds a fault."""
+    out: set[str] = set()
+    for part in every.values():
+        if not isinstance(part, dict):
+            continue
+        out |= {w["field"] for w in part.get("wrong", [])}
+        out |= {k for k, v in part.items() if isinstance(v, dict) and v.get("count")}
+        if "phone" in every:
+            out |= _named(part)
+    return out
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+def test_a_fault_in_one_stored_row_is_caught_and_named(tmp_path, monkeypatch, clean, fault):
+    statements, where = FAULTS[fault]
+
+    def plant(conn: sqlite3.Connection) -> None:
+        for sql in statements:
+            conn.execute(sql)
+
+    r = _held(monkeypatch, clean[1], _ufdr, clean[0], plant, tmp_path / "out")
+    assert r["i1"]["pass"], "planted so that only the comparison can see it"
+    assert not r["i2"]["pass"]
+    assert where in _named(r["i2"]["every_row"]), r["i2"]["every_row"]
+
+
+def _renamed(xml: str, old: str, new: str) -> str:
+    assert xml.count(f'id="{old}"') == 1
+    return xml.replace(f'id="{old}"', f'id="{new}"')
+
+
+@pytest.fixture(scope="module")
+def one_id(tmp_path_factory) -> tuple[Path, Path, set[str], dict[str, str]]:
+    """A package with every way two records under one model id say the same or something else
+    (the importer's own table of them, tests/test_ufdr_same_id.py): (its clean import, the
+    package, the seconds that say no more, each other second with the first of its id)."""
+    tmp = tmp_path_factory.mktemp("one_id")
+    held, loose, calls = [], [], []
+    more: set[str] = set()
+    others: dict[str, str] = {}
+    texts = [(x, True) for x in same_id.SAYS_ANOTHER.values()]
+    texts += [(x, False) for x in same_id.SAYS_NO_MORE.values()]
+    for n, (second, other) in enumerate(texts, 1):
+        held.append(same_id.text(mid=f"t{n}"))
+        loose.append(_renamed(second, "m1", f"t{n}"))
+        if other:
+            others[f"InstantMessage[{n}]"] = f"Chat[1]/Messages[{n}]"
+        else:
+            more.add(f"InstantMessage[{n}]")
+    pairs = [(x, True) for x in same_id.CALLS_ANOTHER.values()]
+    pairs += [(x, False) for x in same_id.CALLS_NO_MORE.values()]
+    for n, (second, other) in enumerate(pairs, 1):
+        calls += [_renamed(x, "c1", f"k{n}") for x in (same_id.call(), second)]
+        if other:
+            others[f"Call[{2 * n}]"] = f"Call[{2 * n - 1}]"
+        else:
+            more.add(f"Call[{2 * n}]")
+    # a call under a message's id, a third record that says what the second said, and a fourth
+    # that says something neither did
+    calls.append(_renamed(same_id.call(), "c1", "t1"))
+    others[f"Call[{len(calls)}]"] = "Chat[1]/Messages[1]"
+    for body, other in (("at ten", True), ("at ten", False), ("at six", True)):
+        loose.append(same_id.text(body=body, mid="three"))
+        if other:
+            others[f"InstantMessage[{len(loose)}]"] = f"Chat[1]/Messages[{len(held) + 1}]"
+        else:
+            more.add(f"InstantMessage[{len(loose)}]")
+    held.append(same_id.text(mid="three"))
+    chat = model("Chat", field("Source", "WhatsApp"), field("Id", "c1"),
+                 many("Participants", [party(*same_id.ME), party(*same_id.JO)]),
+                 many("Messages", held, "InstantMessage"))  # fmt: skip
+    package = write_package(
+        tmp / "p.ufdr", report_xml({"Chat": [chat], "InstantMessage": loose, "Call": calls})
+    )
+    r = _ufdr(package, tmp / "clean")
+    assert r["i1"]["pass"] and r["i2"]["pass"], (r["i1"], r["i2"]["every_row"])
+    return tmp / "clean", package, more, others
+
+
+def test_of_two_records_under_one_id_the_second_is_left_out_only_when_it_says_no_more(one_id):
+    clean, _package, more, others = one_id
+    # as the clean run read them (its import passed, so the importer kept and left out the same)
+    rows = import_check.Plain(clean / "plain", "report.xml")
+    assert import_check.repeats(rows) == (more, others)
+
+
+SECOND = "InstantMessage[1]"  # other words than Chat[1]/Messages[1], under its id
+
+
+def _coverage_edit(edit: Callable[[dict], None]) -> Callable[[sqlite3.Connection], None]:
+    def plant(conn: sqlite3.Connection) -> None:
+        ((payload,),) = conn.execute("SELECT payload_json FROM source_coverage").fetchall()
+        cov = json.loads(payload)
+        edit(cov)
+        conn.execute("UPDATE source_coverage SET payload_json = ?", (json.dumps(cov),))
+
+    return plant
+
+
+def _table(cov: dict, name: str) -> dict:
+    return next(t for t in cov["tables"] if t["name"] == name)
+
+
+def _unflagged(cov: dict) -> None:
+    t = _table(cov, "InstantMessage")
+    t["flagged_locators"][import_check.OTHER_RECORD].remove(SECOND)
+    t["flag_counts"][import_check.OTHER_RECORD] -= 1
+
+
+def _not_beside_the_first(cov: dict) -> None:
+    cov["numbered_copy_records"].remove(f"msg:checked:{SECOND}")
+
+
+def _first_not_listed(cov: dict) -> None:
+    cov["numbered_copy_records"].remove("call:checked:Call[1]")
+
+
+def _left_out(conn: sqlite3.Connection) -> None:
+    """As an importer that keeps the first record of an id and lists the second as a repeat."""
+    for table in ("message_recipients", "messages"):
+        key = "id" if table == "messages" else "message_id"
+        conn.execute(f"DELETE FROM {table} WHERE {key} = 'msg:checked:{SECOND}'")  # noqa: S608
+
+    def edit(cov: dict) -> None:
+        _unflagged(cov)
+        t = _table(cov, "InstantMessage")
+        t["rows_imported"] -= 1
+        t["rows_skipped"]["same_id_as_an_earlier_record"] += 1
+        t["skipped_locators"]["same_id_as_an_earlier_record"].append(SECOND)
+
+    _coverage_edit(edit)(conn)
+
+
+@pytest.mark.parametrize(
+    "plant",
+    [_left_out, _coverage_edit(_unflagged), _coverage_edit(_not_beside_the_first),
+     _coverage_edit(_first_not_listed)],
+    ids=["left out as a repeat", "not flagged", "not listed", "the first not listed"],
+)  # fmt: skip
+def test_a_second_record_of_one_id_lost_or_unmarked_fails(tmp_path, monkeypatch, one_id, plant):
+    r = _held(monkeypatch, one_id[0], _ufdr, one_id[1], plant, tmp_path / "out")
+    assert not r["i1"]["pass"]
+    assert r["i1"]["repeats_that_say_something_else"]["problems"]
+
+
+def test_a_message_listed_again_on_its_own_is_the_same_message(tmp_path):
+    """Its chat's members are not said there, so what it leaves out is no difference."""
+    first = _msg("both", "WhatsApp", AL, [], "one record", 80)
+    alone = model("InstantMessage", field("Body", "one record"), one("From", party(*AL)),
+                  ts_field("TimeStamp", _ts(80)), id="both")  # fmt: skip
+    chat = _chat("c9", "WhatsApp", "Al", [ME, AL], [first])
+    package = write_package(
+        tmp_path / "p.ufdr", report_xml({"Chat": [chat], "InstantMessage": [alone]})
+    )
+    r = _ufdr(package, tmp_path / "out")
+    assert r["i1"]["types"]["InstantMessage"]["repeats_found_here"] == 1
+    assert r["i1"]["pass"] and r["i2"]["pass"], r["i1"]
+
+
+def test_a_type_that_says_draft_or_failed_is_not_shown_as_sent():
+    """Row MU of docs/ingest/sides.md: a received message is held only by a draft's words."""
+
+    def row(frm, to, said: str) -> dict:
+        def one_party(p) -> dict:
+            f = {"Identifier": p[0], "Name": p[1], "IsPhoneOwner": str(p[2])}
+            return {"many": None, "one": [{"type": "Party", "models": {}, "fields": f}]}
+
+        return {"locator": "Chat[1]/Messages[1]", "fields": {"Source": "X", "Type": said},
+                "further": {}, "models": {"From": one_party(frm), "To": one_party(to)}}  # fmt: skip
+
+    for said, sent, received in (
+        ("Draft", True, True), ("Outbox", True, True), ("SMS failed", True, False),
+        ("Pending", True, False), ("AppMessage", False, False), ("Sms", False, False),
+    ):  # fmt: skip
+        assert import_rules.unsent(row(ME, AL, said), None) is sent, said
+        assert import_rules.unsent(row(AL, ME, said), None) is received, said
+
+
+def test_a_draft_type_and_each_way_a_forward_is_marked_pass_as_the_import_stores_them(tmp_path):
+    """Row MU of docs/ingest/sides.md for a Type, and docs/ingest/ufdr.md "Forwarded messages"."""
+
+    def data(*inside: str) -> str:
+        made = model("ForwardedMessageData", *inside)
+        return many("MessageExtraData", [made], "ForwardedMessageData")
+
+    chat = _chat("c9", "WhatsApp", "Al", [ME, AL], [
+        _msg("d1", "WhatsApp", ME, [AL], "never sent", 80, field("Type", "Draft")),
+        _msg("d2", "WhatsApp", ME, [AL], "did not go", 81, field("MessageType", "SMS failed")),
+        _msg("d3", "WhatsApp", AL, [ME], "came in", 82, field("Type", "Pending")),
+        _msg("f1", "WhatsApp", ME, [AL], "by a label", 83, field("Label", "Forwarded")),
+        _msg("f2", "WhatsApp", ME, [AL], "by its data", 84, data()),
+        _msg("f3", "WhatsApp", ME, [AL], "and its author", 85,
+             data(one("OriginalSender", party(*BO)))),
+        _msg("f4", "WhatsApp", ME, [AL], "marked otherwise", 86, field("Label", "Starred")),
+    ])  # fmt: skip
+    r = _ufdr(phone(tmp_path / "p.ufdr", chat), tmp_path / "out")
+    assert r["i1"]["pass"] and r["i2"]["pass"], (r["i1"], r["i2"]["every_row"])
+    with closing(sqlite3.connect(tmp_path / "out" / "case.db")) as conn:
+        got = conn.execute(
+            "SELECT direction, sender_account_id IS NULL, forwarded, forwarded_from_raw"
+            " FROM messages WHERE locator LIKE 'Chat[6]/%' ORDER BY locator"
+        ).fetchall()
+    assert got == [
+        ("unknown", 1, None, None), ("unknown", 1, None, None), ("incoming", 0, None, None),
+        ("outgoing", 0, 1, None), ("outgoing", 0, 1, None), ("outgoing", 0, 1, "bo1 Bo"),
+        ("outgoing", 0, None, None),
+    ]  # fmt: skip
+
+
+def test_a_name_in_an_app_chat_is_the_one_its_table_writes_beside_the_id():
+    view = leapp_rules.Chat("X", "ID")
+    cols = {"sender": "Who"}
+    for cell, name in (
+        ("Ann Lee", "Ann Lee"), ("Ann Lee (Local User)", "Ann Lee"), ("Local User", None),
+        ("Instagram User", None), ("Deleted Account", None), (" ", None), (None, None),
+    ):  # fmt: skip
+        assert leapp_rules.shown_name({"Who": cell, "ID": "1"}, view, cols) == name, cell
+    assert leapp_rules.shown_name({"ID": "1"}, view, {"sender": "ID"}) is None
+    assert leapp_rules.shown_name({"ID": "1"}, view, {"sender": None}) is None
+
+
+def _threads(rows: dict[str, tuple[dict, dict | None, str]]) -> dict[str, tuple]:
+    out = {}
+    for name, (row, chat, way) in rows.items():
+        t = import_rules.thread({"locator": "X[1]", "further": {}, **row}, chat, way)
+        out[name] = (t["key"], t["title"])
+    return out
+
+
+def test_the_thread_rules_read_a_record_as_the_docs_say():
+    """docs/ingest/ufdr.md and cellebrite_report.md, "chat key"."""
+
+    def p(ident, name=None, role=None, owner=None) -> dict:
+        f = {"Identifier": ident, "Name": name, "Role": role, "IsPhoneOwner": owner}
+        return {"type": "Party", "models": {}, "fields": {k: v for k, v in f.items() if v}}
+
+    def held(**named) -> dict:
+        return {k: {"many": v, "one": None} for k, v in named.items()}
+
+    sms = {"model": "SMS", "fields": {}}
+    me, al, bo = p("1", "Me", owner="True"), p("2", "Al"), p("3")
+    chat = {"locator": "Chat[4]", "fields": {}, "models": held(Participants=[me, al, bo])}
+    plain = {"fields": {}, "models": held(From=[al])}
+    got = _threads(
+        {
+            "id": (plain, {**chat, "fields": {"Id": " c1 ", "Name": "Us"}}, "incoming"),
+            "members": (plain, chat, "incoming"),
+            "no members": (plain, {**chat, "models": {}}, "incoming"),
+            "no chat": ({"fields": {}, "models": held(From=[al], To=[me, p(None, "Cy"), me])},
+                        None, "incoming"),
+            "nobody": ({"fields": {}, "models": {}}, None, "unknown"),
+            "sms in": ({**sms, "models": held(From=[al], To=[me])}, None, "incoming"),
+            "sms out": ({**sms, "models": held(From=[me], To=[bo])}, None, "outgoing"),
+            "sms, a party of no role": ({**sms, "models": held(Parties=[me, bo], From=[al])}, None,
+                                        "unknown"),
+            "sms to one, way unknown": ({**sms, "models": held(To=[bo])}, None, "unknown"),
+            "sms, a name alone": ({**sms, "models": held(From=[p(None, "Al")])}, None, "incoming"),
+            "sms, nobody": ({**sms, "models": held(From=[me])}, None, "incoming"),
+        }
+    )  # fmt: skip
+    assert got == {
+        "id": ("c1", "Us"),
+        "members": ("participants:1|2|3", "1 Me\n2 Al\n3"),
+        "no members": ("chat_record:Chat[4]", None),
+        "no chat": ("participants:1|2|name:Cy", None),
+        "nobody": ("row:X[1]", None),
+        "sms in": ("sms:2", None),
+        "sms out": ("sms:3", None),
+        "sms, a party of no role": ("sms:3", None),
+        "sms to one, way unknown": ("sms:3", None),
+        "sms, a name alone": ("sms:row:X[1]", None),
+        "sms, nobody": ("row:X[1]", None),
+    }
+
+
+def test_a_file_is_found_by_either_slash_and_never_guessed_by_its_capitals(tmp_path):
+    package = write_package(
+        tmp_path / "p.ufdr", "<project/>", {"files/A.jpg": b"1", "files/b.jpg": b"2",
+                                            "files/B.jpg": b"3"})  # fmt: skip
+    files = import_whole.Files(package, {})
+    one_byte = files.sha256("files/A.jpg")
+    assert one_byte and files.sha256("\\files\\a.JPG") == one_byte
+    assert files.sha256("files/b.jpg") != files.sha256("files/B.jpg")
+    assert files.sha256("FILES/B.JPG") is None  # two members differ by capitals alone
+    assert files.sha256("files/none.jpg") is None and files.sha256(None) is None
+
+
+# ---------------------------------------------------------------- LEAPP
+
+
+@pytest.fixture(scope="module", params=["android", "android apps", "ios"])
+def leapp(request, tmp_path_factory) -> tuple[str, Path, Path, dict]:
+    d = tmp_path_factory.mktemp("leapp")
+    build = {"android": _android_edges, "android apps": _android_apps, "ios": _ios_edges}
+    package = build[request.param]().write_zip(d / "p.zip")
+    return request.param, package, d / "out", _leapp(package, d / "out")
+
+
+LEAPP_FAULTS = {
+    "every message in one thread": (
+        ["UPDATE messages SET thread_id = (SELECT MIN(id) FROM threads)"], "thread"),
+    "a thread's title": (
+        ["UPDATE threads SET title = 'x' WHERE id = (SELECT MIN(id) FROM threads)"],
+        "wrong_title"),
+    "a state on every message": (["UPDATE messages SET deleted_flag = 1"], "state"),
+    "a sender's text from nowhere": (["UPDATE messages SET sender_raw = 'X'"], "marks"),
+    "an attachment from nowhere": (
+        ["INSERT INTO attachments (id, source_id, locator, message_id, file_name)"
+         " SELECT 'att:' || id, source_id, locator, id, 'x.jpg' FROM messages LIMIT 1"],
+        "attachments"),
+    "a name from nowhere": (["UPDATE accounts SET display_name = 'Al'"], "wrong_name"),
+    "every account the phone's own": (
+        ["UPDATE accounts SET device_id = (SELECT id FROM devices)"],
+        "marked_but_not_the_phones_own"),
+}  # fmt: skip
+
+
+def test_a_clean_leapp_import_passes_with_every_row_compared(leapp):
+    _name, _package, _out, r = leapp
+    every = r["i2"]["every_row"]
+    assert every["phone"]["pass"] and every["app"]["pass"], every
+    assert every["phone"]["message"]["records"] + every["app"]["message"]["records"]
+
+
+@pytest.mark.parametrize("fault", LEAPP_FAULTS)
+def test_a_fault_in_a_leapp_case_is_caught_and_named(tmp_path, monkeypatch, leapp, fault):
+    _name, package, out, _r = leapp
+    statements, where = LEAPP_FAULTS[fault]
+
+    def plant(conn: sqlite3.Connection) -> None:
+        for sql in statements:
+            conn.execute(sql)
+
+    r = _held(monkeypatch, out, _leapp, package, plant, tmp_path / "out")
+    i2 = r["i2"]
+    assert not (i2["phone_tables_pass"] and i2["app_tables_pass"]), i2["every_row"]
+    assert where in _named(i2["every_row"]), i2["every_row"]

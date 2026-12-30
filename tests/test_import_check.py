@@ -99,6 +99,7 @@ def trap_package(path: Path) -> Path:
         _chat("s", "Signal", [OWNER, SAM], _msg("ok", T2, frm=SAM)),
         _chat("u", "Telegram", [ME_TG, JO_TG], _msg("by account", T2, frm=ME_TG, to=(JO_TG,))),
     ]  # fmt: skip
+    # the same record again, on its own
     standalone = [_msg("", None, Folder="Inbox", mid="repeated-id")]
     sms = [
         model("SMS", field("Body", "sms in"), ts_field("TimeStamp", T2), field("Folder", "Inbox"),

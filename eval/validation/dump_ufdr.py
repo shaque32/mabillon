@@ -25,8 +25,13 @@ models), and each row also carries:
 - "attrs": the model's attributes (id, deleted_state...);
 - "models": every model field, by name as written (Parties, From, To, Entries, Attachments,
   an embedded message...): "many" for a multiModelField, "one" for a modelField, each model
-  with its type, "fields" and its own "models";
+  with its type, "fields", its own "models", and its id, deleted_state and file_id ("attrs")
+  when it has any;
+- "labels": every value of its Labels fields, when it has any;
 - "embedded": the model id of each message embedded in it, in the order written.
+Two more files are written: files.jsonl, each tagged file's id with its Local Path (None when the
+package gives it two), and types.json, how many top-level models of each type the file holds,
+read here or not.
 These are read here from the XML alone, never from Mabillon's importer.
 """
 
@@ -37,6 +42,7 @@ from pathlib import Path
 
 NS = "{http://pa.cellebrite.com/report/2.0}"
 MESSAGE_TYPES = {"InstantMessage", "Message", "SMS", "MMS"}  # message models a chat holds
+KEPT = ("id", "deleted_state", "deleted", "file_id")  # attributes kept of a model in a record
 
 
 def t(el):
@@ -98,6 +104,16 @@ def further(m):
     return {n: vs for n, vs in out.items() if len(vs) > 1}
 
 
+def labels(m):
+    """Every value of a model's Labels fields (a multiField, or a simple one)."""
+    return [
+        v.text or ""
+        for c in m
+        if t(c) in ("field", "multiField") and (c.get("name") or "").lower() == "labels"
+        for v in c.findall(NS + "value")
+    ]
+
+
 def models(m, skip=()):
     """Every model field but `skip` (lower case), by name as written: "many", the models of
     its multiModelFields, and "one", those of its modelFields, each in the order written, one
@@ -117,6 +133,8 @@ def models(m, skip=()):
                 "fields": fields(x),
                 "models": models(x),
                 **({"further": again} if (again := further(x)) else {}),
+                **({"labels": said} if (said := labels(x)) else {}),
+                **({"attrs": kept} if (kept := {k: x.get(k) for k in KEPT if x.get(k)}) else {}),
                 **(
                     {"place": [tag == "multiModelField", at]}
                     if named.count(name.lower()) > 1
@@ -158,6 +176,7 @@ def plain(m, locator, order, skip=()):
         "fields": fields(m),
         "further": further(m),
         "models": models(m, skip),
+        **({"labels": said} if (said := labels(m)) else {}),
         "embedded": embedded(m),
     }
 
@@ -185,6 +204,17 @@ def message(m, chat=None, related=False):
     }
 
 
+def local_paths(el):
+    """The Local Path items of a tagged file."""
+    return [
+        x.text.strip()
+        for x in el.iter()
+        if t(x) == "item"
+        and "".join(ch for ch in (x.get("name") or "").lower() if ch.isalnum()) == "localpath"
+        and (x.text or "").strip()
+    ]
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     src, out = Path(argv[0]), Path(argv[1])
@@ -204,6 +234,7 @@ def main(argv=None):
     seen = {}  # top-level models read so far per type, for the locator
     top = 0  # top-level models read so far
     path = []  # (tag, type attribute) of each open element
+    tagged = {}  # a tagged file's id -> its Local Path, None when it is given two
     # Public test packages only; Python's expat resolves no external entities.
     for ev, el in ET.iterparse(src, events=("start", "end")):  # noqa: S314
         if ev == "start":
@@ -212,6 +243,12 @@ def main(argv=None):
                 depth += 1
             continue
         path.pop()
+        if full and t(el) == "file" and path and path[-1][0] == "taggedFiles":
+            for at in local_paths(el) if el.get("id") else ():
+                if tagged.setdefault(el.get("id"), at) != at:
+                    tagged[el.get("id")] = None
+            el.clear()
+            continue
         if t(el) != "model":
             continue
         depth -= 1
@@ -322,6 +359,11 @@ def main(argv=None):
         el.clear()
     for f in files.values():
         f.close()
+    if full:
+        with open(out / "files.jsonl", "w", encoding="utf-8") as f:
+            for fid, at in tagged.items():
+                f.write(json.dumps({"id": fid, "path": at}, ensure_ascii=False) + "\n")
+        (out / "types.json").write_text(json.dumps(seen, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ import json
 import re
 import sqlite3
 import sys
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,7 +52,7 @@ from eval.bench.fair_steps import has_clause
 from eval.probe.claim_recall import MATCH_AT, words
 from eval.run_eval import load_jsonl
 
-VERSION = "1.1.0"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
+VERSION = "1.1.1"  # 1.0.1: one paragraph per page-split or unlabeled paragraph (para_key)
 # 1.0.2 (Claude review of #298): names compared case-insensitively; "n't" negation flag fires;
 # bars report missing bar cases; a document without gold is refused; unknown-price models and
 # cut-off cases are refused.
@@ -67,6 +68,9 @@ VERSION = "1.1.0"  # 1.0.1: one paragraph per page-split or unlabeled paragraph 
 # the app (it is off there: core/claims/days.py); run.json names each prompt by sha256;
 # --links-from runs a second arm with links (core/claims/links.py, off in the app), for
 # information only.
+# 1.1.1: a run that lacks a fresh document it was asked for, or one the --extra-gold folder holds,
+# passes no fresh bar and names it (it passed on the documents it had); run.json records what a run
+# was asked for; a grade that is not true or false is refused (the text "no" counted as a yes).
 # Signed for the second arm only, and kept here, not beside the app's prompts.
 LINKS_PROMPT = "claim_links.md"
 CASES = ("case01", "case03", "case04", "case05", "case06")
@@ -368,6 +372,9 @@ def load_grades(path: Path | None) -> dict[str, dict[str, Any]]:
             if not g.get("claim_type"):
                 raise SystemExit(f"{path}:{n}: a grade needs the claim_type it was graded for "
                                  "(the grading sheet's claim_type column)")  # fmt: skip
+            unclear = [f for f in GRADE_FIELDS if not isinstance(g.get(f), bool)]
+            if unclear:
+                raise SystemExit(f"{path}:{n}: {', '.join(unclear)}: give true or false")
             out[grade_key(g["case"], str(g["para"]), g["text"], g["claim_type"])] = g
     return out
 
@@ -398,9 +405,20 @@ def gold_path(case: str, extra_gold: Path | None) -> Path:
     return extra_gold / case / "gold.jsonl"
 
 
+def fresh_expected(extra_gold: Path | None, *named: str) -> tuple[str, ...]:
+    """The fresh documents a score must hold: those the run was asked for or scored, and every one
+    the gold folder holds, so a run that stopped or left one out never reads as the whole."""
+    held = extra_gold.glob("*/gold.jsonl") if extra_gold is not None else ()
+    return tuple(sorted({*named, *(g.parent.name for g in held)} - set(CASES)))
+
+
 def score(
-    docs: list[CaseDoc], grades: dict[str, dict[str, Any]], extra_gold: Path | None = None
+    docs: list[CaseDoc],
+    grades: dict[str, dict[str, Any]],
+    extra_gold: Path | None = None,
+    asked: Iterable[str] = (),
 ) -> dict[str, Any]:
+    """`asked`: the cases and documents run.json says the run was given, scored or not."""
     per_case: dict[str, Any] = {}
     rows_all: list[dict[str, Any]] = []
     props_all: list[dict[str, Any]] = []
@@ -434,7 +452,7 @@ def score(
         res: dict[str, Any] = {"cases": [c for c in cases if c in per_case],
                                "missing_cases": missing}  # fmt: skip
         if missing and cases:
-            res["not_passing_because"] = f"bar case(s) not scored: {', '.join(missing)}"
+            res["not_passing_because"] = f"case(s) not scored: {', '.join(missing)}"
         if not rs:
             return res
         cov = sum(r["found"] for r in rs) / len(rs)
@@ -485,7 +503,7 @@ def score(
         "per_case": per_case,
         "bars": bar_rows(BAR_CASES),
         "development": bar_rows(("case01",)),
-        "fresh": bar_rows(tuple(c for c in per_case if c not in CASES)),
+        "fresh": bar_rows(fresh_expected(extra_gold, *per_case, *asked)),
         "coverage_rows": rows_all,
         "proposals": props_all,
     }
@@ -745,6 +763,15 @@ def record(out: Path, header: dict[str, Any], name: str, entry: dict[str, Any]) 
     path.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
 
 
+def asked_for(out: Path, header: dict[str, Any], names: list[str]) -> None:
+    """Name in run.json, before any call, every case and document the run is given (a resumed
+    run's first ones kept), so a score knows what a stopped run lacks."""
+    path = out / "run.json"
+    res = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    header["asked"] = sorted({*res.get("asked", ()), *res.get("cases", ()), *names})
+    path.write_text(json.dumps({**res, **header}, indent=2) + "\n", encoding="utf-8")
+
+
 def run(
     cases: list[str],
     model: Any,
@@ -996,7 +1023,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("score")
     s.add_argument("--out", type=Path, required=True)
     s.add_argument("--grades", type=Path, default=None)
-    s.add_argument("--extra-gold", type=Path, default=None, help="gold of fresh documents")
+    s.add_argument("--extra-gold", type=Path, default=None,
+                   help="fresh documents' gold; a run lacking one fails")  # fmt: skip
     j = sub.add_parser("json")
     j.add_argument("--result", type=Path, required=True)
     j.add_argument("--out", type=Path, required=True)
@@ -1046,6 +1074,7 @@ def main(argv: list[str] | None = None) -> int:
             spent = _spent_before(args.out, args.spend, header)
             if (args.out / "run.json").exists():
                 done = set(json.loads((args.out / "run.json").read_text("utf-8")).get("cases", {}))
+        asked_for(args.out, header, [*cases, *(n for n, _ in docs_in)])
         model = Capped(Metered(api), args.max_usd, args.spend, spent)
         try:
             run([c for c in cases if c not in done], model, args.out, header, args.resume)
@@ -1074,8 +1103,10 @@ def main(argv: list[str] | None = None) -> int:
         path.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         return 0
 
+    asked: list[str] = []
     if args.cmd == "score":
         names = listed_dbs(args.out)
+        asked = json.loads((args.out / "run.json").read_text(encoding="utf-8")).get("asked", [])
         docs = [load_db(c, args.out / f"{c}.db") for c in names]
         title = f"Claim extraction, {args.out.name}"
     else:
@@ -1094,7 +1125,7 @@ def main(argv: list[str] | None = None) -> int:
         keys = {(p.page, p.para_no): para_key(p.label, p.para_no) for p in paras}
         docs = [load_result_json(args.result, texts, keys)]
         title = f"Claim extraction, {args.result.parent.name} (stored case01 outputs)"
-    res = score(docs, load_grades(args.grades), getattr(args, "extra_gold", None))
+    res = score(docs, load_grades(args.grades), getattr(args, "extra_gold", None), asked)
     write_sheet(docs, args.out / "grading_sheet.csv")
     (args.out / "score.json").write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n",
                                          encoding="utf-8")  # fmt: skip
