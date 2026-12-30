@@ -12,7 +12,10 @@
   is read for its own numbers. Matcher 1.2.0, report 0.56.0.
 - Where: PR #401
 - Verified: `tests/test_page_faults.py` (73 cut numbers, 69 whole ones),
-  `tests/test_quote_pages.py`, and the exhibit, selection and report tests.
+  `tests/test_quote_pages.py`, and the exhibit, selection and report tests. Citation tracer
+  0.12.0, 2026-12-30: 0 mismatches on four runs over the v5 pair, Android 13 and iOS 15, 1,272
+  pages, 7 made-up exhibits each, drawn at 0dda2df8; b5add075 changes one number form that none of
+  their texts holds.
 - Open: first after v6: "$500 for the car: call me now" beside "€500 for the car: call me now" is
   still found by the words after the colon, with the note that the words in front were not
   compared, as before. A range with spaces around its dash ("5 - 6 kilos") and a number with an
