@@ -111,6 +111,7 @@ from core.ingest import rows_digest, tested
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
     MAX_LISTED,
+    PHONES_LINE,
     UNREAD,
     Coverage,
     Party,
@@ -1240,7 +1241,7 @@ def _android_mms(c: _Ctx) -> None:
         # is flagged and left unmarked (Claude review and Grok review on #307). Each From read
         # as the phone's own is counted (`sent_mms_from_read_as_own`).
         own = False
-        if direction is MessageDirection.OUTGOING and frm and frm.lower() != "insert-address-token":
+        if direction is MessageDirection.OUTGOING and frm and frm.lower() != PHONES_LINE:
             key = _party_key(frm)
             if key is None or "@" in key or len(key.lstrip("+")) < 7:
                 # a display name, an email or a short code (Grok review on 82d1cbb)
@@ -1254,7 +1255,7 @@ def _android_mms(c: _Ctx) -> None:
             else:
                 own = True
                 c.flag("sent_mms_from_read_as_own", loc)
-        sender = _party(frm, owner=own) if frm and frm.lower() != "insert-address-token" else None
+        sender = _party(frm, owner=own) if frm and frm.lower() != PHONES_LINE else None
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
         if direction is not MessageDirection.INCOMING and to:
@@ -1264,7 +1265,11 @@ def _android_mms(c: _Ctx) -> None:
         if direction is MessageDirection.UNKNOWN:
             # neither sent nor received (a draft, a failed MMS): nobody is stored as its sender
             if said := _text(r.get("Direction")):
-                c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [["Direction", plain_state(said)]]
+                # Android's own mark for the phone's line says who wrote it; a blank From or
+                # another party's does not, since a failed MMS may be one that came in
+                mark = [["From Address", frm]] if (frm or "").lower() == PHONES_LINE else []
+                state = [["Direction", plain_state(said)], *mark]
+                c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = state
                 c.w.cov.counters["messages_not_shown_as_sent"] += 1
             if sender is not None:
                 c.w.account(NATIVE_MESSAGES_APP, sender, loc, chat_key)
@@ -1320,7 +1325,7 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
 
     def add(into: set[str], values: list[str]) -> None:
         for v in values:
-            if v.lower() != "insert-address-token" and (k := _party_key(v)):
+            if v.lower() != PHONES_LINE and (k := _party_key(v)):
                 into.add(_same_number_key(k))
 
     gm = ("Direction", "Message Sender", "Other Participant/Conversation Name")
@@ -1514,7 +1519,7 @@ def _native_keys(c: _Ctx) -> dict[tuple[int, str, str], list[_Native]]:
                 text, media = _mms_parts(probe, rows, "")
                 if d is MessageDirection.INCOMING:
                     frm = _ident(r.get("From Address"))
-                    named = [frm] if frm and frm.lower() != "insert-address-token" else []
+                    named = [frm] if frm and frm.lower() != PHONES_LINE else []
                 elif d is MessageDirection.OUTGOING:
                     cols = ("To Address", "Cc", "Bcc")
                     named = list(dict.fromkeys(p for k in cols for p in _split(r.get(k))))

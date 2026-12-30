@@ -3843,6 +3843,8 @@ LENGTHS_WRITTEN_KEY = "call_lengths_written"
 # message id -> each [column, value] by which its record does not show it was sent (row MU); []
 # where the source has no column that says whether a message was sent
 NOT_SENT_KEY = "messages_not_shown_as_sent"
+# what Android writes as an MMS's From where the phone's own line belongs
+PHONES_LINE = "insert-address-token"
 # messages whose source writes one receiver and may have left others out (ALEAPP's sent MMS)
 MORE_RECEIVERS_KEY = "messages_that_may_have_more_receivers"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
