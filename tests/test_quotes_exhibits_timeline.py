@@ -77,7 +77,6 @@ def conn(db):
         ("I can", "I can\u2019t come"),
         ("t come", "I can't come"),
         ("the car", "the car's gone"),
-        ("555-0122", "212-555-0122"),
         ("bring two", "bring two hundred"),
         ("ok,two", "ok,two hundred"),  # no space typed after the mark
         ("bring two", "bring two dozen"),

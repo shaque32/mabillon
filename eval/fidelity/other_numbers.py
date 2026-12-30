@@ -23,7 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from eval.fidelity.levelled import level
+from eval.fidelity.levelled import as_compared, level
 from eval.fidelity.near_misses import texts_in
 from eval.fidelity.numbers import count_digits, numbers
 from eval.fidelity.printed_beside import CUT, LABEL_END, only_label, times
@@ -33,7 +33,6 @@ _LINES = re.compile("[\n\r\v\f\x85\u2028\u2029]")
 _LIST_END = re.compile(r"\.\s+")
 _ANY_END = re.compile(rf"{LABEL_END.pattern}|{_LIST_END.pattern}")
 _MARKS = " :)]>|-–—"  # what a printed label ends with
-_BESIDE_A_SIGN = re.compile(r"(?<![^\W_]) | (?![^\W_])")
 
 
 @dataclass(frozen=True)
@@ -48,11 +47,6 @@ class _Said:
     marks: tuple[str, ...] = ()  # the mark behind each of them, before the next word
     opens: bool = False  # whether no word stands before them on their line
     sender: bool = False  # whether they are as long as a phone number, up to that mark
-
-
-def _written(text: str) -> str:
-    """A number as it is compared: a space stays only between two digits or letters."""
-    return _BESIDE_A_SIGN.sub("", level(text).replace("\u2044", "/"))
 
 
 def _mark_after(text: str, end: int) -> str:
@@ -103,7 +97,7 @@ def _said(text: str, apart: tuple[tuple[int, int], ...] = ()) -> tuple[_Said, ..
         marks = tuple(_mark_after(text, y) for _, y in run)
         sender = count_digits(text[a : run[-1 - after][1]], True) >= 7
         opens = not _WORD.search(_LINES.split(text[:a])[-1])
-        words.append(_Said(_written(text[a:b]), a, True, len(run), after, marks, opens, sender))
+        words.append(_Said(as_compared(text[a:b]), a, True, len(run), after, marks, opens, sender))
     return tuple(words)
 
 

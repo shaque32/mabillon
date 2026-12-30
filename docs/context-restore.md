@@ -37,7 +37,8 @@ line alone.
    Where a message holds the whole line but for a number, the line is not found by only the words
    after its colon, dash or bracket, in any message. Numbers are compared as written, after spacing
    and quotation marks ("1,500" is not "1500", nor "3)" "4)"); the time and date of a printed label
-   are not compared.
+   are not compared. Nor is it found by them in a message that has another number right in front of
+   them ("2) call me" in "at 7, call me"); only that message is left out.
 
 **The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
 used by the Exhibits page, the exhibit's page, the report and the request letter. A line or

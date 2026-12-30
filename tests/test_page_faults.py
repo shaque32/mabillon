@@ -12,7 +12,7 @@ import sqlite3
 import time
 from datetime import UTC, datetime
 from html import unescape
-from itertools import product
+from itertools import permutations, product
 from pathlib import Path
 
 import pytest
@@ -26,7 +26,7 @@ from core.enrich.records import TEXTS_APART
 from core.report.html import render_report
 from core.report.letter import letter_body, request_letter
 from core.report.record_names import Labels, RecordNames
-from core.report.restore import NO_RELATED, exhibit_section
+from core.report.restore import NO_RELATED, exhibit_section, other_symbols_text
 from core.restore import match
 from core.restore.fold import fold
 from core.restore.match import (
@@ -1539,3 +1539,109 @@ def test_a_word_or_number_said_twice_with_another_number_is_not_found(quoted, he
     assert not find(quoted, index).found
     out = find_every(quoted, index)
     assert (out.found, set(out.cut)) == ([], {"m0"})
+
+
+@pytest.mark.parametrize(
+    ("line", "held", "beside"),
+    [
+        ("612 345 678 | call me now", "call me now", "3 - call me now"),
+        ("Petrov: 0 800 123 456 | call me now", "call me now", "after 3 | call me now"),
+        ("(919) 555-0142 | bring it", "bring it", "2) bring it"),
+    ],
+)
+def test_a_senders_number_before_a_bar_is_not_compared(line, held, beside) -> None:
+    index = Index([Body("0", "s", "0", held), Body("1", "s", "1", beside)])
+    assert "0" in [f.record_id for f in find(line, index).found]
+    assert "0" in [f.record_id for f in find_every(line, index).found]
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        ("3... no me \u2013 ok 8:30 now ok", "900 no me ok 900 now ok"),
+        ("Petrov: 3... bring it: call me now", "500 bring it call me now"),
+    ],
+)
+def test_a_number_before_three_dots_is_no_list_number(line, held) -> None:
+    index = Index([Body("0", "s", "0", held)])
+    assert not find(line, index).found and not find_every(line, index).found
+    assert set(find_every(line, index).cut) == {"0"}
+
+
+@pytest.mark.parametrize(
+    ("line", "held", "found"),
+    [
+        ("500 - call me now", ["he owes 500.50: call me now"], []),
+        ("1. need 2: call me now", ["need 2.5: call me now"], []),
+        ("2) call me back", ["call me back", "at 7, call me back"], ["0"]),
+        (
+            "2) call me back",
+            ["at 7, call me back, ok call me back"],
+            ["0"],
+        ),  # it stands there once without
+        ("2) call me back", ["call mom at 7\ncall me back"], ["0"]),  # on a line of its own
+        ("2) kids are asleep", ["3 kids are asleep", "ok\nkids are asleep"], ["1"]),
+        ("нужно 2: call me now", ["he owes 2.5: call me now"], []),
+        # a label's own time, date or phone number is not the message's
+        ("8:14: call me now", ["at 9 call me now"], ["0"]),
+        ("3/14/2026 8:14 PM - call me now", ["at 9 call me now"], ["0"]),
+        ("2026-03-14 20:14:05 +0000: call me now", ["at 9 call me now"], ["0"]),
+        ("+1 555 010 2233: call me now", ["at 9 call me now"], ["0"]),
+        # nor are the first digits of a long number that the line has without them
+        ("1) 612 345 678 is mine", ["+34 612 345 678 is mine"], ["0"]),
+    ],
+)
+def test_a_message_with_another_number_right_in_front_is_left_out(conn, line, held, found) -> None:
+    index = Index([Body(str(i), "s", str(i), text) for i, text in enumerate(held)])
+    out = find_every(line, index)
+    others = {str(i) for i in range(len(held))} - set(found)
+    assert ([f.record_id for f in out.found], set(out.cut)) == (found, others)
+    assert [f.record_id for f in find(line, index).found] == found
+    _say(conn, *held)
+    lk = look_up(conn, line, 1, Index.from_db(conn))
+    assert (lk.found, lk.loose, lk.near) == (len(found), 0, len(others))
+    if not found:  # the numbers were compared, so no page says that they were not
+        assert "not compared" not in other_symbols_text(conn, lk)
+
+
+def test_a_record_of_two_texts_is_near_whichever_has_the_other_number(conn) -> None:
+    for held in (["at 7, need 2", "need 2.5"], ["need 2.5", "at 7, need 2"]):
+        index = Index([Body("0", "s", "0", TEXTS_APART.join(held))])
+        assert set(find_every("3) need 2", index).behind) == {"0"}
+
+
+def test_a_message_left_out_beside_one_that_holds_more_of_the_line(conn) -> None:
+    held = ["at 7 - call me back", "Petrov: 500 - call me back"]
+    index = Index([Body(str(i), "s", str(i), text) for i, text in enumerate(held)])
+    assert set(find_every("Petrov: 2 - call me back", index).cut) == {"1"}
+    _say(conn, *held)
+    lk = look_up(conn, "Petrov: 2 - call me back", 1, Index.from_db(conn))
+    assert (lk.found, lk.loose, lk.near) == (0, 0, 1)
+
+
+def test_a_long_run_of_codes_is_looked_up_in_time(monkeypatch) -> None:
+    monkeypatch.setattr("core.selection.picks.place", lambda conn, found: ())
+    for group in ("123", "000"):
+        message = "codes " + "-".join([group] * 1500)
+        index = Index([Body("0", "s", "0", message)])
+        began = time.perf_counter()
+        for line in ("codes, " + "-".join([group] * 4), f"2) {group}-{group}-{group}", message):
+            look_up(None, line, 1, index)
+        assert time.perf_counter() - began < 6
+
+
+def test_every_front_and_mark_with_another_number_in_front_of_the_same_words() -> None:
+    """No line is found behind another number, whatever marks stand behind the two and whatever
+    stands in front of them; and the words alone, in a third message, are still found."""
+    marks = (": ", ") ", "] ", "> ", "| ", " - ", " \u2013 ", " \u2014 ")
+    numbers = ("500", "500.50", "-500", "$500", "2 1/2")
+    fronts = ("{}", "1. need {}", "3) owe him {}", "#3 {}", "ok {}", "Petrov: {}")
+    for front, ours, theirs in product(fronts, marks, (*marks, ", ", " ")):
+        for mine, other in permutations(numbers, 2):
+            line = f"{front.format(mine)}{ours}call me now"
+            index = Index([Body("0", "s", "0", f"he owes {other}{theirs}call me now")])
+            assert not find(line, index).found and not find_every(line, index).found, line
+            assert set(find_every(line, index).cut) == {"0"}, line
+        plain = Index([*index.bodies, Body("1", "s", "1", "call me now")])
+        if theirs in (", ", " "):
+            assert [f.record_id for f in find(line, plain).found] == ["1"], line

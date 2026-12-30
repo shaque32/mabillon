@@ -33,25 +33,26 @@ def text_of(body: str, spans: Sequence[tuple[int, int]]) -> tuple[int, int]:
     return 0, 0
 
 
-def holds(body: str, quote: str) -> bool:
-    """Whether a message, in one of the texts its record writes, holds a quote as written."""
-    return any(_holds(text, x) for text in texts_in(body) for x in shapes(quote))
+def holds(body: str, quote: str, front: str = "") -> bool:
+    """Whether a message, in one of the texts its record writes, holds a quote as written, and not
+    only right behind another number than front, if one is given."""
+    return any(_holds(text, x, front=front) for text in texts_in(body) for x in shapes(quote))
 
 
-def holds_cut(body: str, quote: str) -> bool:
-    """Whether a message holds a quote as written only where it cuts a number short: "need 2" in
-    "need 2.5"."""
-    return not holds(body, quote) and any(
+def holds_cut(body: str, quote: str, front: str = "") -> bool:
+    """Whether a message holds a quote as written only where it cuts a number short, "need 2" in
+    "need 2.5", or behind another number than front."""
+    return not holds(body, quote, front) and any(
         _holds(text, x, True) for text in texts_in(body) for x in shapes(quote)
     )
 
 
-def _holds(body: str, quote: str, any_number: bool = False) -> bool:
+def _holds(body: str, quote: str, any_number: bool = False, front: str = "") -> bool:
     """Whether a text holds a quote as written, its parts around an ellipsis in order: letter case,
     spaces and the shape of a mark aside. A part that cuts a number of the text short is not held,
     unless any_number."""
     pieces = [x.strip() for x in CUT.split(quote) if re.search(r"[^\W_]", x)]
-    return in_order(body, pieces, any_number=any_number)
+    return in_order(body, pieces, any_number=any_number, front=front)
 
 
 def signs(text: str) -> list[str]:
