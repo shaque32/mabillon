@@ -251,6 +251,7 @@ class CaseWords:
     def _read_run(self, c: sqlite3.Connection) -> None:
         cited: dict[str, dict] = {}
         self.assumptions: dict[str, Assumption] = {}
+        self.claim_of: dict[str, Claim] = {}
         self.items: dict[str, Item] = {}
         if self.run is None:
             return
@@ -259,7 +260,7 @@ class CaseWords:
             d = json.loads(p[0])
             if d.get("run_id", audit) == audit and "claim_id" in d:
                 cited[d["claim_id"]] = d
-        of: dict[str, Claim] = {}
+        of = self.claim_of  # each part's claim
         for i, cid, kind, text, core, tier, params, form in c.execute(
             "SELECT id, claim_id, kind, text, is_core, tier, params_json, template_id"
             " FROM assumptions ORDER BY rowid"

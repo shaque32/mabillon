@@ -163,6 +163,7 @@ class PageReader:
             read_claim,
             read_claim_words,
             read_claims,
+            read_decided,
             read_front,
             read_gaps,
             read_leads,
@@ -182,6 +183,7 @@ class PageReader:
             read_claim,
             read_claim_words,
             read_claims,
+            read_decided,
             read_front,
             read_gaps,
             read_leads,
@@ -879,15 +881,22 @@ class PageReader:
             "Rationale withheld; needs expert review. The model's rationale uses the word"
             f" {word}, which Mabillon does not print, so it is not shown. Read the record"
             " and the quote yourself. The stance, the quote and its check are as stored, and no"
-            f" verdict rule reads a rationale. Rationale SHA-256 {sha}. Not yet acknowledged by"
-            " the expert. Acknowledge the withheld rationale Recorded in the audit log with this"
-            " item, the word and the rationale's SHA-256. Needed before you confirm or override"
-            " the claim's verdict."
+            f" verdict rule reads a rationale. Rationale SHA-256 {sha}. "
+            + (
+                f"Acknowledged by {told[0]} (audit log entry {told[1]})."
+                if (told := self.words.history.read.get(it.id))
+                else "Not yet acknowledged by the expert. Acknowledge the withheld rationale"
+                " Recorded in the audit log with this item, the word and the rationale's SHA-256."
+                " Needed before you confirm or override the claim's verdict."
+            )
         )
 
     def verb(self, it: Item) -> str:
-        """What accepting an item does: a contradiction on a core part is confirmed."""
-        return "Confirm contradiction" if self.states.confirms(it) else "Accept"
+        """What accepting an item does: a contradiction on a core part is confirmed, while the
+        verdict is open."""
+        c = self.words.claim_of[it.assumption]
+        finalizes = it.asks and self.states.open(c) and self.states.confirms(it)
+        return "Confirm contradiction" if finalizes else "Accept"
 
     def exported_fold(self, it: Item, f: Fact) -> str:
         more = self.carrier_note(f)

@@ -3,7 +3,7 @@ the claim's own date written with the wrong day of the week (rule 1c, since #391
 from the stored checks and a calendar.
 
 Part of the citation tracer (trace_citations.py); imports nothing from core/ or ui/ on purpose.
-A case where an expert answered one says more than this knows: those words stay unread and fail.
+What an expert answered is given by the caller, from the case's log.
 """
 
 from __future__ import annotations
@@ -84,8 +84,11 @@ def steps(groups: list[list[NearCheck]]) -> list[str]:
     return out + ([DATE_STEP] if any(is_date(g) for g in groups) else [])
 
 
-def asked(group: list[NearCheck], detail: str, link: str = "") -> str:
-    """One near miss as the claim page puts it, with its question and its form."""
+def asked(
+    group: list[NearCheck], detail: str, answer: tuple[bool, str, str] | None = None
+) -> str:
+    """One near miss as the claim page puts it, with its question and its form. answer: whether
+    an expert said the claim is wrong about it, their name and their reason."""
     if is_date(group):
         yes, no = "Yes, the claim's date is wrong as written", "Leave open"
         head, ask = f"The claim's date{detail}", "Is the claim's date wrong as written?"
@@ -96,7 +99,11 @@ def asked(group: list[NearCheck], detail: str, link: str = "") -> str:
         opens = "Open it" if kind == "message" else ""
         head = f"Nearest record{sought}{detail}{opens}"
         ask = f"Is the claim about this {kind}?"
-    return f"{head}{link}{ask}⟦Reason⟧⟦yes⟧{yes}⟦no⟧{no}"
+    told = ""
+    if answer is not None:
+        said, by, why = answer
+        told = f"{by} answered: {yes if said else no}. {why} Change the answer"
+    return f"{head}{ask}{told}⟦Reason⟧⟦yes⟧{yes}⟦no⟧{no}"
 
 
 # ---------------------------------------------------------------- a date said to be near

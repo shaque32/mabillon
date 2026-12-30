@@ -220,7 +220,8 @@ def _opening(r: PageReader) -> list[Part]:
             f"{against} claim(s): {CONFIRM}. Each becomes contradicted once an expert confirms the"
             " contradicting record."
         )
-    if held := len(_withheld(r)):
+    read = r.words.history.read
+    if held := sum(it.id not in read for _, it, _ in _withheld(r)):
         out.append(
             f"{held} model rationale(s) withheld and not yet acknowledged by the expert. Each uses"
             " a word Mabillon does not print; the items are listed under Withheld model"
@@ -250,11 +251,12 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
     held = _withheld(r)
     if not held:
         return None
-    n = len(held)
+    n, read = len(held), r.words.history.read
+    done = sum(it.id in read for _, it, _ in held)
     return [
         f"{n} model rationale{'' if n == 1 else 's'} withheld: each uses a word Mabillon does not"
         " print, so the item shows a notice instead and needs expert review."
-        f" 0 acknowledged by the expert, {n} not yet. The expert acknowledges each one before"
+        f" {done} acknowledged by the expert, {n - done} not yet. The expert acknowledges each one before"
         " confirming or overriding the claim's verdict; each acknowledgment is an audit-log entry"
         " naming the item, the word and the SHA-256 of the rationale, never its text.",
         (
@@ -266,7 +268,9 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
                     it.stance,
                     word,
                     hashlib.sha256(it.rationale.encode()).hexdigest(),
-                    "not yet",
+                    "by {} (audit log entry {})".format(*read[it.id])
+                    if it.id in read
+                    else "not yet",
                 ]
                 for c, it, word in held
             ],

@@ -178,6 +178,11 @@ class ClaimStates:
         said = [self.words.history.answers.get(k.id) for k in group]
         return said[0] if said and None not in said else None
 
+    @staticmethod
+    def open(c: Claim) -> bool:
+        """The rules reached no verdict on it and no examiner gave their own."""
+        return c.verdict is not None and c.verdict.verdict == "unproven" and c.verdict.note is None
+
     def near_waiting(self, c: Claim) -> list[list[Check]]:
         """Those that wait for the expert's answer: beside a verdict that is not settled."""
         v = c.verdict

@@ -36,8 +36,13 @@ class SignOff:
     @property
     def said(self) -> str:
         kept = " (kept from the earlier run: nothing it rests on changed)" if self.kept else ""
-        who, when = self.by.removeprefix("expert:"), self.at[:16].replace("T", " ")
+        who, when = person(self.by), self.at[:16].replace("T", " ")
         return f"Verdict {self.how}{kept} by {who}, {when} UTC."
+
+
+def person(by: str) -> str:
+    """An examiner's name as they gave it."""
+    return by.removeprefix("expert:")
 
 
 class CaseLog:
@@ -81,10 +86,11 @@ class CaseLog:
             if action in ("near_miss.confirm", "near_miss.leave_open")
         }
         # the reasons with a word Mabillon never prints that an examiner has read in the record
-        self.read: set[str] = {
-            p.get("evidence_id", "")
-            for _, _, action, p in self.log
-            if action == "rationale.acknowledge"
+        # who said so, and which entry of the log it is
+        self.read: dict[str, tuple[str, int]] = {
+            json.loads(x[4]).get("evidence_id", ""): (x[2], x[0])
+            for x in log
+            if x[3] == "rationale.acknowledge"
         }
 
     def since(self, at: str) -> bool:
