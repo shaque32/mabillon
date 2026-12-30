@@ -299,7 +299,7 @@ def test_the_phones_own_mms_is_never_the_other_partys(tmp_path: Path) -> None:
 @pytest.mark.parametrize("way", ["Draft", "Outbox", "Queued", "Failed"])
 def test_a_draft_on_the_phone_is_never_the_other_partys(tmp_path: Path, way: str) -> None:
     """The phone wrote it, though nothing shows it was sent."""
-    conn = android(tmp_path, {**mms(4), "Direction": way})
+    conn = android(tmp_path, {**mms(4), "Direction": way, "From Address": "insert-address-token"})
     assert counted(conn, "eq", 0, sent_by=["person:diaz"]).outcome is PASS
     assert counted(conn, "eq", 0, sent_by=["person:owner"]).outcome is OPEN
 
