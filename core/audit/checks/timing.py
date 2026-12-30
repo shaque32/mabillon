@@ -328,8 +328,15 @@ class TimeCheck(TemplateCheck):
         # A call of the length on another day is another call: it settles nothing about those in
         # the window (policy P1 reads them alone). One on the day of a stated clock time may be
         # the claim's, its minute misstated (a redial after a call that dropped).
-        near = [r for r in rows if r.ts_utc is None or _on_a_day_of(r.ts_utc, p.window)]
-        if not near and not held and not twice and length is not None and two_sides:
+        # Asked last: the days a window touches are read only for a claim that gives a length
+        # (a reading in another zone stands for others where they are not: zone_hold.judge).
+        if (
+            length is not None
+            and two_sides
+            and not held
+            and not twice
+            and not any(r.ts_utc is None or _on_a_day_of(r.ts_utc, p.window) for r in rows)
+        ):
             failed = self._wrong_length(
                 data, p, length, pool, between, owner_rows, found, party_ids, sources, owner_note
             )
