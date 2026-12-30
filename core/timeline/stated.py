@@ -346,7 +346,8 @@ def stop_in_doubt(before: str, after: str = "") -> bool:
 # month after them says that they are cut short
 _ALSO_WORDS = frozenset(
     "App Apps Art Arts Miss Me Mass Wash Ill Par Pen Tab Fig Figs Off Op Ops Ed Com Del Fed Cal"
-    " Fri Sat Sun Mon Tue Tues Wed Thu Thur Thurs etc id max min art int temp al am mos pos".lower().split()
+    " Fri Sat Sun Mon Tue Tues Wed Thu Thur Thurs etc id max min art int temp al am"
+    " mos pos".lower().split()
 )
 _OPENER = re.compile(
     r"(?:On|At|In|By|From|Between|After|Before|During|Since|The|Then|He|She|They|It|His|Her|Their"
