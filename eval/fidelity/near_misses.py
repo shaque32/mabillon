@@ -84,9 +84,7 @@ def steps(groups: list[list[NearCheck]]) -> list[str]:
     return out + ([DATE_STEP] if any(is_date(g) for g in groups) else [])
 
 
-def asked(
-    group: list[NearCheck], detail: str, answer: tuple[bool, str, str] | None = None
-) -> str:
+def asked(group: list[NearCheck], detail: str, answer: tuple[bool, str, str] | None = None) -> str:
     """One near miss as the claim page puts it, with its question and its form. answer: whether
     an expert said the claim is wrong about it, their name and their reason."""
     if is_date(group):

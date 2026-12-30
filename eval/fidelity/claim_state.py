@@ -196,8 +196,10 @@ class ClaimStates:
         show every record it counted."""
         fails = [k for k in c.checks if k.outcome == "fail" and k.records]
         v = c.verdict
-        if self.words.logged.get(c.id, {}).get("unlabeled") or v is None:
+        if v is None:
             return fails
+        if self.words.logged.get(c.id, {}).get("unlabeled"):
+            return fails if v.verdict == "contradicted" and not self.overtaken(c) else []
         if v.verdict != "contradicted" or v.note is not None:
             return []
         have = {x.record for x in c.items if x.stance != "irrelevant"}
@@ -371,8 +373,6 @@ class ClaimStates:
                 line = self.failed(k, a) if k is not None else line
             elif no == "1c":
                 line = self.near_line(c, reason) or line
-                if line.startswith(DATE_WRONG[:25]):  # said under the verdict already
-                    continue
                 if line in out:  # one record named on two parts is one line
                     continue
             elif no == "2" and a is not None and a.id in v.coverage:

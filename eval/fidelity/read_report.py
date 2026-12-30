@@ -520,7 +520,8 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
     if s.to_confirm(c):
         out += [t.removeprefix(f"{CONFIRM}. ") for _, t in s.needs(c) if t.startswith(CONFIRM)]
     out += steps(s.near_waiting(c))
-    out.append(s.why(c))
+    dates = s.wrong_date(c)  # said under the verdict already
+    out.append([x for x in s.why(c) if x not in dates])
     out.append(
         "The rules' exact words, the rule version and run, and how each core assumption was"
         f" covered: Appendix, {c.id}."

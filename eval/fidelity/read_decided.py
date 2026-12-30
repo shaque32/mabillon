@@ -29,9 +29,10 @@ def accepted(c: Claim) -> list[Item]:
     return [] if any(x.asks for x in c.items) else [x for x in c.items if x.settled == "accepted"]
 
 
-def said_by_expert(it: Item) -> tuple[str, str, str]:
-    """The last word on a record: what was done, by whom, and the reason as it was typed."""
-    kind, by, status, reason, _ = it.reviews[-1] if it.reviews else ("", "", "", "", "")
+def said_by_expert(it: Item, k: int = 0) -> tuple[str, str, str]:
+    """The last word on a record, or its k-th from the first: what was done, by whom, and the
+    reason as it was typed."""
+    kind, by, status, reason, _ = it.reviews[k - 1] if it.reviews else ("", "", "", "", "")
     if kind != "expert" or status not in DID:
         return NOT_TAUGHT, "", ""
     return DID[status], person(by), f"“{shown(reason)}”" if reason.strip() else ""
@@ -99,7 +100,10 @@ def _decided(r: PageReader, n: Node) -> object:
     r.hold(
         n,
         [
-            ("section>div.h2row", f"Already decided{count(items, 'item')} on {count(of, 'record')}"),
+            (
+                "section>div.h2row",
+                f"Already decided{count(items, 'item')} on {count(of, 'record')}",
+            ),
             (
                 "section>p.d-part",
                 f"All {len(items)} judged for: {r.assumption_text(items[0].assumption)}"
