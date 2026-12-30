@@ -289,10 +289,24 @@ def test_an_exhibit_searched_before_the_change_shows_no_count(conn, db) -> None:
 
 
 def test_a_long_exhibit_is_counted_in_time(conn) -> None:
-    ex = _add(conn, "Danny: we - go (now) 8:03 PM\n" * 2000, "block")
     start = time.perf_counter()
+    ex = _add(conn, "Danny: we - go (now) 8:03 PM\n" * 2000, "block")
+    added = time.perf_counter()
     tally(conn, ex.id)
-    assert time.perf_counter() - start < 5  # it took 50 s at this length
+    assert time.perf_counter() - added < 5  # it took 50 s at this length
+    assert added - start < 60  # it took 265 s where 10 s were enough
+
+
+def test_a_line_of_many_label_marks_is_searched_in_time() -> None:
+    """Twenty places where a label might end, over 2,000 messages that hold every word."""
+    words = [f"word{chr(97 + i)}" for i in range(22)]
+    line = " - ".join(words[:-1]) + " 5 " + words[-1]
+    held = " ".join(words)
+    index = Index([Body(str(i), "s", str(i), f"{held} {i}") for i in range(2000)])
+    for search in (find, find_every):
+        start = time.perf_counter()
+        assert not search(line, index).found
+        assert time.perf_counter() - start < 10  # it took 76 s
 
 
 def test_a_message_a_part_not_counted_was_found_in_is_not_called_left_out(conn) -> None:
@@ -1100,6 +1114,17 @@ def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) 
         ("owe him 15: call now", ("owe him 5: call now",)),
         ("$500: call me now", ("\u20ac500: call me now",)),
         ("$500: call me now", ("$900: call me now",)),
+        *(
+            (f"{mine}{mark}{words}", (f"{theirs}{mark}{words}",))
+            for mark in (": ", " - ", ") ")
+            for mine, theirs, words in (
+                ("owe him -500", "owe him 500", "call now"),
+                ("owe him 50%", "owe him 50", "call now"),
+                ("owe him 5.50", "owe him 550", "call now"),
+                ("-$500", "$500", "call me now"),
+                ("нужно -500", "nuzhno 500", "pozvoni seychas"),
+            )
+        ),
         # the number stands in front of the second mark only
         ("he owes - 900: call me now", ("he owes - 500: call me now",)),
         ("Petrov: 900 - call me", ("Petrov: 500 - call me",)),
