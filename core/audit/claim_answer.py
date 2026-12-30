@@ -352,6 +352,15 @@ _TO_DO = re.compile(r"\bto (?!the\b)[a-z]+\b[^.;]*$")  # "to push their meeting 
 _TO_DO_ON = re.compile(
     r"\bto (?!the\b)[a-z]+(?: (?:him|her|them|up|it))? (?:on|for|by)(?: \w+day,)? $"
 )
+# "about a pickup on March 4": the day of the pickup, which the message may name another for
+_A_THING_ON = re.compile(
+    r"\b(?:about|regarding|concerning|(?:ask|arrang|plann?|offer|propos|discuss)(?:ing|e?d)"
+    r"(?: for| about)?) (?:an?|the|his|her|their) "
+    r"(?:(?!(?:on|for|by|and|with|from|to|over|via|through|in|at|sent|dated)\b)[\w'-]+ ){1,3}"
+    r"(?:on|for|by)"
+    r"(?: \w+day,)? $",
+    re.I,
+)
 _EASTERN_TO_PACIFIC = ("America/New_York", "America/Los_Angeles")
 
 
@@ -1899,11 +1908,12 @@ class AnswerCheck:
             why = claim_against.other_code(self.search.without_names(said), texts, names)
         return [why] if why else []
 
-    def _days_told(self, texts: Sequence[Any]) -> set[int]:
-        """The days of the month that messages were sent on or tell of, "tomorrow" read as such."""
+    def _days_told(self, texts: Sequence[Any]) -> set[tuple[int, int]]:
+        """The days, with their months, that messages were sent on or tell of, "tomorrow" read as
+        such."""
         sent = [(r.text, x) for r in texts if r.ts for x in claim_said.Said(self).sent(r)]
-        told = {date(*d).day for s in sent for d in claim_days.told([s]).near(True)}
-        return told | {x.day for _, x in sent}
+        told = {(m, d) for s in sent for _, m, d in claim_days.told([s]).near(True)}
+        return told | {(x.month, x.day) for _, x in sent}
 
     def end_undated(self, claim: str, p: Part, said: str, rows: Sequence[Any]) -> str:
         """Why "the longest" or "the first" is open: a record with no time may be it."""
@@ -2217,6 +2227,8 @@ class AnswerCheck:
 
         def may_be(m: re.Match[str]) -> list[tuple[int, int, int]]:
             a, b = at + m.start(), at + m.end()
+            if told.days and _A_THING_ON.search(claim[:a]):
+                return [*told.near(False)]
             if not claim_times.is_told(claim, a, b, places, _times_in(claim)):
                 # "texts QUILL, needs the van Saturday", and not "asking her to call on Saturday"
                 tells = any(x <= a < y and not claim.startswith("to ", x) for x, y in said)

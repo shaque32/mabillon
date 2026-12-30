@@ -247,30 +247,18 @@ def _words(text: str) -> list[str]:
 
 
 def _like(name: str, texts: Sequence[str]) -> bool:
-    """Whether some texts hold a name, however it is shortened or spelt."""
+    """Whether some texts hold a name: one of its words in full, or its initials. Another spelling
+    or a short form may be somebody else, "Marco" and "Mario"."""
     said = [w.casefold() for w in re.findall(r"[^\W_]+", re.sub(r"['’]s?\b", "", name))]
     held = [w for t in texts for w in _words(t)]
-    run = "".join(held)
-    if "".join(said) in run or len(said) > 1 and "".join(w[0] for w in said) in held:
-        return True
+    if len(said) > 1:  # "Maple View" as "mapleview", "Harbor Diner" as "HD"
+        if "".join(said) in "".join(held) or "".join(w[0] for w in said) in held:
+            return True
+    held += [w for h in held for w in re.findall(r"[^\W\d]+", h)]  # "0109TracFone:10"
     return any(
-        len(w) > 2 and w not in _PLAIN_CAPITALS
-        and (w[:3] == h[:3] or len(h) > 2 and (h in w or w in h) or _near(w, h))
-        for w in said for h in held
+        w in held or len(w) > 2 and (w + "s" in held or w[-1] == "s" and w[:-1] in held)
+        for w in said if w not in _PLAIN_CAPITALS
     )  # fmt: skip
-
-
-def _near(a: str, b: str) -> bool:
-    """Whether two words differ in one letter, or in two that changed places."""
-    if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 1:
-        return False
-    i = next((n for n, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
-    return (
-        a[i + 1 :] == b[i + 1 :]
-        or a[i:] == b[i + 1 :]
-        or a[i + 1 :] == b[i:]
-        or (a[i : i + 2] == b[i : i + 2][::-1] and a[i + 2 :] == b[i + 2 :])
-    )
 
 
 def _beside(text: str, a: int, b: int) -> tuple[str, str]:
@@ -559,6 +547,8 @@ class Said:
             words = [w.casefold() for w in re.findall(r"[^\W\d_]+", re.sub(r"['’]s\b", "", m[0]))]
             if (
                 not words
+                or re.match(r"(?:US|CA?|AU?)(?:\$|$)", m[0])
+                and "$" in t.text[m.start() : m.end() + 1]
                 or m[0].isupper()
                 and len(m[0]) > 1
                 or any(w in apps | sides for w in words)

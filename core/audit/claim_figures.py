@@ -27,16 +27,29 @@ SCALE = {
 # Each unit's family and how many of the family's smallest it is. Nothing is turned from one
 # system into another: ounces are never grams, a month is no number of days.
 _UNITS: dict[str, tuple[tuple[str, float], ...]] = {
-    r"\$|dollars?|bucks?|usd": (("dollars", 1),),
+    r"\$|us\$|(?:us |u\.s\. )?dollars?|bucks?|usd": (("dollars", 1),),
+    r"ca?\$|cad|canadian dollars?": (("canadian dollars", 1),),
+    r"au?\$|aud|australian dollars?": (("australian dollars", 1),),
     r"cents?": (("dollars", 0.01),),
     r"€|euros?|eur": (("euros", 1),),
     r"£|quid|gbp": (("pounds sterling", 1),),
+    r"¥|yen|jpy": (("yen", 1),),
+    r"yuan|rmb|cny": (("yuan", 1),),
+    r"₱|pesos?|mxn": (("pesos", 1),),
+    r"₹|rupees?|inr": (("rupees", 1),),
+    r"₽|rubles?|roubles?": (("rubles", 1),),
+    r"₪|shekels?": (("shekels", 1),),
+    r"₺|liras?": (("lira", 1),),
+    r"francs?|chf": (("francs", 1),),
+    r"baht": (("baht", 1),),
+    r"dirhams?|aed": (("dirhams", 1),),
+    r"krone[rn]?|kronor|krona": (("kroner", 1),),
     r"pounds?": (("pounds sterling", 1), ("ounces", 16)),
     r"lbs?": (("ounces", 16),),
     r"ounces?|oz|ozs": (("ounces", 1),),
     r"milligrams?|mgs?": (("grams", 0.001),),
     r"grams?|gs?": (("grams", 1),),
-    r"kilograms?|kilos?|kgs?|keys?": (("grams", 1000),),
+    r"kilograms?|kilos?|kgs?": (("grams", 1000),),
     r"seconds?|secs?": (("time", 1),),
     r"minutes?|mins?": (("time", 60),),
     r"hours?|hrs?": (("time", 3600),),
@@ -52,19 +65,37 @@ _UNITS: dict[str, tuple[tuple[str, float], ...]] = {
     r"centimet(?:er|re)s?|cm": (("metres", 0.01),),
     r"met(?:er|re)s?": (("metres", 1),),
     r"kilomet(?:er|re)s?|kms?": (("metres", 1000),),
+    r"millilit(?:er|re)s?|mls?": (("litres", 0.001),),
+    r"lit(?:er|re)s?": (("litres", 1),),
+    r"pints?": (("pints", 1),),
+    r"quarts?": (("pints", 2),),
+    r"gallons?|gals?": (("pints", 8),),
     r"%|per ?cent": (("percent", 1),),
 }
-_WORDS = "|".join(x for x in _UNITS if x[0] not in r"\%")
+# what a unit measures: another unit of the same is another figure, "a kilo" and "a pound"
+_MONEY = "money"
+_MEASURES = {
+    "ounces": "weight", "grams": "weight", "inches": "length", "metres": "length",
+    "time": "time", "months": "time", "litres": "volume", "pints": "volume", "percent": "share",
+}  # fmt: skip
+_SIGN = "$€£¥₱₹₽₪₺"
+# "EUR 300", "US$ 40", "C$300"
+_BEFORE = (
+    rf"(?:(?<![A-Za-z])(?:us|ca?|au?)\$|[{_SIGN}]|\b(?:usd|eur|gbp|cad|aud|jpy|cny|mxn|inr|chf)\b)"
+)
+_WORDS = "|".join(
+    re.sub(rf"(?:[a-z?]+\\\$|\\\$|[{_SIGN}])\|", "", x) for x in _UNITS if x[0] != "%"
+)
 _UNIT = rf"(?:{'|'.join(_UNITS)})(?![a-z])"
 _IS = [(re.compile(rf"(?:{k})", re.I), v) for k, v in _UNITS.items()]
 _ONE = "(?:a|an|one)"
 _PART = rf"(?:(?:{_WORDS})|{'|'.join(SCALE)})(?![a-z])"
 
 _SPACED = re.compile(  # "$1 000", "1 000 euros"
-    rf"(?:(?<=[$€£])|(?<=[$€£] )|(?<![\d.,:/$€£-]))\d{{1,3}}(?: \d{{3}})+(?!\d|[%:/-]|[.,]\d)"
-    rf"(?P<after>(?= ?{_UNIT})|)", re.I
+    rf"(?:(?<=[{_SIGN}])|(?<=[{_SIGN}] )|(?<![\d.,:/{_SIGN}-]))\d{{1,3}}(?: \d{{3}})+(?!\d|[%:/-]|"
+    rf"[.,]\d)(?P<after>(?= ?{_UNIT})|)", re.I
 )  # fmt: skip
-_SHORT = re.compile(r"(?P<n>[$€£] ?\d[\d,]*(?:\.\d+)?) ?(?P<s>mm|m|bn|b|tn)\b", re.I)
+_SHORT = re.compile(r"(?P<n>[$€£¥₱₹₽₪₺] ?\d[\d,]*(?:\.\d+)?) ?(?P<s>mm|m|bn|b|tn)\b", re.I)
 _SHORT_IS = {"m": "million", "mm": "million", "b": "billion", "bn": "billion", "tn": "trillion"}
 _FRACTION = re.compile(
     r"(?<![\w.,/$-])(?:(?P<n>\d+)[ -])?(?P<a>\d)/(?P<b>[2-9]|1[06])(?![\d/])"
@@ -72,7 +103,7 @@ _FRACTION = re.compile(
 )  # fmt: skip
 # "hundred and fifty": "one" is meant, unless a number says how many hundreds
 _BARE_HUNDRED = re.compile(
-    rf"(?<![\w$€£.,-])(?P<many>(?:{NUMBER}|an?|\d[\d,.]*)[ -])?"
+    rf"(?<![\w{_SIGN}.,-])(?P<many>(?:{NUMBER}|an?|\d[\d,.]*)[ -])?"
     rf"(?P<s>hundred|hunned|hunnid|thousand) "
     rf"(?:and )?(?=(?:{NUMBER})\b)", re.I
 )  # fmt: skip
@@ -128,7 +159,14 @@ def whole(text: str) -> str:
     for c in {c for c in text if "\u2044" in unicodedata.normalize("NFKC", c)}:
         text = text.replace(c, " " + unicodedata.normalize("NFKC", c).replace("\u2044", "/"))
     text = unicodedata.normalize("NFKC", text).replace("\u2044", "/")
-    text = _SPACED.sub(lambda m: m[0].replace(" ", "") if _money(text, m) else m[0], text)
+    text = _SPACED.sub(
+        lambda m: (
+            m[0].replace(" ", "")
+            if _money(text, m) and not _A_PLACE.search(text[: m.start()])  # "room 4 200 dollars"
+            else m[0]
+        ),
+        text,
+    )
     text = _SHORT.sub(lambda m: f"{m['n']} {_SHORT_IS[m['s'].casefold()]}", text)
     text = _FRACTION.sub(lambda m: _text(int(m["n"] or 0) + int(m["a"]) / int(m["b"])), text)
     text = _BARE_HUNDRED.sub(_hundreds, text)
@@ -138,7 +176,7 @@ def whole(text: str) -> str:
 
 
 def _money(text: str, m: re.Match[str]) -> bool:
-    return text[: m.start()].rstrip(" ")[-1:] in tuple("$€£") or bool(
+    return text[: m.start()].rstrip(" ")[-1:] in tuple(_SIGN) or bool(
         re.match(rf" ?{_UNIT}", text[m.end() :], re.I)
     )
 
@@ -152,7 +190,7 @@ def _hundreds(m: re.Match[str]) -> str:
 # ---------------------------------------------------------------- what a figure is
 
 _FIGURE = re.compile(
-    rf"(?:(?P<cur>[$€£]) ?)?(?:(?P<d>\d+(?:,\d{{3}})+(?:\.\d+)?|\d+(?:\.\d+)?|(?<!\d)\.\d+)"
+    rf"(?:(?P<cur>{_BEFORE}) ?)?(?:(?P<d>\d+(?:,\d{{3}})+(?:\.\d+)?|\d+(?:\.\d+)?|(?<!\d)\.\d+)"
     rf"|(?<![\w-])(?P<w>{NUMBER}|(?P<a>an?)(?= (?:{'|'.join(SCALE)}|{_WORDS})(?![a-z])))(?![a-z]))"
     rf"(?:(?:[ -]?(?P<k>k)|[ -](?P<s>{'|'.join(x for x in SCALE if x != 'k')}))\b)?"
     # the other end of a range has the same unit: "2-3 days", "two or three weeks"
@@ -214,10 +252,32 @@ def read(text: str) -> list[Figure]:
 
 # ---------------------------------------------------------------- against the messages
 
+_PLACES = (
+    r"(?:room|unit|apt|apartment|suite|ste|gate|door|bay|locker|building|bldg|floor|table|exit|slot"
+    r"|spot|space|aisle|pier|dock|lot|house|route|highway|lane)"
+)
+_A_PLACE = re.compile(rf"\b{_PLACES}\.? ?(?:number |no\.? ?)?#?$", re.I)
+# "room 214", "apt 5B", "gate B-12", "#5B": all of its letters and digits
 _PLACE = re.compile(
-    r"\b(?:room|unit|apt|apartment|suite|ste|gate|door|bay|locker|building|bldg|floor|table|exit|slot"
-    r"|spot|space|aisle|pier|dock|lot|house|route|highway|lane)\.? "
-    rf"?(?:number |no\.? ?)?#?(?P<n>\d+|{NUMBER})\b(?! ?[:/]\d|[.,]\d)",
+    rf"(?:\b{_PLACES}\.? ?(?:number |no\.? ?)?#?|(?<![\w#])#(?=[a-z]?-?\d+-?[a-z]\b|[a-z]-?\d))"
+    rf"(?P<n>[a-z]{{0,2}}-?\d+(?:-?[a-z])?|{NUMBER})\b(?! ?[:/]\d|[.,]\d)",
+    re.I,
+)
+_TOKEN = re.compile(r"(?<![\w])[a-z]{0,2}[ -]?\d+(?:-?[a-z])?(?!\w)", re.I)
+# a plate or a like mark: "ABC 1234", "7XKL204"
+_MARK = re.compile(
+    r"(?<![\w-])(?!(?:USD|EUR|GBP|CAD|AUD|JPY|CNY|MXN|INR|CHF)[ \d])"
+    r"(?:[A-Z]{2,4}[ -]?\d{2,6}[A-Z]{0,3}|\d{1,3}[A-Z]{2,4}\d{1,5})(?![\w-])"
+)
+_OF_THEM = re.compile(r" (?:out )?of (?:them|those|these|'?em)\b", re.I)
+A_DATE = re.compile(r"(?<![\w/.#$-])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\d/-])")
+# the things a number counts: "20 pills", "20 of the blue pills"
+_THINGS = re.compile(
+    r"[ -](?:(?:more|of|the|those|these|my|your|ur|his|her|their|full|small|large|big|new|old|extra"
+    r"|other)[ -])*(?:[a-z]+[ -])?(?P<w>(?!(?:plus|this|thus|yes|always|guys|its|hers|ours|yours"
+    r"|theirs|perhaps|besides|across|others|things|ones|times|does|needs|gets|is|was|has|lets|comes"
+    r"|goes|makes|takes|starts|says|sounds|works|looks|seems|costs|means|wants|gas|cans)\b)"
+    r"[a-z]{2,}[a-rtv-z]s)\b",
     re.I,
 )
 _NTH = re.compile(r"(?<![\w-])(?P<n>\d{1,2})(?:st|nd|rd|th)\b", re.I)
@@ -236,7 +296,10 @@ _HEDGE = re.compile(
 )
 # "30 days later": counted from something
 _LATER = re.compile(
-    r"^ ?(?:later|after|before|earlier|of|apart|prior|afterwards?|beforehand|thereafter)\b", re.I
+    r"^ ?(?:later|after|before|earlier|apart|prior|afterwards?|beforehand|thereafter"
+    # and no "30 days of credit"
+    r"|of (?:the|that|this|these|those|its|it|his|her|their|each|one|receiving|sending)\b)",
+    re.I,
 )
 
 
@@ -278,36 +341,87 @@ def _held(text: str) -> list[Figure]:
     return out
 
 
-def unlike(said: str, texts: Sequence[str], days: Collection[int] = (), call: bool = False) -> str:
+def _group(family: str) -> str:
+    return _MEASURES.get(family, _MONEY)
+
+
+def _things(f: Figure, text: str) -> str:
+    """What a number with no unit counts in a text, as its first letters: "pill", or ""."""
+    m = _THINGS.match(text, f.end) if not f.units else None
+    return m["w"].casefold()[:4] if m else ""
+
+
+def _squeezed(text: str) -> str:
+    return re.sub(r"[^a-z\d]", "", text.casefold())
+
+
+def unlike(
+    said: str,
+    texts: Sequence[str],
+    dates: Collection[tuple[int, int]] = (),
+    call: bool = False,
+) -> str:
     """The first amount, length, place or "23rd" of a part that no message it cites holds in full,
-    or "". `said` is the part with its own times, days and counts blanked, `days` the days of the
-    month that the messages were sent on or tell of, `call` whether it cites a call as well."""
+    or "". `said` is the part with its own times, days and counts blanked, `dates` the months and
+    days that the messages were sent on or tell of, `call` whether it cites a call as well."""
     said = whole(" ".join(said.split()))
     mine = [whole(t) for t in texts]
     held = [f for t in mine for f in _held(t)]
+    counted = [(f, _things(f, t)) for t in mine for f in _held(t)]
+    words = " ".join(mine).casefold()
     for f in read(said):
         before, after = said[: f.start], said[f.end :]
         if not f.units:
+            thing = _things(f, said)
+            same = [(h, x) for h, x in counted if h.is_that(f)]
+            of_them = _OF_THEM.match(after) and f.said.casefold() != "one"  # "one of them reads"
+            if of_them and not re.search(r"\b(?:the|all) $", before) and not same:
+                return f.said
+            # "20 pills", where the only 20 is of grams or of bags
+            if (
+                thing
+                and same
+                and thing not in words
+                and all(h.units or x and x not in said.casefold() for h, x in same)
+            ):
+                return f.said
             continue
         near = (0.25 if f.of("time") else 0.1) if _HEDGE.search(before) else 0
-        if any(f.is_that(h, near) for h in held) or _of_the_claim(f, before, after, mine, call):
+        # "20 grams", where the only 20 is of pills, is no figure of the message's
+        if any(f.is_that(h, near) and not x for h, x in counted) or _of_the_claim(
+            f, before, after, mine, call
+        ):
             continue
         if (
             f.value == 1
             and not re.match(r"\W*\d", f.said)
-            and not any({x for x, _ in f.units} & {x for x, _ in h.units} for h in held)
+            and not {_group(x) for x, _ in f.units} & {_group(x) for h in held for x, _ in h.units}
         ):
-            continue  # "a day", "a pound", where no message gives another number of them
+            continue  # "a day", "a pound", where no message gives another figure of such a thing
         return f.said
-    numbers = {f.value for f in held}
+    numbers = {f.value for f in held if not f.units}
+    tokens = {_squeezed(m[0]) for t in mine for m in _TOKEN.finditer(t)}
     for m in _PLACE.finditer(said):
-        if _n(m["n"]) not in numbers:
+        if re.fullmatch(rf"\d+|{NUMBER}", m["n"], re.I):
+            if _n(m["n"]) not in numbers:
+                return m[0]
+        elif _squeezed(m["n"]) not in tokens:
+            return m[0]
+    run = [_squeezed(t) for t in mine]
+    for m in _MARK.finditer(said):
+        if not any(_squeezed(m[0]) in t for t in run):
+            return m[0]
+    told_dates = {(int(a), int(b)) for t in mine for a, b in A_DATE.findall(t)} | set(dates)
+    for m in A_DATE.finditer(said):
+        if (int(m[1]), int(m[2])) not in told_dates:
             return m[0]
     nths = [(m[0], int(m["n"])) for m in _NTH.finditer(said)]
     if any(_NTH.search(t) for t in mine):
         nths += [(m[0], _NTHS.index(m["n"].casefold()) + 1) for m in _THE_NTH.finditer(said)]
     if nths:
-        told = {int(n) for t in mine for n in re.findall(r"\d{1,2}(?!\d)", t)} | set(days)
+        told = {int(n) for t in mine for n in re.findall(r"\d{1,2}(?!\d)", t)} | {
+            d for _, d in dates
+        }
         told |= {
             i + 1 for i, w in enumerate(_NTHS) for t in mine if re.search(rf"\b{w}\b", t, re.I)
         }

@@ -61,6 +61,20 @@ KINDS: dict[str, tuple[list[str], list[str]]] = {
         ["room 241", "room 14", "room 21", "room 2140", "room 421"],
     ),
     "unit": (["apt 12", "unit 12", "apartment 12"], ["unit 21", "apt 2", "suite 120"]),
+    "a place with a letter": (
+        ["apt 5B", "apartment 5b", "unit 5B"],
+        ["apt 6B", "apt 5C", "apt 15B", "#6B", "unit B5"],
+    ),
+    "a gate": (["gate B12", "gate B-12"], ["gate B13", "gate C12", "gate B2"]),
+    "yen": (["300 yen", "¥300", "JPY 300"], ["300 dollars", "$300", "300 pesos", "300 rupees"]),
+    "Canadian dollars": (["C$300", "300 CAD", "CAD 300"], ["$300", "300 dollars", "USD 300"]),
+    "the currency first": (["EUR 300", "300 euros"], ["$300", "USD 300", "GBP 300"]),
+    "a volume": (["5 liters", "five litres"], ["5 gallons", "5 quarts", "15 liters"]),
+    "one of a unit": (["a kilo", "one kilo", "1 kilogram"], ["a pound", "1 gram", "5 pounds"]),
+    "one of a length": (["a mile", "one mile"], ["a kilometer", "a yard"]),
+    "what is counted": (["20 pills", "twenty pills"], ["20 grams", "20 bags", "20 phones"]),
+    "of them": (["3 of them", "three of those"], ["30 of them", "13 of them"]),
+    "a plate": (["plate ABC 1234", "plate ABC1234"], ["plate ABD 1234", "plate ABC 1243"]),
     "nth": (["the 3rd", "the third"], ["the 23rd", "the 13th", "the 30th"]),
 }
 FRAMES = (", asking for {}", ", that it was {}", ", regarding {}", ", offering {} at the shed")
@@ -87,6 +101,61 @@ def test_another_figure_than_the_message_gives_is_refused(frame: str):
 def test_the_same_figure_in_another_form_passes(frame: str):
     refused = [(x, why) for x in SAME if (why := _read(x[1], x[2], frame))]
     assert refused == []
+
+
+@pytest.mark.parametrize(
+    ("message", "said", "fine"),
+    [
+        # a day of what is told is one the message names, and never only that of its sending
+        ("pickup 3/14", "a pickup on 3/14", True),
+        ("pickup 3/14", "a pickup on March 14", True),
+        ("pickup march 14", "a pickup on 3/14", True),
+        ("pickup sunday", "a pickup on March 8", True),
+        ("pickup", "a pickup on March 4", True),
+        ("pickup 3/14", "a pickup on 3/15", False),
+        ("pickup 3/14", "a pickup on 4/14", False),
+        ("pickup 3/14", "a pickup on March 4", False),
+        ("pickup march 14", "a pickup on March 4", False),
+        ("pickup march 14", "a pickup on March 15", False),
+        # two numbers side by side are not one, and a key opens a door
+        ("room 4 200 dollars", "$4,200", False),
+        ("room 4 200 dollars", "$200", True),
+        ("bring the 3 keys", "3000 grams", False),
+        ("bring the 3 keys", "3 keys", True),
+        # a length of credit is what somebody wrote, and no time between two records
+        ("i will pay in 3 days", "30 days of credit", False),
+        ("i need 30 days of credit", "30 days of credit", True),
+        # what gives no other kind of figure passes
+        ("send 300", "300 euros", True),
+        ("20 for the lot", "20 pills", True),
+        ("the 2 outboards", "two outboard motors", True),
+        ("20 blue pills", "20 pills", True),
+    ],
+)
+def test_a_figure_of_something_else(message: str, said: str, fine: bool):
+    for frame in (", asking about {}", ", regarding {}"):
+        why = _read(message, said, frame)
+        assert (why == "") is fine, why
+
+
+@pytest.mark.parametrize(
+    ("message", "same", "others"),
+    [
+        ("marco was there", ["Marco"], ["Mario", "Martin", "Martha", "Marcus"]),
+        ("daniel was there", ["Daniel"], ["Danielle", "Dan"]),
+        ("chris was there", ["Chris"], ["Christine"]),
+        ("jose was there", ["Jose"], ["Josh"]),
+        ("al was there", ["Al"], ["Alan"]),
+        ("at mapleview by noon", ["Maple View"], ["Maplewood", "Maple Grove"]),
+        ("the harbor diner at noon", ["Harbor Diner"], ["Harvey"]),
+    ],
+)
+def test_a_name_is_held_in_full_and_not_by_its_first_letters(
+    message: str, same: list[str], others: list[str]
+):
+    for frame in (", saying that {} was there", ", asking about {}"):
+        assert [n for n in same if _read(message, n, frame)] == []
+        assert [n for n in others if not _read(message, n, frame)] == []
 
 
 @pytest.mark.parametrize(

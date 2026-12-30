@@ -17,7 +17,7 @@ from itertools import pairwise
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from core.audit import claim_agrees, claim_marks, claim_times
+from core.audit import claim_agrees, claim_figures, claim_marks, claim_times
 from core.audit import claim_answer as ca
 from core.audit.claim_counts import NUMBER, number
 from core.audit.claim_who import EITHER, GOT, SENT, Someone, fits
@@ -317,6 +317,9 @@ def told(messages: Iterable[tuple[str, datetime | None]]) -> Told:
         for m in ca._DAY.finditer(text):  # "lands march 12"
             if (d := ca._date(m, day.year)) and ca._real_day(*d):  # no "open 24/7"
                 out.days.add(d)
+        for m in claim_figures.A_DATE.finditer(claim_figures.whole(text)):  # "pickup 3/14"
+            if ca._real_day(day.year, int(m[1]), int(m[2])):
+                out.days.add((day.year, int(m[1]), int(m[2])))
         for m in _SAID_DAY.finditer(low):
             if m["wd"]:
                 want = next(n for n, w in enumerate(_WEEKDAYS) if w[:3] == m["wd"][:3])
