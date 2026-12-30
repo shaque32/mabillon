@@ -51,7 +51,7 @@ _WHY = (
     ("numbers not in paragraph", "it gives a number the paragraph does not write"),
 )
 _UNUSABLE = "it was not in a form that could be used"
-_WHOLE = "the model's whole answer could not be used"
+WHOLE = "the model's whole answer could not be used"
 
 _WORD = re.compile(r"[^\W\d_]{2,}")
 
@@ -355,7 +355,7 @@ def repeats_a_kept_claim(reason: str) -> bool:
 
 def _why(reason: str, whole: bool) -> str:
     if whole:
-        return _WHOLE
+        return WHOLE
     return next((words for start, words in _WHY if reason.startswith(start)), _UNUSABLE)
 
 

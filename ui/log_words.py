@@ -26,6 +26,7 @@ from core.audit.checks.claim_date import ClaimWeekdayCheck
 from core.casework import jobs
 from core.casework.cloud import MINOR_CONTENT
 from core.identity.links import CITE_CLOSE, CITE_OPEN
+from core.ingest import pdf_page
 from core.report.fmt import e, q, said, typed
 from core.review import activity
 from ui import parts as k
@@ -258,28 +259,36 @@ def _case_backup(p: dict, n: Ids) -> Said:
     return Said(f"Backed up the case{held}.", more=(f"To {q(to)}",) if to else ())
 
 
-def left_out(p: dict) -> tuple[list[dict], list[dict]]:
+def left_out(p: dict) -> tuple[list[dict], list[dict], list[dict]]:
     """What the reader left out of a document (core/casework/cases.py _left_out): its header and
-    footer lines, and its footnote marks."""
+    footer lines, the line numbers of its paper, and its footnote marks."""
     cut = p.get("left_out") if isinstance(p.get("left_out"), list) else []
     cut = [x for x in cut if isinstance(x, dict)]
+    numbers = [x for x in cut if x.get("why") == "line number"]
     marks = [x for x in cut if x.get("why") == "footnote mark"]
-    return [x for x in cut if x.get("why") != "footnote mark"], marks
+    lines = [x for x in cut if x.get("why") not in ("line number", "footnote mark")]
+    return lines, numbers, marks
+
+
+def _by_page(some: list[dict]) -> str:
+    """Words of a document, each with its page."""
+    words = [f"page {e(x.get('page'))}, “{q(_s(x, 'text'))}”" for x in some[:LEFT_OUT]]
+    if len(some) > LEFT_OUT:
+        words.append(f"{len(some) - LEFT_OUT:,} more in the stored entry")
+    return "; ".join(words)
 
 
 def _case_import(p: dict, n: Ids) -> Said:
-    lines, marks = left_out(p)
-    more = []
-    for what, one, cut in (
-        ("headers or footers", "line", lines),
-        ("footnote marks", "mark", marks),
-    ):
-        if not cut:
-            continue
-        words = [f"page {e(x.get('page'))}, “{q(_s(x, 'text'))}”" for x in cut[:LEFT_OUT]]
-        if len(cut) > LEFT_OUT:
-            words.append(f"{len(cut) - LEFT_OUT:,} more in the stored entry")
-        more.append(f"Left out as {what}, {k.count(len(cut), one)}: {'; '.join(words)}.")
+    lines, numbers, marks = left_out(p)
+    more = [
+        f"Left out as {what}, {k.count(len(cut), one)}: {_by_page(cut)}."
+        for what, one, cut in (
+            ("headers or footers", "line", lines),
+            ("line numbers", "number", numbers),
+            ("footnote marks", "mark", marks),
+        )
+        if cut
+    ]
     name = _s(p, "original_name") or _s(p, "source_id")
     return Said(f"Added the file {q(name)} to the case.", more=tuple(more))
 
@@ -329,7 +338,18 @@ def _import_rows(p: dict, n: Ids) -> Said:
     tables = p.get("tables") if isinstance(p.get("tables"), dict) else {}
     counts = [c for t in tables.values() if isinstance(t, dict) and (c := number(t, "rows"))]
     held = f": {k.count(sum(counts), 'row')} in {k.count(len(counts), 'table')}" if counts else ""
-    return Said(f"Logged hashes of the rows stored from {n.file(_s(p, 'source_id'))}{held}.")
+    more = [e(x) for x in pdf_page.sentences(pdf_page.of_entry(p))]
+    for key, what in (
+        (pdf_page.NOT_READ, "In no paragraph"),
+        (pdf_page.TYPED, "Typed into the PDF's form or over its page"),
+    ):
+        some = p.get(key) if isinstance(p.get(key), list) else []
+        if worded := [x for x in some if isinstance(x, dict) and _s(x, "text")]:
+            more.append(f"{what}: {_by_page(worded)}.")
+    return Said(
+        f"Logged hashes of the rows stored from {n.file(_s(p, 'source_id'))}{held}.",
+        more=tuple(more),
+    )
 
 
 def format_notice(p: dict) -> str:

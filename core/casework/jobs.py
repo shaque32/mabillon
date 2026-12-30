@@ -325,13 +325,19 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
             propose_claims,
             whole_document,
         )
+        from core.ingest.pdf_page import no_claims_from, not_read
 
         conn = _open(job.db)
         try:
-            todo = [p for p in load_paragraphs(conn) if not has_claims(conn, p.id)]
+            every = load_paragraphs(conn)
+            todo = [p for p in every if not has_claims(conn, p.id)]
+            unread = f" {said}" if (said := no_claims_from(not_read(conn))) else ""
             job.total = len(todo)
+            if not every:
+                job.end("done", f"The document has no paragraph to read claims from.{unread}")
+                return
             if not todo:
-                job.end("done", "Every paragraph already has claims; nothing to propose.")
+                job.end("done", f"Every paragraph already has claims; nothing to propose.{unread}")
                 return
             try:
                 extractor = extractor_for(conn)
@@ -340,7 +346,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 job.end("failed", f"Claim proposal did not start: {e}.")
                 return
             whole = whole_document(conn)
-            proposed = dropped = cut = 0
+            proposed = dropped = cut = lost = 0
             no_days = long_days = no_links = False
             with keep_awake() as how:
                 job.awake = how
@@ -354,7 +360,9 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                         return
                     r = propose_claims(conn, extractor, [p], whole=whole)  # type: ignore[arg-type]
                     proposed += len(r.claims)
-                    dropped += sum(not repeats_a_kept_claim(d.reason) for d in r.drops)
+                    unusable = sum(d.index is None for d in r.drops)
+                    lost += unusable
+                    dropped += sum(not repeats_a_kept_claim(d.reason) for d in r.drops) - unusable
                     cut += len(r.cut)
                     no_days |= r.days_failed and not r.days_too_long
                     long_days |= r.days_too_long
@@ -362,10 +370,11 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                     job.done += 1
             job.end(
                 "done",
-                _proposed(job, proposed, dropped, cut)
+                _proposed(job, proposed, dropped, cut, lost)
                 + (NO_DAYS if no_days else "")
                 + (LONG_DAYS if long_days else "")
-                + (NO_LINKS if no_links else ""),
+                + (NO_LINKS if no_links else "")
+                + unread,
             )
         except ModelUnavailable as e:
             support_errors.note("propose", e)
@@ -380,7 +389,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
     return run
 
 
-def _proposed(job: Job, claims: int, dropped: int, cut: int) -> str:
+def _proposed(job: Job, claims: int, dropped: int, cut: int, lost: int) -> str:
     """ "Claude proposed 20 claims from 17 paragraphs."."""
     who = "Claude" if job.cloud else "The AI on this computer"
     read = f"{job.total:,} paragraph{'s' if job.total != 1 else ''}"
@@ -393,6 +402,12 @@ def _proposed(job: Job, claims: int, dropped: int, cut: int) -> str:
         were = "was" if dropped == 1 else "were"
         said += (
             f" {dropped:,} more {were} left out by the claim checks: step 3 names each paragraph."
+        )
+    if lost:
+        said += (
+            f" The AI's answer for {lost:,} paragraph{'' if lost == 1 else 's'} could not be used, "
+            f"so no claim came from {'it' if lost == 1 else 'them'}: step 3 names "
+            f"{'it' if lost == 1 else 'them'}."
         )
     if cut:
         one = cut == 1

@@ -16,7 +16,8 @@ make check     # lint, tests, eval
 
 Scanned government documents need OCR, which uses a local Tesseract install
 (`apt install tesseract-ocr`, or the Windows installer from UB Mannheim). Without it, text-layer
-PDFs still import, scanned pages fail with a clear error, and the OCR test is skipped.
+PDFs still import, a scanned page is named by its number as not read, a document of scans alone fails
+with a clear error, and the OCR tests are skipped.
 `make fixtures` regenerates the synthetic PDFs in `eval/fixtures/govdoc/`.
 
 ## Working in the browser

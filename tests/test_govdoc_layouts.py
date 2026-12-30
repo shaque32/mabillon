@@ -816,7 +816,7 @@ def test_the_report_heading_names_the_pages_and_the_page_break_note(tmp_path, co
     html = render_report(conn)
     assert "pages 1 to 2, paragraph 2 (" in html
     assert "running on from page 1 to page 2" in html
-    assert REPORT_VERSION == "0.55.0"  # a clash with main or #289 fails here until renumbered
+    assert REPORT_VERSION == "0.67.0"  # a clash with main or #289 fails here until renumbered
 
 
 def test_the_filler_reads_the_whole_paragraph_not_its_first_page_part(tmp_path, conn):
@@ -928,7 +928,7 @@ def test_a_sentence_runs_on_past_a_footnote_however_the_mark_is_written(
 
 
 def test_the_reader_version_names_the_changed_parse():
-    assert PARSER_VERSION == "govdoc-pdf/6"
+    assert PARSER_VERSION == "govdoc-pdf/7"
 
 
 def _raw(*lines: tuple[float, str, float]) -> list[list]:

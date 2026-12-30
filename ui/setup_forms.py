@@ -20,6 +20,7 @@ from core.casework.cases import Imported, source_counts
 from core.casework.cloud import MINOR_CONTENT
 from core.contracts import ClaimStatus
 from core.ingest import coverage as import_coverage
+from core.ingest import pdf_page
 from core.review import actions, device_names
 from core.review.actions import ReviewError
 from core.zones import recorded_spans
@@ -315,6 +316,7 @@ def _document(conn: sqlite3.Connection, got: Imported) -> str:
             f" {k.listed(parts)} {'was' if one else 'were'} left out, and the audit log lists "
             f"{'it' if one else 'them'}."
         )
+    said = " ".join((said, *pdf_page.sentences(pdf_page.logged(conn, got.source_id))))
     held = conn.execute("SELECT 1 FROM sources WHERE kind != 'govdoc' LIMIT 1").fetchone()
     return said if held is not None else f"{said} Next: a phone report."
 

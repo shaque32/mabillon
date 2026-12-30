@@ -23,6 +23,7 @@ from functools import cached_property
 from core import pipeline
 from core.audit import case_events
 from core.claims.left_out import (
+    WHOLE,
     Alone,
     LeftOut,
     Proposals,
@@ -927,6 +928,12 @@ def _unread_note(page: Page, s: Setup, unread: list[WholeParagraph]) -> str:
 # ---------------------------------------------------------------- what the proposal left out
 
 
+def _why_left(why: str, n: int) -> str:
+    if why == WHOLE:
+        return f"{why}, so every claim proposed from this paragraph is left out"
+    return f"{n} left out because {why}"
+
+
 def _left_fold(c: Claims, left: LeftOut) -> str:
     """What the claim proposal left out (core/claims/left_out.py): the paragraphs where a proposal
     was dropped, the paragraphs never read, each half sentence the AI was not sent, the words of a
@@ -946,12 +953,14 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
         where = _place(c, p)
         return f"<a href='{e(address(p))}'>{where}</a>" if p.first.id in c.of else where
 
-    n_drop = sum(len(d.why) for d in left.dropped)
+    n_drop = sum(why != WHOLE for d in left.dropped for why in d.why)
+    n_whole = sum(WHOLE in d.why for d in left.dropped)
     n_said = sum(len(u.sentences) for u in unclaimed)
     n_part = sum(len(p.sentences) for p in left.partly)
     n_half = sum(len(w.sentences) for w in left.withheld)
     counts = [
         *([f"{k.count(n_drop, 'proposed claim')} left out"] if n_drop else []),
+        *([f"{k.count(n_whole, 'paragraph')} with no usable answer"] if n_whole else []),
         *([f"{k.count(len(left.unread), 'paragraph')} not read"] if left.unread else []),
         *([f"{k.count(n_half, 'half sentence')} not sent to the AI"] if n_half else []),
         *([f"{k.count(len(left.back), 'paragraph')} pointing back"] if left.back else []),
@@ -966,7 +975,7 @@ def _left_fold(c: Claims, left: LeftOut) -> str:
             "<ul class='su-left'>"
             + "".join(
                 f"<li>{place(d.paragraph_id)}: "
-                + e("; ".join(f"{n} left out because {why}" for why, n in Counter(d.why).items()))
+                + e("; ".join(_why_left(why, n) for why, n in Counter(d.why).items()))
                 + ".</li>"
                 for d in left.dropped
             )

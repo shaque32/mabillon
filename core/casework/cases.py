@@ -32,6 +32,7 @@ import re
 import secrets
 import sqlite3
 import stat
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -512,24 +513,38 @@ def import_upload(
 
 def _left_out(result: Any) -> list[dict[str, Any]]:
     """What the document reader left out of the paragraphs, page by page: header and footer
-    lines, then footnote marks (core/ingest/govdoc.py), for the import's audit-log entry."""
-    marks = set(result.marks)
-    return [
-        {"page": page, "text": text[:200],
-         "why": "footnote mark" if (page, text) in marks else "header or footer"}
-        for page, text in result.furniture
-    ]  # fmt: skip
+    lines, the line numbers of pleading paper, then footnote marks (core/ingest/govdoc.py), for the
+    import's audit-log entry."""
+    # a page's number can be the number of one of its lines, so each reason is used up once
+    left = [(Counter(result.line_numbers), "line number"), (Counter(result.marks), "footnote mark")]
+    out = []
+    for page, text in result.furniture:
+        why = "header or footer"
+        for held, reason in left:
+            if held[page, text] > 0:
+                held[page, text] -= 1
+                why = reason
+                break
+        out.append({"page": page, "text": text[:200], "why": why})
+    return out
 
 
 def _left_out_words(result: Any) -> str:
     """'; 3 header or footer lines and 1 footnote mark left out (listed in the audit log)'."""
-    marks = len(result.marks)
-    lines = len(result.furniture) - marks
-    parts = [f"{n} {word}{'' if n == 1 else 's'}" for n, word in
-             ((lines, "header or footer line"), (marks, "footnote mark")) if n]  # fmt: skip
+    why = Counter(x["why"] for x in _left_out(result))
+    parts = [
+        f"{n} {word}{'' if n == 1 else 's'}"
+        for key, word in (
+            ("header or footer", "header or footer line"),
+            ("line number", "line number"),
+            ("footnote mark", "footnote mark"),
+        )
+        if (n := why[key])
+    ]
     if not parts:
         return ""
-    return f"; {' and '.join(parts)} left out (listed in the audit log)"
+    said = " and ".join(([", ".join(parts[:-1])] if parts[1:] else []) + parts[-1:])
+    return f"; {said} left out (listed in the audit log)"
 
 
 def _hide_name(case: Case, path: Path) -> Path:

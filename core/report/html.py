@@ -114,7 +114,7 @@ from core.enrich.records import TEXTS_APART, side_row
 from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
-from core.ingest import forwarded, tested
+from core.ingest import forwarded, pdf_page, tested
 from core.ingest.account_codes import decoder
 from core.ingest.cellebrite_common import (
     LENGTHS_WRITTEN_KEY,
@@ -336,7 +336,11 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   not use it; beside the window of a claim with a held result, the signed line while the
 #   question is unanswered, or a line that says the answer given means it is not used
 #   (zone_hold.zone_lines).
-REPORT_VERSION = "0.55.0"
+# 0.67.0 (how a document is read, govdoc-pdf/7; 0.56.0 to 0.66.0 belong to changes that land first):
+#   Limitations name each part of the government's document that was not read, by page. Beside a
+#   claim's place, a paragraph that holds words typed into the PDF's form or over its page says so,
+#   and so does one that may go on on a page that was not read (govdoc.page_break_note).
+REPORT_VERSION = "0.67.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -1100,6 +1104,13 @@ def _limitations(
                 "on it.</li>"
             )
     items += [f"<li>{format_notice(c)}</li>" for c in tested.all_sources(conn)]
+    for s in srcs:
+        if s[1] == "govdoc" and (unread := pdf_page.logged(conn, s[0])):
+            items.append(
+                f"<li><strong>Mabillon did not read all of {q(s[4])}.</strong> Not read: "
+                f"{e(pdf_page.in_report(unread))}. No claim in this report was drawn from those "
+                "parts by Mabillon, so look at them in the document itself.</li>"
+            )
     for cov in import_coverage.summaries(conn):
         if cov.format_unverified and cov.importer == "axiom":
             items.append(

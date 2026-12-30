@@ -323,9 +323,53 @@ def _limits(r: PageReader) -> list[Part]:
                 f"The coverage of {s.file} is not known, so no absence finding can rest on it."
             )
     out += _notices(r, {s.id for s in sources})
+    for s in sources:
+        if s.kind == "govdoc" and (parts := _not_read(r, s.id)):
+            out.append(
+                f"Mabillon did not read all of {s.file}. Not read: {parts}. No claim in this report"
+                " was drawn from those parts by Mabillon, so look at them in the document itself."
+            )
     for sid, p in sorted(w.coverage.items()):
         out += _import(r, f.sources[sid].file, p)
     return [[*out, *_meanings(r)]]
+
+
+# what the import logs of a page it could not read, and how the report names it, in its order
+NOT_READ = {
+    "scan": "a scan, with no text recognition on the computer that imported it",
+    "recognition failed": "a scan, on which text recognition failed",
+    "no words": "a picture or drawing in which no words were found",
+    "picture": "words inside a picture",
+    "sideways": "words printed at an angle",
+    "stamp": "a stamp laid over the page",
+    "signature": "a signature field",
+    "check boxes": "which check boxes are checked",
+    "form field": "a form field of a kind the file does not say",
+    "hidden field": "a form field the page does not show",
+}
+
+
+def _not_read(r: PageReader, source: str) -> str:
+    """The parts of the document its last import logged as not read, by page."""
+    pages: dict[str, set[int]] = {}
+    for _, _, _, action, payload, _ in _log(r):
+        if action == "import.rows" and (d := json.loads(payload)).get("source_id") == source:
+            pages = {}  # imported again, as on a computer that can read its scans
+            for x in d.get("not_read", ()):
+                pages.setdefault(x["what"], set()).add(x["page"])
+    return "; ".join(f"{_ranges(pages[w])} ({t})" for w, t in NOT_READ.items() if w in pages)
+
+
+def _ranges(pages: set[int]) -> str:
+    """'page 2', 'pages 2, 5 to 9 and 12'; two pages in a row are named each."""
+    said: list[str] = []
+    first = [p for p in sorted(pages) if p - 1 not in pages]
+    last = [p for p in sorted(pages) if p + 1 not in pages]
+    for a, b in zip(first, last, strict=True):
+        said += [str(a)] if a == b else [str(a), str(b)] if b - a == 1 else [f"{a} to {b}"]
+    if len(said) == 1:
+        return f"page{'s' if ' to ' in said[0] else ''} {said[0]}"
+    return f"pages {', '.join(said[:-1])} and {said[-1]}"
 
 
 def _notices(r: PageReader, sources: set[str]) -> list[str]:
