@@ -149,6 +149,8 @@ OTHER = (
     ("we want 2: call me now", "we want 2 1/2: call me now", True),
     ("$500 for the car: call me now", "\u20ac500 for the car: call me now", True),
     ("he owes 900 - call me now", "he owes 500 - call me now", True),
+    # the last words are held too, with a sign of their own: the search meets them first
+    ("Petrov: 500 to the lot", "Petrov $500 to the lot", True),
     ("he owes - 900: call me now", "he owes - 500: call me now", True),
     ("Petrov: 900 - call me now", "Petrov: 500 - call me now", True),
     ("he owes 900 ... car: call me now", "he owes 500 for the car: call me now", True),

@@ -751,7 +751,7 @@ def _looked_in_full(
     fuller = [c for c in looked if c[0] < start]
     if fuller:
         for rid, at in index.other_number(excerpt, fuller, start).items():
-            cut.setdefault(rid, at)
+            cut[rid] = min(at, cut.get(rid, at))
     return not _refused_before(cut, start)
 
 
@@ -832,6 +832,9 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
             return Outcome(found=found, total=len(found), dropped=dropped, core=decided, cut=cut)
     if looked:  # found nowhere: the messages that hold it with another number
         _looked_in_full(excerpt, index, looked, groups[-1][0][0], cut)
+        # one that holds the fuller part leaves out those that hold only the words after it
+        fullest = min(cut.values(), default=0)
+        cut = {rid: at for rid, at in cut.items() if at == fullest}
     return Outcome(cut=cut)
 
 
