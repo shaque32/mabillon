@@ -1,4 +1,4 @@
-## 2026-12-30: an answer to the phone-zone question stands only for the file it was given for (phone-zone hold 1.0.1) (#PR)
+## 2026-12-30: an answer to the phone-zone question stands only for the file it was given for (phone-zone hold 1.0.1) (#405)
 - Changed: a phone's device id comes from its file's name. So a file removed before the first
   audit, and another file added under the same name, gives a different phone the same id. The
   answer to the phone-zone question was kept by device id and zone alone, so a "Yes, it kept this
@@ -14,7 +14,7 @@
   (`core/casework/remove.py`, "a time zone given for its phone (clear it under Who used each
   phone)"). The citation tracer (`eval/fidelity/phone_zones.py`) and the independent reference
   (`eval/zone_hold_signed.py`) read answers by the same rule.
-- Where: PR #PR (branch claude/project-thread-igghd5)
+- Where: PR #405 (branch claude/project-thread-igghd5)
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12, 2026-12-30, model-free, on aa16aa70
   (main a80574c8 with this change). tests/test_zone_answer_file.py (case01 and case03 phones,
   imported and removed as the screen does). A phone from another file under the same name is
