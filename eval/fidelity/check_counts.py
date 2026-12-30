@@ -23,6 +23,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from eval.fidelity.near_misses import BAR, texts_in
+from eval.fidelity.other_numbers import with_another
 from eval.fidelity.printed_beside import cores, several, words
 from eval.fidelity.signs import holds, holds_cut, same_signs
 
@@ -232,23 +233,37 @@ class Counts:
                     out.add(i)
         return out
 
+    def numbered(self, said: str, front: int) -> set[str]:
+        """The messages holding these words but for a number (other_numbers.py)."""
+        return {i for i in self.runs if with_another(self.recs[i].text, said, front)}
+
     def quoted(self, quote: str) -> Quoted:
         """The messages holding a quote, by how they hold it. What follows a colon or dash of it is
         looked for where the whole is not found, unless a message holds the whole, or a longer part
-        of it, but for a number it cuts short."""
+        of it, but for a number."""
         found: set[str] = set()
-        cut: set[str] = set()
-        said = quote
+        cut: dict[str, bool] = {}  # held but for a number, and whether that is of the whole quote
         whole, *tails = cores(quote)
-        for said in (whole, *(t for t in tails if several(t))):
+        said = whole
+        looked: list[str] = []
+        for x in (whole, *(t for t in tails if several(t))):
+            for y in looked:
+                for i in self.numbered(y, len(y) - len(x)):
+                    cut.setdefault(i, y == whole)
+            if cut:
+                break
+            said = x
+            looked.append(x)
             there = self.holding(said)
             found = {i for i in there if holds(self.recs[i].text, said)}
-            cut |= {i for i in there - found if holds_cut(self.recs[i].text, said)}
+            short = {i for i in there - found if holds_cut(self.recs[i].text, said)}
+            cut |= dict.fromkeys(short, said == whole)
             if found or cut:
                 break
         other = self.holding(quote) - found
         near = {i for i in other if not same_signs(self.recs[i].text, quote)}
-        late = cut - found - other
+        near |= {i for i, of_whole in cut.items() if of_whole and i not in other}
+        late = {*cut} - found - other - near
         front = words(quote[: len(quote) - len(said)])
         return Quoted(found, other - near, near, late, bool(front if found else late))
 

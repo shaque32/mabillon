@@ -689,7 +689,8 @@ def test_a_documents_quote_with_another_number_after_its_label(audited, tmp_path
         ("500 to the lot", ", 1 with other symbols or numbers."),
         ("\u20ac500 to the lot", ", all with other symbols or numbers."),
         ("Petrov, 500, to the lot", "all its words, with other punctuation, in 1, and only"),
-        ("Petrov $500 to the lot", "all its words, with other symbols or numbers, in 1, and only"),
+        # a whole line with another number: "$500 to the lot" is then not marked for its last words
+        ("Petrov $500 to the lot", "The phone has other symbols or numbers"),
     ):
         conn = connect(db)
         ids = [i for (i,) in conn.execute("SELECT id FROM messages ORDER BY id LIMIT 2")]
