@@ -636,10 +636,11 @@ def _basis(st: ClaimState) -> list[str]:
 
 # what a Contradicted verdict can rest on, as _basis has it and as a sentence says it
 BY_NEAR_MISS, BY_COUNSEL = "a near miss an expert confirmed", "records counsel accepted"
+BY_EXPERT = "records an expert accepted"
 _IN_A_SENTENCE = {
     "records check failed": "a check of the phone records",
     "near miss confirmed by an expert": BY_NEAR_MISS,
-    "expert-accepted records": "records an expert accepted",
+    "expert-accepted records": BY_EXPERT,
 }
 GROUNDS = (*_IN_A_SENTENCE.values(), BY_COUNSEL)
 # the two always said by name: a near miss can be a claim's own date, which no phone record speaks
@@ -648,19 +649,21 @@ BY_NAME = (BY_NEAR_MISS, BY_COUNSEL)
 
 
 def grounds(st: ClaimState) -> tuple[str, ...]:
-    """What a Contradicted verdict rests on, in a sentence's words and the order of GROUNDS; what
-    only counsel accepted is named as that. Empty for a verdict an expert set, and for one an older
-    version of the rules decided on something they no longer decide on."""
+    """What a Contradicted verdict rests on, in a sentence's words and the order of GROUNDS. Of the
+    records someone accepted only those the verdict cites are named, because one against a part
+    that is not key decides nothing (rule 1); what only counsel accepted is named as that. Empty
+    for a verdict an expert set, and for one an older version of the rules decided on something
+    they no longer decide on."""
     basis, d = _basis(st), st.decision
+    cited = {x.status for x in st.evidence if d is not None and x.id in d.cited_evidence_ids}
     by = [words for topic, words in _IN_A_SENTENCE.items() if topic in basis]
+    if BY_EXPERT in by and EvidenceStatus.ACCEPTED not in cited:
+        by.remove(BY_EXPERT)
     if (
         d is not None
         and d.verdict == Verdict.CONTRADICTED
         and d.override_note is None
-        and any(
-            x.status == EvidenceStatus.COUNSEL_ACCEPTED and x.id in d.cited_evidence_ids
-            for x in st.evidence
-        )
+        and EvidenceStatus.COUNSEL_ACCEPTED in cited
     ):
         by.append(BY_COUNSEL)
     return tuple(by)

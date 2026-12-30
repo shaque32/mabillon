@@ -34,7 +34,8 @@
   and drawn at d96ab779 (2026-12-29: v5 312, Android 13 302, iOS 15 351): 0 mismatches. At
   f3090e97 (2026-12-30): 962 pages (v5 312, Android 13 299, iOS 15 351), drawn from cases audited on
   #403's head c4bc82cd: 0 mismatches. The three pages fewer are the evidence of D148, which #399 no
-  longer tests. At 7d863754, this PR's last code (2026-12-30): the same 962 pages, 0 mismatches.
+  longer tests. At 7d863754 (2026-12-30): the same 962 pages, 0 mismatches; drawn again at
+  ae11ba1d, this PR's last code, their words are the same.
   What the code says since f3090e97 of a verdict an expert set shows on none of them, as nobody
   has decided anything in these cases: it rests on its own tests.
   Counts and numbers changed on purpose, one at a time (2026-12-30): in a claim page's line on its

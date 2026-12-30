@@ -34,9 +34,11 @@ shows **once**, when the case is encrypted. Either opens the case.
 - Changing the passphrase re-wraps the key; nothing is re-encrypted, and the recovery key stays
   the same.
 - The key stays at the top of Set up and run until the expert presses "I have written it
-  down", and the case cannot be locked from the screen before then. If Mabillon stops first,
-  the case is marked (`recovery_unconfirmed` in `case.json`, no secret in it) and Set up and
-  run says the case may have no usable recovery key.
+  down", and the case cannot be locked from the screen before then. If the case's folder goes
+  away first, as when a drive is unplugged, the case is locked, but this key stays in memory to
+  be shown again once the folder is back. If Mabillon stops first, the case is marked
+  (`recovery_unconfirmed` in `case.json`, no secret in it) and Set up and run says the case may
+  have no usable recovery key.
 - "Make a new recovery key" (Set up and run, Case file) or `mabillon recovery-key --db
   CASE/case.db --by "expert:Your Name"` replaces it after the passphrase is entered; the old
   recovery key stops opening the case.

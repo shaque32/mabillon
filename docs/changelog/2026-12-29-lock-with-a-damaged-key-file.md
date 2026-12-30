@@ -20,4 +20,10 @@
   open), until it is locked or Mabillon closes. The local model library may keep its last prompt's
   tokens until the next prompt or until Mabillon closes; read in its source, not measured.
 - Affects: privacy
-- Status doc: no change
+- Status doc: pending: §8 item 5: in the sentence #397 adds there, replace "not everything: some of
+  what was read or typed last, and a recovery key not yet written down when the folder went away,
+  can stay there until Mabillon closes, and Python cannot promise to wipe memory (#397)." with "not
+  everything: a recovery key not yet written down when the folder went away, and the last prompt
+  the local model library read, can stay there until Mabillon closes, and Python cannot promise to
+  wipe memory (#397, #402). A case left by opening another one stays unlocked until it is locked
+  or Mabillon closes (#402)."

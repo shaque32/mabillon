@@ -1008,6 +1008,16 @@ class Against(Supports):
         return out.model_copy(update={"stance": Stance.CONTRADICTS})
 
 
+def counsel_accepts(conn: sqlite3.Connection, *items: str) -> None:
+    """A lawyer's review of these items. No screen records one yet, so its rows are written here."""
+    conn.executemany(
+        "INSERT INTO evidence_reviews (id, evidence_id, seq, reviewer_kind, reviewer, status,"
+        " reason, decided_at_utc) VALUES (?, ?, 1, 'counsel', 'counsel:Ann Lee',"
+        " 'counsel_accepted', 'I read it.', '2026-12-24T00:00:00Z')",
+        [(f"rv:c{i}", item) for i, item in enumerate(items)],
+    )
+
+
 def test_a_verdict_that_rests_on_what_counsel_accepted_says_so(screen):
     """It is neither a check of the records nor an expert's decision (rule 1b)."""
     app = ended(screen, Against())
@@ -1019,12 +1029,7 @@ def test_a_verdict_that_rests_on_what_counsel_accepted_says_so(screen):
             for st in states
             if any(map(st.to_confirm, st.evidence))
         ][:2]
-        conn.executemany(  # no screen records counsel's review yet, so its rows are written here
-            "INSERT INTO evidence_reviews (id, evidence_id, seq, reviewer_kind, reviewer, status,"
-            " reason, decided_at_utc) VALUES (?, ?, 1, 'counsel', 'counsel:Ann Lee',"
-            " 'counsel_accepted', 'I read it.', '2026-12-24T00:00:00Z')",
-            [(f"rv:c{i}", item) for i, item in enumerate(items)],
-        )
+        counsel_accepts(conn, *items)
         redecide(conn, "expert:Dana Reyes")
     assert checked > 1
 
@@ -1060,6 +1065,29 @@ def test_a_verdict_that_rests_on_what_counsel_accepted_says_so(screen):
     assert "The phone records go against a key part of each claim." in page
     assert "A check of the phone records goes against" not in page
     assert "counsel" not in tally()
+
+
+def test_what_counsel_accepted_is_never_lent_an_experts_word(screen):
+    """An expert accepted a record against a part that is not key. The verdict does not rest on it
+    (rule 1), so the pages name counsel alone."""
+    app = ended(screen, Against())
+    with closing(connect(app.case.db)) as conn, conn:
+        st = next(x for x in claim_states(conn) if x.claim.id == "C13")
+        (part,) = (a.id for a in st.assumptions if not a.is_core)
+        item = next(x.id for x in st.evidence if x.assumption_id == part)
+        actions.decide_evidence(
+            conn, item, EvidenceStatus.ACCEPTED, "expert:Dana Reyes", "Not what it means."
+        )
+        counsel_accepts(conn, next(x.id for x in st.evidence if st.to_confirm(x)))
+        redecide(conn, "expert:Dana Reyes")
+    pages = {path: words(get(app, path).text) for path in ("/", "/run", "/report")}
+    ground = (
+        "A check of the phone records, or records counsel accepted, goes against a key part of "
+        "each claim."
+    )
+    assert ground in pages["/"] and ground in pages["/run"]
+    assert "1 by records counsel accepted" in pages["/report"]
+    assert not any("records an expert accepted" in said for said in pages.values())
 
 
 def test_a_change_after_the_audit_asks_for_a_new_one(decided):
