@@ -148,6 +148,26 @@ def test_the_phones_a_window_waits_for(unanswered):
     assert z.phones({"window": ny, "device_ids": ["dev:x"]}, {}) == [one, two]
 
 
+def test_a_phone_its_own_zone_records_cover_is_left_out_alone(unanswered):
+    """Claude duet on e0e6013f: a LEAPP phone whose own dated zone records cover the window never
+    waits, beside another phone of its zone answered or not; one they cover only in part does."""
+    z = copy(unanswered[0].zones)
+    one, two = PHONES
+    w = {
+        "tz": "America/New_York",
+        "start_utc": "2026-03-05T07:00:00+00:00",
+        "end_utc": "2026-03-05T08:00:00+00:00",
+    }
+    z.stated, z.given = {one: w["tz"], two: w["tz"]}, {}
+    z.covered = {two: (datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 3, 10, tzinfo=UTC))}
+    assert z.phones({"window": w}, {}) == [one]
+    assert z.phones({"window": w}, {one: ("kept", "", "")}) == []
+    assert z.phones({"window": w}, {one: ("other", "", "")}) == [one]
+    assert z.phones({"window": w, "device_ids": [two]}, {}) == []
+    z.covered = {two: (datetime(2026, 3, 5, 7, 30, tzinfo=UTC), datetime(2026, 3, 10, tzinfo=UTC))}
+    assert z.phones({"window": w}, {}) == [one, two]
+
+
 @pytest.mark.parametrize(
     ("kind", "old", "new"),
     [
