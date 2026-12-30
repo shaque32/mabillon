@@ -51,7 +51,7 @@ Statements about what a Fast case sends are marked "Fast case".
 |---|---|---|
 | Original evidence files | Stay on the computer, never modified | Same. Never sent |
 | Case database (all records, claims, decisions, audit log) | Stays on the computer | Same. Never sent |
-| Claim proposal, assumption filling, optional AI review | Local model | Claude Opus 5.5. Claim proposal sends one government-document paragraph; assumption filling sends the claim, its paragraph, the check templates and the case's channel names; AI review sends the assumption, the quoted words and the messages around them. Each send logged before it goes |
+| Claim proposal, assumption filling, optional AI review | Local model | Claude Opus 5.5. Claim proposal sends the government document one paragraph at a time, with the earlier sentences or table rows it cites; assumption filling sends the claim, its paragraph, the check templates and the case's channel names; AI review sends the assumption, the quoted words and the messages around them. Each send logged before it goes |
 | Claim search (what do the records show for each part of this claim?) | Does not run: its prompt does not fit the local model's window | Claude Opus 5.5. Each request holds the claim, the document's paragraphs that explain it, an outline of the case and the results of the searches asked so far, up to 100,000 characters of them; up to 9 requests a claim. Each send logged before it goes |
 | Stance labels (does this record support, contradict or complicate this assumption?) | Local model | Claude Opus 5.5. Each request holds the filled-in stance prompt: the assumption, one record, its nearby messages, the claim text and, for a group chat, the member list. A send that fails on a network error, timeout, 408, 409, 429 or 5xx is sent again, up to 3 sends in all, each logged before it goes |
 | Report | Written only where the expert saves it | Same |
@@ -232,8 +232,9 @@ the filled-in cloud stance prompt and nothing else (`core/audit/stance.py` `crea
   expert confirmed for an account;
 - the model name, effort, answer length limit and the answer's JSON schema.
 
-The other steps send only what their signed prompts name: claim proposal, one paragraph of the
-government document (`core/audit/prompts/claims.md`); assumption filling and the testability
+The other steps send only what their signed prompts name: claim proposal, one paragraph
+of the government document at a time with the earlier sentences or table rows it cites
+(`core/audit/prompts/claims.md`); assumption filling and the testability
 step, the claim, its paragraph, the check templates, the case's channel names and, for the
 testability step, what the claim's words mean in the case (`assumptions.md`,
 `agent_testability.md`); the AI reviewer, the assumption, the quoted words and the messages

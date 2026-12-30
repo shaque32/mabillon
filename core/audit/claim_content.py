@@ -14,6 +14,7 @@ from typing import Any
 
 from core.audit.claim_counts import LOOSE, NUMBER, number
 from core.audit.record_search import RecordSearch
+from core.restore import match
 
 # ---------------------------------------------------------------- figures
 
@@ -100,6 +101,75 @@ def figures_in(text: str) -> set[float]:
     if re.search(r"\ba (?:hundred|dozen|grand|k)\b", text, re.I):
         out |= {100.0, 12.0, 1000.0}
     return out
+
+
+# a mark that joins a figure to the rest of its number: the "5" of "5:30", the "2" of "2.5"
+_JOINED = re.compile(r"[.,:/\u2044'’](?=\d)|\s\d+[/\u2044]\d")
+_UNIT = re.compile(r"[ -]?(?P<u>hour|hr|minute|min|day|week|month|year|second|sec)", re.I)
+
+
+def _in_a_message(texts: Sequence[str]) -> tuple[set[float], list[tuple[float, str, str]]]:
+    """The numbers that stand in messages as themselves, and those that are only a piece of a
+    number, a time or an amount there ("5" and "30" of "5:30", "2" of "2.5 hours"), each with what
+    follows it in its number and the unit behind that. What one number is, core/restore/match.py
+    says; a range keeps both its ends ("5-6")."""
+    whole: set[float] = set()
+    pieces: list[tuple[float, str, str]] = []
+    for raw in texts:
+        text = unicodedata.normalize("NFKC", raw)
+        spans = match.whole_numbers(text)
+        for m in _FIGURE.finditer(text):
+            n = _value(m)
+            unit = _UNIT.match(text, m.end())
+            u = unit["u"].casefold()[:1] if unit else ""
+            if n != int(n) or m["k"] or m["s"]:
+                pieces.append((float(int(n)), ".", u))
+                if m["d"]:
+                    pieces.append((float(int(float(m["d"].replace(",", "")))), "k", u))
+            a, b = m.span("d") if m["d"] else m.span()
+            x, y = next(((x, y) for x, y in spans if x <= a < y), (a, b))
+            left = text[x:a][-1:] in tuple(".,:/\u2044'’") and re.search(r"\d", text[x:a])
+            right = _JOINED.match(text, b, y)
+            if m["d"] and (left or right):
+                rest = "" if left else text[b:y]
+                pieces.append((n, rest or "-", _unit_behind(text, y)))
+            else:
+                whole.add(n)
+    return whole, pieces
+
+
+def _unit_behind(text: str, at: int) -> str:
+    unit = _UNIT.match(text, at)
+    return unit["u"].casefold()[:1] if unit else ""
+
+
+_AT_THAT_HOUR = re.compile(  # "after 5" is so of "5:30", "at 5" is not
+    r"\b(?P<w>at|by|around|about|until|till?|from)(?: (?P<x>about|around|exactly|roughly))? $", re.I
+)
+
+
+def _nearly(rest: str, about: bool) -> bool:
+    """Whether what follows an hour leaves it that hour: "5:00", and for "about 5" "5:03"."""
+    if t := re.match(r":(\d\d)", rest):
+        return int(t[1]) <= (10 if about else 0)
+    return about and rest == "."
+
+
+def _only_a_piece(
+    n: float, before: str, after: str, whole: set[float], pieces: list[tuple[float, str, str]]
+) -> bool:
+    """Whether an hour or a length that somebody is said to have written stands in no cited message
+    as itself, and in one of them as a piece of a longer one: "at 5" of "at 5:30", "2 hours" of
+    "2.5 hours". "About 5" is so of "5:03"."""
+    mine = [(rest, u) for v, rest, u in pieces if v == n]
+    if n in whole or not mine:
+        return False
+    if at := _AT_THAT_HOUR.search(before):
+        about = at["x"] or at["w"].casefold() in ("around", "about")
+        return not any(_nearly(rest, about) for rest, _ in mine)
+    unit = _UNIT.match(after)
+    near = _HEDGE.search(before)
+    return bool(unit and not near and any(u == unit["u"].casefold()[:1] for _, u in mine))
 
 
 _CODE = re.compile(
@@ -212,6 +282,8 @@ def figure_not_held(
     said = _HEADING.sub(" ", " ".join(said.split()))
     whole = [re.sub(r"(?<=\d\d)-(?=\d\d)", "", t) for t in texts]  # the code "553-988" is 553988
     held = set().union(*map(figures_in, (*texts, *whole)), set())
+    alone, pieces = _in_a_message([*texts, *whole])
+    held -= {n for n, _, _ in pieces} - alone  # "2 lamps" is not what "2.5 lamps" says
     ends = {n[a:b] for x in lines for n in re.findall(r"\d{10,}", x)
             for a, b in ((-10, -7), (-4, None), (-3, None))}  # fmt: skip
     sides = [x.split(" | text: ")[0].rsplit(" | ", 1)[-1] for x in lines]
@@ -227,6 +299,11 @@ def figure_not_held(
             r"(?:st|nd|rd|th|x|lbs?|g|oz|kg|mm|mg)\b", after
         ):
             continue  # a name with a number in it
+        if (
+            not (calls or m["cur"] or _at_the_hour(n, before, after, lines))
+            and _only_a_piece(n, before, after, alone, pieces)
+        ):  # fmt: skip
+            return " ".join(m[0].split())
         if not m["cur"]:
             if calls or n == 1 or _NAMES_IT.search(before) or _OF_TIME.match(after):
                 continue

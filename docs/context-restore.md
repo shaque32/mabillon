@@ -4,10 +4,13 @@ The expert pastes the messages a government exhibit quotes. Mabillon finds each 
 extraction and shows it in its own conversation. Code finds and verifies every match; no model
 decides one. Screenshot OCR is not part of this version: the expert types or pastes the text.
 
-On the review screen: **Exhibits** (`/exhibits`) to add one, then open it to see each quoted
-message, and **Open in context** for the conversation around a match.
+On the review screen: **Exhibits** (`/exhibits`) to add one. A typed line that is only a name or a
+time is asked about before the exhibit is saved. Open an exhibit (`/exhibit`) to see its messages
+in their conversations, with the ones it leaves out, and the lines that need a look first; the
+exhibit's text can be corrected there, which searches again. Open a line (`/exhibit/match`) for that
+line alone.
 
-## How a quoted message is found (`core/restore/match.py`, matcher 1.1.0)
+## How a quoted message is found (`core/restore/match.py`, matcher 1.2.0)
 
 1. The exhibit is split into quoted messages: one per line, or one per paragraph (blank line
    between messages) when a message runs over several lines.
@@ -24,8 +27,13 @@ message, and **Open in context** for the conversation around a match.
    - An ellipsis means the exhibit left words out. Each piece must be found, in order, in the
      same message, and the screen shows the words that were left out.
 3. Every match is checked again from the stored message body before it is stored: the paired
-   spans must agree under the method's own rule and start and end on word boundaries. A match
-   that fails is dropped and counted in the audit log, never shown.
+   spans must agree under the method's own rule, start and end on word boundaries, and cut no
+   number short: "need 2" is not found in "need 2.5 kilos" or "need 2 1/2", nor "500" in
+   "$500", nor "6 kilos" in "5-6 kilos". A match that fails is dropped and counted in the audit
+   log, never shown; one refused only for cutting a number short is not counted there, and its
+   message is shown under "Not found" as holding other symbols or numbers.
+   Where a message holds the whole line but for a number, the line is not found by only the words
+   after its colon, dash or bracket.
 
 **The count.** "2 of 2 quoted messages found" (`tally` in `core/restore/store.py`) is one count,
 used by the Exhibits page, the exhibit's page, the report and the request letter. A line or
@@ -44,11 +52,15 @@ exhibit whose search is out of date shows no count until it is searched again.
 
 A line not found word for word, whose words are in a message with other punctuation (or that has
 one stray quotation mark), is not counted as found. Its emoji, currency signs, percent signs and
-numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says so and names the
-message, and the request letter does not list the line as not located. A bracketed note in the
+numbers must be the same: "$500" is never "€500" with other punctuation. The exhibit's section says
+so and names the message, and the request letter does not list the line as not located. A bracketed note in the
 letter counts such lines for counsel, and names each exhibit that prints words or a time beside a
 quote that were not compared, so counsel can ask for those too. `reworded` in
 `core/selection/audit.py` decides this for both, with the lookup the Selection audit uses.
+
+A line whose words are only in messages with another emoji, sign or number is not found, and the
+request letter lists it as not located. The exhibit's section shows those messages under it, so
+the expert can check the line against the exhibit.
 
 Every match shows how it was found, what the tolerant step set aside, the exhibit text that was
 not compared (a printed time or sender), the words the exhibit left out, and whether the message
@@ -57,15 +69,18 @@ is too common to place on its own.
 
 ## What is shown
 
-- The matched message with about 20 messages either side in the same thread. Each line has the
-  UTC time (observed), the phone's local time (derived from UTC and the phone's time zone, never
-  from the offset a report printed), the time exactly as the report printed it, the sender, the
-  direction and the tier. The match itself is tier derived.
+- The matched message in its conversation: in view the messages sent close together around it (no
+  pause longer than an hour, at most 20 on either side), older and newer ones in folds. The
+  conversation reads in the phone's local time (derived from UTC and the phone's time zone, never
+  from the offset a report printed). "For the record" at the end has each message's row, its UTC
+  time (observed), the time exactly as the report printed it, the sender, the direction and the
+  tier. The match itself is tier derived.
 - Related threads between the same participants, on any phone: identifiers compared as the
   sources show them (phone numbers by their digits), plus identity links an expert confirmed. A
   thread on another phone needs two shared identifiers (the page says so when it lists none), so
   the other phone's owner alone does not make every thread there related, and an account and the
-  person confirmed behind it count as one. Their messages from the same period are shown.
+  person confirmed behind it count as one. "For the record" shows their messages from the same
+  days.
 
 ## Not found
 
@@ -80,7 +95,8 @@ The selection audit ([selection-audit.md](selection-audit.md)) shows each quoted
 exhibit in its own exchange, with the messages around it the exhibit left out.
 
 When any evidence source is a curated report or of unknown coverage, the report's Selection audit
-section ends with, and the screen's **Request letter** page carries, a draft request for each
+section ends with, and the screen's **Request letter** page carries (to save as a Word document or
+as text), a draft request for each
 phone's full extraction, the extraction summary, how the report was produced from it, and the
 examiner's notes. It lists each report with its device, extraction type, tool, extraction date
 and SHA-256, and any exhibit whose quoted messages were not located. Only a curated report is said

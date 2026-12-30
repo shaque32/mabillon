@@ -14,10 +14,11 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from enum import StrEnum
+from itertools import combinations
 
 from core import db
 from core.contracts import (
@@ -31,7 +32,9 @@ from core.contracts import (
     SourceKind,
     Timestamp,
 )
+from core.enrich.records import TEXTS_APART
 from core.ingest import forwarded, rows_digest, tested
+from core.ingest.account_codes import encoder
 from core.ingest.source_file import SourceFile
 from core.review import audit_log
 
@@ -62,7 +65,10 @@ from core.review import audit_log
 # 0.5.3: a further Direction or Type with a word not read ('Cancelled', 'Busy') leaves an incoming
 # call's direction unknown and is listed, in any column order; one naming the network or the
 # device ('Phone') says nothing in any column (`_CALL_LABELS`).
-IMPORTER_VERSION = "0.5.3"
+# 0.5.4: a message or call that writes one field twice (or in a second column) with two values is
+# never settled by the first: every Direction, Folder, Status, time, text, length and sender is
+# read (docs/ingest/sides.md, "Written twice").
+IMPORTER_VERSION = "0.5.4"
 HEADER_SCAN_ROWS = 10
 MAX_LISTED = 50  # cap on ids listed in a coverage payload
 FORWARDED_LABEL_RE = re.compile(r"\b(?:auto-?)?forward(?:ed)?\b", re.IGNORECASE)
@@ -415,20 +421,25 @@ class HeaderMap:
     fields: dict[str, int]  # field -> column index; the first matching column wins
     attachments: list[int]
     unknown: list[str]  # header names Mabillon does not know
-    # (column, field) for a field already mapped; not read, but for _EVERY_COLUMN
-    duplicates: list[tuple[str, str]]
+    # (column, field, column index) for a field already mapped; not read, but for _EVERY_COLUMN
+    # and _compared
+    duplicates: list[tuple[str, str, int]]
     offsets: dict[str, int]  # time field -> fixed offset stated in its header
     qualifiers: dict[str, str]  # time field -> zone named in its header, not applied
     # columns read beside the one their field is read from, for a service or kind (_EVERY_COLUMN)
     beside: set[str] = field(default_factory=set)
+    # columns read beside it and compared with it, record by record (_compared)
+    compared: set[int] = field(default_factory=set)
+    # column index -> the field it is named beside, where not its own (_split_beside_whole)
+    against: dict[int, str] = field(default_factory=dict)
 
-    def also(self, f: str, i: int, raw: str) -> None:
-        """Map one more column of `f`: 'f', else 'f#2', 'f#3' ..."""
+    def also(self, f: str, i: int) -> str:
+        """Map one more column of `f`: 'f', else 'f#2', 'f#3' ...; the name given."""
         name, n = f, 2
         while name in self.fields:
             name, n = f"{f}#{n}", n + 1
         self.fields[name] = i
-        self.beside.add(raw)
+        return name
 
     @property
     def hits(self) -> int:
@@ -460,6 +471,61 @@ _EVERY_COLUMN = {
     RecordKind.CALLS: ("direction", "type", "status", "video_call"),
 }
 
+# Fields of a message or call read from every column of theirs and compared, record by record
+# (docs/ingest/sides.md, "Written twice"): two values that differ are never settled by taking the
+# first in silence, and of two parties each is kept. Any other field is compared with a further
+# column of the same name only: its other names may hold something else (a chat's Name and
+# Description).
+_COMPARED_COLUMNS = {
+    RecordKind.CHATS: ("direction", "folder", "status", "body", "from", "to"),
+    RecordKind.SMS: ("direction", "folder", "status", "body", "from", "to", "parties"),
+    RecordKind.CALLS: ("duration", "from", "to", "parties"),
+}
+# Names of the one time a record has. 'Start Time' (a chat's), 'Date' or 'Time' beside one of
+# these may be another time or half of one, so it is listed as a column not read, not compared.
+_ONE_TIME = frozenset(
+    {"timestamp", "date/time", "timestamp: date/time", "date & time", "date and time", "datetime",
+     "time stamp", "message timestamp", "message date/time"}
+)  # fmt: skip
+# The halves of that time, in columns of their own.
+_ITS_HALVES = frozenset({"timestamp: date", "timestamp: time"})
+
+
+# What a time column's name may say in brackets that leaves it the same time: a zone, or a date
+# format. Any other ('Sent', 'Delivered', 'Read') tells one of the record's moments from another.
+_ZONE_WORDS_RE = re.compile(
+    r"(?:the )?(?:(?:device|phone|system|user|report|case|examiner)(?:'s)? )?"
+    r"(?:local|own)?(?: ?time)?(?: ?zone)?"
+    r"|device|phone|(?:[a-z.]+ ){1,3}(?:standard|daylight|summer|winter)(?: time)?"
+    r"|(?:eastern|central|mountain|pacific|atlantic|alaska|hawaii|moscow)(?: time)?"
+    r"|(?:africa|america|antarctica|arctic|asia|atlantic|australia|canada|etc|europe|indian|pacific|us)"
+    r"/[a-z0-9_+\-/]+"
+)
+_ZONE_CODES = frozenset(
+    "utc gmt z est edt et cst cdt ct mst mdt mt pst pdt pt akst akdt hst ast adt nst ndt wet west "
+    "bst ist cet cest eet eest msk trt gst pkt ict wib hkt sgt jst kst aest aedt acst acdt awst "
+    "nzst nzdt sast wat cat eat brt art clt".split()
+)
+
+
+def says_one_time(qualifier: str | None) -> bool:
+    """Whether what a time column's name says of it leaves it the record's time: nothing, a zone or
+    a date format. Written as a list of those: a word not on it may name another moment."""
+    q = " ".join((qualifier or "").casefold().split())
+    return not q or is_date_format(q) or q in _ZONE_CODES or _ZONE_WORDS_RE.fullmatch(q) is not None
+
+
+def _compared(
+    kind: RecordKind, f: str, name: str, used: str, qualifiers: tuple[str | None, ...] = ()
+) -> bool:
+    """Whether a further column `name` of field `f` is read and compared with the one the field
+    is read from, `used`. `qualifiers`: what the two names add in brackets, for a time."""
+    if kind not in _COMPARED_COLUMNS or not all(says_one_time(q) for q in qualifiers):
+        return False
+    if name == used or f in _COMPARED_COLUMNS[kind]:
+        return True
+    return f == "ts" and {name, used} <= _ONE_TIME
+
 
 def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
     """Map header cells to fields by name, never by position."""
@@ -475,18 +541,27 @@ def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
         # 'Date' and 'Time' in separate columns: read them together, not the date alone.
         aliases = {**aliases, "date": "ts_date", "time": "ts_time"}
     hm = HeaderMap({}, [], [], [], {}, {})
+    used: dict[str, str] = {}  # field -> the name of the column it is read from
     for i, raw, n, offset, qualifier in parsed:
         if n == "service" and "service" in _EVERY_COLUMN.get(kind, ()):
             # read as the app too, below, as it always was: 'Service' may hold either
-            hm.also("service", i, raw)
+            hm.also("service", i)
+            hm.beside.add(raw)
         if n in aliases:
             f = aliases[n]
             if f in hm.fields:
-                hm.duplicates.append((raw, f))
+                hm.duplicates.append((raw, f, i))
                 if f in _EVERY_COLUMN.get(kind, ()):
-                    hm.also(f, i, raw)
-                continue
-            hm.fields[f] = i
+                    hm.also(f, i)
+                    hm.beside.add(raw)
+                    continue
+                if not _compared(kind, f, n, used[f], (hm.qualifiers.get(f), qualifier)):
+                    continue
+                f = hm.also(f, i)
+                hm.compared.add(i)
+            else:
+                hm.fields[f] = i
+                used[f] = n
             if offset is not None:
                 hm.offsets[f] = offset
             if qualifier is not None:
@@ -495,7 +570,38 @@ def map_headers(kind: RecordKind, headers: list[Cell]) -> HeaderMap:
             hm.attachments.append(i)
         elif n not in IGNORED_COLUMNS:
             hm.unknown.append(raw)
+    if "ts" in used and used.keys() & {"ts_date", "ts_time"}:
+        _split_beside_whole(hm, used, {i: raw for i, raw, *_ in parsed})
     return hm
+
+
+def _split_beside_whole(hm: HeaderMap, used: dict[str, str], raw: dict[int, str]) -> None:
+    """A table with a time in one column and one in a Date or a Time column of their own. The
+    halves of the record's own time ('Timestamp: Date' beside 'Timestamp') are read with it and
+    compared, record by record. Any other two ('Call Date' beside 'Timestamp') may be two moments:
+    one is read, the Date and Time where both are there, and the other is named as not read."""
+    halves = [f for f in hm.fields if f.split("#", 1)[0] in ("ts_date", "ts_time")]
+    said = {i for _raw, _f, i in hm.duplicates}
+    one = used["ts"] in _ONE_TIME and all(says_one_time(q) for q in hm.qualifiers.values())
+    if one and {used[f] for f in used if f in halves} <= _ITS_HALVES:
+        for f in halves:
+            if (i := hm.fields[f]) not in said:
+                hm.duplicates.append((raw[i], f, i))
+                hm.compared.add(i)
+                hm.against[i] = "ts"
+        return
+    whole = [f for f in hm.fields if f.split("#", 1)[0] == "ts"]
+    both = {"ts_date", "ts_time"} <= hm.fields.keys()
+    for f in whole if both else halves:
+        i = hm.fields.pop(f)
+        hm.offsets.pop(f, None)
+        hm.qualifiers.pop(f, None)
+        hm.compared.discard(i)
+        if i not in said:
+            hm.duplicates.append((raw[i], f.split("#", 1)[0], i))
+    for _raw, f, i in hm.duplicates:
+        if f in TIME_FIELDS and f not in hm.fields:
+            hm.against[i] = "ts_time" if both else "ts"
 
 
 def has_core_fields(kind: RecordKind, hm: HeaderMap) -> bool:
@@ -689,25 +795,32 @@ def _first_word(value: str) -> str:
     return norm(value).split(" ")[0] if value.strip() else ""
 
 
+def _message_word(f: str, value: str) -> MessageDirection | None:
+    """The direction one value of a message's Direction, Type, Folder or Status is a word for."""
+    w = _first_word(value)
+    words_in, words_out = (_STATUS_IN, _STATUS_OUT) if f == "status" else (_MSG_IN, _MSG_OUT)
+    if w in words_in:
+        return MessageDirection.INCOMING
+    return MessageDirection.OUTGOING if w in words_out else None
+
+
 def stated_message_direction(row: Row) -> tuple[MessageDirection | None, str | None]:
-    """Direction from the Direction, Type, Folder and Status columns, read together
-    (docs/ingest/sides.md): columns saying both sent and received disagree, UNKNOWN; else the
-    one direction they state; else None. Returns (direction, the first value not read as a
-    direction, Status aside: a status that is no direction is not listed)."""
+    """Direction from every Direction, Type, Folder and Status column, read together
+    (docs/ingest/sides.md), one written twice included: columns saying both sent and received
+    disagree, UNKNOWN; else the one direction they state; else None. A value that is no word for
+    a direction states nothing. Returns (direction, the first value not read as a direction,
+    Status aside: a status that is no direction is not listed)."""
     unmapped = None
     ins = outs = False
     for f in ("direction", "type", "folder", "status"):
-        v = row.text(f)
-        if v is None:
-            continue
-        w = _first_word(v)
-        words_in, words_out = (_STATUS_IN, _STATUS_OUT) if f == "status" else (_MSG_IN, _MSG_OUT)
-        if w in words_in:
-            ins = True
-        elif w in words_out:
-            outs = True
-        elif f != "status" and not (f == "type" and read_service(v)):
-            unmapped = unmapped or v  # a Type of 'SMS' is the message's service, read as such
+        for v in row.texts(f):
+            said = _message_word(f, v)
+            if said is MessageDirection.INCOMING:
+                ins = True
+            elif said is MessageDirection.OUTGOING:
+                outs = True
+            elif f != "status" and not (f == "type" and read_service(v)):
+                unmapped = unmapped or v  # a Type of 'SMS' is the message's service, read as such
     if ins and outs:
         return MessageDirection.UNKNOWN, None
     if ins or outs:
@@ -728,15 +841,18 @@ def sender_owner(row: Row, app: str | None = None) -> str | None:
     said = row.text("sender_owner")
     if said in SENDER_OWNER:
         return said
+    app = app or row.text("app") or "unknown"
     senders = row.parties("from")
     if not senders:
         return None
     s = senders[0]
     # the sender's own mark, or the owner's mark on the chat member that is the sender (as a
     # UFDR's members are read; Claude review on #325)
-    app = app or row.text("app") or "unknown"
     members = [p for p in row.parties("participants") if p.owner and p.identifier is not None]
-    if s.owner or (s.identifier is not None and any(same_party(p, s, app) for p in members)):
+    # the mark counts in any From column that names this same sender
+    if any(p.owner and _one_party(p, s, app) for p in senders) or (
+        s.identifier is not None and any(same_party(p, s, app) for p in members)
+    ):
         return "yes"
     return None
 
@@ -765,21 +881,198 @@ def status_only(row: Row) -> bool:
     """True when only the Status column states the message's direction (docs/ingest/sides.md:
     on the public packages Status Sent was written on 32 received messages, so a Status alone
     sets no direction; it counts only beside an owner mark that says the same)."""
-    if row.text("status") is None or stated_message_direction(row)[0] is None:
+    if not row.texts("status") or stated_message_direction(row)[0] is None:
         return False
-    for f in ("direction", "type", "folder"):
-        v = row.text(f)
-        if v is not None and _first_word(v) in _MSG_IN | _MSG_OUT:
-            return False
-    return True
+    return not any(_message_word(f, v) for f in ("direction", "type", "folder")
+                   for v in row.texts(f))  # fmt: skip
 
 
 def _sender_among_receivers(row: Row, app: str) -> bool:
-    senders = row.parties("from")
-    if not senders or senders[0].identifier is None:
+    """Whether any From names an identifier the To names too (a name may stand in the first)."""
+    senders = [s for s in row.parties("from") if s.identifier is not None]
+    return any(same_party(p, s, app) for p in row.parties("to") if p.identifier for s in senders)
+
+
+_SIDES_TWICE = "sides_written_twice"
+
+
+def plain_name(name: str | None) -> str | None:
+    """A name as two written on one side of a record are compared: capitals and spaces aside."""
+    return None if name is None else " ".join(name.split()).casefold()
+
+
+def _two_people(a: Party, b: Party, app: str) -> bool:
+    """Whether two parties written on one side are not shown to be one: two identifiers
+    (party_key), or, in two fields, two names, or a name beside an identifier that does not carry
+    that name, or that alone carries the phone owner's mark. A line of one cell that holds no
+    identifier may be the rest of the name above it, and so may a word after a comma
+    ("Acme, v2")."""
+    if _one_cell(a, b) and b.maybe_name:
         return False
-    s = senders[0]
-    return any(p.identifier is not None and same_party(p, s, app) for p in row.parties("to"))
+    if a.identifier is not None and b.identifier is not None:
+        return not same_party(a, b, app)
+    if _one_cell(a, b):
+        return False
+    if _one_number(a, b, app):
+        return False
+    if plain_name(a.name) != plain_name(b.name):
+        return True
+    return (a.identifier is None) != (b.identifier is None) and a.owner != b.owner
+
+
+def _one_number(a: Party, b: Party, app: str) -> bool:
+    """Whether two cells write one phone number, of which one is read as a name because it holds a
+    space: "(919) 555-0100" beside "+19195550100"."""
+    if a.cell is None or b.cell is None:  # a UFDR states which of the two a value is
+        return False
+    if a.identifier is not None and b.identifier is not None:
+        return False  # two identifiers are compared as `same_party` does
+    (x, m), (y, n) = (
+        (p.identifier, p.name) if p.identifier is not None else _number_led(p.name) for p in (a, b)
+    )
+    if not (_PHONE_RE.fullmatch(x.strip()) and _PHONE_RE.fullmatch(y.strip())):
+        return False
+    if m and n and m not in (x, y) and n not in (x, y) and plain_name(m) != plain_name(n):
+        return False  # "+19195550100 Sam" beside "(919) 555-0100 Bea"
+    return party_key(x, "sms") == party_key(y, "sms")
+
+
+def _number_led(name: str | None) -> tuple[str, str | None]:
+    """The spaced phone number a cell read whole as a name starts with, and the name after it:
+    "(919) 555-0100 Sam"."""
+    got = re.match(r"(\+?[\d\s().\-]{6,}\d)\s+([^\d\s].*)", name or "")
+    return (got[1], got[2]) if got else (name or "", None)
+
+
+def identified_first(side: list[Party]) -> list[Party]:
+    """The senders or callers of a record, the one it stores first: the first written, but where
+    that is a name alone and another field gives the name with an identifier, that one."""
+    if side and side[0].identifier is None:
+        for p in side[1:]:
+            same = plain_name(p.name) == plain_name(side[0].name)
+            if p.identifier is not None and same and not _one_cell(p, side[0]):
+                return [p, *(x for x in side if x is not p)]
+    return side
+
+
+def unsurely(side: list[Party], others: Sequence[Party] = ()) -> bool:
+    """Whether only a further field names a side, and anyone on it, or among the `others` who may be
+    on it, by a name alone with no owner's mark (`Callee` "Sam" beside a blank `To`). Whose name it
+    is is not known, the phone owner's perhaps, so the side stays as empty as the first field
+    leaves it: the checks then hold the record open. Its parties are recorded and the record is
+    listed."""
+    return any(
+        p.identifier is None
+        and not p.owner
+        and not any(q.identifier is not None and plain_name(q.name) == plain_name(p.name)
+                    and not _one_cell(p, q) for q in side)
+        for p in (*side, *others)
+    ) and bool(side) and all(p.further for p in side)  # fmt: skip
+
+
+def _one_cell(a: Party, b: Party) -> bool:
+    """Whether two parties are lines of one text cell, of which the second may be the rest of the
+    first: not where each line states its own role."""
+    return a.cell is not None and a.cell is b.cell and None in (a.role, b.role)
+
+
+def _one_party(a: Party, b: Party, app: str) -> bool:
+    """`same_party`, two names alone compared as `plain_name` does."""
+    if a.identifier is None and b.identifier is None:
+        return plain_name(a.name) == plain_name(b.name) or _one_number(a, b, app)
+    return same_party(a, b, app) or _one_number(a, b, app)
+
+
+def sides_written_twice(row: Row, senders: list[Party], app: str) -> bool:
+    """Row M1' of docs/ingest/sides.md: the record writes two senders (or callers) that are not
+    one, or one party's identifier, role or owner mark twice with two values (`sides_twice`, as a
+    UFDR says it): which one is right is not known, so no side is stored."""
+    return row.text("sides_twice") is not None or two_people(senders, app)
+
+
+def two_people(parties: list[Party], app: str) -> bool:
+    """Whether any two parties written on one side cannot be one."""
+    return any(_two_people(a, b, app) for a, b in combinations(parties, 2))
+
+
+def thread_parties(senders: list[Party], to: list[Party], app: str) -> list[Party]:
+    """The parties a message with no chat id is grouped by: a receiver written twice counts
+    once, and so does the sender, by the first of its fields (a name in one and an identifier in
+    another may be one sender, whom a reply names once). The lines of one cell all count, as in
+    the To cell of a reply."""
+    if not (two_people([p for p in senders if p.identifier is not None], app)
+            or two_people([p for p in senders if p.name is not None], app)):  # fmt: skip
+        senders = [p for p in senders if p is senders[0] or _one_cell(p, senders[0])]
+    return _once(senders, app) + _once(to, app)
+
+
+def _once(parties: list[Party], app: str) -> list[Party]:
+    kept: list[Party] = []
+    for p in parties:
+        if not any(_one_party(p, k, app) for k in kept):
+            kept.append(p)
+    return kept
+
+
+def _in_full(side: list[Party], app: str) -> Party:
+    """A call's caller or callee: the first party of the side, with the name and the phone
+    owner's mark that any further writing of the same party gives."""
+    again = [p for p in side if _one_party(p, side[0], app)]
+    owner = any(p.owner for p in again)
+    # a number read as a name is the account's number again, not its name
+    names = (
+        p.name
+        for p in again
+        if p is side[0] or p.identifier is not None or not _one_number(p, side[0], app)
+    )
+    name = next((x for x in names if x is not None), None)
+    return replace(side[0], name=name, owner=owner)
+
+
+def marked_both_ways(side: list[Party], app: str) -> bool:
+    """Whether one party, written twice on a side, is marked the phone owner's in one writing and
+    not the owner's in the other."""
+    return any(
+        ((a.owner and b.not_owner) or (b.owner and a.not_owner)) and _one_party(a, b, app)
+        for a, b in combinations(side, 2)
+    )
+
+
+def _others_left_out(parties: list[Party], app: str) -> bool:
+    """Whether a side names anyone beside its first party, not only that party again: a name
+    in one field may be that of the identifier in another (`_two_people`)."""
+    return any(
+        not _one_party(parties[0], p, app)
+        and (_one_cell(parties[0], p) or _two_people(parties[0], p, app))
+        for p in parties[1:]
+    )
+
+
+def written_twice(row: Row, app: str, senders: list[Party], direction: bool = True) -> bool:
+    """Whether another field Mabillon reads is written twice in the record with two values, the
+    first kept: the record is listed (docs/ingest/sides.md, "Written twice"). `direction`: whether
+    its direction columns count (not a call's, which the call table reads in full, nor those of a
+    message already listed because they disagree)."""
+    if row.text("written_twice") is not None:  # as a UFDR and an AXIOM hit say it
+        return True
+    for f in ("direction", "folder", "status") if direction else ():
+        if len({_message_word(f, v) or _squeezed(v) for v in row.texts(f)}) > 1:
+            return True
+    if any(
+        not _one_party(senders[0], p, app)
+        and (p.identifier is not None or plain_name(p.name) != plain_name(senders[0].name))
+        for p in senders[1:]
+    ):
+        return True
+    bases = {f.split("#", 1)[0] for f in row.fields if "#" in f} - _READ_IN_FULL
+    return any(len({row.compared(v) for v in row.texts(f)}) > 1 for f in bases)
+
+
+# fields whose further values are read by a rule of their own, or above
+_READ_IN_FULL = frozenset(
+    {"direction", "folder", "status", "type", "service", "kind", "video_call", "body", "from",
+     "duration", *TIME_FIELDS}
+)  # fmt: skip
 
 
 def message_sides_disagree(
@@ -794,6 +1087,9 @@ def message_sides_disagree(
     stated, _ = stated_message_direction(row)
     if stated is MessageDirection.UNKNOWN:
         return "direction_columns_disagree"
+    of = app or row.text("app") or "unknown"
+    if sides_written_twice(row, row.parties("from"), of):
+        return _SIDES_TWICE
     owner = sender_owner(row, app)
     if owner == "both":
         return "owner_marks_disagree"
@@ -970,7 +1266,7 @@ def _direction_values(row: Row) -> list[str]:
     AXIOM's), so no column hides what another one says and their order says nothing (reviews of
     #394). A call kind, a label ('Phone', 'Cellular call') and a Status of "Unknown" are skipped
     (`_CALL_KINDS`, `_says_nothing`)."""
-    said = [("direction", row.text("direction")), ("type", row.text("type"))]
+    said = [(f, text(row.cell(f))) for f in ("direction", "type")]
     said += [("status", v) for v in row.texts("status")]
     said += [("type", v) for v in row.texts("direction", "type", "kind")]
     return [
@@ -1041,23 +1337,31 @@ def call_sides_disagree(
     unroled: list[Party],
     columns_disagree: bool,
     account_known: bool = False,
+    twice: bool = False,
 ) -> str | None:
     """Why a call's statements about its sides and direction disagree, or None
-    (docs/ingest/sides.md, the call table): its direction columns disagree; the owner's mark is
-    on both sides, or on more than one party with no role; one identifier is both caller and
-    callee; or the owner's marks contradict the direction (the caller marked the owner's, or the
-    every callee marked not, on an incoming or missed call; the reverse on an outgoing one). A
+    (docs/ingest/sides.md, the call table): its direction columns disagree; the phone placed it
+    and it writes two callers, or it writes one party's identifier, role or mark twice (`twice`);
+    the owner's mark is on both sides, or on more than one party with no role; one identifier is
+    both caller and callee; or the owner's marks contradict the direction (the caller marked the
+    owner's, or every callee marked not, on an incoming or missed call; the reverse on an outgoing
+    one). A
     party marked not the owner's says so only where the owner is known for the call's app: a
     party of the call marked the owner's, or a UserAccount for the app (`account_known`), as
     for messages (row M12; a tool may mark every party it has not identified false)."""
     if columns_disagree:
         return "direction_columns_disagree"
+    if twice:
+        return _SIDES_TWICE
     from_owner = any(p.owner for p in frm)
     to_owner = any(p.owner for p in to)
-    if (from_owner and to_owner) or (not frm and not to and sum(p.owner for p in unroled) > 1):
+    if (from_owner and to_owner) or (
+        # one party written twice is one
+        not frm and not to and len({p.identifier or (p.name,) for p in unroled if p.owner}) > 1
+    ):
         return "owner_marks_disagree"
     if frm and to and frm[0].identifier is not None and frm[0].identifier == to[0].identifier:
-        return "one_party_both_sides"
+        return "one_party_both_sides"  # the two the call stores; a group call may repeat others
     known = account_known or any(p.owner for p in frm + to + unroled)
     received = direction in (CallDirection.INCOMING, CallDirection.MISSED)
     if received and (from_owner or (known and to and all(p.not_owner for p in to))):
@@ -1082,6 +1386,19 @@ def call_columns_disagree(row: Row) -> bool:
         return ins
     missed = any(s is CallDirection.MISSED or (ins and _not_answered(v)) for v, s in stated.items())
     return missed and any(_says_connected(v) for v in values)
+
+
+def _row_duration(row: Row) -> tuple[int | None, bool, bool]:
+    """A call's length, whether the record writes two that differ (then none is stored), and
+    whether it writes two of which one cannot be read, or neither: the first is then kept, and
+    whether they are one length is not known."""
+    cells = row.every("duration")
+    read = {n for c in cells if (n := parse_duration(c)) is not None}
+    unread = {row.compared(str(c)) for c in cells if parse_duration(c) is None}
+    if len(read) > 1:
+        return None, True, False
+    unsure = bool(unread) and len(read) + len(unread) > 1
+    return (parse_duration(cells[0]) if cells else None), False, unsure
 
 
 def direction_columns_disagree(value: str) -> bool:
@@ -1113,7 +1430,10 @@ _IDENT_RE = re.compile(r"\+?\d[\d\-().]{3,}|[^@\s]+@[^@\s]+|@\w[\w.]*|\d{5,}")
 # Parties are separated by new lines, ';', or ', ' when the next party starts with an identifier
 # (a name like 'Smith, John' is not split).
 _PARTY_SPLIT_RE = re.compile(
-    r"[\n;]+|,\s*(?=\+?\d|[^\s,]+@|@|[A-Za-z0-9][\w]*[._\d][\w.]*(?:\s|$))"
+    r"[\n;]+|,\s*(?=\+?\d|[^\s,]+@|@"
+    # a word with a dot, a digit or '_' in it, but no initials or short form that ends the name
+    # ('Acme, Inc.'; 'Bob, Dr. Smith' are two)
+    r"|(?!(?:[^\W\d_]+\.)+\s*(?:\(owner\)\s*)?(?:$|[\n;,]))[A-Za-z0-9][\w]*[._\d][\w.]*(?:\s|$))"
 )
 # A lone token with no display name, such as an Instagram username 'm.reyes.auto'.
 _BARE_HANDLE_RE = re.compile(r"(?=[\w.]*[._\d])[A-Za-z0-9][\w.]*")
@@ -1129,6 +1449,12 @@ class Party:
     role: str | None  # 'from' / 'to' when a Parties cell prefixed it
     # marked as not the phone's owner (UFDR IsPhoneOwner false); False when not said
     not_owner: bool = False
+    # the text cell it is a line of: two parties of one cell are not a field written twice
+    cell: object = field(default=None, compare=False, repr=False)
+    # a lone word after a comma in a cell that has just given a name: an account, or more of it
+    maybe_name: bool = field(default=False, compare=False, repr=False)
+    # named only by a further field of its side, not by the one a record has always been read by
+    further: bool = field(default=False, compare=False, repr=False)
 
 
 def _starts_party(line: str) -> bool:
@@ -1151,7 +1477,9 @@ def parse_parties(cell: Cell, reflowed: bool = False) -> list[Party]:
                 lines.append(line)
         t = "\n".join(lines)
     out: list[Party] = []
-    for piece in _PARTY_SPLIT_RE.split(t):
+    whole = object()
+    ends = [0, *(m.end() for m in _PARTY_SPLIT_RE.finditer(t))]
+    for start, piece in zip(ends, _PARTY_SPLIT_RE.split(t), strict=True):
         p = piece.strip()
         if not p:
             continue
@@ -1165,11 +1493,32 @@ def parse_parties(cell: Cell, reflowed: bool = False) -> list[Party]:
         if not p:
             continue
         tok, _, rest = p.partition(" ")
-        if _IDENT_RE.fullmatch(tok) or (not rest and _BARE_HANDLE_RE.fullmatch(tok)):
-            out.append(Party(tok, rest.strip() or None, owner, role))
+        if _IDENT_RE.fullmatch(tok):
+            out.append(Party(tok, rest.strip() or None, owner, role, cell=whole))
+        elif not rest and _BARE_HANDLE_RE.fullmatch(tok):
+            after_name = t[:start].rstrip().endswith(",") and out[-1:] and out[-1].name is not None
+            out.append(Party(tok, None, owner, role, cell=whole, maybe_name=bool(after_name)))
         else:
-            out.append(Party(None, p, owner, role))
+            out.append(Party(None, p, owner, role, cell=whole))
     return out
+
+
+def _names_rejoined(cells: list[list[Party]]) -> list[Party]:
+    """The parties of every column of one side. A cell that breaks one name over its lines, where
+    another column writes the name whole ("Maria", "Reyes" beside "Maria Reyes"), names that one
+    party. Lines that no other column joins stay apart."""
+
+    def one(i: int, ps: list[Party]) -> list[Party]:
+        names = [p.name for p in ps]
+        if len(ps) < 2 or None in names or any(p.identifier is not None for p in ps[1:]):
+            return ps
+        whole = " ".join(str(n) for n in names)
+        others = (p for j, c in enumerate(cells) if j != i for p in c)
+        if not any(plain_name(p.name) == plain_name(whole) for p in others):
+            return ps
+        return [replace(ps[0], name=whole, owner=any(p.owner for p in ps))]
+
+    return [p for i, ps in enumerate(cells) for p in one(i, ps)]
 
 
 # ---------------------------------------------------------------- times
@@ -1226,6 +1575,7 @@ class TimeProblem(StrEnum):
     NO_OFFSET = "no_offset"  # a valid local time with no offset anywhere in the report
     # A 'Date' column whose date differs from the full date and time in the 'Time' column
     DATE_COLUMN_DISAGREES = "date_column_disagrees"
+    WRITTEN_TWICE = "written_twice"  # the record writes two times that differ
 
 
 def parse_offset(off: str | None) -> int:
@@ -1300,13 +1650,6 @@ class DateOrder:
         return "undecided"
 
 
-def _to_ts(naive: datetime, offset_min: int | None, raw: str) -> Timestamp:
-    if offset_min is None:
-        return Timestamp(utc=None, offset_min=None, raw=raw)
-    aware = naive.replace(tzinfo=timezone(timedelta(minutes=offset_min)))
-    return Timestamp(utc=aware.astimezone(UTC), offset_min=offset_min, raw=raw)
-
-
 @dataclass
 class TimeResult:
     ts: Timestamp
@@ -1322,6 +1665,22 @@ def _no_utc(raw: str | None, problem: TimeProblem | None) -> TimeResult:
     return TimeResult(Timestamp(utc=None, offset_min=None, raw=raw), problem=problem)
 
 
+def _instant(aware: datetime, raw: str, from_fallback: bool = False) -> TimeResult:
+    """A time with an offset, as UTC. A placeholder at the edge of the calendar ('0001-01-01
+    00:00:00(UTC+3)') may have no UTC time a date can hold: it is no time, kept as written."""
+    offset = int(aware.utcoffset().total_seconds() // 60)  # type: ignore[union-attr]
+    try:
+        utc = aware.astimezone(UTC)
+    except OverflowError:
+        return _no_utc(raw, TimeProblem.UNPARSED)
+    ts = Timestamp(utc=utc, offset_min=offset, raw=raw)
+    return TimeResult(ts, offset_from_fallback=from_fallback)
+
+
+def _at_offset(naive: datetime, offset_min: int) -> datetime:
+    return naive.replace(tzinfo=timezone(timedelta(minutes=offset_min)))
+
+
 def parse_time(
     value: Cell, order: DateOrder, fallback_offset: int | None, raw_override: str | None = None
 ) -> TimeResult:
@@ -1332,8 +1691,7 @@ def parse_time(
     if isinstance(value, datetime):
         raw = raw_override or value.isoformat(sep=" ")
         if value.tzinfo is not None:
-            off = int(value.utcoffset().total_seconds() // 60)  # type: ignore[union-attr]
-            return TimeResult(Timestamp(utc=value.astimezone(UTC), offset_min=off, raw=raw))
+            return _instant(value, raw)
         return _with_fallback(value, fallback_offset, raw)
     if isinstance(value, int | float) and not isinstance(value, bool):
         return _no_utc(raw_override or text(value), TimeProblem.NUMERIC)
@@ -1347,8 +1705,7 @@ def parse_time(
     except ValueError:
         return _no_utc(raw, _diagnose(s, order))
     if iso.tzinfo is not None:
-        off = int(iso.utcoffset().total_seconds() // 60)  # type: ignore[union-attr]
-        return TimeResult(Timestamp(utc=iso.astimezone(UTC), offset_min=off, raw=raw))
+        return _instant(iso, raw)
     if len(s) <= 10:
         return _no_utc(raw, TimeProblem.DATE_ONLY)
     return _with_fallback(iso, fallback_offset, raw)
@@ -1370,7 +1727,7 @@ def _diagnose(s: str, order: DateOrder) -> TimeProblem:
 def _with_fallback(naive: datetime, fallback_offset: int | None, raw: str) -> TimeResult:
     if fallback_offset is None:
         return _no_utc(raw, TimeProblem.NO_OFFSET)
-    return TimeResult(_to_ts(naive, fallback_offset, raw), offset_from_fallback=True)
+    return _instant(_at_offset(naive, fallback_offset), raw, from_fallback=True)
 
 
 def _parse_match(
@@ -1409,9 +1766,9 @@ def _parse_match(
     except ValueError:
         return _no_utc(raw, TimeProblem.UNPARSED)
     if m.group("utc"):
-        return TimeResult(_to_ts(naive, parse_offset(m.group("off")), raw))
+        return _instant(_at_offset(naive, parse_offset(m.group("off"))), raw)
     if m.group("bare"):
-        return TimeResult(_to_ts(naive, parse_offset(m.group("bare")), raw))
+        return _instant(_at_offset(naive, parse_offset(m.group("bare"))), raw)
     return _with_fallback(naive, fallback_offset, raw)
 
 
@@ -1483,9 +1840,15 @@ class Row:
     attachment_cols: list[int]
     reflowed: bool = False
 
-    def get(self, f: str) -> Cell:
-        i = self.fields.get(f)
+    def cell(self, column: str) -> Cell:
+        """The cell of one mapped column: 'from', or 'from#2' for a further one of the field."""
+        i = self.fields.get(column)
         return self.cells[i] if i is not None and i < len(self.cells) else None
+
+    def get(self, f: str) -> Cell:
+        """A field's value: the first of its columns that is filled (a blank one says nothing)."""
+        first = self.cell(f)
+        return first if text(first) is not None else next(iter(self.every(f)), first)
 
     def text(self, f: str) -> str | None:
         return text(self.get(f))
@@ -1493,25 +1856,67 @@ class Row:
     def texts(self, *names: str) -> list[str]:
         """The non-blank value of every column of these fields, a further one of the same field
         ('type#2', map_headers) included."""
-        cols = [c for n in names for c in self.fields if c.split("#", 1)[0] == n]
-        return [v for c in cols if (v := self.text(c)) is not None]
+        return [str(text(v)) for n in names for v in self.every(n)]
+
+    def every(self, f: str) -> list[Cell]:
+        """The non-blank cell of every column of this field, as `texts` finds them."""
+        cols = [c for c in self.fields if c.split("#", 1)[0] == f]
+        return [v for c in cols if text(v := self.cell(c)) is not None]
+
+    def compared(self, v: str) -> str:
+        """A value as two of one field are compared: spaces at its ends aside, and on a PDF page
+        its line breaks too, which only the width of a column may have made."""
+        return " ".join(v.split()) if self.reflowed else v.strip()
 
     def has(self, f: str) -> bool:
         return f in self.fields
 
     def parties(self, f: str) -> list[Party]:
-        return parse_parties(self.get(f), self.reflowed)
+        """The parties a field names, a From or To but for one named `unsurely`."""
+        named = self.named(f)
+        return [] if f in ("from", "to") and unsurely(named) else named
+
+    def named(self, f: str) -> list[Party]:
+        """The parties of every From, To and Parties column, else of the first filled one."""
+        cells = self.every(f) if f in ("from", "to", "parties") else [self.get(f)]
+        blank = text(self.cell(f)) is None
+        named = _names_rejoined([
+            [replace(p, further=blank or i > 0) for p in parse_parties(c, self.reflowed)]
+            for i, c in enumerate(cells)
+        ])  # fmt: skip
+        return identified_first(named) if f == "from" else named
+
+    def left_aside(self) -> list[Party]:
+        """The senders or receivers, callers or callees `parties` leaves out."""
+        return [p for f in ("from", "to") if unsurely(self.named(f)) for p in self.named(f)]
+
+    def further_parties(self) -> bool:
+        """Whether a From, To or Parties field is written more than once."""
+        return any(len(self.every(f)) > 1 for f in ("from", "to", "parties"))
+
+    def sides_repeated(self) -> bool:
+        """Whether a further field that says who is on the record, or which way it went, is
+        filled, the first of it blank or not."""
+        bases = {"from", "to", "parties", "direction", "type", "folder", "status"}
+        return self.further_parties() or any(
+            "#" in f and f.split("#", 1)[0] in bases and text(self.cell(f)) is not None
+            for f in self.fields
+        )
+
+    def lead(self, parties: list[Party]) -> list[Party]:
+        """Those of a call's Parties the field read first gives: the first filled column."""
+        return [p for p in parties if p.cell is parties[0].cell]
 
     def written(self, f: str) -> bool:
         """True when the record writes something under this party field, even something that
         names no party Mabillon can read (a To that is only the phone owner's mark)."""
-        return text(self.get(f)) is not None
+        sure = not unsurely(self.named(f)) or self.marked_owner(f)
+        return text(self.get(f)) is not None and sure
 
     def marked_owner(self, f: str) -> bool:
         """True when this party field carries the phone owner's mark, even on a party it names
         no one by (a To cell of '(owner)' alone)."""
-        t = text(self.get(f))
-        return t is not None and any(_OWNER_RE.search(line) for line in t.splitlines())
+        return any(_OWNER_RE.search(line) for t in self.texts(f) for line in t.splitlines())
 
     def empty(self) -> bool:
         return all(text(c) is None for c in self.cells)
@@ -1521,7 +1926,10 @@ class Row:
         'Total: 45', or a value only in a column Mabillon does not read). A column read only for
         the kind of a call or a message's service makes no record."""
         aside = ("video_call", "service")
-        kept = (i for f, i in self.fields.items() if "#" not in f and f not in aside)
+        # a second column of these may be one read only for a kind or a service
+        once = (*aside, "kind", "type", "direction", "folder", "status")
+        kept = (i for f, i in self.fields.items()
+                if f not in aside and ("#" not in f or f.split("#", 1)[0] not in once))  # fmt: skip
         cols = [*kept, *self.attachment_cols]
         return all(text(self.cells[i]) is None for i in cols if i < len(self.cells))
 
@@ -1583,7 +1991,8 @@ class TableCoverage:
     header_offsets: dict[str, int] = field(default_factory=dict)  # column -> offset applied
     header_zone_names: dict[str, str] = field(default_factory=dict)  # column -> zone, not applied
     date_order: str | None = None
-    date_order_basis: str | None = None  # 'this table', 'other tables in the report', 'none'
+    # 'this table', 'field name' (its time column's), 'other tables in the report', 'none'
+    date_order_basis: str | None = None
     time_problems: Counter[str] = field(default_factory=Counter)
     time_problem_locators: dict[str, list[str]] = field(default_factory=dict)
     app_from_title: str | None = None
@@ -1636,6 +2045,11 @@ class Coverage:
     forwarded_records: dict[str, list[str]] = field(default_factory=dict)
     # message ids the tool numbered as a copy of another row, in full (count check reads them)
     numbered_copy_records: list[str] = field(default_factory=list)
+    two_lengths: dict[str, list[str]] = field(default_factory=dict)  # TWO_LENGTHS_KEY
+    # SEVERAL_ON_A_SIDE_KEY
+    several_on_a_side: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    lengths_written: dict[str, list[str]] = field(default_factory=dict)  # LENGTHS_WRITTEN_KEY
+    no_side: dict[str, list[str]] = field(default_factory=dict)  # NO_SIDE_KEY
     # forwarded message id -> its original author as the source wrote it, when it says
     forwarded_from: dict[str, str] = field(default_factory=dict)
 
@@ -1665,6 +2079,9 @@ class _Writer:
         self.cov = cov
         self.accounts: dict[str, tuple[str, str, str, str | None, str | None]] = {}
         self.account_names: dict[str, list[str]] = defaultdict(list)
+        # accounts first named, with no name, beside the party their record stores: the first
+        # name any later record gives is theirs, as if that record had been the first
+        self.unnamed_beside: set[str] = set()
         self.owner_accounts: set[str] = set()
         self.owner_idents: set[tuple[str, str]] = set()  # (app slug, identifier)
         self.account_apps: set[str] = set()  # apps a UserAccount names the owner on (row M12)
@@ -1716,10 +2133,13 @@ class _Writer:
 
     # accounts ------------------------------------------------------------
 
-    def account(self, app: str, party: Party, locator: str, scope: str) -> str:
+    def account(
+        self, app: str, party: Party, locator: str, scope: str, beside: bool = False
+    ) -> str:
         """Account id for a party. Exact identifier match within this source and app only.
         A name-only party is scoped to `scope` (its thread) so two people who share a
-        display name are never collapsed into one account."""
+        display name are never collapsed into one account. `beside`: the record names this party
+        beside the one it stores (`unnamed_beside`)."""
         slug = _slug(app)
         if party.identifier is not None:
             ident = party.identifier
@@ -1735,6 +2155,11 @@ class _Writer:
                 None,
                 party.name,
             )
+            if beside and not party.name:
+                self.unnamed_beside.add(aid)
+        elif party.name and aid in self.unnamed_beside:
+            self.unnamed_beside.remove(aid)
+            self.fill_name(aid, party.name)
         if party.name and party.name not in self.account_names[aid]:
             self.account_names[aid].append(party.name)
             self.name_added(aid, party.name)
@@ -1745,6 +2170,9 @@ class _Writer:
     def name_added(self, aid: str, name: str) -> None:
         """Called when a display name is first seen for an account (UFDR undoes it for a
         message dropped as held twice)."""
+
+    def fill_name(self, aid: str, name: str) -> None:
+        self.accounts[aid] = (*self.accounts[aid][:4], name)
 
     def mark_owner(self, aid: str) -> None:
         loc, app, ident, _dev, name = self.accounts[aid]
@@ -1864,30 +2292,273 @@ class TimeContext:
     report_offset: int | None
     header_offsets: dict[str, int]
     tc: TableCoverage
+    # a further time column whose name gives a date format of its own -> the order it is read with
+    orders: dict[str, DateOrder] = field(default_factory=dict)
+    # time columns whose name gives a zone that is not applied ("Device local"), in a table with
+    # another time column: the report's offset is not theirs
+    local: frozenset[str] = frozenset()
+
+    def order_of(self, column: str) -> DateOrder:
+        return self.orders.get(_time_column(column), self.order)
 
 
-def _row_time(row: Row, tctx: TimeContext, cov: Coverage) -> Timestamp:
-    if row.has("ts_time") and not row.has("ts") and not row.has("ts_date"):
-        used, value = "ts_time", row.get("ts_time")  # full value in one column
-    elif row.has("ts_date") and row.has("ts_time") and _holds_date_and_time(row.get("ts_time")):
+def _time_column(used: str) -> str:
+    """'ts#2.1' is the column 'ts#2' written again, and 'ts#1.1' the first one ('ts')."""
+    column = used.split(".", 1)[0]
+    return "ts" if column == "ts#1" else column
+
+
+@dataclass
+class _Reading:
+    """One time a record writes: the column it is read from, the time, how finely it is written,
+    and, when it is no instant, the clock time (with a zone name beside it) or the day alone.
+    `midnight`: the day of an Excel date cell at 00:00:00, which may be a date with no time."""
+
+    used: str
+    res: TimeResult
+    unit: timedelta
+    clock: datetime | None = None
+    zone: str | None = None
+    day: date | None = None
+    midnight: date | None = None
+    # a time of day whose day another column gives; its raw value is its own cell's
+    day_of: str | None = None
+
+
+# not the '05:30' of an offset
+_CLOCK_RE = re.compile(r"(?<![\d+\-−])\d{1,2}:\d{2}(?::\d{2}(?:[.,](\d{1,6}))?)?")
+
+
+def _unit(raw: str) -> timedelta:
+    """How finely a time is written: to the minute, the second or a part of one. One with no
+    colon ('20260305T213155Z') is compared exactly."""
+    m = _CLOCK_RE.search(raw)
+    if m is None:
+        return timedelta(microseconds=1)
+    if m.group().count(":") == 1:
+        return timedelta(minutes=1)
+    return timedelta(microseconds=10 ** (6 - len(m.group(1) or "")))
+
+
+def _cut(at: datetime, unit: timedelta) -> datetime:
+    return at - (at - datetime(1, 1, 1, tzinfo=UTC)) % unit
+
+
+def _reading(
+    value: Cell, used: str, tctx: TimeContext, res: TimeResult | None = None, dated: str = ""
+) -> _Reading:
+    """`used`: the column that gives the offset; `dated`: the one that gives the date, if apart."""
+    order = tctx.order_of(dated or used)
+    raw = str(text(value) or "")
+    read = _Reading(used, res or parse_time(value, order, _fallback(used, tctx)), _unit(raw))
+    if read.res.problem is TimeProblem.NAMED_ZONE and (m := _NAMED_ZONE_RE.match(_canonical(raw))):
+        half = re.match(r"[AaPp][Mm]\b", m.group("zone"))  # '9:31 PM EST': the PM is the time's
+        read.clock = parse_time(f"{m.group('dt')} {half.group() if half else ''}", order, 0).ts.utc
+        read.zone = " ".join(m.group("zone")[half.end() if half else 0 :].split()).casefold()
+    elif read.res.problem is TimeProblem.NO_OFFSET:
+        read.clock = parse_time(value, order, 0).ts.utc
+    elif read.res.problem is TimeProblem.DATE_ONLY:
+        read.day = _date_column_value(raw, order)
+    if isinstance(value, datetime) and value.time() == datetime.min.time():
+        read.midnight = value.date()
+    return read
+
+
+def _split(row: Row) -> bool:
+    """Whether the table gives the time in a Time column (beside a Date, or alone)."""
+    return row.has("ts_time") and (row.has("ts_date") or not row.has("ts"))
+
+
+def _readings(row: Row, tctx: TimeContext) -> list[_Reading]:
+    """Every time a record writes: each filled time column, or each filled Date with each filled
+    Time, a column's own offset and date order with it."""
+
+    def filled(f: str) -> list[str]:
+        cols = [c for c in row.fields if c.split("#", 1)[0] == f]
+        return [c for c in cols if text(row.cell(c)) is not None]
+
+    whole = [_reading(row.cell(c), c, tctx) for c in filled("ts")]
+    dates, clocks = filled("ts_date"), filled("ts_time")
+    if not row.has("ts_time") or (whole and not clocks):
+        return whole + [_day_alone(row.cell(d), d, tctx) for d in dates]
+    if whole and not dates:
+        return whole + [_clock_beside(row.cell(c), c, whole, tctx) for c in clocks]
+    if not row.has("ts_date"):
+        return [_reading(row.cell(c), c, tctx) for c in clocks]  # each a full value
+    split = [x for d in dates or ["ts_date"]
+             for x in _with_date(row, d, clocks or ["ts_time"], tctx)]  # fmt: skip
+    return whole + split
+
+
+def _day_alone(value: Cell, used: str, tctx: TimeContext) -> _Reading:
+    """A Date column beside a whole time: a day, whatever clock time an Excel date cell holds."""
+    res = _no_utc(str(text(value) or ""), TimeProblem.DATE_ONLY)
+    day = _date_column_value(value, tctx.order_of(used))
+    return _Reading(used, res, timedelta(days=1), day=day)
+
+
+def _clock_beside(value: Cell, used: str, whole: list[_Reading], tctx: TimeContext) -> _Reading:
+    """A Time column beside a whole time, with no Date: a time of day is read on the day the whole
+    time writes, or on the day before or after, where another zone's clock may stand."""
+    own = next(((r, at) for r in whole if (at := _as_written(r)) is not None), None)
+    if _holds_date_and_time(value) or own is None:
+        return _reading(value, used, tctx)
+    on = own[1].date()
+    near = [on + timedelta(days=n) for n in (0, -1, 1)
+            if date.min.toordinal() <= on.toordinal() + n <= date.max.toordinal()]  # fmt: skip
+    read = [_reading(f"{day.isoformat()} {text(value)}", used, tctx) for day in near]
+    best = next((r for r in read if _agree([*whole, r])[0] is not None), read[0])
+    ts = best.res.ts.model_copy(update={"raw": str(text(value))})
+    return replace(best, res=replace(best.res, ts=ts), day_of=str(own[0].res.ts.raw))
+
+
+def _as_written(r: _Reading) -> datetime | None:
+    """The date and clock time a reading writes, its offset aside."""
+    utc = r.res.ts.utc
+    return r.clock if utc is None else utc + timedelta(minutes=r.res.ts.offset_min or 0)
+
+
+def _with_date(row: Row, d: str, clocks: list[str], tctx: TimeContext) -> list[_Reading]:
+    """A Date with each Time of the row. Two Times of two zones may fall on two days, of which the
+    one Date is one: a full value need not have that date when another Time is read with it."""
+    found = [_date_and_time(row, d, t, tctx) for t in clocks]
+    apart = [r.res.problem is TimeProblem.DATE_COLUMN_DISAGREES for r in found]
+    day = _date_column_value(row.cell(d), tctx.order_of(d))
+    # an instant was checked against the Date, or takes its day from it
+    if not any(r.res.ts.utc or (r.clock and r.clock.date() == day) for r in found):
+        return found
+    return [
+        _reading(row.cell(t), t, tctx) if off else r
+        for r, t, off in zip(found, clocks, apart, strict=True)
+    ]
+
+
+def _date_and_time(row: Row, dcol: str, tcol: str, tctx: TimeContext) -> _Reading:
+    dv, tv = row.cell(dcol), row.cell(tcol)
+    if _holds_date_and_time(tv):
         # Physical Analyzer's per-category Excel export writes 'Date' as an Excel serial number
         # and 'Time' as the full value ('2/14/2020 1:09:03 PM(UTC+0)'). The full value is read;
         # the Date column is only a check on it.
-        return _time_with_date_check(row, tctx, cov)
-    elif row.has("ts_date") and row.has("ts_time"):
-        dv = row.get("ts_date")
-        d = dv.date().isoformat() if isinstance(dv, datetime) else row.text("ts_date")
-        t = row.text("ts_time")
-        used = "ts_time" if "ts_time" in tctx.header_offsets else "ts_date"
-        value = None if d is None and t is None else f"{d or ''} {t or ''}".strip()
-    else:
-        used, value = "ts", row.get("ts")
-    return _counted(parse_time(value, tctx.order, _fallback(used, tctx)), used, row, tctx, cov)
+        return _reading(tv, tcol, tctx, _time_with_date_check(tv, tcol, dv, dcol, tctx))
+    d = dv.date().isoformat() if isinstance(dv, datetime) else text(dv)
+    value = f"{d or ''} {text(tv) or ''}".strip() or None
+    used = tcol if tcol in {*tctx.header_offsets, *tctx.local} else dcol
+    return _reading(value, used, tctx, dated=dcol)
+
+
+def _agree(found: list[_Reading]) -> tuple[_Reading | None, bool]:
+    """(the time a record's readings give, None when two of them cannot be one; whether one of
+    them is not shown to be that time). Two are one when they are the same text, the same instant
+    or, with no offset, the same clock time, the one written less finely (no seconds) being the
+    other cut short: the finer is the time. A time with no offset that some zone makes the
+    instant, one with a zone name beside one with none, a day alone near it, and a value that is
+    no time Mabillon can read contradict nothing, but are not shown to agree (`_shown_to_be`).
+    Several of which none can be read give no time either, for the reason each has."""
+    if len({(r.res.ts.utc, str(r.res.ts.raw).strip()) for r in found}) == 1:
+        return found[0], False
+    placed = [r for r in found if r.res.ts.utc is not None]
+    shown = [r for r in found if r.res.ts.utc is None and r.clock is not None]
+    zones = {r.zone for r in shown}
+    if not (placed or shown):
+        return None, len({r.day for r in found} - {None}) < 2  # two days are two times
+    if (
+        any(r.res.problem is TimeProblem.DATE_COLUMN_DISAGREES for r in found)
+        or len(zones - {None}) > 1  # two zone names: two times
+    ):
+        return None, False
+    # the first of the finest; an Excel cell that may be a date alone only when there is no other
+    best = min(
+        [r for r in placed or shown if r.midnight is None] or placed or shown, key=lambda r: r.unit
+    )
+    at = best.res.ts.utc or best.clock
+    assert at is not None  # noqa: S101 - it is placed or shown
+    dated = False
+    for r in placed + shown:
+        said = r.res.ts.utc or r.clock
+        unit = max(r.unit, best.unit)
+        one = some_zone_gives if placed and r.res.ts.utc is None else datetime.__eq__
+        if said is None or not one(_cut(at, unit), _cut(said, unit)):
+            if r.midnight is None or best.midnight is not None:
+                return None, False
+            r.day, dated = r.midnight, True
+    # a day alone must be one that a zone in use, or the clock itself, shows for the time
+    back, ahead = (timedelta(hours=-12), timedelta(hours=14)) if placed else (timedelta(),) * 2
+    for r in found:
+        if r.day is not None:
+            start = datetime(r.day.year, r.day.month, r.day.day, tzinfo=UTC)
+            if not back - timedelta(days=1) < start - at <= ahead:
+                return None, False
+    dated = dated or len(zones) > 1 or any(not _shown_to_be(r, placed or shown) for r in found)
+    return best, dated
+
+
+def _whole(r: _Reading) -> bool:
+    """Whether a reading is of a column that holds the date and the time."""
+    return r.used.split("#", 1)[0] == "ts"
+
+
+def _shown_to_be(r: _Reading, same: list[_Reading]) -> bool:
+    """Whether a reading that agrees is known to be the time of `same`: one of them, or a Date or
+    Time column beside a whole time of them that writes its very day or clock time."""
+    if any(r is x for x in same) or _whole(r) or r.zone is not None:
+        return any(r is x for x in same)
+    own = [(x.unit, at) for x in same if _whole(x) and (at := _as_written(x)) is not None]
+    if r.day is not None:
+        return any(r.day == at.date() for _u, at in own)
+    clock = r.clock
+    return clock is not None and any(
+        _cut(at, max(u, r.unit)) == _cut(clock, max(u, r.unit)) for u, at in own
+    )
+
+
+def _time_unsure(row: Row, tctx: TimeContext) -> bool:
+    """Whether the time kept stands beside another that is not shown to be the same."""
+    columns = [c for c in row.fields if c.split("#", 1)[0] in TIME_FIELDS]
+    # one time, or a Date and a Time of one
+    if len(columns) < 2 or sorted(columns) == ["ts_date", "ts_time"]:
+        return False
+    return _agree(found)[1] if len(found := _readings(row, tctx)) > 1 else False
+
+
+def some_zone_gives(instant: datetime, local: datetime) -> bool:
+    """Whether a zone in use (UTC-12 to UTC+14, in quarter hours) shows `instant` as `local` (a
+    clock time, held as if it were UTC)."""
+    ahead = local - instant
+    return timedelta(hours=-12) <= ahead <= timedelta(hours=14) and not (
+        ahead % timedelta(minutes=15)
+    )
+
+
+def _row_time(row: Row, tctx: TimeContext, cov: Coverage) -> Timestamp:
+    """The record's time, from the one column its table gives it in. A record that writes it twice
+    (one field given twice, a further column of the same name) has one time only when the two can
+    be one (`_agree`); else none is set, and both are kept as written."""
+    found = _readings(row, tctx)
+    if not found:
+        return _counted(parse_time(None, tctx.order, None), "ts", row, tctx, cov)
+    best, unsure = _agree(found)
+    if best is None:
+        raw = " | ".join(dict.fromkeys(str(r.res.ts.raw) for r in found))
+        used = "ts_time" if _split(row) else "ts"
+        why = found[0].res.problem if unsure else TimeProblem.WRITTEN_TWICE
+        return _counted(_no_utc(raw, why), used, row, tctx, cov)
+    res = best.res
+    if best.day_of is not None:  # its day and its time stand in two cells: both are kept
+        ts = res.ts.model_copy(update={"raw": f"{best.day_of} | {res.ts.raw}"})
+        res = replace(res, ts=ts)
+    return _counted(res, best.used, row, tctx, cov)
+
+
+def _header_offset(used: str, tctx: TimeContext) -> int | None:
+    """The offset a time column's header states."""
+    return tctx.header_offsets.get(_time_column(used))
 
 
 def _fallback(used: str, tctx: TimeContext) -> int | None:
-    header_off = tctx.header_offsets.get(used)
-    return header_off if header_off is not None else tctx.report_offset
+    header_off = _header_offset(used, tctx)
+    if header_off is not None or _time_column(used) in tctx.local:
+        return header_off
+    return tctx.report_offset
 
 
 def _holds_date_and_time(cell: Cell) -> bool:
@@ -1918,22 +2589,22 @@ def _date_column_value(cell: Cell, order: DateOrder) -> date | None:
     return None
 
 
-def _time_with_date_check(row: Row, tctx: TimeContext, cov: Coverage) -> Timestamp:
+def _time_with_date_check(
+    value: Cell, used: str, dv: Cell, date_column: str, tctx: TimeContext
+) -> TimeResult:
     """Read the full value in 'Time'. When 'Date' holds a date, it must be the date written in
     'Time' (local, in the value's own offset); when it is another date, or not a date at all,
     no UTC time is set, because Mabillon cannot tell which column is right."""
-    res = parse_time(row.get("ts_time"), tctx.order, _fallback("ts_time", tctx))
-    dv = row.get("ts_date")
+    res = parse_time(value, tctx.order_of(used), _fallback(used, tctx))
     if res.ts.utc is not None and text(dv) is not None:
         local = res.ts.utc + timedelta(minutes=res.ts.offset_min or 0)
-        if _date_column_value(dv, tctx.order) != local.date():
-            raw = f"{text(dv)} {res.ts.raw}"
-            res = _no_utc(raw, TimeProblem.DATE_COLUMN_DISAGREES)
-    return _counted(res, "ts_time", row, tctx, cov)
+        if _date_column_value(dv, tctx.order_of(date_column)) != local.date():
+            return _no_utc(f"{text(dv)} {res.ts.raw}", TimeProblem.DATE_COLUMN_DISAGREES)
+    return res
 
 
 def _counted(res: TimeResult, used: str, row: Row, tctx: TimeContext, cov: Coverage) -> Timestamp:
-    header_off = tctx.header_offsets.get(used)
+    header_off = _header_offset(used, tctx)
     if res.problem is not None:
         tctx.tc.time_problems[res.problem.value] += 1
         _listed(tctx.tc.time_problem_locators, res.problem.value, row.locator)
@@ -1947,18 +2618,85 @@ def _counted(res: TimeResult, used: str, row: Row, tctx: TimeContext, cov: Cover
     return res.ts
 
 
-def _raw_time_values(rows: list[Row]) -> list[str]:
+def _raw_time_values(
+    rows: list[Row], columns: tuple[str, ...] = ("ts_date", "ts", "ts_time")
+) -> list[str]:
+    """The text of these time columns, a further one of a field aside: it has its own order."""
     out = []
     for r in rows:
-        if r.has("ts_date"):
-            v = r.text("ts_date")
-            if v:
-                out.append(f"{v} 00:00")
-        for f in ("ts", "ts_time"):
-            v = r.get(f)
-            if isinstance(v, str):
+        for c in columns:
+            v = r.cell(c)
+            if c.split("#", 1)[0] == "ts_date" and text(v):
+                out.append(f"{text(v)} 00:00")
+            elif isinstance(v, str):
                 out.append(v)
     return out
+
+
+# a date format in a time column's name ("Date (MM/DD/YYYY)"), not a zone
+_DATE_FORMAT_RE = re.compile(
+    r"(?:[dmy]{1,4}(?:[\s/.,\-]+[dmy]{1,4}){1,2}|d{1,2}m{1,4}y{2,4}|m{1,4}d{1,2}y{2,4}|y{2,4}mm?dd?|dmy|mdy|ymd)"
+    r"(?:[\s,T]+[hmsfat:./]+)*",
+    re.I,
+)
+
+
+def is_date_format(qualifier: str) -> bool:
+    return _DATE_FORMAT_RE.fullmatch(qualifier.strip()) is not None
+
+
+def _local_columns(hm: HeaderMap) -> frozenset[str]:
+    """The time columns whose name gives a zone that is not applied, where another column gives
+    the same time without one."""
+    named = {f for f, q in hm.qualifiers.items() if not is_date_format(q)}
+    cols = {f for f in hm.fields if f.split("#", 1)[0] in ("ts", "ts_time")}
+    return frozenset(cols & named if cols - named else set())
+
+
+def _named_order(qualifier: str | None) -> str | None:
+    """The day/month order a date format in a column's name states: 'DD/MM/YYYY' is 'dmy'."""
+    if qualifier is None or not is_date_format(qualifier):
+        return None
+    order = "".join(dict.fromkeys(re.findall("[dmy]", qualifier.casefold())))
+    return order if order in ("dmy", "mdy") else None
+
+
+def _table_order(rows: list[Row], hm: HeaderMap, cov: Coverage) -> tuple[DateOrder, str]:
+    """The day/month order a table's time columns are read with when none was stated at import,
+    and what decides it: the values of those whose name states no date format, else the first
+    name that states one. A value that can only be read against its column's name is counted."""
+    said = {c: o for c in TIME_FIELDS if (o := _named_order(hm.qualifiers.get(c)))}
+    votes = {c: DateOrder() for c in TIME_FIELDS}
+    for c, own in votes.items():
+        for v in _raw_time_values(rows, (c,)):
+            own.observe(v)
+    for c, o in said.items():
+        against = votes[c].mdy_votes if o == "dmy" else votes[c].dmy_votes
+        if against:
+            cov.counters["values_contradicting_field_date_format"] += against
+    order = DateOrder()
+    for c in votes.keys() - said.keys():
+        order = order.merged(votes[c])
+    if said and order.label == "undecided":
+        c, o = next(iter(said.items()))
+        return DateOrder(int(o == "dmy"), int(o == "mdy")).merged(votes[c]), "field name"
+    return order, "this table"
+
+
+def _further_orders(rows: list[Row], hm: HeaderMap, table: DateOrder,
+                    stated: bool) -> dict[str, DateOrder]:  # fmt: skip
+    """The day/month order each time column is read with that has one of its own: the date format
+    its name states, else, for a further one, its own values', else the table's; the order stated
+    at import wins."""
+    orders: dict[str, DateOrder] = {}
+    for c in hm.fields if not stated else ():
+        said = _named_order(hm.qualifiers.get(c)) if c.split("#", 1)[0] in TIME_FIELDS else None
+        if said is not None or c.startswith(("ts#", "ts_time#", "ts_date#")):
+            own = DateOrder(int(said == "dmy"), int(said == "mdy"))
+            for v in _raw_time_values(rows, (c,)):
+                own.observe(v)  # one that its name contradicts leaves the unclear dates unread
+            orders[c] = own if own.label != "undecided" else table
+    return orders
 
 
 def _deleted(row: Row, cov: Coverage) -> bool | None:
@@ -1998,6 +2736,12 @@ def party_key(ident: str | None, app: str | None = None) -> str | None:
         plus_one = ident.strip().startswith("+") and len(digits) == 11 and digits[0] == "1"
         return digits[1:] if plus_one else digits
     return ident
+
+
+def calls_app(app: str | None) -> str:
+    """The app two parties of one call are compared under: a phone call, which names no app, has
+    phone numbers, compared as the phone's own messages compare them."""
+    return "SMS" if (app or "unknown").strip().lower() in ("unknown", "phone") else str(app)
 
 
 def same_party(a: Party, b: Party, app: str | None) -> bool:
@@ -2333,6 +3077,25 @@ def _side_account(
     return w.account(app, p, locator, scope)
 
 
+def named_once(to: list[Party], app: str) -> list[Party]:
+    """A message's receivers, but for one a further To column gives by name alone (or by a number
+    read as a name) that another names with an identifier: one receiver, not two (the record is
+    listed). A name of which one only carries the owner's mark stays: which of the two is the
+    owner is not known."""
+
+    def again(p: Party) -> bool:
+        return p.identifier is None and any(
+            q.identifier is not None
+            and None not in (p.cell, q.cell)
+            and not _one_cell(p, q)
+            and (plain_name(p.name) == plain_name(q.name) or _one_number(p, q, app))
+            and p.owner == q.owner
+            for q in to
+        )
+
+    return [p for p in to if not again(p)]
+
+
 def _messages(
     w: _Writer, kind: RecordKind, rows: list[Row], tctx: TimeContext, app_hint: str | None
 ) -> None:
@@ -2341,9 +3104,29 @@ def _messages(
     for r in rows:
         app = _app(r, app_hint or ("SMS" if kind is RecordKind.SMS else "unknown"))
         senders = r.parties("from")
-        to_parties = r.parties("to")
+        to_parties = named_once(r.parties("to"), app)
         participants = r.parties("participants")
-        counterpart = r.parties("parties")
+        counterpart = named_once(r.parties("parties"), app)
+        aside = r.left_aside()
+        if theirs := [p for p in counterpart if not p.owner]:
+            if unsurely(theirs) or (all(p.further for p in theirs) and two_people(theirs, app)):
+                # a Phone Number that names no one, beside a column that names someone unsurely, or
+                # several people of whom a text stores one: the other side stays empty
+                aside += theirs
+                counterpart = [p for p in counterpart if not p.further]
+        first = next((p for p in theirs if not p.further), None)
+        several = False  # whether the text names someone it is not read with (text_names_several)
+        if (
+            first is not None
+            and senders
+            and all(p.further and not p.owner for p in senders)
+            and not any(_one_party(p, first, app) for p in senders)
+            and stated_message_direction(r)[0] is MessageDirection.INCOMING
+        ):
+            # a From that only a further column gives, beside the other side's number in the first:
+            # the number stays the sender, as where it stands alone. No account is made of the From
+            senders = []
+            several = True
         owner_acct_parties = r.parties("owner_account")
 
         # thread key
@@ -2356,7 +3139,10 @@ def _messages(
                 cov.counters["threads_keyed_by_chat_record"] += 1
             if chat_key is None:
                 ids = sorted(
-                    p.identifier or f"name:{p.name}" for p in (participants or senders + to_parties)
+                    {
+                        p.identifier or f"name:{p.name}"
+                        for p in (participants or thread_parties(senders, to_parties, app))
+                    }
                 )
                 chat_key = "participants:" + "|".join(ids) if ids else f"row:{r.locator}"
                 cov.counters["threads_keyed_by_participants"] += 1
@@ -2366,6 +3152,8 @@ def _messages(
 
         for p in owner_acct_parties:
             w.account(app, replace(p, owner=True), r.locator, scope)
+        if aside:  # listed, and no account made of one: a check would read them as not on it
+            w.flag(tc, "side_named_unsurely", r.locator)
 
         # the record's statements about its sides disagree: stored with direction unknown and
         # no side, each party's account still recorded (docs/ingest/sides.md)
@@ -2378,13 +3166,24 @@ def _messages(
         defer = not disagree and owner_said == "no"
         deferred: list[tuple[str, str | None]] = []
         held = (disagree, defer, deferred)
+        no_side: set[str] = set()  # everyone the From, To and Phone Number name
         if senders:
             # a record that contradicts itself gives no owner mark (overseer, 2026-12-16)
             first = replace(senders[0], owner=False) if disagree else senders[0]
             sender_id = w.account(app, first, r.locator, scope)
+            for p in senders[1:]:
+                # every sender named stays in the case when none is stored as the sender, and
+                # so does another name the one sender is written with
+                if disagree or _one_party(p, senders[0], app):
+                    said = replace(p, owner=p.owner and not disagree)
+                    no_side.add(w.account(app, said, r.locator, scope, beside=True))
+                    if p.owner and not disagree and defer:
+                        deferred.append((sender_id, None))
+                    elif p.owner and not disagree:  # the mark is the sender's, however written
+                        w.mark_owner(sender_id)
         else:
             sender_id = None
-        if len(senders) > 1:
+        if senders and not disagree and _others_left_out(senders, app):
             cov.counters["messages_with_multiple_senders_first_kept"] += 1
 
         if to_parties:
@@ -2414,18 +3213,24 @@ def _messages(
             recips = []
             # a record whose statements disagree gives no owner mark from the member that is
             # its sender (overseer's ruling, 2026-12-16)
+            # someone else its one From cell names, whose message this is not, is read as before
+            named = [x for x in senders if disagree or _one_party(x, s, app)]
             for p in participants:
-                if not same_party(p, s, app):
+                if not any(_one_party(p, x, app) for x in named):
                     recips.append(p)
-                elif p.identifier == s.identifier:
+                elif p.identifier == s.identifier and (p.identifier or p.name == s.name):
                     # the sender's own account: its name and owner mark are kept, as before
                     _side_account(w, app, p, r.locator, scope, *held)
-                elif p.owner and sender_id is not None and not disagree:
-                    # the same number written another way, marked as the owner's
+                elif p.owner and sender_id is not None and not disagree and _one_party(p, s, app):
+                    # the same number or name written another way, marked as the owner's
                     if defer:
                         deferred.append((sender_id, None))
                     else:
                         w.mark_owner(sender_id)
+                else:
+                    # the sender written another way, or named by a further From alone: no
+                    # receiver, but the member, its number and its name stay in the case
+                    _side_account(w, app, p, r.locator, scope, *held)
             cov.counters["recipients_from_participants"] += 1
         else:
             recips = []
@@ -2440,6 +3245,8 @@ def _messages(
         # gives no "not the owner" mark, so it never needs it
         owner_named = r.text("owner_named") == "yes" or r.text("sender_owner") is None
         written_sender, written_recips = sender_id, tuple(recip_ids)
+        no_side |= {*([sender_id] if sender_id else []), *recip_ids}
+        way = direction  # as the record states it
         alone = not disagree and direction is not None and status_only(r)
         notice = app_notice(senders)
         status_out = alone and direction is MessageDirection.OUTGOING
@@ -2468,7 +3275,20 @@ def _messages(
         counterpart_id: str | None = None
 
         sms_keys: tuple[str, str | None, str, str] | None = None
+        named_beside = counterpart
         if kind is RecordKind.SMS:
+            asides = [p for p in named_beside if not p.owner]
+            if (
+                asides
+                and asides[0].further
+                and senders
+                and direction is not MessageDirection.OUTGOING
+                and not any(_one_party(asides[0], x, app) for x in (*senders, *to_parties))
+            ):
+                # beside the sender the From gives, someone only a further column names is on no
+                # side: listed, with no account, or a check would read them as not on the record.
+                # Its conversation is the sender's, as if that column were not there
+                several, counterpart = True, []
             other = counterpart or (
                 to_parties if direction is MessageDirection.OUTGOING else senders
             )
@@ -2489,18 +3309,38 @@ def _messages(
                 if p.identifier is None:
                     chat_key = f"sms:row:{r.locator}"  # name-only counterpart: no grouping
                 if counterpart:
+                    if any(
+                        not any(_one_party(q, x, app) for x in (p, *senders, *to_parties))
+                        for q in other[1:]
+                    ):
+                        # who sent it, and who else received it, is not read (its own change)
+                        several = True
                     counterpart_id = w.account(app, p, r.locator, scope)
                     sender_id, recip_ids = _placed(direction, sender_id, recip_ids, counterpart_id)
             else:
                 chat_key = f"row:{r.locator}"
+        if several:
+            w.flag(tc, "text_names_several", r.locator)
 
         title = r.text("chat_name") or r.text("participants")
         tid = w.thread(app, chat_key, r.locator, title)
         ts = _row_time(r, tctx, cov)
         mid = f"msg:{w.src}:{r.locator}"
         others = frozenset(  # the owner's own party is no counterpart (Claude review, #325)
-            party_key(p.identifier, app) or f"name:{p.name}" for p in counterpart if not p.owner
+            party_key(p.identifier, app) or f"name:{p.name}" for p in named_beside if not p.owner
         )
+        if (why == _SIDES_TWICE or (why and r.sides_repeated())) and (counterpart_id or no_side):
+            # sent by no one, or to no one, that it names: a check holds it open beside anyone
+            whole = (written_sender or (counterpart_id and way is MessageDirection.INCOMING)) and (
+                written_recips or (counterpart_id and way is MessageDirection.OUTGOING)
+            )
+            cov.no_side[mid] = sorted(
+                {
+                    *no_side,
+                    *([counterpart_id] if counterpart_id else []),
+                    *(() if whole else (UNREAD,)),
+                }
+            )
         if w.keeps_copy_sig and others:
             w.copy_others[mid] = others
         if w.keeps_copy_sig and (disagree or pending is not None):
@@ -2536,8 +3376,14 @@ def _messages(
             cov.counters["messages_marked_forwarded"] += 1
             tc.flag_counts["forwarded"] += 1
             _listed(tc.flagged_locators, "forwarded", r.locator)
-        body = body_text(r.get("body"))
-        if len(body) >= EXCEL_CELL_LIMIT:
+        body, two_bodies = _row_body(r)
+        if two_bodies:
+            w.flag(tc, "body_written_twice", r.locator)
+        if _time_unsure(r, tctx) or written_twice(
+            r, app, senders if why != _SIDES_TWICE else [], why != "direction_columns_disagree"
+        ):
+            w.flag(tc, "field_written_twice", r.locator)
+        if any(len(t) >= EXCEL_CELL_LIMIT for t in body.split(TEXTS_APART)):
             cov.counters["bodies_at_excel_cell_limit"] += 1
             _listed(tc.flagged_locators, "body_at_excel_cell_limit", r.locator)
         w.messages.append(
@@ -2570,6 +3416,55 @@ def _messages(
             _listed(tc.flagged_locators, "no_body_or_attachment", r.locator)
 
 
+# Between two texts of one record: a line of its own with a bar, as between two times, so that no
+# quotation matches words that run from one text into the next.
+
+
+def _row_body(row: Row) -> tuple[str, bool]:
+    """A message's text exactly as written, and whether the record writes two that differ: both
+    are then kept, one under the other in the order written with a bar between them, so neither
+    is lost to a search or hidden from the reader."""
+    bodies = [body_text(c) for c in row.every("body")]
+    if len({row.compared(b) for b in bodies}) > 1:
+        return TEXTS_APART.join(bodies), True
+    return (bodies[0] if bodies else body_text(row.get("body"))), False
+
+
+def call_places(
+    frm: list[Party], to: list[Party], parties: list[Party], lead: list[Party],
+    direction: CallDirection,
+) -> tuple[list[Party], list[Party], list[Party]]:  # fmt: skip
+    """A call's callers, its callees and its parties with no role, of whom none is on a side yet.
+    `lead`: the Parties the field read first gives."""
+    callers = [*frm, *(p for p in parties if p.role == "from")]
+    callees = [*to, *(p for p in parties if p.role == "to")]
+    unroled = [p for p in parties if p.role is None]
+    columns = any(not p.further for p in (*frm, *to))
+    if (callers or callees) and not columns and lead and all(p.role is None for p in lead):
+        # a Phone Number, say, beside a further To or a Parties column that gives roles: the
+        # number is the other side of the phone's, and the one stored, as where it stands alone
+        # (rows C8 to C11); with no direction, its side is not known, and none is stored
+        placed = sides_by_direction(lead, direction)
+        callers, callees = ([*placed[0], *callers], [*placed[1], *callees]) if placed else ([], [])
+    return callers, callees, unroled
+
+
+def sides_by_direction(
+    unroled: list[Party], direction: CallDirection
+) -> tuple[list[Party], list[Party]] | None:
+    """The callers and callees among a call's parties with no role (rows C8 to C11 of
+    docs/ingest/sides.md), None when no direction is stated. Where the phone's owner is marked
+    among them (UFDR Role General), the owner placed an outgoing call and the others received it
+    (G1 of the scored import check); with none marked, all are the other side."""
+    owners = [p for p in unroled if p.owner]
+    others = [p for p in unroled if not p.owner]
+    if direction is CallDirection.OUTGOING:
+        return owners, others
+    if direction in (CallDirection.INCOMING, CallDirection.MISSED):
+        return others, owners
+    return None
+
+
 def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None) -> None:
     cov = w.cov
     for r in rows:
@@ -2588,23 +3483,37 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             # stated Incoming, with a status or type not read as connected
             cov.counters["incoming_calls_status_not_read"] += 1
         direction = direction or CallDirection.UNKNOWN
-        frm = r.parties("from")
-        to = r.parties("to")
-        parties = r.parties("parties")
+        parties = r.named("parties")
         name = r.text("name")
-        if name and parties and len(parties) == 1 and parties[0].name is None:
-            parties = [replace(parties[0], name=name)]
-        for p in parties:
-            if p.role == "from":
-                frm.append(p)
-            elif p.role == "to":
-                to.append(p)
-        unroled = [p for p in parties if p.role is None]
+        nameless = all(p.name is None for p in parties)
+        alone = len(r.lead(parties)) == 1 and parties[0].name is None
+        if name and (alone or (parties and nameless and not two_people(parties, calls_app(app)))):
+            parties = [replace(parties[0], name=name), *parties[1:]]
+        # a party only a further field names gets its name from a later record that gives one
+        more = r.further_parties()
+        written = (r.named("from"), r.named("to"), parties)
+        frm, to, unroled = call_places(*written, r.lead(parties), direction)
+        unplaced = [p for p in unroled if not p.owner and not any(p is q for q in (*frm, *to))]
+        if any(unsurely(s, unplaced) for s in ((frm, to) if frm or to else (unplaced,))):
+            # the call is read by its first fields alone, as if the further ones were not there.
+            # No account is made of one they name: a check would read them as not on the call
+            w.flag(tctx.tc, "side_named_unsurely", r.locator)
+            firsts = [[p for p in ps if not p.further] for ps in written]
+            frm, to, unroled = call_places(*firsts, firsts[2], direction)
+        # someone on a side whom the first fields leave out and a further one gives
+        filled = any(p.further for side in (frm, to) for p in side)
+        frm, to = identified_first(frm), identified_first(to)
+        callers = list(frm)  # as the record writes them
         # UserAccounts are read before any call (a UFDR reads them first; Excel and AXIOM
         # write no "not the owner" mark), so this is the same wherever the call sits
         why = call_sides_disagree(
-            direction, frm, to, unroled, columns_disagree, _slug(app) in w.account_apps
-        )
+            direction, frm, to, unroled, columns_disagree, _slug(app) in w.account_apps,
+            # only a call the phone placed cannot have two callers: any other is read by row C13
+            sides_written_twice(
+                r, frm if direction is CallDirection.OUTGOING else [], calls_app(app)
+            )
+            or any(marked_both_ways(side, calls_app(app)) for side in (frm, to, unroled)),
+        )  # fmt: skip
         unattributed = False
         if why is not None:
             # the record contradicts itself on who called whom: direction unknown, no side
@@ -2612,36 +3521,69 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
             if why != "direction_columns_disagree":  # counted above, with its values
                 cov.counters[f"calls_{why}"] += 1
             w.flag(tctx.tc, "call_sides_disagree", r.locator)
+            # a caller or callee it does not name is the phone's owner where its direction says so
+            # (the checks read it that way), and may be anyone where it does not
+            placed = (frm, to) if frm or to else sides_by_direction(unroled, direction)
+            whole = placed is None or (
+                (placed[0] or direction is CallDirection.OUTGOING)
+                and (placed[1] or direction in (CallDirection.INCOMING, CallDirection.MISSED))
+            )
             direction = CallDirection.UNKNOWN
-            for p in (*frm, *to, *unroled):
-                w.account(app, replace(p, owner=False), r.locator, scope)
+            named = {
+                w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
+                for side in (frm, to, unroled)
+                for p in side
+            }
+            if (why == _SIDES_TWICE or r.sides_repeated()) and named:
+                cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(
+                    named if whole else {*named, UNREAD}
+                )
             frm, to, unattributed = [], [], True
         elif unroled and not frm and not to:
-            owners = [p for p in unroled if p.owner]
-            others = [p for p in unroled if not p.owner]
-            if owners and direction is CallDirection.OUTGOING:
-                # the phone's owner is marked among parties with no role (UFDR Role General):
-                # the owner placed it, the others received it (G1 of the scored import check)
-                frm, to = owners, others
-            elif owners and direction in (CallDirection.INCOMING, CallDirection.MISSED):
-                frm, to = others, owners
-            elif direction in (CallDirection.INCOMING, CallDirection.MISSED):
-                frm = unroled
-            elif direction is CallDirection.OUTGOING:
-                to = unroled
+            sides = sides_by_direction(unroled, direction)
+            if sides is not None:
+                frm, to = sides
             else:
-                for p in unroled:
-                    w.account(app, p, r.locator, scope)
+                named = {w.account(app, p, r.locator, scope) for p in unroled} | {
+                    w.account(app, replace(p, owner=False), r.locator, scope, beside=True)
+                    for ps in written
+                    for p in ps
+                    if not any(p is q for q in unroled)
+                }
+                if r.sides_repeated():
+                    cov.no_side[f"call:{w.src}:{r.locator}"] = sorted(named)
                 cov.counters["calls_party_unattributed"] += 1
                 w.flag(tctx.tc, "call_party_unattributed", r.locator)
                 unattributed = True
-        from_id = w.account(app, frm[0], r.locator, scope) if frm else None
-        to_id = w.account(app, to[0], r.locator, scope) if to else None
+        # one with no role, where only a further field gives a side: they may be on either
+        loose = _once([p for p in unroled if filled and why is None and not p.owner
+                       and not any(_one_party(p, q, calls_app(app)) for q in (*frm, *to))],
+                      calls_app(app))  # fmt: skip
+        several = any(two_people(side, calls_app(app)) for side in (frm, to))
+        if several or loose:
+            # e.g. a group call, or a name in one To and a number in another: a call stores one
+            # party on each side, the first. Each one's account is recorded and listed with the
+            # call, so no check reads the others as not on it (row C13); one who may be on either
+            # side is listed on both
+            w.flag(tctx.tc, "call_side_names_several", r.locator)
+            cov.several_on_a_side[f"call:{w.src}:{r.locator}"] = {
+                name: sorted(
+                    {w.account(app, p, r.locator, scope, more or p is not side[0]) for p in side}
+                    | {w.account(app, p, r.locator, scope, beside=True) for p in loose}
+                    # one who may be on either side does not make an empty side whole
+                    | ({UNREAD} if loose and not side else set())
+                )
+                for name, side in (("callers", frm), ("callees", to))
+            }
+        from_id, to_id = (
+            w.account(app, _in_full(side, calls_app(app)), r.locator, scope, more) if side else None
+            for side in (frm, to)
+        )
         if from_id is None and to_id is None and not unattributed:
             # No caller or callee at all (an iOS Teams call with no Party element): kept, but no
             # check can tie it to anyone, so the expert is told (overseer 12-15).
             cov.counters["calls_with_no_party"] += 1
-        if len(frm) > 1 or len(to) > 1:
+        if any(side and _others_left_out(side, calls_app(app)) for side in (frm, to)):
             cov.counters["calls_with_extra_parties_dropped"] += 1
         kind, disagree_kind = stated_call_kind(r, app)
         if kind is not None:
@@ -2651,6 +3593,23 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
         elif call_kind_unread(r):
             w.flag(tctx.tc, "call_kind_not_read", r.locator)
         ts = _row_time(r, tctx, cov)
+        duration, two_durations, beside_unread = _row_duration(r)
+        if two_durations:
+            w.flag(tctx.tc, "duration_written_twice", r.locator)
+            above = all((parse_duration(c) or 0) > 0 for c in r.every("duration"))
+            cov.two_lengths.setdefault("answered" if above else "open", []).append(
+                f"call:{w.src}:{r.locator}"
+            )
+            seconds = (parse_duration(c) for c in r.every("duration"))
+            cov.lengths_written[f"call:{w.src}:{r.locator}"] = list(
+                dict.fromkeys(f"{s} s" for s in seconds if s is not None)
+            )
+        if (
+            _time_unsure(r, tctx)
+            or beside_unread
+            or written_twice(r, calls_app(app), [] if several or why else callers, direction=False)
+        ):
+            w.flag(tctx.tc, "field_written_twice", r.locator)
         w.calls.append(
             (
                 f"call:{w.src}:{r.locator}",
@@ -2662,7 +3621,7 @@ def _calls(w: _Writer, rows: list[Row], tctx: TimeContext, app_hint: str | None)
                 to_id,
                 direction.value,
                 *_ts_cols(ts),
-                parse_duration(r.get("duration")),
+                duration,
                 _db_bool(_deleted(r, cov)),
             )
         )
@@ -2741,7 +3700,7 @@ def _fill_merges(table: RawTable, hidx: int, hm: HeaderMap, tc: TableCoverage) -
         f = by_col.get(mg.first_col)
         if value is None or (isinstance(value, str) and not value.strip()):
             continue  # an empty merged cell: there is nothing to copy or lose
-        if f in FILLABLE_FIELDS and mg.first_row >= hidx + 1:
+        if (f or "").split("#", 1)[0] in FILLABLE_FIELDS and mg.first_row >= hidx + 1:
             for r in range(mg.first_row + 1, mg.last_row + 1):
                 cells = table.rows[r][1]
                 if mg.first_col < len(cells) and cells[mg.first_col] is None:
@@ -2762,6 +3721,22 @@ def _header_like(cells: list[Cell]) -> bool:
 # Physical Analyzer numbers a record it lists again '3(1)' after '3': in a rooted Android
 # extraction the same database is read twice, at its own path and under /sbin/.magisk/mirror/.
 NUMBERED_COPIES_KEY = "numbered_copy_records"
+# calls whose record writes two different lengths: `answered`, both above 0, and `open`
+TWO_LENGTHS_KEY = "calls_with_two_lengths"
+# calls whose record names several callers or several callees, of whom the first is stored, and the
+# accounts of everyone the record names on each side: {call id: {callers: [...], callees: [...]}},
+# each written as a code (core/ingest/account_codes.py)
+SEVERAL_ON_A_SIDE_KEY = "calls_naming_several_on_a_side"
+# messages and calls stored with no side because the record writes two senders or callers, or one
+# party in two ways (rows M1', C1'), or writes a side or its direction more than once and its
+# statements disagree, and the accounts of everyone its From and To name, as codes, with UNREAD
+# where it names no sender or no receiver
+NO_SIDE_KEY = "records_with_sides_written_twice"
+# stands in either list for someone on the record whom Mabillon could not read. It is no account, so
+# the checks hold the record open beside anyone (`naming_both`, `calls_also_naming`)
+UNREAD = "someone who could not be read from it"
+# call id -> each length it writes, of which none is stored
+LENGTHS_WRITTEN_KEY = "call_lengths_written"
 # A source that imported only some apps' records (LEAPP output, core/ingest/leapp.py) lists the
 # apps whose records it read in full under this key, and the absence check treats every other app,
 # and a search on every channel, as not covered by that source.
@@ -2808,13 +3783,18 @@ def _table_rows(
     hm = map_headers(rkind, headers)
     tc.unknown_columns = hm.unknown
     tc.duplicate_columns = [
-        {"column": col, "field": f, "used": str(headers[hm.fields[f]]).strip()}
+        {"column": col, "field": f, "used": str(headers[hm.fields[hm.against.get(i, f)]]).strip()}
         # read for the service or kind alone (_EVERY_COLUMN), as coverage says
         | ({"read_for": "kind"} if col in hm.beside else {})
-        for col, f in hm.duplicates
+        | ({"read_for": "compare"} if i in hm.compared else {})
+        for col, f, i in hm.duplicates
     ]
     tc.header_offsets = {str(headers[hm.fields[f]]).strip(): o for f, o in hm.offsets.items()}
-    tc.header_zone_names = {str(headers[hm.fields[f]]).strip(): q for f, q in hm.qualifiers.items()}
+    tc.header_zone_names = {
+        str(headers[hm.fields[f]]).strip(): q
+        for f, q in hm.qualifiers.items()
+        if not is_date_format(q)
+    }
     expected = {"deleted", "app"} | (
         {"ts"} if rkind not in (RecordKind.CONTACTS, RecordKind.ACCOUNTS) else set()
     )
@@ -2907,6 +3887,7 @@ def write_report(
     grouped: dict[RecordKind, list[tuple[list[Row], TimeContext, str | None]]] = defaultdict(list)
     for rkind, rows, order, hm, tc, table in parsed:
         effective = order
+        own, basis = _table_order(rows, hm, cov) if date_order is None else (order, "")
         if rkind not in (RecordKind.CONTACTS, RecordKind.ACCOUNTS) and "time" not in (
             tc.missing_key_fields
         ):
@@ -2918,15 +3899,16 @@ def write_report(
                     cov.counters["values_contradicting_stated_date_order"] += (
                         order.mdy_votes if date_order == "dmy" else order.dmy_votes
                     )
-            elif order.label != "undecided":
-                tc.date_order_basis = "this table"
+            elif own.label != "undecided":
+                effective, tc.date_order_basis = own, basis
             elif report_order.label in ("dmy", "mdy"):
                 effective = report_order
                 tc.date_order_basis = "other tables in the report"
             else:
                 tc.date_order_basis = "none"
             tc.date_order = effective.label
-        tctx = TimeContext(effective, rep_off, hm.offsets, tc)
+        orders = _further_orders(rows, hm, effective, date_order is not None)
+        tctx = TimeContext(effective, rep_off, hm.offsets, tc, orders, _local_columns(hm))
         grouped[rkind].append((rows, tctx, table.app_hint))
 
     tool_version = summary_field(summary, "tool_version")
@@ -3000,6 +3982,7 @@ def write_report(
                     _messages(w, rkind, rows, tctx, app_hint)
         w.flush()
         forwarded.mark(conn, cov.forwarded_records, cov.forwarded_from)
+        code_listed_accounts(conn, source.id, cov)
         payload = coverage_payload(
             source, importer_name, tz_raw, rep_off, cov, sorted(grouped), report_order, date_order
         )
@@ -3018,6 +4001,23 @@ def write_report(
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z") if dt else None
+
+
+def code_listed_accounts(conn: sqlite3.Connection, source_id: str, cov: Coverage) -> None:
+    """Write the accounts listed by record as codes, once every account is stored: the coverage
+    record holds no phone number of a record a bundle leaves out (core/ingest/account_codes.py)."""
+    if not (cov.several_on_a_side or cov.no_side):
+        return
+    encode = encoder(conn, source_id)
+
+    def codes(ids: list[str]) -> list[str]:
+        return [*encode(x for x in ids if x != UNREAD), *(x for x in ids if x == UNREAD)]
+
+    cov.no_side = {i: codes(ids) for i, ids in cov.no_side.items()}
+    cov.several_on_a_side = {
+        i: {side: codes(ids) for side, ids in sides.items()}
+        for i, sides in cov.several_on_a_side.items()
+    }
 
 
 def coverage_payload(
@@ -3062,6 +4062,14 @@ def coverage_payload(
         payload[forwarded.PAYLOAD_KEY] = {
             k: list(dict.fromkeys(v)) for k, v in sorted(cov.forwarded_records.items())
         }
+    if cov.two_lengths:
+        payload[TWO_LENGTHS_KEY] = {k: cov.two_lengths.get(k, []) for k in ("answered", "open")}
+    if cov.several_on_a_side:
+        payload[SEVERAL_ON_A_SIDE_KEY] = dict(sorted(cov.several_on_a_side.items()))
+    if cov.no_side:
+        payload[NO_SIDE_KEY] = dict(sorted(cov.no_side.items()))
+    if cov.lengths_written:
+        payload[LENGTHS_WRITTEN_KEY] = dict(sorted(cov.lengths_written.items()))
     if cov.numbered_copy_records:
         payload[NUMBERED_COPIES_KEY] = list(dict.fromkeys(cov.numbered_copy_records))
     return payload

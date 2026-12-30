@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
@@ -30,6 +30,7 @@ from core.audit import (
     claim_days,
     claim_denials,
     claim_events,
+    claim_marks,
     claim_named,
     claim_one,
     claim_other,
@@ -54,7 +55,7 @@ from core.audit.invariants import FORBIDDEN_WORDS
 from core.audit.record_search import Found, RecordSearch, SearchError
 from core.enrich.records import get_record
 
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 
 
 class _Strict(BaseModel):
@@ -465,11 +466,13 @@ def _marked_in(q: str, lines: Iterable[str]) -> bool:
             rx = r"(?:\S+ ){0,3}?".join(said)
             rx = re.sub(rf"{_INSIDE}\w+?{_INSIDE}(?=\\ )", r"\\w{0,3}", rx)  # "ha[d]" for "have"
             rx = re.sub(rf"{_INSIDE}(\w+?){_INSIDE}", r"(?:\1)?", rx)
-            runs.append(re.compile(rf"(?<!\S){rx}"))
+            runs.append((re.compile(rf"(?<!\S){rx}"), run))
     for line in lines if runs else ():
         text, at = _words(line) + " ", 0
-        for rx_ in runs:
+        for rx_, run in runs:
             m = rx_.search(text, at)
+            while m and not claim_marks.whole_at(line, run, *m.span()):
+                m = rx_.search(text, m.start() + 1)
             if m is None:
                 break
             at = m.end()
@@ -687,6 +690,7 @@ class AnswerCheck:
         self.search = search or RecordSearch(conn)
         self.who = WhoCheck(self.search)
         self._read: dict[str, tuple[str, str, str]] = {}
+        self._lines: dict[str, str] = {}
         self._places: dict[str, int] = {}  # where the parts of the claim being checked stand
         self._opened: list[tuple[int, int]] = []  # and those of them that are not called shown
         self._left_open: list[tuple[int, int]] = []  # and that are called open
@@ -698,7 +702,7 @@ class AnswerCheck:
 
     def problems(self, claim: str, answer: ClaimAnswer) -> list[str]:
         """Why an answer is refused; empty when every check passed."""
-        if not any(_SHORT_FORM.search(q[0]) for q in _QUOTED.finditer(claim)):
+        if not any(_SHORT_FORM.search(q[0]) for q in _QUOTED.finditer(claim_marks.even(claim))):
             parts = [p.model_copy(update={"words": _spelled_out(p.words)}) for p in answer.parts]
             claim, answer = _spelled_out(claim), answer.model_copy(update={"parts": parts})
         out: list[str] = []
@@ -718,7 +722,10 @@ class AnswerCheck:
         elif taken:
             out.append(f"these words stand in two parts: {taken[0]!r}; leave them in one")
         self._places, _, _ = _placed(claim, [p.words for p in answer.parts])
-        labels, plain = [p.words[:60] for p in answer.parts], claim_terms.the_said(claim)
+        labels, plain = (
+            [p.words[:60] for p in answer.parts],
+            claim_terms.the_said(claim_marks.even(claim)),
+        )
         if plain != claim:  # every character keeps its place
             at = [self._places.get(p.words, claim.find(p.words)) for p in answer.parts]
             words = [
@@ -765,7 +772,11 @@ class AnswerCheck:
             out = [turned]
         if not out and (why := claim_roles.second_time(self, claim, answer.parts)):
             out = [why]
-        return out or claim_one.problems(self, claim, answer.parts)
+        out = out or claim_one.problems(self, claim, answer.parts)
+        for label, p in zip(labels, answer.parts, strict=True):  # named as the answer wrote it
+            read = f"part {p.words[:60]!r}:"
+            out = [f"part {label!r}:{x[len(read) :]}" if x.startswith(read) else x for x in out]
+        return out
 
     def _span(self, claim: str, p: Part) -> tuple[int, int]:
         """Where a part stands in the claim."""
@@ -789,8 +800,12 @@ class AnswerCheck:
         for p in wrong:
             # run together, since an app may glue a quoted line to the name before it
             held = "".join(_words(self.search.line(c.id)).replace(" ", "") for c in p.records)
-            quotes = [_words(q).replace(" ", "") for q in _QUOTED.findall(claim)]
             rows = [r for c in p.records if (r := self.search.row(c.id)) and r.text.strip()]
+            quotes = [
+                "\0" if any(claim_marks.only_cut(r.text, q) for r in rows)  # none holds it
+                else _words(q).replace(" ", "")
+                for q in _QUOTED.findall(claim)
+            ]  # fmt: skip
             marked = any(_marked_in(q, [r.text for r in rows]) for q in _QUOTED.findall(claim))
             if quotes and rows and not marked and not any(q in held for q in quotes):
                 return [
@@ -1084,14 +1099,14 @@ class AnswerCheck:
             or claim_agrees.does_not_differ(self, claim, p, rows)
         ):
             return [said]
-        quoted = [_words(q) for q in _QUOTED.findall(p.words) or _QUOTED.findall(claim)]
+        quoted = _QUOTED.findall(p.words) or _QUOTED.findall(claim)
         blank = _blank(claim)
         named = {d[1:] for m in _DAY.finditer(blank) if (d := _date(m, None))}
         on_it = any((t.month, t.day) in named for t, _ in self._moments(ids, None, claim))
         if chosen and quoted and not (_CLOCK.search(blank) or on_it):
-            texts = [_words(r.text) for i in ids if (r := self.search.row(i)) and r.group]
-            if not set(quoted) & set(texts) and any(
-                f" {q} " in f" {t} " for q in quoted for t in texts
+            texts = [r.text for i in ids if (r := self.search.row(i)) and r.group]
+            if not {*map(_words, quoted)} & {*map(_words, texts)} and any(
+                claim_marks.holds(t, q) for q in quoted for t in texts
             ):
                 return [
                     "the words the claim quotes are only part of the message it cites, the claim"
@@ -1182,16 +1197,17 @@ class AnswerCheck:
         quotes = [q for q in _QUOTED.findall(claim) if len(q.split()) > 3]
         rows = [r for c in p.records if (r := self.search.row(c.id))]
         if quotes and len(_EVENT.findall(blank)) == 1 and not _ANSWERED.search(blank):
-            texts = " ".join(f" {_words(self.search.line(c.id))} " for c in p.records)
-            if any(f" {_words(q)} " in texts for q in quotes):
+            texts = [self.line(c.id) for c in p.records]
+            if any(claim_marks.holds(t, q) for q in quotes for t in texts):
                 return ""
             every = [w for q in _QUOTED.findall(claim) if q not in p.words and (w := _words(q))]
             for q in quotes:
                 if self._told_apart(claim, p, claim.find(q)):
                     continue  # the words of another message than the one this part tells of
-                if ids := self.search.run(
+                ids: Collection[str] = self.search.run(
                     "messages", {"text": q.strip(" .,").replace("|", " ")}
-                ).ids:
+                ).ids
+                if ids := [i for i in ids if not claim_marks.only_cut(self.search.line(i), q)]:
                     lines = [_words(self.search.line(i)) for i in ids]
                     if not any(all(w in x for w in every) for x in lines):
                         break  # the claim quotes more than one message
@@ -1593,11 +1609,17 @@ class AnswerCheck:
 
     # ------------------------------------------------------------------ details of a shown part
 
+    def line(self, i: str) -> str:
+        """A record's line as a search prints it, read once."""
+        if i not in self._lines:
+            self._lines[i] = self.search.line(i)
+        return self._lines[i]
+
     def _line_forms(self, i: str) -> tuple[str, str, str]:
         """A record's line as quotes and numbers are looked for in it, read once: plain, its
         words alone, and its digits."""
         if i not in self._read:
-            line = self.search.line(i)
+            line = self.line(i)
             seen = _plain(line)
             held = f" {_words(line)} "
             if "%" in line:
@@ -1653,9 +1675,9 @@ class AnswerCheck:
             # "like": "Liked", and not "k": "keep"
             label = " " not in word and word.isalpha() and len(word) > 2 and f" {word}" in held
             if (
-                f" {word} " not in held
+                (f" {word} " not in held or self._only_cut(q, ids))
                 and not label
-                and not _marked_in(q, (self.search.line(i) for i in ids))
+                and not _marked_in(q, (self.line(i) for i in ids))
                 and not claim_other.term_meant(self, p, q, beside)
             ):
                 out.append(f"the quoted words {q!r} are not in the records it cites")
@@ -1698,6 +1720,19 @@ class AnswerCheck:
             )
         return out
 
+    def _only_cut(self, quote: str, ids: Iterable[str]) -> bool:
+        """Whether the records that have a quote's words have them only by cutting a number."""
+        if not re.search(r"\d", quote):
+            return False
+        words, quote = f" {_words(quote)} ", re.sub(r"^\W*the (?=.)", "", quote, flags=re.I)
+        words = re.sub(r"^ the (?=.)", " ", words)
+        for i in ids:
+            if words in self._line_forms(i)[1]:
+                line = self.line(i)
+                if any(claim_marks.holds(x, quote) for x in (line, _unescaped(line))):
+                    return False
+        return True
+
     def _own_numbers(self, ids: Iterable[str]) -> set[str]:
         """The phone's own numbers, for a record that does not hold the phone's own side."""
         on = {
@@ -1737,11 +1772,11 @@ class AnswerCheck:
             return rows
         if len({_date(d, None) for d in _DAY.finditer(blank)}) > 1:
             return rows  # "four calls on 23 Apr and 27 Apr": more than one time of day is meant
-        quotes = [_words(q) for q in _QUOTED.findall(claim)]
+        quotes = _QUOTED.findall(claim)
         spoken = _QUOTED.search(p.words) or not claim_times.of_calls(p.words, 0, 0)
         if not spoken and any(not r.group for r in rows):
             quotes = []  # the part speaks of a call, which holds no words
-        same = [r for r in rows if any(f" {q} " in f" {_words(r.text)} " for q in quotes)]
+        same = [r for r in rows if any(claim_marks.holds(r.text, q) for q in quotes)]
         if not same and len(times := list(_CLOCK.finditer(_blank(claim)))) == 1:
             for r in rows:
                 near = self._moments([r.id], None, claim)

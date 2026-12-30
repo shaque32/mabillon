@@ -17,7 +17,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from core.audit import claim_answer as ca
-from core.audit import claim_times
+from core.audit import claim_marks, claim_times
 from core.audit.claim_who import _ACTS, _VERB, GOT, SENT, Sides, Someone, Verb, _turned, fits
 
 if TYPE_CHECKING:
@@ -428,7 +428,7 @@ def _of_the_record(
             out.append(_length(x))
     for q in quotes:
         cut = any(a < q.end() and q.start() < b for a, b in opened)  # part of it differs
-        held = any(f" {ca._words(q[1])} " in f" {ca._words(r.text)} " for r in rows if r.group)
+        held = any(claim_marks.holds(r.text, q[1]) for r in rows if r.group)
         if held and len(ca._words(q[1]).split()) > 1 and not cut:
             out.append(_quote(check, q))
     return out
@@ -477,14 +477,12 @@ def _length(x: claim_times.Amount) -> Detail:
 
 
 def _quote(check: AnswerCheck, q: re.Match[str]) -> Detail:
-    words = f" {ca._words(q[1])} "
-
     def against(r: Any) -> bool:
         return bool(
             r.group
             and r.text.strip()
-            and words not in check._line_forms(r.id)[1]
-            and not ca._marked_in(q[1], [check.search.line(r.id)])
+            and not claim_marks.holds(check.line(r.id), q[1])
+            and not ca._marked_in(q[1], [check.line(r.id)])
         )
 
     return Detail(q.start(1), q[0], against)

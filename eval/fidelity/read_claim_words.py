@@ -23,7 +23,7 @@ from eval.fidelity.page_tree import Node
 from eval.fidelity.read_words import GO, PageReader, bare, rule
 
 TITLE = "What Mabillon picked out of this claim"
-NONE_SEARCHED = "No record was searched for this claim, so none is shown here."
+NONE_SEARCHED = "No record settles this claim, so none is shown here."
 PICKED = "Names, phone numbers, dates, times, apps and quoted words:"
 NOT_CHECKED = (
     "All of these words are the claim's own, not findings. Mabillon did not check whether any of"
@@ -58,8 +58,12 @@ _SPOKEN = (  # "half past nine", "a quarter to midnight", "ten minutes before no
     rf"\s+(?:to|past|before|after|till|until))\s+(?:midnight|noon|{_HOUR}(?![\w:/]))"
     rf"|(?<!\w){_HOUR}\s+o['’]clock)"
 )
+_DAY_FIRST = (  # "27 July", "the 1st of May"; "may" with no capital is the verb
+    rf"(?<![\w:/.\-])[0-3]?\d(?:st|nd|rd|th)?\s+(?:of\s+)?(?-i:{_MONTH})"
+)
 _WHEN = re.compile(  # what is always picked: a date with its day, a time of day
-    rf"\b{_DAY}|\b{_MONTH}\s+20\d\d|\b\d{{1,2}}:\d\d|\b\d{{1,2}} ?[ap]\.?m\b|\b{_SPOKEN}"
+    rf"\b{_DAY}|{_DAY_FIRST}|\b{_MONTH}\s+20\d\d|\b\d{{1,2}}:\d\d|\b\d{{1,2}} ?[ap]\.?m\b"
+    rf"|\b{_SPOKEN}"
     r"|(?<![\w/.\-])\d{1,2}/\d{1,2}/(?:20)?\d\d(?![\w/])"
     r"|(?<![\w:/.\-])[0-2]\d:?[0-5]\d\s*(?:hrs?|hours)\b|\b(?:midnight|noon)\b",
     re.I,

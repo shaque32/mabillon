@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core.casework.cases import Case, _logged, _now, discard
+from core.review import audit_log
 from core.review.actions import ReviewError, _expert
 
 Clock = Callable[[], datetime]
@@ -116,7 +117,8 @@ def _blockers(conn: sqlite3.Connection, source_id: str) -> list[str]:
             paragraphs,
         ).fetchone()[0]
         if n:
-            out.append(f"{n} accepted claim(s) on its paragraphs (remove them first)")
+            claims, them = ("claim", "it") if n == 1 else ("claims", "them")
+            out.append(f"{n:,} accepted {claims} on its paragraphs (remove {them} first)")
         if conn.execute(
             f"SELECT 1 FROM case_events WHERE paragraph_id IN ({_in(paragraphs)})",  # noqa: S608
             paragraphs,
@@ -263,17 +265,49 @@ def remove_file(
             "Make a new case to start over"
         )
     row = conn.execute(
-        "SELECT file_name, sha256, kind FROM sources WHERE id = ?", (source_id,)
+        "SELECT file_name, sha256, kind, imported_at_utc FROM sources WHERE id = ?", (source_id,)
     ).fetchone()
     if row is None:
         raise ReviewError("no such file in this case")
-    file_name, sha256, kind = row
+    file_name, sha256, kind, imported = row
     blockers = _blockers(conn, source_id)
     if blockers:
         raise ReviewError(f"{file_name} is still used by " + "; ".join(blockers))
-    copy = _copy_path(case, conn, source_id, file_name)
-    with conn:
+    copy = _copy_path(case, conn, source_id, file_name)  # before the lock: it may hash files
+    # A zone the expert gave the file's phone goes with the file, read or set aside: the phone's
+    # id comes from the file's name, so another file under it would be read in that zone. It is
+    # cleared in the same write as the rows, so both happen or neither does (taken before the log
+    # reads its last entry, as cases._logged does).
+    from core.zones import GIVEN_ACTION
+
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # read again under the lock: the file (another removal, or another file under its name),
+        # an audit, a use or a zone given since the checks above
+        now = conn.execute(
+            "SELECT sha256, imported_at_utc FROM sources WHERE id = ?", (source_id,)
+        ).fetchone()
+        if now is None or tuple(now) != (sha256, imported):  # this import, not a later one
+            raise ReviewError("this file was already removed")
+        if conn.execute("SELECT 1 FROM pipeline_runs LIMIT 1").fetchone():
+            raise ReviewError("an audit has run on this case, so its files stay")
+        if blockers := _blockers(conn, source_id):
+            raise ReviewError(f"{file_name} is still used by " + "; ".join(blockers))
+        for device_id, label in _given_zones(conn, source_id):
+            audit_log.append(
+                conn,
+                _now(clock),
+                actor,
+                GIVEN_ACTION,
+                {"device_id": device_id, "label": label, "zone": None, "removed_with": file_name},
+            )
         gone = delete_rows(conn, source_id)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
     _logged(
         conn,
         _now(clock),
@@ -292,6 +326,21 @@ def remove_file(
     if copy is not None:
         discard(copy)
     return file_name
+
+
+def _given_zones(conn: sqlite3.Connection, source_id: str) -> list[tuple[str, str]]:
+    """(device id, label) of each phone of this file with a zone the expert gave it, whether the
+    zone is read or set aside (core/zones.py)."""
+    from core.zones import given_zones, set_aside_zones
+
+    given = {**given_zones(conn), **set_aside_zones(conn)}
+    return [
+        (d, label)
+        for d, label in conn.execute(
+            "SELECT id, label FROM devices WHERE source_id = ? ORDER BY id", (source_id,)
+        )
+        if d in given
+    ]
 
 
 def _copy_path(case: Case, conn: sqlite3.Connection, source_id: str, file_name: str) -> Path | None:

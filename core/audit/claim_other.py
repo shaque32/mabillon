@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from core.audit import claim_answer as ca
-from core.audit import claim_times
+from core.audit import claim_marks, claim_times
 from core.audit.claim_who import _SAME_ONE, clocks_of
 
 if TYPE_CHECKING:
@@ -380,9 +380,9 @@ def term_meant(check: AnswerCheck, p: Part, term: str, beside: Iterable[str]) ->
         return False
     if not says_meaning(p, mine):
         return False
-    word = re.sub(r"^the (?=.)", "", ca._words(term))
+    word = re.sub(r"^\W*the (?=.)", "", term, flags=re.I)
     return any(
-        r.group == mine[0].group and f" {word} " in f" {ca._words(r.text)} "
+        r.group == mine[0].group and claim_marks.holds(r.text, word)
         for i in beside
         if (r := check.search.row(i)) and r.group
     )
@@ -408,9 +408,11 @@ def not_between(check: AnswerCheck, claim: str, p: Part) -> str:
     """Why nothing it cites stands between the two messages that the claim quoted before, or ""."""
     if not (m := _THOSE_TWO.search(ca._blank(p.words))):
         return ""
-    quotes = [ca._words(q) for q in ca._QUOTED.findall(claim[: check._span(claim, p)[0]])]
+    quotes = ca._QUOTED.findall(claim[: check._span(claim, p)[0]])
     rows = [r for c in p.records if (r := check.search.row(c.id)) and r.ts]
-    two = [r for r in rows if r.group and any(q in ca._words(r.text) for q in quotes)]
+    two = [r for r in rows if r.group and any(
+        ca._words(q) in ca._words(r.text) and not claim_marks.only_cut(r.text, q) for q in quotes
+    )]  # fmt: skip
     rest = [r.ts for r in rows if r not in two]
     if len(two) != 2 or not rest or any(two[0].ts <= t <= two[1].ts for t in rest):
         return ""

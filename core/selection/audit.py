@@ -45,7 +45,7 @@ from zoneinfo import ZoneInfo
 from core import encryption
 from core.contracts import short_hash
 from core.enrich.local_time import device_zone, parse_utc
-from core.restore.match import Index
+from core.restore.match import Index, texts_of
 from core.restore.store import known_label, load_excerpts, load_matches, searched_statement, tally
 from core.restore.view import Line, ThreadInfo, message_lines, thread_info
 from core.selection.picks import (
@@ -58,6 +58,7 @@ from core.selection.picks import (
     exhibit_ids,
     exhibit_lookups,
     facts,
+    folded_texts,
     look_up,
     same_message,
     tagged,
@@ -104,10 +105,19 @@ class Row:
         """The unit quotes words from this message, and the message holds more than them."""
         if self.line is None or not self.spans:
             return False
-        body, spans = self.line.body, self.spans
-        rest = [body[: spans[0][0]], body[spans[-1][1] :]]
-        rest += [body[spans[i][1] : spans[i + 1][0]] for i in range(len(spans) - 1)]
-        return any(ch.isalnum() for part in rest for ch in part)
+        body, more = self.line.body, []
+        for a, b in texts_of(body):  # of two different texts, the whole of either is no part
+            here = [s for s in self.spans if a <= s[0] and s[1] <= b]
+            if here:
+                edges = [a, *(x for s in here for x in s), b]
+                rest = "".join(body[x:y] for x, y in zip(edges[::2], edges[1::2], strict=True))
+                more.append(any(ch.isalnum() for ch in rest))
+        return bool(more) and all(more)
+
+    @property
+    def two_texts(self) -> bool:
+        """The record writes two different texts, both shown."""
+        return self.line is not None and len(texts_of(self.line.body)) > 1
 
 
 @dataclass(frozen=True)
@@ -305,7 +315,7 @@ class _Thread:
         self.id = thread_id
         self.msgs = [
             _Msg(
-                Facts(r[0], thread_id, r[6], " ".join(r[5].split()), parse_utc(r[1])),
+                Facts(r[0], thread_id, r[6], folded_texts(r[5]), parse_utc(r[1])),
                 r[3] or r[4] or "",
             )
             for r in rows
@@ -651,11 +661,11 @@ def _index(conn: sqlite3.Connection) -> Index:
     return index
 
 
-def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
+def held_otherwise(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
     """Excerpt id -> the lookup of each quoted message Context Restore did not find, where some
-    message holds the same words with different punctuation. The exhibit's section and the draft
-    request read this, and the Selection audit the same lookup (exhibit_lookups), so the three
-    say the same of a line."""
+    message holds the same words with different punctuation, or with other symbols or numbers.
+    The exhibit's section reads this, and the Selection audit the same lookup (exhibit_lookups),
+    so the two say the same of a line."""
     t = tally(conn, exhibit_id)
     if not t.missing or not t.searched:
         return {}
@@ -664,9 +674,16 @@ def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
     for x in load_excerpts(conn, exhibit_id):
         if x.id not in t.aside and not load_matches(conn, x.id):
             lk = look_up(conn, x.text, x.seq, index)
-            if lk.loose and not lk.found:
+            if (lk.loose or lk.near) and not lk.found:
                 out[x.id] = lk
     return out
+
+
+def reworded(conn: sqlite3.Connection, exhibit_id: str) -> dict[str, Lookup]:
+    """Those of held_otherwise that some message holds with different punctuation only. The draft
+    request leaves these out of its misses. A line held only with another symbol or number ("$500"
+    and "€500") is a miss, so it is never here."""
+    return {k: lk for k, lk in held_otherwise(conn, exhibit_id).items() if lk.loose}
 
 
 def label_unsure(conn: sqlite3.Connection, lk: Lookup) -> bool:
@@ -844,18 +861,19 @@ def _same_messages(conn: sqlite3.Connection, units: list[Unit]) -> dict[str, str
     (core/selection/picks.py same_message), the id that stands for all its copies. A group never
     holds two messages of one source, so two like messages on one phone stay two."""
     ids = sorted({r for u in units for p in u.passages for r in p.exchange_ids})
-    by_body: dict[str, list[Facts]] = defaultdict(list)
+    by_text: dict[str, list[Facts]] = defaultdict(list)
     for f in facts(conn, ids).values():
-        by_body[f.body].append(f)
+        for text in f.texts:
+            by_text[text].append(f)
     head = {i: i for i in ids}
-    sources = {i: {f.source_id} for fs in by_body.values() for f in fs for i in [f.id]}
+    sources = {i: {f.source_id} for fs in by_text.values() for f in fs for i in [f.id]}
 
     def root(x: str) -> str:
         while head[x] != x:
             x = head[x]
         return x
 
-    for group in by_body.values():
+    for group in by_text.values():
         for a, b in combinations(sorted(group, key=lambda f: (f.utc or _LAST, f.id)), 2):
             ra, rb = root(a.id), root(b.id)
             if ra != rb and same_message(a, b) and not sources[ra] & sources[rb]:
@@ -1025,6 +1043,14 @@ def summary(unit: Unit, p: Passage) -> list[str]:
             f"{who} quotes only part of {_n(p.partial, 'message')}; the whole message is shown, "
             "the quoted words marked."
         )
+    if two := sum(1 for r in p.rows if r.role == "picked" and r.two_texts):
+        lines.append(
+            f"{_n(two, 'message')} {who} quotes {'holds' if two == 1 else 'hold'} two different "
+            "texts, apart by a line with ‖. Which one was sent is not known; both are shown."
+            if unit.kind != "tags"
+            else f"{_n(two, 'tagged message')} {'holds' if two == 1 else 'hold'} two different "
+            "texts, apart by a line with ‖. Which one was sent is not known; both are shown."
+        )
     return lines
 
 
@@ -1051,7 +1077,7 @@ def lookup_note(lk: Lookup) -> str:
         (how, n)
         for how, n in (
             ("different punctuation", lk.loose),
-            ("other symbols or numbers", lk.near),
+            ("other symbols or numbers", lk.near + (lk.cut_part if lk.found else 0)),
         )
         if n
     ]
@@ -1062,6 +1088,13 @@ def lookup_note(lk: Lookup) -> str:
         return (
             "The whole quote was not found. Only the words after a colon or dash were found, in "
             f"{_n(lk.found, 'message')}, so it is not placed." + loose
+        )
+    if lk.cut_part and not lk.found:
+        n = lk.cut_part
+        return (
+            "The whole quote was not found. Only the words after a colon or dash, with other "
+            f"symbols or numbers, are in {_n(n, 'message')}, so it is not placed and "
+            f"{'it is' if n == 1 else 'they are'} marked as may be quoted." + loose
         )
     if not lk.found and not kinds:
         return (

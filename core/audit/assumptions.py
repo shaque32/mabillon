@@ -615,6 +615,7 @@ class TemplateAssumptionBuilder:
         self._filler = filler
         self.rejected: list[Rejected] = []
         self._why: dict[str, list[str]] = {}  # claim id -> what was refused, last build
+        self._records: dict[str, list[str]] = {}  # claim id -> the records code named in it
 
     def build(self, claim: Claim) -> list[Assumption]:
         allowed = templates_for(claim.claim_type)
@@ -635,15 +636,21 @@ class TemplateAssumptionBuilder:
                 continue
             out.setdefault(a.id, a)
         drops = getattr(self._filler, "drops", None)  # the local-model filler keeps its refusals
-        if isinstance(drops, list):
-            why = [d.reason for d in drops if getattr(d, "claim_id", None) == claim.id] + why
-        self._why[claim.id] = why
+        kept = drops if isinstance(drops, list) else []
+        mine = [d for d in kept if getattr(d, "claim_id", None) == claim.id]
+        self._why[claim.id] = [d.reason for d in mine] + why
+        self._records[claim.id] = [i for d in mine for i in getattr(d, "records", ())]
         return list(out.values())
 
     def refused(self, claim_id: str) -> list[str]:
         """Why proposals for the claim were refused in its last build, model and code
         refusals alike, in order. Empty when nothing was proposed or nothing was refused."""
         return list(self._why.get(claim_id, ()))
+
+    def named_records(self, claim_id: str) -> list[str]:
+        """The calls and messages those refusals name, as the code that wrote them gave them:
+        never read out of a refusal's words, which may repeat the model's answer."""
+        return list(self._records.get(claim_id, ()))
 
 
 def _no_proposals(claim: Claim, allowed: list[Template]) -> list[Proposal]:

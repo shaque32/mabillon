@@ -14,7 +14,6 @@ from __future__ import annotations
 import html
 import re
 import sqlite3
-import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -23,13 +22,15 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from eval.fidelity.signs import LABEL_END, holds, same_signs
+from eval.fidelity.near_misses import BAR, texts_in
+from eval.fidelity.other_numbers import with_another
+from eval.fidelity.printed_beside import cores, several, words
+from eval.fidelity.signs import holds, holds_cut, same_signs
 
 HOUR = timedelta(hours=1)
 COPY = timedelta(minutes=2)  # "at most 2 minutes apart, so read as copies of one message"
 OTHERWISE = ("different punctuation", "other symbols or numbers")  # how else a quote is held
 AT_LEAST = 8  # "the series' pace would put at least 8 records in it"
-_WORD = re.compile(r"[^\W_]+")
 _TAG = re.compile(r"<[^>]+>")
 _Q = r"<span class=\"q\">([^<]*)</span>"
 _MONO = r"<span class='mono'>([^<]*)</span>"
@@ -43,6 +44,22 @@ def number(s: str | None) -> int:
     return int(s.replace(",", "")) if s else 0
 
 
+@dataclass(frozen=True)
+class Quoted:
+    """The messages holding a quote: as written; with other punctuation between its words; with
+    another symbol or number; and, of what follows a colon or dash in it, with another number."""
+
+    whole: set[str]
+    loose: set[str]
+    near: set[str]
+    late: set[str]
+    part: bool  # only what follows a colon or dash was found, or found with another number
+
+    @property
+    def every(self) -> set[str]:
+        return self.whole | self.loose | self.near | self.late
+
+
 def when(value: str | None) -> datetime | None:
     if not value:
         return None
@@ -50,9 +67,24 @@ def when(value: str | None) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
-def words(text: str) -> list[str]:
-    """A text's words, letter case, the shape of a letter and every mark aside."""
-    return _WORD.findall(unicodedata.normalize("NFKC", text).casefold().replace("’", "'"))
+def without_exhibits(page: str) -> str:
+    """A page without what it says of the exhibits pasted into the case: each exhibit's own box,
+    its card and lines in the Selection audit, and its lines in the draft request. Every count
+    there is worked out from the rows by read_exhibits.py and read_selection.py, a whole line at a
+    time; the counts read here are of what the document quotes."""
+    head, *boxes = re.split(r"(?=<div class='exhibit' id=')", page)
+    if boxes:  # they stand together, up to the section after them
+        page = head + "".join(boxes[-1].partition("<h2")[1:])
+    page = re.sub(r"<section class='sel-unit' id='sel-exh:.*?</section>", "", page, flags=re.S)
+    page = re.sub(r"<li><a href='#sel-exh:.*?</li>", "", page, flags=re.S)
+    inside = r"(?:(?!</li>).)*"
+    page = re.sub(rf"<li>{inside}quoted messages? placed[;.]{inside}</li>", "", page)
+    page = re.sub(r"^  - .*: \d+ of \d+ quoted messages? not located$", "", page, flags=re.M)
+    note = (
+        r"^\[Before sending: (?:this draft does not say|\d+ quoted messages? (?:is|are) not"
+        r"|\d+ parts? of (?:an exhibit is|the exhibits are) not) .*\]$"
+    )
+    return re.sub(note, "", page, flags=re.M)
 
 
 def _body(bubble: str) -> str:
@@ -138,7 +170,10 @@ class Counts:
             self.sides[i][1].update([y] if y else [])
         self.at_place = {(r.source, r.place): r for r in self.recs.values()}
         self.messages = [r for r in self.recs.values() if not r.call]
-        self.run = {r.id: f" {' '.join(words(r.text))} " for r in self.messages}
+        # each message's words, one after the other, for each text its record writes
+        self.runs = {
+            r.id: [f" {' '.join(words(x))} " for x in texts_in(r.text)] for r in self.messages
+        }
         self.flat = {r.id: " ".join(r.text.split()) for r in self.messages}
         threads: dict[str, list[Rec]] = defaultdict(list)
         for r in self.messages:
@@ -157,7 +192,6 @@ class Counts:
         self.bad: list[tuple[str, str, str]] = []  # page, shown, detail
         self.read: Counter[str] = Counter()
         self._stretches: dict[int, list[Stretch]] = {}
-        self.units: dict[str, dict[str, object]] = {}
 
     def close(self) -> None:
         self.c.close()
@@ -187,38 +221,57 @@ class Counts:
             if (w := words(x))
         ]
         out = set()
-        for i, run in self.run.items() if pieces else ():
-            pos = 0
-            for p in pieces:
-                k = run.find(p, pos)
-                if k < 0:
-                    break
-                pos = k + len(p) - 1
-            else:
-                out.add(i)
+        for i, runs in self.runs.items() if pieces else ():
+            for run in runs:
+                pos = 0
+                for p in pieces:
+                    k = run.find(p, pos)
+                    if k < 0:
+                        break
+                    pos = k + len(p) - 1
+                else:
+                    out.add(i)
         return out
 
-    def quoted(self, quote: str, after_label: bool = False) -> tuple[set[str], set[str], set[str]]:
-        """The messages holding a quote as written; those with other punctuation between its
-        words; and those with another symbol or number. after_label: as written, only what
-        follows a colon or dash of the quote is looked for."""
+    def numbered(self, said: str, front: int) -> set[str]:
+        """The messages holding these words but for a number (other_numbers.py)."""
+        return {i for i in self.runs if with_another(self.recs[i].text, said, front)}
 
-        def written(part: str) -> set[str]:
-            return {i for i in self.holding(part) if holds(self.recs[i].text, part)}
-
-        whole = written(quote)
-        if after_label and not whole:
-            tails = (quote[m.end() :] for m in LABEL_END.finditer(quote))
-            whole = next((x for t in tails if len(words(t)) > 1 and (x := written(t))), whole)
-        other = self.holding(quote) - whole
+    def quoted(self, quote: str) -> Quoted:
+        """The messages holding a quote, by how they hold it. What follows a colon or dash of it is
+        looked for where the whole is not found, unless a message holds the whole, or a longer part
+        of it, but for a number."""
+        found: set[str] = set()
+        cut: dict[str, bool] = {}  # held but for a number, and whether that is of the whole quote
+        whole, *tails = cores(quote)
+        said = whole
+        looked: list[str] = []
+        for x in (whole, *(t for t in tails if several(t))):
+            for y in looked:
+                for i in self.numbered(y, len(y) - len(x)):
+                    cut.setdefault(i, y == whole)
+            if cut:
+                continue
+            said = x
+            looked.append(x)
+            there = self.holding(said)
+            found = {i for i in there if holds(self.recs[i].text, said)}
+            short = {i for i in there - found if holds_cut(self.recs[i].text, said)}
+            cut |= dict.fromkeys(short, said == whole)
+            if found:
+                break
+        other = self.holding(quote) - found
         near = {i for i in other if not same_signs(self.recs[i].text, quote)}
-        return whole, other - near, near
+        near |= {i for i, of_whole in cut.items() if of_whole and i not in other}
+        late = {*cut} - found - other - near
+        front = words(quote[: len(quote) - len(said)])
+        return Quoted(found, other - near, near, late, bool(front if found else late))
 
     def just(self, quote: str) -> set[str]:
         """Messages whose whole text is a quote's words, or, for a mark, just that mark."""
         if words(quote):
             key = f" {' '.join(words(quote))} "
-            return {i for i, run in self.run.items() if run == key}
+            return {i for i, runs in self.runs.items() if key in runs}
         key = "".join(quote.split())
         return {i for i, x in self.flat.items() if key and "".join(x.split()) == key}
 
@@ -273,17 +326,24 @@ class Counts:
                 tally["above"] += k < above
                 continue
             m = re.search(r"Found in ([\d,]+) messages?|were found, in ([\d,]+) messages?", note)
-            none = note.startswith(("Not found in the messages", "Not found as printed"))
+            late = re.search(r"dash, with other symbols or numbers, are in ([\d,]+) mess", note)
+            none = late or note.startswith(("Not found in the messages", "Not found as printed"))
             if m is None and not none:
                 self.unread(page, line, "a quote's note in a form no check reads")
                 continue
-            whole, loose, near = self.quoted(quote, after_label=bool(m and m[2]))
+            held = self.quoted(quote)
+            whole, loose, near = held.whole, held.loose, held.near
             n = number(m and (m[1] or m[2]))
             self.same(page, "messages holding a quote", n, len(whole), line)
-            for how, held in zip(OTHERWISE, (loose, near), strict=True):
+            says, part = bool(late or m and m[2]), held.part
+            self.same(page, "a quote found only after a colon or dash", says, part, line)
+            n, alone = number(late and late[1]), 0 if whole else len(held.late)
+            self.same(page, "messages with another number", n, alone, line)
+            near = near | held.late if whole else near
+            for how, ids in zip(OTHERWISE, (loose, near), strict=True):
                 there = re.search(rf"{how} (?:are )?in ([\d,]+) (?:more )?messages?", note)
-                self.same(page, f"messages with {how}", number(there and there[1]), len(held), line)
-            got = whole | loose | near
+                self.same(page, f"messages with {how}", number(there and there[1]), len(ids), line)
+            got = held.every
             if apart := re.search(r"on ([\d,]+) sources and at most ([\d,]+) minutes", note):
                 says = (number(apart[1]), number(apart[2]))
                 on = {self.recs[i].source for i in got}
@@ -345,15 +405,14 @@ class Counts:
         ):
             says = tuple(map(number, m.groups()))
             self.same(page, "messages not quoted", says, (t["runs"], t["left"], t["between"]), m[0])
-        for label, passages, _ in units:
-            self.units[label] = {**self.totals(passages)}
 
     def totals(self, passages: list[dict[str, object]]) -> dict[str, int]:
         """Counts over passages, one message seen on two phones counted once."""
         ids = {i for p in passages for i in p["run"]}  # type: ignore[attr-defined]
         by_text: dict[str, list[Rec]] = defaultdict(list)
-        for i in ids:
-            by_text[self.flat[i]].append(self.recs[i])
+        for i in sorted(ids):  # either text of a record that writes two
+            for x in {" ".join(t.split()) for t in texts_in(self.recs[i].text)}:
+                by_text[x].append(self.recs[i])
         head = {i: i for i in ids}
         holds = {i: {self.recs[i].source} for i in ids}
 
@@ -486,12 +545,16 @@ class Counts:
         self.same(
             page, "not quoted, by another sender", pair, (others if senders else 0, n_left), line
         )
-        cut = sum(
-            any(words(x) for x in re.split(r"<mark>.*?</mark>", _body(x), flags=re.S))
-            and "<mark>" in x
-            for k, _, x in shown
-            if k == " pick"
+        picked = [re.split(rf"\n{BAR}\n", _body(x)) for k, _, x in shown if k == " pick"]
+        cut = 0
+        for held in picked:  # of a message of two texts, those the words were found in
+            marked = [t for t in held if "<mark>" in t]
+            rest = [re.split(r"<mark>.*?</mark>", t, flags=re.S) for t in marked]
+            cut += bool(marked) and all(any(words(x) for x in parts) for parts in rest)
+        two = says(
+            r"(\d+) (?:tagged )?messages? (?:[^.]{1,60}? quotes? )?holds? two different texts"
         )
+        self.same(page, "of two texts", two, sum(len(held) > 1 for held in picked), line)
         self.same(page, "quoted in part", says(r"quotes only part of (\d+) messages?"), cut, line)
         self.pauses(page, line, th, a, b)
         self.dividers(page, shown, th, a, b)
@@ -625,24 +688,6 @@ class Counts:
         if m:
             rows = m[3].count("<tr") - m[3].count("<thead")
             self.same(page, "rows shown", number(m[1] or m[2]), rows, line)
-
-    def claim_note(self, page: str, text: str) -> None:
-        """A claim page's line about its paragraph's quotes, against the Selection page."""
-        for m in re.finditer(r"Selection audit: (.*?) This does not change", plain(text)):
-            line = m[1]
-            n = re.match(
-                r"(.+?) quotes ([\d,]+) messages? from ([\d,]+) exchanges?; (?:([\d,]+) other"
-                r" messages? in (?:that|those) exchanges? (?:is|are) not quoted anywhere in the"
-                r" document(?:, ([\d,]+) of them between)?|every message)",
-                line,
-            )
-            t = self.units.get(n[1]) if n else None
-            if n is None or t is None:
-                self.unread(page, line, "a selection line whose counts no check reads")
-                continue
-            says = tuple(map(number, n.groups()[1:]))
-            true = (t["picked"], t["runs"], t["left"], t["between"])
-            self.same(page, "a claim's selection line", says, true, line)
 
     # ---- quiet stretches
 

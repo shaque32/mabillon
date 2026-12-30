@@ -1,6 +1,6 @@
 ## 2026-12-24: An untested claim's page lists what Mabillon picked out of it, and the rest (#377)
 - Changed: a claim no check could be set up for ("Unproven, not tested") said only that code could
-  not set it up. Its page now also says that no record was searched and none is shown, and lists in
+  not set it up. Its page now also says that no record settles it, so none is shown, and lists in
   a closed fold the names known in the case, phone numbers, dates, times, apps and quoted words
   Mabillon picks out of the claim, each as written with the words that limit a date or time; then
   every other word that is not a plain one. No name, number or app is joined to another. It says

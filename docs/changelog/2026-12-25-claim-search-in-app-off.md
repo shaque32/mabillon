@@ -1,7 +1,7 @@
 ## 2026-12-25: Claim search in the app, off (#377)
 - Changed: a step that searches the records for each claim the rules leave Unproven and proposes,
   part by part, what they show (`core/audit/claim_search.py` 0.7.0, on
-  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.11.0). It runs after the
+  `core/audit/record_search.py` 0.10.0 and `core/audit/claim_answer.py` 0.12.0). It runs after the
   audit, on the case's model, in rounds: the model asks for up to 8 searches, code runs them and
   prints what they find, and the model answers with the claim's own words in parts, each called
   shown, differs, confirm or open, with record ids, exact quotes and searches. At most 8 rounds;
@@ -47,6 +47,14 @@
   - A part that says "did not", "none", "only", "first", "always" or the like cannot be called shown
     beside a message or call alone. It is open unless a search code runs again carries it, or the
     cited message itself denies or says the same (`claim_denials.py`).
+  - A quote is read as one in any marks: "...", '...', «...» or „...“ (`claim_marks.py`). A quote that
+    cuts a number of the message short is not what the message says ("meet me at 5" of "meet me at
+    5:30", "$1" of "$1.5k"), nor is one with another currency sign: such a part cannot be called
+    shown, and "differs" is accepted. What one number is comes from the exhibit matcher (#401). A
+    number that the claim gives in its own words is held to the same: "told NOOR to meet at 5" is not
+    shown by "5:30", nor "2 lamps" by "2.5 lamps"; "about 5" is by "5:03" (`claim_content.py`). These
+    faults were found after blind run 3, by the bug hunt of 2026-12-30; no unseen claim has tested the
+    fixes. A number in words cut short ("meet at five" of "five thirty") still passes.
   - An outgoing text whose recipient the file left blank takes the recipient from its chat id, only
     for one-to-one chats, and the card says so. Such a record never shows that it was received.
   - Claims and records stand in the prompt between lines with a random marker that no text in them
@@ -62,8 +70,9 @@
   - The Audit progress page counts the claims searched, and Stop ends the search after the claim in
     hand. The audit is complete by then: a stop, a cloud pause or an error in this step leaves every
     verdict, and the line on the page says so.
-  - On an untested claim's page, "No record was searched for this claim" (the other change in this
+  - On an untested claim's page, "No record settles this claim" (the other change in this
     PR) gives way to a link to the card once the search looked for it.
+    Citation tracer 0.12.2 reads that line in its new wording.
   - Off: `Components.claim_search` is None, and nothing in the app or `mabillon audit` sets it. Its
     prompt is signed (`core/audit/prompts/claim_search.md` v1.0, 2026-12-29, the draft in
     `docs/prompts/claim_search_v1.md` word for word), and `docs/SECURITY_PRIVACY.md` has the signed
@@ -132,6 +141,13 @@
   passed the old check and 2 pass this one. It refuses more true ones: 109 of 300 against 56, and 23
   of 50 against 10. Replayed on all stored answers: 0 wrong but the disclosed one, and 15 right ones
   lost, so 238 of 320 answerable claims of blind run 3 (74.4%), just under the 75% bar.
+  Quote marks and cut numbers, 2026-12-30 (`tests/test_claim_marks.py`, checker 0.12.0), in a cloud
+  container, no model run: replayed on the 1,500 stored answers of the three blind runs, 1 ends
+  another way: a right answer (key: supported) that had been refused, because the words between two
+  quotes in straight marks were read as a quote, now passes. No right answer is lost. The 880 claims
+  that quote something, replayed with their quotes in single, curly single and angle marks, all end
+  as written. A quote cut inside a number was tried 24 times on those answers: 22 stood before; 8
+  stand now, each because that part is called differs, as it should be.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -141,6 +157,9 @@
   wrong: the checker let 28 of 150 and then 27 of 150 wrong ones through when first shown them, and
   refused 29 and 32 right ones. After fixes made with those same answers in hand: 4 of 300 and 26 of
   300. On 45 newer wrong ones, 7 passed. So code alone does not catch every wrong answer.
+  A fresh reader on 2026-12-30 (Opus 5.6, no model run, code unseen, on this checker with two of the
+  next pull request's fixes in it) got 103 of 160 made-up wrong answers past it, 95 of them plainly
+  wrong. So code does not stop most wrong readings: the person who reads the message is the check.
   A second reading of each checked answer by the same model, which could only turn a part to open,
   was tried on 1,227 stored answers on 2026-12-25 (Opus 5.5, session readers, no API): it turned
   43 right answers to open and stopped no wrong one, so it was left out.

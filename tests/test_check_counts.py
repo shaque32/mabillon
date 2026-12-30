@@ -14,7 +14,11 @@ from pathlib import Path
 
 import pytest
 
+from core.restore.match import Body, Index
+from core.selection.audit import lookup_note
+from core.selection.picks import look_up
 from eval.fidelity import check_counts, plant_faults, trace_citations
+from eval.fidelity.page_sentences import SENTENCES
 
 ZONES = {"p": "America/New_York"}
 
@@ -86,7 +90,7 @@ def pages(tmp_path: Path):
     )
     c.commit()
     c.close()
-    got = trace_citations.PageCounts(path, ZONES, {})
+    got = trace_citations.PageCounts(path, ZONES)
     yield got
     got.close()
 
@@ -131,11 +135,8 @@ TRUTHS = (
         ("claim_C01.html", QUIET, "and 3 more"),
         ("claim_C01.html", TRUTHS, "Records found 2"),
         ("claim_C01.html", TRUTHS, "3 to review"),
-        ("home.html", "<a>1 claim needs you</a>", None),
-        ("home.html", "<a>2 claims need you</a>", "3 claims"),
-        ("home.html", "<ul class='findings'><span>Unproven</span> <b>2</b></ul>", "<b>1</b>"),
-        ("identities.html", "<div class='counts'><span>Confirmed by the expert <b>1</b></span>"
-         "</div>", "<b>2</b>"),
+        ("claims.html", "<a>1 claim needs you</a>", None),
+        ("claims.html", "<a>2 claims need you</a>", "3 claims"),
         ("report.html", "<table class='summary'><tr><td>Support found: do you agree?</td>"
          "<td>1</td></tr><tr><td>Unproven, not tested</td><td>1</td></tr></table>", "<td>2</td>"),
         ("report.html", "<div>Mabillon did not read all of phone.zip: Imported 3 rows of 4 rows"
@@ -179,7 +180,7 @@ def test_a_count_is_read_against_the_rows_it_stands_for(pages, page, true, false
     ],
 )
 def test_a_count_in_words_no_check_reads_fails(pages, text):
-    assert _kinds(pages, "home.html", text) == {trace_citations.UNREAD_COUNT}
+    assert _kinds(pages, "report.html", text) == {trace_citations.UNREAD_COUNT}
 
 
 @pytest.mark.parametrize(
@@ -191,7 +192,7 @@ def test_a_count_in_words_no_check_reads_fails(pages, text):
     ],
 )
 def test_a_number_that_counts_nothing_is_passed_over(pages, text):
-    assert not _kinds(pages, "home.html", text)
+    assert not _kinds(pages, "report.html", text)
 
 
 def test_records_of_one_name_are_numbered_from_one(pages):
@@ -277,7 +278,7 @@ def test_the_counts_of_the_timelines_summary_have_a_reader(pages, said):
 def _say(pages, i: int, body: str) -> None:
     counts, key = pages.counts, f"msg:p:{i}"
     counts.recs[key] = replace(counts.recs[key], text=body)
-    counts.run[key] = f" {' '.join(check_counts.words(body))} "
+    counts.runs[key] = [f" {' '.join(check_counts.words(body))} "]
 
 
 @pytest.mark.parametrize(
@@ -302,7 +303,8 @@ def test_another_symbol_or_number_is_no_other_punctuation(pages, quote, body, ho
     _say(pages, 2, body)
     want = [set(), set(), set()]
     want[how] = {"msg:p:2"}
-    assert [*pages.counts.quoted(quote)] == want
+    held = pages.counts.quoted(quote)
+    assert [held.whole, held.loose, held.near] == want
 
 
 def test_each_way_a_quote_is_held_is_counted_apart(pages):
@@ -321,3 +323,32 @@ def test_each_way_a_quote_is_held_is_counted_apart(pages):
     )
     pages.counts.looked_up("report.html", line.format(swapped))
     assert len(pages.counts.bad) == 2
+
+
+@pytest.mark.parametrize(
+    ("bodies", "said"),
+    [
+        (("$500 to the lot",), "are in 1 message, so"),
+        (("$500 to the lot", "€500 to the lot"), "are in 2 messages, so"),
+        (("500 to the lot", "$500 to the lot"), "were found, in 1 message, so"),
+        (("Petrov 500, to the lot", "500 to the lot"), "different punctuation are in 1 more"),
+    ],
+)
+def test_the_words_after_a_label_with_another_number_are_counted(pages, bodies, said):
+    """The report's note on a document's quote, as the app writes it, and with each count of it
+    changed."""
+    quote = "Petrov: 500 to the lot"
+    for i, body in enumerate(bodies, 1):
+        _say(pages, i, body)
+    index = Index([Body(f"m{i}", "p", str(i), x) for i, x in enumerate(bodies)])
+    note = lookup_note(look_up(None, quote, 1, index, whole=True))  # type: ignore[arg-type]
+    assert said in note
+    assert any(pat.fullmatch(f"\u27e8note\u27e9 {note}") for _, _, pat, _ in SENTENCES)
+    line = f"<li><span class='piece'><span class=\"q\">{quote}</span></span> {{}}</li>"
+    pages.counts.looked_up("report.html", line.format(note))
+    assert not pages.counts.bad
+    for m in re.finditer(r"\d+", note):
+        wrong = f"{note[: m.start()]}{int(m[0]) + 1}{note[m.end() :]}"
+        pages.counts.bad.clear()
+        pages.counts.looked_up("report.html", line.format(wrong))
+        assert pages.counts.bad, wrong

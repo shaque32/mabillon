@@ -80,9 +80,9 @@ import html
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
 
@@ -95,6 +95,7 @@ from core.audit import (
     near_miss,
     rules,
     testability,
+    zone_hold,
 )
 from core.audit.assumption_filler import WIDER_APPS
 from core.contracts import (
@@ -109,11 +110,18 @@ from core.contracts import (
     display_tier,
 )
 from core.enrich.local_time import epoch_note
-from core.enrich.records import side_row
+from core.enrich.records import TEXTS_APART, side_row
 from core.hypotheses import explain
 from core.identity import aliases
 from core.ingest import coverage as import_coverage
 from core.ingest import forwarded, tested
+from core.ingest.account_codes import decoder
+from core.ingest.cellebrite_common import (
+    LENGTHS_WRITTEN_KEY,
+    NO_SIDE_KEY,
+    SEVERAL_ON_A_SIDE_KEY,
+    UNREAD,
+)
 from core.llm.cloud import is_cloud_sha
 from core.report import hypotheses as alternatives_html
 from core.report import names as case_names
@@ -310,7 +318,27 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   at the stated time"; before, "Matches" and "Differs"). A record outside the stated time in an
 #   order or at a distance the sentence gives is "Order or distance stated"; one beside a negation
 #   or words about time Mabillon does not read says so and how far it is.
-REPORT_VERSION = "0.53.0"
+# 0.54.0: beside a cited message that holds two different texts, a line says so (`item_note`), and
+#   an exhibit matched in one of them says that the record holds two. Beside a cited call that names
+#   several callers or callees, a line names them all (`group_call_note`).
+# 0.54.1 (the claim-reading pull request, in place of #383 to #385):
+#   A claim whose type the examiner set back after the audit says so, in place of "The claim text
+#   changed". Reader govdoc-pdf/6: a paragraph that opens mid-sentence, or that may be the rest of
+#   the numbered paragraph on the page before, says so beside its place, and so does one with a
+#   raised number in a sentence, which may be a footnote's mark (govdoc.page_break_note).
+# 0.54.2: a claim whose typed words do not fit it, beside a call that may hold them, says so, not
+#   "no record was searched"; "no check settles" for the other untested claims' step and rule 3a.
+# 0.55.0 (the phone-zone hold, signed 2026-12-25,
+#   core/audit/zone_hold.py): each answer about a phone's time zone is listed in Limitations like
+#   a given zone, with the signed question and answer and who gave it and when; a phone answered
+#   "I don't know", or one with results that wait (or a near miss the hold dropped) and no answer
+#   yet, says those results are not used, and an answer newer than the audit says the audit did
+#   not use it; beside the window of a claim with a held result, the signed line while the
+#   question is unanswered, or a line that says the answer given means it is not used
+#   (zone_hold.zone_lines).
+# 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
+#   or number are shown.
+REPORT_VERSION = "0.56.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
@@ -862,11 +890,96 @@ def tier_legend() -> str:
     )
 
 
+# what each answer about a phone's time zone means for the results that wait for it
+# What an answer means for the results it concerns, said of the results, never of a claim's
+# verdict, which other evidence can still decide (fidelity reading, overseer's ruling 2026-12-29).
+_ZONE_ANSWER_MEANS = {
+    zone_hold.KEPT: "Results that another zone would change stand as read in that zone.",
+    zone_hold.OTHER: "Results that another zone would change are not used: Mabillon does not "
+    "read another zone for the phone.",
+    zone_hold.UNKNOWN: "Results that another zone would change are not used.",
+}
+# In place of that sentence when the answer is newer than the audit the report shows.
+_ZONE_ANSWER_AFTER = "The audit in this report ran before this answer and did not use it."
+
+
+def _audit_started(conn: sqlite3.Connection) -> tuple[datetime | None, list[dict]]:
+    """(when the audit whose checks the report's verdicts rest on started, that audit's claim
+    entries): the run the report shows (pipeline.view_run: the latest completed run, or a newer
+    audit that stopped after finishing some claims), or for a verdict re-run the audit its
+    evidence came from. (None, []) before any audit."""
+    run = pipeline.view_run(conn)
+    if run is None:
+        return None, []
+    source = run.get("evidence_from_run", run["run_id"])
+    row = conn.execute(
+        "SELECT started_at_utc FROM pipeline_runs WHERE id = ?", (source,)
+    ).fetchone()
+    return (_utc(row[0]) if row else None), pipeline.finished_claims(conn, source)
+
+
+def _utc(text: str) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
+
+
+def zone_answers(
+    conn: sqlite3.Connection, device_labels: dict[str, str], states: Sequence[ClaimState] = ()
+) -> list[str]:
+    """Limitations items for the phone-zone hold (core/audit/zone_hold.py, signed 2026-12-25):
+    each answer the examiner gave, listed like a given zone with the signed question and answer
+    and who gave it and when; and each phone with a result that waits whose question is not
+    answered."""
+    items: list[str] = []
+    words = dict(zone_hold.CHOICES)
+    given = zone_hold.answers(conn)
+    started, entries = _audit_started(conn)
+    # the answers the audit read: each phone's newest given by the time it started
+    used = zone_hold.answers(conn, started) if started is not None else {}
+
+    def item(did: str, a: zone_hold.Answer, means: str) -> str:
+        label = device_labels.get(did) or a.label or did
+        return (
+            "<li><strong>The answer about a phone's time zone is an expert statement, not a "
+            f"finding.</strong> The file of {q(label)} ({e(did)}) states one time zone, "
+            f"{e(a.zone)}. Asked \u201c{e(zone_hold.QUESTION.format(zone=a.zone))}\u201d, "
+            f"{e(a.actor)} answered on {e(a.at_utc)}: \u201c{e(words[a.answer])}\u201d. "
+            f"Mabillon did not verify it. {e(means)}</li>"
+        )
+
+    for did, a in sorted(given.items()):
+        at = _utc(a.at_utc)
+        late = started is not None and at is not None and at > started
+        if late and did in used:  # the answer this audit did use, then the newer one
+            items.append(item(did, used[did], _ZONE_ANSWER_MEANS[used[did].answer]))
+        items.append(item(did, a, _ZONE_ANSWER_AFTER if late else _ZONE_ANSWER_MEANS[a.answer]))
+    ids = {st.claim.id for st in states}
+    near = [d for p in entries if p.get("claim_id") in ids for d in p.get(zone_hold.NEAR_HELD, ())]
+    waiting = zone_hold.held_phones(conn, ((st.assumptions, st.checks) for st in states), near)
+    for did, label, zone in zone_hold.asked(conn):
+        if did not in waiting or did in given:
+            continue
+        items.append(
+            "<li><strong>A question about a phone's time zone is not answered.</strong> The file "
+            f"of {q(device_labels.get(did) or label)} ({e(did)}) states one time zone, {e(zone)}. "
+            f"The question \u201c{e(zone_hold.QUESTION.format(zone=zone))}\u201d is not "
+            "answered. Results that another zone would change are not used until it is.</li>"
+        )
+    return items
+
+
 def _limitations(
-    conn: sqlite3.Connection, srcs: list[tuple], labels: set[str] | None = None
+    conn: sqlite3.Connection,
+    srcs: list[tuple],
+    labels: set[str] | None = None,
+    states: Sequence[ClaimState] = (),
 ) -> str:
     """`labels`: the verdict labels the report's claims carry, so only those are defined
-    (None: define every label)."""
+    (None: define every label). `states`: the report's claims, so a phone whose results wait
+    for an answer about its time zone that nobody gave yet is listed."""
     items: list[str] = [tier_legend()]
 
     def used(label: str) -> bool:
@@ -910,6 +1023,7 @@ def _limitations(
             f"{e(by)} said on {e(at)} that {q(device_labels.get(did, did))} ({e(did)}) kept time "
             f"in {e(zone)}; Mabillon did not read it, because {e(ZONE_CHANGED)}.</li>"
         )
+    items += zone_answers(conn, device_labels, states)
     for ident, by, at, names in account_names.named_by(conn):
         said = ", ".join(q(n) for n in names)
         items.append(
@@ -1167,6 +1281,93 @@ def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     return about_a_day.record_note(window, at) or ""
 
 
+TWO_TEXTS = (
+    "This record holds two different texts, apart by a line with ‖, and the words quoted may be "
+    "in only one of them. Which one was sent is not known: open the record in the tool that made "
+    "the export."
+)
+
+
+def group_call_note(conn: sqlite3.Connection, record_id: str) -> str:
+    """Everyone a call names, as HTML, where the import listed it as naming several callers or
+    callees: the call itself stores the first of each. The names are the record's words, printed
+    as cited spans, with no side: a call that gives its parties no role does not say who called
+    whom. "" for any other record."""
+    sides = _import_lists(conn, record_id, SEVERAL_ON_A_SIDE_KEY).get(SEVERAL_ON_A_SIDE_KEY)
+    if not sides:
+        return ""
+    everyone = _accounts_named(conn, record_id, {*sides["callers"], *sides["callees"]})
+    return f"{e(GROUP_CALL)} {everyone}."
+
+
+def written_twice_note(conn: sqlite3.Connection, record_id: str) -> str:
+    """What a record writes twice and Mabillon stores none of, as HTML: everyone it names, where
+    it is stored with no side for that, and a call's two lengths. "" for any other record."""
+    said = _import_lists(conn, record_id, NO_SIDE_KEY, LENGTHS_WRITTEN_KEY)
+    lines = []
+    if ids := said.get(NO_SIDE_KEY):
+        lines.append(f"{e(NO_SIDE)} {_accounts_named(conn, record_id, ids)}.")
+    if lengths := said.get(LENGTHS_WRITTEN_KEY):
+        lines.append(f"{e(TWO_LENGTHS)} {', '.join(map(q, lengths))}.")
+    return " ".join(lines)
+
+
+def _import_lists(conn: sqlite3.Connection, record_id: str, *keys: str) -> dict:
+    """What the import listed for a record under each of these keys of its coverage."""
+    table = "calls" if record_id.startswith("call:") else "messages"
+    row = conn.execute(
+        f"SELECT s.payload_json FROM {table} r JOIN source_coverage s"  # noqa: S608
+        " ON s.source_id = r.source_id WHERE r.id = ?",
+        (record_id,),
+    ).fetchone()
+    payload = json.loads(row[0]) if row else {}
+    return {k: v for k in keys if (v := (payload.get(k) or {}).get(record_id))}
+
+
+def _accounts_named(conn: sqlite3.Connection, record_id: str, codes: Iterable[str]) -> str:
+    """The accounts the import lists for a record, as its words (core/ingest/account_codes.py)."""
+    table = "calls" if record_id.startswith("call:") else "messages"
+    (source_id,) = conn.execute(
+        f"SELECT source_id FROM {table} WHERE id = ?",  # noqa: S608
+        (record_id,),
+    ).fetchone()
+    ids = decoder(conn, source_id)(codes)
+    named = [
+        q(f"{ident} ({name})" if ident and name and ident != name else ident or name or "unknown")
+        for i in sorted(ids - {UNREAD})
+        for ident, name in conn.execute(
+            "SELECT identifier, display_name FROM accounts WHERE id = ?", (i,)
+        ).fetchall()
+        or [(None, None)]
+    ]
+    return ", ".join([*named, *([e(f"and {UNREAD}")] if UNREAD in ids else [])])
+
+
+GROUP_CALL = (
+    "This call names, or may name, more than one caller or callee, and only the first of each is "
+    "shown as its caller and callee. The callers and callees read on it, in no order:"
+)
+
+
+NO_SIDE = (
+    "This record writes who is on it, or which way it went, more than once, and which side each is "
+    "on could not be read from it, so it is stored with no direction and no one on either side. "
+    "Those read on it, in no order:"
+)
+TWO_LENGTHS = "This call writes two different lengths, and none is stored:"
+
+
+def item_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
+    """What Mabillon says beside a cited record: as HTML: that it holds two different texts, that
+    it is a call naming several people, what it writes twice with none stored, or that it is from a
+    day near the claim's (`near_day_note`); "" for every other record."""
+    text = invariants.record_text(conn, item.record_id) or ""
+    two = TWO_TEXTS if item.record_id.startswith("msg:") and TEXTS_APART in text else ""
+    several = group_call_note(conn, item.record_id) if item.record_id.startswith("call:") else ""
+    twice = written_twice_note(conn, item.record_id)
+    return " ".join(x for x in (e(two), several, twice, e(near_day_note(conn, item))) if x)
+
+
 def record_line(
     conn: sqlite3.Connection, record_id: str, found: dict[str, str] | None = None
 ) -> str:
@@ -1364,7 +1565,9 @@ def _claim_block(
         f"<p>{e(step)}</p>" for step in (*st.confirm_steps(), *st.near_steps(), *st.open_steps())
     ]
     if st.edited_after_run:
-        out.append("<p><strong>The claim text changed after this audit.</strong> Re-run it.</p>")
+        out.append(
+            f"<p><strong>The claim {st.changed} changed after this audit.</strong> Re-run it.</p>"
+        )
     if decision is not None:
         # plain lines here, as on the claim page; the rules' exact words, with every id, and the
         # verdict trace are in the appendix (claim_appendix), one link away
@@ -1382,6 +1585,13 @@ def _claim_block(
             out.append(f"<p class='signoff'><strong>{e(signed)}</strong>{note}</p>")
     coverage = {cv.assumption_id: cv for cv in (decision.coverage if decision else ())}
 
+    # beside the window, which the assumptions below state: for each window a result held on
+    # the phone's time zone was read in, the signed line while the question is unanswered, or
+    # the line that says the answer given means the result is not used
+    out += [
+        f"<p class='gap zone-wait'>{e(ln)}</p>"
+        for ln, _waits in zone_hold.zone_lines(conn, st.assumptions, st.checks)
+    ]
     if st.assumptions:
         out.append(
             "<table><thead><tr><th>Assumption</th><th>Kind</th><th>Core</th>"
@@ -1433,7 +1643,7 @@ def _claim_block(
             out.append(
                 f"<tr id='{e(x.id)}'><td><blockquote>{q(x.quote)}</blockquote>"
                 f"{record_line(conn, x.record_id, found)}"
-                + (f"<br><strong>{e(near)}</strong>" if (near := near_day_note(conn, x)) else "")
+                + (f"<br><strong>{near}</strong>" if (near := item_note(conn, x)) else "")
                 + f"<br><span class='muted'>{e(labelled_by(conn, x.model_run_id))}. "
                 f"{rationale_html(x, withheld.get(x.id))}</span>"
                 + (
@@ -1774,7 +1984,7 @@ def render_report(
     parts.append("</table>")
     parts.append(withheld_section(states))
 
-    parts.append(_limitations(conn, srcs, {st.label for st in states}))
+    parts.append(_limitations(conn, srcs, {st.label for st in states}, states))
     parts.append("<h2>Claims</h2>")
     whole = scope is None or scope.whole_phone
     case = explain.load(conn) if whole else None

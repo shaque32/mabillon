@@ -13,13 +13,19 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 
+from eval.fidelity.case_facts import utc
 from eval.fidelity.check_near import NearMiss, weekday
+from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
+from eval.fidelity.not_tested import untrue
+from eval.fidelity.phone_zones import HELD, WRITTEN, PhoneZones, ends, reread
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
 _IDS = rf"(?:{ID}(?:, {ID})*)"
@@ -54,7 +60,8 @@ SENTENCE = re.compile(
 class Statements:
     """The checks of one case, read against its records."""
 
-    def __init__(self, case_db: Path) -> None:
+    def __init__(self, case_db: Path, zones: PhoneZones | None = None) -> None:
+        self.zones = zones
         self.c = sqlite3.connect(f"file:{case_db}?mode=ro", uri=True)
         self.account = {
             i: f"{app} {ident}".casefold()
@@ -116,15 +123,90 @@ class Statements:
     # ---- the sentences
 
     def run(self) -> None:
-        for claim, name, searched, ids, detail, params in self.c.execute(
+        for claim, name, searched, ids, detail, params, outcome in self.c.execute(
             "SELECT a.claim_id, r.check_name, r.searched, r.record_ids_json, r.detail,"
-            " a.params_json FROM check_results r JOIN assumptions a ON a.id = r.assumption_id"
+            " a.params_json, r.outcome FROM check_results r"
+            " JOIN assumptions a ON a.id = r.assumption_id"
             " ORDER BY r.id"
         ).fetchall():
             if name in (RECORD, DATE):
                 self.near(f"{claim} {name}", json.loads(params), searched, detail, json.loads(ids))
                 continue
             self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
+            self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome)
+        self.not_tested()
+
+    def not_tested(self) -> None:
+        """Why a claim was not tested, as its last audit logged it, held to the case's rows."""
+        if (
+            self.c.execute("SELECT 1 FROM sqlite_master WHERE name = 'audit_log'").fetchone()
+            is None
+        ):
+            return
+        last: dict[str, str | None] = {}
+        audited: dict[str, str] = {}  # the claim's words then, where they were edited since
+        for action, x in self.c.execute(
+            "SELECT action, payload_json FROM audit_log"
+            " WHERE action IN ('pipeline.claim', 'claim.status') ORDER BY seq"
+        ):
+            p = json.loads(x)
+            if action == "pipeline.claim":
+                last[p["claim_id"]] = p.get("not_tested")
+                audited.pop(p["claim_id"], None)
+            elif p.get("text") is not None and p.get("was_text") is not None:
+                audited.setdefault(p["claim_id"], p["was_text"])
+        texts = dict(self.c.execute("SELECT id, text FROM claims")) | audited
+        for claim, logged in last.items():
+            if logged:
+                self.read["why a claim was not tested"] += 1
+                bad = untrue(self.c, texts.get(claim, ""), logged)
+                self.bad += [(f"{claim} not tested", x) for x in bad]
+
+    def zone(self, where: str, params: dict, detail: str, outcome: str) -> None:
+        """A result not used because another time zone would change it: the zone is the one its
+        window is read in and a phone's file states, no words of the claim write one, the answers
+        were as it says when the audit began, and its window holds other records in the other
+        zone."""
+        if not re.search(r"Waits for the examiner|Not used, as the answer", detail):
+            return
+        self.read["results another zone would change"] += 1
+        m, at = HELD.search(detail), ends(params)
+        if m is None or at is None or self.zones is None:
+            self.bad.append((where, f"a held result in a form no check reads: {detail[-200:]!r}"))
+            return
+        w, z = params["window"], self.zones
+        mine = z.phones(params, z.at_audit)
+        bad = [] if outcome == "inconclusive" else [f"stored as {outcome}"]
+        bad += [] if m["zone"] == w["tz"] else [f"its window is read in {w['tz']}"]
+        bad += [] if mine else ["no phone waits for an answer about this zone"]
+        bad += ["the other result is the same one"] * (m["was"] == m["would"])
+        if WRITTEN.search(str(w.get("raw") or "")):
+            bad.append(f"the claim writes its own zone: {w['raw']!r}")
+        if (m["said"] or "") != z.said(mine, z.at_audit):
+            bad.append(f"the answers were {z.said(mine, z.at_audit) or 'not given'}")
+        if m["two"] and at[1] - at[0] <= timedelta(hours=1):
+            bad.append("its window is no longer than an hour")
+        if m["other"]:
+            try:
+                there = reread(*at, w["tz"], m["other"], m["other"])
+            except (ValueError, KeyError):
+                there = at
+            if self.inside(*at) == self.inside(*there):
+                bad.append(f"the window holds the same records in {m['other']}")
+        self.bad += [(where, f"{x}: {m[0]!r}") for x in bad]
+
+    def inside(self, a: datetime, b: datetime) -> tuple[int, int]:
+        """Where a window falls among the times of the case's records."""
+        return bisect_left(self.times, a), bisect_right(self.times, b)
+
+    @cached_property
+    def times(self) -> list[datetime]:
+        got = [
+            utc(x)
+            for table in ("messages", "calls", "locations")
+            for (x,) in self.c.execute(f"SELECT ts_utc FROM {table}")  # noqa: S608
+        ]
+        return sorted(t for t in got if t is not None)
 
     def near(self, where: str, params: dict, searched: str, detail: str, ids: list[str]) -> None:
         """A near miss, whole: every sentence of it is known and true."""
@@ -427,26 +509,54 @@ class Statements:
             placed(True),
         )
 
+        # calls whose record names several people on one side, of whom the call stores the first
+        several = several_on_a_side(self.c) if "several people on one side" in detail else {}
+        on_a_side = (
+            r"(?P<n>\d+) calls? names?, or may name, several people on one side, of whom only the "
+            r"first is stored"
+            rf"[^:]*: (?P<ids>{_ROWS}){_MORE}"
+        )
+        each(
+            "calls that name several people on one side",
+            on_a_side,
+            lambda m: (
+                listed(m)
+                + [f"{i} names no several" for i in re.findall(ID, m["ids"]) if i not in several]
+            ),
+        )
+
         # what a count check counted: the records it cites, less those it could not place
         apart = {
             i
             for m in re.finditer(rf"\d+ (?:rows|calls|messages) [^:]*: ({_IDS})", detail)
             for i in re.findall(ID, m.group(1))
         }
+        apart |= {i for m in re.finditer(on_a_side, detail) for i in re.findall(ID, m["ids"])}
         counted = [i for i in cited if i not in apart]
         each(
             "counts",
             r"Counted (?P<n>\d+)(?: calls)?; the claim says",
             lambda m: [] if int(m["n"]) == len(counted) else [f"the check cites {len(counted)}"],
         )
+        silent = [i for i in counted if i.startswith("call:") and not self._one("duration_s", i)]
+        twice = two_lengths(self.c) if silent else {}
+        # two lengths above 0 connected, unless the call is logged missed
+        may_not = [
+            i
+            for i in silent
+            if i in twice and (twice[i] != "answered" or self._one("direction", i) == "missed")
+        ]
         each(
             "counts of calls with no length",
             r"(?P<n>\d+) counted calls have no length or a zero length",
             lambda m: (
-                []
-                if int(m["n"]) == (k := sum(not self._one("duration_s", i) for i in counted))
-                else [f"{k} do"]
+                [] if int(m["n"]) == (k := sum(i not in twice for i in silent)) else [f"{k} do"]
             ),
+        )
+        each(
+            "counts of calls with two lengths",
+            r"(?P<n>\d+) counted calls? writes? two different lengths",
+            lambda m: [] if int(m["n"]) == len(may_not) else [f"{len(may_not)} do"],
         )
         each(
             "counts of deleted records",

@@ -1,8 +1,8 @@
-"""The screen's Timeline rows and Gaps cards (ui/timeline_rows.py): each reads shorter than the
-report's, and every value the report prints for it (how the date was read, each record's time
-as stored and as printed, its locator and record id, what was searched) is still on the same
-page, in view or one fold away. Each finding is in the report's own words. Synthetic demo case
-only."""
+"""The screen's Timeline rows (ui/timeline_rows.py): each reads shorter than the report's, and
+every value the report prints for it (how the date was read, each record's time as stored and as
+printed, its locator and record id) is still on the same page, in view or one fold away. Each
+finding is in the report's own words. What the report prints of a quiet stretch is held here too;
+the page that lists them is held in tests/test_gaps_page.py. Synthetic demo case only."""
 
 from __future__ import annotations
 
@@ -408,69 +408,17 @@ def test_the_timeline_summary_gives_its_time_in_reading_words(app, views) -> Non
 # ---------------------------------------------------------------- quiet stretches
 
 
-def test_a_quiet_stretch_says_what_and_how_long_then_when(app, views) -> None:
-    page = _get(app, "/gaps")
+def test_the_reports_stretch_says_what_was_searched_and_names_its_records(views) -> None:
     assert views.gaps
     for g in views.gaps:
-        head = (
-            f"<div class='stmt'>No {report.gap_what(g)} for "
-            f"{e(report.fmt_delta(g.seconds))}</div><div class='span'>"
-            f"{timeline_rows.clock(g.before)} to {timeline_rows.clock(g.after)}</div>"
-        )
-        assert head in page
-    assert "<div class='meta'>app · derived</div>" not in page
-
-
-def test_every_card_keeps_what_was_searched_and_the_sources_coverage(app, views) -> None:
-    page = _get(app, "/gaps")
-    cards = page.split("<div class='gap'>")[1:]
-    assert len(cards) == len(views.gaps)
-    for card in cards:
-        assert "<dt>Searched</dt><dd>" in card and " imported from " in card
-        assert "it holds only what the examiner chose to include" in card
-    for g in views.gaps:  # the report's own rows, word for word
-        assert report.gap_facts(g, views.data) in page
-        assert report.gap_facts(g, views.data) in report.gap_card(g, views.data)
-    assert page.count(e(report.NOT_FOUND)) == 1  # the page's caveat, in view above every card
-
-
-def test_a_cards_fold_keeps_the_stored_times_and_record_ids(app, views) -> None:
-    page = _get(app, "/gaps")
-    for g in views.gaps:
-        either = (
+        card = report.gap_card(g, views.data)
+        facts = report.gap_facts(g, views.data)
+        assert facts in card and "<dt>Searched</dt><dd>" in facts and " imported from " in facts
+        assert "it holds only what the examiner chose to include" in facts
+        assert (
             f"Last before: {e(g.before.when())} <span class='mono'>{e(g.before.id)}</span>; "
             f"first after: {e(g.after.when())} <span class='mono'>{e(g.after.id)}</span>."
-        )
-        assert either in report.gap_card(g, views.data)  # the report's sentence
-        # under a plain head in the card's Read more; in its own fold on a card in the
-        # threads fold, as before
-        lead = (
-            "<details class='exported'><summary>Exported values for these 2 records</summary>"
-            if g.series.scope == "thread"
-            else "<p class='meta'>Exported values for these 2 records</p>"
-        )
-        assert f"{lead}<p>{either}</p>" in page
-        for r in (g.before, g.after):  # and the UTC value Mabillon stores
-            assert r.ts_utc is not None
-            assert f"{e(r.when())} (stored as {r.ts_utc:%Y-%m-%d %H:%M:%S} UTC)" in page
-    in_view = re.sub(r"<details class='(?:exported|readmore)'>.*?</details>", "", page, flags=re.S)
-    for g in views.gaps:
-        assert e(g.before.id) not in in_view
-
-
-def test_the_pace_caveat_and_the_tier_are_said_once_a_phone(app, views) -> None:
-    page = _get(app, "/gaps")
-    phones = {g.series.source_id for g in views.gaps}
-    assert page.count(e(timeline_rows.PACE_NOTE)) == len(phones)
-    assert page.count(e(timeline_rows.GAP_TIERS)) == len(phones)
-    assert "That is a rate, not a count of missing records." not in page
-    for g in views.gaps:
-        assert (
-            f"<dt>Pace</dt><dd>{g.per_day:.1f} a day; about {g.expected:.0f} would fall in this "
-            "stretch at that pace.</dd>"
-        ) in page
-    note = page.split(e(timeline_rows.GAP_TIERS), 1)[1].split("</p>", 1)[0]
-    assert "Times are the phone's local time (America/New_York)" in _text(note)
+        ) in card
 
 
 def test_the_report_is_what_it_was(conn, views) -> None:

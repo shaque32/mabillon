@@ -407,8 +407,8 @@ def test_a_quote_of_only_bakers_words_or_a_placeholder_is_dropped(conn, other, q
 @pytest.mark.parametrize(
     ("verifier", "recorded"),
     [
-        (quotes.verify_quote, "1.2.0"),
-        (exact_substring, "1.2.0 and eval.pipeline_fakes.exact_substring"),
+        (quotes.verify_quote, "1.2.1"),
+        (exact_substring, "1.2.1 and eval.pipeline_fakes.exact_substring"),
     ],
 )
 def test_every_run_records_the_quote_check_that_ran(conn, verifier, recorded):
@@ -416,7 +416,7 @@ def test_every_run_records_the_quote_check_that_ran(conn, verifier, recorded):
     # another verifier must not claim the product's alone.
     c = comps(verify_quote=verifier)
     pipeline.run_audit(conn, c, clock=_clock, claim_ids=["C01"], config={"quote_check": "9.9.9"})
-    assert quotes.VERSION == "1.2.0"
+    assert quotes.VERSION == "1.2.1"
     assert pipeline.last_run(conn)["config"]["quote_check"] == recorded
     assert f"quote check {recorded}" in render_report(conn)
 

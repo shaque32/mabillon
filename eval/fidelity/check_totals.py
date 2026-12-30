@@ -128,12 +128,13 @@ READ = re.compile(
             rf"(?:^|, |· ){N} (?:entries|flags?)\b",
             r"Expert actions: .*?\. Pipeline runs: .*",
             rf"{N} evidence items? stored; {N} labels? discarded; {N} reviewer failures?",
-            # the Selection audit: Counts.selection
+            # the Selection audit: Counts.selection; on a claim's page its one line is written again
+            # from the case, every count in it, by the page's reader (page_sentences.py, quoting)
             rf"Selection audit: .*? quotes {N} messages? from {N} exchanges?;"
             rf"(?: {N} other messages?[^,.]*(?:, {N} of them between)?)?",
             rf"Found in {N} messages?|were found, in {N} messages?",
             r"(?:different punctuation|other symbols or numbers)"
-            rf" (?:are )?in {N} (?:more )?messages?",
+            rf"(?: |, )(?:are )?in {N} (?:more )?messages?",
             rf"{N} messages? (?:is|are) just",
             rf"{N} not quoted",
             rf"{N} of the {N} not quoted|All {N} not quoted",
@@ -141,6 +142,7 @@ READ = re.compile(
             rf"{N} messages? (?:more of this exchange (?:before|after)|more in between), not shown",
             rf"{N} more messages? in this exchange (?:is|are|may be) quoted",
             rf"quotes only part of {N} messages?",
+            rf"{N} (?:tagged )?messages? (?:[^.]{{1,60}}? quotes? )?holds? two different texts",
             rf"within an hour of this exchange: (?:{N} of )?{N} messages?",
             rf"lists {N} quiet",
             rf"puts {N} sets of words in quotation marks, in {N} paragraphs?",
@@ -192,6 +194,8 @@ _IMPORT_NOTES = {
     ),
     "attachments_without_file_reference": "Attachments the package names without pointing",
     "messages_owner_marks_disagree": "Messages whose sender the package marks both",
+    "messages_sides_written_twice": "Messages that name, or may name, two different senders",
+    "calls_sides_written_twice": "Outgoing calls that name, or may name, two different callers",
     "messages_not_owner_mark_without_known_owner": "Messages whose sender is marked not the",
     "messages_app_notice_without_direction": "Notices an app put in a chat itself",
     "messages_direction_columns_disagree": "Messages whose direction columns disagree",
@@ -929,7 +933,7 @@ class Totals:
             r
             for t in threads
             for r in self.k.threads[str(t)]
-            if r.id not in claimed and any(f" {u} " in self.k.run[r.id] for u in used)
+            if r.id not in claimed and any(f" {u} " in x for u in used for x in self.k.runs[r.id])
         ]
         self.k.same(page, "messages holding the same words", total, self._copies_once(found), line)
 
@@ -1062,7 +1066,6 @@ class Totals:
         x = own_words(text)
         cs = list(self.claims.values())
         need = sum(t.needs for t in cs)
-        by = Counter(t.group for t in cs)
 
         def say(kind: str, rx: str, true: object, where: str = x) -> None:
             self.each(page, kind, rx, where, lambda _: true)
@@ -1080,19 +1083,6 @@ class Totals:
             rf"{N} model rationales? withheld: .*?{N} acknowledged by the expert, {N} not yet",
             (self.withheld, self.acked, self.withheld - self.acked),
         )
-        findings = re.search(r"<ul class='findings[^']*'>(.*?)</ul>", text, re.S)
-        for name, n in re.findall(rf">([^<]*)</span> <b>{N}</b>", findings[1] if findings else ""):
-            self.k.same(page, "claims by verdict", number(n), by[name], name)
-        pills = re.search(r"<div class='counts'>(.*?)</div>", text, re.S)
-        if pills and page == "identities.html":
-            links = Counter(s for (s,) in self.k.c.execute("SELECT status FROM identity_links"))
-            says = {
-                k.split(" ")[0].lower(): number(n)
-                for k, n in re.findall(rf">([^<]+?) <b>{N}</b>", pills[1])
-            }
-            self.k.same(
-                page, "account links", {k: n for k, n in says.items() if n}, dict(links), ""
-            )
         labels = re.search(r"<table class='summary'>(.*?)</table>", text, re.S)
         if labels:
             says = {

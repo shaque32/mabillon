@@ -4,6 +4,8 @@ shows nothing. Every value is invented."""
 
 from __future__ import annotations
 
+import json
+import time
 from datetime import datetime as D
 from itertools import permutations
 from typing import Any
@@ -12,7 +14,7 @@ import pytest
 
 from core.audit.assumptions import instantiate
 from core.audit.checks import run_checks
-from core.audit.checks.nearest import NearestRecordCheck
+from core.audit.checks.nearest import NearestRecordCheck, _closest_words, _words
 from core.contracts import CheckOutcome as O
 from tests.checks.helpers import window
 from tests.checks.test_reason_lines import APP, LINKED, OTHER, OWN, OWNER, PLAIN, THIRD, Y, case
@@ -343,9 +345,37 @@ def test_two_messages_that_may_differ_are_not_one_stored_twice():
             ]
             assert beside(pair[0], 2, body=QUOTE, **more) is not None
             assert beside(pair, 2, body=QUOTE, **more) is None
+    # and of two copies on another app, the one inside the claim's day is named, in either order
+    for a, b in ((1, 2), (2, 1)):
+        pair = [msg(a, QUOTE, "2026-06-02T03:59:40Z"), msg(b, QUOTE, "2026-06-02T04:00:20Z")]
+        got = quoted(pair, channels=["Signal"])
+        assert got is not None and got.record_ids == (f"msg:{b}",)
     # the owner sends one text to two people: two messages
     rows = [msg(1, near, frm=OWN, to=OTHER), msg(2, near, later, frm=OWN, to=LINKED)]
     assert found(rows, quoted_text=QUOTE, person_ids=[OWNER]) is None
+
+
+def test_a_message_to_one_more_person_is_another_message():
+    # CodeRabbit on #391: the same words to the owner, then to the owner and one more
+    near, later = "bring the small van tonight", "2026-06-02T15:00:20Z"
+    for order in ((1, 2), (2, 1)):
+        conn = case([msg(order[0], near), msg(order[1], near, later)])
+        conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+        a = instantiate(
+            "C1", "record_time", {"person_ids": [Y], "quoted_text": QUOTE, "window": JUNE_2}
+        )
+        assert NearestRecordCheck().after([a], run_checks(a, conn), conn)
+        conn.execute(
+            "INSERT INTO message_recipients (message_id, account_id) VALUES (?, ?)",
+            (f"msg:{order[1]}", THIRD),
+        )
+        assert not NearestRecordCheck().after([a], run_checks(a, conn), conn)
+
+
+def test_a_long_message_of_many_sentences_is_read_in_time():
+    began = time.monotonic()
+    assert _closest_words(_words(QUOTE), "Hello there. " * 20_000) is None
+    assert time.monotonic() - began < 5
 
 
 def test_the_claims_own_words_in_other_capitals_inside_a_longer_message_are_no_near_miss():
@@ -416,3 +446,54 @@ def test_a_near_record_on_another_persons_phone_is_not_between_the_two():
         instantiate("C1", "record_time", {**both, "channels": ["call"], "window": NOON}),
     ):
         assert not NearestRecordCheck().after([a], run_checks(a, conn), conn)
+
+
+def test_the_check_has_its_own_number_since_what_it_names_changed():
+    assert NearestRecordCheck.version == "1.1.3"
+
+
+def test_a_record_of_two_texts_is_no_near_miss_and_leaves_none_to_name():
+    """Which text it holds is open, so it is not offered to confirm, nor is a message beside it
+    that would be the only one close."""
+    close, far = "bring the small van tonight", "see you at the store"
+    assert quoted([msg(1, close)]) is not None
+    for body in (f"{close}\n‖\n{far}", f"{far}\n‖\n{close}"):
+        assert quoted([msg(1, body)]) is None
+        assert quoted([msg(1, body), msg(2, close)]) is None
+    # nor do words that run from one text into the next make one
+    assert quoted([msg(1, "bring the big\n‖\nvan tonight")]) is None
+    # one whose texts are both unlike the claim's changes nothing
+    r = quoted([msg(1, close), msg(2, f"{far}\n‖\nwho is this")])
+    assert r is not None and r.record_ids == ("msg:1",)
+    # the claim's exact words in one of two texts, at another time
+    lone, both = msg(1, QUOTE, LATER, to=None), f"{QUOTE}\n‖\n{far}"
+    assert quoted([lone]) is not None
+    assert quoted([msg(1, both, LATER, to=None)]) is None
+    assert quoted([lone, msg(2, both, LATER, to=None)]) is None
+
+
+@pytest.mark.parametrize(("kind", "named"), [("answered", True), ("open", False)])
+def test_a_near_call_of_two_lengths_above_0_fits_a_claim_that_it_was_answered(kind, named):
+    """Two lengths above 0 agree that the call was answered; a claim of its length stays open."""
+    rows = [{**call(1, "2026-06-02T15:00:30Z"), "s": None}]
+
+    def near(length: tuple[int, int]):  # noqa: ANN202
+        conn = case(rows)
+        conn.execute("UPDATE devices SET timezone = 'America/New_York'")
+        lengths = {"answered": [], "open": [], kind: ["call:1"]}
+        payload = json.dumps({"calls_with_two_lengths": lengths})
+        conn.execute("DELETE FROM source_coverage")
+        conn.execute(
+            "INSERT INTO source_coverage (source_id, importer, importer_version, payload_json)"
+            " SELECT id, 'ufdr', '1', ? FROM sources LIMIT 1",
+            (payload,),
+        )
+        a = instantiate("C1", "record_time", {
+            "person_ids": [Y, OWNER], "channels": ["call"], "window": NOON, "duration_s": length,
+        })  # fmt: skip
+        return NearestRecordCheck().after([a], run_checks(a, conn), conn)
+
+    got = near((1, 86_400))
+    assert bool(got) is named
+    assert not named or "One call is close: call:1" in got[0].detail
+    assert near((60, 90)) == []

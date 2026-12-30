@@ -32,7 +32,7 @@ NOT_CHECKED = (
     "<p>All of these words are the claim's own, not findings. Mabillon did not check whether any of"
     " them is right or is in the files.</p>"
 )
-NONE_SEARCHED = "<p>No record was searched for this claim, so none is shown here.</p>"
+NONE_SEARCHED = "<p>No record settles this claim, so none is shown here.</p>"
 BLOCK = (
     f"{NONE_SEARCHED}<details class='why-tech claim-words'><summary>What Mabillon picked out of"
     " this claim</summary><p><b>Names, phone numbers, dates, times, apps and quoted words:</b>"
@@ -148,6 +148,9 @@ TIMES = [
     "midnight",
     "2130 hrs",
     "3/9/2026",
+    "27 July",
+    "the 1st of May",
+    "9 Mar 2026",
 ]
 
 
@@ -172,6 +175,7 @@ def test_a_count_beside_to_is_not_a_time(reader):
     for words in ("ten to twelve calls", "hours before two", "minutes after nine calls"):
         assert not rw._WHEN.search(words), words
     assert not rw._TIME.search("one to two")
+    assert not rw._WHEN.search("Item 5 may hold it")
 
 
 def test_a_claim_with_only_side_assumptions_is_untested_too(reader):

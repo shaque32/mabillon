@@ -465,10 +465,13 @@ class CloudPort:
     cloud AI off for the case and runs it again, which labels the whole case locally (stored
     outputs are keyed by model, so no cloud label is reused). Any other failure (a refusal, an
     answer cut off) is recorded and that label dropped, as a local model's bad answer is.
+    With `drop_too_large`, so is a request too long for the model: a job that sends a whole
+    document would otherwise stop again at every resume.
     """
 
-    def __init__(self, cloud: OpenedRun) -> None:
+    def __init__(self, cloud: OpenedRun, drop_too_large: bool = False) -> None:
         self.cloud = cloud
+        self.drop_too_large = drop_too_large
 
     @property
     def stats(self) -> list[CallStat]:
@@ -489,7 +492,7 @@ class CloudPort:
         try:
             return self.cloud.port.generate(prompt, json_schema)
         except CloudError as e:
-            if e.sticky:
+            if e.sticky and not (self.drop_too_large and e.too_large):
                 raise CloudPaused(f"the cloud model stopped answering: {e.plain}") from e
             raise  # recorded as an error; the label is dropped
 
@@ -504,19 +507,22 @@ def open_cloud_run(
     schema: Mapping[str, Any] | None = None,
     reuse: bool = True,
     code_version: str | None = None,
+    timeout: float | None = None,
+    drop_too_large: bool = False,
 ) -> OpenedRun:
     """A model run on the cloud model for one job of a case that opted in to cloud AI (CLAUDE.md:
     every model job runs on the case's model). The same safeguards for every job: each request is
     written to the case's audit log before it is sent (SentLog), a sticky failure pauses the
     audit (CloudPort), and an unusable stored answer is asked again rather than reused.
     `cloud` is the case's CloudConfig (core/llm/cloud.py); `cloud_model` stands in for the API
-    in tests and the eval."""
+    in tests and the eval. `timeout` (seconds) is for a job whose answers take longer than the
+    client's usual limit; `drop_too_large` as in CloudPort."""
     if cloud_model is None:
         if cloud is None:
             raise ValueError("open_cloud_run needs the case's cloud config or a cloud model")
         from core.llm.cloud import ClaudeModel  # the network client is imported only here
 
-        cloud_model = ClaudeModel(cloud)
+        cloud_model = ClaudeModel(cloud, **({} if timeout is None else {"timeout": timeout}))
     up = open_run(
         conn,
         purpose,
@@ -527,7 +533,7 @@ def open_cloud_run(
         reuse_unusable=False,
         code_version=code_version,
     )
-    return OpenedRun(CloudPort(up), up.run, up.recorder, up.model_name)
+    return OpenedRun(CloudPort(up, drop_too_large), up.run, up.recorder, up.model_name)
 
 
 def open_job_run(
@@ -541,6 +547,8 @@ def open_job_run(
     schema: Mapping[str, Any] | None = None,
     reuse: bool = True,
     code_version: str | None = None,
+    timeout: float | None = None,
+    drop_too_large: bool = False,
 ) -> OpenedRun:
     """The run for one model job: on the cloud model when the case opted in (`cloud` or
     `cloud_model` given, open_cloud_run), else on the local model (open_run)."""
@@ -554,6 +562,8 @@ def open_job_run(
             schema=schema,
             reuse=reuse,
             code_version=code_version,
+            timeout=timeout,
+            drop_too_large=drop_too_large,
         )
     return open_run(
         conn, purpose, template, model=model, schema=schema, reuse=reuse, code_version=code_version

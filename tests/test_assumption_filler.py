@@ -4323,7 +4323,7 @@ def test_a_phone_app_or_a_short_name_is_read_in_the_joins(tmp_path):
     assert filler._apps_named_together(texted) == []
 
 
-@pytest.mark.parametrize("said", ["sent @northstar an SMS", "sent @northstar an iMessage"])
+@pytest.mark.parametrize("said", ["sent an SMS", "sent @northstar an iMessage"])
 def test_one_phone_app_on_an_app_holding_both_waits_for_an_expert(tmp_path, said):
     # "Native Messages" holds iMessage and SMS together, as LEAPP and a UFDR store them: a row
     # searched there finds an iMessage for "sent an SMS", and no check reads which of the two a
@@ -4338,6 +4338,10 @@ def test_one_phone_app_on_an_app_holding_both_waits_for_an_expert(tmp_path, said
     assert {a.template_id for a in made} == {"record_time", "sender", "event"}
     (event,) = [a for a in made if a.template_id == "event"]
     assert event.is_core and is_code_made(event.text)
+    # with a handle, "SMS" may be either app, so whom the message went to stays untested, as
+    # after "wrote to @northstar" (Arsh, 2026-11-10: a checked SUPPORTED proves who received it)
+    to = 'On March 12, 2026, PETROV sent @northstar an SMS: "need 2 more by friday".'
+    assert build_text(c, to, ClaimType.COMMUNICATION, answer)[0] == []
     plain = 'On March 12, 2026, PETROV wrote to @northstar: "need 2 more by friday".'
     made, _ = build_text(c, plain, ClaimType.COMMUNICATION, answer)
     assert sorted(a.template_id for a in made) == ["record_time", "sender"]
@@ -4679,7 +4683,8 @@ def test_more_findings_on_e3062bf(tmp_path):
         'friday", adding "try', "friday, try"
     )
     assert one.count('"') == 2, one
-    made, _ = build_text(c, one, ClaimType.COMMUNICATION, C05_ANSWER)
+    whole = [{**p, "quoted_text": one.split('"')[1]} for p in C05_ANSWER]
+    made, _ = build_text(c, one, ClaimType.COMMUNICATION, whole)
     assert {a.template_id for a in made} >= {"sender", "record_time"}
     # its second quote, which no row tests, needs an expert (CodeRabbit on #265)
     made, _ = build_text(c, wrapped, ClaimType.COMMUNICATION, C05_ANSWER)
@@ -5600,13 +5605,29 @@ def test_coderabbit_on_e5104e2_a_phone_is_searched_only_when_every_checked_row_s
         'On March 12, 2026, PETROV last wrote to @northstar: "need 2 more by friday".',
         # the party written first is the one the message went to
         'On March 12, 2026, PETROV received from @northstar: "need 2 more by friday".',
-        'On March 12, 2026, PETROV was sent a message by @northstar: "need 2 more by friday".',
-        'On March 12, 2026, PETROV was texted by @northstar: "need 2 more by friday".',
     ],
 )
 def test_claude_review_on_76ef80b_what_no_row_reads_gets_an_event(conn, text):
     made, filler = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
     assert "event" in {a.template_id for a in made}, (text, filler.drops)
+
+
+@pytest.mark.usefixtures("any_date_or_length")
+@pytest.mark.parametrize("act", ["sent a message", "texted"])
+def test_claude_review_on_76ef80b_a_passive_gets_an_event_from_its_sender_only(conn, act):
+    text = f'On March 12, 2026, PETROV was {act} by @northstar: "need 2 more by friday".'
+    right = [
+        {k: v for k, v in p.items() if k != "people"} | {"handles": ["@northstar"]}
+        if p["template_id"] == "sender"
+        else p
+        for p in C05_ANSWER
+    ]
+    made, filler = build_text(conn, text, ClaimType.COMMUNICATION, right)
+    assert "event" in {a.template_id for a in made}, (text, filler.drops)
+    # C05's own answer names PETROV as the sender, whom the message went to: nothing is tested
+    # (Claude duet on #399)
+    made, filler = build_text(conn, text, ClaimType.COMMUNICATION, C05_ANSWER)
+    assert made == [] and any("not its sender" in d.reason for d in filler.drops)
 
 
 @pytest.mark.parametrize(

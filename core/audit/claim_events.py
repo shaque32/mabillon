@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from core.audit import claim_against, claim_other, claim_said, claim_times
+from core.audit import claim_against, claim_marks, claim_other, claim_said, claim_times
 from core.audit import claim_answer as ca
 from core.audit.claim_reach import _COUNTS, _SENTENCE_END, _level
 from core.audit.claim_who import _ACTS, _JOINT, GOT, SENT, Someone, fits
@@ -72,10 +72,7 @@ def swapped(check: AnswerCheck, claim: str, parts: Sequence[Part]) -> str:
                              for m in _JOINT.finditer(read.text, v.end, q.start()))  # fmt: skip
                 if joined or _NOT_THEIR_OWN.search(claim[v.start : q.start()]):
                     break
-                words = f" {ca._words(q[1])} "
-                of.append(
-                    (q[0], [r for r in cited if r.group and words in f" {ca._words(r.text)} "])
-                )
+                of.append((q[0], [r for r in cited if r.group and claim_marks.holds(r.text, q[1])]))
         for said, rows in of:
             sent, got = (replace(who, side=x, verb="") for x in (SENT, GOT))
             if rows and all(fits(got, o) and not fits(sent, o) for o in check.who.on(rows)):
@@ -227,8 +224,8 @@ def another_day(check: AnswerCheck, claim: str, p: Part) -> str:
         if any((t.month, t.day) == dated[0][1:] for t in moments):
             return ""
         at = [ca._minute_of(t) for t in moments]
-        held = check._line_forms(r.id)[1]
-        if any(f" {ca._words(q)} " in held for q in ca._QUOTED.findall(claim)):
+        line = check.line(r.id)
+        if any(claim_marks.holds(line, q) for q in ca._QUOTED.findall(claim)):
             return ""
         if any(abs(t - w) <= 2 for ws in clocks for w in ws for t in at):
             return ""

@@ -78,7 +78,7 @@ def test_the_report_and_claim_page_cite_a_claims_quoted_forbidden_word(quoting, 
     app = App(tmp_path / "case.db", expert="Test Expert", port=8765)
     response = app.handle(Request("GET", "/claim", {"id": claim_id}, {"host": "127.0.0.1:8765"}))
     assert response.status == 200, response.text[:300]
-    assert "page withheld" not in response.text
+    assert "held this page back" not in response.text
     page = response.text
     assert page.count(f'<span class="q">{QUOTE}</span>') >= 3  # reason, assumption, search
 
@@ -134,5 +134,5 @@ def test_a_refusal_quoting_the_claims_own_words_still_gets_a_report(tmp_path, wo
     app = App(path, expert="Test Expert", port=8765)
     response = app.handle(Request("GET", "/claim", {"id": claim_id}, {"host": "127.0.0.1:8765"}))
     assert response.status == 200, response.text[:300]
-    assert "page withheld" not in response.text
+    assert "held this page back" not in response.text
     conn.close()

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from core import paths, pipeline
+from core import encryption, paths, pipeline
 from core.audit._llm_json import CloudPaused, ModelUnavailable
 from core.audit._local_model import ModelConfigError
 from core.audit.claim_search import Outcome
@@ -42,6 +42,8 @@ from core.support import errors as support_errors
 DEFAULT_SECONDS_PER_CALL = 43.0  # Qwen3-14B Q4 on a 24 GB Mac (Wave 3, PR #28)
 # Opus 5.5 at medium effort on case01: 493 calls in 1,558 s (cloud bench 2026-10-14c).
 CLOUD_SECONDS_PER_CALL = 3.2
+# how the note of an audit begins that stopped because its case closed (ui/app.py `_shut`)
+CASE_CLOSED = "stopped because the case closed"
 CALLS_PER_CLAIM = 25  # synthetic case01 after PR #29: 495 model calls for 20 claims
 SPEED_FILE = paths.settings_file("speed.json")
 MIN_CALLS_TO_MEASURE = 5
@@ -65,15 +67,17 @@ class Job:
     done: int = 0
     total: int = 0
     awake: str = ""
-    estimate_seconds: float | None = None  # the upfront estimate, kept for the progress page
     finished_at: datetime | None = None
     check: ModelCheck | None = None
     hashed: tuple[int, int] | None = None  # model check: bytes hashed of total
     components: pipeline.Components | None = None
-    cloud: bool = False  # an audit whose stance labels come from the cloud model
+    cloud: bool = False  # an audit's labels or a proposal's claims come from the cloud model
     # the claim search, which starts once every verdict is stored: claims searched of total
     searched: tuple[int, int] | None = None
     stop: threading.Event = field(default_factory=threading.Event)
+    closed: bool = False  # the case closed while this ran, so nothing it read may stay in memory
+    # why, when nobody pressed Stop (CASE_CLOSED): the audit log names the examiner otherwise
+    stopped: str = ""
 
     @property
     def running(self) -> bool:
@@ -86,7 +90,7 @@ class Job:
 
     def seconds_per_call(self) -> float | None:
         """Mean seconds per new model call in this job so far, once a few calls are made."""
-        comps = self.components  # read once: a finished cloud job drops it
+        comps = self.components  # read once: a finished job drops it
         return None if comps is None else measured_seconds(comps)
 
 
@@ -243,7 +247,8 @@ def audit_job(
             def progress(done: int, total: int, d: object) -> None:
                 job.done = done
                 if job.stop.is_set() and done < total:
-                    raise pipeline.RunStopped(f"stopped by {actor} after {done} of {total} claims")
+                    why = job.stopped or f"stopped by {actor}"
+                    raise pipeline.RunStopped(f"{why} after {done} of {total} claims")
 
             def searching(done: int, total: int) -> None:
                 job.searched = (done, total)
@@ -309,10 +314,25 @@ def audit_job(
             )
         finally:
             conn.close()
-            if cloud_opt_in:  # the cloud labeler holds the API key; locking must not leave it
-                job.components = None
+            job.components = None  # they hold the prompts sent, and on the cloud the API key
+            if job.closed:
+                encryption.forget_kept()
 
     return run
+
+
+NO_DAYS = (
+    " The AI did not say which day the undated paragraphs are about, so claims from them give"
+    " no date: add it where the document does."
+)
+LONG_DAYS = (
+    " The document is too long for the AI to read at once, so it was not asked which day the"
+    " undated paragraphs are about. Claims from them give no date: add it where the document does."
+)
+NO_LINKS = (
+    " The AI did not say what words such as \u201cthe same number\u201d point back to, so"
+    " claims that use them say no more than their own paragraph does."
+)
 
 
 def _search_ended(outcomes: Mapping[str, Outcome]) -> str:
@@ -343,8 +363,14 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
 
     def run(job: Job) -> None:
         from core.audit._llm_json import PromptMissingError
+        from core.audit.assumption_filler import forget_names
         from core.claims.left_out import repeats_a_kept_claim
-        from core.claims.propose import has_claims, load_paragraphs, propose_claims
+        from core.claims.propose import (
+            has_claims,
+            load_paragraphs,
+            propose_claims,
+            whole_document,
+        )
 
         conn = _open(job.db)
         try:
@@ -359,7 +385,9 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                 support_errors.note("propose", e)
                 job.end("failed", f"Claim proposal did not start: {e}.")
                 return
-            proposed = dropped = 0
+            whole = whole_document(conn)
+            proposed = dropped = cut = 0
+            no_days = long_days = no_links = False
             with keep_awake() as how:
                 job.awake = how
                 for p in todo:
@@ -370,27 +398,56 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
                             "claims proposed. Propose again to continue.",
                         )
                         return
-                    r = propose_claims(conn, extractor, [p])  # type: ignore[arg-type]
+                    r = propose_claims(conn, extractor, [p], whole=whole)  # type: ignore[arg-type]
                     proposed += len(r.claims)
                     dropped += sum(not repeats_a_kept_claim(d.reason) for d in r.drops)
+                    cut += len(r.cut)
+                    no_days |= r.days_failed and not r.days_too_long
+                    long_days |= r.days_too_long
+                    no_links |= r.links_failed
                     job.done += 1
             job.end(
                 "done",
-                f"{proposed} claims proposed from {job.total} paragraphs"
-                + (
-                    f"; {dropped} left out by the claim checks (step 2 names each paragraph)"
-                    if dropped
-                    else ""
-                )
-                + ". Accept, edit or remove each one.",
+                _proposed(job, proposed, dropped, cut)
+                + (NO_DAYS if no_days else "")
+                + (LONG_DAYS if long_days else "")
+                + (NO_LINKS if no_links else ""),
             )
         except ModelUnavailable as e:
             support_errors.note("propose", e)
-            job.end("failed", f"Claim proposal stopped after {job.done} paragraphs: {e}.")
+            read = f"{job.done:,} paragraph{'s' if job.done != 1 else ''}"
+            job.end("failed", f"Claim proposal stopped after {read}: {e}.")
         finally:
             conn.close()
+            forget_names()
+            if job.closed:
+                encryption.forget_kept()
 
     return run
+
+
+def _proposed(job: Job, claims: int, dropped: int, cut: int) -> str:
+    """ "Claude proposed 20 claims from 17 paragraphs."."""
+    who = "Claude" if job.cloud else "The AI on this computer"
+    read = f"{job.total:,} paragraph{'s' if job.total != 1 else ''}"
+    said = (
+        f"{who} proposed {claims:,} claim{'s' if claims != 1 else ''} from {read}."
+        if claims
+        else f"{who} read {read} and proposed no claim that passed its checks."
+    )
+    if dropped and claims:
+        were = "was" if dropped == 1 else "were"
+        said += (
+            f" {dropped:,} more {were} left out by the claim checks: step 3 names each paragraph."
+        )
+    if cut:
+        one = cut == 1
+        said += (
+            f" {cut:,} half sentence{' was' if one else 's were'} not sent to the AI, because "
+            f"words may be missing where {'it starts or ends' if one else 'they start or end'}: "
+            f"step 3 lists {'it' if one else 'them'}."
+        )
+    return said
 
 
 def model_check_job(model_check: ModelCheckFn) -> Callable[[Job], None]:

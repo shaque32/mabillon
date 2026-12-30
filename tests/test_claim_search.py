@@ -19,7 +19,7 @@ import pytest
 
 from core import pipeline
 from core.audit import claim_search as cs
-from core.audit import search_card
+from core.audit import search_card, zone_hold
 from core.audit._llm_json import (
     CloudPaused,
     load_prompt,
@@ -38,7 +38,12 @@ from core.llm.runtime import FakeModel as RuntimeFake
 from core.llm.runtime import GenerationParams
 from core.report.html import render_report
 from core.review import audit_log
-from core.review.actions import ReviewError, decide_claim_part, set_claim_status
+from core.review.actions import (
+    ReviewError,
+    answer_zone_question,
+    decide_claim_part,
+    set_claim_status,
+)
 from core.review.redecide import redecide
 from eval import run_pipeline as rp
 from tests.fake_model import FakeModel
@@ -403,6 +408,12 @@ def test_refused_quotes_are_not_kept_in_the_logged_reasons(conn):
 # ---------------------------------------------------------------- in an audit
 
 
+def _kept(conn) -> None:  # noqa: ANN001
+    """The examiner says that each phone kept its zone, or C10, on a day, waits unproven."""
+    for did, *_ in zone_hold.asked(conn):
+        answer_zone_question(conn, did, zone_hold.KEPT, EXAMINER)
+
+
 def _run(conn, respond=None, ids=("C05", "C10")):  # noqa: ANN001, ANN202
     """An audit of C05 (unproven) and C10 (contradicted), with the step on."""
 
@@ -430,6 +441,7 @@ def _log(conn, action: str) -> list[dict]:  # noqa: ANN001
 @pytest.fixture(scope="module")
 def audited(tmp_path_factory):  # noqa: ANN001, ANN201
     conn = rp.build_case("case01", tmp_path_factory.mktemp("cs_audit") / "case01.db")
+    _kept(conn)
     result = _run(conn)
     yield conn, result
     conn.close()
@@ -449,6 +461,7 @@ def _tables(conn) -> dict[str, list]:  # noqa: ANN001
 def test_the_step_is_off_by_default_and_changes_no_verdict_item_or_assumption(tmp_path, audited):
     assert pipeline.Components.__dataclass_fields__["claim_search"].default is None
     off = rp.build_case("case01", tmp_path / "off.db")
+    _kept(off)
     comps = _components(off, on=False)
     assert comps.claim_search is None and "claim_search" not in comps.names()
     result = pipeline.run_audit(off, comps, claim_ids=["C05", "C10"])
@@ -658,12 +671,13 @@ def test_the_claim_page_shows_each_part_with_its_records_and_takes_decisions(aud
     page = app.handle(Request("GET", "/claim", {"id": "C05"}, dict(host))).body.decode()
     assert "Accepted by Dana Reyes" in page and "Change this decision" in page
     log = app.handle(Request("GET", "/log", {}, dict(host))).body.decode()
-    assert "Accepted part 1 of the claim search" in log
+    said = re.sub(r"<[^>]+>", "", log)
+    assert "Accepted part 1 of what the claim search proposed for" in said
 
 
 def test_an_untested_claims_page_agrees_with_its_card(tmp_path):
-    """Its "No record was searched" holds only while the claim search did not search it, and a
-    record cited again by the next part is drawn once."""
+    """Its "No record settles this claim" stands only while the claim search did not search it, and
+    a record cited again by the next part is drawn once."""
     conn = rp.build_case("case01", tmp_path / "case01.db")
     call = ("call:item1:Call Log!9", "")
     text = claim(conn, "C09").text
@@ -677,7 +691,7 @@ def test_an_untested_claims_page_agrees_with_its_card(tmp_path):
     assert _run(conn, respond, ["C09"]).claim_search["C09"].outcome == "answered"
     conn.close()
     _, _, page = _page(tmp_path / "case01.db", "C09")
-    assert "No record was searched for this claim" not in page
+    assert "No record settles this claim" not in page
     assert "see <a href='#claim-search'>" in page and "is in the files.</p>" not in page
     card = page.split("id='claim-search'>", 1)[1].split("</section>", 1)[0]
     assert "Proposed by fake after 1 search of the phone records." in re.sub(r"<[^>]+>", "", card)
@@ -770,15 +784,16 @@ def test_the_progress_page_counts_the_search_and_stop_ends_it_after_the_claim(tm
     try:
         assert reached.wait(60), job.message
         page = _open_page(app, "/run")
-        assert "Every verdict is done. Searching the records: 0 of 2 claims searched." in page
-        assert "<progress class='run' max='2' value='0' aria-label='Claims searched'>" in page
-        assert "Stop after the current claim" in page and "by a rough estimate" not in page
+        assert "Every verdict is done. Mabillon is searching the records." in page
+        assert "0 of 2 claims searched" in page and "http-equiv='refresh'" in page
+        assert "<progress max='2' value='0' aria-label='Claims searched'>" in page
+        assert "Stop after the current claim" in page and "Run it again" not in page
         elsewhere = _open_page(app, "/claims")
         assert "It is searching the records: 0 of 2 claims searched." in elsewhere
         _stop(app)
-        assert "Stopping after the claim being searched now. Every verdict stands." in _open_page(
-            app, "/run"
-        )
+        page = _open_page(app, "/run")
+        assert "Stop is pressed. It finishes the claim it is on first." in page
+        assert "Stop after the current claim" not in page
     finally:
         go.set()
     _ended(job)
@@ -786,7 +801,9 @@ def test_the_progress_page_counts_the_search_and_stop_ends_it_after_the_claim(tm
     assert "The audit finished all 2 claims, and every verdict stands." in job.message
     assert "stopped after 1 of 2 claims" in job.message
     page = _open_page(app, "/run")
-    assert "Review the claims" in page and "did not finish" not in page
+    assert "every verdict stands. The claim search then stopped after 1 of 2 claims" in page
+    assert "did not finish" not in page.split("</style>", 1)[1]
+    assert "Mabillon is searching the records" not in page
     conn = sqlite3.connect(app.case.db)
     run = pipeline.last_run(conn)
     assert run is not None and set(run["manifest"]) == {"C05", "C04"}
@@ -837,7 +854,7 @@ def test_a_finished_search_is_said_and_a_broken_one_leaves_the_verdicts(tmp_path
     _ended(job)
     assert job.state == "failed" and "every verdict stands" in job.message
     assert "stopped after 1 of 2 claims: the model stopped." in job.message
-    assert "Review the claims" in _open_page(app, "/run")
+    assert "stopped after 1 of 2 claims: the model stopped." in _open_page(app, "/run")
     # a second audit asks nothing again for the claim already searched
     calls.clear()
     app, job = _audit_on_screen(tmp_path, lambda p: calls.append(p) or json.dumps(GOOD))

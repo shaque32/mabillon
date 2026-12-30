@@ -207,7 +207,7 @@ def test_it_reads_no_message_or_call_and_writes_nothing(conn):
     assert conn.total_changes == before
 
 
-def test_the_page_quotes_the_claims_words_and_says_no_record_was_searched(conn):
+def test_the_page_quotes_the_claims_words_and_says_no_record_settles_it(conn):
     text = "PETROV gave REYES <b>the signal</b> on March 9, 2026."
     raw = pages._claim_words(conn, SimpleNamespace(claim=_claim(text)))
     assert "<b>the signal" not in raw
@@ -215,9 +215,9 @@ def test_the_page_quotes_the_claims_words_and_says_no_record_was_searched(conn):
     assert cited[:3] == ["PETROV", "REYES", "March 9, 2026"]
     page = html.unescape(re.sub(r"<[^>]+>", " ", raw))
     seen, _, folded = raw.partition("<details")  # one line in view, both lists closed under it
-    assert "No record was searched" in seen and "PETROV" not in seen
+    assert "No record settles this claim" in seen and "PETROV" not in seen
     assert "PETROV" in folded and " open" not in folded.partition(">")[0]
-    assert "No record was searched for this claim, so none is shown here." in page
+    assert "No record settles this claim, so none is shown here." in page
     assert "Other words in the claim, which it did not pick out:" in page
     assert (
         "All of these words are the claim's own, not findings. Mabillon did not check whether"

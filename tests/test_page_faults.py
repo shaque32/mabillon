@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import time
 from datetime import UTC, datetime
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -18,14 +19,15 @@ import pytest
 from core import encryption
 from core.audit.invariants import check_report_text
 from core.casework import protect
-from core.contracts import ExcerptSplit, MatchMethod
+from core.contracts import ExcerptSplit, MatchMethod, SourceRef
 from core.db import CaseFileMissing, apply_schema, connect, connect_existing
+from core.enrich.records import TEXTS_APART
 from core.report.html import render_report
 from core.report.letter import letter_body, request_letter
 from core.report.record_names import Labels, RecordNames
 from core.report.restore import NO_RELATED, exhibit_section
 from core.restore.fold import fold
-from core.restore.match import WORD_RE, Index, find, find_every, verify
+from core.restore.match import WORD_RE, Body, Found, Index, find, find_every, verify, whole_numbers
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
 from core.restore.view import related_threads
 from core.review import audit_log
@@ -72,6 +74,13 @@ def _app(db: Path) -> App:
 
 def _get(app: App, path: str, **query: str):
     return app.handle(Request("GET", path, query, dict(HOST)))
+
+
+def _words(page: str) -> str:
+    """What a page says, as a reader sees it."""
+    main = re.sub(r"<svg.*?</svg>", "", page[page.index("<main") :], flags=re.S)
+    main = re.sub(r"</?(?:a|b|span|mark|small)\b[^>]*>", "", main)
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", main)).split())
 
 
 # ---------------------------------------------------------------- 1. the exhibit's count
@@ -217,15 +226,22 @@ def test_a_phrase_said_twice_is_found_at_the_messages_end() -> None:
 
 
 @pytest.mark.parametrize(
-    ("excerpt", "body"),
+    ("excerpt", "body", "beside"),
     [
-        ("meet me at 8:03 PM", "meet me at"),  # the time may be the message's own last word
-        ("call at 9:00", "call at"),
-        ("MEET ME AT 8:00 PM\nneed 2 more by friday", "need 2 more by friday"),  # no name
-        ("Danny 8:00 PM\nneed 2 more by friday", "need 2 more by friday"),  # not in this case
+        # the time may be the message's own last word
+        ("meet me at 8:03 PM", "meet me at", "8:03 PM"),
+        ("call at 9:00", "call at", "9:00"),
+        # no name
+        (
+            "MEET ME AT 8:00 PM\nneed 2 more by friday",
+            "need 2 more by friday",
+            "MEET ME AT 8:00 PM",
+        ),
+        # not in this case
+        ("Danny 8:00 PM\nneed 2 more by friday", "need 2 more by friday", "Danny 8:00 PM"),
     ],
 )
-def test_words_or_a_time_the_match_does_not_cover_are_said(conn, db, excerpt, body) -> None:
+def test_words_or_a_time_the_match_does_not_cover_are_said(conn, db, excerpt, body, beside) -> None:
     rid = conn.execute("SELECT id FROM messages WHERE body = 'its done' LIMIT 1").fetchone()[0]
     with conn:
         conn.execute("UPDATE messages SET body = ? WHERE id = ?", (body, rid))
@@ -236,9 +252,16 @@ def test_words_or_a_time_the_match_does_not_cover_are_said(conn, db, excerpt, bo
     cannot = "Mabillon cannot tell whether it is a name or time printed beside the message or part"
     m = load_matches(conn, load_excerpts(conn, ex.id)[0].id)[0]
     app = _app(db)
-    for page in (render_report(conn), _get(app, "/exhibit", id=ex.id).text):
-        assert said in page and cannot in page
-    assert cannot in _get(app, "/exhibit/match", id=m.id).text
+    html = render_report(conn)
+    assert said in html and cannot in html
+    # the screen names the very words, on the exhibit's page and on its line's
+    for path, id in (("/exhibit", ex.id), ("/exhibit/match", m.id)):
+        page = _words(_get(app, path, id=id).text)
+        assert (
+            f"“{beside}” beside these words was not compared. It may be a name or a time, or part "
+            "of the message."
+        ) in page
+        assert "word for word" not in page
 
 
 def test_a_known_name_and_time_in_front_need_no_warning(conn) -> None:
@@ -258,17 +281,32 @@ def test_an_exhibit_searched_before_the_change_shows_no_count(conn, db) -> None:
         )
     html = render_report(conn)
     check_report_text(html)
+    assert "0 of 1" not in html and "earch again" in html and "older matcher version" in html
     app = _app(db)
-    for page in (html, _get(app, "/exhibits").text, _get(app, "/exhibit", id=ex.id).text):
+    for page in (_get(app, "/exhibits").text, _get(app, "/exhibit", id=ex.id).text):
         assert "0 of 1" not in page and "earch again" in page
-        assert "older matcher version" in page
+        assert "last searched by an older version of Mabillon" in page
 
 
 def test_a_long_exhibit_is_counted_in_time(conn) -> None:
-    ex = _add(conn, "Danny: we - go (now) 8:03 PM\n" * 2000, "block")
     start = time.perf_counter()
+    ex = _add(conn, "Danny: we - go (now) 8:03 PM\n" * 2000, "block")
+    added = time.perf_counter()
     tally(conn, ex.id)
-    assert time.perf_counter() - start < 5  # it took 50 s at this length
+    assert time.perf_counter() - added < 5  # it took 50 s at this length
+    assert added - start < 60  # it took 265 s where 10 s were enough
+
+
+def test_a_line_of_many_label_marks_is_searched_in_time() -> None:
+    """Twenty places where a label might end, over 2,000 messages that hold every word."""
+    words = [f"word{chr(97 + i)}" for i in range(22)]
+    line = " - ".join(words[:-1]) + " 5 " + words[-1]
+    held = " ".join(words)
+    index = Index([Body(str(i), "s", str(i), f"{held} {i}") for i in range(2000)])
+    for search in (find, find_every):
+        start = time.perf_counter()
+        assert not search(line, index).found
+        assert time.perf_counter() - start < 10  # it took 76 s
 
 
 def test_a_message_a_part_not_counted_was_found_in_is_not_called_left_out(conn) -> None:
@@ -358,14 +396,21 @@ def test_the_same_words_with_other_marks_are_said_as_such(conn, db, line, warned
     assert "- Exhibit 4:" not in letter and "1 quoted message is not listed as not" in letter
     assert ("(Exhibit 4: 1), but the exhibit prints words" in letter) is warned
     assert ("a message holds the same words" in letter) is not warned
-    app = _app(db)
-    for page in (render_report(conn), _get(app, "/exhibit", id=ex.id).text):
-        check_report_text(page)
-        assert "0 of 1 quoted message found" in page and "Not found word for word." in page
-        assert "For 1 more, a message holds the same words with different punctuation" in page
-        assert "Not found in the messages searched" not in page.split("Exhibit text as pasted")[0]
-        assert locator in page
-        assert ("in front of the words was not compared" in page) is warned
+    html = render_report(conn)
+    check_report_text(html)
+    assert "0 of 1 quoted message found" in html and "Not found word for word." in html
+    assert "For 1 more, a message holds the same words with different punctuation" in html
+    assert "Not found in the messages searched" not in html.split("Exhibit text as pasted")[0]
+    assert locator in html
+    assert ("in front of the words was not compared" in html) is warned
+    page = _get(_app(db), "/exhibit", id=ex.id).text
+    check_report_text(page)
+    said = _words(page)
+    assert "Its one message is in the phone records only with other punctuation." in said
+    assert "Not found" not in said and "not found" not in said
+    sheet, row = locator.split("!")  # as every message on the screen is named, in the last fold
+    assert f"{sheet} sheet" in said and f"<tr><td>{row}</td>" in page
+    assert ("in front of these words was not compared" in said) is warned
 
 
 @pytest.mark.parametrize("words", ["need 2 more by friday", "need 2 more, by friday"])
@@ -428,6 +473,11 @@ def test_another_symbol_or_number_is_never_called_other_punctuation(conn, quoted
         ("bring $500, to the lot", "Bring $500 to the lot"),
         ("sure thing, boss 👍🏽", "sure thing boss 👍"),
         ("call 555-1234, now", "call 555 1234 now"),
+        ("see you 12/25, 2 of us are coming", "see you 12/25,2 of us are coming"),
+        ("be here at 5pm. 2 of us are coming", "be here at 5pm.2 of us are coming"),
+        ("bring 2, 3, 4 or 5", "bring 2,3,4 or 5"),
+        ("call 555-0199, 2 of us", "call 555-0199,2 of us"),
+        ("see you tmrw. 2 of us", "see you tmrw.2 of us"),
         ("be there 5 - 6 pm, ok", "be there 5–6 pm ok"),
         ("got 2.5 kilos, for him", "got 2.5 kilos for him"),
         ("half, so ½ kilo", "half so 1/2 kilo"),
@@ -449,6 +499,21 @@ def test_an_exhibit_lists_only_the_messages_with_other_punctuation(conn) -> None
     section = exhibit_section(conn, ex)
     assert "The same words with different punctuation are in 1 message, so" in section
     assert "bring $500 to the lot" in section and "€500" not in section
+
+
+def test_an_exhibit_shows_the_message_with_another_symbol_and_still_calls_it_a_miss(conn) -> None:
+    _say(conn, "bring €500 to the lot")
+    ex = _add(conn, "bring $500 to the lot")
+    section = exhibit_section(conn, ex)
+    assert "0 of 1 quoted message found" in section
+    assert "Not found in the messages searched." in section
+    assert (
+        "The same words with other symbols or numbers are in 1 message. Check this line against "
+        "the exhibit." in section
+    )
+    assert "bring €500 to the lot" in section and "different punctuation" not in section
+    letter = request_letter(conn)
+    assert "Exhibit 4: 1 of 1 quoted message not located" in letter and "€500" not in letter
 
 
 def test_both_kinds_are_counted_apart(conn) -> None:
@@ -630,8 +695,8 @@ def test_a_case_with_no_phone_file_is_not_called_a_full_extraction(tmp_path) -> 
     assert request_letter(c) is None and "full extraction" not in letter_body(c)
     c.close()
     page = _get(_app(db), "/request-letter")
-    assert "No phone file is in this case yet" in page.text
-    assert "recorded as a full extraction" not in page.text
+    assert "No phone files yet" in page.text
+    assert "No request letter needed" not in page.text and "as a full extraction" not in page.text
 
 
 # ---------------------------------------------------------------- 3. related threads
@@ -699,9 +764,11 @@ def test_a_shared_person_is_named_and_never_by_an_id(conn, db) -> None:
     _link(conn, "7001001", "7001002")
     ex = _add(conn, "need 2 more by friday")
     (m,) = load_matches(conn, load_excerpts(conn, ex.id)[0].id)
-    for page in (render_report(conn), _get(_app(db), "/exhibit/match", id=m.id).text):
-        said = re.findall(r"Shares (.*?)\.</", page)
-        assert any("Dana Reyes" in s for s in said) and "person:" not in "".join(said)
+    said = re.findall(r"Shares (.*?)\.</", render_report(conn))
+    assert any("Dana Reyes" in s for s in said) and "person:" not in "".join(said)
+    page = _words(_get(_app(db), "/exhibit/match", id=m.id).text)
+    (said,) = re.findall(r"Matched on (.*?)\.", page)
+    assert "Dana Reyes" in said and "person:" not in page
 
 
 # ---------------------------------------------------------------- 4. a missing case file
@@ -747,8 +814,9 @@ def test_a_missing_case_file_closes_the_case_and_is_not_replaced(db, what: str) 
 
 @pytest.mark.parametrize("name", ["Deleted texts", "US v. Leader", "Leader"])
 @pytest.mark.parametrize("gone", ["folder", "file"])
+@pytest.mark.parametrize("asked", ["/setup", "/cases"])
 def test_a_missing_case_with_a_name_mabillon_never_prints_says_why_it_closed(
-    tmp_path, name, gone
+    tmp_path, name, gone, asked
 ) -> None:
     app = App(home=tmp_path / "cases", port=8765, model_check=None)
     for path, fields in (("/expert", {"name": "Test Expert"}), ("/case/new", {"name": name})):
@@ -756,10 +824,14 @@ def test_a_missing_case_with_a_name_mabillon_never_prints_says_why_it_closed(
     case = app.case
     assert case is not None
     (case.folder if gone == "folder" else case.db).rename(tmp_path / "unplugged")
-    assert _get(app, "/setup").status == 303 and app.case is None
-    page = _get(app, "/cases")
-    assert page.status == 200 and "Case closed: case.db is not in" in page.text
-    assert str(case.folder) in page.text  # where to put it back
+    page = _get(app, asked)
+    assert app.case is None and str(case.folder) in page.text  # where to put it back
+    said = _words(page.text)
+    if asked == "/cases":
+        assert page.status == 200 and "Case closed: case.db is not in" in said
+    else:  # a page of its own says it
+        assert page.status == 404 and f"Case {gone} not found" in said
+        assert "Nothing was changed. The case is closed until" in said
 
 
 def test_an_upload_to_a_missing_case_makes_nothing(db) -> None:
@@ -794,9 +866,424 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
     assert app.recovery is not None and app.case is not None
     case, key = app.case, app.recovery[1]
     away = case.folder.rename(tmp_path / "unplugged")
-    assert _get(app, "/setup").status == 303 and app.case is None
+    assert _get(app, "/setup").status == 404 and app.case is None
     away.rename(case.folder)  # plugged in again
     assert protect.is_locked(case)
     encryption.unlock(case.db, PASS)
     app.open_case(case)
     assert key in _get(app, "/setup").text
+
+
+# ---------------------------------------------------------------- a number cut short
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("grab 2", "grab 2.5 kilos"),
+        ("grab 2... by friday", "grab 2.5 kilos by friday"),
+        ("bring me 1", "bring me 1,500"),
+        ("be here at 5", "be here at 5:30"),
+        ("we want 1", "we want 1/2 kilo"),
+        ("he took 50", "he took 50% of it"),
+        ("he took 50", "he took 50 % of it"),
+        ("500 to the lot", "bring $500 to the lot"),
+        ("he will pay 500", "he will pay 500€ now"),
+        ("5 now ok", "-5 now ok"),
+        ("5 now ok", "\u20135 now ok"),
+        ("nuzhno 2", "нужно 2,5 кило"),
+        ("have 2", "have 2 1/2"),
+        ("have 2", "have 2 ½ kilos"),
+        ("have, 2", "have 2 1/2 ok"),
+        ("1/2 kilos of it", "2 1/2 kilos of it"),
+        ("6 kilos", "bring 5\u20136 kilos"),
+        ("6 kilos", "bring 5-6 kilos"),
+        ("6 kilos", "2 1/2-6 kilos"),
+        ("bring $5", "bring $5-$10"),
+        ("call 555", "call 555-1234 now"),
+        ("1234 now", "call 555-1234 now"),
+        ("moved 12", "moved 12-25-2026"),
+        ("he owes 20", "he owes 20\u00a0000"),
+        ("he owes 20", "he owes 20\u202f000 now"),
+        ("000 by monday", "20\u202f000 by monday"),
+        ("he paid 5", "he paid 5'000"),
+        ("he paid 5", "he paid 5\u2019000 now"),
+        ("grab 2", "grab 2\uff0e5 kilos"),
+        ("grab 2", "grab 2\u200b.5 kilos"),
+        ("he is 5", "he is 5\u203210"),
+        ("500 to the lot", "bring \uff04500 to the lot"),
+        ("he took 50", "he took 50\uff05 of it"),
+        ("500 to the lot", "bring $ 500 to the lot"),
+        ("500 to the lot", "bring \u20ac\u00a0500 to the lot"),
+        ("1 kilo ok", "bring ½-1 kilo ok"),
+        ("we want ½", "we want ½-1 kilo"),
+        ("6 pm ok yes", "5-6 pm ok yes"),
+        ("He Owes 20", "he owes 20\u202f000"),
+        ("we want about 2", "we want about 2 1/2 kilos"),
+        ("500 for the car: call me now", "$500 for the car: call me now"),
+        ("he owes 5", "he owes 5$ 20 now"),
+        ("we want 2", "we want 2 3/5 kilos"),
+        ("we want 2", "we want 2 1/16 oz"),
+        ("we want 2", "we want 2  1/2"),
+        ("500 to the lot", "bring $  500 to the lot"),
+        ("he took 50", "he took 50 \t% of it"),
+        ("we want about 2", "we want about 2 1/2 thousand"),
+        ("he is 5", "he is 5`10"),
+        ("he is 5", "he is 5\u00b410 tall"),
+        ("he owes 1,500", "he owes 1,500.50 now"),
+        ("he owes 1", "he owes 1.500,50 now"),
+        ("he owes 1,50", "he owes 1,50,000 now"),
+        ("he owes 1", "he owes 1,50,000 now"),
+        ("born 12", "born 12.25.2001"),
+        ("нужно около 2", "нужно около 2 1/2 кило"),
+        ("приеду на 2", "приеду на 2 1/2 часа"),
+        ("nuzhno okolo 2", "нужно около 2 1/2 кг"),
+        ("he took \u0665\u0660", "he took \u0665\u0660\u066a of it"),
+        ("we want 1,500", "we want 1,500 ½ pills"),
+        ("we want 1,500", "we want 1,500 1/2 pills"),
+        ("we want 2", "we want 2 3/5 thousand"),
+        ("he took about 2", "he took about 2 1/2% of it"),
+        ("paid \u0662", "paid \u0662\u066b\u0665 now"),
+        ("20 now ok", "he owes 5 $20 now ok"),
+        ("I owe 900-1200", "I owe 900-1200.50"),
+        ("bring $500-1000", "bring $500-1000.50"),
+        ("bring $500-1000", "bring $500-1000.5"),
+        ("bring 500-1000", "bring 500-1000,50 euros"),
+        ("send 0", "send 0,0345 btc"),
+        ("send 1", "send 1,2345 btc"),
+        ("pay 1234", "pay 1234,567 kg"),
+        ("fetch 2", "fetch 2,5/3,5 kilos"),
+    ],
+)
+def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None:
+    _say(conn, held)
+    ex = _add(conn, quoted)
+    index = Index.from_db(conn)
+    assert not find(quoted, index).found and not find_every(quoted, index).found
+    (lk,) = exhibit_lookups(conn, ex.id, index)
+    assert (lk.found, lk.loose) == (0, 0) and not lk.places
+    assert "Exhibit 4: 1 of 1 quoted message not located" in request_letter(conn)
+    if "..." not in quoted and "½" not in quoted:
+        assert (lk.near, len(lk.hits), lk.before) == (1, 1, "")
+        assert "with other symbols or numbers are in 1 message" in lookup_note(lk)
+        assert "with other symbols or numbers are in 1 message" in exhibit_section(conn, ex)
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("grab 2", "grab 2. ok"),
+        ("grab 2", "grab 2, ok"),
+        ("grab 2", "grab 2.5, no: grab 2"),
+        ("$500 to the lot", "bring $500 to the lot"),
+        ("grab 2.5", "grab 2.5 kilos"),
+        ("6 pm ok yes", "5 - 6 pm ok yes"),
+        ("room 12", "room 12-B"),
+        ("have 2 1/2", "have 2 1/2 kilos"),
+        ("have 2 ½", "have 2 ½ kilos"),
+        ("bring 5-6 kilos", "bring 5\u20136 kilos now"),
+        ("call 555-1234", "call 555-1234 now"),
+        ("moved 2026-12-25", "moved 2026-12-25 ok"),
+        ("he owes 20 000", "he owes 20\u00a0000 now"),
+        ("he paid 5'000", "he paid 5\u2019000 now"),
+        ("table 5", "table 5 200 people"),
+        ("table 5", "table 5\n1/2 kilo"),
+        ("table 5", "table 5\u00a0now"),
+        ("open at 8:30", "open at 8:30 1/2/2026"),
+        ("room 5", "room 5 12/25"),
+        ("be here at 8", "be here at 8 3/16"),
+        ("be here at 8", "be here At 8 1/4"),
+        ("20 back", "he paid 500 $ 20 back"),
+        ("$ 20 back", "he paid 500 $ 20 back"),
+        ("he paid 500", "he paid 500 $ 20 back"),
+        ("$ 200 for gas", "he paid 500\n$ 200 for gas"),
+        ("he paid 500", "he paid 500\n$ 200 for gas"),
+        ("5 more minutes", "ok ,5 more minutes"),
+        ("be here @ 8", "be here @ 8 1/4"),
+        ("be here @8", "be here @8 1/4"),
+        ("be here at 8", "be here at  8 1/4"),
+        ("be here at 8", "be here at 8 1/4 in the morning"),
+        ("be here at 8", "be here at 8\u20142 cars are coming"),
+        ("table 5", "table 5\n\n½ kilo"),
+        ("table 5", "table 5\u20281/2 kilo of it"),
+        ("be here at 5pm", "be here at 5pm.2 of us are coming"),
+        ("2 of us are coming", "be here at 5pm.2 of us are coming"),
+        ("be here at 5:30", "be here at 5:30,2 of us are coming"),
+        ("bring 2kg", "bring 2kg,3kg of flour"),
+        ("see you monday 8", "see you monday 8 1/4"),
+        ("приди в 8", "приди в 8 1/2"),
+        ("5pm at the lot", "meet tmrw -5pm at the lot"),
+        ("5:30 at the lot", "meet tmrw \u20135:30 at the lot"),
+        ("5 kilos of flour", "list:\n-5 kilos of flour\n-6 bags"),
+        ("5 kilos of flour", "-5 kilos of flour\n-6 bags"),
+        ("6 bags of flour", "get:\n -5 kilos of rice\n -6 bags of flour"),
+        ("5 kilos of rice", "-5 kilos of rice\n\n-6 bags of flour"),
+        ("see you 12/25", "see you 12/25,2 of us are coming"),
+        ("be here at 5:30", "be here at 5:30.2 of us are coming"),
+        ("bring 2", "bring 2,3,4 or 5"),
+        ("4 or 5", "bring 2,3,4 or 5"),
+        ("call 212-555-0199", "call 212-555-0199,212-555-0133"),
+        ("call 555-1234", "call 555-1234.2 of us are here"),
+        ("call 555-1234", "call 555-1234 1/2 hour before you come"),
+        ("1/2 hour before", "call 555-1234 1/2 hour before you come"),
+        ("call 5551234", "call 5551234,5559876"),
+        ("the code is 4821", "the code is 4821,3390 is old"),
+        ("call 5551234", "call 5551234,12/25 is fine"),
+        ("moved 2026-12-25", "moved 2026-12-25,2 of us are here"),
+        ("bring 1,500", "bring 1,500,2 of us are coming"),
+        ("he owes 20", "he owes 20 \u00a0000 now"),
+        ("be here around 8", "be here around 8 1/4 ok"),
+        ("be here til 8", "be here til 8 1/4 ok"),
+        ("tomorrow: call me now", "$500 for the car: call me now"),
+        ("$ 500 to the lot", "bring $ 500 to the lot"),
+        ("we want ½-1 kilo", "we want ½-1 kilo now"),
+        ("grab 2\uff0e5", "grab 2.5 kilos"),
+        ("6 kilos", "5-6 kilos, no: 6 kilos"),
+        ("we meet at 8", "we meet at 8 pm"),
+        ("nuzhno 2", "нужно 2 кило"),
+    ],
+)
+def test_a_whole_number_at_either_end_is_found(conn, quoted, held) -> None:
+    _say(conn, held)
+    index = Index.from_db(conn)
+    assert find(quoted, index).total == find_every(quoted, index).total == 1
+
+
+@pytest.mark.parametrize("before", ["", "$", "€ ", "-", "-$", "$  ", "\uff04", "$\u200e"])
+@pytest.mark.parametrize("after", ["", "%", " %", "€", " €", "  \u200f€", "\uff05"])
+@pytest.mark.parametrize("glue", ["for ", "for,", "for:", "for\n"])
+def test_no_cut_of_any_written_number_is_found(before, after, glue) -> None:
+    """Every number form with every sign: found whole, and never by a piece of it."""
+    forms = {
+        "2.5": "2 5",
+        "1,500": "1 500",
+        "8:30": "8 30",
+        "5-6": "5 6",
+        "5\u20136": "5 6",
+        "5'000": "5 000",
+        "20\u202f000": "20 000",
+        "2 1/2": "2 1/2",
+        "2  ½": "2 ½",
+        "2½-3": "2½ 3",
+        "555-1234": "555 1234",
+    }
+    for form, pieces in forms.items():
+        number = before + form + after
+        index = _index(f"ask him{glue}{number} ok now")
+        assert find(f"him{glue}{number} ok", index).total == 1, number
+        first, last = pieces.split(" ", 1)
+        cuts = [f"him{glue}{before}{first}", f"{last}{after} ok now"]
+        dash_only = before == "-" and (form == "8:30" or glue == "for\n")  # "-8:30", a list's line
+        if before and not dash_only:
+            cuts.append(f"{form}{after} ok now")
+        if after:
+            cuts.append(f"him{glue}{before}{form}")
+        for quote in cuts:
+            assert not find(quote, index).found, (quote, number)
+            assert not find_every(quote, index).found, (quote, number)
+
+
+def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) -> None:
+    _say(conn, "$500 for the car: call me now", "ok call me now")
+    line = "500 for the car: call me now"
+    index = Index.from_db(conn)
+    assert not find(line, index).found and not find_every(line, index).found
+    section = exhibit_section(conn, _add(conn, line))
+    assert "0 of 1 quoted message found" in section
+    assert "are in 1 message. Check" in section and "$500 for the car" in section
+    assert "ok call me now" not in section
+    assert "1 of 1 quoted message not located" in request_letter(conn)
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        *(
+            (f"owe him 500{mark}call now", (f"owe him {number}{mark}call now",))
+            for mark in (": ", " - ", " \u2013 ", ") ", "] ", "| ")
+            for number in ("500.50", "500,50", "-500", "1,500", "2 500", "$500", "500%", "500k")
+        ),
+        ("owe him 2: call now", ("owe him 2 1/2: call now",)),
+        ("owe him 500: call now", ("owe him 500.50, call now",)),
+        ("owe him 500: call now", ("owe him 900: call now",)),
+        ("$500 for the car: call me now", ("\u20ac500 for the car: call me now",)),
+        ("500 for the car: call me now", ("$500 for the car: call me now", "ok call me now")),
+        ("Petrov: owe him 500", ("Petrov: owe him $500", "owe him 500")),
+        ("owe him 5.50: call now", ("owe him 550: call now",)),
+        ("owe him 5-6: call now", ("owe him 56: call now",)),
+        ("owe him 15: call now", ("owe him 5: call now",)),
+        ("$500: call me now", ("\u20ac500: call me now",)),
+        ("$500: call me now", ("$900: call me now",)),
+        *(
+            (f"{mine}{mark}{words}", (f"{theirs}{mark}{words}",))
+            for mark in (": ", " - ", ") ")
+            for mine, theirs, words in (
+                ("owe him -500", "owe him 500", "call now"),
+                ("owe him 50%", "owe him 50", "call now"),
+                ("owe him 5.50", "owe him 550", "call now"),
+                ("owe him -$500", "owe him $500", "call now"),
+                ("-$500", "$500", "call me now"),
+                ("нужно -500", "nuzhno 500", "pozvoni seychas"),
+            )
+        ),
+        # the number stands in front of the second mark only
+        ("he owes - 900: call me now", ("he owes - 500: call me now",)),
+        ("Petrov: 900 - call me", ("Petrov: 500 - call me",)),
+        ("owe him 500 ... for it: call now", ("owe him 500.50 ok for it: call now",)),
+        ("nuzhno 500: pozvoni seychas", ("нужно 500.50: pozvoni seychas",)),
+        ("нужно 500: call now", ("nuzhno 500.50: call now",)),
+        ("owe him 500: call now 8:03 PM", ("owe him 500.50: call now",)),
+    ],
+)
+def test_the_last_words_are_no_match_where_the_line_has_another_number(conn, line, held) -> None:
+    held = tuple(t.replace("2 500", "2\u00a0500") for t in held)
+    _say(conn, *held)
+    index = Index.from_db(conn)
+    assert not find(line, index).found and not find_every(line, index, times=True).found
+    lk = look_up(conn, line, 1, index)
+    assert (lk.found, lk.loose, lk.near) == (0, 0, 1)
+    lk = look_up(conn, line.removesuffix(" 8:03 PM"), 1, index, whole=True)
+    assert (lk.found, lk.loose) == (0, 0) and "Found in" not in lookup_note(lk)
+    section = exhibit_section(conn, _add(conn, line))
+    assert "0 of 1 quoted message found" in section
+    assert "same words with other symbols or numbers are in 1 message. Check" in section
+    assert "1 of 1 quoted message not located" in request_letter(conn)
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        ("Petrov: owe him 500", ("owe him 500",)),
+        ("Petrov 3/14/2026: owe him 500", ("owe him 500", "owe him 500.50")),
+        ("Exhibit 3: call me now", ("call me now",)),
+        ("3) call me now", ("4) call me later", "call me now")),
+        ("3) call me now", ("4) call me now",)),  # a list's own number says nothing
+        ("owe him 1500: call now", ("owe him 1,500: call now",)),
+        ("owe him 5 \u20ac: call now", ("owe him \u20ac5: call now",)),
+        ("owe him 500: call now", ("owe him 500: call now", "owe him 500.50: call now")),
+        ("owe him: call now", ("owe her 500: call now",)),
+    ],
+)
+def test_the_last_words_still_match_where_no_message_has_another_number(conn, line, held) -> None:
+    _say(conn, *held)
+    index = Index.from_db(conn)
+    assert find(line, index).total == 1 and len(find_every(line, index).found) == 1
+
+
+@pytest.mark.parametrize(
+    ("line", "held", "found"),
+    [
+        # 13 is not a longer 3, nor 15 a longer 5
+        ("3) call me now", ("13) call me now", "call me now"), {0, 1}),
+        ("3) call me now", ("3.5) call me now", "call me now"), set()),
+        ("Petrov: bring 5 now", ("Petrov: bring 15 now", "bring 5 now"), {1}),
+        ("Petrov: bring 5 now", ("Petrov: bring 5.5 now", "bring 5 now"), set()),
+        ("owe him 5: call me now", ("owe him 15: call me now", "call me now"), set()),
+        # another label, pasted in a message, and the message's own time
+        ("Petrov 8:03 PM: call me now", ("Petrov 8:14 PM: call me now", "call me now"), {0, 1}),
+        ("Petrov 3/14/2026, 8:03 PM: bring 5", ("Petrov 3/15/2026, 8:03 PM: bring 5",), {0}),
+        ("Petrov 8:03 PM: bring 5 now", ("Petrov 8:03 PM: bring 5.5 now", "bring 5 now"), set()),
+        ("see you at 8:03 PM: call me now", ("see you at 8:14 PM: call me now",), set()),
+        # one amount with a Cyrillic or a Latin letter
+        ("он должен 500к: позвони мне", ("он должен 500k, позвони мне",), {0}),
+        ("он должен 500к: позвони мне", ("он должен 900k, позвони мне",), set()),
+        # the marks inside a number are its own; those between thousands are not
+        ("owe him 5.50: call now", ("owe him 550: call now",), set()),
+        ("owe him 5.50: call now", ("owe him 5,50, call now",), {0}),
+        ("owe him 5.50: call now", ("owe him 5.50, call now",), {0}),
+        ("owe him 1,500: call now", ("owe him 1500: call now",), {0}),
+        ("owe him 5-6: call now", ("owe him 56: call now",), set()),
+        ("he left at 8.30: call now", ("he left at 8:30: call now",), {0}),
+        ("ask 555-1234: call now", ("ask 5551234: call now",), {0}),
+        # an amount of money alone is no number of a list
+        ("$500: call me now", ("\u20ac500: call me now",), set()),
+        ("$500: call me now", ("$900: call me now",), set()),
+        ("$500: call me now", ("$500 call me now",), {0}),
+        ("$500: call me now", ("call me now",), {0}),
+        ("500 $: call me now", ("$500: call me now",), {0}),
+    ],
+)
+def test_only_another_number_before_the_mark_refuses_the_last_words(line, held, found) -> None:
+    index = Index([Body(str(i), "s", str(i), text) for i, text in enumerate(held)])
+    assert {int(f.record_id) for f in find_every(line, index, times=True).found} == found
+    assert {int(f.record_id) for f in find(line, index).found} == found
+
+
+@pytest.mark.parametrize(
+    ("quoted", "held"),
+    [
+        ("Petrov: 500 to the lot", "$500 to the lot"),
+        ("Boris: nuzhno 2", "нужно 2,5 кило"),
+    ],
+)
+def test_a_document_quote_with_a_label_still_marks_the_message(conn, quoted, held) -> None:
+    _say(conn, held)
+    lk = look_up(conn, quoted, 1, Index.from_db(conn), whole=True)
+    assert (lk.found, lk.loose, lk.near, lk.cut_part, len(lk.hits)) == (0, 0, 0, 1, 1)
+    assert not lk.places
+    assert lookup_note(lk) == (
+        "The whole quote was not found. Only the words after a colon or dash, with other symbols "
+        "or numbers, are in 1 message, so it is not placed and it is marked as may be quoted."
+    )
+
+
+def test_a_quote_with_only_a_quotation_mark_in_front_has_no_label(conn) -> None:
+    """Nothing says "after a colon or dash" of a quote that has neither."""
+    _say(conn, "нужно 2,5")
+    lk = look_up(conn, "'nuzhno 2'.", 1, Index.from_db(conn), whole=True)
+    assert (lk.found, lk.near, lk.cut_part, lk.before) == (0, 1, 0, "")
+    assert "colon" not in lookup_note(lk) and "with other symbols or numbers" in lookup_note(lk)
+
+
+def test_a_document_quote_found_by_its_last_words_says_what_else_holds_them(conn) -> None:
+    _say(conn, "500 to the lot", "$500 to the lot")
+    lk = look_up(conn, "Petrov: 500 to the lot", 1, Index.from_db(conn), whole=True)
+    assert (lk.found, lk.cut_part, len(lk.hits), lk.part) == (1, 1, 2, True)
+    assert lookup_note(lk) == (
+        "The whole quote was not found. Only the words after a colon or dash were found, in 1 "
+        "message, so it is not placed. The same words with other symbols or numbers are in 1 more "
+        "message."
+    )
+
+
+@pytest.mark.parametrize(
+    "texts", [("fetch 2.5 kilos", "fetch 2 now"), ("fetch 2 now", "fetch 2.5 kilos")]
+)
+def test_each_text_of_a_record_that_writes_two_is_read_for_its_own_numbers(conn, texts) -> None:
+    """Found in the text that holds the whole number, never by the one that cuts it."""
+    _say(conn, TEXTS_APART.join(texts))
+    index = Index.from_db(conn)
+    ((start, end),) = find("fetch 2", index).found[0].spans
+    body = TEXTS_APART.join(texts)
+    assert body[start:].startswith("fetch 2 now") and end - start == len("fetch 2")
+    (lk,) = exhibit_lookups(conn, _add(conn, "fetch 2").id, index)
+    assert (lk.found, lk.near, lk.loose) == (1, 0, 0)
+    _say(conn, TEXTS_APART.join(["fetch 2.5 kilos", "fetch 2,000 now"]))
+    index = Index.from_db(conn)
+    assert not find("fetch 2", index).found and not find_every("fetch 2", index).found
+
+
+@pytest.mark.parametrize("texts", [("ok", "-5 to the lot"), ("5", "2.5 it is")])
+def test_a_number_is_read_the_same_when_a_match_is_checked_again(conn, texts) -> None:
+    """The second text's own first line: the first text's end is no list above it."""
+    _say(conn, TEXTS_APART.join(texts))
+    words, body = texts[1].lstrip("-").removeprefix("2."), TEXTS_APART.join(texts)
+    assert not find(words, Index.from_db(conn)).found
+    at = body.rindex(words)
+    span, ref = (at, at + len(words)), SourceRef(source_id="s", locator="l")
+    m = Found("x", ref, MatchMethod.EXACT, (span,), ((0, len(words)),))
+    assert not verify(words, body, m)
+
+
+def test_words_in_front_that_were_not_compared_are_said_for_another_number_too(conn) -> None:
+    _say(conn, "bring €500 to the lot")
+    section = exhibit_section(conn, _add(conn, "Tell him this: bring $500 to the lot"))
+    assert "are in 1 message. In at least one, " in section
+    assert "Tell him this:" in section.split("In at least one, ")[1].split("was not compared")[0]
+
+
+def test_no_message_text_stays_in_the_number_cache_once_a_case_is_locked() -> None:
+    whole_numbers("bring $500 to the lot")
+    assert whole_numbers.cache_info().currsize
+    encryption.forget_all()
+    assert not whole_numbers.cache_info().currsize

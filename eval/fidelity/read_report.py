@@ -14,11 +14,13 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta
 
+from eval.fidelity import read_exhibits
 from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
 from eval.fidelity.import_lines import headline, lines
 from eval.fidelity.near_misses import steps
+from eval.fidelity.not_tested import NOT_SET_UP
 from eval.fidelity.page_tree import Node
 from eval.fidelity.read_selection import unplaced
 from eval.fidelity.read_timeline import AS_WRITTEN, NOT_FOUND, summary
@@ -34,12 +36,8 @@ HEADS = {
     "trace": "Core assumption||Evidence, check or stipulation|Proposed by|Expert step",
 }
 WIDER = {"native messages": "iMessages and SMS"}
-NOT_TESTED = (
-    "Not tested: Mabillon could not set up what to check for this claim, so no record was searched"
-    " and the claim stays unproven."
-)
 HOLDINGS = (
-    "Mabillon checks claims against records on the phones. When it could not set up a check,"
+    "Mabillon checks claims against records on the phones. When no check settles one,"
     " compare the claim with what this case holds:"
 )
 TIERS = (
@@ -93,8 +91,11 @@ def _report(r: PageReader, n: Node) -> object:
     for head in want:
         i, j = said.get(bare(head), (0, 0))
         if (parts := parts_of[head]) and j:
-            rest = i + 1 + len(parts) if head in SHARED else j
+            shared = head in SHARED or (head == "Context Restore" and r.exhibits.all)
+            rest = i + 1 + len(parts) if shared else j
             _fill(r, n, kids[i + 1 : min(rest, j)], parts)
+            if head == "Context Restore" and r.exhibits.all:
+                read_exhibits.read(r, n, kids[i + 1 + len(parts) : j])
     return GO
 
 
@@ -287,6 +288,8 @@ def _limits(r: PageReader) -> list[Part]:
         )
     aside = []  # each given zone of a phone that its import found to have changed zone
     for d, (x, by, at) in sorted(said["device.timezone"].items()):
+        if not x["zone"]:  # cleared, as when its file was removed
+            continue
         phone = f"{f.phones[d].label} ({d})"
         if x["zone"] and moved(w.coverage.get(f.phones[d].source, {})):
             aside.append(
@@ -302,7 +305,7 @@ def _limits(r: PageReader) -> list[Part]:
                 f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
                 " in that zone."
             )
-    out += aside
+    out += aside + r.zones.limits()
     for x in w.links:
         if x["status"] == "confirmed":
             app, ident, _, _ = f.accounts[x["account_id"]]
@@ -486,6 +489,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         "The rules' exact words, the rule version and run, and how each core assumption was"
         f" covered: Appendix, {c.id}."
     )
+    out += [x for x, _ in r.zones.lines(r.zones.held(c))]
     if c.assumptions:
         out.append(
             (
@@ -509,7 +513,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
     if why := (run.get("unlabeled") or {}).get(c.id):
         out.append(shown(why))
     if s.untested(c):
-        out += [(run.get("not_tested") or {}).get(c.id) or NOT_TESTED, HOLDINGS, r.held_files()]
+        out += [(run.get("not_tested") or {}).get(c.id) or NOT_SET_UP, HOLDINGS, r.held_files()]
     cited = _cited(c)
     if cited:
         out.append((HEADS["items"].split("|"), [_item(r, x) for x in cited]))
@@ -527,7 +531,7 @@ def _item(r: PageReader, it: Item) -> list[str]:
     if held := r.withheld(it):
         note = f"{note.split('. ')[0]}. {held.partition(' Acknowledge the withheld')[0]}"
     return [
-        f"{it.quote} {r.facts.exported(f)}{r.day_note(it)} {note}",
+        f"{it.quote} {r.facts.exported(f)}{r.beside(it)} {note}",
         it.stance,
         it.tier,
         "Not reviewed",
@@ -682,12 +686,11 @@ def _quiet(r: PageReader) -> list[Part]:
 
 
 def _restore(r: PageReader) -> list[Part]:
-    held = r.facts.db.execute("SELECT COUNT(*) FROM exhibits").fetchone()[0]
     return [
         "Messages the government quotes in its exhibits, found in the extraction and shown in their"
         " own conversations. Code finds and verifies every match; no model decides one. Context can"
         " weaken or strengthen the government's reading.",
-        UNREADABLE.format("an exhibit") if held else "No exhibit was added to this case.",
+        *([] if r.exhibits.all else ["No exhibit was added to this case."]),
     ]
 
 
@@ -891,8 +894,8 @@ def _table(r: PageReader, n: Node) -> object:
 
 @rule("report", "pre.letter")
 def _letter(r: PageReader, n: Node) -> object:
-    """The draft request: what it says was produced, and each file it asks for as the case holds
-    it. Its lines about exhibits are not read: see _restore."""
+    """The draft request: what it says was produced, each file it asks for as the case holds it,
+    and the exhibits whose messages were not found."""
     db = r.facts.db
     m = re.search(r"\(Mabillon request draft ([\d.]+)\)", r.said(n))
     first = m is not None and m[1] == "1.1.0"  # the letter as it was before 1.2.0
@@ -930,7 +933,7 @@ def _letter(r: PageReader, n: Node) -> object:
     return r.same(
         n,
         " ".join(
-            [said, *asked, *([whole] if full else []), SIGNED]
+            [said, *asked, *([] if first else _not_located(r)), *([whole] if full else []), SIGNED]
             + [f"(Mabillon request draft {'1.1.0' if first else '1.2.0'})"]
         ),
     )
@@ -958,6 +961,69 @@ def _produced(curated: list[bool]) -> str:
         out += (
             f" {who} {'do' if many else 'does'} not state whether everything in the extraction is"
             " included."
+        )
+    return out
+
+
+def _not_located(r: PageReader) -> list[str]:
+    """The exhibits with a message not found, and how many say nothing until searched again."""
+    x = r.exhibits
+    due = [ex for ex in x.all if x.due(ex) or not any(p.sources for p in ex.parts)]
+    current = [ex for ex in x.all if ex not in due]
+    held = [(ex.label, *x.found(ex), sum(bool(x.reworded(p)) for p in ex.parts)) for ex in current]
+    # found, or found with other marks, beside words that may be the message's too
+    loose = {id(p) for ex in current for p in ex.parts if x.reworded(p) and x.in_front(p)}
+    front = len(loose)
+    beside = [
+        (ex.label, sum(not x.aside(p) and (x.unsure(p) or id(p) in loose) for p in ex.parts))
+        for ex in current
+    ]
+    out = [
+        f"- {label}: {of - got - same} of {of} quoted message{'' if of == 1 else 's'} not located"
+        for label, got, of, same in held
+        if got + same < of
+    ]
+    if out:
+        out = [
+            "In addition, some messages quoted in the government's exhibits could not be located in"
+            " the phone records produced so far, so the defense cannot review them in context:",
+            *out,
+            "Please produce the native records for those messages with their surrounding"
+            " conversations, or identify where they appear in the material already produced.",
+        ]
+    if k := sum(same for *_, same in held) - front:
+        out.append(
+            f"[Before sending: {k} quoted message{' is' if k == 1 else 's are'} not listed as not"
+            f" located. The phone records do not hold {'it' if k == 1 else 'them'} word for word,"
+            " but a message holds the same words with different punctuation. The exhibit's page"
+            " shows which.]"
+        )
+    if k := sum(n for _, n in beside):
+        where = "; ".join(f"{label}: {n}" for label, n in beside if n)
+        out.append(
+            f"[Before sending: {k} quoted message{' is' if k == 1 else 's are'} not listed as not"
+            f" located ({where}), but the exhibit prints words or a time beside"
+            f" {'it' if k == 1 else 'them'} that Mabillon did not compare with the phone records."
+            " If those are part of the message, ask for it too. The exhibit's page shows them.]"
+        )
+    left = [(ex.label, sum(x.aside(p) for p in ex.parts)) for ex in current]
+    if k := sum(n for _, n in left):
+        where = "; ".join(f"{label}: {n}" for label, n in left if n)
+        parts = "part of an exhibit is" if k == 1 else "parts of the exhibits are"
+        out.append(
+            f"[Before sending: {k} {parts} not counted as"
+            f" {'a quoted message' if k == 1 else 'quoted messages'} ({where}), because"
+            f" {'it' if k == 1 else 'each'} is only a name, a time, or one word printed beside"
+            f" them. If {'it' if k == 1 else 'one'} is a message itself and the phone records do"
+            f" not show it, ask for it too. The exhibit's page marks {'it' if k == 1 else 'them'}.]"
+        )
+    if due:
+        k = len(due)
+        out.append(
+            f"[Before sending: this draft does not say whether the messages in {k}"
+            f" exhibit{'' if k == 1 else 's'} were located. The files in the case, or Mabillon's"
+            " search, changed after the last search, or the case held no message to search. The"
+            f" Exhibits page marks {'it' if k == 1 else 'each one'}.]"
         )
     return out
 

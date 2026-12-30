@@ -25,6 +25,10 @@ report say so on every page:
   (`_DemoAgent`). D02's proposal was accepted by a scripted examiner when the demo was built
   (AGENT_EXAMINER), so it shows what an accepted proposal does; D03's waits on its claim page for
   the person giving the demo.
+- The examiner's answer to the phone-zone question (core/audit/zone_hold.py). Before the audit
+  ZONE_EXAMINER answers "Yes, it kept this zone" for both phones, as case01 was written, so
+  results read in the zone each file states stand. The Case screen shows the answer and who gave
+  it; the person giving the demo can change it there and run the audit again.
 
 Two additions that are not in the answer key, both in the scripted build only (a saved snapshot
 is restored as it was audited, without them):
@@ -55,7 +59,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from core import encryption, paths, pipeline
-from core.audit import challenge
+from core.audit import challenge, zone_hold
 from core.audit.invariants import record_text
 from core.casework import cases
 from core.contracts import (
@@ -91,6 +95,10 @@ DEMO_EXHIBIT_LABEL = "Government Exhibit 4 (synthetic demo)"
 DEMO_EXHIBIT_TEXT = "need 2 more by friday\nfriday hard. saturday\n"
 SCRIPTED_EXPERT = "expert:Demo expert (scripted from the answer key)"
 AGENT_EXAMINER = "expert:Demo examiner (scripted from the demo claims)"
+# The phone-zone question (core/audit/zone_hold.py), answered at case setup as a step of the
+# script: case01's phones kept the zones their files state, as the synthetic case was written.
+# The Case screen shows the answer with this name; a person can change it there.
+ZONE_EXAMINER = "expert:Demo examiner (scripted, each phone kept the zone its file states)"
 
 # Claims the scripted expert leaves for the live demo. Under rules 0.8.0 C05's checks pass but it
 # starts unproven, since it names Petrov only through the phone-owner stipulation (rule 3c''),
@@ -388,10 +396,23 @@ def _scripted_review(conn: sqlite3.Connection, gold: dict[str, GoldClaim], run: 
     return decided
 
 
-def build_scripted(home: Path, paired: bool = False) -> cases.Case:
+def answer_zone_questions(conn: sqlite3.Connection, answer: str = zone_hold.KEPT) -> list[str]:
+    """The script's step before the audit: ZONE_EXAMINER answers the phone-zone question for
+    every phone it asks about. Returns the phones answered."""
+    asked = [did for did, _label, _zone in zone_hold.asked(conn)]
+    for did in asked:
+        actions.answer_zone_question(conn, did, answer, ZONE_EXAMINER)
+    return asked
+
+
+def build_scripted(
+    home: Path, paired: bool = False, zone_answer: str | None = zone_hold.KEPT
+) -> cases.Case:
     """Build the scripted demo case as a new case folder in home. With paired, the case also
     holds a UFDR of Item 1 with records the curated report left out, imported after the audit
-    so the verdicts are the same as without it."""
+    so the verdicts are the same as without it. zone_answer is the script's answer to the
+    phone-zone question before the audit ("Yes, it kept this zone"); None leaves it unanswered,
+    so results another zone would change wait (tests only)."""
     from eval.run_pipeline import render_affidavit_pdf
     from eval.synthetic import paired as planted
     from eval.synthetic.generate import generate
@@ -427,6 +448,8 @@ def build_scripted(home: Path, paired: bool = False) -> cases.Case:
                 actions.stipulate_device_owner(
                     conn, f"dev:{d['source_id']}", d["owner"], SETUP_ACTOR
                 )
+            if zone_answer is not None:
+                answer_zone_questions(conn, zone_answer)
             pipeline.run_audit(conn, _components(conn, gold), config={"demo": "scripted"})
             run = pipeline.last_run(conn)
             if run is None:

@@ -25,7 +25,8 @@ every audit-log entry but the ones listed below. Each part below is left out unl
 examiner includes it (PARTS; "all" is the whole case):
 
     dismissed    evidence items dismissed when their verdict was decided and still dismissed,
-                 with their reviews and the expert's evidence.decide entries for them
+                 with their reviews and the expert's evidence.decide entries for them. One whose
+                 record a count check counted stays in: the count's verdict rests on it
     irrelevant   evidence items the model labelled irrelevant, likewise
     prompts      model calls no shipped item or AI review rests on, and every cloud.sent entry
                  (they hold the prompts sent)
@@ -76,6 +77,8 @@ from core.contracts import CONTRACTS_VERSION, EvidenceStatus, Stance, canonical_
 from core.db import apply_schema
 from core.enrich.records import kind_of
 from core.ingest import rows_digest
+from core.ingest.account_codes import decoder
+from core.ingest.cellebrite_common import NO_SIDE_KEY, SEVERAL_ON_A_SIDE_KEY
 from core.llm import cloud
 from core.report import html as report_html
 from core.report.record_names import RecordNames
@@ -187,6 +190,7 @@ class Plan:
     withheld: list[dict[str, Any]]  # the lines of withheld.jsonl
     log: dict[int, dict[str, str]]  # withheld audit-log entries, by seq
     left_out: dict[str, int]  # rows left out, by table
+    dismissed_kept: int = 0  # evidence items dismissed by now that ship all the same
 
     @property
     def full(self) -> bool:
@@ -367,6 +371,8 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
         for r, ids_json in conn.execute("SELECT rowid, record_ids_json FROM check_results"):
             if ck_keep is None or r in ck_keep:
                 cited += [str(x) for x in json.loads(ids_json or "[]")]
+        # the calls and messages a claim left open names as its reason: no check or item cites them
+        cited += [str(x) for ids in (run.get("not_tested_records") or {}).values() for x in ids]
         for rid in cited:
             table = _table_of(rid)
             if table:
@@ -383,6 +389,18 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                     for (_c, parent), val in zip(cols, row[1:], strict=True):
                         if val is not None:
                             want[parent].add(str(val))
+        listing = conn.execute("SELECT source_id, payload_json FROM source_coverage").fetchall()
+        for source_id, payload in listing:
+            # everyone a shipped group call, or a shipped record with no side, names: the report
+            # shows them beside it (`item_note`)
+            no_side = json.loads(payload).get(NO_SIDE_KEY) or {}
+            listed = json.loads(payload).get(SEVERAL_ON_A_SIDE_KEY) or {}
+            codes = {a for i in no_side.keys() & (want["messages"] | want["calls"])
+                     for a in no_side[i]}  # fmt: skip
+            for i in listed.keys() & want["calls"]:
+                codes.update(a for side in listed[i].values() for a in side)
+            if codes:
+                want["accounts"].update(decoder(conn, source_id)(codes))
         for table in ("messages", "calls", "contacts", "attachments", "threads", "accounts"):
             keep[table] = {r for i, r in _ids(conn, table).items() if i in want[table]}
         for table in ("locations", "message_recipients", "translations"):
@@ -484,7 +502,13 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
             total = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
             if total - len(keep[table]):
                 left_out[table] = total - len(keep[table])
-    return Plan(tuple(include), keep, lines, withheld_log, left_out)
+    dismissed = 0
+    if "dismissed" not in inc:  # else the list says they ship
+        dismissed = sum(
+            e.status is EvidenceStatus.DISMISSED
+            for e in pipeline.load_evidence(conn, sorted(kept_ev))
+        )
+    return Plan(tuple(include), keep, lines, withheld_log, left_out, dismissed)
 
 
 def _inputs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -739,7 +763,18 @@ def describe(counts: dict[str, int], scope: Plan | None = None) -> str:
         "audit log (entries about rows left out are kept as hashes only), the report and a "
         "method note. Left out unless you include them (--include): "
         + "; ".join(f"{p}: {report_html.SCOPE_PARTS[p]}" for p in out)
-        + ". The prompts shipped still quote the nearby messages the model was shown."
+        + "."
+        + (
+            f" {n} dismissed evidence item{'s' if n > 1 else ''} stay{'' if n > 1 else 's'} in all "
+            f"the same, with the expert's reasons and the model's prompts and answers behind "
+            f"{'them' if n > 1 else 'it'}: a count's verdict rests on {'them' if n > 1 else 'it'}, "
+            "the verdict was decided before the dismissal, "
+            + ("it belongs to an earlier audit, " if "history" in scope.included else "")
+            + "or an override cites the item."
+            if (n := scope.dismissed_kept)
+            else ""
+        )
+        + " The prompts shipped still quote the nearby messages the model was shown."
     )
 
 

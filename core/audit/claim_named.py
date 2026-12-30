@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from core.audit import claim_answer as ca
-from core.audit import claim_terms, claim_times
+from core.audit import claim_marks, claim_terms, claim_times
 from core.audit.claim_content import _A_NAME, _letters
 from core.audit.claim_who import GOT, SENT
 from core.audit.record_search import SearchError
@@ -282,11 +282,11 @@ def _quoted_nearby(check: AnswerCheck, claim: str, p: Part, rows: Sequence[Any])
     quotes = ca._QUOTED.findall(p.words)
     if len(quotes) != 1 or len(ca._words(quotes[0]).split()) < 3 or not rows[0].group:
         return ""
-    words, r = f" {ca._words(quotes[0])} ", rows[0]
-    if any(words in f" {ca._words(x.text)} " for x in rows):
+    r = rows[0]
+    if any(claim_marks.holds(x.text, quotes[0]) for x in rows):
         return ""
     for o in check.search.chat(r):
-        if o.direction != r.direction or words not in f" {ca._words(o.text)} ":
+        if o.direction != r.direction or not claim_marks.holds(o.text, quotes[0]):
             continue
         if not (o.ts and r.ts) or abs(o.ts - r.ts) > timedelta(days=1):
             continue

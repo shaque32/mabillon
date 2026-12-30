@@ -17,7 +17,7 @@ from itertools import pairwise
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from core.audit import claim_agrees, claim_times
+from core.audit import claim_agrees, claim_marks, claim_times
 from core.audit import claim_answer as ca
 from core.audit.claim_counts import NUMBER, number
 from core.audit.claim_who import EITHER, GOT, SENT, Someone, fits
@@ -702,9 +702,9 @@ class Days:
             keep(lambda r: bool(r.group) != calls)
         for x in self._people(c):
             keep(lambda r, x=x: fits(x, self.who.on([r])[0]))
-        quotes = [f" {ca._words(q[1])} " for q in ca._QUOTED.finditer(self.claim)
+        quotes = [q[1] for q in ca._QUOTED.finditer(self.claim)
                   if c.has(q.start())]  # fmt: skip
-        keep(lambda r: any(q in f" {ca._words(r.text)} " for q in quotes))
+        keep(lambda r: any(claim_marks.holds(r.text, q) for q in quotes))
         c.wide = out
         days = {d for a, _, d in self.dates if c.has(a)}
         keep(lambda r: any(x.date() in days for x in self._local(r)))

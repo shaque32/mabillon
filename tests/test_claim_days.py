@@ -1,282 +1,326 @@
-"""When a claim says things happened (core/audit/claim_days.py): order, gaps in words and in days,
-days counted from an event of the document, parts of the day, zones and told times. Each reading
-has an answer it refuses and the nearest one it lets through. All people and texts are made up."""
+"""The day of a paragraph that writes none (core/claims/days.py): what code keeps of the model's
+answer, what is sent, and what the case keeps."""
 
 from __future__ import annotations
 
-from datetime import date, datetime
-
 import pytest
 
-from core.audit.claim_answer import AnswerCheck, ClaimAnswer
-from core.audit.claim_days import document_events, told, word_clocks
-from core.audit.claim_times import amounts, fits_gap
-from tests.test_claim_search_checks import Phone, part
+from core.audit._llm_json import ModelUnavailable
+from core.claims import days, places, written
+from core.claims.days import DayFinder
+from core.claims.places import Place
+from core.contracts import GovDocParagraph
+from tests.fake_model import FakeModel
+from tests.test_claim_pointers import _at, _doc
 
-S, D = "shown", "differs"
-
-
-@pytest.fixture
-def phone() -> tuple[Phone, dict[str, str]]:
-    p = Phone()
-    p.person("noor", "Noor Adair")
-    p.account("+16465550122", "Phone", tie="noor")
-    p.account("+16465550122", "SMS", tie="noor")
-    return p, {
-        "ask": p.message("03-02 18:30", "bring the paint on friday"),
-        "call": p.call("03-02 18:41", 240),
-        "back": p.call("03-02 18:47", 60, way="incoming"),
-        "late": p.message("03-03 00:20", "still up?"),
-        "next": p.message("03-03 09:00", "paint is in the shed", out=True),
-        "week": p.call("03-09 12:00", 30),
-        "sat": p.message("03-14 13:00", "come sunday at 930"),
-    }
+PROMPT = "Days.\n{document}\nJSON only."
+SENT = "On May 4, 2026 at 3:10 p.m., VANN texted ROSS."
+CALL = "At 3:40 p.m., right before the deposit, ROSS called VANN."
+TIE = "right before the deposit"
 
 
-def refused(world: tuple[Phone, dict[str, str]], *parts: tuple, document: str = "") -> str:
-    p, ids = world
-    rows = []
-    for words, finding, *keys in parts:
-        more = keys.pop() if keys and isinstance(keys[-1], dict) else {}
-        cited = [
-            (ids[k], p.conn.execute("SELECT body FROM messages WHERE id=?", (ids[k],)).fetchone())
-            for k in keys
-        ]
-        rows.append(part(words, finding, *((i, b[0] if b else "") for i, b in cited), **more))
-    check = AnswerCheck(p.conn)
-    check.who.document = document
-    claim = " ".join(words for words, *_ in parts)
-    return " / ".join(check.problems(claim, ClaimAnswer.model_validate({"parts": rows})))
+def _finder(*answers: dict[str, object] | str) -> DayFinder:
+    return DayFinder(FakeModel({"days": list(answers)}), PROMPT)
 
 
-# ---------------------------------------------------------------- order
+def _answer(paragraph: int, source: int, date: str, tie: str = TIE) -> dict[str, object]:
+    return {"paragraph": paragraph, "from": source, "date": date, "tie": tie}
+
+
+def _found(rows: list[str], *answers: dict[str, object]) -> tuple[Place | None, list[str]]:
+    """The place kept for the last paragraph, and why answers were not kept."""
+    doc = _doc([(str(i), r) for i, r in enumerate(rows, 1)])
+    finder = _finder(*answers)
+    return finder.day(doc[-1], doc), [d.reason for d in finder.drops]
+
+
+def test_the_dated_sentence_the_model_names_is_the_place():
+    got, dropped = _found([SENT + " ROSS did not answer.", CALL], _answer(2, 1, "May 4, 2026"))
+    assert got == Place("date", _at(1), "paragraph 1", ((0, len(SENT)),), SENT, "May 4, 2026")
+    assert dropped == []
+
+
+def test_a_date_named_without_its_weekday_is_the_date_as_written():
+    rows = ["On Monday, May 4, 2026, VANN texted ROSS.", CALL]
+    got, _ = _found(rows, _answer(2, 1, "May 4, 2026"))
+    assert got is not None and got.day == "Monday, May 4, 2026"
+
+
+def test_a_date_across_a_line_break_is_the_documents_own():
+    broken = "1. On May 4,\n2026 at 3:10 p.m., VANN\ntexted ROSS."
+    doc: list[GovDocParagraph] = _doc([("1", broken), ("2", CALL)])
+    got = _finder(_answer(2, 1, "May 4, 2026")).day(doc[1], doc)
+    assert got is not None and got.day == "May 4, 2026"
+    assert "\n".join(broken[s:e] for s, e in got.spans) == got.words
 
 
 @pytest.mark.parametrize(
-    ("claim", "keys", "why"),
+    ("rows", "answer", "why"),
     [
-        ("On March 2, 2026, QUILL called ADAIR after ADAIR texted her.", ("ask", "call"), ""),
-        ("On March 2, 2026, QUILL called ADAIR before ADAIR texted her.", ("ask", "call"), "after"),
-        ("On March 2, 2026, QUILL called ADAIR within 15 minutes of ADAIR's text.",
-         ("ask", "call"), ""),
-        ("On March 2, 2026, QUILL called ADAIR within 5 minutes of ADAIR's text.",
-         ("ask", "call"), "apart"),
-        ("ADAIR's text to QUILL on March 2, 2026 preceded her call to ADAIR.", ("ask", "call"), ""),
-        ("ADAIR's text to QUILL on March 2, 2026 followed her call to ADAIR.",
-         ("ask", "call"), "came after"),
+        ([SENT, CALL], _answer(2, 1, "May 5, 2026"), "date not written in the earlier paragraph"),
+        ([SENT, CALL], _answer(2, 1, "the day before"), "date not written"),
+        ([SENT, CALL], _answer(2, 2, "May 4, 2026"), "not an earlier paragraph"),
+        ([SENT, CALL], _answer(2, 0, "May 4, 2026"), "not an earlier paragraph"),
+        ([SENT, CALL], _answer(2, 1, "May 4, 2026", "on that day"), "tie not verbatim"),
+        (
+            [SENT, "He left.", "On May 6, 2026, " + CALL],
+            _answer(3, 1, "May 4, 2026"),
+            "the paragraph writes a date itself",
+        ),
+        (
+            [SENT, "The next day, " + CALL],
+            _answer(2, 1, "May 4, 2026"),
+            "the paragraph tells of another day",
+        ),
+        (
+            [SENT, "Two days later, " + CALL],
+            _answer(2, 1, "May 4, 2026"),
+            "the paragraph tells of another day",
+        ),
+        (
+            ["VANN left the night of May 4, 2026.", "At 1:20 a.m., before the deposit, he left"],
+            _answer(2, 1, "May 4, 2026", "before the deposit"),
+            "a time may be past midnight",
+        ),
+        (
+            ["Between May 4 and May 9, 2026, VANN texted ROSS.", CALL],
+            _answer(2, 1, "May 9, 2026"),
+            "not one calendar day",
+        ),
+        (
+            ["On or about May 4, 2026, VANN texted ROSS.", CALL],
+            _answer(2, 1, "May 4, 2026"),
+            "the date is an end of a period or an estimate",
+        ),
+        (
+            ['VANN texted ROSS "see u May 4, 2026".', SENT, CALL],
+            _answer(3, 1, "May 4, 2026"),
+            "not one calendar day",
+        ),
+        (["On 5/4/26 VANN texted ROSS.", CALL], _answer(2, 1, "5/4/26"), "not one calendar day"),
+        (["In May 2026 VANN texted ROSS.", SENT, CALL], _answer(3, 1, "May 2026"), "not one"),
     ],
 )  # fmt: skip
-def test_records_stand_in_the_order_the_claim_gives(phone, claim, keys, why) -> None:  # noqa: ANN001
-    got = refused(phone, (claim, S, *keys))
-    assert why in got if why else not got
+def test_an_answer_code_cannot_confirm_gives_no_day(rows, answer, why):
+    got, dropped = _found(rows, answer)
+    assert got is None
+    assert len(dropped) == 1 and why in dropped[0]
 
 
-def test_then_needs_the_record_before_it(phone) -> None:  # noqa: ANN001
-    first = ("On March 2, 2026, QUILL called ADAIR.", S, "call")
-    assert not refused(phone, first, ("ADAIR then called QUILL.", S, "back"))
-    alone = ("On March 2, 2026, ADAIR texted QUILL.", "open")
-    # nothing cited stands before it, so nothing cited contradicts it
-    assert not refused(phone, alone, ("QUILL then called ADAIR.", S, "call"))
-    turned = ("On March 2, 2026, ADAIR called QUILL.", S, "back")
-    assert "'then' puts" in refused(phone, turned, ("QUILL then called ADAIR.", S, "call"))
+MET = ", VANN met ROSS at the marina."
+AT_915 = "At 9:15 p.m., VANN called ROSS."
 
 
-def test_the_next_call_has_none_of_its_kind_before_it(phone) -> None:  # noqa: ANN001
-    first = ("QUILL called ADAIR on March 2, 2026.", S, "call")
-    said = "The next call between QUILL and ADAIR was on March {}, 2026."
-    assert "is not so" in refused(phone, first, (said.format(9), S, "week"))
-    assert "is not so" not in refused(phone, first, (said.format(2), S, "back"))
-
-
-# ---------------------------------------------------------------- gaps
+def _kept(source: str, own: str, date: str, *between: str) -> str | None:
+    """The day kept for `own` when the model names `source` and that date."""
+    rows = [source, *between, own]
+    got, _ = _found(rows, _answer(len(rows), 1, date, own[:12]))
+    return got.day if got else None
 
 
 @pytest.mark.parametrize(
-    ("words", "key", "ok"),
+    ("said", "date"),
     [
-        ("Minutes later, QUILL called ADAIR.", "call", True),
-        ("Hours later, QUILL called ADAIR.", "call", False),
-        ("Within the hour, QUILL called ADAIR.", "call", True),
-        ("Eleven minutes later, QUILL called ADAIR.", "call", True),
-        ("Eight minutes later, QUILL called ADAIR.", "call", False),
-        ("About ten minutes later, QUILL called ADAIR.", "call", True),
-        ("The next day, QUILL texted ADAIR.", "next", True),
-        ("Two days later, QUILL texted ADAIR.", "next", False),
-        ("A week later, QUILL called ADAIR.", "week", True),
-        ("The next day, QUILL called ADAIR.", "week", False),
-        ("Two weeks to the day later, QUILL called ADAIR.", "week", False),
-        ("That same night, ADAIR texted QUILL.", "late", True),
-        ("That same day, QUILL called ADAIR.", "week", False),
+        # a list, a range or another choice, however it is joined
+        ("On May 4 and 6, 2026", "May 4"),
+        ("During May 4 through 6, 2026", "May 4 through 6, 2026"),
+        ("On May 4/5, 2026", "May 4/5, 2026"),
+        ("On 4 or 6 May 2026", "6 May 2026"),
+        ("On May 4, 2026 or May 5, 2026", "May 4, 2026"),
+        ("On either May 4 or May 5, 2026", "May 5, 2026"),
+        ("On May 4, 2026, May 6, 2026, and May 8, 2026", "May 4, 2026"),
+        ("On May 4, 2026 or 5", "May 4, 2026"),
+        ("On May 4, 2026 and again on the sixth", "May 4, 2026"),
+        ("On May 4, 2026 and the following Monday", "May 4, 2026"),
+        ("On May 4, 2026 (5/5/2026 in UTC)", "May 4, 2026"),
+        # not that day, or not only that day
+        ("On May 4, 2026 or thereabouts", "May 4, 2026"),
+        ("On May 4, 2026 (est.)", "May 4, 2026"),
+        ("Starting on May 4, 2026", "May 4, 2026"),
+        ("From May 4, 2026 onward", "May 4, 2026"),
+        ("As of May 4, 2026", "May 4, 2026"),
+        ("Not on May 4, 2026, but another time", "May 4, 2026"),
+        ("Before 9 p.m. on May 4, 2026", "May 4, 2026"),
+        ("Two days after May 4, 2026", "May 4, 2026"),
+        # no full date, or no such day
+        ("On May 4", "May 4"),
+        ("On Friday, May 4, 2026", "May 4, 2026"),  # a Monday
+        ("On February 30, 2026", "February 30, 2026"),
     ],
 )
-def test_gaps_in_words_and_in_days(phone, words: str, key: str, ok: bool) -> None:  # noqa: ANN001
-    got = refused(phone, ("ADAIR texted QUILL on March 2, 2026.", S, "ask"), (words, S, key))
-    assert bool(got) is not ok, got
+def test_a_dated_paragraph_that_does_not_write_one_day_gives_none(said, date):
+    assert _kept(said + MET, AT_915, date) is None
 
 
 @pytest.mark.parametrize(
-    ("said", "seconds", "ok"),
+    "own",
     [
-        ("five minutes later", 350, True),
-        ("five minutes later", 420, False),
-        ("about five minutes later", 370, True),
-        ("exactly five minutes later", 400, False),
-        ("forty minutes later", 2600, True),
-        ("forty minutes later", 2800, False),
-        ("less than ten minutes later", 700, False),
-        ("within ten minutes after", 500, True),
-        ("a quarter of an hour later", 900, True),
-        ("a quarter of an hour later", 3600, False),
+        "The following Monday at 9:15 p.m., VANN called ROSS.",
+        "On the 7th at 9:15 p.m., VANN called ROSS.",
+        "On the seventh, at 9:15 p.m., VANN called ROSS.",
+        "At 9:15 p.m. (Friday) VANN called ROSS.",
+        "On 5/7 at 9:15 p.m., VANN called ROSS.",
+        "In late May VANN called ROSS at 9:15 p.m.",
+        "In 2025, at 9:15 p.m., VANN called ROSS.",
+        "Another night, at 9:15 p.m., VANN called ROSS.",
+        "At 9:15 p.m. on his next visit VANN called ROSS.",
+        "The evening after, at 9:15 p.m., VANN called ROSS.",
+        "The evening of Friday, at 9:15 p.m., VANN called ROSS.",
+        "A month passed. At 9:15 p.m. VANN called ROSS.",
+        "That night, a week later, at 9:15 p.m., VANN called ROSS.",
+        "At 9:15 p.m., 24 hours on, VANN called ROSS.",
+        "The next time VANN called ROSS was at 9:15 p.m.",
+        "Later, at 9:15 p.m., VANN called ROSS.",
+        "On Christmas Eve at 9:15 p.m., VANN called ROSS.",
     ],
 )
-def test_a_number_of_minutes_is_off_by_rounding_only(said: str, seconds: int, ok: bool) -> None:
-    (amount,) = amounts(f"noor called {said}.")
-    assert fits_gap(amount, [seconds]) is ok
+def test_a_paragraph_that_may_tell_of_another_day_gets_none(own):
+    assert _kept("On May 4, 2026" + MET, own, "May 4, 2026") is None
 
 
-# ---------------------------------------------------------------- the document's events
-
-DOCUMENT = (
-    'On March 7, 2026, two men took a trailer from a yard (the "THEFT").\n'
-    "Officers searched a shed on March 12, 2026, and again on May 2, 2027, and June 1, 2027"
-    ' (the "SEARCH").'
-)
-
-
-def test_the_document_gives_the_day_of_what_it_names() -> None:
-    events = document_events(DOCUMENT)
-    assert events["theft"].first == events["theft"].last == date(2026, 3, 7)
-    assert "search" not in events  # three dates: which one is not certain
-
-
-def test_days_count_from_an_event_of_the_document(phone) -> None:  # noqa: ANN001
-    right, wrong = ("Two days after the THEFT", "Four days after the THEFT")
-    rest = ", QUILL called ADAIR."
-    assert not refused(phone, (right + rest, S, "week"), document=DOCUMENT)
-    assert "March 7, 2026" in refused(phone, (wrong + rest, S, "week"), document=DOCUMENT)
-    assert "count" not in refused(phone, (wrong + rest, S, "week"))  # no document, no reading
-    unsure = ("Four days after the SEARCH" + rest, S, "week")
-    assert not refused(phone, unsure, document=DOCUMENT)
-
-
-# ---------------------------------------------------------------- part of the day, month
+LATE = "On May 4, 2026, at 11:50 p.m." + MET
 
 
 @pytest.mark.parametrize(
-    ("claim", "key", "ok"),
+    ("source", "own"),
     [
-        ("On the evening of March 2, 2026, QUILL called ADAIR.", "call", True),
-        ("On the morning of March 2, 2026, QUILL called ADAIR.", "call", False),
-        ("On the night of March 2, 2026, ADAIR texted QUILL.", "late", True),
-        ("Around noon on March 9, 2026, QUILL called ADAIR.", "week", True),
-        ("Shortly before midnight on March 9, 2026, QUILL called ADAIR.", "week", False),
-        ("In March 2026, QUILL called ADAIR.", "week", True),
-        ("In April 2026, QUILL called ADAIR.", "week", False),
-        ("In 2025, QUILL called ADAIR.", "week", False),
-        ("At 12:00 p.m. on March 9, 2026, QUILL called ADAIR.", "week", True),
-        ("In early March 2026, QUILL called ADAIR.", "week", True),
-        ("In late March 2026, QUILL called ADAIR.", "week", False),
-        ("On the ninth of March, QUILL called ADAIR.", "week", True),
-        ("On the sixth of March, QUILL called ADAIR.", "week", False),
+        (LATE, "At 12:40 a.m., VANN called ROSS."),
+        (LATE, "At 12:40 a.m. (05:40 UTC), VANN called ROSS."),
+        (LATE.replace("p.m.", "p.m. (04:50 UTC)"), "At 12:40 a.m., VANN called ROSS."),
+        (LATE, "At 1:15 VANN called ROSS."),
+        (LATE, "At 7:15 a.m., VANN called ROSS."),
+        (LATE, "At dawn, VANN called ROSS."),
+        (LATE, "Twenty minutes later, VANN called ROSS."),
+        ("On May 4, 2026, at 2 p.m." + MET, "At 9:15 a.m., VANN called ROSS."),
+        ("On May 4, 2026, at 12:10 a.m." + MET, "Twenty minutes earlier, at 11:50 p.m., he left."),
+        ("On May 4, 2026" + MET, "Later that night, at 1:20 a.m., VANN called ROSS."),
+        ("On May 4, 2026" + MET, "At 11:50 p.m. VANN called. At 12:20 a.m. ROSS called."),
     ],
 )
-def test_the_part_of_the_day_and_the_month(phone, claim: str, key: str, ok: bool) -> None:  # noqa: ANN001
-    got = refused(phone, (claim, S, key))
-    assert bool(got) is not ok, got
+def test_no_day_when_a_midnight_may_lie_between(source, own):
+    assert _kept(source, own, "May 4, 2026") is None
 
 
-def test_an_hour_and_its_day_are_of_one_record(phone) -> None:  # noqa: ANN001
-    said = "QUILL called ADAIR at 6:41 p.m. on March {}, 2026 and at 12:00 p.m. on March {}, 2026."
-    assert not refused(phone, (said.format(2, 9), S, "call", "week"))
-    assert "of another day" in refused(phone, (said.format(9, 2), S, "call", "week"))
-
-
-def test_a_time_written_in_words() -> None:
-    (clock,) = word_clocks("a little after nine in the morning, two minutes after one that asked")
-    assert clock.fits(9 * 60 + 20) and not clock.fits(21 * 60)
-
-
-# ---------------------------------------------------------------- zones
+def test_a_midnight_may_pass_in_a_paragraph_between():
+    own = "At 12:40 p.m., VANN called ROSS."
+    assert _kept("On May 4, 2026" + MET, own, "May 4, 2026") == "May 4, 2026"
+    assert _kept("On May 4, 2026" + MET, own, "May 4, 2026", "At 11:50 p.m. VANN left.") is None
 
 
 @pytest.mark.parametrize(
-    ("claim", "ok"),
+    ("source", "own"),
     [
-        ("At 11:00 a.m. on March 9, 2026, in the Central time zone, QUILL called ADAIR.", True),
-        ("At 12:00 p.m. on March 9, 2026, in the Central time zone, QUILL called ADAIR.", False),
-        ("At 12:00 p.m. on March 9, 2026, QUILL called ADAIR.", True),
+        ("On May 4, 2026, at 7:50 p.m.", "Later that night, at 9:15 p.m., VANN called ROSS."),
+        ("On May 4, 2026, at 7:50 p.m.", "The night of the robbery, at 9:15 p.m., VANN called."),
+        ("On May 4, 2026, at 2:50 p.m.", "After that, VANN called ROSS from 7th Street."),
+        ("On May 4, 2026, at 7:50 p.m.", "On the second phone, a call was made at 9:15 p.m."),
+        ("On May 4, 2026, at 7:50 p.m.", 'At 9:15 p.m. VANN wrote "tomorrow, on the 7th".'),
+        ("On Monday evening, May 4, 2026", AT_915),
+        ("At about 7:50 p.m. on May 4, 2026", AT_915),
+        ("Between 7 p.m. and 8 p.m. on May 4, 2026", AT_915),
+        ("On the night of May 4, 2026", AT_915),
+        ("On May 4, 2026, a man later identified as KERR came. On May 4, 2026", AT_915),
     ],
 )
-def test_a_zone_said_elsewhere_in_the_sentence(phone, claim: str, ok: bool) -> None:  # noqa: ANN001
-    assert bool(refused(phone, (claim, S, "week"))) is not ok
+def test_words_that_keep_to_the_day_cost_no_day(source, own):
+    got = _kept(source + MET, own, "May 4, 2026")
+    assert got is not None and got.endswith("May 4, 2026")
 
 
-def _unknown_zone() -> tuple[Phone, dict[str, str]]:
-    p = Phone(zone=None)
-    return p, {
-        "text": p.message("03-10 01:15", "bring the ladder"),
-        "here": p.message("03-12 14:00", "its 8am here in denver"),
-    }
+def test_a_paragraph_named_twice_gets_no_day():
+    both = [_answer(3, 1, "May 4, 2026"), _answer(3, 2, "May 6, 2026")]
+    got, dropped = _found([SENT, "On May 6, 2026, VANN left.", CALL], *both)
+    assert got is None and dropped == ["named more than once"]
 
 
-def test_a_time_does_not_differ_while_some_zone_fits_it() -> None:
-    because = {"why": "The record stands on March 10."}
-    claim = "On March {}, 2026, NOOR texted the phone."
-    got = refused(_unknown_zone(), (claim.format(9), D, "text", because))
-    assert "zone of p1 is not known" in got
-    assert "zone of p1" not in refused(_unknown_zone(), (claim.format(7), D, "text", because))
+def test_no_day_from_another_document():
+    doc = [*_doc([("1", SENT)], "gd1"), *_doc([("2", "He left."), ("3", CALL)], "gd2")]
+    finder = _finder(_answer(2, 1, "May 4, 2026"))
+    assert finder.day(doc[2], doc) is None
+    assert finder.model.prompts == []  # its own document writes no date: nothing to ask
 
 
-def test_a_zone_to_confirm_needs_what_points_to_it(phone) -> None:  # noqa: ANN001
-    world = _unknown_zone()
-    claim = "On March 9, 2026, at 7:15 p.m., NOOR texted the phone."
-
-    def ask(because: str, w: tuple[Phone, dict[str, str]], key: str) -> str:
-        zone = {"phone": "p1", "zone": "America/Denver", "because": because}
-        return refused(w, (claim, "confirm", key, {"confirm": zone}))
-
-    pointed = ask(f"{world[1]['here']} says it is 8am in Denver.", world, "text")
-    assert pointed != ask("It fits.", world, "text")
-    assert "zone" in ask("It fits.", world, "text")
-    assert "zone" in ask("It fits.", phone, "week")  # its zone is in the file
+def test_the_document_is_read_once_with_codes_own_numbers():
+    doc = _doc([("7", SENT), (None, "THE CALLS"), ("7", CALL), ("8", "At 4 p.m. VANN left.")])
+    finder = _finder(_answer(3, 1, "May 4, 2026"))
+    assert finder.day(doc[2], doc) is not None and finder.day(doc[3], doc) is None
+    numbered = f"[1] {SENT}\n[2] THE CALLS\n[3] {CALL}\n[4] At 4 p.m. VANN left."
+    assert finder.model.prompts == [PROMPT.replace("{document}", numbered)]
 
 
-# ---------------------------------------------------------------- what a message itself names
+def test_a_failed_call_leaves_the_document_without_days_and_says_so():
+    doc = _doc([("1", SENT), ("2", CALL)])
+    for model in (FakeModel("not json"), FakeModel({"days": [{"paragraph": 2}]})):
+        finder = DayFinder(model, PROMPT)
+        assert finder.day(doc[1], doc) is None and finder.day(doc[0], doc) is None
+        assert finder.failed == {"gd1"} and len(model.prompts) == 1
+        assert finder.drops[0].paragraph_id is None
 
 
-def test_told_days_and_hours() -> None:
-    saturday = datetime(2026, 3, 14, 13, 0)
-    got = told([("come sunday at 930", saturday)])
-    assert got.days == {(2026, 3, 15)} and got.minutes == {570, 1290}
-    assert told([("tomorrow noon", saturday)]).days == {(2026, 3, 15)}
-    assert told([("tomorrow noon", saturday)]).minutes == {720}
-    assert told([("back on the 27th", saturday)]).near(False) >= {(2026, 3, 27)}
-    assert not told([("need 4 of the big ones, box 930", saturday)]).minutes
+def test_a_cloud_model_that_is_down_stops_the_proposal():
+    def down(_prompt: str) -> str:
+        raise ModelUnavailable("down")
+
+    doc = _doc([("1", SENT), ("2", CALL)])
+    with pytest.raises(ModelUnavailable):
+        DayFinder(FakeModel(down), PROMPT).day(doc[1], doc)
+
+
+def test_the_job_runs_only_on_the_cloud_model_and_only_once_signed(monkeypatch, tmp_path):
+    (tmp_path / days.PROMPT_FILE).write_text(PROMPT, encoding="utf-8")
+    monkeypatch.setattr(days, "ON", True)
+    monkeypatch.setattr(days, "PROMPTS_DIR", tmp_path)
+    assert days.create(None) is None  # type: ignore[arg-type] - a local case: never opened
+    monkeypatch.setattr(days, "PROMPTS_DIR", tmp_path / "none")
+    assert days.create(None, cloud_model=FakeModel({})) is None  # type: ignore[arg-type]
+
+
+def test_a_cited_place_goes_before_the_day():
+    cited = 'On May 1, 2026, VANN texted ROSS "my guy is late".'
+    own = 'I believe "my guy" in the message described in paragraph 1 is KERR.'
+    doc = _doc([("1", cited), ("2", SENT), ("3", own)])
+    day = Place("date", _at(2), "paragraph 2", ((0, len(SENT)),), SENT, "May 4, 2026")
+    got = places.pick(doc[2], doc, day)
+    assert got is not None and got.kind == "paragraph"
+    rows = [(None, "Table 2. Calls"), (None, "Row  Date  Time\n2  05/01/2026  9:30 a.m.")]
+    doc = _doc([*rows, ("1", SENT), ("2", "At 9:30 a.m. he called: row 2 of Table 2.")])
+    got = places.pick(doc[3], doc, day)
+    assert got is not None and got.kind == "row"
+
+
+def test_dates_written_day_first_are_read():
+    keys = [d.key for d in places._days("From 3 and 4 May 2026 to 11 Nov. 2025, not May 9, 2026.")]
+    assert keys == [(5, 3, 2026), (5, 4, 2026), (11, 11, 2025), (5, 9, 2026)]
+    assert places._days('He wrote "see u 4 May 2026".') == []
+    assert places._days("Phone 3 may be his.") == []
 
 
 @pytest.mark.parametrize(
-    ("claim", "ok"),
+    ("text", "want"),
     [
-        ("On March 14, 2026, ADAIR asked QUILL to come on March 15, 2026, at 9:30 a.m.", True),
-        ("On March 14, 2026, ADAIR asked QUILL to come on March 14, 2026, at 9:30 a.m.", False),
-        ("On March 14, 2026, ADAIR asked QUILL to come on March 15, 2026, at 8:30 a.m.", False),
-        ("On March 14, 2026, ADAIR asked QUILL to come the next day.", True),
-        ("On March 14, 2026, ADAIR asked QUILL to come that same day.", False),
+        ("March 5 and 7, 2026", [(3, 5, 2026), (3, 7, 2026)]),
+        ("March 5 through 7, 2026", [(3, 5, 2026), (3, 7, 2026)]),
+        ("March 5, 7 and 9, 2026", [(3, 5, 2026), (3, 7, 2026), (3, 9, 2026)]),
+        ("Mar. 5th or the 6th", [(3, 5, None), (3, 6, None)]),
+        ("March 5/6, 2026", [(3, 5, 2026), (3, 6, 2026)]),
+        ("from March 5 to 9 p.m.", [(3, 5, None)]),
+        ("On March 5, 14 calls and 3 texts", [(3, 5, None)]),
+        ("March 5 to 7 April 2026", [(3, 5, None), (4, 7, 2026)]),
+        ("Item 5 May 6, 2026", [(5, 6, 2026)]),
     ],
 )
-def test_a_told_day_is_not_the_day_of_sending(phone, claim: str, ok: bool) -> None:  # noqa: ANN001
-    got = refused(phone, (claim, S, "sat"))
-    assert bool(got) is not ok, got
+def test_every_day_of_a_list_or_range_is_read(text, want):
+    assert [d.key for d in places._days(text)] == want
 
 
-# ---------------------------------------------------------------- "differs"
+def test_a_claim_may_give_the_second_day_its_paragraph_writes():
+    cited = Place("paragraph", _at(1), "paragraph 1", ((0, len(SENT)),), SENT)
+    para = "On March 5 and 7, 2026, VANN called ROSS."
+    assert places.stray_days("On March 7, 2026, VANN called ROSS.", para, [cited]) == []
+    assert places.stray_days("On March 6, 2026, VANN called.", para, [cited]) == ["March 6, 2026"]
 
 
-def test_what_stands_in_time_as_the_claim_says_does_not_differ(phone) -> None:  # noqa: ANN001
-    first = ("ADAIR texted QUILL on March 2, 2026.", S, "ask")
-    rest = ("QUILL called ADAIR.", S, "call")
-    so = refused(phone, first, ("Eleven minutes later,", D, "ask", "call"), rest)
-    assert "does not differ" in so
-    assert "does not differ" not in refused(
-        phone, first, ("Three hours later,", D, "ask", "call"), rest
-    )
+def test_a_claim_may_turn_a_day_first_date_around_but_not_change_it():
+    para = "A call was made on 11 November 2025."
+    assert list(written._dates("A call was made on November 11, 2025.", para)) == []
+    assert list(written._dates("A call was made on 12 November 2025.", para)) == ["November 12"]

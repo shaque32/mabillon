@@ -121,7 +121,7 @@ def test_an_evidence_page_leads_back_to_its_card_on_the_claim(app):  # noqa: F81
     # `item` opens the item in the claim's viewer, and the fragment is the card's id,
     # percent-encoded (ids hold spaces, '#' and '!')
     href = f"/claim?id=C05&amp;item={quote(item, safe='')}#{quote(item, safe='')}"
-    assert f"<p class='ev-of'>Claim <a href='{href}'>C05</a>" in ev
+    assert re.search(rf"<a [^>]*href='{re.escape(href)}'>.*?Back to C05</a>", ev)
     back = get(app, "/claim", id="C05", item=item)
     assert f"id='pick-{n}' checked aria-label=" in back
     assert back.count(" checked aria-label='Show item") == 1
