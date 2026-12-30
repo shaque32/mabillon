@@ -174,6 +174,28 @@ def test_two_messages_under_one_record_id_hold_a_count_open(tmp_path: Path) -> N
         assert counted(conn, op, n, **said).outcome is OPEN, (op, n)
 
 
+def test_two_calls_that_may_be_one_hold_a_count_of_calls_open(tmp_path: Path) -> None:
+    """iLEAPP rows with one call id and one other party, minutes apart; two ids are two calls."""
+    for ids, want in (("ab", PASS), ("aa", OPEN)):
+        lv = Lava()
+        for r in (text(50, 1), text(51, 8)):
+            lv.add("sms", **r)
+        for n, call_id in enumerate(ids):
+            lv.add("whatsAppCallHistory", **{
+                "Starting Timestamp": f"2026-03-04T13:{n * 5:02}:00Z", "Duration H:M:S": "0:02:00",
+                "Direction": "Outgoing", "Contact ID": f"{DIAZ[1:]}@s.whatsapp.net",
+                "Missed": "No", "Call ID": call_id})  # fmt: skip
+        conn = imported(tmp_path, lv)
+        for (aid,) in conn.execute("SELECT id FROM accounts WHERE app = 'WhatsApp'").fetchall():
+            conn.execute(
+                "INSERT INTO identity_links VALUES (?, ?, 'person:diaz', 'confirmed', 'confirmed',"
+                " 'x', 'expert:test', '2026-10-07T00:00:00Z')", (f"link:{aid}", aid)
+            )  # fmt: skip
+        r = counted(conn, "ge", 2, channels=["call", "WhatsApp"])
+        assert r.outcome is want, r.detail
+        assert ("possible copy" in r.detail) == (want is OPEN)
+
+
 def test_two_messages_under_one_record_id_and_an_absence(tmp_path: Path) -> None:
     """The second names Diaz and the first Reyes: main dropped the second and passed."""
     to = [("WhatsApp", x, OWNER, "04", "one") for x in (REYES, DIAZ)]
@@ -263,6 +285,15 @@ def test_a_sent_mms_whose_sender_is_not_written_holds_the_same(tmp_path: Path) -
         absent(android(tmp_path, {**mms(5), "From Address": "insert-address-token"})).outcome
         is PASS
     )
+
+
+def test_the_phones_own_mms_is_never_the_other_partys(tmp_path: Path) -> None:
+    """ "Diaz sent no messages": the phone's owner sent the MMS, whether or not it says so."""
+    for to in (DIAZ, REYES):
+        mine = {**mms(4, other=to), "From Address": "insert-address-token"}
+        for op in ("eq", "le"):
+            r = counted(android(tmp_path, mine), op, 0, sent_by=["person:diaz"])
+            assert r.outcome is PASS, (to, op, r.detail)
 
 
 def test_a_received_mms_from_another_is_no_message_to_the_party(tmp_path: Path) -> None:

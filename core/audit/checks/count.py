@@ -31,6 +31,7 @@ from core.audit.checks._common import (
     other_form_rows,
     owners_calls,
     parties,
+    phone_side,
     placed_by,
     read_apps_for,
     sentences,
@@ -257,7 +258,8 @@ class CountCheck(TemplateCheck):
     # it names both (`naming_both`).
     # 1.6.8: a message stored with no words and no attachment is never counted; it holds "exactly"
     # and "at most" open and is named. So does a sent MMS that names another receiver, where its
-    # source may leave out others (`may_name_more`).
+    # source may leave out others (`may_name_more`). Calls the import lists as possible copies hold
+    # a count of calls open, as messages do.
     version = "1.6.8"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
@@ -437,6 +439,15 @@ class CountCheck(TemplateCheck):
                 )
             mine, theirs = (a_ids, b_ids) if side is a else (b_ids, a_ids)
             side_ids = mine
+            # the phone sent an MMS that names no sender, so it is never the other party's
+            devices = [
+                d for (d,) in data.conn.execute(
+                    "SELECT id FROM devices WHERE source_id = ?", (source_id,)
+                )
+            ]  # fmt: skip
+            pids = [*p.person_ids, *([None] if p.account_ids or p.handles else [])]
+            owner_at = phone_side(data, devices[0] if len(devices) == 1 else None, pids)
+            phones = owner_at is None or (a, b)[owner_at] is side
             unknown_sender = [
                 r
                 for r in pool
@@ -451,7 +462,11 @@ class CountCheck(TemplateCheck):
                 for r in unplaced
                 if (
                     r.sender is None
-                    and (not r.recipients or r.more_receivers or set(r.recipients) & theirs)
+                    and (
+                        phones
+                        if r.more_receivers
+                        else not r.recipients or set(r.recipients) & theirs
+                    )
                 )
                 or r.sender in mine
                 # a number in another spelling may be either side's (`other_form_rows`)
@@ -807,6 +822,13 @@ class CountCheck(TemplateCheck):
                 f"other ({pairs}), so the count may hold one call twice; an expert must decide "
                 "which rows are the same call"
             )
+        copies = [r.id for r in counted + no_time if r.id in data.numbered_copies]
+        if copies:
+            lines.append(
+                f"{len(copies)} of the matching calls {'is' if len(copies) == 1 else 'are'} listed "
+                "by the import as a possible copy of another row, so the count may hold one call "
+                f"twice; an expert must decide which rows are the same call: {', '.join(copies)}"
+            )
         if no_time:
             lines.append(
                 f"{len(no_time)} matching calls have no usable time: "
@@ -881,6 +903,7 @@ class CountCheck(TemplateCheck):
             )
         if (
             twins
+            or copies
             or no_time
             or silent
             or ((unplaced or unread or elsewhere or open_kind or several) and op != "ge")

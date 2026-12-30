@@ -16,6 +16,7 @@
   - Of two UFDR messages or calls under one record id the second was dropped without being compared.
     It is now dropped only when it says nothing more; else both are kept and flagged
     (`same_id_says_something_else`), so no count over either passes. An absence searches the second like any other record.
+    Calls the import lists as possible copies now hold a count of calls open, as messages do.
   - LEAPP: a sent MMS may name one receiver of several, and holds an absence or an exact count about
     others open; the rows of one WhatsApp group call are one call; a WhatsApp System Message is no
     person's message; two SMS rows with one id are both kept, where the whole import was refused; a

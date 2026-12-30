@@ -1864,7 +1864,7 @@ def _chat_direction(value: object, sent: object) -> MessageDirection:
 # what LEAPP writes for the phone's own side, no name of anyone
 _OWN_LABELS = ("signed-in account", "local user")
 # what an app writes for an account it no longer names, which any number of people may share
-_NO_NAMES = ("instagram user", "facebook user", "deleted account", "deleted user")
+_NO_NAMES = "instagram user, facebook user, deleted account, deleted user".split(", ")
 
 
 def _chat_ident(v: object) -> str | None:
