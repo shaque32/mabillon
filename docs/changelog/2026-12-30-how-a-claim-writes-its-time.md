@@ -45,9 +45,13 @@
   before (the other 37 are neighbours that must not change). Replay of 513 practice claims (stored
   model answers, no model run), 2026-12-30, cloud container: nothing moves, with the phone-zone
   question answered or not. Of 92 claims with vague times, no verdict moves; two not tested before
-  give another reason. The 181 signed claims: nothing moves, 0 wrong. The 150 of v5 are not in
-  these numbers.
-- Open: a range in a US zone the document states may still wait for the examiner's answer about the
+  give another reason. The 181 signed claims: nothing moves, 0 wrong. The 150
+  claims of v5, replayed by the overseer on phones imported afresh: with the question answered
+  nothing moves (23 decided with the examiner's accepted evidence, 14 without, 0 wrong). With it
+  unanswered V005, which V-b1 made wait, is Contradicted again, rightly: its "7:52 p.m. Eastern"
+  is now read as a zone.
+- Open: a count at "midnight" now stays open when the two midnights of that day give different
+  counts, even if one fits the claim. A range in a US zone the document states may still wait for the examiner's answer about the
   phone's zone, though the answer cannot change it. "At 21:07" with no zone is not read as a range.
   "In September and October 2026" is not read as one range (another fix's find).
 - Affects: capabilities (more ways to write a time are read; fewer wrong Contradicted), customer-facing
