@@ -282,6 +282,8 @@ def _days(st: StatedTime) -> tuple[date, date]:
         ("the 17th of March, 2026", 17, 18),
         ("17-19 March 2026", 17, 20),
         ("Tuesday, 17 March 2026", 17, 18),
+        ("March 17/March 18, 2026", 17, 19),
+        ("Tuesday, March 17/Wednesday, March 18, 2026", 17, 19),
     ],
 )
 def test_every_day_of_one_phrase_is_read(phrase: str, first: int, after: int) -> None:
@@ -298,6 +300,8 @@ def test_every_day_of_one_phrase_is_read(phrase: str, first: int, after: int) ->
         ("On March 17, 19 and 24, 2026, (212) 555-0122 called.", "do not follow each other"),
         ("At 9 p.m. on March 17 and 18, 2026, ALEX left.", "one time of day for several days"),
         ("On March 5 to 7 and 9, 2026, ALEX left.", "a list of days with a range in it"),
+        ("From March 5 to March 7 and 9, 2026, ALEX left.", "a list of days with a range in it"),
+        ("Between March 5-7, 2026 and March 9-11, 2026, A left.", "a list of days with a range"),
         ("On March 32 and 33, 2026, ALEX left.", "not a calendar date"),
     ],
 )

@@ -66,8 +66,8 @@ _AMPM = r"(?:a\.?\s?m\.?|p\.?\s?m\.?)(?![a-z])"
 # "Monday, March 9, 2026", "March 20-23, 2026", "Mar. 5", "March 12th"
 _NAMED = re.compile(
     rf"(?:\b(?P<wd>{_WD})\.?,?\s+)?\b(?P<mon>{_MON})\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?"
-    rf"(?![\d:/])(?!\s*{_AMPM})"
-    rf"(?:\s*(?:-|–|—)\s*(?P<day2>\d{{1,2}})(?![\d:/])(?!\s*{_AMPM}))?"
+    rf"(?![\d:]|/\s*\d)(?!\s*{_AMPM})"
+    rf"(?:\s*(?:-|–|—)\s*(?P<day2>\d{{1,2}})(?![\d:]|/\s*\d)(?!\s*{_AMPM}))?"
     rf"(?:,?\s+(?P<year>\d{{4}})(?!\d))?",
     re.IGNORECASE,
 )
@@ -743,6 +743,8 @@ def read_paragraph(
                           "note": a.problem or b.problem}  # fmt: skip
             elif d1 is None or d2 is None:
                 fields = {"kind": "unread", "note": why1 or why2}
+            elif a.more or b.more or a.day2 or b.day2:
+                fields = {"kind": "unread", "note": _LIST_WITH_RANGE}
             elif d2 < d1:
                 fields = {"kind": "unread", "note": "the range ends before it starts"}
             else:
