@@ -39,9 +39,26 @@ _NAMED = (
 # "UTC+0", "UTC+00:00" are UTC; any other offset is no name on the list
 _ZERO = r"(?-i:UTC|GMT)\s*[+\-\u2212\u00b1]\s*0{1,2}(?::?00)?(?!\d)"
 _BOTH = r"(?-i:([ECMP])ST)\s*(?:/|or|and)\s*(?-i:([ECMP])DT)"
+# a city's clock, as people write it: "Chicago time". The overseer chose these eight from the
+# public time zone database (2026-12-30); any other place before "time" is not read. A capital
+# "Time" that a name goes on from ("Chicago Time Deli") is no zone.
+CITY_TIMES = {
+    "new york time": "America/New_York",
+    "chicago time": "America/Chicago",
+    "denver time": "America/Denver",
+    "los angeles time": "America/Los_Angeles",
+    "phoenix time": "America/Phoenix",
+    "detroit time": "America/Detroit",
+    "anchorage time": "America/Anchorage",
+    "honolulu time": "Pacific/Honolulu",
+}
+CITY_TIME = (
+    r"(?-i:(?:New\s+York|Chicago|Denver|Los\s+Angeles|Phoenix|Detroit|Anchorage|Honolulu)"
+    r"\s+(?:time\b|Time\b(?!\s+[A-Z][a-z])))"
+)
 _IANA = r"(?-i:America/(?:New_York|Chicago|Denver|Los_Angeles))"
-_ONE_ZONE = rf"(?:{_ZERO}|{_BOTH}|{_IANA}|{_NAMED}|{_ABBR}\b)"
-_ALSO = rf"(?:\s*[(\[]\s*(?:{_ZERO}|{_BOTH}|{_IANA}|{_NAMED}|{_ABBR})\s*[)\]])?"
+_ONE_ZONE = rf"(?:{_ZERO}|{_BOTH}|{_IANA}|{CITY_TIME}|{_NAMED}|{_ABBR}\b)"
+_ALSO = rf"(?:\s*[(\[]\s*(?:{_ZERO}|{_BOTH}|{_IANA}|{CITY_TIME}|{_NAMED}|{_ABBR})\s*[)\]])?"
 _ZONE = rf"(?P<zone>{_ONE_ZONE}{_ALSO})(?:\s+(?:time\s+)?zone)?"
 
 _DOC = (
@@ -181,6 +198,8 @@ def _one(words: str) -> str:
         return "utc"
     if w in _PLACES:
         return _PLACES[w]
+    if (city := w.casefold()) in CITY_TIMES:
+        return _PLACES.get(CITY_TIMES[city], city)  # one name for one clock
     both = re.fullmatch(_BOTH, w, re.IGNORECASE)
     if both is not None:
         a, b = both.group(1).upper(), both.group(2).upper()

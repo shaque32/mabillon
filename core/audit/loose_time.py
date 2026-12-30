@@ -75,6 +75,7 @@ _AND_EARLIER = r"\s*,?\s*(?:and|or)\s+(?:earlier|before)\b"
 
 _DATE_RE = re.compile(_DATE, re.IGNORECASE)
 _DAY_RE = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})(?!\d|:)", re.IGNORECASE)
+_MONTH_DAY_RE = re.compile(r"\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?!\d|:)")
 _CLOCK_RE = re.compile(_CLOCK, re.IGNORECASE)
 _SHORTLY_RE = re.compile(
     r"\b(?:shortly|soon|just|right|immediately|(?:a\s+few\s+|some\s+)?(?:moments|minutes|seconds)|"
@@ -127,6 +128,12 @@ def _found(kind: str, m: re.Match[str], **more: bool) -> Loose:
     return Loose(kind, " ".join(m.group(0).split()), m.start(), m.end(), **more)
 
 
+def _day_key(written: str) -> str:
+    """One name for a date however it is written: "monday, june 2, 2026" and "june 2"."""
+    m = _MONTH_DAY_RE.search(written)
+    return " ".join(m.groups()) if m is not None else written
+
+
 def read(text: str) -> Loose | None:
     """The words in `text` (a range's own words, or a claim with its quoted words blanked) that
     leave room, or None. Two times or two dates close a range: "after 9 p.m. and before 11 p.m."
@@ -134,19 +141,21 @@ def read(text: str) -> Loose | None:
     if FIRST_RECORD in text or LAST_RECORD in text:
         return None  # code's own reading, run to the phone's records
     clocks, days = list(_CLOCK_RE.finditer(text)), list(_DATE_RE.finditer(text))
+    times = {re.sub(r"[\s.]", "", m.group(0)).lower() for m in clocks}
+    dates = {_day_key(m.group(0).lower()) for m in days}
     if m := _SHORTLY_RE.search(text):
         if _NUMBERED_RE.search(text[: m.start()]):
             return None
-        return _found(f"shortly {m['side'].lower()}", m) if len(clocks) == 1 else None
-    if len(clocks) == 1 and len(days) <= 1:
+        return _found(f"shortly {m['side'].lower()}", m) if len(times) == 1 else None
+    if len(times) == 1 and len(dates) <= 1:
         for kind, rx in (("after", _AFTER_TIME_RE), ("before", _BEFORE_TIME_RE)):
             if m := rx.search(text):
                 return _found(kind, m, that_day=bool(days) and days[0].start() < m.start())
     if m := _MIDNIGHT_RE.search(text):
         return _found("midnight", m)
-    if len(days) == 1 and _SMALL_RE.search(text) and (m := _NIGHT_RE.search(text)):
+    if len(dates) == 1 and _SMALL_RE.search(text) and (m := _NIGHT_RE.search(text)):
         return _found("night", m)
-    if not clocks and len(days) == 1:
+    if not clocks and len(dates) == 1:
         for kind, rx in (("after", _AFTER_DATE_RE), ("before", _BEFORE_DATE_RE)):
             if m := rx.search(text):
                 return _found(kind, m, of_a_date=True)

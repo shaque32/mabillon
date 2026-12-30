@@ -116,9 +116,11 @@ _ZONES = {
     "mountain": "America/Denver",
     "pt": "America/Los_Angeles",
     "pacific": "America/Los_Angeles",
+    **{k.removesuffix(" time"): z for k, z in document_zone.CITY_TIMES.items()},
 }
 _ZONE_WORDS = (
     r"UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT|ET|CT|MT|PT|Eastern|Central|Mountain|Pacific"
+    rf"|(?={document_zone.CITY_TIME})(?:New\s+York|Los\s+Angeles|[A-Z][a-z]+)"
 )
 _APPROX = r"(?:about|approximately|approx\.|around|roughly|circa)"
 _TIME = re.compile(
@@ -577,7 +579,7 @@ def read_paragraph(
                         "end": end,
                         "approx": t.approx,
                         "zone_words": t.zone_words,
-                        "zone": _ZONES.get((t.zone_words or "").lower()),
+                        "zone": _ZONES.get(" ".join((t.zone_words or "").lower().split())),
                     }
                     s = min(s, t.s)
                     break

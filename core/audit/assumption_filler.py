@@ -948,6 +948,7 @@ WRITTEN_ZONES: dict[str, timedelta | str] = {
     "mountain daylight": -6 * _H,
     "pacific standard": -8 * _H,
     "pacific daylight": -7 * _H,
+    **document_zone.CITY_TIMES,  # "Chicago time"
 }
 # Abbreviations only in capitals ("est" is not a zone); spelled-out names in any case.
 _ZONE = (
@@ -965,7 +966,8 @@ _LONE_ENDS = (
     r"|(?-i:[A-Z][A-Z0-9'\u2019-]+)\b))"
 )
 _LONE_ZONE = rf"(?:{_REGION}\b{_LONE_ENDS})"
-_ZONE_AT = rf"(?:{_ZONE}|{_LONE_ZONE})"  # a zone right after a time
+_CITY = document_zone.CITY_TIME
+_ZONE_AT = rf"(?:{_ZONE}|{_CITY}|{_LONE_ZONE})"  # a zone right after a time
 _CLOCK_END = r"(?:(?:\b|(?<=\d))[ap]\.?m\.?|\bnoon|\b\d{1,2}:\d{2})"
 # "9 p.m. EDT", "9 p.m. (EDT)", "9:00 p.m., Pacific time", "9 p.m. in Pacific time". After a comma
 # "CT" may be a person ("at 9:07 p.m., CT called"), so the two-letter ones count there only after
@@ -1057,7 +1059,7 @@ def unread_zone(text: str) -> str | None:
         if m is not None:
             found.append(m.group("z") or m.group("z2"))
     for z in found:
-        if not re.fullmatch(_ZONE, z, re.IGNORECASE):
+        if not re.fullmatch(rf"{_ZONE}|{_CITY}", z, re.IGNORECASE):
             return z
     m = _MAYBE_ZONE_RE.search(plain)
     if m is not None:
@@ -1077,6 +1079,7 @@ class StrayZone(Reject):
 _STRAY_ZONE_RE = re.compile(
     rf"(?:(?<![\w'\u2019-])(?P<off>{_OFFSET_ZONE})"
     rf"|(?<![\w'\u2019-])(?P<z>(?!(?-i:[ECMP]T)\b)(?i:{_ZONE}))"
+    rf"|(?:\b(?i:in)\s+|[(\[]\s*)(?P<town>{_CITY})"
     r"|(?:\b(?i:in)\s+|[(\[])(?P<two>[ECMP]T)\b"
     rf"|(?:(?:\b(?i:in(?:\s+the)?)\s+|[,(\[]\s*|(?:19|20)\d\d\s+)(?P<lone>{_REGION})"
     r"(?=\s*(?:$|[,.;:)\]]|(?i:zone)\b)))"
@@ -1089,7 +1092,11 @@ _STRAY_ZONE_RE = re.compile(
 def stray_zones(claim: str) -> list[str]:
     """Every time zone the claim's own words name, outside quoted words."""
     return [
-        next(g for g in (m.group(k) for k in ("off", "z", "two", "lone", "city", "name")) if g)
+        next(
+            g
+            for g in (m.group(k) for k in ("off", "z", "town", "two", "lone", "city", "name"))
+            if g
+        )
         for m in _STRAY_ZONE_RE.finditer(_unquoted(_nfc(claim)))
     ]
 
@@ -4411,7 +4418,7 @@ _EVENT_OPEN_RE = re.compile(
 # Any zone the text writes, read or not ("in UTC", "Eastern Time", "+03:00"): an event's day is
 # read only in the phone's zone, so a claim that names a zone is refused (Codex on #201).
 _EVENT_ZONE_RE = re.compile(
-    rf"(?:\b{_ZONE}|{_OFFSET_ZONE}|\b{_OTHER_ZONE}|\b{_ZONE_NAME}|\b(?i:utc|gmt|zulu)\b)"
+    rf"(?:\b{_ZONE}|\b{_CITY}|{_OFFSET_ZONE}|\b{_OTHER_ZONE}|\b{_ZONE_NAME}|\b(?i:utc|gmt|zulu)\b)"
 )
 
 
@@ -4470,6 +4477,13 @@ def event_windows(text: str, events: list[case_events.CaseEvent]) -> list[Stated
             StatedWindow(_nfc(text)[tie.start() : t].strip(), start, start + timedelta(days=1))
         )
     return out
+
+
+_TIME_THEN_DATE_RE = re.compile(
+    rf"\b(?:after|before)\s+{_clock_re('t')}{_zone_opt('z')}\s*,?\s*(?:on\s+)?{_WD_LEAD}"
+    rf"(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?:,?\s+\d{{4}}\b)?",
+    re.IGNORECASE,
+)
 
 
 def stated_part_day(text: str, context: str = "") -> StatedWindow | None:
@@ -6083,7 +6097,7 @@ _SPAN_WORD_RE = re.compile(
 # - beside a call row, an app word ("app", "messaging", "service") is read only by a row on an
 #   app (`tests` "app"): the call log is no app.
 _WEEKDAY_WORD_RE = re.compile(rf"\b(?:{_WD_RE})s?\b", re.IGNORECASE)
-_ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_OTHER_ZONE}|{_ZONE_NAME})")
+_ZONE_WORD_RE = re.compile(rf"(?<![\w'\u2019-])(?:(?i:{_ZONE})|{_CITY}|{_OTHER_ZONE}|{_ZONE_NAME})")
 # a zone's word written alone ("..., Pacific.", "in the Pacific zone", "Mountain", "local"):
 # held whatever follows it, as a zone name is (validation overseer probe on #332 ff6ed80)
 _ZONE_LONE_WORD_RE = re.compile(
@@ -6565,7 +6579,7 @@ _SHAPE_FRAME_RE = re.compile(
 )
 # the words of a time frame no other rule names: a region's zone, "local time"
 _SHAPE_ZONE_RE = re.compile(
-    rf"{_ZONE}|(?i:\b(?:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?"
+    rf"{_ZONE}|{_CITY}|(?i:\b(?:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?"
     r"(?:\s+time)?|local\s+time|utc|gmt)\b)"
 )
 _SHAPE_WEEKDAY_RE = re.compile(rf"\b(?:{_WD_RE})\b", re.IGNORECASE)
@@ -8613,6 +8627,11 @@ class LocalAssumptionFiller:
         unread = stated is None
         if stated is None:
             part = stated_part_day(claim.text, para)
+            if part is not None and template_id in ("record_time", "caller"):
+                # "After 9 p.m. on March 12": as the claim writes it, since a later day is after
+                # it too, unlike "On March 12, after 9 p.m." (`loose_time`)
+                m = _TIME_THEN_DATE_RE.search(_unquoted(claim.text))
+                part = part if m is None else replace(part, raw=m.group(0))
             stated = [part] if part is not None else []
         tied = event_windows(claim.text, self._events())
         if tied is None and not stated:

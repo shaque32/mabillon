@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+from core.audit.document_zone import CITY_TIME
+
 # --- the words -------------------------------------------------------------------------------
 
 # Each kind of word the grammar names. A word is of one kind.
@@ -176,6 +178,7 @@ _NO_NAMES = frozenset(  # "by Text", "to Him", "from Mobile": things and pronoun
 
 _ZONE = (
     r"(?:UTC|GMT)(?:\s?[+\u2212-]\s?\d{1,2}(?::?\d{2})?)?|AK[SD]T|HST|[ECMP][SD]?T|"
+    rf"{CITY_TIME}|"
     r"(?i:(?:eastern|central|mountain|pacific)(?:\s+(?:standard|daylight))?(?:\s+(?:time|zone))?|"
     r"(?:(?:local|phone(?:['\u2019]s)?|device(?:['\u2019]s)?)\s+time))"
 )
