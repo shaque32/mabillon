@@ -626,6 +626,44 @@ def test_the_same_name_for_the_same_phone_is_not_asked_about(conn):
     ]
 
 
+def test_the_same_name_is_asked_about_once_it_is_the_other_phones_user(conn):
+    """Petrov was named for this phone by mistake and is the other phone's user now. His name for
+    this one again would give one person two phones, which only the examiner can say."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _named(conn, PHONE2, "Daniel Petrov", person_id=petrov)
+    reyes = _named(conn, PHONE1, "Marcus Reyes")
+    q = phone_users.question(conn, PHONE1, "Daniel Petrov")
+    assert [(k.person_id, k.devices, k.here) for k in q.people] == [
+        (reyes, (PHONE1,), "confirmed"),
+        (petrov, (PHONE2,), ""),
+    ]
+    assert q.answer(phone_users.ANOTHER, [reyes]) is None  # nobody showed them Petrov
+    said = q.answer(phone_users.ANOTHER, [reyes, petrov])
+    assert _named(conn, PHONE1, said.name, apart_from=said.apart_from) not in (reyes, petrov)
+
+
+def test_a_withdrawn_user_who_is_the_other_phones_user_is_asked_about_too(conn):
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _withdraw(conn, PHONE1)
+    _named(conn, PHONE2, "Daniel Petrov", person_id=petrov)
+    q = phone_users.question(conn, PHONE1, "Dan Petrov")
+    assert [(k.person_id, k.devices, k.here) for k in q.people] == [(petrov, (PHONE2,), "")]
+    # as somebody from the other phone he keeps the name he has there
+    assert q.answer(petrov, [petrov]) == phone_users.Answer("Daniel Petrov", petrov)
+    assert _asked(conn, PHONE1, "Daniel Petrov") == [("Daniel Petrov", "")]
+
+
+def test_a_statement_nobody_answered_for_joins_no_two_phones(conn):
+    """The action itself, as a script calls it: what the page and the command line ask is not
+    decided for the examiner."""
+    petrov = _named(conn, PHONE1, "Daniel Petrov")
+    _named(conn, PHONE2, "Daniel Petrov", person_id=petrov)
+    assert _named(conn, PHONE1, "Daniel Petrov") == petrov  # he stands for both
+    _named(conn, PHONE1, "Marcus Reyes")
+    assert _named(conn, PHONE1, "Daniel Petrov") != petrov
+    assert _user(conn, PHONE2) == petrov
+
+
 def test_an_answer_counts_once_everybody_the_name_could_mean_was_shown(conn):
     person = _named(conn, PHONE1, "Marcus Reyes")
     q, new = phone_users.question(conn, PHONE2, "M. Reyes"), phone_users.ANOTHER
@@ -687,9 +725,8 @@ def test_an_examiner_who_knows_everybody_never_makes_two_people_of_one(conn, see
         "ann": ["Ann Lee", "Anne Lee"],
     }
     who: dict[str, str] = {}  # person id -> which of the four
-    named_here: dict[str, dict[str, str]] = {p: {} for p in (PHONE1, PHONE2, "dev:item3")}
     for _step in range(40):
-        device, x = rnd.choice(sorted(named_here)), rnd.choice(sorted(calls))
+        device, x = rnd.choice((PHONE1, PHONE2, "dev:item3")), rnd.choice(sorted(calls))
         name = rnd.choice(calls[x])
         if rnd.random() < 0.2:
             if conn.execute(
@@ -697,10 +734,18 @@ def test_an_examiner_who_knows_everybody_never_makes_two_people_of_one(conn, see
             ).fetchone():
                 _withdraw(conn, device)
             continue
-        if named_here[device].setdefault(aliases.key(name), x) != x:
-            continue  # two people of one name on one phone, one after the other: read as one
         q = phone_users.question(conn, device, name)
         shown = [k.person_id for k in q.people]
+        read_as = phone_users.id_for(conn, device, name)
+        if not shown and who.get(read_as, x) != x:
+            # two people of one name on one phone, one after the other, read as one: only while
+            # that one is no other phone's user
+            assert not conn.execute(
+                "SELECT 1 FROM stipulations WHERE person_id = ? AND subject_id != ?"
+                " AND status = 'confirmed'",
+                (read_as, device),
+            ).fetchone()
+            continue
         mine = [pid for pid in shown if who[pid] == x]
         assert len(mine) <= 1
         chosen = (mine[0] if mine else phone_users.ANOTHER) if shown else ""

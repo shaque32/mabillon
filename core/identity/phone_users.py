@@ -143,20 +143,34 @@ def user_of(conn: sqlite3.Connection, device_id: str) -> str | None:
     return row[0] if row is not None else None
 
 
+def _used(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """Person id -> the phones whose user they stand confirmed as."""
+    out: dict[str, list[str]] = {}
+    for person, device in conn.execute(
+        "SELECT person_id, subject_id FROM stipulations WHERE status = 'confirmed'"
+        " ORDER BY subject_id"
+    ):
+        out.setdefault(person, []).append(device)
+    return out
+
+
 def id_for(
     conn: sqlite3.Connection, device_id: str, name: str, apart_from: Collection[str] = ()
 ) -> str:
     """The id of the person of this name who used this phone, when nobody said they are somebody
-    the case already has: their own, if a statement about this phone gave them that name before,
-    else one that never stood for anybody. apart_from: people the examiner said it is not."""
+    the case already has: their own, if a statement about this phone gave them that name before
+    and they are no other phone's user now, else one that never stood for anybody. apart_from:
+    people the examiner said it is not."""
     called = names_given(conn) | dict(conn.execute("SELECT id, name FROM persons"))
+    elsewhere = {p for p, devices in _used(conn).items() if device_id not in devices}
     said = [
         s.person_id
         for s in statements(conn)
         if s.device_id == device_id and not s.of_a_removed_file
     ]
+    apart = {*apart_from, *elsewhere}
     for person in (user_of(conn, device_id), *reversed(said)):
-        if person in called and person not in apart_from and same_name(called[person], name):
+        if person in called and person not in apart and same_name(called[person], name):
             return person
     first = first_id(device_id)
     return first if first not in called else new_id(name, called)
@@ -217,17 +231,16 @@ def question(conn: sqlite3.Connection, device_id: str, name: str) -> Question:
     another name, since a name put right and somebody else named in their place read the same. It
     is open too when the name could mean somebody in the case, whom the audit could not tell it
     from (`aliases.meant_by`): one person may have two phones, and two people one name. Somebody of
-    the same name who used the same phone is not asked about: that is who the name means."""
+    the same name whom a statement about this phone named before is not asked about, as that is who
+    the name means, unless they are another phone's user now: they would then have used both."""
     names = dict(conn.execute("SELECT id, name FROM persons ORDER BY id"))
-    used: dict[str, list[str]] = {}
+    used = _used(conn)
     here: dict[str, str] = {}
-    for person, device, status in conn.execute(
-        "SELECT person_id, subject_id, status FROM stipulations ORDER BY subject_id"
-    ):
-        if device == device_id:
-            here[person] = str(status)
-        if status == "confirmed":
-            used.setdefault(person, []).append(device)
+    if (user := user_of(conn, device_id)) is not None:
+        if device_id in used.get(user, ()):
+            here[user] = "confirmed"
+        elif user not in used:  # else withdrawn here, and somebody from elsewhere now
+            here[user] = "rejected"
     own = next((p for p, status in here.items() if status == "confirmed"), None)
     others = {p for p, _name, _other in aliases.meant_by(conn, name)} - {own}
     if others == {id_for(conn, device_id, name)}:
