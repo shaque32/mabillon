@@ -57,6 +57,7 @@ _LEVEL = {MatchMethod.TOLERANT: "tolerant", MatchMethod.TRANSLITERATION: "transl
 # the point of ".5" is the number's: "got it... .5 grams"
 ELLIPSIS_RE = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\.|\s\.(?!\d)){2,}")
 LABEL_END_RE = re.compile(r"[:\]\)>|]\s+|\s[-–—]\s+")
+_LIST_MARK_RE = re.compile(rf"{LABEL_END_RE.pattern}|\.\s+")  # behind a list's number, also "1. "
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # A number, read whole: its sign, its currency or percent sign and the marks inside it ("-$2.50",
 # "1,500", "8:03", "1/2", "50 %"). A dash after a word or a digit is no sign ("5-6", "555-1234").
@@ -141,18 +142,18 @@ _SPACED_RE = re.compile(
     r"(?!\d|[-/]\d|[.,]\d{3}|[ \u00a0]\d{3,4}(?!\d))"
 )
 _MAY_BE_SPACED_RE = re.compile(r"\d\W+\d{3}")
-_GROUPS_RE, _HELD_GROUPS_RE = (
-    re.compile(rf"(?<!\d)(?<!\d[.,:/'-])\+?\d++(?:{gap}\d++)++") for gap in ("[ \u00a0]", "\u00a0")
-)
-# the mark behind a country code or a "1" or "8" in front ("+34-", "1-", "1."), with nine digits or
-# more in groups after it: a phone number is also quoted without them. "1.234.567.890" is none
-_CODE_RE = re.compile(
-    r"(?<![\w.,:/'-])(\+\d{1,3}|[18])[-.](?=(?:[-. \u00a0]?\d){9})"
-    r"(?=\d{2,4}[-. \u00a0]\d{2,4}[-. \u00a0]\d)(?!\d{3}(?:\.\d{3})+(?!\.?\d))"
-)
-_PRICED_RE = re.compile(rf"{_CUR}{_GAP}?$")
-_AMOUNT_ENDS_RE = re.compile(rf"[.,]\d|{_MEASURE}")
-_PHONE_DIGITS = 8
+# What stands between the groups of a long number; a dot between two, not before decimals; its
+# digits, from either end; and where a quote may begin in it, also behind its "+", ")-" or ").".
+_DASHES = "[-/\u2010-\u2013\u2212]"
+_BETWEEN = rf"(?:\)?(?:{_GAP}+|{_DASHES})\(?|[()])"
+_POINT = r"\.(?!\d{1,2}(?!\d|\.\d))"
+_LEADS_RE = re.compile(rf"\d+(?:(?:\.\d+){{2,}}(?!\.?\d)|(?:(?:{_BETWEEN}|{_POINT})\d+)*)")
+_TRAILS_RE = re.compile(rf"(?:\d+(?:{_BETWEEN}|\.))*\d+$")
+_BEGINS_RE = re.compile(rf"(?:\d{_BETWEEN}|\){_DASHES}|\+|[\d)]\.)$")
+_ENDS_RE = re.compile(rf"(?:{_BETWEEN}|(\.))\d")
+_POINT_RE = re.compile(_POINT)
+_ROUND_RE = re.compile(rf"(?:^|\D)\d{{1,3}}(?:{_BETWEEN}\d{{3}})*(?:{_BETWEEN}000){{2}}$")
+LONG_NUMBER = 7
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
 # an em dash and a horizontal bar, then the Arabic percent, decimal and thousands marks
 _PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066a": "%", "\u066b": ".", "\u066c": ","}
@@ -425,11 +426,7 @@ def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
     """Where the numbers of a message are, each as a reader takes it. For the text as stored: the
     fold makes every space an ordinary one."""
     plain, at = _plain_marks(text)
-    plain = _CODE_RE.sub(r"\1 ", _unlist(plain))
-    if "\u00a0" in plain:  # which holds an amount together, but not the parts of a phone number
-        plain = _HELD_GROUPS_RE.sub(
-            lambda m: m[0].replace("\u00a0", " ") if _is_phone(m) else m[0], plain
-        )
+    plain = _unlist(plain)
     return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _WHOLE_RE.finditer(plain)))
 
 
@@ -443,37 +440,49 @@ def spaced_thousands(text: str) -> tuple[tuple[int, int], ...]:
     if not _MAY_BE_SPACED_RE.search(text):
         return ()
     plain, at = _plain_marks(text)
-    amounts = [m.span() for m in _SPACED_RE.finditer(plain)]
-    if amounts:
-        phones = [m.span() for m in _GROUPS_RE.finditer(plain) if _is_phone(m)]
-        amounts = [(a, b) for a, b in amounts if not any(x <= a and b <= y for x, y in phones)]
-    return tuple((at[a], at[b - 1] + 1) for a, b in amounts)
+    return tuple((at[a], at[b - 1] + 1) for a, b in (m.span() for m in _SPACED_RE.finditer(plain)))
 
 
 encryption.on_lock(spaced_thousands.cache_clear)
 
 
-def _is_phone(m: re.Match[str]) -> bool:
-    """Whether groups of digits read as a phone number ("+34 612 345 678", "8 800 555 35 35"),
-    which may be quoted without its first groups: they start with 0, or are eight digits or more
-    and no round amount ("20 000 000"). A currency, a measure or decimals make them an amount."""
-    groups, text = m[0], m.string
-    digits = sum(c.isdigit() for c in groups)
-    round_amount = groups.endswith("000") and groups[0] != "+"
-    if groups[0] != "0" and (digits < _PHONE_DIGITS or round_amount):
+def between_groups(text: str, at: int, number: tuple[int, int]) -> bool:
+    """Whether a quote that begins or ends here, inside a number of the text, stands between two
+    groups of its digits. Of a long number that is how it is quoted without its first or last
+    ones: "612 345 678" of "+34 612 345 678". Not of a round amount ("1 500 000 000")."""
+    a, b = number
+    if _ROUND_RE.search(text[a:b]):
         return False
-    before = text[max(0, m.start() - 2) : m.start()]
-    return not (_PRICED_RE.search(before) or _AMOUNT_ENDS_RE.match(text, m.end()))
+    if text[at].isdigit() and _BEGINS_RE.search(text[max(0, a - 1) : at]):
+        return True
+    m = _ENDS_RE.match(text, at, b)
+    if m is None or not m[1]:
+        return m is not None
+    return text.count(".", a, b) > 1 or _POINT_RE.match(text, at, b) is not None
+
+
+def digits_at(text: str, last: bool = False) -> int:
+    """How many digits, in groups, a quote begins with, or with last ends with."""
+    m = _TRAILS_RE.search(text[-60:]) if last else _LEADS_RE.match(text)
+    return sum(c.isdigit() for c in m[0]) if m else 0
 
 
 def cuts_short(text: str, start: int, end: int) -> bool:
-    """text[start:end] begins or ends inside a number of the text."""
+    """text[start:end] begins or ends inside a number of the text. One that has seven digits or
+    more of it, up to a break between its groups, says which number it is and does not cut it."""
     for numbers in (whole_numbers(text), spaced_thousands(text)):
         for at in (start, end):
             k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
             if k and numbers[k - 1][1] > at:
-                return True
+                enough = digits_at(text[start:end], at == end) >= LONG_NUMBER
+                if not (enough and between_groups(text, at, numbers[k - 1])):
+                    return True
     return False
+
+
+# one long message is looked in for each part of a line, one after the other
+_folded_once = lru_cache(maxsize=16)(fold)
+encryption.on_lock(_folded_once.cache_clear)
 
 
 # the spaces of a number, but for those between two digits or letters
@@ -495,17 +504,25 @@ class _Numbers(NamedTuple):
     mark: str = ""  # what stands behind them, if a label may end with it: the ")" of "2) call me"
 
 
+_SENDER = "sender"  # in place of the mark, behind a number as long as the phone number of a sender
+
+
 def _words(text: str, level: Level) -> list[_Word]:
     """The words of a text in order, each number whole ("500.50", "$500", "2 1/2" are one)."""
-    f = fold(text, level)
+    f = _folded_once(text, level)
     numbers = whole_numbers(text)
     out: list[_Word] = []
-    end = 0  # where the last word ends in the text as stored
+    end = first = 0  # where the last word ends in the text as stored, and the first number after it
     for m in WORD_RE.finditer(f.text):
         a, b = f.span(m.start(), m.end())
         if a < end:
             continue  # a part of the number before it
-        held = [(x, y) for x, y in numbers if x < b and a < y]
+        while first < len(numbers) and numbers[first][1] <= a:
+            first += 1
+        last = first
+        while last < len(numbers) and numbers[last][0] < b:
+            last += 1
+        held = numbers[first:last]
         if held:
             a, b = min(a, held[0][0]), max(b, held[-1][1])
         whole = _written(text, level, a, b) if held else m.group()
@@ -633,6 +650,7 @@ class Index:
         self._folded: dict[str, list[str]] = {}
         self._said: dict[tuple[int, Level], tuple[list[_Word], str]] = {}
         self._runs_as_one: dict[tuple[int, Level, int, int], str] = {}
+        self._marks: dict[tuple[int, int, int], tuple[bool, str]] = {}
         self._cyrillic: bool | None = None
         self._whole = whole
         self._texts: dict[str, str] | None = None
@@ -700,7 +718,7 @@ class Index:
         cyrillic_excerpt = any(has_cyrillic(excerpt[a:b]) for a, b in segs)
         if method is MatchMethod.TRANSLITERATION and not (cyrillic_excerpt or self.any_cyrillic):
             return out  # no Cyrillic on either side: nothing can count as a transliteration
-        needles = [fold(excerpt[a:b], level).text for a, b in segs]  # type: ignore[arg-type]
+        needles = [_folded_once(excerpt[a:b], level).text for a, b in segs]  # type: ignore[arg-type]
         if not all(needles):
             return out
         for body, text in zip(self.bodies, self.folded(level), strict=True):
@@ -710,7 +728,7 @@ class Index:
                 cyrillic_excerpt or has_cyrillic(body.text)
             ):
                 continue  # same script on both sides: not a transliteration
-            f = fold(body.text, level)  # type: ignore[arg-type]
+            f = _folded_once(body.text, level)  # type: ignore[arg-type]
             spans = _find_in_order(
                 needles, f.text, last, lambda i, j, f=f, b=body: cuts_short(b.text, *f.span(i, j))
             )
@@ -771,8 +789,9 @@ class Index:
                     def another(
                         n: _Numbers, run: list[_Word], i: int = i, front: _Word | _Numbers = front
                     ) -> bool:
-                        alike = n is not front or not n.mark or self._opens(i, run, n.mark)
-                        return len(run) >= n.least and alike
+                        if len(run) < n.least:
+                            return False
+                        return n is not front or not n.mark or self._opens(i, run, n)
 
                     if _runs(pieces, held, another) and not _runs(
                         pieces,
@@ -784,14 +803,19 @@ class Index:
                             return out
         return out
 
-    def _opens(self, i: int, run: list[_Word], mark: str) -> bool:
-        """Whether the numbers open a line of the message or have this mark behind them, as those of
-        a line that opens with "2) ". Others are no such line's: "after 5 call me"."""
-        text = self.bodies[i].text
-        line = re.split(f"[{_BREAKS}]", text[: run[0].at])[-1]
-        if not WORD_RE.search(line):
-            return True
-        return _mark_behind(text, run[0].end, run[-1].end) == mark
+    def _opens(self, i: int, run: list[_Word], line: _Numbers) -> bool:
+        """Whether the numbers have the line's mark behind them, or open a line of the message with
+        any such mark, as those of a line that opens with "2) ". Others are no such line's: "after
+        5 call me", "5 call me"."""
+        key = (i, run[0].at, line.least)
+        if key not in self._marks:
+            text, at = self.bodies[i].text, run[0].at
+            while at and text[at - 1] not in _BREAKS and not text[at - 1].isalnum():
+                at -= 1
+            opens = not at or text[at - 1] in _BREAKS
+            self._marks[key] = opens, _mark_behind(text, run[-line.least].end)[0]
+        opens, behind = self._marks[key]
+        return line.mark != _SENDER and behind != "" and (opens or behind == line.mark != ".")
 
     def _as_one(self, i: int, level: Level, run: list[_Word]) -> str:
         """The numbers side by side in one place of a message, as compared; made once."""
@@ -824,14 +848,19 @@ def _piece(
 
     def close() -> None:
         if run:
+            stops = ends
+            if not out and _mark_behind(text, run[0].end)[0] == ".":
+                stops = [*ends, _mark_behind(text, run[0].end)[1] + 1]
             after = [
                 len(run) - k
                 for k, (x, y) in enumerate(pairwise(run), start=1)
-                if any(x.end < e <= y.at for e in ends)
+                if any(x.end < e <= y.at for e in stops)
             ]
-            as_one = _written(text, level, run[0].at, run[-1].end)
-            mark = _mark_behind(text, run[0].end, run[-1].end)
-            out.append(_Numbers(as_one, max(after, default=0) + 1, mark))
+            least = max(after, default=0) + 1
+            mark, at = _mark_behind(text, run[-least].end)
+            if mark and digits_at(text[run[0].at : at], last=True) >= LONG_NUMBER:
+                mark = _SENDER
+            out.append(_Numbers(_written(text, level, run[0].at, run[-1].end), least, mark))
             run.clear()
 
     for w in _words(text[start:end], level):
@@ -845,13 +874,12 @@ def _piece(
     return out
 
 
-def _mark_behind(text: str, start: int, end: int) -> str:
-    """The first mark that a printed label may end with, from start to the first word after end,
-    or ""."""
+def _mark_behind(text: str, end: int) -> tuple[str, int]:
+    """The mark between a number that ends here and the next word, if a printed label or a list's
+    number may end with it, and where it stands; or ""."""
     word = WORD_RE.search(text, end)
-    upto = word.start() if word else len(text)
-    m = next((m for m in LABEL_END_RE.finditer(text, start) if m.end() <= upto), None)
-    return re.sub("[–—]", "-", m[0].strip()) if m else ""
+    m = _LIST_MARK_RE.search(text, end, word.start() if word else len(text))
+    return (re.sub("[–—]", "-", m[0].strip()), m.start()) if m else ("", end)
 
 
 def _in(body: Body, spans: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:

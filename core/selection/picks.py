@@ -30,7 +30,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Collection, Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import combinations
@@ -45,12 +45,15 @@ from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.restore.fold import fold
 from core.restore.match import (
+    LONG_NUMBER,
     NUMBER,
     WORD_RE,
     Found,
     Index,
     Outcome,
+    between_groups,
     core_groups,
+    digits_at,
     find_every,
     segments,
     spaced_thousands,
@@ -191,7 +194,7 @@ class _Words:
     looked: dict[tuple[str, bool], tuple[Outcome, tuple[_Net, ...]]] = field(default_factory=dict)
     # per message, by its place in the index: its tokens, and where no quote may begin or end
     parts: dict[int, str] = field(default_factory=dict)
-    whole: dict[int, tuple[str, frozenset[int]]] = field(default_factory=dict)
+    whole: dict[int, tuple[str, dict[int, bool]]] = field(default_factory=dict)
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -252,26 +255,40 @@ def _parts(folded: str) -> str:
     return " " + " ".join(part for part, _a, _b in _tokens(folded)) + " "
 
 
-def _whole_parts(text: str) -> tuple[str, frozenset[int]]:
+def _whole_parts(text: str) -> tuple[str, dict[int, bool]]:
     """The tokens of a message's text as _parts gives them, and where in them no quote may begin or
-    end: inside a number ("have, 2" is not in "have 2 1/2")."""
+    end: inside a number ("have, 2" is not in "have 2 1/2"). True where one may that has seven
+    digits or more of the number, as in the matcher (cuts_short)."""
     f = fold(text)
     numbers = (*whole_numbers(text), *spaced_thousands(text))
-    seq, inside, end = " ", set(), 0
+    seq, end = " ", 0
+    inside: dict[int, bool] = {}
     for part, a, b in _tokens(f.text):
         start, stop = f.span(a, b)
-        if any(x < end and start < y for x, y in numbers):
-            inside.add(len(seq) - 1)  # the space before this part is within one number
+        if held := [n for n in numbers if n[0] < end and start < n[1]]:
+            # the space before this part is within one number
+            inside[len(seq) - 1] = all(between_groups(text, start, n) for n in held)
         seq += part + " "
         end = stop
-    return seq, frozenset(inside)
+    return seq, inside
 
 
-def _in_order(pieces: list[str], seq: str, inside: Collection[int] = ()) -> bool:
+_NONE: Mapping[int, bool] = {}
+
+
+def _may_part(piece: str, long: bool | None, last: bool = False) -> bool:
+    """Whether a piece may begin, or with last end, at a place: None where no number is cut."""
+    return long is None or (long and digits_at(piece.strip(), last) >= LONG_NUMBER)
+
+
+def _in_order(pieces: list[str], seq: str, inside: Mapping[int, bool] = _NONE) -> bool:
     pos = 0
     for piece in pieces:
         i = seq.find(piece, pos)
-        while i >= 0 and (i in inside or i + len(piece) - 1 in inside):
+        while i >= 0:
+            end = i + len(piece) - 1
+            if _may_part(piece, inside.get(i)) and _may_part(piece, inside.get(end), last=True):
+                break
             i = seq.find(piece, i + 1)
         if i < 0:
             return False
