@@ -69,6 +69,15 @@ def reread(a: datetime, b: datetime, tz: str, start: str, end: str) -> tuple[dat
     )
 
 
+def phone_files(facts: Facts) -> dict[str, str]:
+    """Each phone's id -> the SHA-256 of the file it came from."""
+    return dict(
+        facts.db.execute(
+            "SELECT d.id, s.sha256 FROM devices d JOIN sources s ON s.id = d.source_id"
+        )
+    )
+
+
 class PhoneZones:
     def __init__(self, facts: Facts, words: CaseWords) -> None:
         self.facts, self.words = facts, words
@@ -131,9 +140,32 @@ class PhoneZones:
 
     def _newest(self, given: list[tuple[dict, str, str]]) -> dict[str, tuple[str, str, str]]:
         """Each phone's newest answer, with who gave it and when: an answer is for the zone the
-        question named."""
-        last = {d["device_id"]: (d["zone"], d["answer"], by, at) for d, by, at in given}
-        return {i: x[1:] for i, x in sorted(last.items()) if self.stated.get(i) == x[0]}
+        question named and the file it was given for (its SHA-256; an answer naming none, for the
+        file in the case when it was given)."""
+        files = phone_files(self.facts)
+        came_in = dict(
+            self.facts.db.execute(
+                "SELECT d.id, s.imported_at_utc FROM devices d JOIN sources s ON s.id = d.source_id"
+            )
+        )
+
+        def file(d: dict, at: str) -> str:
+            # an answer logged before the key was for the file in the case when it was given
+            if "source_sha256" in d:
+                return d["source_sha256"] or ""
+            i = d["device_id"]
+            if i in came_in and utc(at) and utc(came_in[i]) and utc(at) >= utc(came_in[i]):
+                return files.get(i, "")
+            return ""
+
+        last = {
+            d["device_id"]: (d["zone"], file(d, at), d["answer"], by, at) for d, by, at in given
+        }
+        return {
+            i: x[2:]
+            for i, x in sorted(last.items())
+            if self.stated.get(i) == x[0] and files.get(i) == x[1]
+        }
 
     # ---- a result that is not used
 

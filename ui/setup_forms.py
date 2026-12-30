@@ -239,7 +239,7 @@ def say_of_phones(conn: sqlite3.Connection, form: Mapping[str, str], actor: str)
     if not named and not zones:
         return ""
     for id, zone in zones.items():
-        actions.set_device_zone(conn, id, zone, actor)
+        actions.set_device_zone(conn, id, zone, actor, shown_file=form.get(f"file.{id}"))
     for id, name in named.items():
         actions.stipulate_device_owner(conn, id, name, actor)
     phones = {p.id: p for p in setup_phones.phones(conn)}  # with what was just said of them

@@ -660,6 +660,35 @@ def test_a_time_zone_the_report_lacks_is_saved_with_the_names_in_one_press(app, 
     assert given_zones(conn)["dev:item1"][0] == "America/Denver"
 
 
+def test_a_time_zone_sent_from_a_page_shown_before_its_phone_s_file_was_replaced_is_refused(
+    app, conn
+):
+    """Grok on #405: each zone field sends the file its phone was shown from; once another file
+    holds the phone's id, the zone is refused and nothing is logged, in one press or alone."""
+    _no_zone(conn, "dev:item1", "dev:item2")
+    page = step(app, "owners")
+
+    def shown(page: str) -> dict[str, str]:  # sent with the form they name (form='who')
+        return dict(re.findall(r"name='(file\.dev:[^']+)' value='([0-9a-f]*)' form='who'", page))
+
+    assert len(shown(page)) == 2
+    with conn:  # stands in for item1's file removed and another added under its name
+        conn.execute("UPDATE sources SET sha256 = ? WHERE id = 'item1'", ("1" * 64,))
+    typed = {"person.dev:item1": "", "zone.dev:item1": "America/New_York"}
+    press(app, page, "/stipulate", **typed, **shown(page))
+    assert "replaced since the page was shown" in message(app)
+    assert logged(conn, "device.timezone") == []
+    page = step(app, "owners")  # shown again: the file now in the case
+    press(app, page, "/stipulate", **typed, **shown(page))
+    assert given_zones(conn)["dev:item1"][0] == "America/New_York"
+    page = step(app, "owners")
+    with conn:
+        conn.execute("UPDATE sources SET sha256 = ? WHERE id = 'item1'", ("2" * 64,))
+    press(app, page, "/device/zone", zone="America/Denver")
+    assert "replaced since the page was shown" in message(app)
+    assert given_zones(conn)["dev:item1"][0] == "America/New_York"
+
+
 @pytest.mark.parametrize("zone", ["EST", "America", "US/", "Nowhere/City", "../zone", "x" * 300])
 def test_a_time_zone_that_names_no_place_is_said_at_its_field_and_records_nothing(app, conn, zone):
     _no_zone(conn, "dev:item1")
