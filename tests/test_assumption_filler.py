@@ -1221,7 +1221,7 @@ def test_every_template_has_help():
         ("a minute and a half", (90, 119)),
         ("one and a half minutes", (90, 119)),
         ("about one and a half minutes", (68, 112)),
-        ("half an hour", (1800, 3599)),
+        ("half an hour", (1800, 1859)),  # to the minute, as "30 minutes" (filler 45)
         # two parts, to the second
         ("two minutes and 30 seconds", (150, 150)),
         ("1 minute, 30 seconds", (90, 90)),

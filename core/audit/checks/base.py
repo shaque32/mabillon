@@ -30,8 +30,8 @@ from core.ingest import forwarded
 _DATED = frozenset({"time", "caller", "count", "absence"})
 # the checks that compare a call's length with the claim's
 _TIMED = frozenset({"time", "caller"})
-# what a length said in minutes or hours is precise to: a minute, an hour, half of either
-_STEPS = (30, 60, 1800, 3600)
+# what a length said in minutes or hours is precise to: a minute, or half of one
+_STEPS = (30, 60)
 
 
 def _nearest(

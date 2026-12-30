@@ -34,7 +34,8 @@ PLAIN = frozenset(
     "user users account accounts id identifier handle username name named names party number "
     "numbers phone phones telephone cellular cell mobile device handset line app application "
     "platform service thread chat chats record records recorded log logs logged hold "
-    "holds held contain contains contained entry entries show shows showed shown extraction "
+    "holds held contain contains contained containing included includes including entry "
+    "entries show shows showed shown extraction "
     "displayed using used use uses said stating states stated communication communications "
     "message messages text texts sms mms imessage imessages dm dms contacted".split()
 )
@@ -168,6 +169,13 @@ _CALL_NOUN_RE = re.compile(
     re.IGNORECASE,
 )
 # "sent an SMS": a kind of message, read only by a row on an app that keeps such messages.
+# Plain words that are also an app's name: "a LINE call", "on Messages", "the Phone app". Written as
+# one, they turn the claim unless a row is on that app.
+_NAMED_APP_RE = re.compile(
+    r"\b(?:L(?:INE|ine)|Threads|THREADS|Messages(?=\s+app)|Talk)\b|(?<=[\w,;]\s)(?:Messages|MESSAGES)\b"
+    r"|\bthe\s+(?i:phone|messages?|text)\s+app\b|(?i:\bline)(?=\s+(?i:calls?|messages?|chats?|texts?|"
+    r"video|voice)\b)|(?i:\b(?:by|via|on|over|through|using|in)\s+)line\b"
+)
 _KINDS = frozenset("sms mms imessage imessages dm dms".split())
 # Words for the one who got a message, which a sender row never reads.
 _GETS = frozenset("received receive receives receiving incoming inbound recipient".split())
@@ -396,6 +404,7 @@ def left_over(text: str, read: Read, apps: Collection[str] = ()) -> Left:
             lambda m: " " * len(m.group(0)),
             rest,
         )
+    turns |= {m.group(0).strip(): None for m in _NAMED_APP_RE.finditer(rest)}
     turns |= {
         m.group(0).strip(): None
         for a, _ in read.parties

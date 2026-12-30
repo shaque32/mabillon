@@ -15,6 +15,7 @@ import pytest
 from core.audit import range_words
 from core.audit.assumption_filler import (
     _DATE_TIMES,
+    LONGER,
     MANY_RANGES,
     NOT_ANSWERED,
     NOT_READ,
@@ -274,20 +275,27 @@ def _call(change: str = "", kind: str | None = None) -> sqlite3.Connection:
 SPOKE = f"{ON} Marcus Reyes and DIAZ spoke by phone."
 
 
+def test_the_no_answered_call_line_names_the_app():
+    text = f"{ON} Marcus Reyes and DIAZ had a Signal call."
+    row = {"channels": ["call", "Signal"]}
+    got, why = ask(_call("duration_s = 130"), text, ClaimType.TIMING, "record_time", **row)
+    assert got is OPEN and NOT_ANSWERED.format("Signal ") in why, why
+
+
 @pytest.mark.parametrize("change", ["duration_s = 0", "direction = 'missed', duration_s = 0"])
 def test_spoke_needs_a_call_that_was_answered(change: str):
     # W2: a missed call does not show that two people spoke
     verdict, why = ask(_call(change), SPOKE, ClaimType.COMMUNICATION, "record_time",
                        channels=["call"])  # fmt: skip
     assert verdict is OPEN
-    assert NOT_ANSWERED in why
+    assert NOT_ANSWERED.format("") in why
 
 
 def test_a_voicemail_is_no_talk():
     verdict, why = ask(_call(kind="voicemail"), SPOKE, ClaimType.COMMUNICATION, "record_time",
                        channels=["call"])  # fmt: skip
     assert verdict is OPEN
-    assert NOT_ANSWERED in why
+    assert NOT_ANSWERED.format("") in why
 
 
 @pytest.mark.parametrize(
@@ -450,6 +458,66 @@ def test_a_round_length_a_call_falls_just_short_of(words: str, seconds: int, out
     assert r.outcome.value == outcome, r.detail
     if outcome == "inconclusive":
         assert f"c1 ({seconds} s) is no more than" in r.detail
+
+
+@pytest.mark.parametrize(
+    ("words", "seconds", "verdict"),
+    [
+        ("half an hour", 1859, YES),
+        ("half an hour", 1860, OPEN),
+        ("half an hour", 2250, OPEN),  # a quarter longer
+        ("half an hour", 2251, NO),
+        ("half an hour", 1709, NO),
+        ("an hour", 7100, NO),
+        ("two hours", 7259, YES),
+        ("two hours", 8000, OPEN),
+        ("an hour and a half", 5459, YES),
+        ("30 minutes", 1859, YES),
+        ("30 minutes", 1860, NO),  # a length in minutes stays exact at its upper end
+        ("two minutes", 179, YES),
+        ("two minutes", 180, NO),
+        ("half a minute", 58, OPEN),
+    ],
+)
+def test_a_length_in_hours_is_read_to_the_minute(words: str, seconds: int, verdict: Verdict):
+    conn = _call(f"duration_s = {seconds}")
+    text = f"{ON} the call between Marcus Reyes and DIAZ lasted {words}."
+    row = {"channels": ["call"], "duration": {"as_written": words}}
+    got, why = ask(conn, text, ClaimType.TIMING, "record_time", **row)
+    assert got is verdict, why
+    longer = LONGER.format(words, f"c1 ({seconds} s)")
+    assert (longer in why) is (verdict is OPEN and seconds > 60)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "had a LINE call",
+        "had a Line call",
+        "had a line call",
+        "had a call on LINE",
+        "spoke by line",
+    ],
+)
+def test_a_line_call_is_no_ordinary_call(said: str):
+    text = f"{ON} Marcus Reyes and DIAZ {said}."
+    assert ask(_call(), text, ClaimType.TIMING, "record_time", channels=["call"])[0] is OPEN
+
+
+@pytest.mark.parametrize("said", ["on the Phone app", "in Messages", "on Threads", "over LINE"])
+def test_an_app_with_a_plain_name_is_an_app(said: str):
+    text = f"{ON} Marcus Reyes told DIAZ, {Q}, {said}."
+    assert audit(case(DAY, None), text, time_names=BOTH)[0] is OPEN
+
+
+def test_a_line_that_is_no_app_changes_nothing():
+    text = f"{ON} Marcus Reyes had a call with DIAZ on his phone line."
+    assert NOT_READ not in ask(_call(), text, ClaimType.TIMING, "record_time", channels=["call"])[1]
+
+
+def test_words_that_open_a_quote_change_nothing():
+    text = f"{ON} DIAZ sent Marcus Reyes a Signal message containing the words {Q}."
+    assert audit(case(DAY, None), text, who=("DIAZ",), time_names=BOTH)[0] is NO
 
 
 # -- the words one range holds --------------------------------------------------------------------

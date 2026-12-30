@@ -399,9 +399,10 @@ MAX_PROPOSALS = 8
 #      mean ("since March 12" with that day or without it, a day with no year in the year before
 #      or after), and the claim is not tested when the outcome changes. A phone the claim says a
 #      message was sent from must be the writer's. "Spoke by phone" asks for a call that was
-#      answered and is no voicemail (`NOT_ANSWERED`). A message the claim calls a reply is the
-#      expert's where nothing came before it from the other side (`NO_EARLIER_MESSAGE`). A year
-#      is read only where the text writes one (`_stated_years`).
+#      answered and is no voicemail (`NOT_ANSWERED`). "Half an hour" and "two hours" are read to
+#      the minute, and a call up to a quarter longer is the expert's (`_a_little_longer`). A
+#      message the claim calls a reply is the expert's where nothing came before it from the other
+#      side (`NO_EARLIER_MESSAGE`). A year is read only where the text writes one (`_stated_years`).
 FILLER_VERSION = "45"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
@@ -5137,25 +5138,28 @@ def _unit(words: str) -> int:
 
 
 def _length(words: str) -> tuple[int, int]:
-    """Seconds a plain stated length is, and the precision its words state it to. Raises
-    Reject when the words are not one."""
+    """Seconds a plain stated length is, and the precision its words state it to: a length in
+    hours or halves of one to the minute, as one in minutes is (`_a_little_longer`). Raises Reject
+    when the words are not one."""
     for i, half in enumerate(_HALF_PARTS):
         m = half.fullmatch(words)
         if m is not None:
             unit = _unit(m.group("u"))
             if unit == 1:  # "ten and a half seconds": records count whole seconds (Codex on #153)
                 raise Reject(f"the duration {words!r} is in half seconds")
+            if unit == 60 and i == 2:  # "half a minute": no reader takes it to the second
+                raise Reject(f"code does not read how long {words!r} may be")
             n = 0 if i == 2 else _number(m.group("n"))
             if n is None:
                 raise Reject(f"cannot read the number in {words!r}")
-            return n * unit + unit // 2, unit // 2
+            return n * unit + unit // 2, min(unit // 2, 60)
     m = _PART_RE.fullmatch(words)
     if m is not None:
         n = _number(m.group("n"))
         if n is None:
             raise Reject(f"cannot read the number in {words!r}")
         unit = _unit(m.group("u"))
-        return n * unit, unit
+        return n * unit, min(unit, 60)
     m = _TWO_PARTS_RE.fullmatch(words)
     if m is not None:
         a, b = _PART_RE.fullmatch(m.group("a")), _PART_RE.fullmatch(m.group("b"))
@@ -5187,7 +5191,9 @@ def duration_range(as_written: str, claim: str = "", *, the_calls: bool = True) 
     """Seconds a stated call length allows, read from its words by code.
 
     - "two minutes" is 120 to 179, to the precision the words state; "a minute and a half" is
-      90 to 119; "two minutes and 30 seconds" is 150.
+      90 to 119; "two minutes and 30 seconds" is 150. "Half an hour" is 1800 to 1859 and "two
+      hours" 7200 to 7259: to the minute too (filler 45). A call a little longer than such a
+      length is the expert's (`_a_little_longer`).
     - "about two minutes" (or "approximately", "around", ...) is 90 to 150 (25% either side).
     - A word near the number has a far end on its own side (25%, at least 10 seconds) and a small
       allowance on the number's other side (5%, at least 5 seconds), since a call outside the
@@ -5753,9 +5759,13 @@ MANY_RANGES = (
     "not tested, because these words can mean more than one time range, and the checks do not give"
     " the same answer for each: "
 )
+LONGER = (
+    'not tested, because the claim gives a length of "{}", and a call up to a quarter longer may be'
+    " what it means: {}"
+)
 NOT_ANSWERED = (
-    "not tested, because the claim says the two spoke on a call, and the log shows no call in that"
-    " time that was answered"
+    "not tested, because the claim says the two spoke on a call, and code finds no answered {}call"
+    " in that time that it can tie to both of them"
 )
 # Where a claim turns from the quoted words to what they meant.
 _MEANS_RE = re.compile(
@@ -7048,6 +7058,14 @@ def plain_tokens(words: str, phrases: str | None = None, tests: Iterable[str] = 
 # ---------------------------------------------------------------- the filler
 
 
+@dataclass(frozen=True)
+class _Longer:
+    """A call a little longer than the claim's length: the reason that names it, and its id."""
+
+    reason: str
+    records: list[str]
+
+
 class LocalAssumptionFiller:
     """A Filler for TemplateAssumptionBuilder, backed by a local JsonModel."""
 
@@ -7174,6 +7192,10 @@ class LocalAssumptionFiller:
                 reason = "the claim's date is approximate, and no check reads this from one"
                 self._drop(claim, None, f"{reason}; the claim stays unproven", call.id)
                 return []
+        if longer := self._a_little_longer(claim, out):
+            why = f"{longer.reason}; the claim stays unproven"
+            self._drop(claim, None, why, call.id, longer.records)
+            return []
         if spoken := self.maybe_spoken(claim, out):
             why = f"{spoken.reason}; the claim stays unproven"
             self._drop(claim, None, why, call.id, spoken.records)
@@ -7368,12 +7390,15 @@ class LocalAssumptionFiller:
         ]
         if not timed or self._fails(claim, [out[i] for i in timed]):
             return out  # no call there at all
+        apps = {str(c).strip() for i in timed for c in out[i].params.get("channels") or ()}
+        named = sorted(a for a in apps if a.casefold() != CALL_CHANNEL)
+        on = f"{' or '.join(named)} " if named else ""  # "had a WhatsApp call"
         made = [
             replace(p, params={**p.params, "duration_s": ANSWERED_S}) if i in timed else p
             for i, p in enumerate(out)
         ]
         if not all(self._passes(claim, made[i]) for i in timed):
-            raise Reject(NOT_ANSWERED)
+            raise Reject(NOT_ANSWERED.format(on))
         for i in timed:
             ids = {
                 x
@@ -7381,9 +7406,45 @@ class LocalAssumptionFiller:
                 for x in r.record_ids
             }
             if ids and self._voicemails(ids) == len(ids):
-                raise Reject(NOT_ANSWERED)  # its length is the recording's, not a talk's
+                raise Reject(NOT_ANSWERED.format(on))  # its length is the recording's, not a talk's
         read.tests.add("spoke")
         return made
+
+    def _a_little_longer(self, claim: Claim, out: list[Proposal]) -> _Longer | None:
+        """Why no row may contradict a length the claim gives in hours or halves of one: a call up
+        to a quarter longer is there, and "an hour" may be said of it. None where no such length
+        fails, or where no such call is there."""
+        text = _apostrophes(_unquoted(_flat(_nfc(claim.text))))
+        for p in out:
+            d = p.params.get("duration_s") if isinstance(p.params, Mapping) else None
+            if not d or tuple(d) == ANSWERED_S or not self._fails(claim, [p]):
+                continue
+            low, high = d
+            said = [
+                text[a:b]
+                for a, b in _tested_lengths_in(text, {(low, high)})[0]
+                if re.search(r"(?i)hours?\b|\bhrs?\b", text[a:b])
+            ]
+            if not said or high != low + 59:
+                continue
+            longer = replace(p, params={**p.params, "duration_s": (low, round(low * 1.25))})
+            try:
+                results = run_checks(from_proposal(claim.id, longer), self.conn)
+            except ValueError:  # the builder refuses it too, with its own reason
+                continue
+            if any(r.outcome is CheckOutcome.FAIL for r in results):
+                continue
+            calls = []
+            for i in sorted({i for r in results for i in r.record_ids}):
+                row = self.conn.execute(
+                    "SELECT duration_s FROM calls WHERE id = ?", (i,)
+                ).fetchone()
+                if row and row[0] is not None and high < row[0] <= round(low * 1.25):
+                    calls.append((i, row[0]))
+            if calls:
+                listed = ", ".join(f"{i} ({n} s)" for i, n in calls)
+                return _Longer(LONGER.format(said[0], listed), [i for i, _ in calls])
+        return None
 
     def _voicemails(self, ids: set[str]) -> int:
         """How many of these calls the log says were voicemails."""

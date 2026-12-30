@@ -14,17 +14,20 @@
   10:00 p.m." says it of both).
   Calls: "spoke by phone" needs a call that was answered and is no voicemail. A call that falls
   short of a round length ("two minutes", "half an hour") by at most 5%, or 5 seconds, leaves the
-  claim open; a length with seconds stays exact, and the upper end stays as it was.
+  claim open; a length with seconds stays exact. "Half an hour", "an hour" and "two hours" are read
+  to the minute, as "30 minutes" is ("half an hour" was Supported by a 58-minute call); a call up to
+  a quarter longer leaves the claim not tested, and the reason names the call. "Half a minute" is not read.
+  Apps: "a LINE call" is no ordinary phone call, and "on Messages" or "on Threads" names an app.
   Messages: a claim that calls a message a reply is decided by code only when the other side wrote in
   the same conversation in the 24 hours before; otherwise it is the expert's, and the claim says why.
-  Two tests that pinned the old reading of "about" and of a reply were changed for this
-  (`tests/test_account_names.py`, `tests/test_assumption_filler.py`).
+  Tests that pinned the old reading of "about", of a reply and of "half an hour" were changed for
+  this (`tests/test_account_names.py`, `tests/test_assumption_filler.py`, `tests/test_written_to.py`).
   The phone a claim says a message was sent from must be the writer's.
   A claim on which Mabillon's own code fails is listed as not tested, and the audit goes on.
   New: `core/audit/whole_claim.py`, `core/audit/range_words.py`. Versions: report 0.62.0, filler 45,
   testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8.
 - Where: PR #413
-- Verified: `tests/test_whole_claim.py` (126 tests, each fault beside a neighbour that must stay
+- Verified: `tests/test_whole_claim.py` (152 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
   wrong Supported are gone, every Contradicted and every right Supported stays, and no signed claim
@@ -34,7 +37,8 @@
   2026-12-30): case01 accuracy 1.00 with review and 0.55 without, case02 0.90 (aggregate only),
   case03 0.71, case04 0.54, case05 0.52, case06 0.50 on the signed sheets with no expert; 0 false
   supported in all. The same as before this change.
-- Open: these stay not tested though a reader could settle them: "one message", "a single message", "a
+- Open: a record at exactly 10:00:00 p.m. counts as inside "between 9:00 and 10:00 p.m."; these stay
+  not tested though a reader could settle them: "one message", "a single message", "a
   second call", "REYES or DIAZ", "3/12/26", "in March of 2026", "local time", and a day with no year
   where the document states two years. Contrived wordings that can still be read wrongly: "with
   each other" of messages in a group, "wrote (quote) with PETROV", and "between March 10 and March 12"
