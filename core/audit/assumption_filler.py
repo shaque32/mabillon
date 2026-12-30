@@ -1246,15 +1246,19 @@ _QUOTE_SPAN_RE = re.compile(
 )
 
 
+_AND_AGAIN_RE = re.compile(r"[\s,;]*(?:(?:and|then|again|also|later)[\s,;]+)+", re.IGNORECASE)
+
+
 def _quoted_in_part(claim_text: str, quoted: str) -> bool:
-    """True when a quote of the claim holds these words and others: "(quote) later", 'DIAZ said
-    "(quote)"'. Whoever wrote the whole need not have written the part, and a shorter message of
-    somebody else's holds the part alone (the bots' reviews of #404)."""
+    """True when the claim quotes these words only within a longer quote ("(quote) later"), or in a
+    quote inside a quote ('DIAZ said "(quote)"'). Whoever wrote the whole need not have written the
+    part, and somebody else's shorter message holds it alone (the bots' reviews of #404)."""
     text, said = _flat(_nfc(claim_text)), _flat(_nfc(quoted.strip()))
     whole = re.compile(rf"(?<!\w){re.escape(said)}(?!\w)")  # "ok" is not a part of "look"
     spans = [q for m in _QUOTE_SPAN_RE.finditer(text) if said in (q := m.group(0)[1:-1])]
-    spans = [q for q in spans if whole.search(q)] or spans
-    return any(re.search(r"\w", q.replace(said, " ", 1)) for q in spans)
+    longer = [q for q in spans if re.search(r"\w", whole.sub(" ", q, count=1))]
+    inner = re.compile(rf"[\"“”‘’'][ ]?{re.escape(said)}")
+    return bool(longer) and (len(longer) == len(spans) or any(inner.search(q) for q in longer))
 
 
 def _unquoted(text: str) -> str:
@@ -10159,8 +10163,14 @@ class LocalAssumptionFiller:
             for x in (acc.identifier, acc.display_name)
             if x
         } | {_nfc(v).strip(" ,.").casefold() for v in values}
+        # 'PETROV wrote "ok" and then "ok"': one act, with one writer
+        its = [
+            (a, b)
+            for i, (a, b) in enumerate(its)
+            if not i or not _AND_AGAIN_RE.fullmatch(text[its[i - 1][1] : a])
+        ]
         for a, b in quotes:  # a quoted name stays; "the courier is late" names nobody
-            if (a, b) in its or not self._quoted_name(text[a + 1 : b - 1], known):
+            if said in text[a:b] or not self._quoted_name(text[a + 1 : b - 1], known):
                 out[a:b] = " " * (b - a)
         outside = "".join(out)
         spans = {  # the full stop of "Jr." is the name's, not a sentence's end

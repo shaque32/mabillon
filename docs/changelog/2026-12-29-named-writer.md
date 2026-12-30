@@ -17,8 +17,9 @@
   Nor does a claim that denies it ("(quote) was not sent by DIAZ"). A message sent from another
   person's phone ("DIAZ sent (quote) from ORLOV's phone") is not tested by the sender's account.
   A row that reads only part of a quote ("(quote) later", "REYES wrote, 'DIAZ said (quote)'") names no
-  writer, and words the claim quotes twice need the same writer both times. Before, somebody else's
-  message of the same few words could contradict the claim.
+  writer, and words the claim quotes twice need the same writer both times ("DIAZ wrote (quote) and
+  then (quote)" is one act). Before, somebody else's message of the same few words could contradict
+  the claim. Such a claim was open for an expert to accept; with no other row it is now not tested.
   The testability step follows the filler (0.5.0), so a try made before is noted, not re-run.
 - Where: PR #404
 - Verified: `tests/test_named_writer.py`. Free replay (no model call, cloud container, 2026-12-30):

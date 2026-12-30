@@ -347,7 +347,9 @@ INNER = f"'{QUOTE}'"
         f'Someone wrote {Q}. DIAZ wrote "{QUOTE} later".',
         f"DIAZ wrote '{QUOTE} later'. Someone wrote '{QUOTE}'.",
         f"DIAZ wrote {Q}. Someone wrote {Q}.",
+        f"DIAZ wrote {Q}, and then someone wrote {Q}.",
         f'{ON} DIAZ wrote {REYES}, "{QUOTE} later".',
+        f"{ON} DIAZ wrote {REYES}, {Q}, and then 'ORLOV said {Q}'.",
         f'{ON} DIAZ wrote {REYES}, "ORLOV said {QUOTE}".',
     ],
 )
