@@ -281,8 +281,9 @@ _CUT_SHORT = frozenset(
     " Reg Regs Rep Req Res Resp Rte Sat Sec Secs Sen Sep Sept Ste Sun Sup Supp Tab Tel Tenn Ter"
     " Thu Thur Thurs Treas Tue Tues Univ Va Veh Ver Vol Vols Wash Wed Wis Wyo Yds al approx apt"
     " art attach av ave avg chap cir dept dist enc encl esp est etc ex excl exh ext fig figs"
-    " gov ibid id incl inst int lic max mem min mins misc mos op orig oz par para paras pos"
-    " prox rec ref reg rep req sec secs seq ste sup supp tel temp univ veh ver viz vol vols yds".split()
+    " gov ibid id incl inst int lic max mem min mins misc mos op orig oz par para paras"
+    " pos prox rec ref reg rep req sec secs seq ste sup supp tel temp univ veh ver viz vol vols"
+    " yds".split()
 )
 _LAST_WORD = re.compile(r"(?<![^\W\d_])([^\W\d_]+(?:['’][^\W\d_]{1,2})?)\.[\"'”’)\]]*\s*$")
 _DEP_T = re.compile(r"[A-Z]\w*(?<!n)['’](?:t|l|n|y|rs?)")  # "Dep't", "Int'l", not "didn't"
