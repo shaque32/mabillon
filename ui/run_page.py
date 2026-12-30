@@ -826,6 +826,8 @@ def _cause(v: View, audit: Audit) -> str:
     more = ""
     if audit.note == CUT_OFF or (audit.status == "running" and v.job is None):
         why = "Mabillon closed, or this computer shut down, while the audit ran."
+    elif audit.note.startswith(jobs.CASE_CLOSED):
+        why = "The case closed while the audit ran."
     elif audit.note.startswith(NO_MODEL):
         why = "Mabillon could not load the AI model file on this computer."
         more = f" Check it in <a href='{S.HREF[S.AI]}'>step {S.AI} of Set up and run</a> first."

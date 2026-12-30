@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from core import paths, pipeline
+from core import encryption, paths, pipeline
 from core.audit._llm_json import CloudPaused, ModelUnavailable
 from core.audit._local_model import ModelConfigError
 from core.audit.invariants import InvariantViolation
@@ -39,6 +39,8 @@ from core.support import errors as support_errors
 DEFAULT_SECONDS_PER_CALL = 43.0  # Qwen3-14B Q4 on a 24 GB Mac (Wave 3, PR #28)
 # Opus 5.5 at medium effort on case01: 493 calls in 1,558 s (cloud bench 2026-10-14c).
 CLOUD_SECONDS_PER_CALL = 3.2
+# how the note of an audit begins that stopped because its case closed (ui/app.py `_shut`)
+CASE_CLOSED = "stopped because the case closed"
 CALLS_PER_CLAIM = 25  # synthetic case01 after PR #29: 495 model calls for 20 claims
 SPEED_FILE = paths.settings_file("speed.json")
 MIN_CALLS_TO_MEASURE = 5
@@ -68,6 +70,9 @@ class Job:
     components: pipeline.Components | None = None
     cloud: bool = False  # an audit's labels or a proposal's claims come from the cloud model
     stop: threading.Event = field(default_factory=threading.Event)
+    closed: bool = False  # the case closed while this ran, so nothing it read may stay in memory
+    # why, when nobody pressed Stop (CASE_CLOSED): the audit log names the examiner otherwise
+    stopped: str = ""
 
     @property
     def running(self) -> bool:
@@ -80,7 +85,7 @@ class Job:
 
     def seconds_per_call(self) -> float | None:
         """Mean seconds per new model call in this job so far, once a few calls are made."""
-        comps = self.components  # read once: a finished cloud job drops it
+        comps = self.components  # read once: a finished job drops it
         return None if comps is None else measured_seconds(comps)
 
 
@@ -237,7 +242,8 @@ def audit_job(
             def progress(done: int, total: int, d: object) -> None:
                 job.done = done
                 if job.stop.is_set() and done < total:
-                    raise pipeline.RunStopped(f"stopped by {actor} after {done} of {total} claims")
+                    why = job.stopped or f"stopped by {actor}"
+                    raise pipeline.RunStopped(f"{why} after {done} of {total} claims")
 
             with keep_awake() as how:
                 job.awake = how
@@ -284,8 +290,9 @@ def audit_job(
             )
         finally:
             conn.close()
-            if cloud_opt_in:  # the cloud labeler holds the API key; locking must not leave it
-                job.components = None
+            job.components = None  # they hold the prompts sent, and on the cloud the API key
+            if job.closed:
+                encryption.forget_kept()
 
     return run
 
@@ -310,6 +317,7 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
 
     def run(job: Job) -> None:
         from core.audit._llm_json import PromptMissingError
+        from core.audit.assumption_filler import forget_names
         from core.claims.left_out import repeats_a_kept_claim
         from core.claims.propose import (
             has_claims,
@@ -365,6 +373,9 @@ def propose_job(*, extractor_for: ExtractorFor) -> Callable[[Job], None]:
             job.end("failed", f"Claim proposal stopped after {read}: {e}.")
         finally:
             conn.close()
+            forget_names()
+            if job.closed:
+                encryption.forget_kept()
 
     return run
 

@@ -74,6 +74,13 @@ def state(case: Case) -> str:
     return "encrypted"
 
 
+def has_encrypted_files(case: Case) -> bool:
+    """A copied file of the case is encrypted: only the case's key reads it."""
+    return case.inputs.is_dir() and any(
+        _is_input(f) and encryption.is_encrypted_file(f) for f in case.inputs.iterdir()
+    )
+
+
 def _is_input(f: Path) -> bool:
     return f.is_file() and not f.name.startswith(".")
 

@@ -1859,6 +1859,7 @@ def run_audit(
         release = getattr(components.retriever, "release", None)
         if release is not None:  # no case text is kept in memory once the audit is over
             release()
+        importlib.import_module("core.audit.assumption_filler").forget_names()
     return result
 
 

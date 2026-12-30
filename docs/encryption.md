@@ -54,13 +54,14 @@ Locking also drops from memory, also when the key file is gone or damaged:
 - the index of message text that Quoted messages keeps to look quotes up quickly;
 - the copy of the records a running audit keeps to search them (an audit still on a claim finishes
   that claim without keeping a new copy);
-- the words of the document and its claims that the checks on a claim's wording had read;
+- the words of the document and its claims that the checks on a claim's wording had read, and the
+  names and identifiers read while Mabillon wrote out what a claim assumes;
 - what was typed into a form that was refused, which is kept to show it in the form again; and
 - the counts and marks a page had worked out, so that it opens faster the next time.
 
-A form sent after that from a page still open, and some of what an audit read last, can stay in
-memory until Mabillon closes. Python cannot promise to wipe memory, so turn on the computer's own
-disk encryption too (FileVault on a Mac, BitLocker on Windows).
+The library that runs a local model may keep its last prompt until the next one, or until Mabillon
+closes. Python cannot promise to wipe memory, so turn on the computer's own disk encryption too
+(FileVault on a Mac, BitLocker on Windows).
 
 ## New cases
 

@@ -730,3 +730,22 @@ def test_the_page_asks_for_the_name_once_when_there_are_cases_already(home):
     assert "name='expert'" in _page(app, new="1")  # or with the next case
     r = post(app, "/expert", name="Test Expert", next="/cases")
     assert r.header("Location") == "/cases" and _forms(_main(_page(app))) == ["/case/open"]
+
+
+def test_a_case_nothing_can_be_read_of_is_told_by_its_folder(tmp_path, monkeypatch):
+    """Its folder may not be opened: the row names the folder and says nothing on encryption."""
+    case = cases.create_case(tmp_path, "Synthetic shut", "expert:Test Expert")
+    exists = Path.is_file
+
+    def refused(p: Path) -> bool:
+        if p.parent == case.folder:
+            raise PermissionError(13, "Permission denied", str(p))
+        return exists(p)
+
+    monkeypatch.setattr(Path, "is_file", refused)
+    monkeypatch.setattr(cases.Case, "settings", {})
+    row = cases_page.read(case, lambda: None)
+    assert (row.lock, row.titled, row.opens) == ("", False, False)
+    assert "Permission denied" in row.says[0]
+    page = get(App(home=tmp_path, port=PORT), "/cases").text
+    assert "synthetic-shut" in page and "ncrypted</span>" not in page

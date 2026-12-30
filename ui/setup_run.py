@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from core import pipeline
-from core.casework import cases
+from core.casework import cases, jobs
 from core.report.fmt import e, typed
 from core.review.status import edited_after, type_changed_after
 from ui import parts as k
@@ -251,6 +251,9 @@ def _stopped(page: Page, s: Setup, moved: str) -> str:
     elif note == _CUT_OFF:
         said = f"The audit stopped {where}."
         why = " Mabillon closed, or this computer shut down, while it ran."
+    elif note.startswith(jobs.CASE_CLOSED):
+        said = f"The audit stopped {where}."
+        why = " The case closed while it ran."
     else:
         said = f"The audit stopped {where}."
         why = f" The reason: {e(note.rstrip('.'))}." if note else ""

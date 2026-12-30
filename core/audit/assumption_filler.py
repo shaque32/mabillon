@@ -112,6 +112,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
+from core import encryption
 from core.audit import (
     about_a_day,
     call_tally,
@@ -3681,6 +3682,17 @@ def _plain_main_clause_re(names: tuple[str, ...]) -> re.Pattern[str]:
         r"\s*[,:]?\s*",
         re.IGNORECASE,
     )
+
+
+def forget_names() -> None:
+    """Drop the case's names and identifiers kept in memory: on a lock, and when an audit ends (an
+    audit still on its claim when the case is locked reads them once more)."""
+    _identifier_patterns.cache_clear()
+    _plain_main_clause_re.cache_clear()
+    re.purge()  # Python keeps the text of the last patterns compiled, names and all
+
+
+encryption.on_lock(forget_names)
 
 
 # Beside the shape, a refusal over the whole main clause, in any case: a date, weekday, month,

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from core import db, encryption, pipeline
-from core.audit import retrieval
+from core.audit import assumption_filler, retrieval
 from core.audit.record_index import Records, parse_ts
 from core.audit.retrieval import RetrievalQuery, SqlRetriever, query_for, search
 from core.contracts import (
@@ -23,6 +23,7 @@ from core.contracts import (
     GoldClaim,
     ProvenanceTier,
 )
+from core.selection import audit as selection
 from eval import run_pipeline
 from eval.run_eval import load_jsonl
 from eval.simulated_expert import GoldKey
@@ -369,6 +370,31 @@ def test_locking_a_case_lets_go_of_the_text_for_the_rest_of_the_audit(locked_lat
         assert again._records is None
 
 
+@pytest.mark.parametrize("key_file", ["damaged", "unreadable"])
+def test_a_lock_whose_key_file_fails_still_lets_go_of_the_text(
+    locked_later, monkeypatch, key_file
+) -> None:
+    path, conn = locked_later
+    r = SqlRetriever()
+    r.retrieve(_wants("tonight"), conn, 20)
+    selection._index(conn)
+    assert r._records is not None and selection._INDEXES
+    key_id = encryption.read_key_file(encryption.key_path(path)).key_id
+    if key_file == "damaged":
+        encryption.key_path(path).write_text("{", encoding="utf-8")
+    else:
+
+        def refused(path: Path) -> None:
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(encryption, "read_key_file", refused)
+    assert encryption.lock(path)  # the key noted when it was unlocked is enough
+    assert r._records is None and not selection._INDEXES
+    assert encryption.unlocked_key(key_id) is None
+    r.retrieve(_wants("tonight"), conn, 20)  # the claim in hand
+    assert r._records is None
+
+
 def test_a_lock_while_the_records_are_read_keeps_nothing(locked_later, monkeypatch) -> None:
     path, conn = locked_later
     r = SqlRetriever()
@@ -470,6 +496,8 @@ def _stopped_and_started_again(path: Path, retriever: SqlRetriever) -> tuple[lis
         conn.commit()
 
     def progress(done: int, _total: int, _decision: object) -> None:
+        assumption_filler._identifier_patterns("synthetic_dana")
+        assumption_filler._plain_main_clause_re(("Synthetic Dana",))
         if done == 3:
             add("during")
         if done == 9:
@@ -481,6 +509,8 @@ def _stopped_and_started_again(path: Path, retriever: SqlRetriever) -> tuple[lis
     with pytest.raises(pipeline.RunStopped):
         pipeline.run_audit(conn, comps, clock=clock, progress=progress)
     assert retriever._records is None  # nothing is kept from the stopped run
+    assert assumption_filler._identifier_patterns.cache_info().currsize == 0
+    assert assumption_filler._plain_main_clause_re.cache_info().currsize == 0
     add("between")
     pipeline.run_audit(conn, comps, clock=clock)
     assert retriever._records is None
