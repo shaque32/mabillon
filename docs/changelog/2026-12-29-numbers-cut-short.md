@@ -9,15 +9,17 @@
      ("1 500") may be one number, so a quote may not begin or end between them, but a quote that
      holds the whole "1 500" is found. A long number may be quoted without its first or
      last groups, or its "+": a quote may begin or end between two groups of a number's digits when
-     it holds seven digits or more of it ("612 345 678" in "+34 612 345 678", "555-010-2233" in
-     "1-555-010-2233"). Not in an amount that ends in 000 000, nor at a decimal point.
+     seven digits or more stand there in groups ("612 345 678" in "+34 612 345 678", "555-010-2233" in
+     "1-555-010-2233"). Not in an amount that ends in 000 000, nor
+     before one or two decimals.
   2. When a message holds the whole line but for a number, the line is not found by only the words
      after its colon, dash or bracket, in any message. "But for a number" means that the numbers
      differ as written, after spacing and quotation marks: "owe him 500: call now" beside "owe him
      -500: call now", "3) call me now" beside "4) call me now", "1,500" beside "1500". The time and
      date of a printed label are never compared. A number that opens the line with a mark behind
      it, a list's or an exhibit's own ("2) call me", "1. call me"), stands only against a number
-     that has the same mark behind it, or opens a line of the message with any such mark: not
+     that has the same mark behind it (not a full stop), or opens a line of the message with any
+     such mark: not
      against "after 5 call me" or "5 call me". One of seven digits or more is the sender's number,
      printed in front, and stands against none.
   3. A line is found by its last words only in messages that have no other number right in front
@@ -33,8 +35,8 @@
 - Where: PR #401
 - Verified: `tests/test_page_faults.py` (73 cut numbers, 70 whole ones, 17 for numbers with a
   space, 16 long numbers without their first groups in 4 places each, 3 without their last, 10 cuts
-  that stay refused, 3 for words said twice, 16 for a list's number, 11 for a number right in front
-  and 20,160 pairs of 6 fronts, 10 marks and 7 numbers, 102 and 33 lines with another number, and
+  that stay refused, 3 for words said twice, 16 for a list's number, 12 for a number right in front
+  and 9,600 pairs of 6 fronts, 80 pairs of marks and 5 numbers, 102 and 33 lines with another number, and
   every one of 6 fronts, 8 marks and 26 numbers against each other, about 30,000 pairs, none left
   out), `tests/test_quote_pages.py`, and the exhibit, selection and report tests.
   Against main 72657b19, 2026-12-30, one cloud container:
@@ -71,17 +73,25 @@
   500" and "#500", but fewer than seven digits of a phone number are not found alone ("345 678" in
   "+34 612 345 678"), nor is one with a bracket in front that the message writes behind a country
   code ("call (916) 123-45-67" in "call +7 (916) 123-45-67"), as its front differs. An amount in
-  the billions that is not round is found without its first group, as on main. After a word of time
-  a fraction may be a date, so "at 8" is still found in "at 8 1/2" (not in "at 8 1/2 hours"). "€ 5"
-  beside "€5" still reads as another symbol. A line that many messages hold with another number
-  takes longer to look up than on main, as above. Two numbers with only a full stop or a comma
-  between them can be read as one ("5-6.2 of us"). Decimals joined by a slash ("2,5/3,5 kilos") and
-  a range like a phone number before a fraction ("100-1200 1/2 kilos") are read as two, as before.
-  An exhibit added before this change asks to be searched again once. A dash typed against a number
-  ("tmrw -5 at the lot") is read as a minus sign, except before a clock time and in a list. As
-  before, these are read as two numbers or none: a dashed amount with one decimal ("900-1200.5"), a
-  range with a tilde ("5~6 kilos"), a time with an unusual colon ("5∶30"), a middle dot for a
-  decimal point ("2·5 kilos") and a currency in letters typed against the number ("Rs.500").
+  the billions that is not round is found without its first group, as on main. Also found as on
+  main, from a review of this change: a short number cut beside a phone number or a date ("call
+  555-010-2233 5" in "call 555-010-2233 5-6 pm"; with a comma between, the Selection audit calls it
+  other punctuation), one side of a range of amounts of seven digits or more, seven digits up to a
+  decimal point with three decimals or more or from behind one, and the last words of a line that
+  opens with an amount of seven digits or more ("$1500000: call me now", read as a sender's number)
+  or with a number and a full stop ("500. Call me now: bring it"). Counting only the digits of the
+  number that is cut would close the first, but lost 43,000 more of the made-up phone quotes. After
+  a word of time a fraction may be a date, so "at 8" is still found in "at 8 1/2" (not in "at 8 1/2
+  hours"). "€ 5" beside "€5" still reads as another symbol. A line that many messages hold with
+  another number takes longer to look up than on main, as above. Two numbers with only a full stop
+  or a comma between them can be read as one ("5-6.2 of us"). Decimals joined by a slash ("2,5/3,5
+  kilos") and a range like a phone number before a fraction ("100-1200 1/2 kilos") are read as two,
+  as before. An exhibit added before this change asks to be searched again once. A dash typed
+  against a number ("tmrw -5 at the lot") is read as a minus sign, except before a clock time and
+  in a list. As before, these are read as two numbers or none: a dashed amount with one decimal
+  ("900-1200.5"), a range with a tilde ("5~6 kilos"), a time with an unusual colon ("5∶30"), a
+  middle dot for a decimal point ("2·5 kilos") and a currency in letters typed against the number
+  ("Rs.500").
 - Affects: capabilities, performance, customer-facing claims (fewer lines count as found; none is new)
 - Status doc: pending: "Report version": 0.56.0 (#401), under an exhibit's line that is not found,
   the messages that hold the same words with other symbols or numbers are shown. The Context

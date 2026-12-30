@@ -175,6 +175,9 @@ CLOCK_RE = re.compile(
     r"(?:\s?\(?(?:(?:utc|gmt)(?:\s?[+−-]\d{1,2}(?::?\d{2})?)?|[ecmp][sd]t)\b\)?)?",
     re.IGNORECASE,
 )
+_STAMP_RE = re.compile(
+    r"(?<![\w:])\d{1,2}:\d{2}(?::\d{2})?\s?\(?[+−-]\d{2}:?\d{2}\b"
+)  # "20:14 +0000"
 DATE_RE = re.compile(
     r"(?<!\w)(?:\d{1,4}([/.-])\d{1,2}\1\d{2,4}"
     rf"|{_MONTH}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?"
@@ -450,14 +453,22 @@ def spaced_thousands(text: str) -> tuple[tuple[int, int], ...]:
 encryption.on_lock(spaced_thousands.cache_clear)
 
 
+@lru_cache(maxsize=4096)  # asked for each group of a long number
+def _round(number: str) -> bool:
+    return _ROUND_RE.search(number) is not None
+
+
+encryption.on_lock(_round.cache_clear)
+
+
 def between_groups(text: str, at: int, number: tuple[int, int]) -> bool:
     """Whether a quote that begins or ends here, inside a number of the text, stands between two
     groups of its digits. Of a long number that is how it is quoted without its first or last
     ones: "612 345 678" of "+34 612 345 678". Not of a round amount ("1 500 000 000")."""
     a, b = number
-    if _ROUND_RE.search(text[a:b]):
+    if text[b - 3 : b] == "000" and _round(text[a:b]):
         return False
-    if text[at].isdigit() and _BEGINS_RE.search(text[max(0, a - 1) : at]):
+    if text[at].isdigit() and _BEGINS_RE.search(text[max(0, a - 1, at - 60) : at]):
         return True
     m = _ENDS_RE.match(text, at, b)
     if m is None or not m[1]:
@@ -513,7 +524,8 @@ def _front_number(excerpt: str, at: int, level: Level) -> str:
     if number is None or digits_at(excerpt[: number[1]], last=True) >= LONG_NUMBER:
         return ""
     label = excerpt[:at].rstrip(": \t\r\n")  # "8:14: " starts with a time
-    times = (m.span() for x in (CLOCK_RE, DATE_RE) for m in x.finditer(label))
+    times = [m.span() for x in (CLOCK_RE, DATE_RE) for m in x.finditer(label)]
+    times += [m.span() for m in _STAMP_RE.finditer(label)]
     if _printed_above(label) and any(a <= number[0] < b for a, b in times):
         return ""
     return _written(excerpt, level, *number)
@@ -760,7 +772,10 @@ class Index:
                         Found(body.record_id, body.ref, method, _in(body, spans), tuple(segs))
                     )
                 elif cut is not None and _find_in_order(needles, body.text, last, _never):
-                    cut[body.record_id] = _find_in_order(needles, body.text, last, cuts) is not None
+                    cut[body.record_id] = (
+                        cut.get(body.record_id, False)
+                        or _find_in_order(needles, body.text, last, cuts) is not None
+                    )
             return out
         cyrillic_excerpt = any(has_cyrillic(excerpt[a:b]) for a, b in segs)
         if method is MatchMethod.TRANSLITERATION and not (cyrillic_excerpt or self.any_cyrillic):
@@ -789,7 +804,10 @@ class Index:
                 mapped = _in(body, [f.span(i, j) for i, j in spans])
                 out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))
             elif cut is not None and _find_in_order(needles, f.text, last, _never):
-                cut[body.record_id] = _find_in_order(needles, f.text, last, cuts) is not None
+                cut[body.record_id] = (
+                    cut.get(body.record_id, False)
+                    or _find_in_order(needles, f.text, last, cuts) is not None
+                )
         return out
 
     def other_number(

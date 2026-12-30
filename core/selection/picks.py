@@ -420,8 +420,9 @@ def look_up(
     if loose:
         held = [(n.start, n.same) for n in nets_found]
     first = nets_found[0].start if nets_found else 0
-    # held only from after a label
-    rest = (loose or near).difference(*(ids for start, ids in held if start <= first))
+    # held only from after a label; behind another number, what is in front was compared
+    compared = {rid for rid, at in behind.items() if at == outcome.cut.get(rid)}
+    rest = (loose or near).difference(compared, *(ids for start, ids in held if start <= first))
     before = next((words[:start].strip() for start, ids in held if ids & rest), "")
     text = " ".join(words.split())
     part = (
