@@ -119,3 +119,31 @@ def test_a_rerun_says_so_when_only_a_check_or_the_filler_changed(reviewed):
             (f"mr:{version}", run, json.dumps({"code_version": version}), "2026-06-01T00:00:00Z"),
         )
         assert bool(redecide(conn, EXPERT).older_checks) is says
+
+
+@pytest.mark.parametrize("hold", ("on", "off", "not there yet"))
+def test_a_rerun_says_so_when_the_phone_zone_hold_did_not_judge_the_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold: str
+):
+    # Claude duet on 471a9643: a result that another zone would change can stand in such an audit
+    real, names = pipeline.real_components, pipeline.Components.names
+
+    def components(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        c = real(*args, **kwargs)
+        c.zone_hold = hold == "on"
+        return c
+
+    def before_the_hold(self):  # noqa: ANN001, ANN202
+        return {k: v for k, v in names(self).items() if k != "zone_hold"}
+
+    monkeypatch.setattr(pipeline, "real_components", components)
+    if hold == "not there yet":
+        monkeypatch.setattr(pipeline.Components, "names", before_the_hold)
+    conn = _build(tmp_path / "case01.db", START)
+    try:
+        assert ("zone_hold" in pipeline.last_run(conn)["components"]) is (hold != "not there yet")
+        first, second = redecide(conn, EXPERT), redecide(conn, EXPERT)
+        for result in (first, second):  # a re-run of the re-run rests on the same checks
+            assert ("older version of the code" in result.older_checks) is (hold != "on")
+    finally:
+        conn.close()

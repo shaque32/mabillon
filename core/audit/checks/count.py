@@ -18,6 +18,7 @@ from core.audit.checks._common import (
     incomplete,
     incomplete_beside,
     involves_all,
+    keep,
     kind_maybe,
     kind_ok,
     may_be_between,
@@ -286,28 +287,57 @@ class CountCheck(TemplateCheck):
             )
         (source_id,) = sources
         source = data.sources[source_id]
-        pool = [
-            r
-            for r in messages_for_accounts(data, a_ids | b_ids)
-            if r.source_id == source_id and channel_ok(r, p.channels)
-        ]
-        rows = [r for r in pool if involves_all(r, [a_ids, b_ids])]
-        seen = {r.id for r in pool}
         both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids))
-        beside = [
-            r
-            for r in incomplete_beside(data, a_ids | b_ids, also=both)
-            if r.id not in seen and r.source_id == source_id and channel_ok(r, p.channels)
-        ]
+
+        def read() -> tuple[list[Row], list[Row], list[Row], list[Row], list[Row], list[Row]]:
+            """The rows read, none of them by the window, so while reads are kept (`keep`) they
+            are read once for every window and zone: the pool on the channels, the rows between
+            the two, the rows beside them, the rows of both that name no side but may be
+            between them, the rows that may be on the service named (`maybe_service` below),
+            and the rows read for look-alikes outside the window (`outside` below)."""
+            pool = [
+                r
+                for r in messages_for_accounts(data, a_ids | b_ids)
+                if r.source_id == source_id and channel_ok(r, p.channels)
+            ]
+            rows = [r for r in pool if involves_all(r, [a_ids, b_ids])]
+            seen = {r.id for r in pool}
+            beside = [
+                r
+                for r in incomplete_beside(data, a_ids | b_ids, also=both)
+                if r.id not in seen and r.source_id == source_id and channel_ok(r, p.channels)
+            ]
+            open_rows = [
+                r for r in pool + beside if incomplete(r) and may_be_between(r, a_ids, b_ids)
+            ]
+            maybe_service = list(
+                {
+                    r.id: r
+                    for r in messages_for_accounts(data, a_ids | b_ids)
+                    + incomplete_beside(data, a_ids | b_ids, also=both)
+                    if r.source_id == source_id
+                    and channel_maybe(r, p.channels)
+                    and (
+                        involves_all(r, [a_ids, b_ids])
+                        or (incomplete(r) and may_be_between(r, a_ids, b_ids))
+                    )
+                }.values()
+            )
+            look = list({r.id: r for r in rows + open_rows}.values())
+            return pool, rows, beside, open_rows, maybe_service, look
+
+        k = (
+            "count",
+            frozenset(a_ids),
+            frozenset(b_ids),
+            source_id,
+            tuple(p.channels),
+            frozenset(both),
+        )
+        pool, rows, beside, open_rows, maybe_service, look = keep(data, k, read)
         # Rows that may be messages between the two sides but name no sender or no receiver
         # (a LEAPP chat names a sender only, and a phone's own message often neither side).
-        unplaced = [
-            r
-            for r in pool + beside
-            if incomplete(r)
-            and may_be_between(r, a_ids, b_ids)
-            and (r.ts_utc is None or in_window(r.ts_utc, p.window))
-        ]
+        unplaced = [r for r in open_rows if r.ts_utc is None or in_window(r.ts_utc, p.window)]
         # A party's number written in another spelling or form: its rows may be among
         # them, so "at most" and "exactly" do not pass over them.
         forms, forms_line = other_form_rows(
@@ -328,17 +358,6 @@ class CountCheck(TemplateCheck):
         # Messages that may be on the service the channels name but are not stored as it (no
         # stored service on a phone's own messages app, or an SMS for an MMS): never counted,
         # and they hold "exactly" and "at most" open like rows that name no side.
-        maybe_service = {
-            r.id: r
-            for r in messages_for_accounts(data, a_ids | b_ids)
-            + incomplete_beside(data, a_ids | b_ids, also=both)
-            if r.source_id == source_id
-            and channel_maybe(r, p.channels)
-            and (
-                involves_all(r, [a_ids, b_ids])
-                or (incomplete(r) and may_be_between(r, a_ids, b_ids))
-            )
-        }.values()
         other_service = [
             r for r in maybe_service if r.ts_utc is None or in_window(r.ts_utc, p.window)
         ]
@@ -354,11 +373,7 @@ class CountCheck(TemplateCheck):
         placed = {r.id for r in counted + timed_unplaced}
         outside = [
             r
-            for r in {
-                r.id: r
-                for r in rows
-                + [r for r in pool + beside if incomplete(r) and may_be_between(r, a_ids, b_ids)]
-            }.values()
+            for r in look
             if r.ts_utc is not None and r.id not in placed and not in_window(r.ts_utc, p.window)
         ]
         # Timed rows that may be on the service named are read for look-alikes too, never

@@ -98,6 +98,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from core import pipeline
+from core.audit import zone_hold
 from core.audit.assumptions import is_code_made, is_unread_event
 from core.contracts import ClaimType, DocKind, GoldClaim, GovDocParagraph, Prediction
 from core.db import apply_schema, connect
@@ -252,7 +253,21 @@ def paragraph_for(paragraphs: list[GovDocParagraph], gold: GoldClaim) -> GovDocP
 _UNLABELED_SEEN: set[int] = set()
 
 
-def build_case(case: str, db_path: Path) -> object:
+def answer_zone_questions(
+    conn: sqlite3.Connection, answer: str, actor: str = STIPULATION_ACTOR
+) -> list[str]:
+    """The examiner's answer to the phone-zone question (core/audit/zone_hold.py) for every
+    phone it asks about, at case setup, before the audit. Returns the phones answered."""
+    asked = [did for did, _label, _zone in zone_hold.asked(conn)]
+    for did in asked:
+        actions.answer_zone_question(conn, did, answer, actor, _clock)
+    return asked
+
+
+def build_case(case: str, db_path: Path, zone_answer: str | None = None) -> object:
+    """Build a case as the expert sets it up. zone_answer, when given, is the expert's answer to
+    the phone-zone question for every phone it asks about (answer_zone_questions); None leaves
+    the question unanswered, so results another zone would change wait."""
     meta = ensure_reports(case)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     db_path.unlink(missing_ok=True)
@@ -289,6 +304,8 @@ def build_case(case: str, db_path: Path) -> object:
         actions.name_account(conn, n["identifier"], n["names"], STIPULATION_ACTOR, _clock)
     for ev in meta.get("events", []):  # events the document defines, as the expert enters them
         _add_event(conn, paragraphs, ev)
+    if zone_answer is not None:
+        answer_zone_questions(conn, zone_answer)
     return conn
 
 
@@ -934,12 +951,16 @@ def run_once(
     testability_prompt: Path | None = None,
     testability_model: object | None = None,
     stance: bool = True,
+    zone_answer: str | None = zone_hold.KEPT,
 ) -> list[Prediction]:
     """One audit of a case. labeler_model (real mode only) is the stance labeler's model in
     place of the configured local one: the cloud benchmark (eval/bench) passes Claude here.
     filler_model (real mode, no assumption sheet) is the assumption filler's model the same
     way. claim_ids audits just those claims. testability_cap (real mode, no assumption sheet)
-    turns the testability step on, with testability_model in place of the configured model."""
+    turns the testability step on, with testability_model in place of the configured model.
+    zone_answer is the expert's answer at case setup to the phone-zone question for every phone
+    it asks about: "Yes, it kept this zone" by default; None leaves it unanswered
+    (eval/zone_unanswered.py reports what that leaves decided)."""
     from eval.simulated_expert import (
         GoldKey,
         RecordingRetriever,
@@ -950,7 +971,7 @@ def run_once(
     from eval.simulated_expert import readiness as key_readiness
     from eval.simulated_expert import review as expert_review
 
-    conn = build_case(case, out / f"{case}.db")
+    conn = build_case(case, out / f"{case}.db", zone_answer=zone_answer)
     gold = GoldKey(load_jsonl(gold_path(case), GoldClaim))
     try:
         if mode == "fake":

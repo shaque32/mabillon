@@ -48,6 +48,7 @@ from eval.fidelity.page_tree import (
     said_by,
     text_of,
 )
+from eval.fidelity.phone_zones import PhoneZones
 
 CASE_NAME = re.compile(r"(?:acct|person|dev):", re.I)
 _RECORD_ID = re.compile(r"(?:msg|call|att|contact):")
@@ -179,6 +180,7 @@ class PageReader:
         )
         self._names: dict[str, set[str]] = {}
         self.states = ClaimStates(facts, words)
+        self.zones = PhoneZones(facts, words)
         self._quotes: CaseQuotes | None = None
         self._timeline: CaseTimeline | None = None
         self.kind = self.page = ""

@@ -200,8 +200,13 @@ def _new_run_id(conn: sqlite3.Connection, now: datetime) -> str:
     return run_id
 
 
-def _older_versions(conn: sqlite3.Connection, evidence_from: str, manifest: dict) -> bool:
-    """True when a check the audit stored, or its assumption filler, has another version now."""
+def _older_versions(
+    conn: sqlite3.Connection, evidence_from: str, manifest: dict, components: dict | None = None
+) -> bool:
+    """True when a check the audit stored, or its assumption filler, has another version now, or
+    the phone-zone hold did not judge its checks (an audit before the hold, or with it off)."""
+    if components is not None and components.get("zone_hold") != pipeline.HOLD_COMPONENT:
+        return True
     now = {c.name: c.version for c in checks.create(conn)}
     stored = pipeline.load_checks(conn, [i for m in manifest.values() for i in m["checks"]])
     if any(now.get(c.check_name, c.check_version) != c.check_version for c in stored):
@@ -249,7 +254,7 @@ def redecide(
             f"The checks are those of the audit made under rules {made[0]}. A check added since "
             f"has not run: only the full audit runs it."
         )
-    elif _older_versions(conn, evidence_from, src["manifest"]):
+    elif _older_versions(conn, evidence_from, src["manifest"], src.get("components") or {}):
         result.older_checks = (
             "The assumptions and checks were made by an older version of the code. Only the full "
             "audit makes them again."

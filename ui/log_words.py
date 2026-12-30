@@ -271,6 +271,16 @@ def _flag_add(p: dict) -> str:
     return f"Flagged {what}{_on(p)}."
 
 
+def _zone_answer(p: dict) -> str:
+    # the signed question and answer (core/audit/zone_hold.py), as the Case page asks it
+    from core.audit import zone_hold
+
+    words = dict(zone_hold.CHOICES).get(_s(p, "answer"), _s(p, "answer"))
+    question = zone_hold.QUESTION.format(zone=_s(p, "zone") or "its stated zone")
+    phone = _s(p, "label") or _s(p, "device_id")
+    return f"Answered \u201c{e(question)}\u201d for {q(phone)}: \u201c{e(words)}\u201d."
+
+
 def _view(p: dict) -> str:
     return f"Opened the page {q(_s(p, 'page'))}."
 
@@ -287,6 +297,7 @@ SENTENCES: dict[str, Callable[[dict], str]] = {
     "claim.move": _claim_move,
     "stipulation.confirm": lambda p: f"Confirmed a stipulation: {q(_s(p, 'statement'))}",
     "stipulation.withdraw": lambda p: "Withdrew a stipulation.",
+    "device.zone_answer": _zone_answer,
     "exhibit_add": lambda p: f"Added the exhibit {q(_s(p, 'label'))}.",
     "exhibit_remove": lambda p: f"Removed the exhibit {q(_s(p, 'label'))}.",
     "exhibit_match": _exhibit_match,

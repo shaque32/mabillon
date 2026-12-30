@@ -44,7 +44,7 @@ import sqlite3
 from dataclasses import dataclass, field
 
 from core import pipeline, zones
-from core.audit import near_miss
+from core.audit import near_miss, zone_hold
 from core.audit.assumptions import asks_the_records
 from core.audit.checks.count import ONE_SIDE_SILENT
 from core.claims.safe_type import TYPE_BACK_ACTION
@@ -166,8 +166,8 @@ OWNER_ONLY = (
 STALE = (
     "Not current",
     "Something this verdict rests on changed after the run. Re-run the verdicts, or the full "
-    "audit after a claim edit or an identity or person change, to see what is still not "
-    "established.",
+    "audit after a claim edit, an identity or person change or an answer about a phone's time "
+    "zone, to see what is still not established.",
 )
 GAP_TEXT: dict[AssumptionKind, str] = {
     AssumptionKind.MEANING: "What the words mean, as the claim reads them, is not established.",
@@ -762,10 +762,17 @@ def case_changed_after(conn: sqlite3.Connection, run: dict) -> bool:
     return (
         conn.execute(
             "SELECT 1 FROM audit_log WHERE (action LIKE 'stipulation.%' AND at_utc > ?)"
-            " OR ((action LIKE 'identity.%' OR action LIKE 'person.%' OR action IN (?, ?, ?)"
+            " OR ((action LIKE 'identity.%' OR action LIKE 'person.%' OR action IN (?, ?, ?, ?)"
             " OR action LIKE 'case.event.%')"
             " AND at_utc > ?) LIMIT 1",
-            (since, device_names.ACTION, account_names.ACTION, zones.GIVEN_ACTION, built),
+            (
+                since,
+                device_names.ACTION,
+                account_names.ACTION,
+                zones.GIVEN_ACTION,
+                zone_hold.ANSWER_ACTION,  # the checks hold results by the answer
+                built,
+            ),
         ).fetchone()
         is not None
     )
