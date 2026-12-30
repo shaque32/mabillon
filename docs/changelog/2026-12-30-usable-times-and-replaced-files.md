@@ -35,8 +35,10 @@
   the case page and in the Limitations were added; no check or verdict code changed after.) The
   citation tracer on the phone that holds a message dated 1972 (v5, 312 pages): 0 mismatches.
   The line on a file not cleared was also tried by hand on a disk that was really full, plain and
-  encrypted: it shows, stays while the disk is full, and is gone once the case opened with room. Every test file but the held-out case's was run;
-  the tests that name a changed sentence or version were updated. Eval numbers: from CI, in the PR.
+  encrypted: it shows, stays while the disk is full, and is gone once the case opened with room.
+  Every test file but the held-out case's was run; the tests that name a changed sentence or
+  version were updated. Joined with #401's last commit, the test files either change touches were
+  run again: all pass. Eval numbers: from CI, in the PR.
   Wiping took 0.4 s on a made-up phone of 201,954 messages, 1.2 s on the same case encrypted
 - Open: an import's rows and the reader's own log entries are one write, but the entry that names
   the examiner comes after: if only that one fails, the screen says "Not added" though the file is
