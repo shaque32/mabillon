@@ -6,6 +6,10 @@ Two numbers are the same only as they are written: "1,500" is not 1500 here, nor
 marks may be set differently in one number is a question with no end, and a line that is refused is
 shown as cut, with the message beside it.
 
+A number that opens the line with a mark behind it ("2) call me") is a list's or the line's own. It
+stands against a message's number only where that one opens a line too or has the same mark behind
+it, so not against "after 5 call me".
+
 Part of the citation tracer (check_counts.py and case_exhibits.py use it); imports nothing from
 core/ or ui/ on purpose.
 """
@@ -24,6 +28,7 @@ from eval.fidelity.numbers import numbers
 from eval.fidelity.printed_beside import CUT, LABEL_END, only_label, times
 
 _WORD = re.compile(r"[^\W_]+")
+_LINES = re.compile("[\n\r\v\f\x85\u2028\u2029]")
 _MARKS = " :)]>|-–—"  # what a printed label ends with
 _BESIDE_A_SIGN = re.compile(r"(?<![^\W_]) | (?![^\W_])")
 
@@ -37,6 +42,8 @@ class _Said:
     number: bool
     count: int = 0  # how many numbers stand side by side
     after: int = 0  # and how many of them behind the first mark that may end a label
+    mark: str = ""  # that mark, among them or before the next word
+    opens: bool = False  # whether no word stands before them on their line
 
 
 def _written(text: str) -> str:
@@ -80,7 +87,12 @@ def _said(text: str, apart: tuple[tuple[int, int], ...] = ()) -> tuple[_Said, ..
             continue
         ends = LABEL_END.search(text, run[0][1], b)
         after = sum(x >= ends.end() for x, _ in run) if ends else 0
-        words.append(_Said(_written(text[a:b]), a, True, len(run), after))
+        following = _WORD.search(text, b)
+        upto = following.start() if following else len(text)
+        behind = [m[0] for m in LABEL_END.finditer(text, run[0][1]) if m.end() <= upto]
+        mark = re.sub("[–—]", "-", behind[0].strip()) if behind else ""
+        opens = not _WORD.search(_LINES.split(text[:a])[-1])
+        words.append(_Said(_written(text[a:b]), a, True, len(run), after, mark, opens))
     return tuple(words)
 
 
@@ -95,6 +107,8 @@ def _run(
     "3) 437193" against a lone 892734: that one stands where the 437193 does, with no "3)"."""
 
     def same(x: _Said, y: _Said) -> bool:
+        if any_number and x is pieces[0][0] and x.mark and not (y.opens or y.mark == x.mark):
+            return False
         if x.text == y.text:
             return True
         free = any_number and x.number and y.number and y.count > x.after
