@@ -45,6 +45,7 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from core import db, zones
+from core.audit import loose_time
 from core.audit.checks import _trace
 from core.audit.checks._common import reads_kept
 from core.contracts import Assumption, CheckOutcome, CheckResult, TimeWindow
@@ -196,11 +197,14 @@ def reread(w: TimeWindow, zone: str) -> TimeWindow:
 
 def pair(w: TimeWindow, start_zone: str, end_zone: str) -> TimeWindow | None:
     """The same clock-time range, its start read in one zone and its end in another; None when it
-    would then end before it starts."""
+    would then end before it starts. An end that is the phone's own first or last record ("never
+    communicated", "before May 1") is an instant the file gives: no zone moves it (find W27)."""
     old = ZoneInfo(w.tz)
     s = w.start_utc.astimezone(old).replace(tzinfo=None).replace(tzinfo=ZoneInfo(start_zone))
     e = (w.end_utc + _US).astimezone(old).replace(tzinfo=None).replace(tzinfo=ZoneInfo(end_zone))
-    s, e = s.astimezone(UTC), e.astimezone(UTC) - _US
+    first, last = loose_time.fixed_ends(w.raw or "")
+    s = w.start_utc if first else s.astimezone(UTC)
+    e = w.end_utc if last else e.astimezone(UTC) - _US
     if e < s:
         return None
     tz = start_zone if start_zone == end_zone else w.tz

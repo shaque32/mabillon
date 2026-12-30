@@ -118,6 +118,7 @@ from core.audit import (
     call_tally,
     case_events,
     document_zone,
+    loose_time,
     named_writer,
     no_contact,
     own_date,
@@ -831,7 +832,8 @@ _MONTH_RE = "|".join(sorted(_MONTHS, key=len, reverse=True))
 _DATE_RE = re.compile(
     rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!:)(?:,?\s+(\d{{4}}))?"
     rf"(?:\s*(?:to|through|thru|and|until|-|–)\s*(?:({_MONTH_RE})\.?\s+)?(\d{{1,2}})\b(?!:)"
-    rf"(?:,?\s+(\d{{4}}))?)?",
+    # "March 12, 2026 and 1 a.m. on March 13" gives an hour there, not March 1 (find W29)
+    rf"(?!\s*[ap]\.?\s?m\b)(?:,?\s+(\d{{4}}))?)?",
     re.IGNORECASE,
 )
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -1948,6 +1950,16 @@ def _put_back(p: Proposal, near: Iterable[about_a_day.Near]) -> Proposal:
     return replace(p, params={**p.params, "window": about_a_day.marked(window, near)})
 
 
+def _with_loose_words(p: Proposal, claim: str) -> Proposal:
+    """The row with the claim's words that leave room for its time ("on the night of March 12")
+    in its time range's words, where the model copied less (`loose_time.marked`)."""
+    window = p.params.get("window") if isinstance(p.params, Mapping) else None
+    if window is None or p.template_id not in loose_time.TEMPLATES:
+        return p
+    marked = loose_time.marked(window, claim)
+    return p if marked is window else replace(p, params={**p.params, "window": marked})
+
+
 def _is_near(p: Proposal) -> bool:
     window = p.params.get("window") if isinstance(p.params, Mapping) else None
     return window is not None and about_a_day.words(window.raw) is not None
@@ -2160,6 +2172,17 @@ _DATE_ZONE_RE = re.compile(
     re.IGNORECASE,
 )
 _FROM_RE = re.compile(rf"\b(?:between|from)\s+{_WD_LEAD}$", re.IGNORECASE)
+# One range of days written with a comma after the year, or a weekday on its last day, which
+# `_DATE_RE` reads as two dates: "from March 10, 2026, through March 14, 2026", "between Tuesday,
+# March 10, 2026 and Saturday, March 14, 2026" (find W30)
+_FULL_DAY = rf"(?:(?:{_WD_RE}),?\s+)?(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!:)"
+_DAYS_THROUGH_RE = re.compile(
+    rf"(?:\bbetween\s+(?={_FULL_DAY}(?:,?\s+\d{{4}}\b)?\s*,?\s*and\b)|(?:\bfrom\s+|\bon\s+)?"
+    rf"(?={_FULL_DAY}(?:,?\s+\d{{4}}\b)?\s*,?\s*(?:to|through|thru|until)\b))"
+    rf"(?P<first>{_FULL_DAY}(?:,?\s+(?P<y1>\d{{4}})\b)?)\s*,?\s*(?P<join>to|through|thru|until|and)"
+    rf"\s+(?P<last>{_FULL_DAY},?\s+(?P<y2>\d{{4}})\b)",
+    re.IGNORECASE,
+)
 # a word right before the range read that leaves one end open or names a second end: "after 9
 # p.m. on", "from 9 p.m. on", "starting on", "as of", "starting on Friday,"
 _OPEN_LEAD_RE = re.compile(
@@ -2308,6 +2331,26 @@ _PART_OF_DAY_RE = re.compile(
 )
 
 
+def _days_through(m: re.Match[str]) -> tuple[datetime, datetime] | None:
+    """The first day through the last of a range `_DATE_RE` alone reads as two dates, or None when
+    it reads it as one ("from March 10, 2026 through March 14, 2026")."""
+    one = _DATE_RE.search(m.group(0))
+    if one is None or one.group(5):
+        return None
+    a, b = _DATE_RE.search(m.group("first")), _DATE_RE.search(m.group("last"))
+    if a is None or b is None:
+        return None
+    y = int(m.group("y2"))
+    try:
+        first = date(int(m.group("y1") or y), _MONTHS[a.group(1).lower()], int(a.group(2)))
+        last = date(y, _MONTHS[b.group(1).lower()], int(b.group(2)))
+    except ValueError:
+        return None
+    if last < first:
+        return None
+    return datetime.combine(first, time()), datetime.combine(last + _DAY, time())
+
+
 def stated_windows(text: str, context: str = "") -> list[StatedWindow] | None:
     """Every date the text states, as the range it plainly means, or None when any date is
     not plain: an open range ("before", "after", "since", "until", "from 9 p.m. on", "at 9
@@ -2344,7 +2387,21 @@ def stated_windows(text: str, context: str = "") -> list[StatedWindow] | None:
         return None  # a weekday that is not the date's: never pick one
     if unread_zone(plain) is not None:
         return None  # "9 p.m. pdt", "9 p.m. BST": never read in the phone's zone instead
+    whole: list[tuple[int, int]] = []  # the spans of a range of days read as one
+    for r in _DAYS_THROUGH_RE.finditer(plain):
+        days = _days_through(r)
+        if days is None:
+            continue
+        if _OPEN_LEAD_RE.search(plain[: r.start()]) or _OPEN_TAIL_RE.match(plain[r.end() :]):
+            return None
+        if _PART_OF_DAY_RE.search(plain) or _THEN_LOOSE_RE.match(plain[r.end() :]):
+            return None
+        whole.append(r.span())
+        read.append(r.span())
+        out.append(StatedWindow(text[r.start() : r.end()].strip(), *days))
     for m in _DATE_RE.finditer(plain):
+        if any(a <= m.start() and m.end() <= b for a, b in whole):
+            continue
         before = plain[max(0, m.start() - 64) : m.start()]
         if any(_has_word(before[-12:], w) for w in (*OPEN_START, *OPEN_END)):
             return None
@@ -6875,6 +6932,7 @@ class LocalAssumptionFiller:
         if gap:
             self._drop(claim, None, f"{gap}; the claim stays unproven", call.id)
             return []
+        out = [_with_loose_words(p, _unquoted(_flat(_nfc(claim.text)))) for p in out]
         if near:
             out = [_put_back(p, near) for p in out]
             if any(_is_near(p) and p.template_id not in about_a_day.TEMPLATES for p in out):
@@ -7361,6 +7419,13 @@ class LocalAssumptionFiller:
             noun = m.group("noun").casefold()
             if not unquoted_whole[at].isspace() and not any(noun in e.split() for e in extra):
                 extra.append(noun)
+        # "from March 10, 2026, through March 14, 2026": the word that joins the two ends of a
+        # range a row tests whole says nothing more (find W30)
+        cut += [
+            m.span("join")
+            for m in _DAYS_THROUGH_RE.finditer(bare)
+            if not ranges or any(a <= m.start("first") and m.end() <= b for a, b in ranges)
+        ]
         # "at 9 p.m. and at 10 p.m.": a time of day outside every kept range is one no row
         # tests (Claude review on #265); with no range at all, `coverage_gap` asks for one
         if ranges and any(
@@ -12142,20 +12207,8 @@ class LocalAssumptionFiller:
         if len(device_ids) != 1 or time_mentions(text) or _NUM_DATE_RE.search(text):
             raise Reject("an open range needs one phone and no time of day")
         dates = list(_DATE_RE.finditer(text))
-        sources = self.data.sources_for(device_ids)
-        times = [
-            t
-            for (t,) in self.conn.execute(
-                # Embedded copies are left out, as the absence check's coverage leaves them out
-                # (Codex on #169).
-                "SELECT ts_utc FROM messages m WHERE source_id IN"  # noqa: S608  (constant SQL; values are bound)
-                f" (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL AND {NOT_COPY}"
-                " UNION ALL SELECT ts_utc FROM calls WHERE source_id IN"
-                " (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL",
-                (json.dumps(sources), json.dumps(sources)),
-            )
-        ]
-        if not times:
+        edges = self._record_edges(device_ids)
+        if edges is None:
             raise Reject("the phone holds no dated record to run an open range to")
         if stray_zones(text):
             raise Reject("the claim names a time zone, which an open range does not read")
@@ -12163,18 +12216,11 @@ class LocalAssumptionFiller:
         tz = "UTC" if doc_zone in ("utc", "gmt") else self._phone_zone(device_ids)
         zone = ZoneInfo(tz)
 
-        def instant(ts: str) -> datetime:
-            t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            return t if t.tzinfo else t.replace(tzinfo=UTC)
-
         # From the first record to the last one, inclusive, so a full extraction spans it.
-        # The edges stay instants: a wall time in a repeated hour would shift them by the
-        # clock change (Codex on #169).
-        first_utc = min(instant(t) for t in times).astimezone(UTC)
-        last_utc = max(instant(t) for t in times).astimezone(UTC)
+        first_utc, last_utc = edges
         first, last = first_utc.astimezone(zone), last_utc.astimezone(zone)
-        span = f"the extraction's first dated record ({first:%B} {first.day}, {first.year})"
-        end_span = f"its last dated record ({last:%B} {last.day}, {last.year})"
+        span = f"{loose_time.FIRST_RECORD} ({first:%B} {first.day}, {first.year})"
+        end_span = f"{loose_time.LAST_RECORD} ({last:%B} {last.day}, {last.year})"
 
         def window(start: datetime | None, end: datetime | None, raw: str) -> TimeWindow:
             """A range from a local midnight (start) or to one (end, exclusive); a missing
@@ -12393,7 +12439,14 @@ class LocalAssumptionFiller:
                 "the claim times one act from another, so its stated time is not this one's"
             )
         self._check_names(claim_text, template_id, "date")
-        return self._zoned_window(
+        loose = loose_time.read(_unquoted(w.as_written))
+        if loose is not None and loose.is_open and not loose.of_a_date:
+            # "after 9 p.m. on March 12": its other end is the day's, never the model's (W17)
+            if loose.kind == "after":
+                end = datetime.combine(start.date(), time()) + _DAY
+            else:
+                start = datetime.combine((end - timedelta(minutes=1)).date(), time())
+        window = self._zoned_window(
             zone,
             start,
             end,
@@ -12403,6 +12456,37 @@ class LocalAssumptionFiller:
             text=claim_text,
             said_in=said_in,
         )
+        if loose is None or not loose.of_a_date:
+            return window
+        # "before March 12": it has no other end, so the range runs to the phone's own first or
+        # last record (W17), or to the day beside the date when the phone holds none before it
+        edges = self._record_edges(device_ids)
+        lo, hi = window.start_utc, window.end_utc
+        if loose.kind == "before":
+            lo = min([hi - _DAY, *(edges[:1] if edges else ())])
+        else:
+            hi = max([lo + _DAY, *(edges[1:] if edges else ())])
+        return window.model_copy(update={"start_utc": lo, "end_utc": hi})
+
+    def _record_edges(self, device_ids: list[str]) -> tuple[datetime, datetime] | None:
+        """The first and the last dated message or call on these phones (every phone of the case
+        when none is named), or None when they hold none. Embedded copies are left out, as the
+        absence check's coverage leaves them out (Codex on #169)."""
+        sources = json.dumps(self.data.sources_for(device_ids))
+        times = [
+            t if t.tzinfo else t.replace(tzinfo=UTC)
+            for (ts,) in self.conn.execute(
+                "SELECT ts_utc FROM messages m WHERE source_id IN"  # noqa: S608  (constant SQL; values are bound)
+                f" (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL AND {NOT_COPY}"
+                " UNION ALL SELECT ts_utc FROM calls WHERE source_id IN"
+                " (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL",
+                (sources, sources),
+            )
+            for t in (datetime.fromisoformat(ts.replace("Z", "+00:00")),)
+        ]
+        # The edges stay instants: a wall time in a repeated hour would shift them by the clock
+        # change (Codex on #169).
+        return (min(times).astimezone(UTC), max(times).astimezone(UTC)) if times else None
 
     def _zoned_window(
         self,
