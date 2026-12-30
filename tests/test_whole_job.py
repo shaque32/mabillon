@@ -310,6 +310,20 @@ def test_a_sentence_the_reader_lost_track_of_is_listed_all_the_same(db):
     assert " ".join(left.sentences) == " ".join(text.split())
 
 
+def test_a_sentence_that_only_lent_a_fact_to_a_claim_gave_none_itself(db):
+    propose(db, Api(Readers()))
+    conn = connect(db)
+    lost = entry(conn)
+    doc = lost["whole_document"]
+    lent = {x["paragraph_id"] for c in doc["claims"] for x in c["from"] if x["gives"] != "rest"}
+    assert "para:gd1:3" in lent  # its date is in other paragraphs' claims
+    for part in ("claims", "ask", "apart"):
+        doc[part] = [x for x in doc[part] if x["paragraph_id"] != "para:gd1:3"]
+    with conn:
+        audit_log.append(conn, datetime.now(UTC), "model", "claims.proposed", lost)
+    assert "para:gd1:3" in {u.paragraph_id for u in left_out(conn).unclaimed}
+
+
 # ---------------------------------------------------------------- in the examiner's words
 
 

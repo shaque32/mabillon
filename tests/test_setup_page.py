@@ -1228,7 +1228,10 @@ def test_the_step_says_the_claims_are_suggestions_and_some_can_be_missing(app, c
     assert "suggests claims" in start and "It can miss some" in start
     assert "Read the document yourself" in start
     propose(conn, ("4", "identity", GARAGE))
-    line = "These are suggestions, and some can be missing. Read the document yourself"
+    line = (
+        "These are suggestions, and some can be missing: a sentence that gave one can hold more. "
+        "Read the document yourself"
+    )
     assert line in in_view(opened(step(app, "claims")))
     conn.execute("UPDATE claims SET status = 'accepted'")
     conn.commit()

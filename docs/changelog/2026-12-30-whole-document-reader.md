@@ -13,7 +13,7 @@
     communication, timing or count claim an event, so code checks alone never support it.
   - A paragraph or sentence cut by a page is read whole.
   - Each answer is stored as it comes. A reading that stops goes on from there.
-  - Code compares the reader's lists with the document: a sentence that stands in no claim and in no
+  - Code compares the reader's lists with the document: a sentence that gave no claim and stands in no
     list is shown under "Sentences with no proposed claim".
 - Changed: claims are offered as suggestions (Arsh, 2026-12-30), whichever reader made them. The claims
   step, Add a claim, the list of steps and `docs/METHODS.md` say that some can be missing and that the
@@ -23,7 +23,7 @@
 - Where: branch claude/project-thread-hpp3hd, on top of #409. **Off in the app**: `ON = False` in
   `core/claims/whole/job.py`, and its prompts are drafts (`docs/prompts/whole/`) that nobody has signed.
   With it off, claim proposal runs as before.
-- Verified: 137 new tests; the whole suite except the tests named case02, which CI runs. `make eval`
+- Verified: 138 new tests; the whole suite except the tests named case02, which CI runs. `make eval`
   passes (gated case01 1.00, 0 false supported). Three locked tests on 2026-12-30 with Claude Code
   sessions on Opus 5.6 as readers and graders, on synthetic documents the designer had not seen. Claims
   found under their own paragraph: 94.1%, 94.1%, and through this code 85.0%, against a bar of 95%. The

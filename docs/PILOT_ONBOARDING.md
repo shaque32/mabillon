@@ -106,8 +106,8 @@ demo to a clean copy.
       time zone its file states: a result that another zone would change waits for your answer.
    2. **Where the AI runs.** In the cloud, if the protective order and your client allow it: make
       the statement and save the AI key. Or on this computer: press **Check the model now**.
-   3. **Claims.** Let the case's AI propose claims, then accept, reword or remove them, one
-      paragraph at a time, and add your own.
+   3. **Claims.** Let the case's AI suggest claims, then accept, reword or remove them, one
+      paragraph at a time. It can miss some: read the document yourself, and add what is missing.
    4. **Who used each phone.** Stipulate each phone's user, or leave it empty and tick at step 5
       that you accept inconclusive sender checks.
    5. **Run the audit.** It runs in the background and keeps the computer awake. Claims appear for

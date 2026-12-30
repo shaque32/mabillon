@@ -939,8 +939,8 @@ def _suggested(c: Claims) -> str:
     if all(x.model_run_id is None for x in c.each.values()):
         return ""
     return (
-        "<p class='su-foot'>These are suggestions, and some can be missing. Read the document "
-        "yourself, and add a claim where one is.</p>"
+        "<p class='su-foot'>These are suggestions, and some can be missing: a sentence that gave "
+        "one can hold more. Read the document yourself, and add what is missing.</p>"
     )
 
 

@@ -579,7 +579,9 @@ def _nowhere(p: WholeParagraph, doc: dict) -> tuple[str, ...]:
     whole document made: code's own look, so that none is lost without a word."""
     starts = dict(zip(p.part_ids, p.part_starts, strict=True))
     of = [(c["paragraph_id"], c["span"]) for c in doc["claims"] if c["span"]]
-    of += [(x["paragraph_id"], x["span"]) for c in doc["claims"] for x in c["from"]]
+    # the rest of a claim's own sentence; a place that only lent it a fact gave no claim itself
+    rest = [x for c in doc["claims"] for x in c["from"] if x["gives"] == "rest"]
+    of += [(x["paragraph_id"], x["span"]) for x in rest]
     said = [(starts[i] + s, starts[i] + e) for i, (s, e) in of if i in starts]
     told = [
         " ".join(x["words"].split())
