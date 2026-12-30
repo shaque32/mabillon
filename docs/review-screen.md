@@ -138,8 +138,8 @@ view on its closed rows.
    once you tick at step 5 that its sender checks may come back inconclusive. Here too: what the
    document calls each phone.
 5. **Run the audit.** The step says what will be checked, on which phones, by which AI and for how
-   long (a rough estimate: about 25 model calls per claim, from synthetic case01, at 3 s per call
-   in the cloud, or on this computer at the seconds per call measured there, else 43 s from a
+   long (a rough estimate: about 25 model calls per claim, from synthetic case01, at 3.2 s per
+   call in the cloud, or on this computer at the seconds per call measured there, else 43 s from a
    24 GB Mac), and what is worth settling first. The audit runs in the background, in the
    expert's claim order, and the computer is kept awake while it runs (Windows:
    SetThreadExecutionState; macOS: caffeinate; Linux: systemd-inhibit; Audit progress says if it

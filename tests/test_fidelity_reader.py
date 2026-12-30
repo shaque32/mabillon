@@ -128,6 +128,24 @@ def test_an_error_planted_anywhere_is_a_new_fault(case, reader, kind):
         assert tried
 
 
+def test_each_count_in_a_claim_pages_line_on_its_quotes_is_worked_out_again(case, reader):
+    """Selection audit: "¶6 quotes 2 messages from 1 exchange; ...". PageCounts leaves the line to
+    this reader, which writes it again from the case, so any other number fails the trace."""
+    name = "claim_C05.html"
+    page = case[1][name]
+    line = re.search(r"<p class='caution'>Selection audit: .*?</p>", page)
+    assert line is not None
+    drawn = _faults(reader, name, page)
+    assert not any("Selection audit" in x for _, *said in drawn for x in said)
+    # quoted, from how many exchanges, not quoted, and of those between two quoted ones
+    counts = list(re.finditer(r"(?<=[a-z;,] )\d+(?= )", line[0]))
+    assert [m[0] for m in counts] == ["2", "1", "2", "2"]
+    for m in counts:
+        other = f"{line[0][: m.start()]}{int(m[0]) + 1}{line[0][m.end() :]}"
+        new = _faults(reader, name, page.replace(line[0], other)) - drawn
+        assert new and {kind for kind, _, _ in new} <= tc.MISMATCH, other
+
+
 @pytest.mark.parametrize("name", ["claim_C05.html", "report.html"])
 def test_a_record_a_lead_gives_twice_is_a_fault(reader, name):
     """In the report too, where no other page is read yet to hold the lead against."""

@@ -6,8 +6,9 @@ decides one. Screenshot OCR is not part of this version: the expert types or pas
 
 On the review screen: **Exhibits** (`/exhibits`) to add one. A typed line that is only a name or a
 time is asked about before the exhibit is saved. Open an exhibit (`/exhibit`) to see its messages
-in their conversations, with the ones it leaves out, and the lines that need a look first; open a
-line (`/exhibit/match`) for that line alone. The text can be corrected there, which searches again.
+in their conversations, with the ones it leaves out, and the lines that need a look first; the
+exhibit's text can be corrected there, which searches again. Open a line (`/exhibit/match`) for that
+line alone.
 
 ## How a quoted message is found (`core/restore/match.py`, matcher 1.1.0)
 

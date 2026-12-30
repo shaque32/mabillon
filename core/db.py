@@ -142,7 +142,9 @@ class _Joined:
 def together(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """Several writes as one, all of them or none, through the connection it gives. The case is
     taken for writing first: a busy one is refused before anything is done, and nothing changes
-    between what is read inside and what is written. Inside another one, it is part of that."""
+    between what is read inside and what is written. Inside another one, it is part of that.
+    The connection it gives is not one of the types a case opens with: is_encrypted reads the type,
+    so ask it about the case's own connection."""
     if isinstance(conn, _Joined):
         yield conn
         return

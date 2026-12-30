@@ -3216,7 +3216,8 @@ def statements(case_db: Path, rep: Report, zones: PhoneZones | None = None) -> N
 
 class PageCounts:
     """Every count a page states, counted again from the case (check_counts.py, check_totals.py),
-    but for the pages of WHOLE: their reader writes each count itself (read_words.py)."""
+    but for the pages of WHOLE: their reader writes each count itself (read_words.py). So it does
+    a claim page's line on what the document quotes (CaseQuotes.noted), which is not read here."""
 
     def __init__(self, case_db: Path, zones: dict[str, str]) -> None:
         self.counts = Counts(case_db, zones)

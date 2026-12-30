@@ -128,7 +128,8 @@ READ = re.compile(
             rf"(?:^|, |· ){N} (?:entries|flags?)\b",
             r"Expert actions: .*?\. Pipeline runs: .*",
             rf"{N} evidence items? stored; {N} labels? discarded; {N} reviewer failures?",
-            # the Selection audit: Counts.selection
+            # the Selection audit: Counts.selection; on a claim's page its one line is written again
+            # from the case, every count in it, by the page's reader (page_sentences.py, quoting)
             rf"Selection audit: .*? quotes {N} messages? from {N} exchanges?;"
             rf"(?: {N} other messages?[^,.]*(?:, {N} of them between)?)?",
             rf"Found in {N} messages?|were found, in {N} messages?",
