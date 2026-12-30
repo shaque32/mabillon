@@ -77,9 +77,9 @@ def test_a_claim_with_no_time_is_counted_over_all_the_files_hold():
     assert "6 of the records" in _refused(
         p, "QUILL called ADEYEMI three times.", *ids[:3], searches=[short]
     )
-    # words for a time that code does not read leave the search as it is
+    # words for a time that code does not read bound nothing, and the search's own days do not
     spring = "QUILL called ADEYEMI three times that spring."
-    assert _refused(p, spring, *ids[:3], searches=[short]) == ""
+    assert "6 of the records" in _refused(p, spring, *ids[:3], searches=[short])
 
 
 def test_what_a_log_holds_is_not_limited_to_the_day_of_another_sentence():
