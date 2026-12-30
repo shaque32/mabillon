@@ -1014,6 +1014,15 @@ def test_a_verdict_that_rests_on_what_counsel_accepted_says_so(screen):
     assert f"{checked} by a check of the phone records, 1 by records counsel accepted" in words(
         get(app, "/report").text
     )
+    # an expert dismissed them since: until the verdicts are run again, that claim still counts
+    # here, and no check of the records went against it
+    with closing(connect(app.case.db)) as conn:
+        actions.decide_evidence(
+            conn, item, EvidenceStatus.DISMISSED, "expert:Dana Reyes", "Another deal."
+        )
+    page = words(run(app))
+    assert "The phone records go against a key part of each claim." in page
+    assert "A check of the phone records goes against" not in page
 
 
 def test_a_change_after_the_audit_asks_for_a_new_one(decided):

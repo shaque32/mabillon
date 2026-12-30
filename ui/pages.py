@@ -664,9 +664,12 @@ def grounds(st: ClaimState) -> tuple[str, ...]:
 
 
 def goes_against(each: Sequence[ClaimState]) -> str:
-    """What these Contradicted claims rest on, in one sentence."""
+    """What these Contradicted claims rest on, in one sentence that holds for each of them. Of a
+    claim whose ground was taken back since its verdict, only the records in general are said."""
     rests = {words for st in each for words in grounds(st)}
-    by = [words for words in GROUNDS if words in rests] or ["the phone records"]
+    by = [words for words in GROUNDS if words in rests]
+    if not all(map(grounds, each)):
+        by = ["the phone records", *(words for words in by if words == BY_NEAR_MISS)]
     said = f"{', '.join(by[:-1])}, or {by[-1]}," if len(by) > 1 else by[0]
     goes = "goes" if by[0].startswith("a ") else "go"
     whose = "the claim" if len(each) == 1 else "each claim"

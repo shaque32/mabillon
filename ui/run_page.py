@@ -35,7 +35,7 @@ from ui import parts as k
 from ui import standing as S
 from ui import zone_question
 from ui.icons import icon
-from ui.overview_page import OVERRIDDEN, SUPPORTED, UNPROVEN
+from ui.overview_page import OVERRIDDEN, OVERRIDDEN_EACH, SUPPORTED, UNPROVEN
 from ui.pages import (
     VERDICT_GROUPS,
     Page,
@@ -1266,7 +1266,7 @@ def _means(v: View, each: list[ClaimState]) -> str:
     st, one = each[0], len(each) == 1
     who = "The demo's scripted labels" if v.ai.scripted else "The AI"
     if st.decision is not None and st.decision.override_note is not None:
-        return OVERRIDDEN if one else "An expert set these verdicts, each with a reason."
+        return OVERRIDDEN if one else OVERRIDDEN_EACH
     if st.css == "v-confirm":
         by_records = [x for x in each if x.open_contradicts]
         n = len({x.record_id for x in st.evidence if st.to_confirm(x)})

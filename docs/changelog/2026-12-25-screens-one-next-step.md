@@ -72,8 +72,8 @@
   name a screen reader says. An account, a file's name or a link longer than its line breaks where
   the line ends, so no redrawn page is pushed sideways or cut off by one.
   (15) Case overview, Audit progress and the Report page name what a Contradicted verdict rests on:
-  a check of the phone records, a near miss an expert confirmed, or records that an expert, or only
-  counsel, accepted.
+  a check of the phone records, a near miss an expert confirmed, records that an expert, or only
+  counsel, accepted, or the expert who set it.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
   verdict rests on it; a report that does not name its tool was listed as made by "None"; while
   Claude read the claims, the time left was worked out at this computer's speed; a claim number

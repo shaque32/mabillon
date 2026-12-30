@@ -13,13 +13,14 @@ from pathlib import Path
 
 import pytest
 
+from core import pipeline
 from core.audit import near_miss
 from core.contracts import ClaimStatus, Verdict
 from core.db import connect
 from core.review import activity
-from core.review.actions import confirm_verdict, set_claim_status
+from core.review.actions import confirm_verdict, override_verdict, set_claim_status
 from core.review.redecide import redecide
-from tests.test_near_miss import DATED, EXAMINER, NEAR, _answer, _case, _state
+from tests.test_near_miss import DATED, EXAMINER, NEAR, _answer, _case, _components, _state
 from ui import standing as S
 from ui import visits
 from ui.app import App, Request
@@ -116,6 +117,37 @@ def test_a_verdict_a_near_miss_decided_is_put_down_to_nothing_else(tmp_path, tex
     # Help shows a claim that was Contradicted before anyone decided anything: this one is none
     assert "Why is a claim Contradicted before I decided" in said["/help"]
     assert "An example: C12" not in said["/help"]
+
+
+def test_a_verdict_an_expert_set_is_put_down_to_that_expert(tmp_path):
+    """Case overview counts every Contradicted claim in one row, and its line holds for each of
+    them: a verdict an expert set rests on that expert's reason, not on what the rules found."""
+    conn = _case(tmp_path, NEAR)
+    ids = ["C12", "C05", "C16"]
+    pipeline.run_audit(conn, _components(conn), claim_ids=ids)
+    for (cid,) in conn.execute("SELECT id FROM claims").fetchall():
+        if cid not in ids:
+            set_claim_status(conn, cid, ClaimStatus.REMOVED, EXAMINER)
+    app = _app(conn)
+
+    def said() -> str:
+        return _words(app, "/").split("What the words mean ")[1].split(" Unproven ")[0]
+
+    def set_by_hand(claim: str, verdict: Verdict = Verdict.CONTRADICTED) -> None:
+        override_verdict(conn, claim, verdict, EXAMINER, "The paper log shows it.")
+
+    set_by_hand("C05")
+    assert "Contradicted An expert set this verdict, with a reason. 1" in said()
+    set_by_hand("C16")
+    assert "Contradicted An expert set these verdicts, each with a reason. 2" in said()
+    _answer(conn)
+    redecide(conn, EXAMINER)  # the two are carried, and the near miss now decides C12
+    assert {x.decision.verdict for x in S.standing(conn).states} == {Verdict.CONTRADICTED}
+    near = "Contradicted A near miss an expert confirmed goes against a key part of the claim."
+    assert f"{near} An expert set the other 2 verdicts, each with a reason. 3" in said()
+    set_by_hand("C16", Verdict.UNPROVEN)
+    assert f"{near} An expert set the other verdict, with a reason. 2" in said()
+    conn.close()
 
 
 def test_near_misses_of_several_claims_are_added_up(near):

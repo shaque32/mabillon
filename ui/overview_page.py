@@ -69,6 +69,7 @@ SUPPORTED = {
     "v-supai": "The AI reviewer accepted the records. No expert has.",
 }
 OVERRIDDEN = "An expert set this verdict, with a reason."
+OVERRIDDEN_EACH = "An expert set these verdicts, each with a reason."
 
 
 def overview(
@@ -414,11 +415,8 @@ def _results(st: S.Standing) -> str:
     for x in st.states if st.run is not None else ():
         by.setdefault(_verdict_group(x), []).append(x)
     con = by.get("con", [])
-    # a near miss can be the claim's own date, which no phone record speaks against
-    near = any(BY_NEAR_MISS in grounds(x) for x in con)
-    means = goes_against(con) if near else CONTRADICTED
     rows = [
-        _tally("con", "x-ring", "Contradicted", means, con, st.run),
+        _tally("con", "x-ring", "Contradicted", _contradicted(con), con, st.run),
         _tally("unp", "ring", "Unproven", UNPROVEN, by.get("unp", []), st.run),
     ]
     kinds: dict[str, list[ClaimState]] = {}
@@ -466,6 +464,20 @@ def _results(st: S.Standing) -> str:
         f"<section class='k-card' aria-labelledby='results'>{head}{lead}"
         f"<ul class='ov-tally'>{''.join(rows)}</ul>{foot}</section>"
     )
+
+
+def _contradicted(con: list[ClaimState]) -> str:
+    """What the Contradicted claims rest on, true of each one counted. A near miss can be the
+    claim's own date, which no phone record speaks against; a verdict an expert set rests on that
+    expert's reason alone."""
+    ruled = [x for x in con if x.decision is None or x.decision.override_note is None]
+    n = len(con) - len(ruled)
+    if n and not ruled:
+        return OVERRIDDEN if n == 1 else OVERRIDDEN_EACH
+    near = any(BY_NEAR_MISS in grounds(x) for x in ruled)
+    said = goes_against(ruled) if near else CONTRADICTED
+    others = "verdict, with a reason" if n == 1 else f"{n:,} verdicts, each with a reason"
+    return f"{said} An expert set the other {others}." if n else said
 
 
 def _tally(
