@@ -695,14 +695,20 @@ def label_unsure(conn: sqlite3.Connection, lk: Lookup) -> bool:
 
 
 def stored_as_one(conn: sqlite3.Connection, exhibit_id: str) -> list[tuple[int, ...]]:
-    """The exhibit's quoted messages that the last search found in one and the same message
-    (core/selection/picks.py one_message), by number."""
+    """The exhibit's quoted messages that are one and the same message, by number (picks.py
+    one_message): of those the last search found in one, the ones the Selection audit places on
+    one. A line that other messages hold with other marks may be any of them."""
     aside = tally(conn, exhibit_id).aside
-    return one_message(
-        (x.seq, place(conn, load_matches(conn, x.id)))
-        for x in load_excerpts(conn, exhibit_id)
-        if x.id not in aside
-    )
+    lines = [x for x in load_excerpts(conn, exhibit_id) if x.id not in aside]
+    stored = one_message((x.seq, place(conn, load_matches(conn, x.id))) for x in lines)
+    if not stored:
+        return []
+    alike = {seq for seqs in stored for seq in seqs}
+    index = _index(conn)
+    placed = {
+        t: look_up(conn, t, 0, index).places for t in {x.text for x in lines if x.seq in alike}
+    }
+    return one_message((x.seq, placed[x.text]) for x in lines if x.seq in alike)
 
 
 @dataclass(frozen=True)

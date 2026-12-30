@@ -219,6 +219,16 @@ def test_a_message_printed_twice_is_said_to_be_one(conn, db) -> None:
     assert report.count(same.replace("Lines", "Quoted messages")) == 2
 
 
+def test_a_line_another_message_holds_with_other_marks_is_said_to_be_one_nowhere(conn, db) -> None:
+    line = "got the money, come get it"
+    held = "SELECT id FROM messages WHERE body NOT LIKE '%got the money%' LIMIT 1"
+    with conn:
+        conn.execute(f"UPDATE messages SET body = 'got the money come get it!' WHERE id = ({held})")
+    ex = _exhibit(conn, f"{line}\n{line}")
+    for path in ("/exhibit", "/exhibits", "/report/read"):
+        assert "one and the same message" not in _get(db, path, id=ex)
+
+
 def test_two_messages_with_other_words_are_not_said_to_be_one(conn, db) -> None:
     ex = _exhibit(conn, "got the money, come get it\nneed 2 more by friday")
     for path in ("/exhibit", "/exhibits", "/report/read"):
