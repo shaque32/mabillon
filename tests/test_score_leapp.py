@@ -446,7 +446,7 @@ def test_a_leapp_run_is_scored_with_its_phones_and_bar_8_by_table(leapp_run):
     args = ["--results", str(results), "--keys", str(keys), "--out", str(out)]
     assert score_hickman.main([*args, "--phone", f"and={zipped}"]) == 0
     s = json.loads((out / "score.json").read_text("utf-8"))
-    assert s["scorer_version"] == "1.8.0"
+    assert s["scorer_version"] == "1.9.0"
     assert s["source"]["kind"] == "leapp"
     assert s["source"]["phones_sha256"] == {"and": hickman_run.sha256_file(zipped)}
     m = s["key_mapping"]

@@ -87,7 +87,9 @@ KEY_FILES = ("gold.jsonl", "gold_b2.jsonl", "gold_b3.jsonl")
 # blind examiner's 30 claims. Reported, never a bar; no bar and no other plan's score changes.
 # A claim printed across a page break is said to be read in part only when it is (#300 reads the
 # parts the reader joined; the driver records the rest as cut_paragraphs).
-SCORER_VERSION = "1.8.0"
+# 1.9.0: --plan v6 adds amendment 7's readiness marks M1 to M3 for labeled items, and a careless
+# reviewer beside them. Never a bar; no bar and no other plan's score changes.
+SCORER_VERSION = "1.9.0"
 
 # Run 2's low-coverage rule 3: below this many tested claims, no accuracy claim.
 MINIMUM_TESTED = 30
@@ -1170,6 +1172,7 @@ def _score(
         covered = coverage(run, mapped, r1)
         first_card = r1_card(conn, run, mapped, covered["tested_claims"])
         examined: dict[str, Any] | None = None
+        extra: dict[str, Any] = {}
         if after_review:  # v6's amendment 2, on copies of the case as the run published it
             audited = Path(work) / "audited.db"
             _copy_db(results, audited)
@@ -1178,6 +1181,12 @@ def _score(
                 "examiner": None
                 if examiner_case is None
                 else score_examiner.examiner_step(audited, examiner_case, mapped, Path(work)),
+            }
+            extra = {
+                "support_only": score_examiner.accept_everything(
+                    audited, mapped, Path(work), Stance.SUPPORTS
+                ),
+                "careless": score_examiner.careless(audited, mapped, Path(work)),
             }
 
     result = {
@@ -1203,6 +1212,11 @@ def _score(
     }
     if examined is not None:
         result["after_review"] = examined
+        result["readiness"] = extra | {
+            "marks": score_examiner.marks(
+                examined["accept_everything"], extra["support_only"], result["r2"]["card"]
+            )
+        }
     if repeat_of is not None:
         second, second_checked = last_verdicts(repeat_of, (run_record, list(run["manifest"])))
         result["repeat"] = repeat(r1["per_claim"], second)
@@ -1436,6 +1450,11 @@ def render(s: dict[str, Any]) -> str:
         render_markdown(s["r2"]["card"]),
         "",
         *(score_examiner.render_lines(**s["after_review"]) if s.get("after_review") else []),
+        *(
+            score_examiner.mark_lines(s["readiness"]["marks"], s["readiness"]["careless"])
+            if s.get("readiness")
+            else []
+        ),
         "## Import counts",
         "",
     ]

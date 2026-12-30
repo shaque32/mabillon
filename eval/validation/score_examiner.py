@@ -28,6 +28,14 @@ so is every logged action the plan does not name. The returned audit log must ve
 agree with the stored decisions, as when the app opens a case. A run audited under other rules
 than this checkout's is refused: its verdicts would change with no review at all.
 The verdicts scored are the rules' own: an examiner's override is listed, never scored.
+
+Readiness marks (plan amendment 7), beside the bars and never one of them:
+- M1 is measure A.
+- M2 is a reviewer who accepts the supporting items and dismisses every other one, the app's
+  doubts included.
+- M3 is the key-guided expert (score_hickman's R2), a ceiling and never an accuracy.
+The careless reviewer (fallible_review at CARELESS_RATES) is reported and is no mark. Marks M4 to
+M6 and the claim search's parts are not scored here yet.
 """
 
 from __future__ import annotations
@@ -40,25 +48,38 @@ import sqlite3
 import tempfile
 import zipfile
 from collections import Counter
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.audit import rules, testability
 from core.bundle import verify
-from core.contracts import EvidenceStatus, GoldClaim, Verdict
+from core.contracts import EvidenceStatus, GoldClaim, Stance, Verdict
 from core.pipeline import RUN_ACTION
 from core.review import actions, audit_log
 from core.review.redecide import CARRY_ACTION
-from eval.validation.card import build_card, rate
+from eval.validation.card import build_card, rate, wilson
 from eval.validation.hickman_run import SQLITE_SIDECARS, stamped_build
+
+if TYPE_CHECKING:
+    from eval.simulated_expert import ExpertReview
 
 # Amendment 2: sort the claim ids by SHA-256 of "<prefix>:<id>", and take them in that order until
 # 30 of them have an item to review.
 SAMPLE_PREFIX = "v6-examiner-2026-12-15"
 SAMPLE_SIZE = 30
+
+# Amendment 7's marks. M1 and M2: at most this many claims wrongly Supported or Contradicted.
+MAX_WRONG = 1
+# M3: the share of answerable claims (keyed Supported or Contradicted) the key-guided expert gets
+# right, and the lower end of its 95% interval.
+CEILING_PERCENT, CEILING_LOW_PERCENT = 70, 60
+# The careless reviewer: the share of its decisions that are wrong, each drawn under every seed.
+CARELESS_RATES = (0.05, 0.10)
+CARELESS_SEEDS = (0, 1, 2)
 # The tables the plan's review actions write: accept or dismiss an item, confirm or reject a
 # link, and the runs, verdicts and log entries the app makes when it decides again.
 REVIEW_WRITES = frozenset(
@@ -166,12 +187,28 @@ def _journals(case: Path) -> dict[str, str]:
     }
 
 
-def accept_everything(case: Path, mapped: list[GoldClaim], work: Path) -> dict[str, Any]:
-    """Measure A, on a copy of the audited case."""
+def _wrong(mapped: list[GoldClaim], predictions: list[Any]) -> dict[str, list[str]]:
+    """The claims decided against the key, by the verdict they were given."""
+    got = {p.claim_id: p.verdict for p in predictions}
+    return {
+        v.value: [
+            g.claim_id for g in mapped if got.get(g.claim_id) is v and g.gold_verdict is not v
+        ]
+        for v in (Verdict.SUPPORTED, Verdict.CONTRADICTED)
+    }
+
+
+def _reviewed_by(
+    case: Path,
+    mapped: list[GoldClaim],
+    work: Path,
+    actor: str,
+    reviewer: Callable[[sqlite3.Connection, dict[str, Any], Callable[[], datetime]], ExpertReview],
+) -> dict[str, Any]:
+    """One simulated reviewer on a copy of the audited case, and the rules deciding again."""
     from core import pipeline
     from core.db import connect
     from core.review.redecide import redecide
-    from eval.simulated_expert import RUBBER_STAMP, rubber_stamp_review
 
     now = datetime.now(UTC)
     with closing(connect(_copy(case, work / "accept.db"))) as conn:
@@ -182,10 +219,79 @@ def accept_everything(case: Path, mapped: list[GoldClaim], work: Path) -> dict[s
         links = conn.execute(
             "SELECT COUNT(*) FROM identity_links WHERE status = 'proposed'"
         ).fetchone()[0]
-        decided = rubber_stamp_review(conn, run["manifest"], lambda: now)
-        redecide(conn, RUBBER_STAMP, lambda: now)
-        card = build_card(mapped, pipeline.predictions(conn))
-    return {"review": decided.summary(), "card": card, "links_proposed": links}
+        decided = reviewer(conn, run["manifest"], lambda: now)
+        redecide(conn, actor, lambda: now)
+        predictions = pipeline.predictions(conn)
+    return {
+        "review": decided.summary(),
+        "card": build_card(mapped, predictions),
+        "wrong": _wrong(mapped, predictions),
+        "links_proposed": links,
+    }
+
+
+def accept_everything(
+    case: Path, mapped: list[GoldClaim], work: Path, only: Stance | None = None
+) -> dict[str, Any]:
+    """Measure A, on a copy of the audited case. With `only`, the reviewer
+    accepts the items of that label and dismisses the rest."""
+    from eval.simulated_expert import RUBBER_STAMP, rubber_stamp_review
+
+    return _reviewed_by(
+        case, mapped, work, RUBBER_STAMP, lambda c, m, t: rubber_stamp_review(c, m, t, only)
+    )
+
+
+def careless(case: Path, mapped: list[GoldClaim], work: Path) -> list[dict[str, Any]]:
+    """The key-guided expert with a share of its decisions wrong, once per rate and seed."""
+    from eval.simulated_expert import FALLIBLE, GoldKey, fallible_review
+
+    gold = GoldKey(mapped)
+    return [
+        {"rate": rate_, "seed": seed}
+        | _reviewed_by(
+            case,
+            mapped,
+            work,
+            FALLIBLE,
+            lambda c, m, t, r=rate_, s=seed: fallible_review(c, gold, m, t, r, s),
+        )
+        for rate_ in CARELESS_RATES
+        for seed in CARELESS_SEEDS
+    ]
+
+
+def marks(
+    everything: dict[str, Any], support_only: dict[str, Any], ceiling: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Amendment 7's marks M1 to M3. A claim the run gave no verdict fails all three: a missing
+    verdict is never a right one, and never a proof that nothing went wrong."""
+    out = []
+    for mark, name, r in (
+        ("M1", "Accept everything", everything),
+        ("M2", "Accept the support, dismiss the rest", support_only),
+    ):
+        ids = r["wrong"][Verdict.SUPPORTED.value] + r["wrong"][Verdict.CONTRADICTED.value]
+        whole = not r["card"]["not_predicted"]
+        out.append(
+            {
+                "mark": mark,
+                "name": name,
+                "wrong": r["wrong"],
+                "result": rate(len(ids), r["card"]["claims"]),
+                "pass": whole and len(ids) <= MAX_WRONG,
+            }
+        )
+    right = ceiling["decided_recall"]
+    # from the counts, never the rounded rate: 69.996% is not 70%
+    met = (
+        right["n"] > 0
+        and 100 * right["k"] >= CEILING_PERCENT * right["n"]
+        and 100 * wilson(right["k"], right["n"])[0] >= CEILING_LOW_PERCENT
+        and not ceiling["not_predicted"]
+    )
+    out.append({"mark": "M3", "name": "A perfect review", "result": right, "pass": bool(met)})
+    return out
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
@@ -439,6 +545,61 @@ def _table(columns: list[tuple[str, dict[str, Any]]]) -> list[str]:
     ]
 
 
+def _ids(ids: list[str]) -> str:
+    return ", ".join(ids) or "none"
+
+
+def mark_lines(marks: list[dict[str, Any]], careless: list[dict[str, Any]]) -> list[str]:
+    """The marks' table, and the careless reviewer under it."""
+    lines = [
+        "## Readiness marks (plan amendment 7; beside the bars, never one of them)",
+        "",
+        "Labeled items only: the claim search's parts and marks M4 to M6 are not scored here.",
+        "",
+        "| # | Mark | Pass if | Result | |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for m in marks:
+        if m["mark"] == "M3":
+            what, needs = (
+                "right of the answerable claims",
+                (
+                    f"at least {CEILING_PERCENT}%, and its 95% lower end at least"
+                    f" {CEILING_LOW_PERCENT}%"
+                ),
+            )
+        else:
+            what, needs = "claims wrongly decided", f"at most {MAX_WRONG}"
+        lines.append(
+            f"| {m['mark']} | {m['name']}: {what} | {needs} | {_r(m['result'])} |"
+            f" {'pass' if m['pass'] else 'FAIL'} |"
+        )
+    lines.append("")
+    for m in marks:
+        if "wrong" in m:
+            s, c = (m["wrong"][v.value] for v in (Verdict.SUPPORTED, Verdict.CONTRADICTED))
+            lines.append(
+                f"{m['mark']}, wrongly Supported: {_ids(s)}. Wrongly Contradicted: {_ids(c)}."
+            )
+    lines += [
+        "",
+        "M3 is a ceiling, never an accuracy: its reviewer knows the key. It says the right records"
+        " were in front of an examiner, not that an examiner would choose them.",
+        "",
+        "A careless reviewer, no mark: the same reviewer with a share of its decisions wrong.",
+        "",
+        "| Decisions wrong | Seed | Decided recall | False Supported | False Contradicted |",
+        "| --- | --- | --- | --- | --- |",
+        *(
+            f"| {c['rate']:.0%} | {c['seed']} | {_r(c['card']['decided_recall'])} |"
+            f" {_r(c['card']['false_supported'])} | {_r(c['card']['false_contradicted'])} |"
+            for c in careless
+        ),
+        "",
+    ]
+    return lines
+
+
 def render_lines(accept_everything: dict[str, Any], examiner: dict[str, Any] | None) -> list[str]:
     accept = accept_everything
     lines = [
@@ -447,8 +608,8 @@ def render_lines(accept_everything: dict[str, Any], examiner: dict[str, Any] | N
         "### A. Accept everything: a reviewer who approves it all, not an accuracy",
         "",
         "A reviewer who accepts every labeled item, whatever it says, contradicting items included."
-        " So this is not the most false Supported a reviewer could cause: one who accepts only the"
-        " support could cause more. The rules decide again; no"
+        " So this is not the most false Supported a reviewer could cause: one who accepts the"
+        " support and dismisses the rest could cause more. The rules decide again; no"
         " check is re-run, so an identity link cannot change these verdicts. Proposed links in the"
         f" case: {accept['links_proposed']}.",
         "",

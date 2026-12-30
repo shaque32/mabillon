@@ -250,9 +250,11 @@ def rubber_stamp_review(
     conn: sqlite3.Connection,
     manifest: dict[str, dict[str, list[str]]],
     clock: Callable[[], datetime],
+    only: Stance | None = None,
 ) -> ExpertReview:
     """The rubber-stamp expert: accepts every labeled item the run surfaced, whatever it says,
-    through the same expert actions. Irrelevant labels are left alone, as above.
+    through the same expert actions. Irrelevant labels are left alone, as above. With `only`, it
+    accepts the items of that one label and dismisses every other labeled item.
 
     It is the worst reviewer the product can have, and it is what the zero-false-supported bar
     is measured under for the challenge step (core/audit/challenge.py): every false SUPPORTED
@@ -269,15 +271,27 @@ def rubber_stamp_review(
         for e in load_evidence(conn, manifest[claim_id]["evidence"]):
             if e.stance is Stance.IRRELEVANT:
                 continue
-            actions.decide_evidence(
-                conn,
-                e.id,
-                EvidenceStatus.ACCEPTED,
-                RUBBER_STAMP,
-                "Rubber-stamp expert (eval): accepts every labeled item.",
-                clock,
-            )
-            out.accepted[claim_id].append(e.id)
+            if only is None or e.stance is only:
+                actions.decide_evidence(
+                    conn,
+                    e.id,
+                    EvidenceStatus.ACCEPTED,
+                    RUBBER_STAMP,
+                    "Rubber-stamp expert (eval): accepts every "
+                    + ("labeled item." if only is None else f'"{only.value}" item.'),
+                    clock,
+                )
+                out.accepted[claim_id].append(e.id)
+            else:
+                actions.decide_evidence(
+                    conn,
+                    e.id,
+                    EvidenceStatus.DISMISSED,
+                    RUBBER_STAMP,
+                    f'Rubber-stamp expert (eval): dismisses all but "{only.value}" items.',
+                    clock,
+                )
+                out.dismissed[claim_id] += 1
     return out
 
 
