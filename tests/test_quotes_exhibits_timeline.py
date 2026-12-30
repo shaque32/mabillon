@@ -302,12 +302,18 @@ def test_every_day_of_one_phrase_is_read(phrase: str, first: int, after: int) ->
         ("On March 5 to 7 and 9, 2026, ALEX left.", "a list of days with a range in it"),
         ("From March 5 to March 7 and 9, 2026, ALEX left.", "a list of days with a range in it"),
         ("Between March 5-7, 2026 and March 9-11, 2026, A left.", "a list of days with a range"),
+        ("On March 30, 31 and April 2, 2026, ALEX left.", "do not follow each other"),
         ("On March 32 and 33, 2026, ALEX left.", "not a calendar date"),
     ],
 )
 def test_days_that_are_no_one_range_are_said_to_be_not_read(text: str, note: str) -> None:
     (st,) = _read(text)
     assert not st.compared and note in st.note
+
+
+def test_no_day_before_the_next_month_is_dropped() -> None:
+    (st,) = _read("On March 30, 31 and April 1, 2026, ALEX left.")
+    assert _days(st) == (date(2026, 3, 30), date(2026, 4, 2))
 
 
 @pytest.mark.parametrize(
