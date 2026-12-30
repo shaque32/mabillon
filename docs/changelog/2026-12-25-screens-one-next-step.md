@@ -162,5 +162,5 @@
   7: replace "a Help tab on every screen page with the support contact, a short
   what-Mabillon-does, and a bug report" with "Help on every page with or without a case: the next
   step, answers to common questions, what every word means, Find, the support contact, and a bug
-  report". The paragraph on CI: replace "(4 on Windows, 2 on Ubuntu)" with "(5 on Windows, 2 on
-  Ubuntu)".
+  report". The paragraph on CI: its edit is in
+  2026-12-30-six-windows-test-parts.md, which replaces the one to five parts.
