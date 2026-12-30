@@ -15,8 +15,8 @@ under its own number: the two phones are one person's where an expert stated so.
 
 Many files list nobody as who a message went to, or in a group the phone's own user alone. Who
 wrote in a conversation is then only who happened to answer, so who is in it is known only where a
-message sent from the phone lists them. Everyone its other messages list is in it too: somebody may
-join after the phone's user last wrote there.
+message sent from the phone lists them. Everyone else its other messages list is in it too:
+somebody may join after the phone's user last wrote there.
 """
 
 from __future__ import annotations
@@ -123,14 +123,30 @@ def _one(a: Id, b: Id) -> bool:
     return a.parts <= b.parts or b.parts <= a.parts
 
 
-def _in(people: Iterable[Id]) -> Callable[[Id], bool]:
+def _in(people: Ids) -> Callable[[Id], bool]:
     """Whether an id is, or may be, the account of one of these people. A group can hold a thousand
-    people, so only ids that share a part are compared."""
-    near: dict[str, list[Id]] = defaultdict(list)
+    people, so only ids that share a part are compared. Of two names one holds every part of the
+    other, so they are compared only where the rarest part of one is in the other: all may hold
+    "t.me"."""
+    by_part: dict[str, list[Id]] = defaultdict(list)
+    by_rarest: dict[str, list[Id]] = defaultdict(list)
     for i in people:
         for part in i.parts:
-            near[part].append(i)
-    return lambda i: any(_one(i, x) for part in i.parts for x in near.get(part, ()))
+            by_part[part].append(i)
+
+    def rarest(i: Id) -> str:
+        return min(i.parts, key=lambda part: len(by_part.get(part, ())))
+
+    for i in people:
+        by_rarest[rarest(i)].append(i)
+
+    def is_in(i: Id) -> bool:
+        near = by_part if i.number else by_rarest
+        return any(_one(i, x) for part in i.parts for x in near.get(part, ())) or any(
+            _one(i, x) for x in by_part.get(rarest(i), ())
+        )
+
+    return is_in
 
 
 def _apart(a: Ids, b: Ids) -> bool | None:
@@ -262,7 +278,8 @@ def _read(
         " WHERE m.thread_id IN (SELECT value FROM json_each(?))",
     ):
         for thread_id, *part in conn.execute(
-            "SELECT p.thread_id, p.part, p.direction, a.id, a.identifier"  # noqa: S608
+            "SELECT p.thread_id, p.part, p.direction, a.id, a.identifier,"  # noqa: S608
+            " a.device_id IS NOT NULL"
             f" FROM ({sql}) p LEFT JOIN accounts a ON a.id = p.id",
             (asked,),
         ):
@@ -279,8 +296,9 @@ def _read(
 
 
 # Someone who took part in a conversation: "by" or "to", as who sent or received a message of this
-# direction, and the account's id and identifier (None for a message that names no sender).
-type _Part = tuple[str, str, str | None, str]
+# direction, the account's id and identifier (None for a message that names no sender), and whether
+# the file says that it is the phone's own.
+type _Part = tuple[str, str, str | None, str, int]
 
 
 def _chat(
@@ -297,14 +315,15 @@ def _chat(
     here = {i for its_app, i in own if names_an_app(app) and may_be_one_app(app, its_app)}
     accounts = {
         account: frozenset([i] if (i := id_of(app, identifier)) else [])
-        for _, _, account, identifier in parts
+        for _, _, account, identifier, _ in parts
         if account is not None
     }
     took: dict[tuple[str, str], set[str | None]] = defaultdict(set)
-    for part, way, account, _ in parts:
+    for part, way, account, *_ in parts:
         took[part, way].add(account)
     # the phone's own user: who sent a message from it, and who holds an account of its own
     mine = took["by", "outgoing"] - {None}
+    mine |= {account for _, _, account, _, its_own in parts if its_own}
     every = phone | here
     mine |= {account for account, i in accounts.items() if _apart(i, every) is False}
     mine_here = frozenset(here.union(*(accounts[account] for account in mine)))

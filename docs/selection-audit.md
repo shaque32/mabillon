@@ -99,8 +99,8 @@ person are told apart only where nobody is in both, so the same words to Kim, an
 minutes from their other phone to Kim and Lee, are read as one message.
 
 One message held twice can still be read as two: where a phone has a second number that its file
-does not name, and where a sent message's list leaves out somebody who never wrote there, as a
-group's own id does.
+does not name, and where what a conversation's messages list leaves out somebody who never wrote
+there, as a group's own id does.
 
 ## Exchanges and passages (`core/selection/audit.py`)
 

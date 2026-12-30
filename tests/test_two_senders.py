@@ -22,12 +22,12 @@ from typing import NamedTuple
 
 import pytest
 
-from core.audit.checks._common import WrittenNumber
 from core.db import apply_schema, connect
 from core.report.html import render_report
 from core.report.selection import totals
 from core.review import actions
 from core.selection import audit as selection
+from core.selection import parties
 from core.selection.audit import lookup_note, selection_audit
 from core.selection.picks import COPY_WINDOW, Facts, facts, same_message
 from ui import around, talk
@@ -35,6 +35,7 @@ from ui import around, talk
 ALEX, DANA, KIM, LEE = "+12125550111", "+12125550122", "+12125550133", "+12125550144"
 WORK = "+12125550155"  # a second phone of Alex's
 UMA, MIA = "+12125550166", "+12125550177"
+BRAZIL = "+5531912340002"
 T = datetime(2026, 3, 10, 20, 0, tzinfo=UTC)
 
 
@@ -311,6 +312,21 @@ def test_who_joined_later_is_in_the_conversation() -> None:
     assert not one(got(KIM, ALEX, file="p1"), got(KIM, DANA, LEE), before)
 
 
+@pytest.mark.parametrize("name", ["alex@icloud.com", "Alex Stone"])
+def test_an_account_its_file_says_is_the_phones_own_is_not_somebody_else(name: str) -> None:
+    """An iPhone's user gets some messages at an email address, and a file may give the user by
+    name: no id that two files are compared by, but the file says whose it is."""
+    a, b = out(ALEX, KIM, app="iMessage"), got(ALEX, DANA, app="iMessage")
+    answer = got(KIM, name, app="iMessage", file="p1", at=600, text="ok")
+    own = {"p1": [("iMessage", ALEX), ("iMessage", name)], "p2": [("iMessage", DANA)]}
+    assert not one(a, b, answer, own=own)
+    # where the file does not say so, it may be somebody who joined later
+    assert one(a, b, answer, own=own | {"p1": [("iMessage", ALEX)]})
+    # Dana's phone got its message there: it is still Dana's, and Alex wrote to Kim alone
+    own = {"p1": [("iMessage", ALEX)], "p2": [("iMessage", DANA), ("iMessage", name)]}
+    assert not one(a, got(ALEX, name, app="iMessage"), own=own)
+
+
 def test_who_wrote_back_may_be_listed_in_another_form() -> None:
     back = got("(212) 555-0133", file="p1", at=600, text="ok")
     assert not one(out(ALEX, KIM), got(ALEX, DANA), back)
@@ -351,6 +367,12 @@ def test_the_same_words_on_two_apps_are_two_messages(a: str, b: str) -> None:
         (out(None, app="Telegram"), got("7001001", app="Telegram"), {}),
         # a number written the national way at one end
         (out("+447911123456"), got("07911 123456"), {"p1": [("SMS", "+447911123456")]}),
+        # one file writes a "+" before it, the other a WhatsApp id
+        (
+            out(BRAZIL, app="WhatsApp"),
+            got(wa(BRAZIL), app="WhatsApp"),
+            {"p1": [("WhatsApp", BRAZIL)]},
+        ),
         # an id that is no phone's number
         (out("0000000000", DANA), got("0000000000"), {"p1": [("SMS", "0000000000")]}),
         # a phone with two numbers, whose file names the first as the sender
@@ -548,28 +570,61 @@ def test_one_person_who_wrote_to_one_and_to_a_group_sent_two_messages() -> None:
     assert _on_both((LEE, DANA), (LEE, DANA))
     assert _on_both((LEE,), (LEE, DANA))
     assert _on_both(("22395",), ("22395",))  # a service
+    # one of them in both, as each phone writes the number
+    assert _on_both((KIM, "07911 123456"), ("+447911123456", LEE))
     # who is known by a name alone may be anyone, and so may who wrote with no name at all
     assert _on_both(("Kim",), (LEE, DANA))
     nobody = got(None, app="Native Messages", file="p1", at=600, text="ok")
     assert _on_both((KIM,), (LEE, DANA), more=(nobody,))
 
 
-def test_large_groups_are_not_compared_person_by_person(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("app", "member"),
+    [
+        ("WhatsApp", "4477{}0{:05}@s.whatsapp.net"),
+        ("Telegram", "https://t.me/user_{}_{}"),
+        ("Google Chat", "user_{}_{}@example.com"),
+        ("Teams", "8:orgid:{:08}-596f-4d39-b557-{:012}"),
+    ],
+)
+def test_large_groups_are_not_compared_person_by_person(monkeypatch, app, member) -> None:
     """The same words to three groups of 300, from one account on two phones, each file with who is
-    in them. Two hundred thousand pairs of people would take seconds."""
-    own = {f: [("WhatsApp", wa("+447700900001"))] for f in ("p1", "p2")}
+    in them. Two hundred thousand pairs of people would take seconds, also where all their ids
+    share a part."""
+    own = {f: [(app, member.format(9, 9))] for f in ("p1", "p2")}
     said = [
-        out(None, *(wa(f"+4477{group}0{i:05}") for i in range(300)), app="WhatsApp", file=f,
-            at=group, chat=f"g{group}")
+        out(None, *(member.format(group, i) for i in range(300)), app=app, file=f, at=group,
+            chat=f"g{group}")
         for f in ("p1", "p2") for group in (1, 2, 3)
     ]  # fmt: skip
     f = facts(case(*said, own=own), ids(said))
     compared = []
-    may_be = WrittenNumber.may_be
-    monkeypatch.setattr(WrittenNumber, "may_be", lambda a, b: compared.append(a) or may_be(a, b))
+    is_one = parties._one
+    monkeypatch.setattr(parties, "_one", lambda a, b: compared.append(a) or is_one(a, b))
     copies = [(a, b) for a, b in combinations(f, 2) if same_message(f[a], f[b])]
     assert copies == [("msg:0", "msg:3"), ("msg:1", "msg:4"), ("msg:2", "msg:5")]
     assert len(compared) < 5000, len(compared)
+
+
+def test_looking_somebody_up_finds_whom_comparing_each_person_would() -> None:
+    rng = random.Random(1)  # noqa: S311 - a seeded sample, not a secret
+    words = ("t.me", "alex_s", "al", "example.com", "8", "orgid", "alex", "user")
+    starts = ("1919555", "1212555", "44770090", "5531912", "553191")
+
+    def account() -> parties.Id | None:
+        if rng.random() < 0.5:
+            return parties._id("Telegram", "/".join(rng.choices(words, k=rng.randint(1, 4))))
+        n = f"{rng.choice(starts)}{rng.randint(0, 40):04}"
+        return parties._id("SMS", rng.choice((f"+{n}", f"0{n[-9:]}", n[-7:], wa(n))))
+
+    found = 0
+    for _ in range(300):
+        people, asked = ([i for i in (account() for _ in range(15)) if i] for _ in range(2))
+        is_in = parties._in(frozenset(people))
+        for i in asked:
+            assert is_in(i) == any(parties._one(i, x) for x in people), (i, people)
+            found += is_in(i)
+    assert found > 500, found
 
 
 def test_a_group_message_is_one_message_on_every_phone_it_reached() -> None:
