@@ -26,6 +26,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 
+from core import db
 from core.audit.invariants import FORBIDDEN_WORDS
 from core.contracts import (
     ClaimStatus,
@@ -946,6 +947,7 @@ def set_device_zone(
     zone: str,
     actor: str,
     clock: Clock | None = None,
+    shown_file: str | None = None,
 ) -> str | None:
     """The expert gives the time zone a phone kept time in, when its extraction records none
     (some Android exports carry no device zone). Without one, no time range on the phone can
@@ -955,31 +957,37 @@ def set_device_zone(
     say when the clocks change. Refused when the extraction records a zone: an expert never
     replaces the source's own. Refused too for a phone its import found to have changed zone
     (core.zones.recorded_spans): one zone would be read at every instant, after the change too.
-    An empty zone clears it. Returns the zone as recorded."""
+    An empty zone clears it. `shown_file`, as for answer_zone_question, refuses a zone once
+    another file holds the phone's id. Returns the zone as recorded."""
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-    from core.zones import GIVEN_ACTION, ZONE_CHANGED, recorded_spans
+    from core.zones import GIVEN_ACTION, ZONE_CHANGED, device_files, recorded_spans
 
     _expert(actor)
-    dev = conn.execute("SELECT label, timezone FROM devices WHERE id = ?", (device_id,)).fetchone()
-    if dev is None:
-        raise ReviewError(f"no device {device_id}")
-    label, recorded = dev
-    if recorded:
-        raise ReviewError(f"the extraction records this phone's zone ({recorded}); it is kept")
-    name = zone.strip()
-    if name and device_id in recorded_spans(conn):
-        raise ReviewError(f"no zone can be given: {ZONE_CHANGED}")
-    if name:
-        try:
-            ZoneInfo(name)
-        except (ZoneInfoNotFoundError, ValueError):
-            name = ""
-        if not name or "/" not in zone.strip():
-            raise ReviewError(
-                "enter the zone as a place name, such as America/New_York, not an abbreviation"
-            )
-    with conn:
+    if conn.in_transaction:  # the caller's own writes first (a joined write keeps them)
+        conn.commit()
+    with db.together(conn) as conn:  # read and written as one
+        dev = conn.execute(
+            "SELECT label, timezone FROM devices WHERE id = ?", (device_id,)
+        ).fetchone()
+        if dev is None:
+            raise ReviewError(f"no device {device_id}")
+        _same_file(device_files(conn).get(device_id, ""), shown_file)
+        label, recorded = dev
+        if recorded:
+            raise ReviewError(f"the extraction records this phone's zone ({recorded}); it is kept")
+        name = zone.strip()
+        if name and device_id in recorded_spans(conn):
+            raise ReviewError(f"no zone can be given: {ZONE_CHANGED}")
+        if name:
+            try:
+                ZoneInfo(name)
+            except (ZoneInfoNotFoundError, ValueError):
+                name = ""
+            if not name or "/" not in zone.strip():
+                raise ReviewError(
+                    "enter the zone as a place name, such as America/New_York, not an abbreviation"
+                )
         audit_log.append(
             conn,
             _now(clock),
@@ -996,6 +1004,7 @@ def answer_zone_question(
     answer: str,
     actor: str,
     clock: Clock | None = None,
+    shown_file: str | None = None,
 ) -> str:
     """The expert answers, once per phone, the question the phone-zone hold asks (signed
     2026-12-25, core/audit/zone_hold.py): "Was this phone in <zone> on every date its claims
@@ -1004,25 +1013,45 @@ def answer_zone_question(
     "Yes, it kept this zone" lets results that another zone would change stand; the other two
     keep them waiting, and "I don't know" lists the phone in Limitations. The answer can be
     changed later: the claims it touches read "Not current" until the next audit. Refused for a
-    phone whose zone its file does not state (nothing to ask). Returns the answer recorded."""
+    phone whose zone its file does not state (nothing to ask). `shown_file`, the SHA-256 of the
+    phone's file as the page showed it, refuses an answer once another file holds the phone's id
+    (one removed and another added under its name meanwhile). The phone, its zone and its file
+    are read in the same write as the entry. Returns the answer recorded."""
     from core.audit import zone_hold
 
     _expert(actor)
     if answer not in {k for k, _ in zone_hold.CHOICES}:
         raise ReviewError("choose one of the three answers")
-    asked = {did: (label, zone) for did, label, zone in zone_hold.asked(conn)}
-    if device_id not in asked:
-        raise ReviewError(f"no phone {device_id} whose file states its zone")
-    label, zone = asked[device_id]
-    with conn:
+    if conn.in_transaction:  # the caller's own writes first (a joined write keeps them)
+        conn.commit()
+    with db.together(conn) as conn:  # read and written as one
+        asked = {did: (label, zone) for did, label, zone in zone_hold.asked(conn)}
+        if device_id not in asked:
+            raise ReviewError(f"no phone {device_id} whose file states its zone")
+        label, zone = asked[device_id]
+        sha = zone_hold.file_of(conn, device_id)
+        _same_file(sha, shown_file)
         audit_log.append(
             conn,
             _now(clock),
             actor,
             zone_hold.ANSWER_ACTION,
-            {"device_id": device_id, "label": label, "zone": zone, "answer": answer},
+            {
+                "device_id": device_id,
+                "label": label,
+                "zone": zone,
+                "answer": answer,
+                zone_hold.FILE_KEY: sha,
+            },
         )
     return answer
+
+
+def _same_file(now: str, shown: str | None) -> None:
+    if shown is not None and shown != now:
+        raise ReviewError(
+            "this phone's file was replaced since the page was shown; open the page again"
+        )
 
 
 def name_account(

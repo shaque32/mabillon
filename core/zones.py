@@ -96,6 +96,19 @@ def resolve_zone(raw: str | None) -> str | None:
 # (core/review/actions.set_device_zone). The audit log is the record: the newest entry for a
 # device is its zone, and an entry with no zone clears it.
 GIVEN_ACTION = "device.timezone"
+# The key of an answer to the phone-zone question (core/audit/zone_hold.answers) that names the
+# SHA-256 of the file the phone came from. A phone's id comes from its file's name, so a file
+# removed before the first audit and another added under that name gives another phone the same
+# id: an answer for the old file is not read for it.
+FILE_KEY = "source_sha256"
+
+
+def device_files(conn: sqlite3.Connection) -> dict[str, str]:
+    """Device id -> the SHA-256 of the file it was imported from."""
+    return dict(
+        conn.execute("SELECT d.id, s.sha256 FROM devices d JOIN sources s ON s.id = d.source_id")
+    )
+
 
 # Why a phone that changed zone takes no zone from the expert, as the case screen, the refusal
 # and an untested claim say it.
