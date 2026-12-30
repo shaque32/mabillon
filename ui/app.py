@@ -1680,7 +1680,9 @@ class App:
     def _set_zone(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         if f.get("zone", "").strip():  # an empty one clears the zone given before
             setup_forms.check_zone(f.get("device", ""), f["zone"])
-        zone = actions.set_device_zone(conn, f.get("device", ""), f.get("zone", ""), self.actor)
+        zone = actions.set_device_zone(
+            conn, f.get("device", ""), f.get("zone", ""), self.actor, shown_file=f.get("file")
+        )
         if zone is None:
             return "Time zone cleared." + _applies(conn, " Run the audit again to apply it.")
         return f"Saved {zone}." + _applies(
@@ -1690,7 +1692,7 @@ class App:
     def _answer_zone(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
         """The examiner's one answer for a phone to the phone-zone question (zone_hold)."""
         got = actions.answer_zone_question(
-            conn, f.get("device", ""), f.get("answer", ""), self.actor
+            conn, f.get("device", ""), f.get("answer", ""), self.actor, shown_file=f.get("file")
         )
         return f"Saved \u201c{dict(zone_hold.CHOICES)[got]}\u201d." + _applies(
             conn, " Run the audit again to apply it."

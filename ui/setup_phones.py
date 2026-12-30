@@ -24,7 +24,7 @@ from core.ingest.govdoc import whole_paragraphs
 from core.report.fmt import e, q, typed
 from core.review import account_names, device_names
 from core.review.status import claim_names
-from core.zones import ZONE_CHANGED, given_zones, recorded_spans, set_aside_zones
+from core.zones import ZONE_CHANGED, device_files, given_zones, recorded_spans, set_aside_zones
 from ui import parts as k
 from ui import records as screen_records
 from ui import standing as S
@@ -361,6 +361,12 @@ def _zone(
         f"{OF if one else ''}>",
         help="Its report records none. Without one, no time range on it can be read.",
         error=e(why),
+    )
+    # the file this phone is from, as shown: a zone saved once another file took its id is refused
+    sha = device_files(conn).get(p.id, "")
+    field += (
+        f"<input type='hidden' name='{f'file.{e(p.id)}' if one else 'file'}' value='{e(sha)}'"
+        f"{OF if one else ''}>"
     )
     form = (
         ""

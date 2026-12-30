@@ -33,7 +33,13 @@ from tests.test_zone_hold import (
     _verdict,
     _waits,
 )
-from ui.pages import zone_question_pending
+from ui.zone_question import unanswered
+
+
+def zone_question_pending(conn) -> bool:  # noqa: ANN001
+    """A phone the Case page and Set up still ask the question of."""
+    return bool(unanswered(conn))
+
 
 EXPERT = "expert:Test Expert"
 NY = "America/New_York"
@@ -334,3 +340,50 @@ def test_a_second_removal_of_a_file_already_removed_is_refused(tmp_path, phones,
         )
     finally:
         conn.close()
+
+
+def test_an_answer_or_a_zone_for_a_file_no_longer_in_the_case_is_refused(tmp_path, phones):
+    """Grok on #405: a page shown before the phone's file was replaced sends the old file's
+    SHA-256; the answer and the given zone are refused, and nothing is logged."""
+    case = _case(tmp_path, phones, "case01/item1")
+    conn = connect(case.db)
+    old = zone_hold.file_of(conn, "dev:item1")
+    conn.close()
+    _remove(case, "item1")
+    _import(case, phones["other"], "report")
+    conn = connect(case.db)
+    try:
+        logged = conn.execute("SELECT count(*) FROM audit_log").fetchone()[0]
+        with pytest.raises(actions.ReviewError, match="replaced since the page was shown"):
+            actions.answer_zone_question(conn, "dev:item1", zone_hold.KEPT, EXPERT, shown_file=old)
+        with conn:
+            conn.execute("UPDATE devices SET timezone = NULL WHERE id = 'dev:item1'")
+        with pytest.raises(actions.ReviewError, match="replaced since the page was shown"):
+            actions.set_device_zone(conn, "dev:item1", "America/Chicago", EXPERT, shown_file=old)
+        assert conn.execute("SELECT count(*) FROM audit_log").fetchone()[0] == logged
+        now = zone_hold.file_of(conn, "dev:item1")
+        actions.set_device_zone(conn, "dev:item1", "America/Chicago", EXPERT, shown_file=now)
+        assert zones.given_zones(conn)["dev:item1"][0] == "America/Chicago"
+    finally:
+        conn.close()
+
+
+def test_an_answer_naming_an_empty_file_counts_as_not_given(tmp_path, phones):
+    """An empty `source_sha256` names no file: not read as an answer from before the key, in the
+    product, the tracer or the reference."""
+    case = _case(tmp_path, phones, "case01/item1")
+    conn = connect(case.db)
+    try:
+        with conn:
+            audit_log.append(
+                conn,
+                datetime.now(UTC) + timedelta(minutes=1),
+                EXPERT,
+                zone_hold.ANSWER_ACTION,
+                {"device_id": "dev:item1", "label": "x", "zone": NY, "answer": zone_hold.KEPT,
+                 zone_hold.FILE_KEY: ""},
+            )  # fmt: skip
+        assert zone_hold.answers(conn) == {}
+    finally:
+        conn.close()
+    assert _copies(case.db) == (set(), set())

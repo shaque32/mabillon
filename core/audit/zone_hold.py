@@ -131,8 +131,8 @@ def answers(conn: sqlite3.Connection, by: datetime | None = None) -> dict[str, A
         newest[did] = Answer(
             did, str(p.get("label") or ""), str(p["zone"]), str(p["answer"]), actor, at
         )
-        files[did] = str(p.get(FILE_KEY) or "")
-        if not files[did] and did in stated:  # given before 1.0.1: for the file then in the case
+        files[did] = str(p.get(FILE_KEY) or "")  # an empty one is for no file
+        if FILE_KEY not in p and did in stated:  # given before 1.0.1: for the file then in the case
             t, imported = _parse(at), since[did]
             if t is not None and imported is not None and t >= imported:
                 files[did] = stated[did][1]
