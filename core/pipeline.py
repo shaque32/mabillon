@@ -1372,6 +1372,14 @@ class _Run:
 
     # -- claim
 
+    def _as_stored(self, a: Assumption) -> Assumption:
+        """`a` with the text an earlier audit stored for it, if one did. An assumption is stored
+        once, by what it states; its text also says when code filled it, not the model, and that
+        can differ from audit to audit. The verdict's reasons quote the text, and the pages, a
+        rules-only run and verify-bundle read the stored one, so the reasons quote that too."""
+        r = self.conn.execute("SELECT text FROM assumptions WHERE id = ?", (a.id,)).fetchone()
+        return a if r is None or r[0] == a.text else a.model_copy(update={"text": r[0]})
+
     def claim(self, claim: Claim, stipulations: list[Stipulation]) -> VerdictDecision:
         conn, c = self.conn, self.c
         self.progress.started(claim.id)
@@ -1391,6 +1399,7 @@ class _Run:
                 named = getattr(c.assumptions, "named_records", None)
                 if callable(named) and (records := named(claim.id)):
                     self.result.not_tested_records[claim.id] = records
+        assumptions = [self._as_stored(a) for a in assumptions]
         for a in assumptions:
             if a.claim_id != claim.id:
                 raise invariants.InvariantViolation(f"assumption {a.id} built for {a.claim_id}")
