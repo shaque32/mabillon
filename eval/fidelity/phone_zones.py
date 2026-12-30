@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from eval.fidelity.case_facts import LONG_MONTHS, Facts, utc
 from eval.fidelity.case_words import Assumption, CaseWords, Claim
+from eval.fidelity.import_lines import zone_words
 
 QUESTION = "Was this phone in {} on every date its claims name?"
 WHY = (
@@ -104,7 +105,9 @@ class PhoneZones:
         self.stated = {
             i: facts.zone_names[p.source]
             for i, p in facts.phones.items()
-            if own.get(i) and p.source in facts.zone_names
+            if own.get(i)
+            and p.source in facts.zone_names
+            and not zone_words(facts.db, p.source)  # else the zone is the examiner's
         }
         given = [
             (json.loads(p), by, at)

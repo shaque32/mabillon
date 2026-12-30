@@ -251,10 +251,13 @@ def _unplaced(facts: Facts, words: CaseWords, zones: PhoneZones | None) -> list[
             f" times are not placed in one zone and {its} records are not compared here."
         )
     if other:
-        its = "its" if len(other) == 1 else "their"
+        names = ", ".join(other)
         out.append(
-            f"The answer about {', '.join(other)} was that the phone was in another time zone than"
-            f" {its} file states, so {its} records are not compared here."
+            f"The answer about {names} was that the phone was in another time zone than its file"
+            " states, so its records are not compared here."
+            if len(other) == 1
+            else f"The answers about {names} were that the phones were in another time zone than"
+            " their files state, so their records are not compared here."
         )
     if words_:
         does, its = ("states", "its") if len(words_) == 1 else ("state", "their")

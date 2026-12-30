@@ -339,10 +339,14 @@ def zone_note(state: str, labels: tuple[str, ...], cite: Callable[[str], str]) -
     one = len(labels) == 1
     who, its = ", ".join(cite(x) for x in labels), "its" if one else "their"
     if state == "denied":
-        return (
-            f"The answer about {who} was that the phone was in another time zone than {its} file"
-            f" states, so {its} records are not compared here."
+        head = (
+            f"The answer about {who} was that the phone was in another time zone than its file"
+            " states"
+            if one
+            else f"The answers about {who} were that the phones were in another time zone than"
+            " their files state"
         )
+        return f"{head}, so {its} records are not compared here."
     if state == "unread":
         return (
             f"{who} {'states' if one else 'state'} {its} time zone in words Mabillon does not"

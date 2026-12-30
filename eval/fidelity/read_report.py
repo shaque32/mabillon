@@ -359,8 +359,9 @@ def _import(r: PageReader, file: str, p: dict, zone: list[str]) -> list[str]:
         )
     if left := lines(p, r.services_told, zone):
         out.append(
-            f"Mabillon did not read all of {file}: {headline(p, zone)} Records in the parts listed here"
-            " are not in the evidence Mabillon reviewed, and times it could not read are not used."
+            f"Mabillon did not read all of {file}: {headline(p, zone)} Records in the parts"
+            " listed here are not in the evidence Mabillon reviewed, and times it could not read"
+            " are not used."
             f" {' '.join(left)}"
         )
     return out

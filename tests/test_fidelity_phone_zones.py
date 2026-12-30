@@ -7,22 +7,34 @@ whose result another zone would change; its other pages are held in test_fidelit
 from __future__ import annotations
 
 import html
+import json
+import random
 import re
 import sqlite3
 from collections import Counter
 from copy import copy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from core import pipeline
 from core.db import connect
+from core.ingest import coverage
+from core.report.html import render_report
 from core.review import actions
+from core.timeline.check import TimelineRow, timeline, zone_note
+from core.timeline.records import CaseRecords
+from core.timeline.settings import Settings
+from core.timeline.stated import read_document
+from core.zones import device_zones, record_stretches, resolve_zone, stated_zone, stretches_cover
 from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.check_statements import Statements
-from eval.fidelity.phone_zones import reread
+from eval.fidelity.import_lines import headline, lines, zone_words
+from eval.fidelity.phone_zones import covers, reread
+from eval.fidelity.read_gaps import Gaps, _no_zone
+from eval.fidelity.read_report import _limits
 from eval.fidelity.read_words import PageReader
 from tests.test_zone_hold import EXAMINER, PHONES, _components
 from ui.app import App, Request
@@ -166,13 +178,117 @@ def test_a_phone_its_own_zone_records_cover_is_left_out_alone(unanswered):
         "end_utc": "2026-03-05T08:00:00+00:00",
     }
     z.stated, z.given = {one: w["tz"], two: w["tz"]}, {}
-    z.covered = {two: (datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 3, 10, tzinfo=UTC))}
+    z.covered = {two: [(datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 3, 10, tzinfo=UTC))]}
     assert z.phones({"window": w}, {}) == [one]
     assert z.phones({"window": w}, {one: ("kept", "", "")}) == []
     assert z.phones({"window": w}, {one: ("other", "", "")}) == [one]
     assert z.phones({"window": w, "device_ids": [two]}, {}) == []
-    z.covered = {two: (datetime(2026, 3, 5, 7, 30, tzinfo=UTC), datetime(2026, 3, 10, tzinfo=UTC))}
+    # nor one the examiner said was in another zone, or does not know of (ruling of 2026-12-30)
+    assert z.phones({"window": w, "device_ids": [two]}, {two: ("other", "", "")}) == [two]
+    assert z.phones({"window": w, "device_ids": [two]}, {two: ("unknown", "", "")}) == [two]
+    z.covered = {
+        two: [(datetime(2026, 3, 5, 7, 30, tzinfo=UTC), datetime(2026, 3, 10, tzinfo=UTC))]
+    }
     assert z.phones({"window": w}, {}) == [one, two]
+
+
+def test_the_tracer_and_the_hold_cover_the_same_windows():
+    """Two readings of one ruling (covers here, core.zones.stretches_cover there), on made-up
+    records and windows; the tracer's is written without the other's code."""
+    rng, at = random.Random(6), datetime(2026, 3, 5, tzinfo=UTC)  # noqa: S311
+    seen = Counter()
+    for _ in range(4000):
+        n = rng.randrange(1, 14)
+        times = [at + timedelta(minutes=rng.choice((60, 1440, 1500, 1501)) * k) for k in range(n)]
+        times = rng.sample(times, rng.randrange(1, n + 1))
+        held = record_stretches(times)
+        a = at + timedelta(minutes=rng.randrange(-1600, 9000))
+        b = a + timedelta(minutes=rng.choice((0, 1, 60, 1440, 1500, 1501, 4320)))
+        said = covers(held, a, b)
+        assert said is stretches_cover(held, a, b), (times, a, b)
+        assert covers([(t, t) for t in times], a, b) is said  # an older import's single records
+        seen[said] += 1
+    assert min(seen[True], seen[False]) > 400
+
+
+@pytest.mark.parametrize(
+    "answers", [(), ("kept", "kept"), ("other", "unknown"), ("other", "other")]
+)
+def test_the_timeline_is_the_tools_for_each_answer(tmp_path, answers):
+    """Find I40: each row's notes, worked out by each side alone; and the
+    quiet stretches' line on a phone answered "No"."""
+    r, _, db = _made(tmp_path / "case.db", answers)
+    conn = connect(db)
+    rows = timeline(CaseRecords(conn), read_document(conn), Settings())
+    conn.close()
+
+    def notes(row: TimelineRow) -> list[str]:
+        return [*row.notes, *(zone_note(state, labels, str) for state, labels in row.zone_states)]
+
+    def about(said: list[str]) -> list[str]:  # the printed clock's note names a record by its id
+        return [n for n in said if not n.startswith("The report printed")]
+
+    tool = Counter((" ".join(x.stated.raw.split()), *about(notes(x))) for x in rows)
+    mine = Counter((" ".join(x.said.words.split()), *about(x.notes)) for x in r.timeline.rows)
+    assert mine == tool
+    said = " ".join(n for x in rows for n in notes(x))
+    assert ("in another time zone than " in said) == ("other" in answers)
+    assert ("nobody has confirmed" in said) == (answers in ((), ("other", "unknown")))
+    line = " ".join(_no_zone(Gaps(r)))
+    assert ("in another time zone than stated, by your answer" in line) == ("other" in answers)
+    page = App(str(db), expert="Test Expert", port=8765).handle(
+        Request("GET", "/gaps", {}, {"host": "127.0.0.1:8765"})
+    )
+    assert line in html.unescape(re.sub(r"<[^>]+>", "", page.text))
+
+
+@pytest.mark.parametrize(
+    ("text", "given", "says"),
+    [
+        ("(UTC-05:00) Indiana (East)", "", "in words Mabillon does not read"),
+        ("(UTC-05:00) Indiana (East)", "America/Indiana/Indianapolis", ""),
+        ("America", "", "in words Mabillon does not read"),
+        ("(UTC-05:00)  New_York  (America)", "", ""),
+        ("(UTC-05:00) Eastern Time (US & Canada)", "", ""),
+        ("two", "", "recorded more than one time zone or a change of zone"),
+    ],
+)
+def test_what_a_file_says_of_its_zone_is_read_by_both_sides(tmp_path, text, given, says):
+    """Finds I18 and I32: the import's lines, its count of them, the Timeline's note and the
+    report's line on a zone the examiner gave."""
+    r, _, db = _made(tmp_path / "case.db", ())
+    conn = connect(db)
+    if text == "two":
+        conn.execute(
+            "UPDATE source_coverage SET payload_json = json_set(payload_json,"
+            " '$.device_zones_stated', json(?)) WHERE source_id = 'item1'",
+            (json.dumps(["America/Denver", "America/Chicago"]),),
+        )
+    stored = None if text == "two" else text
+    conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:item1'", (stored,))
+    conn.commit()
+    if given:
+        actions.set_device_zone(conn, "dev:item1", given, EXAMINER)
+        conn.commit()
+    tz = resolve_zone(device_zones(conn)["dev:item1"])
+    readable = stated_zone(tz) is not None
+    r = tc.page_reader(db, {"item2": ZONES["item2"], **({"item1": tz} if readable else {})})
+    p, words = r.words.coverage["item1"], zone_words(r.facts.db, "item1")
+    summary = coverage.summary(conn, "item1")
+    shown = [i.plain for i in summary.attention if i.code.startswith(("zone_not", "zones_st"))]
+    assert lines(p, zone=words)[: len(shown)] == shown
+    assert len(shown) == (text in ("two", "America") or "Indiana" in text)
+    assert headline(p, words) == summary.headline
+    rows = timeline(CaseRecords(conn), read_document(conn), Settings())
+    said = {n for x in r.timeline.rows for n in x.notes}
+    assert any(says in n and n.endswith("not compared here.") for n in said) == bool(says)
+    assert {zone_note(s, x, str) for row in rows for s, x in row.zone_states} <= said
+    line = "states its time zone as (UTC-05:00) Indiana (East), which Mabillon does not read; "
+    r.log_length = len(r.words.log)
+    assert (line in " ".join(x for part in _limits(r) for x in part)) == bool(given)
+    if given:
+        assert line in html.unescape(re.sub(r"<[^>]+>", "", render_report(conn)))
+    conn.close()
 
 
 @pytest.mark.parametrize(
