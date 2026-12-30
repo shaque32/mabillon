@@ -898,7 +898,8 @@ def _one_whole(a: str, b: str) -> bool | None:
     a, b = sorted((a, b), key=len)
     if a in (b, _BRAZIL_RE.sub("", b)):
         return True
-    return None if len(a) != len(b) and a[:2] == b[:2] else False
+    one_country = a[:2] == b[:2] or a[0] == b[0] == "7"  # Russia's code has one digit
+    return None if one_country and len(a) != len(b) else False
 
 
 def written_number(identifier: str) -> WrittenNumber:

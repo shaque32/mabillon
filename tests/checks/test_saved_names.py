@@ -589,6 +589,9 @@ MAY_BE = [
     ("9745550103@s.whatsapp.net", "SMS", "+97455550103"),
     ("22997120002@s.whatsapp.net", "SMS", "+2290197120002"),
     ("22507120002@s.whatsapp.net", "SMS", "+2250707120002"),
+    # the 8 dialled at home, kept after Russia's code, the only whole number's of one digit
+    ("tel:+7(8)916-123-00-02", "SMS", "+79161230002"),
+    ("79161230002@s.whatsapp.net", "SMS", "+789161230002"),
     # Argentina: a 9 in front from abroad, a 15 inside at home
     ("5491112340002@s.whatsapp.net", "SMS", "+54111512340002"),
 ]
