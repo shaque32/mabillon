@@ -301,6 +301,7 @@ def test_every_day_of_one_phrase_is_read(phrase: str, first: int, after: int) ->
         ("At 9 p.m. on March 17 and 18, 2026, ALEX left.", "one time of day for several days"),
         ("On March 5 to 7 and 9, 2026, ALEX left.", "a list of days with a range in it"),
         ("From March 5 to March 7 and 9, 2026, ALEX left.", "a list of days with a range in it"),
+        ("Between March 5 and March 7 and 9, 2026, ALEX left.", "a list of days with a range"),
         ("Between March 5-7, 2026 and March 9-11, 2026, A left.", "a list of days with a range"),
         ("On March 30, 31 and April 2, 2026, ALEX left.", "do not follow each other"),
         ("On March 32 and 33, 2026, ALEX left.", "not a calendar date"),

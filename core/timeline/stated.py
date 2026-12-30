@@ -710,7 +710,8 @@ def read_paragraph(
             d = dates[i] = replace(d, day2=d.more[0], more=())
         run = _one_phrase(text, dates[i:])
         listed_days = len(run) > 1 and not between
-        if any(x.more for x in run) or (listed_days and (names_record(d) or follow(run))):
+        several = run[0].more or (listed_days and any(x.more for x in run))
+        if several or (listed_days and (names_record(d) or follow(run))):
             items.append({"kind": "days", "a": d, "run": run, "s": d.s, "e": run[-1].e})
             i += len(run)
             continue
