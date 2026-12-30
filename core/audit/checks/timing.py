@@ -9,7 +9,7 @@ this check exists to catch.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from core.audit.channels import any_service, named_channels
@@ -807,11 +807,12 @@ class TimeCheck(TemplateCheck):
 
 def _on_a_day_of(ts: datetime, window: TimeWindow | None) -> bool:
     """Whether a time is in the window or on a day, in its zone, that the window touches."""
-    if window is None:
-        return in_window(ts, window)
-    zone = ZoneInfo(window.tz)
-    first, last = (t.astimezone(zone).date() for t in (window.start_utc, window.end_utc))
-    return in_window(ts, window) or first <= ts.astimezone(zone).date() <= last
+    if window is None or in_window(ts, window):
+        return True
+    # the ends are only compared, so that a run may stand for one in another zone (`_trace`)
+    day = ts.astimezone(ZoneInfo(window.tz)).replace(hour=0, minute=0, second=0, microsecond=0)
+    begins, ends = (d.astimezone(UTC) for d in (day, day + timedelta(days=1)))
+    return window.start_utc < ends and window.end_utc >= begins
 
 
 def _two_sides(
