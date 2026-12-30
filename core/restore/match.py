@@ -74,12 +74,15 @@ _TRAIL = rf"(?:{_CUR}(?!\d)|{_GAP}{_CUR}(?!{_GAP}?\d)|{_GAP}?[%\u2030])?"
 # as NUMBER, but only marks that make one number of the digits: "8:30:05.5", "12/25/2026",
 # "1,500.50", "1.500,50", "12.25.2026", "2,5". Two numbers with no space between them stay two:
 # "5pm.2 of us", "12/25,2 of us", "2,3,4 or 5", "4821,3390", and a phone number or a dashed date
-# before the next number: "555-1234,2 of us".
+# before the next number: "555-1234,2 of us". Where two decimals follow it is a range of amounts
+# ("900-1200.50").
 _WRITTEN = (
-    r"(?:(?<![\w.])\.)?(?:\d+(?:-\d+){2,}|\d{3}-\d{4}(?!\d)"
+    rf"(?:(?<![\w.])\.)?(?:(?<!{_CUR})(?:\d+(?:-\d+){{2,}}|\d{{3}}-\d{{4}}(?!{_GAP}\d/\d))"
+    r"(?!\d|[.,]\d\d(?!\d))"
     r"|\d+(?::\d+){2,}(?:\.\d+)?|\d+:\d+|\d+(?:[/\u2044]\d+)+"
     r"|\d{1,3}(?:,\d{3})+(?!\d|,\d{3})(?:\.\d+)?|\d{1,2}(?:,\d{2})+,\d{3}(?!\d)"
-    r"|\d{1,3}(?:\.\d{3})+,\d+|\d+(?:\.\d+)+|(?<!\d,)\d+,\d{1,2}(?![\d/:]|,\d)|\d+)[^\W_]*"
+    r"|\d{1,3}(?:\.\d{3})+,\d+|\d+(?:\.\d+)+|(?<!\d,)\d{1,3},\d{1,6}(?!\d|,\d|:\d\d)"
+    r"|(?<!\d,)\d{4,},\d{1,3}(?![\d/:]|,\d)|\d+)[^\W_]*"
 )
 NUMBER = (
     rf"(?:(?<![\w\u2010-\u2015\u2212-]){_DASH})?(?:{_CUR}{_DASH}?)?(?:(?<![\w.])[.,])?"

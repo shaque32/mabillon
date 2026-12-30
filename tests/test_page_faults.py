@@ -931,6 +931,15 @@ def test_an_encrypted_case_whose_folder_is_gone_is_locked_and_keeps_its_recovery
         ("he took about 2", "he took about 2 1/2% of it"),
         ("paid \u0662", "paid \u0662\u066b\u0665 now"),
         ("20 now ok", "he owes 5 $20 now ok"),
+        ("I owe 900-1200", "I owe 900-1200.50"),
+        ("bring $500-1000", "bring $500-1000.50"),
+        ("bring $500-1000", "bring $500-1000.5"),
+        ("bring 500-1000", "bring 500-1000,50 euros"),
+        ("take 100-1200", "take 100-1200 1/2 kilos"),
+        ("send 0", "send 0,0345 btc"),
+        ("send 1", "send 1,2345 btc"),
+        ("pay 1234", "pay 1234,567 kg"),
+        ("fetch 2", "fetch 2,5/3,5 kilos"),
     ],
 )
 def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None:
