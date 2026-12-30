@@ -145,7 +145,7 @@ from core.review.status import (
     SUPPORTED_EXPERT,
     ClaimState,
     case_holdings,
-    changed_since_audit,
+    changes_said,
     claim_states,
     signoff,
 )
@@ -2001,7 +2001,7 @@ def render_report(
                 "<div class='banner'><strong>Verdict rules are not written yet.</strong> Every "
                 "claim is shown as unproven because no verdict was decided.</div>"
             )
-        changed = " and ".join(changed_since_audit(conn, run))
+        changed = changes_said(conn, run)
         if changed:
             parts.append(
                 f"<div class='banner'><strong>The verdicts are out of date.</strong> "

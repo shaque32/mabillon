@@ -79,7 +79,7 @@ from core.review.status import (
     _agent,
     agent_fail_step,
     case_holdings,
-    changed_since_audit,
+    changes_said,
     claim_name,
     claim_sort_key,
     claim_state,
@@ -372,11 +372,10 @@ def run_banner(conn: sqlite3.Connection, page: Page, back: str) -> str:
     if run.get("partial"):
         out.append(partial_banner(conn, run))
     # a stand-in run's banner (demo or test run) is on every page: Page.stand_in
-    changed, what = changed_since_audit(conn, run), decided_since(conn, run)
+    said, what = changes_said(conn, run), decided_since(conn, run)
     if run.get("partial") or page.busy:
         return "".join(out)
-    if changed:  # a re-run would decide on checks that read what has changed: none is offered
-        said = _names(changed)
+    if said:  # a re-run would decide on checks that read what has changed: none is offered
         primary = " primary" if page.expert else ""
         out.append(
             f"<div class='banner'><strong>Verdicts are out of date.</strong> {e(said[:1].upper())}"

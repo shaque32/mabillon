@@ -840,6 +840,14 @@ def changed_since_audit(conn: sqlite3.Connection, run: Mapping[str, object]) -> 
     return list(dict.fromkeys(said))
 
 
+def changes_said(conn: sqlite3.Connection, run: Mapping[str, object]) -> str:
+    """The same as one list in words, "" for none: "who used a phone changed, a phone's names
+    changed and a phone report was added". The pages, the report, the refused re-run and the
+    command line all say it this way."""
+    *first, last = changed_since_audit(conn, run) or [""]
+    return f"{', '.join(first)} and {last}" if first else last
+
+
 def case_changed_after(conn: sqlite3.Connection, run: Mapping[str, object]) -> bool:
     """Only a new full audit brings the run's verdicts up to date (changed_since_audit)."""
     return bool(changed_since_audit(conn, run))

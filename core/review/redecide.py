@@ -59,7 +59,7 @@ from core.contracts import (
 )
 from core.review import audit_log, reworded
 from core.review.actions import ReviewError, _expert
-from core.review.status import changed_since_audit, edited_after, type_changed_after
+from core.review.status import changes_said, edited_after, type_changed_after
 
 Clock = Callable[[], datetime]
 MODE = "rules_only"
@@ -259,7 +259,7 @@ def redecide(
             f"this audit ran under rules {src.get('rule_version')}; rules {stale} build "
             "assumptions differently, so run the full audit instead of re-running the verdicts"
         )
-    changed = " and ".join(changed_since_audit(conn, src))
+    changed = changes_said(conn, src)
     if changed and _readable(conn, src):
         raise ReviewError(
             f"{changed} after the audit, and its checks read that; run the full audit to bring "

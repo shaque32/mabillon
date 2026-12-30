@@ -421,3 +421,18 @@ def test_every_page_offers_the_audit_after_such_a_change_never_the_re_run(
     for path in ("/claims", "/claim?id=C05"):
         said = _words(_page(app, path))
         assert "Verdicts are out of date." in said and "Go to Run the audit" in said, path
+
+
+def test_three_changes_are_listed_the_same_way_wherever_they_are_said(root, conn, tmp_path, capsys):
+    """The report, the command line and the refusal said "... changed and ... changed and ..."."""
+    _user_changed(conn)
+    _phone_named(conn)
+    _report_added(conn)
+    said = "who used a phone changed, a phone's names changed and a phone report was added"
+    assert f"Verdicts are out of date. W{said[1:]} after" in _words(_page(_app(root), "/claims"))
+    assert f"The verdicts are out of date. W{said[1:]} after the audit" in _report(conn)
+    db = next(iter(cases.list_cases(demo.cases_dir(root)))).db
+    main(["redecide", "--db", str(db), "--by", EXPERT])
+    assert f"{said} after the audit, and its checks read that" in capsys.readouterr().err
+    main(["export-bundle", "--db", str(db), "--out", str(tmp_path / "x.zip"), "--by", EXPERT])
+    assert f"out of date, because {said} after the audit" in capsys.readouterr().err

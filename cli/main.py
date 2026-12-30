@@ -557,7 +557,7 @@ def cmd_export_bundle(a: argparse.Namespace) -> int:
     from core import encryption
     from core.bundle.export import NOTICE, export_bundle, parts, preview
     from core.casework.cases import Case
-    from core.review.status import changed_since_audit, claim_states
+    from core.review.status import changes_said, claim_states
     from core.timeline.settings import from_case
 
     by = a.by.strip()
@@ -570,7 +570,7 @@ def cmd_export_bundle(a: argparse.Namespace) -> int:
     case = Case(Path(a.db))
     stale = [st for st in claim_states(conn) if st.decision is not None and st.stale]
     if any(st.needs_audit for st in stale):
-        changed = " and ".join(changed_since_audit(conn, pipeline.view_run(conn) or {}))
+        changed = changes_said(conn, pipeline.view_run(conn) or {})
         print(
             f"Warning: the verdicts of {len(stale)} claim(s) are out of date, because "
             f"{changed or 'a claim changed'} after the audit. Run the full audit again first (Set "
