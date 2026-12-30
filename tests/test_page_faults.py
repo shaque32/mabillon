@@ -28,7 +28,18 @@ from core.report.letter import letter_body, request_letter
 from core.report.record_names import Labels, RecordNames
 from core.report.restore import NO_RELATED, exhibit_section
 from core.restore.fold import fold
-from core.restore.match import WORD_RE, Body, Found, Index, find, find_every, verify, whole_numbers
+from core.restore.match import (
+    WORD_RE,
+    Body,
+    Found,
+    Index,
+    cuts_short,
+    find,
+    find_every,
+    spaced_thousands,
+    verify,
+    whole_numbers,
+)
 from core.restore.store import add_exhibit, load_excerpts, load_matches, tally
 from core.restore.view import related_threads
 from core.review import audit_log
@@ -308,6 +319,31 @@ def test_a_line_of_many_label_marks_is_searched_in_time() -> None:
         start = time.perf_counter()
         assert not search(line, index).found
         assert time.perf_counter() - start < 10  # it took 76 s
+
+
+_LETTERS = [f"word{chr(97 + i)}" for i in range(20)]
+_NAMES = "Anna Boris Clara Dmitri Elena Felix Greta Hugo Irina Jonas".split()
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        (
+            " | ".join(f"L{i}: {w}" for i, w in enumerate(_LETTERS)) + " 500 now",
+            " ".join(f"L{i} {w}" for i, w in enumerate(_LETTERS)) + " {} now",
+        ),
+        (": ".join(_NAMES) + ": bring 500 now", " ".join(_NAMES) + " bring {} now"),
+        (" - ".join(["owe 500", *_LETTERS]), " - ".join(["owe {}", *_LETTERS])),
+    ],
+)
+def test_a_line_that_every_message_holds_with_another_number_is_searched_in_time(
+    line, held
+) -> None:
+    index = Index([Body(str(i), "s", str(i), held.format(501 + i)) for i in range(2000)])
+    start = time.perf_counter()
+    every = find_every(line, index)
+    assert not every.found and len(every.cut) == 2000
+    assert time.perf_counter() - start < 15  # the first took 119 s
 
 
 def test_a_message_a_part_not_counted_was_found_in_is_not_called_left_out(conn) -> None:
@@ -987,7 +1023,6 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("moved 2026-12-25", "moved 2026-12-25 ok"),
         ("he owes 20 000", "he owes 20\u00a0000 now"),
         ("he paid 5'000", "he paid 5\u2019000 now"),
-        ("table 5", "table 5 200 people"),
         ("table 5", "table 5\n1/2 kilo"),
         ("table 5", "table 5\u00a0now"),
         ("open at 8:30", "open at 8:30 1/2/2026"),
@@ -1032,7 +1067,6 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("call 5551234", "call 5551234,12/25 is fine"),
         ("moved 2026-12-25", "moved 2026-12-25,2 of us are here"),
         ("bring 1,500", "bring 1,500,2 of us are coming"),
-        ("he owes 20", "he owes 20 \u00a0000 now"),
         ("be here around 8", "be here around 8 1/4 ok"),
         ("be here til 8", "be here til 8 1/4 ok"),
         ("tomorrow: call me now", "$500 for the car: call me now"),
@@ -1087,6 +1121,33 @@ def test_no_cut_of_any_written_number_is_found(before, after, glue) -> None:
             assert not find_every(quote, index).found, (quote, number)
 
 
+@pytest.mark.parametrize(
+    ("quoted", "held", "whole"),
+    [
+        ("table 5", "table 5 200 people", False),  # it may be one number, so it counts as one
+        ("200 people", "table 5 200 people", False),
+        ("500 to the lot", "bring $1 500 to the lot", False),
+        ("500 to the lot", "bring 1  500 to the lot", False),
+        ("500.50 to the lot", "bring 1 500.50 to the lot", False),
+        ("bring 1 500", "bring 1 500 000 to the lot", False),
+        ("500 000 to the lot", "bring 1 500 000 to the lot", False),
+        ("1 500 to the lot", "bring 1 500 to the lot", True),
+        ("500 to the lot", "bring 1\n500 to the lot", True),
+        ("500 to the lot", "see you 12/25 500 to the lot", True),
+        ("500 to the lot", "room 2026 500 to the lot", True),
+        ("50 to the lot", "table 5 50 to the lot", True),
+        ("5000 to the lot", "table 5 5000 to the lot", True),
+        ("555 010 2233", "ring +1 555 010 2233 now", True),
+        ("555-010-2233", "ring +1 555-010-2233 now", True),
+        ("500,000 people", "table 5 500,000 people", True),
+    ],
+)
+def test_a_number_with_a_space_in_it_is_not_cut(quoted, held, whole) -> None:
+    index = Index([Body("0", "s", "0", held)])
+    assert bool(find(quoted, index).found) == bool(find_every(quoted, index).found) == whole
+    assert set(find_every(quoted, index).cut) == (set() if whole else {"0"})
+
+
 def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) -> None:
     _say(conn, "$500 for the car: call me now", "ok call me now")
     line = "500 for the car: call me now"
@@ -1128,6 +1189,15 @@ def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) 
                 ("owe him -$500", "owe him $500", "call now"),
                 ("-$500", "$500", "call me now"),
                 ("нужно -500", "nuzhno 500", "pozvoni seychas"),
+            )
+        ),
+        # a number with spaces in it, of which the line has the last digits
+        *(
+            pair
+            for mark in (": ", " - ", " \u2013 ", " \u2014 ", ") ", "] ", "| ", "> ")
+            for pair in (
+                (f"500{mark}call me now", (f"1 500{mark}call me now",)),
+                (f"Petrov: 500{mark}call me now", (f"1 500{mark}call me now",)),
             )
         ),
         # a list's number may be the message's own, and a number set differently is another one
@@ -1239,8 +1309,7 @@ def test_no_number_written_otherwise_leaves_the_last_words_found() -> None:
         said = [n for n in numbers if n != "5:30" or " him " in front or " for " in front]
         lines = {n: front.format(n) + mark + "call me now" for n in said}
         for n, line in lines.items():
-            # "1 500: call me now" holds all of "500: call me now", after another number
-            others = {m: x for m, x in lines.items() if m != n and f" {line}" not in x}
+            others = {m: x for m, x in lines.items() if m != n}
             short = Body("short", "s", "short", "call me now")
             index = Index([short, *(Body(m, "s", m, x) for m, x in others.items())])
             every = find_every(line, index, times=True)
@@ -1325,7 +1394,8 @@ def test_words_in_front_that_were_not_compared_are_said_for_another_number_too(c
 
 
 def test_no_message_text_stays_in_the_number_cache_once_a_case_is_locked() -> None:
-    whole_numbers("bring $500 to the lot")
-    assert whole_numbers.cache_info().currsize
+    cuts_short("bring 1 500 to the lot", 0, 7)
+    assert whole_numbers.cache_info().currsize and spaced_thousands.cache_info().currsize
     encryption.forget_all()
     assert not whole_numbers.cache_info().currsize
+    assert not spaced_thousands.cache_info().currsize
