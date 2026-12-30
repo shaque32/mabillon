@@ -39,6 +39,7 @@ from core.audit.checks._common import (
     may_be_same_line,
     messages_with_text,
     names_on,
+    not_shown_as_sent,
     other_form_rows,
     owners_calls,
     owners_messages,
@@ -116,7 +117,10 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
-    version = "1.6.7"
+    # 1.6.9: a message the source does not show as sent (a draft, one that failed) never dates a
+    # claim, and never fails one. A sent MMS with the words that names another receiver, where its
+    # source may leave out others, keeps it from failing (`may_name_more`).
+    version = "1.6.9"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -155,6 +159,7 @@ class TimeCheck(TemplateCheck):
                     incomplete(r)
                     and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
                 )
+                or (r.more_receivers and (len(party_ids) == 1 or r.sender in everyone))
             )
         ]
         rows = [
@@ -204,7 +209,8 @@ class TimeCheck(TemplateCheck):
             for r in rows_before
             if party_ids
             and r.id not in owner_rows
-            and incomplete(r)
+            # its source may leave out a receiver of a sent MMS
+            and (incomplete(r) or (r.more_receivers and not involves_all(r, party_ids)))
             # With one party named, a message from anyone may be to that party (CodeRabbit on
             # #264); with two, a known sender must be one of them.
             and (len(party_ids) == 1 or r.sender is None or r.sender in everyone)
@@ -320,9 +326,12 @@ class TimeCheck(TemplateCheck):
         unknown: list[Row] = []
         partial: list[Row] = []  # the words only inside a longer sentence: never pass or fail
         torn: list[Row] = []  # a record of two texts: the same (two_texts)
+        unsent: list[Row] = []  # the source does not show it as sent: the same
         for row in rows:
             if by_text and two_texts(row):
                 torn.append(row)
+            elif by_text and row.id in data.not_sent:
+                unsent.append(row)
             elif by_text and not sentence_aligned(p.quoted_text or "", row.text or ""):
                 partial.append(row)
             elif row.ts_utc is None:
@@ -349,14 +358,15 @@ class TimeCheck(TemplateCheck):
                 for r in partial
             ),
             *(two_texts(r) for r in torn),
+            *(not_shown_as_sent(r) for r in unsent),
         ]
         # record_ids are the records the outcome rests on.
-        ids = [r.id for r in inside + outside + unknown + partial + torn]
+        ids = [r.id for r in inside + outside + unknown + partial + torn + unsent]
         if inside:
             outcome, ids = CheckOutcome.PASS, [r.id for r in inside]
         elif (
             outside
-            and not (unknown or partial or torn)
+            and not (unknown or partial or torn or unsent)
             and by_text
             and not (unplaced or other_service)
         ):

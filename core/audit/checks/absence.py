@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    MAY_LEAVE_OUT,
+    NO_WORDS,
     NOT_COPY,
     SERVICE_CHANNELS,
     SIDELESS_SHOWN,
@@ -30,6 +32,7 @@ from core.audit.checks._common import (
     kind_ok,
     local_str,
     may_be_between,
+    may_name_more,
     messages_for_accounts,
     naming_both,
     other_form_rows,
@@ -85,7 +88,10 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
     # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
     # writes twice holds it open where it names both (`naming_both`).
-    version = "1.4.3"
+    # 1.4.5: a message stored with no words and no attachment is never contact found; it leaves
+    # the absence open. So does a sent MMS that names another receiver, where its source may
+    # leave out others (`may_name_more`).
+    version = "1.4.5"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:
@@ -183,10 +189,11 @@ class AbsenceCheck(TemplateCheck):
 
             def maybe(r: Row) -> bool:
                 """A row that may be contact of the kind the claim names but does not say so: a
-                message not stored as the service named, or a call whose kind or calling side
+                message with no words and no attachment, or not stored as the service named, or a
+                call whose kind or calling side
                 the source did not give. Such a row with both sides on it is left unplaced."""
                 if r.kind == "message":
-                    return channel_maybe(r, p.channels)
+                    return r.no_words or channel_maybe(r, p.channels)
                 return kind_maybe(r, p.call_kinds) or (
                     caller_ids is not None and placed_by(r, caller_ids, owner_rows) is None
                 )
@@ -224,6 +231,8 @@ class AbsenceCheck(TemplateCheck):
                         placed.append((r, True, False))
                 elif involves_all(r, [a_ids, b_ids]):
                     placed.append((r, False, maybe(r)))
+                elif may_name_more(r, [a_ids, b_ids]):
+                    placed.append((r, True, False))
             named = [
                 r
                 for r in rows
@@ -372,11 +381,24 @@ class AbsenceCheck(TemplateCheck):
             if unplaced or sideless or several
             else ["Found none"]
         )
-        messages = [r for r in unsure if r.kind == "message"]
+        empty = [r for r in unsure if r.no_words]
+        messages = [r for r in unsure if r.kind == "message" and not r.no_words]
         calls = [r for r in unsure if r.kind == "call"]
         lines += why_service(messages, p.channels, "messages between them in the window")
+        if empty:
+            lines.append(
+                f"{len(empty)} messages between them in the window have {NO_WORDS}, so they are not"
+                f" shown to be contact: {', '.join(r.id for r in empty)}"
+            )
         so = "may be the calls the claim rules out"
         lines += why_held(calls, p.call_kinds, "between them in the window", so)
+        more = [r for r in untied if r.more_receivers and not incomplete(r)]
+        untied = [r for r in untied if r not in more]
+        if more:
+            lines.append(
+                f"{len(more)} messages {MAY_LEAVE_OUT}, so they may be contact between the two: "
+                + ", ".join(r.id for r in more)
+            )
         if untied:
             lines.append(
                 f"{len(untied)} rows could not be placed in the window or tied to both "

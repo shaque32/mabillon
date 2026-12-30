@@ -68,9 +68,21 @@ unread. It is not an error; the import still holds everything it could read.
 | `merged_cells_not_filled` | Merged cells down text, time, attachment or flag columns; only the first row has the value |
 | `body_at_excel_cell_limit` | Text exactly 32,767 characters long, Excel's cell limit; it may be cut off |
 | `calls_side_names_several`, `calls_with_extra_parties_dropped`, `messages_with_multiple_senders_first_kept`, `calls_party_unattributed`, `calls_with_no_party`, `values_contradicting_stated_date_order` | Information a row held that the canonical record cannot carry |
+| `not_shown_as_sent`, `status_not_read` | A message whose status, folder or type is outside the closed list of words that fit one sent or received (docs/ingest/sides.md, row MU); with the first it has no direction and no sender |
+| `message_sent_is_empty`, `sent_not_stated` | LEAPP: a message from the phone that its table does not show as sent, or whose table cannot say; no direction, no sender |
+| `mms_may_have_more_receivers` | LEAPP: an MMS written on the phone, of whose receivers the output may leave some out |
+| `system_row`, `rows_of_one_group_call` | LEAPP: a notice the app wrote; one group call on several rows |
+| `message_id_of_another_row`, `same_text_under_one_id` | LEAPP: two SMS rows with one id; the second when time, number and text are the same too |
+| `subject_not_stored`, `attachment_transcript_not_stored` | UFDR: words the package holds that Mabillon does not store, so no search finds them |
+| `leapp_modules_stopped` | LEAPP modules the manifest says did not finish |
 | `service_not_read`, `service_columns_disagree` | A message service Mabillon does not read, or two columns stating different ones; no service is stored |
 | `call_kind_not_read` | A value about voice or video Mabillon does not read; no kind is stored |
 | `call_kind_columns_disagree` | Columns that disagree on whether a call was voice, video or a voicemail; no kind is stored |
+
+The payload lists by record, for the checks and the line beside a cited record:
+`messages_not_shown_as_sent` (message id to each `[column, value]`, the value null when it may name
+a person, the list empty when the source has no such column) and
+`messages_that_may_have_more_receivers`.
 
 Info codes include `category_not_imported` (Timeline, Locations and other categories Mabillon does
 not import), `categories_not_found` (the report has no section for chats, SMS, calls, contacts

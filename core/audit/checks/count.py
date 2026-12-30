@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from core.audit.checks._common import (
     CALL_CHANNEL,
+    NO_WORDS,
     SIDELESS_SHOWN,
     CaseData,
     Party,
@@ -22,6 +23,7 @@ from core.audit.checks._common import (
     kind_maybe,
     kind_ok,
     may_be_between,
+    may_name_more,
     messages_for_accounts,
     names_line_twice,
     naming_both,
@@ -253,7 +255,10 @@ class CountCheck(TemplateCheck):
     # written with two lengths above 0 is read as connected, as one with a plain length is. A
     # record stored with no side for what it writes twice holds "exactly" and "at most" open where
     # it names both (`naming_both`).
-    version = "1.6.6"
+    # 1.6.8: a message stored with no words and no attachment is never counted; it holds "exactly"
+    # and "at most" open and is named. So does a sent MMS that names another receiver, where its
+    # source may leave out others (`may_name_more`).
+    version = "1.6.8"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or p.expected_count is None or p.count_op is None:
@@ -289,10 +294,11 @@ class CountCheck(TemplateCheck):
         source = data.sources[source_id]
         both = naming_both(data, (a.keys, b.keys), (a_ids, b_ids))
 
-        def read() -> tuple[list[Row], list[Row], list[Row], list[Row], list[Row], list[Row]]:
+        def read() -> tuple[list[Row], ...]:
             """The rows read, none of them by the window, so while reads are kept (`keep`) they
             are read once for every window and zone: the pool on the channels, the rows between
-            the two, the rows beside them, the rows of both that name no side but may be
+            the two, those between them with no words and no attachment, the rows beside them, the
+            rows of both that name no side but may be
             between them, the rows that may be on the service named (`maybe_service` below),
             and the rows read for look-alikes outside the window (`outside` below)."""
             pool = [
@@ -300,7 +306,9 @@ class CountCheck(TemplateCheck):
                 for r in messages_for_accounts(data, a_ids | b_ids)
                 if r.source_id == source_id and channel_ok(r, p.channels)
             ]
-            rows = [r for r in pool if involves_all(r, [a_ids, b_ids])]
+            tied = [r for r in pool if involves_all(r, [a_ids, b_ids])]
+            rows = [r for r in tied if not r.no_words]
+            wordless = [r for r in tied if r.no_words]
             seen = {r.id for r in pool}
             beside = [
                 r
@@ -308,7 +316,10 @@ class CountCheck(TemplateCheck):
                 if r.id not in seen and r.source_id == source_id and channel_ok(r, p.channels)
             ]
             open_rows = [
-                r for r in pool + beside if incomplete(r) and may_be_between(r, a_ids, b_ids)
+                r
+                for r in pool + beside
+                if (incomplete(r) and may_be_between(r, a_ids, b_ids))
+                or may_name_more(r, [a_ids, b_ids])
             ]
             maybe_service = list(
                 {
@@ -320,11 +331,12 @@ class CountCheck(TemplateCheck):
                     and (
                         involves_all(r, [a_ids, b_ids])
                         or (incomplete(r) and may_be_between(r, a_ids, b_ids))
+                        or may_name_more(r, [a_ids, b_ids])
                     )
                 }.values()
             )
             look = list({r.id: r for r in rows + open_rows}.values())
-            return pool, rows, beside, open_rows, maybe_service, look
+            return pool, rows, wordless, beside, open_rows, maybe_service, look
 
         k = (
             "count",
@@ -334,10 +346,11 @@ class CountCheck(TemplateCheck):
             tuple(p.channels),
             frozenset(both),
         )
-        pool, rows, beside, open_rows, maybe_service, look = keep(data, k, read)
+        pool, rows, wordless, beside, open_rows, maybe_service, look = keep(data, k, read)
         # Rows that may be messages between the two sides but name no sender or no receiver
         # (a LEAPP chat names a sender only, and a phone's own message often neither side).
         unplaced = [r for r in open_rows if r.ts_utc is None or in_window(r.ts_utc, p.window)]
+        empty = [r for r in wordless if r.ts_utc is None or in_window(r.ts_utc, p.window)]
         # A party's number written in another spelling or form: its rows may be among
         # them, so "at most" and "exactly" do not pass over them.
         forms, forms_line = other_form_rows(
@@ -442,6 +455,7 @@ class CountCheck(TemplateCheck):
                 or r.id in form_ids
             ]
             no_time = [r for r in no_time if r.sender in mine]
+            empty = [r for r in empty if r.sender in mine]
             other_service = [r for r in other_service if r.sender is None or r.sender in mine]
             searched += f" Only messages {side.describe()} sent."
             if unknown_sender:
@@ -489,6 +503,11 @@ class CountCheck(TemplateCheck):
             lines.append(
                 f"{len(no_time)} matching messages have no usable time: "
                 + ", ".join(r.id for r in no_time)
+            )
+        if empty:  # named here, never among the ids a count gives as counted
+            lines.append(
+                f"{len(empty)} messages between them have {NO_WORDS}, so they are not counted: "
+                + ", ".join(r.id for r in empty)
             )
         named_already = {r.id for r in unknown_sender}
         # `forms_line` names the rows on another spelling of a number; only a row that stores no
@@ -593,7 +612,7 @@ class CountCheck(TemplateCheck):
             no_time
             or one_side_silent
             or each_way_open
-            or ((unknown_sender or unplaced or unread or other_service) and op != "ge")
+            or ((unknown_sender or unplaced or unread or other_service or empty) and op != "ge")
         ):
             outcome = CheckOutcome.INCONCLUSIVE
         elif op == "eq":

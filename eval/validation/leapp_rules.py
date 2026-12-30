@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -221,6 +222,8 @@ def ios_sms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         from_me = text(r.get("From Me"))
         if from_me == "1":
             direction, sender, recips = "outgoing", owner, members
+            if (text(r.get("Message Sent")) or "").lower() not in ("yes", "1", "true"):
+                direction, sender = "unknown", None  # its row does not say it was sent
         elif from_me == "0":
             direction, sender = "incoming", ident(r.get("Sender"))
             recips = [p for p in members if p != sender] + [owner] if owner else []
@@ -245,8 +248,11 @@ def _sms_direction(v: object) -> str:
 
 
 def android_sms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
+    ids = Counter(text(r.get("MSG ID")) for _, r in rows)
     for rowid, r in rows:
-        loc = locator(table, "msg_id", r.get("MSG ID"), rowid)
+        # an id on two rows (an SMS and a spam text) names neither
+        mid = r.get("MSG ID") if ids[text(r.get("MSG ID"))] == 1 else None
+        loc = locator(table, "msg_id", mid, rowid)
         direction = _sms_direction(r.get("Type"))
         other = ident(r.get("Address"))
         sender = other if direction == "incoming" else None
@@ -264,6 +270,8 @@ def android_mms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
         named = list(dict.fromkeys(p for k in ("To Address", "Cc", "Bcc") for p in split(r.get(k))))
         to = [] if direction == "incoming" else named
         sender = frm if frm and frm.lower() != "insert-address-token" else None
+        if direction == "unknown":
+            sender = None  # neither sent nor received: a draft, one that failed
         # text parts joined in order; a part's file path ALEAPP wrote as Body is no text
         texts = [str(x["Body"]) for _, x in group
                  if (b := text(x.get("Body"))) and not _MMS_PART_PATH.match(b)]  # fmt: skip
@@ -287,7 +295,9 @@ def google_messages(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any
         sender_id = ident(r.get("Message Sender"))
         convo = text(r.get("Other Participant/Conversation Name"))
         if direction == "outgoing":
-            sender, recips = sender_id, [ident(convo)] if convo and _HANDLE.match(convo) else []
+            # the table never says whether a message was sent
+            direction, sender = "unknown", None
+            recips = [ident(convo)] if convo and _HANDLE.match(convo) else []
         elif direction == "incoming":
             sender, recips = sender_id, []
         else:
@@ -408,14 +418,19 @@ class Chat:
     view: dict[str, str] | None = None  # the columns, by header, when LEAPP publishes no view
     live: tuple[str, str] | None = None  # (header, value) of a live row; others are recovered
     call_notices: bool = False  # rows whose whole text is a call notice are calls
+    state: tuple[str, str] | None = None  # (header, value) of a sent row that was sent
+    system: tuple[str, str] | None = None  # (header, value) of a notice the app wrote
 
 
 CHATS: dict[tuple[str, str], Chat] = {
     ("ALEAPP", "instagramDirectMessages"): Chat("Instagram", "Sender ID", True),
     ("ALEAPP", "kik_messages"): Chat("Kik Messenger", "Partner JID"),
-    ("ALEAPP", "get_snapchat_arroyo_messages"): Chat("Snapchat", "Sender ID", True),
+    ("ALEAPP", "get_snapchat_arroyo_messages"): Chat(
+        "Snapchat", "Sender ID", True, live=("Record Origin", "Live"),
+        state=("Message State Type", "COMMITTED")),
     ("ALEAPP", "get_tikTok"): Chat("TikTok"),
-    ("ALEAPP", "get_whatsapp_one_to_one_messages"): Chat("WhatsApp", "Sending Party JID"),
+    ("ALEAPP", "get_whatsapp_one_to_one_messages"): Chat(
+        "WhatsApp", "Sending Party JID", system=("Message Type", "System Message")),
     ("ALEAPP", "get_telegramMessages"): Chat(
         "Telegram", "Sender ID", True,
         view={"textColumn": "Message", "directionColumn": "Direction",
@@ -430,7 +445,8 @@ CHATS: dict[tuple[str, str], Chat] = {
     ("iLEAPP", "kikMessages"): Chat("Kik Messenger"),
     ("iLEAPP", "get_signalIOSMessages"): Chat("Signal", "Author"),
     ("iLEAPP", "snapchatMessages"): Chat("Snapchat", "Sender Username", True,
-                                         live=("Record Origin", "Live")),
+                                         live=("Record Origin", "Live"),
+                                         state=("Message State Type", "COMMITTED")),
     ("iLEAPP", "telegramMessages"): Chat("Telegram"),
     ("iLEAPP", "tiktok_messages"): Chat("TikTok", "Sender", True),
     ("iLEAPP", "viber_chats"): Chat("Viber", "Sender (Phone)"),
@@ -465,7 +481,8 @@ def chat_columns(chat: Chat, data_views: dict[str, Any], column_map: dict[str, s
 
 def chat_needs(chat: Chat, cols: dict[str, str | None]) -> tuple[str, ...]:
     """Every column a chat table must have to be read: its view's, the sender id, the live mark."""
-    named = [*cols.values(), chat.sender_id, chat.live[0] if chat.live else None]
+    marks = [x[0] for x in (chat.live, chat.state, chat.system) if x]
+    named = [*cols.values(), chat.sender_id, *marks]
     return tuple(h for h in named if h)
 
 
@@ -503,6 +520,11 @@ def chat_rows(chat: Chat, cols: dict[str, str | None], sent: object, table: str,
         body = str(r.get(cols["text"]) or "")
         notice = _NOTICE.fullmatch(body) if chat.call_notices else None
         if notice is None:
+            unsent = chat.state and direction == "outgoing"
+            if (unsent and text(r.get(chat.state[0])) != chat.state[1]) or (
+                chat.system and text(r.get(chat.system[0])) == chat.system[1]
+            ):
+                direction, sender = "unknown", None
             yield "message", loc, _message(sender, [], direction, ts, body, chat.app)
             continue
         recovered = chat.live is not None and text(r.get(chat.live[0])) != chat.live[1]
@@ -527,13 +549,15 @@ class AppCalls:
     end: str | None = None  # the length is the end less the start
     owner: str | None = None
     group: str | None = None  # a value makes the call a group call
+    call_id: str | None = None  # rows that share one are one group call
     missed: str | None = None  # Yes on an incoming call: missed; any value but No: unknown
     expect: tuple[tuple[str, str], ...] = ()  # (header, value) every read call shows
     empty: tuple[str, ...] = ()  # headers empty on every read call
 
     def needs(self) -> tuple[str, ...]:
         named = [self.time, self.direction, self.other, self.duration, self.end, self.owner,
-                 self.group, self.missed, *(h for h, _ in self.expect), *self.empty]  # fmt: skip
+                 self.group, self.call_id, self.missed, *self.empty,
+                 *(h for h, _ in self.expect)]  # fmt: skip
         return tuple(h for h in named if h)
 
 
@@ -548,7 +572,7 @@ APP_CALLS: dict[tuple[str, str], AppCalls] = {
         "Line", "Start Time", "Direction", "From ID", end="End Time", empty=("To ID",)),
     ("iLEAPP", "whatsAppCallHistory"): AppCalls(
         "WhatsApp", "Starting Timestamp", "Direction", "Contact ID", duration="Duration H:M:S",
-        group="Group JID", missed="Missed"),
+        group="Group JID", call_id="Call ID", missed="Missed"),
     ("iLEAPP", "lineCalls"): AppCalls(
         "Line", "Call Started", "Direction", "Contact MID", duration="Duration (seconds)",
         owner="Account ID", expect=(("Result (as stored)", "NORMAL"),)),
@@ -557,8 +581,22 @@ APP_CALLS: dict[tuple[str, str], AppCalls] = {
 
 def app_call_rows(spec: AppCalls, table: str, rows: Rows
                   ) -> Iterator[tuple[str, str, dict[str, Any]]]:  # fmt: skip
+    one: dict[str, Rows] = {}
+    for rowid, r in rows:
+        if spec.call_id and (cid := text(r.get(spec.call_id))):
+            one.setdefault(cid, []).append((rowid, r))
+    several = {rowid: g for g in one.values() if len(g) > 1 for rowid, _ in g}
     for rowid, r in rows:
         loc = locator(table, "rowid", rowid, rowid)
+        if group := several.get(rowid):
+            if rowid == group[0][0]:  # one call: its earliest start, its longest length, no side
+                starts = [time(x.get(spec.time)) for _, x in group]
+                dated = [t for t in starts if t["ts_utc"] is not None]
+                start = min(dated, key=lambda t: t["ts_utc"]) if dated else starts[0]
+                lengths = [n for _, x in group if (n := duration(x.get(spec.duration))) is not None]
+                yield "call", loc, _call(spec.app, None, None, "unknown", start,
+                                         max(lengths, default=None))  # fmt: skip
+            continue
         d = (text(r.get(spec.direction)) or "").lower()
         direction = d if d in ("incoming", "outgoing") else "unknown"
         if spec.missed:

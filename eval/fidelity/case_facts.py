@@ -20,7 +20,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from eval.fidelity.import_lines import lengths_written, no_side, several_on_a_side, two_lengths
+from eval.fidelity.import_lines import (
+    lengths_written,
+    more_receivers,
+    no_side,
+    not_sent,
+    several_on_a_side,
+    two_lengths,
+)
 from eval.fidelity.page_tree import fold
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -194,6 +201,7 @@ class Facts:
         twice, self.several = two_lengths(c), several_on_a_side(c)
         self.no_side = no_side(c)
         self.lengths = lengths_written(c)
+        self.not_sent, self.more_to = not_sent(c), more_receivers(c)
         for i, src, loc, dev, app, a, b, way, ts, raw, dur in c.execute(
             "SELECT id, source_id, locator, device_id, app, from_account_id, to_account_id,"
             " direction, ts_utc, ts_raw, duration_s FROM calls"

@@ -25,7 +25,12 @@ from core.contracts import EvidenceStatus, ExcerptSplit
 from core.db import connect
 from core.enrich.records import TEXTS_APART
 from core.ingest.account_codes import encoder
-from core.report.html import TWO_TEXTS, group_call_note, written_twice_note
+from core.report.html import (
+    TWO_TEXTS,
+    group_call_note,
+    held_message_note,
+    written_twice_note,
+)
 from core.restore.store import add_exhibit
 from core.review import actions, activity, audit_log
 from core.review.actions import ReviewError
@@ -1159,6 +1164,27 @@ def test_a_record_that_writes_its_sides_twice_never_reads_as_naming_nobody(app, 
     words = _text(page)
     for untrue in ("does not say", "does not name", "Sender not given"):
         assert untrue not in words, untrue
+
+
+def test_a_message_not_shown_as_sent_says_why_it_has_no_sender(app, conn) -> None:
+    """The page says what the file's own columns say, before the form and on the message's row."""
+    eid = _items(conn, "C05", M948)[0]
+    with conn:
+        conn.execute(
+            "UPDATE messages SET direction = 'unknown', sender_account_id = NULL, sender_raw = NULL"
+            " WHERE id = ?",
+            (M948,),
+        )
+        import_lists(conn, M948, {"messages_not_shown_as_sent": {M948: [["Status", "Unsent"]]}})
+    page = _page(app, eid)
+    note = _text(held_message_note(conn, M948))
+    assert note == (
+        'The file does not show this message as sent: its Status is "Unsent". No sender and no'
+        " direction is stored for it."
+    )
+    assert _noted(page) == note
+    (row,) = [row for row in _rows(page) if "target" in row.split(">", 1)[0]]
+    assert note in _text(row)
 
 
 def test_a_call_with_no_message_near_it_says_what_was_looked_at(app, conn, monkeypatch) -> None:

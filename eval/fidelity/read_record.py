@@ -369,7 +369,9 @@ def _whose(x: Record) -> str:
 
 def _twice(r: PageReader, f: Fact) -> str:
     """What a record writes more than once, or names more people for than the case stores."""
-    lines = (r.two_texts(f), r.group_call(f), r.no_side(f), r.lengths(f))
+    lines = (
+        r.two_texts(f), r.group_call(f), r.no_side(f), r.lengths(f), r.unsent(f), r.more_to(f),
+    )  # fmt: skip
     return " ".join(x for x in lines if x)
 
 

@@ -50,6 +50,7 @@ from core.report.html import (
     _side_note,
     ai_reason,
     group_call_note,
+    held_message_note,
     labelled_by,
     near_day_note,
     rationale_html,
@@ -605,6 +606,7 @@ def _twice(conn: sqlite3.Connection, rec: _Record) -> str:
         e(screen_records.two_texts(rec.words, True)) if message else "",
         group_call_note(conn, rec.id) if call else "",
         written_twice_note(conn, rec.id),
+        held_message_note(conn, rec.id),
     )
     return " ".join(x for x in said if x)
 
