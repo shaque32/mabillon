@@ -252,7 +252,7 @@ def _parts(folded: str) -> str:
 def _cuts_a_word(pieces: list[str], text: str) -> bool:
     """The words are in a message's text in order only where a piece begins or ends before the last
     letters of a word of it ("so I can" in "so I can't"): not the same words at all."""
-    endings = set(word_endings(text))
+    endings = dict(word_endings(text))
     if not endings:
         return False
     f = fold(text)

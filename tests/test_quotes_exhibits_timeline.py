@@ -24,7 +24,7 @@ from core.db import connect
 from core.enrich.text import extract_terms, quoted, term_matches, tokens
 from core.enrich.text import normalize as plain
 from core.report.timeline import compute
-from core.restore.match import Body, Index, cuts_short
+from core.restore.match import Body, Index, cuts_short, find, find_every
 from core.restore.store import add_exhibit, match_exhibits, stale_reason
 from core.review import audit_log
 from core.selection.picks import Place, look_up, one_message
@@ -139,6 +139,22 @@ def test_a_whole_quote_is_still_found(quote: str, body: str) -> None:
 def test_a_word_cut_short_is_not_the_same_words(body: str, loose: int, near: int) -> None:
     found = look_up(None, "so, I can", 1, Index([Body("m1", "p", "1", body)]), whole=True)  # type: ignore[arg-type]
     assert (found.found, found.loose, found.near) == (0, loose, near)
+
+
+@pytest.mark.parametrize(
+    ("line", "body", "count"),
+    [
+        ("bring two: call now", "bring two hundred: call now", 0),
+        ("so I can: call now", "so I can't: call now", 0),
+        ("the car - call now", "the car\u2019s here - call now", 1),  # its other words differ too
+        ("bring two: call now", "call now", 1),
+        ("so I can't: call now", "so I can't: call now", 1),
+        ("One - call me now", "Two - call me now", 1),  # a list's own number
+    ],
+)
+def test_a_line_is_not_found_by_its_last_words_past_a_cut(line: str, body: str, count) -> None:
+    index = Index([Body("m1", "p", "1", body)])
+    assert len(find_every(line, index).found) == find(line, index).total == count
 
 
 def test_a_line_with_another_number_in_words_is_not_other_punctuation() -> None:
