@@ -55,6 +55,29 @@ SENTENCE = re.compile(
     r"| of them carr(?:y|ies)\b| pairs? of counted\b| inside the window: )"
     r"|\bCounted (?P<n1>\d+)(?=(?: calls)?; the claim says)|\) sent (?P<n2>\d+)(?= of them|\.)"
 )
+# a result the claim's own words for its time hold open
+_LOOSE = re.compile(
+    r'The claim\'s words "(?P<words>[^"]+)" (?:leave room for the time of'
+    rf" (?P<ids>{_IDS}), so it does not contradict the claim"
+    r"|can mean another time, and read so this check gives another result, so it does not settle"
+    r" the claim)"
+)
+
+
+def _reach(words: str) -> tuple[timedelta, timedelta]:
+    """How far before and after its window a record may stand and still be what these words mean:
+    an hour for "shortly after", a day for "midnight" and "the night of", and 15 minutes more on
+    each side; any distance for "after" and "before" alone."""
+    near, hour, any_ = timedelta(minutes=15), timedelta(hours=1), timedelta(days=366 * 60)
+    if re.match(r"(?:\S+ ){0,3}?(?:shortly|soon|just|right|immediately|moments?|minutes|seconds"
+                r"|little|long) (?:after|before) ", words):  # fmt: skip
+        return (near, hour) if " after " in words else (hour, near)
+    if re.search(r"midnight|night|evening|late ", words):
+        day = timedelta(days=1, hours=1) + near  # a night the clocks change is 25 hours
+        return (day, day) if "midnight" in words else (near, day)
+    if re.search(r"\b(?:before|until|till|prior|earlier than|by|up to|or earlier)\b", words):
+        return (any_, timedelta(0))
+    return (timedelta(0), any_)
 
 
 class Statements:
@@ -134,6 +157,7 @@ class Statements:
                 continue
             self.check(f"{claim} {name}", detail or "", searched or "", json.loads(ids or "[]"))
             self.zone(f"{claim} {name}", json.loads(params), detail or "", outcome, claim)
+            self.loose(f"{claim} {name}", json.loads(params), detail or "", outcome)
         self.not_tested()
 
     def not_tested(self) -> None:
@@ -201,6 +225,31 @@ class Statements:
             if self.inside(*at) == self.inside(*there):
                 bad.append(f"the window holds the same records in {m['other']}")
         self.bad += [(where, f"{x}: {m[0]!r}") for x in bad]
+
+    def loose(self, where: str, params: dict, detail: str, outcome: str) -> None:
+        """A result held open because the claim's words for its time leave room: the words are the
+        claim's, and each record named stands outside the window, as near as the words allow."""
+        for m in _LOOSE.finditer(detail):
+            self.read["results the claim's loose words hold open"] += 1
+            bad = [] if outcome == "inconclusive" else [f"stored as {outcome}"]
+            raw, said = str((params.get("window") or {}).get("raw") or ""), m["words"]
+            if said not in " ".join(raw.split()):
+                bad.append(f"the claim's time is {raw!r}")
+            low, wide = said.lower(), where.endswith((" count", " absence"))
+            vague = re.search(r"midnight|night|evening|late|shortly|soon|just|moment|minute", low)
+            if (m["ids"] is None) != wide or wide and not vague:
+                bad.append("another check says this")
+            before, after = _reach(low)
+            at = ends(params)
+            for i in re.findall(ID, m["ids"] or ""):
+                t = self.when(i)
+                if t is None or at is None:
+                    bad.append(f"{i} has no time")
+                elif at[0] <= t <= at[1]:
+                    bad.append(f"{i} at {t} is inside the window")
+                elif not at[0] - before <= t <= at[1] + after:
+                    bad.append(f"{i} at {t} is too far from the window")
+            self.bad += [(where, f"{x}: {m[0]!r}") for x in bad]
 
     def inside(self, a: datetime, b: datetime) -> tuple[int, int]:
         """Where a window falls among the times of the case's records."""

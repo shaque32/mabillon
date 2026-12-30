@@ -94,7 +94,9 @@ class CallerCheck(TemplateCheck):
     # beside any other length the line says that it writes two. A call stored with no side for what
     # it writes twice holds the check open where it names both (`naming_both`).
     # 1.2.7: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
-    # where it stopped the audit (`tz_for`).
+    # where it stopped the audit (`tz_for`). Words that leave room for the time ("shortly after 9
+    # p.m.", "at midnight on March 12") hold a fail open where another reading passes
+    # (`base._loose_time`).
     version = "1.2.7"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:

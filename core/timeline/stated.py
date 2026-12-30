@@ -116,10 +116,23 @@ _ZONES = {
     "mountain": "America/Denver",
     "pt": "America/Los_Angeles",
     "pacific": "America/Los_Angeles",
+    # the clock these words name, in summer and winter alike, as a claim's are read
+    "eastern standard": "Etc/GMT+5",
+    "eastern daylight": "Etc/GMT+4",
+    "central standard": "Etc/GMT+6",
+    "central daylight": "Etc/GMT+5",
+    "mountain standard": "Etc/GMT+7",
+    "mountain daylight": "Etc/GMT+6",
+    "pacific standard": "Etc/GMT+8",
+    "pacific daylight": "Etc/GMT+7",
+    "akst": "Etc/GMT+9",
+    "akdt": "Etc/GMT+8",
+    "hst": "Pacific/Honolulu",
     **{k.removesuffix(" time"): z for k, z in document_zone.CITY_TIMES.items()},
 }
 _ZONE_WORDS = (
-    r"UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT|ET|CT|MT|PT|Eastern|Central|Mountain|Pacific"
+    r"UTC|GMT|AKST|AKDT|HST|EST|EDT|CST|CDT|MST|MDT|PST|PDT|ET|CT|MT|PT"
+    r"|(?:Eastern|Central|Mountain|Pacific)(?:\s+(?:Standard|Daylight))?"
     rf"|(?={document_zone.CITY_TIME})(?:New\s+York|Los\s+Angeles|[A-Z][a-z]+)"
 )
 _APPROX = r"(?:about|approximately|approx\.|around|roughly|circa)"
@@ -636,7 +649,7 @@ def _unread_beside(text: str, t: _Time) -> bool:
     return unread_zone(" ".join(text[t.s : t.e + 40].split())) is not None
 
 
-def _in_the_documents_zone(st: StatedTime, said: list[document_zone.Statement]) -> StatedTime:
+def in_the_documents_zone(st: StatedTime, said: list[document_zone.Statement]) -> StatedTime:
     """A stated time with no zone beside it, in the one its document states for all its times."""
     if st.zone is not None or not st.compared or not said:
         return st
@@ -728,7 +741,7 @@ def read_document(conn: sqlite3.Connection) -> list[StatedTime]:
         found = read_paragraph(f.id, f.page, f.para_no, f.label, w.text, years_by_doc[f.govdoc_id])
         # each time on the page it is printed on, not the page its paragraph starts on
         out += [
-            _in_the_documents_zone(
+            in_the_documents_zone(
                 replace(st, page=w.page_at(st.start_i)), said.get(f.govdoc_id, [])
             )
             for st in found

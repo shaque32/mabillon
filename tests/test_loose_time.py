@@ -19,7 +19,8 @@ from core.audit.assumption_filler import (
     stated_windows,
 )
 from core.audit.assumptions import TemplateAssumptionBuilder
-from core.audit.checks import run_checks
+from core.audit.checks import nearest, run_checks
+from core.audit.checks._common import CaseData
 from core.contracts import CheckOutcome, ClaimType, TimeWindow
 from tests.fake_model import FakeModel
 from tests.test_about_a_day import CALL, MESSAGE, QUOTE, _call, _message, build
@@ -153,6 +154,49 @@ def test_a_vague_time_never_contradicts_a_record_near_it(lead, at, guess, outcom
     if outcome is OPEN:
         assert "leave room for the time of msg:1, so it does not contradict the claim" in got.detail
         assert got.record_ids == ("msg:1",)
+
+
+D2, D3 = "2026-06-02T04:00:10Z", "2026-06-03T04:00:10Z"  # the midnights June 2 starts and ends at
+
+
+def _count(value: int, *at: str, raw: str = "At midnight on June 2, 2026"):
+    """The count check on messages at these UTC times, for a claim of this many."""
+    conn = build([])
+    for i, ts in enumerate(at, 1):
+        _message(conn, f"msg:p:{i}", ts, f"message {i}")
+    text = f"On June 2, 2026, Item 1 holds {value} Viber messages between Marcus Reyes and Owner."
+    made, why = _filled(
+        conn, text, "On June 2, 2026", ("2026-06-02T00:00", "2026-06-03T00:00"),
+        MESSAGE | {"quoted_text": "", "phones": ["Item 1"], "template_id": "message_count",
+                   "count": {"value": value}},
+        ClaimType.COUNT,
+    )  # fmt: skip
+    (row,) = [a for a in made if a.template_id == "message_count"] or [None]
+    assert row is not None, why
+    row = zone_hold.with_window(row, _window(raw, *M))
+    (got,) = [r for r in run_checks(row, conn) if r.check_name == "count"]
+    return got, [row], conn
+
+
+@pytest.mark.parametrize(
+    ("value", "at", "raw", "outcome"),
+    [
+        # both midnights of June 2 are the claim's, so neither count alone settles it
+        (1, (D2, D2, D3), "At midnight on June 2, 2026", OPEN),
+        (1, (D2, D3, D3), "At midnight on June 2, 2026", OPEN),
+        (1, (D2, D3, D3), "From 12 to 12:01 a.m. on June 2, 2026", PASS),
+        (1, (D2, D2, D3), "From 12 to 12:01 a.m. on June 2, 2026", FAIL),
+        (1, (D2, D2, D3, D3), "At midnight on June 2, 2026", FAIL),
+        (1, (D2, D3), "At midnight on June 2, 2026", PASS),
+    ],
+)  # fmt: skip
+def test_a_count_at_a_vague_time_is_open_where_another_reading_gives_another(
+    value, at, raw, outcome
+):  # noqa: E501
+    got, _, _ = _count(value, *at, raw=raw)
+    assert got.outcome is outcome, got.detail
+    said = "can mean another time, and read so this check gives another result, so it does not"
+    assert (said in got.detail) == (outcome is OPEN)
 
 
 def test_the_claims_own_words_count_where_the_model_copied_less():
@@ -292,3 +336,43 @@ def test_march_is_a_person_where_no_run_of_months_names_it():
     text = "In March and April 2026, REYES called DIAZ."
     assert "March" not in [text[a:b] for a, b in plain_sentence.names(text)]
     assert months_stated(text) == (datetime(2026, 3, 1), datetime(2026, 5, 1))
+
+
+# ---------------------------------------------------------------- the near miss
+
+
+@pytest.mark.parametrize(
+    ("lead", "at", "guess", "named"),
+    [
+        # confirmed, a near miss contradicts the claim, so a time the words mean is never one
+        ("At midnight on June 2, 2026", "2026-06-03T00:00:20", M, False),
+        ("On June 2, 2026, shortly after 9 p.m.", "2026-06-02T21:40:00", NINE, False),
+        ("On the night of June 2, 2026, at 1:30 a.m.", "2026-06-03T01:30:20", SMALL, False),
+        ("On June 2, 2026, at 1:30 a.m.", "2026-06-03T01:30:20", SMALL, True),
+        ("On June 2, 2026, shortly after 9 p.m.", "2026-06-02T23:40:00", NINE, True),
+    ],
+)
+def test_a_time_the_words_leave_room_for_is_no_near_miss(lead, at, guess, named):
+    conn = build([])
+    sent = datetime.fromisoformat(at).replace(tzinfo=ZoneInfo(NY)).astimezone(UTC)
+    _message(conn, "msg:p:1", f"{sent:%Y-%m-%dT%H:%M:%SZ}")
+    text = f'{lead}, Marcus Reyes wrote to Owner on Viber: "{QUOTE}".'
+    made, why = _filled(conn, text, lead, guess, MESSAGE)
+    row = next(a for a in made if a.template_id == "record_time")
+    data = CaseData(conn)
+    found = nearest._quoted(data, row, made) is not None
+    assert found is named, why
+
+
+@pytest.mark.parametrize(
+    ("raw", "named"),
+    [("On the night of June 2, 2026, at 1:30 a.m.", False), ("At 1:30 a.m. on June 2, 2026", True)],
+)
+def test_a_call_that_night_is_no_near_miss(raw, named):
+    conn = build([])
+    _call(conn, "call:p:1", "2026-06-03T05:30:20Z")
+    text = f"On June 2, 2026, Item 1 received a call from {NUM}."
+    made, _ = _filled(conn, text, "On June 2, 2026", ("2026-06-02T00:00", "2026-06-03T00:00"), CALL)
+    rows = [zone_hold.with_window(a, _window(raw, *SMALL)) for a in made]
+    data = CaseData(conn)
+    assert any(nearest._call(data, a) is not None for a in rows) is named

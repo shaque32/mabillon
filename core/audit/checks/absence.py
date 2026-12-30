@@ -86,7 +86,8 @@ class AbsenceCheck(TemplateCheck):
     # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
     # writes twice holds it open where it names both (`naming_both`).
     # 1.4.6: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
-    # where it stopped the audit (`tz_for`).
+    # where it stopped the audit (`tz_for`). A vague time ("at midnight on March 12") holds the
+    # result open where another reading of it gives the other one (`base._loose_time`).
     version = "1.4.6"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:

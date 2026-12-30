@@ -178,11 +178,14 @@ class Unread(ValueError):
 
 
 def _name(words: str) -> str | None:
-    """The WRITTEN_ZONES name for the zone words of a read form; None when a short name in
-    brackets says another zone ("Eastern Time (CST)", "Eastern Standard Time (EDT)")."""
+    """The WRITTEN_ZONES name for the zone words of a read form; None when they name two zones
+    ("EST/PDT") or a short name in brackets says another ("Eastern Time (CST)", "Eastern Standard
+    Time (EDT)")."""
     parts = [p for p in re.split(r"\s*[(\[]\s*|\s*[)\]]\s*", words) if p]
     names = [_one(p) for p in parts]
     first = names[0]
+    if "/" in first:
+        return None
     for other in names[1:]:
         if other == first or {first, other} == {"utc", "gmt"}:
             continue

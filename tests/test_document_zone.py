@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -17,6 +18,7 @@ from core.timeline.stated import read_document
 from tests.fake_model import FakeModel
 from tests.test_about_a_day import MESSAGE, QUOTE, _checks, _message, build
 from tests.test_affidavit_wording import claim, proposal
+from ui.gaps_rows import _dated_claims
 
 PASS, FAIL = CheckOutcome.PASS, CheckOutcome.FAIL
 AT_9 = {"start": "2026-06-02T21:07", "end": "2026-06-02T21:08", "zone": "phone"}
@@ -210,3 +212,60 @@ def test_words_that_only_look_like_a_city_time_give_no_zone():
         "DIAZ met REYES at Denver Time Deli at 9:07 p.m.",
     ):
         assert stray_zones(text) == [], text
+
+
+# ---------------------------------------------------------------- the Timeline and Gaps pages
+
+
+@pytest.mark.parametrize(
+    "zone",
+    ["UTC", "GMT", "HST", "AKST", "AKDT", "EST", "EDT", "CST/CDT", "ET", "Eastern Standard Time"]
+    + [f"{city} time" for city, _, _ in CITIES],
+)
+def test_every_zone_a_document_can_state_is_one_the_timeline_knows(zone):
+    conn = _case("On June 2, 2026, at 9:07 p.m., DIAZ called REYES.", f"All times are in {zone}.")
+    (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+    assert st.zone and st.zone_of_document and st.compared
+    name = document_zone.statements(f"All times are in {zone}.")[0].zone
+    there = st.start.replace(tzinfo=ZoneInfo(st.zone)).utcoffset()
+    assert there == zone_offset(name, st.start)
+
+
+@pytest.mark.parametrize("zone", ["EST/PDT", "PST or MDT"])
+def test_two_letters_of_two_zones_are_read_nowhere(zone):
+    conn = _case("On June 2, 2026, at 9:07 p.m., DIAZ called REYES.", f"All times are in {zone}.")
+    (st,) = [s for s in read_document(conn) if s.paragraph_id == "p0"]
+    assert st.kind == "unread" and "in words Mabillon does not read" in st.note
+
+
+def test_a_claim_on_the_gaps_page_is_dated_in_the_documents_zone():
+    """The Gaps page names the claims about a quiet stretch by the claim's own dates."""
+    text = "On June 2, 2026, at 9:07 p.m., DIAZ called REYES."
+    conn = _case(text, "All times in this affidavit are in Coordinated Universal Time (UTC).")
+    conn.execute(
+        "INSERT INTO claims (id, paragraph_id, text, claim_type, status)"
+        " VALUES ('C1', 'p0', ?, 'communication', 'accepted')",
+        (text,),
+    )
+    ((_, _, (st,)),) = _dated_claims(conn)
+    assert st.zone == "UTC"
+
+
+@pytest.mark.parametrize(
+    ("words", "hours"),
+    [
+        ("HST", -10),  # find: read in the phone's zone, though it is a zone code knows
+        ("AKDT", -8),
+        ("Eastern Standard Time", -5),  # the clock it names, in summer too, as a claim is read
+        ("Eastern Daylight Time", -4),
+        ("(Pacific Standard)", -8),
+        ("Eastern", -4),
+        ("Phoenix time", -7),
+    ],
+)
+def test_the_timeline_reads_the_zone_beside_a_time_as_a_claim_is_read(words, hours):
+    conn = _case(f"On June 2, 2026, at 9:07 p.m. {words}, DIAZ called REYES.")
+    (st,) = read_document(conn)
+    assert st.zone and not st.zone_of_document
+    at = st.start.replace(tzinfo=ZoneInfo(st.zone)).utcoffset()
+    assert at.total_seconds() == hours * 3600

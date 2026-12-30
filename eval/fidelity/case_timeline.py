@@ -577,12 +577,13 @@ class CaseTimeline:
         zone = s.zone or self.shared
         if zone is None or not s.compared:
             return ""
+        whose = ", the zone the document states for all its times" if s.of_document else ""
 
         def span(*ts: datetime | None) -> str:
             return " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in ts)
 
         return (
-            f"Read as {span(s.start, s.end)} {zone} ({span(*s.utc(zone))} UTC); the end is"
+            f"Read as {span(s.start, s.end)} {zone}{whose} ({span(*s.utc(zone))} UTC); the end is"
             " exclusive."
         )
 

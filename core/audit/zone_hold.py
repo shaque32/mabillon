@@ -50,7 +50,8 @@ from core.audit.checks import _trace
 from core.audit.checks._common import reads_kept
 from core.contracts import Assumption, CheckOutcome, CheckResult, TimeWindow
 
-HOLD_VERSION = "1.1.0"
+# 1.1.1: an end that is the phone's own first or last record moves with no zone
+HOLD_VERSION = "1.1.1"
 
 # The examiner's answer for one phone (core/review/actions.answer_zone_question). The audit log
 # is the record: the newest entry for a device is its answer.
