@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
 
-from core.audit.checks._common import fold_text, holds_quote
+from core.audit.checks._common import fold_text, holds_quote, sentence_aligned
 from core.enrich.local_time import epoch_note
 from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
@@ -576,6 +576,15 @@ def tie_records(
     messages = [r for r in data.records if r.kind == "message"]
     folded = [fold_text(r.what) for r in messages]  # the marks as the audit's checks read them
     calls = [r for r in data.records if r.kind == "call"]
+
+    def holding(words: str, holds: Callable[[str, str], bool]) -> list[Record]:
+        want = fold_text(words)
+        return [
+            r
+            for r, text in zip(messages, folded, strict=True)
+            if want in text and holds(words, r.what)
+        ]
+
     for (pid, s0), group in by_sentence.items():
         text = texts[pid]
         # the words of every quote blanked, so a quoted "see you after work" is no order word
@@ -599,12 +608,12 @@ def tie_records(
             st = _nearest(group, q.start)
             if st is None:
                 continue
-            want = fold_text(words)
-            found = [
-                r
-                for r, text in zip(messages, folded, strict=True)
-                if want in text and holds_quote(words, r.what)
-            ]
+            found = holding(words, holds_quote)
+            if not found and re.search(r"\w[.,]$", words):
+                # a sentence's own full stop or comma goes inside the closing mark: the words
+                # without it, where they end a sentence or a clause of the message too
+                found = holding(words[:-1], sentence_aligned)
+                words = words[:-1] if found else words
             gap = plain[st.end_i : q.start] if q.start > st.start_i else plain[q.end : st.start_i]
             rel, far, said = _relation(
                 gap, plain[s0 : st.start_i], st.raw, q.start > st.start_i, st.kind == "moment"

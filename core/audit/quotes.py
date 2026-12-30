@@ -30,7 +30,7 @@ audit run records it (core.pipeline) and the report prints it beside the rule ve
 words or placeholders alone fails.
 1.2.1: a record that writes two texts is stored with both, a bar on a line between them: a quote
 that takes in any of that line is no quotation of either, and fails.
-1.2.2: a quote that cuts a number, an amount or a word of the record short fails.
+1.2.3: a quote that cuts a number, an amount or a word of the record short fails.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from collections.abc import Callable, Iterator, Sequence
 from core.enrich import records
 from core.restore.match import cuts_short
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 
 
 def _is_word_char(ch: str) -> bool:
