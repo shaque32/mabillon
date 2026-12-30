@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from core.audit import about_a_day
 from core.audit.assumptions import template_of
-from core.audit.checks._common import CaseData, _ts, in_window, result, sentences
+from core.audit.checks._common import CaseData, _ts, case_data, in_window, result, sentences
 from core.contracts import Assumption, AssumptionParams, CheckOutcome, CheckResult, TimeWindow
 from core.ingest import forwarded
 
@@ -65,7 +65,7 @@ class TemplateCheck:
                 f"Not checked: template {assumption.template_id!r} with these parameters is not "
                 f"one the {self.name} check tests.",
             )
-        data = CaseData(conn)
+        data = case_data(conn)
         r = self._near_a_day(
             self.evaluate(assumption.id, assumption.params, data), assumption.params, data
         )

@@ -6,16 +6,21 @@ searched and decides pass, fail or inconclusive on its own terms.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from core.audit.checks import _trace
 from core.audit.quotes import find_quote, find_quotes
 from core.contracts import (
     AssumptionParams,
@@ -39,7 +44,7 @@ from core.ingest.cellebrite_common import (
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
 )
-from core.zones import device_zones, resolve_zone
+from core.zones import device_zones, reading_as, reading_phones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
 # number space; every other app is its own.
@@ -222,6 +227,23 @@ def named_with_no_side(conn: sqlite3.Connection) -> dict[str, set[str]]:
     return out
 
 
+def read_sources(conn: sqlite3.Connection) -> dict[str, SourceInfo]:
+    """Every evidence source, with its phones and the zone their times are read in (the one
+    part of CaseData that `zones.read_as` changes)."""
+    devices: dict[str, list[tuple[str, str | None]]] = {}
+    zones = device_zones(conn)
+    for did, sid in conn.execute("SELECT id, source_id FROM devices ORDER BY id"):
+        devices.setdefault(sid, []).append((did, resolve_zone(zones.get(did))))
+    out: dict[str, SourceInfo] = {}
+    for sid, fidelity in conn.execute(
+        "SELECT id, fidelity FROM sources WHERE kind != 'govdoc' ORDER BY id"
+    ):
+        devs = devices.get(sid, [])
+        tz = next((t for _, t in devs if t), None)
+        out[sid] = SourceInfo(sid, Fidelity(fidelity), tz, tuple(d for d, _ in devs))
+    return out
+
+
 ANY_LENGTH_S = 86_400  # the end of a range with no longest length ("at least two minutes")
 
 
@@ -231,17 +253,7 @@ class CaseData:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        devices: dict[str, list[tuple[str, str | None]]] = {}
-        zones = device_zones(conn)
-        for did, sid in conn.execute("SELECT id, source_id FROM devices ORDER BY id"):
-            devices.setdefault(sid, []).append((did, resolve_zone(zones.get(did))))
-        self.sources: dict[str, SourceInfo] = {}
-        for sid, fidelity in conn.execute(
-            "SELECT id, fidelity FROM sources WHERE kind != 'govdoc' ORDER BY id"
-        ):
-            devs = devices.get(sid, [])
-            tz = next((t for _, t in devs if t), None)
-            self.sources[sid] = SourceInfo(sid, Fidelity(fidelity), tz, tuple(d for d, _ in devs))
+        self.sources: dict[str, SourceInfo] = read_sources(conn)
         self.accounts: dict[str, Account] = {
             r[0]: Account(*r)
             for r in conn.execute(
@@ -346,6 +358,136 @@ class CaseData:
             return ZoneInfo(source.tz)
         except (ZoneInfoNotFoundError, ValueError):
             return None
+
+
+# ---------------------------------------------------------------- reads kept for one audit
+
+
+class _Cursor:
+    """The rows one query gave, read again as a cursor gives them."""
+
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows, self._at = rows, 0
+
+    def __iter__(self) -> Iterator[Any]:
+        while self._at < len(self._rows):
+            self._at += 1
+            yield self._rows[self._at - 1]
+
+    def fetchone(self) -> Any:
+        if self._at >= len(self._rows):
+            return None
+        self._at += 1
+        return self._rows[self._at - 1]
+
+    def fetchall(self) -> list[Any]:
+        out, self._at = self._rows[self._at :], len(self._rows)
+        return out
+
+
+class _KeptConn:
+    """A connection whose queries are each run once while reads are kept (`reads_kept`)."""
+
+    def __init__(self, conn: sqlite3.Connection, kept: dict[object, list[Any]]) -> None:
+        self.raw, self._kept = conn, kept
+
+    def execute(self, sql: str, params: Any = ()) -> _Cursor | sqlite3.Cursor:
+        try:
+            k = ("sql", sql, tuple(params) if isinstance(params, list | tuple) else params)
+            hash(k)
+        except TypeError:
+            return self.raw.execute(sql, params)
+        if k not in self._kept:
+            self._kept[k] = self.raw.execute(sql, params).fetchall()
+        return _Cursor(self._kept[k])
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.raw, name)
+
+
+@dataclass
+class _Kept:
+    conn: sqlite3.Connection
+    # (zone read as, phones moved) or None -> data
+    data: dict[tuple[str, frozenset[str]] | None, CaseData] = field(default_factory=dict)
+    rows: dict[object, Any] = field(default_factory=dict)
+
+
+_KEPT: ContextVar[_Kept | None] = ContextVar("check_reads_kept", default=None)
+
+
+@contextmanager
+def reads_kept(conn: sqlite3.Connection) -> Iterator[None]:
+    """Inside this block the checks read the case once: each query, each list of rows and the
+    case's lookups (CaseData) are kept and given again, so the phone-zone hold can run a check
+    many times over without reading the database again. Nothing may write to the tables the
+    checks read inside it; the pipeline opens it around one claim's checks. Results are those
+    of reading the database each time."""
+    kept = _KEPT.get()
+    if kept is not None and kept.conn is conn:
+        yield
+        return
+    token = _KEPT.set(_Kept(conn))
+    try:
+        yield
+    finally:
+        _KEPT.reset(token)
+
+
+def case_data(conn: sqlite3.Connection) -> CaseData:
+    """CaseData(conn), kept while reads are kept (`reads_kept`): one per zone every phone reads
+    as (`zones.read_as`), sharing every lookup but the sources' zones. A traced run (the
+    phone-zone hold, core/audit/checks/_trace.py) gets the phones' zones traced."""
+    kept = _KEPT.get()
+    if kept is None or kept.conn is not conn:
+        data = CaseData(conn)
+    else:
+        forced = reading_as()
+        zone = None if forced is None else (str.__str__(forced), reading_phones())
+        with _trace.paused():
+            data = kept.data.get(zone)
+            if data is None:
+                other = next(iter(kept.data.values()), None)
+                if other is None:
+                    data = CaseData(conn)
+                    data.conn = _KeptConn(conn, kept.rows)  # type: ignore[assignment]
+                    data.__dict__["_line_numbers"] = {}  # shared by every copy
+                    data.__dict__["_other_forms"] = {}
+                    _ties(data)
+                    _numbers(data)
+                else:  # every lookup but the sources' zones is read alike in every zone
+                    data = copy.copy(other)
+                    data.sources = read_sources(conn)
+                kept.data[zone] = data
+    trace = _trace.tracing()
+    if trace is None:
+        return data
+    with _trace.paused():
+        out = copy.copy(data)
+        out.sources = {
+            sid: s if s.tz is None else replace(s, tz=_trace.Zone(s.tz, trace))
+            for sid, s in data.sources.items()
+        }
+    return out
+
+
+def keep[T](data: CaseData, k: tuple, make: Callable[[], T]) -> T:
+    """make(), kept under k while reads are kept (`reads_kept`), else made each time. Only for a
+    value read alike in every zone and for every window: make reads neither (no Row holds a
+    zone). The value is shared: never change it."""
+    kept = _KEPT.get()
+    conn = getattr(data.conn, "raw", data.conn)
+    if kept is None or kept.conn is not conn:
+        return make()
+    if k not in kept.rows:
+        with _trace.paused():
+            kept.rows[k] = make()
+    return kept.rows[k]
+
+
+def keep_rows(data: CaseData, k: tuple, make: Callable[[], list[Row]]) -> list[Row]:
+    """A list of rows `keep` keeps, as a list of its own."""
+    return list(keep(data, k, make))
 
 
 def length_fits(data: CaseData, call_id: str, seconds: int | None, length: tuple[int, int]) -> bool:
@@ -611,6 +753,14 @@ def other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     count never passes over their rows. No spelling joins a party; this hold is loose on purpose.
     A party account of seven digits or more that gives no number at all (never, by the rule
     above) holds every account of seven digits or more instead (runtime guard)."""
+    held: dict[frozenset[Key], set[str]] = data.__dict__.setdefault("_other_forms", {})
+    wanted = frozenset(keys)
+    if wanted not in held:
+        held[wanted] = _other_forms(data, keys)
+    return set(held[wanted])
+
+
+def _other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     parties = []
     guard = False
     for a in data.accounts.values():
@@ -1308,6 +1458,14 @@ def messages_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     """Every message an account in the set sent or received, across all sources."""
     if not account_ids:
         return []
+    return keep_rows(
+        data,
+        ("messages_for_accounts", frozenset(account_ids)),
+        lambda: _messages_for_accounts(data, account_ids),
+    )
+
+
+def _messages_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     ids = json.dumps(sorted(account_ids))
     rows = data.conn.execute(
         _MSG_SQL  # noqa: S608  (constant SQL; values are bound)
@@ -1323,6 +1481,11 @@ def messages_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
 def messages_by_id(data: CaseData, message_ids: Iterable[str]) -> list[Row]:
     """These messages as the checks read them, in id order. Embedded copies stay out, as in
     messages_for_accounts."""
+    wanted = frozenset(message_ids)
+    return keep_rows(data, ("messages_by_id", wanted), lambda: _messages_by_id(data, wanted))
+
+
+def _messages_by_id(data: CaseData, message_ids: Iterable[str]) -> list[Row]:
     rows = data.conn.execute(
         _MSG_SQL  # noqa: S608  (constant SQL; values are bound)
         + " WHERE m.id IN (SELECT value FROM json_each(?))"  # noqa: S608  (constant SQL; values are bound)
@@ -1406,6 +1569,15 @@ def incomplete_beside(
     And the messages in `also` (`naming_both`), whatever their chat holds."""
     if not account_ids:
         return []
+    also = frozenset(also)
+    return keep_rows(
+        data,
+        ("incomplete_beside", frozenset(account_ids), also),
+        lambda: _incomplete_beside(data, account_ids, also),
+    )
+
+
+def _incomplete_beside(data: CaseData, account_ids: set[str], also: Collection[str]) -> list[Row]:
     ids = json.dumps(sorted(account_ids))
     rows = data.conn.execute(
         _MSG_SQL  # noqa: S608  (constant SQL; values are bound)
@@ -1550,6 +1722,10 @@ def messages_with_text(data: CaseData, text: str) -> list[Row]:
     (fold_text). Embedded copies stay in: a copy carrying the words makes a quote-picked check
     rest on a forwarded record, so it comes out inconclusive and names the copy, never a
     changed holds or fails."""
+    return keep_rows(data, ("messages_with_text", text), lambda: _messages_with_text(data, text))
+
+
+def _messages_with_text(data: CaseData, text: str) -> list[Row]:
     # The longest piece the fold never changes narrows the scan; it sits in every match as is.
     piece = max(_FOLDED_AWAY.split(text), key=len, default="")
     if piece:
@@ -1577,6 +1753,14 @@ def _side_borne_out(way: str, frm: str | None, to: str | None, own: set[str]) ->
 def calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     if not account_ids:
         return []
+    return keep_rows(
+        data,
+        ("calls_for_accounts", frozenset(account_ids)),
+        lambda: _calls_for_accounts(data, account_ids),
+    )
+
+
+def _calls_for_accounts(data: CaseData, account_ids: set[str]) -> list[Row]:
     ids = json.dumps(sorted(account_ids))
     rows = data.conn.execute(
         "SELECT id, source_id, app, from_account_id, to_account_id, ts_utc, ts_raw, duration_s,"
@@ -1630,7 +1814,17 @@ def calls_with_no_side(
     whose one confirmed device_owner is none of them and none of whose own accounts a
     confirmed link ties to one of them (a shared or borrowed phone; Claude review on #308), but
     for the calls in `also`, whose record names a party of each side (`naming_both`)."""
-    both = set(also)
+    args = (tuple(source_ids), tuple(device_ids), tuple(pids), frozenset(also))
+    return keep_rows(data, ("calls_with_no_side", *args), lambda: _calls_with_no_side(data, *args))
+
+
+def _calls_with_no_side(
+    data: CaseData,
+    source_ids: Iterable[str],
+    device_ids: Iterable[str],
+    pids: Iterable[str | None],
+    both: Collection[str],
+) -> list[Row]:
     ids = json.dumps(sorted(set(source_ids)))
     wanted = set(device_ids)
     people = list(pids)
@@ -1900,6 +2094,7 @@ def in_window(ts: datetime, window: TimeWindow) -> bool:
     return window.start_utc <= ts <= window.end_utc
 
 
+@_trace.text_only
 def local_str(data: CaseData, row: Row) -> str:
     """'2026-03-04 21:31:00 EST (printed 3/5/2026 2:31:00 AM(UTC+0))', in the phone's zone."""
     note = epoch_note(row.ts_raw, row.ts_utc)
@@ -1913,6 +2108,7 @@ def local_str(data: CaseData, row: Row) -> str:
     return f"{local:%Y-%m-%d %H:%M:%S} {local.tzname()}{printed}"
 
 
+@_trace.text_only
 def window_str(window: TimeWindow) -> str:
     try:
         zone = ZoneInfo(window.tz)
@@ -1926,6 +2122,7 @@ def window_str(window: TimeWindow) -> str:
     )
 
 
+@_trace.text_only
 def zone_notes(data: CaseData, window: TimeWindow, source_ids: Iterable[str]) -> list[str]:
     """Flag a phone whose own zone differs from the zone the window was stated in."""
     out = []

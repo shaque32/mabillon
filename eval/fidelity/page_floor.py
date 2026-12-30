@@ -303,6 +303,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
     if r.kind == "home":
         yield from ((x, 1) for x in ("_title", "_status", "_setup", "_record", "_details"))
         yield "_sources", 1
+        yield "_zone_question", int(bool(r.zones.stated))
         yield "_withheld", int(any(r.states.withheld(x) for x in r.words.items.values()))
     elif r.kind == "identities":
         yield "_counts", 1

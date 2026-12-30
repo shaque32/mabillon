@@ -58,11 +58,13 @@ from core.audit.checks._common import (
     call_devices,
     calls_for_accounts,
     calls_with_no_side,
+    case_data,
     channel_maybe,
     channel_ok,
     fmt_key,
     fold_text,
     in_window,
+    keep_rows,
     length_fits,
     local_str,
     messages_with_text,
@@ -86,7 +88,7 @@ from core.contracts import (
     TimeWindow,
 )
 from core.enrich.records import TEXTS_APART
-from core.zones import resolve_zone
+from core.zones import reading_as, reading_phones, resolve_zone
 
 MOST_WORDS = 2  # words that may differ
 LEAST_WORDS = 4  # words a near quote needs, and `LEAST_EXACT` an exact one
@@ -268,12 +270,14 @@ def recorded_zone(data: CaseData, p: AssumptionParams, windows: Iterable[TimeWin
     """The zone the claim's time is read in, when every phone searched records that same zone in
     its own extraction. None when one records none, or only the zone an expert typed in stands
     for it, or the claim is read in another zone."""
+    read_in = {w.tz for w in windows}
+    # the phone-zone hold: the phones in question read as if their extraction recorded this zone
+    forced, moved = reading_as(), reading_phones()
     zones = {
-        resolve_zone(tz)
+        forced if forced is not None and did in moved else resolve_zone(tz)
         for did, tz in data.conn.execute("SELECT id, timezone FROM devices")
         if not p.device_ids or did in p.device_ids
     }
-    read_in = {w.tz for w in windows}
     if len(zones) != 1 or None in zones or read_in != zones:
         return None
     return next(iter(read_in))
@@ -513,12 +517,19 @@ def _elsewhere(
 
 
 def _messages(data: CaseData, sources: list[str]) -> Iterable[Row]:
-    """Every message on the sources with words of its own; read once per CaseData."""
+    """Every message on the sources with words of its own; read once per CaseData (or once
+    while reads are kept, `reads_kept`)."""
     held: dict[str, list[Row]] = data.__dict__.setdefault("_nearest_messages", {})
     for sid in sources:
         if sid not in held:
             sql = f"{_MSG_SQL} WHERE m.source_id = ? AND {NOT_COPY} ORDER BY m.id"  # noqa: S608
-            held[sid] = [_message_row(r, data) for r in data.conn.execute(sql, (sid,)) if r[6]]
+            held[sid] = keep_rows(
+                data,
+                ("nearest_messages", sid),
+                lambda sql=sql, sid=sid: [
+                    _message_row(r, data) for r in data.conn.execute(sql, (sid,)) if r[6]
+                ],
+            )
         yield from held[sid]
 
 
@@ -842,7 +853,7 @@ class NearestRecordCheck:
                 or template_of(a) is None
             ):
                 continue
-            data = data or CaseData(conn)
+            data = data or case_data(conn)
             names = {c.check_name for c in mine}
             if a.params.quoted_text and names & {"sender", "time"}:
                 found = _quoted(data, a, claim)

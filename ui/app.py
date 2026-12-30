@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
 from core import db, encryption, pipeline
+from core.audit import zone_hold
 from core.audit.invariants import FORBIDDEN_WORDS, InvariantViolation, check_report_text
 from core.casework import backup, cases, jobs, protect
 from core.casework import cloud as cloud_policy
@@ -144,6 +145,7 @@ NEEDS_NO_JOB: dict[str, tuple[str, ...]] = {
     "/stipulation/withdraw": ("audit",),
     "/device/names": ("audit",),
     "/device/zone": ("audit",),
+    "/device/zone-answer": ("audit",),
     "/person/add": ("audit",),
     "/person/remove": ("audit",),
     "/person/aliases": ("audit",),
@@ -835,6 +837,7 @@ class App:
             "/stipulation/withdraw": lambda: self._withdraw(conn, f),  # type: ignore[arg-type]
             "/device/names": lambda: self._name_device(conn, f),  # type: ignore[arg-type]
             "/device/zone": lambda: self._set_zone(conn, f),  # type: ignore[arg-type]
+            "/device/zone-answer": lambda: self._answer_zone(conn, f),  # type: ignore[arg-type]
             "/person/add": lambda: self._add_person(conn, f),  # type: ignore[arg-type]
             "/person/remove": lambda: self._remove_person(conn, f),  # type: ignore[arg-type]
             "/person/aliases": lambda: self._set_aliases(conn, f),  # type: ignore[arg-type]
@@ -1248,6 +1251,15 @@ class App:
             return "Time zone cleared." + _applies(conn, " Run the audit again to apply it.")
         return f"Saved {zone}." + _applies(
             conn, " Run the audit again so time ranges on this phone are read in it."
+        )
+
+    def _answer_zone(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
+        """The examiner's one answer for a phone to the phone-zone question (zone_hold)."""
+        got = actions.answer_zone_question(
+            conn, f.get("device", ""), f.get("answer", ""), self.actor
+        )
+        return f"Saved \u201c{dict(zone_hold.CHOICES)[got]}\u201d." + _applies(
+            conn, " Run the audit again to apply it."
         )
 
     def _stipulate(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
