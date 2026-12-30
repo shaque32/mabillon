@@ -8,8 +8,8 @@ ui/server.py, the screen key) on a cases folder of its own, where only the model
 scripted. Synthetic case01 only; nothing here is used by the product.
 
 - Claim proposal: a FakeModel answers the signed claims prompt with the signed case01 claims of
-  the paragraph the prompt carries (eval/gold/case01/gold.jsonl), quoting the paragraph's first
-  words as the span, so the product's own verbatim span check runs.
+  the paragraph the prompt carries (eval/gold/case01/gold.jsonl), quoting the sentence each one
+  comes from as its span, so the product's own checks on the span run.
 - Assumptions: the signed case01 sheet (eval/gold/case01/assumptions.jsonl), matched to each
   proposed claim by its text. A claim the examiner edited or typed gets none.
 - Evidence labels: the demo's scripted labeler (eval/demo.py ScriptedLabeler), keyed by the same
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sqlite3
 import sys
@@ -58,7 +59,6 @@ from eval.run_eval import load_jsonl
 CASE = "case01"
 GOLD_FILE = Path("eval/gold/case01/gold.jsonl")
 SHEET = Path("eval/gold/case01/assumptions.jsonl")
-SPAN_WORDS = 6  # the span quoted from the paragraph: its first words, verbatim
 
 STANDIN_RUN = ModelRun(
     id="mr:first-case-standin-labels",
@@ -103,6 +103,13 @@ def _gold_by_paragraph(conn: sqlite3.Connection, gold: list[GoldClaim]) -> dict[
     return {p.text: by_para.get(p.id, []) for p in paras if p.text.strip()}
 
 
+def _span(paragraph: str, claim: str) -> str:
+    """The paragraph's own sentence that shares the most words with the claim, verbatim."""
+    words = set(claim.split())
+    sentences = re.split(r"(?<=\.)\s+(?=[A-Z@])", paragraph)
+    return max(sentences, key=lambda sentence: len(words & set(sentence.split())))
+
+
 def extractor_for(conn: sqlite3.Connection) -> object:
     """The product's claim extractor on a FakeModel that answers with the signed claims."""
     by_text = _gold_by_paragraph(conn, load_gold())
@@ -112,9 +119,9 @@ def extractor_for(conn: sqlite3.Connection) -> object:
         if not hits:
             return json.dumps({"claims": []})
         text = max(hits, key=len)  # the paragraph the prompt carries, not a shorter one inside it
-        span = " ".join(text.split()[:SPAN_WORDS])
         claims = [
-            {"text": g.text, "claim_type": g.claim_type.value, "span": span} for g in by_text[text]
+            {"text": g.text, "claim_type": g.claim_type.value, "span": _span(text, g.text)}
+            for g in by_text[text]
         ]
         return json.dumps({"claims": claims})
 

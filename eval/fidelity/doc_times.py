@@ -133,7 +133,7 @@ def read_times(words: CaseWords) -> list[Said]:
         wholes[p.doc, p.number].append(p)
     years: dict[str, set[int]] = defaultdict(set)
     for (doc, _), parts in wholes.items():
-        years[doc] |= _years(parts[0].whole)
+        years[doc] |= years_of(parts[0].whole)
     out: list[Said] = []
     for (doc, _), parts in sorted(wholes.items()):
         found = sorted(_read(parts, years[doc]), key=lambda s: (s.a, s.b))
@@ -141,7 +141,14 @@ def read_times(words: CaseWords) -> list[Said]:
     return out
 
 
-def _years(text: str) -> set[int]:
+def times_in(name: str, text: str, years: set[int]) -> list[Said]:
+    """The times a claim's own words state. years: the paragraph's or the document's, for a date
+    the claim gives no year."""
+    p = Paragraph(name, "", 0, 0, None, text, text, (0,))
+    return sorted(_read([p], years), key=lambda s: (s.a, s.b))
+
+
+def years_of(text: str) -> set[int]:
     return {int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d)", text)}
 
 
@@ -183,7 +190,7 @@ def _read(parts: list[Paragraph], doc_years: set[int]) -> list[Said]:
     dates = [m for m in _DATE.finditer(text) if not any(a <= m.start("mon") < b for a, b in quoted)]
     clocks = _clocks(text, quoted)
     spans = sentences(text)
-    here = _years(text)
+    here = years_of(text)
 
     def day(m: re.Match[str], other: re.Match[str] | None = None) -> tuple[date | None, str]:
         y = m["y"] or (other and other["y"])

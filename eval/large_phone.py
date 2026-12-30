@@ -41,7 +41,7 @@ STEPS: dict[str, tuple[str, float | None, float | None]] = {
     "/timeline": ("Timeline", 3, None),
     "/gaps": ("Gaps", 3, None),
     "/identities": ("People", 3, None),
-    "/report": ("Report", 60, 60),
+    "/report/read": ("Report", 60, 60),
     "audit": ("Audit of the 23 claims, no model", None, None),
 }
 AUDIT_BAR_S = 600  # 100 claims, without the model's own time

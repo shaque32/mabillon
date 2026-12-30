@@ -18,6 +18,10 @@ from eval.fidelity.case_facts import LONG_MONTHS, Facts, utc
 from eval.fidelity.case_words import Assumption, CaseWords, Claim
 
 QUESTION = "Was this phone in {} on every date its claims name?"
+WHY = (
+    "A phone's file states one time zone. It does not say whether the phone was in another zone"
+    " earlier. A result that another zone would change waits for your answer."
+)
 YES, NO, UNSURE = "Yes, it kept this zone", "No, it was in another zone", "I don't know"
 ANSWERS = {"kept": YES, "other": NO, "unknown": UNSURE}
 _UNUSED = "Results that another zone would change are not used"
@@ -239,22 +243,26 @@ class PhoneZones:
                 if used := self.at_audit.get(i):
                     out.append(self._answered(i, *used, IN_REPORT[used[0]]))
             out.append(self._answered(i, answer, by, at, means))
-        waits = {
+        for i in self.waits():
+            zone = self.stated[i]
+            out.append(
+                "A question about a phone's time zone is not answered. The file of"
+                f" {self._phone(i)} states one time zone, {zone}. The question"
+                f" “{QUESTION.format(zone)}” is not answered. {_UNUSED} until it is."
+            )
+        return out
+
+    def waits(self) -> list[str]:
+        """The phones with no answer yet that a result waits for."""
+        held = {
             i
             for c in (self.words.claims[x] for x in self.words.order)
             for a in self.held(c)
             for i in self.phones(a.params, self.now)
         }
         for x in self.words.order:  # and those of a near miss that is not shown
-            waits |= {*self.words.logged.get(x, {}).get("zone_near_held", ())}
-        for i, zone in self.stated.items():
-            if i in waits and i not in self.now:
-                out.append(
-                    "A question about a phone's time zone is not answered. The file of"
-                    f" {self._phone(i)} states one time zone, {zone}. The question"
-                    f" “{QUESTION.format(zone)}” is not answered. {_UNUSED} until it is."
-                )
-        return out
+            held |= {*self.words.logged.get(x, {}).get("zone_near_held", ())}
+        return [i for i in self.stated if i in held and i not in self.now]
 
     def _answered(self, i: str, answer: str, by: str, at: str, means: str) -> str:
         return (

@@ -29,6 +29,7 @@ from core.ingest import coverage
 from core.ingest.cellebrite_excel import CellebriteExcelImporter
 from core.report.html import TWO_TEXTS
 from eval import run_pipeline
+from eval.fidelity import plant_faults
 from eval.fidelity import plant_words as pw
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.case_facts import Fact, Facts
@@ -69,7 +70,9 @@ def case(tmp_path_factory) -> tuple[Path, dict[str, str]]:
     def get(path: str, **query: str) -> str:
         return app.handle(Request("GET", path, dict(query), dict(HOST))).text
 
-    pages = {f"{x}.html": get("/" if x == "home" else f"/{x}") for x in tc.SCREENS}
+    # the report itself, and the page before it
+    at = {"home": "/", "report": "/report/read", "front": "/report"}
+    pages = {f"{x}.html": get(at.get(x, f"/{x}")) for x in tc.SCREENS}
     for cid in ("C01", "C05"):
         pages[f"claim_{cid}.html"] = get("/claim", id=cid)
     link = re.search(r"href='/evidence\?id=([^'#]+)", "".join(pages.values()))
@@ -110,6 +113,10 @@ def test_an_error_planted_anywhere_is_a_new_fault(case, reader, kind):
         "gaps.html",
         "claim_C05.html",
         "evidence_0001.html",
+        "home.html",
+        "front.html",
+        "selection.html",
+        "identities.html",
     ):
         page = pages[name]
         got = pw.planted(kind, page, pw.visible(page), words, rng)
@@ -119,6 +126,24 @@ def test_an_error_planted_anywhere_is_a_new_fault(case, reader, kind):
             assert _faults(reader, name, page) != _faults(reader, name, got[0]), f"{name}: {got[1]}"
     if kind != "link to another record":
         assert tried
+
+
+def test_each_count_in_a_claim_pages_line_on_its_quotes_is_worked_out_again(case, reader):
+    """Selection audit: "¶6 quotes 2 messages from 1 exchange; ...". PageCounts leaves the line to
+    this reader, which writes it again from the case, so any other number fails the trace."""
+    name = "claim_C05.html"
+    page = case[1][name]
+    line = re.search(r"<p class='caution'>Selection audit: .*?</p>", page)
+    assert line is not None
+    drawn = _faults(reader, name, page)
+    assert not any("Selection audit" in x for _, *said in drawn for x in said)
+    # quoted, from how many exchanges, not quoted, and of those between two quoted ones
+    counts = list(re.finditer(r"(?<=[a-z;,] )\d+(?= )", line[0]))
+    assert [m[0] for m in counts] == ["2", "1", "2", "2"]
+    for m in counts:
+        other = f"{line[0][: m.start()]}{int(m[0]) + 1}{line[0][m.end() :]}"
+        new = _faults(reader, name, page.replace(line[0], other)) - drawn
+        assert new and {kind for kind, _, _ in new} <= tc.MISMATCH, other
 
 
 @pytest.mark.parametrize("name", ["claim_C05.html", "report.html"])
@@ -176,8 +201,13 @@ STRAY = "The defendant deleted the messages at 3:02 AM."
 @pytest.mark.parametrize(
     ("name", "box"),
     [
-        ("home.html", "<dl class='record'>"),
-        ("home.html", "<ul class='setuplist'>"),
+        ("home.html", "<ul class='ov-tally'>"),
+        ("home.html", "<ol class='k-steps'>"),
+        ("front.html", "<ul class='rep-tally'>"),
+        ("gaps.html", "<table class='gap-recs'>"),
+        ("identities.html", "<table class='ids-t n2'>"),
+        ("selection.html", "<table class='pl-list'>"),
+        ("evidence_0001.html", "<dl class='k-facts'>"),
         ("claim_C05.html", "<ul class='needs'>"),
         ("report.html", "<table class='summary'>"),
     ],
@@ -205,6 +235,43 @@ def test_no_element_of_a_page_takes_a_word_unread(case, reader):
                 got = pw.planted(kind, page, "", words, rng)
                 assert got is not None
                 assert _faults(reader, name, got[0]) != before, f"{name}: {got[1]}"
+
+
+@pytest.mark.parametrize("kind", sorted(tc.WHOLE))
+def test_a_page_no_pattern_check_reads_has_each_of_its_numbers_read(case, reader, kind):
+    """The checks that find counts and times by their shape skip these pages, so the reader of
+    the page has to find a number that is one off, wherever it stands."""
+    name = {"evidence": "evidence_0001"}.get(kind, kind) + ".html"
+    page, rng = case[1][name], random.Random(kind)  # noqa: S311 - a seeded sample
+    before, tried = _faults(reader, name, page), 0
+    for _ in range(40):
+        got = plant_faults.page_count(page, rng)
+        if got is not None:
+            tried += 1
+            assert _faults(reader, name, got[0]) != before, got[1]
+    assert tried
+
+
+def test_a_time_the_tool_stored_is_planted_beside_the_computers_clock(case, reader):
+    page, rng = case[1]["home.html"], random.Random(1)  # noqa: S311 - a seeded sample
+    new, what = plant_faults.tool_minute(page, rng) or ("", "")
+    assert what.startswith("tool time ") and len(new) == len(page)
+    assert _faults(reader, "home.html", new) != _faults(reader, "home.html", page)
+
+
+@pytest.mark.parametrize("kind", sorted(tc.WHOLE))
+def test_an_element_added_anywhere_is_read(case, reader, kind):
+    """One more element in a box whose parts are read one by one is no part anybody read."""
+    name = {"evidence": "evidence_0001"}.get(kind, kind) + ".html"
+    page, rng = case[1][name], random.Random(kind)  # noqa: S311 - a seeded sample
+    before = _faults(reader, name, page)
+    inside = [
+        m.end()
+        for m in re.finditer(r"<(?:div|section|ul|ol|li|table|tr|td|p|dl|span)\b[^>]*>", page)
+    ]
+    for at in rng.sample(inside, 30):
+        for new in (f"<caption>{STRAY}</caption>", f"<div>{STRAY}</div>"):
+            assert _faults(reader, name, page[:at] + new + page[at:]) != before, page[:at][-80:]
 
 
 def test_a_stray_element_among_the_strips_is_named(reader, case):
@@ -518,8 +585,18 @@ def test_a_cited_message_that_holds_two_texts_is_read_as_the_pages_say_it(case, 
         said.append(page.text)
         return _faults(r, name, page.text)
 
-    pages = [("report.html", "/report", {}), (f"claim_{cid}.html", "/claim", {"id": cid}),
-             ("selection.html", "/selection", {})]  # fmt: skip
+    read = tc.page_reader(db, ZONES)
+    cited = [
+        it for c_ in read.words.claims.values() for it in c_.items if it.stance != "irrelevant"
+    ]
+    own = next(it.id for it in cited if it.record == mid)
+    thread = read.facts.recs[mid].thread
+    beside_it = next(
+        it.id for it in cited if it.record != mid and read.facts.recs[it.record].thread == thread
+    )
+    pages = [("report.html", "/report/read", {}), (f"claim_{cid}.html", "/claim", {"id": cid})]
+    pages += [("evidence_1.html", "/evidence", {"id": i}) for i in (own, beside_it)]
+    pages.append(("selection.html", "/selection", {}))
     said: list[str] = []
     before = [drawn(n, p, **q) for n, p, q in pages]
     assert not any("two different texts" in x for x in said)
@@ -537,9 +614,42 @@ def test_a_cited_message_that_holds_two_texts_is_read_as_the_pages_say_it(case, 
     assert beside == {TWO_TEXTS}
     assert all(TWO_TEXTS in html.unescape(x) for x in said[:2])
     counts = Counts(db, ZONES)
-    counts.selection("selection.html", said[-1])
+    counts.selection("report.html", said[0])
     assert counts.read["of two texts"] and counts.read["quoted in part"]
     assert not [x for x in counts.bad if "two texts" in x[2] or "in part" in x[2]]
+
+
+def test_the_message_of_an_attachment_is_read_when_it_holds_two_texts(case, tmp_path):
+    """The page is about the file, so the note on its message's row speaks of no quoted words."""
+    db = tmp_path / "case01.db"
+    shutil.copy(case[0], db)
+    c = sqlite3.connect(db)
+    att, mid, name = c.execute("SELECT id, message_id, file_name FROM attachments").fetchone()
+    # no claim of the stand-in case cites its one attachment: a message's item is copied for it
+    c.execute(
+        "INSERT INTO evidence_items SELECT 'ev:att', x.assumption_id, x.source_id, m.locator, ?,"
+        " x.stance, ?, x.rationale, x.tier, x.model_run_id FROM evidence_items x, messages m"
+        " WHERE m.id = ? AND x.source_id = m.source_id AND x.record_id LIKE 'msg:%' LIMIT 1",
+        (att, name, mid),
+    )
+    c.commit()
+
+    def drawn() -> tuple[str, Counter]:
+        r = tc.page_reader(db, ZONES)
+        page = App(str(db), expert="Test Expert", port=8765).handle(
+            Request("GET", "/evidence", {"id": "ev:att"}, dict(HOST))
+        )
+        return page.text, _faults(r, "evidence_1.html", page.text)
+
+    before, faults = drawn()
+    c.execute("UPDATE messages SET body = body || ? WHERE id = ?", ("\n‖\nsee you never", mid))
+    c.commit()
+    c.close()
+    after, now = drawn()
+    assert "two different texts" not in before and after.count("two different texts") == 1
+    assert "the words quoted may be" not in after
+    assert now.total() == faults.total()
+    assert not any("two different texts" in " ".join(f) for f in now)
 
 
 def test_the_timeline_names_the_phones_it_cannot_place(case, tmp_path):
@@ -720,14 +830,14 @@ def test_an_items_label_opens_that_item(case, reader):
         assert _faults(reader, "claim_C05.html", page.replace(old, new, 1)) - before
 
 
-def test_each_person_has_one_section(case, reader):
+def test_each_person_has_one_part_of_the_table(case, reader):
     page = case[1]["identities.html"]
-    a, b = (m.start() for m in re.finditer("<section class='person'", page))
-    end = page.index("</section>", b) + len("</section>")
-    twice = page[:a] + page[b:end] + page[b:]
-    said = _faults(reader, "identities.html", twice)
-    assert any("each person once" in should for _, _, should in said)
-    assert not any("each person once" in x for *_, x in _faults(reader, "identities.html", page))
+    before = _faults(reader, "identities.html", page)
+    parts = re.findall(r"<tbody>.*?</tbody>", page, re.S)[:2]
+    assert len(parts) == 2 and all("rowgroup" in p for p in parts)
+    a, b = parts
+    for new in (b + b, a, a + b + b, b + a):  # one twice, one gone, one more, the other way round
+        assert _faults(reader, "identities.html", page.replace(a + b, new, 1)) - before
 
 
 def test_an_appendix_with_no_claim_left_is_missing(case, reader):

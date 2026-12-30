@@ -54,6 +54,8 @@ def _rows(text: str, name: str | None = None) -> str:
 def _made(db: Path, text: str, name: str | None = None) -> Case:
     conn = run_pipeline.build_case("case01", db)
     conn.execute("UPDATE claims SET text = ? WHERE id = 'C09'", (text,))
+    for (cid,) in conn.execute("SELECT id FROM claims WHERE id != 'C09'").fetchall():
+        set_claim_status(conn, cid, ClaimStatus.REMOVED, "expert:t")  # logged, as a bundle asks
     filler = LocalAssumptionFiller(
         FakeModel(_rows(text, name)), conn, template="{claim} {paragraph} {templates} {channels}"
     )
@@ -71,7 +73,7 @@ def _made(db: Path, text: str, name: str | None = None) -> Case:
     pages = {
         "home": get("/"),
         "claims": get("/claims"),
-        "report": get("/report"),
+        "report": get("/report/read"),
         "claim": get("/claim", id="C09"),
     }
     r = tc.page_reader(db, ZONES)
@@ -110,8 +112,6 @@ def test_each_page_reads_clean(request, which):
     assert _logged(case).startswith(MAYBE_SPOKEN if which == "spoken" else NOT_SET_UP)
     for kind, page in case[1].items():
         left = [f for f in _faults(case, kind, page) if OURS.search(f[1] + f[2])]
-        # not read: a case where only one claim is audited counts its verdicts by itself
-        left = [f for f in left if "claims by verdict" not in f[1]]
         assert not left, (kind, left)
     assert MAYBE_SPOKEN[:60] in case[1]["claim"] or which == "stranger"
     assert not _untrue(case)

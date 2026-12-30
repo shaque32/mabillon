@@ -104,8 +104,9 @@ def test_the_screen_says_why_and_the_case_stays_up(root):
     assert resp.status == 303
     msg, is_error = app.flash
     assert is_error and "Not recorded" in msg and "supporting evidence you accepted" in msg
-    for path, query in (("/claim", {"id": "C06"}), ("/claims", {}), ("/", {}), ("/report", {})):
-        assert _get(app, path, **query).status == 200, path
+    assert _get(app, "/claim", id="C06").status == 200
+    for path in ("/claims", "/", "/report", "/report/read"):
+        assert _get(app, path).status == 200, path
 
 
 def test_an_open_or_ai_accepted_item_is_not_support_for_an_override(root):
@@ -142,8 +143,9 @@ def test_supported_after_accepting_cites_the_accepted_support(root, tmp_path):
     d = pipeline.load_verdict(conn, "C06", pipeline.view_run(conn)["run_id"])
     assert d is not None and d.cited_evidence_ids == tuple(cited)
     app = _app(root)
-    for path, query in (("/claim", {"id": "C06"}), ("/claims", {}), ("/report", {})):
-        assert _get(app, path, **query).status == 200, path
+    assert _get(app, "/claim", id="C06").status == 200
+    for path in ("/claims", "/report", "/report/read"):
+        assert _get(app, path).status == 200, path
     # The bundle replays the override's citations from the log, and passes.
     path = export.export_bundle(conn, tmp_path / "b.zip", EXPERT, counsel_confirmed=True).path
     findings = verify_bundle(path)
