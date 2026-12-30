@@ -12,5 +12,6 @@
 - Affects: customer-facing claims
 - Status doc: pending: section 12, below the table: add "The site says that Mabillon was tested on
   synthetic cases and on public test phones, never on a real case (approved 2026-12-30, #415). The
-  runs on public test phones are validation runs 1 and 2 (iOS 15) and validation v4 and v5; the site
-  and customer pages quote no figure from them."
+  scored validation runs on public test phones are runs 1 and 2 (iOS 15.3.1), v4 (Android 13) and v5
+  (iOS 17.3 and Android 14); other runs there include the Android 12 shakedown and the scored import
+  checks. The site and customer pages quote no figure from any of them."
