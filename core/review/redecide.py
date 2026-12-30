@@ -365,6 +365,8 @@ def redecide(
                     "components": components,
                     "manifest": manifest,
                     "dropped_labels": 0,
+                    "irrelevant_labels": 0,
+                    "questions_asked": 0,
                     "stored_items": 0,
                     "reviewer_failures": 0,
                     "mode": MODE,
@@ -377,6 +379,9 @@ def redecide(
                     },
                     "not_tested": {
                         k: v for k, v in src.get("not_tested", {}).items() if k in manifest
+                    },
+                    "no_answer": {
+                        k: v for k, v in src.get("no_answer", {}).items() if k in manifest
                     },
                     "not_tested_records": {
                         k: v for k, v in src.get("not_tested_records", {}).items() if k in manifest

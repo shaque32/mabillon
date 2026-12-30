@@ -333,7 +333,7 @@ def test_a_cloud_label_whose_quote_fails_is_dropped_not_relabeled(
         pipeline.invariants, "record_text", lambda conn, rid: "meet me at the garage"
     )
     run = pipeline._Run.__new__(pipeline._Run)
-    run.conn, run.result = case_db, types.SimpleNamespace(dropped_labels=0)
+    run.conn, run.result = case_db, pipeline.RunResult("run:test", False)
     run.c = types.SimpleNamespace(labeler=lab, verify_quote=lambda q, text: q in text)
     run.flush_calls = lambda quote_failed=frozenset(): None
     assert run._label(make_assumption("They met at the garage."), _cand()) is None

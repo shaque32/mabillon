@@ -152,8 +152,11 @@ from core.review import audit_log
 # pipeline.run entries carry digests (model_calls and rows_sha256, hashes over per-item hashes;
 # claim_sha256, run_sha256) and decision times; each run's row stores this version, so a case
 # says which log format its runs wrote (core/bundle/verify.py). 0.2.1: pipeline.claim also
-# carries progress_sha256, a hash of the claim's run_claims row.
-PIPELINE_VERSION = "0.2.1"
+# carries progress_sha256, a hash of the claim's run_claims row. 0.2.4: dropped_labels counts only
+# the answers Mabillon could not use; both entries also carry questions_asked, irrelevant_labels
+# (the answers that called a record irrelevant) and no_answer (the records of a claim with no
+# usable answer), and an irrelevant answer that quotes no words is stored as ok, not quote_failed.
+PIPELINE_VERSION = "0.2.4"
 RUN_ACTION = "pipeline.run"
 # The screen's labeled count is rewritten at most this often. Each write is a commit, and with a
 # fast labeler (model-free, rules-only, tests) per-item commits cost more than the labels did.
@@ -477,7 +480,7 @@ def real_components(
 ) -> Components:
     """The product's components. Each module exposes create(conn).
 
-    ai_review adds the local AI reviewer pass (core.audit.review). It is off by default: under
+    ai_review adds the AI reviewer pass (core.audit.review). It is off by default: under
     rules 0.2.0 it only sorts evidence for the expert. A reviewer given in replace is used
     whatever ai_review says.
 
@@ -563,7 +566,9 @@ class RunResult:
     run_id: str
     fake: bool
     decisions: list[VerdictDecision] = field(default_factory=list)
-    dropped_labels: int = 0
+    dropped_labels: int = 0  # answers Mabillon could not use: none came, or one failed a check
+    questions_asked: int = 0  # one asks about one record and one part of a claim; reused ones too
+    irrelevant_labels: int = 0  # answers that called the record irrelevant, stored or not
     stored_items: int = 0
     reviewer_failures: int = 0
     model_outputs_reused: int = 0
@@ -573,6 +578,8 @@ class RunResult:
     # claim id -> the calls and messages code named in that reason (told_or_typed): a bundle holds
     # them (core/bundle/export.py)
     not_tested_records: dict[str, list[str]] = field(default_factory=dict)
+    # claim id -> the records the model gave no usable answer about, in the order they were asked
+    no_answer: dict[str, list[str]] = field(default_factory=dict)
     # claim id -> the challenge step's searches (core/audit/challenge.py), one audit entry each
     challenge: dict[str, list[dict[str, object]]] = field(default_factory=dict)
     # claim id -> the testability step's tries at it (core/audit/testability.py)
@@ -957,8 +964,10 @@ def latest_attempt(conn: sqlite3.Connection) -> dict | None:
                 if p.get("not_tested_records")
             },
             "components": config.get("components", {}),
+            "no_answer": {p["claim_id"]: p["no_answer"] for p in finished if p.get("no_answer")},
             "stored_items": last.get("stored_items", 0),
             "dropped_labels": last.get("dropped_labels", 0),
+            **{k: last[k] for k in ("irrelevant_labels",) if k in last},
             "reviewer_failures": last.get("reviewer_failures", 0),
         }
     return None
@@ -1230,17 +1239,25 @@ class _Run:
     # -- stance
 
     def _label(self, a: Assumption, cand) -> EvidenceItem | None:  # noqa: ANN001
+        self.result.questions_asked += 1
         try:
             label = self.c.labeler.label(a, cand)
         except ModelUnavailable:
             raise  # no model at all stops the run; it is not a dropped label
         except Exception:  # noqa: BLE001 - bad model output is dropped, never guessed at
             self.flush_calls()
-            return self._drop()
+            return self._drop(a, cand)
         if label.assumption_id != a.id or label.record_id != cand.record_id:
             self.flush_calls()
-            return self._drop()
+            return self._drop(a, cand)
         rec = get_record(self.conn, cand.record_id)
+        wordless = not any(ch.isalnum() for ch in label.quote)
+        if rec is not None and label.stance is Stance.IRRELEVANT and wordless:
+            # the prompt lets an irrelevant answer leave the quote empty, and a record of "?" or
+            # an emoji has no words to quote: there is nothing to verify and nothing to store
+            self.flush_calls()
+            self.result.irrelevant_labels += 1
+            return None
         text = rec.text if rec else None
         if (
             rec is None
@@ -1249,8 +1266,9 @@ class _Run:
             or not quotes.cites_record(label.quote, text, rec.own)
         ):
             self.flush_calls({label.model_call_id} if label.model_call_id else set())
-            return self._drop()
+            return self._drop(a, cand)
         self.flush_calls()
+        self.result.irrelevant_labels += label.stance is Stance.IRRELEVANT
         stance_, note = stance.subject_label(a, text, label.stance)
         rationale = note + label.rationale  # the model call log keeps the raw label
         if cand.record_id in self.forwarded and stance_ in (Stance.SUPPORTS, Stance.CONTRADICTS):
@@ -1271,8 +1289,12 @@ class _Run:
             model_run_id=label.model_run_id,
         )
 
-    def _drop(self) -> None:
+    def _drop(self, a: Assumption, cand) -> None:  # noqa: ANN001
+        """An answer Mabillon cannot use: counted, and its record named on the claim."""
         self.result.dropped_labels += 1
+        named = self.result.no_answer.setdefault(a.claim_id, [])
+        if cand.record_id not in named:
+            named.append(cand.record_id)
         return None
 
     # -- review
@@ -1355,8 +1377,11 @@ class _Run:
                         continue  # retrieval already sent it to the labeler
                     labelled.add((aid, rid))
                     cand = challenge.candidate(self.conn, rid)
+                    unusable = self.result.dropped_labels
                     item = self._label(by_id[aid], cand) if cand is not None else None
-                    if item is None:
+                    if item is None and cand is not None and self.result.dropped_labels == unusable:
+                        entry["discarded"] += 1  # type: ignore[operator]  # irrelevant: no doubt
+                    elif item is None:
                         entry["dropped"] += 1  # type: ignore[operator]
                     elif not challenge.keep(item):
                         entry["discarded"] += 1  # type: ignore[operator]
@@ -1766,9 +1791,12 @@ def run_audit(
                         "unlabeled": result.unlabeled.get(claim.id),
                         "not_tested": result.not_tested.get(claim.id),
                         "not_tested_records": result.not_tested_records.get(claim.id, []),
+                        "no_answer": result.no_answer.get(claim.id, []),
                         # running totals, so an unfinished run's report can print them
                         "stored_items": result.stored_items,
                         "dropped_labels": result.dropped_labels,
+                        "irrelevant_labels": result.irrelevant_labels,
+                        "questions_asked": result.questions_asked,
                         "reviewer_failures": result.reviewer_failures,
                         "model_calls": calls_digest(conn, run.claim_calls),
                         "rows_sha256": rows_digest(conn, result.manifest[claim.id], claim.id),
@@ -1820,6 +1848,9 @@ def run_audit(
                     "components": components.names(),
                     "manifest": result.manifest,
                     "dropped_labels": result.dropped_labels,
+                    "irrelevant_labels": result.irrelevant_labels,
+                    "questions_asked": result.questions_asked,
+                    "no_answer": result.no_answer,
                     "stored_items": result.stored_items,
                     "reviewer_failures": result.reviewer_failures,
                     "model_outputs_reused": result.model_outputs_reused,

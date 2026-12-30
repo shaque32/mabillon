@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from core import pipeline, zones
@@ -72,6 +73,22 @@ from core.review.withheld import Withheld
 def _count(n: int, noun: str) -> str:
     """'1 record', '2 records': a count with its noun in the right number."""
     return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+NO_ANSWER_SHOWN = 10  # the records with no usable answer a claim lists; the audit log has all
+NO_ANSWER_MORE = "And {n} more, listed in the audit log's entry for this claim."
+
+
+def no_answer_line(n: int) -> str:
+    """What the claim's page and the report say over the records the AI gave no usable answer
+    about. One question asks about one record and one part of the claim, so another part may have
+    its answer: the line speaks of a question, never of the whole record."""
+    what, one = _count(n, "record"), n == 1
+    return (
+        f"The AI gave no usable answer to a question about {what} for this claim, so the audit may "
+        f"have missed what {'it says' if one else 'they say'}. Read {'it' if one else 'them'} "
+        "yourself:"
+    )
 
 
 SUPPORTED_AI = "Supported (AI-reviewed)"
@@ -208,6 +225,8 @@ class ClaimState:
     # a stipulation, person or identity-link decision was made after the run (case-wide)
     case_changed_after_run: bool = False
     unlabeled: str | None = None  # why the run did not send this claim's evidence to the model
+    # the records the model gave no usable answer about for this claim, on any part of it
+    no_answer: Sequence[str] = ()
     not_tested: str | None = None  # why nothing was checked: the claim got no core assumption
     incomplete: bool = False  # the run shown has not finished labeling this claim
     # the testability step proposed assumptions for this untested claim and no expert has
@@ -222,6 +241,11 @@ class ClaimState:
     near: list[near_miss.NearMiss] = field(default_factory=list)
     # evidence items whose rationale is withheld for a forbidden word (core/review/withheld.py)
     withheld: list[Withheld] = field(default_factory=list)
+
+    @property
+    def no_answer_shown(self) -> tuple[Sequence[str], int]:
+        """The records with no usable answer that the claim lists, and how many more there are."""
+        return self.no_answer[:NO_ANSWER_SHOWN], max(0, len(self.no_answer) - NO_ANSWER_SHOWN)
 
     @property
     def withheld_waiting(self) -> int:
@@ -815,6 +839,7 @@ def _state(
         return st
     st.case_changed_after_run = changed
     st.unlabeled = (run or {}).get("unlabeled", {}).get(claim.id)
+    st.no_answer = (run or {}).get("no_answer", {}).get(claim.id) or ()
     st.assumptions = pipeline.load_assumptions(conn, items["assumptions"])
     if not asks_the_records(st.assumptions):
         # Runs before this was recorded have no reason stored; the claim is untested either way.

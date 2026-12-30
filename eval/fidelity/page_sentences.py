@@ -297,6 +297,9 @@ say(
     " them all.",
     "Add the name on Identities; the next audit can then test the claim.",
     "{n#} retrieved records were labeled irrelevant",
+    "The AI gave no usable answer to a question about {n#} record(s|) for this claim, so the audit"
+    " may have missed what (it says|they say). Read (it|them) yourself:",
+    "And {n#} more, listed in the audit log's entry for this claim.",
     "Mabillon found {n#} record(s|) it reads as support. Check each one: accept the ones you"
     " agree with and dismiss the rest.",
     "Selection audit: {quoting} This does not change the verdict.",

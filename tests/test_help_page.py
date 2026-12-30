@@ -655,11 +655,11 @@ def test_the_glossary_follows_the_code_it_explains():
     assert "Timeline, Gaps, Selection and Exhibits" in named
 
 
-def test_two_tier_sentences_are_helps_own_and_the_rest_are_the_reports():
-    """The report's legend keeps its own words for inferred and ai_reviewed."""
+def test_one_tier_sentence_is_helps_own_and_the_rest_are_the_reports():
+    """The report's legend keeps its own words for inferred."""
     here = {w.name: w.means for w in help_words.TIERS.words}
     printed = dict(TIER_WORDS)
-    assert {tier for tier in printed if here[tier] != printed[tier]} == {"inferred", "ai_reviewed"}
+    assert {tier for tier in printed if here[tier] != printed[tier]} == {"inferred"}
     assert here["inferred"] == (
         "A reading, not a fact in the file: an AI model's label, or a link that code proposes "
         "from a name."

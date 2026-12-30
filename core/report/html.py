@@ -137,6 +137,7 @@ from core.review.status import (
     AWAITING_EXPERT,
     CONTRADICTION_FOUND,
     HOLDINGS,
+    NO_ANSWER_MORE,
     SUPPORTED_AI,
     SUPPORTED_CHECKED,
     SUPPORTED_COUNSEL,
@@ -144,6 +145,7 @@ from core.review.status import (
     ClaimState,
     case_holdings,
     claim_states,
+    no_answer_line,
     signoff,
 )
 from core.review.status import verdict_label as _verdict_label
@@ -336,14 +338,17 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   not use it; beside the window of a claim with a held result, the signed line while the
 #   question is unanswered, or a line that says the answer given means it is not used
 #   (zone_hold.zone_lines).
-REPORT_VERSION = "0.55.0"
+# 0.65.0: the run line counts the answers that called a record irrelevant apart from the labels
+#   discarded; a claim lists the records the AI gave no usable answer about; the AI reviewer is
+#   no longer called local, since in a case on cloud AI it is not.
+REPORT_VERSION = "0.65.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
 TIER_WORDS = (
     ("observed", "Read straight from the extraction."),
     ("derived", "Worked out by code from observed records, such as a local time."),
     ("inferred", "A model's reading, such as a label on a record."),
-    ("ai_reviewed", "Accepted by the local AI reviewer. It never counts as confirmed."),
+    ("ai_reviewed", "Accepted by the AI reviewer. It never counts as confirmed."),
     (
         "counsel_reviewed",
         "Accepted by the named defense lawyer, as work product. It never counts as confirmed.",
@@ -595,7 +600,7 @@ def review_label(conn: sqlite3.Connection, item: EvidenceItem) -> str:
         return f"Reopened by {typed(who)}{words}"
     what = {"ai_accepted": "Accepted", "dismissed": "Dismissed"}[status]
     tail = " Not confirmed by an expert." if status == "ai_accepted" else ""
-    return f"{what} by the local AI reviewer: {ai_reason(reason)}{tail}"
+    return f"{what} by the AI reviewer: {ai_reason(reason)}{tail}"
 
 
 def ai_reason(reason: str) -> str:
@@ -639,8 +644,8 @@ def _expert_step(conn: sqlite3.Connection, x: EvidenceItem, decided_at: datetime
             return f"Counsel accepted: {typed(who)}; not confirmed by an expert{later}"
         return f"Counsel reopened: {typed(who)}; no expert has decided it{later}"
     if status == "ai_accepted":
-        return f"Local AI reviewer accepted; not confirmed by an expert{later}"
-    return f"Local AI reviewer dismissed; no expert has decided it{later}"
+        return f"AI reviewer accepted; not confirmed by an expert{later}"
+    return f"AI reviewer dismissed; no expert has decided it{later}"
 
 
 def _near_step(answer: near_miss.Answer | None) -> str:
@@ -1143,7 +1148,7 @@ def _limitations(
     )
     if used(SUPPORTED_AI):
         supported += (
-            f"<strong>{SUPPORTED_AI}</strong> would mean a local AI reviewer accepted the "
+            f"<strong>{SUPPORTED_AI}</strong> would mean the AI reviewer accepted the "
             "supporting evidence and no human expert has confirmed it; under the current rules "
             "no claim reaches supported on AI review alone."
         )
@@ -1170,7 +1175,7 @@ def _limitations(
             f"<li><strong>{AWAITING_EXPERT}</strong> means Mabillon found records it reads as "
             "supporting the claim and no expert has accepted or dismissed them yet. Until an "
             "expert does, the verdict is unproven. The labels are model output and can be wrong, "
-            "so the expert checks each item. The local AI reviewer's acceptances only sort "
+            "so the expert checks each item. The AI reviewer's acceptances only sort "
             "evidence for the expert; they never make a claim supported.</li>"
         )
     if used(CONTRADICTION_FOUND):
@@ -1556,7 +1561,7 @@ def _claim_block(
     if st.awaiting_expert:
         out.append(
             f"<p>Mabillon found supporting evidence: {st.ai_accepted} item(s) accepted by the "
-            f"local AI reviewer and {st.open_support} not reviewed, waiting for an expert to agree "
+            f"AI reviewer and {st.open_support} not reviewed, waiting for an expert to agree "
             "or disagree. Until an expert accepts the key evidence, the claim stays unproven.</p>"
         )
     out += [
@@ -1623,6 +1628,13 @@ def _claim_block(
         out.append("</table>")
     if st.unlabeled:
         out.append(f"<p class='muted'>{names.html(st.unlabeled)}</p>")
+    if st.no_answer:
+        ids, more = st.no_answer_shown
+        lis = "".join(
+            f"<li>{record_line(conn, i)} · <span class='mono'>{e(i)}</span></li>" for i in ids
+        )
+        lis += f"<li>{e(NO_ANSWER_MORE.format(n=more))}</li>" if more else ""
+        out.append(f"<p>{e(no_answer_line(len(st.no_answer)))}</p><ul>{lis}</ul>")
     if st.untested:
         out.append(f"<p><strong>{names.cite(st.not_tested)}</strong></p>")
         if case is not None:
@@ -1656,7 +1668,7 @@ def _claim_block(
                 "</td></tr>"
             )
         out.append("</table>")
-    elif decision is not None:
+    elif decision is not None and not st.no_answer:
         out.append("<p class='muted'>No relevant evidence items were stored for this claim.</p>")
     if hidden:
         out.append(f"<p class='muted'>{hidden} retrieved records were labeled irrelevant.</p>")
@@ -1870,6 +1882,17 @@ class Header:
     made_at_utc: datetime
 
 
+def _labels_left(run: dict[str, object]) -> str:
+    """The answers of an audit's model that are not evidence. Audits before pipeline 0.2.4 logged
+    one number for the irrelevant ones and those Mabillon could not use."""
+    dropped = run["dropped_labels"]
+    if "irrelevant_labels" not in run:
+        return f"{dropped} labels not kept (irrelevant, or failed a check)"
+    return (
+        f"{run['irrelevant_labels']} answers called a record irrelevant; {dropped} labels discarded"
+    )
+
+
 def render_report(
     conn: sqlite3.Connection,
     timeline: timeline_html.Settings | None = None,
@@ -2045,8 +2068,8 @@ def render_report(
             f"{e(build_label(run))}, pipeline {e(run['baker_version'])}, contracts "
             f"{e(run['contracts_version'])}, rule version "
             f"{e(run['rule_version'])}, quote check {e(quote_check_label(run))}. "
-            f"{e(run['stored_items'])} evidence items stored; {e(run['dropped_labels'])} labels "
-            f"discarded; {e(run['reviewer_failures'])} reviewer failures counted as dismissals."
+            f"{e(run['stored_items'])} evidence items stored; {e(_labels_left(run))}; "
+            f"{e(run['reviewer_failures'])} reviewer failures counted as dismissals."
             f"{mode}</p><table><thead><tr><th>Step</th><th>Component</th></tr></thead>"
         )
         comps = run["components"]
@@ -2256,7 +2279,7 @@ def stand_in_banner(run: dict) -> str:
                 else ""
             )
             + " The checks, quote checks and verdict rules are Mabillon's own. On a real "
-            "case the local model labels the evidence and the expert decides every item.</div>"
+            "case the AI model labels the evidence and the expert decides every item.</div>"
         )
     return (
         "<div class='banner'><strong>Test run with stand-in components.</strong> Some "

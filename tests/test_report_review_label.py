@@ -51,7 +51,7 @@ def test_a_counsel_review_reads_as_counsels_never_as_an_experts(conn):
 
 
 def test_the_verdict_trace_names_counsels_review_as_counsels(conn):
-    # the trace read "Local AI reviewer dismissed" for a counsel acceptance (review of #299)
+    # the trace read "AI reviewer dismissed" for a counsel acceptance (review of #299)
     from core.report.html import _expert_step
 
     decided = datetime(2026, 2, 1, tzinfo=UTC)

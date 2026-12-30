@@ -279,7 +279,7 @@ eval or re-decided.
 - Under rules 0.5.0 a claim is supported when an expert accepts its key evidence
   ("Supported (expert-confirmed)"), when counsel accepts it ("Supported (reviewed by counsel)"),
   or, for communication, timing and count claims, when every core assumption passed its code
-  checks ("Supported by the records (code checks)"). An item the local AI reviewer accepted shows
+  checks ("Supported by the records (code checks)"). An item the AI reviewer accepted shows
   its tier as `ai_reviewed` ("AI-reviewed, not confirmed"), and one counsel accepted shows
   `counsel_reviewed`. Only an expert's acceptance shows as `confirmed`.
 - The screen and the report use the same labels (`core/review/status.py`).

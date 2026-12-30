@@ -78,7 +78,8 @@ def pages(tmp_path: Path):
         INSERT INTO audit_log VALUES
             (1, '2024-02-01T00:00:00Z', 'expert:x', 'claim.accept', '{}'),
             (2, '2024-02-01T00:00:01Z', 'mabillon', 'pipeline.claim', '{"not_tested": null,
-                "stored_items": 4, "dropped_labels": 9, "reviewer_failures": 0}');
+                "stored_items": 4, "irrelevant_labels": 7, "dropped_labels": 9,
+                "reviewer_failures": 0}');
         CREATE TABLE model_runs (params_json TEXT);
         INSERT INTO model_runs VALUES ('{"code_version": "26"}');
         INSERT INTO identity_links VALUES ('a1', 'person:x', 'confirmed');
@@ -141,8 +142,8 @@ TRUTHS = (
         ("report.html", NOTES, "3 items to"),
         ("report.html", NOTES, "anyone: 5."),
         ("report.html", LETTER, "3. The summary"),
-        ("report.html", "<p>4 evidence items stored; 9 labels discarded; 0 reviewer failures "
-         "counted</p>", "8 labels"),
+        ("report.html", "<p>4 evidence items stored; 7 answers called a record irrelevant; "
+         "9 labels discarded; 0 reviewer failures counted</p>", "8 labels"),
         ("report.html", "<h3>Model runs</h3><table><td class='mono'>{&quot;code_version&quot;:"
          "&quot;26&quot;}</td></table>", "&quot;27&quot;"),
         ("report.html", "<p>2 entries from 2024-02-01T00:00:00Z to 2024-02-01T00:00:01Z. Hash "

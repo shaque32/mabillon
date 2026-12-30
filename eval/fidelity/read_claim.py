@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from eval.fidelity import no_answers
 from eval.fidelity.case_words import Assumption, Check, Claim, shown
 from eval.fidelity.claim_state import CONFIRM, TOPIC
 from eval.fidelity.near_misses import TITLE, asked
@@ -285,6 +286,9 @@ def _verdict(r: PageReader, n: Node) -> object:
 @rule("claim evidence", "p.cited-note")
 def _note(r: PageReader, n: Node) -> object:
     """How to read the times: the zone named is the one the page's times are read in."""
+    if n.up("div", "no-answer") is not None and r.claim is not None:
+        ids = r.unanswered(r.claim)[: no_answers.SHOWN]
+        return r.same(n, r.times_note([r.facts.recs[i] for i in ids]))
     box = n.up("div", "v-blocks") or n.up("div", "asm-ev")
     return GO if box is None else failed_note(r, n)
 
@@ -299,6 +303,27 @@ def _cited(r: PageReader, n: Node) -> object:
     recs = [r.facts.recs[i] for i in k.records if i in r.facts.recs]
     r.table_of(n, recs, recs[:12])
     return None
+
+
+@rule("claim", "div.no-answer")
+def _no_answer(r: PageReader, n: Node) -> object:
+    """The records the AI gave no usable answer about, as the audit logged them, in order."""
+    assert r.claim is not None  # noqa: S101
+    ids, found = r.unanswered(r.claim), n.find("li")
+    recs = [r.facts.recs[i] for i in ids[: no_answers.SHOWN]]
+    want = [
+        f"{f.words} · {r.facts.record_line(f, f.words)}"
+        + (" · Open it in its conversation" if f.kind == "message" else "")
+        for f in recs
+    ]
+    lead = n.one("p")
+    if lead is None or r.said(lead) != no_answers.told(len(ids)):
+        r.fault("wrong text", n, r.said(lead) if lead else "", no_answers.told(len(ids)))
+    r.each(n, found, want + no_answers.more(len(ids)))
+    for li, f in zip(found, recs, strict=False):
+        if any(i != f.id for a in li.find("a") for i in r.opens(a)):
+            r.fault("wrong text", li, r.said(li), f"a link that opens {f.id}")
+    return GO
 
 
 @rule("claim", "ol.cited")

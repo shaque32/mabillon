@@ -51,7 +51,7 @@ file (SHA-256) and fits in this computer's memory.
 
 `audit` uses the product components. Until they are all built it names what is missing;
 `--fake` runs the eval stand-ins instead, and the report then says it is a test run.
-`--ai-review` adds the local AI reviewer pass, which only sorts evidence for the expert (rules
+`--ai-review` adds the AI reviewer pass, which only sorts evidence for the expert (rules
 0.2.0) and costs one model call per supporting item, so it is off by default.
 `audit` saves each claim as it finishes and prints its progress. If it stops part way, run it
 again: the finished claims' model outputs are reused, not recomputed. Claims a failed core
@@ -1158,7 +1158,7 @@ def parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--ai-review",
         action="store_true",
-        help="also run the local AI reviewer, a sorting aid that decides nothing",
+        help="also run the AI reviewer, a sorting aid that decides nothing",
     )
     sp.add_argument(
         "--label-all",

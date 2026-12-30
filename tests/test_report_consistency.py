@@ -585,7 +585,7 @@ def test_a_confirmed_verdict_traces_each_item_to_the_model_and_the_expert(first_
     block = _claim_html(first_report, "C05")
     trace = block[block.index("<h4>How this verdict was reached</h4>") :]
     assert "model proposed" in trace and "Expert confirmed: expert:" in trace
-    assert "Local AI reviewer accepted" not in trace
+    assert "AI reviewer accepted" not in trace
     assert "(after this verdict was decided)" not in trace
 
 
@@ -601,8 +601,7 @@ def test_an_unconfirmed_verdict_shows_what_was_found_and_not_relied_on(first_rep
     blocks = [_claim_html(first_report, cid) for cid in waiting]
     traced = [b[b.index("How this verdict was reached") :] for b in blocks]
     assert any(
-        "Found, not relied on" in t and "Local AI reviewer accepted; not confirmed" in t
-        for t in traced
+        "Found, not relied on" in t and "AI reviewer accepted; not confirmed" in t for t in traced
     )
     for t in traced:
         assert "Expert confirmed" not in t

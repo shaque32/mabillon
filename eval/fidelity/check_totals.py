@@ -22,6 +22,7 @@ from functools import lru_cache
 from itertools import combinations
 from zoneinfo import ZoneInfo
 
+from eval.fidelity import no_answers
 from eval.fidelity.check_counts import Counts, Rec, number, plain, when, words
 from eval.fidelity.near_misses import CLAIM_DATE, is_date, near
 
@@ -90,8 +91,10 @@ READ = re.compile(
             # claim pages and the report's claims: Totals.claim
             rf"Mabillon found {N} record",
             rf"{N} contradicting or complicating items? to review",
-            rf"supporting evidence: {N} item\(s\) accepted by the local AI reviewer and {N} not",
+            rf"supporting evidence: {N} item\(s\) accepted by the AI reviewer and {N} not",
             rf"{N} retrieved records were labeled irrelevant",
+            rf"no usable answer to a question about {N} records? for this claim",
+            rf"And {N} more, listed in the audit log's entry",
             rf"{N} model rationale\(s\) withheld",
             rf"{N} to review\W*$",
             rf"{N} records? (?:complicates?|contradicts?) this",
@@ -127,7 +130,8 @@ READ = re.compile(
             rf"Those holding records \({N}\)",
             rf"(?:^|, |· ){N} (?:entries|flags?)\b",
             r"Expert actions: .*?\. Pipeline runs: .*",
-            rf"{N} evidence items? stored; {N} labels? discarded; {N} reviewer failures?",
+            rf"{N} evidence items? stored; {N} answers called a record irrelevant; {N} labels?"
+            rf" discarded; {N} reviewer failures?",
             # the Selection audit: Counts.selection; on a claim's page its one line is written again
             # from the case, every count in it, by the page's reader (page_sentences.py, quoting)
             rf"Selection audit: .*? quotes {N} messages? from {N} exchanges?;"
@@ -245,6 +249,7 @@ class Tally:
     to_confirm: int = 0
     dismissed: int = 0
     irrelevant: int = 0
+    unanswered: int = 0  # the records the AI gave no usable answer about, as the log names them
     shown: int = 0
     withheld: int = 0
     untested: bool = True
@@ -338,6 +343,10 @@ class Totals:
                 t.verdict, t.basis, t.override = verdict, basis, note is not None
                 rules = {r.split(":", 1)[0] for r in json.loads(why)}
                 t.owner_only = {"Rule 3c''"} <= rules <= {"Rule 3c''", "Rule 3c"}
+        logs = "SELECT payload_json FROM audit_log WHERE action = 'pipeline.claim' ORDER BY seq"
+        for entry in (json.loads(p) for (p,) in c.execute(logs)):
+            if t := self.claims.get(entry.get("claim_id")):
+                t.unanswered = len(entry.get("no_answer") or ())
         asked: dict[str, dict[str, tuple[str, dict | None]]] = defaultdict(dict)
         for aid, cid, is_core, kind, form, params in c.execute(
             "SELECT id, claim_id, is_core, kind, template_id, params_json FROM assumptions"
@@ -513,6 +522,10 @@ class Totals:
             self.each(page, kind, rx, x, lambda _: true)
 
         say("labeled irrelevant", rf"{N} retrieved records were labeled irrelevant", t.irrelevant)
+        asked = "no usable answer to a question about"
+        say("records with no answer", rf"{asked} {N} records? for this claim", t.unanswered)
+        left = t.unanswered - no_answers.SHOWN
+        say("records with no answer", rf"And {N} more, listed in the audit log's entry", left)
         places: list[int] = []
         for pos in re.findall(r"<span class='pos'[^>]*>([^<]*)</span>", text):
             at = re.fullmatch(rf"(?:({re.escape(cid)})|{N}) of {N}", pos)
@@ -577,7 +590,7 @@ class Totals:
         say("items against", rf"{N} contradicting or complicating items? to review", against)
         say(
             "support found",
-            rf"supporting evidence: {N} item\(s\) accepted by the local AI reviewer and {N} not",
+            rf"supporting evidence: {N} item\(s\) accepted by the AI reviewer and {N} not",
             (t.ai_accepted, t.open_support),
         )
         say("rationales withheld", rf"{N} model rationale\(s\) withheld", t.withheld)
@@ -1221,10 +1234,17 @@ class Totals:
         self.each(
             page,
             "what the audit run stored",
-            rf"{N} evidence items? stored; {N} labels? discarded; {N} reviewer failures?",
+            rf"{N} evidence items? stored; {N} answers called a record irrelevant; {N} labels?"
+            rf" discarded; {N} reviewer failures?",
             x,
             lambda _: tuple(
-                last.get(k) for k in ("stored_items", "dropped_labels", "reviewer_failures")
+                last.get(k)
+                for k in (
+                    "stored_items",
+                    "irrelevant_labels",
+                    "dropped_labels",
+                    "reviewer_failures",
+                )
             ),
         )
         models = re.search(r"<h[23]>Model runs</h[23]>(.*?)</table>", text, re.S)

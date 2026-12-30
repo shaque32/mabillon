@@ -204,7 +204,7 @@ def test_the_report_reads_plainly_and_keeps_every_id_in_its_appendix(app):
     for tier in ("observed", "derived", "inferred", "ai_reviewed", "confirmed"):
         assert f"<strong>{tier}</strong>:" in limits
     # no claim here is Supported (AI-reviewed), so that label is not defined; the rule stays
-    assert "would mean a local AI reviewer" not in limits
+    assert "would mean the AI reviewer" not in limits
     assert "no claim reaches supported on AI review alone" in limits
     claims = body.split("<h2>Claims</h2>", 1)[1].split("<h2>Searches and coverage</h2>", 1)[0]
     assert "Rule 3:" not in claims and "How this verdict was reached" not in claims

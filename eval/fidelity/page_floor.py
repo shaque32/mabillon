@@ -147,6 +147,7 @@ def _claim(r: PageReader) -> Iterator[Want]:
             yield x, n
     elif not untested and not r.states.near(c):
         yield "No evidence item to decide.", 1
+    yield "The AI gave no usable answer", int(bool(r.unanswered(c)))
     files = _formats(r, c)
     yield "{notice}", len(files)
     odd = any(said.startswith("Untested") for said in files.values())
@@ -237,6 +238,7 @@ def _blocks(r: PageReader) -> Iterator[Want]:
         yield "_cited_values", fails
         yield "_files", int(r.states.untested(c))
         yield "_near", int(bool(r.states.near(c)))
+        yield "_no_answer", int(bool(r.unanswered(c)))
     elif r.kind == "evidence":
         yield "_page", 1
     elif r.kind == "timeline":

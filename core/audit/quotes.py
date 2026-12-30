@@ -10,7 +10,9 @@ passes here can never stop the run there.
 Two further rules stop a quote that is technically a substring from passing as evidence:
 - it must contain at least one letter or digit (no quoting punctuation or whitespace);
 - it must start and end on a word boundary, so "package" cannot be cut out of "packages" and
-  "its done" cannot be cut out of "bits done".
+  "its done" cannot be cut out of "bits done". Chinese, Japanese, Thai, Lao, Khmer and Burmese put
+  no space between words, so there a quote may start and end inside the run; it still cannot cut a
+  number, in digits or in words, or a letter from the mark written on it.
 
 Quotes are checked against the original text only. A translation is never citable text.
 Contacts, calls and attachments have no words of their own: their text is the line
@@ -28,26 +30,47 @@ audit run records it (core.pipeline) and the report prints it beside the rule ve
 words or placeholders alone fails.
 1.2.1: a record that writes two texts is stored with both, a bar on a line between them: a quote
 that takes in any of that line is no quotation of either, and fails.
+1.2.4: a quote in a script written without spaces between words may start and end inside the run.
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 
 from core.enrich import records
 
-VERSION = "1.2.1"
+VERSION = "1.2.4"
 
 
 def _is_word_char(ch: str) -> bool:
     return ch.isalnum() or ch == "_"
 
 
-def find_quotes(quote: str, record_text: str) -> Iterator[tuple[int, int]]:
+# The scripts that put no space between words: Thai, Lao, Burmese, Khmer, and Chinese and Japanese.
+_NO_SPACES = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3041-\u30ff\u31f0-\u31ff"
+    "\u3400-\u9fff\ua9e0-\ua9ff\uaa60-\uaa7f\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff]"
+)
+
+
+def _cuts_word(before: str, after: str, by_script: bool) -> bool:
+    """Whether a quote that starts or ends between these two characters cuts a word."""
+    if by_script and (_NO_SPACES.match(before) or _NO_SPACES.match(after)):
+        if unicodedata.category(after).startswith("M"):
+            return True  # a vowel or tone mark, cut from its letter
+        return all(unicodedata.numeric(ch, None) is not None for ch in (before, after))
+    return _is_word_char(before) and _is_word_char(after)
+
+
+def find_quotes(
+    quote: str, record_text: str, *, by_script: bool = False
+) -> Iterator[tuple[int, int]]:
     """Every exact, word-aligned match of the quote in record_text, as (start, end) spans; none if
-    the quote does not qualify."""
+    the quote does not qualify. by_script: a script that puts no space between words has no word
+    edge to keep to. The check of a model's quote reads it so; the deterministic checks do not."""
     if not quote or not record_text:
         return
     q, text = quote, record_text
@@ -57,8 +80,8 @@ def find_quotes(quote: str, record_text: str) -> Iterator[tuple[int, int]]:
     start = text.find(q)
     while start != -1:
         end = start + len(q)
-        left_ok = start == 0 or not (_is_word_char(text[start - 1]) and _is_word_char(q[0]))
-        right_ok = end == len(text) or not (_is_word_char(text[end]) and _is_word_char(q[-1]))
+        left_ok = start == 0 or not _cuts_word(text[start - 1], q[0], by_script)
+        right_ok = end == len(text) or not _cuts_word(q[-1], text[end], by_script)
         if left_ok and right_ok and not any(start < b and a < end for a, b in bars):
             yield start, end
         start = text.find(q, start + 1)
@@ -72,7 +95,7 @@ def find_quote(quote: str, record_text: str) -> tuple[int, int] | None:
 
 def verify_quote(quote: str, record_text: str) -> bool:
     """True only if quote appears verbatim in the record's original text (QuoteVerifier)."""
-    return find_quote(quote, record_text) is not None
+    return next(find_quotes(quote, record_text, by_script=True), None) is not None
 
 
 def cites_record(quote: str, record_text: str, own: Sequence[records.Span]) -> bool:
@@ -82,7 +105,7 @@ def cites_record(quote: str, record_text: str, own: Sequence[records.Span]) -> b
     Passing here implies passing verify_quote."""
     return any(
         record_text[i].isalnum()
-        for start, end in find_quotes(quote, record_text)
+        for start, end in find_quotes(quote, record_text, by_script=True)
         for a, b in own
         for i in range(max(a, start), min(b, end))
     )

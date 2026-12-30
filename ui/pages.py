@@ -24,7 +24,7 @@ from collections.abc import Collection, Iterable, Sequence
 from urllib.parse import quote as urlquote
 
 from core import pipeline
-from core.audit import challenge, near_miss, testability, zone_hold
+from core.audit import challenge, invariants, near_miss, testability, zone_hold
 from core.audit.context import ContextLine, build_context
 from core.contracts import (
     Assumption,
@@ -69,6 +69,7 @@ from core.review.status import (
     AGENT_STEP,
     CONTRADICTION_FOUND,
     GAP_TOPICS,
+    NO_ANSWER_MORE,
     NOT_TESTED,
     OWNER_ONLY,
     STALE,
@@ -82,6 +83,7 @@ from core.review.status import (
     claim_sort_key,
     claim_state,
     claim_states,
+    no_answer_line,
     queue,
     signoff,
 )
@@ -1025,7 +1027,7 @@ def claims_queue(
     lede = ""
     if proposed:
         lede = (
-            f"<p class='lede'>{proposed} claim{'s' if proposed != 1 else ''} the local model "
+            f"<p class='lede'>{proposed} claim{'s' if proposed != 1 else ''} the AI "
             "proposed wait for you to accept, edit or remove them. Nothing is audited until you "
             "accept it. <a href='/setup#claims'>Decide on Set up and run</a>.</p>"
         )
@@ -2174,6 +2176,8 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
             "The items to review do not show them all.</p>"
         )
         ev.append(_failed_check_records(conn, st, None if beside else under, counts))
+    if st.no_answer:
+        ev.append(_no_answer_block(conn, st))
     if st.untested:
         ev.append(_not_tested_block(conn, st))
         if "matches no person" in (st.not_tested or ""):
@@ -2189,7 +2193,11 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         )
     failed_cited = any(ch.outcome is CheckOutcome.FAIL and ch.record_ids for ch in st.checks)
     none_found = (
-        not groups and not st.untested and not (st.unlabeled and failed_cited) and not count_records
+        not groups
+        and not st.no_answer
+        and not st.untested
+        and not (st.unlabeled and failed_cited)
+        and not count_records
     )
     # every card's and irrelevant line's record, read in one call for the page
     sources = screen_records.Sources(conn)
@@ -2594,6 +2602,32 @@ def _failed_check_records(
         else:
             out.append(block)
     return "".join(out)
+
+
+def _no_answer_block(conn: sqlite3.Connection, st: ClaimState) -> str:
+    """The records the AI gave no usable answer about, for the examiner to read: nothing else on
+    the page says that the audit asked about them and learned nothing."""
+    ids, more = st.no_answer_shown
+    sources = screen_records.Sources(conn)
+    rows = screen_records.record_rows(conn, ids, strip=True, sources=sources)
+    how = screen_records.note(rows, sources)
+    lis = []
+    for row in rows:
+        text = invariants.record_text(conn, row.record_id) or ""
+        to = _conversation_link(row)
+        lis.append(
+            f"<li>{q(text)} · "
+            + screen_records.line(conn, row.record_id, sources, quoted=text, row=row)
+            + (f" · <a href='{e(to)}'>Open it in its conversation</a>" if to else "")
+            + "</li>"
+        )
+    if more:
+        lis.append(f"<li>{e(NO_ANSWER_MORE.format(n=more))}</li>")
+    return (
+        f"<div class='no-answer'><p>{e(no_answer_line(len(st.no_answer)))}</p>"
+        + (f"<p class='muted cited-note'>{how}</p>" if how else "")
+        + f"<ul>{''.join(lis)}</ul></div>"
+    )
 
 
 def _conversation_link(row: screen_records.Row) -> str | None:

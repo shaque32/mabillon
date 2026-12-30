@@ -14,6 +14,7 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta
 
+from eval.fidelity import no_answers
 from eval.fidelity.case_timeline import moved
 from eval.fidelity.case_words import Assumption, Claim, Item, shown
 from eval.fidelity.claim_state import CONFIRM, SUPPORT
@@ -44,7 +45,7 @@ TIERS = (
     "observed: Read straight from the extraction.",
     "derived: Worked out by code from observed records, such as a local time.",
     "inferred: A model's reading, such as a label on a record.",
-    "ai_reviewed: Accepted by the local AI reviewer. It never counts as confirmed.",
+    "ai_reviewed: Accepted by the AI reviewer. It never counts as confirmed.",
     "counsel_reviewed: Accepted by the named defense lawyer, as work product. It never counts as"
     " confirmed.",
     "confirmed: Accepted by a human expert.",
@@ -382,7 +383,7 @@ def _meanings(r: PageReader) -> list[str]:
             f"{SUPPORT} means Mabillon found records it reads as supporting the claim and no expert"
             " has accepted or dismissed them yet. Until an expert does, the verdict is unproven."
             " The labels are model output and can be wrong, so the expert checks each item. The"
-            " local AI reviewer's acceptances only sort evidence for the expert; they never make a"
+            " AI reviewer's acceptances only sort evidence for the expert; they never make a"
             " claim supported."
         )
     if CONFIRM in used:
@@ -471,7 +472,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         return [*out, UNREADABLE.format("a claim that has no verdict")]
     if _open(c) and s.support(c):
         out.append(
-            "Mabillon found supporting evidence: 0 item(s) accepted by the local AI reviewer and"
+            "Mabillon found supporting evidence: 0 item(s) accepted by the AI reviewer and"
             f" {s.support(c)} not reviewed, waiting for an expert to agree or disagree. Until an"
             " expert accepts the key evidence, the claim stays unproven."
         )
@@ -506,12 +507,16 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         )
     if why := (run.get("unlabeled") or {}).get(c.id):
         out.append(shown(why))
+    if ids := r.unanswered(c):
+        recs = [r.facts.recs[i] for i in ids[: no_answers.SHOWN]]
+        out.append(no_answers.told(len(ids)))
+        out.append([f"{r.facts.exported(f)} · {f.id}" for f in recs] + no_answers.more(len(ids)))
     if s.untested(c):
         out += [(run.get("not_tested") or {}).get(c.id) or NOT_SET_UP, HOLDINGS, r.held_files()]
     cited = _cited(c)
     if cited:
         out.append((HEADS["items"].split("|"), [_item(r, x) for x in cited]))
-    else:
+    elif not ids:
         out.append("No relevant evidence items were stored for this claim.")
     if hidden := len(c.items) - len(cited):
         out.append(f"{hidden} retrieved records were labeled irrelevant.")
@@ -803,6 +808,7 @@ def _run_part(r: PageReader) -> list[Part]:
         f"Run {run['id']}, started {run['started']}. Mabillon {_build(run)}, pipeline"
         f" {run['pipeline']}, contracts {run['contracts']}, rule version {run['rules']}, quote"
         f" check {run['config'].get('quote_check')}. {len(r.words.items)} evidence items stored;"
+        f" {run.get('irrelevant_labels')} answers called a record irrelevant;"
         f" {run.get('dropped_labels')} labels discarded; {run.get('reviewer_failures')} reviewer"
         " failures counted as dismissals.",
         (["Step", "Component"], [[k, str(v)] for k, v in sorted(run["components"].items())]),

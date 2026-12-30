@@ -163,12 +163,11 @@ VERDICTS = Group(
     open=True,
 )
 
-# The report's own legend, but for two sentences it leaves short: code proposes links as well as a
-# model labels, and the AI reviewer can also run in the cloud.
+# The report's own legend, but for one sentence it leaves short: code proposes links as well as a
+# model labels.
 _TIERS_HERE = {
     "inferred": "A reading, not a fact in the file: an AI model's label, or a link that code "
     "proposes from a name.",
-    "ai_reviewed": "Accepted by the AI reviewer. It never counts as confirmed.",
 }
 TIERS = Group(
     "tiers",
