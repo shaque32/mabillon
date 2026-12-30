@@ -63,7 +63,8 @@ METHODS = (MatchMethod.EXACT, MatchMethod.TOLERANT, MatchMethod.TRANSLITERATION)
 _LEVELS: tuple[Level, ...] = ("tolerant", "transliteration")
 _LEVEL = {MatchMethod.TOLERANT: "tolerant", MatchMethod.TRANSLITERATION: "transliteration"}
 
-ELLIPSIS_RE = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\s?\.){2,}")
+# the point of ".5" is the number's: "got it... .5 grams"
+ELLIPSIS_RE = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\.|\s\.(?!\d)){2,}")
 LABEL_END_RE = re.compile(r"[:\]\)>|]\s+|\s[-–—]\s+")
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # A number, read whole: its sign, its currency or percent sign and the marks inside it ("-$2.50",

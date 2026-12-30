@@ -1041,6 +1041,9 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("6 kilos", "5-6 kilos, no: 6 kilos"),
         ("we meet at 8", "we meet at 8 pm"),
         ("nuzhno 2", "нужно 2 кило"),
+        ("got it... .5 grams", "got it... .5 grams"),
+        ("ok. . .5 grams now", "ok. . .5 grams now"),
+        ("got it ... .5 grams", "got it, he said, .5 grams"),
     ],
 )
 def test_a_whole_number_at_either_end_is_found(conn, quoted, held) -> None:
