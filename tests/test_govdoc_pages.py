@@ -648,7 +648,20 @@ def test_a_field_on_a_scan_is_read_once_inside_its_line(tmp_path, monkeypatch):
     assert [t for *_, t in r.typed] == ["not"]
 
 
-def test_text_recognition_draws_no_field(tmp_path):
+def _drawn(monkeypatch) -> dict:
+    """Text recognition that finds nothing, and the picture it was given."""
+    got: dict = {}
+
+    def run(argv, *, input=b"", **_):  # noqa: A002 - subprocess.run's own word
+        got["picture"] = input
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(g.subprocess, "run", run)
+    monkeypatch.setattr(g.Tesseract, "_exe", lambda self: "tesseract")
+    return got
+
+
+def test_text_recognition_draws_no_field(tmp_path, monkeypatch):
     """What is typed into a field is read from the file; drawn too, it would be read twice."""
     pdf = pdfium.PdfDocument(write(tmp_path / "a.pdf", form(tall=1)))
     pdf.init_forms()
@@ -665,11 +678,8 @@ def test_text_recognition_draws_no_field(tmp_path):
             seen.update(how)
             return self.page.render(**how)
 
-    exe = tmp_path / "tess"
-    exe.write_text("#!/bin/sh\ncat > /dev/null\n")
-    exe.chmod(0o755)
-    monkey = g.Tesseract(str(exe))
-    assert monkey.words(Page(pdf[0])) == []  # type: ignore[arg-type]
+    _drawn(monkeypatch)
+    assert g.Tesseract().words(Page(pdf[0])) == []  # type: ignore[arg-type]
     assert seen["may_draw_forms"] is False and seen["draw_annots"] is False
 
 
@@ -825,19 +835,16 @@ def test_a_scan_that_text_recognition_cannot_read_says_so(tmp_path, monkeypatch)
         parse(write(tmp_path / "b.pdf", scan))
 
 
-def test_a_very_large_page_is_drawn_small_enough(tmp_path):
+def test_a_very_large_page_is_drawn_small_enough(tmp_path, monkeypatch):
     c = canvas.Canvas(str(tmp_path / "a.pdf"), pagesize=(14400, 14400), invariant=1)
     c.rect(1000, 1000, 9000, 9000, fill=1)
     c.showPage()
     c.save()
     page = pdfium.PdfDocument(tmp_path / "a.pdf")[0]
     assert pdf_page.shows_marks(page)
-    exe = tmp_path / "tess"
-    exe.write_text(f"#!/bin/sh\nhead -c 24 > {tmp_path}/head\ncat > /dev/null\n")
-    exe.chmod(0o755)
-    g.Tesseract(str(exe)).words(page)
-    head = (tmp_path / "head").read_bytes()
-    assert int.from_bytes(head[16:20]) <= g.OCR_MAX_SIDE
+    got = _drawn(monkeypatch)
+    g.Tesseract().words(page)
+    assert 0 < int.from_bytes(got["picture"][16:20]) <= g.OCR_MAX_SIDE  # a PNG's width
 
 
 def test_the_report_and_the_tracer_go_by_the_last_import():
