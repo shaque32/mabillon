@@ -19,6 +19,7 @@ from eval.fidelity.check_counts import Counts
 from eval.fidelity.levelled import level, placed
 from eval.fidelity.near_misses import texts_in
 from eval.fidelity.numbers import numbers
+from eval.fidelity.other_numbers import with_another
 from eval.fidelity.printed_beside import words
 from tests import test_page_faults as product
 
@@ -125,17 +126,115 @@ def test_the_products_own_pairs_are_read_the_same(monkeypatch, quoted, held) -> 
 def test_random_quotes_are_read_the_same(monkeypatch) -> None:
     r = random.Random(12)  # noqa: S311 - test data
     seen = 0
-    for _ in range(4000):
+    for _ in range(6000):
         messages = [_message(r) for _ in range(r.randint(1, 3))]
         if r.random() < 0.1:
             messages[0] += TEXTS_APART + _message(r)
         if r.random() < 0.3:
             messages.append(re.sub("[$%\u20ac]", "", messages[0]))
         quote = _quote(r, r.choice(messages))
+        if r.random() < 0.3:  # another number than the message's
+            quote = re.sub(r"\d+", lambda m: r.choice((m[0], "900", "7")), quote)
         if words(quote):
             seen += 1
             assert _differ(monkeypatch, quote, messages) == [], (quote, messages)
-    assert seen > 3500
+    assert seen > 5000
+
+
+# a line of an exhibit, a message, and whether it holds the whole line but for its numbers, so that
+# the words after the colon are not found alone
+OTHER = (
+    ("we want 2: call me now", "we want 2 1/2: call me now", True),
+    ("$500 for the car: call me now", "\u20ac500 for the car: call me now", True),
+    ("he owes 900 - call me now", "he owes 500 - call me now", True),
+    # the last words are held too, with a sign of their own: the search meets them first
+    ("Petrov: 500 to the lot", "Petrov $500 to the lot", True),
+    ("he owes - 900: call me now", "he owes - 500: call me now", True),
+    ("Petrov: 900 - call me now", "Petrov: 500 - call me now", True),
+    ("he owes 900 ... car: call me now", "he owes 500 for the car: call me now", True),
+    ("he owes 900 . . . .5 now: call me", "he owes 500 for .5 now: call me", True),
+    ("call him: bring 900 now", "call him: bring 500 now", True),  # the number stands after it
+    ("3) call me now", "4) call me now", True),  # a numbered line may be the message's own
+    ("8:14 PM 3: call me now", "8:14 PM 4: call me now", True),
+    ("come at 8.30: call me now", "come at 8:30: call me now", True),
+    ("3, 4: call me now", "3 4: call me now", True),
+    ("3 4: call me now", "3 4 5: call me now", True),
+    ("ring 919-555-0142: call me now", "ring (919) 555 0142: call me now", True),
+    ("Petrov: call me now", "call me now", False),
+    ("Petrov 900: call me now", "call me now", False),
+    ("Petrov: call me now", "Orlov: call me now", False),
+    ("he owes five: call me now", "he owes 5: call me now", False),  # a word, and no number
+    ("he owes 500: call me now", "he owes 500: call me now", False),
+    ("he owes 500: call me now", "he owes 500, call me now", False),
+    ("he owes \u20ac 5: call me now", "he owes \u20ac5: call me now", False),
+    ("he owes 5 - 6: call me now", "he owes 5-6: call me now", False),
+    ("he owes 20  000: call me now", "he owes 20\u00a0000: call me now", False),
+    ("Petrov 8:14 PM: call me now", "Petrov 9:20 PM: call me now", False),  # a printed label
+    ("3/14/2026 8:14: call me now", "3/14/2026 8:15: call me now", False),
+    ("3/14/2026 500: call me now", "3/14/2026 900: call me now", True),  # its date is the label's
+    ("3/14/2026 500: call me now", "3/15/2026 900: call me now", False),
+    ("March 3, 2026 500: call me now", "March 3, 2026 900: call me now", True),
+    # a list's number in front of the message's own
+    ("3) 437193 is your code", "892734 is your code", False),
+    ("3) 437193 is your code", "4) 437193 is your code", True),
+    ("3) 437193 is your code", "3) 892734 is your code", True),
+    ("he owes 5 - 6: call me now", "he owes 7 - 8: call me now", True),
+    ("3: 500 - 600", "4: 500 - 700", False),  # no word that a message could be known by
+    # a number inside a message is no list's, unless the same mark stands behind it
+    ("500: call me now", "he owes 500.50: call me now", True),
+    ("500 - call me now", "he owes 700 \u2014 call me now", True),
+    ("3) call me now", "ok\n4) call me now", True),
+)
+
+
+@pytest.mark.parametrize("line", ["2) call me", "Petrov: 2) call me", "2 - call me", "[2] call me"])
+@pytest.mark.parametrize(
+    "held", ["after 5 call me", "it's 2:30 call me", "at 5, 6 call me", "at 7, call me"]
+)
+def test_a_lists_number_is_not_one_inside_a_message(monkeypatch, line, held) -> None:
+    assert not with_another(held, line, line.index("call"))
+    assert _differ(monkeypatch, line, ["call me", held]) == []
+
+
+@pytest.mark.parametrize(("line", "held", "other"), OTHER)
+def test_a_line_held_but_for_a_number_is_not_found_by_its_last_words(
+    monkeypatch, line, held, other
+) -> None:
+    front = max(m.end() for m in re.finditer(r"[:)-] ", line))
+    assert with_another(held, line, front) is other
+    assert _differ(monkeypatch, line, [held]) == []
+    # nor in a message that holds no more than those words, while the first one is in the case
+    assert _differ(monkeypatch, line, [held, line[front:]]) == []
+
+
+# numbers of which none is written as another is
+FORMS = (
+    "500 500.50 500,50 1500 1,500 1.500 -500 +500 $500 \u20ac500 500\u20ac 50% 50 5.50 5,50 550"
+    " 5-50 5/50 500k 500\u043a 500th \u00bd 2\u00bd 2 #2"
+).split() + ["2 1/2", "2 500", "1 500", "2 1 2"]
+FRONTS = ("{}", "owe him {}", "Petrov {}", "Petrov: {}", "{} for the car", "item {}, lot 7")
+
+
+@pytest.mark.parametrize("mark", [": ", ") ", "] ", "> ", "| ", " - ", " \u2013 ", " \u2014 "])
+def test_no_two_numbers_written_apart_are_one(monkeypatch, mark) -> None:
+    """Every pair of forms, in front of the mark and behind it."""
+    r = random.Random(mark)  # noqa: S311 - test data
+    for front in FRONTS:
+        for a in FORMS:
+            line = front.format(a) + mark + "call me now"
+            at = len(line) - len("call me now")
+            assert not with_another(line, line, at), line
+            for b in FORMS:
+                held = front.format(b) + mark + "call me now"
+                same = a.strip("#") == b.strip("#")
+                assert with_another(held, line, at) is not same, (line, held)
+                behind = [f"{front.format(7)}{mark}bring {x} now" for x in (a, b)]
+                assert with_another(behind[1], behind[0], at) is not same, behind
+        for a, b in zip(r.sample(FORMS, 6), r.sample(FORMS, 6), strict=True):
+            if {a, b} == {"500k", "500\u043a"}:
+                continue  # the whole line is found, one alphabet read as the other
+            line, held = (front.format(x) + mark + "call me now" for x in (a, b))
+            assert _differ(monkeypatch, line, [held, "call me now"]) == [], (line, held)
 
 
 def test_random_numbers_are_read_whole_the_same() -> None:

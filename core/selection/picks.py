@@ -30,7 +30,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Collection, Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import combinations
@@ -45,14 +45,18 @@ from core.identity.aliases import key as alias_key
 from core.identity.aliases import stored as stored_aliases
 from core.restore.fold import fold
 from core.restore.match import (
+    LONG_NUMBER,
     NUMBER,
     WORD_RE,
     Found,
     Index,
     Outcome,
+    between_groups,
     core_groups,
+    digits_at,
     find_every,
     segments,
+    spaced_thousands,
     whole_numbers,
 )
 from core.restore.store import load_excerpts, load_exhibits, tally
@@ -188,6 +192,9 @@ class _Words:
     # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
     # page that shows the same quotes again does not read every message for them again
     looked: dict[tuple[str, bool], tuple[Outcome, tuple[_Net, ...]]] = field(default_factory=dict)
+    # per message, by its place in the index: its tokens, and where no quote may begin or end
+    parts: dict[int, str] = field(default_factory=dict)
+    whole: dict[int, tuple[str, dict[int, bool]]] = field(default_factory=dict)
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -248,26 +255,40 @@ def _parts(folded: str) -> str:
     return " " + " ".join(part for part, _a, _b in _tokens(folded)) + " "
 
 
-def _held_whole(parts: list[str], text: str) -> bool:
-    """The parts are in a message's text in order, and none begins or ends inside a number of it
-    ("have, 2" is not in "have 2 1/2")."""
+def _whole_parts(text: str) -> tuple[str, dict[int, bool]]:
+    """The tokens of a message's text as _parts gives them, and where in them no quote may begin or
+    end: inside a number ("have, 2" is not in "have 2 1/2"). True where one may that has seven
+    digits or more of the number, as in the matcher (cuts_short)."""
     f = fold(text)
-    numbers = whole_numbers(text)
-    seq, inside, end = " ", set(), 0
+    numbers = (*whole_numbers(text), *spaced_thousands(text))
+    seq, end = " ", 0
+    inside: dict[int, bool] = {}
     for part, a, b in _tokens(f.text):
         start, stop = f.span(a, b)
-        if any(x < end and start < y for x, y in numbers):
-            inside.add(len(seq) - 1)  # the space before this part is within one number
+        if held := [n for n in numbers if n[0] < end and start < n[1]]:
+            # the space before this part is within one number
+            inside[len(seq) - 1] = all(between_groups(text, start, n) for n in held)
         seq += part + " "
         end = stop
-    return _in_order(parts, seq, inside)
+    return seq, inside
 
 
-def _in_order(pieces: list[str], seq: str, inside: Collection[int] = ()) -> bool:
+_NONE: Mapping[int, bool] = {}
+
+
+def _may_part(piece: str, long: bool | None, last: bool = False) -> bool:
+    """Whether a piece may begin, or with last end, at a place: None where no number is cut."""
+    return long is None or (long and digits_at(piece.strip(), last) >= LONG_NUMBER)
+
+
+def _in_order(pieces: list[str], seq: str, inside: Mapping[int, bool] = _NONE) -> bool:
     pos = 0
     for piece in pieces:
         i = seq.find(piece, pos)
-        while i >= 0 and (i in inside or i + len(piece) - 1 in inside):
+        while i >= 0:
+            end = i + len(piece) - 1
+            if _may_part(piece, inside.get(i)) and _may_part(piece, inside.get(end), last=True):
+                break
             i = seq.find(piece, i + 1)
         if i < 0:
             return False
@@ -290,11 +311,18 @@ def _net(text: str, start: int, end: int, index: Index) -> _Net:
     if not pieces:
         return _Net(start, frozenset(), frozenset())
     same, every = [], []
-    bodies = zip(index.bodies, _words_of(index).seq, index.folded("tolerant"), strict=True)
-    for body, seq, folded in bodies:
+    w = _words_of(index)
+    bodies = zip(index.bodies, w.seq, index.folded("tolerant"), strict=True)
+    for i, (body, seq, folded) in enumerate(bodies):
         if pieces[0] in seq and _in_order(pieces, seq):
             every.append(body.record_id)
-            if _in_order(parts, _parts(folded)) and _held_whole(parts, body.text):
+            if i not in w.parts:
+                w.parts[i] = _parts(folded)
+            if not _in_order(parts, w.parts[i]):
+                continue
+            if i not in w.whole:
+                w.whole[i] = _whole_parts(body.text)
+            if _in_order(parts, *w.whole[i]):
                 same.append(body.record_id)
     return _Net(start, frozenset(same), frozenset(every))
 
@@ -372,6 +400,12 @@ def look_up(
     # a label alone say nothing (as in find_every)
     refused = min(outcome.cut.values(), default=len(words))
     nets_found = tuple(n for n in nets_found if n.start <= refused)
+    # the same words behind another number are not the same with other punctuation
+    behind = outcome.behind
+    nets_found = tuple(
+        n._replace(same=n.same - {rid for rid, at in behind.items() if at <= n.start})
+        for n in nets_found
+    )
     loose = frozenset().union(*(n.same for n in nets_found)) - matched
     held = [(n.start, n.every) for n in nets_found]
     # held only by cutting a number short; in Cyrillic and Latin letters, the words alone miss it
@@ -386,8 +420,9 @@ def look_up(
     if loose:
         held = [(n.start, n.same) for n in nets_found]
     first = nets_found[0].start if nets_found else 0
-    # held only from after a label
-    rest = (loose or near).difference(*(ids for start, ids in held if start <= first))
+    # held only from after a label; behind another number, what is in front was compared
+    compared = {rid for rid, at in behind.items() if at == outcome.cut.get(rid)}
+    rest = (loose or near).difference(compared, *(ids for start, ids in held if start <= first))
     before = next((words[:start].strip() for start, ids in held if ids & rest), "")
     text = " ".join(words.split())
     part = (
