@@ -17,9 +17,11 @@
     original record that states it, and the file's hash, type, phone model, the document's pages
     and each verdict's reasons to the originals (`original_fields.py`, new);
   - refuses "Every model step runs on this computer" on a case whose questions were sent out.
+  And it lists, beside its result, each table of an extraction whose columns it does not know, with
+  its number of rows ("held to its row only"), so a clean trace never hides a looser check.
 - Where: local only
-- Verified: 2026-12-30, cloud container, $0, no model call, on 9ef15870 (#401) with this change: 777 tests
-  of the tracer, its counts and the changelog pass. 84 of them are new and plant the faults. The 14
+- Verified: 2026-12-30, cloud container, $0, no model call, on 9ef15870 (#401) with this change: 781 tests
+  of the tracer, its counts and the changelog pass. 88 of them are new and plant the faults. The 14
   recheck faults stored in a copy of the Android 13 case: 13 named, the other is the deleted mark
   below. The four practice cases of the public phones, seven exhibits in each, redrawn as cloud
   cases: only the faults listed under Open (Android 13, drawn with no key, 376; iOS 15 168; v5 268
@@ -30,7 +32,7 @@
   people of a chat shown as its title; quiet stretches hidden by a message dated 1972; "Every
   model step runs on this computer" on a cloud case opened with no key. A record's deleted mark is
   compared with nothing, as no page prints it. LEAPP columns are known by name, so a table that
-  names them another way is held to its row only. Still not read: Set up and run, the app's
+  names them another way is held to its row only, and listed; the practice cases have none. Still not read: Set up and run, the app's
   Exhibits screens, the request letter, a quoted message's context page, Audit log, Activity,
   Settings, Help, a reviewed case.
 - Affects: none (evaluation only)
