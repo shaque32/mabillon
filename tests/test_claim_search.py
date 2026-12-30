@@ -963,6 +963,39 @@ def test_a_scoped_bundle_still_verifies(audited, tmp_path, include):
     conn.close()
 
 
+@pytest.mark.parametrize("include", [None, ["prompts"], ["records"], ["records", "prompts"]])
+def test_only_prompts_and_records_together_ship_what_the_search_was_shown(tmp_path, include):
+    """The claim search's prompts print messages no item cites: a bundle with the prompts and not
+    the records has none of them, in its model calls or in the requests its log keeps, also not of
+    a request that got no answer."""
+    import zipfile
+
+    from core.audit._local_model import SENT_ACTION
+
+    conn = rp.build_case("case01", tmp_path / "case01.db")
+    comps = _components(conn, on=False)
+    comps.claim_search = cs.create(conn, cloud_model=_Cloud(conn, [ASK, GOOD]), template=PROMPT)
+    pipeline.run_audit(conn, comps, claim_ids=["C05"])
+    lost = _Cloud(conn, [])
+    request = lost.request(PROMPT.split("{", 1)[0] + "Friday 8pm usual spot", None)
+    audit_log.append(conn, datetime.now(UTC), "system", SENT_ACTION, {"request": request})
+    other = lost.request("Another job's prompt", None)
+    audit_log.append(conn, datetime.now(UTC), "system", SENT_ACTION, {"request": other})
+    conn.commit()
+    path = _export(conn, tmp_path / "b.zip", include=include)
+    assert not failed(verify_bundle(path))
+    with zipfile.ZipFile(path) as z:
+        calls = z.read("tables/model_calls.jsonl").decode()
+        log = z.read("tables/audit_log.jsonl").decode()
+    prompts = "prompts" in (include or [])
+    both = include == ["records", "prompts"]
+    opening = json.dumps(PROMPT[:80])[1:-1]
+    assert (opening in calls) == both and (opening in log) == both
+    assert ("Friday 8pm" in log) == both
+    assert ("Another job's prompt" in log) == prompts
+    conn.close()
+
+
 def _forge(conn, action: str, **change) -> None:  # noqa: ANN001
     seq, raw = conn.execute(
         "SELECT seq, payload_json FROM audit_log WHERE action = ? ORDER BY seq LIMIT 1", (action,)

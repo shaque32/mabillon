@@ -32,7 +32,9 @@ examiner includes it (PARTS; "all" is the whole case):
                  (they hold the prompts sent)
     records      the rest of the phone: every record, thread and account no shipped row cites,
                  and what the claim search asked and proposed (claim_search.round and
-                 claim_search.answer entries: they quote records no verdict rests on)
+                 claim_search.answer entries: they quote records no verdict rests on). Its model
+                 calls and cloud.sent entries print those records too, so they take both parts:
+                 prompts and records
     history      earlier audit runs' assumptions, checks, evidence, reviews and verdicts
     feedback     the expert's flags about Mabillon (flag.add, flag.withdraw entries)
     activity     the examiner's page views (view entries, core/review/activity.py), which name
@@ -361,6 +363,15 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
                 )
             )
         keep["model_calls"] = {r for i, r in calls.items() if i in behind}
+    elif "records" not in inc:  # the claim search's prompts print records that no item cites
+        keep["model_calls"] = {
+            r
+            for (r,) in conn.execute(
+                "SELECT rowid FROM model_calls WHERE model_run_id NOT IN"
+                " (SELECT id FROM model_runs WHERE purpose = ?)",
+                (claim_search.PURPOSE,),
+            )
+        }
 
     # Records: those the shipped rows cite, with the rows shown beside them.
     if "records" not in inc:
@@ -425,10 +436,13 @@ def plan(conn: sqlite3.Connection, run: dict[str, Any], include: tuple[str, ...]
 
     # The audit log: every entry, less those about rows left out.
     withheld_log: dict[int, dict[str, str]] = {}
+    of_search = claim_search.sent(conn)
     for seq, at, actor, action, p in log:
         why = None
         if action == "cloud.sent" and "prompts" not in inc:
             why = "prompts"
+        elif action == "cloud.sent" and "records" not in inc and of_search(p.get("request")):
+            why = "records"
         elif action in ("evidence.decide", withheld.ACTION) and p.get("evidence_id") not in kept_ev:
             why = left.get(str(p.get("evidence_id")), "history")
         elif action in claim_search.PROPOSALS and "records" not in inc:

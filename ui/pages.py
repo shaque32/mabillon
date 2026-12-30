@@ -2178,7 +2178,9 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         ev.append(_failed_check_records(conn, st, None if beside else under, counts))
     if st.untested:
         ev.append(_not_tested_block(conn, st))
-        ev.append(_claim_words(conn, st, searched is not None and bool(searched.searches)))
+        ev.append(
+            _claim_words(conn, st, bool(searched) and any(x["ok"] for x in searched.searches))
+        )
         if "matches no person" in (st.not_tested or ""):
             ev.append(
                 "<p><a href='/identities'>Add the name on Identities</a>; the next audit can then "
@@ -2937,7 +2939,7 @@ def _claim_search_card(
         _claim_part(page, conn, x, p, sources, back, prev)
         for prev, p in zip(above, x.parts, strict=False)
     )
-    n = len(x.searches)
+    n = sum(bool(a["ok"]) for a in x.searches)  # one that could not run searched nothing
     lead = (
         f"<p>Proposed{by} after {n} search{'' if n == 1 else 'es'} of the phone records. Read the "
         "records, then accept or reject each part. <strong>Your decision is logged and does not "

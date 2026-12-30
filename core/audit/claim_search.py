@@ -828,6 +828,28 @@ def replay(
         return (seen[-1] if seen else Outcome(claim.id, row_sha256(claim), marker)), False
 
 
+def sent(conn: sqlite3.Connection) -> Callable[[object], bool]:
+    """Whether a logged cloud request is one of the claim search's: it holds the signed prompt's
+    opening words, or a prompt stored for the step (a send that got no answer stores none)."""
+    opening = load_prompt(PROMPT_FILE).split("{", 1)[0]
+    stored = {
+        p
+        for (p,) in conn.execute(
+            "SELECT prompt FROM model_calls WHERE model_run_id IN"
+            " (SELECT id FROM model_runs WHERE purpose = ?)",
+            (PURPOSE,),
+        )
+    }
+
+    def held(x: object) -> bool:
+        if isinstance(x, str):
+            return x in stored or opening in x
+        inner = x.values() if isinstance(x, Mapping) else x if isinstance(x, list | tuple) else ()
+        return any(map(held, inner))
+
+    return held
+
+
 def missing_from_prompt(
     conn: sqlite3.Connection, prompt: str, claim: Claim, before: Sequence[Asked], cut: Sequence[int]
 ) -> list[str]:

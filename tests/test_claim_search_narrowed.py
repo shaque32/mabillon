@@ -1,0 +1,136 @@
+"""A count is of every record its own words fit: a search kept to one way, phone, person, app,
+length, day or word that the claim does not name finds fewer, and proves no such count. Synthetic
+case01 only; nothing here asks a model."""
+
+from __future__ import annotations
+
+import pytest
+
+from core.audit.claim_answer import AnswerCheck, ClaimAnswer
+from eval import run_pipeline as rp
+
+ONE = {"phone": "item1"}
+MARCH = {"after": "2026-03-01 00:00", "before": "2026-03-31 00:00"}
+SEIZED = "The phone was seized on June 1, 2025."
+PERIOD = "From March 1, 2026 through March 30, 2026, agents reviewed the calls on Item 1."
+
+
+@pytest.fixture(scope="module")
+def says(tmp_path_factory):  # noqa: ANN001, ANN201
+    conn = rp.build_case("case01", tmp_path_factory.mktemp("narrow") / "case01.db")
+
+    def of(claim: str, kind: str, filters: dict, document: str | None = None, finding="shown",
+           cited: int = 0, n: int | None = None) -> str:  # fmt: skip
+        """What is said against a claim whose {n} is what the search finds; "" when it passes."""
+        check = AnswerCheck(conn)
+        found = check.search.run(kind, filters)
+        assert found.total > 1
+        claim = claim.format(n=f"{found.total if n is None else n:,}")
+        one = {
+            "words": claim, "finding": finding, "confirm": None, "why": "See the search.",
+            "records": [{"id": i, "quote": ""} for i in sorted(found.ids)[:cited]],
+            "searches": [{"search": kind, "filters": filters, "found": found.total}],
+        }  # fmt: skip
+        check.who.document = document
+        return " / ".join(check.problems(claim, ClaimAnswer.model_validate({"parts": [one]})))
+
+    yield of
+    conn.close()
+
+
+CALLS = [
+    "There were {n} calls on Item 1.",
+    "Item 1 recorded {n} calls.",
+    "The user of Item 1 had {n} calls.",
+    "The number of calls on Item 1 was {n}.",
+    "There are {n} calls in the call log of Item 1.",
+    "Item 1 holds {n} calls that agents extracted.",
+    "The target phone made or received {n} calls.",
+    "PETROV had {n} calls on Item 1.",
+]
+MESSAGES = [
+    "There were {n} messages on Item 1.",
+    "The user of Item 1 had {n} messages.",
+    "Item 1 contains {n} messages.",
+    "The number of messages on Item 1 was {n}.",
+]
+
+
+@pytest.mark.parametrize("document", [None, SEIZED])
+@pytest.mark.parametrize("claim", CALLS)
+def test_a_narrower_search_proves_no_count_of_calls(says, claim: str, document: str | None):
+    assert says(claim, "calls", ONE, document) == ""  # all 18 of them
+    for less in (
+        {"direction": "incoming"}, {"direction": "outgoing"}, {"from": "PETROV"},
+        {"with": "+12125550133"}, {"max_seconds": "30"}, {"min_seconds": "60"}, MARCH,
+        {"direction": "incoming", **MARCH},
+    ):  # fmt: skip
+        assert "fit that" in says(claim, "calls", {**ONE, **less}, document), less
+
+
+@pytest.mark.parametrize("document", [None, SEIZED])
+@pytest.mark.parametrize("claim", MESSAGES)
+def test_a_narrower_search_proves_no_count_of_messages(says, claim: str, document: str | None):
+    assert says(claim, "messages", ONE, document) == ""
+    for less in (
+        {"direction": "incoming"}, {"from": "PETROV"}, {"app": "Telegram"}, {"text": "need"}, MARCH,
+    ):  # fmt: skip
+        assert "fit that" in says(claim, "messages", {**ONE, **less}, document), less
+
+
+@pytest.mark.parametrize("kind", ["calls", "messages"])
+@pytest.mark.parametrize("where", ["", " across both phones"])
+def test_one_phone_is_not_every_phone(says, kind: str, where: str):
+    claim = f"There were {{n}} {kind}{where}."
+    assert says(claim, kind, {}) == ""
+    assert "fit that" in says(claim, kind, ONE)
+
+
+@pytest.mark.parametrize(("claim", "kind", "filters"), [
+    ("There were {n} incoming calls on Item 1.", "calls", {"direction": "incoming"}),
+    ("Item 1 recorded {n} incoming messages.", "messages", {"direction": "incoming"}),
+    ("There were {n} calls from PETROV on Item 1.", "calls", {"from": "PETROV"}),
+    ("Item 1 made {n} calls.", "calls", {"direction": "outgoing"}),
+    ("There were {n} Telegram messages on Item 1.", "messages", {"app": "Telegram"}),
+    ("There were {n} calls on Item 1 between March 1, 2026 and March 30, 2026.", "calls", MARCH),
+    ("The phone logged {n} calls.", "calls", {}),
+])  # fmt: skip
+def test_a_limit_the_claim_names_may_narrow_its_search(says, claim, kind, filters):  # noqa: ANN001
+    for document in (None, SEIZED):
+        assert says(claim, kind, {**ONE, **filters}, document) == ""
+
+
+def test_the_document_gives_a_period_only_to_a_claim_that_speaks_of_it(says):
+    for claim in ("There were {n} calls on Item 1.", "Item 1 recorded {n} calls."):
+        for document in (None, SEIZED, PERIOD):
+            assert "fit that" in says(claim, "calls", {**ONE, **MARCH}, document)
+    claim = "There were {n} calls on Item 1 during that period."
+    assert says(claim, "calls", {**ONE, **MARCH}, PERIOD) == ""
+    for document in (None, SEIZED, PERIOD + " Another ran from May 1, 2026 through May 9, 2026."):
+        assert "fit that" in says(claim, "calls", {**ONE, **MARCH}, document)
+    less = {**ONE, **MARCH, "direction": "incoming"}
+    assert "fit that" in says(claim, "calls", less, PERIOD)
+
+
+def test_an_event_the_document_dates_bounds_a_count_during_it(says):
+    document = (
+        'Agents watched the lot from March 1, 2026 through March 30, 2026 (the "SURVEILLANCE").'
+    )
+    claim = "During the SURVEILLANCE, Item 1 recorded {n} calls."
+    assert says(claim, "calls", {**ONE, **MARCH}, document) == ""
+    assert "fit that" in says(claim, "calls", {**ONE, "direction": "incoming"}, document)
+
+
+def test_a_narrower_search_makes_no_right_count_differ(says):
+    claim = "There were {n} calls on Item 1."
+    for less in ({"direction": "incoming"}, {"from": "PETROV"}, MARCH):
+        why = says(claim, "calls", {**ONE, **less}, finding="differs", cited=3, n=18)
+        assert "holds '18 calls' as the claim counts it" in why
+    assert says(claim, "calls", ONE, finding="differs", cited=3, n=12) == ""
+
+
+@pytest.mark.parametrize("n", ["1500", "2500", "1032", "10310"])
+def test_a_number_with_no_comma_is_a_count_too(says, n: str):
+    for claim in (f"There were {n} messages on Item 1.", f"Item 1 holds {n} messages."):
+        assert f"'{n} messages'" in says(claim, "messages", ONE)
+    assert says("There were 1031 messages on Item 1.", "messages", ONE) == ""

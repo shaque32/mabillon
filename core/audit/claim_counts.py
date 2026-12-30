@@ -161,6 +161,15 @@ _COUNT = re.compile(
     re.I,
 )
 _PLURAL = re.compile(r"s$", re.I)
+# before a number of four figures or more that stands for how many: "there were 1500 messages"
+_MANY = re.compile(
+    r"(?:^|[.;:] |\b(?:were|was|are|is|had|has|have|total of|sum of|some|about|around|over|nearly"
+    r"|almost|roughly|approximately|exactly|only|than|least|most|all|the|these|those|and"
+    r"|(?:hold|contain|show|list|log|record|store|include|make|place|send|receive|exchange|trade"
+    r"|extract|recover|find|count)(?:s|e?d)?|held|shown|made|sent|found|got|logged|logging"
+    r"|containing|holding|including|totall?ing|numbered) )$",
+    re.I,
+)
 # a number that something is counted by, in a form that `counts` may not read: "one hundred times"
 _SEEN = re.compile(
     rf"(?<![\w,.@#$/-])(?:{NUMBER}(?: or so|[- ]odd|[- ]plus)"
@@ -397,7 +406,9 @@ def counts(claim: str, flat: str) -> list[Count]:
     telephone and bracketed figures blanked, every other character in its place."""
     found: dict[int, Count] = {}
     for m in _COUNT.finditer(flat):
-        if _COMPARES.match(flat[m.end("n") :]) or re.fullmatch(r"\d{4,}", m["n"]):
+        if _COMPARES.match(flat[m.end("n") :]):
+            continue
+        if re.fullmatch(r"\d{4,}", m["n"]) and not _MANY.search(flat[: m.start("n")]):
             continue  # "from 22000 came two codes": a short code or a year
         if re.search(r"\b(?:contact|saved|stored|phone ?book|address)\b", m[0], re.I):
             continue  # core/audit/claim_content.py counts what a phone saves
@@ -796,7 +807,8 @@ class Period:
     first: date | None = None  # its first and last day, where the claim gives them a year
     last: date | None = None
     loose: bool = False  # the words may speak of hours that `holds` does not read
-    silent: bool = False  # nothing says when: every record there is counts
+    silent: bool = False  # no day that code can derive: every record there is counts
+    hinted: bool = False  # some word of the claim may yet say when, as "that night" does
     also: tuple[Period, ...] = ()  # the days of each other fair reading of the same words
     listed: tuple[date, ...] = ()  # each day the words name, when they name more than one alone
 
@@ -1428,7 +1440,7 @@ def miscounted(
                 mine = counter.fitting(claim, c, cited, when, wide.on(base))
                 whys.append(_verdict(c, mine, finding, logged))
                 # and no part cites more than five, nor says which "two of them" are
-                if (c.n > 5 or c.short) and c.n <= got.high:
+                if (c.n > 5 or c.short) and c.n <= got.high and not wide.narrowed(c):
                     whys.append("")
         # what one fair reading of the words fits, another does not take away
         why = "" if finding == "shown" and "" in whys else next(filter(None, whys), "")
@@ -1617,6 +1629,36 @@ _PASSED = re.compile(r"\b(?:was|were) (received|sent)\b(?! (?:by|from|to)\b)")
 _LABEL = re.compile(  # the last digits of a number, or a handle
     r"(?<![\w.,:/$-])\d{4}(?![\w/$-]|[.,:]\d)|(?<![\w.@])[a-z][\w-]*[._][\w.-]*\w(?![\w@])"
 )
+_WAY_SAID = re.compile(
+    r"\b(?:incoming|outgoing|inbound|outbound|received|sent|placed|made|dial+ed|missed|unanswered"
+    r"|declined|rejected|called|texted|wrote|messaged|got|from|to|by)\b",
+    re.I,
+)
+_A_SIDE = re.compile(r"\b(?:from|to|with|by|between) (?!(?:both|all|the two|either|each)\b)", re.I)
+_EITHER_WAY = re.compile(
+    r"\b(?:made|placed|sent|dial+ed|outgoing|to|received|incoming|from) (?:and|or) (?:made|placed"
+    r"|sent|outgoing|received|incoming|from|to|got)\b",
+    re.I,
+)
+_NOBODY = re.compile(  # words that `_WHO_ELSE` has, where they speak of no person
+    rf"\bthe (?:sole |only |primary )?user of\b|\bnumber of\b"
+    rf"|\btarget (?=(?:tele|cell)?phone|device)|\b(?:{_NOUN}) that\b"
+    r"|\bthat (?=period|span|stretch|time|month|week|day|year|date)",
+    re.I,
+)
+_THE_PHONE = re.compile(
+    r"\bthe (?:(?:seized|target|subject) )?(?:tele|cell)?(?:phone|device|handset)\b"
+    r"(?! (?:numbers?|calls?)\b)",
+    re.I,
+)
+_PHONE_SAID = re.compile(
+    r"\b(?:phone|device|handset|cellphone|telephone|extraction|report)\b", re.I
+)
+_BOTH_PHONES = re.compile(
+    r"\b(?:both|all|either|each|two|three) (?:of the )?(?:tele|cell)?(?:phones?|devices?|handsets?"
+    r"|extractions?|reports?)\b",
+    re.I,
+)
 _MOST = 5000  # so many records at most are read again for one count
 _BY_PHONE = re.compile(
     r"\b(?:phone|telephone|cell(?:ular|phone)?|regular|toll)(?:'s)? (?:\w+ )?"
@@ -1665,6 +1707,11 @@ class _Wide:
             same = [r for r in rows if (r.direction == "outgoing") == (went[0] == "sent")]
             if {r.id for r in cited} <= {r.id for r in same}:
                 out.append(same)
+        if not when.bounded and re.search(r"\bincoming\b", self._told(c), re.I):
+            # a log may mark those that nobody took "missed", and beside them the others "incoming"
+            taken = [r for r in rows if r.group or r.direction != "missed"]
+            if len(taken) < len(rows):
+                out.append(taken)
         if not _VOICEMAIL.search(self.claim[slice(*c.scope)] + c.said):
             # "called twice and left a voicemail": it is an entry of its own, and may be no call
             spoken = [r for r in rows if r.group or search.kind_of(r) != "voicemail"]
@@ -1691,12 +1738,17 @@ class _Wide:
             return [r for g in got.groups for r in g] or None
         words = [self.flat[x[0] : x[1]] for x in (c.scope, c.head)]
         said = " ".join(words)
-        if when.silent and _THOSE.search(self.claim[max(0, c.at - 8) : c.at]):
-            when = replace(when, silent=False)  # "two of the four messages": told of elsewhere
+        # "two of the four messages": told of elsewhere
+        those = bool(_THOSE.search(self.claim[max(0, c.at - 8) : c.at]))
         filters = [f for _, f in self.asked]
+        of_all = when.silent and not when.hinted and not those
+        if not (when.bounded and not when.loose or filters or of_all):
+            return None  # records with no search, of a day that code does not read
         times = [{k: f[k] for k in ("after", "before") if f.get(k)} for f in filters]
-        if when.silent:  # the search alone names days: count over all there are
-            times = [{} for _ in times]
+        if when.silent and not those:
+            times = [{}]  # days that only a search names, and not the claim, bound nothing
+        elif not all(times):  # one search of any day is no reason to count over every day
+            times = [t for t in times if t] or [{}]
         lengths = any(f.get("min_seconds") or f.get("max_seconds") for f in filters)
         if (
             _LIMITS.search(said)
@@ -1705,12 +1757,7 @@ class _Wide:
             or lengths
             and _A_LENGTH.search(said)
         ):
-            return self._again(when)
-        if not when.bounded and c.bound != "min" and not (times and all(times)):
-            if not (when.silent and any(f.get("after") or f.get("before") for f in filters)):
-                return None
-        if when.loose and not (times and all(times)):
-            return None
+            return self._again(c, when, those)
         if when.bounded and not when.loose:
             times = [{}]  # the claim's own days are what is counted over
         out: dict[str, Any] = {}
@@ -1726,11 +1773,14 @@ class _Wide:
         for d in _LABEL.findall(said):  # "8922: five missed calls", all of those cited with it
             if base and all(self._with(r, d) for r in base):
                 out = {i: r for i, r in out.items() if self._with(r, d)}
-        if on := {r.device_id for r in base if self._one_phone(said)}:
+        told = self._told(c)
+        one = self._one_phone(told) or not _BOTH_PHONES.search(told) and self._one_phone(self.claim)
+        if on := {r.device_id for r in base if one}:
             out = {i: r for i, r in out.items() if r.device_id in on}
-        if _WHO_ELSE.search(said):
+        if _WHO_ELSE.search(_NOBODY.sub(" ", said)):
             # those the answer took them for, and "between" is of both ways
-            way = int(bool(re.search(r"\bbetween\b", said, re.I)))
+            both = _EITHER_WAY.search(said) or not _WAY_SAID.search(said)
+            way = int(bool(both or re.search(r"\bbetween\b", said, re.I)))
             sides = {self._pair(r)[way:] for r in base}
             return [r for r in out.values() if self._pair(r)[way:] in sides]
         return list(out.values())
@@ -1743,10 +1793,16 @@ class _Wide:
         return any(self.counter.search.holds_number(x, label) for x in on if x)
 
     def _one_phone(self, said: str) -> bool:
-        """Whether the words name one phone by a label of the document's, "the TARGET PHONE", and
-        every search kept to one phone: what another phone holds is then not counted."""
+        """Whether the words name one phone, by its own name or by a label of the document's, "the
+        TARGET PHONE", and every search kept to one phone: what another phone holds is then not
+        counted."""
         kept = {f.get("phone") for _, f in self.asked}
-        return bool(_A_PHONE.search(said)) and len(kept) == 1 and None not in kept
+        if len(kept) != 1 or None in kept:
+            return False
+        search = self.counter.search
+        named = {n for _, _, n in search.named_in(said)} & search.phones
+        one = _A_PHONE.search(said) or _THE_PHONE.search(said) and not _BOTH_PHONES.search(said)
+        return bool(one or named and len(search.phones_of(said)) == 1)
 
     def with_alike(
         self, c: Count, base: Sequence[Any], cited: Sequence[Any], when: Period
@@ -1801,16 +1857,56 @@ class _Wide:
                 words = [w for w in words if not w.casefold().startswith(noun)] + [noun]
         return [] if _LIMITS.search(before) or not self.plain(before) else words
 
-    def _again(self, when: Period) -> list[Any] | None:
-        """What the searches find over the claim's own days, when their other words, such as what
-        a message says, are more than code reads: a search kept to fewer days hides none."""
-        if when.loose or not (when.bounded or when.silent):
-            return None
+    def _bare(self, c: Count) -> str:
+        """The words that a count stands in, with no name, day or quote."""
+        return " ".join(self.flat[slice(*x)] for x in (c.scope, c.head))
+
+    def _told(self, c: Count) -> str:
+        """The words that a count stands in, with their names."""
+        return " ".join(self.claim[slice(*x)] for x in (c.scope, c.head))
+
+    def _unsaid(self, c: Count) -> set[str]:
+        """The filters that keep a search to a phone, a way, a person, an app or a length when no
+        words of a count speak of any: what such a search finds is not all that the count is of."""
+        search, said = self.counter.search, self._told(c)
+        people = {n for _, _, n in search.named_in(said)} - search.phones
+        named = bool(_A_SIDE.search(said) or people or self.counter.labels(said))
+        out = set() if named or _WAY_SAID.search(said) else {"direction"}
+        whom = named or _WHO_ELSE.search(_NOBODY.sub(" ", said))
+        out |= set() if whom else {"with", "from", "to"}
+        phone = len(search.phones_of(said)) == 1 or _PHONE_SAID.search(said)
+        if not (named or phone) or _BOTH_PHONES.search(said):
+            out.add("phone")
+        if not (apps_named(search.apps, said) or _OWN_TEXT.search(said) or _BY_PHONE.search(said)):
+            out.add("app")
+        if not (_A_LENGTH.search(said) or _TAKEN.search(said) or _MISSED.search(said)):
+            out |= {"min_seconds", "max_seconds"}
+        # "Item 1 contains 13 messages" is of the phone, "13 messages containing" is of their words
+        holds = re.sub(r"\bcontain\w*(?= [^.;]*$)", " ", self.claim[c.scope[0] : c.at])
+        words = holds + self.claim[c.at : c.scope[1]] + " " + self.claim[slice(*c.head)]
+        if not (_LIMITS.search(words) or re.search(r"[\"“\0]", said)) and self.plain(self._bare(c)):
+            out |= {"text"} | (set() if c.files or _FILES.search(said) else {"files"})
+            one_chat = re.search(r"\b(?:chats?|groups?|thread|conversation)\b", said, re.I)
+            out |= set() if one_chat else {"chat"}
+            out |= set() if _KINDS.search(said) else {"kind"}
+        return out
+
+    def narrowed(self, c: Count) -> bool:
+        """Whether a search kept to something that the words of a count do not say."""
+        return any(f.get(k) for _, f in self.asked for k in self._unsaid(c))
+
+    def _again(self, c: Count, when: Period, those: bool) -> list[Any] | None:
+        """What the searches find with no filter that the words of the count do not say, and over
+        the claim's own days, when those words, such as what a message says, are more than code
+        reads: a search kept to fewer days, or to one phone, hides none."""
+        less = self._unsaid(c)
+        if when.bounded and not when.loose or when.silent and not those:
+            less |= {"after", "before"}
         search, out = self.counter.search, {}
         for messages, f in self.asked:
-            if not (f.get("after") or f.get("before")):
+            if not any(f.get(k) for k in less):
                 continue
-            wide = {k: v for k, v in f.items() if k not in ("after", "before", "newest", "page")}
+            wide = {k: v for k, v in f.items() if k not in less and k not in ("newest", "page")}
             for i in search.run("messages" if messages else "calls", wide).ids:
                 if (r := search.row(i)) and when.holds(r) is not False:
                     out[i] = r
