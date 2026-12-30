@@ -1,0 +1,315 @@
+"""One rule for a figure: it is its number, its scale, its unit or currency and its whole written
+form. A figure that a claim says a message holds must stand in a message a part cites as all of
+that. "3 days" is "three days" and "72 hours", never "30 days"; "$1.2 million" never "$1.2 billion";
+"300 euros" never "$300"; "room 214" never "room 241".
+
+`whole` writes the forms of several words or marks ("hundred and fifty", "$1 000", "1 1/2", "two and
+a half") as one number, so that no check reads a piece of one as a number of its own.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+
+from core.audit.claim_counts import NUMBER, number, reported
+from core.restore import match
+
+SCALE = {
+    "hundred": 100, "hunned": 100, "hunnid": 100, "thousand": 1000, "grand": 1000, "k": 1000,
+    "million": 10**6, "mil": 10**6, "billion": 10**9, "trillion": 10**12, "dozen": 12,
+}  # fmt: skip
+
+# ---------------------------------------------------------------- units
+
+# Each unit's family and how many of the family's smallest it is. Nothing is turned from one
+# system into another: ounces are never grams, a month is no number of days.
+_UNITS: dict[str, tuple[tuple[str, float], ...]] = {
+    r"\$|dollars?|bucks?|usd": (("dollars", 1),),
+    r"cents?": (("dollars", 0.01),),
+    r"€|euros?|eur": (("euros", 1),),
+    r"£|quid|gbp": (("pounds sterling", 1),),
+    r"pounds?": (("pounds sterling", 1), ("ounces", 16)),
+    r"lbs?": (("ounces", 16),),
+    r"ounces?|oz|ozs": (("ounces", 1),),
+    r"milligrams?|mgs?": (("grams", 0.001),),
+    r"grams?|gs?": (("grams", 1),),
+    r"kilograms?|kilos?|kgs?|keys?": (("grams", 1000),),
+    r"seconds?|secs?": (("time", 1),),
+    r"minutes?|mins?": (("time", 60),),
+    r"hours?|hrs?": (("time", 3600),),
+    r"days?|nights?": (("time", 86400),),
+    r"weeks?|wks?": (("time", 604800),),
+    r"months?|mos?": (("months", 1),),
+    r"years?|yrs?": (("months", 12),),
+    r"inch(?:es)?": (("inches", 1),),
+    r"feet|foot|ft": (("inches", 12),),
+    r"yards?|yds?": (("inches", 36),),
+    r"miles?|mi": (("inches", 63360),),
+    r"millimet(?:er|re)s?|mm": (("metres", 0.001),),
+    r"centimet(?:er|re)s?|cm": (("metres", 0.01),),
+    r"met(?:er|re)s?": (("metres", 1),),
+    r"kilomet(?:er|re)s?|kms?": (("metres", 1000),),
+    r"%|per ?cent": (("percent", 1),),
+}
+_WORDS = "|".join(x for x in _UNITS if x[0] not in r"\%")
+_UNIT = rf"(?:{'|'.join(_UNITS)})(?![a-z])"
+_IS = [(re.compile(rf"(?:{k})", re.I), v) for k, v in _UNITS.items()]
+_ONE = "(?:a|an|one)"
+_PART = rf"(?:(?:{_WORDS})|{'|'.join(SCALE)})(?![a-z])"
+
+_SPACED = re.compile(  # "$1 000", "1 000 euros"
+    rf"(?:(?<=[$€£])|(?<=[$€£] )|(?<![\d.,:/$€£-]))\d{{1,3}}(?: \d{{3}})+(?!\d|[%:/-]|[.,]\d)"
+    rf"(?P<after>(?= ?{_UNIT})|)", re.I
+)  # fmt: skip
+_SHORT = re.compile(r"(?P<n>[$€£] ?\d[\d,]*(?:\.\d+)?) ?(?P<s>mm|m|bn|b|tn)\b", re.I)
+_SHORT_IS = {"m": "million", "mm": "million", "b": "billion", "bn": "billion", "tn": "trillion"}
+_FRACTION = re.compile(
+    r"(?<![\w.,/$-])(?:(?P<n>\d+)[ -])?(?P<a>\d)/(?P<b>[2-9]|1[06])(?![\d/])"
+    rf"(?=(?:ths?)?(?: of)?(?: {_ONE})?[ -]?{_UNIT})", re.I
+)  # fmt: skip
+# "hundred and fifty": "one" is meant, unless a number says how many hundreds
+_BARE_HUNDRED = re.compile(
+    rf"(?<![\w$€£.,-])(?P<many>(?:{NUMBER}|an?|\d[\d,.]*)[ -])?"
+    rf"(?P<s>hundred|hunned|hunnid|thousand) "
+    rf"(?:and )?(?=(?:{NUMBER})\b)", re.I
+)  # fmt: skip
+_AND_A_HALF = re.compile(
+    rf"(?<![\w.,/-])(?P<n>\d[\d,]*|{NUMBER}|{_ONE})(?: (?P<u>{_WORDS}))? and (?:a|one)[ -]half\b"
+    rf"(?: (?P<v>{_WORDS})(?![a-z]))?", re.I
+)  # fmt: skip
+_A_PART = re.compile(  # "half a pound", "a quarter of an ounce", "three quarters of a mile"
+    rf"(?<![\w-])(?:(?P<h>(?:{_ONE} )?half)|(?P<t>three[ -]quarters?)|(?P<q>(?:{_ONE} )?quarter))"
+    rf"(?: of)?(?: an?)?[ -](?=(?P<u>{_PART}))", re.I
+)  # fmt: skip
+
+
+# "an hour and 30 minutes", "5 feet 10 inches": one length of two units
+_TWO_UNITS = re.compile(
+    rf"(?<![\w.,/-])(?P<n>\d+|{NUMBER}|{_ONE})[ -]?(?P<u>hours?|hrs?|feet|foot|ft|pounds?|lbs?)"
+    rf"(?:,? and|,)? ?(?P<m>\d+|{NUMBER})[ -]?"
+    r"(?P<v>minutes?|mins?|inch(?:es)?|ounces?|oz)(?![a-z])",
+    re.I,
+)
+
+
+def _together(m: re.Match[str]) -> str:
+    big, small = _units(m["u"])[-1], _units(m["v"])[-1]
+    if big[0] != small[0]:
+        return m[0]
+    many = 1.0 if re.fullmatch(_ONE, m["n"], re.I) else _n(m["n"])
+    return f"{_text((many * big[1] + _n(m['m']) * small[1]) / small[1])} {m['v']}"
+
+
+def _n(word: str) -> float:
+    return float(word.replace(",", "")) if re.search(r"\d", word) else float(number(word))
+
+
+def _text(x: float) -> str:
+    return f"{x:.6f}".rstrip("0").rstrip(".")
+
+
+def _halved(m: re.Match[str]) -> str:
+    n = 1.0 if re.fullmatch(_ONE, m["n"], re.I) else _n(m["n"])
+    return f"{_text(n + 0.5)} {m['u'] or m['v'] or ''}".strip()
+
+
+def _parted(m: re.Match[str]) -> str:
+    share = 0.5 if m["h"] else 0.75 if m["t"] else 0.25
+    # "half a dozen" is read below, as itself
+    return "" if m["h"] and m["u"].casefold() == "dozen" else f"{_text(share)} "
+
+
+def whole(text: str) -> str:
+    """A text whose numbers of several words or marks are written as one: "1 1/2 pounds" as "1.5
+    pounds", "$1 000" as "$1000", "a hundred and fifty" as "150"."""
+    for c in {c for c in text if "\u2044" in unicodedata.normalize("NFKC", c)}:
+        text = text.replace(c, " " + unicodedata.normalize("NFKC", c).replace("\u2044", "/"))
+    text = unicodedata.normalize("NFKC", text).replace("\u2044", "/")
+    text = _SPACED.sub(lambda m: m[0].replace(" ", "") if _money(text, m) else m[0], text)
+    text = _SHORT.sub(lambda m: f"{m['n']} {_SHORT_IS[m['s'].casefold()]}", text)
+    text = _FRACTION.sub(lambda m: _text(int(m["n"] or 0) + int(m["a"]) / int(m["b"])), text)
+    text = _BARE_HUNDRED.sub(_hundreds, text)
+    text = _AND_A_HALF.sub(_halved, text)
+    text = _TWO_UNITS.sub(_together, text)
+    return _A_PART.sub(lambda m: _parted(m) or m[0], text)
+
+
+def _money(text: str, m: re.Match[str]) -> bool:
+    return text[: m.start()].rstrip(" ")[-1:] in tuple("$€£") or bool(
+        re.match(rf" ?{_UNIT}", text[m.end() :], re.I)
+    )
+
+
+def _hundreds(m: re.Match[str]) -> str:
+    if m["many"] and m["many"].strip().casefold() not in ("a", "an"):
+        return m[0]
+    return "one hundred and " if m["s"][0] in "hH" else m[0]
+
+
+# ---------------------------------------------------------------- what a figure is
+
+_FIGURE = re.compile(
+    rf"(?:(?P<cur>[$€£]) ?)?(?:(?P<d>\d+(?:,\d{{3}})+(?:\.\d+)?|\d+(?:\.\d+)?|(?<!\d)\.\d+)"
+    rf"|(?<![\w-])(?P<w>{NUMBER}|(?P<a>an?)(?= (?:{'|'.join(SCALE)}|{_WORDS})(?![a-z])))(?![a-z]))"
+    rf"(?:(?:[ -]?(?P<k>k)|[ -](?P<s>{'|'.join(x for x in SCALE if x != 'k')}))\b)?"
+    # the other end of a range has the same unit: "2-3 days", "two or three weeks"
+    rf"(?P<to>(?: ?- ?| to | or )(?:\d+(?:\.\d+)?|{NUMBER})(?=[ -]?{_UNIT}))?"
+    rf"(?:[ -]?(?P<u>{_UNIT}))?",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class Figure:
+    value: float
+    units: tuple[tuple[str, float], ...]  # none when the text names no unit
+    start: int
+    end: int
+    said: str
+
+    def of(self, *families: str) -> bool:
+        return any(f in families for f, _ in self.units)
+
+    def is_that(self, other: Figure, near: float = 0) -> bool:
+        """Whether two figures are one: a unit that only one of them names is no difference."""
+
+        def close(a: float, b: float) -> bool:
+            return abs(a - b) <= near * abs(a) + 1e-6 * max(1, abs(a))
+
+        if not self.units or not other.units:
+            return close(self.value, other.value)
+        return any(
+            f == g and close(self.value * a, other.value * b)
+            for f, a in self.units
+            for g, b in other.units
+        )
+
+
+def _units(word: str | None) -> tuple[tuple[str, float], ...]:
+    return next((v for rx, v in _IS if word and rx.fullmatch(word)), ())
+
+
+def read(text: str) -> list[Figure]:
+    """The figures of a text that `whole` has written."""
+    out: list[Figure] = []
+    at = 0
+    while m := _FIGURE.search(text, at):
+        at = max(m.end(), m.start() + 1)
+        unit = m["u"] or ""
+        if m["to"]:
+            at, unit = m.end("s") if m["s"] else m.end("d") if m["d"] else m.end("w"), ""
+            if m["k"]:
+                at = m.end("k")
+            unit = (re.match(rf"[ -]?({_UNIT})", text[m.end("to") :], re.I) or ["", ""])[1]
+        n = _n(m["d"] or m["w"]) * SCALE.get((m["k"] or m["s"] or "").casefold(), 1)
+        if (m["s"] or "").casefold() == "dozen" and re.search(r"\bhalf $", text[: m.start()], re.I):
+            n /= 2
+        units = _units(m["cur"]) or _units(unit)
+        out.append(Figure(n, units, m.start(), m.end(), " ".join(m[0].split())))
+    return out
+
+
+# ---------------------------------------------------------------- against the messages
+
+_PLACE = re.compile(
+    r"\b(?:room|unit|apt|apartment|suite|ste|gate|door|bay|locker|building|bldg|floor|table|exit|slot"
+    r"|spot|space|aisle|pier|dock|lot|house|route|highway|lane)\.? "
+    rf"?(?:number |no\.? ?)?#?(?P<n>\d+|{NUMBER})\b(?! ?[:/]\d|[.,]\d)",
+    re.I,
+)
+_NTH = re.compile(r"(?<![\w-])(?P<n>\d{1,2})(?:st|nd|rd|th)\b", re.I)
+_NTHS = (
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth"
+    " fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth"
+).split()
+_THE_NTH = re.compile(  # and no "third party" or "third time"
+    rf"\bthe (?P<n>{'|'.join(_NTHS[2:])})(?=[^\w ]|$| (?:at|for|in|by|to|with|from|or|and|if)\b)",
+    re.I,
+)
+_HEDGE = re.compile(
+    r"\b(?:about|around|approximately|approx\.?|roughly|nearly|almost|some|over|under|more than"
+    r"|less than|at least|up to|as much as|close to|just)(?: \w+)? $",
+    re.I,
+)
+# "30 days later": counted from something
+_LATER = re.compile(
+    r"^ ?(?:later|after|before|earlier|of|apart|prior|afterwards?|beforehand|thereafter)\b", re.I
+)
+
+
+_WITHIN = re.compile(r"\b(?:with|w/)in $", re.I)
+
+
+def _of_the_claim(f: Figure, before: str, after: str, mine: Sequence[str], call: bool) -> bool:
+    """Whether a length may be the claim's own, of a call or between two records ("within 5
+    minutes", "ten days later"), which claim_times.py and claim_events.py check: it is not what
+    somebody is said to have written, and no message gives another that it could be a wrong copy
+    of."""
+    later = bool(_LATER.match(after))
+    soon = _WITHIN.search(before) and max(x for _, x in f.units) <= 60
+    told = not (later or soon or call) and reported(_HEDGE.sub(" ", before))
+    if not f.of("time", "months") or told:
+        return False
+    return not any(
+        h.of("time", "months") and (not later or _LATER.match(t[h.end :]))
+        for t in mine
+        for h in _held(t)
+    )
+
+
+def _held(text: str) -> list[Figure]:
+    """The figures that stand in a message as themselves, and not as a piece of a time, a date, a
+    longer number or a telephone number. What one number is, core/restore/match.py says."""
+    spans = match.whole_numbers(text)
+    out = []
+    for f in read(text):
+        d = re.search(r"\d[\d,]*(?:\.\d+)?", text[f.start : f.end])
+        if d:
+            a, b = f.start + d.start(), f.start + d.end()
+            x, y = next(((x, y) for x, y in spans if x <= a < y), (a, b))
+            if re.search(r"\d[^\d]*$", text[x:a]) and not re.search(r"-$", text[x:a]):
+                continue
+            if re.match(r"[.,:/'’]\d", text[b:y]):
+                continue
+        out.append(f)
+    return out
+
+
+def unlike(said: str, texts: Sequence[str], days: Collection[int] = (), call: bool = False) -> str:
+    """The first amount, length, place or "23rd" of a part that no message it cites holds in full,
+    or "". `said` is the part with its own times, days and counts blanked, `days` the days of the
+    month that the messages were sent on or tell of, `call` whether it cites a call as well."""
+    said = whole(" ".join(said.split()))
+    mine = [whole(t) for t in texts]
+    held = [f for t in mine for f in _held(t)]
+    for f in read(said):
+        before, after = said[: f.start], said[f.end :]
+        if not f.units:
+            continue
+        near = (0.25 if f.of("time") else 0.1) if _HEDGE.search(before) else 0
+        if any(f.is_that(h, near) for h in held) or _of_the_claim(f, before, after, mine, call):
+            continue
+        if (
+            f.value == 1
+            and not re.match(r"\W*\d", f.said)
+            and not any({x for x, _ in f.units} & {x for x, _ in h.units} for h in held)
+        ):
+            continue  # "a day", "a pound", where no message gives another number of them
+        return f.said
+    numbers = {f.value for f in held}
+    for m in _PLACE.finditer(said):
+        if _n(m["n"]) not in numbers:
+            return m[0]
+    nths = [(m[0], int(m["n"])) for m in _NTH.finditer(said)]
+    if any(_NTH.search(t) for t in mine):
+        nths += [(m[0], _NTHS.index(m["n"].casefold()) + 1) for m in _THE_NTH.finditer(said)]
+    if nths:
+        told = {int(n) for t in mine for n in re.findall(r"\d{1,2}(?!\d)", t)} | set(days)
+        told |= {
+            i + 1 for i, w in enumerate(_NTHS) for t in mine if re.search(rf"\b{w}\b", t, re.I)
+        }
+        return next((words for words, n in nths if n not in told), "")
+    return ""

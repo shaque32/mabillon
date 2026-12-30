@@ -15,7 +15,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from core.audit import claim_against, claim_days
+from core.audit import claim_against, claim_days, claim_figures
 from core.audit import claim_answer as ca
 from core.audit.claim_content import figures_in
 from core.audit.claim_counts import NUMBER, number
@@ -505,7 +505,8 @@ class Said:
     def _numbers(self, claim: str, t: _Report, said: list[str]) -> str:
         run = " ".join(re.sub(r"[\W_]+", "", x.casefold()) for x in said)
         held = set().union(*map(figures_in, said))
-        text = self.search.without_names(t.text)
+        text = claim_figures.whole(self.search.without_names(t.text))
+        said = [claim_figures.whole(x) for x in said]
         for m in _CODE.finditer(text):
             code = re.sub(r"\W", "", m[0].casefold())
             if not _NO_CODE.fullmatch(m[0]) and code not in run:
@@ -578,14 +579,14 @@ class Said:
 
     # ------------------------------------------------------------------ days
 
-    def _sent(self, r: Any) -> list[datetime]:
+    def sent(self, r: Any) -> list[datetime]:
         """The local time a message was sent, in every US zone when its own is not known."""
         zone = self.search.zone(r.device_id)
         return [r.ts.astimezone(z) for z in ([zone] if zone else claim_days.US_ZONES)]
 
     def _days(self, t: _Report, named: list[str]) -> str:
         low = " ".join(named).casefold()
-        sent = [(r, x) for r in t.mine if r.ts for x in self._sent(r)]
+        sent = [(r, x) for r in t.mine if r.ts for x in self.sent(r)]
         own = [x.date() for _, x in sent]
         told = {date(*d) for r, x in sent for d in claim_days.told([(r.text, x)]).near(True)}
         if any(_A_WEEKDAY.search(r.text) for r in t.mine):

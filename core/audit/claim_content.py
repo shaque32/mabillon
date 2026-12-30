@@ -12,16 +12,14 @@ import unicodedata
 from collections.abc import Collection, Sequence
 from typing import Any
 
+from core.audit import claim_figures
 from core.audit.claim_counts import LOOSE, NUMBER, number
 from core.audit.record_search import RecordSearch
 from core.restore import match
 
 # ---------------------------------------------------------------- figures
 
-_SCALE = {
-    "hundred": 100, "hunned": 100, "hunnid": 100, "thousand": 1000, "grand": 1000, "k": 1000,
-    "million": 10**6, "dozen": 12,
-}  # fmt: skip
+_SCALE = claim_figures.SCALE
 _FIGURE = re.compile(
     rf"(?:(?P<cur>[$€£]) ?)?(?:(?P<d>\d+(?:,\d{{3}})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
     rf"|(?<![\w-])(?P<w>{NUMBER})(?![a-z]))"
@@ -100,11 +98,13 @@ def _round(m: re.Match[str]) -> float:
 def figures_in(text: str) -> set[float]:
     """Every number a text holds, in figures or in words, "1.2k" and "12 hundred" read as such."""
     out: set[float] = set()
-    for m in _FIGURE.finditer(unicodedata.normalize("NFKC", text)):
+    for m in _FIGURE.finditer(text := claim_figures.whole(text)):
         n = _value(m)
         out |= {n, float(int(n))}
         if m["d"]:
             out.add(float(m["d"].replace(",", "")))
+        elif m["s"]:
+            out.add(float(number(m["w"])))
     if re.search(r"\bcouple\b|\bpair\b", text, re.I):
         out.add(2.0)
     return out | {_round(m) for m in _ROUND.finditer(text)}
@@ -127,7 +127,7 @@ def _in_a_message(texts: Sequence[str]) -> tuple[set[float], list[tuple[float, s
     whole: set[float] = set()
     pieces: list[tuple[float, str, str]] = []
     for raw in texts:
-        text = unicodedata.normalize("NFKC", raw)
+        text = claim_figures.whole(raw)
         spans = match.whole_numbers(text)
         whole |= {_round(m) for m in _ROUND.finditer(text)}
         for m in _FIGURE.finditer(text):
@@ -137,7 +137,10 @@ def _in_a_message(texts: Sequence[str]) -> tuple[set[float], list[tuple[float, s
             if n != int(n) or m["k"] or m["s"]:
                 pieces.append((float(int(n)), ".", u))
                 if m["d"]:
-                    pieces.append((float(int(float(m["d"].replace(",", "")))), "k", u))
+                    d = float(m["d"].replace(",", ""))
+                    pieces += [(float(int(d)), "k", u), (d, "k", u)]
+                elif m["s"]:
+                    pieces.append((float(number(m["w"])), "k", u))
             a, b = m.span("d") if m["d"] else m.span()
             x, y = next(((x, y) for x, y in spans if x <= a < y), (a, b))
             left = text[x:a][-1:] in tuple(".,:/\u2044'’") and re.search(r"\d", text[x:a])
@@ -291,7 +294,7 @@ def figure_not_held(
     """The first figure of a part that no message it cites holds, or "". `said` is the part with
     its quotes, days, times, names, telephone numbers and counts blanked, `many` how many messages
     it cites and on how many days they stand, `rest` what the claim says after it."""
-    said = _HEADING.sub(" ", " ".join(said.split()))
+    said = _HEADING.sub(" ", claim_figures.whole(" ".join(said.split())))
     whole = [_GROUPS.sub(lambda m: m[0].replace("-", ""), t) for t in texts]
     held = set().union(*map(figures_in, (*texts, *whole)), set())
     alone, pieces = _in_a_message([*texts, *whole])
@@ -300,6 +303,9 @@ def figure_not_held(
             for a, b in ((-10, -7), (-4, None), (-3, None))}  # fmt: skip
     sides = [x.split(" | text: ")[0].rsplit(" | ", 1)[-1] for x in lines]
     codes = {n for x in sides for n in re.findall(r"(?<!\S)\d{3,6}(?!\S)", x)}
+    # what has a unit is held by its like in another, "half a pound" by "8 oz"
+    measured = {f.start: f for f in claim_figures.read(said) if f.units}
+    like = [f for t in texts for f in claim_figures.read(claim_figures.whole(t)) if f.units]
     for m in _FIGURE.finditer(said):
         n, before, after = _value(m), said[: m.start()], said[m.end() :]
         if m["d"] in codes and (
@@ -341,6 +347,9 @@ def figure_not_held(
             if m["d"] and (m["d"] in ends or re.match(r"[:/]\d", after) or before[-1:] in ":/"):
                 continue
         near = max(1.0, n / 10) if _HEDGE.search(before) else 0
+        own = measured.get(m.start())
+        if own and any(own.is_that(f) for f in like):
+            continue
         if not any(abs(n - h) <= near for h in held):
             return " ".join(m[0].split())
     for m in _ROUND.finditer(said):

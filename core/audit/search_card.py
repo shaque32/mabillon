@@ -156,6 +156,8 @@ def search_words(asked: Mapping[str, Any], cite: Callable[[str], str] = str) -> 
     for k, v in sorted(f.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99):
         if k in ("files", "newest"):
             said.append({"files": "with files", "newest": "newest first"}[k])
+        elif k not in order:  # its name is the model's own words as well
+            said.append(f"a filter this search does not have, {cite(f'{k} {v}')}")
         else:
             said.append(f"{ {'text': 'the words'}.get(k, k.replace('_', ' ')) } {cite(v)}".strip())
     out = f"{kind}: {', '.join(said) or 'all'}"

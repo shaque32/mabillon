@@ -699,6 +699,59 @@ def test_an_untested_claims_page_agrees_with_its_card(tmp_path):
     assert "The record is the same as for the part above." in card
 
 
+def test_nothing_the_model_wrote_reaches_a_page_as_markup(audited, tmp_path):
+    """Markup in every field the model can fill, on each page that shows what it proposed."""
+    from ui.app import Request
+
+    bad = "x\"'`<i id='bad'>&lt;</i> \"<i id='bad'>\""
+    conn = sqlite3.connect(tmp_path / "case01.db")
+    audited[0].backup(conn)
+    entry = next(p for p in _log(conn, cs.ANSWER_ACTION) if p["claim_id"] == "C05")
+    first = entry["parts"][0]
+    records = [{**r, "quote": bad} for r in first["records"]]
+    used = [{"search": "messages", "filters": {bad: bad, "text": bad, "page": bad}, "found": 41},
+            {"search": bad, "filters": {bad: bad}, "found": 1},
+            {"search": "around", "filters": {"record": bad, bad: bad}, "found": 1}]  # fmt: skip
+    told = {"words": bad, "why": bad, "records": records, "searches": used}
+    ties = ({"account": bad, "person": bad}, {"phone": bad, "zone": bad})
+    parts = [
+        {**first, **told},
+        {**first, **told, "finding": "differs"},
+        {**first, **told, "finding": "open"},
+        *({**first, **told, "finding": "confirm", "confirm": {**c, "because": bad}} for c in ties),
+    ]
+    claimed = entry["claim_sha256"]
+    shas = [cs.part_sha256(conn, "C05", claimed, n, p) for n, p in enumerate(parts, 1)]
+    asked = [
+        {"n": n, "ok": n % 2 == 0, "total": 41, "chars": 1, "sha256": bad, **u}
+        for n, u in enumerate(used * 2, 1)
+    ]
+    for action, change in (
+        (cs.ROUND_ACTION, {"asked": asked, "reasons": [bad], "reply": bad}),
+        (cs.ANSWER_ACTION, {"parts": parts, "part_sha256": shas, "reasons": [bad]}),
+    ):  # as further entries of that audit: the last answer is the one shown
+        old = next(p for p in _log(conn, action) if p["claim_id"] == "C05")
+        audit_log.append(conn, datetime.now(UTC), "system", action, {**old, **change})
+    conn.execute("UPDATE model_runs SET model_name = ?", (bad,))
+    conn.commit()
+    conn.close()
+    app, host, page = _page(tmp_path / "case01.db")
+    card = page.split("id='claim-search'>", 1)[1].split("</section>", 1)[0]
+    assert card.count("<h3>") == 5 and "a filter this search does not have" in card
+    pages = {"/claim": page}
+    for path, query in (
+        ("/log", {"all": "1"}),
+        ("/run", {}),
+        ("/claims", {}),
+        ("/report/read", {}),
+    ):
+        pages[path] = app.handle(Request("GET", path, query, dict(host))).body.decode()
+    assert "claim search" in pages["/log"].casefold()
+    for path, body in pages.items():
+        assert "<i id" not in body, path
+        assert not re.search(r"<[a-z]+ [^<>]*\bid='bad'", body), path
+
+
 def test_a_page_for_a_claim_no_search_ran_on_has_no_card(audited, tmp_path):
     copy = sqlite3.connect(tmp_path / "case01.db")
     audited[0].backup(copy)

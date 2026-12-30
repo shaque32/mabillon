@@ -1,0 +1,129 @@
+"""One rule for a figure: its number, its scale, its unit or currency and its whole written form.
+Every kind of figure by every way of getting it wrong, both ways round, and the forms that say the
+same, which must pass. Every name, number and text is made up."""
+
+from __future__ import annotations
+
+import pytest
+
+from core.audit.claim_figures import read, whole
+from tests.test_claim_search_wrong_details import _phone, _shown
+
+# what a message says, how a claim may say the same, and what is another figure
+KINDS: dict[str, tuple[list[str], list[str]]] = {
+    "days": (
+        ["3 days", "three days"],
+        ["30 days", "8 days", "13 days", "3 hours", "3 weeks", "3 months", "2.5 days"],
+    ),
+    "weeks": (["2 weeks", "two weeks", "14 days"], ["12 days", "20 weeks", "2 days", "2 months"]),
+    "hours": (
+        ["2 and a half hours", "two and a half hours", "2.5 hours", "150 minutes"],
+        ["3 hours", "25 hours", "2 hours", "2.5 days", "half an hour"],
+    ),
+    "an hour and more": (
+        ["an hour and a half", "90 minutes", "1.5 hours", "1 hour and 30 minutes"],
+        ["an hour", "2 hours", "30 minutes", "19 minutes"],
+    ),
+    "years": (["6 years", "six years", "72 months"], ["16 years", "6 months", "60 years"]),
+    "dollars": (
+        ["$1,200", "1200 dollars", "$1200", "1,200 bucks", "$1.2k", "twelve hundred dollars"],
+        ["$1,020", "$2,100", "$120", "$12,000", "€1,200", "1200 pounds", "$1.2 million"],
+    ),
+    "euros": (["300 euros", "€300"], ["$300", "300 dollars", "£300", "300 pounds", "€30", "€330"]),
+    "pounds": (["£40", "40 quid", "40 pounds"], ["$40", "€40", "£14", "£400"]),
+    "cents": (["$14.50", "14.50 dollars"], ["$14.05", "$145", "$1,450", "$14"]),
+    "millions": (
+        ["$1.2 million", "$1.2M", "$1,200,000"],
+        ["$1.2 billion", "$1.2 trillion", "$2.1 million", "$1.2", "$1,200", "$12 million"],
+    ),
+    "spaced": (["$1 000", "$1,000", "$1000", "a thousand dollars"], ["$1", "$100", "$10 000"]),
+    "a hundred and": (
+        ["$150", "a hundred and fifty dollars", "hundred and fifty dollars"],
+        ["$50", "$100", "$115", "150 euros"],
+    ),
+    "grams": (
+        ["5 grams", "5g", "five grams"],
+        ["5 ounces", "15 grams", "5 kilos", "5 pounds", "50 grams", "half a gram"],
+    ),
+    "ounces": (["8 ounces", "8 oz", "half a pound"], ["8 pounds", "18 ounces", "8 grams"]),
+    "half a pound": (
+        ["1/2 pound", "half a pound", "half pound", "0.5 lbs"],
+        ["1 pound", "2 pounds", "12 pounds", "1.5 pounds", "half an ounce", "a quarter pound"],
+    ),
+    "one and a half": (
+        ["1 1/2 pounds", "1½ pounds", "1.5 pounds", "a pound and a half"],
+        ["1 pound", "11 pounds", "2 pounds", "15 pounds", "half a pound"],
+    ),
+    "miles": (["7 miles", "seven miles"], ["17 miles", "7 feet", "7 kilometers", "70 miles"]),
+    "percent": (["20%", "20 percent", "twenty percent"], ["2%", "12 percent", "20 dollars"]),
+    "room": (
+        ["room 214"],
+        ["room 241", "room 14", "room 21", "room 2140", "room 421"],
+    ),
+    "unit": (["apt 12", "unit 12", "apartment 12"], ["unit 21", "apt 2", "suite 120"]),
+    "nth": (["the 3rd", "the third"], ["the 23rd", "the 13th", "the 30th"]),
+}
+FRAMES = (", asking for {}", ", that it was {}", ", regarding {}", ", offering {} at the shed")
+SAME = [(k, a, b) for k, (same, _) in KINDS.items() for a in same for b in same]
+OTHER = [
+    (k, *pair) for k, (same, other) in KINDS.items() for a in same for b in other
+    for pair in ((a, b), (b, a))
+]  # fmt: skip
+
+
+def _read(message: str, said: str, frame: str) -> str:
+    p = _phone()
+    claim = f"ADEYEMI texted QUILL on March 4, 2026{frame.format(said)}."
+    return _shown(p, claim, p.message("03-04 10:00", f"ok {message} then"))
+
+
+@pytest.mark.parametrize("frame", FRAMES)
+def test_another_figure_than_the_message_gives_is_refused(frame: str):
+    passed = [x for x in OTHER if not _read(x[1], x[2], frame)]
+    assert passed == []
+
+
+@pytest.mark.parametrize("frame", FRAMES)
+def test_the_same_figure_in_another_form_passes(frame: str):
+    refused = [(x, why) for x in SAME if (why := _read(x[1], x[2], frame))]
+    assert refused == []
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "families"),
+    [
+        ("hundred and fifty", 150, set()),
+        ("two hundred and fifty", 250, set()),
+        ("three quarters of an ounce", 0.75, {"ounces"}),
+        ("half a million dollars", 500_000, {"dollars"}),
+        ("half a dozen", 6, set()),
+        ("5k", 5000, set()),
+        (".5 grams", 0.5, {"grams"}),
+        ("40 pounds", 40, {"pounds sterling", "ounces"}),
+        ("5 feet 10 inches", 70, {"inches"}),
+    ],
+)
+def test_a_figure_is_read_whole(text: str, value: float, families: set[str]):
+    (f,) = read(whole(text))
+    assert f.value == value and {x for x, _ in f.units} == families
+
+
+def test_a_range_gives_both_its_ends_and_no_other():
+    for said, fine in (("2-3 days", True), ("2 to 3 days", True), ("23 days", False),
+                       ("5 days", False), ("3 days", True)):  # fmt: skip
+        assert (_read("ready in 2-3 days", said, ", offering {}") == "") is fine, said
+
+
+@pytest.mark.parametrize(
+    ("text", "claim"),
+    [
+        ("hi", "Ten days later, on March 4, 2026, ADEYEMI texted QUILL."),
+        ("see u tmrw", "ADEYEMI texted QUILL on March 4, 2026, about meeting on the 5th."),
+        ("send 300", "ADEYEMI texted QUILL on March 4, 2026, asking for $300."),
+        ("the tall clock, 2,350 flat", "ADEYEMI texted QUILL on March 4, 2026, of a flat 2,350."),
+    ],
+)
+def test_what_no_message_gives_another_figure_for_passes(text: str, claim: str):
+    p = _phone()
+    got = _shown(p, claim, p.message("03-04 10:00", text))
+    assert "stands in no message" not in got

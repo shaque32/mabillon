@@ -152,6 +152,14 @@
   BURNER") was read nowhere in the search. "A hundred", "a dozen" and "a grand" in a message stood
   for one another, and in a claim were not checked. "40-50" bore out $4,050. None of the 1,500
   stored answers changes, so they do not test these fixes.
+  Second review, 2026-12-30: two faults fixed, with tests. A figure is now one thing, its number,
+  scale, unit or currency and whole written form (`core/audit/claim_figures.py`): "3 days" told as
+  30 days, 300 euros as $300, "$1.2 million" as "$1.2 billion", room 214 as room 241 or "the 3rd" as
+  "the 23rd" is refused, and "$1,200" and "1200 dollars", "2 weeks" and "14 days", "half a pound"
+  and "8 oz" are the same. Tested as 21 kinds of figure by every such mistake, both ways round, in
+  four wordings. A filter name that the model made up is printed as its own words, never as markup.
+  A name read as another ("Marco" told as "Mario") is still the examiner's to see: the page prints
+  the message beside the part. None of the 2,327 stored searches changes.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
@@ -176,7 +184,8 @@
   hold the record's place in its file) and file names, more than the other steps send. The local
   model at its 8,192-token window has no room for this prompt: on synthetic case01 the step ends all
   20 claims with "no room" and asks it nothing, so today only a cloud case could use it.
-- Affects: none while off (capabilities and privacy once signed and turned on)
+- Affects: privacy text (the signed rows on what a claim search would send); nothing else while off,
+  and capabilities once turned on
 - Status doc: pending: section 8, after the "Testability step" bullet and its go/no-go bullet, add
   the bullet "**Claim search (built, off, prompt signed 2026-12-29):** after an audit the case's model
   searches the records for each claim the rules leave Unproven and proposes what they show, part by

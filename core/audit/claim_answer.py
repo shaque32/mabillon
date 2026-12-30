@@ -30,6 +30,7 @@ from core.audit import (
     claim_days,
     claim_denials,
     claim_events,
+    claim_figures,
     claim_marks,
     claim_named,
     claim_one,
@@ -1871,6 +1872,13 @@ class AnswerCheck:
                 {len({r.id for r in texts}), len({self.counter.on_day(r) for r in texts})},
                 bare[end:],
             )  # fmt: skip
+            if texts and not figure:
+                figure = claim_figures.unlike(
+                    bare[at:end],
+                    [f"{r.text} {self.search.title(r)}" for r in texts],
+                    self._days_told(texts),
+                    any(c.id.startswith("call:") for c in p.records),
+                )
             figure = figure or code_not_held(_blank(claim)[at:end], [r.text for r in texts])
             why = figure and f"the figure {figure!r} stands in no message it cites"
         if not why and texts == rows and re.search(r"\bcode|\bPIN\b", said):
@@ -1878,6 +1886,12 @@ class AnswerCheck:
                      for n in self.search.printed(r.sides[0], r.device_id)]  # fmt: skip
             why = claim_against.other_code(self.search.without_names(said), texts, names)
         return [why] if why else []
+
+    def _days_told(self, texts: Sequence[Any]) -> set[int]:
+        """The days of the month that messages were sent on or tell of, "tomorrow" read as such."""
+        sent = [(r.text, x) for r in texts if r.ts for x in claim_said.Said(self).sent(r)]
+        told = {date(*d).day for s in sent for d in claim_days.told([s]).near(True)}
+        return told | {x.day for _, x in sent}
 
     def end_undated(self, claim: str, p: Part, said: str, rows: Sequence[Any]) -> str:
         """Why "the longest" or "the first" is open: a record with no time may be it."""
