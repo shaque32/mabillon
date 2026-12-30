@@ -1724,7 +1724,9 @@ class AnswerCheck:
         digits += " " + " ".join(self._own_numbers(ids)) if reads else ""
         for n in _PHONE.findall(_CLOCK.sub(" , ", _DAY.sub(" , ", plain))):
             d = re.sub(r"\D", "", n)
-            if 7 <= len(d) <= 11 and d[-10:] not in digits:
+            # a phone number by its last ten digits; a shorter or longer code whole: "439-895"
+            code = len(d) > 11 and "+" not in n
+            if (6 <= len(d) <= 11 or code) and (d if code else d[-10:]) not in digits:
                 out.append(f"the number {n.strip()} is not in the records it cites")
         zone = ZoneInfo(p.confirm.zone) if p.confirm and p.confirm.zone else None
         asked = " ".join(v for s in p.searches for v in s.filters.values())

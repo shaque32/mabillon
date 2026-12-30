@@ -133,9 +133,11 @@ def _more_than_one(check: AnswerCheck, claim: str, plain: str, a: int, b: int) -
     said = _THE_ONE.sub(lambda m: " " * len(m[0]), plain[a:b])
     acts = [v for v in check.who.reading(claim).verbs if v.kind in _ACTS and a <= v.start < b]
     quotes = [q for q in ca._QUOTED.finditer(claim, a, b) if not check._a_name(claim, q)]
-    clocks = list(ca._CLOCK.finditer(ca._undated(said)))
+    written = ca._blank(claim)[a:b]  # hours and days are read in the claim's own capitals
+    clocks = list(ca._CLOCK.finditer(ca._undated(written)))
     long = [x for x in claim_times.amounts(said) if x.use == "length"]
-    several = max(len(acts), len(quotes), len(clocks), len(long), len(ca._DAY.findall(said))) > 1
+    days = ca._DAY.findall(written)
+    several = max(map(len, (acts, quotes, clocks, long, days))) > 1
     return several or bool(_SET.search(said) or _SECOND.search(said))
 
 

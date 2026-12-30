@@ -293,3 +293,28 @@ def test_a_name_is_one_a_message_gives_whatever_verb_carries_it(words: str):
         p = _phone()
         why = _shown(p, claim.format(words.format(name)), p.message("03-04 10:00", text))
         assert why == "", (text, name)
+
+
+OF_IT = "A text to the phone on March 4, 2026 gave the {} {}."
+
+
+@pytest.mark.parametrize(("said", "claim", "ok"), [
+    ("your code: 439-895", "The code texted to the phone on March 4, 2026 was {}.",
+     {"439-895": True, "439895": True, "439-985": False, "439-89": False}),
+    ("your code: 439895", "The code texted to the phone on March 4, 2026 was {}.",
+     {"439-895": True, "439-985": False}),
+    ("case 25-1187", OF_IT.format("case number", "{}"), {"25-1187": True, "25-1178": False}),
+    ("card 4111-1111-1111-1112", OF_IT.format("card number", "{}"),
+     {"4111-1111-1111-1112": True, "4111-1111-1111-1121": False}),
+    # a date written with hyphens is a date, and a phone number is known by its last ten digits
+    ("due 3/4/2025", OF_IT.format("date", "{}"), {"2025-03-04": True, "2025-03-05": False}),
+    ("due 2025-03-04", OF_IT.format("date", "{}"), {"3/4/2025": True, "3/5/2025": False}),
+    ("call (212) 555-0142", OF_IT.format("number", "{}"),
+     {"555-0142": True, "212-555-0142": True, "+1 212 555 0142": True, "555-0124": False}),
+    ("between 100 and 200 dollars", OF_IT.format("price", "{}"), {"100-200 dollars": True}),
+])  # fmt: skip
+def test_digits_joined_by_hyphens_are_compared_whole(said, claim, ok):
+    p = _phone()
+    text = p.message("03-04 10:00", said)
+    for number, right in ok.items():
+        assert (_shown(p, claim.format(number), text) == "") is right, number
