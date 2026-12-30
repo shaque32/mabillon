@@ -400,6 +400,12 @@ def look_up(
     # a label alone say nothing (as in find_every)
     refused = min(outcome.cut.values(), default=len(words))
     nets_found = tuple(n for n in nets_found if n.start <= refused)
+    # the same words behind another number are not the same with other punctuation
+    behind = outcome.behind
+    nets_found = tuple(
+        n._replace(same=n.same - {rid for rid, at in behind.items() if at <= n.start})
+        for n in nets_found
+    )
     loose = frozenset().union(*(n.same for n in nets_found)) - matched
     held = [(n.start, n.every) for n in nets_found]
     # held only by cutting a number short; in Cyrillic and Latin letters, the words alone miss it

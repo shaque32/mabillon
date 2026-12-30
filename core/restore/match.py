@@ -57,7 +57,8 @@ _LEVEL = {MatchMethod.TOLERANT: "tolerant", MatchMethod.TRANSLITERATION: "transl
 # the point of ".5" is the number's: "got it... .5 grams"
 ELLIPSIS_RE = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\.|\s\.(?!\d)){2,}")
 LABEL_END_RE = re.compile(r"[:\]\)>|]\s+|\s[-–—]\s+")
-_LIST_MARK_RE = re.compile(rf"{LABEL_END_RE.pattern}|\.\s+")  # behind a list's number, also "1. "
+# behind a list's number, also "1. ", but not "1... "
+_LIST_MARK_RE = re.compile(rf"{LABEL_END_RE.pattern}|(?<!\.)\.\s+")
 WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # A number, read whole: its sign, its currency or percent sign and the marks inside it ("-$2.50",
 # "1,500", "8:03", "1/2", "50 %"). A dash after a word or a digit is no sign ("5-6", "555-1234").
@@ -230,6 +231,9 @@ class Outcome:
     # messages that hold the words but only by cutting a number short, so they are not found, and
     # where in the excerpt those words start (find_every)
     cut: dict[str, int] = field(default_factory=dict)
+    # those of them that hold the words whole, but only behind another number than the excerpt has
+    # right in front of them: "call me" of "2) call me" in "at 7, call me"
+    behind: dict[str, int] = field(default_factory=dict)
 
 
 def texts_of(body: str) -> list[tuple[int, int]]:
@@ -489,6 +493,32 @@ encryption.on_lock(_folded_once.cache_clear)
 _BESIDE_A_MARK_RE = re.compile(r"(?<!\w)\s+|\s+(?!\w)")
 
 
+def _number_before(text: str, at: int) -> tuple[int, int] | None:
+    """The number right in front of a place on its line, with marks or spaces between but no word.
+    Not the first groups of a long number that goes on there ("+34 612 345 678")."""
+    held = []
+    for numbers in (whole_numbers(text), spaced_thousands(text)):
+        k = bisect_left(numbers, (at,))
+        if k and numbers[k - 1][1] <= at:
+            between = text[numbers[k - 1][1] : at]
+            if not WORD_RE.search(between) and not any(ch in _BREAKS for ch in between):
+                held.append(numbers[k - 1])
+    return min(held) if held and digits_at(text[at : at + 60]) < LONG_NUMBER else None
+
+
+def _front_number(excerpt: str, at: int, level: Level) -> str:
+    """The number of an excerpt right in front of its words from a place on, as compared, or "".
+    A printed label's time and date and a sender's phone number are not the message's."""
+    number = _number_before(excerpt, at)
+    if number is None or digits_at(excerpt[: number[1]], last=True) >= LONG_NUMBER:
+        return ""
+    label = excerpt[:at].rstrip(": \t\r\n")  # "8:14: " starts with a time
+    times = (m.span() for x in (CLOCK_RE, DATE_RE) for m in x.finditer(label))
+    if _printed_above(label) and any(a <= number[0] < b for a, b in times):
+        return ""
+    return _written(excerpt, level, *number)
+
+
 class _Word(NamedTuple):
     text: str  # folded; of a number, all that belongs to it
     at: int  # where it starts in the text as stored
@@ -612,22 +642,32 @@ def _find_aligned(needle: str, hay: str, start: int, cuts: Callable[[int, int], 
 
 
 def _find_in_order(
-    needles: Sequence[str], hay: str, last: bool, cuts: Callable[[int, int], bool]
+    needles: Sequence[str],
+    hay: str,
+    last: bool,
+    cuts: Callable[[int, int], bool],
+    behind: Callable[[int], bool] | None = None,
 ) -> list[tuple[int, int]] | None:
     """Leftmost word-aligned placement of each needle, in order, not overlapping, that cuts no
-    number of the message short. With last, the final needle is placed where it occurs last."""
+    number of the message short, the first one not behind another number, if behind tells so. With
+    last, the final needle is placed where it occurs last."""
+
+    def refused(i: int, j: int) -> bool:
+        return cuts(i, j) or (behind is not None and behind(i))
+
     spans: list[tuple[int, int]] = []
     pos = 0
     for n in needles:
-        i = _find_aligned(n, hay, pos, cuts)
+        i = _find_aligned(n, hay, pos, cuts if spans else refused)
         if i == -1:
             return None
         spans.append((i, i + len(n)))
         pos = i + len(n)
     if last:
         n, (at, _) = needles[-1], spans[-1]
+        no = cuts if len(needles) > 1 else refused
         i = hay.rfind(n)
-        while i > at and (not _aligned(hay, i, i + len(n)) or cuts(i, i + len(n))):
+        while i > at and (not _aligned(hay, i, i + len(n)) or no(i, i + len(n))):
             i = hay.rfind(n, 0, i + len(n) - 1)
         if i > at:
             spans[-1] = (i, i + len(n))
@@ -693,28 +733,35 @@ class Index:
         excerpt: str,
         method: MatchMethod,
         segs: list[tuple[int, int]],
-        cut: set[str] | None = None,
+        cut: dict[str, bool] | None = None,
     ) -> list[Found]:
         """The messages that hold the pieces. With cut, it gets the ids of those that hold them
-        only by cutting a number of the message short, which are never returned."""
+        only by cutting a number of the message short, or, and then True, behind another number
+        than the excerpt has right in front of them. These are never returned."""
         out: list[Found] = []
         # a time was set aside after these words, so they count only at a message's end (verify)
         last = WORD_RE.search(excerpt, segs[-1][1]) is not None
+        level: Level = "tolerant" if method is MatchMethod.EXACT else _LEVEL[method]  # type: ignore[assignment]
+        front = _front_number(excerpt, segs[0][0], level)
+
+        def behind(text: str, at: int) -> bool:
+            theirs = _number_before(text, at) if front else None
+            return theirs is not None and _written(text, level, *theirs) != front
+
         if method is MatchMethod.EXACT:
             needles = [excerpt[a:b] for a, b in segs]
             for body in self.bodies:
                 if needles[0] not in body.text:
                     continue
                 cuts = partial(cuts_short, body.text)
-                spans = _find_in_order(needles, body.text, last, cuts)
+                spans = _find_in_order(needles, body.text, last, cuts, partial(behind, body.text))
                 if spans:
                     out.append(
                         Found(body.record_id, body.ref, method, _in(body, spans), tuple(segs))
                     )
                 elif cut is not None and _find_in_order(needles, body.text, last, _never):
-                    cut.add(body.record_id)
+                    cut[body.record_id] = _find_in_order(needles, body.text, last, cuts) is not None
             return out
-        level = _LEVEL[method]
         cyrillic_excerpt = any(has_cyrillic(excerpt[a:b]) for a, b in segs)
         if method is MatchMethod.TRANSLITERATION and not (cyrillic_excerpt or self.any_cyrillic):
             return out  # no Cyrillic on either side: nothing can count as a transliteration
@@ -729,14 +776,20 @@ class Index:
             ):
                 continue  # same script on both sides: not a transliteration
             f = _folded_once(body.text, level)  # type: ignore[arg-type]
+
+            cuts = partial(lambda f, b, i, j: cuts_short(b.text, *f.span(i, j)), f, body)
             spans = _find_in_order(
-                needles, f.text, last, lambda i, j, f=f, b=body: cuts_short(b.text, *f.span(i, j))
+                needles,
+                f.text,
+                last,
+                cuts,
+                lambda i, f=f, b=body: behind(b.text, f.span(i, i + 1)[0]),
             )
             if spans:
                 mapped = _in(body, [f.span(i, j) for i, j in spans])
                 out.append(Found(body.record_id, body.ref, method, mapped, tuple(segs)))
             elif cut is not None and _find_in_order(needles, f.text, last, _never):
-                cut.add(body.record_id)
+                cut[body.record_id] = _find_in_order(needles, f.text, last, cuts) is not None
         return out
 
     def other_number(
@@ -858,7 +911,7 @@ def _piece(
             ]
             least = max(after, default=0) + 1
             mark, at = _mark_behind(text, run[-least].end)
-            if mark and digits_at(text[run[0].at : at], last=True) >= LONG_NUMBER:
+            if mark and digits_at(text[run[0].at : at].rstrip(), last=True) >= LONG_NUMBER:
                 mark = _SENDER
             out.append(_Numbers(_written(text, level, run[0].at, run[-1].end), least, mark))
             run.clear()
@@ -954,7 +1007,7 @@ def find(excerpt: str, index: Index) -> Outcome:
         looked[core] = False
         segs = segments(excerpt, *core)
         for method in METHODS:
-            short: set[str] = set()
+            short: dict[str, bool] = {}
             candidates = index.search(excerpt, method, segs, short)
             for rid in short:
                 cut.setdefault(rid, core[0])
@@ -991,6 +1044,7 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
     an exhibit's message, never for words a document quotes."""
     texts = index.texts
     cut: dict[str, int] = {}
+    behind: dict[str, int] = {}
     looked: dict[tuple[int, int], bool] = {}
     groups = core_groups(excerpt, times)
     for group in groups:
@@ -1003,10 +1057,12 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
         for core in group:
             segs = segments(excerpt, *core)
             for method in METHODS:
-                short: set[str] = set()
+                short: dict[str, bool] = {}
                 candidates = index.search(excerpt, method, segs, short)
-                for rid in short:
+                for rid, only_in_front in short.items():
                     cut.setdefault(rid, core[0])
+                    if only_in_front:
+                        behind.setdefault(rid, core[0])
                 good = [c for c in candidates if verify(excerpt, texts[c.record_id], c)]
                 dropped += len(candidates) - len(good)
                 if good and decided is None:
@@ -1017,7 +1073,9 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
                         best[c.record_id] = c
         if best and _looked_in_full(excerpt, index, looked, group[0][0], cut):
             found = list(best.values())
-            return Outcome(found=found, total=len(found), dropped=dropped, core=decided, cut=cut)
+            return Outcome(
+                found=found, total=len(found), dropped=dropped, core=decided, cut=cut, behind=behind
+            )
     if looked:  # found nowhere: the messages that hold it with another number
         latest, fuller = 0, []
         for group in reversed(groups):
@@ -1028,7 +1086,7 @@ def find_every(excerpt: str, index: Index, times: bool = False) -> Outcome:
         # one that holds the fuller part leaves out those that hold only the words after it
         fullest = min(cut.values(), default=0)
         cut = {rid: at for rid, at in cut.items() if at == fullest}
-    return Outcome(cut=cut)
+    return Outcome(cut=cut, behind=behind)
 
 
 # ---------------------------------------------------------------- verification

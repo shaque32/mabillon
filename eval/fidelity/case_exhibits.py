@@ -17,7 +17,7 @@ from functools import cached_property
 
 from eval.fidelity.case_facts import Fact, Facts
 from eval.fidelity.check_counts import Counts
-from eval.fidelity.levelled import in_order, level, plain_marks
+from eval.fidelity.levelled import in_order, level, number_in_front, plain_marks
 from eval.fidelity.near_misses import texts_in
 from eval.fidelity.numbers import cuts
 from eval.fidelity.printed_beside import (
@@ -376,27 +376,37 @@ class CaseExhibits:
         nets = [(at, x) for at, x, timed in tries if not timed]
         out: dict[str, str] = {}
         cut: dict[str, int] = {}  # held but for a number, and where in the part those words start
+        behind: dict[str, int] = {}  # and those that hold words from there behind another number
         core = text
         for k, (at, said, timed) in enumerate(tries):
             for a, x, _ in tries[:k]:
                 if a < at:
                     for i in self.counts.numbered(x, at - a):
-                        cut.setdefault(i, a)
+                        cut[i] = min(a, cut.get(i, a))
             if any(words(text[x:at]) for x in cut.values()):
                 continue
+            front = number_in_front(text, at)
             for i in self.counts.holding(said):
-                how = self._as_written(i, said, timed)
-                if how == "cut":
+                how = self._as_written(i, said, timed, front)
+                if how in ("cut", "behind"):
                     cut.setdefault(i, at)
+                    if how == "behind":
+                        behind.setdefault(i, at)
                 elif how:
                     out[i] = how
             if out:
                 core = said
                 nets += [(at, said)] if timed else []
                 break
-        nets = [(at, net) for at, net in nets if at <= min(cut.values(), default=len(text))]
+        fullest = min(cut.values(), default=len(text))
+        if not out:  # one that holds more of the part leaves out those that hold less of it
+            cut = {i: at for i, at in cut.items() if at == fullest}
+        nets = [(at, net) for at, net in nets if at <= fullest]
         holding = [(at, self.counts.holding(net), net) for at, net in nets]
-        same = [(at, {i for i in there if self._signs(i, net)}) for at, there, net in holding]
+        same = [
+            (at, {i for i in there if at < behind.get(i, at + 1) and self._signs(i, net)})
+            for at, there, net in holding
+        ]
         every = [(at, there) for at, there, _ in holding]
         # a cut after marks alone is one of the whole part
         every += [(at if words(text[:at]) else 0, {i}) for i, at in cut.items()]
@@ -412,20 +422,21 @@ class CaseExhibits:
     def _signs(self, record: str, net: str) -> bool:
         return same_signs(self.facts.recs[record].words, net)
 
-    def _as_written(self, record: str, said: str, last: bool) -> str:
+    def _as_written(self, record: str, said: str, last: bool, front: str) -> str:
         """How a message holds these words: "exact", "tolerant", "cut" where it does only by
-        cutting a number of its own short, or "" for not as they are written."""
+        cutting a number of its own short, "behind" where it does only behind another number than
+        the one in front of them, or "" for not as they are written."""
         short = ""
         for shape in shapes(said):
             pieces = [x.strip() for x in CUT.split(shape) if words(x)]
             for how in ("exact", "tolerant") if pieces else ():
                 exact = how == "exact"
-                if self._in_order(record, pieces, exact, last):
+                if self._in_order(record, pieces, exact, last, front=front):
                     return how
-                if not self._in_order(record, pieces, exact) and self._in_order(
+                if not self._in_order(record, pieces, exact, front=front) and self._in_order(
                     record, pieces, exact, any_number=True
                 ):
-                    short = "cut"
+                    short = "behind" if self._in_order(record, pieces, exact) else "cut"
         return short
 
     def _in_order(
@@ -435,10 +446,11 @@ class CaseExhibits:
         exact: bool,
         last: bool = False,
         any_number: bool = False,
+        front: str = "",
     ) -> bool:
         """Whether a message, in one of its texts, holds these pieces in order."""
         texts = texts_in(self.facts.recs[record].words)
-        return any(in_order(x, pieces, exact, last, any_number) for x in texts)
+        return any(in_order(x, pieces, exact, last, any_number, front) for x in texts)
 
     def every(self, p: Part) -> set[str]:
         """Every message the words a part was matched on are in, matched the same way."""
@@ -447,7 +459,8 @@ class CaseExhibits:
         timed = bool(words(p.text[m.parts[-1][1] :]))
         exact = m.method == "exact"
         there = self.counts.holding(" … ".join(pieces))
-        return {i for i in there if self._in_order(i, pieces, exact, timed)}
+        front = number_in_front(p.text, m.parts[0][0])
+        return {i for i in there if self._in_order(i, pieces, exact, timed, front=front)}
 
     def exact(self, m: Match, p: Part) -> str:
         """What is wrong with a match, from the two texts alone; "" for nothing."""
