@@ -14,13 +14,15 @@
   ("Petrov: 500 to the lot") whose words are only in a message with another number says so. Of a
   record that writes two texts, each is read for its own numbers. Matcher 1.2.0, report 0.56.0.
 - Where: PR #401
-- Verified: `tests/test_page_faults.py` (73 cut numbers, 69 whole ones, 58 lines with another number
+- Verified: `tests/test_page_faults.py` (73 cut numbers, 69 whole ones, 60 lines with another number
   before a colon, dash or bracket, 9 with a printed label), `tests/test_quote_pages.py`, and the
   exhibit, selection and report tests. Citation tracer 0.12.0, 2026-12-30: 0 mismatches on four runs
   over the v5 pair, Android 13 and iOS 15, 1,272 pages, 7 made-up exhibits each, drawn at 0dda2df8;
   b5add075 changes one number form that none of their texts holds. 1,017 messages of the v5 pair,
   Android 13 and iOS 15, whole behind printed labels, 2026-12-30: each found or not as before that
   last change.
+  The tracer reads the rule for a line with another number with its own code and agrees on 32,000
+  random lines.
 - Open: a line whose words before a colon or dash differ from the message's by more than a number is
   still found by the words after it, with the note that the words in front were not compared, as
   before. So is a numbered line: "3) call now" beside "4) call now". A range with spaces around its

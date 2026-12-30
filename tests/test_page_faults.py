@@ -1095,6 +1095,9 @@ def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) 
         ("$500 for the car: call me now", ("\u20ac500 for the car: call me now",)),
         ("500 for the car: call me now", ("$500 for the car: call me now", "ok call me now")),
         ("Petrov: owe him 500", ("Petrov: owe him $500", "owe him 500")),
+        # the number stands in front of the second mark only
+        ("he owes - 900: call me now", ("he owes - 500: call me now",)),
+        ("Petrov: 900 - call me", ("Petrov: 500 - call me",)),
         ("owe him 500 ... for it: call now", ("owe him 500.50 ok for it: call now",)),
         ("nuzhno 500: pozvoni seychas", ("нужно 500.50: pozvoni seychas",)),
         ("нужно 500: call now", ("nuzhno 500.50: call now",)),

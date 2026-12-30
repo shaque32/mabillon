@@ -223,6 +223,33 @@ def test_a_part_that_is_not_counted_is_said_in_the_draft_request_and_the_audit(c
         assert _new(case, name, old, new), old
 
 
+COUNTED = (
+    "In the 6 exchanges those quotes come from, 4 messages are not quoted anywhere in the document,"
+    " 2 of them between two quoted messages.",
+    "The government document puts 40 sets of words in quotation marks, in 10 paragraphs. 7 are"
+    " placed on a message; 5 not looked up (names, single words, redactions).",
+)
+
+
+@pytest.mark.parametrize("said", COUNTED)
+def test_a_count_of_the_document_can_not_stand_in_an_exhibits_part(case, said):
+    """The checks that count again what the document quotes do not read an exhibit's own part of
+    the Selection audit, so a sentence of theirs is no fixed sentence anywhere in it."""
+    name, page = "report.html", case[1]["report.html"]
+    parts = [
+        m.span()
+        for m in re.finditer(r"<section class='sel-unit' id='sel-exh:.*?</section>", page, re.S)
+    ]
+    assert parts
+    for a, b in parts:
+        part = page[a:b]
+        for end in ("</section>", "</article>", "</h3>"):
+            if end in part:
+                at = part.rindex(end) + (len(end) if end == "</h3>" else 0)
+                more = part[:at] + f"<p>{said}</p>" + part[at:]
+                assert _new(case, name, part, more), end
+
+
 def test_an_exhibit_missing_from_the_page_is_a_fault(case):
     assert _new(case, "report.html", _box(case[1]["report.html"]), "")
 
@@ -662,7 +689,8 @@ def test_a_documents_quote_with_another_number_after_its_label(audited, tmp_path
         ("500 to the lot", ", 1 with other symbols or numbers."),
         ("\u20ac500 to the lot", ", all with other symbols or numbers."),
         ("Petrov, 500, to the lot", "all its words, with other punctuation, in 1, and only"),
-        ("Petrov $500 to the lot", "all its words, with other symbols or numbers, in 1, and only"),
+        # a whole line with another number: "$500 to the lot" is then not marked for its last words
+        ("Petrov $500 to the lot", "The phone has other symbols or numbers"),
     ):
         conn = connect(db)
         ids = [i for (i,) in conn.execute("SELECT id FROM messages ORDER BY id LIMIT 2")]
