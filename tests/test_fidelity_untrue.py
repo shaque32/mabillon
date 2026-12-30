@@ -384,11 +384,17 @@ def test_a_phone_that_was_elsewhere_is_not_compared_in_its_files_zone(tmp_path):
     said = f'On March 5, 2026, at 9:07 p.m., Me wrote "{QUOTE}".'
     texts = [(QUOTE, _at("2026-03-06T00:07:20"))]
     db, r = _phone(tmp_path, said, texts, answer="other")
-    assert _row(r).status == "The phone was in another zone"
-    _named(db, "timeline", r"is 2 h 59 min after it", {"p1": NY})
+    assert not any(x.off is not None for t in _row(r).tied for x in t.shown)
+    note = " was that the phone was in another time zone than its file states"
+    assert any(note in n for n in _row(r).notes)
+    page = _page(db, "timeline")
+    assert note in _words(page) and "after it" not in _words(page)
     (tmp_path / "k").mkdir()
-    _, r = _phone(tmp_path / "k", said, texts, answer="kept")
-    assert _row(r).status != "The phone was in another zone"
+    kept, r = _phone(tmp_path / "k", said, texts, answer="kept")
+    assert any(x.off == 2 * 3600 + 59 * 60 + 20 for t in _row(r).tied for x in t.shown)
+    # the page of a phone that kept its zone, shown for one that did not
+    found = _reader(db, {"p1": NY}).read("timeline", "timeline.html", _page(kept, "timeline"), None)
+    assert [f for f in found if "2 h 59 min after it" in f.shown]
 
 
 def test_a_list_of_who_is_in_a_conversation_is_no_name_for_one_of_them(tmp_path):
