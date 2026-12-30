@@ -59,6 +59,7 @@ UNCHANGED = (
     "case.encrypt",
     "case.passphrase",
     "case.recovery_key",
+    "case.wipe_removed",
 )
 
 

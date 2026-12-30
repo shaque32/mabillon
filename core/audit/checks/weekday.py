@@ -60,6 +60,8 @@ class WeekdayCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
+    # 1.2.6: a date outside 1990 to the import day plus two days is no usable time
+    # (core/usable_time.py).
     # 1.2.7: a sent MMS with the words that names another receiver, where its source may leave out
     # others, keeps it from passing (`CaseData.more_receivers`).
     # A message its source does not show as sent leaves the day open (`CaseData.not_sent`).

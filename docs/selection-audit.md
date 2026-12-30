@@ -69,7 +69,8 @@ counts as not quoted. The page says so next to the quotes not found.
 
 A thread's messages, in the order Context Restore and the claim pages use (UTC time, then the
 source's order, untimed messages last), fall into **exchanges**: a pause longer than an hour
-starts a new one. A message with no usable time is an exchange of its own.
+starts a new one. A message with no usable time (`core/usable_time.py`) is an exchange
+of its own.
 
 For each paragraph, exhibit or the tags, and each exchange holding messages it picked, the report
 prints a **passage** (the screen draws the same exchange as a conversation):

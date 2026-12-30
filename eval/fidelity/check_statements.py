@@ -26,6 +26,7 @@ from eval.fidelity.import_lines import several_on_a_side, two_lengths
 from eval.fidelity.near_misses import DATE, RECORD
 from eval.fidelity.not_tested import untrue
 from eval.fidelity.phone_zones import HELD, WRITTEN, PhoneZones, ends, reread
+from eval.fidelity.usable import Usable
 
 ID = r"(?:msg|call):[A-Za-z0-9_.-]+:[^\s,;]+?(?=[,;)]|[.:](?:\s|$)|\s|$)"
 _IDS = rf"(?:{ID}(?:, {ID})*)"
@@ -122,7 +123,7 @@ class Statements:
         return [str(s)] if s else [], [str(x) for (x,) in to if x]
 
     def when(self, rid: str) -> datetime | None:
-        ts = self._one("ts_utc", rid)
+        ts = Usable(self.c).of(rid)
         if not ts:
             return None
         t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))

@@ -175,6 +175,7 @@ from core.identity.aliases import spans as alias_spans
 from core.review import account_names
 from core.review.device_names import keys as phone_keys
 from core.review.device_names import logged_names, name_key
+from core.usable_time import usable_sql
 from core.zones import ZONE_CHANGED, device_zones, recorded_spans, resolve_zone
 
 PROMPT_FILE = "assumptions.md"
@@ -365,7 +366,9 @@ MAX_PROPOSALS = 8
 #      that its party wrote the quoted words, and that nobody else did (`named_writer.py`): not
 #      REYES in "REYES, DIAZ asked, (quote)", and neither of "DIAZ and REYES wrote (quote)". The
 #      sender code adds from the claim (`stated_sender`) must pass the same reading.
-FILLER_VERSION = "41"
+#  42: "no contact before May 1, 2023" runs from the phone's first record with a usable date
+#      (`core/usable_time.py`), as the absence check reads the phone's span.
+FILLER_VERSION = "42"
 MAX_WINDOW_DAYS = 400
 TIME_SLACK = timedelta(minutes=15)
 _DAY = timedelta(days=1)
@@ -12082,10 +12085,12 @@ class LocalAssumptionFiller:
             for (t,) in self.conn.execute(
                 # Embedded copies are left out, as the absence check's coverage leaves them out
                 # (Codex on #169).
-                "SELECT ts_utc FROM messages m WHERE source_id IN"  # noqa: S608  (constant SQL; values are bound)
-                f" (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL AND {NOT_COPY}"
-                " UNION ALL SELECT ts_utc FROM calls WHERE source_id IN"
-                " (SELECT value FROM json_each(?)) AND ts_utc IS NOT NULL",
+                "SELECT ts_utc FROM messages m JOIN sources s ON s.id = m.source_id"  # noqa: S608  (constant SQL; values are bound)
+                " WHERE source_id IN (SELECT value FROM json_each(?))"
+                f" AND {usable_sql('ts_utc', 's.imported_at_utc')} AND {NOT_COPY}"
+                " UNION ALL SELECT ts_utc FROM calls c JOIN sources s ON s.id = c.source_id"
+                " WHERE source_id IN (SELECT value FROM json_each(?))"
+                f" AND {usable_sql('ts_utc', 's.imported_at_utc')}",
                 (json.dumps(sources), json.dumps(sources)),
             )
         ]

@@ -152,8 +152,8 @@ def _left_out(p: Pair) -> str:
     if later:
         line += (
             f" Also not counted: {_n(later, 'record')} dated after the report's extraction, or "
-            "with no time to place before it (every contact), so the report may not have been "
-            "able to hold them."
+            "with no usable time to place before it (every contact), so the report may not have "
+            "been able to hold them."
         )
     out = [line + "</p>"]
     if threads:
@@ -184,7 +184,7 @@ def _claim(cn: ClaimNearby, index: int, claim_link: Callable[[str], str] | None,
     head = f"<p><strong>{name}</strong>: {len(cn.anchors):,} of the claim's records are on these "
     head += "two sources"
     if cn.untimed:
-        head += f" ({_n(len(cn.untimed), 'has', 'have')} no time, so nothing is near it)"
+        head += f" ({_n(len(cn.untimed), 'has', 'have')} no usable time, so nothing is near it)"
     div = (
         f"<div class='pair-claim' id='{e(anchor(cn.claim_id, index))}' "
         f"data-claim='{e(cn.claim_id)}'>"

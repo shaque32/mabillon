@@ -83,6 +83,8 @@ CALLS = [
 
 def _add_calls(c: sqlite3.Connection) -> None:
     c.execute("PRAGMA foreign_keys = OFF")
+    # the files hold these calls, so they were imported after them
+    c.execute("UPDATE sources SET imported_at_utc = '2026-07-01T00:00:00Z'")
     for acc, dev in [
         (NUM[0], None),
         (NUM[1], None),

@@ -72,17 +72,23 @@ def _changes(conn: sqlite3.Connection) -> tuple[int, int]:
     return conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes
 
 
+def files_held(conn: sqlite3.Connection) -> tuple[object, ...]:
+    """Each file of the case, by its hash and its import. A corrected file can take a removed
+    one's place with as many records of the same lengths, so sizes alone never tell the two
+    apart: whatever is kept in memory about the records is kept for these files."""
+    return tuple(
+        conn.execute("SELECT rowid, id, sha256, imported_at_utc FROM sources ORDER BY rowid")
+    )
+
+
 def _contents(conn: sqlite3.Connection) -> tuple[object, ...]:
     """What tells one state of the case's records from another. An imported row is never edited
     after its import, so the files in the case and each table's size say whether it changed."""
-    files = tuple(
-        conn.execute("SELECT rowid, id, sha256, imported_at_utc FROM sources ORDER BY rowid")
-    )
     sizes = tuple(
         conn.execute(f"SELECT COUNT(*), MAX(rowid) FROM {t}").fetchone()  # noqa: S608
         for t in _TABLES
     )
-    return files, sizes
+    return files_held(conn), sizes
 
 
 @dataclass

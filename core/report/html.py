@@ -109,7 +109,7 @@ from core.contracts import (
     VerdictDecision,
     display_tier,
 )
-from core.enrich.local_time import epoch_note
+from core.enrich.local_time import epoch_note, parse_utc
 from core.enrich.records import TEXTS_APART, side_row
 from core.hypotheses import explain
 from core.identity import aliases
@@ -151,6 +151,7 @@ from core.review.status import (
 from core.review.status import verdict_label as _verdict_label
 from core.review.withheld import Withheld, forbidden_word
 from core.review.withheld import summary as withheld_summary
+from core.usable_time import UsableTimes
 from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 
 # 0.4.0 (#76): a "Quote check" row in Versions and the run line, and a call's UTC and printed
@@ -340,6 +341,8 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
+# 0.58.0: a record dated outside 1990 to the import day plus two days is shown as one with no usable
+#   time, with what the file prints, and is in no gap, pace, span or chart (core/usable_time.py).
 # 0.59.0: beside a cited message whose file does not show it as sent (a draft, one that failed), a
 #   line says what its columns say, and that no sender is stored; beside a sent MMS from a LEAPP
 #   output, that it may have gone to more people than it names (`held_message_note`).
@@ -1140,6 +1143,9 @@ def _limitations(
                 "in the parts listed here are not in the evidence Mabillon reviewed, and times it "
                 f"could not read are not used.<ul>{lis}</ul></li>"
             )
+        if cov.unusable_time is not None:
+            said = import_coverage.render(cov.unusable_time, q, e)
+            items.append(f"<li>In {q(cov.file_name)}, {said}</li>")
     # the labels this report's claims carry are defined; the rule that AI review alone never
     # makes a claim supported is stated whatever labels occur
     supported = (
@@ -1278,11 +1284,11 @@ def near_day_note(conn: sqlite3.Connection, item: EvidenceItem) -> str:
     got = (
         table
         and conn.execute(
-            f"SELECT ts_utc FROM {table} WHERE id = ?",  # noqa: S608
+            f"SELECT source_id, ts_utc FROM {table} WHERE id = ?",  # noqa: S608
             (item.record_id,),
         ).fetchone()
     )
-    at = datetime.fromisoformat(got[0]) if got and got[0] else None
+    at = got and UsableTimes(conn)(got[0], datetime.fromisoformat(got[1]) if got[1] else None)
     return about_a_day.record_note(window, at) or ""
 
 
@@ -1423,7 +1429,7 @@ def record_line(
         return f"{record_line(conn, record_id)}<br><strong class='warn'>{warning}</strong>"
     if record_id.startswith("msg:"):
         r = conn.execute(
-            "SELECT m.ts_utc, m.ts_raw, a.identifier, a.display_name, t.app, t.title"
+            "SELECT m.ts_utc, m.ts_raw, a.identifier, a.display_name, t.app, t.title, m.source_id"
             " FROM messages m LEFT JOIN accounts a ON a.id = m.sender_account_id"
             " LEFT JOIN threads t ON t.id = m.thread_id WHERE m.id = ?",
             (record_id,),
@@ -1432,18 +1438,30 @@ def record_line(
             sender = " ".join(x for x in (r[2], f"({r[3]})" if r[3] else None) if x)
             return (
                 f"{e(r[4])} message from {q(sender or 'unknown sender')} in thread "
-                f"{q(r[5] or '(untitled)')}; UTC {e(r[0] or 'not given')}, "
+                f"{q(r[5] or '(untitled)')}; {_utc_words(conn, r[6], r[0])}, "
                 f"as printed {q(r[1] or 'not given')}{e(epoch_note(r[1], r[0]))}"
                 f"{_side_note(conn, record_id, 'service')}"
             )
     text = invariants.record_text(conn, record_id)
     if text is not None and record_id.startswith("call:"):
-        r = conn.execute("SELECT ts_utc, ts_raw FROM calls WHERE id = ?", (record_id,)).fetchone()
+        r = conn.execute(
+            "SELECT ts_utc, ts_raw, source_id FROM calls WHERE id = ?", (record_id,)
+        ).fetchone()
         return (
-            f"{q(text)}; UTC {e(r[0] or 'not given')}, as printed {q(r[1] or 'not given')}"
+            f"{q(text)}; {_utc_words(conn, r[2], r[0])}, as printed {q(r[1] or 'not given')}"
             f"{e(epoch_note(r[1], r[0]))}{_side_note(conn, record_id, 'kind')}"
         )
     return q(text) if text is not None else "record not found"
+
+
+def _utc_words(conn: sqlite3.Connection, source_id: str, ts_utc: str | None) -> str:
+    try:
+        at = parse_utc(ts_utc)
+    except ValueError:  # a stored time no one can read is shown as it stands
+        return f"UTC {e(ts_utc or '')}"
+    if at is not None and UsableTimes(conn)(source_id, at) is None:
+        return "no usable time"
+    return f"UTC {e(ts_utc or 'not given')}"
 
 
 def _side_note(conn: sqlite3.Connection, record_id: str, what: str) -> str:

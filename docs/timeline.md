@@ -35,12 +35,13 @@ at least the shortest-stretch setting apart (default 72 h), where the series' ow
 between its first and last, over that time) would put at least 8 records in the gap. A stretch
 its whole app already shows is listed once, at the app. Each stretch states what was searched
 and the source's coverage (a curated report holds only what the examiner chose), records with no
-usable time, what other phones hold in the same span, and the times the document states inside
-it. Mabillon states a quiet stretch; it never explains one. Not found does not mean it did not
-happen. The Gaps page lists the stretches on dates the document names first, and writes for each
-the words that ask about it, for the lawyer to review. The page of a quote names a listed stretch
-that falls in the pause just before or just after an exchange holding a message the government
-picked ([selection-audit.md](selection-audit.md)).
+usable time (none in the file, or a date before 1990 or more than two days after the file was
+imported: `core/usable_time.py`), what other phones hold in the same span, and the times the
+document states inside it. Mabillon states a quiet stretch; it never explains one. Not found does
+not mean it did not happen. The Gaps page lists the stretches on dates the document names first,
+and writes for each the words that ask about it, for the lawyer to review. The page of a quote
+names a listed stretch that falls in the pause just before or just after an exchange holding a
+message the government picked ([selection-audit.md](selection-audit.md)).
 
 ## Settings
 
