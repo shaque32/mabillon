@@ -660,6 +660,22 @@ def test_a_time_zone_the_report_lacks_is_saved_with_the_names_in_one_press(app, 
     assert given_zones(conn)["dev:item1"][0] == "America/Denver"
 
 
+def test_a_time_zone_in_words_mabillon_does_not_read_can_be_given(app, conn):
+    """Find I32: such a phone had no field, so its timed claims could never be tested."""
+    said = "(UTC-05:00) Indiana (East)"
+    with conn:
+        conn.execute("UPDATE devices SET timezone = ? WHERE id = 'dev:item1'", (said,))
+    page = step(app, "owners")
+    assert f"Its times: {said}, a time zone Mabillon does not read" in words(page)
+    assert f"Its file says {said}, which Mabillon does not read." in words(page)
+    assert "name='zone.dev:item1'" in page and "name='zone.dev:item2'" not in page
+    given = {"person.dev:item1": "Daniel Petrov", "zone.dev:item1": "America/Indiana/Indianapolis"}
+    press(app, page, "/stipulate", **given)
+    assert given_zones(conn)["dev:item1"][0] == "America/Indiana/Indianapolis"
+    log = words(app.handle(Request("GET", "/log", {}, HOST)).text)
+    assert f"the time zone America/Indiana/Indianapolis; its file says {said}, which" in log
+
+
 def test_a_time_zone_sent_from_a_page_shown_before_its_phone_s_file_was_replaced_is_refused(
     app, conn
 ):
