@@ -822,6 +822,8 @@ _WHOLE_RE = re.compile(
 _NANP_ALONE_RE = re.compile(
     r"[\W_]*(?:1[\W_]*)?([2-9]\d\d)[\W_]*([2-9]\d\d)[\W_]*(\d{4})[\W_]*", re.ASCII
 )
+# the 9 that Brazil has put into mobile numbers, which WhatsApp leaves out of older ones
+_BRAZIL_RE = re.compile(r"(?<=^55\d\d)9(?=\d{8}$)")
 _SHORTEST = 6  # digits in the shortest local number read: five are a service's short code
 _KNOWN = 10  # digits at the end that two numbers known to be one share, or all of the shorter
 _LOOK_ALIKE = str.maketrans("OoIl", "0011")  # letters typed for digits
@@ -890,15 +892,13 @@ class WrittenNumber(NamedTuple):
 
 
 def _one_whole(a: str, b: str) -> bool | None:
-    """Whether two whole numbers that end alike are one: digit for digit, or with more digits in one
-    of them: one, as Brazil, Mexico and Argentina have written mobile numbers, or two, which Benin
-    and Ivory Coast have since put before every number. None for two of one country and of two
-    lengths otherwise ("+54 9 11 1234 0002", "+54 11 15 1234 0002")."""
+    """Whether two whole numbers that end alike are one: digit for digit, or but for the 9 of
+    `_BRAZIL_RE`. None for two of one country and of two lengths otherwise, which may be one: other
+    countries have put digits into numbers too ("+229 97 12 00 02", "+229 01 97 12 00 02")."""
     a, b = sorted((a, b), key=len)
-    more = len(b) - len(a)
-    if more <= 2 and any(b[:i] + b[i + more :] == a for i in range(len(b))):
+    if a in (b, _BRAZIL_RE.sub("", b)):
         return True
-    return None if more and a[:2] == b[:2] else False
+    return None if len(a) != len(b) and a[:2] == b[:2] else False
 
 
 def written_number(identifier: str) -> WrittenNumber:
@@ -932,7 +932,8 @@ def written_number(identifier: str) -> WrittenNumber:
             if n >= _NATIONAL_DIGITS and len(run) - n >= _LOCAL_DIGITS
         )
     lines = [line]
-    name = text.split("@")[0]  # not "s.whatsapp.net", whose letters every id there has
+    # not "s.whatsapp.net", whose letters every id there has; but all of "919-555-0103 @home, ..."
+    name = re.sub(r"@\D*$", "", text)
     if len(line) >= 3 and re.search("[A-Za-z]", name):  # three digits: "1-800-MY-APPLE" has four
         lines += [_ascii_digits(name.translate(_LOOK_ALIKE)),
                   _ascii_digits(name.upper().translate(_KEYPAD))]  # fmt: skip
