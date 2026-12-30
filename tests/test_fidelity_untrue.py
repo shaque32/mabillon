@@ -257,8 +257,7 @@ def test_a_date_no_phone_was_used_on_is_in_no_pace(changed):
 
     db = changed(unset)
     counts = _reader(db).quotes.counts
-    (odd,) = [r for r in counts.recs.values() if r.at and r.at.year == 1970]
-    assert not counts.usable(odd.source, odd.at)
+    assert not [r for r in counts.recs.values() if r.at and r.at.year < 1990]
     assert all(s.start.year > 1990 for s in counts.stretches())
 
 

@@ -66,12 +66,7 @@ class Gaps:
         self.r, self.f = r, r.facts
         self.phones = sorted(s.id for s in r.facts.sources.values() if s.kind != "govdoc")
         self.series = r.quotes.counts.series()
-        dated = r.quotes.counts.usable
-        self.timed = [
-            f
-            for f in self.f.recs.values()
-            if f.kind in ("message", "call") and dated(f.source, f.utc)
-        ]
+        self.timed = [f for f in self.f.recs.values() if f.kind in ("message", "call") and f.utc]
         days = [self.local(f).year for f in self.timed]
         self.years = bool(days) and self._year(min) != self._year(max)
         self.docs = len(r.words.docs)
