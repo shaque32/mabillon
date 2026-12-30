@@ -23,6 +23,7 @@ from typing import NamedTuple, Self
 from core import pipeline
 from core.audit import near_miss, zone_hold
 from core.audit.checks.claim_date import ClaimWeekdayCheck
+from core.casework import jobs
 from core.casework.cloud import MINOR_CONTENT
 from core.identity.links import CITE_CLOSE, CITE_OPEN
 from core.report.fmt import e, q, said, typed
@@ -68,6 +69,7 @@ PAGES = {
 LEFT_OUT = 12  # lines of a document listed in words; its stored entry holds every one
 # what core/pipeline.py writes when an audit did not finish
 STOPPED = re.compile(r"stopped by (?P<who>.+) after (?P<done>\d+) of (?P<total>\d+) claims")
+CLOSED = re.compile(rf"{jobs.CASE_CLOSED} after (?P<done>\d+) of (?P<total>\d+) claims")
 FOUND_RUNNING = "found still marked running"
 REFUSED_IMPORT = "refused on import: "  # core/casework/cases.py
 
@@ -490,9 +492,13 @@ def _pipeline_halted(p: dict, n: Ids) -> Said:
         )
     if "stopped" not in p:
         return Said("The verdicts could not be re-run.", (q(why),) if why else ())
-    if by := STOPPED.fullmatch(why):
+    if by := STOPPED.fullmatch(why) or CLOSED.fullmatch(why):
         of = f"{by['done']} of {k.count(int(by['total']), 'claim')}"
-        return Said(f"{by_name(by['who'])} stopped the audit after {of}.", (_carries_start(n),))
+        if by.re is CLOSED:
+            head = f"The audit stopped after {of}, because the case closed."
+        else:
+            head = f"{by_name(by['who'])} stopped the audit after {of}."
+        return Said(head, (_carries_start(n),))
     # what stopped it is a program's own words, which may quote anything
     head = f"The audit stopped before it finished{f': {q(why)}' if why else ''}."
     return Said(head, (_carries_start(n),))

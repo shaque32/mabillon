@@ -95,7 +95,7 @@ class Row:
     folder: str  # its folder's name, which its form sends
     name: str
     titled: bool = True  # the name is the examiner's own, not the database file's
-    lock: str = "plain"  # a key of LOCK
+    lock: str = "plain"  # a key of LOCK, or "" when nothing of the case could be read
     says: tuple[str, ...] = ()  # HTML: what the case needs first, one line each
     opens: bool = True
     blocked: str = ""  # all that is wrong with its audit log, when that is why it stays shut
@@ -144,10 +144,12 @@ def read(
     here: bool = False,
     job: jobs.Job | None = None,
     key_shown: bool = False,
+    busy: bool = False,
 ) -> Row:
     """One case as the list shows it. `here`: it is the open one. `job`: what runs on it now.
-    `key_shown`: its new recovery key waits to be written down, on Set up and run."""
-    row = Row(case.folder.name, case.name)
+    `key_shown`: its new recovery key waits to be written down, on Set up and run. `busy`: this
+    request has already waited for its database in vain, so it does not wait again."""
+    row = Row(case.folder.name, case.name, titled=bool(case.settings.get("name")), lock="")
     try:
         row = _start(case)
         if row.lock == "plain" and encryption.database_needs_key(case.db):
@@ -160,6 +162,8 @@ def read(
             )
         if row.lock in LOCKED:
             return _read_locked(case, row)
+        if busy:
+            return _busy(row)
         conn = connect_existing(case.db)
         try:
             audit_log.require_intact(conn, audit_log.anchors_path(case.db))
@@ -186,16 +190,20 @@ def read(
         )
     except (*db.Error, InvariantViolation, CaseLocked, EncryptionError) as err:
         if isinstance(err, db.OperationalError) and "locked" in str(err):
-            return _shut(
-                row,
-                "This case is busy: something is writing to it.",
-                "Wait a moment, then open this page again.",
-            )
+            return _busy(row)
         return _shut(row, "This case cannot be read.", WAY_OUT, str(err))
     except Exception as err:  # noqa: BLE001 - one case never keeps the others off the list
         support_errors.note("screen", err)  # for the bug report, as ui/server.py keeps the rest
         said = _stop("Where this case stands cannot be read.", "Open it to go on.")
         return replace(row, says=(*row.says, f"{said} <a href='/help'>Save a bug report</a>"))
+
+
+def _busy(row: Row) -> Row:
+    return _shut(
+        row,
+        "This case is busy: something is writing to it.",
+        "Wait a moment, then open this page again.",
+    )
 
 
 def _reads_encrypted() -> bool:
@@ -210,7 +218,9 @@ def _read_locked(case: cases.Case, row: Row) -> Row:
     """What can be said without its key: how it is kept, and whether its key file is whole."""
     try:
         encryption.read_key_file(encryption.key_path(case.db))
-    except EncryptionError:
+    except EncryptionError as err:
+        if isinstance(err.__cause__, OSError):  # not damaged: it cannot be read now
+            raise err.__cause__ from None
         return _shut(
             row,
             "Its key file is damaged, so neither the passphrase nor the recovery key opens this "
@@ -440,9 +450,11 @@ def cases_page(
     open_now: str = "",
     waits: str = "",
     not_opened: NotOpened | None = None,
+    unread: str = "",
 ) -> str:
     """The cases: the open one first (`open_now`, its folder), then the one used last. `waits`
-    (HTML): what has to end before another case can be opened, "" when nothing runs."""
+    (HTML): what has to end before another case can be opened, "" when nothing runs. `unread`:
+    why the cases folder cannot be read, said in place of the list and of a way to make a case."""
     return page.wrap(
         "Cases",
         "<div class='pg-cases'>"
@@ -450,11 +462,15 @@ def cases_page(
             "Cases",
             "The cases on this computer, last used first. Open one to go on with it.",
             acts=k.button("/account", "Settings")
-            + k.button("/cases?new=1", f"{icon('plus')}New case"),
+            + ("" if unread else k.button("/cases?new=1", f"{icon('plus')}New case")),
         )
         + _wait(waits)
         + _ask_name(page)
-        + _list(page, rows, open_now, bool(waits), not_opened)
+        + (
+            k.note(f"<p>{e(unread)}</p>", mark="warn")
+            if unread
+            else _list(page, rows, open_now, bool(waits), not_opened)
+        )
         + "<div class='k-read cs-foot'>"
         f"<p>Cases folder: <span class='mono'>{value(home)}</span>. Each case has its own folder "
         "there, named after the case.</p>"
@@ -573,8 +589,10 @@ def _facts(row: Row, here: bool, show_folder: bool) -> str:
     folder when the name alone does not tell it from another."""
     # a row that says it is locked does not say so twice
     said = any(UNLOCK in line for line in row.says)
-    drawing, kept = LOCK["open" if said else row.lock]
-    out = [f"{icon(drawing)}{e(kept)}"]
+    out = []
+    if row.lock:
+        drawing, kept = LOCK["open" if said else row.lock]
+        out.append(f"{icon(drawing)}{e(kept)}")
     if row.audited:
         out.append(f"{'Audit started' if row.partial else 'Audited'} {e(k.day(row.audited))}")
     if row.used and not here:

@@ -612,6 +612,7 @@ def test_finished_claims_are_reviewable_while_the_audit_runs_then_stop_and_resum
     assert job.state == "stopped", job.message
     stopped = pipeline.latest_attempt(conn)
     assert stopped is not None and stopped["status"] == "stopped"
+    assert stopped["note"].startswith("stopped by expert:Test Expert after ")
     assert set(stopped["manifest"]) == {"C05", "C06"}  # C06 finished before the stop applied
     assert pipeline.last_run(conn) is None  # never scored
     assert "Resume" in get(app, "/setup").text

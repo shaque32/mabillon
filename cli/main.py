@@ -110,7 +110,7 @@ from core.audit._llm_json import CloudPaused, ModelUnavailable
 from core.audit._local_model import ModelConfigError
 from core.audit.invariants import InvariantViolation
 from core.contracts import ClaimStatus, ClaimType, EvidenceStatus, Verdict, VerdictDecision
-from core.db import CaseLocked, apply_schema, connect
+from core.db import CaseLocked, OperationalError, apply_schema, connect
 from core.report.html import left_out_line, write_report
 from core.review import actions, audit_log
 
@@ -1367,6 +1367,11 @@ def main(argv: list[str] | None = None) -> int:
         return a.fn(a)
     except (actions.ReviewError, CaseLocked, audit_log.ChainBroken) as e:
         print(f"error: {e}", file=sys.stderr)
+        return 2
+    except OperationalError as e:
+        if "is locked" not in str(e):
+            raise
+        print("error: the case database is busy (is an audit running?); try again", file=sys.stderr)
         return 2
     except pipeline.StoredVerdictInvalid as e:  # an old override's row: `redecide` replaces it
         print(f"error: {e} (mabillon redecide --db <case.db> --by expert:<name>)", file=sys.stderr)

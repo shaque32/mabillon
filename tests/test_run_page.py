@@ -761,6 +761,22 @@ def test_an_audit_ended_by_an_error_says_so_and_can_resume(screen):
     assert "could not load the AI model file" in page and f"href='{S.HREF[S.AI]}'" in page
 
 
+def test_an_audit_that_stopped_because_its_case_closed_is_no_error(screen):
+    """Its drive went away, or its audit log or key file failed (ui/app.py `_shut`): nobody
+    pressed Stop, and there is nothing to report to anyone."""
+    with held(screen, "C05") as app:
+        case, job = app.case, app.jobs.current
+        app._shut(case)
+    assert job.state == "stopped"
+    app.open_case(case)
+    page = run(app)
+    assert state(page) == f"The audit stopped after 5 of {CLAIMS} claims."
+    said = words(page)
+    assert "The case closed while the audit ran. The 5 finished claims are kept." in said
+    assert "An error ended" not in said and "bug report" not in page.split("rn-more")[0]
+    assert "Resume the audit</button>" in page
+
+
 def test_an_audit_that_ends_while_the_page_is_drawn_did_not_fail(screen, monkeypatch):
     """The page asks whether the audit runs before it reads the case. The other way round, one
     that finished in between was said to have ended on an error, on a page that stays as it is

@@ -457,6 +457,12 @@ def test_only_an_expert_is_named_by_name_alone() -> None:
         ),
         (
             "pipeline.halted",
+            {"error": "stopped because the case closed after 1 of 23 claims", "stopped": True},
+            "The audit stopped after 1 of 23 claims, because the case closed. This entry carries "
+            "the time the audit started.",
+        ),
+        (
+            "pipeline.halted",
             {"error": "ValueError: no labels", "stopped": False},
             "The audit stopped before it finished: ValueError: no labels. This entry carries the "
             "time the audit started.",

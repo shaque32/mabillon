@@ -108,9 +108,17 @@ def list_cases(home: Path) -> list[Case]:
     if not home.is_dir():
         return []
     return sorted(
-        (Case(d / DB_NAME) for d in home.iterdir() if (d / DB_NAME).is_file()),
+        (Case(d / DB_NAME) for d in home.iterdir() if _is_case(d)),
         key=lambda c: c.name.lower(),
     )
+
+
+def _is_case(folder: Path) -> bool:
+    """Its database is there, or cannot be read: such a case is listed as one, never left out."""
+    try:
+        return (folder / DB_NAME).is_file()
+    except OSError:
+        return True
 
 
 def _slug(name: str) -> str:
@@ -158,23 +166,29 @@ def create_case(
     case = Case(folder / DB_NAME)
     case.inputs.mkdir(mode=OWNER_ONLY_DIR)
     now = _now(clock)
-    if passphrase is not None:
-        _new_recovery[case.db] = encryption.create_key(case.db, passphrase, kdf, now)
-    conn = connect(case.db)
     try:
-        apply_schema(conn)
-        _logged(
-            conn,
-            now,
-            actor,
-            "case.create",
-            {"name": name, "encrypted": True} if passphrase is not None else {"name": name},
-        )
-    finally:
-        conn.close()
-    case.save_settings(name=name, created_at_utc=_iso(now), created_by=actor)
-    if passphrase is not None:
-        case.save_settings(**{RECOVERY_UNCONFIRMED: True})  # until the expert writes it down
+        if passphrase is not None:
+            _new_recovery[case.db] = encryption.create_key(case.db, passphrase, kdf, now)
+        conn = connect(case.db)
+        try:
+            apply_schema(conn)
+            _logged(
+                conn,
+                now,
+                actor,
+                "case.create",
+                {"name": name, "encrypted": True} if passphrase is not None else {"name": name},
+            )
+        finally:
+            conn.close()
+        case.save_settings(name=name, created_at_utc=_iso(now), created_by=actor)
+        if passphrase is not None:
+            case.save_settings(**{RECOVERY_UNCONFIRMED: True})  # until the expert writes it down
+    except BaseException:  # e.g. the disk is full: no key stays in memory for a case not made
+        if passphrase is not None:
+            _new_recovery.pop(case.db, None)
+            encryption.lock(case.db)
+        raise
     return case
 
 

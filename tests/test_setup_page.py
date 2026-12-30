@@ -793,6 +793,8 @@ def half(note: str = "", asked: cloud_policy.CloudChoice = HERE, done: str = "ab
         ("found still marked running when Mabillon started", False,
          "The audit stopped after 2 of 5 claims. Mabillon closed, or this computer shut down, "
          "while it ran. Resume it:"),
+        ("stopped because the case closed after 2 of 5 claims", False,
+         "The audit stopped after 2 of 5 claims. The case closed while it ran. Resume it:"),
         ("the disk is full", False,
          "The audit stopped after 2 of 5 claims. The reason: the disk is full. Resume it:"),
         ("", False, "The audit stopped after 2 of 5 claims. Resume it:"),
