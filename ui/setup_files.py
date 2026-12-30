@@ -15,6 +15,7 @@ import sqlite3
 from dataclasses import replace
 from pathlib import PurePath
 
+from core.casework.remove import NOT_CLEARED, to_wipe
 from core.ingest import coverage as import_coverage
 from core.ingest import tested
 from core.report.fmt import e, q, typed
@@ -58,6 +59,7 @@ def step(page: Page, conn: sqlite3.Connection, s: Setup) -> Shown:
         "<p>Mabillon checks what the document says against the phones' own records. It needs both."
         "</p>"
     )  # fmt: skip
+    out += k.limit(e(NOT_CLEARED)) if to_wipe(conn) else ""
     out += f"<ul class='su-files'>{rows}</ul>" if rows else ""
     # asked right after the import: over the files until every phone has its answer
     ask = zone_question.section(conn, page, at(S.FILES), s.wait if s.locked else "")
@@ -295,6 +297,9 @@ def _report(page: Page, conn: sqlite3.Connection, s: Setup, source: tuple) -> st
         body += k.note(says + (f"<p>{e(note)}.</p>" if note else ""))
     elif quiet or note:
         facts.append(("Import", " ".join(x for x in (quiet, f"{e(note)}." if note else "") if x)))
+    c = import_coverage.summary(conn, sid)
+    if c is not None and c.unusable_time is not None:
+        body += k.limit(_note(c.unusable_time))
     return _file(
         "phone",
         name,
@@ -395,7 +400,8 @@ def _remove(page: Page, conn: sqlite3.Connection, s: Setup, sid: str, name: str)
     return (
         "<div class='su-gone'><h3>Remove a wrongly imported file</h3><p class='muted'>Only before "
         "the first audit. Mabillon's copy and its records go; your original file is not touched, "
-        f"and the audit log keeps the removal with the file's SHA-256.</p>{act}</div>"
+        "and the audit log keeps the removal with the file's SHA-256. A backup made before the "
+        f"removal still holds the file.</p>{act}</div>"
     )
 
 

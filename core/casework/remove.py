@@ -16,8 +16,8 @@ the expert withdrew or rejected, and the model's proposals, go with the file; th
 their ids, and verify-bundle replays them.
 
 A removed file's rows are wiped: the database file is rewritten without them, and the audit log
-says so (`case.wipe_removed`). When that cannot be done at once, it is done the next time the case
-opens.
+says so (`case.wipe_removed`). When that cannot be done at once, the case page and Set up say so
+(NOT_CLEARED), and it is done the next time the case opens.
 """
 
 from __future__ import annotations
@@ -35,6 +35,11 @@ from core.review.actions import ReviewError, _expert
 Clock = Callable[[], datetime]
 ACTION = "case.remove_file"
 WIPED = "case.wipe_removed"  # Mabillon's own entry: every file removed so far is wiped
+# what the case page and Set up say while to_wipe is so
+NOT_CLEARED = (
+    "Mabillon could not finish clearing a removed file from this case on this computer. Free some "
+    "disk space, close other programs and open the case again."
+)
 
 
 def _ids(conn: sqlite3.Connection, sql: str, *args: object) -> list[str]:

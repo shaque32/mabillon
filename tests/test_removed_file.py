@@ -15,6 +15,7 @@ from core.casework import backup, cases, remove
 from core.casework.remove import ACTION, WIPED
 from core.contracts import GoldClaim
 from core.db import connect
+from core.report.fmt import e
 from core.review.audit_log import append as log
 from core.selection.audit import _index
 from eval import run_pipeline as rp
@@ -147,6 +148,43 @@ def test_a_case_in_use_is_wiped_the_next_time_it_opens(app, make_xlsx, monkeypat
     finally:
         reader.close()
         conn.close()
+
+
+@pytest.mark.usefixtures("plain_sqlite")
+def test_the_examiner_is_told_while_a_full_disk_keeps_a_file_from_being_wiped(
+    app, make_xlsx, monkeypatch
+):
+    def pages() -> list[bool]:
+        shown = (("/", {}), ("/setup", {"open": "files"}))
+        texts = [app.handle(Request("GET", at, asked, dict(HOST))).text for at, asked in shown]
+        assert all("<h1" in t for t in texts)
+        return [e(remove.NOT_CLEARED) in t for t in texts]
+
+    send(app, report(make_xlsx, (0, 1, 2)), "report")
+    assert pages() == [False, False]
+
+    class Full(sqlite3.Connection):
+        def execute(self, sql, *args):  # noqa: ANN001, ANN002, ANN202
+            if sql == "VACUUM":
+                raise sqlite3.OperationalError("database or disk is full")
+            return super().execute(sql, *args)
+
+    real = sqlite3.connect  # plain_sqlite's
+    with monkeypatch.context() as full:
+        full.setattr(sqlite3, "connect", lambda *a, **kw: real(*a, **{**kw, "factory": Full}))
+        post(app, "/case/remove_file", source="phone", reason="Wrong phone.")
+        assert "Removed phone.xlsx" in app.flash[0]
+        assert pages() == [True, True]
+        app.open_case(app.case)  # still full
+        assert pages() == [True, True]
+    app.open_case(app.case)  # there is room again
+    assert pages() == [False, False] and held(app.case.folder) == 0
+
+
+def test_the_form_that_removes_a_file_says_what_a_backup_holds(app, make_xlsx):
+    send(app, report(make_xlsx, (0, 1, 2)), "report")
+    page = app.handle(Request("GET", "/setup", {"open": "files"}, dict(HOST))).text
+    assert "A backup made before the removal still holds the file." in page
 
 
 def test_a_bundle_of_a_wiped_case_verifies(tmp_path):
