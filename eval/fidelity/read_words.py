@@ -34,6 +34,7 @@ from eval.fidelity.case_words import Assumption, CaseWords, Claim, Item, shown
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.claim_state import R0, R1, ClaimStates
 from eval.fidelity.near_misses import BAR, day_note, texts_in
+from eval.fidelity.page_marks import VERSIONS, marks
 from eval.fidelity.page_tree import (
     GAP,
     INLINE,
@@ -175,6 +176,7 @@ class PageReader:
         )
 
         self.sentences, self.unsaid = page_sentences.SENTENCES, page_floor.unsaid
+        self.oversaid = page_floor.oversaid
         self.pages = (
             read_case,
             read_claim,
@@ -196,6 +198,8 @@ class PageReader:
         self.people = People(facts, words)
         self.record: object = None  # what a record's own page is about (read_record.py)
         self.zones = PhoneZones(facts, words)
+        self.report_version, self.leads_version = VERSIONS
+        self.sheets: dict[str, str] = {}  # the style sheet of the app's pages and of the report
         self._quotes: CaseQuotes | None = None
         self._accounts: Accounts | None = None
         self._timeline: CaseTimeline | None = None
@@ -222,12 +226,7 @@ class PageReader:
             self.leads["claim"][claim or ""] = []
         self.root = parse(page)
         self.log_length = len(self.words.log)
-        # the versions of the code a report names; no record of the case holds them
         said = bare(text_of(self.root)) if kind == "report" else ""
-        self.report_version, self.leads_version = (
-            m[1] if (m := re.search(p + r" (\d+\.\d+\.\d+)\b", said)) else "?"
-            for p in ("· report", r"Other explanations \(code\)")
-        )
         # since #364 it says of a message's service what the record's own line may add; one report
         # is worded all in the old way or all in the new
         self.services_told = "own line says which service" in said or "SMS, MMS or RCS" in said
@@ -237,7 +236,11 @@ class PageReader:
             self.left(n)
         self.links()
         self.one_name_each()
+        marks(self, page)
         self.out += [Fault("missing text", "the page", "", x) for x in self.unsaid(self)]
+        self.out += [
+            Fault("wrong text", "the page", x, "nothing here") for x in self.oversaid(self)
+        ]
         return self.out
 
     def one_name_each(self) -> None:

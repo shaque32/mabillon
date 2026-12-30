@@ -55,6 +55,17 @@ class CaseLog:
             for (sha,) in c.execute("SELECT model_sha256 FROM model_runs")
         )
         self.reviewer = "AI reviewer" if self.cloud else "local AI reviewer"
+        # whether a question of the case ever left the computer, and whether an examiner's last
+        # word on it lets the next one
+        self.sent = self.cloud or any(action == "cloud.sent" for _, _, action, _ in self.log)
+        self.allowed = next(
+            (
+                p.get("allowed") is True and p.get("csam") is not True
+                for _, by, action, p in reversed(self.log)
+                if action == "set_cloud" and by.startswith("expert:")
+            ),
+            False,
+        )
         # every time an examiner said who used a phone: when, the statement's id, the name
         self.owners = [
             (at, p["stipulation_id"], p["person"])
