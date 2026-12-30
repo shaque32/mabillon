@@ -41,11 +41,11 @@ from core.audit.assumptions import instantiate
 from core.audit.zone_hold import (
     KEPT,
     PAIR_LONG,
-    _leapp_covered,
     _offset,
     _parse,
     answers,
     asked,
+    leapp_covered,
     pair,
     reps,
     reread,
@@ -81,7 +81,7 @@ class RefZoneHold:
         given = answers(conn)
         h.kept = {did for did, a in given.items() if a.answer == KEPT}
         h.answered = {did: a.answer for did, a in given.items() if a.answer != KEPT}
-        h.covered = _leapp_covered(conn)
+        h.covered = leapp_covered(conn)
         h.given = {
             did: z
             for did, (tz, _by, _at) in zones.given_zones(conn).items()

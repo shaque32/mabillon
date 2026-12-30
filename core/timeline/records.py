@@ -15,7 +15,14 @@ from zoneinfo import ZoneInfo
 
 from core.audit import zone_hold
 from core.audit.checks._common import calls_with_two_lengths
-from core.zones import device_zones, recorded_spans, resolve_zone, stated_zone, zone_info
+from core.zones import (
+    Stretch,
+    device_zones,
+    recorded_spans,
+    resolve_zone,
+    stated_zone,
+    zone_info,
+)
 
 
 def zone(name: str | None) -> ZoneInfo | None:
@@ -45,10 +52,18 @@ class Phone:
     # recorded_spans): it states zones, but no one zone places its records
     changed_zone: bool = False
     # what else is known of its zone (find I40 of 2026-12-30): "denied", the examiner answered
-    # that the phone was in another zone, so `tz` is None and nothing is read in the file's zone;
+    # that the phone was in another zone, so its times are shown in the file's zone, as on every
+    # page, and no stated time is read in it (`placing`);
     # "open", only the file states it and the examiner has not said the phone kept it; "unread",
     # the file states one in words Mabillon does not read
     zone_state: str = ""
+    # when its own dated zone records stand for its zone (zone_hold.leapp_covered)
+    covered: tuple[Stretch, ...] = ()
+
+    @property
+    def placing(self) -> str | None:
+        """The zone a stated time that names none is read in beside this phone's records."""
+        return None if self.zone_state == "denied" else self.tz
 
     @property
     def name(self) -> str:
@@ -70,6 +85,7 @@ class Record:
     offset_min: int | None
     tz: str | None  # the phone's zone
     parties: tuple[str, ...] = ()  # calls: both numbers as the source gave them
+    placing: str | None = None  # Phone.placing
 
     def local(self) -> datetime | None:
         z = zone(self.tz)
@@ -97,6 +113,8 @@ class CaseRecords:
         spans = recorded_spans(conn)
         moved: set[str] = set()
         states: dict[str, str] = {}
+        own = zone_hold.leapp_covered(conn)
+        covered: dict[str, tuple[Stretch, ...]] = {}
         said = zone_hold.answers(conn)
         asked = {did for did, _label, _zone in zone_hold.asked(conn)}
         for did, sid, label, raw in conn.execute(
@@ -106,12 +124,14 @@ class CaseRecords:
             if sid not in labels:
                 answer = said[did].answer if did in said else ""
                 if did in asked and answer == zone_hold.OTHER:
-                    tz, states[sid] = None, "denied"
+                    states[sid] = "denied"
                 elif did in asked and answer != zone_hold.KEPT:
                     states[sid] = "open"
                 elif raw and stated_zone(raw) is None and zone(resolve_zone(tz)) is None:
                     states[sid] = "unread"
-                labels[sid] = (label, resolve_zone(tz))
+                labels[sid], covered[sid] = (label, resolve_zone(tz)), ()
+                if did not in said:  # as for the hold: an answered phone is never covered
+                    covered[sid] = tuple(own.get(did, ()))
                 if did in spans:
                     moved.add(sid)
         self.phones: dict[str, Phone] = {}
@@ -127,6 +147,7 @@ class CaseRecords:
                 fidelity,
                 tz is None and sid in moved,
                 states.get(sid, ""),
+                covered.get(sid, ()),
             )
         self.records: list[Record] = []
         for r in conn.execute(
@@ -149,6 +170,7 @@ class CaseRecords:
                     raw,
                     off,
                     self._tz(sid),
+                    placing=self.phone(sid).placing,
                 )  # fmt: skip
             )
         twice = set().union(*calls_with_two_lengths(conn).values())
@@ -182,6 +204,7 @@ class CaseRecords:
                     off,
                     self._tz(sid),
                     tuple(x for x in (fi, ti) if x),
+                    self.phone(sid).placing,
                 )  # fmt: skip
             )
         self.by_id = {r.id: r for r in self.records}
@@ -202,8 +225,8 @@ class CaseRecords:
         return self.timed[lo:hi]
 
     def zones(self) -> set[str]:
-        """Every usable zone a phone states."""
-        return {p.tz for p in self.phones.values() if p.tz and zone(p.tz) is not None}
+        """Every usable zone a phone states, less a phone the examiner said was in another."""
+        return {p.placing for p in self.phones.values() if p.placing and zone(p.placing)}
 
     def _tz(self, source_id: str) -> str | None:
         p = self.phones.get(source_id)
@@ -213,8 +236,9 @@ class CaseRecords:
         return self.phones.get(source_id) or Phone(source_id, source_id, source_id, None, "unknown")
 
     def shared_zone(self) -> str | None:
-        """The one zone every phone states, or None if any phone has none or they differ."""
-        zones = {p.tz for p in self.phones.values()}
+        """The one zone every phone states, or None if any phone has none (or was in another,
+        by the examiner's answer) or they differ."""
+        zones = {p.placing for p in self.phones.values()}
         if len(zones) != 1:
             return None
         (z,) = zones

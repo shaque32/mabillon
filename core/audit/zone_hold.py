@@ -264,7 +264,7 @@ class ZoneHold:
         given = answers(conn)
         h.kept = {did for did, a in given.items() if a.answer == KEPT}
         h.answered = {did: a.answer for did, a in given.items() if a.answer != KEPT}
-        h.covered = _leapp_covered(conn)
+        h.covered = leapp_covered(conn)
         h.given = {
             did: z
             for did, (tz, _by, _at) in zones.given_zones(conn).items()
@@ -584,7 +584,7 @@ def near_tries(
     return tries
 
 
-def _leapp_covered(conn: sqlite3.Connection) -> dict[str, list[zones.Stretch]]:
+def leapp_covered(conn: sqlite3.Connection) -> dict[str, list[zones.Stretch]]:
     """Device id -> the stretches a LEAPP phone's own dated zone records run through
     (core.zones.record_stretches), for a phone that recorded one zone (or names that are one
     clock) and no change of zone: a window they cover (core.zones.stretches_cover) never waits.
