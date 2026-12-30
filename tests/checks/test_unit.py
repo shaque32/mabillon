@@ -587,7 +587,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # The sender check fails only on a record or a confirmed fact (1.1.0), and neither it nor
     # the time check rests on words found only inside a longer sentence (1.2.0, 1.1.0).
     # Both hold a copy that may be on a service the channels name open (1.3.0, 0.10.0).
-    assert CHECKS["sender"].version == "1.4.4"
+    assert CHECKS["sender"].version == "1.4.8"
     # and a call is on the app named beside "call"; 1.2.1: the searched line keeps the claim's
     # case; 1.4.0: a received message is to the phone's owner (#307); 1.5.0: a stated call
     # length no call in the window has fails (policy P1); 1.6.0: a copy or call on another
