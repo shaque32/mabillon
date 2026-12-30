@@ -34,7 +34,7 @@ _DAY = (
 _SPACE = r"[\s,.()\[\]|·•–—-]*"
 _AT = "\x00"  # where a time stood
 LABEL_END = re.compile(r"[:\])>|]\s+|\s[-–—]\s+")
-CUT = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\s?\.){2,}")
+CUT = re.compile(r"\[\s*(?:…|\.\s?\.\s?\.)\s*\]|…|\.(?:\.|\s\.(?!\d)){2,}")
 _PAIRS = frozenset(('""', "“”", "„“", "«»", "''", "‘’"))
 _WORD = re.compile(r"[^\W_]+")
 

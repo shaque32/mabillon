@@ -12,6 +12,7 @@ import sqlite3
 import time
 from datetime import UTC, datetime
 from html import unescape
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -1041,6 +1042,9 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("6 kilos", "5-6 kilos, no: 6 kilos"),
         ("we meet at 8", "we meet at 8 pm"),
         ("nuzhno 2", "нужно 2 кило"),
+        ("got it... .5 grams", "got it... .5 grams"),
+        ("ok. . .5 grams now", "ok. . .5 grams now"),
+        ("got it ... .5 grams", "got it, he said, .5 grams"),
     ],
 )
 def test_a_whole_number_at_either_end_is_found(conn, quoted, held) -> None:
@@ -1126,6 +1130,10 @@ def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) 
                 ("нужно -500", "nuzhno 500", "pozvoni seychas"),
             )
         ),
+        # a list's number may be the message's own, and a number set differently is another one
+        ("3) call me now", ("4) call me now",)),
+        ("owe him 1500: call now", ("owe him 1,500: call now",)),
+        ("owe him 5 \u20ac: call now", ("owe him \u20ac5: call now",)),
         # the number stands in front of the second mark only
         ("he owes - 900: call me now", ("he owes - 500: call me now",)),
         ("Petrov: 900 - call me", ("Petrov: 500 - call me",)),
@@ -1157,9 +1165,6 @@ def test_the_last_words_are_no_match_where_the_line_has_another_number(conn, lin
         ("Petrov 3/14/2026: owe him 500", ("owe him 500", "owe him 500.50")),
         ("Exhibit 3: call me now", ("call me now",)),
         ("3) call me now", ("4) call me later", "call me now")),
-        ("3) call me now", ("4) call me now",)),  # a list's own number says nothing
-        ("owe him 1500: call now", ("owe him 1,500: call now",)),
-        ("owe him 5 \u20ac: call now", ("owe him \u20ac5: call now",)),
         ("owe him 500: call now", ("owe him 500: call now", "owe him 500.50: call now")),
         ("owe him: call now", ("owe her 500: call now",)),
     ],
@@ -1173,10 +1178,9 @@ def test_the_last_words_still_match_where_no_message_has_another_number(conn, li
 @pytest.mark.parametrize(
     ("line", "held", "found"),
     [
-        # 13 is not a longer 3, nor 15 a longer 5
-        ("3) call me now", ("13) call me now", "call me now"), {0, 1}),
+        ("3) call me now", ("13) call me now", "call me now"), set()),
         ("3) call me now", ("3.5) call me now", "call me now"), set()),
-        ("Petrov: bring 5 now", ("Petrov: bring 15 now", "bring 5 now"), {1}),
+        ("Petrov: bring 5 now", ("Petrov: bring 15 now", "bring 5 now"), set()),
         ("Petrov: bring 5 now", ("Petrov: bring 5.5 now", "bring 5 now"), set()),
         ("owe him 5: call me now", ("owe him 15: call me now", "call me now"), set()),
         # another label, pasted in a message, and the message's own time
@@ -1184,29 +1188,67 @@ def test_the_last_words_still_match_where_no_message_has_another_number(conn, li
         ("Petrov 3/14/2026, 8:03 PM: bring 5", ("Petrov 3/15/2026, 8:03 PM: bring 5",), {0}),
         ("Petrov 8:03 PM: bring 5 now", ("Petrov 8:03 PM: bring 5.5 now", "bring 5 now"), set()),
         ("see you at 8:03 PM: call me now", ("see you at 8:14 PM: call me now",), set()),
-        # one amount with a Cyrillic or a Latin letter
-        ("он должен 500к: позвони мне", ("он должен 500k, позвони мне",), {0}),
+        # numbers are compared as written, not by what they are worth or look like
+        ("он должен 500к: позвони мне", ("он должен 500k, позвони мне",), set()),
         ("он должен 500к: позвони мне", ("он должен 900k, позвони мне",), set()),
-        # the marks inside a number are its own; those between thousands are not
         ("owe him 5.50: call now", ("owe him 550: call now",), set()),
-        ("owe him 5.50: call now", ("owe him 5,50, call now",), {0}),
+        ("owe him 5.50: call now", ("owe him 5,50, call now",), set()),
         ("owe him 5.50: call now", ("owe him 5.50, call now",), {0}),
-        ("owe him 1,500: call now", ("owe him 1500: call now",), {0}),
+        ("owe him 1,500: call now", ("owe him 1500: call now",), set()),
         ("owe him 5-6: call now", ("owe him 56: call now",), set()),
-        ("he left at 8.30: call now", ("he left at 8:30: call now",), {0}),
-        ("ask 555-1234: call now", ("ask 5551234: call now",), {0}),
-        # an amount of money alone is no number of a list
+        ("he left at 8.30: call now", ("he left at 8:30: call now",), set()),
+        ("ask 555-1234: call now", ("ask 5551234: call now",), set()),
         ("$500: call me now", ("\u20ac500: call me now",), set()),
         ("$500: call me now", ("$900: call me now",), set()),
         ("$500: call me now", ("$500 call me now",), {0}),
         ("$500: call me now", ("call me now",), {0}),
-        ("500 $: call me now", ("$500: call me now",), {0}),
+        ("500 $: call me now", ("$500: call me now",), set()),
+        ("he owes \u20ac 5: call me now", ("he owes \u20ac5, call me now",), {0}),
+        # numbers side by side are one
+        ("he owes 20 000: call me now", ("he owes 20000: call me now", "call me now"), set()),
+        ("he owes 5 - 6: call me now", ("he owes 5-7: call me now", "call me now"), set()),
+        (": bring 500 now", ("bring 500 now", "bring 900 now"), {0}),  # a mark is no word
+        # a quotation mark is nothing of the message's
+        ('"bring 500" (8:03 PM)', ("bring 500", "bring 900"), {0}),
+        ("3/14/2026 500: call me now", ("3/14/2026 900: call me now", "call me now"), set()),
+        ("3/14/2026 8:14: call me now", ("3/14/2026 8:15: call me now",), {0}),
+        # a message without the "3)" is no other line, whatever number it starts with
+        ("3) 437193 is your code", ("437193 is your code", "892734 is your code"), {0}),
+        ("3) 437193 is your code", ("437193 is your code", "4) 437193 is your code"), set()),
+        # no word in the line but its numbers
+        ("3) 555 010 2233", ("555 010 2233", "9 555 010 4455"), {0}),
     ],
 )
-def test_only_another_number_before_the_mark_refuses_the_last_words(line, held, found) -> None:
+def test_another_number_anywhere_in_the_line_refuses_the_last_words(line, held, found) -> None:
     index = Index([Body(str(i), "s", str(i), text) for i, text in enumerate(held)])
     assert {int(f.record_id) for f in find_every(line, index, times=True).found} == found
     assert {int(f.record_id) for f in find(line, index).found} == found
+
+
+def test_no_number_written_otherwise_leaves_the_last_words_found() -> None:
+    """Every front with every mark and every change of its number, both ways: only the line itself,
+    or a message that holds nothing of the front, leaves the words after the mark found."""
+    fronts = ("{}", "owe him {}", "Petrov {}", "Petrov: {}", "Petrov 8:03 PM: {}", "{} for the car")
+    marks = (": ", ") ", "] ", "> ", "| ", " - ", " \u2013 ", " \u2014 ")
+    numbers = (
+        "500 900 -500 +500 500.50 500,50 5.50 5,50 550 1,500 1500 1.500 $500 \u20ac500 500$ 500%"
+        " 500k 500th 5:30 5-6 5/6 2\u00bd 2"
+    ).split() + ["2 1/2", "1 500", "5 6"]
+    for front, mark in product(fronts, marks):
+        # "Petrov 5:30: ..." is a printed label's time, which is never compared
+        said = [n for n in numbers if n != "5:30" or " him " in front or " for " in front]
+        lines = {n: front.format(n) + mark + "call me now" for n in said}
+        for n, line in lines.items():
+            # "1 500: call me now" holds all of "500: call me now", after another number
+            others = {m: x for m, x in lines.items() if m != n and f" {line}" not in x}
+            short = Body("short", "s", "short", "call me now")
+            index = Index([short, *(Body(m, "s", m, x) for m, x in others.items())])
+            every = find_every(line, index, times=True)
+            assert not every.found and set(every.cut) == set(others), line
+            assert not find(line, index).found, line
+            index = Index([Body("same", "s", "same", line), short])
+            assert [f.record_id for f in find(line, index).found] == ["same"], line
+            assert find_every(line, Index([short]), times=True).total == 1, line
 
 
 @pytest.mark.parametrize(
