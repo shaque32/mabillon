@@ -933,7 +933,7 @@ class Totals:
             r
             for t in threads
             for r in self.k.threads[str(t)]
-            if r.id not in claimed and any(f" {u} " in self.k.run[r.id] for u in used)
+            if r.id not in claimed and any(f" {u} " in x for u in used for x in self.k.runs[r.id])
         ]
         self.k.same(page, "messages holding the same words", total, self._copies_once(found), line)
 

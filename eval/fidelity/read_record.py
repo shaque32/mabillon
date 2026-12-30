@@ -19,6 +19,7 @@ from urllib.parse import unquote
 from eval.fidelity.case_facts import MONTHS, Fact, length_words, order, utc
 from eval.fidelity.case_people import People, counted, listed
 from eval.fidelity.case_quotes import pause
+from eval.fidelity.case_standing import goes
 from eval.fidelity.case_words import Assumption, Claim, Item, by_name
 from eval.fidelity.claim_state import CONFIRM
 from eval.fidelity.near_misses import is_date
@@ -237,9 +238,13 @@ def _page(r: PageReader, n: Node) -> object:
 
 def _links(r: PageReader, n: Node, x: Record) -> None:
     """The page's links are about this record and this claim, a step goes the way it says, and the
-    link back opens the claim at this item."""
+    link back opens the claim at this item. An exhibit that shows the message is named in a link
+    to it."""
     mine = {x.item.id, x.c.id, x.f.id}
-    for a in n.find("a"):
+    shown = [a for a in n.find("a") if a.attrs.get("href", "").startswith("/exhibit")]
+    want = r.quotes.marks().exhibits(x.f.id) if x.f.kind == "message" else []
+    goes(r, shown, [(name, f"/exhibit?id={i}") for i, name in want], n)
+    for a in (a for a in n.find("a") if a not in shown):
         q, to = r.query(a), a.attrs.get("href", "")
         ids = [*q.get("id", []), *q.get("item", [])]
         if "#ev" in to:

@@ -180,22 +180,17 @@ class Facts:
             r[0]: (r[1], fold(r[2] or ""), r[3], r[4])
             for r in c.execute("SELECT id, app, title, device_id, source_id FROM threads")
         }
-        for i, src, loc, th, snd, way, ts, raw, body in c.execute(
+        for i, src, loc, th, snd, way, ts, raw, body, shown in c.execute(
             "SELECT id, source_id, locator, thread_id, sender_account_id, direction, ts_utc,"
-            " ts_raw, body FROM messages"
+            " ts_raw, body, sender_raw FROM messages"
         ):
             app, title, dev, _ = self.threads.get(th, ("", "", None, src))
             f = Fact(i, "message", src, loc, utc(ts), ts, raw, body, app, way)
             f.thread, f.title, f.phone, f.sender = th, title or UNTITLED, dev, snd
-            f.to = to[i]
+            f.to, f.shown_as = to[i], fold(shown or "")
             if snd in self.accounts:
                 f.sender_app, f.ident, f.name, f.own = self.accounts[snd]
             self.recs[i] = f
-        if "sender_raw" in {r[1] for r in c.execute("PRAGMA table_info(messages)")}:
-            for i, said in c.execute(
-                "SELECT id, sender_raw FROM messages WHERE sender_raw IS NOT NULL"
-            ):
-                self.recs[i].shown_as = said
         twice, self.several = two_lengths(c), several_on_a_side(c)
         self.no_side = no_side(c)
         self.lengths = lengths_written(c)

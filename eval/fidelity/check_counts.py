@@ -23,7 +23,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from eval.fidelity.near_misses import BAR
+from eval.fidelity.near_misses import BAR, texts_in
 from eval.fidelity.signs import LABEL_END, holds, same_signs
 
 HOUR = timedelta(hours=1)
@@ -49,6 +49,26 @@ def when(value: str | None) -> datetime | None:
         return None
     t = datetime.fromisoformat(value.replace("Z", "+00:00"))
     return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def without_exhibits(page: str) -> str:
+    """A page without what it says of the exhibits pasted into the case: each exhibit's own box,
+    its card and lines in the Selection audit, and its lines in the draft request. Every count
+    there is worked out from the rows by read_exhibits.py and read_selection.py, a whole line at a
+    time; the counts read here are of what the document quotes."""
+    head, *boxes = re.split(r"(?=<div class='exhibit' id=')", page)
+    if boxes:  # they stand together, up to the section after them
+        page = head + "".join(boxes[-1].partition("<h2")[1:])
+    page = re.sub(r"<section class='sel-unit' id='sel-exh:.*?</section>", "", page, flags=re.S)
+    page = re.sub(r"<li><a href='#sel-exh:.*?</li>", "", page, flags=re.S)
+    inside = r"(?:(?!</li>).)*"
+    page = re.sub(rf"<li>{inside}quoted messages? placed[;.]{inside}</li>", "", page)
+    page = re.sub(r"^  - .*: \d+ of \d+ quoted messages? not located$", "", page, flags=re.M)
+    note = (
+        r"^\[Before sending: (?:this draft does not say|\d+ quoted messages? (?:is|are) not"
+        r"|\d+ parts? of (?:an exhibit is|the exhibits are) not) .*\]$"
+    )
+    return re.sub(note, "", page, flags=re.M)
 
 
 def words(text: str) -> list[str]:
@@ -139,7 +159,10 @@ class Counts:
             self.sides[i][1].update([y] if y else [])
         self.at_place = {(r.source, r.place): r for r in self.recs.values()}
         self.messages = [r for r in self.recs.values() if not r.call]
-        self.run = {r.id: f" {' '.join(words(r.text))} " for r in self.messages}
+        # each message's words, one after the other, for each text its record writes
+        self.runs = {
+            r.id: [f" {' '.join(words(x))} " for x in texts_in(r.text)] for r in self.messages
+        }
         self.flat = {r.id: " ".join(r.text.split()) for r in self.messages}
         threads: dict[str, list[Rec]] = defaultdict(list)
         for r in self.messages:
@@ -187,15 +210,16 @@ class Counts:
             if (w := words(x))
         ]
         out = set()
-        for i, run in self.run.items() if pieces else ():
-            pos = 0
-            for p in pieces:
-                k = run.find(p, pos)
-                if k < 0:
-                    break
-                pos = k + len(p) - 1
-            else:
-                out.add(i)
+        for i, runs in self.runs.items() if pieces else ():
+            for run in runs:
+                pos = 0
+                for p in pieces:
+                    k = run.find(p, pos)
+                    if k < 0:
+                        break
+                    pos = k + len(p) - 1
+                else:
+                    out.add(i)
         return out
 
     def quoted(self, quote: str, after_label: bool = False) -> tuple[set[str], set[str], set[str]]:
@@ -218,7 +242,7 @@ class Counts:
         """Messages whose whole text is a quote's words, or, for a mark, just that mark."""
         if words(quote):
             key = f" {' '.join(words(quote))} "
-            return {i for i, run in self.run.items() if run == key}
+            return {i for i, runs in self.runs.items() if key in runs}
         key = "".join(quote.split())
         return {i for i, x in self.flat.items() if key and "".join(x.split()) == key}
 
@@ -350,8 +374,9 @@ class Counts:
         """Counts over passages, one message seen on two phones counted once."""
         ids = {i for p in passages for i in p["run"]}  # type: ignore[attr-defined]
         by_text: dict[str, list[Rec]] = defaultdict(list)
-        for i in ids:
-            by_text[self.flat[i]].append(self.recs[i])
+        for i in sorted(ids):  # either text of a record that writes two
+            for x in {" ".join(t.split()) for t in texts_in(self.recs[i].text)}:
+                by_text[x].append(self.recs[i])
         head = {i: i for i in ids}
         holds = {i: {self.recs[i].source} for i in ids}
 
