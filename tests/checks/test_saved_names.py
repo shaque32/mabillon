@@ -37,6 +37,8 @@ CONTACT = "contact:p1:7"
 DAY = window(D(2026, 3, 20), D(2026, 3, 21), "On March 20, 2026")
 # how a contact list may write +1 919 555 0103, but for the "+" form the checks read already
 WRITTEN = ["9195550103", "(919) 555-0103", "919-555-0103", "19195550103", "1 (919) 555-0103"]
+# names tools give the app of a phone's own messages and calls
+OWN_APPS = ["SMS", "Native Messages", "Android Messages", "Phone", "unknown", "Call Log"]
 
 
 def case(
@@ -376,6 +378,69 @@ def test_any_account_the_contact_gives_is_read(saved: str, app: str, ident: str)
     assert r.outcome is OPEN, text(r)
 
 
+@pytest.mark.parametrize(
+    ("saved", "app", "ident"),
+    [
+        # bare digits, under the names tools give a phone's own messages and calls
+        *(("(919) 555-0103", app, "9195550103") for app in OWN_APPS),
+        ("9195550103", "Native Messages", "19195550103"),
+        # as it is dialled at home: Britain, Russia, Mexico, Australia, France, Italy
+        ("07700 900123", "SMS", "+447700900123"),
+        ("0044 7700 900123", "SMS", "+447700900123"),
+        ("07700 900123", "WhatsApp", "447700900123@s.whatsapp.net"),
+        ("8 916 123-00-02", "SMS", "+79161230002"),
+        ("55 1234 0002", "SMS", "+525512340002"),
+        ("0412 340 002", "SMS", "+61412340002"),
+        ("06 12 34 00 02", "Native Messages", "+33612340002"),
+        ("333 123 0002", "SMS", "+393331230002"),
+        # one of the two has no area code, or more after it
+        ("555-0103", "SMS", "+19195550103"),
+        ("(919) 555-0103", "SMS", "555-0103"),
+        ("(919) 555-0103 x12", "SMS", "+19195550103"),
+        # digits alone on a chat app may be a number there too
+        ("(919) 555-0103", "Signal", "19195550103"),
+    ],
+)
+def test_a_number_that_may_be_the_saved_one_is_read(saved: str, app: str, ident: str) -> None:
+    v, (r,) = verdict(case(saved, app=app, ident=ident), AT_MOST, ClaimType.COUNT, AT_MOST_ROW)
+    assert r.outcome is OPEN, text(r)
+    assert v.verdict is Verdict.UNPROVEN
+
+
+@pytest.mark.parametrize(
+    ("saved", "app", "ident"),
+    [
+        ("(919) 555-0104", "Native Messages", "9195550103"),
+        ("07700 900124", "SMS", "+447700900123"),
+        ("555-0104", "SMS", "+19195550103"),
+        # two area codes with one local number
+        ("(212) 555-0103", "SMS", "+19195550103"),
+        ("(212) 555-0103", "WhatsApp", "19195550103@s.whatsapp.net"),
+        ("12125550103@s.whatsapp.net", "WhatsApp", "+19195550103"),
+        ("50103", "SMS", "+19195550103"),  # a short code
+        ("alex5550103", "SMS", "+19195550103"),  # a user name
+        ("555-0103", "Snapchat", "ab5550103cd"),
+        ("ab5550103cd", "Snapchat", "cd5550103ab"),
+    ],
+)
+def test_another_number_or_name_is_not_read_as_the_saved_one(
+    saved: str, app: str, ident: str
+) -> None:
+    r = count(case(saved, app=app, ident=ident))
+    assert r.outcome is PASS, text(r)
+
+
+def test_the_line_says_where_two_spellings_only_may_be_one_number() -> None:
+    r = count(case("07700 900123", ident="+447700900123"))
+    assert r.detail.endswith(
+        f'"{NAME}" -> also tel +447700900123 (saved contact {CONTACT}, whose number may be this '
+        "one). Reading that account too would change this answer, so it stays open: m:s1."
+    ), r.detail
+    # bare digits on a phone's own app are the number
+    r = count(case(app="Native Messages", ident="9195550103"))
+    assert f"-> also native messages 9195550103 (saved contact {CONTACT}). " in r.detail
+
+
 def test_only_the_app_the_claim_names_is_read() -> None:
     r = count(case(), channels=["WhatsApp"])
     assert r.outcome is PASS, text(r)
@@ -385,11 +450,6 @@ def test_only_the_app_the_claim_names_is_read() -> None:
 
 def test_the_phones_own_number_saved_under_the_name_is_nobody_elses() -> None:
     r = count(case("(212) 555-0100"))
-    assert r.outcome is PASS, text(r)
-
-
-def test_a_user_id_with_the_digits_of_the_saved_number_is_no_phone_number() -> None:
-    r = count(case(app="Telegram", ident="19195550103"))
     assert r.outcome is PASS, text(r)
 
 

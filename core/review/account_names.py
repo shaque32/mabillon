@@ -42,8 +42,6 @@ def number_digits(words: str) -> str | None:
 
 
 _JID = re.compile(r"(\d{8,15})@s\.whatsapp\.net")
-# The import's app for a phone's own call log (core/audit/assumption_filler.NATIVE_CALL_APP).
-_CALL_LOG_APP = "unknown"
 
 
 def identifier_key(identifier: str) -> str:
@@ -66,8 +64,8 @@ def identifier_key(identifier: str) -> str:
 
 
 def number(identifier: str) -> str | None:
-    """The digits of the phone number an identifier is, however it is written (a WhatsApp id is
-    one), or None."""
+    """The digits of the phone number an identifier is (`number_digits`; a WhatsApp id is one),
+    or None."""
     ident = unicodedata.normalize("NFC", identifier.strip())
     jid = _JID.fullmatch(ident)
     return jid.group(1) if jid else number_digits(ident)
@@ -75,21 +73,22 @@ def number(identifier: str) -> str | None:
 
 def account_number(identifier: str, app: str) -> str | None:
     """The digits of the phone number an account's identifier is, or None: a WhatsApp id, a number
-    written with "+" or formatting, or bare digits on a phone app or the call log. Bare digits on
-    any other app are a user id, never a number, as the filler reads them
-    (assumption_filler._same_number)."""
-    from core.audit.checks._common import namespace
+    written with "+" or formatting, or bare digits on an app of the phone's own, under any name a
+    tool gives one ("Native Messages", "unknown" for the call log). Bare digits on any other app
+    are a user id."""
+    from core.audit.checks._common import phones_own_app
 
-    if identifier.strip().isdigit() and not (namespace(app) == "tel" or app == _CALL_LOG_APP):
+    if identifier.strip().isdigit() and not phones_own_app(app):
         return None
     return number(identifier)
 
 
 def holds(identifier: str, account_identifier: str, app: str) -> bool:
     """True when an account with this identifier, on this app, holds the number or id the
-    expert wrote: the same identifier, or the same phone number however either is written
-    (account_number). The saved contacts are read against the accounts in the same way
-    (core/identity/links.py)."""
+    expert wrote: the same identifier, or the same phone number (account_number), each written
+    with its country's code or the North American way. A number as it is dialled at home elsewhere
+    ("07700 900123"), or with no area code, is not matched, as nothing says which it is. The saved
+    contacts are read against the accounts in the same way (core/identity/links.py)."""
     if identifier_key(identifier) == identifier_key(account_identifier):
         return True
     wrote = number(identifier)

@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -784,24 +785,48 @@ def _other_forms(data: CaseData, keys: set[Key]) -> set[str]:
     for a in data.accounts.values():
         if a.key in keys:
             continue
-        d = _ascii_digits(_visible(a.identifier))
-        if guard and len(d) >= _LOCAL_DIGITS:
-            out.add(a.id)
-            continue
-        theirs = {intl[-10:]} if (intl := _international_digits(a)) else _tens(d)
-        their_locals = {t[-_LOCAL_DIGITS:] for t in theirs} | (
-            {d} if len(d) == _LOCAL_DIGITS else set()
-        )
-        if any(
-            any(t in d for t in tens)
-            or any(x in d for x in locals_)
-            or any(t in digits or t[-_LOCAL_DIGITS:] in locals_ for t in theirs)
-            # a party's local number with more after it ("555-0102 4") has no ten of its own
-            or (not tens and any(x in digits for x in their_locals))
-            for digits, tens, locals_ in parties
-        ):
+        many = guard and len(_ascii_digits(_visible(a.identifier))) >= _LOCAL_DIGITS
+        if many or _may_write(a, parties):
             out.add(a.id)
     return out
+
+
+def _may_write(a: Account, numbers: Iterable[tuple[str, set[str], set[str]]]) -> bool:
+    """Whether an account's digits may be one of these numbers (`_party_numbers`)."""
+    d = _ascii_digits(_visible(a.identifier))
+    theirs = {intl[-10:]} if (intl := _international_digits(a)) else _tens(d)
+    their_locals = {t[-_LOCAL_DIGITS:] for t in theirs} | (
+        {d} if len(d) == _LOCAL_DIGITS else set()
+    )
+    return any(
+        any(t in d for t in tens)
+        or any(x in d for x in locals_)
+        or any(t in digits or t[-_LOCAL_DIGITS:] in locals_ for t in theirs)
+        # a party's local number with more after it ("555-0102 4") has no ten of its own
+        or (not tens and any(x in digits for x in their_locals))
+        for digits, tens, locals_ in numbers
+    )
+
+
+def may_be_one_number(a: str, b: str) -> bool:
+    """False where two phone numbers are known to be two, however each is written: with its
+    country's code, as it is dialled at home ("07700 900123" for "+447700900123"), with no area
+    code ("555-0103") or with more after it. Read by digit runs, as the hold reads a party's
+    number (`other_forms`), but for two whole North American numbers, which are one only when
+    their ten digits are. It holds a claim open or keeps two records from being told apart, and
+    never makes two spellings one party's."""
+    x, y = (_nanp(ident.split("@")[0]) for ident in (a, b))
+    if x and y:
+        return x == y
+    p, q = (Account("", "", None, "", ident, None) for ident in (a, b))
+    return _may_write(p, [_party_numbers(q)]) or _may_write(q, [_party_numbers(p)])
+
+
+def _number_first(identifier: str) -> bool:
+    """Whether an identifier begins with a phone number: digits inside a user name or a code
+    ("alex5550103") are none."""
+    m = _NUMBER_HEAD_RE.match(_visible(identifier).strip().lower())
+    return m is not None and len(_ascii_digits(m.group())) >= _LOCAL_DIGITS
 
 
 def form_accounts(data: CaseData, found: list[Party], party_ids: list[set[str]]) -> set[str]:
@@ -1323,10 +1348,12 @@ def name_form(name: str) -> str:
 
 def also_named(data: CaseData, name: str, taken: Collection[Key]) -> dict[Key, str]:
     """The accounts of the case a name may be on beside those `taken`, each with where the case
-    gives it. A contact saved by the name gives every account that holds its number or id, however
-    either is written (`account_names.Holders`); and an account, or a chat with one other person,
-    may show the name in other letters. Never a phone's own account."""
+    gives it. A contact saved by the name gives every account that holds its number or id
+    (`account_names.Holders`) and every one that may hold the number (`may_be_one_number`); and an
+    account, or a chat with one other person, may show the name in other letters. Never a phone's
+    own account."""
     out: dict[Key, str] = {}
+    saved: list[tuple[str, str]] = []
 
     def put(ids: Iterable[str], how: str) -> None:
         for acc in (data.accounts[x] for x in ids if x in data.accounts):
@@ -1348,6 +1375,10 @@ def also_named(data: CaseData, name: str, taken: Collection[Key]) -> dict[Key, s
             ):
                 holders = keep(data, ("holders",), lambda: _holders(data))
                 put(holders.of(ident), f"saved contact {rid}")
+                saved.append((rid, ident))
+    for rid, ident in saved:  # after every account a contact gives for certain
+        may = keep(data, ("may hold", ident), partial(_may_hold, data, ident))
+        put(may, f"saved contact {rid}, whose number may be this one")
     return out
 
 
@@ -1369,6 +1400,17 @@ def _holders(data: CaseData) -> account_names.Holders[str]:
     for acc in data.accounts.values():
         out.add(acc.id, acc.identifier, acc.app)
     return out
+
+
+def _may_hold(data: CaseData, identifier: str) -> list[str]:
+    """The accounts whose number may be the one a saved contact gives."""
+    if not _number_first(identifier):
+        return []
+    return [
+        acc.id
+        for acc in data.accounts.values()
+        if _number_first(acc.identifier) and may_be_one_number(identifier, acc.identifier)
+    ]
 
 
 def _ends_with_name(raw: str, handle: str) -> bool:
@@ -2169,6 +2211,13 @@ def never_phone_service_app(app: str) -> bool:
     """True for a third-party app whose messages are never a phone's own SMS, MMS, iMessage or
     RCS (`_NEVER_PHONE_SERVICE_APPS`)."""
     return app.strip().casefold() in _NEVER_PHONE_SERVICE_APPS
+
+
+def phones_own_app(app: str) -> bool:
+    """True for every name tools give a phone's own messages and calls ("SMS", "Native Messages",
+    "Android Messages", "Phone", "unknown", none at all), where an account is a phone number.
+    "WhatsApp Messages" is not one."""
+    return phone_like_app(app) and not any(map(never_phone_service_app, app.split()))
 
 
 def kind_ok(row: Row, kinds: Iterable[CallKind | str]) -> bool:

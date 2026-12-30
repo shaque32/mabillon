@@ -5,7 +5,7 @@ source of the same phone (a UFDR, or any source not marked curated), code can sa
 of the larger source the report does not hold, and list those near each claim's messages.
 
 Pairing. A curated report is compared with a larger source when both list at least one of the
-phone's own accounts (the same app and identifier; a phone number however it is written) and both
+phone's own accounts (the same app and identifier; a phone number by its digits) and both
 state the same device model (an account can be signed in on more than one phone). The page names
 the shared accounts, so the expert can see why the two were read as one phone. Records the larger
 source dates after the report's extraction, or holds with no time (every contact), are never
@@ -13,7 +13,7 @@ counted as left out; when the report's extraction time is not known, nothing is 
 
 App names. Two tools name one app differently: a phone's texts are "SMS" in an AXIOM report and
 "Native Messages" in a UFDR, its calls "Phone" and "unknown". A phone's own messages and calls are
-one app here, whatever a tool calls them (phone_like_app, core/audit/checks/_common.py). No list
+one app here, whatever a tool calls them (phones_own_app, core/audit/checks/_common.py). No list
 says which other names mean one app, so those stay apart, and code never says that such a record is
 in the report nor that it was left out (the last rule under unmatched).
 
@@ -68,7 +68,7 @@ from core.enrich.records import TEXTS_APART
 from core.review.account_names import account_number
 from core.review.status import ClaimState
 from core.selection.audit import EXCHANGE_GAP, SelectionAudit
-from core.selection.parties import OWN, app_key, names_an_app
+from core.selection.parties import app_key, names_an_app
 from core.zones import device_zones, resolve_zone
 
 MATCH_WINDOW = timedelta(seconds=60)  # the same record printed by two exports of one phone
@@ -299,11 +299,9 @@ ANY = "any app"  # what a record is filed under where the app's name does not te
 
 
 def _account(app: str, identifier: str) -> tuple[str, str]:
-    """An account as two files' are compared: a phone number by its digits, however it is
-    written."""
-    a = app_key(app)
-    digits = account_number(identifier, "sms" if a == OWN else app)
-    return a, norm(identifier).casefold() if digits is None else f"+{digits}"
+    """An account as two files' are compared: a phone number by its digits."""
+    digits = account_number(identifier, app)
+    return app_key(app), norm(identifier).casefold() if digits is None else f"+{digits}"
 
 
 # ---------------------------------------------------------------- loading
