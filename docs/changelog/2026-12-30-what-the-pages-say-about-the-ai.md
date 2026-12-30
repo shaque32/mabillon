@@ -47,6 +47,10 @@
       decided; the run's log and the appendix keep the exact words. A record from a sheet whose
       name holds a space ("Call Log") that speaks against a claim reads in plain words too, where
       the claim page and the report printed the rules' raw line with its id.
+    - Records that read alike (two saved contacts of one name) were numbered afresh in each line of
+      a claim's reasons, so once one was dismissed for one part, "(1)" was one contact in one line
+      and another in the next. A number is one record through the whole claim now, the same on the
+      claim's page and in the report, and the appendix prints it beside the record's id.
     - The report no longer fails to open on an account link confirmed with no saved time (a fault
       of this branch, never on main).
     - "No expert or counsel has accepted supporting evidence on an observed phone record yet" is
@@ -64,7 +68,7 @@
       it. A claim's page gives back what was typed in a form it refused.
   - Versions: report 0.65.0, quote check 1.2.4, pipeline 0.2.4, citation tracer 0.21.0 (it reads
     each new line, fails a changed one, and holds the bar to the log).
-- Where: PR #408, held for Arsh's yes
+- Where: PR #408
 - Verified: 2026-12-30, cloud container, $0, no network. `tests/test_ai_answers.py` (42 tests)
   builds synthetic cases with irrelevant, refused, broken and made-up answers; its tests of each
   fix fail without it. `tests/test_where_the_ai_ran.py` (13 tests): sent and no key; sent, then

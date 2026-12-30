@@ -55,6 +55,11 @@ _HOW = re.compile(
     r"not reviewed)\)"
 )
 
+# where a record's link goes in a line, until every line of the claim is known (_Writer.finish):
+# the link's number between two characters that Unicode reserves and no text uses
+_MARK = "\ufdd0"
+_LINK = re.compile(f"{_MARK}(\\d+){_MARK}")
+
 PENDING = "Contradiction found, confirm to finalize"
 AGENT_CONFIRMED = "An agent proposed this assumption, and an expert confirmed the failure."
 
@@ -271,6 +276,8 @@ class _Writer:
         self.checks = checks
         self.evidence = evidence
         self.href = href
+        self.named: dict[str, None] = {}  # every record the lines name or count, in their order
+        self.links: dict[tuple[str, bool, str | None], int] = {}  # each link and its mark
         # rule 3c'' is the only rule holding the claim (set by `lines`)
         self.owner_rule_alone = True
 
@@ -303,28 +310,49 @@ class _Writer:
         assumption: str | None = None,
         stance: Stance | None = None,
     ) -> str:
-        """Links to the records, the first `most` of them, then how many more."""
+        """Links to the records, the first `most` of them, then how many more. Each is a mark that
+        `finish` turns into the link: how a record is named depends on every line of the claim."""
         recs = [self.case.record(r) for r in rids]
+        self.named.update(dict.fromkeys(rids))
         plain = [self._label(r, False) for r in recs]
         alike = Counter(plain)  # counted once: a claim's count can cite thousands of records
-        labels = [self._label(r, alike[p] > 1) for r, p in zip(recs, plain, strict=True)]
-        same = Counter(labels)
         shown = []
-        for r, label in list(zip(recs, labels, strict=True))[:most]:
-            if same[label] > 1:  # still alike (no time): number them
-                label += e(f" ({labels[: recs.index(r) + 1].count(label)})")
+        for r, p in list(zip(recs, plain, strict=True))[:most]:
             target = self.href(r.id, assumption, stance) if self.href else None
-            shown.append(
-                f"<span title='{e(r.id)}'>{label}</span>"
-                if target is None
-                else f"<a href='{e(target)}' title='{e(r.id)}'>{label}</a>"
-            )
+            link = (r.id, alike[p] > 1, target)
+            shown.append(f"{_MARK}{self.links.setdefault(link, len(self.links))}{_MARK}")
         more = len(rids) - len(shown)
         if more:
             shown.append(e(f"{more} more"))
         if len(shown) <= 2:
             return " and ".join(shown)
         return "; ".join(shown[:-1]) + "; and " + shown[-1]
+
+    def finish(self, texts: list[str]) -> tuple[list[str], dict[str, str]]:
+        """The lines, in reading order, with each mark as its record's link; and the records that
+        have a number, each named as in the lines, with no link. Records that still read alike
+        with their times are numbered once for the whole claim: one number is one record in every
+        line, in the order the lines show them."""
+        timed = {rid: self._label(self.case.record(rid), True) for rid in self.named}
+        same = Counter(timed.values())
+        links = {n: link for link, n in self.links.items()}
+        numbers: dict[str, dict[str, int]] = {}
+        numbered: dict[str, str] = {}
+
+        def link(m: re.Match[str]) -> str:
+            if int(m[1]) not in links:
+                return m[0]
+            rid, when, target = links[int(m[1])]
+            label = timed[rid] if when else self._label(self.case.record(rid), False)
+            if same[timed[rid]] > 1:
+                by = numbers.setdefault(timed[rid], {})
+                label = f"{timed[rid]} ({by.setdefault(rid, len(by) + 1)})"
+                numbered[rid] = f"<span title='{e(rid)}'>{label}</span>"
+            if target is None:
+                return f"<span title='{e(rid)}'>{label}</span>"
+            return f"<a href='{e(target)}' title='{e(rid)}'>{label}</a>"
+
+        return [_LINK.sub(link, t) for t in texts], numbered
 
     def cited(self, c: CheckResult) -> str:
         """Links to the records a check's outcome rests on."""
@@ -689,6 +717,33 @@ def lines(
 ) -> list[Line]:
     """The verdict's reasons as plain lines, in the rules' order, each with the reasons it
     stands for. `href` maps a record id to the page that shows it (None: no link)."""
+    return _written(conn, reasons, assumptions, checks, evidence, names, href)[0]
+
+
+def numbered(
+    conn: sqlite3.Connection,
+    reasons: tuple[str, ...] | list[str],
+    assumptions: list[Assumption],
+    checks: list[CheckResult],
+    evidence: list[EvidenceItem],
+    *,
+    names: Names | None = None,
+) -> dict[str, str]:
+    """The records `lines` names with a number, each as it names it (HTML, no link): "contact entry
+    “Al” on Item 1 (2)". The report's appendix, which names records by id, says the same beside
+    the id."""
+    return _written(conn, reasons, assumptions, checks, evidence, names, None)[1]
+
+
+def _written(
+    conn: sqlite3.Connection,
+    reasons: tuple[str, ...] | list[str],
+    assumptions: list[Assumption],
+    checks: list[CheckResult],
+    evidence: list[EvidenceItem],
+    names: Names | None,
+    href: Href | None,
+) -> tuple[list[Line], dict[str, str]]:
     w = _Writer(conn, assumptions, checks, evidence, names or Names(conn), href)
     w.owner_rule_alone = owner_rule_alone(reasons)
     out: list[Line] = []
@@ -712,4 +767,7 @@ def lines(
             out.append(line)
     for key, (line, rids) in groups.items():
         line.html = w.group_line(key, rids)
-    return out
+    texts, with_number = w.finish([ln.html for ln in out])
+    for ln, text in zip(out, texts, strict=True):
+        ln.html = text
+    return out, with_number

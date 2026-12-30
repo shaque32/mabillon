@@ -685,6 +685,10 @@ def verdict_trace(
     names = (names or case_names.Names(conn)).for_claim(
         st.claim.text, near_miss.record_texts(conn, st.checks)
     )
+    # records the plain lines can only tell apart by a number: which id each number is
+    alike = why.numbered(
+        conn, decision.reasons, st.assumptions, st.checks, st.evidence, names=names
+    )
 
     def row(label: str, cited: str, relied: bool = True) -> str:
         if cited in evidence:
@@ -692,6 +696,7 @@ def verdict_trace(
             what = (
                 f"Evidence <a href='#{e(x.id)}' class='mono'>{e(x.id)}</a>: "
                 f"{STANCE_LABEL[x.stance]}, record <span class='mono'>{e(x.record_id)}</span>"
+                + (f", {alike[x.record_id]}" if x.record_id in alike else "")
             )
             who = f"{e(labelled_by(conn, x.model_run_id))}: model proposed"
             step = _expert_step(conn, x, decision.decided_at_utc)

@@ -619,6 +619,8 @@ def _trace(r: PageReader, c: Claim) -> Cells:
     parts = {a.id: a for a in c.assumptions}
     stips = {x["id"]: x for x in r.words.stipulations}
     used = [i for k in ("evidence", "checks", "stipulations") for i in v.cited.get(k) or ()]
+    r.states.why(c)
+    alike = r.states.numbered  # the lines' numbers, beside the ids they stand for
 
     def row(label: str, i: str, relied: bool = True) -> list[str]:
         lead = "Relied on" if relied else "Found, not relied on"
@@ -628,7 +630,8 @@ def _trace(r: PageReader, c: Claim) -> Cells:
             return [
                 label,
                 lead,
-                f"Evidence {i}: {it.stance}, record {it.record}",
+                f"Evidence {i}: {it.stance}, record {it.record}"
+                + (f", {alike[it.record]}" if it.record in alike else ""),
                 f"{who}: model proposed",
                 "Not reviewed: model proposed, no expert has decided it",
             ]

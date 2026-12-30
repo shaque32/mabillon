@@ -22,7 +22,10 @@ from core.contracts import CheckOutcome as O
 from core.contracts import EvidenceStatus as S
 from core.contracts import ProvenanceTier as T
 from core.contracts import Stance, Verdict
+from core.report import html as report
 from core.report import why
+from core.review.status import ClaimState
+from ui import pages
 
 RUN = "run:test"
 T0 = datetime(2026, 10, 7, tzinfo=UTC)
@@ -169,6 +172,71 @@ def test_a_record_whose_id_holds_a_space_reads_in_plain_words(conn, stance):
     lines = plain(conn, d, [core, side], evidence=[ev(1, core), item])
     no_rule_text(lines)
     assert not any("Call Log!19 " in ln or "non-core" in ln for ln in lines)
+
+
+HUBBS = ("contact:item1:contacts/rowid=1", "contact:item1:contacts/rowid=2")
+
+
+@pytest.fixture
+def hubbs(conn):
+    """Two saved contacts of one name on one phone: nothing in their names tells them apart."""
+    with conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.executemany(
+            "INSERT INTO contacts (id, source_id, locator, name, identifier)"
+            " VALUES (?, 'item1', ?, 'Hubbs', ?)",
+            [(HUBBS[0], "1", "555-0101"), (HUBBS[1], "2", "555-0102")],
+        )
+    return conn
+
+
+def _hubbs(a: c.Assumption, n: int, status=S.OPEN) -> c.EvidenceItem:
+    x = ev(n, a, Stance.COMPLICATES, status)
+    return x.model_copy(update={"id": f"ev:{a.id}|{n}", "record_id": HUBBS[n]})
+
+
+def _named(text: str) -> set[tuple[str, str]]:
+    """(record id, how the page names it) for each link."""
+    text = html.unescape(re.sub(r'<span class="q">([^<]*)</span>', r"\1", text))
+    return set(re.findall(r"title='([^']+)'>([^<]+)</", text))
+
+
+def test_records_that_read_alike_keep_one_number_through_the_claim(hubbs):
+    a, b = asm(1), asm(2)
+    # the examiner dismissed the first one for the second part only
+    items = [_hubbs(a, 0), _hubbs(a, 1), _hubbs(b, 0, S.DISMISSED), _hubbs(b, 1)]
+    d = decide([a, b], items)
+    got = why.lines(hubbs, d.reasons, [a, b], [], items)
+    named = _named(" ".join(ln.html for ln in got))
+    assert {(rid, label[-3:]) for rid, label in named} == {(HUBBS[0], "(1)"), (HUBBS[1], "(2)")}
+    alone = next(ln.html for ln in got if "assumption 2" in ln.html and "complicates" in ln.html)
+    assert _named(alone) == {(HUBBS[1], next(x for r, x in named if r == HUBBS[1]))}
+    assert why.numbered(hubbs, d.reasons, [a, b], [], items).keys() == set(HUBBS)
+
+
+def test_the_page_the_report_and_its_appendix_give_a_record_the_same_number(hubbs):
+    a, b = asm(1), asm(2)
+    # dismissed for the first part only, so the second record is the first one the lines name
+    items = [_hubbs(a, 0, S.DISMISSED), _hubbs(a, 1), _hubbs(b, 0), _hubbs(b, 1)]
+    d = decide([a, b], items)
+    st = ClaimState(CLAIM, "page 1", "C1", None, RUN, d, [a, b], [], items)
+    page = _named(pages._why(hubbs, st, d))
+    assert {(rid, label[-3:]) for rid, label in page} == {(HUBBS[0], "(2)"), (HUBBS[1], "(1)")}
+    block = report._claim_block(hubbs, st, None)
+    assert _named(block[: block.index("Appendix, ")]) == page
+    appendix = html.unescape(re.sub(r"<[^>]+>", "", report.claim_appendix(hubbs, st)))
+    rows = re.findall(r"record (contact:\S+), (contact entry .*? \(\d+\))", appendix)
+    assert set(rows) == page
+
+
+def test_a_record_no_other_reads_like_has_no_number(hubbs):
+    a = asm(1)
+    d = decide([a], [_hubbs(a, 1)])
+    ((_rid, label),) = _named(
+        " ".join(x.html for x in why.lines(hubbs, d.reasons, [a], [], [_hubbs(a, 1)]))
+    )
+    assert "(" not in label
+    assert why.numbered(hubbs, d.reasons, [a], [], [_hubbs(a, 1)]) == {}
 
 
 def test_a_claims_own_word_contradicts_is_not_read_as_a_record(conn):

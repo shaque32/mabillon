@@ -37,7 +37,7 @@ from eval.fidelity.case_quotes import CaseQuotes, holds
 from eval.fidelity.case_timeline import CaseTimeline
 from eval.fidelity.check_counts import Counts
 from eval.fidelity.check_totals import _IMPORT_NOTES
-from eval.fidelity.claim_state import R0, R1, links
+from eval.fidelity.claim_state import R0, R1, ClaimStates
 from eval.fidelity.import_lines import SECOND, fill, lines
 from eval.fidelity.listed_names import ListedNames
 from eval.fidelity.page_floor import _place
@@ -421,8 +421,13 @@ def test_a_record_that_reads_as_another_does_carries_its_time():
     }
     facts.called = lambda source: "Item 1"
     facts.zone = lambda f: None
-    said = links(facts, list(facts.recs), 5).replace(R0, "").replace(R1, "")
-    assert said == ("msg:item1:1@; msg:item1:2@; msg:item1:3(1); msg:item1:4(2); and call:item1:1")
+    states = ClaimStates.__new__(ClaimStates)
+    states.facts, states.cited, states.numbered = facts, [], {}
+    lines = [states.links(["msg:item1:4"], 3), states.links(list(facts.recs), 5)]
+    first, second = (x.replace(R0, "").replace(R1, "") for x in states.with_numbers(lines))
+    # one number for a record through the whole claim, in the order its lines show them
+    assert first == "msg:item1:4(1)"
+    assert second == "msg:item1:1@; msg:item1:2@; msg:item1:3(2); msg:item1:4(1); and call:item1:1"
 
 
 Q = '<span class="q">{}</span>'.format
