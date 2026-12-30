@@ -426,6 +426,10 @@ def _in_a_word(text: str, at: int) -> bool:
     )
 
 
+# the "+" that opens a phone number: the number is whole without it
+_PHONE_PLUS = re.compile(r"([+\uff0b])\d[\d\s().-]{6,}")
+
+
 def cuts_short(text: str, start: int, end: int) -> bool:
     """Whether words quoted from start to end of a text cut something of it short, so that they
     are not what it says: a number or an amount ("5" in "5:30", "1" in "1,500", "$1" in "$1.5k"),
@@ -437,7 +441,9 @@ def cuts_short(text: str, start: int, end: int) -> bool:
     for at in (start, end):
         k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
         if k and numbers[k - 1][1] > at:
-            return True
+            opens = _PHONE_PLUS.match(text, numbers[k - 1][0])
+            if opens is None or opens.end(1) != at:
+                return True
     return (
         _in_a_word(text, end)
         or _in_a_word(text, end - 1)

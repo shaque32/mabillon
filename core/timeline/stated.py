@@ -273,16 +273,16 @@ _SHORT_MONTH = re.compile(r"\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\
 # Abbreviations that stop_in_doubt cannot tell by their letters: parts of a document, streets,
 # offices, states and days as printed, and the words that shorten in lower case.
 _CUT_SHORT = frozenset(
-    "Acad Agcy Agts Am Apr Ariz Assoc Asst App Apps Art Arts Att Attach Attn Atty Aug Ave Bldg"
-    " Bur Cal Calif Chap Cir Civ Cl Colo Com Comm Conn Cos Cust Dec Def Del Dep Dept Dets Dir"
-    " Dist Div Doc Ed Est Ex Exec Exh Exhs Ext Exs Feb Fed Fig Figs Fla Fri Ga Gov Ill Inc Ind"
-    " Inst Inv Invest Jan Jul Jun Kan La Lic Mar Mass Me Mem Messrs Mich Minn Misc Miss Mo Mon"
-    " Mont Mot Neb Nev Nov Oct Off Okla Op Ops Ore Pa Par Para Paras Pen Pol Pres Proc Reg Regs"
-    " Rep Req Res Resp Rte Sat Sec Secs Sen Sep Sept Ste Sun Sup Supp Tab Tel Tenn Ter Thu Thur"
-    " Thurs Treas Tue Tues Univ Va Veh Ver Vol Vols Wash Wed Wis Wyo Yds al approx apt art"
-    " attach av ave avg chap cir dept dist enc encl esp est etc ex excl exh ext fig figs gov"
-    " ibid id incl inst int lic max mem min mins misc mos op orig oz par para paras pos prox rec"
-    " ref reg rep req sec secs seq ste sup supp tel temp univ veh ver viz vol vols yds".split()
+    "Acad Agcy Agts Am Apr Apt Apts Ariz Assoc Asst App Apps Art Arts Att Attach Attn Atty Aug"
+    " Ave Bldg Bur Cal Calif Chap Cir Civ Cl Colo Com Comm Conn Cos Cust Dec Def Del Dep Dept"
+    " Dets Dir Dist Div Doc Ed Est Ex Exec Exh Exhs Ext Exs Feb Fed Fig Figs Fla Fri Ga Gov Ill"
+    " Inc Ind Inst Inv Invest Jan Jul Jun Kan La Lic Mar Mass Me Mem Messrs Mich Minn Misc Miss"
+    " Mo Mon Mont Mot Neb Nev Nov Oct Off Okla Op Ops Ore Pa Par Para Paras Pen Pol Pres Proc"
+    " Reg Regs Rep Req Res Resp Rte Sat Sec Secs Sen Sep Sept Ste Sun Sup Supp Tab Tel Tenn Ter"
+    " Thu Thur Thurs Treas Tue Tues Univ Va Veh Ver Vol Vols Wash Wed Wis Wyo Yds al approx apt"
+    " art attach av ave avg chap cir dept dist enc encl esp est etc ex excl exh ext fig figs"
+    " gov ibid id incl inst int lic max mem min mins misc mos op orig oz par para paras pos"
+    " prox rec ref reg rep req sec secs seq ste sup supp tel temp univ veh ver viz vol vols yds".split()
 )
 _LAST_WORD = re.compile(r"(?<![^\W\d_])([^\W\d_]+(?:['’][^\W\d_]{1,2})?)\.[\"'”’)\]]*\s*$")
 _DEP_T = re.compile(r"[A-Z]\w*(?<!n)['’](?:t|l|n|y|rs?)")  # "Dep't", "Int'l", not "didn't"
@@ -293,9 +293,16 @@ _NUMBER_NEXT = re.compile(
 )
 
 
-def stop_in_doubt(before: str, after: str) -> bool:
+# "He left at 9 pm. Then": a time or an amount, which may end a sentence
+_AMOUNT = re.compile(
+    r"\d\s*(?:[ap]m|hrs?|mins?|secs?|yrs?|wks?|mos?|lbs?|kgs?|oz|ft|yds?|km|mph)\.\W*$",
+    re.IGNORECASE,
+)
+
+
+def stop_in_doubt(before: str, after: str = "") -> bool:
     """The full stop between two pieces of a text may be an abbreviation's: a known one, a word
-    with no vowel ('Blvd.', but not 'SMS.'), or a short word with a number or a letter after it
+    with no vowel ('Blvd.', but not 'SMS.'), or a short word with a number or a letter `after` it
     ('Annx. B')."""
     if ends_in_abbreviation(before):
         return True
@@ -308,7 +315,7 @@ def stop_in_doubt(before: str, after: str) -> bool:
         word in _CUT_SHORT
         or (capitals and word.title() in _CUT_SHORT)
         or _DEP_T.fullmatch(word)
-        or (not capitals and not _VOWEL.search(word))
+        or (not capitals and not _VOWEL.search(word) and not before[: m.start()][-1:].isdigit())
         or (len(word) <= 5 and _NUMBER_NEXT.match(after))
     )
 
@@ -336,10 +343,9 @@ def sentences(text: str) -> list[tuple[int, int]]:
         if _SHORT_MONTH.search(text[start : m.start()]):
             if text[m.end()].isdigit():
                 continue
-        elif stop_in_doubt(
-            text[max(start, m.start() - 40) : m.end()], text[m.end() : m.end() + 12]
-        ):
-            continue
+        elif stop_in_doubt(before := text[max(start, m.start() - 40) : m.end()]):
+            if text[m.end()].isdigit() or not _AMOUNT.search(before):
+                continue
         if any(a <= m.start() < b for a, b in inside):
             continue
         spans.append((start, m.start() + len(m.group(0).rstrip())))

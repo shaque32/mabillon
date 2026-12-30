@@ -198,7 +198,11 @@ def test_the_quote_must_be_word_aligned_where_it_takes_in_the_records_own_fields
 # docs/changelog/ entry.
 # 1.2.1 fails only a quote that takes in the bar between two texts of one record, which none here
 # holds (tests/test_written_twice.py), so the digest is 1.2.0's.
-PINNED = {"1.2.1": "0e0fd1342a64cc337445ba5dbd89dc7ed37d61cd8d65e292ad892f9a26e3077c"}
+PINNED = {
+    "1.2.1": "0e0fd1342a64cc337445ba5dbd89dc7ed37d61cd8d65e292ad892f9a26e3077c",
+    # same answers to these probes: what 1.2.2 refuses is in test_a_quote_never_cuts_short
+    "1.2.2": "0e0fd1342a64cc337445ba5dbd89dc7ed37d61cd8d65e292ad892f9a26e3077c",
+}
 PROBES = [
     "(no name)",
     "no name",

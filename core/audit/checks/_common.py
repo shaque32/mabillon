@@ -1605,9 +1605,11 @@ def _incomplete_beside(data: CaseData, account_ids: set[str], also: Collection[s
 # every other character must match exactly, and a match that cuts a number or a word of the
 # record short is none ("meet me at 5" in "meet me at 5:30"). Quote verification
 # (core/audit/quotes.py) stays exact: this fold is only for finding the record a claim quotes.
-_TYPOGRAPHIC = str.maketrans(QUOTE_MARKS)
+# A backtick and an acute accent are other characters, though the exhibits' search reads them alike.
+_MARKS = {k: v for k, v in QUOTE_MARKS.items() if k not in "`\u00b4"}
+_TYPOGRAPHIC = str.maketrans(_MARKS)
 _SPACES = re.compile(r"\s+")
-_FOLDED_AWAY = re.compile(rf"[\s'\"{re.escape(''.join(QUOTE_MARKS))}]+")
+_FOLDED_AWAY = re.compile(rf"[\s'\"{re.escape(''.join(_MARKS))}]+")
 TEXT_MATCH = (
     "verbatim, with curly quotes read as straight and runs of spaces as one, "
     "and cutting no number or word short"
