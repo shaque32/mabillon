@@ -1265,7 +1265,7 @@ def resolve_handle(data: CaseData, handle: str, app: str | None) -> Party:
                 out.record_ids.append(cid)
     if not out.keys:
         saved = [
-            f"{cid} ({ident})"
+            f"{cid} ({ident.strip() or 'no number or id'})"
             for cid, name, ident in data.conn.execute(
                 "SELECT id, name, identifier FROM contacts ORDER BY id"
             )

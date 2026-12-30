@@ -16,6 +16,7 @@ import json
 import random
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,8 @@ from core.report.names import Names
 from core.review import actions, audit_log
 from core.review.actions import ReviewError
 from eval.synthetic.ufdr import field, many, model, one, party, report_xml, ts_field, write_package
+from tests.checks.helpers import check as run_one
+from tests.checks.helpers import window
 from tests.fake_model import FakeModel
 from tests.test_assumption_filler import DRAFT
 
@@ -510,12 +513,28 @@ def test_a_count_on_a_named_phone_counts_that_phone_alone(both, phone):
     assert check.detail.startswith("Counted 1; the claim says exactly 1.")
 
 
-@pytest.mark.parametrize("phone", ["Item 1", "Item 2"])
-def test_a_count_between_the_two_phones_of_one_person_names_no_sides(both, phone):
-    text, answer = _texts(1, phone, "+12125550177" if phone == "Item 1" else "+12125550100")
-    verdict, check = _one_check(both, text, ClaimType.COUNT, **answer)
-    assert verdict is Verdict.UNPROVEN and check.outcome is CheckOutcome.INCONCLUSIVE
-    assert check.detail.startswith(
+@pytest.mark.parametrize(("phone", "other"), [(PHONE1, TWO), (PHONE2, ONE)])
+def test_a_count_between_the_two_phones_of_one_person_names_no_sides(both, phone, other):
+    text, answer = _texts(1, "Item 1" if phone == PHONE1 else "Item 2", other[0])
+    verdict, *_ = _decided(both, text, {"people": ["REYES"], **answer}, ClaimType.COUNT)
+    assert verdict.verdict is Verdict.UNPROVEN
+    own = both.execute(
+        "SELECT id FROM accounts WHERE identifier = ? AND device_id IS NOT NULL", (other[0],)
+    ).fetchone()
+    found = run_one(
+        both,
+        "message_count",
+        person_ids=[_user(both, PHONE1)],
+        account_ids=list(own),
+        device_ids=[phone],
+        channels=["SMS"],
+        window=window(datetime(2026, 3, 10), datetime(2026, 3, 11), "On March 10, 2026"),
+        expected_count=1,
+        count_op="eq",
+        each_way=True,  # "exchanged"
+    )
+    assert found.outcome is CheckOutcome.INCONCLUSIVE
+    assert found.detail.startswith(
         "Cannot count by direction: the two sides share an account, so which side sent a message "
         "is not known."
     )

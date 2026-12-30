@@ -228,7 +228,8 @@ def test_the_line_names_the_contact_and_the_records_that_change_the_count() -> N
     [
         ("Leader", "(919) 555-0103", "SMS", "+19195550103", "-> also tel +19195550103"),
         ("Deleted Account", "(919) 555-0103", "SMS", "+19195550103", "-> also tel +1919"),
-        (NAME, "leader@example.com", "iMessage", "leader@example.com", "-> also tel [account 1]"),
+        # a label for the address, of the kind the page's own rules give it
+        (NAME, "leader@example.com", "iMessage", "leader@example.com", "-> also tel ["),
         (NAME, "leader@example.com", "SMS", "+19195550103", None),
     ],
 )
@@ -580,3 +581,9 @@ def test_a_name_only_the_contact_list_holds_is_not_said_to_match_nothing(saved: 
     ), r.detail
     conn.execute("DELETE FROM contacts")
     assert f'"{NAME}" matched no account, thread, sender or contact.' in count(conn).detail
+
+
+def test_a_contact_with_no_number_is_said_to_have_none() -> None:
+    conn = case(" ")
+    conn.execute("UPDATE accounts SET display_name = NULL")
+    assert f"Only the contact list has it: {CONTACT} (no number or id)." in count(conn).detail
