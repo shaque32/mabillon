@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from core.audit import range_words
+from core.audit import range_words, whole_claim
 from core.audit.assumption_filler import (
     _DATE_TIMES,
     LONGER,
@@ -37,6 +37,8 @@ from core.contracts import Assumption, ClaimType, TimeWindow, Verdict
 from tests.checks.helpers import stipulate
 from tests.fake_model import FakeModel
 from tests.test_affidavit_wording import claim, proposal
+from tests.test_people_accounts_calls import HIS, MINE, NUM, REYES, THIRD
+from tests.test_people_accounts_calls import case as phone_case
 from tests.test_told_or_typed import DAY, LATER, QUOTE, audit, case
 
 YES, NO, OPEN = Verdict.SUPPORTED, Verdict.CONTRADICTED, Verdict.UNPROVEN
@@ -56,7 +58,8 @@ def ask(
     **change,
 ) -> tuple[Verdict, str]:
     """The verdict of a claim on one scripted row, by the checks alone, and what was refused."""
-    if template == "no_contact":  # the phone's side of its calls is its one owner's
+    if template == "no_contact" and "phones" not in change:
+        # the phone's side of its calls is its one owner's
         stipulate(conn, "person:diaz", "DIAZ", "d")
     if window is not None:
         words, start, end = window
@@ -533,6 +536,51 @@ def test_a_line_that_is_no_app_changes_nothing():
 def test_words_that_open_a_quote_change_nothing():
     text = f"{ON} DIAZ sent Marcus Reyes a Signal message containing the words {Q}."
     assert audit(case(DAY, None), text, who=("DIAZ",), time_names=BOTH)[0] is NO
+
+
+def _iphone(service: str, linked: bool = True) -> sqlite3.Connection:
+    """An iPhone with one message each way of one service on "Native Messages", which holds both,
+    and a FaceTime call. The other number is a named person's, on two apps, or nobody's."""
+    other = "sms" if service == "imessage" else "imessage"
+    app = "Native Messages"
+    messages = (
+        ("m1", HIS, MINE, f"{DAY}T16:00:00Z", QUOTE, app, service),
+        ("m2", MINE, HIS, f"{DAY}T16:05:00Z", "on my way now", app, service),
+        ("m3", MINE, THIRD, "2026-03-02T16:00:00Z", "see you there", app, other),
+        ("m4", THIRD, MINE, "2026-03-02T17:00:00Z", "ok then", "WhatsApp", None),
+    )
+    calls = (("c1", HIS, MINE, f"{DAY}T18:00:00Z", 60, "FaceTime"),)
+    return phone_case(messages, calls, links={HIS: (REYES,)} if linked else {})
+
+
+@pytest.mark.parametrize("linked", [True, False])
+@pytest.mark.parametrize(("service", "word"), [("imessage", "iMessages"), ("sms", "SMS messages")])
+def test_a_number_is_read_on_the_app_that_holds_the_service(service, word, linked):
+    # v5 V096: the row searches "imessage", the number's account is on "Native Messages"
+    conn, row = _iphone(service, linked), {"people": [], "phones": ["Item 1"]}
+    row["accounts"] = [{"as_written": NUM, "app": "Native Messages"}]
+    row["channels"] = ["Native Messages"]
+    two = f"{ON} Item 1 and {NUM} exchanged {{}} {word}."
+    for n in (2, 3):
+        text, count = two.format(n), {"count": {"value": n}}
+        got = ask(conn, text, ClaimType.COUNT, "message_count", **row, **count)
+        assert NOT_READ not in got[1], got
+        assert got[0] is not (NO if n == 2 else YES)
+    none = f"{ON} Item 1 did not exchange any {word} with {NUM}."
+    got = ask(conn, none, **row)
+    assert NOT_READ not in got[1], got
+    assert got[0] is (NO if service == "imessage" else OPEN)
+    writes = f"{ON} {NUM} sent Item 1 an {word.split()[0].rstrip('s')} stating {Q}."
+    got = ask(conn, writes, ClaimType.COMMUNICATION, "sender", None, **row, quoted_text=QUOTE)
+    assert NOT_READ not in got[1], got
+
+
+@pytest.mark.parametrize("how", ["by text message", "via iMessage", "in a text", "with a message"])
+def test_a_reply_by_text_is_no_reply_to_a_text(how: str):
+    # v5 V004: "replied to the TARGET PHONE by iMessage"
+    text = f"{ON} REYES replied to the phone {how}: {Q}."
+    assert not whole_claim._ANSWERS_RE.search(text)
+    assert whole_claim._ANSWERS_RE.search(f"{ON} REYES replied to the last text message: {Q}.")
 
 
 @pytest.mark.parametrize("day", ["December 31, 9999", "January 1, 0001", "12/31/9999"])

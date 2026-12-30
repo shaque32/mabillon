@@ -313,7 +313,9 @@ _BEFORE_PARTY_RE = re.compile(r"\b(?:from|to|by)\s+(?:the\s+)?$", re.IGNORECASE)
 # "replied to a WhatsApp message reading (quote)": the quoted words are the other side's.
 _ANSWERS_RE = re.compile(
     r"\b(?:repl(?:y|ied|ies|ying)|respond(?:ed|s|ing)?|answer(?:ed|s|ing)?|react(?:ed|s|ing)?)"
-    r"(?:\s+to)?\s+(?:an?|the|that|this|one|(?:his|her|their|\w+['’]s))\s+(?:[\w-]+\s+){0,3}?"
+    r"(?:\s+to)?\s+(?:an?|the|that|this|one|(?:his|her|their|\w+['’]s))\s+"
+    # not "replied to the phone by text message"
+    r"(?:(?!(?:by|via|in|on|over|through|using|with)\b)[\w-]+\s+){0,3}?"
     r"(?:messages?|texts?|sms|imessages?|dms?|notes?|posts?)\b",
     re.IGNORECASE,
 )

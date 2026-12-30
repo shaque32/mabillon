@@ -7674,13 +7674,17 @@ class LocalAssumptionFiller:
             if a.device_id is not None and owned.get(a.device_id) in persons:
                 theirs.setdefault(owned[a.device_id], set()).add(a.id)
         alone = {a.id for a in known.values() if a.key in mine or a.device_id in devices}
+        # a row on "imessage" searches the app that holds iMessages (iOS "Native Messages")
+        on = apps | {
+            c.strip().casefold() for c in self.channels() if self._stored_services(c) & apps
+        }
         for person in theirs.keys() - held("person_ids"):
             theirs[person] &= alone
 
         def reads(holders: set[str]) -> bool:
             of = [ids for ids in theirs.values() if ids & holders]
             for ids in of:
-                searched = {i for i in ids if not apps or known[i].app.strip().casefold() in apps}
+                searched = {i for i in ids if not apps or known[i].app.strip().casefold() in on}
                 if not searched or not (searched <= holders or self._as_well(rows, holders & ids)):
                     return False
             return bool(of) or bool(holders & alone)

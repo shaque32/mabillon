@@ -31,12 +31,13 @@
   New: `core/audit/whole_claim.py`, `core/audit/range_words.py`. Versions: report 0.62.0, filler 45,
   testability 0.8.0, pipeline 0.2.2, time 1.6.12, caller 1.2.9, count 1.6.11, absence 1.4.8.
 - Where: PR #413
-- Verified: `tests/test_whole_claim.py` (166 tests, each fault beside a neighbour that must stay
+- Verified: `tests/test_whole_claim.py` (174 tests, each fault beside a neighbour that must stay
   decided) and `tests/test_errored_claim.py`. Free replay (no model call, cloud container,
   2026-12-30), against the same code without this change: 663 stored claims and 181 signed ones. Two
   wrong Supported are gone, every Contradicted and every right Supported stays, and no signed claim
   moved. Two claims are newly not tested, for the words "jr.parts.nyc" and "Lars". Claims
-  checked by code alone went from 162 to 160. Three rounds of fresh sessions tried to break it; every
+  checked by code alone went from 162 to 160. On the practice phones imported again by this code
+  (iOS 17, Android 14, Android 13, iOS 15; 406 stored claims), no verdict changed. Three rounds of fresh sessions tried to break it; every
   wrong verdict in plain wording they found has a test. Eval (model-free, cloud container,
   2026-12-30): case01 accuracy 1.00 with review and 0.55 without, case02 0.90 (aggregate only),
   case03 0.71, case04 0.54, case05 0.52, case06 0.50 on the signed sheets with no expert; 0 false
