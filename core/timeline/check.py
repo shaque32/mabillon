@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from core.audit.quotes import find_quote
+from core.audit.checks._common import fold_text, holds_quote
 from core.enrich.local_time import epoch_note
 from core.identity.aliases import KEY_MARK as ALIAS_MARK
 from core.identity.aliases import key as alias_key
@@ -431,16 +431,20 @@ def _names(data: CaseRecords) -> set[str]:
         "SELECT title FROM threads WHERE title IS NOT NULL",
         "SELECT name FROM persons",
     ):
-        out |= {" ".join(r[0].split()).casefold() for r in data.conn.execute(sql) if r[0]}
+        out |= {_name(r[0]) for r in data.conn.execute(sql) if r[0]}
     for a in stored_aliases(data.conn):  # a person's other names (#181), also by alias key
-        out |= {" ".join(a.alias.split()).casefold(), ALIAS_MARK + alias_key(a.alias)}
+        out |= {_name(a.alias), ALIAS_MARK + alias_key(a.alias)}
     return out
+
+
+def _name(text: str) -> str:
+    return fold_text(text).strip().casefold()
 
 
 def _is_name(words: str, names: set[str]) -> bool:
     """True when the quoted words are one of `names`, or an alias in another spelling the alias
     matcher reads alike ("Big Owen" for "Big-Owen"; Codex on #186)."""
-    return words.casefold() in names or ALIAS_MARK + alias_key(words) in names
+    return _name(words) in names or ALIAS_MARK + alias_key(words) in names
 
 
 def _relation(
@@ -537,6 +541,7 @@ def tie_records(
         if st.compared:
             by_sentence.setdefault((st.paragraph_id, st.sentence_start), []).append(st)
     messages = [r for r in data.records if r.kind == "message"]
+    folded = [fold_text(r.what) for r in messages]  # the marks as the audit's checks read them
     calls = [r for r in data.records if r.kind == "call"]
     for (pid, s0), group in by_sentence.items():
         text = texts[pid]
@@ -561,7 +566,12 @@ def tie_records(
             st = _nearest(group, q.start)
             if st is None:
                 continue
-            found = [r for r in messages if words in r.what and find_quote(words, r.what)]
+            want = fold_text(words)
+            found = [
+                r
+                for r, text in zip(messages, folded, strict=True)
+                if want in text and holds_quote(words, r.what)
+            ]
             gap = plain[st.end_i : q.start] if q.start > st.start_i else plain[q.end : st.start_i]
             rel, far, said = _relation(
                 gap, plain[s0 : st.start_i], st.raw, q.start > st.start_i, st.kind == "moment"

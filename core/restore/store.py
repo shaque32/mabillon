@@ -587,6 +587,24 @@ def _whole(conn: sqlite3.Connection, m: ExhibitMatch) -> bool:
     return not any(WORD_RE.search(t) for t in rest)
 
 
+def imported_since(conn: sqlite3.Connection, ex_id: str) -> frozenset[str]:
+    """The sources imported after the exhibit was last searched, by the audit log. A source is
+    named after its file, so one that replaced another of the same name has its id."""
+    last = conn.execute(
+        "SELECT MAX(seq) FROM audit_log WHERE action = 'exhibit_match'"
+        " AND json_extract(payload_json, '$.exhibit_id') = ?",
+        (ex_id,),
+    ).fetchone()[0]
+    if last is None:
+        return frozenset()
+    rows = conn.execute(
+        "SELECT json_extract(payload_json, '$.source_id') FROM audit_log"
+        " WHERE seq > ? AND action = 'import'",
+        (last,),
+    )
+    return frozenset(r[0] for r in rows if r[0])
+
+
 def stale_reason(conn: sqlite3.Connection, ex_id: str) -> str | None:
     """Why an exhibit's stored matches may be out of date, or None if they are current."""
     excerpts = load_excerpts(conn, ex_id)
@@ -595,6 +613,6 @@ def stale_reason(conn: sqlite3.Connection, ex_id: str) -> str | None:
     if any(x.matcher_version != MATCHER_VERSION for x in excerpts):
         return "It was searched with an older matcher version."
     _, now_ids = searched_statement(conn)
-    if set(excerpts[0].source_ids) != set(now_ids):
+    if set(excerpts[0].source_ids) != set(now_ids) or imported_since(conn, ex_id) & set(now_ids):
         return "Sources were imported or removed after it was searched."
     return None

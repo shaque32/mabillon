@@ -170,7 +170,7 @@ class ContactCheck(TemplateCheck):
         ):
             if on is not None and on not in p.device_ids:
                 continue  # another phone's contact in the same source
-            if (cname or "").strip() != name.strip():
+            if fold_text(cname or "").strip() != fold_text(name).strip():
                 continue
             same_name.append(f"{cid} ({ident})")
             if same(ident):

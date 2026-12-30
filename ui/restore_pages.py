@@ -20,7 +20,7 @@ from functools import cached_property
 from core.contracts import ExcerptSplit, Exhibit, ExhibitExcerpt, ExhibitMatch, MatchMethod
 from core.report.fmt import e, q, typed, value
 from core.report.letter import needs_request
-from core.report.restore import found_sentence
+from core.report.restore import found_sentence, same_sentence
 from core.restore.fold import differences, has_cyrillic
 from core.restore.match import MATCHER_VERSION, WORD_RE, Index, omitted, texts_of
 from core.restore.match import around as rest_of
@@ -28,6 +28,7 @@ from core.restore.store import (
     MAX_EXHIBIT_CHARS,
     MAX_LABEL_CHARS,
     Tally,
+    imported_since,
     load_excerpt,
     load_excerpts,
     load_exhibit,
@@ -39,7 +40,7 @@ from core.restore.store import (
 )
 from core.review.status import claim_states
 from core.selection.audit import SelectionAudit, Unit, reworded, selection_audit
-from core.selection.picks import Lookup, Place, exhibit_lookups
+from core.selection.picks import Lookup, Place, exhibit_lookups, one_message
 from ui import parts as k
 from ui import quotes
 from ui.around import marked, para, pauses, related
@@ -253,7 +254,8 @@ def _unsearched(r: _Read, page: Page) -> str:
 
 def _found(r: _Read, page: Page, views: Sequence[View], msgs: Sequence[Msg]) -> str:
     """The finding, the lines to look at by hand, then the messages."""
-    say = found_words(r)
+    together = one_message((x.seq, x.lookup.places) for x in r.placed)
+    say = " ".join((found_words(r), *(same_sentence(seqs, r.noun) for seqs in together)))
     if r.passages:
         say += f" {quotes.left_out(r.files, r.passages, r.left_out, quotes.EXHIBIT)}"
     elif msgs:  # _audited()
@@ -386,7 +388,8 @@ def _stale(r: _Read, page: Page) -> str:
     if not stale_reason(r.conn, r.ex.id):
         return ""
     then = {s for x in r.lines for s in x.excerpt.source_ids}
-    new = [q(s[1]) for s in searched_sources(r.conn) if s[0] not in then]
+    later = imported_since(r.conn, r.ex.id)
+    new = [q(s[1]) for s in searched_sources(r.conn) if s[0] not in then or s[0] in later]
     if any(x.excerpt.matcher_version != MATCHER_VERSION for x in r.lines):
         since = "by an older version of Mabillon"
     elif new:

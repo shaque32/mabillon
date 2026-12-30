@@ -4,13 +4,15 @@ A stance label's quote becomes evidence only if it appears, character for charac
 record's original text: an exact substring, with no normalization of any kind. No case folding,
 no whitespace collapsing, no ellipsis stitching, no translation, not even Unicode NFC (an
 accent typed as a separate combining mark differs from a precomposed one, and the quote is
-discarded). This is exactly the rule core/audit/invariants.py re-checks, so a quote that
-passes here can never stop the run there.
+discarded). core/audit/invariants.py re-checks the same substring, so a quote that passes here
+can never stop the run there.
 
-Two further rules stop a quote that is technically a substring from passing as evidence:
+Three further rules stop a quote that is technically a substring from passing as evidence:
 - it must contain at least one letter or digit (no quoting punctuation or whitespace);
 - it must start and end on a word boundary, so "package" cannot be cut out of "packages" and
-  "its done" cannot be cut out of "bits done".
+  "its done" cannot be cut out of "bits done";
+- it must cut no number, amount or word short: "meet me at 5" is not what "meet me at 5:30" says,
+  nor "I can" what "I can't" says (cuts_short in core/restore/match.py, the exhibits' rule).
 
 Quotes are checked against the original text only. A translation is never citable text.
 Contacts, calls and attachments have no words of their own: their text is the line
@@ -28,6 +30,7 @@ audit run records it (core.pipeline) and the report prints it beside the rule ve
 words or placeholders alone fails.
 1.2.1: a record that writes two texts is stored with both, a bar on a line between them: a quote
 that takes in any of that line is no quotation of either, and fails.
+1.2.2: a quote that cuts a number, an amount or a word of the record short fails.
 """
 
 from __future__ import annotations
@@ -37,17 +40,21 @@ import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 
 from core.enrich import records
+from core.restore.match import cuts_short
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 
 
 def _is_word_char(ch: str) -> bool:
     return ch.isalnum() or ch == "_"
 
 
-def find_quotes(quote: str, record_text: str) -> Iterator[tuple[int, int]]:
-    """Every exact, word-aligned match of the quote in record_text, as (start, end) spans; none if
-    the quote does not qualify."""
+def find_quotes(
+    quote: str, record_text: str, cuts: Callable[[int, int], bool] | None = None
+) -> Iterator[tuple[int, int]]:
+    """Every exact, word-aligned match of the quote in record_text that cuts nothing short, as
+    (start, end) spans; none if the quote does not qualify. cuts: for a record_text that is a
+    folded copy, whether a span of it cuts the text as stored (cuts_short)."""
     if not quote or not record_text:
         return
     q, text = quote, record_text
@@ -59,7 +66,8 @@ def find_quotes(quote: str, record_text: str) -> Iterator[tuple[int, int]]:
         end = start + len(q)
         left_ok = start == 0 or not (_is_word_char(text[start - 1]) and _is_word_char(q[0]))
         right_ok = end == len(text) or not (_is_word_char(text[end]) and _is_word_char(q[-1]))
-        if left_ok and right_ok and not any(start < b and a < end for a, b in bars):
+        whole = left_ok and right_ok and not any(start < b and a < end for a, b in bars)
+        if whole and not (cuts(start, end) if cuts else cuts_short(text, start, end)):
             yield start, end
         start = text.find(q, start + 1)
 

@@ -60,6 +60,8 @@ from core.selection.picks import (
     facts,
     folded_texts,
     look_up,
+    one_message,
+    place,
     same_message,
     tagged,
 )
@@ -690,6 +692,17 @@ def label_unsure(conn: sqlite3.Connection, lk: Lookup) -> bool:
     """Some message holds only the words after text that is more than a time and a known name, so
     that text may be part of what the exhibit quotes (as Tally.unsure, for a line reworded)."""
     return bool(lk.before) and not known_label(conn, lk.before)
+
+
+def stored_as_one(conn: sqlite3.Connection, exhibit_id: str) -> list[tuple[int, ...]]:
+    """The exhibit's quoted messages that the last search found in one and the same message
+    (core/selection/picks.py one_message), by number."""
+    aside = tally(conn, exhibit_id).aside
+    return one_message(
+        (x.seq, place(conn, load_matches(conn, x.id)))
+        for x in load_excerpts(conn, exhibit_id)
+        if x.id not in aside
+    )
 
 
 @dataclass(frozen=True)

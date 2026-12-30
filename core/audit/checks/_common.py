@@ -21,7 +21,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.audit.checks import _trace
-from core.audit.quotes import find_quote, find_quotes
+from core.audit.quotes import find_quotes
 from core.contracts import (
     AssumptionParams,
     CallKind,
@@ -44,6 +44,8 @@ from core.ingest.cellebrite_common import (
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
 )
+from core.restore.fold import QUOTE_MARKS
+from core.restore.match import cuts_short
 from core.zones import device_zones, reading_as, reading_phones, resolve_zone
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
@@ -1600,17 +1602,37 @@ def _incomplete_beside(data: CaseData, account_ids: set[str], also: Collection[s
 
 # A claim types I'm where the phone stored I’m, and one space where the export kept two. The
 # checks' text match reads curly quotes as straight ones and any run of spaces as one space;
-# every other character must match exactly. Quote verification (core/audit/quotes.py) stays
-# exact: this fold is only for finding the record a claim quotes.
-_TYPOGRAPHIC = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+# every other character must match exactly, and a match that cuts a number or a word of the
+# record short is none ("meet me at 5" in "meet me at 5:30"). Quote verification
+# (core/audit/quotes.py) stays exact: this fold is only for finding the record a claim quotes.
+_TYPOGRAPHIC = str.maketrans(QUOTE_MARKS)
 _SPACES = re.compile(r"\s+")
-_FOLDED_AWAY = re.compile(r"[\s'\"\u2018\u2019\u201c\u201d]+")
-TEXT_MATCH = "verbatim, with curly quotes read as straight and runs of spaces as one"
+_FOLDED_AWAY = re.compile(rf"[\s'\"{re.escape(''.join(QUOTE_MARKS))}]+")
+TEXT_MATCH = (
+    "verbatim, with curly quotes read as straight and runs of spaces as one, "
+    "and cutting no number or word short"
+)
 
 
 def fold_text(text: str) -> str:
     """The text as the checks match it: curly quotes straight, each run of spaces one space."""
     return _SPACES.sub(" ", text.translate(_TYPOGRAPHIC))
+
+
+def _find_folded(want: str, body: str, folded: str) -> Iterator[tuple[int, int]]:
+    """Every place the folded quote sits in the folded body (find_quotes), cutting nothing short
+    of the body as stored."""
+
+    def stored(at: int) -> int:
+        """The place in the body of a place in its fold, which only closed up runs of spaces."""
+        closed_up = 0
+        for run in _SPACES.finditer(body):
+            if run.start() - closed_up >= at:
+                break
+            closed_up += len(run.group()) - 1
+        return at + closed_up
+
+    return find_quotes(want, folded, lambda a, b: cuts_short(body, stored(a), stored(b)))
 
 
 # Where a quote may begin and end inside a longer message: at the end of a sentence or a clause
@@ -1676,11 +1698,14 @@ def _ends_sentence(quote: str, tail: str) -> bool:
 
 
 def holds_quote(quote: str, body: str) -> bool:
-    """Whether the body contains the quote word-aligned, verbatim but for the fold (fold_text). A
+    """Whether the body contains the quote word-aligned, verbatim but for the fold (fold_text), with
+    no number or word of the body cut short (cuts_short). A
     record that writes two texts is stored with both, a bar between them (TEXTS_APART): the quote
     must sit in one of them."""
     want = fold_text(quote)
-    return any(find_quote(want, fold_text(t)) is not None for t in body.split(TEXTS_APART))
+    return any(
+        next(_find_folded(want, t, fold_text(t)), None) is not None for t in body.split(TEXTS_APART)
+    )
 
 
 def two_texts(row: Row) -> str | None:
@@ -1713,7 +1738,7 @@ def _aligned_in(quote: str, body: str) -> bool:
     )
     return any(
         _starts_sentence(breaks[:start]) and _ends_sentence(want, breaks[end:])
-        for start, end in find_quotes(want, text)
+        for start, end in _find_folded(want, body, text)
     )
 
 

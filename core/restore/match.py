@@ -36,7 +36,14 @@ from typing import NamedTuple
 from core import encryption
 from core.contracts import MatchMethod, SourceRef
 from core.enrich.records import TEXTS_APART
-from core.restore.fold import even_variants, fold, folded_text, has_cyrillic, plain_form
+from core.restore.fold import (
+    QUOTE_MARKS,
+    even_variants,
+    fold,
+    folded_text,
+    has_cyrillic,
+    plain_form,
+)
 
 # 1.1.0: a name and time printed on the lines above a message, and a time printed after it, are
 # set aside like a label in front of it.
@@ -44,7 +51,8 @@ from core.restore.fold import even_variants, fold, folded_text, has_cyrillic, pl
 # its own.
 # 1.2.0: words that cut a number of the message short are not found: "need 2" in "need 2.5",
 # "6 kilos" in "5-6 kilos".
-MATCHER_VERSION = "1.2.0"
+# 1.3.0: nor are words that cut a word short at its apostrophe: "I can" in "I can't".
+MATCHER_VERSION = "1.3.0"
 MAX_MATCHES = 25  # per excerpt; more than this and the text is too common to place
 LABEL_SCAN = 120  # a printed label (time, sender) is looked for in this many leading characters
 
@@ -130,6 +138,8 @@ _MIXED = (
 _ONE = f"(?:{_LEAD}(?:{_MIXED}|{_WRITTEN}){_TRAIL})"
 _JOIN = r"(?:-|(?<=\d)'(?=\d)|(?<=\d)\u00a0(?=\d{3}(?!\d)))"
 _WHOLE_RE = re.compile(f"{_ONE}(?:{_JOIN}{_ONE})*")
+# what a word's apostrophe is followed by where the word goes on: "can't", "it's", "y'all"
+_ENDING_RE = re.compile(r"(?:t|s|d|m|ll|re|ve|all|em)(?!\w)", re.IGNORECASE)
 _HOLDING_SPACES = "\u00a0\u2007\u2009\u202f"
 # an em dash and a horizontal bar, then the Arabic percent, decimal and thousands marks
 _PLAIN = {"\u2014": "\u2014", "\u2015": "\u2014", "\u066a": "%", "\u066b": ".", "\u066c": ","}
@@ -200,8 +210,8 @@ class Outcome:
     total: int = 0  # verified matches before the MAX_MATCHES cap
     dropped: int = 0  # candidate matches that failed verification
     core: tuple[int, int] | None = None  # the part of the excerpt that was searched for, if found
-    # messages that hold the words but only by cutting a number short, so they are not found, and
-    # where in the excerpt those words start (find_every)
+    # messages that hold the words but only by cutting a number or a word short, so they are not
+    # found, and where in the excerpt those words start (find_every)
     cut: dict[str, int] = field(default_factory=dict)
 
 
@@ -406,13 +416,34 @@ def whole_numbers(text: str) -> tuple[tuple[int, int], ...]:
 encryption.on_lock(whole_numbers.cache_clear)  # no message text stays once a case is locked
 
 
-def _cuts_number(text: str, i: int, j: int) -> bool:
+def _in_a_word(text: str, at: int) -> bool:
+    """Whether the character at `at` is an apostrophe inside a word: "can't", "car's"."""
+    return (
+        0 < at < len(text) - 1
+        and QUOTE_MARKS.get(text[at], text[at]) == "'"
+        and text[at - 1].isalpha()
+        and text[at + 1].isalpha()
+    )
+
+
+def cuts_short(text: str, start: int, end: int) -> bool:
+    """Whether words quoted from start to end of a text cut something of it short, so that they
+    are not what it says: a number or an amount ("5" in "5:30", "1" in "1,500", "$1" in "$1.5k"),
+    or a word at its apostrophe ("I can" in "I can't"). The words after an elision are whole
+    ("argent" in "l'argent"). The one rule for the audit (core/audit/quotes.py), the exhibits and
+    the claim search. start and end are places in the text as stored, not in a folded copy, and
+    lie at word edges as every caller checks."""
     numbers = whole_numbers(text)
-    for at in (i, j):
+    for at in (start, end):
         k = bisect_left(numbers, (at,))  # the numbers from k on start at or after it
         if k and numbers[k - 1][1] > at:
             return True
-    return False
+    return (
+        _in_a_word(text, end)
+        or _in_a_word(text, end - 1)
+        or _in_a_word(text, start)
+        or (_in_a_word(text, start - 1) and _ENDING_RE.match(text, start) is not None)
+    )
 
 
 def _never(_i: int, _j: int) -> bool:
@@ -438,7 +469,8 @@ def _find_in_order(
     needles: Sequence[str], hay: str, last: bool, cuts: Callable[[int, int], bool]
 ) -> list[tuple[int, int]] | None:
     """Leftmost word-aligned placement of each needle, in order, not overlapping, that cuts no
-    number of the message short. With last, the final needle is placed where it occurs last."""
+    number or word of the message short. With last, the final needle is placed where it occurs
+    last."""
     spans: list[tuple[int, int]] = []
     pos = 0
     for n in needles:
@@ -516,7 +548,7 @@ class Index:
         cut: set[str] | None = None,
     ) -> list[Found]:
         """The messages that hold the pieces. With cut, it gets the ids of those that hold them
-        only by cutting a number of the message short, which are never returned."""
+        only by cutting a number or a word of the message short, which are never returned."""
         out: list[Found] = []
         # a time was set aside after these words, so they count only at a message's end (verify)
         last = WORD_RE.search(excerpt, segs[-1][1]) is not None
@@ -525,7 +557,7 @@ class Index:
             for body in self.bodies:
                 if needles[0] not in body.text:
                     continue
-                cuts = partial(_cuts_number, body.text)
+                cuts = partial(cuts_short, body.text)
                 spans = _find_in_order(needles, body.text, last, cuts)
                 if spans:
                     out.append(
@@ -550,7 +582,7 @@ class Index:
                 continue  # same script on both sides: not a transliteration
             f = fold(body.text, level)  # type: ignore[arg-type]
             spans = _find_in_order(
-                needles, f.text, last, lambda i, j, f=f, b=body: _cuts_number(b.text, *f.span(i, j))
+                needles, f.text, last, lambda i, j, f=f, b=body: cuts_short(b.text, *f.span(i, j))
             )
             if spans:
                 mapped = _in(body, [f.span(i, j) for i, j in spans])
@@ -687,7 +719,7 @@ def verify(excerpt: str, body: str, m: Found) -> bool:
         x, y = excerpt[a:b], body[c:d]
         if not any(ch.isalnum() for ch in x) or not _aligned(body, c, d):
             return False
-        if _cuts_number(body[start:end], c - start, d - start):
+        if cuts_short(body[start:end], c - start, d - start):
             return False
         if m.method is MatchMethod.EXACT:
             ok = x == y

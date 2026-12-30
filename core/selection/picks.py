@@ -30,7 +30,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import combinations
@@ -410,6 +410,21 @@ def look_up(
 
 
 # ---------------------------------------------------------------- the three kinds of pick
+
+
+def one_message(found: Iterable[tuple[int, Iterable[Place]]]) -> list[tuple[int, ...]]:
+    """Of an exhibit's quoted messages, each with where it is placed (place), those placed on one
+    and the same message, by number: the exhibit prints its text twice, or over two lines."""
+    groups: list[tuple[set[str], list[int]]] = []
+    for seq, places in found:
+        ids = {p.record_id for p in places}
+        held = next((g for g in groups if g[0] & ids), None)
+        if held:
+            held[0].update(ids)
+            held[1].append(seq)
+        elif ids:
+            groups.append((ids, [seq]))
+    return [tuple(seqs) for _ids, seqs in groups if len(seqs) > 1]
 
 
 def document_lookups(

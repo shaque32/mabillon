@@ -26,9 +26,14 @@ Level = Literal["tolerant", "transliteration"]
 # Characters that change nothing a reader sees: zero-width spaces and joiners, the byte-order
 # mark, the word joiner, the soft hyphen and variation selectors (emoji style).
 _IGNORABLE = frozenset("​‌‍⁠﻿­" + "".join(chr(c) for c in range(0xFE00, 0xFE10)))
-_QUOTE_MAP = {
+# Apostrophes and quotation marks in every shape, one character for one. Wherever a text is
+# compared with another, they read alike; the stored record keeps its own.
+QUOTE_MARKS = {
     **dict.fromkeys("‘’‚‛′`´ʼ", "'"),
     **dict.fromkeys("“”„‟«»″", '"'),
+}
+_QUOTE_MAP = {
+    **QUOTE_MARKS,
     **dict.fromkeys("‐‑‒–—―−", "-"),
 }
 _CYRILLIC = {

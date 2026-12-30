@@ -88,6 +88,7 @@ from core.contracts import (
     TimeWindow,
 )
 from core.enrich.records import TEXTS_APART
+from core.restore.fold import QUOTE_MARKS
 from core.zones import reading_as, reading_phones, resolve_zone
 
 MOST_WORDS = 2  # words that may differ
@@ -99,7 +100,7 @@ _WORD = re.compile(r"[\w']+")
 _SENTENCE_END = re.compile(r"(?<=[.!?\n])\s+")
 _CLOCK = re.compile(r"\b(\d{1,2}):(\d{2})\s*([ap])\.?m\b", re.IGNORECASE)
 _ONE = timedelta(minutes=1)
-_CURLY = str.maketrans({"\u2018": "'", "\u2019": "'"})
+_CURLY = str.maketrans({mark: plain for mark, plain in QUOTE_MARKS.items() if plain == "'"})
 
 
 @dataclass(frozen=True)

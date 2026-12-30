@@ -2417,9 +2417,14 @@ def _exhibits(
         )
         return
     logged: dict[str, dict[str, Any]] = {}
+    since: dict[str, set[str]] = {}  # exhibit id -> the sources imported after it was matched
     for _s, _a, _c, act, p in _log(conn):
         if act == "exhibit_match" and isinstance(p.get("exhibit_id"), str):
             logged[p["exhibit_id"]] = p
+            since[p["exhibit_id"]] = set()
+        elif act == "import" and isinstance(p.get("source_id"), str):
+            for later in since.values():
+                later.add(p["source_id"])
     index = restore_match.Index.from_db(conn)
     _, now_ids = store.searched_statement(conn)
     bad = stale = 0
@@ -2448,9 +2453,11 @@ def _exhibits(
             )
             bad += 1
             continue
-        if entry.get("matcher_version") != restore_match.MATCHER_VERSION or set(
-            entry.get("source_ids") or ()
-        ) != set(now_ids):
+        if (
+            entry.get("matcher_version") != restore_match.MATCHER_VERSION
+            or set(entry.get("source_ids") or ()) != set(now_ids)
+            or since.get(ex.id, set()) & set(now_ids)  # another file of the same name
+        ):
             stale += 1
             continue
         excerpts, matches, _ids, _dropped = store.derived_rows(conn, ex, index)

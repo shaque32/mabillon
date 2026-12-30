@@ -25,6 +25,7 @@ from core.contracts import ExcerptSplit, Exhibit, ExhibitExcerpt, exhibit_id
 from core.identity import aliases
 from core.report.fmt import e, q, value
 from core.report.letter import has_evidence, needs_request
+from core.report.restore import same_sentence
 from core.report.selection import totals
 from core.restore.match import (
     CLOCK_RE,
@@ -40,6 +41,7 @@ from core.restore.store import (
     MAX_EXHIBIT_CHARS,
     MAX_LABEL_CHARS,
     _Names,
+    imported_since,
     load_excerpts,
     load_exhibit,
     load_exhibits,
@@ -51,7 +53,7 @@ from core.restore.store import (
 from core.restore.view import ThreadInfo
 from core.review.status import claim_names
 from core.selection.audit import Unit, _index, _same_messages, _unit_passages
-from core.selection.picks import exhibit_lookups
+from core.selection.picks import exhibit_lookups, one_message
 from ui import parts as k
 from ui import quotes
 from ui.icons import icon
@@ -88,6 +90,7 @@ class Shown:
     untimed: bool = False  # a message found has no usable time, so nothing says what was near it
     places: tuple[ThreadInfo, ...] = ()  # the conversations that each hold every line found
     conversations: int = 0  # how many the lines found are in
+    same: tuple[str, ...] = ()  # for each message that several lines are, those lines in words
 
     @property
     def lines(self) -> int:
@@ -132,7 +135,7 @@ def counts(conn: sqlite3.Connection, ids: Iterable[str]) -> dict[str, Shown]:
     out: dict[str, Shown] = {}
     began, fresh = monotonic(), 0
     for ex_id in ids:
-        rests_on = tuple(lines[ex_id])
+        rests_on = (*lines[ex_id], imported_since(conn, ex_id))
         got = kept[1].get(ex_id)
         if got is None or got[0] != rests_on:
             if fresh and monotonic() - began > COUNT_FOR:
@@ -166,6 +169,8 @@ def _count(conn: sqlite3.Connection, ex_id: str, index: Index) -> Shown:
         p = unit.primary[0]
         runs = {"before": (p.before, p.lead), "between": (p.between,), "after": (p.after, p.trail)}
         side = next((s for s, n in runs.items() if set(n) == {left}), "")
+    ex = load_exhibit(conn, ex_id)
+    noun = _part(ex.split) if ex else "line"
     found = [{p.thread_id for p in lk.places} for lk in looked if lk.places]
     every = set.intersection(*found) if found else set()
     return Shown(
@@ -181,13 +186,17 @@ def _count(conn: sqlite3.Connection, ex_id: str, index: Index) -> Shown:
         untimed=any(p.untimed for p in passages),
         places=tuple({p.thread.id: p.thread for p in passages if p.thread.id in every}.values()),
         conversations=_apart(found),
+        same=tuple(
+            same_sentence(seqs, noun) for seqs in one_message((lk.seq, lk.places) for lk in looked)
+        ),
     )
 
 
 def _why_again(conn: sqlite3.Connection, lines: Sequence[ExhibitExcerpt]) -> str:
     """Why what was found for an exhibit no longer holds, with the phone files added since. HTML."""
     then = set(lines[0].source_ids) if lines else set()
-    new = [q(s[1]) for s in searched_sources(conn) if s[0] not in then]
+    later = imported_since(conn, lines[0].exhibit_id) if lines else set()
+    new = [q(s[1]) for s in searched_sources(conn) if s[0] not in then or s[0] in later]
     files = k.listed(new) if len(new) <= FILES else f"{len(new)} phone files"
     since = f"before {files} {'was' if len(new) == 1 else 'were'} added"
     if not then:
@@ -243,7 +252,7 @@ def _found(s: Shown, searched: int, phone: Callable[[ThreadInfo], str]) -> str:
     elif s.found and not why:
         where = f", in {k.count(s.conversations, 'conversation')}"
     but = ", and ".join(filter(None, (", ".join(why[:-1]), why[-1]))) + "." if why else ""
-    return f"{said}{where}.{also}{' ' if but else ''}{but}"
+    return " ".join(filter(None, (f"{said}{where}.{also}", *s.same, but)))
 
 
 def _leaves_out(s: Shown) -> str:
@@ -307,7 +316,7 @@ def _how_many(s: Shown) -> str:
     if not s.lines:
         return "Only names and times are typed in, so there was no message to find."
     if s.lines > 1:
-        return f"Found {s.found} of its {s.lines} messages."
+        return " ".join((f"Found {s.found} of its {s.lines} messages.", *s.same))
     if s.many:
         return f"Its one message is in {s.many[0]:,} messages, so find the right one by hand."
     return "Found its one message." if s.found else "Its one message was not found as typed."
