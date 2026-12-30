@@ -300,7 +300,7 @@ class ZoneHold:
         if self._claims is None:
             try:
                 self._claims = dict(self.conn.execute("SELECT id, text FROM claims"))
-            except sqlite3.OperationalError:  # a case without claims (a test's)
+            except db.OperationalError:  # a case without claims (a test's)
                 self._claims = {}
         return self._claims.get(claim_id, "")
 
