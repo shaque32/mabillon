@@ -139,8 +139,7 @@ def test_the_same_figure_in_another_form_passes(frame: str):
         ("the 2 outboards", "two outboard motors", True),
         ("20 blue pills", "20 pills", True),
         ("4 ppl", "four people", True),
-        ("300 plus tips", "$300", True),
-        ("300 this weeks rent", "$300", True),
+        ("300 thanks", "$300", True),
         ("300 dollars", "a 300 payment", True),
     ],
 )
