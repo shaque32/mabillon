@@ -29,15 +29,15 @@
 - Where: PR #416 (draft), built on #401's final head b60a6f5e
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12.3, 2026-12-30, no AI call, on 59a666fc
   unless another commit is named. Each fix has a test that failed without it. The whole test suite
-  but the held-out case's own files: 26,148 passed, 6 skipped, 1 expected failure on e4d6ab39; the
-  changes after it were run with the tests they touch, and joined with the other eight fixes of the
-  same day (184 test files). `make eval` gives the same numbers as #401: case01 1.00 after review, 0
+  but the held-out case's own files: 26,465 passed, 6 skipped, 1 expected failure (two of them read
+  this note, and passed once it was put right). Joined with the other eight fixes of the same day,
+  184 test files pass. `make eval` gives the same numbers as #401: case01 1.00 after review, 0
   false supported in every case. 663 stored practice claims and 181 signed ones: no verdict moved
-  against #401 (4967c3fc). 33,968 claims decided on random phone logs, against a second and separate
-  reading of them: none wrong. 63,875 random claims about contacts saved with another number
-  (b0c9da87): none wrong. The demo's 896 pages: same verdicts (4967c3fc). A case with each kind of
-  decision, exported 64 times: each passes `verify-bundle` (4967c3fc). A first case walked through
-  the app in a browser: all 10 steps. CI, macOS and Windows have not run yet.
+  against #401. 33,968 claims decided on random phone logs, against a second and separate reading of
+  them: none wrong. 63,875 random claims about contacts saved with another number (b0c9da87): none
+  wrong. The demo's 896 pages: same verdicts. A case with each kind of decision, exported 64 times:
+  each passes `verify-bundle`. A first case walked through the app in a browser: all 10 steps. CI,
+  macOS and Windows have not run yet.
 - Open: after such a change the examiner runs a full audit, which uses the stored AI answers again
   where the records and words are the same. What was accepted about a phone's former user supports
   nothing about the next one, so those records are asked about again (in the demo, C03, C07 and C12
