@@ -5,11 +5,17 @@ source of the same phone (a UFDR, or any source not marked curated), code can sa
 of the larger source the report does not hold, and list those near each claim's messages.
 
 Pairing. A curated report is compared with a larger source when both list at least one of the
-phone's own accounts (the same app and identifier) and both state the same device model (an
-account can be signed in on more than one phone). The page names the shared accounts, so the
-expert can see why the two were read as one phone. Records the larger source dates after the
-report's extraction, or holds with no time (every contact), are never counted as left out;
-when the report's extraction time is not known, nothing is listed.
+phone's own accounts (the same app and identifier; a phone number however it is written) and both
+state the same device model (an account can be signed in on more than one phone). The page names
+the shared accounts, so the expert can see why the two were read as one phone. Records the larger
+source dates after the report's extraction, or holds with no time (every contact), are never
+counted as left out; when the report's extraction time is not known, nothing is listed.
+
+App names. Two tools name one app differently: a phone's texts are "SMS" in an AXIOM report and
+"Native Messages" in a UFDR, its calls "Phone" and "unknown". A phone's own messages and calls are
+one app here, whatever a tool calls them (phone_like_app, core/audit/checks/_common.py). No list
+says which other names mean one app, so those stay apart, and code never says that such a record is
+in the report nor that it was left out (the last rule under unmatched).
 
 Matching fails closed. Each record of the report is:
 - matched: exactly one record of the larger source has the same app, direction, text (Unicode
@@ -22,7 +28,12 @@ Matching fails closed. Each record of the report is:
   same app and direction within NEAR of an unmatched report record (or with the same text, or
   with no time on either side) may be that record changed by a format, so it is "may be in the
   report" too, never counted left out. While any contact of the report is not found, every
-  contact of the larger source not matched may be it.
+  contact of the larger source not matched may be it. When only the app's name keeps a record of
+  the larger source from being an unmatched record (same direction, words or call length, at most
+  MATCH_WINDOW apart), the two names may be one app: that record, and what is near an unmatched
+  record of the one name on the other, may be in the report. A record of the report that was found
+  on its own app is looked for on no other named app, since the same words sent on two apps are two
+  messages; a message whose app either file does not name may be of any app, so it may be that one.
 
 A record of the larger source is "not in the report" only when none of the above applies. When
 fewer than MIN_ALIGNED of the report's messages and calls are matched or ambiguous, the two may
@@ -51,9 +62,14 @@ from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Literal
 
-from core.audit.checks._common import calls_with_two_lengths
+from core.audit.checks._common import (
+    calls_with_two_lengths,
+    never_phone_service_app,
+    phone_like_app,
+)
 from core.enrich.local_time import parse_utc
 from core.enrich.records import TEXTS_APART
+from core.review.account_names import account_number
 from core.review.status import ClaimState
 from core.selection.audit import EXCHANGE_GAP, SelectionAudit
 from core.zones import device_zones, resolve_zone
@@ -91,9 +107,9 @@ class Rec:
         """The message's text, or each of the two different ones the record writes."""
         return {norm(t) for t in self.text.split(TEXTS_APART)}
 
-    def keys(self) -> set[tuple[object, ...]]:
-        """What the record is filed under: records that share one may be one."""
-        app = self.app.casefold()
+    def keys(self, app: str) -> set[tuple[object, ...]]:
+        """What the record is filed under, on this app (_app): records that share one may be
+        one."""
         if self.kind == "message":
             return {("message", app, t) for t in self.texts()}
         if self.kind == "call":
@@ -101,11 +117,10 @@ class Rec:
             return {("call", app, length), ("call", app, "any length")}
         return {("contact", norm(self.party or "").casefold(), norm(self.text))}
 
-    def sought(self) -> set[tuple[object, ...]]:
+    def sought(self, app: str) -> set[tuple[object, ...]]:
         """The keys it is looked up by. A call of two lengths may be one of any length."""
-        app = self.app.casefold()
         if self.kind != "call":
-            return self.keys()
+            return self.keys(app)
         if self.two_lengths:
             return {("call", app, "any length")}
         return {("call", app, self.duration_s), ("call", app, "two lengths")}
@@ -127,7 +142,9 @@ class Match:
 
     record: Rec
     state: State
-    candidates: tuple[str, ...]  # ids in the larger source that could be this record
+    # ids in the larger source that could be this record; of one not found, those that only the
+    # app's name keeps from being it
+    candidates: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -153,6 +170,15 @@ class Pair:
             1
             for rid, s in self.full_state.items()
             if s == state and self.full_records[rid].kind == kind
+        )
+
+    def may_be(self, *, other_app: bool) -> int:
+        """Records of the larger source that may be in the report, on an app of another name or in
+        any other way."""
+        return sum(
+            1
+            for rid, s in self.full_state.items()
+            if s == "may_be" and (self.may_be_why[rid] == "other_app") == other_app
         )
 
     def left_out(self, kind: Kind) -> list[Rec]:
@@ -272,6 +298,31 @@ def _dir_ok(a: str, b: str) -> bool:
     return a == b or "unknown" in (a, b)
 
 
+OWN = ""  # the app of a phone's own messages and calls
+ANY = "any app"  # what a record is filed under where the app's name does not tell it apart
+
+
+def names_an_app(app: str) -> bool:
+    """Whether a file says which app a message is of."""
+    return app.strip().casefold() not in ("", "unknown")
+
+
+def _app(app: str) -> str:
+    """The app as compared: OWN for every name tools give a phone's own messages and calls ("SMS",
+    "Native Messages", "Phone", none at all), and the name itself for any other."""
+    if phone_like_app(app) and not any(map(never_phone_service_app, app.split())):
+        return OWN
+    return norm(app).casefold()
+
+
+def _account(app: str, identifier: str) -> tuple[str, str]:
+    """An account as two files' are compared: a phone number by its digits, however it is
+    written."""
+    a = _app(app)
+    digits = account_number(identifier, "sms" if a == OWN else app)
+    return a, norm(identifier).casefold() if digits is None else f"+{digits}"
+
+
 # ---------------------------------------------------------------- loading
 
 
@@ -312,7 +363,7 @@ def _sources(conn: sqlite3.Connection) -> list[SourceLine]:
 
 def _own_accounts(conn: sqlite3.Connection, source_id: str) -> set[tuple[str, str]]:
     return {
-        (app.casefold(), norm(ident).casefold())
+        _account(app, ident)
         for app, ident in conn.execute(
             "SELECT app, identifier FROM accounts WHERE source_id = ? AND device_id IS NOT NULL",
             (source_id,),
@@ -381,29 +432,65 @@ class _ByTime:
         return self.timed[lo:hi] + self.untimed
 
 
+type _Filed = dict[tuple[object, ...], _ByTime]
+
+
+def _filed(keyed: Iterable[tuple[tuple[object, ...], Rec]]) -> _Filed:
+    """The records under each key, by time."""
+    by: dict[tuple[object, ...], list[Rec]] = defaultdict(list)
+    for k, f in keyed:
+        by[k].append(f)
+    return {k: _ByTime(v) for k, v in by.items()}
+
+
+def _could_be(r: Rec, sought: Iterable[tuple[object, ...]], filed: _Filed) -> list[str]:
+    """The ids of the records filed under one of these keys that could be the report's record: a
+    direction that does not differ, and at most MATCH_WINDOW apart."""
+    return sorted(
+        {
+            f.id
+            for k in sought
+            if (pool := filed.get(k)) is not None
+            for f in pool.near(r.ts, MATCH_WINDOW)
+            if _dir_ok(r.direction, f.direction)
+        }
+    )
+
+
+class _Lost:
+    """Report records not found, each under the app it is looked for on. A record of the larger
+    source near one of them may be that record printed differently: same kind, app and direction,
+    within NEAR (or either has no time), or a message with the same text at any time."""
+
+    def __init__(self, lost: Iterable[tuple[str, Rec]]) -> None:
+        by_app: dict[tuple[str, str], list[Rec]] = defaultdict(list)
+        self.by_text: dict[tuple[str, str], list[Rec]] = defaultdict(list)
+        for app, r in lost:
+            by_app[(r.kind, app)].append(r)
+            if r.kind == "message":
+                for t in r.texts():
+                    self.by_text[(app, t)].append(r)
+        self.near = {k: _ByTime(v) for k, v in by_app.items()}
+
+    def may_hold(self, f: Rec, app: str) -> bool:
+        pool = self.near.get((f.kind, app))
+        close = pool.near(f.ts, NEAR) if pool is not None else []
+        if f.kind == "message":
+            close = close + [x for t in f.texts() for x in self.by_text.get((app, t), [])]
+        return any(_dir_ok(r.direction, f.direction) for r in close)
+
+
 def match(
     report: list[Rec], full: list[Rec]
 ) -> tuple[list[Match], dict[str, FullState], dict[str, str]]:
     """Every report record matched, ambiguous or unmatched; every full record in the report,
     may be in it, or not in it. Pure function of the two record lists."""
-    grouped: dict[tuple[object, ...], list[Rec]] = defaultdict(list)
-    for f in full:
-        for k in f.keys():
-            grouped[k].append(f)
-    index = {k: _ByTime(v) for k, v in grouped.items()}
+    apps = {name: _app(name) for name in {r.app for r in (*report, *full)}}
+    index = _filed((k, f) for f in full for k in f.keys(apps[f.app]))
     cands: dict[str, list[str]] = {}
     claimed: dict[str, list[str]] = defaultdict(list)  # full id -> report ids that could be it
     for r in report:
-        found = sorted(
-            {
-                f.id
-                for k in r.sought()
-                if (pool := index.get(k)) is not None
-                for f in pool.near(r.ts, MATCH_WINDOW)
-                if _dir_ok(r.direction, f.direction)
-            }
-        )
-        cands[r.id] = found
+        cands[r.id] = found = _could_be(r, r.sought(apps[r.app]), index)
         for fid in found:
             claimed[fid].append(r.id)
     matches = []
@@ -424,28 +511,49 @@ def match(
                 if state[fid] != "in_report":
                     state[fid] = "may_be"
                     why.setdefault(fid, "ambiguous")
-    # A record of the larger source near a report record not found may be that record printed
-    # differently: same kind, app and direction, within NEAR (or either has no time), or a
-    # message with the same text at any time.
+    # A report record not found may be on an app the larger source calls by another name: there,
+    # a record like it in all else may be it.
     lost = [m.record for m in matches if m.state == "unmatched" and m.record.kind != "contact"]
-    by_app: dict[tuple[str, str], list[Rec]] = defaultdict(list)
-    by_text: dict[tuple[str, str], list[Rec]] = defaultdict(list)
-    for r in lost:
-        by_app[(r.kind, r.app.casefold())].append(r)
-        if r.kind == "message":
-            for t in r.texts():
-                by_text[(r.app.casefold(), t)].append(r)
-    near = {k: _ByTime(v) for k, v in by_app.items()}
+    sought = {k for r in lost for k in r.sought(ANY)}
+    elsewhere = _filed(
+        (k, f)
+        for f in full
+        if f.kind != "contact" and state[f.id] != "in_report"
+        for k in f.keys(ANY) & sought
+    )
+    app_of = {f.id: apps[f.app] for f in full}
+    named = {(f.kind, apps[f.app]) for f in full}
+    names: dict[tuple[str, str], set[str]] = defaultdict(set)  # what the source may call that app
+    for i, m in enumerate(matches):
+        r = m.record
+        if m.state != "unmatched" or r.kind == "contact":
+            continue
+        found = _could_be(r, r.sought(ANY), elsewhere)
+        matches[i] = Match(r, "unmatched", tuple(found))
+        for fid in found:
+            state[fid] = "may_be"
+            why.setdefault(fid, "other_app")
+        if (r.kind, apps[r.app]) not in named:
+            names[(r.kind, apps[r.app])].update(app_of[fid] for fid in found)
+    # A message whose app either file does not name may be one already found.
+    texts = [r for r in report if r.kind == "message"]
+    of_any = _filed((k, r) for r in texts for k in r.keys(ANY))
+    of_none = _filed((k, r) for r in texts if not names_an_app(r.app) for k in r.keys(ANY))
+    for f in full:
+        if f.kind == "message" and state[f.id] == "not_in_report":
+            if _could_be(f, f.keys(ANY), of_none if names_an_app(f.app) else of_any):
+                state[f.id], why[f.id] = "may_be", "other_app"
+    # So may a record of the larger source near one not found, on its app or on that other name's.
+    here = _Lost((apps[r.app], r) for r in lost)
+    there = _Lost((name, r) for r in lost for name in names[(r.kind, apps[r.app])])
     for f in full:
         if state[f.id] != "not_in_report" or f.kind == "contact":
             continue
-        pool = near.get((f.kind, f.app.casefold()))
-        close = pool.near(f.ts, NEAR) if pool is not None else []
-        if f.kind == "message":
-            close = close + [x for t in f.texts() for x in by_text.get((f.app.casefold(), t), [])]
-        if any(_dir_ok(r.direction, f.direction) for r in close):
-            state[f.id] = "may_be"
-            why[f.id] = "near_unmatched"
+        app = apps[f.app]
+        if here.may_hold(f, app):
+            state[f.id], why[f.id] = "may_be", "near_unmatched"
+        elif there.may_hold(f, app):
+            state[f.id], why[f.id] = "may_be", "other_app"
     # Contacts have no time to be near. Two exports can print one contact differently (a number
     # spaced or not, a name's case), so while any report contact is not found, every contact of
     # the larger source may be it, and none is counted left out.
@@ -528,7 +636,7 @@ def _basis(
             " ORDER BY app, identifier",
             (source_id,),
         )
-        if (app.casefold(), norm(ident).casefold()) in shared
+        if _account(app, ident) in shared
     ]
     return tuple(dict.fromkeys(shown))
 
@@ -561,10 +669,10 @@ def near_claim(pair: Pair, claim_id: str, name: str, record_ids: Iterable[str],
                 continue
             anchors.append(rid)
             rec = pair.full_records[m.candidates[0]] if m.state == "matched" else m.record
+            # of a record not found, the candidates are on an app of another name: no thread there
+            # is the claim's own
             threads = {pair.full_records[c].thread_id for c in m.candidates}
-            thread = rec.thread_id if m.state == "matched" else (
-                threads.pop() if len(threads) == 1 else None
-            )  # fmt: skip
+            thread = threads.pop() if m.state != "unmatched" and len(threads) == 1 else None
         elif rid in pair.full_records and pair.full_records[rid].kind != "contact":
             anchors.append(rid)
             rec = pair.full_records[rid]

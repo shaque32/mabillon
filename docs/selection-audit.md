@@ -136,9 +136,16 @@ item1 with planted records against case01's own curated item1 report, and a smal
 (`eval/synthetic/paired.py`). No public Cellebrite-made UFDR exists to check it on (#73).
 
 - **Pairing.** A curated report is compared with a larger source when both list one of the
-  phone's own accounts (the same app and identifier) and both state the same device model, since
-  an account can be signed in on more than one phone. The page names those accounts. This is
-  still not proof of one phone: no importer stores a serial number or IMEI to compare.
+  phone's own accounts (the same app and identifier, a phone number however it is written) and
+  both state the same device model, since an account can be signed in on more than one phone. The
+  page names those accounts. This is still not proof of one phone: no importer stores a serial
+  number or IMEI to compare.
+- **App names.** Two tools name one app differently: a phone's texts are "SMS" in an AXIOM report
+  and "Native Messages" in a UFDR. A phone's own messages, and its own calls, are one app here
+  under any such name. No list says which other names mean one app ("Kik", "Kik Messenger"), so
+  those stay apart: a report record not found is listed with the record that only the app's name
+  keeps from being it, and that one *may be in the report*, never counted as left out. A message
+  whose app a file does not name may be of any app.
 - **Acquisition time.** Records the larger source dates after the report's extraction (a later
   extraction of the phone), or holds with no time, are never counted as left out: the report
   could not have held them. When the report's extraction time is not known, nothing is listed.
