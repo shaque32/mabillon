@@ -236,8 +236,19 @@ class PageReader:
         for n in self.shells.values():
             self.left(n)
         self.links()
+        self.one_name_each()
         self.out += [Fault("missing text", "the page", "", x) for x in self.unsaid(self)]
         return self.out
+
+    def one_name_each(self) -> None:
+        """Two phone files called the same can't be told apart where a page names one."""
+        named = Counter(s.file for s in self.facts.sources.values() if s.kind != "govdoc")
+        said = text_of(self.root) if max(named.values(), default=0) > 1 else ""
+        for name, n in named.items():
+            if n > 1 and name in said:
+                self.out.append(
+                    Fault("wrong text", "the page", name, f"one of {n} files so called")
+                )
 
     def links(self) -> None:
         """A link that names what it opens opens that: a record by its title, a claim by its
@@ -276,7 +287,11 @@ class PageReader:
         """Each stated time beside its records, worked out again."""
         if self._timeline is None:
             self._timeline = CaseTimeline(
-                self.facts, self.words, self.quotes.counts, self.words.settings["tolerance_min"]
+                self.facts,
+                self.words,
+                self.quotes.counts,
+                self.words.settings["tolerance_min"],
+                self.zones.elsewhere,
             )
         return self._timeline
 

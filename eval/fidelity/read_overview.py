@@ -11,6 +11,7 @@ import re
 
 from eval.fidelity.case_accounts import unplaced
 from eval.fidelity.case_exhibits import Pasted
+from eval.fidelity.case_quotes import UNTIMED
 from eval.fidelity.case_standing import (
     AUDIT,
     CONFIRM_STEP,
@@ -120,15 +121,15 @@ def _overview(r: PageReader, n: Node) -> object:
 def _head(s: Standing) -> str:
     n, k = len(s.claims), len(s.waiting)
     said = (
-        f"{s.zones_wait} Audited {day(s.w.run[1])}."
+        f"{s.zones_wait} Audited {day(s.w.history.audited)}."
         if s.zones
         else f"{k} of {counted(n, 'claim')} {'needs' if k == 1 else 'need'} you"
-        f" Audited {day(s.w.run[1])}. The verdicts are up to date."
+        f" Audited {day(s.w.history.audited)}. The verdicts are up to date."
         if k
         else f"{len(s.judged)} of {counted(len(s.judged), 'verdict')}"
         f" {'waits' if len(s.judged) == 1 else 'wait'} for you to confirm"
         f" {'it' if len(s.judged) == 1 else 'them'}"
-        " Every record is decided. The verdicts are up to date."
+        f" {s.all_decided}. The verdicts are up to date."
     )
     return f"{s.r.facts.case} Where this case stands, from the files to the saved report. {said}"
 
@@ -241,10 +242,10 @@ def _steps(s: Standing) -> list[tuple[str, str, str]]:
         _ai(s.r),
         f"{counted(n, 'claim')} from the document",
         _phones(s),
-        f"{which} audited {clock(s.w.run[1])}"
+        f"{which} audited {clock(s.w.history.audited)}"
         f"{' Something was added or changed after it' if s.overtaken else ''}"
         f"{f' {s.zones_wait}' if s.zones else ''}",
-        _review(s) if k else "Every record is decided",
+        _review(s) if k else s.all_decided,
         "After the new audit"
         if s.overtaken
         else "Up to date. A new decision changes a verdict only after the next update."
@@ -388,7 +389,7 @@ def _shows(r: PageReader, ex: Pasted) -> str:
     looked = [x for x in q.lines[ex.id] if not x.skipped]
     if not looked:
         return "only names and times are typed in, so there is no message to find."
-    found = sum(bool(x.sure) for x in looked)
+    found = q.pasted.messages([set(x.sure) for x in looked if x.sure])
     said = f"{found} of {counted(len(looked), 'message')} found in the phones."
     if n := q.left(ex.id)["left"]:
         said += (
@@ -419,6 +420,8 @@ def _quoted(s: Standing) -> str:
     if not any(x.sure for xs in s.r.quotes.quotes.values() for x in xs):
         return "No quote in the document is tied to one message."
     k = s.left_out()
+    if not k and s.r.quotes.blind:
+        return UNTIMED
     if not k:
         return "No message found around the document's quotes is left out."
     return (

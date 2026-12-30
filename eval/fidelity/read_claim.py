@@ -199,6 +199,12 @@ def _viewer(r: PageReader, n: Node) -> object:
     return GO
 
 
+@rule("claim", "p.signoff")
+def _signed(r: PageReader, n: Node) -> object:
+    said = r.states.signoff(r.claim) if r.claim is not None else None
+    return r.same(n, said or "(nobody signed this verdict off)")
+
+
 @rule("claim", "ul.why-lines>li")
 def _why(r: PageReader, n: Node) -> object:
     if r.claim is None or r.said(n) not in [bare(x) for x in r.states.why(r.claim)]:

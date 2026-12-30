@@ -79,6 +79,17 @@ class Standing:
             (s for s in r.facts.sources.values() if s.kind != "govdoc"), key=lambda s: s.id
         )
 
+    @property
+    def undecided(self) -> int:
+        """The records nobody has decided, on whichever claim, one that waits for nothing too."""
+        return len({x.record for c in self.claims for x in self.open(c) if not x.reviews})
+
+    @property
+    def all_decided(self) -> str:
+        if k := self.undecided:
+            return f"({counted(k, 'record')} not decided)"
+        return "Every record is decided"
+
     # ---- the question about a phone's time zone
 
     @property

@@ -102,7 +102,7 @@ from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.12.0"
+VERSION = "0.12.1"
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 
@@ -1241,8 +1241,7 @@ class Tracer:
                             self.u.add("examiner", str(x))
         if self.reader is not None:
             for ex in self.reader.exhibits.all:
-                for v in (ex.label, ex.text):
-                    self.u.add("exhibit", v)
+                self.u.add("exhibit", ex.label)  # its text only where read_exhibits.py reads it
         self.u.freeze()
         # every original row by each second it holds, for message bubbles
         self.at_time: dict[datetime, list[tuple[str, Row]]] = defaultdict(list)

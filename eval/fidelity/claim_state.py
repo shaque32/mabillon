@@ -92,6 +92,12 @@ class ClaimStates:
             if self.priority(c) <= 4
         ]
 
+    @staticmethod
+    def signoff(c: Claim) -> str | None:
+        """An examiner's word on the verdict, by the log: who gave it, when, and the note."""
+        x = c.verdict.signed if c.verdict is not None else None
+        return x and x.said + (f" Note: {shown(x.note)}" if x.note else "")
+
     # ---- one item
 
     def core(self, it: Item) -> bool:
@@ -169,6 +175,12 @@ class ClaimStates:
     def support(c: Claim) -> int:
         return sum(x.stance == "supports" for x in c.items)
 
+    def records(self, c: Claim, against: bool = False) -> int:
+        """How many records those labels are on: one read for two parts of a claim is one."""
+        return len(
+            {x.record for x in c.items if (self.confirms(x) if against else x.stance == "supports")}
+        )
+
     # ---- what is not established, and what the claim waits for
 
     def gaps(self, c: Claim) -> list[str]:
@@ -229,17 +241,18 @@ class ClaimStates:
             out.append(
                 (
                     1,
-                    f"{CONFIRM}. Mabillon found {confirm} record(s) it reads as contradicting a"
-                    " core assumption. Confirm each one you agree with, giving your reason, to"
-                    " finalize the verdict as contradicted; dismiss the rest.",
+                    f"{CONFIRM}. Mabillon found {self.records(c, True)} record(s) it reads as"
+                    " contradicting a core assumption. Confirm each one you agree with, giving your"
+                    " reason, to finalize the verdict as contradicted; dismiss the rest.",
                 )
             )
         out += [(1, step) for step in steps(self.near_waiting(c))]
-        if yes := self.support(c):
+        yes = self.support(c)
+        if told := self.records(c):
             out.append(
                 (
                     5 if v.verdict == "supported" else 2,
-                    f"Mabillon found {plural(yes, 'record')} it reads as support. Check each one:"
+                    f"Mabillon found {plural(told, 'record')} it reads as support. Check each one:"
                     " accept the ones you agree with and dismiss the rest.",
                 )
             )

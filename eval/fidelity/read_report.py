@@ -45,7 +45,7 @@ TIERS = (
     "observed: Read straight from the extraction.",
     "derived: Worked out by code from observed records, such as a local time.",
     "inferred: A model's reading, such as a label on a record.",
-    "ai_reviewed: Accepted by the local AI reviewer. It never counts as confirmed.",
+    "ai_reviewed: Accepted by the {reviewer}. It never counts as confirmed.",
     "counsel_reviewed: Accepted by the named defense lawyer, as work product. It never counts as"
     " confirmed.",
     "confirmed: Accepted by a human expert.",
@@ -75,6 +75,9 @@ EXTRACTION = {
 }
 DRAWN = timedelta(seconds=10)  # the most a report takes to draw: 5 s on the three public phones
 UNREADABLE = "(this tracer cannot read a case with {})"
+# what a limit may not say, in place of the words it has where they are true
+NO_AUDIT = "(said after the last audit, so no claim was audited with it)"
+WITHDRAWN = "(an examiner stated who used a phone and withdrew it: the audit log holds both)"
 
 
 @rule("report", "body")
@@ -259,7 +262,7 @@ def _withheld_part(r: PageReader) -> list[Part] | None:
 
 def _limits(r: PageReader) -> list[Part]:
     w, f = r.words, r.facts
-    out = [" ".join(TIERS)]
+    out = [" ".join(TIERS).format(reviewer=w.history.reviewer)]
     owned = [x for x in w.stipulations if x["status"] == "confirmed"]
     for x in owned:
         out.append(
@@ -267,7 +270,9 @@ def _limits(r: PageReader) -> list[Part]:
             f" {x['decided_at_utc']}: {x['statement']} Mabillon did not verify who used the phone."
             " Every finding that names this person rests on the stipulation."
         )
-    if not owned:
+    if not owned and w.history.owners:
+        out.append(WITHDRAWN)
+    elif not owned:
         out.append(
             "No device-ownership stipulation was recorded. Findings that name a person do not"
             " establish who used each phone."
@@ -283,8 +288,12 @@ def _limits(r: PageReader) -> list[Part]:
         out.append(
             f"Which phone the document means is an expert statement, not a finding. {by} said on"
             f" {at} that the document's {', '.join(x['names'])} is {f.phones[d].label} ({d})."
-            " Mabillon did not verify it. Every claim that names the phone this way was audited on"
-            " that device."
+            " Mabillon did not verify it."
+            + (
+                f" {NO_AUDIT}"
+                if w.history.since(at)
+                else " Every claim that names the phone this way was audited on that device."
+            )
         )
     aside = []  # each given zone of a phone that its import found to have changed zone
     for d, (x, by, at) in sorted(said["device.timezone"].items()):
@@ -302,8 +311,12 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 "The phone's time zone is an expert statement, not a finding. The extraction of"
                 f" {phone} records no time zone; {by} said on {at} that it kept time in"
-                f" {x['zone']}. Mabillon did not verify it. Every time range on this phone was read"
-                " in that zone."
+                f" {x['zone']}. Mabillon did not verify it."
+                + (
+                    f" {NO_AUDIT}"
+                    if w.history.since(at)
+                    else " Every time range on this phone was read in that zone."
+                )
             )
     out += aside + r.zones.limits()
     for x in w.links:
@@ -312,7 +325,8 @@ def _limits(r: PageReader) -> list[Part]:
             out.append(
                 f"Who uses an account is an expert decision, not a finding. {x['decided_by']}"
                 f" confirmed on {x['decided_at_utc']} that {app} {ident} is used by"
-                f" {f.name(x['person_id'])}. Mabillon did not verify it. Every check that ties this"
+                f" {w.history.meant(x, f.name(x['person_id']))}. Mabillon did not verify it. Every"
+                " check that ties this"
                 " person to that account rests on it."
             )
     sources = sorted(f.sources.values(), key=lambda s: s.id)
@@ -388,8 +402,8 @@ def _meanings(r: PageReader) -> list[str]:
             f"{SUPPORT} means Mabillon found records it reads as supporting the claim and no expert"
             " has accepted or dismissed them yet. Until an expert does, the verdict is unproven."
             " The labels are model output and can be wrong, so the expert checks each item. The"
-            " local AI reviewer's acceptances only sort evidence for the expert; they never make a"
-            " claim supported."
+            f" {r.words.history.reviewer}'s acceptances only sort evidence for the expert; they"
+            " never make a claim supported."
         )
     if CONFIRM in used:
         out.append(
@@ -446,7 +460,7 @@ def _cited(c: Claim) -> list[Item]:
 
 
 def _block(r: PageReader, c: Claim) -> list[Part]:
-    s, v, run = r.states, c.verdict, _run(r)
+    s, v, run, ai = r.states, c.verdict, _run(r), r.words.history.reviewer
     by = "(model-proposed)" if c.proposed else "by the expert"
     out: list[Part] = [
         f"{c.id} · {r.place_of(c.paragraph)} · {c.kind} · claim {c.status} {by}",
@@ -477,7 +491,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         return [*out, UNREADABLE.format("a claim that has no verdict")]
     if _open(c) and s.support(c):
         out.append(
-            "Mabillon found supporting evidence: 0 item(s) accepted by the local AI reviewer and"
+            f"Mabillon found supporting evidence: 0 item(s) accepted by the {ai} and"
             f" {s.support(c)} not reviewed, waiting for an expert to agree or disagree. Until an"
             " expert accepts the key evidence, the claim stays unproven."
         )
@@ -489,6 +503,7 @@ def _block(r: PageReader, c: Claim) -> list[Part]:
         "The rules' exact words, the rule version and run, and how each core assumption was"
         f" covered: Appendix, {c.id}."
     )
+    out += [signed] if (signed := s.signoff(c)) else []
     out += [x for x, _ in r.zones.lines(r.zones.held(c))]
     if c.assumptions:
         out.append(

@@ -12,6 +12,7 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from eval.fidelity.case_log import CaseLog, SignOff
 from eval.fidelity.page_tree import fold
 
 # what a page says for the count operators a stored text holds ("holds ge 3 messages")
@@ -82,6 +83,7 @@ class Verdict:
     note: str | None
     at: str = ""
     cites: dict[str, list[str]] = field(default_factory=dict)  # what each part's cover rests on
+    signed: SignOff | None = None  # as the log has it
 
 
 @dataclass(eq=False)
@@ -205,6 +207,7 @@ class CaseWords:
             " config_json, note FROM pipeline_runs WHERE status = 'completed'"
             " ORDER BY started_at_utc DESC, id DESC LIMIT 1"
         ).fetchone()
+        self.history = CaseLog(c, self.log, self.run)
         self.notices = [
             json.loads(p)
             for (p,) in c.execute(
@@ -252,7 +255,7 @@ class CaseWords:
             self.items[r[0]].reviews.append(tuple(r[1:]))  # type: ignore[arg-type]
         for r in c.execute(
             "SELECT claim_id, verdict, supported_basis, rule_version, reasons_json, coverage_json,"
-            " cited_json, confirmed_by, override_note, decided_at_utc FROM verdicts WHERE"
+            " cited_json, confirmed_by, override_note, decided_at_utc, id FROM verdicts WHERE"
             " pipeline_run_id = ?",
             (self.run[0],),
         ):
@@ -260,7 +263,18 @@ class CaseWords:
                 x["assumption_id"]: (bool(x["covered"]), x.get("tier")) for x in json.loads(r[5])
             }
             cites = {x["assumption_id"]: x.get("cited_ids") or [] for x in json.loads(r[5])}
+            signed = self.history.signed.get(r[10])
+            # an examiner's own verdict stays theirs when one confirms it after
+            note = signed.note if r[8] is None and signed and signed.how == "overridden" else r[8]
             self.claims[r[0]].verdict = Verdict(
-                *r[1:4], json.loads(r[4]), covered, json.loads(r[6]), *r[7:10], cites
+                *r[1:4],
+                json.loads(r[4]),
+                covered,
+                json.loads(r[6]),
+                r[7],
+                note,
+                r[9],
+                cites,
+                signed,
             )
         self.logged = cited
