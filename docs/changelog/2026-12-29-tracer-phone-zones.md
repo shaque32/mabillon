@@ -14,11 +14,14 @@
     and others, its answers those given before the audit, and at least one of the other zones must
     really move the window the check read. A page that leaves any of these out is a mismatch.
 - Where: PR #403, with the phone-zone question
-- Verified: 2026-12-29, on 3a565e76, cloud container, $0: 0 mismatches on the 962 pages of the three
-  public development phones audited again with the question unanswered (v5: 15 held results; iOS 15:
-  2; Android 13: none, its file states no zone). The same for v5 with the phones answered "No" and
-  "I don't know" before the audit, and "Yes" and "No". Tests change, drop or repeat each sentence,
-  answer, link and stored detail (tests/test_fidelity_phone_zones.py).
+- Verified: 2026-12-30, on c4bc82cd (the tracer's phone rule as merged), cloud container, $0: 0
+  mismatches on the 959 pages of the three public development phones audited again with the
+  question unanswered (v5 311, Android 13 298, iOS 15 350; every stored row and verdict equals
+  e0e6013f's; Android 13's file states no zone). On an earlier build of this PR, also v5 with the
+  phones answered "No" and "I don't know" before the audit, and "Yes" and "No". No practice case
+  has a kept or covered phone beside one that waits, so the one-phone-at-a-time rule is shown by
+  tests only. Tests change, drop or repeat each sentence, answer, link and stored detail, and leave
+  out a covered phone beside another of its zone (tests/test_fidelity_phone_zones.py).
 - Open: a claim whose audit is older than an answer shows as "Not current", which the tracer does
   not read; only the report's limitations are read there.
 - Affects: none (evaluation only)
