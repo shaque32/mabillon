@@ -596,7 +596,7 @@ def test_handle_resolving_checks_record_the_version_that_skips_copy_recipients()
     # a call naming only the other side through the phone's owner (1.4.0), holds rows with no
     # words as look-alikes too (1.4.1), and reads a service, a call's side and kind (1.5.0);
     # 1.5.1: a call that names neither side holds "exactly" and "at most" open
-    assert CHECKS["count"].version == "1.6.6"
+    assert CHECKS["count"].version == "1.6.9"
 
 
 def _typed(conn: sqlite3.Connection, body: str) -> sqlite3.Connection:
