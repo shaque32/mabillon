@@ -38,7 +38,7 @@ from core.claims.places import Place
 from core.claims.propose import PROPOSE_ACTION, has_claims
 from core.claims.safe_type import TYPE_BACK_ACTION
 from core.contracts import ClaimType, canonical_json
-from core.ingest.govdoc import whole_paragraphs, whole_text
+from core.ingest.govdoc import WholeParagraph, whole_paragraphs, whole_text
 from core.timeline.stated import sentences
 
 # the reasons LocalClaimExtractor gives, by how each one starts, in words for the examiner. A
@@ -115,6 +115,7 @@ class PointsBack:
 class Unread:
     paragraph_id: str
     has_claim: bool  # the expert had given it a claim, so the proposal passed over it
+    failed: bool = False  # it was sent, and no answer that could be used came back
 
 
 @dataclass(frozen=True)
@@ -573,6 +574,28 @@ def _latest(conn: sqlite3.Connection) -> dict[str, _Read] | None:
     return out
 
 
+def _nowhere(p: WholeParagraph, doc: dict) -> tuple[str, ...]:
+    """The paragraph's sentences that stand in no claim and in none of the lists the reader of the
+    whole document made: code's own look, so that none is lost without a word."""
+    starts = dict(zip(p.part_ids, p.part_starts, strict=True))
+    of = [(c["paragraph_id"], c["span"]) for c in doc["claims"] if c["span"]]
+    of += [(x["paragraph_id"], x["span"]) for c in doc["claims"] for x in c["from"]]
+    said = [(starts[i] + s, starts[i] + e) for i, (s, e) in of if i in starts]
+    told = [
+        " ".join(x["words"].split())
+        for x in (*doc["ask"], *doc["apart"])
+        if x["paragraph_id"] in starts
+    ]
+    out = []
+    for s, e in sentences(p.text):
+        words = " ".join(p.text[s:e].split())
+        if not _WORD.search(words) or any(a < e and s < b for a, b in said):
+            continue
+        if not any(words in t or (_WORD.search(t) and t in words) for t in told):
+            out.append(words)
+    return tuple(out)
+
+
 def left_out(conn: sqlite3.Connection) -> LeftOut:
     """What the latest proposal of each paragraph left out, in document order; all empty when no
     claims were ever proposed. A document removed and added again is not read until claims are
@@ -600,10 +623,15 @@ def left_out(conn: sqlite3.Connection) -> LeftOut:
         # reading of the whole stands under the first part's id and replaces them
         read = [i for i in read if latest[i].seq >= latest[read[0]].seq]
         if (doc := latest[read[0]].whole) is not None:  # it says itself where each line went
+            if not set(doc["unread"]).isdisjoint(read):
+                unread.append(Unread(pid, has_claims(conn, pid), failed=True))
+                continue
             for out, items, why_ in ((ask, doc["ask"], "what"), (apart, doc["apart"], "why")):
                 here = [(x["words"], x[why_]) for x in items if x["paragraph_id"] in read]
                 if here:
                     out.append(ToRead(pid, tuple(here)))
+            if lost := _nowhere(whole, doc):
+                unclaimed.append(Unclaimed(pid, lost))
             continue
         why: list[str] = []
         kept: list[tuple[str, str]] = []

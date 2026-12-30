@@ -447,17 +447,17 @@ def _choose(v: _View) -> str:
 
 
 def _propose_first(paragraphs: int) -> str:
-    reads = "It reads the paragraph and proposes the claims it makes"
+    reads = "It reads the paragraph and suggests claims from it"
     if paragraphs > 1:
-        reads = f"It reads all {paragraphs} paragraphs and proposes the claims they make"
+        reads = f"It reads all {paragraphs} paragraphs and suggests claims from them"
     return (
         k.state(
-            "Let Mabillon list the claims first",
+            "Let Mabillon suggest claims first",
             k.button(S.HREF[S.CLAIMS], "Propose claims on Set up and run", True),
             you=True,
         )
-        + f"<p class='nc-first'>{reads}, for you to accept. Once you add one by hand, it proposes "
-        "no others from that paragraph.</p>"
+        + f"<p class='nc-first'>{reads}, for you to accept. It can miss some. Once you add one by "
+        "hand, it proposes no others from that paragraph.</p>"
     )
 
 

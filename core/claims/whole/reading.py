@@ -80,6 +80,7 @@ class Desk:
         return self._sent[name]
 
 
+READ_ONCE = "read once only"  # the claims step names these paragraphs (ui/setup_claims.py)
 _AS = {"day": "date", "who": "person", "number": "number"}
 
 
@@ -342,7 +343,7 @@ def finish(st: State) -> Reading:
         say(
             i,
             shown(doc.entries[i].text, doc.entries[i].rows)[:300],
-            "read once only: the readings that check its claims gave no answer that could be read",
+            f"{READ_ONCE}: the readings that check its claims gave no answer that could be read",
         )
     for i in doc.order:
         if i in lost:

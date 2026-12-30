@@ -693,7 +693,7 @@ def not_made(f: Mapping[str, str], err: Exception) -> tuple[NotMade, str]:
 STEP_SAYS = {
     S.FILES: "The document and the phone reports",
     S.AI: "On this computer, or in the cloud",
-    S.CLAIMS: "The AI proposes, you check each one",
+    S.CLAIMS: "The AI suggests, you check each one",
     S.PHONES: "You name each person, as a stipulation",
     S.AUDIT: "Mabillon looks up the records behind each claim. You see a rough time first",
     S.REVIEW: "You accept or dismiss each, and say why",

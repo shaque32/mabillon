@@ -149,7 +149,7 @@ def test_propose_names_the_case_s_ai_and_waits_for_step_2(unproposed: App):
     assert "The AI proposes claims, and it is not ready yet." in step
     # it would not run there before a choice
     assert "on this computer" not in step and "Claude" not in step
-    assert "The AI reads the document one paragraph at a time" in step
+    assert "The AI suggests claims from the document. It can miss some" in step
     post(own, "/cloud/case", mode="local")
     step = opened(get(own, "/setup", open="claims"))
     assert (
@@ -365,7 +365,7 @@ def test_a_new_case_starts_with_the_files_and_walks_the_steps(tmp_path, monkeypa
     sides = {n: " ".join(in_view(_beside(page, n)).split()) for n in OPEN.values() if n != "files"}
     assert "1 " not in sides["claims"].replace("Claims 1", "")
     assert sides["model"].endswith("In the cloud, or on this computer")
-    assert sides["claims"].endswith("The AI proposes them, you accept each one")
+    assert sides["claims"].endswith("The AI suggests them, you accept each one")
     assert sides["run"].endswith("Each claim checked against the phone records")
     assert "Done" not in " ".join(sides.values())
     # what the examiner states about AI is on its own step, whole, with nothing ticked

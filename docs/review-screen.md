@@ -96,7 +96,9 @@ view on its closed rows.
    unchanged file in `~/.mabillon/model-check.json`. `mabillon model-check` does the same from the
    command line. Nothing is picked or ticked that was not saved before.
 3. **Claims.** "Propose claims" runs `claims propose` in the background, one paragraph at a time
-   (a stop keeps what is done; proposing again skips paragraphs that have claims). The step then
+   (a stop keeps what is done; proposing again skips paragraphs that have claims). The step says
+   that these are suggestions, that some can be missing, and to read the document yourself. It
+   names each paragraph that was not read, or that no usable answer came for, with its page. It then
    shows one paragraph as printed, with its claims under it. One button accepts them and opens the
    next paragraph that waits; reword or remove a claim that is wrong first, or add one. A claim
    with something to check is accepted on its own, with a line under it that says what (a short

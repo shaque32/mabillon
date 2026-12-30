@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from datetime import UTC, datetime
 
 import pytest
 
@@ -21,6 +22,7 @@ from core.claims.whole.schemas import SCHEMAS
 from core.db import apply_schema, connect
 from core.llm import cloud
 from core.pipeline import claim_digest
+from core.review import audit_log
 from tests.test_claim_days_long import _store
 from tests.test_cloud import FakeCloud
 from tests.test_whole_reading import CALLED, GAVE, RIGHT, TEXTS, Readers, drafts, row  # noqa: F401
@@ -280,6 +282,32 @@ def test_a_document_no_answer_came_for_is_read_again(db):
     assert "proposed no claim" in job.message
     job = propose(db, Api(Readers()))
     assert f"proposed {len(RIGHT)} claims" in job.message
+
+
+def test_paragraphs_with_no_usable_answer_are_said_to_be_unread(db):
+    propose(db, Api(Readers(broken=["1-write-1", "1-write-1-again"])))
+    got = left_out(connect(db))
+    assert len(got.unread) == 11 and all(u.failed and not u.has_claim for u in got.unread)
+    assert not got.ask  # they are not named a second time among the places to read
+
+
+def test_a_sentence_the_reader_lost_track_of_is_listed_all_the_same(db):
+    """Code compares the lists with the document itself: whatever stands in none of them is a
+    sentence that gave no suggestion."""
+    propose(db, Api(Readers()))
+    conn = connect(db)
+    assert not left_out(conn).unclaimed
+    lost = entry(conn)
+    doc = lost["whole_document"]
+    doc["claims"] = [c for c in doc["claims"] if c["paragraph_id"] != "para:gd1:10"]
+    for c in doc["claims"]:
+        c["from"] = [x for x in c["from"] if x["paragraph_id"] != "para:gd1:10"]
+    with conn:
+        audit_log.append(conn, datetime.now(UTC), "model", "claims.proposed", lost)
+    (left,) = left_out(conn).unclaimed
+    text = conn.execute("SELECT text FROM govdoc_paragraphs WHERE id = 'para:gd1:10'").fetchone()[0]
+    assert left.paragraph_id == "para:gd1:10"
+    assert " ".join(left.sentences) == " ".join(text.split())
 
 
 # ---------------------------------------------------------------- in the examiner's words
