@@ -1606,10 +1606,10 @@ def _incomplete_beside(data: CaseData, account_ids: set[str], also: Collection[s
 # record short is none ("meet me at 5" in "meet me at 5:30"). Quote verification
 # (core/audit/quotes.py) stays exact: this fold is only for finding the record a claim quotes.
 # A backtick and an acute accent are other characters, though the exhibits' search reads them alike.
-_MARKS = {k: v for k, v in QUOTE_MARKS.items() if k not in "`\u00b4"}
-_TYPOGRAPHIC = str.maketrans(_MARKS)
+_ONE_MARK = {k: v for k, v in QUOTE_MARKS.items() if k not in "`\u00b4"}
+_TYPOGRAPHIC = str.maketrans(_ONE_MARK)
 _SPACES = re.compile(r"\s+")
-_FOLDED_AWAY = re.compile(rf"[\s'\"{re.escape(''.join(_MARKS))}]+")
+_FOLDED_AWAY = re.compile(rf"[\s'\"{re.escape(''.join(_ONE_MARK))}]+")
 TEXT_MATCH = (
     "verbatim, with curly quotes read as straight and runs of spaces as one, "
     "and cutting no number or word short"
@@ -1625,16 +1625,18 @@ def _find_folded(want: str, body: str, folded: str) -> Iterator[tuple[int, int]]
     """Every place the folded quote sits in the folded body (find_quotes), cutting nothing short
     of the body as stored."""
 
-    def stored(at: int) -> int:
-        """The place in the body of a place in its fold, which only closed up runs of spaces."""
-        closed_up = 0
-        for run in _SPACES.finditer(body):
-            if run.start() - closed_up >= at:
-                break
-            closed_up += len(run.group()) - 1
-        return at + closed_up
+    at: list[int] = []  # where each character of the fold stands in the body
 
-    return find_quotes(want, folded, lambda a, b: cuts_short(body, stored(a), stored(b)))
+    def cuts(start: int, end: int) -> bool:
+        if not at:
+            space = False
+            for i, ch in enumerate(body):
+                run, space = space, ch.isspace()
+                if ch.translate(_TYPOGRAPHIC) and not (run and space):
+                    at.append(i)
+        return cuts_short(body, at[start], at[end - 1] + 1)
+
+    return find_quotes(want, folded, cuts)
 
 
 # Where a quote may begin and end inside a longer message: at the end of a sentence or a clause
