@@ -492,6 +492,7 @@ class _Numbers(NamedTuple):
 
     text: str  # as written, with the marks between them
     least: int  # how many a message must have there to hold the same line but for them
+    mark: str = ""  # what stands behind them, if a label may end with it: the ")" of "2) call me"
 
 
 def _words(text: str, level: Level) -> list[_Word]:
@@ -765,7 +766,15 @@ class Index:
                     held, shape = self._split(i, level)
                     if not _in_shape(shapes, shape):
                         continue
-                    if _runs(pieces, held, lambda n, run: len(run) >= n.least) and not _runs(
+                    front = pieces[0][0]
+
+                    def another(
+                        n: _Numbers, run: list[_Word], i: int = i, front: _Word | _Numbers = front
+                    ) -> bool:
+                        alike = n is not front or not n.mark or self._opens(i, run, n.mark)
+                        return len(run) >= n.least and alike
+
+                    if _runs(pieces, held, another) and not _runs(
                         pieces,
                         held,
                         lambda n, run, i=i, level=level: self._as_one(i, level, run) == n.text,
@@ -774,6 +783,15 @@ class Index:
                         if refuses is not None and _words_before(excerpt, a, refuses):
                             return out
         return out
+
+    def _opens(self, i: int, run: list[_Word], mark: str) -> bool:
+        """Whether the numbers open a line of the message or have this mark behind them, as those of
+        a line that opens with "2) ". Others are no such line's: "after 5 call me"."""
+        text = self.bodies[i].text
+        line = re.split(f"[{_BREAKS}]", text[: run[0].at])[-1]
+        if not WORD_RE.search(line):
+            return True
+        return _mark_behind(text, run[0].end, run[-1].end) == mark
 
     def _as_one(self, i: int, level: Level, run: list[_Word]) -> str:
         """The numbers side by side in one place of a message, as compared; made once."""
@@ -812,7 +830,8 @@ def _piece(
                 if any(x.end < e <= y.at for e in ends)
             ]
             as_one = _written(text, level, run[0].at, run[-1].end)
-            out.append(_Numbers(as_one, max(after, default=0) + 1))
+            mark = _mark_behind(text, run[0].end, run[-1].end)
+            out.append(_Numbers(as_one, max(after, default=0) + 1, mark))
             run.clear()
 
     for w in _words(text[start:end], level):
@@ -824,6 +843,15 @@ def _piece(
             out.append(w)
     close()
     return out
+
+
+def _mark_behind(text: str, start: int, end: int) -> str:
+    """The first mark that a printed label may end with, from start to the first word after end,
+    or ""."""
+    word = WORD_RE.search(text, end)
+    upto = word.start() if word else len(text)
+    m = next((m for m in LABEL_END_RE.finditer(text, start) if m.end() <= upto), None)
+    return re.sub("[–—]", "-", m[0].strip()) if m else ""
 
 
 def _in(body: Body, spans: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:

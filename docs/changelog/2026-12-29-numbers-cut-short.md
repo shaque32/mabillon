@@ -15,7 +15,9 @@
      after its colon, dash or bracket, in any message. "But for a number" means that the numbers
      differ as written, after spacing and quotation marks: "owe him 500: call now" beside "owe him
      -500: call now", "3) call me now" beside "4) call me now", "1,500" beside "1500". The time and
-     date of a printed label are never compared.
+     date of a printed label are never compared. A number that opens the line with a mark behind
+     it ("2) call me") stands only against a number that opens a line of the message or has the
+     same mark behind it, so not against "after 5 call me".
   Such a line counts as not located. The exhibit's own section now shows, under "Not found", the
   messages that hold the same words with other symbols or numbers, as the Selection audit already
   said; the request letter still lists the line as not located. On Quoted messages, a document's
@@ -23,26 +25,32 @@
   number says so. Of a record that writes two texts, each is read for its own numbers.
 - Where: PR #401
 - Verified: `tests/test_page_faults.py` (73 cut numbers, 70 whole ones, 17 for numbers with a space,
-  18 for phone numbers and amounts as long, 3 for words said twice, 102 and 33 lines with another number, and every one of 6 fronts, 8 marks and 26 numbers against
-  each other, about 30,000 pairs, none left out), `tests/test_quote_pages.py`, and the exhibit,
+  18 for phone numbers and amounts as long, 3 for words said twice, 10 for a list's
+  number, 102 and 33 lines with another number, and every one of 6 fronts, 8 marks and 26 numbers
+  against each other, about 30,000 pairs, none left out), `tests/test_quote_pages.py`, and the
+  exhibit,
   selection and report tests. Speed, one cloud container, 2026-12-30, main 72657b19 in brackets: a
   2,000-line exhibit is added in 5.6 s (6.1 s); a 400-line exhibit over 2,500 messages that differ
-  only in a number in 2.1 s (1.5 s), and all its lines are looked up for its page in 14.7 s (10.7 s);
+  only in a number in 1.6 to 2.1 s (1.1 to 1.5 s), and all its lines are looked up for its page in
+  8.6 to 14.7 s (7.5 to 10.7 s);
   a line of 20 labels that 2,000 messages hold with another number takes 1 to 2 s (0.02 s), one of
-  20 dashes 2 to 4 s (0.8 s). Five tests are timed. 1,017 messages of the v5 pair, Android 13 and iOS 15,
+  20 dashes 2 to 4 s (0.8 s). Five tests are timed. 1,017 messages of the v5 pair, Android 13 and
+  iOS 15,
   whole behind printed labels, 2026-12-30: each found or not as on main. The same messages behind
-  each of 7 labels, 19,999 lines: 36 found on main are not found now, 23 of them real labels, all of
-  texts that a message holds twice with two numbers ("Cash App: ... sent you $10. ... Cash App: ...
-  sent you $5"), and 13 of lines behind "1. ". Citation tracer 0.12.1 reads the rules with its own
+  each of 8 labels ("3) ", "1) ", "1. ", "14: ", "Exhibit 12 - ", a name with a date and time, a
+  phone number, none), 22,856 lines: 18 found on main are not found now, all behind "1. " and none
+  behind another label; none is found that main does not find. Citation tracer 0.12.1 reads the
+  rules with its own
   code; it agrees on what is found in 88,000 random lines, drawn before "1 500" was added, and in
   36,000 with such numbers. On where numbers begin and end the two agree in 300,000 random runs
-  of digits with spaces, dashes, dots and slashes. Its last full runs over the public phones (0 mismatches, 1,272 pages)
-  were drawn at 0dda2df8, before the second rule took this form.
+  of digits with spaces, dashes, dots and slashes. Its last full runs over the public
+  phones (0 mismatches, 1,272 pages) were drawn at 0dda2df8, before the second rule took this form.
 - Open: these are other numbers now, so the line is not found by its last words where a message
   holds the other form: "1,500" and "1500", "5 €" and "€5", "8.30" and "8:30", "500к" and "500k".
   A numbered line or an exhibit's number counts as the line's own: "3) call me now" is not found
   where a message says "4) call me now", nor "Exhibit 12 - call me" where one says "Exhibit 5 -
-  call me". Still found by its last words, with the note that the words in front were not compared:
+  call me", nor "2) call me" where one says "after 5) call me". Still found by its last words,
+  with the note that the words in front were not compared:
   a line whose front differs by more than a number ("owe her 500: call now" beside "owe him 500:
   call now"), a line with a number that the message lacks or the reverse ("owe him 500: call now"
   beside "owe him: call now"). "1 500" may also be two
@@ -51,8 +59,9 @@
   quote: "6 kilos" is found in "5 - 6 kilos" and in "5 6 kilos", "500" in "5 - 500", "- 500" and
   "#500", and the last digits of a phone number written with spaces in the whole number. An amount
   of eight digits or more that is not round and has no currency or measure ("12 345 678") is read
-  as a phone number, and a shorter phone number ("8 912 345") as an amount. After a word of time a fraction
-  may be a date, so "at 8" is still found in "at 8 1/2" (not in "at 8 1/2 hours"). "€ 5" beside "€5"
+  as a phone number, and a shorter phone number ("8 912 345") as an amount.
+  After a word of time a fraction may be a date, so "at 8" is still found in "at 8 1/2" (not in
+  "at 8 1/2 hours"). "€ 5" beside "€5"
   still reads as another symbol. A line that many messages hold with another number takes longer to
   look up than on main, as above. Two numbers with only a full stop or a comma between them can be
   read as one ("5-6.2 of us"). Decimals joined by a slash ("2,5/3,5 kilos") and a range like a phone

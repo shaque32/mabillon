@@ -1200,6 +1200,42 @@ def test_an_amount_as_long_as_a_phone_number_is_still_whole(amount, cut) -> None
         assert cuts(held, held.index(quote), len(held)), held
 
 
+@pytest.mark.parametrize(
+    ("line", "held", "beside"),
+    [
+        ("2) call me", "call me", "after 5 call me"),
+        ("2) call me", "call me", "it's 2:30 call me"),
+        ("2) on my way", "on my way", "leaving at 5 on my way"),
+        ("Petrov: 2) call me", "call me", "after 5 call me"),
+        ("2 - call me", "call me", "after 5 call me"),
+        ("2) ... call me", "call me", "after 5 call me"),
+    ],
+)
+def test_a_lists_number_is_not_one_inside_a_message(conn, line, held, beside) -> None:
+    index = Index([Body("0", "s", "0", held), Body("1", "s", "1", beside)])
+    assert "0" in [f.record_id for f in find(line, index).found]
+    assert "0" in [f.record_id for f in find_every(line, index).found]
+    _say(conn, held, beside)
+    assert look_up(conn, line, 1, Index.from_db(conn)).found >= 1
+    _add(conn, line)
+    assert "quoted message not located" not in request_letter(conn)
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        ("3) call me now", "4) call me now"),
+        ("3) call me now", "ok\n4) call me now"),
+        ("500: call me now", "he owes 500.50: call me now"),
+        ("500 - call me now", "he owes 700 \u2014 call me now"),
+    ],
+)
+def test_a_number_that_opens_a_line_or_has_its_mark_is_another(line, held) -> None:
+    index = Index([Body("0", "s", "0", "call me now"), Body("1", "s", "1", held)])
+    assert not find(line, index).found and not find_every(line, index).found
+    assert set(find_every(line, index).cut) == {"1"}
+
+
 def test_a_refused_line_is_not_found_by_its_last_words_in_another_message(conn) -> None:
     _say(conn, "$500 for the car: call me now", "ok call me now")
     line = "500 for the car: call me now"
