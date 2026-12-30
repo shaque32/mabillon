@@ -10,7 +10,8 @@
     and withheld notes acknowledged;
   - how many records, claims and questions are left on Case, Case overview, Claims, each claim and
     the report, counted from the rows.
-  The report's mark on a record the challenge step found is read too.
+  Its rules now keep one order whichever module is imported first (one test file could change
+  which rule read a part). The report's mark on a record the challenge step found is read too.
 - Where: local only
 - Verified: 2026-12-30, cloud container, $0, no model call. `tests/test_fidelity_reviewed.py` reviews the
   synthetic case01 (accept, dismiss, reopen, run the verdicts again, confirm, two overrides), reads

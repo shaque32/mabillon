@@ -8,6 +8,8 @@ fault changes one thing on a page, and names what kind of fault it is.
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 import urllib.parse
 from collections import Counter
 from html import unescape
@@ -209,3 +211,22 @@ def test_a_fault_in_a_review_is_named(case, what, where, old, new) -> None:
         planted += 1
         assert _faults(r, name, changed) - _faults(r, name, page), f"{what} on {name}"
     assert planted, f"no page to plant on: {what}"
+
+
+@pytest.mark.parametrize("first", ["read_claim_words", "page_floor", "read_people", "read_case"])
+def test_the_module_imported_first_changes_no_rule(first) -> None:
+    """The first rule that fits reads a part, so an import elsewhere must not reorder them."""
+    show = (
+        "from eval.fidelity import {}, read_words as w\n"
+        "try: w.PageReader(None, None)\n"
+        "except AttributeError: pass\n"
+        "for k, v in sorted(w.RULES.items()):\n"
+        "    print(k, [(f.__module__, f.__name__) for _, f in v])"
+    )
+    said = [
+        subprocess.run(  # noqa: S603 - this test's own words
+            [sys.executable, "-c", show.format(m)], capture_output=True, text=True, check=True
+        ).stdout
+        for m in ("trace_citations", first)
+    ]
+    assert said[0] == said[1] and "read_claim" in said[0]

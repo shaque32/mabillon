@@ -132,6 +132,9 @@ def within(n: Node | None, way: list[Step]) -> bool:
 GO = object()  # a rule's answer: read on inside
 Rule = Callable[["PageReader", Node], object]
 RULES: dict[str, list[tuple[list[Step], Rule]]] = {}
+# the first rule that fits a part of a page reads it, so the rules of these modules come first, in
+# this order, whichever of them was imported first
+FIRST = ("read_leads", "read_selection", "read_timeline", "read_decided", "page_floor", "read_case")
 
 
 def rule(kinds: str, selector: str) -> Callable[[Rule], Rule]:
@@ -142,6 +145,11 @@ def rule(kinds: str, selector: str) -> Callable[[Rule], Rule]:
         return f
 
     return add
+
+
+def _place(entry: tuple[list[Step], Rule]) -> tuple[int, str]:
+    name = entry[1].__module__.rpartition(".")[2]
+    return (FIRST.index(name), "") if name in FIRST else (len(FIRST), name)
 
 
 def everyone(facts: Facts, ids: Collection[str]) -> str:
@@ -176,6 +184,8 @@ class PageReader:
             read_timeline,
         )
 
+        for rules in RULES.values():
+            rules.sort(key=_place)
         self.sentences, self.unsaid = page_sentences.SENTENCES, page_floor.unsaid
         self.oversaid = page_floor.oversaid
         self.pages = (
