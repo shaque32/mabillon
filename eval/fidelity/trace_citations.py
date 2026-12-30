@@ -101,7 +101,7 @@ from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
 
-VERSION = "0.8.4"
+VERSION = "0.9.1"  # 0.9.1: an answer or a given zone stands only for its phone's file (#405)
 UFDR_NS = "{http://pa.cellebrite.com/report/2.0}"
 LAVA_DB = "_lava_artifacts.db"
 

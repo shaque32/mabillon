@@ -16,7 +16,7 @@
   is read or set aside (a `device.timezone` entry with no zone and `removed_with`, by the expert
   who removes it; `core/casework/remove.py`). So the zone never outlives its file and never keeps
   it. The document's names for a phone already keep its file until they are cleared, and a
-  phone's owner rows go with the file. The tracer's report reader skips a cleared zone. The citation tracer (`eval/fidelity/phone_zones.py`) and the independent reference
+  phone's owner rows go with the file. The tracer's report reader skips a cleared zone. Citation tracer 0.9.1, after #397's 0.9.0. The citation tracer (`eval/fidelity/phone_zones.py`) and the independent reference
   (`eval/zone_hold_signed.py`) read answers by the same rule.
 - Where: PR #405 (branch claude/project-thread-igghd5)
 - Verified: Intel Xeon @ 2.10GHz, 4 cores, Linux, Python 3.12, 2026-12-30, model-free, on aa16aa70
