@@ -149,7 +149,8 @@ def test_a_word_cut_short_is_not_the_same_words(body: str, loose: int, near: int
         ("the car - call now", "the car\u2019s here - call now", 1),  # its other words differ too
         ("bring two: call now", "call now", 1),
         ("so I can't: call now", "so I can't: call now", 1),
-        ("One - call me now", "Two - call me now", 1),  # a list's own number
+        ("One - call me now", "Two - call me now", 0),  # it may be the message's own
+        ("bring two: call now", "bring 2: call now", 0),  # numbers are compared as written
     ],
 )
 def test_a_line_is_not_found_by_its_last_words_past_a_cut(line: str, body: str, count) -> None:

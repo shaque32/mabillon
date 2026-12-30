@@ -163,7 +163,6 @@ OTHER = (
     ("Petrov: call me now", "call me now", False),
     ("Petrov 900: call me now", "call me now", False),
     ("Petrov: call me now", "Orlov: call me now", False),
-    ("he owes five: call me now", "he owes 5: call me now", False),  # a word, and no number
     ("he owes 500: call me now", "he owes 500: call me now", False),
     ("he owes 500: call me now", "he owes 500, call me now", False),
     ("he owes \u20ac 5: call me now", "he owes \u20ac5: call me now", False),

@@ -513,5 +513,6 @@ say(
     " in the same sentence. Times without a zone are read in the phone's own zone, never in the"
     " offset a report printed.",
     "The document statesPhone recordsResult",
-    "Dates that read more than one way. Mabillon never picks a month and day order.",
+    "Dates and times with no one reading. Each says why. Mabillon never picks a month and day"
+    " order.",
 )
