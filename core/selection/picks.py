@@ -56,7 +56,7 @@ from core.restore.match import (
     whole_numbers,
 )
 from core.restore.store import load_excerpts, load_exhibits, tally
-from core.selection.parties import Chat, Who, chats, told_apart
+from core.selection.parties import Chats, Who, told_apart
 
 MIN_WORDS = 2  # a single quoted word is a term or a name, not a quoted message
 SHORT_WORDS = 6  # a quote not looked up is still matched to messages of at most this many words
@@ -190,7 +190,7 @@ class _Words:
     # (quoted words, whole quote or not) -> where the matcher and same_words found them, so a
     # page that shows the same quotes again does not read every message for them again
     looked: dict[tuple[str, bool], tuple[Outcome, tuple[_Net, ...]]] = field(default_factory=dict)
-    chats: dict[str, Chat] = field(default_factory=dict)  # by thread id: who is in it, once read
+    chats: Chats = field(default_factory=Chats)  # who is in each conversation, once read
 
 
 _WORDS: WeakKeyDictionary[Index, _Words] = WeakKeyDictionary()
@@ -210,6 +210,11 @@ def _words_of(index: Index) -> _Words:
                 w.short[tuple(words)].append(b.record_id)
         _WORDS[index] = w
     return w
+
+
+def chats_of(index: Index) -> Chats:
+    """The conversations read for the quotes of an index, kept with it."""
+    return _words_of(index).chats
 
 
 def whole_messages(words: str, index: Index) -> tuple[str, ...]:
@@ -308,21 +313,19 @@ def folded_texts(body: str) -> frozenset[str]:
 
 
 def facts(
-    conn: sqlite3.Connection, record_ids: list[str], read: dict[str, Chat] | None = None
+    conn: sqlite3.Connection, record_ids: list[str], chats: Chats | None = None
 ) -> dict[str, Facts]:
-    """What decides whether these messages are copies of one another. read: the conversations
-    read so far, by thread id, to which this adds."""
+    """What decides whether these messages are copies of one another. chats: the conversations
+    read so far, to which this adds."""
     if not record_ids:
         return {}
-    read = {} if read is None else read
     marks = ",".join("?" * len(record_ids))
     rows = conn.execute(
         "SELECT id, thread_id, source_id, body, ts_utc, sender_account_id, direction"  # noqa: S608
         f" FROM messages WHERE id IN ({marks})",
         record_ids,
     ).fetchall()
-    if unread := {r[1] for r in rows} - read.keys():
-        read |= chats(conn, unread)
+    read = (chats or Chats()).of(conn, {r[1] for r in rows})
     return {
         r[0]: Facts(
             r[0], r[1], r[2], folded_texts(r[3]), parse_utc(r[4]), read[r[1]].who(r[5], r[6])
@@ -346,12 +349,12 @@ def same_message(a: Facts, b: Facts) -> bool:
     )
 
 
-def place(conn: sqlite3.Connection, found: list[Found], read: dict[str, Chat]) -> tuple[Place, ...]:
+def place(conn: sqlite3.Connection, found: list[Found], chats: Chats) -> tuple[Place, ...]:
     """Where one quote lands, from every verified match: on all of them when they are one
     message (a single record, or copies on different sources), otherwise nowhere."""
     if not found or len(found) > MAX_PLACES:
         return ()
-    info = facts(conn, [f.record_id for f in found], read)
+    info = facts(conn, [f.record_id for f in found], chats)
     if not all(
         same_message(info[x.record_id], info[y.record_id]) for x, y in combinations(found, 2)
     ):
@@ -412,7 +415,7 @@ def look_up(
         whole and outcome.core is not None and any(ch.isalnum() for ch in words[: outcome.core[0]])
     )
     placed = not (part or loose or near or late)
-    places = place(conn, outcome.found, _words_of(index).chats) if placed else ()
+    places = place(conn, outcome.found, chats_of(index)) if placed else ()
     return Lookup(
         text,
         seq,

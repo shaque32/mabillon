@@ -24,6 +24,7 @@ import pytest
 from core.db import apply_schema, connect
 from core.report.html import render_report
 from core.report.selection import totals
+from core.review import actions
 from core.selection import audit as selection
 from core.selection.audit import lookup_note, selection_audit
 from core.selection.picks import COPY_WINDOW, Facts, facts, same_message
@@ -104,6 +105,7 @@ def case(*said: Said, own: dict[str, list[tuple[str, str]]] | None = None) -> sq
                 "INSERT INTO message_recipients VALUES (?, ?, NULL)",
                 (f"msg:{i}", account(m.file, m.app, to)),
             )
+    c.commit()  # a copy of a case with an open write waits for ever
     return c
 
 
@@ -111,12 +113,29 @@ def ids(said: Sequence[Said]) -> list[str]:
     return [f"msg:{i}" for i in range(len(said))]
 
 
-def one(*said: Said, own: dict[str, list[tuple[str, str]]] | None = None) -> bool:
+def one(
+    *said: Said,
+    own: dict[str, list[tuple[str, str]]] | None = None,
+    users: dict[str, str] | None = None,
+) -> bool:
     """Whether the first two are read as copies of one message, whichever is asked first."""
-    f = facts(case(*said, own=own), ids(said))
+    f = facts(used(case(*said, own=own), users or {}), ids(said))
     a, b = same_message(f["msg:0"], f["msg:1"]), same_message(f["msg:1"], f["msg:0"])
     assert a == b
     return a
+
+
+def used(c: sqlite3.Connection, users: dict[str, str]) -> sqlite3.Connection:
+    """The case once an expert has stated who used each phone, one person for one name."""
+    people: dict[str, str] = {}
+    for file, name in users.items():
+        actions.stipulate_device_owner(
+            c, f"dev:{file}", name, "expert:Test Expert", person_id=people.get(name)
+        )
+        people[name] = c.execute(
+            "SELECT person_id FROM stipulations WHERE subject_id = ?", (f"dev:{file}",)
+        ).fetchone()[0]
+    return c
 
 
 # ---------------------------------------------------------------- two messages
@@ -272,6 +291,39 @@ def test_one_account_named_in_two_forms_is_not_two_senders(
     assert one(got(mine, app=app, file="p1"), got(theirs, app=app), own={})
 
 
+@pytest.mark.parametrize(
+    ("mine", "theirs", "at_home"),
+    [
+        ("+12125550111", "+12125550122", "(212) 555-0122"),
+        ("+525512340001", "+525512340002", "55 1234 0002"),  # Mexico
+        ("+79161230001", "+79161230002", "8 916 123-00-02"),  # Russia
+        ("+919812340001", "+919812340002", "98123 40002"),  # India
+        ("+393331230001", "+393331230002", "333 123 0002"),  # Italy
+        ("+33612340001", "+33612340002", "06 12 34 00 02"),  # France
+        ("+61412340001", "+61412340002", "0412 340 002"),  # Australia
+        ("+31612340001", "+31612340002", "06 12340002"),  # the Netherlands
+        ("+447911120001", "+447911120002", "07911 120002"),  # Britain
+        ("+4915112340001", "+4915112340002", "0151 12340002"),  # Germany
+        ("+5491123450001", "+5491123450002", "011 15 2345-0002"),  # Argentina
+        ("+6591230001", "+6591230002", "9123 0002"),  # Singapore
+    ],
+)
+def test_a_number_as_it_is_dialled_at_home_is_that_number(mine, theirs, at_home) -> None:
+    own = {"p1": [("SMS", mine)], "p2": [("SMS", theirs)]}
+    assert one(out(mine, at_home), got(mine, theirs), own=own)
+    assert one(got(at_home, mine, file="p1"), out(theirs, mine, file="p2"), own=own)
+    # the last digit is another person's number
+    another = at_home[:-1] + "7"
+    assert not one(out(mine, another), got(mine, theirs), own=own)
+    assert not one(got(another, mine, file="p1"), out(theirs, mine, file="p2"), own=own)
+
+
+def test_a_user_name_written_with_its_sign_is_a_user_name() -> None:
+    a, b = out("@alex_s", app="Telegram"), out("dana_k", app="Telegram", file="p2")
+    assert not one(a, b, own={})
+    assert one(a, out("alex@example.com", app="Telegram", file="p2"), own={})
+
+
 def test_a_bare_number_under_no_app_may_be_a_number_or_a_user_number() -> None:
     assert one(out("7001001555", app="unknown"), got(ALEX, app="Telegram"), own={})
 
@@ -291,6 +343,46 @@ def test_one_phone_in_two_files_and_one_person_on_two_phones_hold_one_message() 
     assert one(out(None), out(None, file="p2"), own=own)
     # nothing is known of either phone
     assert one(out(None), out(None, file="p2"), own={})
+
+
+WORK = "+12125550155"
+TWO_PHONES = {"p1": [("Native Messages", ALEX)], "p2": [("Native Messages", WORK)]}
+
+
+def _texts(way, *who: tuple[str, ...]) -> tuple[Said, ...]:
+    return tuple(
+        way(by, *to, app="Native Messages", file=f)
+        for f, (by, *to) in zip(("p1", "p2"), who, strict=True)
+    )
+
+
+# a message sent once, kept in step on two phones, each file naming the phone's own number
+IN_STEP = _texts(out, (ALEX, KIM), (WORK, KIM))
+
+
+@pytest.mark.parametrize(
+    ("said", "own"),
+    [
+        (IN_STEP, TWO_PHONES),
+        (_texts(got, (KIM, ALEX), (KIM, WORK)), TWO_PHONES),
+        (tuple(m._replace(way="unknown") for m in IN_STEP), TWO_PHONES),
+        # an app whose file names neither the phone's own account nor who sent it
+        (tuple(out(None, "7001044", app="Telegram", file=f) for f in ("p1", "p2")),
+         {"p1": [("SMS", ALEX)], "p2": [("SMS", WORK)]}),
+    ],
+    ids=["sent", "received", "no direction", "no account"],
+)  # fmt: skip
+def test_one_persons_two_phones_hold_one_message(said, own) -> None:
+    """Two numbers are two people's until an expert states that one person used both phones."""
+    assert not one(*said, own=own)
+    assert not one(*said, own=own, users={"p1": "Alex Stone"})
+    assert not one(*said, own=own, users={"p1": "Alex Stone", "p2": "Dana Reed"})
+    assert one(*said, own=own, users={"p1": "Alex Stone", "p2": "Alex Stone"})
+
+
+def test_one_person_who_wrote_to_two_people_sent_two_messages() -> None:
+    a, b = _texts(out, (ALEX, KIM), (WORK, LEE))
+    assert not one(a, b, own=TWO_PHONES, users={"p1": "Alex Stone", "p2": "Alex Stone"})
 
 
 def test_a_group_message_is_one_message_on_every_phone_it_reached() -> None:
@@ -349,6 +441,26 @@ def test_a_quote_two_people_wrote_is_not_placed_as_one_message() -> None:
     report = " ".join(unescape(re.sub(r"<[^>]+>", " ", render_report(c))).split())
     assert "Code cannot confirm they are one message seen on different phones" in report
     assert "copies of one message" not in report
+
+
+def test_a_quote_on_one_persons_two_phones_is_placed_once_they_are_stated(tmp_path) -> None:
+    """The quotes' index is kept in memory while the messages stay the same, and an expert's
+    statement can change."""
+    c = sqlite3.connect(tmp_path / "case.db")
+    quoted(case(*IN_STEP, own=TWO_PHONES)).backup(c)
+
+    def placed() -> int:
+        ((lk,),) = (u.lookups for u in selection_audit(c).units)
+        return len(lk.places)
+
+    assert placed() == 0
+    used(c, {"p1": "Alex Stone", "p2": "Alex Stone"})
+    c.commit()
+    assert placed() == 2
+    actions.withdraw_stipulation(c, "stip:device_owner:dev:p2", "expert:Test Expert")
+    c.commit()
+    assert placed() == 0
+    c.close()
 
 
 def test_two_peoples_messages_an_examiner_tagged_are_two_exchanges() -> None:

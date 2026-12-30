@@ -49,7 +49,7 @@ from core.enrich.local_time import device_zone, parse_utc
 from core.restore.match import Index, texts_of
 from core.restore.store import known_label, load_excerpts, load_matches, searched_statement, tally
 from core.restore.view import Line, ThreadInfo, message_lines, thread_info
-from core.selection.parties import chats, told_apart
+from core.selection.parties import Chats, told_apart
 from core.selection.picks import (
     COPY_WINDOW,
     MAX_PLACES,
@@ -57,6 +57,7 @@ from core.selection.picks import (
     Lookup,
     Place,
     case_names,
+    chats_of,
     document_lookups,
     exhibit_ids,
     exhibit_lookups,
@@ -307,13 +308,13 @@ class _Msg:
 class _Thread:
     """One thread's messages in order, and the exchange each one belongs to."""
 
-    def __init__(self, conn: sqlite3.Connection, thread_id: str) -> None:
+    def __init__(self, conn: sqlite3.Connection, thread_id: str, chats: Chats) -> None:
         rows = conn.execute(
             "SELECT id, ts_utc, locator, sender_account_id, sender_raw, body, source_id, direction"
             " FROM messages WHERE thread_id = ?",
             (thread_id,),
         ).fetchall()
-        chat = chats(conn, [thread_id])[thread_id]
+        chat = chats.of(conn, [thread_id])[thread_id]
         # core/audit/context.py's order: known times first in UTC order, then source order.
         rows.sort(key=lambda r: (r[1] is None, r[1] or "", _natural(r[2]), r[0]))
         self.id = thread_id
@@ -377,6 +378,18 @@ def _between(run: list[int]) -> list[tuple[Role, int | None, int]]:
         + [("between", None, len(run) - 2 * half)]
         + [("between", i, 0) for i in run[-half:]]
     )
+
+
+class _Threads(dict[str, _Thread]):
+    """Each thread, read when it is first asked for."""
+
+    def __init__(self, conn: sqlite3.Connection, chats: Chats) -> None:
+        super().__init__()
+        self.conn, self.chats = conn, chats
+
+    def __missing__(self, thread_id: str) -> _Thread:
+        self[thread_id] = th = _Thread(self.conn, thread_id, self.chats)
+        return th
 
 
 def _layout(th: _Thread, picks: list[int], a: int, b: int) -> list[tuple[Role, int | None, int]]:
@@ -627,7 +640,7 @@ def _unit_passages(
     places: list[Place],
     selection: set[str],
     maybe: set[str],
-    threads: dict[str, _Thread],
+    threads: _Threads,
 ) -> list[Passage]:
     """Every passage of one unit in time order, each copy on another source right after the
     passage it copies."""
@@ -637,8 +650,6 @@ def _unit_passages(
         spans[p.thread_id][p.record_id] = _merged((*got, *p.spans))
     built: list[_Built] = []
     for tid in sorted(spans):
-        if tid not in threads:
-            threads[tid] = _Thread(conn, tid)
         th = threads[tid]
         by_exchange: dict[int, dict[str, tuple[tuple[int, int], ...]]] = defaultdict(dict)
         for rid, sp in spans[tid].items():
@@ -793,7 +804,8 @@ def selection_audit(
         for lk in lookups[p.ids[0]]:
             placed[p.doc].update(pl.record_id for pl in lk.places)
             hits[p.doc].update(lk.hits)
-    threads: dict[str, _Thread] = {}
+    chats = chats_of(index)
+    threads = _Threads(conn, chats)
     units: list[Unit] = []
     for p in paras:
         pid = p.ids[0]
@@ -863,7 +875,7 @@ def selection_audit(
         unsearched=tuple(unsearched),
         paragraphs=len(paras),
         docs=tuple(dict.fromkeys((p.doc, p.title) for p in paras)),
-        same=_same_messages(conn, units),
+        same=_same_messages(conn, units, chats),
     )
 
 
@@ -892,14 +904,16 @@ def quiet(p: Passage, stretches: list[Gap]) -> tuple[Quiet, ...]:
     return tuple(sorted(out, key=lambda q: (q.side == "after", q.start_utc)))
 
 
-def _same_messages(conn: sqlite3.Connection, units: list[Unit]) -> dict[str, str]:
+def _same_messages(
+    conn: sqlite3.Connection, units: list[Unit], chats: Chats | None = None
+) -> dict[str, str]:
     """For every message in the passages' exchanges that has a copy on another source
     (core/selection/picks.py same_message), the id that stands for all its copies. A group never
     holds two messages of one source, so two like messages on one phone stay two, nor two that the
     files tell apart (core/selection/parties.py)."""
     ids = sorted({r for u in units for p in u.passages for r in p.exchange_ids})
     by_text: dict[str, list[Facts]] = defaultdict(list)
-    for f in facts(conn, ids).values():
+    for f in facts(conn, ids, chats).values():
         for text in f.texts:
             by_text[text].append(f)
     head = {i: i for i in ids}

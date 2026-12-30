@@ -42,6 +42,7 @@ from core.selection.audit import (
     selection_audit,
     summary,
 )
+from core.selection.parties import Chats
 from core.selection.picks import Facts, paragraph_quotes, skip_reason
 from core.timeline.gaps import find_gaps
 from core.timeline.records import CaseRecords
@@ -518,7 +519,7 @@ def test_an_exchange_on_two_phones_counts_once_when_one_lacks_a_quoted_message(c
 
 def test_thread_order_matches_core_audit_context(conn) -> None:
     for (tid,) in conn.execute("SELECT id FROM threads"):
-        th = _Thread(conn, tid)
+        th = _Thread(conn, tid, Chats())
         if not th.msgs:
             continue
         assert [m.id for m in th.msgs] == list(
@@ -552,7 +553,7 @@ def test_a_message_with_no_time_is_its_own_exchange(conn) -> None:
         "exchanged with it. It is listed after the thread's messages that have a time, so the "
         "messages shown beside it are not necessarily the ones sent or received around it."
     ]
-    last_timed = [m.id for m in _Thread(conn, p.thread.id).msgs if m.utc is not None][-3:]
+    last_timed = [m.id for m in _Thread(conn, p.thread.id, Chats()).msgs if m.utc is not None][-3:]
     assert [r for r, _ in _roles(p)] == ["earlier"] * 3 + ["picked"]
     assert [rid for _, rid in _roles(p)][:3] == last_timed  # not 669 and 671, its neighbours
 

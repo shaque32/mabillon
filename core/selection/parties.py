@@ -9,8 +9,10 @@ two are.
 Two tools name one app differently ("Messenger", "Facebook Messenger"), and one account too: a
 phone's own Snapchat account is a code in its file and a user name in the file of the phone it
 wrote to. Some give an outgoing message no sender. So only two ids of one kind (two phone numbers;
-two user numbers, codes, addresses or user names of one app) are ever said to be two accounts, and
-what a file does not say tells nothing apart.
+two user numbers, codes, addresses or user names of one app) are ever said to be two accounts, two
+numbers only where neither can be the other written another way, and what a file does not say
+tells nothing apart. One person may use two phones, which then hold their messages twice, each
+under its own number: the two phones are one person's where an expert stated so.
 """
 
 from __future__ import annotations
@@ -25,10 +27,10 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from core.audit.checks._common import (
+    may_be_one_number,
     namespace,
-    never_phone_service_app,
     norm_identifier,
-    phone_like_app,
+    phones_own_app,
 )
 from core.review.account_names import account_number
 
@@ -49,7 +51,7 @@ def names_an_app(app: str) -> bool:
 def app_key(app: str) -> str:
     """The app as compared: OWN for every name tools give a phone's own messages and calls ("SMS",
     "Native Messages", "Phone", none at all), and the name itself for any other."""
-    if phone_like_app(app) and not any(map(never_phone_service_app, app.split())):
+    if phones_own_app(app):
         return OWN
     return " ".join(unicodedata.normalize("NFC", app).split()).casefold()
 
@@ -83,10 +85,9 @@ def _id(app: str, identifier: str) -> Id | None:
     own, word = app_key(app) == OWN, identifier.strip()
     if word.isdigit() and not names_an_app(app):
         return None
-    number = account_number(word, "sms" if own else app)
-    if number is not None:
-        return Id("number", number.lstrip("0"))
-    value = norm_identifier(namespace(app), word).casefold()
+    if account_number(word, app) is not None:
+        return Id("number", word)
+    value = norm_identifier(namespace(app), word).casefold().removeprefix("@")
     if word.isdigit():
         return Id("user number", value)
     # "Dana Kim", "Dana", "DANA": a user name has no space, and small letters where letters are all
@@ -100,10 +101,10 @@ def _id(app: str, identifier: str) -> Id | None:
 
 
 def _one(a: Id, b: Id) -> bool:
-    """Whether two ids are one account's. A phone number may be written without its country code:
-    "07911 123456" and "+447911123456"."""
+    """Whether two ids are one account's, or may be: a phone number may be written without its
+    country's code ("07911 123456", "+447911123456")."""
     if a.kind == b.kind == "number":
-        return a.value.endswith(b.value) or b.value.endswith(a.value)
+        return may_be_one_number(a.value, b.value)
     return a == b
 
 
@@ -129,14 +130,18 @@ class Chat:
     # names nobody
     other: Ids
     accounts: dict[str, Ids]  # by account id, everyone who took part
+    mine: frozenset[str]  # those of them that are the phone's own user's
+    users: frozenset[str]  # who an expert stated used the phone
     _who: dict[tuple[str | None, str], Who] = field(default_factory=dict, repr=False)
+    _told: dict[tuple[Who, Who], bool] = field(default_factory=dict, repr=False)
 
     def who(self, sender: str | None, direction: str) -> Who:
         """Who one of its messages is between. sender: its sender's account, where the file gives
         one."""
         if (sender, direction) not in self._who:
-            by = self.own if direction == "outgoing" else self.accounts.get(sender or "")
-            self._who[sender, direction] = Who(self, direction, by or frozenset())
+            sent = direction == "outgoing" or (direction != "incoming" and sender in self.mine)
+            by = self.own if sent else self.accounts.get(sender or "", frozenset())
+            self._who[sender, direction] = Who(self, direction, sent, by)
         return self._who[sender, direction]
 
 
@@ -146,21 +151,67 @@ class Who:
 
     chat: Chat
     direction: str
+    sent: bool  # by the user of the phone it is on
     sender: Ids  # of a message the phone sent, every account it may have sent it from
 
 
+type _Own = list[tuple[str, Id]]  # a phone's own accounts: app and id
+type _Users = dict[str, frozenset[str]]  # by source: who an expert stated used its phone
+
+
+class Chats:
+    """The conversations of a case, each read once, with each phone's own accounts. What an expert
+    states can change while the files do not, so it is read again each time."""
+
+    def __init__(self) -> None:
+        self._own: dict[str, _Own] | None = None  # by source
+        self._kept: tuple[_Users, dict[str, Chat]] = ({}, {})
+
+    def of(self, conn: sqlite3.Connection, thread_ids: Iterable[str]) -> dict[str, Chat]:
+        """By thread id, these conversations and those read before."""
+        if self._own is None:
+            self._own = _own_accounts(conn)
+        kept, users = self._kept, stated_users(conn)
+        if kept[0] != users:
+            kept = self._kept = (users, {})
+        if unread := set(thread_ids) - kept[1].keys():
+            kept[1].update(_read(conn, unread, self._own, users))
+        return kept[1]
+
+
 def chats(conn: sqlite3.Connection, thread_ids: Iterable[str]) -> dict[str, Chat]:
-    """These conversations by thread id, in as many queries for a hundred as for one. Each is read
-    from every message in it: a group's messages often list only the phone's own user as who
-    received them."""
-    asked = json.dumps(sorted(thread_ids))
-    own: dict[str, list[tuple[str, Id]]] = defaultdict(list)  # by source: app and id
+    """These conversations by thread id."""
+    return Chats().of(conn, thread_ids)
+
+
+def _own_accounts(conn: sqlite3.Connection) -> dict[str, _Own]:
+    own: dict[str, _Own] = defaultdict(list)
     for source_id, app, identifier in conn.execute(
         "SELECT source_id, app, identifier FROM accounts WHERE device_id IS NOT NULL"
     ):
         app = app if names_an_app(app) else "Phone"  # the import names no app for a call log
         if i := _id(app, identifier):
             own[source_id].append((app, i))
+    return own
+
+
+def stated_users(conn: sqlite3.Connection) -> _Users:
+    out: dict[str, set[str]] = defaultdict(set)
+    for source_id, person_id in conn.execute(
+        "SELECT d.source_id, s.person_id FROM stipulations s JOIN devices d ON d.id = s.subject_id"
+        " WHERE s.kind = 'device_owner' AND s.status = 'confirmed'"
+    ):
+        out[source_id].add(person_id)
+    return {source_id: frozenset(people) for source_id, people in out.items()}
+
+
+def _read(
+    conn: sqlite3.Connection, thread_ids: Iterable[str], own: dict[str, _Own], users: _Users
+) -> dict[str, Chat]:
+    """These conversations, in as many queries for a hundred as for one. Each is read from every
+    message in it: a group's messages often list only the phone's own user as who received
+    them."""
+    asked = json.dumps(sorted(thread_ids))
     parts: dict[str, list[_Part]] = defaultdict(list)
     for sql in (
         "SELECT DISTINCT thread_id, direction = 'outgoing' AS sent, sender_account_id AS id"
@@ -176,7 +227,9 @@ def chats(conn: sqlite3.Connection, thread_ids: Iterable[str]) -> dict[str, Chat
         ):
             parts[thread_id].append(tuple(part))
     return {
-        thread_id: _chat(app, own[source_id], parts[thread_id])
+        thread_id: _chat(
+            app, own.get(source_id, []), parts[thread_id], users.get(source_id, frozenset())
+        )
         for thread_id, source_id, app in conn.execute(
             "SELECT id, source_id, app FROM threads WHERE id IN (SELECT value FROM json_each(?))",
             (asked,),
@@ -189,7 +242,7 @@ def chats(conn: sqlite3.Connection, thread_ids: Iterable[str]) -> dict[str, Chat
 type _Part = tuple[int, str | None, str]
 
 
-def _chat(app: str, own: list[tuple[str, Id]], parts: list[_Part]) -> Chat:
+def _chat(app: str, own: _Own, parts: list[_Part], users: frozenset[str]) -> Chat:
     phone = frozenset(
         i if i.kind == "number" else Id(f"{app_key(its_app)} {i.kind}", i.value)
         for its_app, i in own
@@ -211,12 +264,17 @@ def _chat(app: str, own: list[tuple[str, Id]], parts: list[_Part]) -> Chat:
         phone,
         accounts[others.pop()] if len(others) == 1 and not nobody else frozenset(),
         accounts,
+        frozenset(mine),
+        users,
     )
 
 
 def _users_apart(a: Chat, b: Chat) -> bool | None:
     """Whether two phones are two people's, by their own accounts on the app, or where a file
-    gives none of a kind the other gives, on every app. None when nothing is known."""
+    gives none of a kind the other gives, on every app; never where an expert stated that one
+    person used both. None when nothing is known."""
+    if a.users & b.users:
+        return False
     here = _apart(a.own, b.own)
     return _apart(a.phone, b.phone) if here is None else here
 
@@ -239,8 +297,15 @@ def told_apart(a: Who | None, b: Who | None) -> bool:
     between was not read."""
     if a is None or b is None:
         return False
+    told = a.chat._told
+    if (a, b) not in told:
+        told[a, b] = _told_apart(a, b)
+    return told[a, b]
+
+
+def _told_apart(a: Who, b: Who) -> bool:
     if not may_be_one_app(a.chat.app, b.chat.app):
         return True
-    both_sent = a.direction == b.direction == "outgoing"
+    both_sent = a.sent and b.sent
     two_senders = _users_apart(a.chat, b.chat) if both_sent else _apart(a.sender, b.sender)
     return bool(two_senders) or between_others(a.chat, b.chat, (a.direction, b.direction))

@@ -79,9 +79,14 @@ copies of one message when their files give them:
 
 Two tools can write one account in two ways, such as a code on one phone and a user name on the
 other. So only ids of one kind (two phone numbers, or two user numbers, codes, email addresses or
-user names of one app) are ever said to be two accounts. A person's name is not an id. What a file
-does not say tells nothing apart, so two records of the same words that name nobody are still read
-as copies.
+user names of one app) are ever said to be two accounts, and two phone numbers only where neither
+can be the other written another way ("07911 123456" and "+447911123456" may be one). A person's
+name is not an id. What a file does not say tells nothing apart, so two records of the same words
+that name nobody are still read as copies.
+
+One person may use two phones, and each then holds their messages under its own number. Where the
+expert stated on Set up that the same person used both, their two numbers are never read as two
+people's. Until that is stated, the two numbers count as two senders.
 
 ## Exchanges and passages (`core/selection/audit.py`)
 
@@ -154,7 +159,7 @@ item1 with planted records against case01's own curated item1 report, and a smal
 (`eval/synthetic/paired.py`). No public Cellebrite-made UFDR exists to check it on (#73).
 
 - **Pairing.** A curated report is compared with a larger source when both list one of the
-  phone's own accounts (the same app and identifier, a phone number however it is written) and
+  phone's own accounts (the same app and identifier, a phone number by its digits) and
   both state the same device model, since an account can be signed in on more than one phone. The
   page names those accounts. This is still not proof of one phone: no importer stores a serial
   number or IMEI to compare.

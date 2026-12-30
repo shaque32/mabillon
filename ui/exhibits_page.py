@@ -50,8 +50,9 @@ from core.restore.store import (
 )
 from core.restore.view import ThreadInfo
 from core.review.status import claim_names
-from core.selection.audit import Unit, _index, _same_messages, _unit_passages
-from core.selection.picks import exhibit_lookups
+from core.selection.audit import Unit, _index, _same_messages, _Threads, _unit_passages
+from core.selection.parties import stated_users
+from core.selection.picks import chats_of, exhibit_lookups
 from ui import parts as k
 from ui import quotes
 from ui.icons import icon
@@ -101,7 +102,7 @@ class Shown:
 
 # What was counted, kept for as long as core/selection/audit.py keeps its index of the messages,
 # which it drops when a case is locked. By exhibit, with what a count rests on beside the
-# messages: the names in the case, and the lines as they were last searched.
+# messages: the names in the case, who used each phone, and the lines as they were last searched.
 _COUNTED: WeakKeyDictionary[Index, tuple[tuple, dict[str, tuple[tuple, Shown]]]] = (
     WeakKeyDictionary()
 )
@@ -119,6 +120,7 @@ def counts(conn: sqlite3.Connection, ids: Iterable[str]) -> dict[str, Shown]:
         *conn.execute("SELECT identifier, name FROM contacts ORDER BY id"),
         *conn.execute("SELECT name FROM persons ORDER BY id"),
         *(a.alias for a in aliases.stored(conn)),
+        *sorted(stated_users(conn).items()),
     )
     kept = _COUNTED.get(index)
     if kept is None or kept[0] != names:
@@ -158,9 +160,10 @@ def _count(conn: sqlite3.Connection, ex_id: str, index: Index) -> Shown:
     places = [p for lk in looked for p in lk.places]
     picked = {p.record_id for p in places}
     maybe = {h for lk in looked for h in lk.hits} - picked
-    passages = _unit_passages(conn, ex_id, places, picked, maybe, {})
+    chats = chats_of(index)
+    passages = _unit_passages(conn, ex_id, places, picked, maybe, _Threads(conn, chats))
     unit = Unit("exhibit", ex_id, "", lookups=tuple(looked), passages=tuple(passages))
-    left = totals([unit], _same_messages(conn, [unit])).left_out
+    left = totals([unit], _same_messages(conn, [unit], chats)).left_out
     side = ""
     if left and len(unit.primary) == 1:
         p = unit.primary[0]
