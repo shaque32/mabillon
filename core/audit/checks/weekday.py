@@ -61,6 +61,8 @@ class WeekdayCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
+    # 1.2.8: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`).
     # 1.2.9: a claim's "text message" reads any phone message service on the app (`any_service`),
     # and a quote of emoji alone is looked for (quote check 1.2.2).
     version = "1.2.9"

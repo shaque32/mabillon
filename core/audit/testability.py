@@ -127,6 +127,7 @@ from core.review.device_names import logged_names, name_key
 # rather than failing verify-bundle (CodeRabbit and the Claude review on #265).
 # 0.4.0: a repair of "X told Y, (quote)" is refused when a call may hold the words (filler 40).
 # 0.5.0: a repair's sender row must be the writer the claim's own words name (filler 41).
+# 0.6.0: a time is read in the zone the claim or its document writes for it (filler 43).
 # 0.7.0: tries run through filler 44, and accounts shown by name only are never one account.
 VERSION = "0.7.0"
 PROMPT_FILE = "agent_testability.md"  # signed copy only; the eval may name the draft

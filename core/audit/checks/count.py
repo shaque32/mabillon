@@ -256,6 +256,8 @@ class CountCheck(TemplateCheck):
     # written with two lengths above 0 is read as connected, as one with a plain length is. A
     # record stored with no side for what it writes twice holds "exactly" and "at most" open where
     # it names both (`naming_both`).
+    # 1.6.9: a vague time ("at midnight on March 12") holds the result open where another reading
+    # of it gives the other one (`base._loose_time`).
     # 1.6.10: an account the export shows by name only is that one account, never every account
     # shown so (`account_key`), and one with two confirmed users never settles which of them it
     # was (`_shared_accounts`).

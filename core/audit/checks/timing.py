@@ -129,6 +129,10 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
+    # 1.6.10: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`). Words that leave room for the time ("shortly after 9
+    # p.m.", "at midnight on March 12") hold a fail open where another reading passes
+    # (`base._loose_time`).
     # 1.6.11: a fail on a call's length also reads the calls on other apps, when the claim names
     # none, and another phone's log (`_elsewhere.py`); a message that may be the one described
     # keeps a fail away and is named; "None found" is said only when no message holds the words;

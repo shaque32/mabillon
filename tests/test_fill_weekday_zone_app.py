@@ -53,10 +53,6 @@ HELD_CALLS = {
     "MESSAGING_APP": f"ORLOV and DIAZ had a messaging app call {_AT}.",
     "APP_CALL": f"ORLOV and DIAZ had an app call {_AT}.",
     # a lone zone word `written_zone` does not read, whatever follows it (overseer probe run 9)
-    "LONE_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT}, Pacific.",
-    "LONE_PACIFIC_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
-    "LONE_MOUNTAIN": f"ORLOV and DIAZ spoke by phone {_AT} Mountain.",
-    "LONE_CENTRAL": f"ORLOV and DIAZ spoke by phone {_AT}, Central.",
     "LONE_LOCAL": f"ORLOV and DIAZ spoke by phone {_AT}, local time.",
     "LONE_PT": f"ORLOV and DIAZ spoke by phone {_AT}, pt.",
 }
@@ -69,6 +65,12 @@ ANOTHER_ZONE = {
     "CALL_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT} Pacific time.",
     "CALL_PACIFIC_COMMA": f"ORLOV and DIAZ spoke by phone {_AT}, Pacific time.",
     "CALL_IN_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT}, in Pacific time.",
+    # a region's word alone is a zone there too (find I4 of 2026-12-30): not tested, no longer
+    # tested in the phone's zone with the word held as unread
+    "LONE_PACIFIC": f"ORLOV and DIAZ spoke by phone {_AT}, Pacific.",
+    "LONE_PACIFIC_ZONE": f"ORLOV and DIAZ spoke by phone {_AT} in the Pacific zone.",
+    "LONE_MOUNTAIN": f"ORLOV and DIAZ spoke by phone {_AT} Mountain.",
+    "LONE_CENTRAL": f"ORLOV and DIAZ spoke by phone {_AT}, Central.",
     "TEXT_PACIFIC": f'On March 7, 2026 Pacific time, ORLOV texted DIAZ "{Q}".',
     "TEXT_PACIFIC_COMMA": f'On March 7, 2026, Pacific time, ORLOV texted DIAZ "{Q}".',
 }

@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from typing import ClassVar
 from zoneinfo import ZoneInfo
 
-from core.audit import about_a_day
+from core.audit import about_a_day, loose_time
 from core.audit.assumptions import template_of
 from core.audit.checks._common import (
     CaseData,
@@ -77,9 +77,9 @@ class TemplateCheck:
                 f"one the {self.name} check tests.",
             )
         data = case_data(conn)
-        r = self._near_a_day(
-            self.evaluate(assumption.id, assumption.params, data), assumption.params, data
-        )
+        r = self.evaluate(assumption.id, assumption.params, data)
+        r = self._near_a_day(r, assumption.params, data)
+        r = self._loose_time(r, assumption.params, data)
         r = self._shared_accounts(r, assumption.params, data)
         # Fail closed: an outcome resting on a forwarded message (or one carrying a forwarded
         # or quoted message) is inconclusive, since who first wrote the words is not recorded.
@@ -108,6 +108,7 @@ class TemplateCheck:
         # the records on the person's own accounts may settle it alone, whoever used the others
         rest, left = apart_from_shared(data, set(p.person_ids))
         alone = self._near_a_day(self.evaluate(r.assumption_id, p, rest), p, rest)
+        alone = self._loose_time(alone, p, rest)  # at every time the claim's words can mean
         if alone.outcome is r.outcome:
             names = ", ".join(fmt_key(k) for k in sorted(left))
             note = (
@@ -160,6 +161,48 @@ class TemplateCheck:
                 "record_ids": tuple(dict.fromkeys(ids)),
             }
         )
+
+    def _loose_time(self, r: CheckResult, p: AssumptionParams, data: CaseData) -> CheckResult:
+        """The result for a claim whose words for its time leave room ("shortly after 9 p.m.",
+        "at midnight on March 12", `loose_time`): a pass stands, and a fail stays open where
+        another reading of the words passes. A count or an absence, which a wider range can turn
+        either way, stays open where another reading of a time of day gives the other result."""
+        w = p.window
+        said = loose_time.read(w.raw) if w is not None else None
+        if w is None or said is None or self.name not in _DATED:
+            return r
+        wide = self.name in ("count", "absence")
+        if wide and said.is_open:
+            return r  # code reads the open end of these itself
+        turned = {CheckOutcome.FAIL: CheckOutcome.PASS}
+        if wide:
+            turned[CheckOutcome.PASS] = CheckOutcome.FAIL
+        if r.outcome not in turned:
+            return r
+        for other in loose_time.others(w):
+            got = self.evaluate(r.assumption_id, p.model_copy(update={"window": other}), data)
+            if got.outcome is not turned[r.outcome]:
+                continue
+            if wide:
+                ids: tuple[str, ...] = ()
+                line = (
+                    f'The claim\'s words "{said.words}" can mean another time, and read so this '
+                    "check gives another result, so it does not settle the claim"
+                )
+            else:
+                ids = tuple(got.record_ids)
+                line = (
+                    f'The claim\'s words "{said.words}" leave room for the time of '
+                    f"{', '.join(ids)}, so it does not contradict the claim"
+                )
+            return r.model_copy(
+                update={
+                    "outcome": CheckOutcome.INCONCLUSIVE,
+                    "detail": f"{r.detail} {sentences(line)}",
+                    "record_ids": tuple(dict.fromkeys([*r.record_ids, *ids])),
+                }
+            )
+        return r
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         raise NotImplementedError

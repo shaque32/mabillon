@@ -342,6 +342,11 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   (zone_hold.zone_lines).
 # 0.56.0: under an exhibit line not found, the messages holding the same words with another symbol
 #   or number are shown.
+# 0.60.0: the Timeline does not compare a phone the examiner said was in another zone, and says
+#   when a phone's zone is stated by its file alone, or in words Mabillon does not read; a zone
+#   given to such a phone is listed in Limitations with the file's words.
+# 0.60.1: the Timeline reads a time with no zone beside it in the zone the document states for all
+#   its times.
 # 0.61.0: an account the export shows by name only is named "(shown by name only)" and never
 #   joined with another account of the same shown name.
 REPORT_VERSION = "0.61.0"

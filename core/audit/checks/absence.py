@@ -89,6 +89,9 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
     # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
     # writes twice holds it open where it names both (`naming_both`).
+    # 1.4.6: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`). A vague time ("at midnight on March 12") holds the
+    # result open where another reading of it gives the other one (`base._loose_time`).
     # 1.4.7: an account the export shows by name only is that one account, never every account
     # shown so (`account_key`), and one with two confirmed users never settles which of them it
     # was (`_shared_accounts`).
