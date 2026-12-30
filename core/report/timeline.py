@@ -126,7 +126,8 @@ def read_as(st: StatedTime, data: CaseRecords) -> str:
     start, end = window_utc(st, tz)
     wall = " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in (st.start, st.end))
     utc = " to ".join(f"{t:%Y-%m-%d %H:%M}" if t else "open" for t in (start, end))
-    return f"Read as {wall} {tz} ({utc} UTC); the end is exclusive."
+    whose = ", the zone the document states for all its times" if st.zone_of_document else ""
+    return f"Read as {wall} {tz}{whose} ({utc} UTC); the end is exclusive."
 
 
 def status_chip(row: TimelineRow) -> str:

@@ -10,9 +10,9 @@ Each quote or number goes with the stated time nearest to it in the same sentenc
 sentence puts the record before or after the stated time ("after that call PETROV sent ..."),
 the check tests that order instead of closeness.
 
-Comparison. A stated time without a zone is read in the record's phone's own zone (the
-importer's devices.timezone), never in the offset a report printed. A phone the examiner said was
-in another zone is not compared. A record
+Comparison. A stated time with no zone beside it is read in the zone the document states for all
+its times, else in the record's phone's own zone (the importer's devices.timezone), never in the
+offset a report printed. A phone the examiner said was in another zone is not compared. A record
 inside the stated time, or within the case's tolerance of it, matches; otherwise the difference
 is shown. Where the report printed a different offset than the phone's zone, the check also says
 whether the stated time agrees with the printed clock instead: that is how a report's display
@@ -658,7 +658,8 @@ def _call_has(rec: Record, tail: str) -> bool:
 
 def _zone_label(st: StatedTime, data: CaseRecords) -> str:
     if st.zone is not None:
-        return f"{st.zone_words}, as the document states"
+        every = " for all its times" if st.zone_of_document else ""
+        return f"{st.zone_words}, as the document states{every}"
     shared = data.shared_zone()
     if shared:
         return f"{shared}, the phones' own zone (the document names none)"

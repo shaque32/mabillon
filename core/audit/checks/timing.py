@@ -116,7 +116,9 @@ class TimeCheck(TemplateCheck):
     # 1.6.7: a record that holds two different texts is never the message found (`two_texts`). A
     # call that writes two different lengths was answered when both are above 0 (`length_fits`);
     # beside any other length it is named and stays open.
-    version = "1.6.7"
+    # 1.6.10: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`).
+    version = "1.6.10"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

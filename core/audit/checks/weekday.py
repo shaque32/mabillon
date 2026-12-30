@@ -59,7 +59,9 @@ class WeekdayCheck(TemplateCheck):
     # services apart (`_common.py`).
     # 1.2.4: a Skype id is one id with and without Skype's own "8:" before it (`norm_identifier`).
     # 1.2.5: a record that holds two different texts leaves the day open (`two_texts`).
-    version = "1.2.5"
+    # 1.2.8: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`).
+    version = "1.2.8"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None or not p.quoted_text:

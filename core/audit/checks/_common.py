@@ -44,7 +44,7 @@ from core.ingest.cellebrite_common import (
     SEVERAL_ON_A_SIDE_KEY,
     TWO_LENGTHS_KEY,
 )
-from core.zones import device_zones, reading_as, reading_phones, resolve_zone
+from core.zones import device_zones, reading_as, reading_phones, resolve_zone, zone_info
 
 # Accounts are matched across phones by (namespace, identifier). SMS and phone calls share a
 # number space; every other app is its own.
@@ -352,12 +352,7 @@ class CaseData:
 
     def tz_for(self, source_id: str) -> ZoneInfo | None:
         source = self.sources.get(source_id)
-        if source is None or source.tz is None:
-            return None
-        try:
-            return ZoneInfo(source.tz)
-        except (ZoneInfoNotFoundError, ValueError):
-            return None
+        return zone_info(source.tz) if source is not None else None
 
 
 # ---------------------------------------------------------------- reads kept for one audit

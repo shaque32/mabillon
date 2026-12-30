@@ -85,7 +85,9 @@ class AbsenceCheck(TemplateCheck):
     # 1.4.3: a call written with two different lengths, both above 0, was answered, though no
     # length of it is stored (`CaseData.two_lengths`). A record stored with no side for what it
     # writes twice holds it open where it names both (`naming_both`).
-    version = "1.4.3"
+    # 1.4.6: a phone whose stated zone names a folder of zones ("America") has no zone code reads,
+    # where it stopped the audit (`tz_for`).
+    version = "1.4.6"
 
     def evaluate(self, assumption_id: str, p: AssumptionParams, data: CaseData) -> CheckResult:
         if p.window is None:

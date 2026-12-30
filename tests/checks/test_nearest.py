@@ -449,7 +449,7 @@ def test_a_near_record_on_another_persons_phone_is_not_between_the_two():
 
 
 def test_the_check_has_its_own_number_since_what_it_names_changed():
-    assert NearestRecordCheck.version == "1.1.3"
+    assert NearestRecordCheck.version == "1.1.6"
 
 
 def test_a_record_of_two_texts_is_no_near_miss_and_leaves_none_to_name():
