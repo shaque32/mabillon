@@ -388,6 +388,7 @@ def test_an_abbreviation_ends_no_sentence(sentence: str) -> None:
         "He met Alex.",
         "He left in Dec.",
         "He paid by Cash App.",
+        "He had no contact with CAL.",
         "He sold bags, etc.",
     ],
 )
