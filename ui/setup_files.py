@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import PurePath
 
 from core.ingest import coverage as import_coverage
-from core.ingest import tested
+from core.ingest import pdf_page, tested
 from core.report.fmt import e, q, typed
 from core.report.html import COVERAGE, EXTRACTION, SOURCE_KIND, format_notice, sources
 from ui import parts as k
@@ -236,6 +236,7 @@ def _document(page: Page, conn: sqlite3.Connection, s: Setup, source: tuple) -> 
             f"Read from a scan by text recognition: {pages}. Check those words against the "
             "document itself."
         )
+    scan += "".join(k.limit(said) for said in pdf_page.sentences(pdf_page.logged(conn, sid)))
     return _file(
         "doc",
         name,
@@ -247,8 +248,8 @@ def _document(page: Page, conn: sqlite3.Connection, s: Setup, source: tuple) -> 
 
 
 def left_out(conn: sqlite3.Connection, sid: str) -> list[str]:
-    """The lines the document's reader took for a header, a footer or a footnote mark, counted, as
-    its import logged them (core/casework/cases.py)."""
+    """The lines the document's reader took for a header, a footer, a line number or a footnote
+    mark, counted, as its import logged them (core/casework/cases.py)."""
     lines: list[dict[str, object]] = []
     for (payload,) in conn.execute(
         "SELECT payload_json FROM audit_log WHERE action = 'case.import' ORDER BY seq"
@@ -257,9 +258,11 @@ def left_out(conn: sqlite3.Connection, sid: str) -> list[str]:
         if entry.get("source_id") == sid:
             lines = list(entry.get("left_out") or [])
     marks = sum(1 for x in lines if x.get("why") == "footnote mark")
-    edge = len(lines) - marks
+    numbers = sum(1 for x in lines if x.get("why") == "line number")
+    edge = len(lines) - marks - numbers
     return [
         *([k.count(edge, "header or footer line")] if edge else []),
+        *([k.count(numbers, "line number")] if numbers else []),
         *([k.count(marks, "footnote mark")] if marks else []),
     ]
 

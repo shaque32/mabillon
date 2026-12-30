@@ -118,7 +118,8 @@ class Boxes(g.Tesseract):
     def version(self) -> str:
         return "5"
 
-    def lines(self, page) -> list[list]:
+    def lines(self, page, known) -> list[list]:
+        known.clear()  # the page is a picture here, so its file holds none of the words
         r = random.Random(1)  # noqa: S311 - the same jitter each time
         return [
             [*(v + r.uniform(-self.noise, self.noise) for v in raw[:4]), raw[4]]

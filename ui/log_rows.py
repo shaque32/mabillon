@@ -19,6 +19,7 @@ from core.audit import challenge
 from core.audit.testability import ACCEPT_ACTION
 from core.casework import remove
 from core.claims.propose import PROPOSE_ACTION
+from core.ingest import pdf_page
 from core.report.fmt import e, q, said, value
 from core.review.activity import VIEW
 from core.review.redecide import CARRY_ACTION
@@ -132,8 +133,9 @@ def _read_from_document(rows: dict, added: dict) -> str:
     tables = rows.get("tables")
     table = tables.get("govdoc_paragraphs") if isinstance(tables, dict) else None
     n = W.number(table, "rows") if isinstance(table, dict) else None
-    lines, marks = W.left_out(added)
+    lines, numbers, marks = W.left_out(added)
     cut = [k.count(len(lines), "header or footer line", "header and footer lines")] if lines else []
+    cut += [k.count(len(numbers), "line number")] if numbers else []
     cut += [k.count(len(marks), "footnote mark")] if marks else []
     did = [f"read {k.count(n, 'paragraph')} from it"] if n is not None else []
     did += [f"left out {k.listed(cut)}"] if cut else []
@@ -448,6 +450,8 @@ class Rows:
         else:
             words = f"<p>{'Added' if added else 'Read'} the file {name}.</p>"
         words += _quiet(counts)
+        if rows is not None and back is None:
+            words += "".join(k.limit(e(x)) for x in pdf_page.sentences(pdf_page.of_entry(rows.p)))
         if form is not None and (notice := W.format_notice(form.p)):
             words += k.limit(notice)
         by_whom = added or back or s.entries[-1]
