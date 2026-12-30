@@ -324,7 +324,8 @@ class AccountLines:
 
         self.each(
             "messages that hold more than the words",
-            rf"{rid}(?: on [^;]+?)? (?P<how>holds the words only inside a longer sentence|holds the"
+            rf"{rid}(?: on (?:(?!msg:)[^;])+?)? (?P<how>"
+            r"holds the words only inside a longer sentence|holds the"
             r" quoted emoji beside something else|holds two different texts)[^;]*?; (?:the whole"
             rf" message|it) reads (?P<t>{_REPR})",
             reads,
@@ -580,7 +581,7 @@ class AccountLines:
 
         self.each(
             "handles that are an account's own id",
-            r"[\"'](?P<handle>[^\"']+)[\"'] -> (?P<a>[^;]+?) \(account identifier in"
+            r"[\"'](?P<handle>[^\"']+)[\"'] -> (?P<a>(?:(?! -> )[^;])+?) \(account identifier in"
             r" (?P<src>[^\s;)]+)",
             found,
         )

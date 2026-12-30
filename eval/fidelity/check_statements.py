@@ -596,10 +596,10 @@ class Statements:
         )
 
         def sent(m: re.Match[str]) -> list[str]:
-            who = {x.casefold() for x in m["who"].split(", ")}
-            k = sum(
-                bool(who & {self.account.get(x, "") for x in self.sides(i)[0]}) for i in counted
-            )
+            listed = m["who"].casefold().split(", ")
+            who = {i for x in listed for i in self.accounts.named.get(x, ())}
+            who |= {i for i, x in self.account.items() if x in listed}
+            k = sum(bool(who & set(self.sides(i)[0])) for i in counted)
             return [] if k == int(m["n"]) else [f"{k} are from those accounts"]
 
         each("counts by sender", r"\((?P<who>[^;]+?)\) sent (?P<n>\d+)(?: of them)?\b", sent)

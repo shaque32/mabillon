@@ -21,6 +21,8 @@ from eval import run_pipeline
 from eval.fidelity import trace_citations as tc
 from eval.fidelity.case_accounts import Accounts
 from eval.fidelity.case_facts import by_name_only
+from eval.fidelity.check_counts import Counts
+from eval.fidelity.check_totals import Totals
 from eval.fidelity.page_tree import parse
 from eval.fidelity.read_leads import _NOTES, _OWNERS, _lead, _note_holds, _owners, _several
 from eval.fidelity.read_words import PageReader
@@ -219,3 +221,16 @@ def test_several_users_are_said_where_a_shared_account_is_all_that_shows_a_perso
         assert m is not None
         claim = _claim(*(who[x] for x in people))
         assert _note_holds(reader, claim, f.id, "record", "elsewhere", m) is right  # type: ignore[arg-type]
+
+
+def test_the_counts_take_a_record_that_leaves_the_owners_side_blank(case):
+    """How many records a lead says two people have: such a call counts between them."""
+    db, _, who = case
+    totals = Totals(Counts(db, ZONES), re.compile("x^"))
+
+    def held(*people: str) -> bool:
+        return BLANK in {r.id for r, _ in totals._between({"person_ids": list(people)})}
+
+    assert held(who["me"], who["kay"]) and held(who["kay"], who["me"])
+    assert not held(who["kay"], who["lee"])  # neither is the phone's owner
+    assert not held("person:dev:item2:owner", who["lee"])  # that call is on another phone

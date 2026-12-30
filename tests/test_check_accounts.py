@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from core.contracts import CheckResult
+from core.contracts import CheckResult, TimeWindow
 from eval.fidelity.check_statements import Statements
 from tests.checks.helpers import check
 from tests.test_people_accounts_calls import (
@@ -158,3 +158,52 @@ def test_a_length_belongs_to_the_call_it_stands_beside(tmp_path) -> None:
     said = "Calls so far: call:p1:a at 2026-06-02 12:00:00 EDT. Then: call:p1:b at 2026-06-02"
     assert _read(tmp_path, conn, f"{said} 13:00:00 EDT, 50 s.", r, params) == []
     assert _read(tmp_path, conn, f"{said} 13:00:00 EDT, 40 s.", r, params)
+
+
+def test_a_handle_named_after_another_is_read_by_itself(tmp_path) -> None:
+    """ "A" -> x (its name). "B" -> x (its identifier): the words before "B" are not the handle."""
+    conn = case()
+    conn.execute("INSERT INTO accounts VALUES ('a:k', 'p1', '1', NULL, 'Teams', '8:li:x', 'Kay')")
+    r = check(conn, "same_account", handles=["Kay", "8:li:x"], channels=["Teams"])
+    assert "(account name in p1)" in r.detail and "(account identifier in p1)" in r.detail
+    assert _read(tmp_path, conn, r.detail, r, {}) == []
+
+
+def test_the_message_read_is_the_one_its_own_words_follow(tmp_path) -> None:
+    said = WORDS + " "
+    msgs = (
+        ("msg:p1:1", HIS, MINE, NOON, said),
+        ("msg:p1:2", HIS, MINE, LATER, f"Laughed at “{said}”"),
+    )
+    conn, r, params = _sent("sender", msgs, said)
+    assert "msg:p1:2 on Viber holds the words only" in r.detail
+    assert _read(tmp_path, conn, r.detail, r, params) == []
+
+
+def test_messages_are_counted_for_an_account_shown_by_a_name_only(tmp_path) -> None:
+    kay = "a:p1:Viber:name:t1:Kay R"
+    msgs = [(f"msg:p1:{n}", HIS, MINE, f"2026-06-02T16:0{n}:00Z", f"hi {n}") for n in (1, 2, 3)]
+    conn = case((*msgs, ("msg:p1:4", MINE, HIS, LATER, "hello")))
+    conn.execute(
+        "INSERT INTO accounts VALUES (?, 'p1', 'x', NULL, 'Viber', 'Kay R', 'Kay R')", (kay,)
+    )
+    conn.execute("UPDATE messages SET sender_account_id = ? WHERE id < 'msg:p1:3'", (kay,))
+    conn.execute(
+        "UPDATE message_recipients SET account_id = ? WHERE message_id = 'msg:p1:4'", (kay,)
+    )
+    r = check(
+        conn,
+        "message_count",
+        person_ids=[DIAZ],
+        account_ids=[kay],
+        channels=["Viber"],
+        expected_count=2,
+        count_op="ge",
+        each_way=True,
+        device_ids=["dev:p1"],
+        window=TimeWindow(raw="that day", tz="UTC", **WINDOW),
+    )
+    line = "(viber Kay R (shown by name only)) sent 2"
+    assert line in r.detail
+    assert _read(tmp_path, conn, r.detail, r, {}) == []
+    assert _read(tmp_path, conn, r.detail.replace(line, line[:-1] + "1"), r, {})
