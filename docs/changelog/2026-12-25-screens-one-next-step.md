@@ -71,9 +71,11 @@
   (14) Every box or table that scrolls sideways or down can be scrolled with the keyboard and has a
   name a screen reader says. An account, a file's name or a link longer than its line breaks where
   the line ends, so no redrawn page is pushed sideways or cut off by one.
-  (15) Case overview, Audit progress and the Report page name what a Contradicted verdict rests on:
-  a check of the phone records, a near miss an expert confirmed, records that an expert, or only
-  counsel, accepted, or the expert who set it.
+  (15) Audit progress and the Report page name what a Contradicted verdict rests on: a check of the
+  phone records, a near miss an expert confirmed, records that an expert, or only counsel, accepted,
+  or the expert who set it. Case overview names it for the claim that is next. Of all of them
+  together it says that the phone records contradict a key part of the claim, and names the grounds
+  as soon as one rests on a near miss or on what only counsel accepted, or an expert set it.
   Fixed on the way: after a phone report was added to an audited case, no page said that no
   verdict rests on it; a report that does not name its tool was listed as made by "None"; while
   Claude read the claims, the time left was worked out at this computer's speed; a claim number
@@ -82,7 +84,8 @@
 - Where: PR #397
 - Verified: on synthetic cases and public phones, with no model, in one Linux container with 4
   cores. Where no other commit or date is named: on 2026-12-30, at 7d863754 against main at
-  a80574c8, which is the same code without this change.
+  a80574c8, which is the same code without this change. After it the code changed only in what
+  item 15 says of counsel (tests).
   120 screens of the 20 pages drawn in Chromium at 1440 and 390 px: none is pushed sideways. 30 of
   them, one or more of each page, held beside their accepted drawings by eye: the same, but for
   words that #396, #398, #399 and #403, or a correction since, brought.

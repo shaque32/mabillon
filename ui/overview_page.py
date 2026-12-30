@@ -39,7 +39,7 @@ from ui import parts as k
 from ui import standing as S
 from ui.icons import icon
 from ui.pages import (
-    BY_NEAR_MISS,
+    BY_NAME,
     ZONE_QUESTION,
     Page,
     _support_mark,
@@ -467,15 +467,15 @@ def _results(st: S.Standing) -> str:
 
 
 def _contradicted(con: list[ClaimState]) -> str:
-    """What the Contradicted claims rest on, true of each one counted. A near miss can be the
-    claim's own date, which no phone record speaks against; a verdict an expert set rests on that
-    expert's reason alone."""
+    """What the Contradicted claims rest on, true of each one counted: the phone records, or every
+    ground by name once one of them has to be. A verdict an expert set rests on that expert's
+    reason alone."""
     ruled = [x for x in con if x.decision is None or x.decision.override_note is None]
     n = len(con) - len(ruled)
     if n and not ruled:
         return OVERRIDDEN if n == 1 else OVERRIDDEN_EACH
-    near = any(BY_NEAR_MISS in grounds(x) for x in ruled)
-    said = goes_against(ruled) if near else CONTRADICTED
+    named = any(words in BY_NAME for x in ruled for words in grounds(x))
+    said = goes_against(ruled) if named else CONTRADICTED
     others = "verdict, with a reason" if n == 1 else f"{n:,} verdicts, each with a reason"
     return f"{said} An expert set the other {others}." if n else said
 

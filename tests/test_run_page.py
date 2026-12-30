@@ -1014,31 +1014,52 @@ def test_a_verdict_that_rests_on_what_counsel_accepted_says_so(screen):
     with closing(connect(app.case.db)) as conn, conn:
         states = claim_states(conn)
         checked = sum(st.label == "Contradicted" for st in states)
-        item = next(x.id for st in states for x in st.evidence if st.to_confirm(x))
-        conn.execute(  # no screen records counsel's review yet, so its row is written here
+        items = [
+            next(x.id for x in st.evidence if st.to_confirm(x))  # one record of two claims
+            for st in states
+            if any(map(st.to_confirm, st.evidence))
+        ][:2]
+        conn.executemany(  # no screen records counsel's review yet, so its rows are written here
             "INSERT INTO evidence_reviews (id, evidence_id, seq, reviewer_kind, reviewer, status,"
-            " reason, decided_at_utc) VALUES ('rv:c', ?, 1, 'counsel', 'counsel:Ann Lee',"
+            " reason, decided_at_utc) VALUES (?, ?, 1, 'counsel', 'counsel:Ann Lee',"
             " 'counsel_accepted', 'I read it.', '2026-12-24T00:00:00Z')",
-            (item,),
+            [(f"rv:c{i}", item) for i, item in enumerate(items)],
         )
         redecide(conn, "expert:Dana Reyes")
     assert checked > 1
-    assert (
+
+    def tally() -> str:
+        """Case overview's line on the claims it counts as Contradicted."""
+        said = words(get(app, "/").text).split("What the words mean ", 1)[1]
+        return said.split("Unproven", 1)[0].strip()
+
+    ground = (
         "A check of the phone records, or records counsel accepted, goes against a key part of "
-        "each claim." in words(run(app))
+        "each claim."
     )
-    assert f"{checked} by a check of the phone records, 1 by records counsel accepted" in words(
+    assert ground in words(run(app))
+    assert tally() == f"Contradicted{ground} {checked + 2}"
+    assert f"{checked} by a check of the phone records, 2 by records counsel accepted" in words(
         get(app, "/report").text
     )
-    # an expert dismissed them since: until the verdicts are run again, that claim still counts
-    # here, and no check of the records went against it
-    with closing(connect(app.case.db)) as conn:
-        actions.decide_evidence(
-            conn, item, EvidenceStatus.DISMISSED, "expert:Dana Reyes", "Another deal."
-        )
+
+    # an expert dismissed what one of them rests on since: until the verdicts are run again, that
+    # claim still counts here, and no check of the records went against it
+    def dismiss(item: str) -> None:
+        with closing(connect(app.case.db)) as conn:
+            actions.decide_evidence(
+                conn, item, EvidenceStatus.DISMISSED, "expert:Dana Reyes", "Another deal."
+            )
+
+    dismiss(items[0])
+    ground = "The phone records, or records counsel accepted, go against a key part of each claim."
+    assert ground in words(run(app))
+    assert tally() == f"Contradicted{ground} {checked + 2}"
+    dismiss(items[1])
     page = words(run(app))
     assert "The phone records go against a key part of each claim." in page
     assert "A check of the phone records goes against" not in page
+    assert "counsel" not in tally()
 
 
 def test_a_change_after_the_audit_asks_for_a_new_one(decided):

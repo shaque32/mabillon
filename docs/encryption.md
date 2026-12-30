@@ -57,9 +57,9 @@ Locking also drops from memory, also when the key file is gone or damaged:
 - what was typed into a form that was refused, which is kept to show it in the form again; and
 - the counts and marks a page had worked out, so that it opens faster the next time.
 
-The library that runs a local model may keep its last prompt until the next one. Python cannot
-promise to wipe memory, so turn on the computer's own disk encryption too (FileVault
-on a Mac, BitLocker on Windows).
+The library that runs a local model may keep its last prompt until the next one, or until Mabillon
+closes. Python cannot promise to wipe memory, so turn on the computer's own disk encryption too
+(FileVault on a Mac, BitLocker on Windows).
 
 ## New cases
 
