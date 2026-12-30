@@ -130,12 +130,14 @@
   version of its own.
 - Affects: capabilities (a name set aside, an exhibit corrected, the letter as a Word document),
   performance (pages only, numbers above) and privacy, on this computer only. What was typed in a
-  form that was not saved is shown again on a page that explains what happened, from a fixed list of
-  boxes (`TYPED_IN`, `ui/error_pages.py`), never a passphrase or a key. Locking a case drops it from
-  memory, with the counts the pages had worked out. A case whose key file alone went away or was
-  damaged was closed with its key still in memory; now it is locked, as when its folder goes away.
-  An AI key given with the choice of where the AI runs is saved only when that choice is. Not
-  verdicts, network use, the exported report or customer-facing claims.
+  form that was not saved is shown again on a page that explains what happened, from a fixed list
+  of boxes (`TYPED_IN`, `ui/error_pages.py`), never a passphrase or a key. Locking a case drops
+  from memory what was typed there before it, and the counts the pages had worked out;
+  `docs/encryption.md` lists what else it drops, and what can stay until Mabillon closes. A case
+  whose key file alone went away or was damaged was closed with its key still in memory; now it is
+  locked, as when its folder goes away. An AI key given with the choice of where the AI runs is
+  saved only when that choice is. Not verdicts, network use, the exported report or
+  customer-facing claims.
 - Status doc: pending: §5 "Sign-in, built and off": replace "no Account page" with "the Settings
   page (`/account`) says this version has no accounts". §8 item 3: replace "a redacted summary
   download (on the Audit log page since #177)" with "a redacted summary download (on Help since
@@ -154,9 +156,11 @@
   (audit log only), an exhibit's text can be corrected, the request letter can be saved as a Word
   document, and Gaps gives words that ask about each gap (#397)". §8 item 5, after the first
   sentence: add "An encrypted case is locked at its next page or button once its folder or its key
-  file is gone, and locking drops from memory its text, what was typed into a form that was refused
-  and the counts a page had worked out (`docs/encryption.md`, #397)." §8 item 7: replace "a Help tab
-  on every screen page with the support contact, a short what-Mabillon-does, and a bug report"
-  with "Help on every page with or without a case: the next step, answers to common questions,
-  what every word means, Find, the support contact, and a bug report". The paragraph on CI: replace
-  "(4 on Windows, 2 on Ubuntu)" with "(5 on Windows, 2 on Ubuntu)".
+  file is gone. Locking drops from memory what `docs/encryption.md` lists, not everything: some of
+  what was read or typed last, and a recovery key not yet written down when the folder went away,
+  can stay there until Mabillon closes, and Python cannot promise to wipe memory (#397)." §8 item
+  7: replace "a Help tab on every screen page with the support contact, a short
+  what-Mabillon-does, and a bug report" with "Help on every page with or without a case: the next
+  step, answers to common questions, what every word means, Find, the support contact, and a bug
+  report". The paragraph on CI: replace "(4 on Windows, 2 on Ubuntu)" with "(5 on Windows, 2 on
+  Ubuntu)".
