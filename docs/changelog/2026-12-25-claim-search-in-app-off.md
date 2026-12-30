@@ -205,6 +205,7 @@
   Stored answers, no model run: of the 2,327, 20 end otherwise and 14 of 1,411 right ones are lost
   (E0163, E0298, E0156, E0234, F0189, C0003, C0191, C0463, C0100, case4-C28, case5-C28, case5-C30,
   case6-C28, case6-C30), so 1,397 of 1,768 answerable claims are right, 79.0%, where it was 79.8%.
+  On blind run 3 alone it is 227 of 320, 70.9%, under its bar of 75%, and 228 before.
   Of the 880 none changes.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
