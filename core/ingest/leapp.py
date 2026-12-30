@@ -111,6 +111,7 @@ from core.ingest import rows_digest, tested
 from core.ingest.cellebrite_common import (
     APPS_READ_KEY,
     MAX_LISTED,
+    PHONES_LINE,
     UNREAD,
     Coverage,
     Party,
@@ -1239,7 +1240,7 @@ def _android_mms(c: _Ctx) -> None:
         # is flagged and left unmarked (Claude review and Grok review on #307). Each From read
         # as the phone's own is counted (`sent_mms_from_read_as_own`).
         own = False
-        if direction is MessageDirection.OUTGOING and frm and frm.lower() != "insert-address-token":
+        if direction is MessageDirection.OUTGOING and frm and frm.lower() != PHONES_LINE:
             key = _party_key(frm)
             if key is None or "@" in key or len(key.lstrip("+")) < 7:
                 # a display name, an email or a short code (Grok review on 82d1cbb)
@@ -1253,7 +1254,7 @@ def _android_mms(c: _Ctx) -> None:
             else:
                 own = True
                 c.flag("sent_mms_from_read_as_own", loc)
-        sender = _party(frm, owner=own) if frm and frm.lower() != "insert-address-token" else None
+        sender = _party(frm, owner=own) if frm and frm.lower() != PHONES_LINE else None
         thread = _text(r.get("Thread ID"))
         chat_key = f"thread:{thread}" if thread else f"row:{loc}"
         if direction is not MessageDirection.INCOMING and to:
@@ -1266,6 +1267,8 @@ def _android_mms(c: _Ctx) -> None:
                 c.w.cov.not_sent[f"msg:{c.w.src}:{loc}"] = [["Direction", plain_state(said)]]
                 c.w.cov.counters["messages_not_shown_as_sent"] += 1
             if sender is not None:
+                # it may be another party's, whatever box the phone keeps it in
+                c.w.cov.names_a_sender.append(f"msg:{c.w.src}:{loc}")
                 c.w.account(NATIVE_MESSAGES_APP, sender, loc, chat_key)
                 sender = None
         body, media = _mms_parts(c, rows, loc)
@@ -1319,7 +1322,7 @@ def _native_correspondents(c: _Ctx) -> set[str] | None:
 
     def add(into: set[str], values: list[str]) -> None:
         for v in values:
-            if v.lower() != "insert-address-token" and (k := _party_key(v)):
+            if v.lower() != PHONES_LINE and (k := _party_key(v)):
                 into.add(_same_number_key(k))
 
     gm = ("Direction", "Message Sender", "Other Participant/Conversation Name")
@@ -1513,7 +1516,7 @@ def _native_keys(c: _Ctx) -> dict[tuple[int, str, str], list[_Native]]:
                 text, media = _mms_parts(probe, rows, "")
                 if d is MessageDirection.INCOMING:
                     frm = _ident(r.get("From Address"))
-                    named = [frm] if frm and frm.lower() != "insert-address-token" else []
+                    named = [frm] if frm and frm.lower() != PHONES_LINE else []
                 elif d is MessageDirection.OUTGOING:
                     cols = ("To Address", "Cc", "Bcc")
                     named = list(dict.fromkeys(p for k in cols for p in _split(r.get(k))))

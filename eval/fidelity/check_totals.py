@@ -101,7 +101,8 @@ READ = re.compile(
             rf"{N} model rationale\(s\) withheld",
             rf"{N} to review\W*$",
             rf"{N} records? (?:complicates?|contradicts?) this",
-            rf"The phone records hold {N} (?:messages?|calls?)(?: and {N} calls?)? in that window",
+            rf"The phone records hold {N} (?:messages?|calls?)(?: and {N} (?:messages?|calls?))?"
+            r" in that window",
             rf"The phone records hold {N} [a-z]+ where the claim needs {N}",
             rf"; and {N} more\.",
             rf"[A-Z][a-z]+ the failed check cites \({N}\)",

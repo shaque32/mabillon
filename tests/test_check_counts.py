@@ -356,3 +356,10 @@ def test_the_words_after_a_label_with_another_number_are_counted(pages, bodies, 
         pages.counts.bad.clear()
         pages.counts.looked_up("report.html", line.format(wrong))
         assert pages.counts.bad, wrong
+
+
+@pytest.mark.parametrize("held", ["21 calls and 19 messages", "19 messages and 21 calls"])
+def test_calls_and_messages_of_a_quiet_window_are_read_in_either_order(pages, held) -> None:
+    """The larger number comes first. This case holds neither, so each is a wrong count."""
+    line = QUIET.replace("3 messages", held)
+    assert _kinds(pages, "claim_C01.html", line) == {trace_citations.FALSE_COUNT}

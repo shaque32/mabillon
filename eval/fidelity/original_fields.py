@@ -15,7 +15,7 @@ import re
 import sqlite3
 import subprocess
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +31,7 @@ class Said:
     other: tuple[str, frozenset[str]] = ("", frozenset())  # who cannot be this side of it
     missed: bool | None = None  # a call: whether it was not taken
     conversation: frozenset[str] = field(default_factory=frozenset)  # what names it
+    unsent: str = ""  # what it says of a message that never left the phone
     whole: bool = True  # whether a party's cell is the party, and not words that hold it
 
 
@@ -69,6 +70,20 @@ def _ids(parties: Iterable[dict[str, str]]) -> frozenset[str]:
 NOT_TAKEN = ("missed", "rejected", "notestablished", "declined", "noanswer", "unanswered")
 
 
+# what says of a message whether it was sent, and the words that say it was not
+_STATE = "status state folder type message_type sent_status".split()
+_UNSENT = re.compile(
+    r"\b(?:drafts?|unsent|outbox|failed|failure|pending|queued|sending|undelivered|scheduled"
+    r"|(?:not|never) (?:sent|delivered))\b",
+    re.IGNORECASE,
+)
+
+
+def _unsent(cells: Mapping[str, str | None]) -> str:
+    held = {k.casefold().replace(" ", "_"): v or "" for k, v in cells.items()}
+    return next((f"{x} {held[x]}" for x in _STATE if _UNSENT.search(held.get(x, ""))), "")
+
+
 def of_message(message: ET.Element, chat: ET.Element | None, at: str = "") -> Said:
     """From and To; where a message names nobody it went to, the others in its chat (`at` its
     place in the report, which names a chat that has no id and no people)."""
@@ -80,6 +95,7 @@ def of_message(message: ET.Element, chat: ET.Element | None, at: str = "") -> Sa
         sender or None,
         to or (_ids(parties) - sender) or None,
         conversation=_conversation(chat, parties, at) if chat is not None else _alone(sender, to),
+        unsent=_unsent(_own(message)),
     )
 
 
@@ -171,7 +187,24 @@ def of_row(table: str, cells: Mapping[str, str], way: str | None) -> Said:
         other = ("sender", partner - sender - mine)
         sender, to = sender | mine, (partner | held(_TO)) - sender or None
     said = frozenset(v.strip() for v in cells.values() if v.strip())
-    return Said(times or None, sender or None, to, other, missed, said, whole=False)
+    unsent = "" if calls else _unsent(cells)
+    return Said(times or None, sender or None, to, other, missed, said, unsent, whole=False)
+
+
+def wrong_not_sent(
+    c: sqlite3.Connection, listed: Mapping[str, list[list[str | None]]], rows_of: Callable
+) -> Iterator[tuple[str, str]]:
+    """What is wrong with the messages the import lists as not shown to have been sent: each is
+    stored with no sender and no direction, and its row holds the value quoted from it."""
+    for rid, said in listed.items():
+        sql = "SELECT sender_account_id, direction FROM messages WHERE id = ?"
+        held = c.execute(sql, (rid,)).fetchone()
+        if held is None or tuple(held) != (None, "unknown"):
+            yield f"{rid} not shown as sent", "it is stored with a sender or a direction"
+        texts = {t.strip().casefold() for row in rows_of(rid) for t in row.texts()}
+        for column, v in said:
+            if v and v.strip().casefold() not in texts:
+                yield f"{rid} {column} {v}", "no field of its row says so"
 
 
 # ------------------------------------------------------------------ the stored record beside it
@@ -207,6 +240,8 @@ def wrong(
             yield role, party, f"its row names {' or '.join(sorted(by))}"
         elif party and by is None and said.other[0] == side and party in said.other[1]:
             yield role, party, "its row names it as the other person"
+    if kind == "message" and direction == "outgoing" and said.unsent:
+        yield "direction", "outgoing", f"its row says it was not sent ({said.unsent})"
     if kind == "call" and direction is not None and said.missed is not None:
         # an outgoing call that nobody took stays an outgoing one
         if direction == "missed" and not said.missed:

@@ -114,11 +114,13 @@ class Statements:
         # records the import lists as possible copies, and as MMS that may have more receivers
         self.copies: set[str] = set()
         self.fewer: set[str] = set()
+        self.not_sent: set[str] = set()
         if "source_coverage" in held:
             for (x,) in self.c.execute("SELECT payload_json FROM source_coverage"):
                 p = json.loads(x)
                 self.copies |= {*(p.get("numbered_copy_records") or [])}
                 self.fewer |= {*(p.get("messages_that_may_have_more_receivers") or [])}
+                self.not_sent |= {*(p.get("messages_not_shown_as_sent") or {})}
         self.read: Counter[str] = Counter()
         self.bad: list[tuple[str, str]] = []
 
@@ -477,6 +479,14 @@ class Statements:
                 []
                 if 1 <= int(m["n"]) <= (k := len({*cited} & self.copies))
                 else [f"{k} of the records cited are listed as one"]
+            ),
+        )
+        each(
+            "messages not shown as sent",
+            rf"(?P<id>{ID}) is not shown as sent by its source, so its time is not used",
+            lambda m: (
+                ([] if m["id"] in self.not_sent else ["the import does not list it as one"])
+                + ([] if m["id"] in cited else ["the check does not cite it"])
             ),
         )
         each(

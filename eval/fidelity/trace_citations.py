@@ -105,7 +105,7 @@ from eval.fidelity.check_counts import Counts, without_exhibits  # noqa: E402
 from eval.fidelity.check_statements import SENTENCE, Statements  # noqa: E402
 from eval.fidelity.check_totals import Totals  # noqa: E402
 from eval.fidelity.claim_state import ClaimStates  # noqa: E402
-from eval.fidelity.import_lines import two_lengths  # noqa: E402
+from eval.fidelity.import_lines import not_sent, two_lengths  # noqa: E402
 from eval.fidelity.listed_names import ListedNames  # noqa: E402
 from eval.fidelity.phone_zones import PhoneZones  # noqa: E402
 from eval.fidelity.read_words import PageReader  # noqa: E402
@@ -3101,6 +3101,7 @@ class Tracer:
             if document is not None:
                 found += original_fields.wrong_pages(c, document)
             found += original_fields.wrong_verdicts(c)
+            found += original_fields.wrong_not_sent(c, not_sent(c), self.rows_of)
         finally:
             c.close()
         for shown, why in found:

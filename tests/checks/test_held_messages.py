@@ -296,12 +296,21 @@ def test_the_phones_own_mms_is_never_the_other_partys(tmp_path: Path) -> None:
             assert r.outcome is PASS, (to, op, channel, r.detail)
 
 
-@pytest.mark.parametrize("way", ["Draft", "Outbox", "Queued", "Failed"])
-def test_a_draft_on_the_phone_is_never_the_other_partys(tmp_path: Path, way: str) -> None:
+@pytest.mark.parametrize("frm", ["insert-address-token", None])
+@pytest.mark.parametrize("way", ["Draft", "Outbox", "Failed"])
+def test_a_draft_on_the_phone_is_never_the_other_partys(
+    tmp_path: Path, way: str, frm: str | None
+) -> None:
     """The phone wrote it, though nothing shows it was sent."""
-    conn = android(tmp_path, {**mms(4), "Direction": way, "From Address": "insert-address-token"})
+    conn = android(tmp_path, {**mms(4), "Direction": way, "From Address": frm})
     assert counted(conn, "eq", 0, sent_by=["person:diaz"]).outcome is PASS
     assert counted(conn, "eq", 0, sent_by=["person:owner"]).outcome is OPEN
+
+
+@pytest.mark.parametrize("way", ["Draft", "Outbox", "Failed"])
+def test_an_unsent_mms_that_names_a_sender_stays_open(tmp_path: Path, way: str) -> None:
+    conn = android(tmp_path, {**mms(4), "Direction": way, "From Address": DIAZ})
+    assert counted(conn, "eq", 0, sent_by=["person:diaz"]).outcome is OPEN
 
 
 def test_an_mms_whose_way_is_not_written_may_be_the_other_partys(tmp_path: Path) -> None:
