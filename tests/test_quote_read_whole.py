@@ -130,7 +130,8 @@ def _audit(conn, claim_id: str, answer: list[dict]):
 def test_a_quote_longer_than_the_rows_read_holds_the_claim(case03, claim_id):
     made, _, decision = _audit(case03, claim_id, SENDER_AND_TIME)
     events = [a for a in made if a.template_id == "event" and a.is_core]
-    assert events, [a.template_id for a in made]
+    # filler 41: a sender row with part of a quote is refused, and the claim is not tested
+    assert events or not made, [a.template_id for a in made]
     assert decision.verdict is Verdict.UNPROVEN
 
 

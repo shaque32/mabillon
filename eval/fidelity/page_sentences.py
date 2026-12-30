@@ -79,6 +79,13 @@ def _expert(r: PageReader, n: Node, v: str) -> bool:
     return v in r.facts.experts
 
 
+def _counted(r: PageReader, n: Node, v: str) -> bool:
+    """A number of a fixed sentence is worked out again by check_counts.py, which reads no exhibit's
+    own part of the Selection audit: there such a sentence would stand unchecked."""
+    unit = n if n.is_a("section", "sel-unit") else n.up("section", "sel-unit")
+    return unit is None or not unit.attrs.get("id", "").startswith("sel-exh:")
+
+
 SLOTS: dict[str, Check] = {
     "claim": _claim,
     "here": _here,
@@ -100,7 +107,7 @@ WRITTEN: list[str] = []  # each sentence as written below, in the same order
 
 
 def _checks(pat: re.Pattern[str], counts: frozenset[str]) -> Checks:
-    of = {g: SLOTS[re.sub(r"\d+$", "", g)] for g in pat.groupindex if g not in counts}
+    of = {g: _counted if g in counts else SLOTS[re.sub(r"\d+$", "", g)] for g in pat.groupindex}
 
     def checks(m: re.Match[str]) -> Iterator[tuple[Check, str]]:
         return ((c, m[g]) for g, c in of.items() if m[g] is not None)

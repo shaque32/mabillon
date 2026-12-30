@@ -4686,7 +4686,8 @@ def test_more_findings_on_e3062bf(tmp_path):
         'friday", adding "try', "friday, try"
     )
     assert one.count('"') == 2, one
-    made, _ = build_text(c, one, ClaimType.COMMUNICATION, C05_ANSWER)
+    whole = [{**p, "quoted_text": one.split('"')[1]} for p in C05_ANSWER]
+    made, _ = build_text(c, one, ClaimType.COMMUNICATION, whole)
     assert {a.template_id for a in made} >= {"sender", "record_time"}
     # its second quote, which no row tests, needs an expert (CodeRabbit on #265)
     made, _ = build_text(c, wrapped, ClaimType.COMMUNICATION, C05_ANSWER)
