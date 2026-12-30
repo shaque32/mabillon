@@ -55,7 +55,9 @@ PROMPT_FILE = "claims.md"
 PLACEHOLDERS = frozenset({"paragraph"})
 PLACE = "place"  # an optional placeholder: the signed v1.1 has none, and no place is then picked
 NO_PLACE = "none"
-MAX_CLAIMS_PER_PARAGRAPH = 20
+# far past what a paragraph can say (a page of a call table has some 60 rows). Neither model is told
+# it (core/llm drops maxItems), and an answer past it is lost whole, so it must not bind.
+MAX_CLAIMS_PER_PARAGRAPH = 200
 MAX_CLAIM_CHARS = 1500  # v1.1 keeps a message's quote with its parties, app and time
 
 _TYPES = [t.value for t in ClaimType]

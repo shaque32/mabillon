@@ -258,7 +258,7 @@ def _cut_ends_of(
     for d in {p.govdoc_id for p in paragraphs}:
         cuts[d] = cut_ends(conn, d)
         body = in_the_text(conn, d)
-        for a, b in zip(body, [*body[1:], None], strict=True):
+        for a, b in zip(body, [*body[1:], None], strict=False):  # none has no pairs
             if a.para_no in cuts[d] and _lacks_only_its_stop(a, b):
                 cuts[d][a.para_no] = replace(cuts[d][a.para_no], ends=False)
             if b is not None and b.para_no in cuts[d] and _is_title(b):
