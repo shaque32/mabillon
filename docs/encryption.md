@@ -47,8 +47,7 @@ An unlocked key lives only in the memory of the running Mabillon. Stopping Mabil
 "Lock this case now") locks the case. Mabillon also locks it at the case's next page or button once
 the case's folder or its key file is no longer where it was, as when a drive is unplugged.
 
-Locking also drops from memory what Mabillon keeps there of the case, also when the key file is gone
-or damaged:
+Locking also drops from memory, also when the key file is gone or damaged:
 
 - the index of message text that Quoted messages keeps to look quotes up quickly;
 - the copy of the records a running audit keeps to search them (an audit still on a claim finishes
@@ -57,8 +56,9 @@ or damaged:
 - what was typed into a form that was refused, which is kept to show it in the form again; and
 - the counts and marks a page had worked out, so that it opens faster the next time.
 
-Python cannot promise to wipe memory, so turn on the computer's own disk encryption too (FileVault
-on a Mac, BitLocker on Windows).
+A form sent after that from a page still open, and some of what an audit read last, can stay in
+memory until Mabillon closes. Python cannot promise to wipe memory, so turn on the computer's own
+disk encryption too (FileVault on a Mac, BitLocker on Windows).
 
 ## New cases
 

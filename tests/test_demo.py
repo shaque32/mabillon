@@ -995,6 +995,9 @@ def test_tabs_come_in_three_groups_and_the_case_page_leads_with_the_audit(root):
         if groups[g]:
             row = tally.split(f"<a href='/claims#{g}'>{name}", 1)[1].split("</li>", 1)[0]
             assert f"<span class='n'>{groups[g]}</span>" in row, g
+    # the checks, or records an expert accepted, stand behind each Contradicted claim here: the
+    # plain sentence holds, and what each one rests on is named on Report and Audit progress
+    assert "<small>The phone records contradict a key part of the claim.</small>" in tally
 
 
 def test_the_why_lines_lead_with_plain_words_and_keep_the_rules_text(root):
