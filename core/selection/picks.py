@@ -64,7 +64,8 @@ COPY_WINDOW = timedelta(minutes=2)  # copies of one message on two phones, sent 
 
 # A text's words, numbers and symbols, for telling other punctuation from another meaning.
 _FACE = r"(?<!\w)[:;=][-']?[()]"  # ":)" and ":("
-_PART_RE = re.compile(rf"{NUMBER}|[^\W_]+(?:[.,:/\u2044]\d[^\W_]*)*|{_FACE}|[^\w\s]")
+_PART_RE = re.compile(rf"{NUMBER}|[^\W_]+(?:(?<=\d)[.,:/\u2044]\d[^\W_]*)*|{_FACE}|[^\w\s]")
+_DASH_INSIDE_RE = re.compile(r"(?<=\w)-(?=\d)")
 
 QUOTE_RE = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 
@@ -236,7 +237,10 @@ def _tokens(folded: str) -> Iterator[tuple[str, int, int]]:
             and unicodedata.category(part) not in ("So", "Sm", "Sc")
         ):
             continue
-        yield part, m.start(), m.end()
+        at = m.start()
+        for piece in _DASH_INSIDE_RE.split(m.group()):  # "555-1234" may be printed "555 1234"
+            yield "".join(piece.split()).replace("\u2044", "/"), at, at + len(piece)
+            at += len(piece) + 1
 
 
 def _parts(folded: str) -> str:
@@ -371,11 +375,10 @@ def look_up(
     loose = frozenset().union(*(n.same for n in nets_found)) - matched
     held = [(n.start, n.every) for n in nets_found]
     # held only by cutting a number short; in Cyrillic and Latin letters, the words alone miss it
-    held += [
-        (start, frozenset({rid}))
-        for rid, start in outcome.cut.items()
-        if not whole or (nets_found and start <= nets_found[0].start)
-    ]
+    for rid, start in outcome.cut.items():
+        label = any(ch.isalnum() for ch in words[:start])  # not only a quotation mark
+        if not whole or not label:
+            held.append((start if label else 0, frozenset({rid})))
     near = frozenset().union(*(ids for _start, ids in held)) - matched - loose
     # of a document's quote, only the words after a colon or dash, and those with a number cut short
     late = frozenset(outcome.cut) - matched - loose - near if whole else frozenset()

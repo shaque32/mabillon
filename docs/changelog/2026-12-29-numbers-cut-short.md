@@ -18,7 +18,8 @@
   compared, as before. A range with spaces around its dash ("5 - 6 kilos") and a number with an
   ordinary space in it ("20 000") are still read as two numbers. After a word of time a fraction
   may be a date, so "at 8" is still found in "at 8 1/2" (not in "at 8 1/2 hours"). "€ 5" beside
-  "€5" still reads as another symbol. An exhibit added before this change asks to be searched
+  "€5" still reads as another symbol. Two numbers with only a full stop or a comma between them
+  can be read as one ("5-6.2 of us"). An exhibit added before this change asks to be searched
   again once. A line the exhibit prints with a time after it is compared with that time for other
   symbols, so its near message is not shown. A dash typed against a number ("tmrw -5 at the lot")
   is read as a minus sign, except before a clock time and in a list.

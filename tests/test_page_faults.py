@@ -459,6 +459,11 @@ def test_another_symbol_or_number_is_never_called_other_punctuation(conn, quoted
         ("bring $500, to the lot", "Bring $500 to the lot"),
         ("sure thing, boss 👍🏽", "sure thing boss 👍"),
         ("call 555-1234, now", "call 555 1234 now"),
+        ("see you 12/25, 2 of us are coming", "see you 12/25,2 of us are coming"),
+        ("be here at 5pm. 2 of us are coming", "be here at 5pm.2 of us are coming"),
+        ("bring 2, 3, 4 or 5", "bring 2,3,4 or 5"),
+        ("call 555-0199, 2 of us", "call 555-0199,2 of us"),
+        ("see you tmrw. 2 of us", "see you tmrw.2 of us"),
         ("be there 5 - 6 pm, ok", "be there 5–6 pm ok"),
         ("got 2.5 kilos, for him", "got 2.5 kilos for him"),
         ("half, so ½ kilo", "half so 1/2 kilo"),
@@ -994,6 +999,13 @@ def test_words_that_cut_a_number_short_are_not_found(conn, quoted, held) -> None
         ("see you 12/25", "see you 12/25,2 of us are coming"),
         ("be here at 5:30", "be here at 5:30.2 of us are coming"),
         ("bring 2", "bring 2,3,4 or 5"),
+        ("4 or 5", "bring 2,3,4 or 5"),
+        ("call 212-555-0199", "call 212-555-0199,212-555-0133"),
+        ("call 555-1234", "call 555-1234.2 of us are here"),
+        ("call 5551234", "call 5551234,5559876"),
+        ("the code is 4821", "the code is 4821,3390 is old"),
+        ("call 5551234", "call 5551234,12/25 is fine"),
+        ("moved 2026-12-25", "moved 2026-12-25,2 of us are here"),
         ("bring 1,500", "bring 1,500,2 of us are coming"),
         ("he owes 20", "he owes 20 \u00a0000 now"),
         ("be here around 8", "be here around 8 1/4 ok"),
@@ -1075,6 +1087,14 @@ def test_a_document_quote_with_a_label_still_marks_the_message(conn, quoted, hel
         "The whole quote was not found. Only the words after a colon or dash, with other symbols "
         "or numbers, are in 1 message, so it is not placed and it is marked as may be quoted."
     )
+
+
+def test_a_quote_with_only_a_quotation_mark_in_front_has_no_label(conn) -> None:
+    """Nothing says "after a colon or dash" of a quote that has neither."""
+    _say(conn, "нужно 2,5")
+    lk = look_up(conn, "'nuzhno 2'.", 1, Index.from_db(conn), whole=True)
+    assert (lk.found, lk.near, lk.cut_part, lk.before) == (0, 1, 0, "")
+    assert "colon" not in lookup_note(lk) and "with other symbols or numbers" in lookup_note(lk)
 
 
 def test_a_document_quote_found_by_its_last_words_says_what_else_holds_them(conn) -> None:

@@ -293,10 +293,9 @@ def _may_quote(files: Files, lk: Lookup, record_id: str) -> str:
         if state == "aside":
             return f"{not_looked_up} This message is just that, so it may be the one quoted."
         if state == "part":
-            how = ", with other symbols or numbers" if lk.cut_part else ""
             return (
-                f"This message holds only the words after a colon or dash of {words}{how}, so it "
-                "may be the one quoted."
+                f"This message holds only the words after a colon or dash of {words}"
+                f"{quotes.cut_short(lk)}, so it may be the one quoted."
             )
         (m,) = files.messages([record_id])
         apart, _ = quotes.apart(lk, m.line.body, "document")
@@ -304,9 +303,12 @@ def _may_quote(files: Files, lk: Lookup, record_id: str) -> str:
     this = f"This is one of them. See the other{'' if n == 2 else 's'}, then judge."
     if state == "aside":
         return f"{not_looked_up} {n:,} messages are just that. {this}"
+    if state == "part" and (lk.loose or lk.near):
+        return f"{words} is not found as printed. {quotes.to_check(files, lk, 'document')} {this}"
     held = "is" if state != "part" else "is only in part, the words after a colon or dash,"
+    others = quotes.cut_short(lk) if state == "part" else quotes.otherwise(lk)
     return (
-        f"{words} {held} in {n:,} messages{quotes.otherwise(lk)}, so Mabillon cannot tell which "
+        f"{words} {held} in {n:,} messages{others}, so Mabillon cannot tell which "
         f"one the document quotes. {this}"
     )
 

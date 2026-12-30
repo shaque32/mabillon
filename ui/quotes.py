@@ -118,7 +118,7 @@ def _compared(typed: str, body: str) -> tuple[list[tuple[str, str]], Spans]:
 def kinds(lk: Lookup) -> list[tuple[int, str]]:
     """How many messages hold a quote's words otherwise than it prints them, and what differs.
     Another symbol or number ("$500", "€500") is never called other punctuation."""
-    each = ((lk.loose, "other punctuation"), (lk.near + lk.cut_part, "other symbols or numbers"))
+    each = ((lk.loose, "other punctuation"), (lk.near, "other symbols or numbers"))
     return [(n, what) for n, what in each if n]
 
 
@@ -127,6 +127,14 @@ def otherwise(lk: Lookup) -> str:
     messages that hold a quote's words; "" when all of them hold it as printed."""
     each = [f"{'all' if n == len(lk.hits) else f'{n:,}'} with {what}" for n, what in kinds(lk)]
     return f", {k.listed(each)}" if each else ""
+
+
+def cut_short(lk: Lookup) -> str:
+    """After a count of the messages that hold only a quote's words after a colon or dash: how
+    many of them hold them with another number or symbol."""
+    n, only = lk.cut_part, len(lk.hits) - lk.loose - lk.near
+    each = "" if only == 1 else "all " if n == only else f"{n:,} "
+    return f", {each}with other symbols or numbers" if n else ""
 
 
 def apart(lk: Lookup, body: str, where: str) -> tuple[str, Spans]:
@@ -158,9 +166,14 @@ def to_check(files: Files, lk: Lookup, where: str, href: str = "") -> str:
     many = k.count(n, "message")
     many = f"<a href='{href}'>{many}</a>" if href else many
     if part:
-        how = "" if not lk.cut_part else ", with other symbols or numbers"
-        how = otherwise(lk) if how and n > 1 else how
-        return f"Only the words after a colon or dash were found, in {many}{how}."
+        only = n - lk.loose - lk.near
+        if only == n:
+            return f"Only the words after a colon or dash were found, in {many}{cut_short(lk)}."
+        how = k.listed([what for _, what in kinds(lk)], "or")
+        return (
+            f"In {many}: all its words, with {how}, in {n - only:,}, and only the words after a "
+            f"colon or dash in {only:,}{cut_short(lk)}. Find the right one by hand."
+        )
     return f"In {many}{otherwise(lk)}. Find the right one by hand.{_in_front(files, lk)}"
 
 

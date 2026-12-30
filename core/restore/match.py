@@ -58,10 +58,6 @@ WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # "1,500", "8:03", "1/2", "50 %"). A dash after a word or a digit is no sign ("5-6", "555-1234").
 _CUR = "[" + "".join(c for c in map(chr, range(0x3000)) if unicodedata.category(c) == "Sc") + "]"
 _DASH = "[+\u2010-\u2015\u2212-]"
-NUMBER = (
-    rf"(?:(?<![\w\u2010-\u2015\u2212-]){_DASH})?(?:{_CUR}{_DASH}?)?(?:(?<![\w.])[.,])?"
-    rf"\d[^\W_]*(?:[.,:/\u2044]\d[^\W_]*)*(?:\s?(?:{_CUR}|[%\u2030\u066a])(?!\d))?"
-)
 # What is one number to a reader though a space, a dash or an apostrophe is inside it: "2 1/2",
 # "5-6", "555-1234", "5'000", "$ 500", and "20 000" where the space is one that holds a number
 # together (an ordinary space may stand between two numbers). "12-B" is not: no digit follows the
@@ -77,11 +73,17 @@ _LEAD = (
 _TRAIL = rf"(?:{_CUR}(?!\d)|{_GAP}{_CUR}(?!{_GAP}?\d)|{_GAP}?[%\u2030])?"
 # as NUMBER, but only marks that make one number of the digits: "8:30:05.5", "12/25/2026",
 # "1,500.50", "1.500,50", "12.25.2026", "2,5". Two numbers with no space between them stay two:
-# "5pm.2 of us", "12/25,2 of us", "2,3,4 or 5".
+# "5pm.2 of us", "12/25,2 of us", "2,3,4 or 5", "4821,3390", and a phone number or a dashed date
+# before the next number: "555-1234,2 of us".
 _WRITTEN = (
-    r"(?:(?<![\w.])\.)?(?:\d+(?::\d+){2,}(?:\.\d+)?|\d+:\d+|\d+(?:/\d+)+"
-    r"|\d{1,3}(?:,\d{3})+(?!\d|,\d{3})(?:\.\d+)?|\d{1,2}(?:,\d{2})+,\d{3}(?!\d)|\d{1,3}(?:\.\d{3})+,\d+|\d+(?:\.\d+)+"
-    r"|\d+,\d+(?!\d|,\d)|\d+)[^\W_]*"
+    r"(?:(?<![\w.])\.)?(?:\d+(?:-\d+){2,}|\d{3}-\d{4}(?!\d)"
+    r"|\d+(?::\d+){2,}(?:\.\d+)?|\d+:\d+|\d+(?:[/\u2044]\d+)+"
+    r"|\d{1,3}(?:,\d{3})+(?!\d|,\d{3})(?:\.\d+)?|\d{1,2}(?:,\d{2})+,\d{3}(?!\d)"
+    r"|\d{1,3}(?:\.\d{3})+,\d+|\d+(?:\.\d+)+|(?<!\d,)\d+,\d{1,2}(?![\d/:]|,\d)|\d+)[^\W_]*"
+)
+NUMBER = (
+    rf"(?:(?<![\w\u2010-\u2015\u2212-]){_DASH})?(?:{_CUR}{_DASH}?)?(?:(?<![\w.])[.,])?"
+    rf"(?:{_WRITTEN})(?:\s?(?:{_CUR}|[%\u2030\u066a])(?!\d))?"
 )
 _INT = r"\d+(?:,\d{3})*"
 # A fraction after a whole number, "2 1/2". Behind a word of time it may be a date ("at 8 1/4"), so

@@ -536,6 +536,18 @@ def test_a_labelled_quote_that_cuts_a_number_short_says_the_number_differs(db, c
         "“Petrov: 500 to the lot” is only in part, the words after a colon or dash, in 2 messages, "
         "1 with other symbols or numbers, so Mabillon cannot tell which one"
     )
+    # a message that holds the whole quote is never said to hold only its last words
+    with conn:
+        conn.execute("UPDATE messages SET body = 'Petrov, 500, to the lot' WHERE id = ?", (M(670),))
+    each = (
+        "In 2 messages: all its words, with other punctuation, in 1, and only the words after a "
+        "colon or dash in 1, with other symbols or numbers. Find the right one by hand."
+    )
+    assert each in words(draw(db, "/selection"))
+    assert finding(paragraph(db, conn, "9", 670)) == (
+        f"“Petrov: 500 to the lot” is not found as printed. {each} This is one of them. See the "
+        "other, then judge."
+    )
 
 
 def test_a_quote_not_looked_up_leads_to_the_message_that_is_just_that(db, conn) -> None:  # noqa: F811
