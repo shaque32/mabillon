@@ -13,6 +13,7 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, datetime
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from core.audit import claim_against, claim_days, claim_figures
@@ -255,6 +256,7 @@ def _like(name: str, texts: Sequence[str]) -> bool:
     if len(said) > 1:  # "Maple View" as "mapleview", "Harbor Diner" as "HD"
         if "".join(said) in "".join(held) or "".join(w[0] for w in said) in held:
             return True
+    held += [a + b for a, b in pairwise(held) if len(a + b) > 4]  # "Cash App" is "CashApp"
     held += [w for h in held for w in re.findall(r"[^\W\d]+", h)]  # "0109TracFone:10"
     return any(
         w in held or len(w) > 2 and (w + "s" in held or w[-1] == "s" and w[:-1] in held)

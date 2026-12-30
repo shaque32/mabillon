@@ -273,7 +273,7 @@ _PLACE = re.compile(
 _TOKEN = re.compile(r"(?<![\w])[a-z]{0,2}[ -]?\d+(?:-?[a-z])?(?!\w)", re.I)
 # a plate or a like mark: "ABC 1234", "7XKL204"
 _MARK = re.compile(
-    r"(?<![\w-])(?!(?:USD|EUR|GBP|CAD|AUD|JPY|CNY|MXN|INR|CHF)[ \d])"
+    r"(?<![\w-])(?!(?:UTC|GMT|USD|EUR|GBP|CAD|AUD|JPY|CNY|MXN|INR|CHF)[ +\d-])"
     r"(?:[A-Z]{2,4}[ -]?\d{2,6}[A-Z]{0,3}|\d{1,3}[A-Z]{2,4}\d{1,5})(?![\w-])"
 )
 _OF_THEM = re.compile(r" (?:out )?of (?:them|those|these|'?em)\b", re.I)

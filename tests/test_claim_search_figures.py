@@ -169,6 +169,21 @@ def test_a_name_is_held_in_full_and_not_by_its_first_letters(
         assert [n for n in others if not _read(message, n, frame)] == []
 
 
+@pytest.mark.parametrize(
+    ("claim", "fine"),
+    [
+        ("ADEYEMI texted QUILL about a pickup on March 14, 2026.", True),
+        ("ADEYEMI texted QUILL about a pickup on March 4, 2026.", False),
+        ("ADEYEMI texted QUILL about the lamp on March 4, 2026.", True),
+        ("On March 4, 2026, ADEYEMI texted QUILL about the lamp on March 4.", False),
+    ],
+)
+def test_the_day_of_what_a_message_tells_is_the_one_it_names(claim: str, fine: bool):
+    p = _phone()
+    got = _shown(p, claim, p.message("03-04 10:00", "pickup march 14, bring the lamp"))
+    assert (got == "") is fine, got
+
+
 def test_a_name_an_expert_entered_for_somebody_is_theirs():
     claim = "ADEYEMI texted QUILL on March 4, 2026, saying that Marco was there."
     for alias, fine in (("Marky", True), ("Marty", False)):

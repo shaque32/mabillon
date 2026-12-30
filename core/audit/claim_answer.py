@@ -361,6 +361,13 @@ _A_THING_ON = re.compile(
     r"(?: \w+day,)? $",
     re.I,
 )
+_HAS_A_DAY = re.compile(  # what takes place on a day, and not "the lamp"
+    r"\b(?:\w+(?:ing|ment)|\w*-?(?:up|off|over)|drop|deliver(?:y|ies)|trip|visit|party|meet|game"
+    r"|flight|hearing|sale|deal|ride|shift|dinner|lunch|breakfast|swap|trade|exchange|job|move"
+    r"|show|concert|wedding|funeral|court|call|run|fight|event|date|return|arrival|departure)s?"
+    r" (?:on|for|by)\b",
+    re.I,
+)
 _EASTERN_TO_PACIFIC = ("America/New_York", "America/Los_Angeles")
 
 
@@ -2227,7 +2234,9 @@ class AnswerCheck:
 
         def may_be(m: re.Match[str]) -> list[tuple[int, int, int]]:
             a, b = at + m.start(), at + m.end()
-            if told.days and _A_THING_ON.search(claim[:a]):
+            thing = told.days and _A_THING_ON.search(claim[:a])
+            # "about the lamp on March 4" says when it was sent, unless it has said so before
+            if thing and (any(x < a for x in own_at) or _HAS_A_DAY.search(thing[0])):
                 return [*told.near(False)]
             if not claim_times.is_told(claim, a, b, places, _times_in(claim)):
                 # "texts QUILL, needs the van Saturday", and not "asking her to call on Saturday"
