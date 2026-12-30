@@ -344,7 +344,9 @@ from core.zones import ZONE_CHANGED, given_zones, set_aside_zones
 #   phone, a person, a name, an account, a phone's time zone, an event, a phone report added), a
 #   banner names it and says to run the full audit again, and "Not current" says the same; "Re-run
 #   the verdicts" stands only where that is enough. A record decided before its claim was reworded
-#   reads "Not reviewed", with who decided it and what was done to the claim since.
+#   reads "Not reviewed", with who decided it and what was done to the claim since. An expert's
+#   override that somebody confirms stays one, with its note, and names both; a sign-off that a
+#   re-run kept has the date it was made on.
 REPORT_VERSION = "0.63.0"
 
 # what each provenance tier means, in the report's Limitations and on the Help page
@@ -630,6 +632,17 @@ def ai_reason(reason: str) -> str:
         f"reason not shown, since it uses the word {withheld_word(word)}, which Mabillon does "
         "not print."
     )
+
+
+def signoff_html(conn: sqlite3.Connection, decision: VerdictDecision) -> str:
+    """Who signed the verdict off, an override with its note, and under it who confirmed that
+    override since. "" when nobody signed it."""
+    signed = [f"<strong>{e(line)}</strong>" for line in signoff(conn, decision)]
+    if not signed:
+        return ""
+    if decision.override_note:
+        signed[0] += f" Note: {said(decision.override_note)}"
+    return f"<p class='signoff'>{'<br>'.join(signed)}</p>"
 
 
 def _latest_review(conn: sqlite3.Connection, evidence_id: str) -> tuple | None:
@@ -1601,10 +1614,7 @@ def _claim_block(
             f"core assumption was covered: <a href='#{e(appendix_anchor(claim.id))}'>Appendix, "
             f"{e(st.name)}</a>.</p>"
         )
-        signed = signoff(conn, decision)
-        if signed:
-            note = f" Note: {said(decision.override_note)}" if decision.override_note else ""
-            out.append(f"<p class='signoff'><strong>{e(signed)}</strong>{note}</p>")
+        out.append(signoff_html(conn, decision))
     coverage = {cv.assumption_id: cv for cv in (decision.coverage if decision else ())}
 
     # beside the window, which the assumptions below state: for each window a result held on

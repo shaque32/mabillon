@@ -59,7 +59,7 @@ from core.report.names import Names
 from core.report.restore import highlighted
 from core.report.selection import exhibit_name
 from core.restore.view import Line
-from core.review import actions, activity, reworded
+from core.review import actions, activity, as_shown, reworded
 from core.review import flags as F
 from core.review import withheld as W
 from core.review.actions import ReviewError
@@ -984,9 +984,11 @@ def _choices(p: _Part) -> dict[str, str]:
 
 
 def _bound(s: _Shown, asks: str, parts: Sequence[_Part]) -> str:
-    """What ties a form to the page it was drawn on: the item, the audit on screen, and each part
-    with the number of its last decision. decide() records nothing once any of them changed."""
+    """What ties a form to the page it was drawn on: the item, the audit on screen, the claim with
+    its verdict, and each part with the number of its last decision. decide() records nothing once
+    any of them changed."""
     fields = [("asks", asks), ("id", s.item.id), ("run", s.st.run_id or "")]
+    fields.append(("seen", as_shown.of_claim(s.st)))
     for n, p in enumerate(parts, 1):
         fields += [(f"item{n}", p.item.id), (f"seen{n}", p.seen)]
     return "".join(f"<input type='hidden' name='{e(n)}' value='{e(v)}'>" for n, v in fields)
@@ -2307,9 +2309,9 @@ def _asked(form: Mapping[str, str]) -> list[tuple[str, str, str]]:
 
 def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Recorded:
     """Record the choices of one form of the page: one review for each part it asked, each with
-    the one reason, all of them or none. Refused when the audit on screen, the parts the form
-    asks or a decision on one of them is no longer what the page showed, so nothing is ever
-    recorded on a record, a label or an audit the examiner did not see."""
+    the one reason, all of them or none. Refused when the audit on screen, the claim, its verdict,
+    the parts the form asks or a decision on one of them is no longer what the page showed, so
+    nothing is ever recorded on a record, a label, a claim or an audit the examiner did not see."""
     asked, asks = _asked(form), form.get("asks", "")
     reason = " ".join(form.get("reason", "").split())
     with together(conn) as one:
@@ -2319,10 +2321,16 @@ def decide(conn: sqlite3.Connection, form: Mapping[str, str], actor: str) -> Rec
             raise ReviewError("no such record in this case")
         parts = on.parts_of(asks)
         same = [(eid, seen) for eid, seen, _ in asked] == [(p.item.id, p.seen) for p in parts]
-        if not (parts and same and form.get("run") == (on.st.run_id or "")):
+        same = same and form.get("run") == (on.st.run_id or "")
+        if not (parts and same):
             raise ReviewError(
                 "this record was audited or decided again after the page opened. Read it as it "
                 "stands now, then decide"
+            )
+        if form.get("seen") != as_shown.of_claim(on.st):
+            raise ReviewError(
+                "the claim or its verdict changed after the page opened. Read it as it stands "
+                "now, then decide"
             )
         answers = [answer for _, _, answer in asked]
         if any(answer not in _choices(p) for p, answer in zip(parts, answers, strict=True)):

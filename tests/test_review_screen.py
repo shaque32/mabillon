@@ -44,6 +44,7 @@ from core.review.redecide import redecide
 from core.review.status import claim_state, queue
 from eval import run_pipeline
 from eval.run_eval import load_jsonl
+from tests.deciding import drawn_now
 from ui.app import App, Request
 from ui.server import make_server
 
@@ -159,7 +160,7 @@ def get(app: App, path: str, **query: str):  # noqa: ANN201
 
 
 def post(app: App, path: str, headers: dict | None = None, **form: str):  # noqa: ANN201
-    form.setdefault("token", app.token)
+    form = {"token": app.token} | drawn_now(app, path, form)
     return app.handle(Request("POST", path, {}, {**HOST, **(headers or {})}, form))
 
 

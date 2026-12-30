@@ -641,7 +641,9 @@ def _evidence_decide(p: dict, n: Ids) -> Said:
 
 
 def _verdict_confirm(p: dict, n: Ids) -> Said:
-    more = (f"The verdict was {q(v)}.",) if (v := _s(p, "verdict")) else ()
+    verdict, whose = _s(p, "verdict"), _s(p, "override_by")
+    stays = f", set by {by_name(whose)}, and stays an expert override" if whose else ""
+    more = (f"The verdict was {q(verdict)}{stays}.",) if verdict else ()
     return Said(f"Confirmed the verdict{_claim(p, n, ' on ')}.", more=more, reason=_s(p, "note"))
 
 

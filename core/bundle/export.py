@@ -93,7 +93,10 @@ FORMAT = "baker-reproducibility-bundle"  # a format id: keeps the development na
 # withheld.jsonl may list a name or quoted words of a left-out record (kind "name"). A
 # verify-bundle from before 1.4.0 fails on that line; from 1.4.0 on, one that meets a line it
 # does not know in a bundle of another format names the commit to verify with (verify._withheld).
-BUNDLE_VERSION = "1.4.0"
+# 1.7.0: a verdict.confirm entry may name whose override it confirmed (override_by); the override
+# then stands as it was logged. A verify-bundle from before 1.7.0 reads that entry as one that
+# replaced the override, and fails the verdict.
+BUNDLE_VERSION = "1.7.0"
 EXPORT_ACTION = "bundle.export"
 MANIFEST = "bundle.json"
 METHOD = "METHOD.md"

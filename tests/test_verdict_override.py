@@ -23,6 +23,7 @@ from core.db import connect
 from core.review import actions
 from core.review.actions import ReviewError
 from eval import demo
+from tests.deciding import drawn_now
 from tests.test_override_checked import CHECKED, demo_with_a_checked_claim
 from ui.app import App, Request
 
@@ -60,7 +61,7 @@ def _get(app: App, path: str, **query: str):  # noqa: ANN202
 
 
 def _post(app: App, path: str, **form: str):  # noqa: ANN202
-    form.setdefault("token", app.token)
+    form = {"token": app.token} | drawn_now(app, path, form)
     return app.handle(Request("POST", path, {}, dict(HOST), form))
 
 

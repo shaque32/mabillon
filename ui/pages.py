@@ -55,6 +55,7 @@ from core.report.html import (
     record_line,
     review_label,
     said,
+    signoff_html,
     stand_in_banner,
 )
 from core.report.hypotheses import alternatives_html
@@ -62,8 +63,8 @@ from core.report.names import Names, plain_ids
 from core.report.paired import claim_line
 from core.report.selection import anchor as selection_anchor
 from core.report.selection import claim_note, sender_words
+from core.review import as_shown, reworded
 from core.review import flags as F
-from core.review import reworded
 from core.review import withheld as W
 from core.review.status import (
     AGAINST,
@@ -84,7 +85,6 @@ from core.review.status import (
     claim_state,
     claim_states,
     queue,
-    signoff,
 )
 from core.selection.audit import selection_audit
 from core.selection.paired import paired_check
@@ -1097,11 +1097,16 @@ def _tier_badge(item: EvidenceItem, last_kind: str | None) -> str:
     return f"<span class='badge b-open'>{e(tier.value)}</span>"
 
 
-def _decide_form(page: Page, item: EvidenceItem, decided: bool, back: str) -> str:
+def _seen(what: str) -> str:
+    """What the page shows of the thing a form decides (core/review/as_shown.py), sent with it."""
+    return f"<input type='hidden' name='seen' value='{what}'>"
+
+
+def _decide_form(page: Page, item: EvidenceItem, seen: str, decided: bool, back: str) -> str:
     reopen = "<button type='submit' name='status' value='open'>Reopen</button>" if decided else ""
     return page.form(
         "/evidence/decide",
-        f"<input type='hidden' name='id' value='{e(item.id)}'>"
+        f"<input type='hidden' name='id' value='{e(item.id)}'>{_seen(seen)}"
         "<input type='text' class='wide' name='reason' required maxlength='500' "
         "placeholder='Reason' aria-label='Reason'><br>"
         "<button type='submit' name='status' value='accepted'>Accept</button>"
@@ -1111,12 +1116,12 @@ def _decide_form(page: Page, item: EvidenceItem, decided: bool, back: str) -> st
     )
 
 
-def _confirm_form(page: Page, item: EvidenceItem, back: str) -> str:
+def _confirm_form(page: Page, item: EvidenceItem, seen: str, back: str) -> str:
     """Rule 1b's finalizing step: one click accepts the contradiction with the expert's reason
     and re-runs the verdicts, so the claim becomes contradicted at once."""
     return page.form(
         "/evidence/confirm",
-        f"<input type='hidden' name='id' value='{e(item.id)}'>"
+        f"<input type='hidden' name='id' value='{e(item.id)}'>{_seen(seen)}"
         "<input type='text' class='wide' name='reason' required maxlength='500' "
         "placeholder='Reason' aria-label='Reason'><br>"
         "<button type='submit' name='status' value='accepted'>Confirm contradiction</button>"
@@ -1866,11 +1871,12 @@ def _viewer_item(
             else f"{verb} if this record {stance} the part above; Dismiss if it does not."
         )
         form = (
-            _confirm_form(page, item, back)
+            _confirm_form(page, item, as_shown.of_item(conn, st, item.id), back)
             if confirm
             else _decide_form(
                 page,
                 item,
+                as_shown.of_item(conn, st, item.id),
                 # asked again, it is open already: there is nothing to reopen
                 st.last_reviewer.get(item.id) == "expert"
                 and reworded.asked_again(conn, item.id) is None,
@@ -2002,7 +2008,8 @@ def _decided_rows(
                 f"<span class='by'>{who}</span><span class='tog'>Reason and details"
                 f"{icon('down')}</span></summary>"
                 + (f"<p class='reason'>{reason}</p>" if reason else "")
-                + f"<p class='ev-sub'>Change your decision</p>{_decide_form(page, x, True, back)}"
+                + "<p class='ev-sub'>Change your decision</p>"
+                + _decide_form(page, x, as_shown.of_item(conn, st, x.id), True, back)
                 + "<p class='ev-sub'>Exported values and model note</p>"
                 + f"<p>{rec}</p>"
                 + _exported(conn, x, found, row)
@@ -2115,10 +2122,7 @@ def claim_page(conn: sqlite3.Connection, page: Page, claim_id: str, item: str = 
         else:
             verdict.append(why_html)
         tech = _why_tech(conn, st, d)
-        signed = signoff(conn, d)
-        if signed:
-            note = f" Note: {said(d.override_note)}" if d.override_note else ""
-            verdict.append(f"<p class='signoff'><strong>{e(signed)}</strong>{note}</p>")
+        verdict.append(signoff_html(conn, d))
     verdict.append("</section>")
     head.append("".join(verdict))
 
@@ -3162,13 +3166,16 @@ def _verdict_forms(page: Page, st: ClaimState, back: str) -> str:
     """The expert's sign-off, inside the claim page's "Confirm or override the verdict" fold:
     how it works first, then the two forms."""
     cid = e(st.claim.id)
+    seen = _seen(as_shown.of_verdict(st))
+    own = st.decision is not None and st.decision.override_note is not None
+    stays = " Confirming an override keeps it one, with its note." if own else ""
     return (
         "<p class='muted'>A confirmation or override applies to this run's verdict. After "
         "re-running the verdicts, confirm again. Supported needs supporting evidence you "
-        "accepted on this claim, which the verdict then cites.</p>"
+        f"accepted on this claim, which the verdict then cites.{stays}</p>"
         + page.form(
             "/verdict",
-            f"<input type='hidden' name='claim' value='{cid}'>"
+            f"<input type='hidden' name='claim' value='{cid}'>{seen}"
             "<input type='hidden' name='action' value='confirm'>"
             "<input type='text' class='wide' name='note' maxlength='500' "
             "placeholder='Note (optional)'><br><button type='submit'>Confirm this verdict</button>",
@@ -3177,7 +3184,7 @@ def _verdict_forms(page: Page, st: ClaimState, back: str) -> str:
         )
         + page.form(
             "/verdict",
-            f"<input type='hidden' name='claim' value='{cid}'>"
+            f"<input type='hidden' name='claim' value='{cid}'>{seen}"
             "<input type='hidden' name='action' value='override'>"
             # nothing is picked until the expert picks: a dropdown opened on Supported
             + _choice_bar(

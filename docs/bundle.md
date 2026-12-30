@@ -121,7 +121,9 @@ Model identity, per model run (`bundle.json` `models`, and `tables/model_runs.js
   `rows_sha256`), and one over the claim itself (`claim_sha256`), from this release on.
 - Every expert decision with its reason (`tables/evidence_reviews.jsonl`, `evidence.decide` in
   the log), every verdict confirmation and override (`verdict.confirm`, `verdict.override`), and
-  the case's cloud choice with the attestation the expert agreed to (`set_cloud`).
+  the case's cloud choice with the attestation the expert agreed to (`set_cloud`). From bundle
+  1.7.0 on, the confirmation of an override names the expert who set it (`override_by`), and the
+  override stands. Before that, a confirmation took the override's name and note.
 
 ## Verify
 

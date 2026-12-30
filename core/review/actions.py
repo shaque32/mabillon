@@ -11,7 +11,10 @@ asks the AI about an item that already has a decision.
 Verdict confirmations and overrides apply to the verdict of the latest completed pipeline run.
 A re-run makes new verdicts, which the expert confirms again. Neither is accepted while a model
 rationale on the claim's evidence is withheld for a forbidden word and not yet acknowledged
-(core/review/withheld.py).
+(core/review/withheld.py). An override stays one, whoever confirms it after.
+
+A decision taken from a page names what that page showed (`seen`, core/review/as_shown.py), and is
+refused once that has changed: the expert would sign what they never read.
 
 Phone ownership. Every case01 claim rests on "Item 1 is PETROV's phone, Item 2 is REYES's".
 Nothing in the extraction data can raise that above inferred, so the expert stipulates it once
@@ -23,7 +26,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 
 from core import db
@@ -45,7 +49,7 @@ from core.contracts import (
     review_id,
     stipulation_id,
 )
-from core.review import audit_log
+from core.review import as_shown, audit_log
 
 Clock = Callable[[], datetime]
 
@@ -68,6 +72,37 @@ def _expert(actor: str) -> str:
     return actor
 
 
+@contextmanager
+def _deciding(conn: sqlite3.Connection) -> Iterator[None]:
+    """The case taken for writing before anything is read, so that nothing changes between what a
+    decision is checked against and what it records."""
+    with conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        yield
+
+
+def _refuse_an_old_page(
+    conn: sqlite3.Connection, claim_id: str, seen: str | None, evidence_id: str | None = None
+) -> None:
+    """Nothing is decided from a page that showed another claim, verdict or decision than there is
+    now. seen: what the page showed of the verdict, or of one record (core/review/as_shown.py);
+    None when no page asked."""
+    from core.review.status import claim_state  # it imports this package
+
+    if seen is None:
+        return
+    st, what = claim_state(conn, claim_id), "its sign-off"
+    now = as_shown.of_verdict(st) if st else None
+    if st and evidence_id is not None:
+        now, what = as_shown.of_item(conn, st, evidence_id), "a decision on this record"
+    if now != seen:
+        raise ReviewError(
+            f"the claim, its verdict or {what} changed after the page opened. Read it as it stands"
+            " now, then decide"
+        )
+
+
 # ---------------------------------------------------------------- evidence
 
 
@@ -78,33 +113,42 @@ def decide_evidence(
     actor: str,
     reason: str,
     clock: Clock | None = None,
+    *,
+    seen: str | None = None,
 ) -> ReviewDecision:
-    """Accept, dismiss or reopen one evidence item. Overrides whatever the AI reviewer decided."""
+    """Accept, dismiss or reopen one evidence item. Overrides whatever the AI reviewer decided.
+    seen: the page's as_shown.of_item, when a page asked."""
     _expert(actor)
     if not reason.strip():
         raise ReviewError("say why, in one sentence")
-    if conn.execute("SELECT 1 FROM evidence_items WHERE id = ?", (evidence_id,)).fetchone() is None:
-        raise ReviewError(f"no evidence item {evidence_id}")
-    seq = (
-        conn.execute(
-            "SELECT COALESCE(MAX(seq), 0) FROM evidence_reviews WHERE evidence_id = ?",
+    with _deciding(conn):
+        of = conn.execute(
+            "SELECT a.claim_id FROM evidence_items e LEFT JOIN assumptions a"
+            " ON a.id = e.assumption_id WHERE e.id = ?",
             (evidence_id,),
-        ).fetchone()[0]
-        + 1
-    )
-    now = _now(clock)
-    d = ReviewDecision(
-        id=review_id(evidence_id, seq),
-        evidence_id=evidence_id,
-        seq=seq,
-        reviewer_kind=ReviewerKind.EXPERT,
-        reviewer=actor,
-        status=status,
-        reason=reason,
-        model_run_id=None,
-        decided_at_utc=now,
-    )
-    with conn:
+        ).fetchone()
+        if of is None:
+            raise ReviewError(f"no evidence item {evidence_id}")
+        _refuse_an_old_page(conn, of[0], seen, evidence_id)
+        seq = (
+            conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM evidence_reviews WHERE evidence_id = ?",
+                (evidence_id,),
+            ).fetchone()[0]
+            + 1
+        )
+        now = _now(clock)
+        d = ReviewDecision(
+            id=review_id(evidence_id, seq),
+            evidence_id=evidence_id,
+            seq=seq,
+            reviewer_kind=ReviewerKind.EXPERT,
+            reviewer=actor,
+            status=status,
+            reason=reason,
+            model_run_id=None,
+            decided_at_utc=now,
+        )
         conn.execute(
             "INSERT INTO evidence_reviews (id, evidence_id, seq, reviewer_kind, reviewer, status,"
             " reason, model_run_id, model_call_id, decided_at_utc)"
@@ -369,22 +413,33 @@ def _withheld_acknowledged(conn: sqlite3.Connection, claim_id: str) -> None:
 
 
 def confirm_verdict(
-    conn: sqlite3.Connection, claim_id: str, actor: str, note: str = "", clock: Clock | None = None
-) -> None:
+    conn: sqlite3.Connection,
+    claim_id: str,
+    actor: str,
+    note: str = "",
+    clock: Clock | None = None,
+    *,
+    seen: str | None = None,
+) -> bool:
+    """The expert's sign-off on the verdict the screen shows. An override stays an override, with
+    its note and the name of the expert who set it: only the log says who confirmed it since, and
+    its entry names that expert (`override_by`). Before this, a confirm took both, and the
+    expert's own verdict read as one the rules gave. Returns whether it is an override."""
     _expert(actor)
-    vid, verdict = _current_verdict(conn, claim_id)
-    _withheld_acknowledged(conn, claim_id)
-    with conn:
-        conn.execute(
-            "UPDATE verdicts SET confirmed_by = ?, override_note = NULL WHERE id = ?", (actor, vid)
-        )
-        audit_log.append(
-            conn,
-            _now(clock),
-            actor,
-            "verdict.confirm",
-            {"verdict_id": vid, "verdict": verdict, "note": note},
-        )
+    with _deciding(conn):
+        vid, verdict = _current_verdict(conn, claim_id)
+        _refuse_an_old_page(conn, claim_id, seen)
+        _withheld_acknowledged(conn, claim_id)
+        by, override = conn.execute(
+            "SELECT confirmed_by, override_note FROM verdicts WHERE id = ?", (vid,)
+        ).fetchone()
+        payload = {"verdict_id": vid, "verdict": verdict, "note": note}
+        if override is None:
+            conn.execute("UPDATE verdicts SET confirmed_by = ? WHERE id = ?", (actor, vid))
+        else:
+            payload["override_by"] = by
+        audit_log.append(conn, _now(clock), actor, "verdict.confirm", payload)
+    return override is not None
 
 
 CHECKED_REASON = "Rule 3c': every core assumption passed its code checks"
@@ -432,6 +487,8 @@ def override_verdict(
     actor: str,
     note: str,
     clock: Clock | None = None,
+    *,
+    seen: str | None = None,
 ) -> None:
     """The expert's own verdict. The report shows it as an expert override, with the note.
 
@@ -449,30 +506,31 @@ def override_verdict(
     _expert(actor)
     if not note.strip():
         raise ReviewError("an override needs a note saying why")
-    vid, was = _current_verdict(conn, claim_id)
-    _withheld_acknowledged(conn, claim_id)
-    payload: dict[str, object] = {"verdict_id": vid, "verdict": verdict.value, "was": was}
-    if verdict == Verdict.SUPPORTED and _rules_checked(conn, vid):
-        # The rules supported this verdict by code checks alone (rule 3c'): it cites checks and
-        # no evidence, and a confirmed basis must cite evidence, so it keeps the checked basis.
-        # The label still says expert override.
-        basis: str | None = SupportedBasis.CHECKED.value
-    elif verdict == Verdict.SUPPORTED:
-        support = _accepted_support(conn, claim_id, vid)
-        if not support:
-            raise ReviewError(
-                "Supported needs supporting evidence you accepted: accept at least one "
-                "supporting record on this claim first (under What has to be true), then "
-                "override or re-run the verdicts"
-            )
-        # The verdicts table ties SUPPORTED to a supported_basis; an override records the
-        # expert as the basis, and cites the support the expert accepted.
-        basis = SupportedBasis.CONFIRMED.value
-        payload["cited_evidence_ids"] = list(support)
-    else:
-        basis = None
-    payload["note"] = note
-    with conn:
+    with _deciding(conn):
+        vid, was = _current_verdict(conn, claim_id)
+        _refuse_an_old_page(conn, claim_id, seen)
+        _withheld_acknowledged(conn, claim_id)
+        payload: dict[str, object] = {"verdict_id": vid, "verdict": verdict.value, "was": was}
+        if verdict == Verdict.SUPPORTED and _rules_checked(conn, vid):
+            # The rules supported this verdict by code checks alone (rule 3c'): it cites checks and
+            # no evidence, and a confirmed basis must cite evidence, so it keeps the checked basis.
+            # The label still says expert override.
+            basis: str | None = SupportedBasis.CHECKED.value
+        elif verdict == Verdict.SUPPORTED:
+            support = _accepted_support(conn, claim_id, vid)
+            if not support:
+                raise ReviewError(
+                    "Supported needs supporting evidence you accepted: accept at least one "
+                    "supporting record on this claim first (under What has to be true), then "
+                    "override or re-run the verdicts"
+                )
+            # The verdicts table ties SUPPORTED to a supported_basis; an override records the
+            # expert as the basis, and cites the support the expert accepted.
+            basis = SupportedBasis.CONFIRMED.value
+            payload["cited_evidence_ids"] = list(support)
+        else:
+            basis = None
+        payload["note"] = note
         conn.execute(
             "UPDATE verdicts SET verdict = ?, supported_basis = ?, confirmed_by = ?,"
             " override_note = ? WHERE id = ?",

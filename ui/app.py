@@ -1421,8 +1421,8 @@ class App:
         status = EvidenceStatus(f.get("status", ""))
         if status == EvidenceStatus.AI_ACCEPTED:
             raise ReviewError("an expert accepts, dismisses or reopens")
-        eid = f.get("id", "")
-        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""))
+        eid, seen = f.get("id", ""), f.get("seen", "")
+        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""), seen=seen)
         st = _claim_of(conn, eid)
         if st is not None and st.needs_audit:
             then = "The verdict waits for the next full audit"
@@ -1544,16 +1544,18 @@ class App:
             raise ReviewError(
                 "this contradiction is not waiting for you in the latest audit; reload the claim"
             )
-        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""))
+        seen = f.get("seen", "")
+        actions.decide_evidence(conn, eid, status, self.actor, f.get("reason", ""), seen=seen)
         return "Contradiction confirmed" if status == EvidenceStatus.ACCEPTED else "Dismissed"
 
     def _verdict(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:
-        claim = f.get("claim", "")
+        claim, note, seen = f.get("claim", ""), f.get("note", ""), f.get("seen", "")
         if f.get("action") == "confirm":
-            actions.confirm_verdict(conn, claim, self.actor, f.get("note", ""))
-            return f"Verdict on {_named(conn, claim)} confirmed."
+            override = actions.confirm_verdict(conn, claim, self.actor, note, seen=seen)
+            stays = " It stays an expert override, with its note." if override else ""
+            return f"Verdict on {_named(conn, claim)} confirmed.{stays}"
         verdict = Verdict(f.get("verdict", ""))
-        actions.override_verdict(conn, claim, verdict, self.actor, f.get("note", ""))
+        actions.override_verdict(conn, claim, verdict, self.actor, note, seen=seen)
         return f"Verdict on {_named(conn, claim)} overridden: {verdict.value}."
 
     def _acknowledge(self, conn: sqlite3.Connection, f: dict[str, str]) -> str:

@@ -597,30 +597,42 @@ def claim_names(conn: sqlite3.Connection, claim_ids: list[str] | set[str]) -> li
     return [n for _k, n in sorted(named)]
 
 
-def signoff(conn: sqlite3.Connection, decision: VerdictDecision) -> str | None:
-    """The expert's sign-off on this verdict, in words, with its time from the audit log:
-    "Verdict confirmed by Dana Reyes, 2026-11-04 01:20 UTC". None when nobody signed it off.
-    Distinct from "expert-confirmed", which says the expert accepted its supporting evidence."""
+def signoff(conn: sqlite3.Connection, decision: VerdictDecision) -> list[str]:
+    """Who signed this verdict off, in words, with the time from the audit log: "Verdict confirmed
+    by Dana Reyes, 2026-11-04 01:20 UTC." Empty when nobody did. After an override, a line for
+    each expert who confirmed it since. A sign-off a re-run kept has the time it was made at, not
+    the re-run's. Distinct from "expert-confirmed", which says the expert accepted its supporting
+    evidence."""
     if not decision.confirmed_by:
-        return None
-    at, how = "", "confirmed"
-    for action, at_utc, payload in conn.execute(
-        "SELECT action, at_utc, payload_json FROM audit_log WHERE action IN"
+        return []
+    entries: dict[object, list[tuple[str, str, str, dict]]] = {}
+    for action, at_utc, actor, payload in conn.execute(
+        "SELECT action, at_utc, actor, payload_json FROM audit_log WHERE action IN"
         " ('verdict.confirm', 'verdict.override', 'verdict.carry') ORDER BY seq"
     ):
         p = json.loads(payload)
-        if p.get("verdict_id") != decision.id:
-            continue
-        at = str(at_utc)
-        how = {"verdict.override": "overridden", "verdict.carry": "carried forward"}.get(
-            action, "confirmed"
-        )
-        if action == "verdict.carry":
-            how = "overridden" if decision.override_note is not None else "confirmed"
-            how += " (kept from the earlier run: nothing it rests on changed)"
-    who = decision.confirmed_by.removeprefix("expert:")
-    when = f", {at[:16].replace('T', ' ')} UTC" if at else ""
-    return f"Verdict {how} by {who}{when}."
+        entries.setdefault(p.get("verdict_id"), []).append((action, str(at_utc), str(actor), p))
+    how = "confirmed" if decision.override_note is None else "overridden"
+    at, since = "", {}  # since: who confirmed the override, and when, the latest first
+    left = entries.pop(decision.id, [])
+    while left:
+        action, when, actor, p = left.pop()
+        if action == "verdict.carry":  # what was signed is on the verdict it was kept from
+            if "kept" not in how:
+                how += " (kept from the earlier run: nothing it rests on changed)"
+            left = entries.pop(p.get("from_verdict_id"), [])
+        elif "override_by" in p:
+            since.setdefault(actor, when)
+        else:
+            at = when
+            break
+    signed = [(how, decision.confirmed_by, at)]
+    signed += [("confirmed", who, when) for who, when in reversed(since.items())]
+    return [
+        f"Verdict {what} by {who.removeprefix('expert:')}"
+        + (f", {when[:16].replace('T', ' ')} UTC." if when else ".")
+        for what, who, when in signed
+    ]
 
 
 def claim_sort_key(claim_id: str) -> tuple:

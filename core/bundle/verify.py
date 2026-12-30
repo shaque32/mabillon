@@ -2582,7 +2582,10 @@ def _compare(decision: Any, stored: Any, actions: list[tuple[str, str, dict]]) -
         else:
             if p.get("verdict") != verdict.value:
                 return "a logged confirmation names another verdict than the one it confirmed"
-            by, note = actor, None
+            if "override_by" not in p:  # before bundle 1.7.0 it took an override's name and note
+                by, note = actor, None
+            elif note is None or p["override_by"] != by:
+                return "a logged confirmation names an override that the log does not hold"
     for name, want in (
         ("cited_evidence_ids", cited_evidence),
         ("cited_check_ids", decision.cited_check_ids),

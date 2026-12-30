@@ -217,8 +217,14 @@ eval or re-decided.
    the document defines, or a phone report added. The checks read all of these, so a re-run would
    decide on checks that no longer hold: it is refused, and every page offers the audit instead.
 5. **Confirm or override** each verdict. An override needs a note and prints as an expert
-   override. If a model rationale on the claim's evidence is withheld (below), acknowledge each
-   one first: the confirm and the override are refused until you do.
+   override. Confirming an override keeps it one, with its note and the name of the expert who
+   set it; the claim page and the report add who confirmed it since. If a model rationale on the
+   claim's evidence is withheld (below), acknowledge each one first: the confirm and the override
+   are refused until you do.
+
+   A decision counts only for what its page showed. When the claim, its verdict or a decision on
+   the record changed after the page opened, in another tab or by a re-run, the press records
+   nothing and the page asks you to read it as it stands now (`core/review/as_shown.py`).
 6. **People and accounts** (Identities in the menu). One question at a time: "Did this person use
    this account?", with the records for and against beside the answer, and "Who is this?" for a
    name in the claims that nobody here has. Code proposes a link only from names in the records;

@@ -140,10 +140,10 @@ class _Reader(HTMLParser):
             return
         form = self.forms[-1]
         if a.get("type") == "radio":
-            form["choices"].setdefault(name, []).append(a["value"])
+            form["choices"].setdefault(name, []).append(a.get("value", "on"))
             if "checked" in a:
                 form["chosen"].append(name)
-                form["sends"][name] = a["value"]
+                form["sends"][name] = a.get("value", "on")
         elif tag == "input":
             form["sends"][name] = a.get("value", "")
         elif tag == "textarea":
