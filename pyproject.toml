@@ -83,3 +83,4 @@ ignore = ["S105", "S106"]  # enum values like "pass" are not passwords
 "tests/**" = ["S101", "S608"]  # tests build SQL from constants only
 "eval/synthetic/xlsx.py" = ["E501"]  # OOXML namespace URLs
 "eval/probe/build_smoke.py" = ["E501"]  # probe item text
+"tests/test_whole_*.py" = ["E501", "S101", "S608"]  # made-up documents and claims, a line each
