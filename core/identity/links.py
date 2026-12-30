@@ -6,10 +6,12 @@ grouped with its copies on other phones by app and identifier (the checks' key()
 
 Proposing. A link (account -> person) is proposed only where a record in the extraction puts a
 form of the person's name on the account:
-- a saved contact with the account's phone number (a contact entry that is not a phone number
-  counts only when it is exactly the account's identifier, and says the app is not stated);
+- a saved contact with the account's phone number, however either is written (a contact entry that
+  is not a phone number counts only when it is exactly the account's identifier, and says the app
+  is not stated);
 - the account name the report printed, a one-to-one thread titled with it, or the sender text
-  printed on its messages;
+  printed on its messages. A chat with no name of its own is titled with its list of
+  participants, which is nobody's name;
 - the letters of a user name or handle ("@alex92" holds "alex").
 The form is one of: the full name, the one-word name, the surname, the first name alone, or a
 short form of the first name (one is the start of the other, three letters or more: "Alex",
@@ -37,7 +39,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
@@ -46,9 +48,12 @@ from functools import cached_property
 from core.audit.checks._common import CaseData, Key, key
 from core.contracts import short_hash
 from core.identity import aliases, set_aside
+from core.ingest.cellebrite_common import parse_parties
 from core.review import account_names, audit_log, device_names
 
-PROPOSER_VERSION = "1.1.0"  # 1.1.0: name words keep a designation's number (SUBJECT-2)
+# 1.1.0: name words keep a designation's number (SUBJECT-2). 1.1.1: a chat's list of participants
+# names nobody; a saved contact's number is found however it and the account write it.
+PROPOSER_VERSION = "1.1.1"
 PROPOSER = f"system:identity-names@{PROPOSER_VERSION}"
 PROPOSE_ACTION = "identity.propose"
 SHORT_MIN = 3  # letters in a short form ("Al" is too short to mean Alexander)
@@ -340,6 +345,17 @@ def load_persons(
     ]
 
 
+def _own_name(title: str, app: str, owned: Collection[Key]) -> bool:
+    """Whether a chat's title is a name of its own. An import titles a chat that has none with its
+    list of participants (cellebrite_common, ufdr), the phone's user among them: that list is
+    nobody's name. owned: the phones' own accounts."""
+    listed = parse_parties(title)
+    ids = [p.identifier or (p.name or "").partition(" ")[0] for p in listed]
+    if any(p.owner or key(app, i) in owned for p, i in zip(listed, ids, strict=True)):
+        return False
+    return len(listed) < 2 or not ("\n" in title or any(p.identifier for p in listed))
+
+
 def load(conn: sqlite3.Connection) -> Case:
     data = CaseData(conn)
     device_labels = {
@@ -372,33 +388,29 @@ def load(conn: sqlite3.Connection) -> Case:
             g.names.append(Seen(ident, "user name", aid, sid, loc))
     by_account = {aid: key(app, ident) for aid, _s, _l, _d, app, ident, _n in acc_rows}
 
+    holders = account_names.Holders[Key]()
+    for aid, _sid, _loc, _dev, app, ident, _name in acc_rows:
+        holders.add(by_account[aid], ident, app)
     for cid, sid, loc, name, ident in conn.execute(
         "SELECT id, source_id, locator, name, identifier FROM contacts ORDER BY id"
     ):
         if not name or not name.strip():
             continue
-        if ident.strip().startswith("+"):
-            k = key("Phone", ident)
-            if k in groups:
-                groups[k].names.append(Seen(name, "saved contact", cid, sid, loc))
-            continue
-        for k, g in groups.items():  # same identifier on another app: the list does not say
-            if k[0] != "tel" and k[1] == ident.strip():
-                g.names.append(
-                    Seen(
-                        name,
-                        "saved contact",
-                        cid,
-                        sid,
-                        loc,
-                        f"the entry {cite(ident.strip())} matches this {cite(g.app)} id; the "
-                        "contact list does not say which app it is for",
-                    )
+        for k, as_id in holders.of(ident).items():
+            g, note = groups[k], ""
+            if as_id and k[0] != "tel":  # not written as a number: which app's id is it?
+                note = (
+                    f"the entry {cite(ident.strip())} matches this {cite(g.app)} id; the "
+                    "contact list does not say which app it is for"
                 )
+            g.names.append(Seen(name, "saved contact", cid, sid, loc, note))
 
-    for tid, sid, loc, title in conn.execute(
-        "SELECT id, source_id, locator, title FROM threads WHERE title IS NOT NULL ORDER BY id"
+    owned = {k for k, g in groups.items() if g.owner_devices}
+    for tid, sid, loc, app, title in conn.execute(
+        "SELECT id, source_id, locator, app, title FROM threads WHERE title IS NOT NULL ORDER BY id"
     ):
+        if not _own_name(title, app, owned):
+            continue
         parts = {
             by_account[a]
             for (a,) in conn.execute(

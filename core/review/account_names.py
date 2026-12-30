@@ -65,27 +65,58 @@ def identifier_key(identifier: str) -> str:
     return f"id:{ident.casefold() if '@' in ident else ident}"
 
 
-def holds(identifier: str, account_identifier: str, app: str) -> bool:
-    """True when an account with this identifier, on this app, holds the number or id the
-    expert wrote: the same identifier, or the same phone number however either is written. An
-    account's identifier is a number when it is a WhatsApp id, a number written with "+" or
-    formatting, or bare digits on a phone app or the call log; bare digits on any other app are
-    a user id, never a number, as the filler reads them (assumption_filler._same_number)."""
-    from core.audit.checks._common import namespace
-
-    if identifier_key(identifier) == identifier_key(account_identifier):
-        return True
+def number(identifier: str) -> str | None:
+    """The digits of the phone number an identifier is, however it is written (a WhatsApp id is
+    one), or None."""
     ident = unicodedata.normalize("NFC", identifier.strip())
     jid = _JID.fullmatch(ident)
-    number = jid.group(1) if jid else number_digits(ident)
-    if number is None:
-        return False
-    theirs = unicodedata.normalize("NFC", account_identifier.strip())
-    if (their_jid := _JID.fullmatch(theirs)) is not None:
-        return their_jid.group(1) == number
-    if theirs.isdigit() and not (namespace(app) == "tel" or app == _CALL_LOG_APP):
-        return False
-    return number_digits(theirs) == number
+    return jid.group(1) if jid else number_digits(ident)
+
+
+def account_number(identifier: str, app: str) -> str | None:
+    """The digits of the phone number an account's identifier is, or None: a WhatsApp id, a number
+    written with "+" or formatting, or bare digits on a phone app or the call log. Bare digits on
+    any other app are a user id, never a number, as the filler reads them
+    (assumption_filler._same_number)."""
+    from core.audit.checks._common import namespace
+
+    if identifier.strip().isdigit() and not (namespace(app) == "tel" or app == _CALL_LOG_APP):
+        return None
+    return number(identifier)
+
+
+def holds(identifier: str, account_identifier: str, app: str) -> bool:
+    """True when an account with this identifier, on this app, holds the number or id the
+    expert wrote: the same identifier, or the same phone number however either is written
+    (account_number). The saved contacts are read against the accounts in the same way
+    (core/identity/links.py)."""
+    if identifier_key(identifier) == identifier_key(account_identifier):
+        return True
+    wrote = number(identifier)
+    return wrote is not None and account_number(account_identifier, app) == wrote
+
+
+class Holders[A]:
+    """The accounts that hold a number or id, as `holds` reads them, looked up rather than tried
+    one by one: a phone may have thousands of saved contacts, and as many accounts."""
+
+    def __init__(self) -> None:
+        self._by_number: dict[str, dict[A, None]] = {}
+        self._by_id: dict[str, dict[A, None]] = {}
+
+    def add(self, account: A, identifier: str, app: str) -> None:
+        if (n := account_number(identifier, app)) is not None:
+            self._by_number.setdefault(n, {})[account] = None
+        self._by_id.setdefault(identifier_key(identifier), {})[account] = None
+
+    def of(self, identifier: str) -> dict[A, bool]:
+        """Each account that holds it, and whether only as an id: an identifier that is not
+        written as a phone number may be an id on any app."""
+        written = identifier_key(identifier)
+        by_id = {} if written.startswith("tel:") else self._by_id.get(written, {})
+        return dict.fromkeys(self._by_number.get(number(identifier) or "", {}), False) | (
+            dict.fromkeys(by_id, True)
+        )
 
 
 def entry_key(conn: sqlite3.Connection, identifier: str) -> str:
