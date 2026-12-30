@@ -15,6 +15,7 @@ from core.audit import claim_search as cs
 from core.audit.claim_answer import AnswerCheck, ClaimAnswer
 from core.audit.record_search import RecordSearch
 from core.db import apply_schema, connect
+from core.review.actions import name_account
 
 NOW = "2026-05-01T12:00:00Z"
 HOME = "America/New_York"
@@ -569,3 +570,25 @@ def test_who_called_whom_is_not_shown_by_a_call_the_other_way(way, said):
     claim = "QUILL called OTTO on March 4, 2026 at 10:00 a.m."
     out = p.refused(claim, part(claim, "shown", (call, "")))
     assert said in out if said else out == ""
+
+
+# ---------------------------------------------------------------- names the examiner entered
+
+
+def test_a_name_the_examiner_gave_a_number_finds_it_and_says_who_called():
+    """ "the BURNER" is the document's name for a number that no phone saved under it."""
+    p = Phone()
+    burner = p.call("03-04 10:00", way="incoming", far=OTTO)
+    p.call("03-04 12:00", way="incoming")
+    name_account(p.conn, OTTO, ["the BURNER"], "expert:T")
+    s = RecordSearch(p.conn)
+    for who in ("the BURNER", "BURNER", OTTO):
+        assert s.run("calls", {"with": who}).total == 1, who
+    s.called(next(iter(s.names.account_names)))  # this cache once stood where the names are read
+    assert s.run("calls", {"with": "the BURNER"}).total == 1
+    claim = "On March 4, 2026, at 10:00 a.m., Quill received a call from the BURNER."
+    assert p.refused(claim, part(claim, "shown", burner)) == ""
+    head = "On March 4, 2026, at 10:00 a.m., Quill received a call"
+    tail = " from the BURNER."
+    got = p.refused(claim, part(head, "shown", burner), part(tail.strip(), "differs", burner))
+    assert "from the BURNER" in got

@@ -29,6 +29,11 @@ _FIGURE = re.compile(
     r"(?P<half> and a half\b)?",
     re.I,
 )
+# "a hundred", "a grand", "half a dozen": a round number with no figure before it
+_ROUND = re.compile(
+    rf"(?<![\w-])(?P<half>half )?an? (?P<s>{'|'.join(_SCALE)})\b(?! (?:and )?{NUMBER}\b)", re.I
+)
+_AS_SAID = re.compile(r"^ (?:per ?cent|times?)\b", re.I)  # "a hundred percent sure"
 _NAMES_IT = re.compile(  # "Item 3", "ending in 0177", "page 4": a number that names something
     r"(?:\b(?:item|exhibit|phone|device|line|report|case|pages?|paragraphs?|para|counts?|section"
     r"|(?:overt )?acts?|findings?(?: of fact)?|volume|tab|slide|day|step|entry"
@@ -88,6 +93,10 @@ def _value(m: re.Match[str]) -> float:
     return n + (0.5 if m["half"] else 0)
 
 
+def _round(m: re.Match[str]) -> float:
+    return _SCALE[m["s"].casefold()] / (2 if m["half"] else 1)
+
+
 def figures_in(text: str) -> set[float]:
     """Every number a text holds, in figures or in words, "1.2k" and "12 hundred" read as such."""
     out: set[float] = set()
@@ -98,9 +107,11 @@ def figures_in(text: str) -> set[float]:
             out.add(float(m["d"].replace(",", "")))
     if re.search(r"\bcouple\b|\bpair\b", text, re.I):
         out.add(2.0)
-    if re.search(r"\ba (?:hundred|dozen|grand|k)\b", text, re.I):
-        out |= {100.0, 12.0, 1000.0}
-    return out
+    return out | {_round(m) for m in _ROUND.finditer(text)}
+
+
+# "553-988", "41-90-81": the groups of a code, which a claim may give in one. "40-50" is a range.
+_GROUPS = re.compile(r"(?<![\w$€£.,-])(?:\d{3,}(?:-\d{3,})+|\d{2,}(?:-\d{2,}){2,})(?![\w-]|[.,]\d)")
 
 
 # a mark that joins a figure to the rest of its number: the "5" of "5:30", the "2" of "2.5"
@@ -118,6 +129,7 @@ def _in_a_message(texts: Sequence[str]) -> tuple[set[float], list[tuple[float, s
     for raw in texts:
         text = unicodedata.normalize("NFKC", raw)
         spans = match.whole_numbers(text)
+        whole |= {_round(m) for m in _ROUND.finditer(text)}
         for m in _FIGURE.finditer(text):
             n = _value(m)
             unit = _UNIT.match(text, m.end())
@@ -280,7 +292,7 @@ def figure_not_held(
     its quotes, days, times, names, telephone numbers and counts blanked, `many` how many messages
     it cites and on how many days they stand, `rest` what the claim says after it."""
     said = _HEADING.sub(" ", " ".join(said.split()))
-    whole = [re.sub(r"(?<=\d\d)-(?=\d\d)", "", t) for t in texts]  # the code "553-988" is 553988
+    whole = [_GROUPS.sub(lambda m: m[0].replace("-", ""), t) for t in texts]
     held = set().union(*map(figures_in, (*texts, *whole)), set())
     alone, pieces = _in_a_message([*texts, *whole])
     held -= {n for n, _, _ in pieces} - alone  # "2 lamps" is not what "2.5 lamps" says
@@ -329,6 +341,15 @@ def figure_not_held(
             if m["d"] and (m["d"] in ends or re.match(r"[:/]\d", after) or before[-1:] in ":/"):
                 continue
         near = max(1.0, n / 10) if _HEDGE.search(before) else 0
+        if not any(abs(n - h) <= near for h in held):
+            return " ".join(m[0].split())
+    for m in _ROUND.finditer(said):
+        n, before, after = _round(m), said[: m.start()], said[m.end() :]
+        if calls or _OF_TIME.match(after) or _AS_SAID.match(after):
+            continue
+        if _counts_them(n, f"{after} {' '.join(rest.split())}".rstrip(), many, texts):
+            continue
+        near = n / 10 if _HEDGE.search(before) or re.match(r" or so\b", after) else 0
         if not any(abs(n - h) <= near for h in held):
             return " ".join(m[0].split())
     return ""

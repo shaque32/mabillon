@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.audit.claim_content import figures_in
+from core.audit.claim_content import figure_not_held, figures_in
 from tests.test_claim_search_checks import NOOR, OTTO, Phone, part, used
 
 FROM, WITH = {"from": "ADEYEMI"}, {"with": "ADEYEMI"}
@@ -318,3 +318,29 @@ def test_a_text_message_never_differs_for_a_message(app: str, why: str):
         _part(p, rest, "shown", m),
     )
     assert why in got
+
+
+# ---------------------------------------------------------------- round numbers and ranges
+
+
+@pytest.mark.parametrize(
+    ("text", "claimed", "wrong"),
+    [
+        ("i need a hundred for the tires", "that he needed $1,000 for the tires", "$1,000"),
+        ("i need a hundred for the tires", "that he needed $12 for the tires", "$12"),
+        ("i need a hundred for the tires", "that he needed $100 for the tires", ""),
+        ("i need 500 for the tires", "that he needed a hundred dollars for the tires", "a hundred"),
+        ("i need 500 for the tires", "that he needed a grand for the tires", "a grand"),
+        ("i need 1k for the tires", "that he needed a grand for the tires", ""),
+        ("i need a hundred and fifty for the tires", "that he needed $150 for the tires", ""),
+        ("i need a hundred and fifty for the tires", "that he needed $100 for the tires", "$100"),
+        ("bring half a dozen boxes", "to bring 12 boxes", "12"),
+        ("bring half a dozen boxes", "to bring 6 boxes", ""),
+        ("40-50 bucks each", "that they were $4,050 each", "$4,050"),
+        ("40-50 bucks each", "that they were $50 each", ""),
+        ("the code is 553-988", "that the code was 553988", ""),
+        ("the code is 41-90-81", "that the code was 419081", ""),
+    ],
+)
+def test_a_round_number_and_a_range_are_read_as_themselves(text, claimed, wrong):
+    assert figure_not_held(claimed, [text], [text], False) == wrong

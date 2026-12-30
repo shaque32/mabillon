@@ -1088,12 +1088,12 @@ class RecordSearch:
 
     def called(self, aid: str) -> set[str]:
         """Every name and number the case has for an account."""
-        if aid not in self._called:
-            self._called[aid] = self._account_called(aid)
-        return self._called[aid]
+        if aid not in self._names_of:
+            self._names_of[aid] = self._account_called(aid)
+        return self._names_of[aid]
 
     @cached_property
-    def _called(self) -> dict[str, set[str]]:
+    def _names_of(self) -> dict[str, set[str]]:
         return {}
 
     def shown_as(self, aid: str) -> set[str]:

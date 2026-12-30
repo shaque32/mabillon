@@ -148,6 +148,10 @@
   that quote something, replayed with their quotes in single, curly single and angle marks, all end
   as written. A quote cut inside a number was tried 24 times on those answers: 22 stood before; 8
   stand now, each because that part is called differs, as it should be.
+  Code review, 2026-12-30: four faults fixed, with tests. A name the examiner gave a number ("the
+  BURNER") was read nowhere in the search. "A hundred", "a dozen" and "a grand" in a message stood
+  for one another, and in a claim were not checked. "40-50" bore out $4,050. None of the 1,500
+  stored answers changes, so they do not test these fixes.
   Practice after that, 2026-12-25, Opus 5.5 in Claude Code sessions, all 1,227 development claims
   read again with the prompt as it stands: 1 wrong (the disclosed one); right on 701 of 883
   answerable (79%). Some of the rest are open on purpose: no "never" or "first" over a partial file.
