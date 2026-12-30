@@ -17,6 +17,7 @@ from core.ingest.govdoc import CutEnds
 _ENDS = re.compile(r"[.!?:;][\"'”’)\]]*\s*$")
 _NOTE = re.compile(r"\s*(?:\d{1,2}|[*†‡])\s*(?:\n|\s[A-Z])")  # a footnote at the foot of the page
 _ITEM = re.compile(r"\s*(?:\d+(?:\.\d+)+|\d+\.|\(\w{1,3}\))\s")  # "1.1  On ...", "(b) On ..."
+_ROW = re.compile(r"\S+(?: \S+)*(?:(?: {2,}|\t)\S+(?: \S+)*){2,}\s*$")  # three cells or more
 _HEADING_WORDS = 8  # a row this short is a heading or a table's cell, not a sentence cut in two
 
 
@@ -51,11 +52,21 @@ def _capitals(p: GovDocParagraph) -> bool:
     return p.text.isupper() and len(p.text.split()) > 10
 
 
+def _new_after_a_row(a: GovDocParagraph, b: GovDocParagraph) -> bool:
+    """A table's row has no full stop, so one that ends "tarp is on" looks cut. Only words that open
+    in lower case go on with it."""
+    return (
+        bool(_ROW.match(a.text.rstrip().rsplit("\n", 1)[-1])) and not b.text.lstrip()[:1].islower()
+    )
+
+
 def _goes_on(a: GovDocParagraph, b: GovDocParagraph, cuts: Mapping[str, CutEnds]) -> bool:
     if b.govdoc_id != a.govdoc_id or len(a.text.split()) <= _HEADING_WORDS:
         return False
     if b.para_no == a.para_no:
         return True
+    if _new_after_a_row(a, b):
+        return False
     if b.label is not None or _ITEM.match(b.text) or _NOTE.match(b.text):
         return False
     cut_a, cut_b = cuts.get(a.id, CutEnds()), cuts.get(b.id, CutEnds())

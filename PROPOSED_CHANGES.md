@@ -2381,8 +2381,8 @@ Diff:
 File: core/audit/prompts/whole/ (new folder: write.md, facts.md, gaps.md, check.md, alone.md and the
 shared texts rules.md, faults.md, list.md)
 Why: the reader (core/claims/whole/, switched off) sends only signed prompts and stays off while they
-are missing. **Not for signing yet**: it is waiting for its third locked test. If that test is met, Arsh
-is asked once, with these exact texts, the privacy sentences that change and the cost of a paid test.
+are missing. **Not for signing yet**: the reader missed its third locked test (2026-12-30). Arsh chooses whether it is
+offered as suggestions or left out at launch; only then do these texts and the privacy sentences go to him.
 Diff:
 1. cp docs/prompts/whole/*.md core/audit/prompts/whole/
 2. In pyproject.toml, so that the app ships them:

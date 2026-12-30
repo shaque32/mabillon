@@ -16,14 +16,18 @@
 - Where: branch claude/project-thread-hpp3hd, on top of #409. **Off in the app**: `ON = False` in
   `core/claims/whole/job.py`, and its prompts are drafts (`docs/prompts/whole/`) that nobody has signed.
   With it off, claim proposal runs as before.
-- Verified: 132 new tests; the whole suite except the tests named case02, which CI runs. `make eval`
-  passes (gated case01 1.00, 0 false supported). Two locked tests with Claude Code sessions on Opus 5.6
-  as readers and graders, on synthetic documents no designer had seen: 94.1% of the claims found in
-  both, against a bar of 95%, so the design has **not** met its bar. No made-up fact and no wrong date in
-  either. The app's own model, Opus 5.5, is unmeasured.
-- Open: a third locked test, through this code, is under way. Turning it on needs signed prompts, new
-  privacy wording (the whole document is sent, not one paragraph) and a passed paid test on Opus 5.5.
-  Time and cost for a document on Opus 5.5 are estimates only and not given here.
+- Verified: 133 new tests; the whole suite except the tests named case02, which CI runs. `make eval`
+  passes (gated case01 1.00, 0 false supported). Three locked tests on 2026-12-30 with Claude Code
+  sessions on Opus 5.6 as readers and graders, on synthetic documents the designer had not seen. Claims
+  found under their own paragraph: 94.1%, 94.1%, and through this code 85.0%, against a bar of 95%. The
+  design has **not** met its bar. In the third, 97.7% were found when a claim under another paragraph
+  that states it counts; that count was set after two misses. 3 of its 937 claims were not stated by
+  their paragraph and 1 gap was not shown to the examiner. No made-up fact and no wrong date in any.
+- Open: two of the three claims and the gap came from a table's last row read together with the
+  paragraph after it; mended here with a test, not measured again. "Told us" can still be written as
+  "told the Task Force". The app's own model, Opus 5.5, is unmeasured. Turning it on needs signed
+  prompts and new privacy wording (the whole document is sent, not one paragraph). Time and cost for a
+  document on Opus 5.5 are not measured.
 - Affects: none while it is off
 - Status doc: pending: in section 7, "Claim proposal", add at the end: "A reader that reads the whole
   document (`core/claims/whole/`, reader 1.0.0) is in the code and switched off: its prompts are unsigned

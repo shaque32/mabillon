@@ -452,3 +452,16 @@ def test_a_numbered_paragraph_or_one_after_a_heading_is_not_joined(first, second
     rows = [row(1, first, 1), row(2, second, 2, label)]
     got = joined(rows, {"p:1": CutEnds(ends=True), "p:2": CutEnds(opens=True)})
     assert len(got) == 2
+
+
+def test_a_table_that_ends_on_a_small_word_does_not_take_in_the_next_paragraph() -> None:
+    """The third locked test: the last row ended "tarp is on", so the reader was shown it and the
+    correction after it as one, and filed the claim of each under the other."""
+    text = (
+        "Date  Time  From  To  Text\n10/14  0052  Marsh  Pruitt  go slow thru brill\n"
+        "10/14  0131  Pruitt  Marsh  parked it. tarp is on"
+    )
+    cuts = {"p:1": CutEnds(ends=True), "p:2": CutEnds(opens=True)}
+    after = row(2, "In my first report I put that Marsh sent the text. That is wrong.", 1)
+    assert len(joined([row(1, text, 1), after], cuts)) == 2
+    assert len(joined([row(1, text, 1), row(2, "the trailer like you said", 2)], cuts)) == 1
