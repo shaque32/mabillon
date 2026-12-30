@@ -624,6 +624,7 @@ WRITTEN = {
 # ("deleted 88 messages")
 CLAIM_READERS = {
     "core/audit/assumption_filler.py",
+    "core/audit/named_writer.py",
     "core/claims/limits.py",
     "core/claims/safe_type.py",
 }
