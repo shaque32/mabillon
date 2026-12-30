@@ -1387,16 +1387,21 @@ def marks(row: dict[str, Any], embedded: bool) -> dict[str, Any]:
 # ---------------------------------------------------------------- two records under one model id
 
 
-def _plain_model(m: dict[str, Any]) -> dict[str, Any]:
-    """A model as written, less its id and its place."""
-    return {
-        "type": m.get("type"),
-        "fields": m.get("fields"),
-        "further": m.get("further"),
-        "labels": m.get("labels"),
-        "models": {
-            key(n): [_plain_model(x) for x in model_list(m, key(n))] for n in m.get("models") or {}
-        },
+def _original(m: dict[str, Any]) -> dict[str, Any]:
+    """What a message embedded in another says: what any message does, the names beside its
+    parties' ids too. A field no import reads is no part of it."""
+    listed = parties(m, "parties", "participants")
+    sides = {side: parties(m, side) for side in ("from", "to")}
+    return says({**m, "locator": ""}, None) | {
+        "type of record": type_key(m.get("type")),
+        "people": [
+            sorted(str((p["ident"], p["name"], p["owner"], p["not_owner"])) for p in ps)
+            for ps in (
+                [*sides["from"], *(p for p in listed if p["role"] == "from")],
+                [*sides["to"], *(p for p in listed if p["role"] in _RECEIVER_ROLES)],
+                [p for p in listed if p["role"] not in _RECEIVER_ROLES | {"from"}],
+            )
+        ],
     }
 
 
@@ -1445,7 +1450,7 @@ def says(row: dict[str, Any], chat: dict[str, Any] | None) -> dict[str, Any]:
              raw(a.get("fields") or {}, *FILE_TYPE) or "")
             for a in model_list(row, "attachments", "attachment")),
         "forwarded": says_forwarded(row),
-        "original": [_plain_model(e) for e in model_list(row, "embeddedinstantmessage")],
+        "original": [_original(e) for e in model_list(row, "embeddedinstantmessage")],
         "recovered": _recovered(row),
         "written again": [
             (key(n), v[1:])

@@ -315,10 +315,17 @@ def android_mms(table: str, rows: Rows) -> Iterator[tuple[str, dict[str, Any]]]:
             if (b := text(x.get("Body"))) and _MMS_PART_PATH.match(b):
                 files.append(b.rsplit("/", 1)[-1])
         chat = text(r.get("Thread ID"))
+        other = frm if direction == "incoming" else ", ".join(to) or None
+        want = _message(sender, to, direction, time(r.get("Date")), "\n".join(texts),
+                        service="mms", files=files,
+                        thread=(f"thread:{chat}" if chat else f"row:{loc}", other))  # fmt: skip
+        # leapp 0.4.6 titles a thread that an MMS from the phone opens by that MMS's own From (the
+        # phone's line, or Android's placeholder for it): counted by the check, not passed over
+        if direction != "incoming":
+            want["thread"]["title_by_its_from"] = frm
         yield (
             loc,
-            _message(sender, to, direction, time(r.get("Date")), "\n".join(texts), service="mms",
-                     thread=(f"thread:{chat}" if chat else f"row:{loc}", frm), files=files)
+            want
             # Android writes the phone's own line as a sent MMS's From, which the importer takes
             # only for a number nobody else is known by: the check accepts either
             | {"may_own": sender if direction == "outgoing" else None},

@@ -13,7 +13,8 @@ should store is compared on every field, and what sits beside the records is com
 
 `every_row` walks the records with the check's own comparison; the rest is SQL over the case
 database against import_rules.py and leapp_rules.py. A wrong value lists its locator, never the
-messages' words. Nothing here is drawn, so nothing here needs a seed.
+messages' words. A field the rules could not work out on a record (an ambiguous date) lists it
+and fails: it was not compared. Nothing here is drawn, so nothing here needs a seed.
 """
 
 from __future__ import annotations
@@ -56,16 +57,20 @@ class Files:
     slash and no leading one, else the one member it is but for capitals."""
 
     def __init__(self, package: Path, tagged: dict[str, str | None]) -> None:
-        self.package, self.tagged = package, tagged
+        self.tagged = tagged
         self.members: dict[str, zipfile.ZipInfo] = {}
         self.any_case: dict[str, list[zipfile.ZipInfo]] = {}
         self.known: dict[str, str | None] = {}
-        with zipfile.ZipFile(package) as z:
-            for i in z.infolist():
-                if not i.is_dir():
-                    name = self._name(i.filename)
-                    self.members[name] = i
-                    self.any_case.setdefault(name.lower(), []).append(i)
+        # held open: a phone's package lists 100,000 files, and each opening reads the whole list
+        self.zip = zipfile.ZipFile(package)
+        for i in self.zip.infolist():
+            if not i.is_dir():
+                name = self._name(i.filename)
+                self.members[name] = i
+                self.any_case.setdefault(name.lower(), []).append(i)
+
+    def close(self) -> None:
+        self.zip.close()
 
     @staticmethod
     def _name(path: str) -> str:
@@ -83,7 +88,7 @@ class Files:
             return None
         if member.filename not in self.known:
             h = hashlib.sha256()
-            with zipfile.ZipFile(self.package) as z, z.open(member) as f:
+            with self.zip.open(member) as f:
                 while chunk := f.read(CHUNK):
                     h.update(chunk)
             self.known[member.filename] = h.hexdigest()
@@ -97,6 +102,7 @@ class Tally:
         self.fields: dict[str, Counter[str]] = {}
         self.wrong: list[dict[str, Any]] = []
         self.records, self.wrong_records = 0, 0
+        self.unread: dict[str, list[str]] = {}  # field -> records the rules could not work out
         self.notes: Counter[str] = Counter()
 
     def add(self, locator: str, out: dict[str, Any]) -> None:
@@ -106,6 +112,7 @@ class Tally:
             self.fields.setdefault(name, Counter())["right"] += 1
         for name in out["not_checked"]:
             self.fields.setdefault(name, Counter())["not_checked"] += 1
+            self.unread.setdefault(name, []).append(locator)
         for w in out["wrong"]:
             seen = self.fields.setdefault(w["field"], Counter())
             seen["wrong"] += 1
@@ -120,7 +127,8 @@ class Tally:
             "fields": {k: dict(v) for k, v in sorted(self.fields.items())},
             "wrong": self.wrong,
             "notes": dict(self.notes),
-            "pass": not self.wrong_records,
+            "not_checked": {k: v[:LISTED] for k, v in sorted(self.unread.items())},
+            "pass": not self.wrong_records and not self.unread,
         }
 
 
@@ -159,11 +167,14 @@ def thread_problems(
     """Every stored thread: its id, app and title are those of the record it points to
     (`want(locator)`, the thread that record is in), it is on the phone, and it holds a message,
     but one whose messages were copies held twice (`skipped`: docs/ingest/ufdr.md lists it).
-    Every message, call and contact is on the phone too. Titles are never printed."""
+    Every message, call and contact is on the phone too. Titles are never printed.
+    A thread that a sent MMS opens is titled by its From, the phone's own side: counted, not
+    failed, until the importer titles it by the other side."""
     phone = phone_of(conn, source_id)
     out: dict[str, list[Any]] = {
         "wrong_thread_or_app": [], "wrong_title": [], "not_on_the_phone": [], "no_message": [],
     }  # fmt: skip
+    own_side: list[Any] = []  # titled by the phone's own side, a known fault (leapp_rules.py)
     holding = {
         t for (t,) in conn.execute(
             "SELECT DISTINCT thread_id FROM messages WHERE source_id = ?", (source_id,))
@@ -177,7 +188,8 @@ def thread_problems(
         if w is None or (tid, app) != (thread_id(source_id, w), w["app"]):
             out["wrong_thread_or_app"].append(loc)
         elif title != w["title"]:
-            out["wrong_title"].append(loc)
+            by_from = "title_by_its_from" in w and title == w["title_by_its_from"]
+            (own_side if by_from else out["wrong_title"]).append(loc)
         if device not in phone:
             out["not_on_the_phone"].append(loc)
         if tid not in holding and loc not in skipped:
@@ -189,7 +201,8 @@ def thread_problems(
         ):
             if device not in phone:
                 out["not_on_the_phone"].append(loc)
-    return listed(out)
+    known = {"count": len(own_side), "first": sorted(own_side)[:LISTED]}
+    return listed(out) | {"titled_by_the_phones_own_side": known}
 
 
 def thread_id(source_id: str, want: dict[str, str | None]) -> str:

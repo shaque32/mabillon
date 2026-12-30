@@ -1374,14 +1374,19 @@ def ufdr_whole(
         f"SELECT locator FROM {t} WHERE source_id = ?", (SOURCE_ID,))}  # noqa: S608  # fmt: skip
     at = rows.at({loc.split(EMBEDDED, 1)[0] for loc in points})
     at |= {a["locator"]: a for a in rows["accounts"]}
+    # an embedded message can open a thread of its own: another app's, or its holder's parties'
+    inside = {loc: (r, c) for loc, r, c in whole.embedded_rows(
+        ((at[h], _chat_of(at[h], chats)) for h in sorted(
+            {loc.split(EMBEDDED, 1)[0] for loc in points if EMBEDDED in loc} & set(at))),
+        points)}  # fmt: skip
     directions = dict(conn.execute(
         "SELECT locator, direction FROM messages WHERE source_id = ?", (SOURCE_ID,)))  # fmt: skip
 
     def thread(loc: str) -> dict[str, str | None] | None:
-        row = at.get(loc)
+        row, chat = inside.get(loc) or (at.get(loc), None)
         if row is None or _type_of(loc) in ("Call", "Contact", "UserAccount"):
             return None
-        chat = _chat_of(row, chats)
+        chat = chat or _chat_of(row, chats)
         # a copy held twice, in a thread it alone made, has no stored direction
         way = directions.get(loc) or rules.message(row, chat, own)["direction"]
         return rules.thread(row, chat, way)
@@ -1487,9 +1492,9 @@ def check_ufdr(
         # marks on repeats and listed copies are never the importer's (it takes them back)
         own = rules.owners(rows.full, frozenset(rep) | frozenset(held))
         i1 = ufdr_counts(conn, rows, rep, others, own)
-        files = whole.Files(package, rows.tagged)
-        i2 = ufdr_sample(conn, rows, order, rep, own, sha, files, n)
-        i2["every_row"] = ufdr_whole(conn, rows, rep | set(held), own, sha, files)
+        with closing(whole.Files(package, rows.tagged)) as files:
+            i2 = ufdr_sample(conn, rows, order, rep, own, sha, files, n)
+            i2["every_row"] = ufdr_whole(conn, rows, rep | set(held), own, sha, files)
         # shapes no mapping can make right, over every stored row: part of I2, so a sampled
         # field check can never pass with one of them in the case
         i2["sweep"] = sweep(conn, ufdr_written_so(rows, own))
@@ -1651,7 +1656,9 @@ def leapp_whole(
     # came from nowhere
     out["phone"]["accounts"] = whole.account_problems(
         conn, SOURCE_ID,
-        lambda loc, _app, ident: {(wants["message"].get(loc) or {}).get("names", {}).get(ident)},
+        lambda loc, _app, ident: {
+            (wants["message"].get(loc) or wants["call"].get(loc) or {}).get("names", {}).get(ident)
+        },
         owned,
         lambda loc: leapp_rules.covered_table(loc) in covered,
     )  # fmt: skip

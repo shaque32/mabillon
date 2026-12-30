@@ -279,7 +279,9 @@ for 4 calls, no party id) and `instagramDirectCalls` (17 call events for 9 calls
 ### Threads, attachments and marks
 
 A message's thread is kept by the id its table states: iLEAPP `sms` by `Chat ID` (titled by Chat
-Name, else Chat Contact ID), ALEAPP SMS and MMS by `Thread ID` (titled by the other number), Google
+Name, else Chat Contact ID), ALEAPP SMS and MMS by `Thread ID` (titled by the other number; known fault:
+a thread whose first record is an MMS the phone sent is titled by that MMS's From, the phone's own
+number or Android's placeholder `insert-address-token`), Google
 Messages by `Conversation ID`, and an app chat by its conversation column. A row that states none
 is a thread of its own, except an ALEAPP SMS, which then goes by the other number. Only an app
 chat's table writes a name beside a party's id, so no other account has one; iLEAPP's "(Local

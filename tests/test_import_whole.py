@@ -19,7 +19,7 @@ from core.ingest import rows_digest
 from eval.synthetic.ufdr import field, many, model, one, party, report_xml, ts_field, write_package
 from eval.validation import import_check, import_rules, import_whole, leapp_rules
 from tests import test_ufdr_same_id as same_id
-from tests.test_import_check import _android_apps, _android_edges, _ios_edges
+from tests.test_import_check import A_ALICE, A_OWNER, _android_apps, _android_edges, _ios_edges
 
 KINDS = Path(import_check.__file__).with_name("lava_kinds.json")
 
@@ -536,6 +536,56 @@ def test_a_draft_type_and_each_way_a_forward_is_marked_pass_as_the_import_stores
     ]  # fmt: skip
 
 
+def test_a_thread_that_an_embedded_message_opens_is_worked_out_from_that_message(tmp_path):
+    """An original of another app, and one embedded in a message outside any chat whose party has
+    no role, each open a thread of their own."""
+    other_app = many("EmbeddedInstantMessage", [
+        _msg("o1", "Instagram", AL, [ME], "from elsewhere", 2)], "InstantMessage")  # fmt: skip
+    loose = many("EmbeddedInstantMessage", [
+        _msg("o2", "Signal", BO, [ME], "an original", 3)], "InstantMessage")  # fmt: skip
+    x = {
+        "Chat": [_chat("c1", "WhatsApp", "Al", [ME, AL],
+                       [_msg("m1", "WhatsApp", ME, [AL], "look", 4, other_app)])],
+        "InstantMessage": [
+            model("InstantMessage", field("Source", "Signal"), many("Parties", [party(*CY)]),
+                  field("Body", "outside a chat"), ts_field("TimeStamp", _ts(5)), loose, id="m2")],
+    }  # fmt: skip
+    r = _ufdr(write_package(tmp_path / "p.ufdr", report_xml(x)), tmp_path / "out")
+    every = r["i2"]["every_row"]
+    assert every["embedded message"]["records"] == 2
+    assert every["pass"], every
+    with closing(sqlite3.connect(tmp_path / "out/case.db")) as conn:
+        opened = {loc for (loc,) in conn.execute("SELECT locator FROM threads")}
+    assert sum(import_check.EMBEDDED in loc for loc in opened) == 2
+
+
+def test_two_originals_differ_by_their_state_and_not_by_a_field_no_import_reads(tmp_path):
+    def said(name: str, *more: str, **attrs: str) -> list[dict]:
+        inner = _msg("o1", "WhatsApp", AL, [ME], "the words", 2, *more, **attrs)
+        held = _msg("m1", "WhatsApp", ME, [AL], "look", 3,
+                    many("EmbeddedInstantMessage", [inner], "InstantMessage"))  # fmt: skip
+        package = write_package(tmp_path / f"{name}.ufdr", report_xml({"InstantMessage": [held]}))
+        rows = import_check.plain_dump(package, tmp_path / name)
+        return import_rules.says(next(iter(rows.full["messages"])), None)["original"]
+
+    plain = said("plain")
+    assert plain and plain == said("new", field("SomethingNew", "x"))
+    assert plain != said("state", deleted_state="Deleted")
+    assert plain != said("carved", isCarved="True")
+    assert plain != said("confidence", decoding_confidence="Low")
+    assert plain == said("high", decoding_confidence="High")
+
+
+def test_a_field_the_rules_cannot_work_out_fails_and_says_where():
+    right = {"right": ["text"], "wrong": [], "not_checked": []}
+    unread = {"right": ["text"], "wrong": [], "not_checked": ["time"]}
+    r = import_whole.every_row(
+        {"message": [("a", lambda: right)], "call": [("b", lambda: right), ("c", lambda: unread)]}
+    )
+    assert r["message"]["pass"] and not r["message"]["not_checked"]
+    assert not r["call"]["pass"] and r["call"]["not_checked"] == {"time": ["c"]}
+
+
 def test_a_name_in_an_app_chat_is_the_one_its_table_writes_beside_the_id():
     view = leapp_rules.Chat("X", "ID")
     cols = {"sender": "Who"}
@@ -612,6 +662,21 @@ def test_a_file_is_found_by_either_slash_and_never_guessed_by_its_capitals(tmp_p
     assert files.sha256("files/b.jpg") != files.sha256("files/B.jpg")
     assert files.sha256("FILES/B.JPG") is None  # two members differ by capitals alone
     assert files.sha256("files/none.jpg") is None and files.sha256(None) is None
+    files.close()
+
+
+def test_the_package_is_opened_once_however_many_attachments_it_holds(tmp_path, monkeypatch):
+    package = write_package(
+        tmp_path / "p.ufdr", "<project/>", {f"files/{n}.jpg": bytes([n]) for n in range(5)}
+    )
+    opened = []
+    real = import_whole.zipfile.ZipFile
+    monkeypatch.setattr(
+        import_whole.zipfile, "ZipFile", lambda *a, **k: opened.append(a) or real(*a, **k)
+    )
+    with closing(import_whole.Files(package, {})) as files:
+        assert len({files.sha256(f"files/{n}.jpg") for n in range(5)}) == 5
+    assert len(opened) == 1
 
 
 # ---------------------------------------------------------------- LEAPP
@@ -664,3 +729,39 @@ def test_a_fault_in_a_leapp_case_is_caught_and_named(tmp_path, monkeypatch, leap
     i2 = r["i2"]
     assert not (i2["phone_tables_pass"] and i2["app_tables_pass"]), i2["every_row"]
     assert where in _named(i2["every_row"]), i2["every_row"]
+
+
+def test_a_name_first_written_in_a_call_notice_is_the_accounts_name(tmp_path):
+    lv = _android_apps()
+    lv.add("get_telegramMessages", **{
+        "Timestamp": "2024-03-06T09:00:00Z", "Direction": "Incoming", "Sender ID": "888",
+        "Sender": "Dee", "Dialog ID": "43", "Chat": "Dee", "Record Origin": "Live",
+        "Message": "[Phone call (call id 700, outcome hung up, duration seconds 5)]"})  # fmt: skip
+    r = _leapp(lv.write_zip(tmp_path / "p.zip"), tmp_path / "out")
+    accounts = r["i2"]["every_row"]["phone"]["accounts"]
+    assert accounts["pass"], accounts
+    with closing(sqlite3.connect(tmp_path / "out/case.db")) as conn:
+        assert conn.execute(
+            "SELECT display_name FROM accounts WHERE identifier = '888'"
+        ).fetchall() == [("Dee",)]
+
+
+@pytest.mark.parametrize("frm", [A_OWNER, "insert-address-token", None])
+def test_a_thread_a_sent_mms_opens_is_counted_as_titled_by_the_phones_own_side(
+    tmp_path, monkeypatch, frm
+):
+    lv = _android_edges()
+    lv.add("get_sms_mms_mms", **{
+        "Date": "2024-03-02T10:00:00Z", "Direction": "Sent", "From Address": frm,
+        "To Address": A_ALICE, "Body": "first", "MSG ID": "77", "Thread ID": "77"})  # fmt: skip
+    package = lv.write_zip(tmp_path / "p.zip")
+    threads = _leapp(package, tmp_path / "out")["i2"]["every_row"]["phone"]["threads"]
+    assert threads["pass"], threads
+    loc = "get_sms_mms_mms/msg_id=77"
+    assert loc in threads["titled_by_the_phones_own_side"]["first"]
+
+    def plant(conn: sqlite3.Connection) -> None:
+        conn.execute("UPDATE threads SET title = 'x' WHERE locator = ?", (loc,))
+
+    r = _held(monkeypatch, tmp_path / "out", _leapp, package, plant, tmp_path / "again")
+    assert r["i2"]["every_row"]["phone"]["threads"]["wrong_title"]["first"] == [loc]

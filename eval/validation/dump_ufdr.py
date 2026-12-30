@@ -25,8 +25,8 @@ models), and each row also carries:
 - "attrs": the model's attributes (id, deleted_state...);
 - "models": every model field, by name as written (Parties, From, To, Entries, Attachments,
   an embedded message...): "many" for a multiModelField, "one" for a modelField, each model
-  with its type, "fields", its own "models", and its id, deleted_state and file_id ("attrs")
-  when it has any;
+  with its type, "fields", its own "models", and its id, deleted_state, file_id and any
+  mark that it was carved or decoded with less than high confidence ("attrs") when it has any;
 - "labels": every value of its Labels fields, when it has any;
 - "embedded": the model id of each message embedded in it, in the order written.
 Two more files are written: files.jsonl, each tagged file's id with its Local Path (None when the
@@ -42,7 +42,8 @@ from pathlib import Path
 
 NS = "{http://pa.cellebrite.com/report/2.0}"
 MESSAGE_TYPES = {"InstantMessage", "Message", "SMS", "MMS"}  # message models a chat holds
-KEPT = ("id", "deleted_state", "deleted", "file_id")  # attributes kept of a model in a record
+# attributes kept of a model in a record: its marks, and what says how it was recovered
+KEPT = ("id", "deleted_state", "deleted", "file_id", "carved", "iscarved")
 
 
 def t(el):
@@ -114,6 +115,14 @@ def labels(m):
     ]
 
 
+def kept(m):
+    return {
+        k: v
+        for k, v in m.attrib.items()
+        if v and (k.lower() in KEPT or (k == "decoding_confidence" and v.strip().lower() != "high"))
+    }
+
+
 def models(m, skip=()):
     """Every model field but `skip` (lower case), by name as written: "many", the models of
     its multiModelFields, and "one", those of its modelFields, each in the order written, one
@@ -134,7 +143,7 @@ def models(m, skip=()):
                 "models": models(x),
                 **({"further": again} if (again := further(x)) else {}),
                 **({"labels": said} if (said := labels(x)) else {}),
-                **({"attrs": kept} if (kept := {k: x.get(k) for k in KEPT if x.get(k)}) else {}),
+                **({"attrs": said} if (said := kept(x)) else {}),
                 **(
                     {"place": [tag == "multiModelField", at]}
                     if named.count(name.lower()) > 1
