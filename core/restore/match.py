@@ -685,7 +685,6 @@ def _looked_in_full(
     """Before the words from `start` on count alone: adds to `cut` the messages that hold one of
     the fuller parts looked for so far with another number in it."""
     for core in [c for c in looked if c[0] < start]:
-        looked.remove(core)
         for rid in index.other_number(excerpt, core, start):
             cut.setdefault(rid, core[0])
 
