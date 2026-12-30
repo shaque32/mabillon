@@ -483,7 +483,7 @@ class App:
         job = self.jobs.current
         if job is not None and job.running and job.db == case.db:
             if not job.stop.is_set():
-                job.stopped = "stopped because the case closed"
+                job.stopped = jobs.CASE_CLOSED
             job.stop.set()
             job.closed = True
         self.case = self.last_check = None
@@ -558,7 +558,10 @@ class App:
             job=job,
             said=said,
         )
-        return self._html(body, 500 if lost == "shut" else 404)
+        drawn = self._html(body, 500 if lost == "shut" else 404)
+        if step and self.case is None:  # shown now, and nothing tells if that case was encrypted
+            self._typed = []
+        return drawn
 
     # -- identity
 
@@ -1963,13 +1966,11 @@ class App:
         try:
             self.open_case(case)
         except BaseException as err:
-            key = cases.recovery_key_for(case)
-            self._forget(case)  # not opened, so its key does not stay in memory
+            cases.recovery_key_for(case)  # drop its keys from memory with the case
+            self._forget(case)
+            shutil.rmtree(case.folder, ignore_errors=True)  # made just now; nothing else in it
             if isinstance(err, audit_log.ChainBroken):  # e.g. its anchor file cannot be written
-                shutil.rmtree(case.folder, ignore_errors=True)  # made just now; nothing else in it
                 raise ReviewError(err.problem) from err
-            if key is not None and self.recovery is None:
-                self.recovery = (case.db, key)  # the case is there: shown once it opens
             raise
         return case
 

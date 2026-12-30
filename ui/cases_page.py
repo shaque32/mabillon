@@ -95,7 +95,7 @@ class Row:
     folder: str  # its folder's name, which its form sends
     name: str
     titled: bool = True  # the name is the examiner's own, not the database file's
-    lock: str = "plain"  # a key of LOCK
+    lock: str = "plain"  # a key of LOCK, or "" when nothing of the case could be read
     says: tuple[str, ...] = ()  # HTML: what the case needs first, one line each
     opens: bool = True
     blocked: str = ""  # all that is wrong with its audit log, when that is why it stays shut
@@ -147,7 +147,7 @@ def read(
 ) -> Row:
     """One case as the list shows it. `here`: it is the open one. `job`: what runs on it now.
     `key_shown`: its new recovery key waits to be written down, on Set up and run."""
-    row = Row(case.folder.name, case.name)
+    row = Row(case.folder.name, case.name, titled=bool(case.settings.get("name")), lock="")
     try:
         row = _start(case)
         if row.lock == "plain" and encryption.database_needs_key(case.db):
@@ -581,8 +581,10 @@ def _facts(row: Row, here: bool, show_folder: bool) -> str:
     folder when the name alone does not tell it from another."""
     # a row that says it is locked does not say so twice
     said = any(UNLOCK in line for line in row.says)
-    drawing, kept = LOCK["open" if said else row.lock]
-    out = [f"{icon(drawing)}{e(kept)}"]
+    out = []
+    if row.lock:
+        drawing, kept = LOCK["open" if said else row.lock]
+        out.append(f"{icon(drawing)}{e(kept)}")
     if row.audited:
         out.append(f"{'Audit started' if row.partial else 'Audited'} {e(k.day(row.audited))}")
     if row.used and not here:

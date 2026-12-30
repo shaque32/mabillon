@@ -39,6 +39,8 @@ from core.support import errors as support_errors
 DEFAULT_SECONDS_PER_CALL = 43.0  # Qwen3-14B Q4 on a 24 GB Mac (Wave 3, PR #28)
 # Opus 5.5 at medium effort on case01: 493 calls in 1,558 s (cloud bench 2026-10-14c).
 CLOUD_SECONDS_PER_CALL = 3.2
+# how the note of an audit begins that stopped because its case closed (ui/app.py `_shut`)
+CASE_CLOSED = "stopped because the case closed"
 CALLS_PER_CLAIM = 25  # synthetic case01 after PR #29: 495 model calls for 20 claims
 SPEED_FILE = paths.settings_file("speed.json")
 MIN_CALLS_TO_MEASURE = 5
@@ -69,7 +71,8 @@ class Job:
     cloud: bool = False  # an audit's labels or a proposal's claims come from the cloud model
     stop: threading.Event = field(default_factory=threading.Event)
     closed: bool = False  # the case closed while this ran, so nothing it read may stay in memory
-    stopped: str = ""  # why, when nobody pressed Stop: the audit log names the examiner otherwise
+    # why, when nobody pressed Stop (CASE_CLOSED): the audit log names the examiner otherwise
+    stopped: str = ""
 
     @property
     def running(self) -> bool:

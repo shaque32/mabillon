@@ -818,6 +818,8 @@ def test_screen_closes_a_case_whose_drive_went_away(app, open_case, monkeypatch,
         assert app.case is None and encryption.unlocked_key(key_id) is None
         page = get(app, "/cases")  # works, and still lists the case
         assert page.status == 200 and "This case cannot be read" in page.text
+        # which one it is, and nothing about encryption, which could not be read
+        assert "Synthetic screen" in page.text and "Not encrypted" not in page.text
         post(app, "/case/open", case=case.folder.name)
         assert "Not opened: the case cannot be read" in get(app, "/cases").text
     assert encryption.unlocked_key(key_id) is None  # the drive is back: still locked
@@ -886,7 +888,7 @@ def test_screen_closes_a_case_whose_database_cannot_be_read(app, open_case, monk
     assert app.case is None and encryption.unlocked_key(key_id) is None
 
 
-def test_screen_new_case_that_does_not_open_keeps_no_key(app, monkeypatch):
+def test_screen_new_case_that_does_not_open_is_not_kept_nor_its_key(app, monkeypatch):
     def refused(path: Path) -> None:
         raise CaseLocked("does not open with this case's key")
 
@@ -894,10 +896,11 @@ def test_screen_new_case_that_does_not_open_keeps_no_key(app, monkeypatch):
         m.setattr("ui.app.connect_existing", refused)
         post(app, "/case/new", name="Synthetic new", encrypt="1", passphrase=PASS,
              passphrase2=PASS)  # fmt: skip
-    (case,) = cases.list_cases(app.home)
-    assert app.case is None and protect.is_locked(case) and case.db not in cases._new_recovery
-    post(app, "/case/open", case=case.folder.name, passphrase=PASS)
-    assert app.recovery is not None and app.recovery[1] in get(app, "/setup").text
+    folder = app.home / "synthetic-new"
+    assert app.case is None and app.recovery is None and not folder.exists()
+    assert not encryption.holds_key(folder / "case.db")
+    assert folder / "case.db" not in cases._new_recovery
+    assert "Not made yet" in get(app, "/cases", new="1").text
 
 
 def test_screen_lock_says_what_still_opens_a_case_without_its_key_file(app, open_case):
@@ -971,6 +974,8 @@ def test_nothing_a_case_held_stays_in_memory_once_it_is_locked(app, inputs, tmp_
     assert app.case is None and encryption.unlocked_key(key_id) is None
     assert [name for name, x in vars(app).items() if typed in repr(x)] == []
     assert not overview_page._COUNTED
+    post(app, "/exhibit/add", label=typed, text=typed)  # from a page still open in the browser
+    assert [name for name, x in vars(app).items() if typed in repr(x)] == []
 
 
 def test_screen_encrypts_an_existing_case_on_request_only(app, inputs, tmp_path):
