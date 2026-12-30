@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -61,7 +61,6 @@ from core.selection.picks import (
     folded_texts,
     look_up,
     one_message,
-    place,
     same_message,
     tagged,
 )
@@ -700,15 +699,14 @@ def stored_as_one(conn: sqlite3.Connection, exhibit_id: str) -> list[tuple[int, 
     one. A line that other messages hold with other marks may be any of them."""
     aside = tally(conn, exhibit_id).aside
     lines = [x for x in load_excerpts(conn, exhibit_id) if x.id not in aside]
-    stored = one_message((x.seq, place(conn, load_matches(conn, x.id))) for x in lines)
-    if not stored:
+    held = {x.id: {f.record_id for f in load_matches(conn, x.id)} for x in lines}
+    times = Counter(record for records in held.values() for record in records)
+    alike = [x for x in lines if any(times[record] > 1 for record in held[x.id])]
+    if not alike:
         return []
-    alike = {seq for seqs in stored for seq in seqs}
     index = _index(conn)
-    placed = {
-        t: look_up(conn, t, 0, index).places for t in {x.text for x in lines if x.seq in alike}
-    }
-    return one_message((x.seq, placed[x.text]) for x in lines if x.seq in alike)
+    placed = {text: look_up(conn, text, 0, index).places for text in {x.text for x in alike}}
+    return one_message((x.seq, placed[x.text]) for x in alike)
 
 
 @dataclass(frozen=True)
